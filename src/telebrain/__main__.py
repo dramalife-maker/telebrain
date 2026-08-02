@@ -1,0 +1,332 @@
+"""接線。
+
+啟動順序：
+    載設定 → 收屍 → 起 MCP 子行程 → 確認它就緒 → 起聊天 → 起大腦/工人/排程器
+
+MCP 的 URL 指錯時 agent 不會報錯，new_session 照樣成功，只是工具一個都不出現，
+所以「確認它就緒」那一步不能省。
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import subprocess
+import sys
+from pathlib import Path
+
+import httpx
+
+from .agents.acp import AcpBackend
+from .agents.base import AgentBackend, McpServerRef
+from .brain import Brain
+from .chat.base import ChatAdapter, IncomingMessage
+from .chat.telegram import TelegramAdapter
+from .config import Config, load
+from .db.store import Store
+from .executor import Executor
+from .mcp.tools import MCP_SERVER_NAME
+from . import projects
+from .scheduler import Scheduler
+
+MCP_STARTUP_TIMEOUT = 30.0
+
+
+def _detect_self_repo() -> Path:
+    """找出 telebrain 自己的原始碼在哪。
+
+    permissions.decide 的「改自己」特例靠比對這個路徑生效，找不到就等於保護失效。
+    """
+    root = Path(__file__).resolve().parents[2]
+    if not (root / "pyproject.toml").exists():
+        raise RuntimeError(
+            f"找不到 telebrain 自己的原始碼（猜的是 {root}）。"
+            "請從 repo 的 checkout 執行——「改自己」的額外限制要靠這個路徑才生效。"
+        )
+    return root
+
+
+async def _wait_for_mcp(
+    url: str, token: str, timeout: float = MCP_STARTUP_TIMEOUT
+) -> None:
+    """等到 MCP server 就緒，並確認路徑跟認證都對。
+
+    認證在路由之前，所以要兩次請求才問得出來：
+
+        帶 token    /mcp → 400（body 亂寫）    其他路徑 → 404
+        沒帶 token  一律 401
+    """
+    deadline = asyncio.get_running_loop().time() + timeout
+    last = "還沒連上"
+    async with httpx.AsyncClient() as client:
+        while asyncio.get_running_loop().time() < deadline:
+            try:
+                resp = await client.post(
+                    url,
+                    json={},
+                    headers={"Authorization": f"Bearer {token}"},
+                    timeout=2.0,
+                )
+            except httpx.HTTPError as exc:
+                last = type(exc).__name__
+                await asyncio.sleep(0.3)
+                continue
+            # 連上了就不再重試，剩下的都是設定錯誤。
+            if resp.status_code == 404:
+                raise RuntimeError(
+                    f"MCP server 在 {url} 回 404——URL 路徑不對，"
+                    "streamable HTTP 掛在 /mcp。"
+                )
+            if resp.status_code == 401:
+                raise RuntimeError(f"MCP server 不認得設定裡的 token（{url}）。")
+            break
+        else:
+            raise RuntimeError(f"MCP server 在 {timeout}s 內沒有就緒：{last}")
+
+        unauth = await client.post(url, json={}, timeout=2.0)
+        if unauth.status_code != 401:
+            raise RuntimeError(
+                f"MCP server 沒有擋下沒帶 token 的請求（收到 {unauth.status_code}）。"
+            )
+
+
+def _spawn_mcp(config_path: Path) -> subprocess.Popen:
+    return subprocess.Popen(
+        [sys.executable, "-m", "telebrain.mcp", "--config", str(config_path)]
+    )
+
+
+def _build_backends(config: Config) -> dict[str, AgentBackend]:
+    return {
+        name: AcpBackend(agent.command, agent.args)
+        for name, agent in config.enabled_agents().items()
+    }
+
+
+class App:
+    def __init__(self, config: Config, config_path: Path) -> None:
+        self._config = config
+        self._config_path = config_path
+        self._group_id = str(config.chat.group_id)
+
+        self._store = Store(config.database)
+        self._chat: ChatAdapter = TelegramAdapter(
+            config.chat.token, config.chat.allowed_chat_ids
+        )
+        self._backends = _build_backends(config)
+        self._mcp_proc: subprocess.Popen | None = None
+        self._brain: Brain | None = None
+        self._executor: Executor | None = None
+        self._scheduler: Scheduler | None = None
+
+    async def run(self) -> None:
+        try:
+            await self._start()
+            assert self._executor is not None and self._scheduler is not None
+            # 任何一條掛掉就整個收工，不留半死不活的狀態。
+            async with asyncio.TaskGroup() as tg:
+                tg.create_task(self._listen(), name="chat")
+                tg.create_task(self._executor.run_forever(), name="executor")
+                tg.create_task(self._scheduler.run_forever(), name="scheduler")
+        finally:
+            await self._shutdown()
+
+    # ------------------------------------------------------------------
+
+    async def _start(self) -> None:
+        interrupted = self._store.reset_interrupted()
+
+        self._mcp_proc = _spawn_mcp(self._config_path)
+        await _wait_for_mcp(self._config.mcp.url, self._config.mcp.token)
+
+        mcp = McpServerRef(
+            # 名稱要跟 server 端一致，大腦的權限白名單靠它比對。
+            name=MCP_SERVER_NAME,
+            url=self._config.mcp.url,
+            token=self._config.mcp.token,
+        )
+
+        await self._chat.start()
+
+        brain_agent = self._config.brain.agent
+        self._brain = Brain(
+            backend=self._backends[brain_agent],
+            chat=self._chat,
+            store=self._store,
+            config=self._config.brain,
+            mcp=mcp,
+            workdir=_brain_workdir(self._config.database),
+            agent_catalog=self._config.agents,
+        )
+        self._executor = Executor(
+            store=self._store,
+            chat=self._chat,
+            backends=self._backends,
+            group_id=self._group_id,
+            self_repo=_detect_self_repo(),
+        )
+        self._scheduler = Scheduler(
+            store=self._store,
+            chat=self._chat,
+            group_id=self._group_id,
+            config=self._config.scheduler,
+        )
+
+        await self._chat.send(self._group_id, _hello(self._config, interrupted))
+
+    async def _listen(self) -> None:
+        assert self._brain is not None
+        async for msg in self._chat.listen():
+            # 一則訊息失敗不該讓接收迴圈死掉。
+            try:
+                await self._route(msg)
+            except Exception as exc:  # noqa: BLE001
+                with contextlib.suppress(Exception):
+                    await self._chat.send(
+                        msg.conversation_id,
+                        f"處理這則訊息時出錯：{exc!r}",
+                        thread_id=msg.thread_id,
+                    )
+
+    async def _route(self, msg: IncomingMessage) -> None:
+        assert self._brain is not None
+        if msg.thread_id:
+            run_id = self._store.active_run_in_thread(msg.thread_id)
+            if run_id is not None:
+                # 執行中插話（runs 的 waiting_input 狀態）還沒實作。
+                await self._chat.send(
+                    msg.conversation_id,
+                    f"這裡是 run #{run_id} 的工作區，目前不接受插話。"
+                    f"有事請回主對話說。",
+                    thread_id=msg.thread_id,
+                )
+                return
+        await self._brain.handle(msg)
+
+    async def _shutdown(self) -> None:
+        # 每一步都可能失敗，但後面的還是要跑完，尤其是收掉 MCP 子行程。
+        if self._brain is not None:
+            with contextlib.suppress(Exception):
+                await self._brain.aclose()
+        for backend in self._backends.values():
+            with contextlib.suppress(Exception):
+                await backend.aclose()
+        with contextlib.suppress(Exception):
+            await self._chat.stop()
+        if self._mcp_proc is not None:
+            self._mcp_proc.terminate()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self._mcp_proc.wait(timeout=5)
+            if self._mcp_proc.poll() is None:
+                self._mcp_proc.kill()
+        with contextlib.suppress(Exception):
+            self._store.close()
+
+
+def _brain_workdir(database: Path) -> str:
+    """大腦的 cwd：一個空目錄，不能指到任何 repo。"""
+    workdir = Path(database).resolve().parent / ".brain"
+    workdir.mkdir(parents=True, exist_ok=True)
+    return str(workdir)
+
+
+def _hello(config: Config, interrupted: list[int]) -> str:
+    lines = [
+        f"telebrain 起來了。大腦：{config.brain.agent}"
+        + (f"（{config.brain.model}）" if config.brain.model else ""),
+        f"可派工：{', '.join(sorted(config.enabled_agents())) or '（沒有）'}",
+    ]
+    if interrupted:
+        lines.append(
+            f"上次有 {len(interrupted)} 筆工作沒跑完被標成中斷："
+            f"{', '.join(f'#{i}' for i in interrupted)}"
+        )
+    return "\n".join(lines)
+
+
+DEFAULT_CONFIG = Path("config.yaml")
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    # default=SUPPRESS：子解析器會把自己的 namespace 整個複製回去，
+    # 一般的預設值會蓋掉「--config 放在子命令之前」時已經解析到的值。
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument(
+        "--config", type=Path, default=argparse.SUPPRESS,
+        help=f"設定檔路徑（預設 {DEFAULT_CONFIG}）",
+    )
+
+    parser = argparse.ArgumentParser(prog="telebrain", parents=[common])
+    sub = parser.add_subparsers(dest="command")
+
+    project = sub.add_parser("project", help="管理 agent 碰得到的專案")
+    actions = project.add_subparsers(dest="action", required=True)
+
+    add = actions.add_parser("add", parents=[common], help="註冊一個專案")
+    add.add_argument("name", help="之後在對話裡叫它的名字")
+    add.add_argument("path")
+    add.add_argument(
+        "--writable",
+        action="store_true",
+        help="允許改檔與執行任意指令。省略則為唯讀。",
+    )
+    add.add_argument("--description", default="")
+
+    actions.add_parser("list", parents=[common], help="列出已註冊的專案")
+
+    writable = actions.add_parser("writable", parents=[common], help="切換可寫")
+    writable.add_argument("name")
+    writable.add_argument("value", choices=["on", "off"])
+
+    remove = actions.add_parser("remove", parents=[common], help="移除專案")
+    remove.add_argument("name")
+
+    return parser
+
+
+def _run_project_command(args: argparse.Namespace, config_path: Path) -> None:
+    config = load(config_path)
+    con = projects.connect(config.database)
+    try:
+        if args.action == "add":
+            print(
+                projects.add(
+                    con,
+                    name=args.name,
+                    path=args.path,
+                    writable=args.writable,
+                    description=args.description,
+                )
+            )
+        elif args.action == "list":
+            print(projects.listing(con))
+        elif args.action == "writable":
+            print(projects.set_writable(con, args.name, args.value == "on"))
+        elif args.action == "remove":
+            print(projects.remove(con, args.name))
+    finally:
+        con.close()
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = _build_parser().parse_args(argv)
+    config_path = getattr(args, "config", DEFAULT_CONFIG)
+
+    if args.command == "project":
+        try:
+            _run_project_command(args, config_path)
+        except projects.ProjectError as exc:
+            raise SystemExit(str(exc)) from exc
+        return
+
+    config = load(config_path)
+    app = App(config, config_path.resolve())
+    try:
+        asyncio.run(app.run())
+    except KeyboardInterrupt:
+        print("收到中斷，收工。")
+
+
+if __name__ == "__main__":
+    main()

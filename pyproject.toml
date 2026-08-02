@@ -1,0 +1,38 @@
+[project]
+name = "telebrain"
+version = "0.1.0"
+description = "個人用的 agent gateway：聊天軟體當前端，排程器當第二個觸發源"
+requires-python = ">=3.11"
+dependencies = [
+    "agent-client-protocol>=0.11",
+    "python-telegram-bot>=21",
+    "pydantic>=2.7",
+    "pyyaml>=6",
+    # 2.0 把 FastMCP 改名成 MCPServer，import 路徑也換了，不相容 1.x
+    "mcp>=2.0",
+    "uvicorn>=0.27",
+    # 啟動時確認 MCP server 真的活著（見 __main__.py 的 _wait_for_mcp）
+    "httpx>=0.27",
+    "croniter>=2",
+    # Windows 沒有系統時區資料庫，少了這個 ZoneInfo('Asia/Taipei') 直接炸
+    "tzdata>=2024.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "pytest-asyncio>=0.23"]
+
+[project.scripts]
+telebrain = "telebrain.__main__:main"
+telebrain-mcp = "telebrain.mcp.server:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/telebrain"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"

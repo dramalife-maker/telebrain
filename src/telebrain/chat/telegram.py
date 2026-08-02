@@ -1,0 +1,153 @@
+"""Telegram 的 ChatAdapter 實作（D22：supergroup + Topics）。
+
+要求 bot 是該 supergroup 的管理員、有 can_manage_topics 權限，且群組開啟 Topics。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import uuid
+from typing import AsyncIterator, Sequence
+
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.ext import (
+    ApplicationBuilder,
+    CallbackQueryHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+from .base import Choice, IncomingMessage
+
+TELEGRAM_MESSAGE_LIMIT = 4096
+
+
+class TelegramAdapter:
+    max_message_length = TELEGRAM_MESSAGE_LIMIT
+
+    def __init__(self, token: str, allowed_chat_ids: Sequence[int]) -> None:
+        self._allowed = set(allowed_chat_ids)
+        self._app = ApplicationBuilder().token(token).build()
+        self._inbox: asyncio.Queue[IncomingMessage] = asyncio.Queue()
+        # ask() 在這裡等使用者按按鈕，key 是自己產的問題 id。
+        self._pending: dict[str, asyncio.Future[str]] = {}
+
+        self._app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._on_message))
+        self._app.add_handler(CallbackQueryHandler(self._on_callback))
+
+    # ---- 生命週期 ----
+
+    async def start(self) -> None:
+        await self._app.initialize()
+        await self._app.start()
+        await self._app.updater.start_polling()
+
+    async def stop(self) -> None:
+        await self._app.updater.stop()
+        await self._app.stop()
+        await self._app.shutdown()
+
+    # ---- 收 ----
+
+    async def _on_message(self, update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        msg = update.effective_message
+        chat = update.effective_chat
+        if msg is None or chat is None:
+            return
+        # D9：不在白名單一律靜默丟棄，不回錯誤訊息。
+        if chat.id not in self._allowed:
+            return
+        await self._inbox.put(
+            IncomingMessage(
+                conversation_id=str(chat.id),
+                message_id=str(msg.message_id),
+                sender_id=str(msg.from_user.id) if msg.from_user else "",
+                text=msg.text or "",
+                thread_id=str(msg.message_thread_id) if msg.message_thread_id else None,
+                reply_to_message_id=(
+                    str(msg.reply_to_message.message_id) if msg.reply_to_message else None
+                ),
+            )
+        )
+
+    async def listen(self) -> AsyncIterator[IncomingMessage]:
+        while True:
+            yield await self._inbox.get()
+
+    # ---- 送 ----
+
+    async def send(
+        self,
+        conversation_id: str,
+        text: str,
+        *,
+        thread_id: str | None = None,
+        reply_to_message_id: str | None = None,
+    ) -> str:
+        msg = await self._app.bot.send_message(
+            chat_id=int(conversation_id),
+            text=text,
+            message_thread_id=int(thread_id) if thread_id else None,
+            reply_to_message_id=int(reply_to_message_id) if reply_to_message_id else None,
+        )
+        return str(msg.message_id)
+
+    async def edit(self, conversation_id: str, message_id: str, text: str) -> None:
+        await self._app.bot.edit_message_text(
+            chat_id=int(conversation_id), message_id=int(message_id), text=text
+        )
+
+    # ---- thread / topic ----
+
+    async def open_thread(self, conversation_id: str, title: str) -> str:
+        topic = await self._app.bot.create_forum_topic(
+            chat_id=int(conversation_id), name=title[:128]
+        )
+        return str(topic.message_thread_id)
+
+    async def close_thread(self, conversation_id: str, thread_id: str) -> None:
+        await self._app.bot.close_forum_topic(
+            chat_id=int(conversation_id), message_thread_id=int(thread_id)
+        )
+
+    # ---- 問 ----
+
+    async def ask(
+        self,
+        conversation_id: str,
+        question: str,
+        choices: Sequence[Choice],
+        *,
+        thread_id: str | None = None,
+        timeout_seconds: float = 900.0,
+    ) -> str | None:
+        ask_id = uuid.uuid4().hex[:12]
+        keyboard = InlineKeyboardMarkup(
+            [[InlineKeyboardButton(c.label, callback_data=f"{ask_id}:{c.id}")] for c in choices]
+        )
+        await self._app.bot.send_message(
+            chat_id=int(conversation_id),
+            text=question,
+            message_thread_id=int(thread_id) if thread_id else None,
+            reply_markup=keyboard,
+        )
+
+        future: asyncio.Future[str] = asyncio.get_running_loop().create_future()
+        self._pending[ask_id] = future
+        try:
+            return await asyncio.wait_for(future, timeout=timeout_seconds)
+        except asyncio.TimeoutError:
+            return None
+        finally:
+            self._pending.pop(ask_id, None)
+
+    async def _on_callback(self, update: Update, _ctx: ContextTypes.DEFAULT_TYPE) -> None:
+        query = update.callback_query
+        if query is None or not query.data:
+            return
+        await query.answer()
+        ask_id, _, choice_id = query.data.partition(":")
+        future = self._pending.get(ask_id)
+        if future is not None and not future.done():
+            future.set_result(choice_id)

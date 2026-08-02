@@ -1,0 +1,47 @@
+# telebrain 設定檔。複製成 config.yaml 後填入自己的值。
+# config.yaml 不進版控，裡面有 token。
+
+database: ./telebrain.db
+
+chat:
+  platform: telegram
+  token: "<BotFather 給的 token>"
+  # 白名單，不在名單裡的訊息一律靜默丟棄（D9）。
+  # 群組訊息的 chat id 就是 group_id，所以這裡要放同一個號碼。
+  allowed_chat_ids:
+    - -1001234567890
+  # 任務會在這個 supergroup 裡開 topic。bot 要有 can_manage_topics 權限（D22）。
+  group_id: -1001234567890
+
+# 內建工具的 MCP server（D12/D13/D14）。
+mcp:
+  host: 127.0.0.1
+  port: 8765
+  token: "<自己產一組隨機字串>"
+
+# 大腦本身是一條常駐的 ACP session（D16）。
+brain:
+  agent: claude-code
+  model: haiku      # 留空 = 用 agent 自己的預設
+  effort: low
+  session_reset_after_hours: 6
+
+# 第二個觸發源：時間。
+scheduler:
+  poll_interval_seconds: 30
+  # 遲到超過這麼久就跳過不執行，只通知。
+  max_lateness_minutes: 30
+
+# 可派工的 agent。good_at 會餵給大腦讓它自己選（D7）。
+agents:
+  claude-code:
+    command: claude-agent-acp     # Windows 上會自動補 .cmd
+    args: []
+    good_at: "重構、跨檔案修改、寫測試、解釋既有程式碼"
+    enabled: true
+
+  # 之後接第二個 agent 就在這裡加，不用改程式：
+  # gemini:
+  #   command: gemini
+  #   args: ["--experimental-acp"]
+  #   good_at: "長文件閱讀、大量 context 的分析"

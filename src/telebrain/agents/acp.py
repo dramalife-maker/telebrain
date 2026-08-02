@@ -1,0 +1,279 @@
+"""ACP 實作的 AgentBackend。
+
+幾個實測得到的約束，改動時要留意：
+
+* Windows 上 npm 全域安裝的是 `.cmd`，`create_subprocess_exec` 不補副檔名。
+* `new_session` 的預設 mode 是 `auto`，永遠不會呼叫 `request_permission`，
+  所以開完 session 一定要顯式設 mode。
+* 權限回應格式是 `{"outcome": "selected", "optionId": <id>}`；
+  `{"outcome": "cancelled"}` 是「使用者關掉對話框」。格式錯 agent 會無聲掛住。
+* SDK 收尾時會撞 "message queue already closed"。
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import platform
+from typing import Any, Sequence
+
+from acp import PROTOCOL_VERSION, spawn_agent_process, text_block
+from acp.schema import (
+    ClientCapabilities,
+    FileSystemCapabilities,
+    RequestPermissionResponse,
+)
+
+from .base import (
+    AgentSession,
+    EventHandler,
+    Finished,
+    McpServerRef,
+    PermissionAsk,
+    PermissionHandler,
+    SessionMode,
+    TextChunk,
+    ToolEvent,
+)
+
+IS_WINDOWS = platform.system() == "Windows"
+
+_MODE_IDS = {
+    SessionMode.ASK: "default",
+    SessionMode.PLAN: "plan",
+}
+
+DEFAULT_PROMPT_TIMEOUT = 1800.0
+
+
+class _AcpClient:
+    """ACP 的 client 側。把 agent 回傳的東西轉成我們的抽象事件。"""
+
+    def __init__(self, on_event: EventHandler, on_permission: PermissionHandler) -> None:
+        self._on_event = on_event
+        self._on_permission = on_permission
+
+    async def request_permission(self, session_id, tool_call, options, **kwargs):
+        ask = PermissionAsk(
+            kind=str(getattr(tool_call, "kind", "") or ""),
+            title=str(getattr(tool_call, "title", "") or ""),
+            command=_extract_command(getattr(tool_call, "raw_input", None)),
+            raw=dict(getattr(tool_call, "raw_input", None) or {}),
+        )
+        allowed = await self._on_permission(ask)
+        option_id = _pick_option(options, allow=allowed)
+        if option_id is None:
+            return RequestPermissionResponse.model_validate(
+                {"outcome": {"outcome": "cancelled"}}
+            )
+        return RequestPermissionResponse.model_validate(
+            {"outcome": {"outcome": "selected", "optionId": option_id}}
+        )
+
+    async def session_update(self, session_id, update, **kwargs):
+        name = type(update).__name__
+        if "AgentMessageChunk" in name:
+            text = _extract_text(update)
+            if text:
+                await self._on_event(TextChunk(text=text))
+        elif "ToolCall" in name:
+            raw = getattr(update, "raw_input", None)
+            await self._on_event(
+                ToolEvent(
+                    kind=str(getattr(update, "kind", "") or ""),
+                    title=str(getattr(update, "title", "") or ""),
+                    command=_extract_command(raw),
+                )
+            )
+
+    # 我們不宣告 fs / terminal 能力，agent 走自己的工具。留空實作避免協定層炸掉。
+    async def read_text_file(self, session_id, path, line=None, limit=None, **kwargs):
+        raise NotImplementedError("telebrain 不提供 client 端檔案讀取")
+
+    async def write_text_file(self, session_id, path, content, **kwargs):
+        raise NotImplementedError("telebrain 不提供 client 端檔案寫入")
+
+
+class AcpSession:
+    """一條 agent session，行程的生命週期綁在它身上。"""
+
+    def __init__(
+        self,
+        conn: Any,
+        session_id: str,
+        timeout: float,
+        stack: contextlib.AsyncExitStack,
+    ) -> None:
+        self._conn = conn
+        self.session_id = session_id
+        self._timeout = timeout
+        self._stack = stack
+
+    async def prompt(self, text: str) -> Finished:
+        result = await asyncio.wait_for(
+            self._conn.prompt(session_id=self.session_id, prompt=[text_block(text)]),
+            timeout=self._timeout,
+        )
+        return Finished(
+            stop_reason=str(getattr(result, "stop_reason", "") or "unknown"),
+            total_tokens=_extract_total_tokens(getattr(result, "usage", None)),
+        )
+
+    async def cancel(self) -> None:
+        with contextlib.suppress(Exception):
+            await self._conn.cancel(session_id=self.session_id)
+
+    async def close(self) -> None:
+        with contextlib.suppress(Exception):
+            await self._conn.close_session(session_id=self.session_id)
+        try:
+            await self._stack.aclose()
+        except RuntimeError as exc:
+            if "queue already closed" not in str(exc):
+                raise
+
+
+class AcpBackend:
+    """一個 backend 對應一種 agent CLI，每次 open_session 起一個新行程。"""
+
+    def __init__(
+        self,
+        command: str,
+        args: Sequence[str] = (),
+        *,
+        prompt_timeout: float = DEFAULT_PROMPT_TIMEOUT,
+    ) -> None:
+        self._command = _resolve_command(command)
+        self._args = list(args)
+        self._timeout = prompt_timeout
+        self._sessions: list[AcpSession] = []
+
+    async def open_session(
+        self,
+        *,
+        cwd: str,
+        mode: SessionMode,
+        on_event: EventHandler,
+        on_permission: PermissionHandler,
+        model: str | None = None,
+        effort: str | None = None,
+        mcp_servers: Sequence[McpServerRef] = (),
+    ) -> AgentSession:
+        client = _AcpClient(on_event, on_permission)
+        stack = contextlib.AsyncExitStack()
+        try:
+            conn, _proc = await stack.enter_async_context(
+                spawn_agent_process(client, self._command, *self._args)
+            )
+
+            await conn.initialize(
+                protocol_version=PROTOCOL_VERSION,
+                client_capabilities=ClientCapabilities(
+                    fs=FileSystemCapabilities(
+                        read_text_file=False, write_text_file=False
+                    ),
+                    terminal=False,
+                ),
+            )
+
+            session = await conn.new_session(
+                cwd=cwd,
+                mcp_servers=[_mcp_payload(m) for m in mcp_servers],
+            )
+
+            # 不能省，預設的 auto 會讓 agent 自己批准。
+            await conn.set_session_mode(
+                session_id=session.session_id, mode_id=_MODE_IDS[mode]
+            )
+
+            if model:
+                await _set_and_verify(conn, session.session_id, "model", model)
+            if effort:
+                await _set_and_verify(conn, session.session_id, "effort", effort)
+        except BaseException:
+            with contextlib.suppress(Exception):
+                await stack.aclose()
+            raise
+
+        live = AcpSession(conn, session.session_id, self._timeout, stack)
+        self._sessions.append(live)
+        return live
+
+    async def aclose(self) -> None:
+        for session in list(self._sessions):
+            with contextlib.suppress(Exception):
+                await session.close()
+        self._sessions.clear()
+
+
+async def _set_and_verify(conn: Any, session_id: str, config_id: str, value: str) -> None:
+    """設定並比對 currentValue。設定靜默失敗過，所以不能只看有沒有丟例外。"""
+    resp = await conn.set_config_option(
+        session_id=session_id, config_id=config_id, value=value
+    )
+    actual = _current_value(resp, config_id)
+    if actual != value:
+        raise RuntimeError(
+            f"agent 沒有套用 {config_id}={value!r}（目前是 {actual!r}）。"
+        )
+
+
+def _resolve_command(command: str) -> str:
+    if IS_WINDOWS and not command.lower().endswith((".exe", ".cmd", ".bat")):
+        return f"{command}.cmd"
+    return command
+
+
+def _mcp_payload(ref: McpServerRef) -> dict[str, Any]:
+    return {
+        "type": "http",
+        "name": ref.name,
+        "url": ref.url,
+        "headers": [{"name": "Authorization", "value": f"Bearer {ref.token}"}],
+    }
+
+
+def _pick_option(options: Sequence[Any], *, allow: bool) -> str | None:
+    """option_id 由 agent 每次產生，不能寫死。一律排除 `always` 類選項。"""
+    wanted = "allow_once" if allow else "reject_once"
+    for opt in options:
+        if str(getattr(opt, "kind", "")) == wanted:
+            return getattr(opt, "option_id", None)
+    prefix = "allow" if allow else "reject"
+    for opt in options:
+        kind = str(getattr(opt, "kind", ""))
+        if kind.startswith(prefix) and "always" not in kind:
+            return getattr(opt, "option_id", None)
+    return None
+
+
+def _extract_command(raw_input: Any) -> str | None:
+    if isinstance(raw_input, dict):
+        value = raw_input.get("command")
+        if isinstance(value, str):
+            return value
+    return None
+
+
+def _extract_text(update: Any) -> str:
+    content = getattr(update, "content", None)
+    for candidate in (getattr(content, "text", None), getattr(update, "text", None)):
+        if isinstance(candidate, str):
+            return candidate
+    return ""
+
+
+def _extract_total_tokens(usage: Any) -> int | None:
+    for name in ("total_tokens", "totalTokens"):
+        value = getattr(usage, name, None)
+        if isinstance(value, int):
+            return value
+    return None
+
+
+def _current_value(resp: Any, config_id: str) -> Any:
+    # 欄位名可能是 snake 或 camel。
+    for opt in getattr(resp, "config_options", None) or []:
+        if getattr(opt, "id", None) == config_id:
+            return getattr(opt, "current_value", None)
+    return None

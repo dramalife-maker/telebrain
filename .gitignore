@@ -1,0 +1,20 @@
+# Spectra
+.spectra/
+openspec/.vector-search.db*
+
+# Claude
+.claude/
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# telebrain
+config.yaml
+*.db
+*.db-wal
+*.db-shm
+bash.exe.stackdump

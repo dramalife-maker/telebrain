@@ -1,0 +1,237 @@
+# telebrain
+
+用聊天軟體當前端的個人 agent gateway。
+
+在 Telegram 上跟它說話，它幫你記待辦、排時間，需要動到程式碼時把工作派給
+Claude Code 之類的 agent CLI 去做。每個任務在群組裡開一個 topic，進度和結果
+都回報在那裡。時間到了它也會自己動。
+
+一個人用的東西，不是多租戶服務。
+
+## 它長什麼樣
+
+```
+              ┌──────────┐
+  Telegram ───┤   大腦   ├─── MCP ──┐
+              └──────────┘          │   todo / schedule / project / dispatch
+                                    │
+                              ┌─────▼─────┐
+   排程器 ────────────────────►   runs    │  ← 所有觸發都建一筆 run
+                              └─────┬─────┘
+                                    │
+                              ┌─────▼─────┐
+                              │  executor ├─── ACP ──► agent CLI（在你的 repo 裡幹活）
+                              └───────────┘
+```
+
+**大腦**本身就是一條常駐的 agent session，吃你現有的訂閱而不是另外付 API 錢。
+它的工作目錄是空的、除了 MCP 工具什麼都沒有——它只負責判斷你要什麼、然後派工。
+
+**工人**是每次派工新起的 agent 行程，在指定的 repo 裡工作。它手上沒有 telebrain
+的工具，不能派工也不能改待辦。
+
+**所有觸發都建一筆 run**，不管是你當場叫的還是排程觸發的，走的都是同一條路。
+
+## 需要準備什麼
+
+| | |
+|---|---|
+| Python | 3.11+ |
+| Node.js | 用來裝 agent CLI |
+| Claude Code | 已登入，訂閱還有額度 |
+| Telegram | 一個 bot、一個開了 Topics 的 supergroup |
+
+```bash
+npm i -g @agentclientprotocol/claude-agent-acp
+```
+
+## 安裝
+
+```bash
+git clone <this repo>
+cd telebrain
+
+python -m venv .venv
+.venv\Scripts\python -m pip install -e ".[dev]"     # Windows
+# .venv/bin/python -m pip install -e ".[dev]"       # macOS / Linux
+```
+
+## Telegram 這邊要做的事
+
+**1. 開一個 bot**
+
+跟 [@BotFather](https://t.me/BotFather) 說 `/newbot`，拿到 token。
+
+**2. 開一個群組並啟用 Topics**
+
+建立群組 → 升級成 supergroup → 群組設定裡把 **Topics** 打開。
+（私訊沒有 topic，所以部署形態一定是群組。）
+
+**3. 把 bot 加進去，給它管理員權限**
+
+必須勾到 **Manage Topics**，否則開不了任務 topic。
+
+**4. 查出 group_id**
+
+在群組裡隨便說一句話，然後：
+
+```bash
+curl https://api.telegram.org/bot<你的TOKEN>/getUpdates
+```
+
+在回應裡找 `"chat":{"id":-1001234567890,...}`。supergroup 的 id 是負數、`-100` 開頭。
+
+## 設定
+
+```bash
+cp config.example.yaml config.yaml
+```
+
+`config.yaml` 不進版控（裡面有 token）。要填的：
+
+```yaml
+database: ./telebrain.db
+
+chat:
+  token: "<BotFather 給的 token>"
+  allowed_chat_ids:      # 不在名單裡的訊息一律靜默丟棄
+    - -1001234567890
+  group_id: -1001234567890
+
+mcp:
+  host: 127.0.0.1
+  port: 8765
+  token: "<自己產一組隨機字串>"
+
+brain:
+  agent: claude-code
+  model: haiku           # 大腦只做判斷跟派工，用便宜的檔位就好
+  effort: low
+  session_reset_after_hours: 6
+
+scheduler:
+  poll_interval_seconds: 30
+  max_lateness_minutes: 30
+
+agents:
+  claude-code:
+    command: claude-agent-acp
+    good_at: "重構、跨檔案修改、寫測試、解釋既有程式碼"
+    enabled: true
+```
+
+`mcp.token` 隨便產一組：
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+設定寫錯會在啟動時就失敗，不會拖到半夜排程觸發才爆。
+
+## 註冊專案
+
+**agent 只碰得到註冊過的專案，沒註冊的路徑一律拒絕。**
+
+註冊專案等於授予檔案存取權，所以這件事**只能由你自己在指令列做**，沒有對應的
+MCP 工具，大腦叫不動。
+
+```bash
+.venv\Scripts\python -m telebrain project add web D:/repo/web --description "前端專案"
+```
+
+`web` 就是你之後在對話裡叫它的名字。預設是唯讀，確定行為沒問題再放開：
+
+```bash
+.venv\Scripts\python -m telebrain project writable web on
+```
+
+其他指令：
+
+```bash
+python -m telebrain project list
+python -m telebrain project add <name> <path> --writable    # 直接以可寫註冊
+python -m telebrain project writable <name> off
+python -m telebrain project remove <name>
+```
+
+路徑不存在、名字重複都會當場擋下並以非零狀態結束，不會留下半筆資料。
+
+## 啟動
+
+```bash
+.venv\Scripts\python -m telebrain --config config.yaml
+```
+
+MCP server 會被自動當成子行程帶起來，你不用另外開。（要單獨除錯的話：
+`python -m telebrain.mcp --config config.yaml`）
+
+起來之後群組裡會收到一則訊息，列出大腦用哪個模型、有哪些 agent 可以派工，
+以及上次有沒有沒跑完的工作。
+
+`Ctrl+C` 收工。
+
+## 怎麼用
+
+在群組主對話裡直接說話就好：
+
+- 「明天早上提醒我交報告」→ 建一個待辦加一個排程
+- 「幫我看一下 web 專案的 login 為什麼會 500」→ 開一個 topic 派工去查
+- 「每天早上九點跑一次 web 的測試」→ 建一個 cron 排程
+
+派工之後任務會在群組裡開一個新 topic，進度就地更新、結果另外發一則。
+任務進行中不要在那個 topic 裡插話——目前還不支援。
+
+## 權限模型
+
+只有一個授權旗標：`projects.writable`。能跑 shell 就能改檔（`sed -i` 就夠了），
+所以「唯讀但能跑指令」是個假的組合，不做這種區分。
+
+| | 讀 | 改檔 | 跑指令 |
+|---|---|---|---|
+| 沒註冊的路徑 | 拒絕 | 拒絕 | 拒絕 |
+| `writable: false` | 允許 | 拒絕 | 問你 |
+| `writable: true` | 允許 | 允許 | 允許 |
+| telebrain 自己的 repo | 允許 | 問你 | 問你 |
+
+**排程觸發時所有「問你」都直接變成拒絕。** 半夜沒有人可以回答，卡著等到天亮
+比直接放棄更糟。所以有風險的事要當場派工，不要交給排程。
+
+每個 run 的報告最後都會列出實際執行過的動作，包含被拒絕的那些。
+
+## 開發
+
+```bash
+.venv\Scripts\python -m pytest tests -q
+```
+
+模組邊界：
+
+| | |
+|---|---|
+| `config.py` | 所有可調的東西 |
+| `permissions.py` | 權限決策，純函式無 I/O |
+| `agents/base.py` | agent 的抽象介面 |
+| `agents/acp.py` | ACP 實作 |
+| `chat/base.py` | 聊天平台的抽象介面 |
+| `chat/telegram.py` | Telegram 實作 |
+| `projects.py` | 專案註冊，只有指令列碰得到 |
+| `mcp/tools.py` | 內建工具（方法的 docstring 就是送給模型的規格） |
+| `db/store.py` | telebrain 側：runs / messages |
+| `db/userdata.py` | MCP 側：todos / schedules / projects |
+
+要換聊天平台就新寫一個 `chat/` 下的 adapter，要接別的 agent 就新寫一個
+`agents/` 下的 backend，核心不用動。
+
+## 現況
+
+能跑的：大腦對話、派工、執行、權限判斷、排程、結果回報。
+
+**整套還沒有在真實環境從頭跑到尾過。** 目前的驗證是 144 個單元測試，加上兩支
+針對 ACP 與 MCP 的整合 spike（agent 確實看得到工具、確實叫得動、DB 確實有資料）。
+第一次啟動大概還會撞到東西。
+
+已知還沒做的：
+
+- 任務進行中沒辦法插話（`runs.waiting_input` 這個狀態還沒實作）
+- 長輸出只做截斷，沒有摘要（完整內容留在 `runs.output`）
+- 常駐的大腦 session 靠 `session_reset_after_hours` 定期重開，不是真的記憶管理
