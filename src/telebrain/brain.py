@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from typing import Mapping
 
@@ -27,6 +28,8 @@ from .chat.base import ChatAdapter, IncomingMessage
 from .config import AgentConfig, BrainConfig
 from .db.store import Store
 from .mcp.tools import TOOL_NAMES, qualified_name
+
+log = logging.getLogger(__name__)
 
 REPLY_EDIT_INTERVAL = 2.0
 
@@ -95,9 +98,11 @@ class Brain:
                 await session.prompt(msg.text)
                 reply = self._text() or "（沒有回應）"
             except asyncio.TimeoutError:
+                log.warning("大腦逾時，取消這一輪")
                 await session.cancel()
                 reply = "大腦逾時了。可能是卡在等某個回應——這一輪先放棄。"
             except Exception as exc:  # noqa: BLE001
+                log.exception("大腦這一輪出錯")
                 reply = f"大腦出錯：{exc!r}"
             finally:
                 self._on_event = None
@@ -138,6 +143,7 @@ class Brain:
                 mcp_servers=[self._mcp],
             )
             self._opened_at = time.monotonic()
+            log.info("大腦開了新 session %s", self._session.session_id)
             await self._session.prompt(_briefing(self._catalog))
             self._chunks = []
         return self._session
@@ -153,7 +159,12 @@ class Brain:
         判斷靠 title 而不是 kind——MCP 工具的 kind 一律是 'other'。
         """
         if ask.title in _ALLOWED_TITLES:
+            log.debug("大腦呼叫 %s", ask.title)
             return True
+        log.warning(
+            "大腦越權被拒：kind=%s title=%s command=%s",
+            ask.kind, ask.title, ask.command,
+        )
         self._store.add_message(
             thread_id=None,
             role="tool",

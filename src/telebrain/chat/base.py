@@ -51,8 +51,11 @@ class ChatAdapter(Protocol):
         """斷線收工。"""
         ...
 
-    async def listen(self) -> AsyncIterator[IncomingMessage]:
-        """持續吐出收到的訊息。白名單過濾由 adapter 負責（D9）。"""
+    def listen(self) -> AsyncIterator[IncomingMessage]:
+        """持續吐出收到的訊息。白名單過濾由 adapter 負責（D9）。
+
+        實作是 async generator，所以這裡不加 async——加了型別就對不上。
+        """
         ...
 
     async def send(

@@ -168,7 +168,29 @@ MCP server 會被自動當成子行程帶起來，你不用另外開。（要單
 起來之後群組裡會收到一則訊息，列出大腦用哪個模型、有哪些 agent 可以派工，
 以及上次有沒有沒跑完的工作。
 
-`Ctrl+C` 收工。
+`Ctrl+C` 收工。加 `-v` 會輸出 DEBUG 等級的日誌（含每則收到的訊息）：
+
+```bash
+.venv\Scripts\python -m telebrain --config config.yaml -v
+```
+
+## bot 不回話怎麼辦
+
+它**收不到**你的訊息時是靜默的，所以先看日誌。如果看到這行，是白名單設定錯了：
+
+```
+WARNING telebrain.chat.telegram 丟棄來自 chat -100xxx 的訊息：不在 allowed_chat_ids [...] 裡
+```
+
+把 `allowed_chat_ids` 改成日誌裡那個 chat id 即可。
+
+**什麼都沒印出來**的話，代表訊息根本沒送到 bot，通常是 Telegram 的 **Group Privacy**。
+它預設開啟，開啟時 bot 在群組裡只收得到 `/` 開頭的、@ 提及它的、以及回覆它的訊息。
+
+BotFather → `/mybots` → 選 bot → Bot Settings → Group Privacy → **Turn off**，
+然後**把 bot 踢出群組再重新加回去**，不然不生效。
+
+要快速確認是不是這個原因，直接發一則 `@你的botname 嗨`——如果這樣它就回了，就是它。
 
 ## 怎麼用
 

@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import sqlite3
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -21,6 +22,8 @@ from .chat.base import ChatAdapter
 from .config import SchedulerConfig
 from .db.store import Store
 from .schedules import SQLITE_FORMAT, BadSchedule, next_after, parse_sqlite
+
+log = logging.getLogger(__name__)
 
 
 class Scheduler:
@@ -42,6 +45,7 @@ class Scheduler:
             try:
                 await self.tick()
             except Exception as exc:  # noqa: BLE001
+                log.exception("排程器這一輪失敗")
                 self._store.add_message(
                     thread_id=None, role="tool", content=f"[排程器錯誤] {exc!r}"
                 )
@@ -59,6 +63,9 @@ class Scheduler:
 
     async def _fire(self, row: sqlite3.Row, now: datetime) -> None:
         due_at = row["next_run_at"]
+        log.info(
+            "排程 #%s 觸發：%s 原定 %s UTC", row["id"], row["action_type"], due_at
+        )
 
         if not self._advance(row, now):
             return
@@ -91,6 +98,7 @@ class Scheduler:
                 row["trigger_type"], row["trigger_spec"], row["timezone"], now
             )
         except BadSchedule as exc:
+            log.warning("排程 #%s 規格壞掉，停用：%s", schedule_id, exc)
             self._store.disable_schedule(schedule_id)
             self._store.add_message(
                 thread_id=None,

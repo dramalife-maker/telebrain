@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from typing import AsyncIterator, Sequence
 
@@ -21,6 +22,8 @@ from telegram.ext import (
 from .base import Choice, IncomingMessage
 
 TELEGRAM_MESSAGE_LIMIT = 4096
+
+log = logging.getLogger(__name__)
 
 
 class TelegramAdapter:
@@ -41,12 +44,19 @@ class TelegramAdapter:
     async def start(self) -> None:
         await self._app.initialize()
         await self._app.start()
-        await self._app.updater.start_polling()
+        updater = self._app.updater
+        if updater is None:
+            raise RuntimeError("Application 沒有 updater，無法輪詢")
+        await updater.start_polling()
+        log.info("Telegram 開始輪詢，白名單 chat id：%s", sorted(self._allowed))
 
     async def stop(self) -> None:
-        await self._app.updater.stop()
+        updater = self._app.updater
+        if updater is not None:
+            await updater.stop()
         await self._app.stop()
         await self._app.shutdown()
+        log.info("Telegram 已斷線")
 
     # ---- 收 ----
 
@@ -55,9 +65,20 @@ class TelegramAdapter:
         chat = update.effective_chat
         if msg is None or chat is None:
             return
-        # D9：不在白名單一律靜默丟棄，不回錯誤訊息。
+        # D9：不在白名單就不回任何訊息。只寫本機 log，對方拿不到回饋。
         if chat.id not in self._allowed:
+            log.warning(
+                "丟棄來自 chat %s 的訊息：不在 allowed_chat_ids %s 裡",
+                chat.id,
+                sorted(self._allowed),
+            )
             return
+        log.debug(
+            "收到訊息 chat=%s thread=%s：%s",
+            chat.id,
+            msg.message_thread_id,
+            (msg.text or "")[:80],
+        )
         await self._inbox.put(
             IncomingMessage(
                 conversation_id=str(chat.id),

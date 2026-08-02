@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import logging
 import subprocess
 import sys
 from pathlib import Path
@@ -27,10 +28,12 @@ from .config import Config, load
 from .db.store import Store
 from .executor import Executor
 from .mcp.tools import MCP_SERVER_NAME
-from . import projects
+from . import logs, projects
 from .scheduler import Scheduler
 
 MCP_STARTUP_TIMEOUT = 30.0
+
+log = logging.getLogger("telebrain")
 
 
 def _detect_self_repo() -> Path:
@@ -91,10 +94,12 @@ async def _wait_for_mcp(
             )
 
 
-def _spawn_mcp(config_path: Path) -> subprocess.Popen:
-    return subprocess.Popen(
-        [sys.executable, "-m", "telebrain.mcp", "--config", str(config_path)]
-    )
+def _spawn_mcp(config_path: Path, verbose: bool) -> subprocess.Popen:
+    # 子行程沿用父行程的 stderr，日誌會混在同一條輸出上。
+    cmd = [sys.executable, "-m", "telebrain.mcp", "--config", str(config_path)]
+    if verbose:
+        cmd.append("--verbose")
+    return subprocess.Popen(cmd)
 
 
 def _build_backends(config: Config) -> dict[str, AgentBackend]:
@@ -105,9 +110,10 @@ def _build_backends(config: Config) -> dict[str, AgentBackend]:
 
 
 class App:
-    def __init__(self, config: Config, config_path: Path) -> None:
+    def __init__(self, config: Config, config_path: Path, verbose: bool = False) -> None:
         self._config = config
         self._config_path = config_path
+        self._verbose = verbose
         self._group_id = str(config.chat.group_id)
 
         self._store = Store(config.database)
@@ -136,9 +142,14 @@ class App:
 
     async def _start(self) -> None:
         interrupted = self._store.reset_interrupted()
+        if interrupted:
+            log.info("上次沒跑完的 run 標成中斷：%s", interrupted)
 
-        self._mcp_proc = _spawn_mcp(self._config_path)
+        log.info("啟動 MCP server 子行程 → %s", self._config.mcp.url)
+        proc = _spawn_mcp(self._config_path, self._verbose)
+        self._mcp_proc = proc
         await _wait_for_mcp(self._config.mcp.url, self._config.mcp.token)
+        log.info("MCP server 就緒（pid %s）", proc.pid)
 
         mcp = McpServerRef(
             # 名稱要跟 server 端一致，大腦的權限白名單靠它比對。
@@ -173,6 +184,13 @@ class App:
             config=self._config.scheduler,
         )
 
+        log.info(
+            "大腦 %s（model=%s）· 可派工 %s · 群組 %s",
+            brain_agent,
+            self._config.brain.model or "預設",
+            sorted(self._config.enabled_agents()),
+            self._group_id,
+        )
         await self._chat.send(self._group_id, _hello(self._config, interrupted))
 
     async def _listen(self) -> None:
@@ -182,6 +200,7 @@ class App:
             try:
                 await self._route(msg)
             except Exception as exc:  # noqa: BLE001
+                log.exception("處理訊息失敗 chat=%s", msg.conversation_id)
                 with contextlib.suppress(Exception):
                     await self._chat.send(
                         msg.conversation_id,
@@ -195,6 +214,7 @@ class App:
             run_id = self._store.active_run_in_thread(msg.thread_id)
             if run_id is not None:
                 # 執行中插話（runs 的 waiting_input 狀態）還沒實作。
+                log.debug("thread %s 屬於 run #%s，不轉給大腦", msg.thread_id, run_id)
                 await self._chat.send(
                     msg.conversation_id,
                     f"這裡是 run #{run_id} 的工作區，目前不接受插話。"
@@ -205,6 +225,7 @@ class App:
         await self._brain.handle(msg)
 
     async def _shutdown(self) -> None:
+        log.info("收工中…")
         # 每一步都可能失敗，但後面的還是要跑完，尤其是收掉 MCP 子行程。
         if self._brain is not None:
             with contextlib.suppress(Exception):
@@ -255,6 +276,10 @@ def _build_parser() -> argparse.ArgumentParser:
     common.add_argument(
         "--config", type=Path, default=argparse.SUPPRESS,
         help=f"設定檔路徑（預設 {DEFAULT_CONFIG}）",
+    )
+    common.add_argument(
+        "-v", "--verbose", action="store_true", default=argparse.SUPPRESS,
+        help="輸出 DEBUG 等級的日誌",
     )
 
     parser = argparse.ArgumentParser(prog="telebrain", parents=[common])
@@ -312,6 +337,7 @@ def _run_project_command(args: argparse.Namespace, config_path: Path) -> None:
 def main(argv: list[str] | None = None) -> None:
     args = _build_parser().parse_args(argv)
     config_path = getattr(args, "config", DEFAULT_CONFIG)
+    logs.setup(getattr(args, "verbose", False))
 
     if args.command == "project":
         try:
@@ -321,7 +347,7 @@ def main(argv: list[str] | None = None) -> None:
         return
 
     config = load(config_path)
-    app = App(config, config_path.resolve())
+    app = App(config, config_path.resolve(), verbose=getattr(args, "verbose", False))
     try:
         asyncio.run(app.run())
     except KeyboardInterrupt:

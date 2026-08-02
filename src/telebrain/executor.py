@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import time
 from pathlib import Path
 
@@ -24,6 +25,8 @@ from .agents.base import (
 from .chat.base import ChatAdapter, Choice
 from .db.store import Project, Run, Store
 from .permissions import Action, Context, Decision, Trigger, decide
+
+log = logging.getLogger(__name__)
 
 POLL_INTERVAL = 2.0
 STATUS_EDIT_INTERVAL = 3.0
@@ -68,6 +71,7 @@ class Executor:
             try:
                 await self._execute(run)
             except Exception as exc:  # noqa: BLE001
+                log.exception("run #%s 未預期地失敗", run.id)
                 self._store.finish_run(run.id, status="failed", error=repr(exc))
                 with contextlib.suppress(Exception):
                     await self._chat.send(
@@ -107,6 +111,14 @@ class Executor:
 
         is_self = self._is_self(project)
         trigger = Trigger.CHAT if run.interactive else Trigger.SCHEDULE
+        log.info(
+            "run #%s 開始：agent=%s 專案=%s(%s) 觸發=%s",
+            run.id,
+            agent_name,
+            project.name if project else "無",
+            "可寫" if project and project.writable else "唯讀",
+            trigger.value,
+        )
         audit: list[str] = []
         transcript: list[str] = []
         last_edit = 0.0
@@ -145,6 +157,10 @@ class Executor:
                 )
             )
             detail = ask.command or ask.title or ask.kind
+            log.info(
+                "run #%s 權限：%s %s → %s",
+                run.id, action.value, detail[:120], decision.value,
+            )
             if decision is Decision.ALLOW:
                 audit.append(f"[允許] {detail}")
                 return True
@@ -184,6 +200,10 @@ class Executor:
 
         body = "".join(transcript).strip() or "（agent 沒有輸出文字）"
         report = _compose_report(run.id, status, body, audit)
+        log.info(
+            "run #%s 結束：%s stop_reason=%s tokens=%s",
+            run.id, status, result.stop_reason, result.total_tokens,
+        )
 
         self._store.finish_run(
             run.id,

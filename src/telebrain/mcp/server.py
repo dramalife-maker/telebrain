@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import secrets
 from typing import Any, Callable
 
@@ -17,9 +18,12 @@ import uvicorn
 # SDK 2.0 把 1.x 的 FastMCP 改名成 MCPServer，換了 import 路徑但 API 一樣。
 from mcp.server.mcpserver import MCPServer
 
+from .. import logs
 from ..config import Config, load
 from ..db.userdata import UserDataStore
 from .tools import MCP_SERVER_NAME, TOOL_NAMES, Tools
+
+log = logging.getLogger("telebrain.mcp")
 
 
 def build_mcp(tools: Tools) -> MCPServer:
@@ -49,10 +53,12 @@ class BearerAuth:
         headers = {k.lower(): v for k, v in scope.get("headers") or []}
 
         if b"origin" in headers:
+            log.warning("擋下帶 Origin 的請求：%s", headers.get(b"origin"))
             await _deny(send, 403, "不接受帶 Origin 的請求")
             return
 
         if not secrets.compare_digest(headers.get(b"authorization", b""), self._expected):
+            log.warning("擋下沒有正確 token 的請求：%s", scope.get("path"))
             await _deny(send, 401, "unauthorized")
             return
 
@@ -87,9 +93,12 @@ def build_app(config: Config) -> Any:
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="telebrain-mcp")
     parser.add_argument("--config", default="config.yaml")
+    parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
 
+    logs.setup(args.verbose)
     config = load(args.config)
+    log.info("MCP server 監聽 %s，工具：%s", config.mcp.url, list(TOOL_NAMES))
     uvicorn.run(
         build_app(config),
         host=config.mcp.host,
