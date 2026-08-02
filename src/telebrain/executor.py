@@ -32,8 +32,8 @@ POLL_INTERVAL = 2.0
 STATUS_EDIT_INTERVAL = 3.0
 """狀態訊息的最小更新間隔，避免撞 Telegram rate limit。"""
 
-TOPIC_TASK_CHARS = 15
-"""topic 名稱裡任務描述的字數上限。前面還會加上 `#編號 · `。"""
+TOPIC_TASK_CHARS = 10
+"""topic 名稱裡任務描述的字數上限。前面還會加上 `#編號-專案 · `。"""
 
 # ToolCall 的 kind → 動作分類。認不得的一律當 WRITE。
 _ACTION_BY_KIND = {
@@ -102,7 +102,8 @@ class Executor:
 
         # 接續的 run 帶著既有的 topic，不再開新的。
         thread_id = run.message_thread_id or await self._chat.open_thread(
-            self._group_id, _topic_title(run.id, task)
+            self._group_id,
+            _topic_title(run.id, project.name if project else None, task),
         )
         status_id = await self._chat.send(
             self._group_id,
@@ -255,13 +256,17 @@ class Executor:
             return False
 
 
-def _topic_title(run_id: int, task: str) -> str:
-    """topic 名稱。只取任務的第一行——多行的話換行會跑進標題裡。"""
+def _topic_title(run_id: int, project_name: str | None, task: str) -> str:
+    """topic 名稱：`#編號-專案 · 任務`。
+
+    只取任務的第一行——多行的話換行會跑進標題裡。
+    """
+    prefix = f"#{run_id}-{project_name}" if project_name else f"#{run_id}"
     lines = [line for line in task.strip().splitlines() if line.strip()]
     head = lines[0].strip() if lines else ""
     if len(head) > TOPIC_TASK_CHARS:
         head = head[: TOPIC_TASK_CHARS - 1] + "…"
-    return f"#{run_id} · {head}" if head else f"#{run_id}"
+    return f"{prefix} · {head}" if head else prefix
 
 
 def _header(run_id: int, agent_name: str, reads: int) -> str:

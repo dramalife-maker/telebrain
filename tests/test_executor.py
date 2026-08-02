@@ -98,36 +98,41 @@ class TestTranscriptFilter:
 
 
 class TestTopicTitle:
-    """topic 名稱在手機上是一行清單，太長會被截掉看不出是哪個任務。"""
+    """topic 名稱在手機上是一行清單，太長會被截掉反而看不出是哪個任務。"""
 
-    def test_短的原樣帶上編號(self):
+    def test_帶編號與專案(self):
         from telebrain.executor import _topic_title
 
-        assert _topic_title(3, "修 login bug") == "#3 · 修 login bug"
+        assert _topic_title(3, "web", "修 bug") == "#3-web · 修 bug"
 
     def test_超過上限就截斷並標示(self):
         from telebrain.executor import TOPIC_TASK_CHARS, _topic_title
 
-        title = _topic_title(3, "請幫我找出 nats publish 的所有生產者邏輯並整理")
-        assert title.startswith("#3 · ")
+        title = _topic_title(3, "web", "請幫我找出 nats publish 的生產者邏輯")
+        assert title.startswith("#3-web · ")
         assert title.endswith("…")
-        assert len(title.removeprefix("#3 · ")) == TOPIC_TASK_CHARS
+        assert len(title.removeprefix("#3-web · ")) == TOPIC_TASK_CHARS
+
+    def test_沒有專案時只留編號(self):
+        from telebrain.executor import _topic_title
+
+        assert _topic_title(3, None, "修 bug") == "#3 · 修 bug"
 
     def test_多行任務只取第一行(self):
         """換行跑進標題會讓 topic 名稱在 Telegram 上壞掉。"""
         from telebrain.executor import _topic_title
 
-        assert "\n" not in _topic_title(3, "修 bug\n細節：\n- a\n- b")
+        assert "\n" not in _topic_title(3, "web", "修 bug\n細節：\n- a\n- b")
 
     def test_開頭空行不會變成空標題(self):
         from telebrain.executor import _topic_title
 
-        assert _topic_title(3, "\n\n  修 login bug") == "#3 · 修 login bug"
+        assert _topic_title(3, "web", "\n\n  修 bug") == "#3-web · 修 bug"
 
-    def test_空任務也還是有編號(self):
+    def test_空任務也還是有編號與專案(self):
         from telebrain.executor import _topic_title
 
-        assert _topic_title(7, "   ") == "#7"
+        assert _topic_title(7, "web", "   ") == "#7-web"
 
 
 class TestReport:
