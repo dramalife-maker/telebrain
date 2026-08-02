@@ -168,7 +168,8 @@ class Brain:
         判斷靠 title 而不是 kind——MCP 工具的 kind 一律是 'other'。
         """
         if ask.title in _ALLOWED_TITLES:
-            log.debug("大腦呼叫 %s", ask.title)
+            # INFO 而不是 DEBUG：大腦到底做了什麼是平常就該看得到的事。
+            log.info("大腦呼叫 %s", ask.title)
             return True
         log.warning(
             "大腦越權被拒：kind=%s title=%s command=%s",

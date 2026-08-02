@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import functools
 import logging
 import secrets
 from typing import Any, Callable
@@ -30,8 +31,37 @@ def build_mcp(tools: Tools) -> MCPServer:
     """名稱取自方法名、說明取自 docstring、參數 schema 取自 type hints。"""
     mcp = MCPServer(MCP_SERVER_NAME)
     for name in TOOL_NAMES:
-        mcp.tool()(getattr(tools, name))
+        mcp.tool()(_logged(getattr(tools, name)))
     return mcp
+
+
+def _logged(method: Callable) -> Callable:
+    """記錄每次工具呼叫與回傳。
+
+    大腦有沒有真的呼叫工具、拿到什麼答案，從 telebrain 這一側完全看不到——
+    那些都發生在 agent 行程裡。這裡是唯一看得見的地方。
+
+    functools.wraps 會設 __wrapped__，inspect.signature 跟著它走，
+    所以 MCP 產生出來的 schema 跟沒包裝時一樣。
+    """
+
+    @functools.wraps(method)
+    def wrapper(*args, **kwargs):
+        log.info("← %s(%s)", method.__name__, _brief(kwargs or args))
+        try:
+            result = method(*args, **kwargs)
+        except Exception:
+            log.exception("→ %s 丟出例外", method.__name__)
+            raise
+        log.info("→ %s", _brief(result))
+        return result
+
+    return wrapper
+
+
+def _brief(value: Any, limit: int = 200) -> str:
+    text = str(value).replace("\n", " ")
+    return text if len(text) <= limit else text[:limit] + "…"
 
 
 class BearerAuth:

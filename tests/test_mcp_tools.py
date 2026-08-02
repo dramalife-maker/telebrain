@@ -55,6 +55,25 @@ class TestToolSurface:
         ]
         assert writers == []
 
+    async def test_記錄用的包裝不會弄壞工具_schema(self):
+        """build_mcp 會把每個方法包一層 logging。
+
+        schema 是從 signature 推出來的，包裝沒處理好的話會變成 (*args, **kwargs)，
+        模型就完全不知道該傳什麼——而且是安靜地壞掉。
+        """
+        from telebrain.mcp.server import build_mcp
+
+        stub = Tools(store=None, group_id=GROUP, agent_names=[])
+        tools_by_name = {t.name: t for t in await build_mcp(stub).list_tools()}
+
+        dispatch = tools_by_name["dispatch"]
+        assert set(dispatch.input_schema.get("required") or []) == {"task", "project"}
+        assert "agent" in dispatch.input_schema["properties"]
+        assert "不會等 agent 做完" in (dispatch.description or "")
+
+        propose = tools_by_name["project_propose"].input_schema
+        assert "writable" not in propose["properties"]
+
     async def test_註冊到_mcp_的工具就是預期的那幾個(self):
         from telebrain.mcp.server import build_mcp
 
