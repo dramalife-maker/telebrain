@@ -18,6 +18,9 @@ class ChatConfig(_Strict):
     platform: Literal["telegram"] = "telegram"
     token: str
     allowed_chat_ids: list[int] = Field(min_length=1)
+    # 兩層都必填。空清單當成「誰都可以」是最不該有的預設值——
+    # 群組裡任何一個人都能派工，等於能在可寫專案裡跑任意指令。
+    allowed_user_ids: list[int] = Field(min_length=1)
     group_id: int
 
 

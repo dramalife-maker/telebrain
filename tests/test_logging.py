@@ -14,14 +14,15 @@ from telebrain.chat.telegram import TelegramAdapter
 
 FAKE_TOKEN = "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 GROUP = -1001234567890
+USER = 42
 
 
 class FakeMessage:
-    def __init__(self, text: str, thread_id: int | None) -> None:
+    def __init__(self, text: str, thread_id: int | None, user_id: int | None) -> None:
         self.message_id = 1
         self.text = text
         self.message_thread_id = thread_id
-        self.from_user = None
+        self.from_user = None if user_id is None else FakeChat(user_id)
         self.reply_to_message = None
 
 
@@ -31,24 +32,45 @@ class FakeChat:
 
 
 class FakeUpdate:
-    def __init__(self, chat_id: int, text: str, thread_id: int | None = None) -> None:
+    def __init__(
+        self,
+        chat_id: int,
+        text: str,
+        thread_id: int | None = None,
+        user_id: int | None = USER,
+    ) -> None:
         self.effective_chat = FakeChat(chat_id)
-        self.effective_message = FakeMessage(text, thread_id)
+        self.effective_message = FakeMessage(text, thread_id, user_id)
 
 
 @pytest.fixture
 def adapter():
-    return TelegramAdapter(FAKE_TOKEN, [GROUP])
+    return TelegramAdapter(FAKE_TOKEN, [GROUP], [USER])
 
 
 class TestWhitelistLogging:
-    async def test_丟棄時要留下夠查的線索(self, adapter, caplog):
+    async def test_chat_被擋時要留下夠查的線索(self, adapter, caplog):
         with caplog.at_level(logging.WARNING):
             await adapter._on_message(FakeUpdate(-999, "嗨"), None)
 
         text = caplog.text
         assert "-999" in text, "要講是哪個 chat id 被擋"
         assert str(GROUP) in text, "要講白名單目前是什麼，才比對得出來"
+
+    async def test_user_被擋時要印出那個人的_id(self, adapter, caplog):
+        """使用者第一次設定時就是靠這一行知道自己的 user id。"""
+        with caplog.at_level(logging.WARNING):
+            await adapter._on_message(FakeUpdate(GROUP, "嗨", user_id=999), None)
+
+        text = caplog.text
+        assert "999" in text
+        assert "allowed_user_ids" in text
+        assert adapter._inbox.empty()
+
+    async def test_匿名或頻道訊息一律擋下(self, adapter):
+        """from_user 是 None 時認不出是誰，一律當成不在名單裡。"""
+        await adapter._on_message(FakeUpdate(GROUP, "嗨", user_id=None), None)
+        assert adapter._inbox.empty()
 
     async def test_丟棄的訊息不會進到收件匣(self, adapter):
         await adapter._on_message(FakeUpdate(-999, "嗨"), None)

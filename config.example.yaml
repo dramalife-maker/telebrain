@@ -6,10 +6,15 @@ database: ./telebrain.db
 chat:
   platform: telegram
   token: "<BotFather 給的 token>"
-  # 白名單，不在名單裡的訊息一律靜默丟棄（D9）。
+  # 兩層白名單，不符的訊息一律靜默丟棄（D9）。
   # 群組訊息的 chat id 就是 group_id，所以這裡要放同一個號碼。
   allowed_chat_ids:
     - -1001234567890
+  # 群組是共用空間，所以還要指定「誰」可以用。不填自己的 user id 的話，
+  # 群組裡任何人都能派工——那等於能在可寫專案裡跑任意指令。
+  # 不知道自己的 id：先隨便填一個數字，啟動後講一句話，日誌會印出來。
+  allowed_user_ids:
+    - 123456789
   # 任務會在這個 supergroup 裡開 topic。bot 要有 can_manage_topics 權限（D22）。
   group_id: -1001234567890
 

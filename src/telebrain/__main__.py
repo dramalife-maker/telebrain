@@ -119,7 +119,9 @@ class App:
 
         self._store = Store(config.database)
         self._chat: ChatAdapter = TelegramAdapter(
-            config.chat.token, config.chat.allowed_chat_ids
+            config.chat.token,
+            config.chat.allowed_chat_ids,
+            config.chat.allowed_user_ids,
         )
         self._backends = _build_backends(config)
         self._mcp_proc: subprocess.Popen | None = None

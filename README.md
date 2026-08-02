@@ -80,6 +80,13 @@ curl https://api.telegram.org/bot<你的TOKEN>/getUpdates
 ```
 
 在回應裡找 `"chat":{"id":-1001234567890,...}`。supergroup 的 id 是負數、`-100` 開頭。
+同一段回應裡的 `"from":{"id":123456789,...}` 就是你的 user id，`allowed_user_ids` 要填它。
+
+也可以先隨便填一個數字，啟動之後在群組裡講一句話，日誌會印出被擋下來的 id：
+
+```
+WARNING telebrain.chat.telegram 丟棄來自 user 123456789（chat -100...）的訊息：不在 allowed_user_ids [0] 裡
+```
 
 ## 設定
 
@@ -94,8 +101,10 @@ database: ./telebrain.db
 
 chat:
   token: "<BotFather 給的 token>"
-  allowed_chat_ids:      # 不在名單裡的訊息一律靜默丟棄
+  allowed_chat_ids:      # 哪些聊天室，不符的訊息一律靜默丟棄
     - -1001234567890
+  allowed_user_ids:      # 哪些人。群組是共用空間，過了聊天室不代表這個人可以用
+    - 123456789
   group_id: -1001234567890
 
 mcp:
@@ -201,13 +210,14 @@ MCP server 會被自動當成子行程帶起來，你不用另外開。（要單
 
 ## bot 不回話怎麼辦
 
-它**收不到**你的訊息時是靜默的，所以先看日誌。如果看到這行，是白名單設定錯了：
+它**收不到**你的訊息時是靜默的，所以先看日誌。兩層白名單各有一行：
 
 ```
-WARNING telebrain.chat.telegram 丟棄來自 chat -100xxx 的訊息：不在 allowed_chat_ids [...] 裡
+WARNING ... 丟棄來自 chat -100xxx 的訊息：不在 allowed_chat_ids [...] 裡
+WARNING ... 丟棄來自 user 123456789（chat -100xxx）的訊息：不在 allowed_user_ids [...] 裡
 ```
 
-把 `allowed_chat_ids` 改成日誌裡那個 chat id 即可。
+把設定改成日誌裡那個 id 即可。
 
 **什麼都沒印出來**的話，代表訊息根本沒送到 bot，通常是 Telegram 的 **Group Privacy**。
 它預設開啟，開啟時 bot 在群組裡只收得到 `/` 開頭的、@ 提及它的、以及回覆它的訊息。

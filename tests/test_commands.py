@@ -171,10 +171,10 @@ class TestWhitelistBlocksCommands:
         from telebrain.chat.telegram import TelegramAdapter
 
         return TelegramAdapter(
-            "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", [-100]
+            "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", [-100], [42]
         )
 
-    def update(self, chat_id: int, text: str):
+    def update(self, chat_id: int, text: str, user_id: int = 42):
         from types import SimpleNamespace
 
         return SimpleNamespace(
@@ -183,7 +183,7 @@ class TestWhitelistBlocksCommands:
                 message_id=1,
                 text=text,
                 message_thread_id=None,
-                from_user=None,
+                from_user=SimpleNamespace(id=user_id),
                 reply_to_message=None,
             ),
         )
@@ -205,6 +205,19 @@ class TestWhitelistBlocksCommands:
     async def test_名單內的才進得來(self, adapter):
         await adapter._on_message(self.update(-100, "/project list"), None)
         assert not adapter._inbox.empty()
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "/project add evil C:/ --writable",
+            "/project writable web on",
+            "/help",
+        ],
+    )
+    async def test_群組裡的其他人也擋掉(self, adapter, text):
+        """聊天室過了不代表這個人可以用——群組是共用空間。"""
+        await adapter._on_message(self.update(-100, text, user_id=999), None)
+        assert adapter._inbox.empty(), f"{text} 沒有被擋下來"
 
     async def test_名單外的惡意指令動不到_db(self, adapter, tmp_path):
         """把整條路串起來看：inbox 是唯一的通道，空的就代表 App 拿不到這則訊息。"""

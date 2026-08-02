@@ -29,8 +29,14 @@ log = logging.getLogger(__name__)
 class TelegramAdapter:
     max_message_length = TELEGRAM_MESSAGE_LIMIT
 
-    def __init__(self, token: str, allowed_chat_ids: Sequence[int]) -> None:
+    def __init__(
+        self,
+        token: str,
+        allowed_chat_ids: Sequence[int],
+        allowed_user_ids: Sequence[int],
+    ) -> None:
         self._allowed = set(allowed_chat_ids)
+        self._allowed_users = set(allowed_user_ids)
         self._app = ApplicationBuilder().token(token).build()
         self._inbox: asyncio.Queue[IncomingMessage] = asyncio.Queue()
         # ask() 在這裡等使用者按按鈕，key 是自己產的問題 id。
@@ -49,7 +55,11 @@ class TelegramAdapter:
         if updater is None:
             raise RuntimeError("Application 沒有 updater，無法輪詢")
         await updater.start_polling()
-        log.info("Telegram 開始輪詢，白名單 chat id：%s", sorted(self._allowed))
+        log.info(
+            "Telegram 開始輪詢，白名單 chat=%s user=%s",
+            sorted(self._allowed),
+            sorted(self._allowed_users),
+        )
 
     async def stop(self) -> None:
         updater = self._app.updater
@@ -74,6 +84,19 @@ class TelegramAdapter:
                 sorted(self._allowed),
             )
             return
+
+        # 群組是共用空間，聊天室過了不代表這個人可以用。
+        # from_user 為 None 的情況（頻道貼文、匿名管理員）一律當成不認得。
+        sender = msg.from_user.id if msg.from_user else None
+        if sender not in self._allowed_users:
+            log.warning(
+                "丟棄來自 user %s（chat %s）的訊息：不在 allowed_user_ids %s 裡",
+                sender,
+                chat.id,
+                sorted(self._allowed_users),
+            )
+            return
+
         log.debug(
             "收到訊息 chat=%s thread=%s：%s",
             chat.id,

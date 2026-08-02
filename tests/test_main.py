@@ -28,7 +28,12 @@ def make_config(tmp_path) -> Config:
     return Config.model_validate(
         {
             "database": str(tmp_path / "t.db"),
-            "chat": {"token": "x", "allowed_chat_ids": [1], "group_id": -100},
+            "chat": {
+                "token": "x",
+                "allowed_chat_ids": [-100],
+                "allowed_user_ids": [42],
+                "group_id": -100,
+            },
             "mcp": {"host": "127.0.0.1", "port": PORT, "token": TOKEN},
             "brain": {"agent": "claude-code", "model": "haiku"},
             "agents": {

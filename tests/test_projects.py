@@ -125,7 +125,8 @@ class TestCli:
             "database: "
             + str(tmp_path / "t.db").replace("\\", "/")
             + "\n"
-            "chat: {token: x, allowed_chat_ids: [-100], group_id: -100}\n"
+            "chat: {token: x, allowed_chat_ids: [-100],"
+            " allowed_user_ids: [42], group_id: -100}\n"
             "mcp: {token: y}\n"
             "brain: {agent: claude-code}\n"
             "agents: {claude-code: {command: claude-agent-acp}}\n",
