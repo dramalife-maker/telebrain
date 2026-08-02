@@ -32,15 +32,28 @@ def tools(store):
 class TestToolSurface:
     """哪些工具存在是安全決策，不是實作細節。"""
 
-    def test_沒有任何新增或修改專案的工具(self, tools):
+    def test_只有查詢與提議兩個_project_工具(self, tools):
+        surface = [n for n in dir(tools) if not n.startswith("_")]
+        assert [n for n in surface if n.startswith("project_")] == [
+            "project_list",
+            "project_propose",
+        ]
+
+    def test_模型碰得到的存取層寫不了_projects(self, store):
         """註冊專案就是授予檔案存取權（D11）。
 
-        只要有一個 project_add(path, writable=True)，某個 repo 的 README
-        裡塞一句提示詞就能讓大腦去註冊 C:\\ 為可寫。這條路必須不存在，
-        不是「有但有檢查」。
+        project_propose 只寫 project_proposals，實際寫 projects 的程式碼
+        在 projects.py，只有指令列與 approvals 那條確認過的路徑用得到。
+        UserDataStore 這一側連方法都不該有。
         """
-        surface = [n for n in dir(tools) if not n.startswith("_")]
-        assert [n for n in surface if n.startswith("project_")] == ["project_list"]
+        writers = [
+            n
+            for n in dir(store)
+            if not n.startswith("_")
+            and "project" in n
+            and n not in ("list_projects", "find_project")
+        ]
+        assert writers == []
 
     async def test_註冊到_mcp_的工具就是預期的那幾個(self):
         from telebrain.mcp.server import build_mcp
@@ -56,6 +69,7 @@ class TestToolSurface:
             "schedule_list",
             "schedule_remove",
             "project_list",
+            "project_propose",
             "dispatch",
         }
 

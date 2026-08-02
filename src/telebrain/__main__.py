@@ -21,6 +21,7 @@ import httpx
 
 from .agents.acp import AcpBackend
 from .agents.base import AgentBackend, McpServerRef
+from .approvals import Approvals
 from .brain import Brain
 from .chat.base import ChatAdapter, IncomingMessage
 from .chat.telegram import TelegramAdapter
@@ -125,16 +126,21 @@ class App:
         self._brain: Brain | None = None
         self._executor: Executor | None = None
         self._scheduler: Scheduler | None = None
+        self._approvals: Approvals | None = None
+        # projects 的寫入不走 Store，見 projects.py。
+        self._projects_con = projects.connect(config.database)
 
     async def run(self) -> None:
         try:
             await self._start()
             assert self._executor is not None and self._scheduler is not None
+            assert self._approvals is not None
             # 任何一條掛掉就整個收工，不留半死不活的狀態。
             async with asyncio.TaskGroup() as tg:
                 tg.create_task(self._listen(), name="chat")
                 tg.create_task(self._executor.run_forever(), name="executor")
                 tg.create_task(self._scheduler.run_forever(), name="scheduler")
+                tg.create_task(self._approvals.run_forever(), name="approvals")
         finally:
             await self._shutdown()
 
@@ -182,6 +188,12 @@ class App:
             chat=self._chat,
             group_id=self._group_id,
             config=self._config.scheduler,
+        )
+        self._approvals = Approvals(
+            con=self._projects_con,
+            store=self._store,
+            chat=self._chat,
+            group_id=self._group_id,
         )
 
         log.info(
@@ -248,6 +260,8 @@ class App:
                 self._mcp_proc.kill()
         with contextlib.suppress(Exception):
             self._store.close()
+        with contextlib.suppress(Exception):
+            self._projects_con.close()
 
 
 def _brain_workdir(database: Path) -> str:

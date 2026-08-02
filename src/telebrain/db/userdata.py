@@ -125,6 +125,26 @@ class UserDataStore:
             " WHERE enabled = 1 ORDER BY name"
         )
 
+    def add_proposal(
+        self, *, name: str, path: str, description: str, reason: str
+    ) -> int:
+        cur = self._write(
+            "INSERT INTO project_proposals (name, path, description, reason)"
+            " VALUES (?, ?, ?, ?)",
+            (name, path, description, reason),
+        )
+        return int(cur.lastrowid)
+
+    def has_pending_proposal(self, name: str) -> bool:
+        return (
+            self._row(
+                "SELECT 1 FROM project_proposals"
+                " WHERE status = 'pending' AND lower(name) = lower(?)",
+                (name,),
+            )
+            is not None
+        )
+
     def find_project(self, name: str) -> sqlite3.Row | None:
         return self._row(
             "SELECT id, name, path, writable FROM projects"

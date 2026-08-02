@@ -158,6 +158,14 @@ python -m telebrain project remove <name>
 
 路徑不存在、名字重複都會當場擋下並以非零狀態結束，不會留下半筆資料。
 
+### 或者叫大腦提議
+
+在對話裡跟它說「把 D:/repo/api 加進來」，它會用 `project_propose` 送出一則待確認
+訊息，上面寫著完整路徑跟它給的理由，你按「允許」才真的註冊。
+
+**提議一律只能註冊成唯讀。** 放開 `writable` 永遠只能從指令列做——那條路完全不經過
+模型，所以就算確認鈕被習慣性按過，最壞也只是多一個唯讀目錄。
+
 ## 啟動
 
 ```bash
@@ -238,7 +246,8 @@ BotFather → `/mybots` → 選 bot → Bot Settings → Group Privacy → **Tur
 | `agents/acp.py` | ACP 實作 |
 | `chat/base.py` | 聊天平台的抽象介面 |
 | `chat/telegram.py` | Telegram 實作 |
-| `projects.py` | 專案註冊，只有指令列碰得到 |
+| `projects.py` | 專案寫入，只有指令列與 approvals 碰得到 |
+| `approvals.py` | 大腦的提議送到聊天軟體上等確認 |
 | `mcp/tools.py` | 內建工具（方法的 docstring 就是送給模型的規格） |
 | `db/store.py` | telebrain 側：runs / messages |
 | `db/userdata.py` | MCP 側：todos / schedules / projects |

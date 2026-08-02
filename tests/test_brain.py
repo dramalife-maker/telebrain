@@ -32,9 +32,11 @@ class TestBriefing:
     def test_停用的_agent_不出現(self):
         assert "gemini" not in _briefing(CATALOG)
 
-    def test_有講清楚不能自己註冊專案(self):
-        """不講的話它會去試 project_add，然後把失敗當成系統壞掉回報給使用者。"""
-        assert "project_list" in _briefing(CATALOG)
+    def test_有講清楚註冊專案要走提議與確認(self):
+        """不講的話它會去試不存在的 project_add，再把失敗當成系統壞掉回報。"""
+        text = _briefing(CATALOG)
+        assert "project_propose" in text
+        assert "唯讀" in text, "要讓它知道自己拿不到可寫權限，不用白費力氣要"
 
 
 @pytest.fixture

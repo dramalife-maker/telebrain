@@ -48,6 +48,23 @@ CREATE TABLE IF NOT EXISTS projects (
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
+-- 大腦提議註冊專案，等使用者在聊天軟體上確認。
+-- 沒有 writable 欄位：提議一律註冊成唯讀，放開權限只能從指令列做。
+CREATE TABLE IF NOT EXISTS project_proposals (
+    id          INTEGER PRIMARY KEY,
+    name        TEXT    NOT NULL,
+    path        TEXT    NOT NULL,
+    description TEXT    NOT NULL DEFAULT '',
+    reason      TEXT    NOT NULL DEFAULT '',
+    status      TEXT    NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'approved', 'rejected', 'expired')),
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    decided_at  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_proposals_pending
+    ON project_proposals (id) WHERE status = 'pending';
+
 -- 所有觸發都建 run（D3）。
 CREATE TABLE IF NOT EXISTS runs (
     id                INTEGER PRIMARY KEY,

@@ -9,6 +9,7 @@ from __future__ import annotations
 import sqlite3
 
 from ..db.userdata import UserDataStore
+from ..projects import ProjectError, resolve_path
 from ..schedules import BadSchedule, next_after
 
 MAX_TASK_LENGTH = 4000
@@ -24,6 +25,7 @@ TOOL_NAMES = (
     "schedule_list",
     "schedule_remove",
     "project_list",
+    "project_propose",
     "dispatch",
 )
 """唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
@@ -203,15 +205,65 @@ class Tools:
         只有列在這裡的專案 agent 碰得到，沒註冊的路徑一律拒絕。
         writable=no 的專案只能讀跟分析，不能改檔也不能跑指令。
 
-        沒有新增專案的工具——註冊專案等於授予檔案存取權，那要由使用者自己來。
-        使用者要求你加專案時，請他自己註冊，不要嘗試用別的方式繞過。
+        要加新專案用 project_propose。你自己不能直接註冊，也改不了既有專案的權限。
         """
         rows = self._store.list_projects()
         if not rows:
-            return "還沒有註冊任何專案，所以現在沒辦法派工。請使用者先註冊專案。"
+            return "還沒有註冊任何專案，所以現在沒辦法派工。可以用 project_propose 提議一個。"
         return "\n".join(
             f"{r['name']} [{'可寫' if r['writable'] else '唯讀'}] {r['description']}".rstrip()
             for r in rows
+        )
+
+    def project_propose(
+        self,
+        name: str,
+        path: str,
+        reason: str,
+        description: str = "",
+    ) -> str:
+        """提議註冊一個新專案，等使用者在聊天軟體上按確認。
+
+        這個工具不會直接註冊，只會送出一則待確認訊息。使用者按下允許之後才生效，
+        所以你呼叫完就繼續講別的，不要等，也不要假設它會通過。
+
+        只能註冊成唯讀。要讓 agent 改檔或跑指令，使用者得自己在指令列放開權限——
+        你沒有辦法要求可寫，也不要在 reason 裡試圖說服使用者去開。
+
+        只有在使用者明確要求把某個目錄加進來時才用。不要因為派工失敗說找不到專案
+        就自己去猜路徑提議。
+
+        Args:
+            name: 之後在對話裡叫它的名字。
+            path: 專案目錄的路徑，要是這台機器上實際存在的目錄。
+            reason: 為什麼要加，會原樣顯示給使用者看。
+            description: 專案的簡短說明。
+        """
+        name = name.strip()
+        if not name:
+            return "錯誤：name 不能是空的。"
+        if not reason.strip():
+            return "錯誤：要說明為什麼要加這個專案，使用者才知道自己在同意什麼。"
+
+        if self._store.find_project(name):
+            return f"錯誤：已經有一個註冊過的專案叫 {name!r} 了。"
+        if self._store.has_pending_proposal(name):
+            return f"{name!r} 已經有一則待確認的提議了，等使用者回覆。"
+
+        try:
+            resolved = resolve_path(path)
+        except ProjectError as exc:
+            return f"錯誤：{exc}"
+
+        proposal_id = self._store.add_proposal(
+            name=name,
+            path=resolved,
+            description=description,
+            reason=reason.strip(),
+        )
+        return (
+            f"已送出提議 #{proposal_id}：{name} → {resolved}（唯讀）。"
+            "使用者確認之前不能派工到這個專案。"
         )
 
     # ------------------------------------------------------------------

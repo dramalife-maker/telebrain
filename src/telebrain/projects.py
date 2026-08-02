@@ -22,6 +22,18 @@ def connect(database: str | Path) -> sqlite3.Connection:
     return con
 
 
+def resolve_path(path: str) -> str:
+    """檢查並轉成絕對路徑。
+
+    路徑打錯的話註冊得起來但每次派工都會怪怪地失敗，所以在這裡擋。
+    executor 的 _is_self 是拿 resolve 過的路徑比對的，相對路徑比不出來。
+    """
+    target = Path(path).expanduser()
+    if not target.is_dir():
+        raise ProjectError(f"{target} 不是一個存在的目錄。")
+    return str(target.resolve())
+
+
 def add(
     con: sqlite3.Connection,
     *,
@@ -34,11 +46,7 @@ def add(
     if not name:
         raise ProjectError("name 不能是空的。")
 
-    target = Path(path).expanduser()
-    if not target.is_dir():
-        # 路徑打錯的話註冊得起來但每次派工都會怪怪地失敗，所以在這裡擋。
-        raise ProjectError(f"{target} 不是一個存在的目錄。")
-    resolved = str(target.resolve())
+    resolved = resolve_path(path)
 
     try:
         con.execute(
@@ -82,6 +90,22 @@ def set_writable(con: sqlite3.Connection, name: str, value: bool) -> str:
     if value:
         return f"{name} 現在可寫——agent 在這個專案裡可以改檔並執行任意指令。"
     return f"{name} 現在唯讀。"
+
+
+def next_proposal(con: sqlite3.Connection) -> sqlite3.Row | None:
+    """最舊的一筆待確認提議。"""
+    return con.execute(
+        "SELECT * FROM project_proposals WHERE status = 'pending'"
+        " ORDER BY id LIMIT 1"
+    ).fetchone()
+
+
+def decide_proposal(con: sqlite3.Connection, proposal_id: int, status: str) -> None:
+    con.execute(
+        "UPDATE project_proposals SET status = ?, decided_at = datetime('now')"
+        " WHERE id = ?",
+        (status, proposal_id),
+    )
 
 
 def remove(con: sqlite3.Connection, name: str) -> str:
