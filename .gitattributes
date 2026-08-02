@@ -1,0 +1,4 @@
+# 換行一律 LF：存進 repo 是 LF，checkout 出來也是 LF。
+# 蓋過各人的 core.autocrlf 設定，Windows 上 clone 也不會變成 CRLF。
+# text=auto 會自動偵測二進位檔並跳過，所以不需要另外列。
+* text=auto eol=lf
