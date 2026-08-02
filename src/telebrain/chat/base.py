@@ -51,6 +51,14 @@ class ChatAdapter(Protocol):
         """斷線收工。"""
         ...
 
+    async def preflight(self, conversation_id: str) -> None:
+        """檢查這個對話容器真的能拿來做事，不行就丟例外。
+
+        Telegram 這邊檢查的是「開得了 topic 嗎」。缺權限的話 open_thread 要等到
+        第一次派工才會失敗，那時看起來像 agent 壞了。平台沒東西好查就實作成 no-op。
+        """
+        ...
+
     def listen(self) -> AsyncIterator[IncomingMessage]:
         """持續吐出收到的訊息。白名單過濾由 adapter 負責（D9）。
 

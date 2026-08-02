@@ -167,6 +167,9 @@ class App:
         )
 
         await self._chat.start()
+        # 缺 Manage Topics 的話 open_thread 要等到第一次派工才失敗，
+        # 那時看起來像是 agent 壞了。
+        await self._chat.preflight(self._group_id)
 
         brain_agent = self._config.brain.agent
         self._brain = Brain(

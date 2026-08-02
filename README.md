@@ -69,7 +69,10 @@ python -m venv .venv
 
 **3. 把 bot 加進去，給它管理員權限**
 
-必須勾到 **Manage Topics**，否則開不了任務 topic。
+必須勾到 **Manage Topics（管理話題）**，否則開不了任務 topic。
+
+⚠️ 如果你是在啟用 Topics **之前**就把 bot 設成管理員的，這個開關預設是關的，
+要回去補勾。telebrain 啟動時會檢查並直接告訴你。
 
 **4. 查出 group_id**
 

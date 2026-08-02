@@ -26,6 +26,26 @@ TELEGRAM_MESSAGE_LIMIT = 4096
 log = logging.getLogger(__name__)
 
 
+def check_forum_rights(chat, member, conversation_id: str) -> None:
+    """驗證 bot 開得了 topic。分開成純函式，測試不用碰 Telegram 物件。"""
+    if not getattr(chat, "is_forum", False):
+        raise RuntimeError(
+            f"群組 {conversation_id} 沒有開啟 Topics。"
+            "群組設定裡把「話題（Topics）」打開——任務要靠它分開。"
+        )
+    status = str(getattr(member, "status", ""))
+    if status != "administrator":
+        raise RuntimeError(
+            f"bot 在群組 {conversation_id} 裡不是管理員（目前是 {status!r}）。"
+            "把它設成管理員並勾選「管理話題」。"
+        )
+    if not getattr(member, "can_manage_topics", False):
+        raise RuntimeError(
+            f"bot 在群組 {conversation_id} 裡沒有「管理話題（Manage Topics）」權限，"
+            "開不了任務 topic。到群組設定 → 管理員 → 選擇 bot → 打開那個開關。"
+        )
+
+
 class TelegramAdapter:
     max_message_length = TELEGRAM_MESSAGE_LIMIT
 
@@ -60,6 +80,13 @@ class TelegramAdapter:
             sorted(self._allowed),
             sorted(self._allowed_users),
         )
+
+    async def preflight(self, conversation_id: str) -> None:
+        chat = await self._app.bot.get_chat(int(conversation_id))
+        me = await self._app.bot.get_me()
+        member = await self._app.bot.get_chat_member(int(conversation_id), me.id)
+        check_forum_rights(chat, member, conversation_id)
+        log.info("群組 %s 檢查通過，開得了 topic", conversation_id)
 
     async def stop(self) -> None:
         updater = self._app.updater
