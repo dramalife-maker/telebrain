@@ -244,18 +244,48 @@ class App:
             return
 
         if msg.thread_id:
-            run_id = self._store.active_run_in_thread(msg.thread_id)
-            if run_id is not None:
-                # 執行中插話（runs 的 waiting_input 狀態）還沒實作。
-                log.debug("thread %s 屬於 run #%s，不轉給大腦", msg.thread_id, run_id)
-                await self._chat.send(
-                    msg.conversation_id,
-                    f"這裡是 run #{run_id} 的工作區，目前不接受插話。"
-                    f"有事請回主對話說。",
-                    thread_id=msg.thread_id,
-                )
+            if await self._route_in_thread(msg):
                 return
         await self._brain.handle(msg)
+
+    async def _route_in_thread(self, msg: IncomingMessage) -> bool:
+        """任務 topic 裡的訊息。回傳有沒有處理掉。"""
+        assert msg.thread_id is not None
+        previous = self._store.latest_run_in_thread(msg.thread_id)
+        if previous is None:
+            return False
+
+        running = self._store.active_run_in_thread(msg.thread_id)
+        if running is not None:
+            # 執行中插話（runs 的 waiting_input 狀態）還沒實作。
+            await self._chat.send(
+                msg.conversation_id,
+                f"run #{running} 還在跑，等它回報完再說。",
+                thread_id=msg.thread_id,
+            )
+            return True
+
+        if not previous.resume_session_id and not previous.acp_session_id:
+            await self._chat.send(
+                msg.conversation_id,
+                "這個 topic 接不回原本的 agent session 了，請回主對話重新交辦。",
+                thread_id=msg.thread_id,
+            )
+            return True
+
+        # 接續等於再跑一次，只是接回同一條 session、用同一個 topic。
+        run_id = self._store.create_run(
+            source="chat",
+            origin_chat_id=self._group_id,
+            action_type=previous.action_type,
+            payload={"task": msg.text},
+            project_id=previous.project_id,
+            agent=previous.agent,
+            message_thread_id=msg.thread_id,
+            resume_session_id=previous.acp_session_id or previous.resume_session_id,
+        )
+        log.info("thread %s 接續 → run #%s", msg.thread_id, run_id)
+        return True
 
     async def _shutdown(self) -> None:
         log.info("收工中…")

@@ -88,6 +88,8 @@ CREATE TABLE IF NOT EXISTS runs (
                                         'cancelled', 'interrupted', 'waiting_input')),
     agent             TEXT,
     acp_session_id    TEXT,
+    -- 使用者在任務 topic 裡接著問時，要接回哪一條 agent session。
+    resume_session_id TEXT,
     pid               INTEGER,
     exit_code         INTEGER,
     total_tokens      INTEGER,

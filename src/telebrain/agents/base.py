@@ -99,4 +99,23 @@ class AgentBackend(Protocol):
         mcp_servers: Sequence[McpServerRef] = (),
     ) -> AgentSession: ...
 
+    async def resume_session(
+        self,
+        session_id: str,
+        *,
+        cwd: str,
+        mode: SessionMode,
+        on_event: EventHandler,
+        on_permission: PermissionHandler,
+        model: str | None = None,
+        effort: str | None = None,
+        mcp_servers: Sequence[McpServerRef] = (),
+    ) -> AgentSession:
+        """接回一條先前的 session，保留它的對話記憶。
+
+        實作端必須重新套用 mode / model / effort——實測 resume 之後這些會回到
+        agent 的預設值（mode=auto、model=opus），等於整套權限判斷被繞過。
+        """
+        ...
+
     async def aclose(self) -> None: ...

@@ -239,7 +239,11 @@ BotFather → `/mybots` → 選 bot → Bot Settings → Group Privacy → **Tur
 - 「每天早上九點跑一次 web 的測試」→ 建一個 cron 排程
 
 派工之後任務會在群組裡開一個新 topic，進度就地更新、結果另外發一則。
-任務進行中不要在那個 topic 裡插話——目前還不支援。
+
+**跑完之後可以在同一個 topic 裡接著問**，會接回同一條 agent session，它還記得剛剛
+做過什麼。topic 不會自動關閉，要不要收起來由你決定。
+
+任務**進行中**不要插話，目前還不支援，它只會回你「還在跑」。
 
 ## 權限模型
 
@@ -294,6 +298,6 @@ BotFather → `/mybots` → 選 bot → Bot Settings → Group Privacy → **Tur
 
 已知還沒做的：
 
-- 任務進行中沒辦法插話（`runs.waiting_input` 這個狀態還沒實作）
+- 任務**進行中**沒辦法插話，要等它跑完（`runs.waiting_input` 這個狀態還沒實作）
 - 長輸出只做截斷，沒有摘要（完整內容留在 `runs.output`）
 - 常駐的大腦 session 靠 `session_reset_after_hours` 定期重開，不是真的記憶管理

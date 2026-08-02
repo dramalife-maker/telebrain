@@ -39,6 +39,12 @@ class Run:
     action_type: str
     status: str
     agent: str | None
+    acp_session_id: str | None
+    """這筆 run 實際用的 session。接續對話要接回它。"""
+
+    resume_session_id: str | None
+    """這筆 run 是接回哪一條 session 開始的。"""
+
     payload: dict[str, Any]
 
 
@@ -83,11 +89,14 @@ class Store:
         schedule_id: int | None = None,
         agent: str | None = None,
         interactive: bool = True,
+        message_thread_id: str | None = None,
+        resume_session_id: str | None = None,
     ) -> int:
         cur = self._con.execute(
             "INSERT INTO runs (source, schedule_id, project_id, origin_chat_id,"
-            " interactive, action_type, agent, status, payload)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?)",
+            " interactive, action_type, agent, status, payload,"
+            " message_thread_id, resume_session_id)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)",
             (
                 source,
                 schedule_id,
@@ -97,6 +106,8 @@ class Store:
                 action_type,
                 agent,
                 json.dumps(payload, ensure_ascii=False),
+                message_thread_id,
+                resume_session_id,
             ),
         )
         return int(cur.lastrowid)
@@ -131,6 +142,14 @@ class Store:
             (thread_id,),
         ).fetchone()
         return int(row["id"]) if row else None
+
+    def latest_run_in_thread(self, thread_id: str) -> Run | None:
+        """這個 topic 最後一筆 run，不論狀態。接續對話要接回它的 session。"""
+        row = self._con.execute(
+            "SELECT * FROM runs WHERE message_thread_id = ? ORDER BY id DESC LIMIT 1",
+            (thread_id,),
+        ).fetchone()
+        return _run(row) if row else None
 
     def set_session(self, run_id: int, session_id: str) -> None:
         self._con.execute(
@@ -232,5 +251,7 @@ def _run(row: sqlite3.Row) -> Run:
         action_type=row["action_type"],
         status=row["status"],
         agent=row["agent"],
+        acp_session_id=row["acp_session_id"],
+        resume_session_id=row["resume_session_id"],
         payload=payload,
     )

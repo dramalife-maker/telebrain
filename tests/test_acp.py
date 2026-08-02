@@ -54,6 +54,151 @@ class TestSetAndVerify:
         assert "extended thinking" not in str(exc.value)
 
 
+class FakeConn:
+    def __init__(self) -> None:
+        self.calls: list[tuple] = []
+
+    async def initialize(self, **kw):
+        self.calls.append(("initialize",))
+        return SimpleNamespace()
+
+    async def new_session(self, **kw):
+        self.calls.append(("new_session", kw.get("cwd")))
+        return SimpleNamespace(session_id="brand-new")
+
+    async def resume_session(self, **kw):
+        self.calls.append(("resume_session", kw.get("session_id")))
+        return SimpleNamespace()
+
+    async def set_session_mode(self, *, session_id, mode_id):
+        self.calls.append(("set_session_mode", session_id, mode_id))
+
+    async def set_config_option(self, *, session_id, config_id, value):
+        self.calls.append(("set_config_option", config_id, value))
+        return SimpleNamespace(
+            config_options=[SimpleNamespace(id=config_id, current_value=value)]
+        )
+
+    async def close_session(self, **kw): ...
+
+
+@pytest.fixture
+def conn(monkeypatch):
+    import contextlib
+
+    from telebrain.agents import acp
+
+    fake = FakeConn()
+
+    @contextlib.asynccontextmanager
+    async def fake_spawn(client, command, *args):
+        yield fake, None
+
+    monkeypatch.setattr(acp, "spawn_agent_process", fake_spawn)
+    return fake
+
+
+class TestSessionSetup:
+    """resume 之後 agent 會把 mode 退回 auto、model 退回預設（實測）。
+
+    auto 是「用模型分類器自己批准權限」，等於整套 permissions.decide 被繞過。
+    所以 new 跟 resume 兩條路都必須重新套用設定。
+    """
+
+    async def make(self, resume: str | None):
+        from telebrain.agents.acp import AcpBackend
+        from telebrain.agents.base import SessionMode
+
+        async def on_event(e): ...
+
+        async def on_permission(a):
+            return False
+
+        backend = AcpBackend("fake-agent")
+        return await backend._start(
+            resume=resume,
+            cwd="D:/repo",
+            mode=SessionMode.ASK,
+            on_event=on_event,
+            on_permission=on_permission,
+            model="haiku",
+            effort=None,
+            mcp_servers=(),
+        )
+
+    async def test_開新的會設_mode_與_model(self, conn):
+        session = await self.make(None)
+        assert session.session_id == "brand-new"
+        assert ("set_session_mode", "brand-new", "default") in conn.calls
+        assert ("set_config_option", "model", "haiku") in conn.calls
+
+    async def test_接回舊的一樣要重設_mode_與_model(self, conn):
+        session = await self.make("old-session")
+        assert session.session_id == "old-session"
+        assert ("resume_session", "old-session") in conn.calls
+        assert ("set_session_mode", "old-session", "default") in conn.calls
+        assert ("set_config_option", "model", "haiku") in conn.calls
+
+    async def test_接回時不會另外開新_session(self, conn):
+        await self.make("old-session")
+        assert not any(c[0] == "new_session" for c in conn.calls)
+
+    async def test_設定套用完才開始轉發事件(self, conn):
+        """resume 可能重播歷史對話，太早接上會把舊內容灌進進度訊息。"""
+        from telebrain.agents.acp import _ignore_event
+
+        got = []
+
+        async def on_event(e):
+            got.append(e)
+
+        from telebrain.agents.acp import AcpBackend
+        from telebrain.agents.base import SessionMode
+
+        async def on_permission(a):
+            return False
+
+        backend = AcpBackend("fake-agent")
+        captured = {}
+
+        original = FakeConn.set_session_mode
+
+        async def spy(self, *, session_id, mode_id):
+            # 設定進行到一半時，事件處理器還不該是真的那個。
+            captured["during"] = client_ref[0].on_event
+            await original(self, session_id=session_id, mode_id=mode_id)
+
+        client_ref = []
+        import contextlib
+
+        from telebrain.agents import acp
+
+        @contextlib.asynccontextmanager
+        async def fake_spawn(client, command, *args):
+            client_ref.append(client)
+            yield conn, None
+
+        monkey = pytest.MonkeyPatch()
+        monkey.setattr(acp, "spawn_agent_process", fake_spawn)
+        monkey.setattr(FakeConn, "set_session_mode", spy)
+        try:
+            await backend._start(
+                resume="old",
+                cwd="D:/repo",
+                mode=SessionMode.ASK,
+                on_event=on_event,
+                on_permission=on_permission,
+                model=None,
+                effort=None,
+                mcp_servers=(),
+            )
+        finally:
+            monkey.undo()
+
+        assert captured["during"] is _ignore_event
+        assert client_ref[0].on_event is on_event
+
+
 class TestPickOption:
     def opt(self, kind: str, option_id: str):
         return SimpleNamespace(kind=kind, option_id=option_id)

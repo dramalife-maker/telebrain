@@ -97,7 +97,8 @@ class Executor:
             )
             return
 
-        thread_id = await self._chat.open_thread(
+        # 接續的 run 帶著既有的 topic，不再開新的。
+        thread_id = run.message_thread_id or await self._chat.open_thread(
             self._group_id, f"#{run.id} · {task[:60]}"
         )
         status_id = await self._chat.send(
@@ -187,12 +188,23 @@ class Executor:
             return allowed
 
         mode = SessionMode.PLAN if run.action_type == "investigate" else SessionMode.ASK
-        session = await backend.open_session(
-            cwd=project.path if project else str(self._self_repo),
-            mode=mode,
-            on_event=on_event,
-            on_permission=on_permission,
-        )
+        cwd = project.path if project else str(self._self_repo)
+        if run.resume_session_id:
+            log.info("run #%s 接回 session %s", run.id, run.resume_session_id)
+            session = await backend.resume_session(
+                run.resume_session_id,
+                cwd=cwd,
+                mode=mode,
+                on_event=on_event,
+                on_permission=on_permission,
+            )
+        else:
+            session = await backend.open_session(
+                cwd=cwd,
+                mode=mode,
+                on_event=on_event,
+                on_permission=on_permission,
+            )
         self._store.set_session(run.id, session.session_id)
 
         try:
@@ -226,8 +238,7 @@ class Executor:
             thread_id=thread_id,
             reply_to_message_id=status_id,
         )
-        with contextlib.suppress(Exception):
-            await self._chat.close_thread(self._group_id, thread_id)
+        # 不主動關 topic：使用者可能想在裡面接著問。要不要關由他決定。
 
     # ------------------------------------------------------------------
 

@@ -149,6 +149,7 @@ class TestRouting:
         app._store = Store(tmp_path / "t.db")
         app._chat = FakeChat()
         app._brain = FakeBrain()
+        app._group_id = "-100"
         return app
 
     def msg(self, text: str, thread_id: str | None = None):
@@ -166,6 +167,23 @@ class TestRouting:
         await app._route(self.msg("嗨"))
         assert app._brain.handled == ["嗨"]
 
+    def finished_run(self, app, *, session_id: str | None, thread: str = "55"):
+        run_id = app._store.create_run(
+            source="chat",
+            origin_chat_id="-100",
+            action_type="agent",
+            payload={"task": "原本的任務"},
+            agent="claude-code",
+        )
+        app._store.claim_next_pending()
+        app._store.attach_thread(
+            run_id, message_thread_id=thread, status_message_id="1"
+        )
+        if session_id:
+            app._store.set_session(run_id, session_id)
+        app._store.finish_run(run_id, status="ok", output="done")
+        return run_id
+
     async def test_執行中的任務_topic_不轉給大腦(self, app):
         run_id = app._store.create_run(
             source="chat", origin_chat_id="-100", action_type="agent", payload={}
@@ -178,14 +196,38 @@ class TestRouting:
         assert app._brain.handled == []
         assert any(f"run #{run_id}" in t for t in app._chat.sent)
 
-    async def test_跑完的任務_topic_可以正常聊天(self, app):
-        """run 結束之後那個 topic 就只是個普通的對話空間了。"""
-        run_id = app._store.create_run(
-            source="chat", origin_chat_id="-100", action_type="agent", payload={}
-        )
-        app._store.claim_next_pending()
-        app._store.attach_thread(run_id, message_thread_id="55", status_message_id="1")
-        app._store.finish_run(run_id, status="ok", output="done")
+    async def test_跑完的_topic_裡接著問會接回同一條_session(self, app):
+        """接續要回到原本那個 agent，它才記得剛剛做過什麼。"""
+        self.finished_run(app, session_id="sess-abc")
 
-        await app._route(self.msg("剛剛那個結果不錯", thread_id="55"))
-        assert app._brain.handled == ["剛剛那個結果不錯"]
+        await app._route(self.msg("那把它改成用 batch publish", thread_id="55"))
+
+        assert app._brain.handled == [], "接續不該交給大腦，它不知道那筆 run 的事"
+        run = app._store.claim_next_pending()
+        assert run is not None
+        assert run.resume_session_id == "sess-abc"
+        assert run.payload["task"] == "那把它改成用 batch publish"
+
+    async def test_接續沿用原本的_topic_專案與_agent(self, app):
+        self.finished_run(app, session_id="sess-abc")
+        await app._route(self.msg("再看一下", thread_id="55"))
+
+        run = app._store.claim_next_pending()
+        assert run is not None
+        assert run.message_thread_id == "55", "不該再開一個新 topic"
+        assert run.agent == "claude-code"
+        assert run.interactive is True
+
+    async def test_接不回時要講清楚而不是默默轉給大腦(self, app):
+        """沒有 session id 就接不回去，轉給大腦只會答非所問。"""
+        self.finished_run(app, session_id=None)
+
+        await app._route(self.msg("再看一下", thread_id="55"))
+
+        assert app._brain.handled == []
+        assert app._store.claim_next_pending() is None
+        assert any("接不回" in t for t in app._chat.sent)
+
+    async def test_不屬於任何_run_的_topic_照常給大腦(self, app):
+        await app._route(self.msg("隨便聊聊", thread_id="99"))
+        assert app._brain.handled == ["隨便聊聊"]

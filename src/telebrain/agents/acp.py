@@ -46,11 +46,15 @@ _MODE_IDS = {
 DEFAULT_PROMPT_TIMEOUT = 1800.0
 
 
+async def _ignore_event(event) -> None:
+    """resume 期間的佔位事件處理器。"""
+
+
 class _AcpClient:
     """ACP 的 client 側。把 agent 回傳的東西轉成我們的抽象事件。"""
 
     def __init__(self, on_event: EventHandler, on_permission: PermissionHandler) -> None:
-        self._on_event = on_event
+        self.on_event = on_event
         self._on_permission = on_permission
 
     async def request_permission(self, session_id, tool_call, options, **kwargs):
@@ -75,10 +79,10 @@ class _AcpClient:
         if "AgentMessageChunk" in name:
             text = _extract_text(update)
             if text:
-                await self._on_event(TextChunk(text=text))
+                await self.on_event(TextChunk(text=text))
         elif "ToolCall" in name:
             raw = getattr(update, "raw_input", None)
-            await self._on_event(
+            await self.on_event(
                 ToolEvent(
                     kind=str(getattr(update, "kind", "") or ""),
                     title=str(getattr(update, "title", "") or ""),
@@ -159,7 +163,54 @@ class AcpBackend:
         effort: str | None = None,
         mcp_servers: Sequence[McpServerRef] = (),
     ) -> AgentSession:
-        client = _AcpClient(on_event, on_permission)
+        return await self._start(
+            resume=None,
+            cwd=cwd,
+            mode=mode,
+            on_event=on_event,
+            on_permission=on_permission,
+            model=model,
+            effort=effort,
+            mcp_servers=mcp_servers,
+        )
+
+    async def resume_session(
+        self,
+        session_id: str,
+        *,
+        cwd: str,
+        mode: SessionMode,
+        on_event: EventHandler,
+        on_permission: PermissionHandler,
+        model: str | None = None,
+        effort: str | None = None,
+        mcp_servers: Sequence[McpServerRef] = (),
+    ) -> AgentSession:
+        return await self._start(
+            resume=session_id,
+            cwd=cwd,
+            mode=mode,
+            on_event=on_event,
+            on_permission=on_permission,
+            model=model,
+            effort=effort,
+            mcp_servers=mcp_servers,
+        )
+
+    async def _start(
+        self,
+        *,
+        resume: str | None,
+        cwd: str,
+        mode: SessionMode,
+        on_event: EventHandler,
+        on_permission: PermissionHandler,
+        model: str | None,
+        effort: str | None,
+        mcp_servers: Sequence[McpServerRef],
+    ) -> AgentSession:
+        # resume 可能重播歷史對話，設定都套用完才開始轉發事件。
+        client = _AcpClient(_ignore_event, on_permission)
         stack = contextlib.AsyncExitStack()
         try:
             conn, _proc = await stack.enter_async_context(
@@ -176,28 +227,31 @@ class AcpBackend:
                 ),
             )
 
-            session = await conn.new_session(
-                cwd=cwd,
-                mcp_servers=[_mcp_payload(m) for m in mcp_servers],
-            )
+            payload = [_mcp_payload(m) for m in mcp_servers]
+            if resume:
+                await conn.resume_session(
+                    session_id=resume, cwd=cwd, mcp_servers=payload
+                )
+                session_id = resume
+            else:
+                session_id = (
+                    await conn.new_session(cwd=cwd, mcp_servers=payload)
+                ).session_id
 
-            # 不能省，預設的 auto 會讓 agent 自己批准。
-            await conn.set_session_mode(
-                session_id=session.session_id, mode_id=_MODE_IDS[mode]
-            )
+            # 不能省，new 跟 resume 之後都會落在 auto，agent 會自己批准。
+            await conn.set_session_mode(session_id=session_id, mode_id=_MODE_IDS[mode])
 
             if model:
-                await _set_and_verify(conn, session.session_id, "model", model)
+                await _set_and_verify(conn, session_id, "model", model)
             if effort:
-                await _set_and_verify(
-                    conn, session.session_id, "effort", effort, model=model
-                )
+                await _set_and_verify(conn, session_id, "effort", effort, model=model)
         except BaseException:
             with contextlib.suppress(Exception):
                 await stack.aclose()
             raise
 
-        live = AcpSession(conn, session.session_id, self._timeout, stack)
+        client.on_event = on_event
+        live = AcpSession(conn, session_id, self._timeout, stack)
         self._sessions.append(live)
         return live
 
