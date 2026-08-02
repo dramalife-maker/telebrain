@@ -3,7 +3,9 @@
 openspec/.vector-search.db*
 
 # Claude
-.claude/
+.claude/*
+!.claude/settings.json
+
 # Python
 __pycache__/
 *.py[cod]

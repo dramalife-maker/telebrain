@@ -1,0 +1,21 @@
+{
+  "includeGitInstructions": false,
+  "permissions": {
+    "deny": [
+      "Read(./config.yaml)"
+    ]
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "grep -qi 'config\\.yaml' && echo '{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"config.yaml 含敏感資訊，已封鎖 shell 存取\"}}' || true"
+          }
+        ]
+      }
+    ]
+  }
+}
