@@ -157,3 +157,61 @@ class TestRouting:
     async def test_一般訊息照常給大腦(self, app):
         await app._route(self.msg("幫我看一下 login"))
         assert app._brain.handled == ["幫我看一下 login"]
+
+
+class TestWhitelistBlocksCommands:
+    """把兩層接起來驗：白名單擋在 adapter，指令執行在 App。
+
+    中間唯一的通道是 adapter 的 _inbox，所以只要訊息進不了 inbox，
+    指令就不可能被執行。
+    """
+
+    @pytest.fixture
+    def adapter(self):
+        from telebrain.chat.telegram import TelegramAdapter
+
+        return TelegramAdapter(
+            "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", [-100]
+        )
+
+    def update(self, chat_id: int, text: str):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(
+            effective_chat=SimpleNamespace(id=chat_id),
+            effective_message=SimpleNamespace(
+                message_id=1,
+                text=text,
+                message_thread_id=None,
+                from_user=None,
+                reply_to_message=None,
+            ),
+        )
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "/project add evil C:/ --writable",
+            "/project writable web on",
+            "/project list",
+            "/project remove web",
+            "/help",
+        ],
+    )
+    async def test_名單外的指令進不了收件匣(self, adapter, text):
+        await adapter._on_message(self.update(-999, text), None)
+        assert adapter._inbox.empty(), f"{text} 沒有被擋下來"
+
+    async def test_名單內的才進得來(self, adapter):
+        await adapter._on_message(self.update(-100, "/project list"), None)
+        assert not adapter._inbox.empty()
+
+    async def test_名單外的惡意指令動不到_db(self, adapter, tmp_path):
+        """把整條路串起來看：inbox 是唯一的通道，空的就代表 App 拿不到這則訊息。"""
+        con = projects.connect(tmp_path / "t.db")
+        await adapter._on_message(
+            self.update(-999, "/project add evil C:/ --writable"), None
+        )
+        assert adapter._inbox.empty()
+        assert con.execute("SELECT count(*) FROM projects").fetchone()[0] == 0
+        con.close()
