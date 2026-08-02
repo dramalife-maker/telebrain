@@ -218,15 +218,30 @@ class TestRouting:
         assert run.agent == "claude-code"
         assert run.interactive is True
 
-    async def test_接不回時要講清楚而不是默默轉給大腦(self, app):
-        """沒有 session id 就接不回去，轉給大腦只會答非所問。"""
+    async def test_接不回時照樣開新的一輪(self, app):
+        """先前那輪沒能啟動 session（例如 agent 起不來）。
+
+        工作照樣做得下去，只是沒有記憶——比叫使用者回主對話重講一次有用。
+        """
         self.finished_run(app, session_id=None)
 
         await app._route(self.msg("再看一下", thread_id="55"))
 
-        assert app._brain.handled == []
-        assert app._store.claim_next_pending() is None
-        assert any("接不回" in t for t in app._chat.sent)
+        run = app._store.claim_next_pending()
+        assert run is not None
+        assert run.resume_session_id is None
+        assert run.message_thread_id == "55", "還是留在同一個 topic"
+
+    async def test_接不回時要講清楚沒有記憶(self, app):
+        """不講的話使用者會以為它記得，然後對著答非所問的回覆困惑。"""
+        self.finished_run(app, session_id=None)
+        await app._route(self.msg("再看一下", thread_id="55"))
+        assert any("不記得" in t for t in app._chat.sent)
+
+    async def test_接得回時不要多嘴(self, app):
+        self.finished_run(app, session_id="sess-abc")
+        await app._route(self.msg("再看一下", thread_id="55"))
+        assert not any("不記得" in t for t in app._chat.sent)
 
     async def test_不屬於任何_run_的_topic_照常給大腦(self, app):
         await app._route(self.msg("隨便聊聊", thread_id="99"))

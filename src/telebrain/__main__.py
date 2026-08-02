@@ -265,15 +265,8 @@ class App:
             )
             return True
 
-        if not previous.resume_session_id and not previous.acp_session_id:
-            await self._chat.send(
-                msg.conversation_id,
-                "這個 topic 接不回原本的 agent session 了，請回主對話重新交辦。",
-                thread_id=msg.thread_id,
-            )
-            return True
-
-        # 接續等於再跑一次，只是接回同一條 session、用同一個 topic。
+        # 接續等於再跑一次，只是用同一個 topic，並盡量接回同一條 session。
+        resume = previous.acp_session_id or previous.resume_session_id
         run_id = self._store.create_run(
             source="chat",
             origin_chat_id=self._group_id,
@@ -282,9 +275,22 @@ class App:
             project_id=previous.project_id,
             agent=previous.agent,
             message_thread_id=msg.thread_id,
-            resume_session_id=previous.acp_session_id or previous.resume_session_id,
+            resume_session_id=resume,
         )
-        log.info("thread %s 接續 → run #%s", msg.thread_id, run_id)
+        log.info(
+            "thread %s 接續 → run #%s（%s）",
+            msg.thread_id,
+            run_id,
+            f"接回 {resume}" if resume else "全新 session",
+        )
+        if resume is None:
+            # 先前那筆沒能成功開起 session。工作照樣做得下去，只是沒有記憶。
+            await self._chat.send(
+                msg.conversation_id,
+                "接不回原本的 session（先前那一輪沒能成功啟動），"
+                "這是全新的一輪，它不記得之前談過什麼。",
+                thread_id=msg.thread_id,
+            )
         return True
 
     async def _shutdown(self) -> None:
