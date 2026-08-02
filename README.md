@@ -158,13 +158,28 @@ python -m telebrain project remove <name>
 
 路徑不存在、名字重複都會當場擋下並以非零狀態結束，不會留下半筆資料。
 
+### 或者在 Telegram 上做
+
+同一組操作在對話裡也有：
+
+```
+/project list
+/project add <名稱> <路徑> [--writable]
+/project writable <名稱> on|off
+/project remove <名稱>
+```
+
+`/` 開頭的訊息由 telebrain 自己解析，**不會進大腦**。你在 Telegram 打指令跟在終端機
+打指令是同一個信任層級——模型偽造不出一則來自你的訊息，所以 `writable` 開放在這裡設定
+不會多出任何攻擊面。
+
 ### 或者叫大腦提議
 
 在對話裡跟它說「把 D:/repo/api 加進來」，它會用 `project_propose` 送出一則待確認
 訊息，上面寫著完整路徑跟它給的理由，你按「允許」才真的註冊。
 
-**提議一律只能註冊成唯讀。** 放開 `writable` 永遠只能從指令列做——那條路完全不經過
-模型，所以就算確認鈕被習慣性按過，最壞也只是多一個唯讀目錄。
+**由大腦發起的提議一律只能是唯讀**——`project_propose` 的參數裡根本沒有 `writable`。
+要放開權限得你自己打 `/project writable`，那條路不經過模型。
 
 ## 啟動
 
@@ -246,7 +261,8 @@ BotFather → `/mybots` → 選 bot → Bot Settings → Group Privacy → **Tur
 | `agents/acp.py` | ACP 實作 |
 | `chat/base.py` | 聊天平台的抽象介面 |
 | `chat/telegram.py` | Telegram 實作 |
-| `projects.py` | 專案寫入，只有指令列與 approvals 碰得到 |
+| `projects.py` | 專案寫入，模型碰不到 |
+| `commands.py` | 聊天軟體上的 `/` 指令，確定性解析不進大腦 |
 | `approvals.py` | 大腦的提議送到聊天軟體上等確認 |
 | `mcp/tools.py` | 內建工具（方法的 docstring 就是送給模型的規格） |
 | `db/store.py` | telebrain 側：runs / messages |

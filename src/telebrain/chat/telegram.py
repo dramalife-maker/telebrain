@@ -36,7 +36,8 @@ class TelegramAdapter:
         # ask() 在這裡等使用者按按鈕，key 是自己產的問題 id。
         self._pending: dict[str, asyncio.Future[str]] = {}
 
-        self._app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, self._on_message))
+        # 不排除 COMMAND：/ 開頭的訊息由 telebrain 自己解析，不進大腦。
+        self._app.add_handler(MessageHandler(filters.TEXT, self._on_message))
         self._app.add_handler(CallbackQueryHandler(self._on_callback))
 
     # ---- 生命週期 ----

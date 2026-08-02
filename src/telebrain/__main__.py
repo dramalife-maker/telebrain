@@ -29,7 +29,7 @@ from .config import Config, load
 from .db.store import Store
 from .executor import Executor
 from .mcp.tools import MCP_SERVER_NAME
-from . import logs, projects
+from . import commands, logs, projects
 from .scheduler import Scheduler
 
 MCP_STARTUP_TIMEOUT = 30.0
@@ -227,6 +227,17 @@ class App:
 
     async def _route(self, msg: IncomingMessage) -> None:
         assert self._brain is not None
+
+        # 指令不進大腦。使用者親手打的字跟終端機同一個信任層級，
+        # 模型偽造不出一則來自使用者的訊息。
+        if commands.looks_like_command(msg.text):
+            log.info("指令：%s", msg.text)
+            reply = commands.run(self._projects_con, msg.text)
+            await self._chat.send(
+                msg.conversation_id, reply, thread_id=msg.thread_id
+            )
+            return
+
         if msg.thread_id:
             run_id = self._store.active_run_in_thread(msg.thread_id)
             if run_id is not None:

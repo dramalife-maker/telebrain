@@ -94,9 +94,8 @@ class Approvals:
         log.info("提議 #%s 已註冊", proposal_id)
         await self._chat.send(
             self._group_id,
-            f"{result}\n\n要讓 agent 在這裡改檔或跑指令，"
-            f"得自己在指令列執行：\n"
-            f"telebrain project writable {row['name']} on",
+            f"{result}\n\n要讓 agent 在這裡改檔或跑指令，自己打：\n"
+            f"/project writable {row['name']} on",
         )
         return True
 
