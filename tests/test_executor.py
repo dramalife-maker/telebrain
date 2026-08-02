@@ -97,6 +97,39 @@ class TestTranscriptFilter:
         assert _header(3, "claude-code", 0) == "#3 · claude-code 執行中"
 
 
+class TestTopicTitle:
+    """topic 名稱在手機上是一行清單，太長會被截掉看不出是哪個任務。"""
+
+    def test_短的原樣帶上編號(self):
+        from telebrain.executor import _topic_title
+
+        assert _topic_title(3, "修 login bug") == "#3 · 修 login bug"
+
+    def test_超過上限就截斷並標示(self):
+        from telebrain.executor import TOPIC_TASK_CHARS, _topic_title
+
+        title = _topic_title(3, "請幫我找出 nats publish 的所有生產者邏輯並整理")
+        assert title.startswith("#3 · ")
+        assert title.endswith("…")
+        assert len(title.removeprefix("#3 · ")) == TOPIC_TASK_CHARS
+
+    def test_多行任務只取第一行(self):
+        """換行跑進標題會讓 topic 名稱在 Telegram 上壞掉。"""
+        from telebrain.executor import _topic_title
+
+        assert "\n" not in _topic_title(3, "修 bug\n細節：\n- a\n- b")
+
+    def test_開頭空行不會變成空標題(self):
+        from telebrain.executor import _topic_title
+
+        assert _topic_title(3, "\n\n  修 login bug") == "#3 · 修 login bug"
+
+    def test_空任務也還是有編號(self):
+        from telebrain.executor import _topic_title
+
+        assert _topic_title(7, "   ") == "#7"
+
+
 class TestReport:
     def test_被拒絕的動作要留在報告裡(self):
         """否則你看到「完成」，其實它半路被擋下來放棄了。"""
