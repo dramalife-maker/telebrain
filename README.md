@@ -106,7 +106,6 @@ mcp:
 brain:
   agent: claude-code
   model: haiku           # 大腦只做判斷跟派工，用便宜的檔位就好
-  effort: low
   session_reset_after_hours: 6
 
 scheduler:
@@ -119,6 +118,9 @@ agents:
     good_at: "重構、跨檔案修改、寫測試、解釋既有程式碼"
     enabled: true
 ```
+
+⚠️ `brain.effort` 只有支援 extended thinking 的 model 吃得下。搭 `haiku` 會讓 agent
+回 Internal error 而啟動失敗——要用 effort 就把 `model` 換成 `sonnet` 以上。
 
 `mcp.token` 隨便產一組：
 

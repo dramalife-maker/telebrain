@@ -185,12 +185,17 @@ class App:
         )
 
         log.info(
-            "大腦 %s（model=%s）· 可派工 %s · 群組 %s",
+            "大腦 %s（model=%s effort=%s）· 可派工 %s · 群組 %s",
             brain_agent,
             self._config.brain.model or "預設",
+            self._config.brain.effort or "預設",
             sorted(self._config.enabled_agents()),
             self._group_id,
         )
+        # 先把大腦開起來再打招呼，設定有問題的話就不會出現「起來了但不理人」。
+        await self._brain.start()
+        log.info("大腦就緒")
+
         await self._chat.send(self._group_id, _hello(self._config, interrupted))
 
     async def _listen(self) -> None:

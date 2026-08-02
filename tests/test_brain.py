@@ -54,6 +54,70 @@ def ask(title: str, kind: str = "other", command: str | None = None) -> Permissi
     return PermissionAsk(kind=kind, title=title, command=command)
 
 
+class FakeSession:
+    session_id = "s1"
+
+    def __init__(self) -> None:
+        self.prompts: list[str] = []
+
+    async def prompt(self, text):
+        self.prompts.append(text)
+        return None
+
+    async def cancel(self): ...
+
+    async def close(self): ...
+
+
+class FakeBackend:
+    def __init__(self, fail: Exception | None = None) -> None:
+        self.fail = fail
+        self.session = FakeSession()
+        self.opened: list[dict] = []
+
+    async def open_session(self, **kwargs):
+        if self.fail:
+            raise self.fail
+        self.opened.append(kwargs)
+        return self.session
+
+    async def aclose(self): ...
+
+
+class TestStart:
+    """設定錯誤要在啟動時炸，不是等到使用者講第一句話。"""
+
+    async def test_啟動時就開_session_並送_briefing(self, tmp_path):
+        backend = FakeBackend()
+        brain = Brain(
+            backend=backend,
+            chat=None,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(model="haiku"),
+            mcp=None,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+        )
+        await brain.start()
+
+        assert len(backend.opened) == 1
+        assert backend.opened[0]["model"] == "haiku"
+        assert "telebrain 的協調者" in backend.session.prompts[0]
+
+    async def test_開不起來就往外丟(self, tmp_path):
+        brain = Brain(
+            backend=FakeBackend(fail=RuntimeError("agent 拒絕了設定 effort='low'")),
+            chat=None,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=None,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+        )
+        with pytest.raises(RuntimeError, match="effort"):
+            await brain.start()
+
+
 class TestGate:
     """大腦的權限閘門。
 

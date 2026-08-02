@@ -65,6 +65,15 @@ class Brain:
 
     # ------------------------------------------------------------------
 
+    async def start(self) -> None:
+        """啟動時就把 session 開起來。
+
+        不先開的話，設定錯誤（例如 model 與 effort 的組合無效）要等到使用者
+        講第一句話才浮現，症狀是「bot 說它起來了然後完全不理人」。
+        """
+        async with self._lock:
+            await self._ensure_session()
+
     async def handle(self, msg: IncomingMessage) -> None:
         """處理一則使用者訊息。整段序列化——大腦只有一條 session。"""
         async with self._lock:

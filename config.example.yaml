@@ -23,7 +23,9 @@ mcp:
 brain:
   agent: claude-code
   model: haiku      # 留空 = 用 agent 自己的預設
-  effort: low
+  # effort 只有支援 extended thinking 的 model 吃得下。
+  # 搭 haiku 會讓 agent 回 Internal error，要用的話 model 要換成 sonnet 以上。
+  # effort: low
   session_reset_after_hours: 6
 
 # 第二個觸發源：時間。

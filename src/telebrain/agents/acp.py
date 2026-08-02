@@ -189,7 +189,9 @@ class AcpBackend:
             if model:
                 await _set_and_verify(conn, session.session_id, "model", model)
             if effort:
-                await _set_and_verify(conn, session.session_id, "effort", effort)
+                await _set_and_verify(
+                    conn, session.session_id, "effort", effort, model=model
+                )
         except BaseException:
             with contextlib.suppress(Exception):
                 await stack.aclose()
@@ -206,11 +208,36 @@ class AcpBackend:
         self._sessions.clear()
 
 
-async def _set_and_verify(conn: Any, session_id: str, config_id: str, value: str) -> None:
-    """設定並比對 currentValue。設定靜默失敗過，所以不能只看有沒有丟例外。"""
-    resp = await conn.set_config_option(
-        session_id=session_id, config_id=config_id, value=value
-    )
+async def _set_and_verify(
+    conn: Any,
+    session_id: str,
+    config_id: str,
+    value: str,
+    *,
+    model: str | None = None,
+) -> None:
+    """設定並比對 currentValue。設定靜默失敗過，所以不能只看有沒有丟例外。
+
+    agent 報的 config_options 是靜態清單，不會反映「這個值在目前 model 下能不能用」，
+    所以無效組合只能從呼叫失敗看出來。
+    """
+    try:
+        resp = await conn.set_config_option(
+            session_id=session_id, config_id=config_id, value=value
+        )
+    except Exception as exc:
+        raise RuntimeError(
+            f"agent 拒絕了設定 {config_id}={value!r}"
+            + (f"（目前 model={model!r}）" if model else "")
+            + f"：{exc}。"
+            + (
+                " effort 只有支援 extended thinking 的 model 吃得下，"
+                "haiku 不行——把 brain.effort 拿掉，或把 model 換成 sonnet 以上。"
+                if config_id == "effort"
+                else ""
+            )
+        ) from exc
+
     actual = _current_value(resp, config_id)
     if actual != value:
         raise RuntimeError(
