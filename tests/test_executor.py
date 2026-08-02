@@ -70,6 +70,33 @@ class TestWorkerHasNoMcp:
         assert classify("other") is Action.WRITE
 
 
+class TestTranscriptFilter:
+    """讀檔、搜尋不進進度訊息。
+
+    agent 一個任務可能讀幾十次檔，全貼出來的話真正重要的
+    「它改了什麼、跑了什麼指令」會被淹掉。
+    """
+
+    @pytest.mark.parametrize("kind", ["read", "search", "fetch", "think"])
+    def test_無副作用的動作被歸類成_read(self, kind):
+        assert classify(kind) is Action.READ
+
+    @pytest.mark.parametrize("kind", ["execute", "edit", "delete", "未知"])
+    def test_有副作用的都留著(self, kind):
+        assert classify(kind) is not Action.READ
+
+    def test_有讀取時標題列要顯示次數(self):
+        """全濾掉的話，只讀不寫的任務看起來像卡住了。"""
+        from telebrain.executor import _header
+
+        assert "讀取 12 次" in _header(3, "claude-code", 12)
+
+    def test_沒讀取時不加括號(self):
+        from telebrain.executor import _header
+
+        assert _header(3, "claude-code", 0) == "#3 · claude-code 執行中"
+
+
 class TestReport:
     def test_被拒絕的動作要留在報告裡(self):
         """否則你看到「完成」，其實它半路被擋下來放棄了。"""

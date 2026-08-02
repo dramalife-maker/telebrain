@@ -123,17 +123,24 @@ class Executor:
         transcript: list[str] = []
         last_edit = 0.0
         last_tool = ""
+        reads = 0
 
         async def on_event(event: AgentEvent) -> None:
-            nonlocal last_edit, last_tool
+            nonlocal last_edit, last_tool, reads
             if isinstance(event, TextChunk):
                 transcript.append(event.text)
             elif isinstance(event, ToolEvent):
-                label = event.command or event.title
-                # 每個工具會送兩次（開始、結束），標題相同。
-                if label and label != last_tool:
-                    last_tool = label
-                    transcript.append(f"\n· {label}\n")
+                action = _ACTION_BY_KIND.get(event.kind.lower(), Action.WRITE)
+                log.debug("tool kind=%r title=%r → %s", event.kind, event.title, action)
+                if action is Action.READ:
+                    # 讀檔、搜尋對使用者沒有資訊量，只留個數字證明它在動。
+                    reads += 1
+                else:
+                    label = event.command or event.title
+                    # 每個工具會送兩次（開始、結束），標題相同。
+                    if label and label != last_tool:
+                        last_tool = label
+                        transcript.append(f"\n· {label}\n")
             now = time.monotonic()
             if now - last_edit < STATUS_EDIT_INTERVAL:
                 return
@@ -142,7 +149,7 @@ class Executor:
                 await self._chat.edit(
                     self._group_id,
                     status_id,
-                    _fit(f"#{run.id} · {agent_name} 執行中\n\n{''.join(transcript)}", 3500),
+                    _fit(f"{_header(run.id, agent_name, reads)}\n\n{''.join(transcript)}", 3500),
                 )
 
         async def on_permission(ask: PermissionAsk) -> bool:
@@ -232,6 +239,12 @@ class Executor:
             return Path(project.path).resolve() == self._self_repo
         except OSError:
             return False
+
+
+def _header(run_id: int, agent_name: str, reads: int) -> str:
+    """讀取次數放在標題列。全部濾掉的話，只讀不寫的任務會看起來像卡住了。"""
+    header = f"#{run_id} · {agent_name} 執行中"
+    return f"{header}（讀取 {reads} 次）" if reads else header
 
 
 def _compose_report(run_id: int, status: str, body: str, audit: list[str]) -> str:
