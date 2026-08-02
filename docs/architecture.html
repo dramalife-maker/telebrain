@@ -1,0 +1,940 @@
+<title>telebrain — 架構草圖</title>
+<style>
+  :root {
+    --bg: #eceef0;
+    --surface: #f8f9fa;
+    --surface-2: #e3e6e9;
+    --ink: #191d21;
+    --muted: #5f6a73;
+    --line: #d3d8dd;
+    --line-strong: #b6bec5;
+    --accent: #8f6118;
+    --accent-ink: #6f4a10;
+    --accent-soft: #efe3cd;
+    --ok: #2c6349;
+    --ok-soft: #d9e8e0;
+    --warn: #924024;
+    --warn-soft: #f2ddd5;
+    --shadow: 0 1px 2px rgba(20, 28, 35, .06), 0 8px 24px -16px rgba(20, 28, 35, .3);
+
+    --sans: system-ui, -apple-system, "Segoe UI", "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+    --mono: ui-monospace, "Cascadia Code", "SF Mono", Consolas, "Noto Sans Mono", monospace;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #0f1317;
+      --surface: #171c21;
+      --surface-2: #1e242a;
+      --ink: #e2e7ea;
+      --muted: #8c98a2;
+      --line: #262d35;
+      --line-strong: #38424b;
+      --accent: #d69a41;
+      --accent-ink: #e8b767;
+      --accent-soft: #251e12;
+      --ok: #63a785;
+      --ok-soft: #16251e;
+      --warn: #d17e5c;
+      --warn-soft: #2a1a14;
+      --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px -16px rgba(0, 0, 0, .8);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0f1317;
+    --surface: #171c21;
+    --surface-2: #1e242a;
+    --ink: #e2e7ea;
+    --muted: #8c98a2;
+    --line: #262d35;
+    --line-strong: #38424b;
+    --accent: #d69a41;
+    --accent-ink: #e8b767;
+    --accent-soft: #251e12;
+    --ok: #63a785;
+    --ok-soft: #16251e;
+    --warn: #d17e5c;
+    --warn-soft: #2a1a14;
+    --shadow: 0 1px 2px rgba(0, 0, 0, .4), 0 8px 24px -16px rgba(0, 0, 0, .8);
+  }
+  :root[data-theme="light"] {
+    --bg: #eceef0;
+    --surface: #f8f9fa;
+    --surface-2: #e3e6e9;
+    --ink: #191d21;
+    --muted: #5f6a73;
+    --line: #d3d8dd;
+    --line-strong: #b6bec5;
+    --accent: #8f6118;
+    --accent-ink: #6f4a10;
+    --accent-soft: #efe3cd;
+    --ok: #2c6349;
+    --ok-soft: #d9e8e0;
+    --warn: #924024;
+    --warn-soft: #f2ddd5;
+    --shadow: 0 1px 2px rgba(20, 28, 35, .06), 0 8px 24px -16px rgba(20, 28, 35, .3);
+  }
+
+  * { box-sizing: border-box; }
+
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 16px;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px 96px; }
+
+  header.masthead {
+    border-bottom: 1px solid var(--line-strong);
+    padding: 56px 0 28px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .eyebrow {
+    font-family: var(--mono);
+    font-size: 11px;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: var(--accent);
+    font-weight: 600;
+  }
+  h1 {
+    font-family: var(--mono);
+    font-size: clamp(30px, 5vw, 46px);
+    letter-spacing: -.02em;
+    font-weight: 600;
+    margin: 0;
+    line-height: 1.1;
+    text-wrap: balance;
+  }
+  .thesis { font-size: 18px; color: var(--muted); max-width: 62ch; margin: 0; text-wrap: pretty; }
+  .meta {
+    font-family: var(--mono);
+    font-size: 12px;
+    color: var(--muted);
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 20px;
+  }
+
+  .cols { display: grid; grid-template-columns: 1fr; gap: 48px; margin-top: 44px; }
+  @media (min-width: 940px) {
+    .cols { grid-template-columns: 200px 1fr; gap: 56px; }
+    nav.toc { position: sticky; top: 32px; align-self: start; }
+  }
+  nav.toc ol {
+    list-style: none; margin: 0; padding: 0;
+    display: flex; flex-direction: column; gap: 2px;
+    font-family: var(--mono); font-size: 12.5px;
+  }
+  nav.toc a {
+    color: var(--muted); text-decoration: none; display: block;
+    padding: 5px 0 5px 12px; border-left: 2px solid var(--line);
+  }
+  nav.toc a:hover, nav.toc a:focus-visible { color: var(--accent-ink); border-left-color: var(--accent); }
+
+  main { display: flex; flex-direction: column; gap: 64px; min-width: 0; }
+  section { display: flex; flex-direction: column; gap: 20px; scroll-margin-top: 24px; }
+
+  h2 {
+    font-family: var(--mono); font-size: 13px; letter-spacing: .16em;
+    text-transform: uppercase; font-weight: 600; margin: 0; color: var(--ink);
+    padding-bottom: 10px; border-bottom: 1px solid var(--line-strong);
+    display: flex; justify-content: space-between; align-items: baseline; gap: 16px;
+  }
+  h2 .count { color: var(--muted); font-weight: 400; letter-spacing: .08em; font-size: 11px; }
+  h3 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -.005em; }
+  p { margin: 0; max-width: 68ch; text-wrap: pretty; }
+  .lede { color: var(--muted); }
+  code {
+    font-family: var(--mono); font-size: .875em;
+    background: var(--surface-2); padding: 1px 5px; border-radius: 3px;
+  }
+  strong { font-weight: 620; }
+
+  .locked {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+    gap: 1px; background: var(--line); border: 1px solid var(--line);
+  }
+  .locked > div {
+    background: var(--surface); padding: 14px 16px;
+    display: flex; flex-direction: column; gap: 3px;
+  }
+  .locked dt {
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--muted);
+    display: flex; gap: 6px; align-items: baseline;
+  }
+  .locked dt .did { color: var(--accent); font-weight: 700; }
+  .locked dd { margin: 0; font-size: 15px; font-weight: 600; }
+  .locked .note { font-size: 12.5px; color: var(--muted); line-height: 1.5; }
+  .locked > div.fresh { background: var(--accent-soft); }
+
+  .diagram {
+    background: var(--surface); border: 1px solid var(--line);
+    padding: 24px; overflow-x: auto; box-shadow: var(--shadow);
+  }
+  .diagram pre {
+    margin: 0; font-family: var(--mono); font-size: 12.5px;
+    line-height: 1.55; white-space: pre;
+  }
+
+  ol.flow {
+    margin: 0; padding: 0; list-style: none; counter-reset: step;
+    display: flex; flex-direction: column;
+    border: 1px solid var(--line); background: var(--surface);
+    box-shadow: var(--shadow);
+  }
+  ol.flow li {
+    counter-increment: step;
+    display: grid; grid-template-columns: 34px 1fr; gap: 14px;
+    padding: 13px 18px; border-bottom: 1px solid var(--line);
+    font-size: 14.5px; line-height: 1.6;
+  }
+  ol.flow li:last-child { border-bottom: 0; }
+  ol.flow li::before {
+    content: counter(step, decimal-leading-zero);
+    font-family: var(--mono); font-size: 11.5px; font-weight: 700;
+    color: var(--accent); padding-top: 4px;
+  }
+  ol.flow .who {
+    font-family: var(--mono); font-size: 11px; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--muted); display: block;
+  }
+
+  .tables { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 20px; }
+  .table {
+    background: var(--surface); border: 1px solid var(--line);
+    box-shadow: var(--shadow); display: flex; flex-direction: column; min-width: 0;
+  }
+  .table > header {
+    padding: 12px 16px; border-bottom: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; background: var(--surface-2);
+  }
+  .table > header .name { font-family: var(--mono); font-weight: 600; font-size: 14px; }
+  .table ul {
+    list-style: none; margin: 0; padding: 10px 16px 14px;
+    font-family: var(--mono); font-size: 12.5px; line-height: 1.55;
+    display: flex; flex-direction: column; gap: 3px; overflow-x: auto;
+  }
+  .table li { white-space: nowrap; }
+  .table li .c { color: var(--muted); }
+  .table li .k { color: var(--accent-ink); font-weight: 600; }
+  .table li .new { color: var(--ok); font-weight: 600; }
+  .table footer {
+    padding: 10px 16px 14px; font-size: 12.5px; color: var(--muted);
+    line-height: 1.5; border-top: 1px dashed var(--line);
+  }
+
+  .pill {
+    font-family: var(--mono); font-size: 10px; letter-spacing: .12em;
+    text-transform: uppercase; font-weight: 600; padding: 3px 8px;
+    border-radius: 2px; white-space: nowrap;
+  }
+  .pill.ok { background: var(--ok-soft); color: var(--ok); }
+  .pill.open { background: var(--accent-soft); color: var(--accent-ink); }
+  .pill.block { background: var(--warn-soft); color: var(--warn); }
+  .pill.gone { background: var(--surface-2); color: var(--muted); }
+
+  .perm-wrap { overflow-x: auto; box-shadow: var(--shadow); }
+  table.perm {
+    width: 100%; border-collapse: collapse; background: var(--surface);
+    border: 1px solid var(--line); font-size: 14.5px; min-width: 520px;
+  }
+  table.perm th, table.perm td {
+    text-align: left; padding: 12px 16px;
+    border-bottom: 1px solid var(--line); vertical-align: top; line-height: 1.55;
+  }
+  table.perm th {
+    font-family: var(--mono); font-size: 10.5px; letter-spacing: .14em;
+    text-transform: uppercase; color: var(--muted); font-weight: 600;
+    background: var(--surface-2); white-space: nowrap;
+  }
+  table.perm tr:last-child td { border-bottom: 0; }
+  table.perm td.act { font-weight: 600; white-space: nowrap; }
+  table.perm .yes { color: var(--ok); font-weight: 620; }
+  table.perm .ask { color: var(--accent-ink); font-weight: 620; }
+  table.perm .no  { color: var(--warn); font-weight: 620; }
+
+  .decisions { display: flex; flex-direction: column; gap: 16px; }
+  .d {
+    background: var(--surface); border: 1px solid var(--line);
+    border-left: 3px solid var(--line-strong); padding: 20px 22px;
+    display: flex; flex-direction: column; gap: 12px; box-shadow: var(--shadow);
+  }
+  .d.blocking { border-left-color: var(--warn); }
+  .d.next { border-left-color: var(--accent); }
+  .d.dead { opacity: .72; }
+  .d > header { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+  .d .id {
+    font-family: var(--mono); font-size: 13px; font-weight: 700;
+    color: var(--accent-ink); letter-spacing: .04em;
+  }
+  .d .q { font-size: 16.5px; font-weight: 600; flex: 1; min-width: 200px; }
+  .d.dead .q { text-decoration: line-through; text-decoration-color: var(--line-strong); }
+  .d .why { font-size: 14.5px; color: var(--muted); line-height: 1.6; }
+
+  .risks { display: flex; flex-direction: column; gap: 14px; }
+  .risk {
+    display: grid; grid-template-columns: 1fr; gap: 6px;
+    padding: 16px 18px; background: var(--surface);
+    border: 1px solid var(--line); border-top: 2px solid var(--warn);
+  }
+  .risk.good { border-top-color: var(--ok); }
+  .risk .t { font-weight: 620; font-size: 15.5px; }
+  .risk .b { font-size: 14.5px; color: var(--muted); line-height: 1.6; }
+
+  footer.end {
+    margin-top: 72px; padding-top: 24px; border-top: 1px solid var(--line-strong);
+    font-family: var(--mono); font-size: 12.5px; color: var(--muted); line-height: 1.8;
+  }
+
+  a { color: var(--accent-ink); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+
+<div class="wrap">
+
+  <header class="masthead">
+    <div class="eyebrow">架構文件 · 第五版 · 已實作</div>
+    <h1>telebrain</h1>
+    <p class="thesis">個人用的 agent gateway：Telegram 群組是唯一前端，排程器是第二個觸發源。<strong>這份文件描述的是已經寫出來、跑得動的東西</strong>——不再是草圖。跟實作對不上的地方已經改掉，實作刻意偏離原設計的地方另外列在「偏離之處」。</p>
+    <div class="meta">
+      <span>2026-08-02</span>
+      <span>已定案 22 項</span>
+      <span>待決 2 項</span>
+      <span>作廢 3 項</span>
+      <span>268 個測試通過</span>
+      <span>端對端未整體驗收</span>
+    </div>
+  </header>
+
+  <div class="cols">
+    <nav class="toc" aria-label="目錄">
+      <ol>
+        <li><a href="#locked">已定案</a></li>
+        <li><a href="#shape">行程形狀</a></li>
+        <li><a href="#spike">實測結果</a></li>
+        <li><a href="#drift">偏離之處</a></li>
+        <li><a href="#flow">一次任務</a></li>
+        <li><a href="#schema">資料模型</a></li>
+        <li><a href="#perm">權限邊界</a></li>
+        <li><a href="#decisions">待決問題</a></li>
+        <li><a href="#risks">我的疑慮</a></li>
+      </ol>
+    </nav>
+
+    <main>
+
+      <section id="locked">
+        <h2>已定案 <span class="count">22 項 · 標色的是這一輪改動過的</span></h2>
+        <dl class="locked">
+          <div>
+            <dt><span class="did">D21</span> dispatch 介面</dt>
+            <dd>ACP</dd>
+            <span class="note">JSON-RPC over stdio，不碰終端機、不刮畫面。官方有 Python SDK。</span>
+          </div>
+          <div>
+            <dt><span class="did">D22</span> Telegram 形態</dt>
+            <dd>群組 + Topics</dd>
+            <span class="note">supergroup 開 Topics，bot 要 <code>can_manage_topics</code>。一個長任務一個 topic，<strong>跑完不自動關</strong>。</span>
+          </div>
+          <div class="fresh">
+            <dt><span class="did">D16</span> 大腦的 LLM</dt>
+            <dd>訂閱 + haiku</dd>
+            <span class="note">大腦本身也是一條 ACP session（Claude Code），不另外付 API 錢。<strong>不能同時設 effort</strong>——haiku 沒有 extended thinking，任何 effort 值都會讓 agent 回 Internal error。</span>
+          </div>
+          <div class="fresh">
+            <dt><span class="did">D17</span> MCP 設定投遞</dt>
+            <dd>new_session 參數</dd>
+            <span class="note">不需要臨時設定檔。<code>new_session(mcp_servers=[…])</code> 直接帶 http + bearer 標頭，實測 agent 收得下、工具叫得動。</span>
+          </div>
+          <div>
+            <dt><span class="did">D5</span> 改程式邊界</dt>
+            <dd>writable 一個旗標</dd>
+            <span class="note">預設 false。可改檔＝可跑 shell，不另設旗標。telebrain 自己是硬編特例。</span>
+          </div>
+          <div class="fresh">
+            <dt><span class="did">D23</span> 接續對話</dt>
+            <dd>resume 同一條 session</dd>
+            <span class="note">在任務 topic 裡接著問會建新 run 並 <code>resume_session</code>，agent 記得先前做過什麼。跨行程有效，telebrain 重開也接得回。</span>
+          </div>
+          <div class="fresh">
+            <dt><span class="did">D24</span> 專案註冊路徑</dt>
+            <dd>三條，都不經模型</dd>
+            <span class="note">指令列、Telegram 的 <code>/project</code> 指令、大腦提議＋人按確認。<strong>writable 只有前兩條給得起</strong>。</span>
+          </div>
+          <div>
+            <dt><span class="did">D0</span> 部署</dt>
+            <dd>本機常駐</dd>
+            <span class="note">Windows。原始碼、SSH key、已登入的 CLI 都現成。代價是關機時排程不跑。</span>
+          </div>
+          <div>
+            <dt><span class="did">D1</span> 指派層級</dt>
+            <dd>Dispatcher</dd>
+            <span class="note">一個任務一個 agent。沒有拆解、沒有合併。</span>
+          </div>
+          <div>
+            <dt><span class="did">D3</span> runs 範圍</dt>
+            <dd>統一收</dd>
+            <span class="note">提醒也建 run。排程器只有一條路徑。</span>
+          </div>
+          <div>
+            <dt><span class="did">D4</span> MCP 位置</dt>
+            <dd>telebrain 自己</dd>
+            <span class="note">MCP 工具直接進大腦的工具箱。</span>
+          </div>
+          <div>
+            <dt><span class="did">D7</span> 選 agent</dt>
+            <dd>LLM 依描述選</dd>
+            <span class="note">設定裡寫「擅長什麼」，你也永遠能手動指定。</span>
+          </div>
+          <div>
+            <dt><span class="did">D8</span> 進度回報</dt>
+            <dd>編輯 + reply</dd>
+            <span class="note">跑的時候就地編輯不洗版，完成時發新 reply 才有通知。ACP 的 <code>session/update</code> 剛好餵這個。</span>
+          </div>
+          <div class="fresh">
+            <dt><span class="did">D9</span> 存取控制</dt>
+            <dd>chat + user 兩層</dd>
+            <span class="note">群組是共用空間，只擋聊天室的話裡面任何人都能派工。兩層都必填，不符一律靜默丟棄。</span>
+          </div>
+          <div>
+            <dt><span class="did">D10</span> 使用者</dt>
+            <dd>只有你</dd>
+            <span class="note">多個 id 都是你自己。schema 不加 owner 欄位。</span>
+          </div>
+          <div>
+            <dt><span class="did">D11</span> 專案定位</dt>
+            <dd>projects 表</dd>
+            <span class="note">顯式註冊。註冊即授權，這張表就是 D5 的白名單。</span>
+          </div>
+          <div class="fresh">
+            <dt><span class="did">D12</span> 內建工具</dt>
+            <dd>只給大腦</dd>
+            <span class="note">todo / schedule / project / dispatch 包成 MCP server。<strong>工人不掛</strong>——掛了工人手上就有 dispatch，能再生工人。</span>
+          </div>
+          <div>
+            <dt><span class="did">D13</span> transport</dt>
+            <dd>常駐 HTTP</dd>
+            <span class="note">綁 127.0.0.1 + bearer token。</span>
+          </div>
+          <div>
+            <dt><span class="did">D14</span> 行程邊界</dt>
+            <dd>MCP 獨立行程</dd>
+            <span class="note">telebrain 重啟不扯斷工具連線。</span>
+          </div>
+          <div>
+            <dt><span class="did">D15</span> 寫入路徑</dt>
+            <dd>兩個 writer</dd>
+            <span class="note">MCP 寫使用者資料，telebrain 直接寫引擎狀態。WAL + busy_timeout。</span>
+          </div>
+          <div>
+            <dt>語言 / DB</dt>
+            <dd>Python + SQLite</dd>
+            <span class="note">理由是「這是膠水專案 + 散佈不是近期目標」。哪天真有人要自架，這理由就失效。</span>
+          </div>
+          <div>
+            <dt>腦的位置</dt>
+            <dd>厚殼</dd>
+            <span class="note">telebrain 有自己的判斷——但 D16 之後，那個 loop 是 Claude Code 的，不用自己寫。</span>
+          </div>
+          <div>
+            <dt>psmux</dt>
+            <dd>只當運維工具</dd>
+            <span class="note">telebrain 自己跑在裡面讓你隨時 attach 看 log。不在關鍵路徑上。</span>
+          </div>
+        </dl>
+      </section>
+
+      <section id="shape">
+        <h2>行程形狀 <span class="count">實作後</span></h2>
+        <p class="lede">四類行程。<strong>MCP server 由 telebrain 自己當子行程拉起</strong>，不用你另外開；大腦在啟動時就開好並常駐，工人隨用隨起、做完就收。</p>
+        <div class="diagram">
+<pre>  ┌─ 觸發源 ─────────────────────────────────────────┐
+  │   你在 Telegram 發話            排程到期           │
+  └───────────┬──────────────────────┬───────────────┘
+              └──────────┬───────────┘
+                         ▼
+ ╔══ telebrain ════════════════════════════════════════════════╗
+ ║   telegram adapter · commands · scheduler · approvals       ║
+ ║   executor · ACP client                                     ║
+ ╚═╤════════════════════╤═══════════════╤══════════╤═══════════╝
+   │ ACP · 常駐一條      │ ACP · 每 run   │ 子行程    │ 直接寫
+   ▼                    ▼               ▼          │ runs / messages
+ ┌─ 大腦 ──────────┐  ┌─ 工人 ×n ─────┐ ╔═ MCP ═══╗ │
+ │ claude-agent-acp│  │ claude/codex/ │ ║ 127.0.0 ║ │
+ │ cwd = 空目錄     │  │ gemini（ACP） │ ║ .1:8765 ║ │
+ │ 工具只有 MCP     │  │ cwd = 專案路徑 │ ║ +bearer ║ │
+ │                 │  │ 不掛 MCP      │ ╚════╤════╝ │
+ └────────┬────────┘  └───────────────┘      │      │
+          │ MCP · http                       │      │
+          └──────────────────────────────────┘      │
+                         ▼                          │
+                 ┌────────────────┐                 │
+                 │  SQLite (WAL)  │◀────────────────┘
+                 └────────────────┘</pre>
+        </div>
+        <p class="lede">大腦跟工人講的是同一個協定，所以 ACP client 只要寫一套。差別在 <code>cwd</code>、給不給 MCP、以及要不要常駐。<strong>工人手上沒有 telebrain 的工具</strong>——它的職責就是在指定 repo 裡做事然後回報，派工與待辦是大腦的事。</p>
+      </section>
+
+      <section id="spike">
+        <h2>實測結果 <span class="count">2026-08-01 · adapter 0.64.0 · 本機 Windows</span></h2>
+        <p class="lede">上面的 ACP 決定不是讀規格推的，是跑過的。以下是 spike 的實際輸出。</p>
+        <div class="perm-wrap">
+          <table class="perm">
+            <thead>
+              <tr><th>驗證項</th><th>結果</th><th>實測到的東西</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="act">Windows 啟動 + initialize</td>
+                <td class="yes">通過</td>
+                <td>npm 全域裝的是 <code>.cmd</code>，<code>create_subprocess_exec</code> 不會自己補副檔名，要寫死。</td>
+              </tr>
+              <tr>
+                <td class="act">new_session 帶 cwd</td>
+                <td class="yes">通過</td>
+                <td>同時回傳 <code>modes</code> 與 <code>configOptions</code>。</td>
+              </tr>
+              <tr>
+                <td class="act">有 configOptions</td>
+                <td class="yes">通過</td>
+                <td>給了五個：<code>mode</code> <code>model</code> <code>effort</code> <code>fast</code> <code>agent</code>（persona）。比預期多。</td>
+              </tr>
+              <tr>
+                <td class="act">換 model 真的生效</td>
+                <td class="yes">通過</td>
+                <td><code>opus → default</code> 確實反映在回傳的 <code>currentValue</code>。<strong>社群回報的靜默失敗在這個 adapter 上沒發生</strong>，但 fail fast 還是留著當防禦。</td>
+              </tr>
+              <tr>
+                <td class="act">set_session_mode</td>
+                <td class="yes">通過</td>
+                <td>六種 mode 全部可用，見下方權限邊界。</td>
+              </tr>
+              <tr>
+                <td class="act">request_permission 回到 client</td>
+                <td class="yes">通過</td>
+                <td><code>raw_input.command</code> 是<strong>完整指令字串</strong>：實測收到 <code>rm -f MARKER.txt &amp;&amp; echo …</code>。</td>
+              </tr>
+              <tr>
+                <td class="act">MCP 掛上 ACP session</td>
+                <td class="yes">通過</td>
+                <td>不用臨時設定檔，<code>new_session(mcp_servers=[{type:http, headers:[Bearer …]}])</code> 就行。DB 裡確實多了那筆資料，不是 agent 自己說的。</td>
+              </tr>
+              <tr>
+                <td class="act">呼叫 MCP 工具要不要權限</td>
+                <td class="ask">要</td>
+                <td><strong>每一次都走 <code>request_permission</code></strong>（它自己的 ToolSearch 反而不問）。所以大腦不能一律拒絕，得用工具白名單。<code>kind</code> 一律是 <code>other</code>，靠 <code>title</code>（<code>mcp__telebrain__*</code>）才分得出來。</td>
+              </tr>
+              <tr>
+                <td class="act">跨行程 resume session</td>
+                <td class="yes">通過</td>
+                <td>新的 agent 行程接得回已結束行程建的 session，記憶還在。telebrain 重開也不會弄丟。</td>
+              </tr>
+              <tr>
+                <td class="act">resume 之後的設定</td>
+                <td class="no">會被重置</td>
+                <td><code>currentModeId</code> 退回 <code>auto</code>、<code>model</code> 退回 <code>opus</code>。<strong>不重設等於權限判斷被繞過而且燒 opus。</strong></td>
+              </tr>
+              <tr>
+                <td class="act">effort 與 model 的相依</td>
+                <td class="no">會衝突</td>
+                <td><code>haiku</code> 搭任何 <code>effort</code> 值都回 <code>Internal error</code>（連 <code>default</code> 也是），<code>sonnet</code> 就正常。agent 報的 configOptions 是靜態清單，看不出這個限制。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="lede">另外兩個跟 ACP 無關、但同樣是「不跑過不會知道」的：Windows 沒有系統時區資料庫，少了 <code>tzdata</code> 套件每個排程建立都會炸；MCP SDK 把同步的工具函式丟到 worker thread 執行，sqlite 連線沒開 <code>check_same_thread=False</code> 的話<strong>每一次</strong>工具呼叫都會失敗。</p>
+        <p class="lede">另外量到的一組數字——一則「刪掉這個檔案」的簡單訊息：</p>
+        <div class="diagram">
+<pre>totalTokens  78,470
+  cachedRead 60,093     ← Claude Code 自己的 system prompt + 工具定義
+  cachedWrite 18,161
+  input           4
+  output        212</pre>
+        </div>
+        <p class="lede">換句話說，<strong>大腦每收一則訊息的固定開銷就是七萬多 token</strong>，不管那則訊息是「幫我修 bug」還是「記一下要買牛奶」。換 model 不會讓這個數字變小，只會讓每個 token 便宜；<code>effort: low</code> 則能壓掉 output 那側。這是選 D16 = 吃訂閱要付的常數成本。</p>
+      </section>
+
+      <section id="drift">
+        <h2>偏離之處 <span class="count">實作刻意跟原設計不同的地方</span></h2>
+        <p class="lede">下面每一條都是寫程式時發現原設計有問題才改的，不是漏做。留在這裡是為了讓之後接手的人（或 agent）知道那不是失誤。</p>
+        <div class="risks">
+          <div class="risk">
+            <div class="t">只用 <code>default</code> 和 <code>plan</code> 兩種 session mode</div>
+            <div class="b">原設計按 <code>writable</code> × 觸發源對應到四種 mode（<code>acceptEdits</code> / <code>dontAsk</code> 等）。實作只暴露兩種，因為那些 mode 都是<strong>把判斷交給 agent</strong>——一旦交出去，動作就不會回到 <code>permissions.decide()</code>，也就進不了 run 報告的稽核區。寧可每個動作都問，然後由我們自己決定放不放行。代價是多一次來回。</div>
+          </div>
+          <div class="risk">
+            <div class="t">工人不掛 MCP</div>
+            <div class="b">D12 原本說「工人 agent 也能用」。但工人手上有 <code>dispatch</code> 就能再生工人，那條遞迴沒有人在看著。工人的職責是在指定 repo 裡做事然後回報，待辦與派工是大腦的事。代價是工人沒辦法「查完把發現記成待辦」。</div>
+          </div>
+          <div class="risk">
+            <div class="t"><code>schedules.action_type</code> 拿掉了 <code>shell</code></div>
+            <div class="b">排程的裸 shell 沒有專案範圍，等於繞過 <code>decide()</code>。要讓它能動，得在排程器裡開第二條執行路徑（繞過 <code>runs</code> 的稽核）或在 executor 加分支——兩個都是為了還沒發生的需求先蓋。「每天跑測試」用 <code>agent</code> 排程就寫得出來，而且走完整的權限與稽核路徑。</div>
+          </div>
+          <div class="risk">
+            <div class="t">專案寫入不放在任何一個 Store 類別裡</div>
+            <div class="b">D15 說 MCP 寫使用者資料，projects 也算。但註冊專案就是授予檔案存取權，一個 <code>project_add(path, writable=True)</code> 工具就是完整的逃逸路徑。所以寫入邏輯獨立在 <code>projects.py</code>，只有指令列與確認流程 import 得到——<strong>模型碰不到的原因是它拿不到方法，不是有檢查</strong>。</div>
+          </div>
+          <div class="risk">
+            <div class="t">大腦在啟動時就開 session，不是第一則訊息才開</div>
+            <div class="b">懶開的話，設定錯誤（例如 <code>model</code> 與 <code>effort</code> 組合無效）要等使用者講第一句話才浮現，症狀是「bot 說它起來了然後完全不理人」——最難查的那種。現在設定不對就啟動失敗。同理，群組能不能開 topic 也在啟動時就檢查。</div>
+          </div>
+          <div class="risk good">
+            <div class="t">不需要臨時 MCP 設定檔（D17 原案作廢）</div>
+            <div class="b">實測 <code>new_session</code> 直接吃 <code>mcp_servers</code> 參數，連 bearer 標頭都帶得過去。原本設想的「每次 spawn 寫臨時檔、用完刪」整段不用寫。</div>
+          </div>
+        </div>
+      </section>
+
+      <section id="flow">
+        <h2>一次任務 <span class="count">「幫我修 tb 的 login bug」</span></h2>
+        <ol class="flow">
+          <li><span><span class="who">telegram</span>訊息進來。比對 chat + user 兩層白名單，不符靜默丟棄（本機留 log）。<code>/</code> 開頭的直接交給指令解析，不進大腦。</span></li>
+          <li><span><span class="who">路由</span>看 <code>message_thread_id</code>：在任務 topic 裡就是接續（見下方第 10 步），否則丟給大腦。</span></li>
+          <li><span><span class="who">大腦</span>丟進常駐的大腦 session（<code>session/prompt</code>）。它手上只有 MCP 工具——<strong>沒有 Read / Write / Bash</strong>，硬試會被閘門拒絕並記進 <code>messages</code>。</span></li>
+          <li><span><span class="who">MCP</span>大腦呼叫 <code>project_list</code> 解析「tb」，拿到路徑跟 <code>writable</code>。沒註冊就叫你自己註冊，或用 <code>project_propose</code> 送一則待確認訊息。</span></li>
+          <li><span><span class="who">大腦</span>呼叫 <code>dispatch</code>。MCP 那側只寫一筆 <code>runs(status=pending)</code> 就回，不等執行——結果由系統另外回報。</span></li>
+          <li><span><span class="who">executor</span>撿走那筆 run，開 topic「#42-tb · 修 login bug」並貼上狀態訊息。</span></li>
+          <li><span><span class="who">executor</span>起一條工人 ACP session：<code>cwd</code> = 專案路徑，<strong>不掛 MCP</strong>，並<strong>顯式設定 mode</strong>（<code>default</code> 或 <code>plan</code>）。漏設就會落回 <code>auto</code>，那條防線等於沒有。</span></li>
+          <li><span><span class="who">工人</span>開始幹活。<code>session/update</code> 一路串流回來，telebrain 就地編輯那則狀態訊息（D8）。讀檔與搜尋不列出來，只在標題列累計次數。</span></li>
+          <li><span><span class="who">權限</span>每個有副作用的動作 → <code>session/request_permission</code> → 過 <code>permissions.decide()</code>。要人決定的就在該 topic 發 Yes/No 按鈕；排程觸發（<code>interactive = 0</code>）保證不會產生這種情況。<strong>放行與拒絕都寫進報告</strong>。</span></li>
+          <li><span><span class="who">完成</span><code>stopReason</code> 回來，寫 <code>runs</code>，<strong>reply</strong> 一則新訊息。<strong>topic 不關</strong>——你在裡面接著問就會建一筆新 run 並 <code>resume_session</code> 接回同一個工人，它記得剛剛做過什麼。</span></li>
+        </ol>
+      </section>
+
+      <section id="schema">
+        <h2>資料模型 <span class="count">誰寫這一欄是 D15 定的</span></h2>
+        <div class="tables">
+
+          <div class="table">
+            <header><span class="name">todos</span><span class="pill ok">MCP 寫</span></header>
+            <ul>
+              <li><span class="k">id</span> <span class="c">INTEGER PK</span></li>
+              <li><span class="k">content</span> <span class="c">TEXT</span></li>
+              <li><span class="k">status</span> <span class="c">open|done|cancelled</span></li>
+              <li><span class="k">due_at</span> <span class="c">TEXT? ISO8601</span></li>
+              <li><span class="k">created_at / updated_at</span></li>
+            </ul>
+            <footer>純粹是「事情」。沒有時間概念也能存在。</footer>
+          </div>
+
+          <div class="table">
+            <header><span class="name">schedules</span><span class="pill ok">MCP 寫</span></header>
+            <ul>
+              <li><span class="k">id</span> <span class="c">INTEGER PK</span></li>
+              <li><span class="k">todo_id</span> <span class="c">FK? NULL=純排程</span></li>
+              <li><span class="k">trigger_type</span> <span class="c">once|cron</span></li>
+              <li><span class="k">trigger_spec</span> <span class="c">TEXT</span></li>
+              <li><span class="k">timezone</span> <span class="c">TEXT</span></li>
+              <li><span class="new">action_type</span> <span class="c">notify|agent</span></li>
+              <li><span class="k">action_payload</span> <span class="c">JSON</span></li>
+              <li><span class="k">next_run_at</span> <span class="c">TEXT ← 引擎會改</span></li>
+              <li><span class="k">enabled</span> <span class="c">INTEGER</span></li>
+            </ul>
+            <footer><code>next_run_at</code> 是唯一由 telebrain 直接改的欄位，一律存 UTC。<code>shell</code> 拿掉了，見「偏離之處」。</footer>
+          </div>
+
+          <div class="table">
+            <header><span class="name">projects</span><span class="pill block">只有人寫</span></header>
+            <ul>
+              <li><span class="k">id</span> <span class="c">INTEGER PK</span></li>
+              <li><span class="k">name</span> <span class="c">TEXT UNIQUE</span></li>
+              <li><span class="k">path</span> <span class="c">TEXT</span></li>
+              <li><span class="k">aliases</span> <span class="c">JSON</span></li>
+              <li><span class="k">writable</span> <span class="c">INTEGER 預設 0</span></li>
+              <li><span class="k">description</span> <span class="c">TEXT</span></li>
+              <li><span class="k">enabled</span> <span class="c">INTEGER</span></li>
+            </ul>
+            <footer>定位與授權同一張表。<code>writable</code> 是唯一的授權旗標——它同時決定能不能改檔<strong>和能不能跑 shell</strong>，因為那兩件事實際上分不開。<strong>寫入這張表的程式碼模型碰不到</strong>（見「偏離之處」）。</footer>
+          </div>
+
+          <div class="table">
+            <header><span class="name">project_proposals</span><span class="pill open">大腦提議</span></header>
+            <ul>
+              <li><span class="k">id</span> <span class="c">INTEGER PK</span></li>
+              <li><span class="k">name / path</span> <span class="c">TEXT</span></li>
+              <li><span class="k">description</span> <span class="c">TEXT</span></li>
+              <li><span class="k">reason</span> <span class="c">給使用者看的理由</span></li>
+              <li><span class="k">status</span> <span class="c">pending|approved|</span></li>
+              <li><span class="c">　　　　 rejected|expired</span></li>
+              <li><span class="k">created_at / decided_at</span></li>
+            </ul>
+            <footer><strong>沒有 <code>writable</code> 欄位</strong>——提議一律註冊成唯讀，放開權限只能從指令列或 <code>/project</code> 指令做。使用者按下允許之後才由 telebrain 寫進 <code>projects</code>。</footer>
+          </div>
+
+          <div class="table">
+            <header><span class="name">runs</span><span class="pill ok">引擎寫</span></header>
+            <ul>
+              <li><span class="k">id</span> <span class="c">INTEGER PK</span></li>
+              <li><span class="k">source</span> <span class="c">schedule|chat</span></li>
+              <li><span class="k">schedule_id</span> <span class="c">FK?</span></li>
+              <li><span class="k">origin_chat_id</span> <span class="c">結果回哪裡</span></li>
+              <li><span class="new">message_thread_id</span> <span class="c">← topic</span></li>
+              <li><span class="new">interactive</span> <span class="c">← 能不能問人</span></li>
+              <li><span class="k">action_type</span> <span class="c">TEXT</span></li>
+              <li><span class="k">status</span> <span class="c">pending|running|ok|</span></li>
+              <li><span class="c">　　　　 failed|cancelled|</span></li>
+              <li><span class="c">　　　　 interrupted|waiting_input</span></li>
+              <li><span class="k">agent</span> <span class="c">TEXT</span></li>
+              <li><span class="k">project_id</span> <span class="c">FK?</span></li>
+              <li><span class="k">acp_session_id</span> <span class="c">這筆用的 session</span></li>
+              <li><span class="new">resume_session_id</span> <span class="c">← 接回哪一條</span></li>
+              <li><span class="new">payload</span> <span class="c">JSON 要做什麼</span></li>
+              <li><span class="k">pid</span> <span class="c">INTEGER 後備手段</span></li>
+              <li><span class="k">exit_code</span> <span class="c">INTEGER</span></li>
+              <li><span class="k">total_tokens</span> <span class="c">額度可見度</span></li>
+              <li><span class="k">output / error</span> <span class="c">TEXT</span></li>
+              <li><span class="k">status_message_id</span> <span class="c">供編輯用</span></li>
+              <li><span class="k">started_at / finished_at</span></li>
+            </ul>
+            <footer>完成判定看 ACP 的 <code>stopReason</code>。<code>payload</code> 跟 <code>output</code> 分開存——後者收尾時會被結果覆寫。接續對話會建新 run 並帶著 <code>resume_session_id</code>，用同一個 topic。</footer>
+          </div>
+
+          <div class="table">
+            <header><span class="name">messages</span><span class="pill open">D6 剩一半</span></header>
+            <ul>
+              <li><span class="k">id</span> <span class="c">INTEGER PK</span></li>
+              <li><span class="new">thread_id</span> <span class="c">← 記憶按 topic 分</span></li>
+              <li><span class="k">role</span> <span class="c">user|assistant|tool</span></li>
+              <li><span class="k">content</span> <span class="c">TEXT</span></li>
+              <li><span class="k">tool_calls</span> <span class="c">JSON?</span></li>
+              <li><span class="k">created_at</span> <span class="c">TEXT</span></li>
+            </ul>
+            <footer>Topics 把 D6 解掉大半：開新 topic 就是開新 session，不用做 <code>/new</code> 指令。剩下的只有「同一個 topic 聊很久怎麼辦」。</footer>
+          </div>
+
+          <div class="table">
+            <header><span class="name">config.yaml</span><span class="pill ok">不進 DB</span></header>
+            <ul>
+              <li><span class="c">chat:</span></li>
+              <li><span class="c">　</span><span class="k">allowed_chat_ids</span><span class="c">: [-100…]</span></li>
+              <li><span class="c">　</span><span class="new">allowed_user_ids</span><span class="c">: [123…]</span></li>
+              <li><span class="c">　</span><span class="k">group_id</span><span class="c">: -100…</span></li>
+              <li><span class="c">brain:</span></li>
+              <li><span class="c">　</span><span class="k">agent</span><span class="c">: claude-code</span></li>
+              <li><span class="c">　</span><span class="k">model</span><span class="c">: haiku</span></li>
+              <li><span class="c">　</span><span class="new">effort</span><span class="c">:　# haiku 不能設</span></li>
+              <li><span class="c">　</span><span class="k">session_reset_after_hours</span></li>
+              <li><span class="c">scheduler:</span></li>
+              <li><span class="c">　</span><span class="new">poll_interval_seconds</span></li>
+              <li><span class="c">　</span><span class="new">max_lateness_minutes</span></li>
+              <li><span class="c">agents:</span></li>
+              <li><span class="c">　claude-code:</span></li>
+              <li><span class="c">　　</span><span class="k">command</span><span class="c"> / </span><span class="k">args</span><span class="c"> / </span><span class="k">good_at</span></li>
+            </ul>
+            <footer>走 ACP 的 <code>set_config_option</code>。設了卻套不上 → <strong>啟動就報錯退出</strong>，不准靜默降級。<code>mode</code> 不在設定裡——它由 <code>action_type</code> 決定，不給人設錯的機會。</footer>
+          </div>
+
+        </div>
+      </section>
+
+      <section id="perm">
+        <h2>權限邊界 <span class="count">D5 · 一個旗標決定一切</span></h2>
+        <p class="lede">第一層是 <code>projects</code> 表（沒註冊就不存在），第二層是逐專案 <code>writable</code>（預設 false），第三層是下面這張動作分級表——透過 ACP 的 <code>session/request_permission</code> 實作。</p>
+        <p class="lede"><strong>沒有獨立的 shell 旗標。</strong><code>writable: true</code> 就等於可以跑任意 shell——因為只要能跑 shell 就能改檔（<code>sed -i</code> 就夠了），「唯讀但能跑指令」是個假的組合，不該給它設定欄位。一個誠實的旗標勝過兩個自欺的。</p>
+        <div class="perm-wrap">
+          <table class="perm">
+            <thead>
+              <tr><th>動作</th><th>聊天觸發</th><th>排程觸發</th><th>為什麼</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="act">讀檔 · 搜尋</td>
+                <td class="yes">自動同意</td>
+                <td class="yes">自動同意</td>
+                <td>沒有副作用，全部要按會煩到不能用。</td>
+              </tr>
+              <tr>
+                <td class="act">寫檔 · <code>writable: true</code></td>
+                <td class="yes">自動同意</td>
+                <td class="yes">自動同意</td>
+                <td>你註冊時就已經授權過了，一個任務可能改十幾個檔。</td>
+              </tr>
+              <tr>
+                <td class="act">跑 shell · <code>writable: true</code></td>
+                <td class="yes">自動同意</td>
+                <td class="yes">自動同意</td>
+                <td>跑測試、git、build 都是 shell，在 agent 那邊跟「任意指令」是同一個 tool call，分不開。排程時<strong>所有執行過的指令要寫進報告</strong>，擋不住至少看得見。</td>
+              </tr>
+              <tr>
+                <td class="act">跑 shell · <code>writable: false</code></td>
+                <td class="ask">要你確認</td>
+                <td class="no">直接拒絕</td>
+                <td>保留「想調查但先別改」的後路——你當下看一眼指令再放行，<strong>你自己就是那個檢查</strong>。排程時沒人在線，卡著等到天亮更糟。</td>
+              </tr>
+              <tr>
+                <td class="act">碰 projects 表以外的路徑</td>
+                <td class="no">直接拒絕</td>
+                <td class="no">直接拒絕</td>
+                <td>連問都不問。要用就先去註冊。（shell 一旦放行就繞過這條，所以它只擋非 shell 途徑。）</td>
+              </tr>
+              <tr>
+                <td class="act">改 telebrain 自己</td>
+                <td class="ask">shell 永遠要確認</td>
+                <td class="no">直接拒絕</td>
+                <td><strong>硬編特例，不走設定。</strong>不准碰 main、只 commit 不 merge、絕不自動重啟——但這三條全靠 shell 執行，所以即使 <code>writable: true</code> 也永遠不自動同意。跑著的永遠是你看過的版本。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="lede">「排程觸發」那一欄靠 <code>runs.interactive = false</code> 判斷。被拒絕的動作要寫進 run 的報告裡，不能默默跳過——否則你早上看到「完成」，其實它半路放棄了。</p>
+
+        <h3>用哪個 mode 去實作</h3>
+        <p class="lede">Claude Code 提供六種 session mode，<strong>實作只用兩種</strong>。原設計按 <code>writable</code> × 觸發源對應到四種，寫的時候改掉了——理由見「偏離之處」。</p>
+        <div class="perm-wrap">
+          <table class="perm">
+            <thead>
+              <tr><th>情境</th><th>mode</th><th>行為</th></tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td class="act">所有實際動手的任務</td>
+                <td><code>default</code></td>
+                <td>有副作用的動作都徵詢 → <code>request_permission</code> 回到 telebrain，過 <code>decide()</code>，結果寫進報告。</td>
+              </tr>
+              <tr>
+                <td class="act">只調查不動手</td>
+                <td><code>plan</code></td>
+                <td>完全不執行工具。<code>dispatch(mode="investigate")</code> 走這個。</td>
+              </tr>
+              <tr>
+                <td class="act">大腦</td>
+                <td><code>default</code></td>
+                <td>只放行 <code>mcp__telebrain__*</code> 白名單裡的九個工具，其餘一律拒絕並記進 <code>messages</code>。</td>
+              </tr>
+              <tr>
+                <td class="act">— 不使用 —</td>
+                <td class="no"><code>auto</code> <code>acceptEdits</code><br><code>dontAsk</code> <code>bypassPermissions</code></td>
+                <td>這四種都是把判斷交給 agent。交出去之後動作就不回到 <code>decide()</code>，也進不了稽核區。</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="lede"><strong>每次開 session 都必須顯式設 mode，<code>resume</code> 之後也要重設。</strong>兩種情況下的預設都是 <code>auto</code>——「用模型分類器自己批准或拒絕」，它永遠不會問你，而且沒有任何錯誤訊息，只會安靜地生效。</p>
+        <p class="lede"><code>request_permission</code> 的 <code>raw_input.command</code> 帶著<strong>完整指令字串</strong>，所以 D5 不是只能做 yes/no，可以檢查指令內容再決定。不過 MCP 工具的 <code>kind</code> 一律是 <code>other</code>，要靠 <code>title</code> 才分得出是誰——<code>_ACTION_BY_KIND</code> 認不得的一律當 <code>WRITE</code>，寧可過嚴。</p>
+      </section>
+
+      <section id="decisions">
+        <h2>待決問題 <span class="count">2 個活的 · 3 個作廢</span></h2>
+
+        <div class="decisions">
+
+          <article class="d next">
+            <header>
+              <span class="id">D18</span>
+              <span class="q">摘要怎麼做？</span>
+              <span class="pill open">4096 字元逼出來的</span>
+            </header>
+            <p class="why">agent 輸出動輒上萬字，Telegram 單則上限 4096。<strong>目前是截斷</strong>（<code>executor._fit</code>），完整內容留在 <code>runs.output</code>。要換成 LLM 摘要就只改那一個函式。實際用一陣子再看截斷夠不夠——大部分任務的輸出其實不長。</p>
+          </article>
+
+          <article class="d dead">
+            <header>
+              <span class="id">D19</span>
+              <span class="q">排程器怎麼實作？</span>
+              <span class="pill gone">自己寫，已完成</span>
+            </header>
+            <p class="why">30 秒輪詢 <code>next_run_at &lt;= now</code>，觸發後推進時間再執行動作（中間掛掉是少跑一次，不是開機重跑一輪）。遲到超過 <code>max_lateness_minutes</code> 就跳過但一定通知——安靜略過比執行更糟。壞掉的 cron 停用而不是每輪重撞。</p>
+          </article>
+
+          <article class="d">
+            <header>
+              <span class="id">D6</span>
+              <span class="q">同一個 topic 聊很久怎麼辦？</span>
+              <span class="pill open">剩一半</span>
+            </header>
+            <p class="why">Topics 已經把「怎麼切段」解掉了——開新 topic 就是開新 session。剩下的是單一 topic 內對話無限長大（現在 topic 又不自動關了，這個更明顯），以及<strong>常駐的大腦 session 也有同樣問題</strong>（<code>session_reset_after_hours</code> 只是先擋著，重開等於失憶）。等實際用一陣子再說。</p>
+          </article>
+
+          <article class="d dead">
+            <header>
+              <span class="id">D2</span>
+              <span class="q">agent 用什麼行程模型跑？</span>
+              <span class="pill gone">ACP 解掉了</span>
+            </header>
+            <p class="why">工人就是 telebrain 的 ACP 子行程。telebrain 重啟時把在飛的 run 標成 <code>interrupted</code> 重派即可，不用再選「脫離行程 vs 佇列 worker」。用第三個常駐服務去換「重啟不斷線」，代價高於收益。</p>
+          </article>
+
+          <article class="d dead">
+            <header>
+              <span class="id">D20</span>
+              <span class="q">agent 中途要問問題怎麼辦？</span>
+              <span class="pill gone">ACP 解掉了</span>
+            </header>
+            <p class="why">權限走 <code>session/request_permission</code>；要追問就對還活著的 session 再送一次 <code>session/prompt</code>。不用約定暗號、不用 <code>--resume</code>、不用重開行程。這是選 ACP 最直接的回報。</p>
+          </article>
+
+        </div>
+      </section>
+
+      <section id="risks">
+        <h2>我的疑慮 <span class="count">實作之後重新盤點</span></h2>
+        <div class="risks">
+
+          <div class="risk">
+            <div class="t">大腦每則訊息的固定開銷是 78k tokens</div>
+            <div class="b">實測數字，不是估的。這是 Claude Code 自身的 system prompt 加工具定義，<strong>換 model 不會讓它變小</strong>——<code>haiku</code> + <code>effort: low</code> 只是讓每個 token 便宜、讓 output 那側短。大腦跟工人又吃同一份訂閱，撞到上限時 telebrain <strong>整個癱瘓</strong>，因為連「新增一筆待辦」都要過大腦。<code>runs.total_tokens</code> 就是為了讓你看得見這件事；「撞上限自動降級到 API」那條路要真的接起來才算數，不然只是一個沒人走過的設定欄位。</div>
+          </div>
+
+          <div class="risk">
+            <div class="t">session mode 預設是 auto，而 auto 不會問你</div>
+            <div class="b">spike 第一次跑就踩到：<code>new_session</code> 回來的 <code>currentModeId</code> 是 <code>auto</code>，它「用模型分類器自己批准或拒絕」，所以 <code>request_permission</code> 從頭到尾沒觸發，agent 自己把指令跑完了。<strong>telebrain 每開一條 session 都必須顯式設 mode</strong>，漏設等於把整張 D5 分級表外包給一個看不見的分類器。這件事沒有錯誤訊息，只會安靜地生效。</div>
+          </div>
+
+          <div class="risk">
+            <div class="t">權限回應格式回錯會靜默死鎖</div>
+            <div class="b">拒絕的正確回法是 <code>{"outcome":"selected","optionId":"reject"}</code>，不是 <code>{"outcome":"cancelled"}</code>（那是「使用者關掉對話框」）。而且 <code>optionId</code> 由 agent 每次給、不能寫死。spike 裡我用錯型別，agent <strong>掛住 180 秒沒有任何錯誤訊息</strong>直到 timeout。telebrain 的每一次 <code>prompt</code> 都要有 timeout 兜底，不能假設 agent 一定會回。另外 SDK 收尾時會撞 <code>message queue already closed</code> 的競態，也要自己吞掉。</div>
+          </div>
+
+          <div class="risk">
+            <div class="t">整套沒有端對端驗收過</div>
+            <div class="b">268 個測試全過，MCP 與 ACP 各有整合 spike 實跑，但<strong>「開機 → 對話 → 派工 → 執行 → 回報 → 接續」這條完整路徑沒有一次自動化的驗證</strong>。第一次真的跑起來時連撞了三個設定問題（effort 相依、user 白名單、Manage Topics 權限），三個都已改成啟動時就檢查——但那正說明這類問題單元測試抓不到。</div>
+          </div>
+
+          <div class="risk">
+            <div class="t">大腦是單點，而且序列化</div>
+            <div class="b"><code>Brain.handle</code> 全程持鎖，一次只處理一則訊息。大腦卡住的話聊天就整條停擺（executor 跟排程器還活著，但你叫不動它們）。單使用者情境下可以接受，但「大腦逾時」目前只會回一句話然後放棄那一輪，沒有重試也沒有降級。</div>
+          </div>
+
+          <div class="risk">
+            <div class="t">Windows 上要開機自動啟動仍然沒解</div>
+            <div class="b">MCP server 現在是 telebrain 的子行程，啟動順序的問題消掉了——但 telebrain 自己還是得有人啟動。工作排程器項目或 NSSM 服務都還沒設。關機時排程不跑這件事是 D0 選本機時就接受的代價。</div>
+          </div>
+
+          <div class="risk good">
+            <div class="t">消掉了：Spectra 流程對這階段過重</div>
+            <div class="b">第四版時我建議先做一條能動的最小路徑再收緊流程。現在架構穩了、程式寫出來了，新功能可以正常走 <code>/spectra-propose</code>。<code>openspec/specs/</code> 目前是空的，建議<strong>不要回頭補基線 spec</strong>——那是白工，讓它隨著改動累積就好。</div>
+          </div>
+
+          <div class="risk good">
+            <div class="t">消掉了：自己寫 agent loop 這塊大工程</div>
+            <div class="b">第二版時我把「厚殼」列為最大的實作風險——要維護 context 組裝、tool schema、多輪 tool call、重試、token 預算。D16 選了讓 Claude Code 當大腦之後，<strong>那個 loop 是它的，不是你的</strong>。telebrain 剩下的程式碼是 Telegram adapter、ACP client、MCP server、排程器——四塊邊界清楚的東西。這是這一輪最大的簡化。</div>
+          </div>
+
+          <div class="risk good">
+            <div class="t">消掉了：非互動模式的權限行為要靠實測</div>
+            <div class="b">第二版擔心各家 CLI 在 <code>-p</code> 模式下遇到權限的行為不一致、而且「預先放行全部」會跟 D5 打架。ACP 把權限變成協定訊息之後，這件事有了統一介面，D5 的分級表才能真的實作出來而不是寫在 prompt 裡拜託它。</div>
+          </div>
+
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <footer class="end">
+    第五版 · 2026-08-02 · 對應 commit <code>545247c</code>，268 個測試通過。<br>
+    ACP 與 MCP 的交會處已驗證：agent 拿得到工具、叫得動、DB 有資料；跨行程 resume 也通。<br>
+    還沒做 · D18 摘要（目前截斷）／ D6 對話長度 ／ 開機自動啟動 ／ 端對端驗收。<br>
+    新功能從這裡開始走 <code>/spectra-propose</code>。
+  </footer>
+
+</div>

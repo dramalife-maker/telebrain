@@ -271,6 +271,9 @@ topic 開新的一輪並明講「它不記得之前談過什麼」。
 .venv\Scripts\python -m pytest tests -q
 ```
 
+架構文件在 [`docs/architecture.html`](docs/architecture.html)（用瀏覽器開）。
+裡面的「偏離之處」一節記錄了實作刻意跟原設計不同的地方與原因——**動那些之前先看**。
+
 模組邊界：
 
 | | |
