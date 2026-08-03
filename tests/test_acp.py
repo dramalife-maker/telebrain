@@ -7,7 +7,13 @@ from types import SimpleNamespace
 
 import pytest
 
-from telebrain.agents.acp import _pick_option, _resolve_command, _set_and_verify
+from telebrain.agents.acp import (
+    _AcpClient,
+    _ignore_event,
+    _pick_option,
+    _resolve_command,
+    _set_and_verify,
+)
 
 
 class ExplodingConn:
@@ -61,12 +67,20 @@ class FakeConn:
         self.calls.append(("initialize",))
         return SimpleNamespace()
 
+    async def authenticate(self, *, method_id, **kw):
+        self.calls.append(("authenticate", method_id))
+        return SimpleNamespace()
+
     async def new_session(self, **kw):
         self.calls.append(("new_session", kw.get("cwd")))
         return SimpleNamespace(session_id="brand-new")
 
     async def resume_session(self, **kw):
         self.calls.append(("resume_session", kw.get("session_id")))
+        return SimpleNamespace()
+
+    async def load_session(self, **kw):
+        self.calls.append(("load_session", kw.get("session_id")))
         return SimpleNamespace()
 
     async def set_session_mode(self, *, session_id, mode_id):
@@ -194,6 +208,95 @@ class TestSessionSetup:
         assert client_ref[0].on_event is on_event
 
 
+class TestProfileAppliesProtocolQuirks:
+    """profile 決定 auth / mode id / resume RPC；Claude 路徑維持既有行為。"""
+
+    async def make(self, profile, resume: str | None):
+        from telebrain.agents.acp import AcpBackend
+        from telebrain.agents.base import SessionMode
+
+        async def on_event(e): ...
+
+        async def on_permission(a):
+            return False
+
+        backend = AcpBackend("fake-agent", profile=profile)
+        return await backend._start(
+            resume=resume,
+            cwd="D:/repo",
+            mode=SessionMode.ASK,
+            on_event=on_event,
+            on_permission=on_permission,
+            model=None,
+            effort=None,
+            mcp_servers=(),
+        )
+
+    async def test_claude_profile_不呼叫_authenticate(self, conn):
+        from telebrain.agents.profiles import CLAUDE_CODE
+
+        await self.make(CLAUDE_CODE, None)
+        assert not any(c[0] == "authenticate" for c in conn.calls)
+        assert ("set_session_mode", "brand-new", "default") in conn.calls
+
+    async def test_claude_profile_resume_走_resume_session(self, conn):
+        from telebrain.agents.profiles import CLAUDE_CODE
+
+        await self.make(CLAUDE_CODE, "old-session")
+        assert ("resume_session", "old-session") in conn.calls
+        assert not any(c[0] == "load_session" for c in conn.calls)
+
+    async def test_cursor_profile_開新_session_前先_authenticate(self, conn):
+        from telebrain.agents.profiles import CURSOR
+
+        await self.make(CURSOR, None)
+        auth_index = next(i for i, c in enumerate(conn.calls) if c[0] == "authenticate")
+        new_session_index = next(
+            i for i, c in enumerate(conn.calls) if c[0] == "new_session"
+        )
+        assert conn.calls[auth_index] == ("authenticate", "cursor_login")
+        assert auth_index < new_session_index
+
+    async def test_cursor_profile_ask_對應_mode_id_agent(self, conn):
+        from telebrain.agents.profiles import CURSOR
+
+        session = await self.make(CURSOR, None)
+        assert ("set_session_mode", session.session_id, "agent") in conn.calls
+
+    async def test_cursor_profile_resume_走_load_session(self, conn):
+        from telebrain.agents.profiles import CURSOR
+
+        await self.make(CURSOR, "old-session")
+        assert ("load_session", "old-session") in conn.calls
+        assert not any(c[0] == "resume_session" for c in conn.calls)
+
+
+class TestCursorBlockingExtensions:
+    """未實作的 blocking vendor extension 一律立即回覆，不掛住 agent。"""
+
+    def client(self) -> _AcpClient:
+        async def on_permission(ask):
+            return False
+
+        return _AcpClient(_ignore_event, on_permission)
+
+    async def test_ask_question_立即回_skipped(self):
+        result = await self.client().ext_method("cursor/ask_question", {})
+        assert result == {"outcome": "skipped"}
+
+    async def test_create_plan_立即回_rejected(self):
+        result = await self.client().ext_method("cursor/create_plan", {})
+        assert result == {"outcome": "rejected"}
+
+    async def test_未知_blocking_extension_也立即回覆而不是拋例外(self):
+        result = await self.client().ext_method("cursor/whatever_future_method", {})
+        assert result == {"outcome": "cancelled"}
+
+    async def test_notification_型_extension_是_no_op(self):
+        result = await self.client().ext_notification("cursor/update_todos", {})
+        assert result is None
+
+
 class TestPickOption:
     def opt(self, kind: str, option_id: str):
         return SimpleNamespace(kind=kind, option_id=option_id)
@@ -214,8 +317,31 @@ class TestPickOption:
     def test_沒有可用選項時回_none(self):
         assert _pick_option([], allow=True) is None
 
+    def test_cursor_風格選項一樣走_once_語意且排除_always(self):
+        """Cursor 的 PermissionOptionKind 與 Claude 共用同一組 ACP 列舉值。"""
+        options = [
+            self.opt("allow_always", "aa"),
+            self.opt("allow_once", "a"),
+            self.opt("reject_once", "r"),
+            self.opt("reject_always", "ra"),
+        ]
+        assert _pick_option(options, allow=True) == "a"
+        assert _pick_option(options, allow=False) == "r"
+
 
 class TestResolveCommand:
     def test_已經有副檔名就不動(self):
         assert _resolve_command("foo.cmd") == "foo.cmd"
         assert _resolve_command("foo.exe") == "foo.exe"
+
+    def test_windows_上無副檔名補_cmd(self, monkeypatch):
+        from telebrain.agents import acp
+
+        monkeypatch.setattr(acp, "IS_WINDOWS", True)
+        assert _resolve_command("agent") == "agent.cmd"
+
+    def test_windows_上完整檔名不受影響(self, monkeypatch):
+        from telebrain.agents import acp
+
+        monkeypatch.setattr(acp, "IS_WINDOWS", True)
+        assert _resolve_command("agent.exe") == "agent.exe"

@@ -1,0 +1,105 @@
+# acp-agent-profiles Specification
+
+## Purpose
+
+TBD - created by archiving change 'add-cursor-acp-worker'. Update Purpose after archive.
+
+## Requirements
+
+### Requirement: ACP backend applies a named agent profile
+
+The ACP backend SHALL accept a named agent profile when constructed, and SHALL apply that profile's protocol quirks during session open and resume. Profiles that are not Cursor-specific SHALL preserve the existing Claude Code ACP behavior for mode ids, lack of authenticate, and permission option selection.
+
+#### Scenario: Default or Claude profile keeps Claude mode ids
+
+- **WHEN** a session is opened with the Claude Code profile (or the default profile equivalent to current behavior)
+- **THEN** the backend sets session mode using mode id `default` for ask and `plan` for plan
+
+##### Example: Claude ask mode mapping
+
+- **GIVEN** profile is Claude Code
+- **WHEN** `open_session` is called with mode ask
+- **THEN** `set_session_mode` is invoked with mode_id `default`
+
+#### Scenario: Unknown profile fails fast at construction or config load
+
+- **WHEN** configuration references an agent profile name that telebrain does not define
+- **THEN** startup or backend construction fails with an error that names the unknown profile and the known profiles
+
+
+<!-- @trace
+source: add-cursor-acp-worker
+updated: 2026-08-03
+code:
+  - src/telebrain/agents/profiles.py
+  - config.example.yaml
+  - src/telebrain/__main__.py
+  - README.md
+  - src/telebrain/agents/acp.py
+  - src/telebrain/config.py
+tests:
+  - tests/test_acp.py
+  - tests/test_config.py
+  - tests/test_profiles.py
+  - tests/test_main.py
+-->
+
+---
+### Requirement: Profile owns auth, resume, and mode mapping
+
+Each profile SHALL declare: whether `authenticate` runs after `initialize` (and which method id), how ask/plan map to ACP mode ids, and which resume RPC to call (`resume_session` vs Cursor `session/load` equivalent exposed by the SDK). The backend SHALL NOT hard-code Claude-only values outside the Claude profile.
+
+#### Scenario: Cursor profile authenticates before new session
+
+- **WHEN** a session is opened with the Cursor profile and the agent advertises `cursor_login`
+- **THEN** the backend calls authenticate with method id `cursor_login` before `session/new` (or equivalent)
+
+#### Scenario: Claude profile does not call authenticate
+
+- **WHEN** a session is opened with the Claude Code profile
+- **THEN** the backend does not call authenticate after initialize
+
+
+<!-- @trace
+source: add-cursor-acp-worker
+updated: 2026-08-03
+code:
+  - src/telebrain/agents/profiles.py
+  - config.example.yaml
+  - src/telebrain/__main__.py
+  - README.md
+  - src/telebrain/agents/acp.py
+  - src/telebrain/config.py
+tests:
+  - tests/test_acp.py
+  - tests/test_config.py
+  - tests/test_profiles.py
+  - tests/test_main.py
+-->
+
+---
+### Requirement: Blocking vendor extensions never hang the worker
+
+When an agent invokes a blocking client extension method that telebrain does not fully implement (including Cursor `cursor/ask_question` and `cursor/create_plan`), the ACP client SHALL respond promptly with a skip, reject, or cancelled outcome so the agent process does not block indefinitely. Notification-only extensions SHALL be accepted as no-ops (no client error, no required user interaction).
+
+#### Scenario: Cursor ask_question is declined without hanging
+
+- **WHEN** Cursor sends a blocking `cursor/ask_question` request during a worker prompt
+- **THEN** the client returns a skipped or cancelled outcome and the prompt continues or ends with a normal stop reason rather than hanging until timeout solely for lack of a handler
+
+<!-- @trace
+source: add-cursor-acp-worker
+updated: 2026-08-03
+code:
+  - src/telebrain/agents/profiles.py
+  - config.example.yaml
+  - src/telebrain/__main__.py
+  - README.md
+  - src/telebrain/agents/acp.py
+  - src/telebrain/config.py
+tests:
+  - tests/test_acp.py
+  - tests/test_config.py
+  - tests/test_profiles.py
+  - tests/test_main.py
+-->

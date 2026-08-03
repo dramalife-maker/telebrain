@@ -20,6 +20,7 @@ import httpx
 
 from .agents.acp import AcpBackend
 from .agents.base import AgentBackend, McpServerRef
+from .agents.profiles import get_profile
 from .approvals import Approvals
 from .brain import Brain
 from .chat.base import ChatAdapter, IncomingMessage
@@ -105,7 +106,7 @@ def _spawn_mcp(config_path: Path, verbose: bool) -> subprocess.Popen:
 
 def _build_backends(config: Config) -> dict[str, AgentBackend]:
     return {
-        name: AcpBackend(agent.command, agent.args)
+        name: AcpBackend(agent.command, agent.args, profile=get_profile(agent.profile))
         for name, agent in config.enabled_agents().items()
     }
 

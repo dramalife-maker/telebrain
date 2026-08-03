@@ -11,10 +11,12 @@ import uvicorn
 from telebrain.__main__ import (
     App,
     _brain_workdir,
+    _build_backends,
     _detect_self_repo,
     _hello,
     _wait_for_mcp,
 )
+from telebrain.agents.profiles import CLAUDE_CODE, CURSOR
 from telebrain.config import Config
 from telebrain.db.store import Store
 from telebrain.mcp.server import build_app
@@ -41,6 +43,30 @@ def make_config(tmp_path) -> Config:
             },
         }
     )
+
+
+class TestBuildBackends:
+    def test_每個_enabled_agent_帶正確的_profile(self, tmp_path):
+        config = Config.model_validate(
+            {
+                "database": str(tmp_path / "t.db"),
+                "chat": {
+                    "token": "x",
+                    "allowed_chat_ids": [-100],
+                    "allowed_user_ids": [42],
+                    "group_id": -100,
+                },
+                "mcp": {"host": "127.0.0.1", "port": PORT, "token": TOKEN},
+                "brain": {"agent": "claude-code", "model": "haiku"},
+                "agents": {
+                    "claude-code": {"command": "claude-agent-acp"},
+                    "cursor": {"command": "agent", "args": ["acp"], "profile": "cursor"},
+                },
+            }
+        )
+        backends = _build_backends(config)
+        assert backends["claude-code"]._profile is CLAUDE_CODE
+        assert backends["cursor"]._profile is CURSOR
 
 
 class TestSelfRepo:

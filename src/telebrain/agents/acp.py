@@ -35,15 +35,17 @@ from .base import (
     TextChunk,
     ToolEvent,
 )
+from .profiles import CLAUDE_CODE, AgentProfile
 
 IS_WINDOWS = platform.system() == "Windows"
 
-_MODE_IDS = {
-    SessionMode.ASK: "default",
-    SessionMode.PLAN: "plan",
-}
-
 DEFAULT_PROMPT_TIMEOUT = 1800.0
+
+# vendor extension method（Cursor 等）的 blocking outcome；未列出的一律 cancelled。
+_EXTENSION_OUTCOMES = {
+    "cursor/ask_question": "skipped",
+    "cursor/create_plan": "rejected",
+}
 
 
 async def _ignore_event(event) -> None:
@@ -97,6 +99,13 @@ class _AcpClient:
     async def write_text_file(self, session_id, path, content, **kwargs):
         raise NotImplementedError("telebrain 不提供 client 端檔案寫入")
 
+    async def ext_method(self, name: str, payload: dict[str, Any]) -> dict[str, str]:
+        """未實作的 blocking vendor extension；一律立即回覆，不讓 agent 卡在等待。"""
+        return {"outcome": _EXTENSION_OUTCOMES.get(name, "cancelled")}
+
+    async def ext_notification(self, name: str, payload: dict[str, Any]) -> None:
+        """notification 型 vendor extension；no-op。"""
+
 
 class AcpSession:
     """一條 agent session，行程的生命週期綁在它身上。"""
@@ -145,10 +154,12 @@ class AcpBackend:
         command: str,
         args: Sequence[str] = (),
         *,
+        profile: AgentProfile = CLAUDE_CODE,
         prompt_timeout: float = DEFAULT_PROMPT_TIMEOUT,
     ) -> None:
         self._command = _resolve_command(command)
         self._args = list(args)
+        self._profile = profile
         self._timeout = prompt_timeout
         self._sessions: list[AcpSession] = []
 
@@ -227,11 +238,13 @@ class AcpBackend:
                 ),
             )
 
+            if self._profile.auth_method_id:
+                await conn.authenticate(method_id=self._profile.auth_method_id)
+
             payload = [_mcp_payload(m) for m in mcp_servers]
             if resume:
-                await conn.resume_session(
-                    session_id=resume, cwd=cwd, mcp_servers=payload
-                )
+                resume_call = getattr(conn, self._profile.resume_kind)
+                await resume_call(session_id=resume, cwd=cwd, mcp_servers=payload)
                 session_id = resume
             else:
                 session_id = (
@@ -239,7 +252,9 @@ class AcpBackend:
                 ).session_id
 
             # new / resume 後預設 mode 為 auto；必須顯式設定。
-            await conn.set_session_mode(session_id=session_id, mode_id=_MODE_IDS[mode])
+            await conn.set_session_mode(
+                session_id=session_id, mode_id=self._profile.mode_ids[mode]
+            )
 
             if model:
                 await _set_and_verify(conn, session_id, "model", model)

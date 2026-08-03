@@ -60,3 +60,14 @@ agents:
   #   command: gemini
   #   args: ["--experimental-acp"]
   #   good_at: "長文件閱讀、大量 context 的分析"
+
+  # Cursor CLI 當 worker（非 brain）。需求：本機已 `agent login` 過。
+  # profile: cursor 會套用 Cursor 的協定差異（authenticate、mode id、resume、
+  # blocking extension 自動拒絕），brain.agent 仍維持 claude-code，本階段不支援
+  # brain 換成 Cursor（缺 MCP 整合驗證）。
+  # cursor:
+  #   command: agent          # Windows 上會自動補 .cmd；若實際是 agent.exe 可直接寫全名
+  #   args: ["acp"]
+  #   profile: cursor
+  #   good_at: "同 Cursor 訂閱涵蓋的重構、寫測試工作"
+  #   enabled: true
