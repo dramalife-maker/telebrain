@@ -28,6 +28,7 @@ from .config import Config, load
 from .db.store import Store
 from .executor import Executor
 from .mcp.tools import MCP_SERVER_NAME
+from .notion_reporter import resolve_notion_reporter_ref
 from . import commands, logs, projects
 from .scheduler import Scheduler
 
@@ -164,6 +165,7 @@ class App:
             url=self._config.mcp.url,
             token=self._config.mcp.token,
         )
+        notion_mcp = resolve_notion_reporter_ref(project=self._config.notion_reporter)
 
         await self._chat.start()
         # 啟動時確認 can_manage_topics，缺權限立即失敗。
@@ -176,6 +178,7 @@ class App:
             store=self._store,
             config=self._config.brain,
             mcp=mcp,
+            notion_mcp=notion_mcp,
             workdir=_brain_workdir(self._config.database),
             agent_catalog=self._config.agents,
         )

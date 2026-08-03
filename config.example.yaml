@@ -24,6 +24,14 @@ mcp:
   port: 8765
   token: "<自己產一組隨機字串>"
 
+# 工作代辦分流到 Notion（notion-reporter MCP）。
+# 預設讀取 Claude Code user scope：~/.claude.json 頂層 mcpServers.notion-reporter
+# （HTTP url + Authorization: Bearer …）。專案可不填。
+# 若要覆寫 Claude Code 的連線，再取消註解並同時填 url 與 token：
+# notion_reporter:
+#   url: "https://your-notion-reporter.example/mcp"
+#   token: "<notion-reporter MCP token>"
+
 # 大腦本身是一條常駐的 ACP session（D16）。
 brain:
   agent: claude-code

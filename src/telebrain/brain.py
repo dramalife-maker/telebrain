@@ -28,12 +28,30 @@ from .chat.base import ChatAdapter, IncomingMessage
 from .config import AgentConfig, BrainConfig
 from .db.store import Store
 from .mcp.tools import TOOL_NAMES, qualified_name
+from .notion_reporter import NOTION_REPORTER_NAME
 
 log = logging.getLogger(__name__)
 
 REPLY_EDIT_INTERVAL = 2.0
 
-_ALLOWED_TITLES = frozenset(qualified_name(n) for n in TOOL_NAMES)
+NOTION_ALLOWED_TOOLS = (
+    "create_task",
+    "query_tasks",
+    "query_tasks_by_status",
+    "get_status_options",
+    "list_projects",
+)
+
+
+def notion_qualified_name(tool: str) -> str:
+    return f"mcp__{NOTION_REPORTER_NAME}__{tool}"
+
+
+def _allowed_titles(*, notion_enabled: bool) -> frozenset[str]:
+    titles = {qualified_name(n) for n in TOOL_NAMES}
+    if notion_enabled:
+        titles.update(notion_qualified_name(n) for n in NOTION_ALLOWED_TOOLS)
+    return frozenset(titles)
 
 
 class Brain:
@@ -47,14 +65,17 @@ class Brain:
         mcp: McpServerRef,
         workdir: str,
         agent_catalog: Mapping[str, AgentConfig],
+        notion_mcp: McpServerRef | None = None,
     ) -> None:
         self._backend = backend
         self._chat = chat
         self._store = store
         self._config = config
         self._mcp = mcp
+        self._notion_mcp = notion_mcp
         self._workdir = workdir
         self._catalog = agent_catalog
+        self._allowed_titles = _allowed_titles(notion_enabled=notion_mcp is not None)
 
         self._session: AgentSession | None = None
         self._opened_at = 0.0
@@ -127,6 +148,12 @@ class Brain:
 
     # ------------------------------------------------------------------
 
+    def _mcp_servers(self) -> list[McpServerRef]:
+        servers = [self._mcp]
+        if self._notion_mcp is not None:
+            servers.append(self._notion_mcp)
+        return servers
+
     async def _ensure_session(self) -> AgentSession:
         """維持一條未過期的 session；新建時送 briefing。"""
         expired = (
@@ -145,11 +172,16 @@ class Brain:
                 on_permission=self._gate,
                 model=self._config.model,
                 effort=self._config.effort,
-                mcp_servers=[self._mcp],
+                mcp_servers=self._mcp_servers(),
             )
             self._opened_at = time.monotonic()
             log.info("大腦開了新 session %s", self._session.session_id)
-            await self._session.prompt(_briefing(self._catalog))
+            await self._session.prompt(
+                _briefing(
+                    self._catalog,
+                    notion_enabled=self._notion_mcp is not None,
+                )
+            )
             self._chunks = []
         return self._session
 
@@ -159,7 +191,7 @@ class Brain:
 
     async def _gate(self, ask: PermissionAsk) -> bool:
         """只放行白名單內的 MCP 工具（依 title；MCP kind 皆為 other）。"""
-        if ask.title in _ALLOWED_TITLES:
+        if ask.title in self._allowed_titles:
             log.info("大腦呼叫 %s", ask.title)
             return True
         log.warning(
@@ -177,7 +209,11 @@ class Brain:
         return "".join(self._chunks).strip()
 
 
-def _briefing(agents: Mapping[str, AgentConfig]) -> str:
+def _briefing(
+    agents: Mapping[str, AgentConfig],
+    *,
+    notion_enabled: bool = False,
+) -> str:
     """開場說明。每條 session 只送一次。"""
     lines = [
         "你是 telebrain 的協調者，透過 Telegram 跟唯一的使用者對話。",
@@ -199,6 +235,16 @@ def _briefing(agents: Mapping[str, AgentConfig]) -> str:
     for name, agent in agents.items():
         if agent.enabled:
             lines.append(f"  · {name}：{agent.good_at or '（沒有描述）'}")
+    if notion_enabled:
+        lines += [
+            "",
+            "待辦分流（依語意判斷，不要求使用者加標籤或手動指令）：",
+            "  · 工作／公司事務（公司、專案、同事、會議、部署、客戶等）"
+            "→ 呼叫 notion-reporter 的 create_task。",
+            "  · 個人提醒（買東西、吃藥、私人行程等）→ 呼叫既有 todo_add。",
+            "  · 無法判斷時先問使用者要記在哪裡，不要自行猜測寫錯位置。",
+            "  · create_task 若需要專案，先 list_projects 或詢問使用者，不要臆造。",
+        ]
     lines += [
         "",
         "回話簡短直接，這是手機上的聊天視窗。派工之後只要說派給誰，",

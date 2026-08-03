@@ -5,8 +5,14 @@
 
 import pytest
 
-from telebrain.agents.base import PermissionAsk
-from telebrain.brain import Brain, _briefing
+from telebrain.agents.base import McpServerRef, PermissionAsk
+from telebrain.brain import (
+    NOTION_ALLOWED_TOOLS,
+    NOTION_REPORTER_NAME,
+    Brain,
+    _briefing,
+    notion_qualified_name,
+)
 from telebrain.config import AgentConfig, BrainConfig
 from telebrain.db.store import Store
 from telebrain.mcp.tools import qualified_name
@@ -15,6 +21,13 @@ CATALOG = {
     "claude-code": AgentConfig(command="claude-agent-acp", good_at="重構、寫測試"),
     "gemini": AgentConfig(command="gemini", args=["--experimental-acp"], enabled=False),
 }
+
+LOCAL_MCP = McpServerRef(name="telebrain", url="http://127.0.0.1:8765/mcp", token="local")
+NOTION_MCP = McpServerRef(
+    name=NOTION_REPORTER_NAME,
+    url="https://notion.example/mcp",
+    token="notion-token",
+)
 
 
 class TestBriefing:
@@ -33,6 +46,20 @@ class TestBriefing:
         assert "project_propose" in text
         assert "唯讀" in text
 
+    def test_未啟用_notion_時不提_notion_reporter(self):
+        text = _briefing(CATALOG, notion_enabled=False)
+        assert "notion-reporter" not in text
+        assert "create_task" not in text
+
+    def test_啟用_notion_時有分流準則(self):
+        """工作→create_task、個人→todo_add、不確定先問。"""
+        text = _briefing(CATALOG, notion_enabled=True)
+        assert "notion-reporter" in text
+        assert "create_task" in text
+        assert "todo_add" in text
+        assert "客戶" in text or "會議" in text
+        assert "問" in text
+
 
 @pytest.fixture
 def brain(tmp_path):
@@ -41,7 +68,21 @@ def brain(tmp_path):
         chat=None,
         store=Store(tmp_path / "t.db"),
         config=BrainConfig(),
-        mcp=None,
+        mcp=LOCAL_MCP,
+        workdir=str(tmp_path),
+        agent_catalog=CATALOG,
+    )
+
+
+@pytest.fixture
+def brain_with_notion(tmp_path):
+    return Brain(
+        backend=None,
+        chat=None,
+        store=Store(tmp_path / "t.db"),
+        config=BrainConfig(),
+        mcp=LOCAL_MCP,
+        notion_mcp=NOTION_MCP,
         workdir=str(tmp_path),
         agent_catalog=CATALOG,
     )
@@ -91,7 +132,7 @@ class TestStart:
             chat=None,
             store=Store(tmp_path / "t.db"),
             config=BrainConfig(model="haiku"),
-            mcp=None,
+            mcp=LOCAL_MCP,
             workdir=str(tmp_path),
             agent_catalog=CATALOG,
         )
@@ -107,12 +148,49 @@ class TestStart:
             chat=None,
             store=Store(tmp_path / "t.db"),
             config=BrainConfig(),
-            mcp=None,
+            mcp=LOCAL_MCP,
             workdir=str(tmp_path),
             agent_catalog=CATALOG,
         )
         with pytest.raises(RuntimeError, match="effort"):
             await brain.start()
+
+    async def test_未啟用_notion_時只掛一個_mcp(self, tmp_path):
+        backend = FakeBackend()
+        brain = Brain(
+            backend=backend,
+            chat=None,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+        )
+        await brain.start()
+        servers = backend.opened[0]["mcp_servers"]
+        assert len(servers) == 1
+        assert servers[0] is LOCAL_MCP
+        assert "notion-reporter" not in backend.session.prompts[0]
+
+    async def test_啟用_notion_時掛兩個_mcp_並送分流_briefing(self, tmp_path):
+        backend = FakeBackend()
+        brain = Brain(
+            backend=backend,
+            chat=None,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            notion_mcp=NOTION_MCP,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+        )
+        await brain.start()
+        servers = backend.opened[0]["mcp_servers"]
+        assert len(servers) == 2
+        assert servers[0] is LOCAL_MCP
+        assert servers[1] is NOTION_MCP
+        assert servers[1].name == NOTION_REPORTER_NAME
+        assert "notion-reporter" in backend.session.prompts[0]
 
 
 class TestGate:
@@ -147,3 +225,24 @@ class TestGate:
     async def test_放行的不會被記成越權(self, brain):
         await brain._gate(ask(qualified_name("todo_add")))
         assert brain._store.recent_messages(None) == []
+
+    async def test_未啟用時白名單不含_notion_工具(self, brain):
+        for tool in NOTION_ALLOWED_TOOLS:
+            assert notion_qualified_name(tool) not in brain._allowed_titles
+            assert await brain._gate(ask(notion_qualified_name(tool))) is False
+
+    async def test_啟用時白名單含五個_notion_工具(self, brain_with_notion):
+        for tool in NOTION_ALLOWED_TOOLS:
+            title = notion_qualified_name(tool)
+            assert title in brain_with_notion._allowed_titles
+            assert await brain_with_notion._gate(ask(title)) is True
+
+    async def test_啟用時仍擋下_update_task(self, brain_with_notion):
+        """白名單外的 notion-reporter 工具（如 update_task）被 _gate 阻擋。"""
+        title = notion_qualified_name("update_task")
+        assert await brain_with_notion._gate(ask(title)) is False
+        rows = brain_with_notion._store.recent_messages(None)
+        assert any("越權被拒" in r["content"] for r in rows)
+
+    async def test_啟用時仍擋下_get_task(self, brain_with_notion):
+        assert await brain_with_notion._gate(ask(notion_qualified_name("get_task"))) is False

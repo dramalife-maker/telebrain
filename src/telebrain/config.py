@@ -56,6 +56,22 @@ class BrainConfig(_Strict):
     session_reset_after_hours: int = 6
 
 
+class NotionReporterConfig(_Strict):
+    """外部 notion-reporter MCP；url 與 token 皆非空才視為已啟用。"""
+
+    url: str | None = None
+    token: str | None = None
+
+    @property
+    def enabled(self) -> bool:
+        return bool(
+            self.url
+            and self.url.strip()
+            and self.token
+            and self.token.strip()
+        )
+
+
 class Config(_Strict):
     database: Path
     chat: ChatConfig
@@ -63,6 +79,7 @@ class Config(_Strict):
     brain: BrainConfig
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
     agents: dict[str, AgentConfig]
+    notion_reporter: NotionReporterConfig | None = None
 
     @model_validator(mode="after")
     def _check_brain_agent_exists(self) -> Config:
