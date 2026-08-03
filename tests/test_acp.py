@@ -1,7 +1,6 @@
 """ACP backend 裡不需要真的起 agent 就能測的部分。
 
-設定套用失敗的錯誤訊息是重點：agent 回的是 `RequestError: Internal error`，
-照原樣拋出去的話，使用者只會看到一個沒有任何線索的 traceback。
+含設定套用驗證與 option 選取。
 """
 
 from types import SimpleNamespace
@@ -17,7 +16,7 @@ class ExplodingConn:
 
 
 class SilentConn:
-    """接受請求但實際上沒套用——社群回報過的靜默失敗。"""
+    """接受請求但 currentValue 未變更。"""
 
     def __init__(self, actual: str) -> None:
         self._actual = actual
@@ -33,12 +32,12 @@ class TestSetAndVerify:
         await _set_and_verify(SilentConn("haiku"), "s1", "model", "haiku")
 
     async def test_靜默失敗要抓出來(self):
-        """只看有沒有丟例外的話，你會以為在燒 haiku，其實在燒 opus。"""
+        """currentValue 不符時拋 RuntimeError。"""
         with pytest.raises(RuntimeError, match="沒有套用"):
             await _set_and_verify(SilentConn("opus"), "s1", "model", "haiku")
 
     async def test_effort_失敗時要指出跟_model_的關係(self):
-        """實測：haiku 不支援 extended thinking，任何 effort 值都會回 Internal error。"""
+        """effort 失敗訊息含 effort / model / 修復提示。"""
         with pytest.raises(RuntimeError) as exc:
             await _set_and_verify(
                 ExplodingConn(), "s1", "effort", "low", model="haiku"
@@ -46,7 +45,7 @@ class TestSetAndVerify:
         message = str(exc.value)
         assert "effort" in message and "low" in message
         assert "haiku" in message
-        assert "sonnet" in message, "要講清楚怎麼修，不是只說壞了"
+        assert "sonnet" in message
 
     async def test_其他設定失敗不要亂給_effort_的建議(self):
         with pytest.raises(RuntimeError) as exc:
@@ -99,11 +98,7 @@ def conn(monkeypatch):
 
 
 class TestSessionSetup:
-    """resume 之後 agent 會把 mode 退回 auto、model 退回預設（實測）。
-
-    auto 是「用模型分類器自己批准權限」，等於整套 permissions.decide 被繞過。
-    所以 new 跟 resume 兩條路都必須重新套用設定。
-    """
+    """new / resume 皆重新套用 mode 與 model。"""
 
     async def make(self, resume: str | None):
         from telebrain.agents.acp import AcpBackend
@@ -144,7 +139,7 @@ class TestSessionSetup:
         assert not any(c[0] == "new_session" for c in conn.calls)
 
     async def test_設定套用完才開始轉發事件(self, conn):
-        """resume 可能重播歷史對話，太早接上會把舊內容灌進進度訊息。"""
+        """設定完成前 on_event 為佔位 handler。"""
         from telebrain.agents.acp import _ignore_event
 
         got = []
@@ -164,7 +159,7 @@ class TestSessionSetup:
         original = FakeConn.set_session_mode
 
         async def spy(self, *, session_id, mode_id):
-            # 設定進行到一半時，事件處理器還不該是真的那個。
+            # 設定進行中：仍為佔位 handler。
             captured["during"] = client_ref[0].on_event
             await original(self, session_id=session_id, mode_id=mode_id)
 
@@ -212,7 +207,7 @@ class TestPickOption:
         assert _pick_option(options, allow=False) == "r"
 
     def test_絕不挑_always(self):
-        """allow_always 會在 telebrain 之外留下長期授權，等於讓出之後的判斷權。"""
+        """不選 allow_always / reject_always。"""
         options = [self.opt("allow_always", "aa"), self.opt("reject_once", "r")]
         assert _pick_option(options, allow=True) is None
 

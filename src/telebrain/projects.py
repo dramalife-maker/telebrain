@@ -1,6 +1,6 @@
-"""專案註冊。只有人操作得到——沒有對應的 MCP 工具，大腦叫不動。
+"""專案註冊。僅人手操作；無對應 MCP 寫入工具。
 
-寫入邏輯不放在 Store 或 UserDataStore 裡，那兩個類別刻意都沒有 projects 的寫入面。
+寫入邏輯不在 Store / UserDataStore。
 """
 
 from __future__ import annotations
@@ -23,11 +23,7 @@ def connect(database: str | Path) -> sqlite3.Connection:
 
 
 def resolve_path(path: str) -> str:
-    """檢查並轉成絕對路徑。
-
-    路徑打錯的話註冊得起來但每次派工都會怪怪地失敗，所以在這裡擋。
-    executor 的 _is_self 是拿 resolve 過的路徑比對的，相對路徑比不出來。
-    """
+    """檢查並轉成絕對路徑；目錄必須存在。"""
     target = Path(path).expanduser()
     if not target.is_dir():
         raise ProjectError(f"{target} 不是一個存在的目錄。")
@@ -112,5 +108,5 @@ def remove(con: sqlite3.Connection, name: str) -> str:
     cur = con.execute("DELETE FROM projects WHERE lower(name) = lower(?)", (name,))
     if cur.rowcount == 0:
         raise ProjectError(f"找不到專案 {name!r}。")
-    # runs.project_id 是 ON DELETE SET NULL，歷史紀錄留著但失去專案關聯。
+    # runs.project_id：ON DELETE SET NULL。
     return f"已移除 {name}。相關的排程下次觸發時會自動停用。"

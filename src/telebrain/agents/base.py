@@ -1,7 +1,7 @@
-"""Agent backend 的抽象介面。目前只有 ACP 一種實作，介面不洩漏 ACP 概念。
+"""Agent backend 的抽象介面。介面不洩漏特定協定概念。
 
 串流更新走 `on_event`（單向），權限徵詢走 `on_permission`（要回值）。
-`open_session` 的 mode 沒有預設值——ACP 漏設會落回 `auto`，等於繞過權限策略。
+`open_session` 的 mode 必填（ACP 預設 auto 會略過權限徵詢）。
 """
 
 from __future__ import annotations
@@ -12,13 +12,13 @@ from typing import Awaitable, Callable, Protocol, Sequence, runtime_checkable
 
 
 class SessionMode(str, Enum):
-    """只暴露兩個值。ACP 的 acceptEdits / dontAsk / bypassPermissions 一律不用。"""
+    """ASK | PLAN；不含 auto / bypass 等值。"""
 
     ASK = "ask"
-    """有副作用的動作都回來問。"""
+    """有副作用的動作需徵詢。"""
 
     PLAN = "plan"
-    """完全不執行工具。"""
+    """不執行工具。"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -111,10 +111,9 @@ class AgentBackend(Protocol):
         effort: str | None = None,
         mcp_servers: Sequence[McpServerRef] = (),
     ) -> AgentSession:
-        """接回一條先前的 session，保留它的對話記憶。
+        """接回一條先前的 session。
 
-        實作端必須重新套用 mode / model / effort——實測 resume 之後這些會回到
-        agent 的預設值（mode=auto、model=opus），等於整套權限判斷被繞過。
+        實作端必須重新套用 mode / model / effort（resume 後會回到 agent 預設）。
         """
         ...
 

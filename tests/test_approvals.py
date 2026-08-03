@@ -1,7 +1,6 @@
 """專案提議與確認。
 
-大腦提議、使用者按鈕確認、telebrain 寫入。這條路最關鍵的性質是
-「模型永遠拿不到 writable」——確認鈕被習慣性按過的最壞結果只是多一個唯讀目錄。
+大腦 project_propose → 使用者確認 → 寫入唯讀專案。
 """
 
 import pytest
@@ -59,14 +58,14 @@ def approvals(db, chat):
 
 class TestToolSurface:
     def test_只有查詢與提議兩個_project_工具(self):
-        """propose 不會直接寫入，所以它存在不等於模型能註冊專案。"""
+        """TOOL_NAMES 僅含 project_list / project_propose。"""
         assert [n for n in TOOL_NAMES if n.startswith("project_")] == [
             "project_list",
             "project_propose",
         ]
 
     def test_提議工具收不了_writable(self, tools):
-        """簽名裡沒有這個參數，模型連要求都要求不了。"""
+        """project_propose 簽名無 writable。"""
         import inspect
 
         params = inspect.signature(tools.project_propose).parameters
@@ -88,7 +87,7 @@ class TestPropose:
         assert "錯誤" in out
 
     def test_沒有理由就擋下(self, tools, repo):
-        """使用者要知道自己在同意什麼，不能只看到一個路徑。"""
+        """reason 空白時拒絕。"""
         assert "錯誤" in tools.project_propose(name="web", path=str(repo), reason="  ")
 
     def test_已經註冊過的名字擋下(self, tools, repo, db):
@@ -115,7 +114,7 @@ class TestApprovalFlow:
         con = projects.connect(db)
         row = con.execute("SELECT * FROM projects").fetchone()
         assert row["name"] == "web"
-        assert row["writable"] == 0, "提議永遠只能註冊成唯讀"
+        assert row["writable"] == 0
 
     async def test_確認訊息要講清楚路徑與權限(self, tools, repo, db):
         tools.project_propose(name="web", path=str(repo), reason="使用者要求")
@@ -123,9 +122,9 @@ class TestApprovalFlow:
         await approvals(db, chat).tick()
 
         question = chat.questions[0]
-        assert str(repo.resolve()) in question, "要看得到完整路徑"
+        assert str(repo.resolve()) in question
         assert "唯讀" in question
-        assert "使用者要求" in question, "要看得到大腦給的理由"
+        assert "使用者要求" in question
 
     async def test_拒絕就不註冊(self, tools, repo, db):
         tools.project_propose(name="web", path=str(repo), reason="想加")

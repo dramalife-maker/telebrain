@@ -1,11 +1,10 @@
 """第二個觸發源：時間。
 
-不執行工作，只送通知或往 runs 放一筆 pending 讓 executor 撿。
-排程觸發的 run 一律 interactive=0。
+不執行工作，只送通知或往 runs 放一筆 pending（interactive=0）。
 
-兩個取捨都選「少做」：
+約束：
   1. 先推進 next_run_at 再執行動作
-  2. 遲到超過 max_lateness_minutes 就跳過
+  2. 遲到超過 max_lateness_minutes 則跳過
 """
 
 from __future__ import annotations

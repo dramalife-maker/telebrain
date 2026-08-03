@@ -1,10 +1,8 @@
 """MCP server 那一側的 DB 存取：todos / schedules / projects（D15）。
 
-跟 `Store` 分成兩個類別，各自只拿得到自己該寫的表。
-唯一的交集是 `create_run`——派工的交接點。
+與 `Store` 分責；交集僅 `create_run`（派工交接）。
 
-MCP SDK 會把同步的工具函式丟到 worker thread pool，連線不會待在建立它的
-那條執行緒上，所以要 `check_same_thread=False` 並自己用 lock 串起每個語句。
+約束：`check_same_thread=False` + 語句級 lock（MCP SDK 在 worker thread 呼叫同步工具）。
 """
 
 from __future__ import annotations
@@ -25,7 +23,7 @@ class UserDataStore:
             Path(path), isolation_level=None, check_same_thread=False
         )
         self._con.row_factory = sqlite3.Row
-        # 兩個行程誰先起來都可能，各自都要能建 schema（IF NOT EXISTS）。
+        # schema 兩側皆可能先啟動；使用 IF NOT EXISTS。
         self._con.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
 
     def close(self) -> None:
@@ -115,9 +113,8 @@ class UserDataStore:
     def remove_schedule(self, schedule_id: int) -> bool:
         return self._write("DELETE FROM schedules WHERE id = ?", (schedule_id,)).rowcount > 0
 
-    # ---- projects（只讀） ----
-    #
-    # 沒有 add / update：註冊專案等於授予檔案存取權（D11），由人手動註冊。
+    # ---- projects（只讀）----
+    # 無 add / update（D11：註冊由人手動完成）。
 
     def list_projects(self) -> list[sqlite3.Row]:
         return self._rows(

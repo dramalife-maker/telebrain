@@ -1,7 +1,6 @@
 """聊天軟體上的指令。
 
-這條路的信任基礎是「訊息真的來自使用者」——模型偽造不出一則 incoming message。
-所以這裡可以做 writable，但前提是**指令永遠不進大腦、大腦也碰不到這條路**。
+驗證指令解析、writable 路徑，及指令不進大腦。
 """
 
 import pytest
@@ -32,7 +31,7 @@ class TestDetection:
         "text", ["幫我看一下 login", "路徑是 /repo/web", "", "  "]
     )
     def test_一般對話不會被誤判(self, text):
-        """誤判的話使用者講一半的話會被吃掉，還以為 bot 壞了。"""
+        """非 / 開頭文字不算指令。"""
         assert commands.looks_like_command(text) is False
 
 
@@ -80,18 +79,18 @@ class TestAdd:
         assert "用法" in commands.run(con, "/project add web")
 
     def test_windows_路徑的反斜線不會被吃掉(self, con, tmp_path):
-        """shlex 預設的 posix 模式會把 C:\\Users\\me 變成 C:Usersme。"""
+        """posix=False 時 Windows 反斜線路徑可正確註冊。"""
         d = tmp_path / "winrepo"
         d.mkdir()
         commands.run(con, f"/project add web {str(d).replace('/', chr(92))}")
         stored = con.execute("SELECT path FROM projects").fetchone()
-        assert stored is not None, "反斜線被吃掉的話這裡會是空的"
+        assert stored is not None
         assert stored[0] == str(d.resolve())
 
 
 class TestMisc:
     def test_群組裡的_at_後綴要吃掉(self, con):
-        """Telegram 在群組會把指令寫成 /project@mybot。"""
+        """指令動詞可含 @botname 後綴。"""
         assert "還沒有註冊" in commands.run(con, "/project@telebrain_bot list")
 
     def test_不認得的指令給用法而不是沉默(self, con):
@@ -111,7 +110,7 @@ class TestMisc:
 
 
 class TestRouting:
-    """指令不能進大腦，否則模型就看得到、也可能學著模仿。"""
+    """指令不進大腦。"""
 
     @pytest.fixture
     def app(self, tmp_path):
@@ -160,11 +159,7 @@ class TestRouting:
 
 
 class TestWhitelistBlocksCommands:
-    """把兩層接起來驗：白名單擋在 adapter，指令執行在 App。
-
-    中間唯一的通道是 adapter 的 _inbox，所以只要訊息進不了 inbox，
-    指令就不可能被執行。
-    """
+    """白名單在 adapter；指令執行在 App。不在白名單則不進 inbox。"""
 
     @pytest.fixture
     def adapter(self):
@@ -215,12 +210,12 @@ class TestWhitelistBlocksCommands:
         ],
     )
     async def test_群組裡的其他人也擋掉(self, adapter, text):
-        """聊天室過了不代表這個人可以用——群組是共用空間。"""
+        """chat 通過但 user 不在白名單時丟棄。"""
         await adapter._on_message(self.update(-100, text, user_id=999), None)
         assert adapter._inbox.empty(), f"{text} 沒有被擋下來"
 
     async def test_名單外的惡意指令動不到_db(self, adapter, tmp_path):
-        """把整條路串起來看：inbox 是唯一的通道，空的就代表 App 拿不到這則訊息。"""
+        """被擋下的訊息不觸及 projects 表。"""
         con = projects.connect(tmp_path / "t.db")
         await adapter._on_message(
             self.update(-999, "/project add evil C:/ --writable"), None

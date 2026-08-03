@@ -1,7 +1,6 @@
 """大腦的開場說明。
 
-briefing 是大腦對整個系統的唯一認知來源，所以它講的東西必須跟工具真的收的
-參數一致。這裡測的不是文字好不好看，是那個對應關係。
+驗證 briefing 內容與工具／dispatch 參數一致。
 """
 
 import pytest
@@ -20,11 +19,7 @@ CATALOG = {
 
 class TestBriefing:
     def test_列的是_config_鍵名不是執行檔名稱(self):
-        """dispatch 驗的是鍵名。
-
-        briefing 如果列 command，大腦會拿 'claude-agent-acp' 去填 agent 參數，
-        然後每次派工都被「沒有這個 agent」擋下——而且錯的是我們不是它。
-        """
+        """briefing 列出 config 鍵名，不含 command。"""
         text = _briefing(CATALOG)
         assert "claude-code：重構、寫測試" in text
         assert "claude-agent-acp" not in text
@@ -33,10 +28,10 @@ class TestBriefing:
         assert "gemini" not in _briefing(CATALOG)
 
     def test_有講清楚註冊專案要走提議與確認(self):
-        """不講的話它會去試不存在的 project_add，再把失敗當成系統壞掉回報。"""
+        """briefing 提及 project_propose 與唯讀。"""
         text = _briefing(CATALOG)
         assert "project_propose" in text
-        assert "唯讀" in text, "要讓它知道自己拿不到可寫權限，不用白費力氣要"
+        assert "唯讀" in text
 
 
 @pytest.fixture
@@ -87,7 +82,7 @@ class FakeBackend:
 
 
 class TestStart:
-    """設定錯誤要在啟動時炸，不是等到使用者講第一句話。"""
+    """start() 開啟 session；設定錯誤於啟動時拋出。"""
 
     async def test_啟動時就開_session_並送_briefing(self, tmp_path):
         backend = FakeBackend()
@@ -121,14 +116,10 @@ class TestStart:
 
 
 class TestGate:
-    """大腦的權限閘門。
-
-    實測（spike）：Claude Code 對 MCP 工具的每一次呼叫都會走 request_permission。
-    所以這個閘門既不能全開也不能全關——兩邊都會讓大腦壞掉，只是壞法不同。
-    """
+    """大腦權限閘門：白名單 MCP 工具放行，其餘拒絕。"""
 
     async def test_放行自己的_mcp_工具(self, brain):
-        """全部拒絕的話大腦連 todo_add 都叫不動，整個系統等於沒有大腦。"""
+        """白名單內工具回 True。"""
         for tool in ("todo_add", "project_list", "dispatch"):
             assert await brain._gate(ask(qualified_name(tool))) is True
 
@@ -144,11 +135,11 @@ class TestGate:
         ],
     )
     async def test_其餘一律拒絕(self, brain, title):
-        """白名單而不是前綴比對：'看起來像我們的' 不算數。"""
+        """非精確白名單標題一律拒絕。"""
         assert await brain._gate(ask(title)) is False
 
     async def test_越權嘗試會留下紀錄(self, brain):
-        """不留紀錄的話，大腦想跑 rm -rf 這件事永遠不會有人知道。"""
+        """拒絕時寫入 messages 稽核紀錄。"""
         await brain._gate(ask("Bash", kind="execute", command="rm -rf /"))
         rows = brain._store.recent_messages(None)
         assert any("rm -rf /" in r["content"] for r in rows)

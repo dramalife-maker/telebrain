@@ -52,7 +52,7 @@ def decide(ctx: Context) -> Decision:
     if ctx.action is Action.READ:
         return Decision.ALLOW
 
-    # 改自己是硬編特例，不看 writable。
+    # 改自己：硬編特例，不看 writable。
     if ctx.is_self:
         if ctx.trigger is Trigger.SCHEDULE:
             return Decision.DENY
@@ -61,7 +61,7 @@ def decide(ctx: Context) -> Decision:
     if ctx.writable:
         return Decision.ALLOW
 
-    # 以下皆 writable=false。
+    # writable=false。
     if ctx.action is Action.WRITE:
         return Decision.DENY
 

@@ -30,12 +30,12 @@ log = logging.getLogger(__name__)
 
 POLL_INTERVAL = 2.0
 STATUS_EDIT_INTERVAL = 3.0
-"""狀態訊息的最小更新間隔，避免撞 Telegram rate limit。"""
+"""狀態訊息最小更新間隔（秒）。"""
 
 TOPIC_TASK_CHARS = 10
-"""topic 名稱裡任務描述的字數上限。前面還會加上 `#編號-專案 · `。"""
+"""topic 名稱中任務描述的字數上限；前綴為 `#編號-專案 · `。"""
 
-# ToolCall 的 kind → 動作分類。認不得的一律當 WRITE。
+# ToolCall kind → Action；未知 kind 視為 WRITE。
 _ACTION_BY_KIND = {
     "read": Action.READ,
     "search": Action.READ,
@@ -100,7 +100,7 @@ class Executor:
             )
             return
 
-        # 接續的 run 帶著既有的 topic，不再開新的。
+        # 有 message_thread_id 則沿用，否則開新 topic。
         thread_id = run.message_thread_id or await self._chat.open_thread(
             self._group_id,
             _topic_title(run.id, project.name if project else None, task),
@@ -138,11 +138,11 @@ class Executor:
                 action = _ACTION_BY_KIND.get(event.kind.lower(), Action.WRITE)
                 log.debug("tool kind=%r title=%r → %s", event.kind, event.title, action)
                 if action is Action.READ:
-                    # 讀檔、搜尋對使用者沒有資訊量，只留個數字證明它在動。
+                    # READ 不寫進進度內文，只累計次數。
                     reads += 1
                 else:
                     label = event.command or event.title
-                    # 每個工具會送兩次（開始、結束），標題相同。
+                    # 同一工具開始/結束各送一次，標題相同則只記一次。
                     if label and label != last_tool:
                         last_tool = label
                         transcript.append(f"\n· {label}\n")
@@ -180,7 +180,7 @@ class Executor:
                 audit.append(f"[拒絕] {detail}")
                 return False
 
-            # decide() 保證排程觸發不會走到這裡。
+            # ASK 僅來自 CHAT 觸發；排程觸發不會落到這裡。
             chosen = await self._chat.ask(
                 self._group_id,
                 f"#{run.id} 要執行：\n```\n{detail}\n```\n允許嗎？",
@@ -235,19 +235,19 @@ class Executor:
             total_tokens=result.total_tokens,
         )
 
-        # 完成時發新訊息而不是編輯，才會有通知並落在對話底部（D8）。
+        # D8：完成時送新訊息（有通知），不編輯進度訊息。
         await self._chat.send(
             self._group_id,
             _fit(report, self._chat.max_message_length),
             thread_id=thread_id,
             reply_to_message_id=status_id,
         )
-        # 不主動關 topic：使用者可能想在裡面接著問。要不要關由他決定。
+        # 不自動 close_thread。
 
     # ------------------------------------------------------------------
 
     def _is_self(self, project: Project | None) -> bool:
-        """比對路徑而不是查 projects 表——表裡的設定是可以被改的。"""
+        """以路徑比對 self_repo；不依賴 projects 表欄位。"""
         if project is None:
             return False
         try:
@@ -257,10 +257,7 @@ class Executor:
 
 
 def _topic_title(run_id: int, project_name: str | None, task: str) -> str:
-    """topic 名稱：`#編號-專案 · 任務`。
-
-    只取任務的第一行——多行的話換行會跑進標題裡。
-    """
+    """topic 名稱：`#編號-專案 · 任務`；任務取第一行且截斷。"""
     prefix = f"#{run_id}-{project_name}" if project_name else f"#{run_id}"
     lines = [line for line in task.strip().splitlines() if line.strip()]
     head = lines[0].strip() if lines else ""
@@ -270,7 +267,7 @@ def _topic_title(run_id: int, project_name: str | None, task: str) -> str:
 
 
 def _header(run_id: int, agent_name: str, reads: int) -> str:
-    """讀取次數放在標題列。全部濾掉的話，只讀不寫的任務會看起來像卡住了。"""
+    """進度訊息標題列；reads > 0 時附讀取次數。"""
     header = f"#{run_id} · {agent_name} 執行中"
     return f"{header}（讀取 {reads} 次）" if reads else header
 
@@ -284,7 +281,7 @@ def _compose_report(run_id: int, status: str, body: str, audit: list[str]) -> st
 
 
 def _fit(text: str, limit: int) -> str:
-    """截到平台上限內。完整內容留在 runs.output。D18 定案後改這裡換成摘要。"""
+    """截到平台上限內；完整內容在 runs.output。"""
     if len(text) <= limit:
         return text
     return text[: limit - 40] + "\n…（截斷，完整內容見 run 紀錄）"

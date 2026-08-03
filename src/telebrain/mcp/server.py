@@ -16,7 +16,7 @@ from typing import Any, Callable
 
 import uvicorn
 
-# SDK 2.0 把 1.x 的 FastMCP 改名成 MCPServer，換了 import 路徑但 API 一樣。
+# SDK 2.0：FastMCP 更名為 MCPServer；import 路徑變更，API 相同。
 from mcp.server.mcpserver import MCPServer
 
 from .. import logs
@@ -38,11 +38,7 @@ def build_mcp(tools: Tools) -> MCPServer:
 def _logged(method: Callable) -> Callable:
     """記錄每次工具呼叫與回傳。
 
-    大腦有沒有真的呼叫工具、拿到什麼答案，從 telebrain 這一側完全看不到——
-    那些都發生在 agent 行程裡。這裡是唯一看得見的地方。
-
-    functools.wraps 會設 __wrapped__，inspect.signature 跟著它走，
-    所以 MCP 產生出來的 schema 跟沒包裝時一樣。
+    functools.wraps 保留 __wrapped__；inspect.signature 走原函式，MCP schema 不變。
     """
 
     @functools.wraps(method)
@@ -67,8 +63,7 @@ def _brief(value: Any, limit: int = 200) -> str:
 class BearerAuth:
     """純 ASGI middleware。
 
-    不用 BaseHTTPMiddleware：它會緩衝請求主體，而 streamable HTTP 是串流的。
-    純 ASGI 也讓 lifespan 原樣通過，session manager 才會啟動。
+    不緩衝請求主體（streamable HTTP）；lifespan 原樣通過。
     """
 
     def __init__(self, app: Callable, token: str) -> None:

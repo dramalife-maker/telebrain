@@ -3,8 +3,7 @@
 啟動順序：
     載設定 → 收屍 → 起 MCP 子行程 → 確認它就緒 → 起聊天 → 起大腦/工人/排程器
 
-MCP 的 URL 指錯時 agent 不會報錯，new_session 照樣成功，只是工具一個都不出現，
-所以「確認它就緒」那一步不能省。
+約束：必須確認 MCP 就緒（路徑與認證）；new_session 不會因 MCP URL 錯誤而失敗。
 """
 
 from __future__ import annotations
@@ -38,9 +37,9 @@ log = logging.getLogger("telebrain")
 
 
 def _detect_self_repo() -> Path:
-    """找出 telebrain 自己的原始碼在哪。
+    """telebrain 自己的原始碼根目錄。
 
-    permissions.decide 的「改自己」特例靠比對這個路徑生效，找不到就等於保護失效。
+    permissions.decide 的 is_self 特例靠比對這個路徑。
     """
     root = Path(__file__).resolve().parents[2]
     if not (root / "pyproject.toml").exists():
@@ -76,7 +75,7 @@ async def _wait_for_mcp(
                 last = type(exc).__name__
                 await asyncio.sleep(0.3)
                 continue
-            # 連上了就不再重試，剩下的都是設定錯誤。
+            # 已連上：後續 404/401 是設定錯誤，不再當暫時失敗重試。
             if resp.status_code == 404:
                 raise RuntimeError(
                     f"MCP server 在 {url} 回 404——URL 路徑不對，"
@@ -96,7 +95,7 @@ async def _wait_for_mcp(
 
 
 def _spawn_mcp(config_path: Path, verbose: bool) -> subprocess.Popen:
-    # 子行程沿用父行程的 stderr，日誌會混在同一條輸出上。
+    # 子行程繼承父行程 stderr。
     cmd = [sys.executable, "-m", "telebrain.mcp", "--config", str(config_path)]
     if verbose:
         cmd.append("--verbose")
@@ -129,7 +128,7 @@ class App:
         self._executor: Executor | None = None
         self._scheduler: Scheduler | None = None
         self._approvals: Approvals | None = None
-        # projects 的寫入不走 Store，見 projects.py。
+        # projects 的寫入走 projects.py，不經 Store。
         self._projects_con = projects.connect(config.database)
 
     async def run(self) -> None:
@@ -137,7 +136,7 @@ class App:
             await self._start()
             assert self._executor is not None and self._scheduler is not None
             assert self._approvals is not None
-            # 任何一條掛掉就整個收工，不留半死不活的狀態。
+            # TaskGroup：任一任務失敗則整組取消。
             async with asyncio.TaskGroup() as tg:
                 tg.create_task(self._listen(), name="chat")
                 tg.create_task(self._executor.run_forever(), name="executor")
@@ -160,15 +159,14 @@ class App:
         log.info("MCP server 就緒（pid %s）", proc.pid)
 
         mcp = McpServerRef(
-            # 名稱要跟 server 端一致，大腦的權限白名單靠它比對。
+            # 須與 server 端名稱一致；大腦權限白名單依此比對。
             name=MCP_SERVER_NAME,
             url=self._config.mcp.url,
             token=self._config.mcp.token,
         )
 
         await self._chat.start()
-        # 缺 Manage Topics 的話 open_thread 要等到第一次派工才失敗，
-        # 那時看起來像是 agent 壞了。
+        # 啟動時確認 can_manage_topics，缺權限立即失敗。
         await self._chat.preflight(self._group_id)
 
         brain_agent = self._config.brain.agent
@@ -209,7 +207,7 @@ class App:
             sorted(self._config.enabled_agents()),
             self._group_id,
         )
-        # 先把大腦開起來再打招呼，設定有問題的話就不會出現「起來了但不理人」。
+        # 先啟動大腦再送開場訊息；設定錯誤時不打招呼。
         await self._brain.start()
         log.info("大腦就緒")
 
@@ -218,7 +216,7 @@ class App:
     async def _listen(self) -> None:
         assert self._brain is not None
         async for msg in self._chat.listen():
-            # 一則訊息失敗不該讓接收迴圈死掉。
+            # 單則訊息失敗不中斷接收迴圈。
             try:
                 await self._route(msg)
             except Exception as exc:  # noqa: BLE001
@@ -233,8 +231,7 @@ class App:
     async def _route(self, msg: IncomingMessage) -> None:
         assert self._brain is not None
 
-        # 指令不進大腦。使用者親手打的字跟終端機同一個信任層級，
-        # 模型偽造不出一則來自使用者的訊息。
+        # 指令不進大腦。
         if commands.looks_like_command(msg.text):
             log.info("指令：%s", msg.text)
             reply = commands.run(self._projects_con, msg.text)
@@ -257,7 +254,7 @@ class App:
 
         running = self._store.active_run_in_thread(msg.thread_id)
         if running is not None:
-            # 執行中插話（runs 的 waiting_input 狀態）還沒實作。
+            # waiting_input（執行中插話）尚未實作。
             await self._chat.send(
                 msg.conversation_id,
                 f"run #{running} 還在跑，等它回報完再說。",
@@ -265,7 +262,7 @@ class App:
             )
             return True
 
-        # 接續等於再跑一次，只是用同一個 topic，並盡量接回同一條 session。
+        # 同 topic 新建 run，並盡量接回同一條 session。
         resume = previous.acp_session_id or previous.resume_session_id
         run_id = self._store.create_run(
             source="chat",
@@ -284,7 +281,7 @@ class App:
             f"接回 {resume}" if resume else "全新 session",
         )
         if resume is None:
-            # 先前那筆沒能成功開起 session。工作照樣做得下去，只是沒有記憶。
+            # 沒有可接回的 session；此 run 無對話記憶。
             await self._chat.send(
                 msg.conversation_id,
                 "接不回原本的 session（先前那一輪沒能成功啟動），"
@@ -295,7 +292,7 @@ class App:
 
     async def _shutdown(self) -> None:
         log.info("收工中…")
-        # 每一步都可能失敗，但後面的還是要跑完，尤其是收掉 MCP 子行程。
+        # 逐步收尾；任一步失敗仍繼續（含終止 MCP 子行程）。
         if self._brain is not None:
             with contextlib.suppress(Exception):
                 await self._brain.aclose()
@@ -317,7 +314,7 @@ class App:
 
 
 def _brain_workdir(database: Path) -> str:
-    """大腦的 cwd：一個空目錄，不能指到任何 repo。"""
+    """大腦的 cwd：空目錄，不得指向任何 repo。"""
     workdir = Path(database).resolve().parent / ".brain"
     workdir.mkdir(parents=True, exist_ok=True)
     return str(workdir)
@@ -341,8 +338,7 @@ DEFAULT_CONFIG = Path("config.yaml")
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    # default=SUPPRESS：子解析器會把自己的 namespace 整個複製回去，
-    # 一般的預設值會蓋掉「--config 放在子命令之前」時已經解析到的值。
+    # default=SUPPRESS：子解析器複製 namespace 時不覆寫父層已解析的 --config。
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument(
         "--config", type=Path, default=argparse.SUPPRESS,

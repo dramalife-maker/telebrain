@@ -60,22 +60,18 @@ class Brain:
         self._opened_at = 0.0
         self._lock = asyncio.Lock()
         self._chunks: list[str] = []
-        # 只在處理訊息期間有值；開場 briefing 的輸出不轉發給使用者。
+        # 僅在 handle() 期間有值；briefing 輸出不轉發。
         self._on_event: EventHandler | None = None
 
     # ------------------------------------------------------------------
 
     async def start(self) -> None:
-        """啟動時就把 session 開起來。
-
-        不先開的話，設定錯誤（例如 model 與 effort 的組合無效）要等到使用者
-        講第一句話才浮現，症狀是「bot 說它起來了然後完全不理人」。
-        """
+        """啟動時開啟 session（含 model / effort 驗證）。"""
         async with self._lock:
             await self._ensure_session()
 
     async def handle(self, msg: IncomingMessage) -> None:
-        """處理一則使用者訊息。整段序列化——大腦只有一條 session。"""
+        """處理一則使用者訊息；經 _lock 序列化（單一 session）。"""
         async with self._lock:
             self._store.add_message(
                 thread_id=msg.thread_id, role="user", content=msg.text
@@ -132,7 +128,7 @@ class Brain:
     # ------------------------------------------------------------------
 
     async def _ensure_session(self) -> AgentSession:
-        """到期就重開一條，記憶靠 briefing 帶過去。"""
+        """維持一條未過期的 session；新建時送 briefing。"""
         expired = (
             self._session is not None
             and time.monotonic() - self._opened_at
@@ -162,13 +158,8 @@ class Brain:
             await self._on_event(event)
 
     async def _gate(self, ask: PermissionAsk) -> bool:
-        """只放行我們掛上去的 MCP 工具。
-
-        Claude Code 對 MCP 工具的每一次呼叫都會徵詢，所以不能一律拒絕。
-        判斷靠 title 而不是 kind——MCP 工具的 kind 一律是 'other'。
-        """
+        """只放行白名單內的 MCP 工具（依 title；MCP kind 皆為 other）。"""
         if ask.title in _ALLOWED_TITLES:
-            # INFO 而不是 DEBUG：大腦到底做了什麼是平常就該看得到的事。
             log.info("大腦呼叫 %s", ask.title)
             return True
         log.warning(
@@ -204,7 +195,7 @@ def _briefing(agents: Mapping[str, AgentConfig]) -> str:
         "",
         "可以派工的 agent（括號裡是 dispatch 的 agent 參數要填的名字）：",
     ]
-    # 列的是 config 鍵名，dispatch 驗的也是鍵名，不是 command。
+    # 列出的是 config 鍵名（dispatch 的 agent 參數）。
     for name, agent in agents.items():
         if agent.enabled:
             lines.append(f"  · {name}：{agent.good_at or '（沒有描述）'}")

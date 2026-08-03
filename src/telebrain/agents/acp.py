@@ -90,7 +90,7 @@ class _AcpClient:
                 )
             )
 
-    # 我們不宣告 fs / terminal 能力，agent 走自己的工具。留空實作避免協定層炸掉。
+    # client 不宣告 fs / terminal；以下為協定所需 stub。
     async def read_text_file(self, session_id, path, line=None, limit=None, **kwargs):
         raise NotImplementedError("telebrain 不提供 client 端檔案讀取")
 
@@ -209,7 +209,7 @@ class AcpBackend:
         effort: str | None,
         mcp_servers: Sequence[McpServerRef],
     ) -> AgentSession:
-        # resume 可能重播歷史對話，設定都套用完才開始轉發事件。
+        # 設定套用前先用佔位 handler；完成後再接上 on_event。
         client = _AcpClient(_ignore_event, on_permission)
         stack = contextlib.AsyncExitStack()
         try:
@@ -238,7 +238,7 @@ class AcpBackend:
                     await conn.new_session(cwd=cwd, mcp_servers=payload)
                 ).session_id
 
-            # 不能省，new 跟 resume 之後都會落在 auto，agent 會自己批准。
+            # new / resume 後預設 mode 為 auto；必須顯式設定。
             await conn.set_session_mode(session_id=session_id, mode_id=_MODE_IDS[mode])
 
             if model:
@@ -270,10 +270,9 @@ async def _set_and_verify(
     *,
     model: str | None = None,
 ) -> None:
-    """設定並比對 currentValue。設定靜默失敗過，所以不能只看有沒有丟例外。
+    """設定 config 並比對回傳的 currentValue；靜默失敗時以實際值為準。
 
-    agent 報的 config_options 是靜態清單，不會反映「這個值在目前 model 下能不能用」，
-    所以無效組合只能從呼叫失敗看出來。
+    無效的 model/effort 組合由呼叫例外判定（config_options 清單不反映相容性）。
     """
     try:
         resp = await conn.set_config_option(

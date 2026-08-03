@@ -1,8 +1,6 @@
 """日誌。
 
-白名單過濾是靜默的（D9 要求不回訊息給對方），所以本機 log 是唯一看得到
-「訊息有沒有進來」的地方。少了它，設定填錯的症狀就是「bot 完全不理你」，
-而且沒有任何線索。
+驗證白名單丟棄有 WARNING log，以及 setup() 行為。
 """
 
 import logging
@@ -54,11 +52,11 @@ class TestWhitelistLogging:
             await adapter._on_message(FakeUpdate(-999, "嗨"), None)
 
         text = caplog.text
-        assert "-999" in text, "要講是哪個 chat id 被擋"
-        assert str(GROUP) in text, "要講白名單目前是什麼，才比對得出來"
+        assert "-999" in text
+        assert str(GROUP) in text
 
     async def test_user_被擋時要印出那個人的_id(self, adapter, caplog):
-        """使用者第一次設定時就是靠這一行知道自己的 user id。"""
+        """user 被擋時 log 含 user id 與白名單。"""
         with caplog.at_level(logging.WARNING):
             await adapter._on_message(FakeUpdate(GROUP, "嗨", user_id=999), None)
 
@@ -68,7 +66,7 @@ class TestWhitelistLogging:
         assert adapter._inbox.empty()
 
     async def test_匿名或頻道訊息一律擋下(self, adapter):
-        """from_user 是 None 時認不出是誰，一律當成不在名單裡。"""
+        """from_user 為 None 時丟棄。"""
         await adapter._on_message(FakeUpdate(GROUP, "嗨", user_id=None), None)
         assert adapter._inbox.empty()
 
@@ -99,12 +97,12 @@ class TestSetup:
         assert logging.getLogger().level == logging.DEBUG
 
     def test_吵的第三方套件被壓下來(self):
-        """httpx 在 DEBUG 下會把每個請求都印出來，淹掉自己的訊息。"""
+        """預設下 httpx logger 為 WARNING。"""
         logs.setup()
         assert logging.getLogger("httpx").level == logging.WARNING
 
     def test_可以重複呼叫(self):
-        """MCP 子行程跟主行程各叫一次，不能第二次就沒作用。"""
+        """setup() 可重複呼叫。"""
         logs.setup(verbose=True)
         logs.setup(verbose=False)
         assert logging.getLogger().level == logging.INFO

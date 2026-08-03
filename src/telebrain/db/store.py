@@ -113,10 +113,7 @@ class Store:
         return int(cur.lastrowid)
 
     def claim_next_pending(self) -> Run | None:
-        """把最舊的 pending 標成 running 並取出。
-
-        單一 UPDATE ... RETURNING 保證原子性，多個 worker 不會撿到同一筆。
-        """
+        """原子地將最舊 pending 標成 running 並取出。"""
         row = self._con.execute(
             "UPDATE runs SET status = 'running', started_at = datetime('now')"
             " WHERE id = (SELECT id FROM runs WHERE status = 'pending'"
@@ -172,10 +169,7 @@ class Store:
         )
 
     def reset_interrupted(self) -> list[int]:
-        """啟動時收屍：上次沒跑完的一律標成 interrupted。
-
-        agent 是 telebrain 的子行程，telebrain 一死它們就沒了，DB 卻還停在 running。
-        """
+        """啟動時：將未完成 run（running / pending / waiting_input）標成 interrupted。"""
         rows = self._con.execute(
             "UPDATE runs SET status = 'interrupted', finished_at = datetime('now'),"
             " error = 'telebrain 重啟時中斷'"

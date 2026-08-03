@@ -1,7 +1,6 @@
 """啟動接線。
 
-這裡的東西壞掉的症狀都很難查：不是噴錯，是「大腦看起來活著但沒有手」、
-「排程從此不再觸發」、「改自己的保護悄悄失效」。所以測的是那幾個沉默的失敗。
+驗證 self-repo 偵測、brain workdir、MCP 就緒檢查與 topic 路由。
 """
 
 import threading
@@ -51,7 +50,7 @@ class TestSelfRepo:
 
 class TestBrainWorkdir:
     def test_是空目錄而不是_repo(self, tmp_path):
-        """指到任何 repo 都會讓大腦讀到別人的 CLAUDE.md，或以為自己該去改那裡的檔案。"""
+        """workdir 為空目錄。"""
         from pathlib import Path
 
         workdir = Path(_brain_workdir(tmp_path / "t.db"))
@@ -69,7 +68,7 @@ class TestHello:
         assert "gemini" not in text
 
     def test_被中斷的工作要講出來(self, tmp_path):
-        """不講的話你會以為它們跑完了。"""
+        """hello 列出 interrupted run id。"""
         text = _hello(make_config(tmp_path), [3, 7])
         assert "#3" in text and "#7" in text and "中斷" in text
 
@@ -78,11 +77,7 @@ class TestHello:
 
 
 class TestWaitForMcp:
-    """啟動時確認 MCP 真的活著。
-
-    實測過：URL 指錯時 agent 不會報錯，new_session 照樣成功，只是工具一個都不出現。
-    大腦會變成沒有手的聊天機器人，而且要等到它答不出「我的待辦有哪些」才會發現。
-    """
+    """_wait_for_mcp：路徑與認證驗證。"""
 
     @pytest.fixture
     def server(self, tmp_path):
@@ -102,12 +97,12 @@ class TestWaitForMcp:
         await _wait_for_mcp(f"http://127.0.0.1:{PORT}/mcp", TOKEN, timeout=15.0)
 
     async def test_路徑錯了會說是路徑錯(self, server):
-        """指到根目錄是最容易犯的錯——streamable HTTP 掛在 /mcp。"""
+        """非 /mcp 路徑回路徑錯誤。"""
         with pytest.raises(RuntimeError, match="路徑"):
             await _wait_for_mcp(f"http://127.0.0.1:{PORT}/", TOKEN, timeout=15.0)
 
     async def test_認證沒接上時不放行(self, server):
-        """帶錯 token 也應該被擋——擋不下來就是認證整條沒生效。"""
+        """錯誤 token 被拒絕。"""
         with pytest.raises(RuntimeError):
             await _wait_for_mcp(f"http://127.0.0.1:{PORT}/mcp", "wrong", timeout=5.0)
 
@@ -136,7 +131,7 @@ class FakeBrain:
 
 
 class TestRouting:
-    """任務 topic 裡的訊息不能轉給大腦——它對那筆 run 一無所知。
+    """任務 topic 訊息不轉給大腦；接續建新 run。
 
     App 用 __new__ 建起來、只塞路由用得到的欄位：正常建構會去連 Telegram。
     """
@@ -197,12 +192,12 @@ class TestRouting:
         assert any(f"run #{run_id}" in t for t in app._chat.sent)
 
     async def test_跑完的_topic_裡接著問會接回同一條_session(self, app):
-        """接續要回到原本那個 agent，它才記得剛剛做過什麼。"""
+        """接續 run 帶 resume_session_id。"""
         self.finished_run(app, session_id="sess-abc")
 
         await app._route(self.msg("那把它改成用 batch publish", thread_id="55"))
 
-        assert app._brain.handled == [], "接續不該交給大腦，它不知道那筆 run 的事"
+        assert app._brain.handled == []
         run = app._store.claim_next_pending()
         assert run is not None
         assert run.resume_session_id == "sess-abc"
@@ -214,15 +209,12 @@ class TestRouting:
 
         run = app._store.claim_next_pending()
         assert run is not None
-        assert run.message_thread_id == "55", "不該再開一個新 topic"
+        assert run.message_thread_id == "55"
         assert run.agent == "claude-code"
         assert run.interactive is True
 
     async def test_接不回時照樣開新的一輪(self, app):
-        """先前那輪沒能啟動 session（例如 agent 起不來）。
-
-        工作照樣做得下去，只是沒有記憶——比叫使用者回主對話重講一次有用。
-        """
+        """無 session 可接回時仍建新 run（同 topic）。"""
         self.finished_run(app, session_id=None)
 
         await app._route(self.msg("再看一下", thread_id="55"))
@@ -230,10 +222,10 @@ class TestRouting:
         run = app._store.claim_next_pending()
         assert run is not None
         assert run.resume_session_id is None
-        assert run.message_thread_id == "55", "還是留在同一個 topic"
+        assert run.message_thread_id == "55"
 
     async def test_接不回時要講清楚沒有記憶(self, app):
-        """不講的話使用者會以為它記得，然後對著答非所問的回覆困惑。"""
+        """無 session 時通知使用者無記憶。"""
         self.finished_run(app, session_id=None)
         await app._route(self.msg("再看一下", thread_id="55"))
         assert any("不記得" in t for t in app._chat.sent)

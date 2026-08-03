@@ -59,10 +59,10 @@ class TelegramAdapter:
         self._allowed_users = set(allowed_user_ids)
         self._app = ApplicationBuilder().token(token).build()
         self._inbox: asyncio.Queue[IncomingMessage] = asyncio.Queue()
-        # ask() 在這裡等使用者按按鈕，key 是自己產的問題 id。
+        # ask() 等待中的 Future；key 為問題 id。
         self._pending: dict[str, asyncio.Future[str]] = {}
 
-        # 不排除 COMMAND：/ 開頭的訊息由 telebrain 自己解析，不進大腦。
+        # 包含 COMMAND（/ 開頭由 telebrain 解析，不進大腦）。
         self._app.add_handler(MessageHandler(filters.TEXT, self._on_message))
         self._app.add_handler(CallbackQueryHandler(self._on_callback))
 
@@ -103,7 +103,7 @@ class TelegramAdapter:
         chat = update.effective_chat
         if msg is None or chat is None:
             return
-        # D9：不在白名單就不回任何訊息。只寫本機 log，對方拿不到回饋。
+        # D9：不在白名單則靜默丟棄（僅本機 log）。
         if chat.id not in self._allowed:
             log.warning(
                 "丟棄來自 chat %s 的訊息：不在 allowed_chat_ids %s 裡",
@@ -112,8 +112,7 @@ class TelegramAdapter:
             )
             return
 
-        # 群組是共用空間，聊天室過了不代表這個人可以用。
-        # from_user 為 None 的情況（頻道貼文、匿名管理員）一律當成不認得。
+        # 另驗 sender；from_user 為 None（頻道貼文、匿名管理員）視為不認得。
         sender = msg.from_user.id if msg.from_user else None
         if sender not in self._allowed_users:
             log.warning(

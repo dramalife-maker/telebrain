@@ -1,7 +1,6 @@
 """專案註冊。
 
-註冊專案等於授予檔案存取權，所以這裡的驗證要嚴：路徑打錯、名字重複、
-不小心開了可寫，都要在指令當下就看得出來。
+驗證路徑、命名與 CLI --config 位置。
 """
 
 import pytest
@@ -36,14 +35,14 @@ class TestAdd:
         assert con.execute("SELECT writable FROM projects").fetchone()[0] == 1
 
     def test_路徑存成絕對路徑(self, con, repo):
-        """executor 是拿它跟 agent 的 cwd 比對的，相對路徑會比不出來。"""
+        """存入的 path 為 resolve 後絕對路徑。"""
         projects.add(con, name="web", path=str(repo))
         assert con.execute("SELECT path FROM projects").fetchone()[0] == str(
             repo.resolve()
         )
 
     def test_路徑不存在就擋下(self, con, tmp_path):
-        """註冊得起來的話每次派工都會怪怪地失敗，而且看不出是路徑打錯。"""
+        """不存在的目錄無法註冊。"""
         with pytest.raises(ProjectError, match="不是一個存在的目錄"):
             projects.add(con, name="web", path=str(tmp_path / "nope"))
 
@@ -141,7 +140,7 @@ class TestCli:
         assert "已註冊 web" in capsys.readouterr().out
 
     def test_config_放在子命令前面(self, config_file, repo, capsys):
-        """argparse 的子解析器會覆寫 namespace，這個位置最容易壞。"""
+        """--config 在子命令前仍生效。"""
         from telebrain.__main__ import main
 
         main(["--config", str(config_file), "project", "add", "web", str(repo)])

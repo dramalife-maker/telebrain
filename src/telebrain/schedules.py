@@ -66,7 +66,7 @@ def _parse_once(spec: str, tz: ZoneInfo) -> datetime:
         raise BadSchedule(
             f"once 的時間要像 '2026-08-03 09:00'，收到 {spec!r}"
         ) from exc
-    # 沒帶時區就套用排程宣告的時區，不是伺服器本地時間。
+    # 無時區則套用排程宣告時區（非伺服器本地）。
     return when.replace(tzinfo=tz) if when.tzinfo is None else when
 
 

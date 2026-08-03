@@ -1,7 +1,6 @@
 """大腦提議註冊專案，使用者在聊天軟體上確認。
 
-大腦只能提議（MCP 的 project_propose），實際寫入永遠發生在這裡，而且只寫唯讀專案。
-放開 writable 仍然只能從指令列做——那條路完全不經過模型。
+大腦僅能 project_propose；寫入只發生於此，且一律唯讀。writable 僅能經指令切換。
 """
 
 from __future__ import annotations
@@ -46,10 +45,9 @@ class Approvals:
                 await asyncio.sleep(POLL_INTERVAL)
 
     async def tick(self) -> bool:
-        """處理一筆提議。回傳有沒有處理到東西。
+        """處理一筆提議。回傳是否有處理到。
 
-        刻意不預先標記狀態：詢問中途 telebrain 掛掉的話，提議留在 pending，
-        重開之後會再問一次。重問比默默消失好。
+        詢問前不改 status；中斷後仍為 pending，重啟後再問。
         """
         row = projects.next_proposal(self._con)
         if row is None:
@@ -101,7 +99,7 @@ class Approvals:
 
 
 def _question(row: sqlite3.Row) -> str:
-    """路徑跟權限要放在最顯眼的地方——那是使用者真正在同意的東西。"""
+    """確認文案：路徑與權限置頂。"""
     lines = [
         "大腦想註冊一個新專案：",
         "",

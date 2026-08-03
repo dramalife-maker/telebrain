@@ -52,17 +52,16 @@ class ChatAdapter(Protocol):
         ...
 
     async def preflight(self, conversation_id: str) -> None:
-        """檢查這個對話容器真的能拿來做事，不行就丟例外。
+        """檢查對話容器是否可用；不可用則丟例外。
 
-        Telegram 這邊檢查的是「開得了 topic 嗎」。缺權限的話 open_thread 要等到
-        第一次派工才會失敗，那時看起來像 agent 壞了。平台沒東西好查就實作成 no-op。
+        Telegram：確認可開 topic。平台無可查則 no-op。
         """
         ...
 
     def listen(self) -> AsyncIterator[IncomingMessage]:
-        """持續吐出收到的訊息。白名單過濾由 adapter 負責（D9）。
+        """持續吐出收到的訊息。白名單由 adapter 負責（D9）。
 
-        實作是 async generator，所以這裡不加 async——加了型別就對不上。
+        簽章非 async：實作為 async generator。
         """
         ...
 

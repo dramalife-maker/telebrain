@@ -1,7 +1,6 @@
 """MCP 工具。
 
-重點不在 CRUD 會不會動，在於**工具表面**：大腦只能透過這些方法碰到系統，
-所以「哪些工具存在」跟「錯誤的參數會不會被擋下」才是要鎖住的東西。
+驗證工具表面、執行緒安全與參數擋下行為。
 """
 
 import pytest
@@ -15,7 +14,7 @@ GROUP = "-1001234567890"
 @pytest.fixture
 def store(tmp_path):
     s = UserDataStore(tmp_path / "t.db")
-    # 專案沒有新增用的 API（那是刻意的），測試直接寫 DB 模擬人手動註冊。
+    # 無 projects 寫入 API；測試直接寫 DB。
     s._con.execute(
         "INSERT INTO projects (name, path, writable, description)"
         " VALUES ('web', 'D:/repo/web', 1, '前端'), ('docs', 'D:/repo/docs', 0, '文件')"
@@ -30,7 +29,7 @@ def tools(store):
 
 
 class TestToolSurface:
-    """哪些工具存在是安全決策，不是實作細節。"""
+    """工具名單與存取層寫面約束。"""
 
     def test_只有查詢與提議兩個_project_工具(self, tools):
         surface = [n for n in dir(tools) if not n.startswith("_")]
@@ -40,12 +39,7 @@ class TestToolSurface:
         ]
 
     def test_模型碰得到的存取層寫不了_projects(self, store):
-        """註冊專案就是授予檔案存取權（D11）。
-
-        project_propose 只寫 project_proposals，實際寫 projects 的程式碼
-        在 projects.py，只有指令列與 approvals 那條確認過的路徑用得到。
-        UserDataStore 這一側連方法都不該有。
-        """
+        """UserDataStore 無 projects 寫入方法（D11）。"""
         writers = [
             n
             for n in dir(store)
@@ -56,11 +50,7 @@ class TestToolSurface:
         assert writers == []
 
     async def test_記錄用的包裝不會弄壞工具_schema(self):
-        """build_mcp 會把每個方法包一層 logging。
-
-        schema 是從 signature 推出來的，包裝沒處理好的話會變成 (*args, **kwargs)，
-        模型就完全不知道該傳什麼——而且是安靜地壞掉。
-        """
+        """_logged 包裝後 MCP schema 仍正確。"""
         from telebrain.mcp.server import build_mcp
 
         stub = Tools(store=None, group_id=GROUP, agent_names=[])
@@ -95,11 +85,7 @@ class TestToolSurface:
 
 class TestThreading:
     def test_可以從別的執行緒呼叫(self, tools, store):
-        """MCP SDK 把同步的工具函式丟到 worker thread pool 跑。
-
-        sqlite 連線預設綁死建立它的那條執行緒，所以少了 check_same_thread=False
-        的話**每一次**工具呼叫都會失敗——而且是在真的接上 agent 之後才會發現。
-        """
+        """工具可從非建立連線的執行緒呼叫。"""
         import threading
 
         errors: list[Exception] = []
@@ -129,7 +115,7 @@ class TestDispatch:
         assert row["interactive"] == 1
 
     def test_結果只會送到設定裡的群組(self, tools, store):
-        """origin_chat_id 不是參數——大腦不能指定輸出要送去哪裡。"""
+        """origin_chat_id 取自設定，非工具參數。"""
         tools.dispatch(task="x", project="web")
         row = store._con.execute("SELECT origin_chat_id FROM runs").fetchone()
         assert row["origin_chat_id"] == GROUP
@@ -141,13 +127,13 @@ class TestDispatch:
         assert store._con.execute("SELECT count(*) c FROM runs").fetchone()["c"] == 0
 
     def test_investigate_會標成不同的_action_type(self, tools, store):
-        """executor 靠這個欄位決定要不要用 PLAN 模式（完全不執行工具）。"""
+        """mode=investigate → action_type=investigate。"""
         tools.dispatch(task="看看為什麼慢", project="web", mode="investigate")
         row = store._con.execute("SELECT action_type FROM runs").fetchone()
         assert row["action_type"] == "investigate"
 
     def test_唯讀專案要在回覆裡講清楚(self, tools):
-        """否則大腦會跟使用者說「開始改了」，實際上每個動作都被擋下。"""
+        """唯讀專案回覆含「唯讀」。"""
         assert "唯讀" in tools.dispatch(task="改 typo", project="docs")
 
     def test_不存在的_agent_當場擋下(self, tools, store):
@@ -174,8 +160,7 @@ class TestSchedule:
         assert row["action_type"] == "notify"
 
     def test_不開放_shell(self, tools):
-        """schema 裡有 shell 這個值，但排程的裸 shell 沒有專案範圍，
-        等於繞過 permissions.decide()。工具層直接不收。"""
+        """schedule_add 不接受 action=shell。"""
         assert "錯誤" in tools.schedule_add(
             trigger_type="cron", spec="0 9 * * *", action="shell", content="rm -rf /"
         )
@@ -201,7 +186,7 @@ class TestSchedule:
         assert json.loads(row["action_payload"])["project_id"] == 1
 
     def test_排在過去的一次性排程會被擋下(self, tools, store):
-        """不擋的話 next_run_at 會是 NULL，排程安安靜靜地永遠不觸發。"""
+        """過去時間的 once 排程被拒絕。"""
         out = tools.schedule_add(
             trigger_type="once", spec="2020-01-01 09:00", action="notify", content="x"
         )

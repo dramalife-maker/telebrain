@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 
 class _Strict(BaseModel):
-    # 打錯的欄位名要當成錯誤，不能安靜忽略。
+    # 未知欄位名視為錯誤。
     model_config = ConfigDict(extra="forbid")
 
 
@@ -18,8 +18,7 @@ class ChatConfig(_Strict):
     platform: Literal["telegram"] = "telegram"
     token: str
     allowed_chat_ids: list[int] = Field(min_length=1)
-    # 兩層都必填。空清單當成「誰都可以」是最不該有的預設值——
-    # 群組裡任何一個人都能派工，等於能在可寫專案裡跑任意指令。
+    # chat 與 user 兩層白名單皆必填且非空。
     allowed_user_ids: list[int] = Field(min_length=1)
     group_id: int
 
@@ -31,7 +30,7 @@ class McpConfig(_Strict):
 
     @property
     def url(self) -> str:
-        # streamable HTTP 掛在 /mcp，不是根路徑。
+        # streamable HTTP 路徑為 /mcp。
         return f"http://{self.host}:{self.port}/mcp"
 
 

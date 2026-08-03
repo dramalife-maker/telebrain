@@ -1,7 +1,6 @@
 """排程時間計算。
 
-這裡的錯誤是靜默的——算錯不會噴例外，只會在半夜什麼都沒發生。
-所以測試盯的是「時區有沒有真的換算」跟「壞規格有沒有當場擋下」。
+驗證時區換算與壞規格當場擋下。
 """
 
 from datetime import UTC, datetime
@@ -17,7 +16,7 @@ def at(text: str) -> datetime:
 
 class TestOnce:
     def test_未來的時間換算成_utc(self):
-        # Asia/Taipei 是 UTC+8，早上九點就是前一天凌晨一點。
+        # Asia/Taipei UTC+8：本地 09:00 → UTC 01:00。
         assert (
             next_after("once", "2026-08-03 09:00", "Asia/Taipei", at("2026-08-01 00:00"))
             == "2026-08-03 01:00:00"
@@ -49,7 +48,7 @@ class TestCron:
         )
 
     def test_剛好在觸發時間上會給下一次(self):
-        """回傳的一定是嚴格晚於 after 的時間，否則排程器會在同一秒重複觸發。"""
+        """回傳嚴格晚於 after。"""
         assert (
             next_after("cron", "0 9 * * *", "Asia/Taipei", at("2026-08-02 01:00"))
             == "2026-08-03 01:00:00"

@@ -8,7 +8,7 @@ import sys
 FORMAT = "%(asctime)s %(levelname)-7s %(name)-22s %(message)s"
 DATEFMT = "%H:%M:%S"
 
-# 這幾個在 DEBUG 下會把每個 HTTP 請求都印出來，淹掉自己的訊息。
+# DEBUG 下壓低這些 logger 的噪音。
 _NOISY = ("httpx", "httpcore", "telegram", "urllib3", "asyncio", "uvicorn.access")
 
 

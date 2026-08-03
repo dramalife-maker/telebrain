@@ -308,7 +308,7 @@ class Tools:
             return error
 
         run_id = self._store.create_run(
-            # 結果送去哪裡取自設定，不是參數。
+            # origin_chat_id 取自設定，非工具參數。
             origin_chat_id=self._group_id,
             action_type="investigate" if mode == "investigate" else "agent",
             payload={"task": task},

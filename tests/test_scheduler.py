@@ -1,7 +1,6 @@
 """排程器。
 
-這裡的 bug 都不會當場報錯，只會在半夜安靜地做錯事——重跑一整輪、
-在錯的時間動手、或什麼都沒發生。所以測試盯的是時間推進的順序跟邊界。
+驗證時間推進順序、遲到跳過與 interactive=0。
 """
 
 from datetime import UTC, datetime, timedelta
@@ -85,7 +84,7 @@ class TestNotify:
         assert schedule_row(store, sid)["next_run_at"] == "2026-08-03 01:00:00"
 
     async def test_同一輪不會重複觸發(self, scheduler, store, chat):
-        """時間沒推進的話，每 30 秒就會再送一次同樣的通知。"""
+        """推進後同時間再 tick 不重複通知。"""
         add_schedule(store)
         await scheduler.tick(now=at("2026-08-02 01:00"))
         await scheduler.tick(now=at("2026-08-02 01:00"))
@@ -99,7 +98,7 @@ class TestNotify:
 
 class TestLateness:
     async def test_遲到太久就跳過但仍然告知(self, scheduler, store, chat):
-        """安靜略過比執行更糟——使用者會以為它跑過了。"""
+        """超過 max_lateness 時通知跳過且不執行。"""
         add_schedule(store)
         await scheduler.tick(now=at("2026-08-02 09:00"))  # 晚了八小時
 
@@ -107,7 +106,7 @@ class TestLateness:
         assert not any("起床" in t for t in chat.sent)
 
     async def test_跳過之後時間照樣推進(self, scheduler, store):
-        """不推進的話下一輪還是遲到，會一路卡在同一筆上。"""
+        """跳過後仍推進 next_run_at。"""
         sid = add_schedule(store)
         await scheduler.tick(now=at("2026-08-02 09:00"))
         assert schedule_row(store, sid)["next_run_at"] == "2026-08-03 01:00:00"
@@ -127,7 +126,7 @@ class TestOnce:
         await scheduler.tick(now=at("2026-08-02 01:00"))
 
         row = schedule_row(store, sid)
-        assert row is not None, "要留著讓使用者看得到它存在過"
+        assert row is not None
         assert row["enabled"] == 0
         assert row["next_run_at"] is None
         assert any("起床" in t for t in chat.sent)
@@ -156,11 +155,11 @@ class TestAgentDispatch:
         assert run.payload["task"] == "跑測試"
         assert run.source == "schedule"
         assert run.project_id == 1
-        # 半夜沒有人可以回答權限徵詢。這個旗標讓 decide() 走 SCHEDULE 分支。
+        # interactive=0 → decide() 走 SCHEDULE 分支。
         assert run.interactive is False
 
     async def test_專案不見了就停用並告知(self, scheduler, store, chat):
-        """照樣建 run 的話 executor 會拿到一個什麼都不能做的任務，白跑一趟。"""
+        """專案不存在時停用排程且不建 run。"""
         sid = add_schedule(
             store, action="agent", payload='{"task": "跑測試", "project_id": 99}'
         )
@@ -193,10 +192,7 @@ class TestResilience:
 
 class TestCrashOrdering:
     async def test_先推進時間再執行動作(self, store, chat):
-        """順序反過來的話，執行途中掛掉會在開機後把同一筆重跑到死。
-
-        少跑一次是可以接受的，無限重跑不是。
-        """
+        """執行動作前已寫入 next_run_at。"""
         sid = add_schedule(store)
 
         class Exploding(FakeChat):
@@ -213,7 +209,7 @@ class TestCrashOrdering:
 
 class TestSchemaGuard:
     def test_不能再建立_shell_排程(self, store):
-        """schema 層面就擋掉。沒人產生也沒人執行的值只會變成陷阱。"""
+        """DB schema 拒絕 action_type=shell。"""
         import sqlite3
 
         with pytest.raises(sqlite3.IntegrityError):
@@ -227,7 +223,7 @@ class TestPollDefaults:
     def test_預設值撐得住(self):
         c = SchedulerConfig()
         assert c.poll_interval_seconds > 0
-        # 輪詢間隔必須遠小於容忍的遲到時間，否則正常運作也會被判成遲到。
+        # poll_interval 遠小於 max_lateness。
         assert timedelta(minutes=c.max_lateness_minutes) > timedelta(
             seconds=c.poll_interval_seconds * 4
         )

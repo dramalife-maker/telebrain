@@ -1,3 +1,12 @@
+## Code Comments
+
+Comments state what the code is and the constraints it must satisfy — never why your change is good.
+
+- **Write**: what this is, non-obvious constraints, invariants, sentinel meanings, and pointers to the ADR / issue that holds the reasoning.
+- **Don't write**: justification of the current design, comparisons to the previous implementation ("舊版會⋯"), narration of what a change fixed, or restating a design goal the code already expresses ("「標籤短期凍結」的語意由此提供").
+- Rationale, rejected alternatives and before/after behavior belong in the ADR or commit message, not in the source.
+- Same rule in tests: say what the case verifies, not how the old implementation used to fail.
+
 <!-- SPECTRA:START v1.0.2 -->
 
 # Spectra Instructions
