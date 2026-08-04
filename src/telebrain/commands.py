@@ -19,10 +19,13 @@ USAGE = """可用指令：
 /project remove <名稱>
 /reload
   重載大腦 session（改完專案權限後若脈絡過時）
+/bypass on|off
+  全域跳過權限詢問（含改 telebrain 自己原始碼），process 重開會重置
 
 其他訊息都會交給我。"""
 
 RELOAD_USAGE = "用法：/reload"
+BYPASS_USAGE = "用法：/bypass on|off"
 
 
 def looks_like_command(text: str) -> bool:
@@ -60,6 +63,25 @@ def take_reload(text: str) -> str | None:
     return "usage" if parts[1:] else "do"
 
 
+def take_bypass(text: str) -> str | None:
+    """辨識 /bypass on|off：'on'/'off' 切換、'usage' 參數錯、None 不是 bypass。
+
+    副作用（切換 Executor 的旗標）由 App 處理，不在 commands.run。
+    """
+    if not looks_like_command(text):
+        return None
+    parts = _parts(text)
+    if not parts:
+        return None
+    verb = parts[0].lstrip("/").split("@", 1)[0].lower()
+    if verb != "bypass":
+        return None
+    args = parts[1:]
+    if len(args) == 1 and args[0].lower() in ("on", "off"):
+        return args[0].lower()
+    return "usage"
+
+
 def run(con: sqlite3.Connection, text: str) -> str:
     """執行一則指令，回傳要送回去的文字。呼叫端要先用 looks_like_command 判斷。"""
     parts = _parts(text)
@@ -76,6 +98,8 @@ def run(con: sqlite3.Connection, text: str) -> str:
         return USAGE
     if verb == "reload":
         return RELOAD_USAGE
+    if verb == "bypass":
+        return BYPASS_USAGE
     if verb != "project":
         return f"不認得的指令 /{verb}。\n\n{USAGE}"
 

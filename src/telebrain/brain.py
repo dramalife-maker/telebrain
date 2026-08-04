@@ -12,7 +12,7 @@ import asyncio
 import contextlib
 import logging
 import time
-from typing import Mapping
+from typing import Callable, Mapping
 
 from .agents.base import (
     AgentBackend,
@@ -66,6 +66,7 @@ class Brain:
         workdir: str,
         agent_catalog: Mapping[str, AgentConfig],
         notion_mcp: McpServerRef | None = None,
+        bypass_source: Callable[[], bool] = lambda: False,
     ) -> None:
         self._backend = backend
         self._chat = chat
@@ -76,6 +77,7 @@ class Brain:
         self._workdir = workdir
         self._catalog = agent_catalog
         self._allowed_titles = _allowed_titles(notion_enabled=notion_mcp is not None)
+        self._bypass_source = bypass_source
 
         self._session: AgentSession | None = None
         self._opened_at = 0.0
@@ -133,9 +135,12 @@ class Brain:
             finally:
                 self._on_event = None
 
-            await self._chat.edit(
-                msg.conversation_id, placeholder, _fit(reply, self._chat.max_message_length)
-            )
+            # 內容可能跟最後一次串流更新完全相同；Telegram 對這種「沒改變」的
+            # edit 會回 BadRequest，此時畫面已經顯示正確內容，忽略即可。
+            with contextlib.suppress(Exception):
+                await self._chat.edit(
+                    msg.conversation_id, placeholder, _fit(reply, self._chat.max_message_length)
+                )
             self._store.add_message(
                 thread_id=msg.thread_id, role="assistant", content=reply
             )
@@ -202,9 +207,15 @@ class Brain:
             await self._on_event(event)
 
     async def _gate(self, ask: PermissionAsk) -> bool:
-        """只放行白名單內的 MCP 工具（依 title；MCP kind 皆為 other）。"""
-        if ask.title in self._allowed_titles:
-            log.info("大腦呼叫 %s", ask.title)
+        """MCP 工具（kind=other）只放行白名單；其餘 kind（大腦背後 agent 自帶的
+        read/edit/execute 等工具）直接看全域 bypass，不受白名單限制。
+        """
+        if ask.kind == "other":
+            if ask.title in self._allowed_titles:
+                log.info("大腦呼叫 %s", ask.title)
+                return True
+        elif self._bypass_source():
+            log.info("大腦直接執行（bypass）：kind=%s %s", ask.kind, ask.command or ask.title)
             return True
         log.warning(
             "大腦越權被拒：kind=%s title=%s command=%s",

@@ -206,6 +206,7 @@ python -m telebrain project remove <name>
 /project writable <名稱> on|off
 /project remove <名稱>
 /reload
+/bypass on|off
 ```
 
 `/` 開頭的訊息由 telebrain 自己解析，**不會進大腦**。你在 Telegram 打指令跟在終端機
@@ -294,6 +295,25 @@ topic 開新的一輪並明講「它不記得之前談過什麼」。
 比直接放棄更糟。所以有風險的事要當場派工，不要交給排程。
 
 每個 run 的報告最後都會列出實際執行過的動作，包含被拒絕的那些。
+
+### 全域 bypass（跳過所有「問你」）
+
+`/bypass on` 開啟後，上表所有「問你」的格子（含 telebrain 自己的 repo）一律自動變成
+「允許」，不會再跳出確認訊息。`/bypass off` 關掉。這個旗標只存在記憶體裡，
+**process 重開就消失**，回到 `config.yaml` 的 `permissions.bypass_default`（預設 `false`）。
+
+⚠️ 開著的時候，大腦可以在你完全沒看過的情況下修改 telebrain 自己的原始碼。用
+`/bypass on` 前想清楚；開啟期間每個 run 的狀態列會標 `⚠️ Bypass ·` 提醒你，最終報告
+裡因為 bypass 而自動放行的動作會標成 `[Bypass 允許]`，方便事後回頭檢查做了什麼。
+
+大腦本身平常只能呼叫白名單裡的幾個 MCP 工具（`todo_add`、`project_propose`、
+`dispatch` 等），不讀檔、不改檔、不跑指令，硬試會被拒絕。`/bypass on` 開著時例外：
+大腦背後的 agent 自帶的讀檔/改檔/跑指令工具會直接放行，等於它不用先派工給
+worker，就能自己直接動手——這一條不分專案、不看 `writable`，`/bypass` 開著就是
+全部放行。
+
+若在 `config.yaml` 把 `permissions.bypass_default` 設成 `true`，telebrain 開機時
+bypass 就是 on 的狀態，且會在日誌與開場訊息強制印出警告。
 
 ## 開發
 

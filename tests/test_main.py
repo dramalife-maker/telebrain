@@ -101,6 +101,19 @@ class TestHello:
     def test_沒有中斷時不提(self, tmp_path):
         assert "中斷" not in _hello(make_config(tmp_path), [])
 
+    def test_bypass_default_開啟時有警告(self, tmp_path):
+        config = make_config(tmp_path)
+        config = config.model_copy(update={
+            "permissions": config.permissions.model_copy(update={"bypass_default": True})
+        })
+        text = _hello(config, [])
+        assert "bypass" in text.lower() or "Bypass" in text
+        assert "⚠" in text
+
+    def test_bypass_default_關閉時沒有警告(self, tmp_path):
+        text = _hello(make_config(tmp_path), [])
+        assert "⚠" not in text
+
 
 class TestWaitForMcp:
     """_wait_for_mcp：路徑與認證驗證。"""

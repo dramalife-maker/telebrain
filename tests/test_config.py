@@ -3,7 +3,32 @@
 import pytest
 from pydantic import ValidationError
 
-from telebrain.config import AgentConfig
+from telebrain.config import AgentConfig, Config
+
+
+def _minimal_config(**overrides) -> Config:
+    base = dict(
+        database="telebrain.db",
+        chat={
+            "token": "t",
+            "allowed_chat_ids": [1],
+            "allowed_user_ids": [1],
+            "group_id": 1,
+        },
+        mcp={"token": "t"},
+        brain={"agent": "claude-code"},
+        agents={"claude-code": {"command": "claude-agent-acp"}},
+    )
+    return Config(**{**base, **overrides})
+
+
+class TestPermissionsConfig:
+    def test_未提供_permissions_區塊時_bypass_default_為_False(self):
+        assert _minimal_config().permissions.bypass_default is False
+
+    def test_提供_bypass_default_true_時正確解析(self):
+        config = _minimal_config(permissions={"bypass_default": True})
+        assert config.permissions.bypass_default is True
 
 
 class TestAgentConfigProfile:

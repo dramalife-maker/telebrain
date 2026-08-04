@@ -41,6 +41,13 @@ brain:
   # effort: low
   session_reset_after_hours: 6
 
+# 全域權限 bypass（預設關閉）。開啟後，原本會在聊天室問「允許嗎？」的動作
+# 一律自動放行——包含大腦改 telebrain 自己原始碼的情況。這裡設的是「開機
+# 初始值」；process 重開一律回到這裡設的值，不記得上次關閉前的狀態。
+# 執行期間可用聊天指令 /bypass on|off 切換，不需要改這個檔案、也不用重開。
+# permissions:
+#   bypass_default: false
+
 # 第二個觸發源：時間。
 scheduler:
   poll_interval_seconds: 30

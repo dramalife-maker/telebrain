@@ -182,13 +182,17 @@ class App:
             notion_mcp=notion_mcp,
             workdir=_brain_workdir(self._config.database),
             agent_catalog=self._config.agents,
+            bypass_source=lambda: self._executor.bypass,
         )
+        if self._config.permissions.bypass_default:
+            log.warning("⚠️ bypass 模式由 config.yaml 開機啟用；權限詢問全部自動放行")
         self._executor = Executor(
             store=self._store,
             chat=self._chat,
             backends=self._backends,
             group_id=self._group_id,
             self_repo=_detect_self_repo(),
+            bypass_default=self._config.permissions.bypass_default,
         )
         self._scheduler = Scheduler(
             store=self._store,
@@ -235,14 +239,20 @@ class App:
     async def _route(self, msg: IncomingMessage) -> None:
         assert self._brain is not None
 
-        # 指令不進大腦。/reload 副作用在 Brain，不經 commands.run。
+        # 指令不進大腦。/reload、/bypass 副作用分別在 Brain、Executor，不經 commands.run。
         if commands.looks_like_command(msg.text):
             log.info("指令：%s", msg.text)
             reload = commands.take_reload(msg.text)
+            bypass = commands.take_bypass(msg.text)
             if reload == "do":
                 reply = await self._brain.reload_session()
             elif reload == "usage":
                 reply = commands.RELOAD_USAGE
+            elif bypass in ("on", "off"):
+                self._executor.set_bypass(bypass == "on")
+                reply = f"bypass 已{'開啟' if bypass == 'on' else '關閉'}。"
+            elif bypass == "usage":
+                reply = commands.BYPASS_USAGE
             else:
                 reply = commands.run(self._projects_con, msg.text)
             await self._chat.send(
@@ -340,6 +350,11 @@ def _hello(config: Config, interrupted: list[int]) -> str:
         lines.append(
             f"上次有 {len(interrupted)} 筆工作沒跑完被標成中斷："
             f"{', '.join(f'#{i}' for i in interrupted)}"
+        )
+    if config.permissions.bypass_default:
+        lines.append(
+            "⚠️ Bypass 模式由 config.yaml 開機啟用中：權限詢問（含改 telebrain 自己"
+            "原始碼）全部自動放行。用 /bypass off 關閉。"
         )
     return "\n".join(lines)
 

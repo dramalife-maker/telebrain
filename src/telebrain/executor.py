@@ -57,6 +57,7 @@ class Executor:
         backends: dict[str, AgentBackend],
         group_id: str,
         self_repo: Path,
+        bypass_default: bool = False,
     ) -> None:
         self._store = store
         self._chat = chat
@@ -64,6 +65,15 @@ class Executor:
         self._group_id = group_id
         self._self_repo = self_repo.resolve()
         self._cancelled: set[int] = set()
+        self._bypass = bypass_default
+
+    @property
+    def bypass(self) -> bool:
+        return self._bypass
+
+    def set_bypass(self, value: bool) -> None:
+        """切換全域 bypass 旗標；只存記憶體，process 重開即消失。"""
+        self._bypass = value
 
     async def run_forever(self) -> None:
         while True:
@@ -154,27 +164,32 @@ class Executor:
                 await self._chat.edit(
                     self._group_id,
                     status_id,
-                    _fit(f"{_header(run.id, agent_name, reads)}\n\n{''.join(transcript)}", 3500),
+                    _fit(
+                        f"{_header(run.id, agent_name, reads, bypass=self._bypass)}"
+                        f"\n\n{''.join(transcript)}",
+                        3500,
+                    ),
                 )
 
         async def on_permission(ask: PermissionAsk) -> bool:
             action = _ACTION_BY_KIND.get(ask.kind.lower(), Action.WRITE)
-            decision = decide(
-                Context(
-                    action=action,
-                    trigger=trigger,
-                    writable=bool(project and project.writable),
-                    is_self=is_self,
-                    in_scope=project is not None,
-                )
+            base_ctx = dict(
+                action=action,
+                trigger=trigger,
+                writable=bool(project and project.writable),
+                is_self=is_self,
+                in_scope=project is not None,
             )
+            decision = decide(Context(**base_ctx, bypass=self._bypass))
             detail = ask.command or ask.title or ask.kind
             log.info(
                 "run #%s 權限：%s %s → %s",
                 run.id, action.value, detail[:120], decision.value,
             )
             if decision is Decision.ALLOW:
-                audit.append(f"[允許] {detail}")
+                # bypass 蓋掉的原本是 ASK：跟真的 ALLOW（writable/read）分開標記。
+                was_ask = self._bypass and decide(Context(**base_ctx, bypass=False)) is Decision.ASK
+                audit.append(f"[{'Bypass 允許' if was_ask else '允許'}] {detail}")
                 return True
             if decision is Decision.DENY:
                 audit.append(f"[拒絕] {detail}")
@@ -266,10 +281,12 @@ def _topic_title(run_id: int, project_name: str | None, task: str) -> str:
     return f"{prefix} · {head}" if head else prefix
 
 
-def _header(run_id: int, agent_name: str, reads: int) -> str:
-    """進度訊息標題列；reads > 0 時附讀取次數。"""
+def _header(run_id: int, agent_name: str, reads: int, bypass: bool = False) -> str:
+    """進度訊息標題列；reads > 0 時附讀取次數，bypass 開啟時加警告前綴。"""
     header = f"#{run_id} · {agent_name} 執行中"
-    return f"{header}（讀取 {reads} 次）" if reads else header
+    if reads:
+        header = f"{header}（讀取 {reads} 次）"
+    return f"⚠️ Bypass · {header}" if bypass else header
 
 
 def _compose_report(run_id: int, status: str, body: str, audit: list[str]) -> str:

@@ -106,6 +106,27 @@ class TestReload:
         assert commands.take_reload(text) is None
 
 
+class TestBypass:
+    """/bypass 判定：on/off 回對應值；缺參數或參數錯回用法；非 /bypass 回 None。"""
+
+    def test_bypass_on(self):
+        assert commands.take_bypass("/bypass on") == "on"
+
+    def test_bypass_off(self):
+        assert commands.take_bypass("/bypass off") == "off"
+
+    @pytest.mark.parametrize("text", ["/bypass", "/bypass foo", "/bypass on off"])
+    def test_參數錯或缺參數回用法(self, text):
+        assert commands.take_bypass(text) == "usage"
+
+    @pytest.mark.parametrize("text", ["/project list", "/help", "bypass on", "/bypassing"])
+    def test_其他訊息不是_bypass(self, text):
+        assert commands.take_bypass(text) is None
+
+    def test_at_後綴也認得(self):
+        assert commands.take_bypass("/bypass@SomeBot on") == "on"
+
+
 class TestMisc:
     def test_群組裡的_at_後綴要吃掉(self, con):
         """指令動詞可含 @botname 後綴。"""
@@ -164,11 +185,19 @@ class TestRouting:
                 self.reloads += 1
                 return "大腦 session 已重載。"
 
+        class FakeExecutor:
+            def __init__(self):
+                self.bypass_calls = []
+
+            def set_bypass(self, value):
+                self.bypass_calls.append(value)
+
         app = App.__new__(App)
         app._store = Store(tmp_path / "t.db")
         app._projects_con = projects.connect(tmp_path / "t.db")
         app._chat = FakeChat()
         app._brain = FakeBrain()
+        app._executor = FakeExecutor()
         return app
 
     def msg(self, text: str):
@@ -201,6 +230,22 @@ class TestRouting:
     async def test_reload_多餘參數不重載(self, app):
         await app._route(self.msg("/reload now"))
         assert app._brain.reloads == 0
+        assert app._brain.handled == []
+        assert any("用法" in t for t in app._chat.sent)
+
+    async def test_bypass_on_呼叫_executor_set_bypass(self, app):
+        await app._route(self.msg("/bypass on"))
+        assert app._executor.bypass_calls == [True]
+        assert app._brain.handled == []
+
+    async def test_bypass_off_呼叫_executor_set_bypass(self, app):
+        await app._route(self.msg("/bypass off"))
+        assert app._executor.bypass_calls == [False]
+        assert app._brain.handled == []
+
+    async def test_bypass_缺參數不呼叫_set_bypass_且回用法(self, app):
+        await app._route(self.msg("/bypass"))
+        assert app._executor.bypass_calls == []
         assert app._brain.handled == []
         assert any("用法" in t for t in app._chat.sent)
 

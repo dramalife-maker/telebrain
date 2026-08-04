@@ -3,9 +3,13 @@
 未知 tool kind 保守歸類為 WRITE。
 """
 
+from pathlib import Path
+
 import pytest
 
-from telebrain.executor import _ACTION_BY_KIND, _compose_report, _fit
+from telebrain.agents.base import Finished, PermissionAsk
+from telebrain.db.store import Store
+from telebrain.executor import _ACTION_BY_KIND, Executor, _compose_report, _fit
 from telebrain.permissions import Action, Context, Decision, Trigger, decide
 
 
@@ -83,6 +87,16 @@ class TestTranscriptFilter:
         from telebrain.executor import _header
 
         assert _header(3, "claude-code", 0) == "#3 · claude-code 執行中"
+
+    def test_bypass開啟時標題列有警告前綴(self):
+        from telebrain.executor import _header
+
+        assert _header(3, "claude-code", 0, bypass=True).startswith("⚠️ Bypass ·")
+
+    def test_bypass關閉時標題列格式不變(self):
+        from telebrain.executor import _header
+
+        assert _header(3, "claude-code", 0, bypass=False) == "#3 · claude-code 執行中"
 
 
 class TestTopicTitle:
@@ -185,3 +199,161 @@ class TestStore:
         assert sorted(store.reset_interrupted()) == sorted([a, b])
         assert store.claim_next_pending() is None
         store.close()
+
+
+class FakeChat:
+    max_message_length = 4096
+
+    def __init__(self) -> None:
+        self.sent: list[str] = []
+        self.ask_calls: list[str] = []
+
+    async def send(self, conversation_id, text, **kwargs):
+        self.sent.append(text)
+        return "status1"
+
+    async def edit(self, conversation_id, message_id, text):
+        pass
+
+    async def open_thread(self, conversation_id, title):
+        return "thread1"
+
+    async def ask(self, conversation_id, question, choices, **kwargs):
+        """權限詢問；bypass 生效時不該被呼叫。"""
+        self.ask_calls.append(question)
+        return "allow"
+
+
+class FakeSession:
+    """`prompt` 時模擬 agent 提出一次權限徵詢，直接呼叫 executor 傳入的 on_permission。"""
+
+    def __init__(self, session_id: str, on_permission) -> None:
+        self.session_id = session_id
+        self._on_permission = on_permission
+        self.closed = False
+
+    async def prompt(self, text):
+        allowed = await self._on_permission(
+            PermissionAsk(kind="execute", title="跑指令", command="echo hi")
+        )
+        return Finished(stop_reason="end_turn" if allowed else "refused", total_tokens=1)
+
+    async def cancel(self):
+        pass
+
+    async def close(self):
+        self.closed = True
+
+
+class FakeBackend:
+    def __init__(self) -> None:
+        self.session: FakeSession | None = None
+
+    async def open_session(self, **kwargs):
+        self.session = FakeSession("s1", kwargs["on_permission"])
+        return self.session
+
+    async def resume_session(self, session_id, **kwargs):
+        self.session = FakeSession(session_id, kwargs["on_permission"])
+        return self.session
+
+
+@pytest.fixture
+def store(tmp_path):
+    s = Store(tmp_path / "t.db")
+    s._con.execute(
+        "INSERT INTO projects (name, path, writable) VALUES ('web', ?, 0)",
+        (str(tmp_path),),
+    )
+    yield s
+    s.close()
+
+
+def _make_run(store) -> int:
+    project_id = store.find_project("web").id
+    return store.create_run(
+        source="chat",
+        origin_chat_id="-100",
+        action_type="agent",
+        payload={"task": "跑個指令"},
+        project_id=project_id,
+        interactive=True,
+    )
+
+
+class TestBypassExecution:
+    """bypass 開啟時，原本會 ASK 的權限請求直接放行，不問使用者。"""
+
+    async def _execute(self, store, chat, backend, *, bypass_default: bool) -> None:
+        _make_run(store)
+        executor = Executor(
+            store=store,
+            chat=chat,
+            backends={"claude-code": backend},
+            group_id="-100",
+            self_repo=Path("D:/nonexistent-self-repo"),
+            bypass_default=bypass_default,
+        )
+        run = store.claim_next_pending()
+        await executor._execute(run)
+
+    async def test_bypass開啟時不呼叫_chat_ask_且放行(self, store):
+        chat = FakeChat()
+        backend = FakeBackend()
+        await self._execute(store, chat, backend, bypass_default=True)
+
+        assert chat.ask_calls == []
+        assert "[Bypass 允許]" in chat.sent[-1]
+
+    async def test_bypass關閉時照常呼叫_chat_ask(self, store):
+        chat = FakeChat()
+        backend = FakeBackend()
+        await self._execute(store, chat, backend, bypass_default=False)
+
+        assert len(chat.ask_calls) == 1
+        assert "[你允許]" in chat.sent[-1]
+        assert "[Bypass 允許]" not in chat.sent[-1]
+
+    def test_bypass_屬性反映建構時的預設值(self, store):
+        chat = FakeChat()
+        backend = FakeBackend()
+        on = Executor(
+            store=store, chat=chat, backends={"claude-code": backend},
+            group_id="-100", self_repo=Path("D:/nonexistent-self-repo"),
+            bypass_default=True,
+        )
+        off = Executor(
+            store=store, chat=chat, backends={"claude-code": backend},
+            group_id="-100", self_repo=Path("D:/nonexistent-self-repo"),
+            bypass_default=False,
+        )
+        assert on.bypass is True
+        assert off.bypass is False
+
+    def test_bypass_屬性反映_set_bypass_切換後的值(self, store):
+        chat = FakeChat()
+        backend = FakeBackend()
+        executor = Executor(
+            store=store, chat=chat, backends={"claude-code": backend},
+            group_id="-100", self_repo=Path("D:/nonexistent-self-repo"),
+        )
+        executor.set_bypass(True)
+        assert executor.bypass is True
+
+    async def test_set_bypass_可以在建構後切換(self, store):
+        chat = FakeChat()
+        backend = FakeBackend()
+        _make_run(store)
+        executor = Executor(
+            store=store,
+            chat=chat,
+            backends={"claude-code": backend},
+            group_id="-100",
+            self_repo=Path("D:/nonexistent-self-repo"),
+        )
+        executor.set_bypass(True)
+        run = store.claim_next_pending()
+        await executor._execute(run)
+
+        assert chat.ask_calls == []
+        assert "[Bypass 允許]" in chat.sent[-1]

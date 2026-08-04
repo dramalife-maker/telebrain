@@ -78,6 +78,40 @@ class TestSelfModification:
         assert decide(ctx(action=Action.READ, is_self=True)) is Decision.ALLOW
 
 
+class TestBypass:
+    def test_bypass開啟時聊天跑指令原本要問的變放行(self):
+        """writable=False + SHELL + CHAT 原本 ASK；WRITE 在 writable=False 時一律 DENY，不會落到 ASK。"""
+        assert decide(ctx(
+            action=Action.SHELL, writable=False, is_self=False, bypass=True
+        )) is Decision.ALLOW
+
+    def test_bypass開啟時改自己原本要問的變放行(self):
+        assert decide(ctx(
+            action=Action.WRITE, is_self=True, bypass=True
+        )) is Decision.ALLOW
+
+    def test_bypass不影響未註冊路徑的拒絕(self):
+        assert decide(ctx(action=Action.WRITE, in_scope=False, bypass=True)) is Decision.DENY
+
+    def test_bypass不影響改自己排程時的拒絕(self):
+        assert decide(ctx(
+            action=Action.WRITE, trigger=Trigger.SCHEDULE, is_self=True, bypass=True
+        )) is Decision.DENY
+
+    def test_bypass不影響唯讀專案寫入的拒絕(self):
+        assert decide(ctx(
+            action=Action.WRITE, writable=False, bypass=True
+        )) is Decision.DENY
+
+    def test_bypass不影響唯讀專案排程跑指令的拒絕(self):
+        assert decide(ctx(
+            action=Action.SHELL, trigger=Trigger.SCHEDULE, writable=False, bypass=True
+        )) is Decision.DENY
+
+    def test_bypass關閉時行為不變(self):
+        assert decide(ctx(action=Action.SHELL, writable=False, bypass=False)) is Decision.ASK
+
+
 class TestInvariants:
     @pytest.mark.parametrize("action", list(Action))
     @pytest.mark.parametrize("writable", [True, False])

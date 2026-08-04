@@ -126,6 +126,65 @@ class FakeBackend:
     async def aclose(self): ...
 
 
+class FakeChat:
+    max_message_length = 4096
+
+    def __init__(self, *, fail_edit: bool = False) -> None:
+        self.sent: list[str] = []
+        self.edited: list[str] = []
+        self._fail_edit = fail_edit
+
+    async def send(self, conversation_id, text, thread_id=None, **kwargs):
+        self.sent.append(text)
+        return "placeholder1"
+
+    async def edit(self, conversation_id, message_id, text):
+        if self._fail_edit:
+            raise RuntimeError("Message is not modified")
+        self.edited.append(text)
+
+
+class TestHandle:
+    """handle() 收尾時的最後一次 edit 內容可能跟串流最後一次相同；Telegram 對
+    這種「沒改變」的編輯會丟例外，不該讓整輪處理失敗。"""
+
+    def _brain(self, tmp_path, chat) -> Brain:
+        return Brain(
+            backend=FakeBackend(),
+            chat=chat,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+        )
+
+    async def test_最後一次_edit_失敗不會讓整輪處理出錯(self, tmp_path):
+        from telebrain.chat.base import IncomingMessage
+
+        chat = FakeChat(fail_edit=True)
+        brain = self._brain(tmp_path, chat)
+        msg = IncomingMessage(
+            conversation_id="-100", message_id="1", sender_id="1", text="嗨"
+        )
+        await brain.handle(msg)  # 不應該丟出例外
+
+        rows = brain._store.recent_messages(None)
+        assert any(r["role"] == "assistant" for r in rows)
+
+    async def test_edit_正常時仍會更新訊息(self, tmp_path):
+        from telebrain.chat.base import IncomingMessage
+
+        chat = FakeChat(fail_edit=False)
+        brain = self._brain(tmp_path, chat)
+        msg = IncomingMessage(
+            conversation_id="-100", message_id="1", sender_id="1", text="嗨"
+        )
+        await brain.handle(msg)
+
+        assert chat.edited  # 最後一次收尾 edit 有成功送出
+
+
 class TestReloadSession:
     """Brain.reload_session：關舊開新並送 briefing。"""
 
@@ -302,3 +361,40 @@ class TestGate:
 
     async def test_啟用時仍擋下_get_task(self, brain_with_notion):
         assert await brain_with_notion._gate(ask(notion_qualified_name("get_task"))) is False
+
+
+class TestGateBypass:
+    """非 MCP kind（execute/edit 等）依全域 bypass 值放行或拒絕；MCP 工具白名單不受影響。"""
+
+    def _brain(self, tmp_path, *, bypass: bool) -> Brain:
+        return Brain(
+            backend=None,
+            chat=None,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+            bypass_source=lambda: bypass,
+        )
+
+    async def test_bypass_開啟時非_mcp_動作放行(self, tmp_path):
+        brain = self._brain(tmp_path, bypass=True)
+        assert await brain._gate(ask("Bash", kind="execute", command="rm -rf /")) is True
+
+    async def test_bypass_關閉時非_mcp_動作仍拒絕(self, tmp_path):
+        brain = self._brain(tmp_path, bypass=False)
+        assert await brain._gate(ask("Bash", kind="execute", command="rm -rf /")) is False
+
+    async def test_bypass_開啟時仍記錄拒絕以外的行為不影響白名單外_mcp_工具(self, tmp_path):
+        """kind="other" 的 MCP 工具，即使 bypass 開著，白名單外的工具仍被拒絕。"""
+        brain = self._brain(tmp_path, bypass=True)
+        assert await brain._gate(ask("mcp__telebrain__project_add")) is False
+
+    async def test_bypass_開啟時白名單內的_mcp_工具照常放行(self, tmp_path):
+        brain = self._brain(tmp_path, bypass=True)
+        assert await brain._gate(ask(qualified_name("todo_add"))) is True
+
+    async def test_未設定_bypass_來源時預設等同關閉(self, brain):
+        """既有 fixture 不帶 bypass_source，行為跟 bypass=False 一致（向後相容）。"""
+        assert await brain._gate(ask("Bash", kind="execute", command="rm -rf /")) is False

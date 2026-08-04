@@ -44,6 +44,9 @@ class Context:
     in_scope: bool = True
     """目標路徑落在某個已註冊的專案裡。"""
 
+    bypass: bool = False
+    """全域 bypass 開啟時，原本會 ASK 的情況一律視同 ALLOW；不影響 DENY。"""
+
 
 def decide(ctx: Context) -> Decision:
     if not ctx.in_scope:
@@ -56,7 +59,7 @@ def decide(ctx: Context) -> Decision:
     if ctx.is_self:
         if ctx.trigger is Trigger.SCHEDULE:
             return Decision.DENY
-        return Decision.ASK
+        return Decision.ALLOW if ctx.bypass else Decision.ASK
 
     if ctx.writable:
         return Decision.ALLOW
@@ -65,7 +68,9 @@ def decide(ctx: Context) -> Decision:
     if ctx.action is Action.WRITE:
         return Decision.DENY
 
-    return Decision.ASK if ctx.trigger is Trigger.CHAT else Decision.DENY
+    if ctx.trigger is not Trigger.CHAT:
+        return Decision.DENY
+    return Decision.ALLOW if ctx.bypass else Decision.ASK
 
 
 def requires_human(decision: Decision) -> bool:

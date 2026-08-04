@@ -73,6 +73,11 @@ class NotionReporterConfig(_Strict):
         )
 
 
+class PermissionsConfig(_Strict):
+    bypass_default: bool = False
+    """開機時 bypass 旗標的初始值；重開 process 後一律以此為準，不看上次關閉前的狀態。"""
+
+
 class Config(_Strict):
     database: Path
     chat: ChatConfig
@@ -81,6 +86,7 @@ class Config(_Strict):
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
     agents: dict[str, AgentConfig]
     notion_reporter: NotionReporterConfig | None = None
+    permissions: PermissionsConfig = Field(default_factory=PermissionsConfig)
 
     @model_validator(mode="after")
     def _check_brain_agent_exists(self) -> Config:
