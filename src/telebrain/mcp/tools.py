@@ -304,6 +304,7 @@ class Tools:
         self,
         task: str,
         project: str,
+        chat_id: str,
         agent: str | None = None,
         mode: str = "do",
     ) -> str:
@@ -320,12 +321,17 @@ class Tools:
         Args:
             task: 要做什麼。寫清楚，這是 agent 唯一的輸入。
             project: 用 project_list 查得到的專案名稱。
+            chat_id: 結果要回報到哪個 chat；原樣帶入使用者訊息前綴裡的
+                `chat_id`（`[chat_id=... thread=...]`），不要自己編。
             agent: 指定 agent，省略就用預設的。
             mode: 'do' 實際動手（預設）；'investigate' 只調查跟規劃，完全不執行工具。
         """
         task = task.strip()
+        chat_id = chat_id.strip()
         if not task:
             return "錯誤：task 不能是空的。"
+        if not chat_id:
+            return "錯誤：chat_id 不能是空的。"
         if len(task) > MAX_TASK_LENGTH:
             return f"錯誤：task 太長了（上限 {MAX_TASK_LENGTH} 字）。"
         if mode not in ("do", "investigate"):
@@ -338,8 +344,7 @@ class Tools:
             return error
 
         run_id = self._store.create_run(
-            # origin_chat_id 取自設定，非工具參數。
-            origin_chat_id=self._group_id,
+            origin_chat_id=chat_id,
             action_type="investigate" if mode == "investigate" else "agent",
             payload={"task": task},
             project_id=int(resolved["id"]),

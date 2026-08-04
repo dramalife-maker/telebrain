@@ -243,8 +243,8 @@ def _briefing(
         "那是一則指令，不會經過你。",
         "",
         "每則使用者訊息前面都會有一段 `[chat_id=... thread=...]` 標記，",
-        "那是這則訊息實際來源。建立排程（schedule_add）時 chat_id 參數",
-        "要原樣帶入這段標記裡的 chat_id，不要自己編或延用別次對話的值。",
+        "那是這則訊息實際來源。呼叫 dispatch 或 schedule_add 時，",
+        "chat_id 參數要原樣帶入這段標記裡的 chat_id，不要自己編或延用別次對話的值。",
         "",
         "可以派工的 agent（括號裡是 dispatch 的 agent 參數要填的名字）：",
     ]

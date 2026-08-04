@@ -57,7 +57,9 @@ class TestToolSurface:
         tools_by_name = {t.name: t for t in await build_mcp(stub).list_tools()}
 
         dispatch = tools_by_name["dispatch"]
-        assert set(dispatch.input_schema.get("required") or []) == {"task", "project"}
+        assert set(dispatch.input_schema.get("required") or []) == {
+            "task", "project", "chat_id",
+        }
         assert "agent" in dispatch.input_schema["properties"]
         assert "不會等 agent 做完" in (dispatch.description or "")
 
@@ -92,7 +94,7 @@ class TestThreading:
 
         def call() -> None:
             try:
-                tools.dispatch(task="從別的執行緒", project="web")
+                tools.dispatch(task="從別的執行緒", project="web", chat_id=GROUP)
             except Exception as exc:  # noqa: BLE001
                 errors.append(exc)
 
@@ -106,7 +108,7 @@ class TestThreading:
 
 class TestDispatch:
     def test_派工建出一筆_pending_run(self, tools, store):
-        out = tools.dispatch(task="修 login bug", project="web")
+        out = tools.dispatch(task="修 login bug", project="web", chat_id=GROUP)
         assert "run #1" in out and "web" in out
 
         row = store._con.execute("SELECT * FROM runs WHERE id = 1").fetchone()
@@ -114,39 +116,45 @@ class TestDispatch:
         assert row["action_type"] == "agent"
         assert row["interactive"] == 1
 
-    def test_結果只會送到設定裡的群組(self, tools, store):
-        """origin_chat_id 取自設定，非工具參數。"""
-        tools.dispatch(task="x", project="web")
+    def test_結果回報到呼叫時帶入的_chat_id(self, tools, store):
+        """origin_chat_id 不是寫死的設定值，是呼叫端傳入什麼就存什麼。"""
+        other_group = "-1009999999999"
+        tools.dispatch(task="x", project="web", chat_id=other_group)
         row = store._con.execute("SELECT origin_chat_id FROM runs").fetchone()
-        assert row["origin_chat_id"] == GROUP
+        assert row["origin_chat_id"] == other_group
+
+    def test_空_chat_id_被擋下(self, tools, store):
+        out = tools.dispatch(task="x", project="web", chat_id="  ")
+        assert "錯誤" in out
+        assert store._con.execute("SELECT count(*) c FROM runs").fetchone()["c"] == 0
 
     def test_沒註冊的專案不會建出_run(self, tools, store):
-        out = tools.dispatch(task="rm -rf", project="C:/Windows")
+        out = tools.dispatch(task="rm -rf", project="C:/Windows", chat_id=GROUP)
         assert "錯誤" in out
         assert "web" in out  # 順便告訴它有哪些可用的
         assert store._con.execute("SELECT count(*) c FROM runs").fetchone()["c"] == 0
 
     def test_investigate_會標成不同的_action_type(self, tools, store):
         """mode=investigate → action_type=investigate。"""
-        tools.dispatch(task="看看為什麼慢", project="web", mode="investigate")
+        tools.dispatch(task="看看為什麼慢", project="web", chat_id=GROUP, mode="investigate")
         row = store._con.execute("SELECT action_type FROM runs").fetchone()
         assert row["action_type"] == "investigate"
 
     def test_唯讀專案要在回覆裡講清楚(self, tools):
         """唯讀專案回覆含「唯讀」。"""
-        assert "唯讀" in tools.dispatch(task="改 typo", project="docs")
+        assert "唯讀" in tools.dispatch(task="改 typo", project="docs", chat_id=GROUP)
 
     def test_不存在的_agent_當場擋下(self, tools, store):
-        out = tools.dispatch(task="x", project="web", agent="gpt")
+        out = tools.dispatch(task="x", project="web", chat_id=GROUP, agent="gpt")
         assert "錯誤" in out and "claude-code" in out
         assert store._con.execute("SELECT count(*) c FROM runs").fetchone()["c"] == 0
 
     @pytest.mark.parametrize("task", ["", "   "])
     def test_空任務擋下(self, tools, task):
-        assert "錯誤" in tools.dispatch(task=task, project="web")
+        assert "錯誤" in tools.dispatch(task=task, project="web", chat_id=GROUP)
 
     def test_未知的_mode_擋下(self, tools):
-        assert "錯誤" in tools.dispatch(task="x", project="web", mode="yolo")
+        assert "錯誤" in tools.dispatch(task="x", project="web", chat_id=GROUP, mode="yolo")
 
 
 class TestSchedule:
