@@ -146,6 +146,18 @@ class Brain:
                 await self._session.close()
             self._session = None
 
+    async def reload_session(self) -> str:
+        """關閉現行大腦 session（若有）並開新 session、重送 briefing。"""
+        async with self._lock:
+            await self.aclose()
+            self._opened_at = 0.0
+            try:
+                await self._ensure_session()
+            except Exception as exc:  # noqa: BLE001
+                log.exception("大腦重載失敗")
+                return f"大腦重載失敗：{exc!r}"
+            return "大腦 session 已重載。"
+
     # ------------------------------------------------------------------
 
     def _mcp_servers(self) -> list[McpServerRef]:

@@ -93,10 +93,10 @@ def ask(title: str, kind: str = "other", command: str | None = None) -> Permissi
 
 
 class FakeSession:
-    session_id = "s1"
-
-    def __init__(self) -> None:
+    def __init__(self, session_id: str = "s1") -> None:
+        self.session_id = session_id
         self.prompts: list[str] = []
+        self.closed = False
 
     async def prompt(self, text):
         self.prompts.append(text)
@@ -104,7 +104,8 @@ class FakeSession:
 
     async def cancel(self): ...
 
-    async def close(self): ...
+    async def close(self):
+        self.closed = True
 
 
 class FakeBackend:
@@ -112,14 +113,69 @@ class FakeBackend:
         self.fail = fail
         self.session = FakeSession()
         self.opened: list[dict] = []
+        self._n = 0
 
     async def open_session(self, **kwargs):
         if self.fail:
             raise self.fail
+        self._n += 1
+        self.session = FakeSession(session_id=f"s{self._n}")
         self.opened.append(kwargs)
         return self.session
 
     async def aclose(self): ...
+
+
+class TestReloadSession:
+    """Brain.reload_session：關舊開新並送 briefing。"""
+
+    def _brain(self, tmp_path, backend):
+        return Brain(
+            backend=backend,
+            chat=None,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+        )
+
+    async def test_已有_session_時關掉再開(self, tmp_path):
+        """GIVEN old-1 open; WHEN reload; THEN old closed, new id, success text."""
+        backend = FakeBackend()
+        brain = self._brain(tmp_path, backend)
+        await brain.start()
+        old = backend.session
+        assert old.session_id == "s1"
+
+        reply = await brain.reload_session()
+
+        assert old.closed is True
+        assert backend.session.session_id == "s2"
+        assert brain._session is backend.session
+        assert "已重載" in reply
+        assert any("telebrain 的協調者" in p for p in backend.session.prompts)
+
+    async def test_尚無_session_仍成功開新(self, tmp_path):
+        backend = FakeBackend()
+        brain = self._brain(tmp_path, backend)
+
+        reply = await brain.reload_session()
+
+        assert len(backend.opened) == 1
+        assert backend.session.session_id == "s1"
+        assert "已重載" in reply
+        assert any("telebrain 的協調者" in p for p in backend.session.prompts)
+
+    async def test_開不起來回錯誤摘要(self, tmp_path):
+        backend = FakeBackend(fail=RuntimeError("boom"))
+        brain = self._brain(tmp_path, backend)
+
+        reply = await brain.reload_session()
+
+        assert "錯誤" in reply or "boom" in reply
+        assert "已重載" not in reply
+        assert brain._session is None
 
 
 class TestStart:

@@ -83,9 +83,13 @@ def set_writable(con: sqlite3.Connection, name: str, value: bool) -> str:
     )
     if cur.rowcount == 0:
         raise ProjectError(f"找不到專案 {name!r}。")
+    hint = "\n若大腦還記得舊權限，打 /reload 清脈絡。"
     if value:
-        return f"{name} 現在可寫——agent 在這個專案裡可以改檔並執行任意指令。"
-    return f"{name} 現在唯讀。"
+        return (
+            f"{name} 現在可寫——agent 在這個專案裡可以改檔並執行任意指令。"
+            f"{hint}"
+        )
+    return f"{name} 現在唯讀。{hint}"
 
 
 def next_proposal(con: sqlite3.Connection) -> sqlite3.Row | None:

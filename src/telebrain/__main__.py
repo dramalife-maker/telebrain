@@ -235,10 +235,16 @@ class App:
     async def _route(self, msg: IncomingMessage) -> None:
         assert self._brain is not None
 
-        # 指令不進大腦。
+        # 指令不進大腦。/reload 副作用在 Brain，不經 commands.run。
         if commands.looks_like_command(msg.text):
             log.info("指令：%s", msg.text)
-            reply = commands.run(self._projects_con, msg.text)
+            reload = commands.take_reload(msg.text)
+            if reload == "do":
+                reply = await self._brain.reload_session()
+            elif reload == "usage":
+                reply = commands.RELOAD_USAGE
+            else:
+                reply = commands.run(self._projects_con, msg.text)
             await self._chat.send(
                 msg.conversation_id, reply, thread_id=msg.thread_id
             )

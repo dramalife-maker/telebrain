@@ -17,8 +17,12 @@ USAGE = """可用指令：
 /project add <名稱> <路徑>
 /project writable <名稱> on|off
 /project remove <名稱>
+/reload
+  重載大腦 session（改完專案權限後若脈絡過時）
 
 其他訊息都會交給我。"""
+
+RELOAD_USAGE = "用法：/reload"
 
 
 def looks_like_command(text: str) -> bool:
@@ -31,13 +35,36 @@ def _unquote(token: str) -> str:
     return token
 
 
-def run(con: sqlite3.Connection, text: str) -> str:
-    """執行一則指令，回傳要送回去的文字。呼叫端要先用 looks_like_command 判斷。"""
+def _parts(text: str) -> list[str] | None:
+    """解析指令 token；引號沒對齊時回 None。"""
     try:
         # posix=False：保留 Windows 路徑反斜線；引號需自行剝除。
-        parts = [_unquote(p) for p in shlex.split(text.strip(), posix=False)]
-    except ValueError as exc:
-        return f"指令解析失敗（引號沒對齊？）：{exc}"
+        return [_unquote(p) for p in shlex.split(text.strip(), posix=False)]
+    except ValueError:
+        return None
+
+
+def take_reload(text: str) -> str | None:
+    """辨識 /reload：'do' 執行、'usage' 參數錯、None 不是 reload。
+
+    副作用（重開 session）由 App／Brain 處理，不在 commands.run。
+    """
+    if not looks_like_command(text):
+        return None
+    parts = _parts(text)
+    if not parts:
+        return None
+    verb = parts[0].lstrip("/").split("@", 1)[0].lower()
+    if verb != "reload":
+        return None
+    return "usage" if parts[1:] else "do"
+
+
+def run(con: sqlite3.Connection, text: str) -> str:
+    """執行一則指令，回傳要送回去的文字。呼叫端要先用 looks_like_command 判斷。"""
+    parts = _parts(text)
+    if parts is None:
+        return f"指令解析失敗（引號沒對齊？）：{_parse_error(text)}"
     if not parts:
         return USAGE
 
@@ -47,6 +74,8 @@ def run(con: sqlite3.Connection, text: str) -> str:
 
     if verb in ("help", "start"):
         return USAGE
+    if verb == "reload":
+        return RELOAD_USAGE
     if verb != "project":
         return f"不認得的指令 /{verb}。\n\n{USAGE}"
 
@@ -83,3 +112,11 @@ def _project(con: sqlite3.Connection, args: list[str]) -> str:
         return projects.remove(con, rest[0])
 
     return f"不認得的動作 {action!r}。\n\n{USAGE}"
+
+
+def _parse_error(text: str) -> str:
+    try:
+        shlex.split(text.strip(), posix=False)
+    except ValueError as exc:
+        return str(exc)
+    return "未知錯誤"

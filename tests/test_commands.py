@@ -41,9 +41,11 @@ class TestWritable:
         out = commands.run(con, "/project writable web on")
         assert con.execute("SELECT writable FROM projects").fetchone()[0] == 1
         assert "改檔" in out and "指令" in out
+        assert "/reload" in out
 
-        commands.run(con, "/project writable web off")
+        out_off = commands.run(con, "/project writable web off")
         assert con.execute("SELECT writable FROM projects").fetchone()[0] == 0
+        assert "/reload" in out_off
 
     def test_值只能是_on_或_off(self, con, repo):
         projects.add(con, name="web", path=str(repo))
@@ -88,6 +90,22 @@ class TestAdd:
         assert stored[0] == str(d.resolve())
 
 
+class TestReload:
+    """/reload 判定：裸指令可執行；多餘參數回用法。"""
+
+    @pytest.mark.parametrize("text", ["/reload", "  /reload", "/reload@SomeBot"])
+    def test_裸_reload_要執行(self, text):
+        assert commands.take_reload(text) == "do"
+
+    def test_多餘參數回用法且不重載(self):
+        assert commands.take_reload("/reload now") == "usage"
+        assert commands.take_reload("/reload@SomeBot extra") == "usage"
+
+    @pytest.mark.parametrize("text", ["/project list", "/help", "reload", "/reloading"])
+    def test_其他訊息不是_reload(self, text):
+        assert commands.take_reload(text) is None
+
+
 class TestMisc:
     def test_群組裡的_at_後綴要吃掉(self, con):
         """指令動詞可含 @botname 後綴。"""
@@ -99,6 +117,13 @@ class TestMisc:
 
     def test_help(self, con):
         assert "/project writable" in commands.run(con, "/help")
+
+    def test_help_列出_reload(self, con):
+        """USAGE 含 /reload 與重載大腦 session 說明。"""
+        for verb in ("/help", "/start"):
+            out = commands.run(con, verb)
+            assert "/reload" in out
+            assert "session" in out.lower() or "大腦" in out
 
     def test_引號沒對齊不會丟例外(self, con):
         assert "解析失敗" in commands.run(con, '/project add web "D:/a')
@@ -130,9 +155,14 @@ class TestRouting:
         class FakeBrain:
             def __init__(self):
                 self.handled = []
+                self.reloads = 0
 
             async def handle(self, msg):
                 self.handled.append(msg.text)
+
+            async def reload_session(self):
+                self.reloads += 1
+                return "大腦 session 已重載。"
 
         app = App.__new__(App)
         app._store = Store(tmp_path / "t.db")
@@ -156,6 +186,23 @@ class TestRouting:
     async def test_一般訊息照常給大腦(self, app):
         await app._route(self.msg("幫我看一下 login"))
         assert app._brain.handled == ["幫我看一下 login"]
+
+    async def test_reload_呼叫大腦重載且不進_handle(self, app):
+        await app._route(self.msg("/reload"))
+        assert app._brain.reloads == 1
+        assert app._brain.handled == []
+        assert any("已重載" in t for t in app._chat.sent)
+
+    async def test_reload_at_後綴也重載(self, app):
+        await app._route(self.msg("/reload@SomeBot"))
+        assert app._brain.reloads == 1
+        assert app._brain.handled == []
+
+    async def test_reload_多餘參數不重載(self, app):
+        await app._route(self.msg("/reload now"))
+        assert app._brain.reloads == 0
+        assert app._brain.handled == []
+        assert any("用法" in t for t in app._chat.sent)
 
 
 class TestWhitelistBlocksCommands:

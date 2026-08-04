@@ -205,11 +205,15 @@ python -m telebrain project remove <name>
 /project add <名稱> <路徑> [--writable]
 /project writable <名稱> on|off
 /project remove <名稱>
+/reload
 ```
 
 `/` 開頭的訊息由 telebrain 自己解析，**不會進大腦**。你在 Telegram 打指令跟在終端機
 打指令是同一個信任層級——模型偽造不出一則來自你的訊息，所以 `writable` 開放在這裡設定
 不會多出任何攻擊面。
+
+改完 `/project writable` 之後權限本身已即時生效；若大腦對話還記著舊的唯讀／拒絕脈絡，
+打 `/reload` 強制重開大腦 session（含新 briefing），不必重啟程序或關掉對話。
 
 ### 或者叫大腦提議
 
