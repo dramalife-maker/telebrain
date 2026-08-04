@@ -18,9 +18,9 @@ USAGE = """可用指令：
 /project writable <名稱> on|off
 /project remove <名稱>
 /reload
-  重載大腦 session（改完專案權限後若脈絡過時）
+  重開 session
 /bypass on|off
-  全域跳過權限詢問（含改 telebrain 自己原始碼），process 重開會重置
+  全域跳過權限詢問，重開會重置
 
 其他訊息都會交給我。"""
 

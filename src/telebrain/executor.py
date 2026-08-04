@@ -47,6 +47,9 @@ _ACTION_BY_KIND = {
     "move": Action.WRITE,
 }
 
+# 這些 kind 不寫進進度內文；只有未知 kind（fallback WRITE）才印出。
+_SILENT_KINDS = {"read", "search", "fetch", "think", "execute", "edit", "delete", "move"}
+
 
 class Executor:
     def __init__(
@@ -150,6 +153,8 @@ class Executor:
                 if action is Action.READ:
                     # READ 不寫進進度內文，只累計次數。
                     reads += 1
+                elif event.kind.lower() in _SILENT_KINDS:
+                    pass
                 else:
                     label = event.command or event.title
                     # 同一工具開始/結束各送一次，標題相同則只記一次。
