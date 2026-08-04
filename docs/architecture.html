@@ -467,7 +467,7 @@
  ║   executor · ACP client                                     ║
  ╚═╤════════════════════╤═══════════════╤══════════╤═══════════╝
    │ ACP · 常駐一條      │ ACP · 每 run   │ 子行程    │ 直接寫
-   ▼                    ▼               ▼          │ runs / messages
+   ▼                    ▼               ▼          │ runs / audit_log
  ┌─ 大腦 ──────────┐  ┌─ 工人 ×n ─────┐ ╔═ MCP ═══╗ │
  │ claude-agent-acp│  │ claude/codex/ │ ║ 127.0.0 ║ │
  │ cwd = 空目錄     │  │ gemini（ACP） │ ║ .1:8765 ║ │
@@ -599,7 +599,7 @@
         <ol class="flow">
           <li><span><span class="who">telegram</span>訊息進來。比對 chat + user 兩層白名單，不符靜默丟棄（本機留 log）。<code>/</code> 開頭的直接交給指令解析，不進大腦。</span></li>
           <li><span><span class="who">路由</span>看 <code>message_thread_id</code>：在任務 topic 裡就是接續（見下方第 10 步），否則丟給大腦。</span></li>
-          <li><span><span class="who">大腦</span>丟進常駐的大腦 session（<code>session/prompt</code>）。它手上只有 MCP 工具——<strong>沒有 Read / Write / Bash</strong>，硬試會被閘門拒絕並記進 <code>messages</code>。</span></li>
+          <li><span><span class="who">大腦</span>丟進常駐的大腦 session（<code>session/prompt</code>）。它手上只有 MCP 工具——<strong>沒有 Read / Write / Bash</strong>，硬試會被閘門拒絕並記進 <code>audit_log</code>。</span></li>
           <li><span><span class="who">MCP</span>大腦呼叫 <code>project_list</code> 解析「tb」，拿到路徑跟 <code>writable</code>。沒註冊就叫你自己註冊，或用 <code>project_propose</code> 送一則待確認訊息。</span></li>
           <li><span><span class="who">大腦</span>呼叫 <code>dispatch</code>。MCP 那側只寫一筆 <code>runs(status=pending)</code> 就回，不等執行——結果由系統另外回報。</span></li>
           <li><span><span class="who">executor</span>撿走那筆 run，開 topic「#42-tb · 修 login bug」並貼上狀態訊息。</span></li>
@@ -702,16 +702,13 @@
           </div>
 
           <div class="table">
-            <header><span class="name">messages</span><span class="pill open">D6 剩一半</span></header>
+            <header><span class="name">audit_log</span></header>
             <ul>
               <li><span class="k">id</span> <span class="c">INTEGER PK</span></li>
-              <li><span class="new">thread_id</span> <span class="c">← 記憶按 topic 分</span></li>
-              <li><span class="k">role</span> <span class="c">user|assistant|tool</span></li>
               <li><span class="k">content</span> <span class="c">TEXT</span></li>
-              <li><span class="k">tool_calls</span> <span class="c">JSON?</span></li>
               <li><span class="k">created_at</span> <span class="c">TEXT</span></li>
             </ul>
-            <footer>Topics 把 D6 解掉大半：開新 topic 就是開新 session，不用做 <code>/new</code> 指令。剩下的只有「同一個 topic 聊很久怎麼辦」。</footer>
+            <footer>大腦越權嘗試與排程器錯誤的稽核紀錄。</footer>
           </div>
 
           <div class="table">
@@ -811,7 +808,7 @@
               <tr>
                 <td class="act">大腦</td>
                 <td><code>default</code></td>
-                <td>只放行 <code>mcp__telebrain__*</code> 白名單裡的九個工具，其餘一律拒絕並記進 <code>messages</code>。</td>
+                <td>只放行 <code>mcp__telebrain__*</code> 白名單裡的九個工具，其餘一律拒絕並記進 <code>audit_log</code>。</td>
               </tr>
               <tr>
                 <td class="act">— 不使用 —</td>

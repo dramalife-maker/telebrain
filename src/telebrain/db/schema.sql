@@ -1,7 +1,7 @@
 -- telebrain schema
 --
 -- 兩個 writer（D15）：MCP server 寫 todos / schedules / projects，
--- telebrain 寫 runs / messages 與 schedules.next_run。所以要 WAL。
+-- telebrain 寫 runs / audit_log 與 schedules.next_run。所以要 WAL。
 --
 -- schedules 為 drop & recreate：既有排程列會清空。
 
@@ -115,14 +115,9 @@ CREATE TABLE IF NOT EXISTS runs (
 CREATE INDEX IF NOT EXISTS idx_runs_active
     ON runs (status) WHERE status IN ('pending', 'running', 'waiting_input');
 
--- 對話記憶按 thread 分（D6）：開新 topic 就是開新 session。
-CREATE TABLE IF NOT EXISTS messages (
+-- 越權嘗試與排程器錯誤的稽核紀錄。
+CREATE TABLE IF NOT EXISTS audit_log (
     id         INTEGER PRIMARY KEY,
-    thread_id  TEXT,
-    role       TEXT    NOT NULL CHECK (role IN ('user', 'assistant', 'tool')),
     content    TEXT    NOT NULL,
-    tool_calls TEXT,
     created_at TEXT    NOT NULL DEFAULT (datetime('now'))
 );
-
-CREATE INDEX IF NOT EXISTS idx_messages_thread ON messages (thread_id, id);

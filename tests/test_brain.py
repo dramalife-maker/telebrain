@@ -169,9 +169,6 @@ class TestHandle:
         )
         await brain.handle(msg)  # 不應該丟出例外
 
-        rows = brain._store.recent_messages(None)
-        assert any(r["role"] == "assistant" for r in rows)
-
     async def test_edit_正常時仍會更新訊息(self, tmp_path):
         from telebrain.chat.base import IncomingMessage
 
@@ -332,14 +329,14 @@ class TestGate:
         assert await brain._gate(ask(title)) is False
 
     async def test_越權嘗試會留下紀錄(self, brain):
-        """拒絕時寫入 messages 稽核紀錄。"""
+        """拒絕時寫入 audit_log 稽核紀錄。"""
         await brain._gate(ask("Bash", kind="execute", command="rm -rf /"))
-        rows = brain._store.recent_messages(None)
+        rows = brain._store.recent_audit_log()
         assert any("rm -rf /" in r["content"] for r in rows)
 
     async def test_放行的不會被記成越權(self, brain):
         await brain._gate(ask(qualified_name("todo_add")))
-        assert brain._store.recent_messages(None) == []
+        assert brain._store.recent_audit_log() == []
 
     async def test_未啟用時白名單不含_notion_工具(self, brain):
         for tool in NOTION_ALLOWED_TOOLS:
@@ -356,7 +353,7 @@ class TestGate:
         """白名單外的 notion-reporter 工具（如 update_task）被 _gate 阻擋。"""
         title = notion_qualified_name("update_task")
         assert await brain_with_notion._gate(ask(title)) is False
-        rows = brain_with_notion._store.recent_messages(None)
+        rows = brain_with_notion._store.recent_audit_log()
         assert any("越權被拒" in r["content"] for r in rows)
 
     async def test_啟用時仍擋下_get_task(self, brain_with_notion):

@@ -69,9 +69,7 @@ class Scheduler:
                 await self.tick()
             except Exception as exc:  # noqa: BLE001
                 log.exception("排程器這一輪失敗")
-                self._store.add_message(
-                    thread_id=None, role="tool", content=f"[排程器錯誤] {exc!r}"
-                )
+                self._store.add_audit_log(f"[排程器錯誤] {exc!r}")
             await asyncio.sleep(self._config.poll_interval_seconds)
 
     async def tick(self, now: datetime | None = None) -> None:
@@ -127,11 +125,7 @@ class Scheduler:
         except BadSchedule as exc:
             log.warning("排程 #%s 規格壞掉，取消：%s", schedule_id, exc)
             self._store.cancel_schedule(schedule_id)
-            self._store.add_message(
-                thread_id=None,
-                role="tool",
-                content=f"[排程 #{schedule_id} 已取消] {exc}",
-            )
+            self._store.add_audit_log(f"[排程 #{schedule_id} 已取消] {exc}")
             return False
 
         self._store.set_next_run(schedule_id, nxt)
@@ -209,7 +203,6 @@ class Scheduler:
         )
 
     async def _report(self, row: sqlite3.Row, text: str) -> None:
-        self._store.add_message(thread_id=None, role="assistant", content=text)
         with contextlib.suppress(Exception):
             await self._chat.send(
                 row["chat_id"],

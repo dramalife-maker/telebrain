@@ -1,4 +1,4 @@
-"""telebrain 這一側的 SQLite 存取：runs / messages，外加 schedules.next_run。
+"""telebrain 這一側的 SQLite 存取：runs / audit_log，外加 schedules.next_run。
 
 使用者資料（todos / schedules / projects）由 MCP server 那一側寫，見 userdata.py。
 兩個行程同時寫，所以 schema 裡的 WAL + busy_timeout 是必要的。
@@ -178,21 +178,18 @@ class Store:
         ).fetchall()
         return [int(r["id"]) for r in rows]
 
-    # ---- messages ----
+    # ---- audit_log ----
 
-    def add_message(
-        self, *, thread_id: str | None, role: str, content: str
-    ) -> None:
+    def add_audit_log(self, content: str) -> None:
         self._con.execute(
-            "INSERT INTO messages (thread_id, role, content) VALUES (?, ?, ?)",
-            (thread_id, role, content),
+            "INSERT INTO audit_log (content) VALUES (?)",
+            (content,),
         )
 
-    def recent_messages(self, thread_id: str | None, limit: int = 40) -> list[sqlite3.Row]:
+    def recent_audit_log(self, limit: int = 40) -> list[sqlite3.Row]:
         rows = self._con.execute(
-            "SELECT role, content FROM messages WHERE thread_id IS ?"
-            " ORDER BY id DESC LIMIT ?",
-            (thread_id, limit),
+            "SELECT content FROM audit_log ORDER BY id DESC LIMIT ?",
+            (limit,),
         ).fetchall()
         return list(reversed(rows))
 

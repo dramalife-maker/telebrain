@@ -96,9 +96,6 @@ class Brain:
     async def handle(self, msg: IncomingMessage) -> None:
         """處理一則使用者訊息；經 _lock 序列化（單一 session）。"""
         async with self._lock:
-            self._store.add_message(
-                thread_id=msg.thread_id, role="user", content=msg.text
-            )
             session = await self._ensure_session()
 
             placeholder = await self._chat.send(
@@ -141,9 +138,6 @@ class Brain:
                 await self._chat.edit(
                     msg.conversation_id, placeholder, _fit(reply, self._chat.max_message_length)
                 )
-            self._store.add_message(
-                thread_id=msg.thread_id, role="assistant", content=reply
-            )
 
     async def aclose(self) -> None:
         if self._session is not None:
@@ -221,11 +215,7 @@ class Brain:
             "大腦越權被拒：kind=%s title=%s command=%s",
             ask.kind, ask.title, ask.command,
         )
-        self._store.add_message(
-            thread_id=None,
-            role="tool",
-            content=f"[大腦越權被拒] {ask.kind} {ask.command or ask.title}",
-        )
+        self._store.add_audit_log(f"[大腦越權被拒] {ask.kind} {ask.command or ask.title}")
         return False
 
     def _text(self) -> str:

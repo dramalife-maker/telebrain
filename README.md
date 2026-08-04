@@ -367,7 +367,7 @@ bypass 就是 on 的狀態，且會在日誌與開場訊息強制印出警告。
 | `commands.py` | 聊天軟體上的 `/` 指令，確定性解析不進大腦 |
 | `approvals.py` | 大腦的提議送到聊天軟體上等確認 |
 | `mcp/tools.py` | 內建工具（方法的 docstring 就是送給模型的規格） |
-| `db/store.py` | telebrain 側：runs / messages |
+| `db/store.py` | telebrain 側：runs / audit_log |
 | `db/userdata.py` | MCP 側：todos / schedules / projects |
 
 要換聊天平台就新寫一個 `chat/` 下的 adapter，要接別的 agent 就新寫一個
