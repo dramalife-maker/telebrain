@@ -41,11 +41,11 @@ class TestWritable:
         out = commands.run(con, "/project writable web on")
         assert con.execute("SELECT writable FROM projects").fetchone()[0] == 1
         assert "改檔" in out and "指令" in out
-        assert "/reload" in out
+        assert "/reset" in out
 
         out_off = commands.run(con, "/project writable web off")
         assert con.execute("SELECT writable FROM projects").fetchone()[0] == 0
-        assert "/reload" in out_off
+        assert "/reset" in out_off
 
     def test_值只能是_on_或_off(self, con, repo):
         projects.add(con, name="web", path=str(repo))
@@ -90,20 +90,20 @@ class TestAdd:
         assert stored[0] == str(d.resolve())
 
 
-class TestReload:
-    """/reload 判定：裸指令可執行；多餘參數回用法。"""
+class TestReset:
+    """/reset 判定：裸指令可執行；多餘參數回用法。"""
 
-    @pytest.mark.parametrize("text", ["/reload", "  /reload", "/reload@SomeBot"])
-    def test_裸_reload_要執行(self, text):
-        assert commands.take_reload(text) == "do"
+    @pytest.mark.parametrize("text", ["/reset", "  /reset", "/reset@SomeBot"])
+    def test_裸_reset_要執行(self, text):
+        assert commands.take_reset(text) == "do"
 
     def test_多餘參數回用法且不重載(self):
-        assert commands.take_reload("/reload now") == "usage"
-        assert commands.take_reload("/reload@SomeBot extra") == "usage"
+        assert commands.take_reset("/reset now") == "usage"
+        assert commands.take_reset("/reset@SomeBot extra") == "usage"
 
-    @pytest.mark.parametrize("text", ["/project list", "/help", "reload", "/reloading"])
-    def test_其他訊息不是_reload(self, text):
-        assert commands.take_reload(text) is None
+    @pytest.mark.parametrize("text", ["/project list", "/help", "reset", "/resetting"])
+    def test_其他訊息不是_reset(self, text):
+        assert commands.take_reset(text) is None
 
 
 class TestBypass:
@@ -139,11 +139,11 @@ class TestMisc:
     def test_help(self, con):
         assert "/project writable" in commands.run(con, "/help")
 
-    def test_help_列出_reload(self, con):
-        """USAGE 含 /reload 與重載大腦 session 說明。"""
+    def test_help_列出_reset(self, con):
+        """USAGE 含 /reset 與重載大腦 session 說明。"""
         for verb in ("/help", "/start"):
             out = commands.run(con, verb)
-            assert "/reload" in out
+            assert "/reset" in out
             assert "session" in out.lower() or "大腦" in out
 
     def test_引號沒對齊不會丟例外(self, con):
@@ -216,19 +216,19 @@ class TestRouting:
         await app._route(self.msg("幫我看一下 login"))
         assert app._brain.handled == ["幫我看一下 login"]
 
-    async def test_reload_呼叫大腦重載且不進_handle(self, app):
-        await app._route(self.msg("/reload"))
+    async def test_reset_呼叫大腦重載且不進_handle(self, app):
+        await app._route(self.msg("/reset"))
         assert app._brain.reloads == 1
         assert app._brain.handled == []
         assert any("已重載" in t for t in app._chat.sent)
 
-    async def test_reload_at_後綴也重載(self, app):
-        await app._route(self.msg("/reload@SomeBot"))
+    async def test_reset_at_後綴也重載(self, app):
+        await app._route(self.msg("/reset@SomeBot"))
         assert app._brain.reloads == 1
         assert app._brain.handled == []
 
-    async def test_reload_多餘參數不重載(self, app):
-        await app._route(self.msg("/reload now"))
+    async def test_reset_多餘參數不重載(self, app):
+        await app._route(self.msg("/reset now"))
         assert app._brain.reloads == 0
         assert app._brain.handled == []
         assert any("用法" in t for t in app._chat.sent)

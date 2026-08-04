@@ -17,14 +17,14 @@ USAGE = """可用指令：
 /project add <名稱> <路徑>
 /project writable <名稱> on|off
 /project remove <名稱>
-/reload
+/reset
   重開 session
 /bypass on|off
   全域跳過權限詢問，重開會重置
 
 其他訊息都會交給我。"""
 
-RELOAD_USAGE = "用法：/reload"
+RESET_USAGE = "用法：/reset"
 BYPASS_USAGE = "用法：/bypass on|off"
 
 
@@ -47,8 +47,8 @@ def _parts(text: str) -> list[str] | None:
         return None
 
 
-def take_reload(text: str) -> str | None:
-    """辨識 /reload：'do' 執行、'usage' 參數錯、None 不是 reload。
+def take_reset(text: str) -> str | None:
+    """辨識 /reset：'do' 執行、'usage' 參數錯、None 不是 reset。
 
     副作用（重開 session）由 App／Brain 處理，不在 commands.run。
     """
@@ -58,7 +58,7 @@ def take_reload(text: str) -> str | None:
     if not parts:
         return None
     verb = parts[0].lstrip("/").split("@", 1)[0].lower()
-    if verb != "reload":
+    if verb != "reset":
         return None
     return "usage" if parts[1:] else "do"
 
@@ -96,8 +96,8 @@ def run(con: sqlite3.Connection, text: str) -> str:
 
     if verb in ("help", "start"):
         return USAGE
-    if verb == "reload":
-        return RELOAD_USAGE
+    if verb == "reset":
+        return RESET_USAGE
     if verb == "bypass":
         return BYPASS_USAGE
     if verb != "project":

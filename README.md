@@ -234,7 +234,7 @@ python -m telebrain project remove <name>
 /project add <名稱> <路徑> [--writable]
 /project writable <名稱> on|off
 /project remove <名稱>
-/reload
+/reset
 /bypass on|off
 ```
 
@@ -243,7 +243,7 @@ python -m telebrain project remove <name>
 不會多出任何攻擊面。
 
 改完 `/project writable` 之後權限本身已即時生效；若大腦對話還記著舊的唯讀／拒絕脈絡，
-打 `/reload` 強制重開大腦 session（含新 briefing），不必重啟程序或關掉對話。
+打 `/reset` 強制重開大腦 session（含新 briefing），不必重啟程序或關掉對話。
 
 ### 或者叫大腦提議
 

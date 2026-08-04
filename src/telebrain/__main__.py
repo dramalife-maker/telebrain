@@ -241,15 +241,15 @@ class App:
     async def _route(self, msg: IncomingMessage) -> None:
         assert self._brain is not None
 
-        # 指令不進大腦。/reload、/bypass 副作用分別在 Brain、Executor，不經 commands.run。
+        # 指令不進大腦。/reset、/bypass 副作用分別在 Brain、Executor，不經 commands.run。
         if commands.looks_like_command(msg.text):
             log.info("指令：%s", msg.text)
-            reload = commands.take_reload(msg.text)
+            reset = commands.take_reset(msg.text)
             bypass = commands.take_bypass(msg.text)
-            if reload == "do":
+            if reset == "do":
                 reply = await self._brain.reload_session()
-            elif reload == "usage":
-                reply = commands.RELOAD_USAGE
+            elif reset == "usage":
+                reply = commands.RESET_USAGE
             elif bypass in ("on", "off"):
                 self._executor.set_bypass(bypass == "on")
                 reply = f"bypass 已{'開啟' if bypass == 'on' else '關閉'}。"
