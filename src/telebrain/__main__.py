@@ -355,8 +355,7 @@ def _hello(config: Config, interrupted: list[int]) -> str:
         )
     if config.permissions.bypass_default:
         lines.append(
-            "⚠️ Bypass 模式由 config.yaml 開機啟用中：權限詢問（含改 telebrain 自己"
-            "原始碼）全部自動放行。用 /bypass off 關閉。"
+            "⚠️ Bypass 模式由 config.yaml 開機啟用中。用 /bypass off 關閉。"
         )
     return "\n".join(lines)
 
