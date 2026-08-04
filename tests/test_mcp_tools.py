@@ -158,12 +158,41 @@ class TestSchedule:
             cron="0 9 * * *",
             is_recurring=True,
             sphere="personal",
+            chat_id=GROUP,
         )
         assert "#1" in out
         row = store._con.execute("SELECT * FROM schedules").fetchone()
         assert row["next_run"] is not None
         assert row["kind"] == "static"
         assert row["title"] == "起床"
+
+    def test_排程回報到呼叫時帶入的_chat_id(self, tools, store):
+        """chat_id 不是寫死的設定值，是呼叫端傳入什麼就存什麼（可以是別的群組）。"""
+        other_group = "-1009999999999"
+        tools.schedule_add(
+            title="別的群組",
+            kind="static",
+            prompt="hi",
+            cron="0 9 * * *",
+            is_recurring=True,
+            sphere="personal",
+            chat_id=other_group,
+        )
+        row = store._con.execute("SELECT chat_id FROM schedules").fetchone()
+        assert row["chat_id"] == other_group
+
+    def test_空_chat_id_被擋下(self, tools, store):
+        out = tools.schedule_add(
+            title="x",
+            kind="static",
+            prompt="x",
+            cron="0 9 * * *",
+            is_recurring=True,
+            sphere="personal",
+            chat_id="  ",
+        )
+        assert "錯誤" in out
+        assert store._con.execute("SELECT count(*) c FROM schedules").fetchone()["c"] == 0
 
     def test_static_帶_agent_type_被擋下(self, tools, store):
         out = tools.schedule_add(
@@ -173,6 +202,7 @@ class TestSchedule:
             cron="0 9 * * *",
             is_recurring=True,
             sphere="personal",
+            chat_id=GROUP,
             agent_type="claude-code",
         )
         assert "錯誤" in out
@@ -186,6 +216,7 @@ class TestSchedule:
             cron="0 3 * * *",
             is_recurring=True,
             sphere="work",
+            chat_id=GROUP,
             agent_type="nope",
             project="web",
         )
@@ -200,6 +231,7 @@ class TestSchedule:
             cron="0 3 * * *",
             is_recurring=True,
             sphere="work",
+            chat_id=GROUP,
             agent_type="claude-code",
             project="web",
         )
@@ -217,6 +249,7 @@ class TestSchedule:
             cron="2020-01-01 09:00",
             is_recurring=False,
             sphere="personal",
+            chat_id=GROUP,
         )
         assert "錯誤" in out
         assert store._con.execute("SELECT count(*) c FROM schedules").fetchone()["c"] == 0
@@ -229,6 +262,7 @@ class TestSchedule:
             cron="0 9 * * *",
             is_recurring=True,
             sphere="personal",
+            chat_id=GROUP,
         )
         listing = tools.schedule_list()
         assert "早報" in listing
@@ -244,6 +278,7 @@ class TestSchedule:
             cron="0 9 * * *",
             is_recurring=True,
             sphere="personal",
+            chat_id=GROUP,
         )
         assert "取消" in tools.schedule_remove(1)
         row = store._con.execute("SELECT status FROM schedules WHERE id = 1").fetchone()

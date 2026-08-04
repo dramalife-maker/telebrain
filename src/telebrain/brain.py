@@ -120,7 +120,7 @@ class Brain:
 
             self._on_event = on_event
             try:
-                await session.prompt(msg.text)
+                await session.prompt(_tag(msg) + msg.text)
                 reply = self._text() or "（沒有回應）"
             except asyncio.TimeoutError:
                 log.warning("大腦逾時，取消這一輪")
@@ -242,6 +242,10 @@ def _briefing(
         "請他自己在對話裡打：/project writable <名稱> on",
         "那是一則指令，不會經過你。",
         "",
+        "每則使用者訊息前面都會有一段 `[chat_id=... thread=...]` 標記，",
+        "那是這則訊息實際來源。建立排程（schedule_add）時 chat_id 參數",
+        "要原樣帶入這段標記裡的 chat_id，不要自己編或延用別次對話的值。",
+        "",
         "可以派工的 agent（括號裡是 dispatch 的 agent 參數要填的名字）：",
     ]
     # 列出的是 config 鍵名（dispatch 的 agent 參數）。
@@ -270,3 +274,8 @@ def _fit(text: str, limit: int) -> str:
     if len(text) <= limit:
         return text
     return text[: limit - 20] + "\n…（截斷）"
+
+
+def _tag(msg: IncomingMessage) -> str:
+    """機器可讀的來源標記，讓 agent 呼叫 schedule_add 時能原樣帶出 chat_id。"""
+    return f"[chat_id={msg.conversation_id} thread={msg.thread_id}]\n"

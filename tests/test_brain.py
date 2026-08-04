@@ -179,6 +179,22 @@ class TestHandle:
         )
         await brain.handle(msg)
 
+    async def test_送給_agent_的_prompt_前面帶著來源標記(self, tmp_path):
+        """agent 呼叫 schedule_add 時要能原樣帶出 chat_id，標記得先送到位。"""
+        from telebrain.chat.base import IncomingMessage
+
+        chat = FakeChat()
+        brain = self._brain(tmp_path, chat)
+        msg = IncomingMessage(
+            conversation_id="-100", message_id="1", sender_id="1", text="嗨",
+            thread_id="42",
+        )
+        await brain.handle(msg)
+
+        prompted = brain._backend.session.prompts[-1]
+        assert prompted.startswith("[chat_id=-100 thread=42]\n")
+        assert prompted.endswith("嗨")
+
         assert chat.edited  # 最後一次收尾 edit 有成功送出
 
 

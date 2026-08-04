@@ -125,6 +125,7 @@ class Tools:
         cron: str,
         is_recurring: bool,
         sphere: str,
+        chat_id: str,
         project: str | None = None,
         agent_type: str | None = None,
         agent_model: str | None = None,
@@ -143,6 +144,8 @@ class Tools:
                 false 時為本地時間如 '2026-08-03 09:00'。
             is_recurring: true=重複；false=只跑一次。
             sphere: 'personal' 或 'work'。
+            chat_id: 排程觸發時要回報到哪個 chat；原樣帶入使用者訊息前綴裡的
+                `chat_id`（`[chat_id=... thread=...]`），不要自己編。
             project: kind='agent' 時可選，用 project_list 查得到的名稱；static 時不可填。
             agent_type: kind='agent' 時必填，對應可用 agent 名稱；static 時不可填。
             agent_model: 可選，覆蓋該 agent 的預設 model；static 時不可填。
@@ -151,6 +154,9 @@ class Tools:
         title = title.strip()
         prompt = prompt.strip()
         cron = cron.strip()
+        chat_id = chat_id.strip()
+        if not chat_id:
+            return "錯誤：chat_id 不能是空的。"
         if not title:
             return "錯誤：title 不能是空的。"
         if not prompt:
@@ -193,7 +199,7 @@ class Tools:
             cron=cron,
             is_recurring=bool(is_recurring),
             next_run=first,
-            chat_id=self._group_id,
+            chat_id=chat_id,
             message_thread_id=message_thread_id,
             sphere=sphere,
             project_id=project_id,
