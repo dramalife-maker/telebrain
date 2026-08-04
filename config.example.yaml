@@ -78,3 +78,15 @@ agents:
   #   profile: cursor
   #   good_at: "同 Cursor 訂閱涵蓋的重構、寫測試工作"
   #   enabled: true
+
+  # Kiro CLI 當 worker（非 brain）。需求：本機已安裝 kiro-cli 且執行過
+  # `kiro-cli login`。profile: kiro 會套用 Kiro 的協定差異（不呼叫
+  # authenticate、mode id 對應 kiro_default/kiro_planner、resume 用
+  # load_session），brain.agent 仍維持 claude-code，本階段不支援 brain 換成
+  # Kiro（缺 MCP 整合驗證）。
+  # kiro:
+  #   command: kiro-cli
+  #   args: ["acp"]
+  #   profile: kiro
+  #   good_at: "同 Kiro 訂閱涵蓋的重構、寫測試工作"
+  #   enabled: true

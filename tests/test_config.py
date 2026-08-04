@@ -40,6 +40,10 @@ class TestAgentConfigProfile:
         agent = AgentConfig(command="agent", args=["acp"], profile="cursor")
         assert agent.profile == "cursor"
 
+    def test_可以明確設成_kiro(self):
+        agent = AgentConfig(command="kiro-cli", args=["acp"], profile="kiro")
+        assert agent.profile == "kiro"
+
     def test_未知_profile_拋出含合法值清單的錯誤(self):
         with pytest.raises(ValidationError) as exc:
             AgentConfig(command="agent", profile="nope")

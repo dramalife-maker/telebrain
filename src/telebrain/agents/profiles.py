@@ -38,7 +38,14 @@ CURSOR = AgentProfile(
     resume_kind="load_session",
 )
 
-PROFILES: dict[str, AgentProfile] = {p.name: p for p in (CLAUDE_CODE, CURSOR)}
+KIRO = AgentProfile(
+    name="kiro",
+    auth_method_id=None,
+    mode_ids={SessionMode.ASK: "kiro_default", SessionMode.PLAN: "kiro_planner"},
+    resume_kind="load_session",
+)
+
+PROFILES: dict[str, AgentProfile] = {p.name: p for p in (CLAUDE_CODE, CURSOR, KIRO)}
 
 
 def get_profile(name: str) -> AgentProfile:

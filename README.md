@@ -157,6 +157,30 @@ agents:
 - Cursor 特有的 blocking 詢問（`cursor/ask_question`、`cursor/create_plan`）telebrain
   一律自動拒絕／跳過，不會轉發到 Telegram 讓你回答。
 
+### 加 Kiro CLI 當 worker
+
+前置：本機裝好 `kiro-cli` 並跑過一次 `kiro-cli login`。
+
+```yaml
+agents:
+  claude-code:
+    command: claude-agent-acp
+    good_at: "重構、跨檔案修改、寫測試、解釋既有程式碼"
+    enabled: true
+
+  kiro:
+    command: kiro-cli
+    args: ["acp"]
+    profile: kiro            # 套用 Kiro 的協定差異（不呼叫 authenticate、mode id、resume）
+    good_at: "同 Kiro 訂閱涵蓋的重構、寫測試工作"
+    enabled: true
+```
+
+已知限制：
+
+- 本階段 `brain.agent` 不支援設成 `kiro`——大腦需要的 MCP 整合還沒針對 Kiro 驗證，
+  這個 change 只把 Kiro 開放給**派工**用的 worker。
+
 ⚠️ `brain.effort` 只有支援 extended thinking 的 model 吃得下。搭 `haiku` 會讓 agent
 回 Internal error 而啟動失敗——要用 effort 就把 `model` 換成 `sonnet` 以上。
 

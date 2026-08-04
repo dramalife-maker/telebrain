@@ -41,7 +41,7 @@ class AgentConfig(_Strict):
     effort: str | None = None
     good_at: str = ""
     enabled: bool = True
-    profile: Literal["claude-code", "cursor"] = "claude-code"
+    profile: Literal["claude-code", "cursor", "kiro"] = "claude-code"
 
 
 class SchedulerConfig(_Strict):

@@ -3,7 +3,7 @@
 import pytest
 
 from telebrain.agents.base import SessionMode
-from telebrain.agents.profiles import CLAUDE_CODE, CURSOR, get_profile
+from telebrain.agents.profiles import CLAUDE_CODE, CURSOR, KIRO, get_profile
 
 
 class TestClaudeCodeProfile:
@@ -26,6 +26,20 @@ class TestCursorProfile:
 
     def test_需要_cursor_login(self):
         assert CURSOR.auth_method_id == "cursor_login"
+
+
+class TestKiroProfile:
+    def test_mode_對應_kiro_default_與_kiro_planner(self):
+        assert KIRO.mode_ids == {
+            SessionMode.ASK: "kiro_default",
+            SessionMode.PLAN: "kiro_planner",
+        }
+
+    def test_不需要_auth(self):
+        assert KIRO.auth_method_id is None
+
+    def test_resume_使用_load_session(self):
+        assert KIRO.resume_kind == "load_session"
 
 
 class TestGetProfile:

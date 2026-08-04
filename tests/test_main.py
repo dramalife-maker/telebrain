@@ -16,7 +16,7 @@ from telebrain.__main__ import (
     _hello,
     _wait_for_mcp,
 )
-from telebrain.agents.profiles import CLAUDE_CODE, CURSOR
+from telebrain.agents.profiles import CLAUDE_CODE, CURSOR, KIRO
 from telebrain.config import Config
 from telebrain.db.store import Store
 from telebrain.mcp.server import build_app
@@ -67,6 +67,53 @@ class TestBuildBackends:
         backends = _build_backends(config)
         assert backends["claude-code"]._profile is CLAUDE_CODE
         assert backends["cursor"]._profile is CURSOR
+
+    def test_enabled_kiro_用_kiro_profile_建構(self, tmp_path):
+        config = Config.model_validate(
+            {
+                "database": str(tmp_path / "t.db"),
+                "chat": {
+                    "token": "x",
+                    "allowed_chat_ids": [-100],
+                    "allowed_user_ids": [42],
+                    "group_id": -100,
+                },
+                "mcp": {"host": "127.0.0.1", "port": PORT, "token": TOKEN},
+                "brain": {"agent": "claude-code", "model": "haiku"},
+                "agents": {
+                    "claude-code": {"command": "claude-agent-acp"},
+                    "kiro": {"command": "kiro-cli", "args": ["acp"], "profile": "kiro"},
+                },
+            }
+        )
+        backends = _build_backends(config)
+        assert backends["kiro"]._profile is KIRO
+
+    def test_disabled_kiro_不出現在_backend_清單中(self, tmp_path):
+        config = Config.model_validate(
+            {
+                "database": str(tmp_path / "t.db"),
+                "chat": {
+                    "token": "x",
+                    "allowed_chat_ids": [-100],
+                    "allowed_user_ids": [42],
+                    "group_id": -100,
+                },
+                "mcp": {"host": "127.0.0.1", "port": PORT, "token": TOKEN},
+                "brain": {"agent": "claude-code", "model": "haiku"},
+                "agents": {
+                    "claude-code": {"command": "claude-agent-acp"},
+                    "kiro": {
+                        "command": "kiro-cli",
+                        "args": ["acp"],
+                        "profile": "kiro",
+                        "enabled": False,
+                    },
+                },
+            }
+        )
+        backends = _build_backends(config)
+        assert "kiro" not in backends
 
 
 class TestSelfRepo:
