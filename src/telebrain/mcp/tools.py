@@ -23,6 +23,7 @@ TOOL_NAMES = (
     "todo_cancel",
     "schedule_add",
     "schedule_list",
+    "schedule_edit",
     "schedule_remove",
     "project_list",
     "project_propose",
@@ -149,7 +150,8 @@ class Tools:
             project: kind='agent' 時可選，用 project_list 查得到的名稱；static 時不可填。
             agent_type: kind='agent' 時必填，對應可用 agent 名稱；static 時不可填。
             agent_model: 可選，覆蓋該 agent 的預設 model；static 時不可填。
-            message_thread_id: 可選，結果送到哪個 topic；省略則送到主對話。
+            message_thread_id: 結果送到哪個 topic。預設原樣帶入前綴裡的 `thread`
+                （跟目前對話同一個 topic）；使用者明確要求送到主對話或別的 topic 時才不同。
         """
         title = title.strip()
         prompt = prompt.strip()
@@ -206,7 +208,8 @@ class Tools:
             agent_type=agent_type,
             agent_model=agent_model,
         )
-        return f"已建立排程 #{schedule_id}，下次觸發 {first} UTC。"
+        created = self._store.get_schedule(schedule_id)
+        return f"已建立排程 #{schedule_id}。\n{_schedule_line(created)}"
 
     def schedule_list(self) -> str:
         """列出所有排程，含下次觸發時間（UTC）。"""
@@ -214,6 +217,126 @@ class Tools:
         if not rows:
             return "目前沒有排程。"
         return "\n".join(_schedule_line(r) for r in rows)
+
+    def schedule_edit(
+        self,
+        schedule_id: int,
+        title: str | None = None,
+        kind: str | None = None,
+        prompt: str | None = None,
+        cron: str | None = None,
+        is_recurring: bool | None = None,
+        sphere: str | None = None,
+        chat_id: str | None = None,
+        project: str | None = None,
+        agent_type: str | None = None,
+        agent_model: str | None = None,
+        message_thread_id: str | None = None,
+    ) -> str:
+        """修改一個既有排程。只有帶值的參數會被改動，省略的維持原樣。
+
+        用來修正設錯的排程（例如 cron 寫錯、kind 選錯），不用整筆刪掉重排。
+        改完會回報完整的排程內容，方便確認改對了。
+
+        Args:
+            schedule_id: schedule_list 裡看到的編號。
+            title/prompt/cron/sphere/chat_id/agent_type/agent_model: 要改的新值，省略代表不變。
+            kind: 要改的新 kind（'static' 或 'agent'）；省略代表不變。
+                改成 'static' 時會自動清掉 agent_type/agent_model/project。
+            is_recurring: 要改的新值；省略代表不變。改了它或 cron 之後會重新算下次觸發時間。
+            project: kind='agent' 時可改指定的專案；傳空字串 '' 清掉目前綁定的專案；省略代表不變。
+            message_thread_id: 要改送到哪個 topic；傳空字串 '' 清掉（改送主對話）；省略代表不變。
+        """
+        row = self._store.get_schedule(schedule_id)
+        if row is None:
+            return f"錯誤：找不到排程 #{schedule_id}。"
+        if row["status"] != "active":
+            return f"錯誤：排程 #{schedule_id} 已經是 {row['status']}，不能編輯。"
+
+        updates: dict[str, object] = {}
+
+        if title is not None:
+            title = title.strip()
+            if not title:
+                return "錯誤：title 不能是空的。"
+            updates["title"] = title
+
+        if prompt is not None:
+            prompt = prompt.strip()
+            if not prompt:
+                return "錯誤：prompt 不能是空的。"
+            updates["prompt"] = prompt
+
+        if sphere is not None:
+            if sphere not in _SCHEDULE_SPHERES:
+                return f"錯誤：sphere 只能是 {_SCHEDULE_SPHERES}。"
+            updates["sphere"] = sphere
+
+        if chat_id is not None:
+            chat_id = chat_id.strip()
+            if not chat_id:
+                return "錯誤：chat_id 不能是空的。"
+            updates["chat_id"] = chat_id
+
+        if message_thread_id is not None:
+            updates["message_thread_id"] = message_thread_id or None
+
+        eff_kind = kind if kind is not None else row["kind"]
+        if eff_kind not in _SCHEDULE_KINDS:
+            return f"錯誤：kind 只能是 {_SCHEDULE_KINDS}。"
+
+        if eff_kind == "static":
+            if agent_type or agent_model or project:
+                return "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。"
+            if kind is not None:
+                updates["kind"] = kind
+                updates["agent_type"] = None
+                updates["agent_model"] = None
+                updates["project_id"] = None
+        else:
+            eff_agent_type = agent_type if agent_type is not None else row["agent_type"]
+            if not eff_agent_type:
+                return "錯誤：kind=agent 時必須指定 agent_type。"
+            if agent_type is not None:
+                if error := self._check_agent(agent_type):
+                    return error
+                updates["agent_type"] = agent_type
+            if agent_model is not None:
+                updates["agent_model"] = agent_model or None
+            if project is not None:
+                if project == "":
+                    updates["project_id"] = None
+                else:
+                    resolved = self._resolve_project(project)
+                    if isinstance(resolved, str):
+                        return resolved
+                    updates["project_id"] = int(resolved["id"])
+            if kind is not None:
+                updates["kind"] = kind
+
+        if cron is not None or is_recurring is not None:
+            eff_cron = cron.strip() if cron is not None else row["cron"]
+            eff_is_recurring = (
+                is_recurring if is_recurring is not None else bool(row["is_recurring"])
+            )
+            if not eff_cron:
+                return "錯誤：cron 不能是空的。"
+            try:
+                nxt = next_after(bool(eff_is_recurring), eff_cron, self._timezone)
+            except BadSchedule as exc:
+                return f"錯誤：{exc}"
+            if nxt is None:
+                return f"錯誤：{eff_cron!r} 已經過去了，排這個時間永遠不會觸發。"
+            updates["cron"] = eff_cron
+            updates["is_recurring"] = int(eff_is_recurring)
+            updates["next_run"] = nxt
+
+        if not updates:
+            return "沒有帶任何要改的欄位。"
+
+        self._store.update_schedule(schedule_id, **updates)
+        updated = self._store.get_schedule(schedule_id)
+        return f"排程 #{schedule_id} 已更新。\n{_schedule_line(updated)}"
 
     def schedule_remove(self, schedule_id: int) -> str:
         """取消一個排程（標成 done，不再觸發）。
@@ -382,7 +505,17 @@ def _schedule_line(row: sqlite3.Row) -> str:
     state = "" if row["status"] == "active" else f" [{row['status']}]"
     nxt = row["next_run"] or "未排定"
     recur = "cron" if row["is_recurring"] else "once"
+    dest = f"chat={row['chat_id']}"
+    if row["message_thread_id"]:
+        dest += f" thread={row['message_thread_id']}"
+    agent_bits = ""
+    if row["kind"] == "agent":
+        agent_bits = f" agent={row['agent_type']}"
+        if row["agent_model"]:
+            agent_bits += f" model={row['agent_model']}"
+        if row["project_id"] is not None:
+            agent_bits += f" project_id={row['project_id']}"
     return (
         f"#{row['id']}{state} [{row['sphere']}] {row['kind']} {row['title']}"
-        f" ({recur}:{row['cron']}) → 下次 {nxt} UTC"
+        f" ({recur}:{row['cron']}) → 下次 {nxt} UTC · {dest}{agent_bits}"
     )

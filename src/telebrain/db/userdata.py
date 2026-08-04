@@ -15,6 +15,12 @@ from typing import Any, Sequence
 
 from .store import SCHEMA_PATH
 
+_SCHEDULE_EDITABLE_COLUMNS = frozenset({
+    "title", "kind", "prompt", "cron", "is_recurring", "next_run",
+    "chat_id", "message_thread_id", "sphere", "project_id",
+    "agent_type", "agent_model",
+})
+
 
 class UserDataStore:
     def __init__(self, path: str | Path) -> None:
@@ -113,6 +119,24 @@ class UserDataStore:
             ),
         )
         return int(cur.lastrowid)
+
+    def get_schedule(self, schedule_id: int) -> sqlite3.Row | None:
+        return self._row("SELECT * FROM schedules WHERE id = ?", (schedule_id,))
+
+    def update_schedule(self, schedule_id: int, **fields: Any) -> bool:
+        """部分更新一筆 active 排程；fields 的 key 必須是 schedules 的欄位名。"""
+        unknown = set(fields) - _SCHEDULE_EDITABLE_COLUMNS
+        if unknown:
+            raise ValueError(f"不能更新這些欄位：{sorted(unknown)}")
+        if not fields:
+            return False
+        set_clause = ", ".join(f"{k} = ?" for k in fields)
+        params = [*fields.values(), schedule_id]
+        cur = self._write(
+            f"UPDATE schedules SET {set_clause} WHERE id = ? AND status = 'active'",
+            params,
+        )
+        return cur.rowcount > 0
 
     def list_schedules(self, limit: int = 50) -> list[sqlite3.Row]:
         return self._rows(

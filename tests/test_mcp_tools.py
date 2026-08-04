@@ -78,6 +78,7 @@ class TestToolSurface:
             "todo_cancel",
             "schedule_add",
             "schedule_list",
+            "schedule_edit",
             "schedule_remove",
             "project_list",
             "project_propose",
@@ -294,6 +295,98 @@ class TestSchedule:
 
     def test_取消失敗的排程(self, tools):
         assert "錯誤" in tools.schedule_remove(999)
+
+
+class TestScheduleEdit:
+    def _static(self, tools, **overrides) -> None:
+        kwargs = dict(
+            title="起床",
+            kind="static",
+            prompt="起床",
+            cron="0 9 * * *",
+            is_recurring=True,
+            sphere="personal",
+            chat_id=GROUP,
+        )
+        kwargs.update(overrides)
+        tools.schedule_add(**kwargs)
+
+    def test_只改有帶的欄位(self, tools, store):
+        self._static(tools)
+        out = tools.schedule_edit(1, title="起床（改）")
+        assert "已更新" in out and "起床（改）" in out
+        row = store._con.execute("SELECT * FROM schedules WHERE id = 1").fetchone()
+        assert row["title"] == "起床（改）"
+        assert row["prompt"] == "起床"
+        assert row["cron"] == "0 9 * * *"
+
+    def test_改_cron_會重算下次觸發時間(self, tools, store):
+        self._static(tools)
+        before = store._con.execute("SELECT next_run FROM schedules WHERE id = 1").fetchone()[0]
+        tools.schedule_edit(1, cron="0 10 * * *")
+        row = store._con.execute("SELECT cron, next_run FROM schedules WHERE id = 1").fetchone()
+        assert row["cron"] == "0 10 * * *"
+        assert row["next_run"] != before
+
+    def test_改成過去的一次性時間被擋下且不寫入(self, tools, store):
+        self._static(tools)
+        out = tools.schedule_edit(1, cron="2020-01-01 09:00", is_recurring=False)
+        assert "錯誤" in out
+        row = store._con.execute("SELECT cron FROM schedules WHERE id = 1").fetchone()
+        assert row["cron"] == "0 9 * * *"
+
+    def test_static_改成_agent_需要_agent_type(self, tools, store):
+        self._static(tools)
+        out = tools.schedule_edit(1, kind="agent")
+        assert "錯誤" in out and "agent_type" in out
+        row = store._con.execute("SELECT kind FROM schedules WHERE id = 1").fetchone()
+        assert row["kind"] == "static"
+
+    def test_static_改成_agent_帶合法_agent_type_成功(self, tools, store):
+        self._static(tools)
+        out = tools.schedule_edit(1, kind="agent", agent_type="claude-code", project="web")
+        assert "已更新" in out
+        row = store._con.execute("SELECT * FROM schedules WHERE id = 1").fetchone()
+        assert row["kind"] == "agent"
+        assert row["agent_type"] == "claude-code"
+        assert row["project_id"] == 1
+
+    def test_agent_改回_static_會清掉_agent_欄位(self, tools, store):
+        self._static(
+            tools, kind="agent", agent_type="claude-code", project="web",
+        )
+        tools.schedule_edit(1, kind="static")
+        row = store._con.execute("SELECT * FROM schedules WHERE id = 1").fetchone()
+        assert row["kind"] == "static"
+        assert row["agent_type"] is None
+        assert row["agent_model"] is None
+        assert row["project_id"] is None
+
+    def test_空字串清掉_project(self, tools, store):
+        self._static(tools, kind="agent", agent_type="claude-code", project="web")
+        tools.schedule_edit(1, project="")
+        row = store._con.execute("SELECT project_id FROM schedules WHERE id = 1").fetchone()
+        assert row["project_id"] is None
+
+    def test_空字串清掉_message_thread_id(self, tools, store):
+        self._static(tools, message_thread_id="42")
+        tools.schedule_edit(1, message_thread_id="")
+        row = store._con.execute(
+            "SELECT message_thread_id FROM schedules WHERE id = 1"
+        ).fetchone()
+        assert row["message_thread_id"] is None
+
+    def test_找不到排程(self, tools):
+        assert "錯誤" in tools.schedule_edit(999, title="x")
+
+    def test_已取消的排程不能編輯(self, tools):
+        self._static(tools)
+        tools.schedule_remove(1)
+        assert "錯誤" in tools.schedule_edit(1, title="x")
+
+    def test_沒帶任何欄位(self, tools):
+        self._static(tools)
+        assert "沒有帶任何要改的欄位" in tools.schedule_edit(1)
 
 
 class TestTodo:
