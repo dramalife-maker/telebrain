@@ -1,4 +1,4 @@
-"""telebrain 這一側的 SQLite 存取：runs / messages，外加 schedules.next_run_at。
+"""telebrain 這一側的 SQLite 存取：runs / messages，外加 schedules.next_run。
 
 使用者資料（todos / schedules / projects）由 MCP server 那一側寫，見 userdata.py。
 兩個行程同時寫，所以 schema 裡的 WAL + busy_timeout 是必要的。
@@ -200,21 +200,21 @@ class Store:
 
     def due_schedules(self, now_iso: str) -> Iterable[sqlite3.Row]:
         return self._con.execute(
-            "SELECT * FROM schedules WHERE enabled = 1 AND next_run_at IS NOT NULL"
-            " AND next_run_at <= ?",
+            "SELECT * FROM schedules WHERE status = 'active' AND next_run IS NOT NULL"
+            " AND next_run <= ?",
             (now_iso,),
         ).fetchall()
 
-    def set_next_run(self, schedule_id: int, next_run_at: str | None) -> None:
+    def set_next_run(self, schedule_id: int, next_run: str | None) -> None:
         self._con.execute(
-            "UPDATE schedules SET next_run_at = ? WHERE id = ?",
-            (next_run_at, schedule_id),
+            "UPDATE schedules SET next_run = ? WHERE id = ?",
+            (next_run, schedule_id),
         )
 
-    def disable_schedule(self, schedule_id: int) -> None:
-        """停用但不刪除。"""
+    def cancel_schedule(self, schedule_id: int) -> None:
+        """將排程標為 done（終態）。"""
         self._con.execute(
-            "UPDATE schedules SET enabled = 0, next_run_at = NULL WHERE id = ?",
+            "UPDATE schedules SET status = 'done' WHERE id = ?",
             (schedule_id,),
         )
 

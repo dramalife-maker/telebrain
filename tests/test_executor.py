@@ -192,7 +192,7 @@ class TestStore:
         )
         store.claim_next_pending()
         b = store.create_run(
-            source="schedule", origin_chat_id="-100", action_type="agent", payload={}
+            source="chat", origin_chat_id="-100", action_type="agent", payload={}
         )
 
         # reset_interrupted：running / pending → interrupted。

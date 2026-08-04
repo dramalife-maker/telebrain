@@ -49,6 +49,9 @@ class SchedulerConfig(_Strict):
     max_lateness_minutes: int = 30
     """遲到超過這個時間就跳過不執行，只通知。"""
 
+    timezone: str = "Asia/Taipei"
+    """全域排程時區；所有排程共用，不再逐筆指定。"""
+
 
 class BrainConfig(_Strict):
     agent: str = "claude-code"

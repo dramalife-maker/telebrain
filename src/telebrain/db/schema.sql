@@ -1,7 +1,9 @@
 -- telebrain schema
 --
 -- 兩個 writer（D15）：MCP server 寫 todos / schedules / projects，
--- telebrain 寫 runs / messages 與 schedules.next_run_at。所以要 WAL。
+-- telebrain 寫 runs / messages 與 schedules.next_run。所以要 WAL。
+--
+-- schedules 為 drop & recreate：既有排程列會清空。
 
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -16,25 +18,6 @@ CREATE TABLE IF NOT EXISTS todos (
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
-
--- todo_id 為 NULL 代表純排程，本身不是待辦。
-CREATE TABLE IF NOT EXISTS schedules (
-    id             INTEGER PRIMARY KEY,
-    todo_id        INTEGER REFERENCES todos(id) ON DELETE CASCADE,
-    trigger_type   TEXT    NOT NULL CHECK (trigger_type IN ('once', 'cron')),
-    trigger_spec   TEXT    NOT NULL,
-    timezone       TEXT    NOT NULL DEFAULT 'Asia/Taipei',
-    -- 沒有 'shell'：要跑指令就用 agent 排程。
-    action_type    TEXT    NOT NULL CHECK (action_type IN ('notify', 'agent')),
-    action_payload TEXT    NOT NULL DEFAULT '{}',
-    -- 唯一由 telebrain 直接改的欄位，UTC。
-    next_run_at    TEXT,
-    enabled        INTEGER NOT NULL DEFAULT 1,
-    created_at     TEXT    NOT NULL DEFAULT (datetime('now'))
-);
-
-CREATE INDEX IF NOT EXISTS idx_schedules_due
-    ON schedules (next_run_at) WHERE enabled = 1;
 
 -- 定位與授權同一張表（D11）。writable 同時決定能不能改檔和能不能跑 shell。
 CREATE TABLE IF NOT EXISTS projects (
@@ -65,10 +48,39 @@ CREATE TABLE IF NOT EXISTS project_proposals (
 CREATE INDEX IF NOT EXISTS idx_proposals_pending
     ON project_proposals (id) WHERE status = 'pending';
 
--- 所有觸發都建 run（D3）。
+-- DROP 期間暫時關閉 FK：既有 runs.schedule_id 仍參考舊表。
+PRAGMA foreign_keys = OFF;
+DROP TABLE IF EXISTS schedules;
+
+CREATE TABLE schedules (
+    id                INTEGER PRIMARY KEY,
+    title             TEXT    NOT NULL,
+    kind              TEXT    NOT NULL CHECK (kind IN ('static', 'agent')),
+    prompt            TEXT    NOT NULL,
+    cron              TEXT    NOT NULL,
+    is_recurring      INTEGER NOT NULL,
+    -- 唯一由 telebrain 直接改的欄位之一，UTC。
+    next_run          TEXT,
+    status            TEXT    NOT NULL DEFAULT 'active'
+                      CHECK (status IN ('active', 'done')),
+    chat_id           TEXT    NOT NULL,
+    message_thread_id TEXT,
+    sphere            TEXT    NOT NULL CHECK (sphere IN ('personal', 'work')),
+    project_id        INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    agent_type        TEXT,
+    agent_model       TEXT,
+    created_at        TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_schedules_due
+    ON schedules (next_run) WHERE status = 'active';
+
+PRAGMA foreign_keys = ON;
+
+-- chat 觸發才建 run；排程觸發不落庫。
 CREATE TABLE IF NOT EXISTS runs (
     id                INTEGER PRIMARY KEY,
-    source            TEXT    NOT NULL CHECK (source IN ('chat', 'schedule')),
+    source            TEXT    NOT NULL CHECK (source IN ('chat')),
     schedule_id       INTEGER REFERENCES schedules(id) ON DELETE SET NULL,
     project_id        INTEGER REFERENCES projects(id) ON DELETE SET NULL,
 
@@ -77,7 +89,7 @@ CREATE TABLE IF NOT EXISTS runs (
     message_thread_id TEXT,
     status_message_id TEXT,
 
-    -- 有沒有人在線上可以回答權限徵詢。排程觸發為 0。
+    -- 有沒有人在線上可以回答權限徵詢。
     interactive       INTEGER NOT NULL DEFAULT 1,
 
     action_type       TEXT    NOT NULL,

@@ -16,12 +16,15 @@ Claude Code 之類的 agent CLI 去做。每個任務在群組裡開一個 topic
               └──────────┘          │   todo / schedule / project / dispatch
                                     │
                               ┌─────▼─────┐
-   排程器 ────────────────────►   runs    │  ← 所有觸發都建一筆 run
+   chat 派工 ─────────────────►   runs    │  ← 只有當場派工建 run
                               └─────┬─────┘
                                     │
                               ┌─────▼─────┐
                               │  executor ├─── ACP ──► agent CLI（在你的 repo 裡幹活）
                               └───────────┘
+
+   排程器 ──► static：直接送 prompt 到 chat
+           └► agent：開全新 session 執行，結果／失敗直接通知（不建 run）
 ```
 
 **大腦**本身就是一條常駐的 agent session，吃你現有的訂閱而不是另外付 API 錢。
@@ -30,7 +33,8 @@ Claude Code 之類的 agent CLI 去做。每個任務在群組裡開一個 topic
 **工人**是每次派工新起的 agent 行程，在指定的 repo 裡工作。它手上沒有 telebrain
 的工具，不能派工也不能改待辦。
 
-**所有觸發都建一筆 run**，不管是你當場叫的還是排程觸發的，走的都是同一條路。
+**排程觸發不建 run**：結果或失敗都直接送到該排程綁定的聊天／topic，不落執行歷史、
+也不接續上次的 agent session。
 
 ## 需要準備什麼
 
@@ -123,6 +127,7 @@ brain:
 scheduler:
   poll_interval_seconds: 30
   max_lateness_minutes: 30
+  timezone: Asia/Taipei   # 全域排程時區；所有排程共用
 
 agents:
   claude-code:
@@ -289,9 +294,9 @@ BotFather → `/mybots` → 選 bot → Bot Settings → Group Privacy → **Tur
 
 在群組主對話裡直接說話就好：
 
-- 「明天早上提醒我交報告」→ 建一個待辦加一個排程
+- 「明天早上提醒我交報告」→ 建一個 `kind=static` 的 once 排程
 - 「幫我看一下 web 專案的 login 為什麼會 500」→ 開一個 topic 派工去查
-- 「每天早上九點跑一次 web 的測試」→ 建一個 cron 排程
+- 「每天早上九點跑一次 web 的測試」→ 建一個 `kind=agent` 的 cron 排程
 
 派工之後任務會在群組裡開一個新 topic，進度就地更新、結果另外發一則。
 
@@ -315,8 +320,8 @@ topic 開新的一輪並明講「它不記得之前談過什麼」。
 | `writable: true` | 允許 | 允許 | 允許 |
 | telebrain 自己的 repo | 允許 | 問你 | 問你 |
 
-**排程觸發時所有「問你」都直接變成拒絕。** 半夜沒有人可以回答，卡著等到天亮
-比直接放棄更糟。所以有風險的事要當場派工，不要交給排程。
+**排程觸發時所有「問你」都直接變成拒絕**（沒有人在線上回答），失敗則直接通知
+該排程綁定的聊天／topic，不會只靜默留在資料庫。有風險的事要當場派工，不要交給排程。
 
 每個 run 的報告最後都會列出實際執行過的動作，包含被拒絕的那些。
 

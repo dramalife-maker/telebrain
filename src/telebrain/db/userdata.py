@@ -79,35 +79,57 @@ class UserDataStore:
     def add_schedule(
         self,
         *,
-        trigger_type: str,
-        trigger_spec: str,
-        timezone: str,
-        action_type: str,
-        action_payload: dict[str, Any],
-        next_run_at: str,
-        todo_id: int | None = None,
+        title: str,
+        kind: str,
+        prompt: str,
+        cron: str,
+        is_recurring: bool,
+        next_run: str,
+        chat_id: str,
+        sphere: str,
+        message_thread_id: str | None = None,
+        project_id: int | None = None,
+        agent_type: str | None = None,
+        agent_model: str | None = None,
     ) -> int:
         cur = self._write(
-            "INSERT INTO schedules (todo_id, trigger_type, trigger_spec, timezone,"
-            " action_type, action_payload, next_run_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO schedules (title, kind, prompt, cron, is_recurring,"
+            " next_run, chat_id, message_thread_id, sphere, project_id,"
+            " agent_type, agent_model)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
-                todo_id,
-                trigger_type,
-                trigger_spec,
-                timezone,
-                action_type,
-                json.dumps(action_payload, ensure_ascii=False),
-                next_run_at,
+                title,
+                kind,
+                prompt,
+                cron,
+                int(is_recurring),
+                next_run,
+                chat_id,
+                message_thread_id,
+                sphere,
+                project_id,
+                agent_type,
+                agent_model,
             ),
         )
         return int(cur.lastrowid)
 
     def list_schedules(self, limit: int = 50) -> list[sqlite3.Row]:
         return self._rows(
-            "SELECT * FROM schedules ORDER BY enabled DESC,"
-            " next_run_at IS NULL, next_run_at LIMIT ?",
+            "SELECT * FROM schedules ORDER BY status = 'done',"
+            " next_run IS NULL, next_run LIMIT ?",
             (limit,),
+        )
+
+    def cancel_schedule(self, schedule_id: int) -> bool:
+        """把 status 設為 done；列不存在或已是 done 時回 False。"""
+        return (
+            self._write(
+                "UPDATE schedules SET status = 'done'"
+                " WHERE id = ? AND status = 'active'",
+                (schedule_id,),
+            ).rowcount
+            > 0
         )
 
     def remove_schedule(self, schedule_id: int) -> bool:

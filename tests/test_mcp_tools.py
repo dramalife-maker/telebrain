@@ -150,60 +150,106 @@ class TestDispatch:
 
 
 class TestSchedule:
-    def test_notify_排程算得出下次時間(self, tools, store):
+    def test_static_排程算得出下次時間(self, tools, store):
         out = tools.schedule_add(
-            trigger_type="cron", spec="0 9 * * *", action="notify", content="起床"
+            title="起床",
+            kind="static",
+            prompt="起床",
+            cron="0 9 * * *",
+            is_recurring=True,
+            sphere="personal",
         )
         assert "#1" in out
         row = store._con.execute("SELECT * FROM schedules").fetchone()
-        assert row["next_run_at"] is not None
-        assert row["action_type"] == "notify"
+        assert row["next_run"] is not None
+        assert row["kind"] == "static"
+        assert row["title"] == "起床"
 
-    def test_不開放_shell(self, tools):
-        """schedule_add 不接受 action=shell。"""
-        assert "錯誤" in tools.schedule_add(
-            trigger_type="cron", spec="0 9 * * *", action="shell", content="rm -rf /"
-        )
-
-    def test_agent_排程要指定專案(self, tools, store):
+    def test_static_帶_agent_type_被擋下(self, tools, store):
         out = tools.schedule_add(
-            trigger_type="cron", spec="0 3 * * *", action="agent", content="跑測試"
+            title="x",
+            kind="static",
+            prompt="hi",
+            cron="0 9 * * *",
+            is_recurring=True,
+            sphere="personal",
+            agent_type="claude-code",
         )
         assert "錯誤" in out
         assert store._con.execute("SELECT count(*) c FROM schedules").fetchone()["c"] == 0
 
-    def test_agent_排程存的是_project_id(self, tools, store):
-        import json
-
-        tools.schedule_add(
-            trigger_type="cron",
-            spec="0 3 * * *",
-            action="agent",
-            content="跑測試",
+    def test_agent_未知_agent_type_被擋下(self, tools, store):
+        out = tools.schedule_add(
+            title="x",
+            kind="agent",
+            prompt="跑測試",
+            cron="0 3 * * *",
+            is_recurring=True,
+            sphere="work",
+            agent_type="nope",
             project="web",
         )
-        row = store._con.execute("SELECT action_payload FROM schedules").fetchone()
-        assert json.loads(row["action_payload"])["project_id"] == 1
+        assert "錯誤" in out and "claude-code" in out
+        assert store._con.execute("SELECT count(*) c FROM schedules").fetchone()["c"] == 0
+
+    def test_agent_合法_agent_type_可建立(self, tools, store):
+        out = tools.schedule_add(
+            title="夜跑測試",
+            kind="agent",
+            prompt="跑測試",
+            cron="0 3 * * *",
+            is_recurring=True,
+            sphere="work",
+            agent_type="claude-code",
+            project="web",
+        )
+        assert "#1" in out
+        row = store._con.execute("SELECT * FROM schedules").fetchone()
+        assert row["agent_type"] == "claude-code"
+        assert row["project_id"] == 1
+        assert row["sphere"] == "work"
 
     def test_排在過去的一次性排程會被擋下(self, tools, store):
-        """過去時間的 once 排程被拒絕。"""
         out = tools.schedule_add(
-            trigger_type="once", spec="2020-01-01 09:00", action="notify", content="x"
+            title="x",
+            kind="static",
+            prompt="x",
+            cron="2020-01-01 09:00",
+            is_recurring=False,
+            sphere="personal",
         )
         assert "錯誤" in out
         assert store._con.execute("SELECT count(*) c FROM schedules").fetchone()["c"] == 0
 
-    def test_綁到不存在的待辦會被擋下(self, tools):
-        out = tools.schedule_add(
-            trigger_type="cron",
-            spec="0 9 * * *",
-            action="notify",
-            content="x",
-            todo_id=999,
+    def test_list_含新欄位不含_todo_id(self, tools):
+        tools.schedule_add(
+            title="早報",
+            kind="static",
+            prompt="hi",
+            cron="0 9 * * *",
+            is_recurring=True,
+            sphere="personal",
         )
-        assert "錯誤" in out
+        listing = tools.schedule_list()
+        assert "早報" in listing
+        assert "static" in listing
+        assert "personal" in listing
+        assert "todo_id" not in listing
 
-    def test_刪不存在的排程(self, tools):
+    def test_取消後_status_變_done(self, tools, store):
+        tools.schedule_add(
+            title="x",
+            kind="static",
+            prompt="x",
+            cron="0 9 * * *",
+            is_recurring=True,
+            sphere="personal",
+        )
+        assert "取消" in tools.schedule_remove(1)
+        row = store._con.execute("SELECT status FROM schedules WHERE id = 1").fetchone()
+        assert row["status"] == "done"
+
+    def test_取消失敗的排程(self, tools):
         assert "錯誤" in tools.schedule_remove(999)
 
 

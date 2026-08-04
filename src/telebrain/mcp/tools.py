@@ -39,7 +39,8 @@ def qualified_name(tool: str) -> str:
 
 _TODO_STATUSES = ("open", "done", "cancelled")
 
-_SCHEDULE_ACTIONS = ("notify", "agent")
+_SCHEDULE_KINDS = ("static", "agent")
+_SCHEDULE_SPHERES = ("personal", "work")
 
 
 class Tools:
@@ -49,10 +50,12 @@ class Tools:
         store: UserDataStore,
         group_id: str,
         agent_names: list[str],
+        timezone: str = "Asia/Taipei",
     ) -> None:
         self._store = store
         self._group_id = group_id
         self._agents = agent_names
+        self._timezone = timezone
 
     # ------------------------------------------------------------------
     # todos
@@ -62,7 +65,7 @@ class Tools:
         """新增一件待辦。
 
         只是記下來，不會自動提醒。要在特定時間收到通知或觸發工作，
-        另外用 schedule_add（可以帶 todo_id 綁在一起）。
+        另外用 schedule_add。
 
         Args:
             content: 待辦內容。
@@ -116,14 +119,16 @@ class Tools:
 
     def schedule_add(
         self,
-        trigger_type: str,
-        spec: str,
-        action: str,
-        content: str,
+        title: str,
+        kind: str,
+        prompt: str,
+        cron: str,
+        is_recurring: bool,
+        sphere: str,
         project: str | None = None,
-        agent: str | None = None,
-        timezone: str = "Asia/Taipei",
-        todo_id: int | None = None,
+        agent_type: str | None = None,
+        agent_model: str | None = None,
+        message_thread_id: str | None = None,
     ) -> str:
         """建立一個排程。
 
@@ -131,50 +136,69 @@ class Tools:
         需要人決定的動作會直接被拒絕，不會停在那裡等。要做有風險的事就當場派工。
 
         Args:
-            trigger_type: 'once'（只跑一次）或 'cron'（重複）。
-            spec: once 用 '2026-08-03 09:00'；cron 用 5 欄位格式如 '0 9 * * *'。
-            action: 'notify' 送一則訊息給使用者；'agent' 派一個 agent 去做事。
-            content: notify 就是要送的文字；agent 就是要它做的任務描述。
-            project: action='agent' 時必填，用 project_list 查得到的名稱。
-            agent: 指定要用哪個 agent，省略就用預設的。
-            timezone: 預設 Asia/Taipei。
-            todo_id: 綁定到某個待辦，該待辦被刪掉時這個排程也會一起消失。
+            title: 顯示用名稱，方便識別。
+            kind: 'static'（原封不動送出 prompt）或 'agent'（把 prompt 當指令丟給 agent）。
+            prompt: static 就是要送的文字；agent 就是要它做的任務描述。
+            cron: is_recurring=true 時為 cron 運算式（如 '0 9 * * *'）；
+                false 時為本地時間如 '2026-08-03 09:00'。
+            is_recurring: true=重複；false=只跑一次。
+            sphere: 'personal' 或 'work'。
+            project: kind='agent' 時可選，用 project_list 查得到的名稱；static 時不可填。
+            agent_type: kind='agent' 時必填，對應可用 agent 名稱；static 時不可填。
+            agent_model: 可選，覆蓋該 agent 的預設 model；static 時不可填。
+            message_thread_id: 可選，結果送到哪個 topic；省略則送到主對話。
         """
-        content = content.strip()
-        if not content:
-            return "錯誤：content 不能是空的。"
-        if action not in _SCHEDULE_ACTIONS:
-            return f"錯誤：action 只能是 {_SCHEDULE_ACTIONS}。"
+        title = title.strip()
+        prompt = prompt.strip()
+        cron = cron.strip()
+        if not title:
+            return "錯誤：title 不能是空的。"
+        if not prompt:
+            return "錯誤：prompt 不能是空的。"
+        if not cron:
+            return "錯誤：cron 不能是空的。"
+        if kind not in _SCHEDULE_KINDS:
+            return f"錯誤：kind 只能是 {_SCHEDULE_KINDS}。"
+        if sphere not in _SCHEDULE_SPHERES:
+            return f"錯誤：sphere 只能是 {_SCHEDULE_SPHERES}。"
 
-        payload: dict[str, object] = {}
-        if action == "notify":
-            payload = {"text": content}
+        project_id: int | None = None
+        if kind == "static":
+            if agent_type is not None or agent_model is not None or project is not None:
+                return "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。"
+            agent_type = None
+            agent_model = None
         else:
-            resolved = self._resolve_project(project)
-            if isinstance(resolved, str):
-                return resolved
-            if error := self._check_agent(agent):
+            if not agent_type:
+                return "錯誤：kind=agent 時必須指定 agent_type。"
+            if error := self._check_agent(agent_type):
                 return error
-            payload = {"task": content, "project_id": resolved["id"], "agent": agent}
-
-        if todo_id is not None and not self._store.todo_exists(todo_id):
-            return f"錯誤：找不到待辦 #{todo_id}。"
+            if project is not None:
+                resolved = self._resolve_project(project)
+                if isinstance(resolved, str):
+                    return resolved
+                project_id = int(resolved["id"])
 
         try:
-            first = next_after(trigger_type, spec, timezone)
+            first = next_after(bool(is_recurring), cron, self._timezone)
         except BadSchedule as exc:
             return f"錯誤：{exc}"
         if first is None:
-            return f"錯誤：{spec!r} 已經過去了，排這個時間永遠不會觸發。"
+            return f"錯誤：{cron!r} 已經過去了，排這個時間永遠不會觸發。"
 
         schedule_id = self._store.add_schedule(
-            trigger_type=trigger_type,
-            trigger_spec=spec,
-            timezone=timezone,
-            action_type=action,
-            action_payload=payload,
-            next_run_at=first,
-            todo_id=todo_id,
+            title=title,
+            kind=kind,
+            prompt=prompt,
+            cron=cron,
+            is_recurring=bool(is_recurring),
+            next_run=first,
+            chat_id=self._group_id,
+            message_thread_id=message_thread_id,
+            sphere=sphere,
+            project_id=project_id,
+            agent_type=agent_type,
+            agent_model=agent_model,
         )
         return f"已建立排程 #{schedule_id}，下次觸發 {first} UTC。"
 
@@ -186,14 +210,14 @@ class Tools:
         return "\n".join(_schedule_line(r) for r in rows)
 
     def schedule_remove(self, schedule_id: int) -> str:
-        """刪掉一個排程。
+        """取消一個排程（標成 done，不再觸發）。
 
         Args:
             schedule_id: schedule_list 裡看到的編號。
         """
-        if self._store.remove_schedule(schedule_id):
-            return f"排程 #{schedule_id} 已刪除。"
-        return f"錯誤：找不到排程 #{schedule_id}。"
+        if self._store.cancel_schedule(schedule_id):
+            return f"排程 #{schedule_id} 已取消。"
+        return f"錯誤：找不到可取消的排程 #{schedule_id}。"
 
     # ------------------------------------------------------------------
     # projects
@@ -344,9 +368,10 @@ def _todo_line(row: sqlite3.Row) -> str:
 
 
 def _schedule_line(row: sqlite3.Row) -> str:
-    state = "" if row["enabled"] else " [停用]"
-    nxt = row["next_run_at"] or "未排定"
+    state = "" if row["status"] == "active" else f" [{row['status']}]"
+    nxt = row["next_run"] or "未排定"
+    recur = "cron" if row["is_recurring"] else "once"
     return (
-        f"#{row['id']}{state} {row['action_type']} "
-        f"{row['trigger_type']}:{row['trigger_spec']} → 下次 {nxt} UTC"
+        f"#{row['id']}{state} [{row['sphere']}] {row['kind']} {row['title']}"
+        f" ({recur}:{row['cron']}) → 下次 {nxt} UTC"
     )

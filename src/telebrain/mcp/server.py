@@ -111,6 +111,7 @@ def build_app(config: Config) -> Any:
         store=store,
         group_id=str(config.chat.group_id),
         agent_names=sorted(config.enabled_agents()),
+        timezone=config.scheduler.timezone,
     )
     return BearerAuth(build_mcp(tools).streamable_http_app(), config.mcp.token)
 

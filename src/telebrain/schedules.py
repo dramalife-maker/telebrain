@@ -1,6 +1,8 @@
 """排程的時間計算。MCP server 建排程和排程器推進時間都用這裡。
 
 時間一律以 UTC 存進 DB，格式對齊 SQLite 的 datetime('now')。
+`cron` 欄位身兼兩種語意：is_recurring=True 時為 cron 運算式，
+False 時為 once 的本地時間 ISO 字串（無 tzinfo 則視為 timezone 參數）。
 """
 
 from __future__ import annotations
@@ -13,38 +15,32 @@ from croniter import CroniterBadCronError, CroniterBadDateError
 
 SQLITE_FORMAT = "%Y-%m-%d %H:%M:%S"
 
-TRIGGER_TYPES = ("once", "cron")
-
 
 class BadSchedule(ValueError):
     """排程規格寫錯。"""
 
 
 def next_after(
-    trigger_type: str,
-    spec: str,
-    timezone: str = "Asia/Taipei",
+    is_recurring: bool,
+    cron: str,
+    timezone: str,
     after: datetime | None = None,
 ) -> str | None:
     """算出 `after` 之後的下一次觸發時間（UTC 字串）。
 
-    回 None 代表 `once` 的時間已經過了。呼叫端要自己分辨那是「建立失敗」
-    還是「跑完了」。
+    回 None 代表 once 的時間已過期（at or before `after`）。
     """
     tz = _zone(timezone)
     base = (after or datetime.now(UTC)).astimezone(tz)
 
-    if trigger_type == "once":
-        when = _parse_once(spec, tz)
+    if not is_recurring:
+        when = _parse_once(cron, tz)
         return _to_utc_text(when) if when > base else None
 
-    if trigger_type == "cron":
-        try:
-            return _to_utc_text(croniter(spec, base).get_next(datetime))
-        except (CroniterBadCronError, CroniterBadDateError, ValueError) as exc:
-            raise BadSchedule(f"cron 規格看不懂：{spec!r}（{exc}）") from exc
-
-    raise BadSchedule(f"trigger_type 只能是 {TRIGGER_TYPES}，收到 {trigger_type!r}")
+    try:
+        return _to_utc_text(croniter(cron, base).get_next(datetime))
+    except (CroniterBadCronError, CroniterBadDateError, ValueError) as exc:
+        raise BadSchedule(f"cron 規格看不懂：{cron!r}（{exc}）") from exc
 
 
 def parse_sqlite(text: str) -> datetime:

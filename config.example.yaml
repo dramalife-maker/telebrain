@@ -53,6 +53,8 @@ scheduler:
   poll_interval_seconds: 30
   # 遲到超過這麼久就跳過不執行，只通知。
   max_lateness_minutes: 30
+  # 全域排程時區；所有排程共用。
+  timezone: Asia/Taipei
 
 # 可派工的 agent。good_at 會餵給大腦讓它自己選（D7）。
 agents:

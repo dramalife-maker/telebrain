@@ -197,8 +197,10 @@ class App:
         self._scheduler = Scheduler(
             store=self._store,
             chat=self._chat,
-            group_id=self._group_id,
             config=self._config.scheduler,
+            backends=self._backends,
+            agents=self._config.agents,
+            self_repo=_detect_self_repo(),
         )
         self._approvals = Approvals(
             con=self._projects_con,

@@ -1,28 +1,48 @@
 """第二個觸發源：時間。
 
-不執行工作，只送通知或往 runs 放一筆 pending（interactive=0）。
+排程觸發不建立 runs，直接送通知或開一輪全新 agent session。
 
 約束：
-  1. 先推進 next_run_at 再執行動作
+  1. 先推進 next_run / status 再執行動作
   2. 遲到超過 max_lateness_minutes 則跳過
+  3. agent 觸發固定 bypass=True，且不接續 session
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 import sqlite3
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from pathlib import Path
 
+from .agents.base import (
+    AgentBackend,
+    AgentEvent,
+    Finished,
+    PermissionAsk,
+    SessionMode,
+    TextChunk,
+)
 from .chat.base import ChatAdapter
-from .config import SchedulerConfig
+from .config import AgentConfig, SchedulerConfig
 from .db.store import Store
+from .permissions import Action, Context, Decision, Trigger, decide
 from .schedules import SQLITE_FORMAT, BadSchedule, next_after, parse_sqlite
 
 log = logging.getLogger(__name__)
+
+_ACTION_BY_KIND = {
+    "read": Action.READ,
+    "search": Action.READ,
+    "fetch": Action.READ,
+    "think": Action.READ,
+    "execute": Action.SHELL,
+    "edit": Action.WRITE,
+    "delete": Action.WRITE,
+    "move": Action.WRITE,
+}
 
 
 class Scheduler:
@@ -31,13 +51,17 @@ class Scheduler:
         *,
         store: Store,
         chat: ChatAdapter,
-        group_id: str,
         config: SchedulerConfig,
+        backends: dict[str, AgentBackend] | None = None,
+        agents: dict[str, AgentConfig] | None = None,
+        self_repo: Path | None = None,
     ) -> None:
         self._store = store
         self._chat = chat
-        self._group_id = group_id
         self._config = config
+        self._backends = backends or {}
+        self._agents = agents or {}
+        self._self_repo = self_repo.resolve() if self_repo else Path.cwd()
 
     async def run_forever(self) -> None:
         while True:
@@ -56,15 +80,16 @@ class Scheduler:
             try:
                 await self._fire(row, now)
             except Exception as exc:  # noqa: BLE001
-                await self._report(f"排程 #{row['id']} 觸發失敗：{exc!r}")
+                await self._report_failure(row, exc)
+                # once 已在 _advance 轉 done；recurring 維持 active。
+                # 外層例外也不得中斷其餘排程。
 
     # ------------------------------------------------------------------
 
     async def _fire(self, row: sqlite3.Row, now: datetime) -> None:
-        due_at = row["next_run_at"]
-        log.info(
-            "排程 #%s 觸發：%s 原定 %s UTC", row["id"], row["action_type"], due_at
-        )
+        due_at = row["next_run"]
+        label = _label(row)
+        log.info("排程 #%s 觸發：%s 原定 %s UTC", row["id"], row["kind"], due_at)
 
         if not self._advance(row, now):
             return
@@ -72,79 +97,129 @@ class Scheduler:
         late = now - parse_sqlite(due_at)
         if late > timedelta(minutes=self._config.max_lateness_minutes):
             await self._report(
-                f"排程 #{row['id']} 錯過了：原定 {due_at} UTC，"
-                f"晚了 {_human(late)}，這次跳過。下次照常。"
+                row,
+                f"排程 #{row['id']}（{label}）錯過了：原定 {due_at} UTC，"
+                f"晚了 {_human(late)}，這次跳過。下次照常。",
             )
             return
 
-        payload = _payload(row)
-        if row["action_type"] == "notify":
-            await self._report(f"⏰ 排程 #{row['id']}\n{payload.get('text', '')}")
-            return
-
-        await self._dispatch(row, payload)
+        try:
+            if row["kind"] == "static":
+                await self._report(row, row["prompt"])
+                return
+            await self._run_agent(row)
+        except Exception as exc:  # noqa: BLE001
+            await self._report_failure(row, exc)
 
     def _advance(self, row: sqlite3.Row, now: datetime) -> bool:
-        """寫入下一次時間。回 False 代表這筆排程已經結束或壞掉。"""
+        """寫入下一次時間或轉 done。回 False 代表規格壞掉已取消。"""
         schedule_id = int(row["id"])
+        is_recurring = bool(row["is_recurring"])
 
-        if row["trigger_type"] == "once":
-            self._store.disable_schedule(schedule_id)
+        if not is_recurring:
+            self._store.cancel_schedule(schedule_id)
             return True
 
         try:
             nxt = next_after(
-                row["trigger_type"], row["trigger_spec"], row["timezone"], now
+                True, row["cron"], self._config.timezone, now
             )
         except BadSchedule as exc:
-            log.warning("排程 #%s 規格壞掉，停用：%s", schedule_id, exc)
-            self._store.disable_schedule(schedule_id)
+            log.warning("排程 #%s 規格壞掉，取消：%s", schedule_id, exc)
+            self._store.cancel_schedule(schedule_id)
             self._store.add_message(
                 thread_id=None,
                 role="tool",
-                content=f"[排程 #{schedule_id} 已停用] {exc}",
+                content=f"[排程 #{schedule_id} 已取消] {exc}",
             )
             return False
 
         self._store.set_next_run(schedule_id, nxt)
         return True
 
-    async def _dispatch(self, row: sqlite3.Row, payload: dict[str, Any]) -> None:
-        project_id = payload.get("project_id")
-        project = self._store.get_project(project_id) if project_id else None
-        if project is None:
-            self._store.disable_schedule(int(row["id"]))
-            await self._report(
-                f"排程 #{row['id']} 已停用：它指向的專案不見了或被停用了。"
+    async def _run_agent(self, row: sqlite3.Row) -> None:
+        agent_type = row["agent_type"]
+        if not agent_type or agent_type not in self._backends:
+            raise RuntimeError(f"找不到 agent catalog 項目 {agent_type!r}")
+
+        catalog = self._agents.get(agent_type)
+        backend = self._backends[agent_type]
+        model = row["agent_model"] or (catalog.model if catalog else None)
+        effort = catalog.effort if catalog else None
+
+        project = None
+        if row["project_id"] is not None:
+            project = self._store.get_project(int(row["project_id"]))
+            if project is None:
+                raise RuntimeError(
+                    f"排程 #{row['id']} 指向的專案不見了或被停用了"
+                )
+
+        cwd = project.path if project else str(self._self_repo)
+        writable = bool(project and project.writable)
+        is_self = bool(
+            project
+            and Path(project.path).resolve() == self._self_repo
+        )
+        transcript: list[str] = []
+
+        async def on_event(event: AgentEvent) -> None:
+            if isinstance(event, TextChunk):
+                transcript.append(event.text)
+
+        async def on_permission(ask: PermissionAsk) -> bool:
+            action = _ACTION_BY_KIND.get(ask.kind.lower(), Action.WRITE)
+            decision = decide(
+                Context(
+                    action=action,
+                    trigger=Trigger.SCHEDULE,
+                    writable=writable,
+                    is_self=is_self,
+                    in_scope=project is not None or not is_self,
+                    bypass=True,
+                )
             )
-            return
+            return decision is Decision.ALLOW
 
-        run_id = self._store.create_run(
-            source="schedule",
-            schedule_id=int(row["id"]),
-            project_id=project.id,
-            origin_chat_id=self._group_id,
-            action_type="agent",
-            agent=payload.get("agent"),
-            payload={"task": payload.get("task", "")},
-            interactive=False,
+        session = await backend.open_session(
+            cwd=cwd,
+            mode=SessionMode.ASK,
+            on_event=on_event,
+            on_permission=on_permission,
+            model=model,
+            effort=effort,
         )
+        try:
+            result: Finished = await session.prompt(row["prompt"])
+        finally:
+            await session.close()
+
+        body = "".join(transcript).strip() or "（agent 沒有輸出文字）"
+        status = "ok" if result.stop_reason in ("end_turn", "completed") else "failed"
         await self._report(
-            f"⏰ 排程 #{row['id']} 觸發 → run #{run_id}（{project.name}）"
+            row,
+            f"⏰ 排程 #{row['id']}（{_label(row)}）{status}\n{body}",
         )
 
-    async def _report(self, text: str) -> None:
+    async def _report_failure(self, row: sqlite3.Row, exc: BaseException) -> None:
+        log.exception("排程 #%s 執行失敗", row["id"])
+        await self._report(
+            row,
+            f"排程 #{row['id']}（{_label(row)}）觸發失敗：{exc!r}",
+        )
+
+    async def _report(self, row: sqlite3.Row, text: str) -> None:
         self._store.add_message(thread_id=None, role="assistant", content=text)
         with contextlib.suppress(Exception):
-            await self._chat.send(self._group_id, text)
+            await self._chat.send(
+                row["chat_id"],
+                text,
+                thread_id=row["message_thread_id"],
+            )
 
 
-def _payload(row: sqlite3.Row) -> dict[str, Any]:
-    with contextlib.suppress(ValueError, TypeError):
-        loaded = json.loads(row["action_payload"] or "{}")
-        if isinstance(loaded, dict):
-            return loaded
-    return {}
+def _label(row: sqlite3.Row) -> str:
+    return row["title"] or f"#{row['id']}"
 
 
 def _human(delta: timedelta) -> str:

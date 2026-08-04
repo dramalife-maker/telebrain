@@ -576,8 +576,8 @@
             <div class="b">D12 原本說「工人 agent 也能用」。但工人手上有 <code>dispatch</code> 就能再生工人，那條遞迴沒有人在看著。工人的職責是在指定 repo 裡做事然後回報，待辦與派工是大腦的事。代價是工人沒辦法「查完把發現記成待辦」。</div>
           </div>
           <div class="risk">
-            <div class="t"><code>schedules.action_type</code> 拿掉了 <code>shell</code></div>
-            <div class="b">排程的裸 shell 沒有專案範圍，等於繞過 <code>decide()</code>。要讓它能動，得在排程器裡開第二條執行路徑（繞過 <code>runs</code> 的稽核）或在 executor 加分支——兩個都是為了還沒發生的需求先蓋。「每天跑測試」用 <code>agent</code> 排程就寫得出來，而且走完整的權限與稽核路徑。</div>
+            <div class="t"><code>schedules.kind</code> 沒有裸 <code>shell</code></div>
+            <div class="b">排程只有 <code>static</code>（直接送文字）與 <code>agent</code>（開全新 session）。裸 shell 沒有專案範圍。要跑測試之類用 <code>kind=agent</code>。「排程觸發不建 runs」：結果與失敗都直接通知聊天。</div>
           </div>
           <div class="risk">
             <div class="t">專案寫入不放在任何一個 Store 類別裡</div>
@@ -630,16 +630,19 @@
             <header><span class="name">schedules</span><span class="pill ok">MCP 寫</span></header>
             <ul>
               <li><span class="k">id</span> <span class="c">INTEGER PK</span></li>
-              <li><span class="k">todo_id</span> <span class="c">FK? NULL=純排程</span></li>
-              <li><span class="k">trigger_type</span> <span class="c">once|cron</span></li>
-              <li><span class="k">trigger_spec</span> <span class="c">TEXT</span></li>
-              <li><span class="k">timezone</span> <span class="c">TEXT</span></li>
-              <li><span class="new">action_type</span> <span class="c">notify|agent</span></li>
-              <li><span class="k">action_payload</span> <span class="c">JSON</span></li>
-              <li><span class="k">next_run_at</span> <span class="c">TEXT ← 引擎會改</span></li>
-              <li><span class="k">enabled</span> <span class="c">INTEGER</span></li>
+              <li><span class="k">title</span> <span class="c">TEXT</span></li>
+              <li><span class="k">kind</span> <span class="c">static|agent</span></li>
+              <li><span class="k">prompt</span> <span class="c">TEXT</span></li>
+              <li><span class="k">cron</span> <span class="c">cron 或 once ISO</span></li>
+              <li><span class="k">is_recurring</span> <span class="c">INTEGER</span></li>
+              <li><span class="k">next_run</span> <span class="c">TEXT ← 引擎會改</span></li>
+              <li><span class="k">status</span> <span class="c">active|done</span></li>
+              <li><span class="k">chat_id / message_thread_id</span> <span class="c">回報目的地</span></li>
+              <li><span class="k">sphere</span> <span class="c">personal|work</span></li>
+              <li><span class="k">project_id</span> <span class="c">FK? agent only</span></li>
+              <li><span class="k">agent_type / agent_model</span> <span class="c">catalog</span></li>
             </ul>
-            <footer><code>next_run_at</code> 是唯一由 telebrain 直接改的欄位，一律存 UTC。<code>shell</code> 拿掉了，見「偏離之處」。</footer>
+            <footer><code>next_run</code> 由 telebrain 推進，一律存 UTC。排程觸發<strong>不建立</strong> <code>runs</code> 記錄；失敗直接通知聊天。</footer>
           </div>
 
           <div class="table">
@@ -674,8 +677,8 @@
             <header><span class="name">runs</span><span class="pill ok">引擎寫</span></header>
             <ul>
               <li><span class="k">id</span> <span class="c">INTEGER PK</span></li>
-              <li><span class="k">source</span> <span class="c">schedule|chat</span></li>
-              <li><span class="k">schedule_id</span> <span class="c">FK?</span></li>
+              <li><span class="k">source</span> <span class="c">chat</span></li>
+              <li><span class="k">schedule_id</span> <span class="c">FK?（舊欄位）</span></li>
               <li><span class="k">origin_chat_id</span> <span class="c">結果回哪裡</span></li>
               <li><span class="new">message_thread_id</span> <span class="c">← topic</span></li>
               <li><span class="new">interactive</span> <span class="c">← 能不能問人</span></li>
@@ -842,7 +845,7 @@
               <span class="q">排程器怎麼實作？</span>
               <span class="pill gone">自己寫，已完成</span>
             </header>
-            <p class="why">30 秒輪詢 <code>next_run_at &lt;= now</code>，觸發後推進時間再執行動作（中間掛掉是少跑一次，不是開機重跑一輪）。遲到超過 <code>max_lateness_minutes</code> 就跳過但一定通知——安靜略過比執行更糟。壞掉的 cron 停用而不是每輪重撞。</p>
+            <p class="why">30 秒輪詢 <code>status=active AND next_run &lt;= now</code>，觸發後先推進時間／轉 done 再執行動作（中間掛掉是少跑一次，不是開機重跑一輪）。遲到超過 <code>max_lateness_minutes</code> 就跳過但一定通知——安靜略過比執行更糟。壞掉的 cron 取消（status=done）而不是每輪重撞。觸發不建 <code>runs</code>：static 直接送 prompt；agent 開全新 session，失敗直接通知聊天。</p>
           </article>
 
           <article class="d">

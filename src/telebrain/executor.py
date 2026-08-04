@@ -128,6 +128,7 @@ class Executor:
         )
 
         is_self = self._is_self(project)
+        # runs 僅來自 chat 派工；interactive=False 時沿用較嚴的 permission 路徑。
         trigger = Trigger.CHAT if run.interactive else Trigger.SCHEDULE
         log.info(
             "run #%s 開始：agent=%s 專案=%s(%s) 觸發=%s",
