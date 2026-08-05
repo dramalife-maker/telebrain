@@ -50,3 +50,36 @@ class TestAgentConfigProfile:
         message = str(exc.value)
         assert "claude-code" in message
         assert "cursor" in message
+
+
+class TestBrainAgentCursor:
+    def test_brain_agent_可指向_enabled_的_cursor_catalog(self):
+        config = _minimal_config(
+            brain={"agent": "cursor"},
+            agents={
+                "claude-code": {"command": "claude-agent-acp"},
+                "cursor": {
+                    "command": "agent",
+                    "args": ["acp"],
+                    "profile": "cursor",
+                    "enabled": True,
+                },
+            },
+        )
+        assert config.brain.agent == "cursor"
+        assert config.agents["cursor"].profile == "cursor"
+
+    def test_brain_agent_指向_disabled_cursor_會失敗(self):
+        with pytest.raises(ValueError, match="enabled: false"):
+            _minimal_config(
+                brain={"agent": "cursor"},
+                agents={
+                    "claude-code": {"command": "claude-agent-acp"},
+                    "cursor": {
+                        "command": "agent",
+                        "args": ["acp"],
+                        "profile": "cursor",
+                        "enabled": False,
+                    },
+                },
+            )

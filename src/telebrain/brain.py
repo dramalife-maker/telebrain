@@ -27,7 +27,7 @@ from .agents.base import (
 from .chat.base import ChatAdapter, IncomingMessage
 from .config import AgentConfig, BrainConfig
 from .db.store import Store
-from .mcp.tools import TOOL_NAMES, qualified_name
+from .mcp.tools import MCP_SERVER_NAME, TOOL_NAMES, permission_titles
 from .notion_reporter import NOTION_REPORTER_NAME
 
 log = logging.getLogger(__name__)
@@ -48,9 +48,12 @@ def notion_qualified_name(tool: str) -> str:
 
 
 def _allowed_titles(*, notion_enabled: bool) -> frozenset[str]:
-    titles = {qualified_name(n) for n in TOOL_NAMES}
+    titles: set[str] = set()
+    for name in TOOL_NAMES:
+        titles.update(permission_titles(MCP_SERVER_NAME, name))
     if notion_enabled:
-        titles.update(notion_qualified_name(n) for n in NOTION_ALLOWED_TOOLS)
+        for name in NOTION_ALLOWED_TOOLS:
+            titles.update(permission_titles(NOTION_REPORTER_NAME, name))
     return frozenset(titles)
 
 

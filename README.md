@@ -157,10 +157,16 @@ agents:
 
 已知限制：
 
-- 本階段 `brain.agent` 不支援設成 `cursor`——大腦需要的 MCP 整合還沒針對 Cursor 驗證，
-  這個 change 只把 Cursor 開放給**派工**用的 worker。
 - Cursor 特有的 blocking 詢問（`cursor/ask_question`、`cursor/create_plan`）telebrain
   一律自動拒絕／跳過，不會轉發到 Telegram 讓你回答。
+
+要把大腦也換成 Cursor：在上面啟用 `cursor` agent 後，把 `brain.agent` 設成 `cursor`
+（或你的 catalog key）。大腦會注入 telebrain MCP；前置同樣是本機已 `agent login`。
+
+```yaml
+brain:
+  agent: cursor
+```
 
 ### 加 Kiro CLI 當 worker
 

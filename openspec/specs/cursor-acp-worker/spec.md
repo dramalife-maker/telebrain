@@ -75,7 +75,7 @@ tests:
 ---
 ### Requirement: Documentation states Cursor worker prerequisites and limits
 
-`config.example.yaml` and README SHALL document how to enable the Cursor worker, that the operator must install and log in to Cursor CLI beforehand, that brain remains on a non-Cursor agent in this change, and that Cursor blocking extensions are auto-declined.
+`config.example.yaml` and README SHALL document how to enable the Cursor worker, that the operator must install and log in to Cursor CLI beforehand, and that Cursor blocking extensions are auto-declined. Documentation that mentions brain composition SHALL allow Cursor as `brain.agent` and SHALL NOT claim that brain must remain on a non-Cursor agent.
 
 #### Scenario: Example config shows cursor agent
 
@@ -83,18 +83,15 @@ tests:
 - **THEN** they find a `cursor` agent example (commented or live) with `command: agent` and `args` containing `acp`
 
 <!-- @trace
-source: add-cursor-acp-worker
-updated: 2026-08-03
+source: enable-cursor-brain
+updated: 2026-08-05
 code:
-  - src/telebrain/agents/profiles.py
-  - config.example.yaml
-  - src/telebrain/__main__.py
   - README.md
-  - src/telebrain/agents/acp.py
-  - src/telebrain/config.py
+  - src/telebrain/mcp/tools.py
+  - scripts/spike_cursor_brain.py
+  - src/telebrain/brain.py
+  - config.example.yaml
 tests:
-  - tests/test_acp.py
+  - tests/test_brain.py
   - tests/test_config.py
-  - tests/test_profiles.py
-  - tests/test_main.py
 -->

@@ -15,7 +15,7 @@ from telebrain.brain import (
 )
 from telebrain.config import AgentConfig, BrainConfig
 from telebrain.db.store import Store
-from telebrain.mcp.tools import qualified_name
+from telebrain.mcp.tools import MCP_SERVER_NAME, permission_titles, qualified_name
 
 CATALOG = {
     "claude-code": AgentConfig(command="claude-agent-acp", good_at="重構、寫測試"),
@@ -321,6 +321,22 @@ class TestStart:
         assert "notion-reporter" in backend.session.prompts[0]
 
 
+class TestPermissionTitles:
+    """MCP tool title 由 (server, tool) 展開成多種 agent 回報形態。"""
+
+    def test_todo_list_含_claude_與_cursor_兩種形態(self):
+        titles = permission_titles(MCP_SERVER_NAME, "todo_list")
+        assert "mcp__telebrain__todo_list" in titles
+        assert "telebrain-todo_list: todo_list" in titles
+        assert "telebrain-todo_list" in titles
+
+    def test_無關字串不在集合內(self):
+        titles = permission_titles(MCP_SERVER_NAME, "todo_list")
+        assert "mcp__evil__todo_list" not in titles
+        assert "telebrain-unknown: unknown" not in titles
+        assert "Bash" not in titles
+
+
 class TestGate:
     """大腦權限閘門：白名單 MCP 工具放行，其餘拒絕。"""
 
@@ -328,6 +344,10 @@ class TestGate:
         """白名單內工具回 True。"""
         for tool in ("todo_add", "project_list", "dispatch"):
             assert await brain._gate(ask(qualified_name(tool))) is True
+
+    async def test_放行_cursor_形態的_telebrain_title(self, brain):
+        assert await brain._gate(ask("telebrain-todo_list: todo_list")) is True
+        assert await brain._gate(ask("telebrain-dispatch: dispatch")) is True
 
     @pytest.mark.parametrize(
         "title",
@@ -337,6 +357,8 @@ class TestGate:
             "mcp__other__todo_add",          # 別人掛的同名工具
             "mcp__telebrain__project_add",   # 不存在的工具，名字裝得像
             "mcp__telebrain__",
+            "mcp__evil__todo_list",
+            "telebrain-unknown: unknown",
             "",
         ],
     )
@@ -364,6 +386,14 @@ class TestGate:
             title = notion_qualified_name(tool)
             assert title in brain_with_notion._allowed_titles
             assert await brain_with_notion._gate(ask(title)) is True
+
+    async def test_啟用時放行_cursor_形態的_notion_title(self, brain_with_notion):
+        assert (
+            await brain_with_notion._gate(
+                ask(f"{NOTION_REPORTER_NAME}-create_task: create_task")
+            )
+            is True
+        )
 
     async def test_啟用時仍擋下_update_task(self, brain_with_notion):
         """白名單外的 notion-reporter 工具（如 update_task）被 _gate 阻擋。"""

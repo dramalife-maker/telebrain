@@ -38,6 +38,21 @@ agent 那端看到的 title 是 `mcp__<MCP_SERVER_NAME>__<工具名稱>`。
 def qualified_name(tool: str) -> str:
     return f"mcp__{MCP_SERVER_NAME}__{tool}"
 
+
+def permission_titles(server: str, tool: str) -> frozenset[str]:
+    """大腦權限白名單用的 MCP tool title 集合。
+
+    Claude Code：`mcp__<server>__<tool>`
+    Cursor：`<server>-<tool>: <tool>`（spike 實測）
+    """
+    return frozenset(
+        {
+            f"mcp__{server}__{tool}",
+            f"{server}-{tool}: {tool}",
+            f"{server}-{tool}",
+        }
+    )
+
 _TODO_STATUSES = ("open", "done", "cancelled")
 
 _SCHEDULE_KINDS = ("static", "agent")
