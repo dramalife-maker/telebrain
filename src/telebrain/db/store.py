@@ -148,6 +148,14 @@ class Store:
         ).fetchone()
         return _run(row) if row else None
 
+    def first_run_id_in_thread(self, thread_id: str) -> int | None:
+        """這個 topic 第一筆 run 的編號，也就是對外顯示用的編號。"""
+        row = self._con.execute(
+            "SELECT min(id) AS first_id FROM runs WHERE message_thread_id = ?",
+            (thread_id,),
+        ).fetchone()
+        return int(row["first_id"]) if row and row["first_id"] is not None else None
+
     def set_session(self, run_id: int, session_id: str) -> None:
         self._con.execute(
             "UPDATE runs SET acp_session_id = ? WHERE id = ?", (session_id, run_id)

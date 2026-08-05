@@ -205,17 +205,51 @@ class UserDataStore:
         payload: dict[str, Any],
         project_id: int | None,
         agent: str | None,
+        message_thread_id: str | None = None,
+        resume_session_id: str | None = None,
     ) -> int:
         cur = self._write(
             "INSERT INTO runs (source, project_id, origin_chat_id, interactive,"
-            " action_type, agent, status, payload)"
-            " VALUES ('chat', ?, ?, 1, ?, ?, 'pending', ?)",
+            " action_type, agent, status, payload, message_thread_id,"
+            " resume_session_id)"
+            " VALUES ('chat', ?, ?, 1, ?, ?, 'pending', ?, ?, ?)",
             (
                 project_id,
                 origin_chat_id,
                 action_type,
                 agent,
                 json.dumps(payload, ensure_ascii=False),
+                message_thread_id,
+                resume_session_id,
             ),
         )
         return int(cur.lastrowid)
+
+    def get_run(self, run_id: int) -> sqlite3.Row | None:
+        return self._row("SELECT * FROM runs WHERE id = ?", (run_id,))
+
+    def latest_run_in_thread(self, thread_id: str) -> sqlite3.Row | None:
+        """topic 最後一筆 run，附上專案名稱供錯誤訊息使用。"""
+        return self._row(
+            "SELECT r.*, p.name AS project_name FROM runs r"
+            " LEFT JOIN projects p ON p.id = r.project_id"
+            " WHERE r.message_thread_id = ? ORDER BY r.id DESC LIMIT 1",
+            (thread_id,),
+        )
+
+    def active_run_in_thread(self, thread_id: str) -> int | None:
+        row = self._row(
+            "SELECT id FROM runs WHERE message_thread_id = ?"
+            " AND status IN ('pending', 'running', 'waiting_input')"
+            " ORDER BY id DESC LIMIT 1",
+            (thread_id,),
+        )
+        return int(row["id"]) if row else None
+
+    def first_run_id_in_thread(self, thread_id: str) -> int | None:
+        """topic 第一筆 run 的編號，也就是對外顯示用的編號。"""
+        row = self._row(
+            "SELECT min(id) AS first_id FROM runs WHERE message_thread_id = ?",
+            (thread_id,),
+        )
+        return int(row["first_id"]) if row and row["first_id"] is not None else None

@@ -316,6 +316,13 @@ BotFather → `/mybots` → 選 bot → Bot Settings → Group Privacy → **Tur
 **跑完之後可以在同一個 topic 裡接著問**，會接回同一條 agent session，它還記得剛剛
 做過什麼。telebrain 重開過也接得回去。topic 不會自動關閉，要不要收起來由你決定。
 
+**在主對話裡追問同一件事也會回到原本那個 topic**，不會另開一個，worker 一樣接著先前
+的脈絡。大腦是靠自己記得上次派工的編號來接的，所以 `session_reset_after_hours` 到了
+或你打過 `/reset` 之後，同一件事會被當成新的來辦、另開一個 topic——這時想接回去就在
+原本的 topic 裡直接問。
+
+同一個 topic 裡不論跑過幾輪，topic 名稱、進度訊息和結果報告上的編號都是第一輪那個。
+
 先前那一輪如果沒能成功啟動（agent 起不來之類），接不回舊 session，這時會在同一個
 topic 開新的一輪並明講「它不記得之前談過什麼」。
 

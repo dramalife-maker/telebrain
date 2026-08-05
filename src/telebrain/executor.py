@@ -120,12 +120,16 @@ class Executor:
         )
         status_id = await self._chat.send(
             self._group_id,
-            f"已交給 {agent_name} · #{run.id}\n{task[:200]}",
+            f"已交給 {agent_name} · "
+            f"#{self._store.first_run_id_in_thread(thread_id) or run.id}\n"
+            f"{task[:200]}",
             thread_id=thread_id,
         )
         self._store.attach_thread(
             run.id, message_thread_id=thread_id, status_message_id=status_id
         )
+        # 對外顯示的編號是 topic 第一筆 run；attach 後新 topic 的最小值就是自己。
+        display_id = self._store.first_run_id_in_thread(thread_id) or run.id
 
         is_self = self._is_self(project)
         # runs 僅來自 chat 派工；interactive=False 時沿用較嚴的 permission 路徑。
@@ -171,7 +175,7 @@ class Executor:
                     self._group_id,
                     status_id,
                     _fit(
-                        f"{_header(run.id, agent_name, reads, bypass=self._bypass)}"
+                        f"{_header(display_id, agent_name, reads, bypass=self._bypass)}"
                         f"\n\n{''.join(transcript)}",
                         3500,
                     ),
@@ -204,7 +208,7 @@ class Executor:
             # ASK 僅來自 CHAT 觸發；排程觸發不會落到這裡。
             chosen = await self._chat.ask(
                 self._group_id,
-                f"#{run.id} 要執行：\n```\n{detail}\n```\n允許嗎？",
+                f"#{display_id} 要執行：\n```\n{detail}\n```\n允許嗎？",
                 [Choice(id="allow", label="允許"), Choice(id="deny", label="拒絕")],
                 thread_id=thread_id,
             )
@@ -243,7 +247,7 @@ class Executor:
             await session.close()
 
         body = "".join(transcript).strip() or "（agent 沒有輸出文字）"
-        report = _compose_report(run.id, status, body, audit)
+        report = _compose_report(display_id, status, body, audit)
         log.info(
             "run #%s 結束：%s stop_reason=%s tokens=%s",
             run.id, status, result.stop_reason, result.total_tokens,

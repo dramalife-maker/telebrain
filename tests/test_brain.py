@@ -46,6 +46,10 @@ class TestBriefing:
         assert "project_propose" in text
         assert "唯讀" in text
 
+    def test_有講清楚同一件事的後續要帶_resume_run(self):
+        text = _briefing(CATALOG)
+        assert "resume_run" in text
+
     def test_未啟用_notion_時不提_notion_reporter(self):
         text = _briefing(CATALOG, notion_enabled=False)
         assert "notion-reporter" not in text

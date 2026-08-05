@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from telebrain.agents.base import Finished, PermissionAsk
+from telebrain.agents.base import Finished, PermissionAsk, TextChunk
 from telebrain.db.store import Store
 from telebrain.executor import _ACTION_BY_KIND, Executor, _compose_report, _fit
 from telebrain.permissions import Action, Context, Decision, Trigger, decide
@@ -200,12 +200,35 @@ class TestStore:
         assert store.claim_next_pending() is None
         store.close()
 
+    def test_topic_第一筆_run_編號(self, tmp_path):
+        from telebrain.db.store import Store
+
+        store = Store(tmp_path / "t.db")
+        first = store.create_run(
+            source="chat",
+            origin_chat_id="-100",
+            action_type="agent",
+            payload={},
+            message_thread_id="t1",
+        )
+        store.create_run(
+            source="chat",
+            origin_chat_id="-100",
+            action_type="agent",
+            payload={},
+            message_thread_id="t1",
+        )
+        assert store.first_run_id_in_thread("t1") == first
+        assert store.first_run_id_in_thread("nope") is None
+        store.close()
+
 
 class FakeChat:
     max_message_length = 4096
 
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self.edits: list[str] = []
         self.ask_calls: list[str] = []
 
     async def send(self, conversation_id, text, **kwargs):
@@ -213,7 +236,7 @@ class FakeChat:
         return "status1"
 
     async def edit(self, conversation_id, message_id, text):
-        pass
+        self.edits.append(text)
 
     async def open_thread(self, conversation_id, title):
         return "thread1"
@@ -225,14 +248,16 @@ class FakeChat:
 
 
 class FakeSession:
-    """`prompt` 時模擬 agent 提出一次權限徵詢，直接呼叫 executor 傳入的 on_permission。"""
+    """`prompt` 時先送一段文字，再模擬一次權限徵詢。"""
 
-    def __init__(self, session_id: str, on_permission) -> None:
+    def __init__(self, session_id: str, on_event, on_permission) -> None:
         self.session_id = session_id
+        self._on_event = on_event
         self._on_permission = on_permission
         self.closed = False
 
     async def prompt(self, text):
+        await self._on_event(TextChunk(text="做事中"))
         allowed = await self._on_permission(
             PermissionAsk(kind="execute", title="跑指令", command="echo hi")
         )
@@ -250,11 +275,13 @@ class FakeBackend:
         self.session: FakeSession | None = None
 
     async def open_session(self, **kwargs):
-        self.session = FakeSession("s1", kwargs["on_permission"])
+        self.session = FakeSession("s1", kwargs["on_event"], kwargs["on_permission"])
         return self.session
 
     async def resume_session(self, session_id, **kwargs):
-        self.session = FakeSession(session_id, kwargs["on_permission"])
+        self.session = FakeSession(
+            session_id, kwargs["on_event"], kwargs["on_permission"]
+        )
         return self.session
 
 
@@ -269,7 +296,7 @@ def store(tmp_path):
     s.close()
 
 
-def _make_run(store) -> int:
+def _make_run(store, *, message_thread_id: str | None = None) -> int:
     project_id = store.find_project("web").id
     return store.create_run(
         source="chat",
@@ -278,7 +305,46 @@ def _make_run(store) -> int:
         payload={"task": "跑個指令"},
         project_id=project_id,
         interactive=True,
+        message_thread_id=message_thread_id,
     )
+
+
+class TestDisplayRunNumber:
+    """對外顯示的編號收斂到 topic 第一筆 run。"""
+
+    async def _execute_next(self, store, chat) -> None:
+        executor = Executor(
+            store=store,
+            chat=chat,
+            backends={"claude-code": FakeBackend()},
+            group_id="-100",
+            self_repo=Path("D:/nonexistent-self-repo"),
+        )
+        run = store.claim_next_pending()
+        await executor._execute(run)
+
+    async def test_第二輪沿用_topic_第一筆的編號(self, store):
+        first = _make_run(store, message_thread_id="thread1")
+        store.claim_next_pending()
+        store.finish_run(first, status="ok", output="done")
+        second = _make_run(store, message_thread_id="thread1")
+        assert second != first
+
+        chat = FakeChat()
+        await self._execute_next(store, chat)
+
+        surfaced = [*chat.sent, *chat.edits, *chat.ask_calls]
+        assert all(f"#{first}" in text for text in surfaced)
+        assert all(f"#{second}" not in text for text in surfaced)
+
+    async def test_新_topic_顯示自己的編號(self, store):
+        run_id = _make_run(store)
+
+        chat = FakeChat()
+        await self._execute_next(store, chat)
+
+        surfaced = [*chat.sent, *chat.edits, *chat.ask_calls]
+        assert all(f"#{run_id}" in text for text in surfaced)
 
 
 class TestBypassExecution:

@@ -162,6 +162,224 @@ class TestDispatch:
         assert "錯誤" in tools.dispatch(task="x", project="web", chat_id=GROUP, mode="yolo")
 
 
+class TestUserDataRuns:
+    """派工交接點：runs 的寫入與 topic 查詢。"""
+
+    def _run(self, store, **overrides) -> int:
+        kwargs = dict(
+            origin_chat_id=GROUP,
+            action_type="agent",
+            payload={"task": "x"},
+            project_id=1,
+            agent="claude-code",
+        )
+        kwargs.update(overrides)
+        return store.create_run(**kwargs)
+
+    def test_帶入_topic_與_session_時如實寫入(self, store):
+        run_id = self._run(store, message_thread_id="t1", resume_session_id="s1")
+        row = store._con.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        assert row["message_thread_id"] == "t1"
+        assert row["resume_session_id"] == "s1"
+
+    def test_不帶_topic_與_session_時兩欄為空(self, store):
+        run_id = self._run(store)
+        row = store._con.execute("SELECT * FROM runs WHERE id = ?", (run_id,)).fetchone()
+        assert row["message_thread_id"] is None
+        assert row["resume_session_id"] is None
+
+    def test_topic_查詢在同一_topic_多筆_run_上的回傳值(self, store):
+        first = self._run(store, message_thread_id="t1")
+        store._con.execute(
+            "UPDATE runs SET status = 'ok', acp_session_id = 's1' WHERE id = ?",
+            (first,),
+        )
+        middle = self._run(store, message_thread_id="t1")
+        store._con.execute(
+            "UPDATE runs SET status = 'ok', acp_session_id = 's2' WHERE id = ?",
+            (middle,),
+        )
+        last = self._run(store, message_thread_id="t1")
+        store._con.execute("UPDATE runs SET status = 'running' WHERE id = ?", (last,))
+        # 另一個 topic 不該被算進來。
+        self._run(store, message_thread_id="t2")
+
+        assert store.get_run(middle)["id"] == middle
+        latest = store.latest_run_in_thread("t1")
+        assert latest["id"] == last
+        assert latest["project_name"] == "web"
+        assert store.active_run_in_thread("t1") == last
+        assert store.first_run_id_in_thread("t1") == first
+
+    def test_topic_沒有_run_時查詢回_None(self, store):
+        assert store.get_run(999) is None
+        assert store.latest_run_in_thread("nope") is None
+        assert store.active_run_in_thread("nope") is None
+        assert store.first_run_id_in_thread("nope") is None
+
+
+class TestDispatchResume:
+    """resume_run：接回既有 topic 與 session。"""
+
+    def _previous(
+        self,
+        store,
+        *,
+        thread="t1",
+        project_id=1,
+        agent="claude-code",
+        session="s1",
+        status="ok",
+        action_type="agent",
+    ) -> int:
+        run_id = store.create_run(
+            origin_chat_id=GROUP,
+            action_type=action_type,
+            payload={"task": "前一輪"},
+            project_id=project_id,
+            agent=agent,
+            message_thread_id=thread,
+        )
+        store._con.execute(
+            "UPDATE runs SET status = ?, acp_session_id = ? WHERE id = ?",
+            (status, session, run_id),
+        )
+        return run_id
+
+    def _created(self, store, after: int):
+        return store._con.execute(
+            "SELECT * FROM runs WHERE id > ? ORDER BY id DESC LIMIT 1", (after,)
+        ).fetchone()
+
+    def test_接續時建出的_run_帶原_topic_與_session(self, tools, store):
+        previous = self._previous(store)
+        out = tools.dispatch(
+            task="繼續看 login", project="web", chat_id=GROUP, resume_run=previous
+        )
+        assert "錯誤" not in out
+        row = self._created(store, previous)
+        assert row["message_thread_id"] == "t1"
+        assert row["resume_session_id"] == "s1"
+        assert row["status"] == "pending"
+
+    def test_不帶_resume_run_時不接_topic(self, tools, store):
+        previous = self._previous(store)
+        tools.dispatch(task="另一件事", project="web", chat_id=GROUP)
+        row = self._created(store, previous)
+        assert row["message_thread_id"] is None
+        assert row["resume_session_id"] is None
+
+    def _at(self, store, run_id: int, *, session: str | None, thread="t1") -> None:
+        """指定編號插入一筆已結束的 run，對齊 spec 例子的編號。"""
+        store._con.execute(
+            "INSERT INTO runs (id, source, project_id, origin_chat_id, action_type,"
+            " payload, status, agent, acp_session_id, message_thread_id)"
+            " VALUES (?, 'chat', 1, ?, 'agent', '{}', 'ok', 'claude-code', ?, ?)",
+            (run_id, GROUP, session, thread),
+        )
+
+    def test_帶_topic_內任一編號都接到最後一筆的_session(self, tools, store):
+        self._at(store, 7, session="s1")
+        self._at(store, 9, session="s2")
+        self._at(store, 12, session="s3")
+
+        tools.dispatch(task="接舊編號", project="web", chat_id=GROUP, resume_run=7)
+        by_old = self._created(store, 12)
+        assert by_old["resume_session_id"] == "s3"
+        assert by_old["message_thread_id"] == "t1"
+        store._con.execute("UPDATE runs SET status = 'ok' WHERE id = ?", (by_old["id"],))
+
+        tools.dispatch(task="接最後一筆", project="web", chat_id=GROUP, resume_run=12)
+        by_latest = self._created(store, by_old["id"])
+        assert by_latest["resume_session_id"] == "s3"
+        assert by_latest["message_thread_id"] == "t1"
+
+    def test_接續後的回覆用_topic_第一筆的編號(self, tools, store):
+        self._at(store, 7, session="s1")
+        self._at(store, 9, session="s2")
+        out = tools.dispatch(task="接續", project="web", chat_id=GROUP, resume_run=9)
+        assert "#7" in out
+        assert "#9" not in out
+
+    def test_最後一筆沒有_session_時照樣接_topic(self, tools, store):
+        previous = self._previous(store, session=None)
+        out = tools.dispatch(
+            task="再試一次", project="web", chat_id=GROUP, resume_run=previous
+        )
+        assert "錯誤" not in out
+        row = self._created(store, previous)
+        assert row["message_thread_id"] == "t1"
+        assert row["resume_session_id"] is None
+
+    def test_agent_衝突時沿用_topic_現有的_agent(self, tools, store):
+        previous = self._previous(store, agent="claude-code")
+        out = tools.dispatch(
+            task="繼續",
+            project="web",
+            chat_id=GROUP,
+            agent="gemini",
+            resume_run=previous,
+        )
+        assert "錯誤" not in out
+        assert self._created(store, previous)["agent"] == "claude-code"
+
+    def test_接續時無效的_agent_參數被忽略(self, tools, store):
+        previous = self._previous(store, agent="claude-code")
+        out = tools.dispatch(
+            task="繼續",
+            project="web",
+            chat_id=GROUP,
+            agent="no-such-agent",
+            resume_run=previous,
+        )
+        assert "錯誤" not in out
+        assert self._created(store, previous)["agent"] == "claude-code"
+
+    def test_mode_以本次呼叫為準(self, tools, store):
+        previous = self._previous(store, action_type="agent")
+        tools.dispatch(
+            task="只看不動",
+            project="web",
+            chat_id=GROUP,
+            mode="investigate",
+            resume_run=previous,
+        )
+        assert self._created(store, previous)["action_type"] == "investigate"
+
+    def _count(self, store) -> int:
+        return store._con.execute("SELECT count(*) c FROM runs").fetchone()["c"]
+
+    def test_找不到的_resume_run_被擋下(self, tools, store):
+        out = tools.dispatch(task="x", project="web", chat_id=GROUP, resume_run=999)
+        assert "錯誤" in out and "999" in out
+        assert self._count(store) == 0
+
+    def test_沒有_topic_的_run_不能接續(self, tools, store):
+        previous = store.create_run(
+            origin_chat_id=GROUP,
+            action_type="agent",
+            payload={},
+            project_id=1,
+            agent="claude-code",
+        )
+        out = tools.dispatch(task="x", project="web", chat_id=GROUP, resume_run=previous)
+        assert "錯誤" in out and "topic" in out
+        assert self._count(store) == 1
+
+    def test_專案不符被擋下(self, tools, store):
+        previous = self._previous(store, project_id=1)
+        out = tools.dispatch(task="x", project="docs", chat_id=GROUP, resume_run=previous)
+        assert "錯誤" in out and "web" in out
+        assert self._count(store) == 1
+
+    @pytest.mark.parametrize("status", ["pending", "running", "waiting_input"])
+    def test_topic_還有未結束的_run_時被擋下(self, tools, store, status):
+        previous = self._previous(store, status=status)
+        out = tools.dispatch(task="x", project="web", chat_id=GROUP, resume_run=previous)
+        assert "錯誤" in out and "還在跑" in out
+        assert self._count(store) == 1
+
+
 class TestSchedule:
     def test_static_排程算得出下次時間(self, tools, store):
         out = tools.schedule_add(

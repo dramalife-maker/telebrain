@@ -449,24 +449,29 @@ class Tools:
         chat_id: str,
         agent: str | None = None,
         mode: str = "do",
+        resume_run: int | None = None,
     ) -> str:
         """把一件要動到專案的工作派給 agent。
 
         你自己不讀檔、不改檔、不跑指令——那些都要走這裡。
 
-        這個工具馬上就回，不會等 agent 做完。工作會在群組裡開一個新的 topic，
-        進度和結果由系統直接送到那裡，不需要你追蹤或回報。你只要告訴使用者派出去了。
+        這個工具馬上就回，不會等 agent 做完。預設會在群組裡開一個新的 topic；
+        延續既有工作時帶上 `resume_run` 則回到原本的 topic，agent 也接著先前的
+        脈絡做。換一件事就不要帶。進度和結果由系統直接送到那個 topic，不需要你
+        追蹤或回報。你只要告訴使用者派出去了。
 
         任務描述要寫得夠完整讓 agent 自己能動手：它看不到你們的對話，
-        只看得到你寫的這段字。
+        只看得到你寫的這段字。接續時同理，要重述這一輪要做什麼。
 
         Args:
             task: 要做什麼。寫清楚，這是 agent 唯一的輸入。
             project: 用 project_list 查得到的專案名稱。
             chat_id: 結果要回報到哪個 chat；原樣帶入使用者訊息前綴裡的
                 `chat_id`（`[chat_id=... thread=...]`），不要自己編。
-            agent: 指定 agent，省略就用預設的。
+            agent: 指定 agent，省略就用預設的。接續時此參數無效，一律沿用原 topic。
             mode: 'do' 實際動手（預設）；'investigate' 只調查跟規劃，完全不執行工具。
+            resume_run: 只在這次要做的是某件既有工作的延續時才帶，值是那件工作先前
+                dispatch 回報的 run 編號。專案要跟那件工作相同，前一輪也要已經回報完。
         """
         task = task.strip()
         chat_id = chat_id.strip()
@@ -482,7 +487,16 @@ class Tools:
         resolved = self._resolve_project(project)
         if isinstance(resolved, str):
             return resolved
-        if error := self._check_agent(agent):
+
+        thread_id: str | None = None
+        resume_session_id: str | None = None
+        if resume_run is not None:
+            # 接續時 agent 一律取自 topic，不檢查也不採用呼叫端的 agent。
+            outcome = self._resolve_continuation(resume_run, int(resolved["id"]))
+            if isinstance(outcome, str):
+                return outcome
+            thread_id, resume_session_id, agent = outcome
+        elif error := self._check_agent(agent):
             return error
 
         run_id = self._store.create_run(
@@ -491,11 +505,19 @@ class Tools:
             payload={"task": task},
             project_id=int(resolved["id"]),
             agent=agent,
+            message_thread_id=thread_id,
+            resume_session_id=resume_session_id,
         )
         note = "（只調查不動手）" if mode == "investigate" else ""
         if not resolved["writable"]:
             note += "（這個專案是唯讀的，它不能改檔也不能跑指令）"
-        return f"已派工，run #{run_id} → {resolved['name']}{note}"
+        # 回報的編號與 topic 裡顯示的一致：接續時是該 topic 第一筆。
+        display_id = (
+            self._store.first_run_id_in_thread(thread_id) or run_id
+            if thread_id
+            else run_id
+        )
+        return f"已派工，run #{display_id} → {resolved['name']}{note}"
 
     # ------------------------------------------------------------------
 
@@ -513,6 +535,34 @@ class Tools:
         if agent is None or agent in self._agents:
             return None
         return f"錯誤：沒有 {agent!r} 這個 agent。可用的是：{self._agents}"
+
+    def _resolve_continuation(
+        self, resume_run: int, project_id: int
+    ) -> tuple[str, str | None, str | None] | str:
+        """回 (topic, 可接回的 session, 要用的 agent) 或一段給大腦看的錯誤訊息。
+
+        `resume_run` 只用來定位 topic，要繼承的東西都取自該 topic 最後一筆 run。
+        """
+        referenced = self._store.get_run(resume_run)
+        if referenced is None:
+            return f"錯誤：找不到 run #{resume_run}，沒有這個編號的工作可以接續。"
+        thread_id = referenced["message_thread_id"]
+        if not thread_id:
+            return f"錯誤：run #{resume_run} 沒有對應的 topic，不能接續。"
+
+        latest = self._store.latest_run_in_thread(thread_id)
+        if latest["project_id"] != project_id:
+            return (
+                f"錯誤：run #{resume_run} 的 topic 屬於專案"
+                f" {latest['project_name']!r}，不能用別的專案接續。"
+            )
+        if (busy := self._store.active_run_in_thread(thread_id)) is not None:
+            return f"錯誤：run #{busy} 還在跑，等它回報完再接續。"
+        return (
+            str(thread_id),
+            latest["acp_session_id"] or latest["resume_session_id"],
+            latest["agent"],
+        )
 
 
 def _todo_line(row: sqlite3.Row) -> str:
