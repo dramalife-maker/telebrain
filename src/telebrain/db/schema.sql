@@ -46,7 +46,7 @@ CREATE TABLE IF NOT EXISTS project_proposals (
 CREATE INDEX IF NOT EXISTS idx_proposals_pending
     ON project_proposals (id) WHERE status = 'pending';
 
-CREATE TABLE schedules (
+CREATE TABLE IF NOT EXISTS schedules (
     id                INTEGER PRIMARY KEY,
     title             TEXT    NOT NULL,
     kind              TEXT    NOT NULL CHECK (kind IN ('static', 'agent')),
