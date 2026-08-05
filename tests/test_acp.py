@@ -3,14 +3,18 @@
 含設定套用驗證與 option 選取。
 """
 
+import logging
 from types import SimpleNamespace
 
 import pytest
 
+from acp.connection import StreamDirection, StreamEvent
 from telebrain.agents.acp import (
+    RAW_LOG_TRUNCATE,
     _AcpClient,
     _ignore_event,
     _pick_option,
+    _RawLogger,
     _resolve_command,
     _set_and_verify,
 )
@@ -59,6 +63,71 @@ class TestSetAndVerify:
         assert "extended thinking" not in str(exc.value)
 
 
+class TestRawLogger:
+    """跟 agent process 之間的原始 JSON-RPC 往返記到 DEBUG log。"""
+
+    def test_未開_debug_時不記錄(self, caplog):
+        with caplog.at_level(logging.INFO, logger="telebrain.agents.acp"):
+            _RawLogger("cursor")(
+                StreamEvent(StreamDirection.INCOMING, {"method": "session/update"})
+            )
+        assert caplog.text == ""
+
+    def test_收到方向標成收到(self, caplog):
+        with caplog.at_level(logging.DEBUG, logger="telebrain.agents.acp"):
+            _RawLogger("cursor")(
+                StreamEvent(StreamDirection.INCOMING, {"method": "session/update"})
+            )
+        assert "收到第 1 則" in caplog.text
+        assert "[cursor]" in caplog.text
+
+    def test_送出方向標成送出(self, caplog):
+        with caplog.at_level(logging.DEBUG, logger="telebrain.agents.acp"):
+            _RawLogger("cursor")(
+                StreamEvent(StreamDirection.OUTGOING, {"method": "session/prompt"})
+            )
+        assert "送出第 1 則" in caplog.text
+
+    def test_序號依呼叫次數遞增(self, caplog):
+        logger = _RawLogger("cursor")
+        with caplog.at_level(logging.DEBUG, logger="telebrain.agents.acp"):
+            logger(StreamEvent(StreamDirection.INCOMING, {"method": "a"}))
+            logger(StreamEvent(StreamDirection.INCOMING, {"method": "b"}))
+        assert "第 1 則" in caplog.text
+        assert "第 2 則" in caplog.text
+
+    def test_過長內容會截斷(self, caplog):
+        huge = {"method": "x", "params": {"blob": "a" * (RAW_LOG_TRUNCATE * 2)}}
+        with caplog.at_level(logging.DEBUG, logger="telebrain.agents.acp"):
+            _RawLogger("cursor")(StreamEvent(StreamDirection.INCOMING, huge))
+        assert "truncated" in caplog.text
+        # 截斷後單行長度仍遠短於原始 blob。
+        line = next(line for line in caplog.text.splitlines() if "第 1 則" in line)
+        assert len(line) < RAW_LOG_TRUNCATE * 2
+
+    def test_session_update_摘要含_kind_與_status(self, caplog):
+        message = {
+            "method": "session/update",
+            "params": {
+                "sessionId": "sess-abc",
+                "update": {"sessionUpdate": "tool_call", "status": "in_progress"},
+            },
+        }
+        with caplog.at_level(logging.DEBUG, logger="telebrain.agents.acp"):
+            _RawLogger("cursor")(StreamEvent(StreamDirection.INCOMING, message))
+        assert "session_id=sess-abc" in caplog.text
+        assert "sessionUpdate=tool_call" in caplog.text
+        assert "status=in_progress" in caplog.text
+
+    def test_沒有_method_的訊息不記摘要(self, caplog):
+        """例如純 JSON-RPC response，只有原始行沒有摘要行。"""
+        with caplog.at_level(logging.DEBUG, logger="telebrain.agents.acp"):
+            _RawLogger("cursor")(
+                StreamEvent(StreamDirection.INCOMING, {"id": 1, "result": {}})
+            )
+        assert "method=" not in caplog.text
+
+
 class FakeConn:
     def __init__(self) -> None:
         self.calls: list[tuple] = []
@@ -105,8 +174,9 @@ def conn(monkeypatch):
     fake.spawn_args = ()
 
     @contextlib.asynccontextmanager
-    async def fake_spawn(client, command, *args):
+    async def fake_spawn(client, command, *args, **kwargs):
         fake.spawn_args = args
+        fake.spawn_kwargs = kwargs
         yield fake, None
 
     monkeypatch.setattr(acp, "spawn_agent_process", fake_spawn)
@@ -185,7 +255,7 @@ class TestSessionSetup:
         from telebrain.agents import acp
 
         @contextlib.asynccontextmanager
-        async def fake_spawn(client, command, *args):
+        async def fake_spawn(client, command, *args, **kwargs):
             client_ref.append(client)
             yield conn, None
 

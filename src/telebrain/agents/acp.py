@@ -15,11 +15,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
+import logging
 import platform
 import shutil
 from typing import Any, Sequence
 
 from acp import PROTOCOL_VERSION, spawn_agent_process, text_block
+from acp.connection import StreamDirection, StreamEvent
 from acp.schema import (
     ClientCapabilities,
     FileSystemCapabilities,
@@ -42,6 +45,57 @@ from .profiles import CLAUDE_CODE, AgentProfile
 IS_WINDOWS = platform.system() == "Windows"
 
 DEFAULT_PROMPT_TIMEOUT = 1800.0
+
+log = logging.getLogger(__name__)
+
+RAW_LOG_TRUNCATE = 800
+"""單則原始 JSON-RPC 訊息在 DEBUG log 裡最多印出的字元數。"""
+
+
+class _RawLogger:
+    """把跟 agent process 之間的原始 JSON-RPC 往返記到 DEBUG log；除錯用。
+
+    只在 verbose（DEBUG）時才組字串，避免正常執行時的序列化開銷。
+    """
+
+    def __init__(self, label: str) -> None:
+        self._label = label
+        self._seq = 0
+
+    def __call__(self, event: StreamEvent) -> None:
+        if not log.isEnabledFor(logging.DEBUG):
+            return
+        self._seq += 1
+        direction = "收到" if event.direction is StreamDirection.INCOMING else "送出"
+        raw = json.dumps(event.message, ensure_ascii=False)
+        truncated = (
+            raw if len(raw) <= RAW_LOG_TRUNCATE
+            else raw[:RAW_LOG_TRUNCATE] + f"…(truncated，原長 {len(raw)})"
+        )
+        log.debug(
+            "[%s] %s第 %d 則: %s", self._label, direction, self._seq, truncated
+        )
+        self._log_summary(event.message)
+
+    def _log_summary(self, message: dict[str, Any]) -> None:
+        method = message.get("method")
+        if not method:
+            return
+        log.debug("[%s] method=%s", self._label, method)
+        params = message.get("params")
+        if not isinstance(params, dict):
+            return
+        session_id = params.get("sessionId")
+        if session_id:
+            log.debug("[%s]   └─ session_id=%s", self._label, session_id)
+        update = params.get("update")
+        if isinstance(update, dict):
+            kind = update.get("sessionUpdate")
+            status = update.get("status")
+            if kind:
+                log.debug(
+                    "[%s]   └─ sessionUpdate=%s status=%s", self._label, kind, status
+                )
 
 # vendor extension method（Cursor 等）的 blocking outcome；未列出的一律 cancelled。
 _EXTENSION_OUTCOMES = {
@@ -233,7 +287,12 @@ class AcpBackend:
         )
         try:
             conn, _proc = await stack.enter_async_context(
-                spawn_agent_process(client, self._command, *spawn_args)
+                spawn_agent_process(
+                    client,
+                    self._command,
+                    *spawn_args,
+                    observers=[_RawLogger(self._profile.name)],
+                )
             )
 
             await conn.initialize(
