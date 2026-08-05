@@ -2,8 +2,6 @@
 --
 -- 兩個 writer（D15）：MCP server 寫 todos / schedules / projects，
 -- telebrain 寫 runs / audit_log 與 schedules.next_run。所以要 WAL。
---
--- schedules 為 drop & recreate：既有排程列會清空。
 
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -47,10 +45,6 @@ CREATE TABLE IF NOT EXISTS project_proposals (
 
 CREATE INDEX IF NOT EXISTS idx_proposals_pending
     ON project_proposals (id) WHERE status = 'pending';
-
--- DROP 期間暫時關閉 FK：既有 runs.schedule_id 仍參考舊表。
-PRAGMA foreign_keys = OFF;
-DROP TABLE IF EXISTS schedules;
 
 CREATE TABLE schedules (
     id                INTEGER PRIMARY KEY,
