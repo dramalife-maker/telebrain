@@ -17,10 +17,10 @@ MAX_TASK_LENGTH = 4000
 MCP_SERVER_NAME = "telebrain"
 
 TOOL_NAMES = (
-    "todo_add",
-    "todo_list",
-    "todo_complete",
-    "todo_cancel",
+    "mytodo_add",
+    "mytodo_list",
+    "mytodo_complete",
+    "mytodo_cancel",
     "schedule_add",
     "schedule_list",
     "schedule_edit",
@@ -31,7 +31,7 @@ TOOL_NAMES = (
 )
 """唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 
-agent 那端看到的 title 是 `mcp__<MCP_SERVER_NAME>__<工具名稱>`。
+agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
 """
 
 
@@ -44,12 +44,16 @@ def permission_titles(server: str, tool: str) -> frozenset[str]:
 
     Claude Code：`mcp__<server>__<tool>`
     Cursor：`<server>-<tool>: <tool>`（spike 實測）
+    Kiro：`Running: @<server>/<tool>`（spike 實測；亦含 `@<server>/<tool>`、bare `<tool>`）
     """
     return frozenset(
         {
             f"mcp__{server}__{tool}",
             f"{server}-{tool}: {tool}",
             f"{server}-{tool}",
+            f"Running: @{server}/{tool}",
+            f"@{server}/{tool}",
+            tool,
         }
     )
 
@@ -77,7 +81,7 @@ class Tools:
     # todos
     # ------------------------------------------------------------------
 
-    def todo_add(self, content: str, due_at: str | None = None) -> str:
+    def mytodo_add(self, content: str, due_at: str | None = None) -> str:
         """新增一件待辦。
 
         只是記下來，不會自動提醒。要在特定時間收到通知或觸發工作，
@@ -93,7 +97,7 @@ class Tools:
         todo_id = self._store.add_todo(content, due_at or None)
         return f"已新增待辦 #{todo_id}：{content}"
 
-    def todo_list(self, status: str = "open") -> str:
+    def mytodo_list(self, status: str = "open") -> str:
         """列出待辦。
 
         Args:
@@ -106,19 +110,19 @@ class Tools:
             return "沒有符合的待辦。"
         return "\n".join(_todo_line(r) for r in rows)
 
-    def todo_complete(self, todo_id: int) -> str:
+    def mytodo_complete(self, todo_id: int) -> str:
         """把待辦標記成完成。
 
         Args:
-            todo_id: todo_list 裡看到的編號。
+            todo_id: mytodo_list 裡看到的編號。
         """
         return self._set_todo(todo_id, "done", "完成")
 
-    def todo_cancel(self, todo_id: int) -> str:
+    def mytodo_cancel(self, todo_id: int) -> str:
         """取消待辦（不做了，跟完成不一樣）。
 
         Args:
-            todo_id: todo_list 裡看到的編號。
+            todo_id: mytodo_list 裡看到的編號。
         """
         return self._set_todo(todo_id, "cancelled", "取消")
 

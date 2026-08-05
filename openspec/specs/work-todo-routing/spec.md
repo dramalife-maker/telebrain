@@ -15,7 +15,7 @@ When the brain determines a user request describes a work or company matter (e.g
 - **WHEN** the user sends a message describing a work-related task (e.g. "明天要跟客戶開會，幫我記一下")
 - **AND** `notion-reporter` is enabled
 - **THEN** the brain SHALL call `notion-reporter`'s `create_task` tool with the task content
-- **THEN** the brain SHALL NOT call `todo_add` for the same content
+- **THEN** the brain SHALL NOT call `mytodo_add` for the same content
 
 
 <!-- @trace
@@ -36,12 +36,12 @@ tests:
 ---
 ### Requirement: Personal reminders are routed to the local todo tool
 
-When the brain determines a user request describes a personal, non-work matter, the brain SHALL call the existing `todo_add` tool to write it into the local `todos` table.
+When the brain determines a user request describes a personal, non-work matter, the brain SHALL call the existing `mytodo_add` tool to write it into the local `todos` table.
 
 #### Scenario: User states a personal reminder
 
 - **WHEN** the user sends a message describing a personal reminder (e.g. "幫我記一下要買牛奶")
-- **THEN** the brain SHALL call `todo_add` with the reminder content
+- **THEN** the brain SHALL call `mytodo_add` with the reminder content
 - **THEN** the brain SHALL NOT call `notion-reporter`'s `create_task` for the same content
 
 
@@ -63,13 +63,13 @@ tests:
 ---
 ### Requirement: Ambiguous classification is resolved by asking the user
 
-When the brain cannot confidently classify a request as work or personal, the brain SHALL ask the user for clarification before calling either `create_task` or `todo_add`.
+When the brain cannot confidently classify a request as work or personal, the brain SHALL ask the user for clarification before calling either `create_task` or `mytodo_add`.
 
 #### Scenario: Ambiguous request
 
 - **WHEN** the user sends a message whose work/personal category is not clear from context
 - **THEN** the brain SHALL ask the user which list to record it in
-- **THEN** the brain SHALL NOT guess by calling `create_task` or `todo_add` before receiving clarification
+- **THEN** the brain SHALL NOT guess by calling `create_task` or `mytodo_add` before receiving clarification
 
 
 <!-- @trace
@@ -97,7 +97,7 @@ The system SHALL resolve `notion-reporter` credentials in this order and SHALL e
 
 Claude JSON path candidates SHALL be tried in order, using the first existing readable file: `(CLAUDE_CONFIG_DIR)/.claude.json` when `CLAUDE_CONFIG_DIR` is set; parent-of-`CLAUDE_CONFIG_DIR` `/.claude.json` when `CLAUDE_CONFIG_DIR` is set and its final path segment is `.claude`; then the user home `/.claude.json`.
 
-When no complete credentials resolve, the system SHALL behave as before this change: only the local `todo_add` tool is available for reminders, and the brain SHALL NOT reference `notion-reporter` in its briefing or tool whitelist. Resolution failure (missing file, invalid JSON, wrong transport, missing Authorization) SHALL NOT raise a configuration error that blocks startup.
+When no complete credentials resolve, the system SHALL behave as before this change: only the local `mytodo_add` tool is available for reminders, and the brain SHALL NOT reference `notion-reporter` in its briefing or tool whitelist. Resolution failure (missing file, invalid JSON, wrong transport, missing Authorization) SHALL NOT raise a configuration error that blocks startup.
 
 #### Scenario: Credentials from Claude Code user MCP
 

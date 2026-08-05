@@ -74,23 +74,29 @@ tests:
 ---
 ### Requirement: Documentation states Kiro worker prerequisites and limits
 
-`config.example.yaml` and README SHALL document how to enable the Kiro worker, that the operator must install `kiro-cli` and run `kiro-cli login` beforehand, and that brain remains on a non-Kiro agent in this change.
+`config.example.yaml` and README SHALL document how to enable the Kiro worker, that the operator must install `kiro-cli` and run `kiro-cli login` beforehand. Documentation that mentions brain composition SHALL allow Kiro as `brain.agent` and SHALL NOT claim that brain must remain on a non-Kiro agent.
 
 #### Scenario: Example config shows kiro agent
 
 - **WHEN** an operator reads `config.example.yaml`
-- **THEN** they find a `kiro` agent example (commented or live) with `command: kiro-cli` and `args` containing `acp`
+- **THEN** they find a `kiro` agent example (commented or live) with `command` naming the Kiro CLI and `args` containing `acp`
 
 <!-- @trace
-source: add-kiro-acp-worker
-updated: 2026-08-04
+source: enable-kiro-brain
+updated: 2026-08-05
 code:
+  - AGENTS.md
   - config.example.yaml
-  - src/telebrain/config.py
+  - src/telebrain/agents/acp.py
+  - src/telebrain/mcp/tools.py
+  - scripts/spike_cursor_brain.py
+  - src/telebrain/brain.py
   - README.md
-  - src/telebrain/agents/profiles.py
+  - src/telebrain/db/schema.sql
+  - scripts/spike_kiro_brain.py
 tests:
+  - tests/test_mcp_tools.py
+  - tests/test_acp.py
   - tests/test_config.py
-  - tests/test_main.py
-  - tests/test_profiles.py
+  - tests/test_brain.py
 -->

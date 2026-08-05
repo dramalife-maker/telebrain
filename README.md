@@ -168,9 +168,10 @@ brain:
   agent: cursor
 ```
 
-### 加 Kiro CLI 當 worker
+### 加 Kiro CLI 當 worker／大腦
 
-前置：本機裝好 `kiro-cli` 並跑過一次 `kiro-cli login`。
+前置：本機裝好 `kiro-cli` 並跑過一次 `kiro-cli login`。Windows 可寫 `kiro-cli`
+（telebrain 會在 PATH 找到 `.exe` 時使用），或直接寫 `kiro-cli.exe`。
 
 ```yaml
 agents:
@@ -187,11 +188,14 @@ agents:
     enabled: true
 ```
 
-已知限制：
+要把大腦也換成 Kiro：在上面啟用 `kiro` agent 後，把 `brain.agent` 設成 `kiro`
+（或你的 catalog key）。大腦會注入 telebrain MCP（個人待辦工具名為 `mytodo_*`）；
+前置同樣是本機已 `kiro-cli login`。
 
-- 本階段 `brain.agent` 不支援設成 `kiro`——大腦需要的 MCP 整合還沒針對 Kiro 驗證，
-  這個 change 只把 Kiro 開放給**派工**用的 worker。
-
+```yaml
+brain:
+  agent: kiro
+```
 ⚠️ `brain.effort` 只有支援 extended thinking 的 model 吃得下。搭 `haiku` 會讓 agent
 回 Internal error 而啟動失敗——要用 effort 就把 `model` 換成 `sonnet` 以上。
 
@@ -341,7 +345,7 @@ topic 開新的一輪並明講「它不記得之前談過什麼」。
 `/bypass on` 前想清楚；開啟期間每個 run 的狀態列會標 `⚠️ Bypass ·` 提醒你，最終報告
 裡因為 bypass 而自動放行的動作會標成 `[Bypass 允許]`，方便事後回頭檢查做了什麼。
 
-大腦本身平常只能呼叫白名單裡的幾個 MCP 工具（`todo_add`、`project_propose`、
+大腦本身平常只能呼叫白名單裡的幾個 MCP 工具（`mytodo_add`、`project_propose`、
 `dispatch` 等），不讀檔、不改檔、不跑指令，硬試會被拒絕。`/bypass on` 開著時例外：
 大腦背後的 agent 自帶的讀檔/改檔/跑指令工具會直接放行，等於它不用先派工給
 worker，就能自己直接動手——這一條不分專案、不看 `writable`，`/bypass` 開著就是

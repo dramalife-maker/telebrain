@@ -52,11 +52,13 @@ class TestBriefing:
         assert "create_task" not in text
 
     def test_啟用_notion_時有分流準則(self):
-        """工作→create_task、個人→todo_add、不確定先問。"""
+        """工作→create_task、個人→mytodo_add、不確定先問。"""
         text = _briefing(CATALOG, notion_enabled=True)
         assert "notion-reporter" in text
         assert "create_task" in text
-        assert "todo_add" in text
+        assert "mytodo_add" in text
+        assert "既有 todo_add" not in text
+        assert "呼叫 todo_add" not in text
         assert "客戶" in text or "會議" in text
         assert "問" in text
 
@@ -324,16 +326,20 @@ class TestStart:
 class TestPermissionTitles:
     """MCP tool title 由 (server, tool) 展開成多種 agent 回報形態。"""
 
-    def test_todo_list_含_claude_與_cursor_兩種形態(self):
-        titles = permission_titles(MCP_SERVER_NAME, "todo_list")
-        assert "mcp__telebrain__todo_list" in titles
-        assert "telebrain-todo_list: todo_list" in titles
-        assert "telebrain-todo_list" in titles
+    def test_project_list_含_claude_cursor_與_kiro_形態(self):
+        titles = permission_titles(MCP_SERVER_NAME, "project_list")
+        assert "mcp__telebrain__project_list" in titles
+        assert "telebrain-project_list: project_list" in titles
+        assert "telebrain-project_list" in titles
+        assert "Running: @telebrain/project_list" in titles
+        assert "@telebrain/project_list" in titles
+        assert "project_list" in titles
 
     def test_無關字串不在集合內(self):
-        titles = permission_titles(MCP_SERVER_NAME, "todo_list")
-        assert "mcp__evil__todo_list" not in titles
+        titles = permission_titles(MCP_SERVER_NAME, "project_list")
+        assert "mcp__evil__project_list" not in titles
         assert "telebrain-unknown: unknown" not in titles
+        assert "Running: @telebrain/unknown" not in titles
         assert "Bash" not in titles
 
 
@@ -342,22 +348,38 @@ class TestGate:
 
     async def test_放行自己的_mcp_工具(self, brain):
         """白名單內工具回 True。"""
-        for tool in ("todo_add", "project_list", "dispatch"):
+        for tool in ("mytodo_add", "project_list", "dispatch"):
             assert await brain._gate(ask(qualified_name(tool))) is True
 
     async def test_放行_cursor_形態的_telebrain_title(self, brain):
-        assert await brain._gate(ask("telebrain-todo_list: todo_list")) is True
+        assert await brain._gate(ask("telebrain-mytodo_list: mytodo_list")) is True
         assert await brain._gate(ask("telebrain-dispatch: dispatch")) is True
+
+    @pytest.mark.parametrize(
+        "kind,title,allowed",
+        [
+            ("", "Running: @telebrain/project_list", True),
+            ("other", "Running: @telebrain/project_list", True),
+            ("other", "mcp__telebrain__project_list", True),
+            ("other", "telebrain-project_list: project_list", True),
+            ("other", "Running: @telebrain/mytodo_list", True),
+            ("other", "mcp__evil__project_list", False),
+            ("", "Running: @telebrain/unknown", False),
+        ],
+    )
+    async def test_kiro_形態與空_kind_依白名單決策(self, brain, kind, title, allowed):
+        """title 命中白名單即放行，不強制 kind == other。"""
+        assert await brain._gate(ask(title, kind=kind)) is allowed
 
     @pytest.mark.parametrize(
         "title",
         [
             "Bash",
             "Read",
-            "mcp__other__todo_add",          # 別人掛的同名工具
+            "mcp__other__mytodo_add",          # 別人掛的同名工具
             "mcp__telebrain__project_add",   # 不存在的工具，名字裝得像
             "mcp__telebrain__",
-            "mcp__evil__todo_list",
+            "mcp__evil__mytodo_list",
             "telebrain-unknown: unknown",
             "",
         ],
@@ -373,7 +395,7 @@ class TestGate:
         assert any("rm -rf /" in r["content"] for r in rows)
 
     async def test_放行的不會被記成越權(self, brain):
-        await brain._gate(ask(qualified_name("todo_add")))
+        await brain._gate(ask(qualified_name("mytodo_add")))
         assert brain._store.recent_audit_log() == []
 
     async def test_未啟用時白名單不含_notion_工具(self, brain):
@@ -436,7 +458,7 @@ class TestGateBypass:
 
     async def test_bypass_開啟時白名單內的_mcp_工具照常放行(self, tmp_path):
         brain = self._brain(tmp_path, bypass=True)
-        assert await brain._gate(ask(qualified_name("todo_add"))) is True
+        assert await brain._gate(ask(qualified_name("mytodo_add"))) is True
 
     async def test_未設定_bypass_來源時預設等同關閉(self, brain):
         """既有 fixture 不帶 bypass_source，行為跟 bypass=False 一致（向後相容）。"""

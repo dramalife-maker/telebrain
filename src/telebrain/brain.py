@@ -204,14 +204,13 @@ class Brain:
             await self._on_event(event)
 
     async def _gate(self, ask: PermissionAsk) -> bool:
-        """MCP 工具（kind=other）只放行白名單；其餘 kind（大腦背後 agent 自帶的
-        read/edit/execute 等工具）直接看全域 bypass，不受白名單限制。
+        """白名單 MCP title 一律放行（不強制 kind）；其餘：
+        kind 為 MCP-tool（other）則拒絕；其他 kind 看全域 bypass。
         """
-        if ask.kind == "other":
-            if ask.title in self._allowed_titles:
-                log.info("大腦呼叫 %s", ask.title)
-                return True
-        elif self._bypass_source():
+        if ask.title in self._allowed_titles:
+            log.info("大腦呼叫 %s", ask.title)
+            return True
+        if ask.kind != "other" and self._bypass_source():
             log.info("大腦直接執行（bypass）：kind=%s %s", ask.kind, ask.command or ask.title)
             return True
         log.warning(
@@ -263,7 +262,7 @@ def _briefing(
             "待辦分流（依語意判斷，不要求使用者加標籤或手動指令）：",
             "  · 工作／公司事務（公司、專案、同事、會議、部署、客戶等）"
             "→ 呼叫 notion-reporter 的 create_task。",
-            "  · 個人提醒（買東西、吃藥、私人行程等）→ 呼叫既有 todo_add。",
+            "  · 個人提醒（買東西、吃藥、私人行程等）→ 呼叫既有 mytodo_add。",
             "  · 無法判斷時先問使用者要記在哪裡，不要自行猜測寫錯位置。",
             "  · create_task 若需要專案，先 list_projects 或詢問使用者，不要臆造。",
         ]

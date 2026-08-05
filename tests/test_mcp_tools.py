@@ -72,10 +72,10 @@ class TestToolSurface:
         stub = Tools(store=None, group_id=GROUP, agent_names=[])
         names = {t.name for t in await build_mcp(stub).list_tools()}
         assert names == {
-            "todo_add",
-            "todo_list",
-            "todo_complete",
-            "todo_cancel",
+            "mytodo_add",
+            "mytodo_list",
+            "mytodo_complete",
+            "mytodo_cancel",
             "schedule_add",
             "schedule_list",
             "schedule_edit",
@@ -84,6 +84,10 @@ class TestToolSurface:
             "project_propose",
             "dispatch",
         }
+        assert "todo_list" not in names
+        assert "todo_add" not in names
+        assert "todo_complete" not in names
+        assert "todo_cancel" not in names
 
 
 class TestThreading:
@@ -391,26 +395,26 @@ class TestScheduleEdit:
 
 class TestTodo:
     def test_新增後列得出來(self, tools):
-        tools.todo_add("買牛奶", due_at="2026-08-05")
-        listing = tools.todo_list()
+        tools.mytodo_add("買牛奶", due_at="2026-08-05")
+        listing = tools.mytodo_list()
         assert "買牛奶" in listing and "2026-08-05" in listing
 
     def test_完成後不在_open_裡(self, tools):
-        tools.todo_add("買牛奶")
-        assert "完成" in tools.todo_complete(1)
-        assert "買牛奶" not in tools.todo_list()
-        assert "買牛奶" in tools.todo_list(status="all")
+        tools.mytodo_add("買牛奶")
+        assert "完成" in tools.mytodo_complete(1)
+        assert "買牛奶" not in tools.mytodo_list()
+        assert "買牛奶" in tools.mytodo_list(status="all")
 
     def test_重複標記不會假裝成功也不會假裝找不到(self, tools):
-        tools.todo_add("買牛奶")
-        tools.todo_complete(1)
-        assert "沒有改動" in tools.todo_complete(1)
+        tools.mytodo_add("買牛奶")
+        tools.mytodo_complete(1)
+        assert "沒有改動" in tools.mytodo_complete(1)
 
     def test_不存在的待辦(self, tools):
-        assert "找不到" in tools.todo_complete(999)
+        assert "找不到" in tools.mytodo_complete(999)
 
     def test_空內容擋下(self, tools):
-        assert "錯誤" in tools.todo_add("   ")
+        assert "錯誤" in tools.mytodo_add("   ")
 
 
 class TestProjectList:

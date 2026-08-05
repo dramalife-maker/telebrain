@@ -2,7 +2,8 @@
 
 幾個實測得到的約束，改動時要留意：
 
-* Windows 上 npm 全域安裝的是 `.cmd`，`create_subprocess_exec` 不補副檔名。
+* Windows 上無副檔名時：PATH 有 `.cmd` 用 `.cmd`，否則有 `.exe` 用 `.exe`，
+  否則保留原名交 OS/PATH（避免把僅有 `.exe` 的 CLI 硬補成不存在的 `.cmd`）。
 * `new_session` 的預設 mode 是 `auto`，永遠不會呼叫 `request_permission`，
   所以開完 session 一定要顯式設 mode。
 * 權限回應格式是 `{"outcome": "selected", "optionId": <id>}`；
@@ -15,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import platform
+import shutil
 from typing import Any, Sequence
 
 from acp import PROTOCOL_VERSION, spawn_agent_process, text_block
@@ -314,8 +316,14 @@ async def _set_and_verify(
 
 
 def _resolve_command(command: str) -> str:
-    if IS_WINDOWS and not command.lower().endswith((".exe", ".cmd", ".bat")):
-        return f"{command}.cmd"
+    if not IS_WINDOWS or command.lower().endswith((".exe", ".cmd", ".bat")):
+        return command
+    cmd = f"{command}.cmd"
+    if shutil.which(cmd) is not None:
+        return cmd
+    exe = f"{command}.exe"
+    if shutil.which(exe) is not None:
+        return exe
     return command
 
 

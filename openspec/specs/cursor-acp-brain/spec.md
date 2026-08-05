@@ -42,17 +42,17 @@ When the resident brain receives a permission ask with `kind` equal to the MCP-t
 
 #### Scenario: Cursor-form telebrain tool title is allowed
 
-- **WHEN** the brain gate evaluates a permission ask with kind `other` and title `telebrain-todo_list: todo_list`
+- **WHEN** the brain gate evaluates a permission ask with kind `other` and title `telebrain-mytodo_list: mytodo_list`
 - **THEN** the gate SHALL allow the ask
 
 ##### Example: allowlisted Cursor titles
 
 | title | decision |
 | ----- | -------- |
-| `telebrain-todo_list: todo_list` | allow |
-| `mcp__telebrain__todo_list` | allow |
+| `telebrain-mytodo_list: mytodo_list` | allow |
+| `mcp__telebrain__mytodo_list` | allow |
 | `telebrain-dispatch: dispatch` | allow |
-| `mcp__evil__todo_list` | deny |
+| `mcp__evil__mytodo_list` | deny |
 | `telebrain-unknown: unknown` | deny |
 
 #### Scenario: Non-allowlisted MCP title remains denied

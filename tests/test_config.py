@@ -83,3 +83,36 @@ class TestBrainAgentCursor:
                     },
                 },
             )
+
+
+class TestBrainAgentKiro:
+    def test_brain_agent_可指向_enabled_的_kiro_catalog(self):
+        config = _minimal_config(
+            brain={"agent": "kiro"},
+            agents={
+                "claude-code": {"command": "claude-agent-acp"},
+                "kiro": {
+                    "command": "kiro-cli",
+                    "args": ["acp"],
+                    "profile": "kiro",
+                    "enabled": True,
+                },
+            },
+        )
+        assert config.brain.agent == "kiro"
+        assert config.agents["kiro"].profile == "kiro"
+
+    def test_brain_agent_指向_disabled_kiro_會失敗(self):
+        with pytest.raises(ValueError, match="enabled: false"):
+            _minimal_config(
+                brain={"agent": "kiro"},
+                agents={
+                    "claude-code": {"command": "claude-agent-acp"},
+                    "kiro": {
+                        "command": "kiro-cli",
+                        "args": ["acp"],
+                        "profile": "kiro",
+                        "enabled": False,
+                    },
+                },
+            )

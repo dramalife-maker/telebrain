@@ -1,91 +1,70 @@
-# telebrain 設定檔。複製成 config.yaml 後填入自己的值。
-# config.yaml 不進版控，裡面有 token。
+# telebrain 設定檔範本。複製成 config.yaml 後填入自己的值。
 
 database: ./telebrain.db
 
 chat:
   platform: telegram
   token: "<BotFather 給的 token>"
-  # 兩層白名單，不符的訊息一律靜默丟棄（D9）。
-  # 群組訊息的 chat id 就是 group_id，所以這裡要放同一個號碼。
   allowed_chat_ids:
     - -1001234567890
-  # 群組是共用空間，所以還要指定「誰」可以用。不填自己的 user id 的話，
-  # 群組裡任何人都能派工——那等於能在可寫專案裡跑任意指令。
-  # 不知道自己的 id：先隨便填一個數字，啟動後講一句話，日誌會印出來。
   allowed_user_ids:
     - 123456789
-  # 任務會在這個 supergroup 裡開 topic。bot 要有 can_manage_topics 權限（D22）。
+  # 任務 topic 所在的 Telegram supergroup。
   group_id: -1001234567890
 
-# 內建工具的 MCP server（D12/D13/D14）。
+# telebrain 內建 MCP server 的監聽位址與存取 token。
 mcp:
   host: 127.0.0.1
   port: 8765
   token: "<自己產一組隨機字串>"
 
-# 工作代辦分流到 Notion（notion-reporter MCP）。
-# 預設讀取 Claude Code user scope：~/.claude.json 頂層 mcpServers.notion-reporter
-# （HTTP url + Authorization: Bearer …）。專案可不填。
-# 若要覆寫 Claude Code 的連線，再取消註解並同時填 url 與 token：
+# 工作代辦分流用的 notion-reporter MCP（可選）。
+# 未設定時讀 ~/.claude.json 的 mcpServers.notion-reporter。
 # notion_reporter:
 #   url: "https://your-notion-reporter.example/mcp"
 #   token: "<notion-reporter MCP token>"
 
-# 大腦本身是一條常駐的 ACP session（D16）。
+# 常駐大腦 ACP session。
 brain:
   agent: claude-code
-  model: haiku      # 留空 = 用 agent 自己的預設
-  # effort 只有支援 extended thinking 的 model 吃得下。
-  # 搭 haiku 會讓 agent 回 Internal error，要用的話 model 要換成 sonnet 以上。
-  # effort: low
+  model: haiku      # 留空 = agent 預設
+  # effort: low     # extended thinking 強度；需 model 支援
   session_reset_after_hours: 6
 
-# 全域權限 bypass（預設關閉）。開啟後，原本會在聊天室問「允許嗎？」的動作
-# 一律自動放行——包含大腦改 telebrain 自己原始碼的情況。這裡設的是「開機
-# 初始值」；process 重開一律回到這裡設的值，不記得上次關閉前的狀態。
-# 執行期間可用聊天指令 /bypass on|off 切換，不需要改這個檔案、也不用重開。
+# 權限 bypass 的開機預設值；執行中可用 /bypass on|off 切換。
 # permissions:
 #   bypass_default: false
 
-# 第二個觸發源：時間。
+# 排程觸發器。
 scheduler:
   poll_interval_seconds: 30
-  # 遲到超過這麼久就跳過不執行，只通知。
   max_lateness_minutes: 30
-  # 全域排程時區；所有排程共用。
   timezone: Asia/Taipei
 
-# 可派工的 agent。good_at 會餵給大腦讓它自己選（D7）。
+# 可派工的 agent；good_at 供大腦選 agent 用。
 agents:
   claude-code:
-    command: claude-agent-acp     # Windows 上會自動補 .cmd
+    command: claude-agent-acp
     args: []
     good_at: "重構、跨檔案修改、寫測試、解釋既有程式碼"
     enabled: true
 
-  # 之後接第二個 agent 就在這裡加，不用改程式：
   # gemini:
   #   command: gemini
   #   args: ["--experimental-acp"]
   #   good_at: "長文件閱讀、大量 context 的分析"
 
-  # Cursor CLI（worker 或 brain）。需求：本機已 `agent login` 過。
-  # profile: cursor 會套用 Cursor 的協定差異（authenticate、mode id、resume、
-  # blocking extension 自動拒絕）。當 brain 用時把 brain.agent 設成下面的 key，
-  # telebrain MCP 會注入該常駐 session。
+  # Cursor CLI（需本機已 agent login）。profile: cursor 套用其 ACP 差異。
   # cursor:
-  #   command: agent          # Windows 上會自動補 .cmd；若實際是 agent.exe 可直接寫全名
+  #   command: agent
   #   args: ["acp"]
   #   profile: cursor
   #   good_at: "同 Cursor 訂閱涵蓋的重構、寫測試工作"
   #   enabled: true
 
-  # Kiro CLI 當 worker（非 brain）。需求：本機已安裝 kiro-cli 且執行過
-  # `kiro-cli login`。profile: kiro 會套用 Kiro 的協定差異（不呼叫
-  # authenticate、mode id 對應 kiro_default/kiro_planner、resume 用
-  # load_session），brain.agent 仍維持 claude-code，本階段不支援 brain 換成
-  # Kiro（缺 MCP 整合驗證）。
+  # Kiro CLI（需本機已 kiro-cli login）。profile: kiro 套用其 ACP 差異。
+  # 亦可設 brain.agent: kiro 當常駐大腦（會注入 telebrain MCP；個人待辦為 mytodo_*）。
+  # Windows 可寫 kiro-cli 或 kiro-cli.exe。
   # kiro:
   #   command: kiro-cli
   #   args: ["acp"]

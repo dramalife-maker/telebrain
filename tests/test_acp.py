@@ -334,11 +334,34 @@ class TestResolveCommand:
         assert _resolve_command("foo.cmd") == "foo.cmd"
         assert _resolve_command("foo.exe") == "foo.exe"
 
-    def test_windows_上無副檔名補_cmd(self, monkeypatch):
+    def test_windows_上無副檔名優先找_cmd(self, monkeypatch):
         from telebrain.agents import acp
 
         monkeypatch.setattr(acp, "IS_WINDOWS", True)
+        monkeypatch.setattr(
+            acp.shutil,
+            "which",
+            lambda name: "C:\\bin\\agent.cmd" if name == "agent.cmd" else None,
+        )
         assert _resolve_command("agent") == "agent.cmd"
+
+    def test_windows_上無_cmd_時用_exe(self, monkeypatch):
+        from telebrain.agents import acp
+
+        monkeypatch.setattr(acp, "IS_WINDOWS", True)
+        monkeypatch.setattr(
+            acp.shutil,
+            "which",
+            lambda name: "C:\\bin\\kiro-cli.exe" if name == "kiro-cli.exe" else None,
+        )
+        assert _resolve_command("kiro-cli") == "kiro-cli.exe"
+
+    def test_windows_上皆找不到則保留原名(self, monkeypatch):
+        from telebrain.agents import acp
+
+        monkeypatch.setattr(acp, "IS_WINDOWS", True)
+        monkeypatch.setattr(acp.shutil, "which", lambda name: None)
+        assert _resolve_command("kiro-cli") == "kiro-cli"
 
     def test_windows_上完整檔名不受影響(self, monkeypatch):
         from telebrain.agents import acp

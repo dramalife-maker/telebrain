@@ -79,7 +79,7 @@ async def main() -> int:
         prompt = (
             "You are the telebrain brain. You MUST only use telebrain MCP tools.\n"
             "1) Briefly list the telebrain MCP tool names you can see.\n"
-            "2) Call the tool mcp__telebrain__todo_list with status='open'.\n"
+            "2) Call the tool mcp__telebrain__mytodo_list with status='open'.\n"
             "3) Reply with the tool result. Do not edit files."
         )
         result: Finished = await session.prompt(prompt)
@@ -98,22 +98,22 @@ async def main() -> int:
     text = "".join(transcript)
     mcp_tools_mentioned = any(
         name in text or qualified_name(name) in text or f"telebrain__{name}" in text
-        for name in ("todo_list", "project_list", "dispatch", "schedule_list")
+        for name in ("mytodo_list", "project_list", "dispatch", "schedule_list")
     )
-    todo_called = any("todo_list" in t for t in tools_seen + perms)
+    todo_called = any("mytodo_list" in t for t in tools_seen + perms)
 
     print("\n=== SPIKE SUMMARY ===")
     print(f"tools_seen={tools_seen}")
     print(f"perms={perms}")
     print(f"mcp_tools_mentioned_in_text={mcp_tools_mentioned}")
-    print(f"todo_list_invoked={todo_called}")
+    print(f"mytodo_list_invoked={todo_called}")
     print(f"transcript_chars={len(text)}")
 
     if todo_called:
         print("RESULT: PASS — Cursor brain called telebrain MCP tool")
         return 0
     if mcp_tools_mentioned:
-        print("RESULT: PARTIAL — Cursor saw/mentioned MCP tools but did not call todo_list")
+        print("RESULT: PARTIAL — Cursor saw/mentioned MCP tools but did not call mytodo_list")
         return 2
     print("RESULT: FAIL — no clear MCP tool visibility/use")
     return 3
