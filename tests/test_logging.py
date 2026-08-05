@@ -23,10 +23,14 @@ class FakeMessage:
         self.from_user = None if user_id is None else FakeChat(user_id)
         self.reply_to_message = None
 
+    def parse_entities(self, _types):
+        return {}
+
 
 class FakeChat:
-    def __init__(self, chat_id: int) -> None:
+    def __init__(self, chat_id: int, type: str = "supergroup") -> None:
         self.id = chat_id
+        self.type = type
 
 
 class FakeUpdate:
@@ -43,7 +47,7 @@ class FakeUpdate:
 
 @pytest.fixture
 def adapter():
-    return TelegramAdapter(FAKE_TOKEN, [GROUP], [USER])
+    return TelegramAdapter(FAKE_TOKEN, {GROUP: [USER]})
 
 
 class TestWhitelistLogging:
@@ -62,7 +66,7 @@ class TestWhitelistLogging:
 
         text = caplog.text
         assert "999" in text
-        assert "allowed_user_ids" in text
+        assert "白名單" in text
         assert adapter._inbox.empty()
 
     async def test_匿名或頻道訊息一律擋下(self, adapter):

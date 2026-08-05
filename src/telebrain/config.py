@@ -14,13 +14,32 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ChatAccess(_Strict):
+    user_ids: list[int] = Field(min_length=1)
+    require_mention: bool = False
+    """一般對話需先 @ 機器人才會進大腦；未 @ 則靜默丟棄。指令（/開頭）不受影響。"""
+
+
 class ChatConfig(_Strict):
     platform: Literal["telegram"] = "telegram"
     token: str
-    allowed_chat_ids: list[int] = Field(min_length=1)
-    # chat 與 user 兩層白名單皆必填且非空。
-    allowed_user_ids: list[int] = Field(min_length=1)
+    allowed: dict[int, ChatAccess] = Field(min_length=1)
+    """哪些 chat_id 允許互動，及各自的白名單使用者與 mention 規則。"""
     group_id: int
+    """個人 admin supergroup；能開任務 topic。必須也出現在 allowed 裡。"""
+
+    @model_validator(mode="after")
+    def _check_group_id_in_allowed(self) -> ChatConfig:
+        if self.group_id not in self.allowed:
+            raise ValueError(
+                f"chat.group_id = {self.group_id} 沒有出現在 chat.allowed 裡；"
+                "group_id 也要有自己的白名單設定"
+            )
+        return self
+
+    def require_mention_for(self, chat_id: int) -> bool:
+        access = self.allowed.get(chat_id)
+        return access.require_mention if access else False
 
 
 class McpConfig(_Strict):

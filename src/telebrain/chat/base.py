@@ -28,6 +28,12 @@ class IncomingMessage:
 
     reply_to_message_id: str | None = None
 
+    mentioned: bool = False
+    """訊息裡有沒有 @ 機器人。平台不支援判斷則固定 False。"""
+
+    is_group: bool = False
+    """對話容器是不是群組（相對私聊）。平台不支援判斷則固定 False。"""
+
 
 @dataclass(frozen=True, slots=True)
 class Choice:

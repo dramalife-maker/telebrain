@@ -11,8 +11,7 @@ def _minimal_config(**overrides) -> Config:
         database="telebrain.db",
         chat={
             "token": "t",
-            "allowed_chat_ids": [1],
-            "allowed_user_ids": [1],
+            "allowed": {1: {"user_ids": [1]}},
             "group_id": 1,
         },
         mcp={"token": "t"},
@@ -29,6 +28,52 @@ class TestPermissionsConfig:
     def test_提供_bypass_default_true_時正確解析(self):
         config = _minimal_config(permissions={"bypass_default": True})
         assert config.permissions.bypass_default is True
+
+
+class TestRequireMentionFor:
+    def test_未設定時預設不需要_mention(self):
+        assert _minimal_config().chat.require_mention_for(1) is False
+
+    def test_該_chat_設成_true_時需要_mention(self):
+        config = _minimal_config(chat={
+            "token": "t",
+            "allowed": {1: {"user_ids": [1], "require_mention": True}},
+            "group_id": 1,
+        })
+        assert config.chat.require_mention_for(1) is True
+
+    def test_不同_chat_各自獨立(self):
+        config = _minimal_config(chat={
+            "token": "t",
+            "allowed": {
+                1: {"user_ids": [1], "require_mention": True},
+                2: {"user_ids": [1], "require_mention": False},
+            },
+            "group_id": 1,
+        })
+        assert config.chat.require_mention_for(1) is True
+        assert config.chat.require_mention_for(2) is False
+
+    def test_不在_allowed_裡的_chat_視為不需要_mention(self):
+        assert _minimal_config().chat.require_mention_for(999) is False
+
+
+class TestChatAllowed:
+    def test_allowed_不得為空(self):
+        with pytest.raises(ValidationError, match="allowed"):
+            _minimal_config(chat={"token": "t", "allowed": {}, "group_id": 1})
+
+    def test_每個_chat_的_user_ids_不得為空(self):
+        with pytest.raises(ValidationError):
+            _minimal_config(chat={
+                "token": "t", "allowed": {1: {"user_ids": []}}, "group_id": 1,
+            })
+
+    def test_group_id_沒出現在_allowed_裡就_fail_fast(self):
+        with pytest.raises(ValueError, match="group_id"):
+            _minimal_config(chat={
+                "token": "t", "allowed": {1: {"user_ids": [1]}}, "group_id": 2,
+            })
 
 
 class TestAgentConfigProfile:

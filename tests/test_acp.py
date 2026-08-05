@@ -102,9 +102,11 @@ def conn(monkeypatch):
     from telebrain.agents import acp
 
     fake = FakeConn()
+    fake.spawn_args = ()
 
     @contextlib.asynccontextmanager
     async def fake_spawn(client, command, *args):
+        fake.spawn_args = args
         yield fake, None
 
     monkeypatch.setattr(acp, "spawn_agent_process", fake_spawn)
@@ -211,7 +213,7 @@ class TestSessionSetup:
 class TestProfileAppliesProtocolQuirks:
     """profile 決定 auth / mode id / resume RPC；Claude 路徑維持既有行為。"""
 
-    async def make(self, profile, resume: str | None):
+    async def make(self, profile, resume: str | None, *, model=None, effort=None):
         from telebrain.agents.acp import AcpBackend
         from telebrain.agents.base import SessionMode
 
@@ -220,15 +222,15 @@ class TestProfileAppliesProtocolQuirks:
         async def on_permission(a):
             return False
 
-        backend = AcpBackend("fake-agent", profile=profile)
+        backend = AcpBackend("fake-agent", ["acp"], profile=profile)
         return await backend._start(
             resume=resume,
             cwd="D:/repo",
             mode=SessionMode.ASK,
             on_event=on_event,
             on_permission=on_permission,
-            model=None,
-            effort=None,
+            model=model,
+            effort=effort,
             mcp_servers=(),
         )
 
@@ -269,6 +271,28 @@ class TestProfileAppliesProtocolQuirks:
         await self.make(CURSOR, "old-session")
         assert ("load_session", "old-session") in conn.calls
         assert not any(c[0] == "resume_session" for c in conn.calls)
+
+    async def test_kiro_profile_model_走_cli_flag_不呼叫_set_config_option(self, conn):
+        from telebrain.agents.profiles import KIRO
+
+        await self.make(KIRO, None, model="claude-haiku-4.5", effort="low")
+        assert conn.spawn_args == (
+            "acp",
+            "--model",
+            "claude-haiku-4.5",
+            "--effort",
+            "low",
+        )
+        assert not any(c[0] == "set_config_option" for c in conn.calls)
+        assert ("set_session_mode", "brand-new", "kiro_default") in conn.calls
+
+    async def test_claude_profile_model_仍走_rpc_spawn_不加_flag(self, conn):
+        from telebrain.agents.profiles import CLAUDE_CODE
+
+        await self.make(CLAUDE_CODE, None, model="haiku", effort="low")
+        assert conn.spawn_args == ("acp",)
+        assert ("set_config_option", "model", "haiku") in conn.calls
+        assert ("set_config_option", "effort", "low") in conn.calls
 
 
 class TestCursorBlockingExtensions:

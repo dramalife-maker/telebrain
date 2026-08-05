@@ -41,11 +41,15 @@ class TestKiroProfile:
     def test_resume_使用_load_session(self):
         assert KIRO.resume_kind == "load_session"
 
+    def test_session_config_走_cli(self):
+        assert KIRO.session_config_via == "cli"
+
 
 class TestGetProfile:
     def test_查得到已知名稱(self):
         assert get_profile("claude-code") is CLAUDE_CODE
         assert get_profile("cursor") is CURSOR
+        assert get_profile("kiro") is KIRO
 
     def test_未知名稱拋出含合法值清單的錯誤(self):
         with pytest.raises(ValueError, match="claude-code") as exc:

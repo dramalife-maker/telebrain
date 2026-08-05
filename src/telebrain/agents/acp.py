@@ -225,9 +225,15 @@ class AcpBackend:
         # 設定套用前先用佔位 handler；完成後再接上 on_event。
         client = _AcpClient(_ignore_event, on_permission)
         stack = contextlib.AsyncExitStack()
+        spawn_args = _spawn_args(
+            self._args,
+            model=model,
+            effort=effort,
+            via=self._profile.session_config_via,
+        )
         try:
             conn, _proc = await stack.enter_async_context(
-                spawn_agent_process(client, self._command, *self._args)
+                spawn_agent_process(client, self._command, *spawn_args)
             )
 
             await conn.initialize(
@@ -258,10 +264,13 @@ class AcpBackend:
                 session_id=session_id, mode_id=self._profile.mode_ids[mode]
             )
 
-            if model:
-                await _set_and_verify(conn, session_id, "model", model)
-            if effort:
-                await _set_and_verify(conn, session_id, "effort", effort, model=model)
+            if self._profile.session_config_via == "rpc":
+                if model:
+                    await _set_and_verify(conn, session_id, "model", model)
+                if effort:
+                    await _set_and_verify(
+                        conn, session_id, "effort", effort, model=model
+                    )
         except BaseException:
             with contextlib.suppress(Exception):
                 await stack.aclose()
@@ -277,6 +286,24 @@ class AcpBackend:
             with contextlib.suppress(Exception):
                 await session.close()
         self._sessions.clear()
+
+
+def _spawn_args(
+    base: Sequence[str],
+    *,
+    model: str | None,
+    effort: str | None,
+    via: str,
+) -> list[str]:
+    """cli via 時把 model / effort 併入 spawn 參數；rpc 則原樣回傳 base。"""
+    args = list(base)
+    if via != "cli":
+        return args
+    if model:
+        args.extend(("--model", model))
+    if effort:
+        args.extend(("--effort", effort))
+    return args
 
 
 async def _set_and_verify(

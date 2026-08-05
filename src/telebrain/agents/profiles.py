@@ -12,6 +12,8 @@ from typing import Literal
 from .base import SessionMode
 
 ResumeKind = Literal["resume_session", "load_session"]
+# rpc：session 建立後用 setConfigOption；cli：spawn 時加 --model / --effort。
+SessionConfigVia = Literal["rpc", "cli"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,6 +24,7 @@ class AgentProfile:
 
     mode_ids: dict[SessionMode, str]
     resume_kind: ResumeKind
+    session_config_via: SessionConfigVia = "rpc"
 
 
 CLAUDE_CODE = AgentProfile(
@@ -43,6 +46,7 @@ KIRO = AgentProfile(
     auth_method_id=None,
     mode_ids={SessionMode.ASK: "kiro_default", SessionMode.PLAN: "kiro_planner"},
     resume_kind="load_session",
+    session_config_via="cli",
 )
 
 PROFILES: dict[str, AgentProfile] = {p.name: p for p in (CLAUDE_CODE, CURSOR, KIRO)}

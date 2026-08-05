@@ -7,6 +7,13 @@ Comments state what the code is and the constraints it must satisfy — never wh
 - Rationale, rejected alternatives and before/after behavior belong in the ADR or commit message, not in the source.
 - Same rule in tests: say what the case verifies, not how the old implementation used to fail.
 
+### Config / example YAML
+
+`config.example.yaml`（與同類設定範本）的註解只寫「這個欄位／區塊是什麼」。每段通常一行就夠。
+
+- **Write**: 欄位用途（例：`# 允許互動的 chat：key 為 chat_id…`）。
+- **Don't write**: 預設值與例外矩陣、安全說教、操作教學（怎麼查 user id）、協定 quirk 清單、runtime 行為細節——那些放 README / openspec，不要堆在範本註解裡。
+
 <!-- SPECTRA:START v1.0.2 -->
 
 # Spectra Instructions

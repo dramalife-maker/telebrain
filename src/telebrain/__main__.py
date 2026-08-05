@@ -121,8 +121,7 @@ class App:
         self._store = Store(config.database)
         self._chat: ChatAdapter = TelegramAdapter(
             config.chat.token,
-            config.chat.allowed_chat_ids,
-            config.chat.allowed_user_ids,
+            {chat_id: access.user_ids for chat_id, access in config.chat.allowed.items()},
         )
         self._backends = _build_backends(config)
         self._mcp_proc: subprocess.Popen | None = None
@@ -265,6 +264,15 @@ class App:
         if msg.thread_id:
             if await self._route_in_thread(msg):
                 return
+
+        if (
+            msg.is_group
+            and not msg.mentioned
+            and self._config.chat.require_mention_for(int(msg.conversation_id))
+        ):
+            log.debug("靜默丟棄未 @ 機器人的群組訊息 chat=%s", msg.conversation_id)
+            return
+
         await self._brain.handle(msg)
 
     async def _route_in_thread(self, msg: IncomingMessage) -> bool:

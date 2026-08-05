@@ -13,8 +13,7 @@ def _base_data(tmp_path, **extra) -> dict:
         "database": str(tmp_path / "t.db"),
         "chat": {
             "token": "x",
-            "allowed_chat_ids": [-100],
-            "allowed_user_ids": [42],
+            "allowed": {-100: {"user_ids": [42]}},
             "group_id": -100,
         },
         "mcp": {"host": "127.0.0.1", "port": 8765, "token": "t"},
@@ -87,8 +86,9 @@ class TestConfigLoadsOptionalNotionReporter:
 database: ./t.db
 chat:
   token: x
-  allowed_chat_ids: [-100]
-  allowed_user_ids: [42]
+  allowed:
+    -100:
+      user_ids: [42]
   group_id: -100
 mcp:
   host: 127.0.0.1

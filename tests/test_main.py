@@ -4,6 +4,7 @@
 """
 
 import threading
+from types import SimpleNamespace
 
 import pytest
 import uvicorn
@@ -31,8 +32,7 @@ def make_config(tmp_path) -> Config:
             "database": str(tmp_path / "t.db"),
             "chat": {
                 "token": "x",
-                "allowed_chat_ids": [-100],
-                "allowed_user_ids": [42],
+                "allowed": {-100: {"user_ids": [42]}},
                 "group_id": -100,
             },
             "mcp": {"host": "127.0.0.1", "port": PORT, "token": TOKEN},
@@ -52,8 +52,7 @@ class TestBuildBackends:
                 "database": str(tmp_path / "t.db"),
                 "chat": {
                     "token": "x",
-                    "allowed_chat_ids": [-100],
-                    "allowed_user_ids": [42],
+                    "allowed": {-100: {"user_ids": [42]}},
                     "group_id": -100,
                 },
                 "mcp": {"host": "127.0.0.1", "port": PORT, "token": TOKEN},
@@ -74,8 +73,7 @@ class TestBuildBackends:
                 "database": str(tmp_path / "t.db"),
                 "chat": {
                     "token": "x",
-                    "allowed_chat_ids": [-100],
-                    "allowed_user_ids": [42],
+                    "allowed": {-100: {"user_ids": [42]}},
                     "group_id": -100,
                 },
                 "mcp": {"host": "127.0.0.1", "port": PORT, "token": TOKEN},
@@ -95,8 +93,7 @@ class TestBuildBackends:
                 "database": str(tmp_path / "t.db"),
                 "chat": {
                     "token": "x",
-                    "allowed_chat_ids": [-100],
-                    "allowed_user_ids": [42],
+                    "allowed": {-100: {"user_ids": [42]}},
                     "group_id": -100,
                 },
                 "mcp": {"host": "127.0.0.1", "port": PORT, "token": TOKEN},
@@ -231,17 +228,28 @@ class TestRouting:
         app._chat = FakeChat()
         app._brain = FakeBrain()
         app._group_id = "-100"
+        app._config = SimpleNamespace(chat=make_config(tmp_path).chat)
         return app
 
-    def msg(self, text: str, thread_id: str | None = None):
+    def msg(
+        self,
+        text: str,
+        thread_id: str | None = None,
+        *,
+        conversation_id: str = "-100",
+        mentioned: bool = False,
+        is_group: bool = False,
+    ):
         from telebrain.chat.base import IncomingMessage
 
         return IncomingMessage(
-            conversation_id="-100",
+            conversation_id=conversation_id,
             message_id="1",
             sender_id="1",
             text=text,
             thread_id=thread_id,
+            mentioned=mentioned,
+            is_group=is_group,
         )
 
     async def test_主對話的訊息交給大腦(self, app):
@@ -324,3 +332,92 @@ class TestRouting:
     async def test_不屬於任何_run_的_topic_照常給大腦(self, app):
         await app._route(self.msg("隨便聊聊", thread_id="99"))
         assert app._brain.handled == ["隨便聊聊"]
+
+
+class TestMentionGate:
+    """群組裡未 @ 機器人的一般對話不轉給大腦；每個 chat 的 require_mention 各自獨立。"""
+
+    @pytest.fixture
+    def app(self, tmp_path):
+        app = App.__new__(App)
+        app._store = Store(tmp_path / "t.db")
+        app._chat = FakeChat()
+        app._brain = FakeBrain()
+        app._group_id = "-100"
+        config = make_config(tmp_path)
+        config.chat.allowed[-100].require_mention = True
+        app._config = SimpleNamespace(chat=config.chat)
+        return app
+
+    def msg(
+        self,
+        text: str,
+        thread_id: str | None = None,
+        *,
+        conversation_id: str = "-100",
+        mentioned: bool = False,
+        is_group: bool = True,
+    ):
+        from telebrain.chat.base import IncomingMessage
+
+        return IncomingMessage(
+            conversation_id=conversation_id,
+            message_id="1",
+            sender_id="1",
+            text=text,
+            thread_id=thread_id,
+            mentioned=mentioned,
+            is_group=is_group,
+        )
+
+    async def test_群組未_mention_時靜默丟棄(self, app):
+        await app._route(self.msg("嗨", mentioned=False))
+        assert app._brain.handled == []
+        assert app._chat.sent == []
+
+    async def test_群組有_mention_時照常交給大腦(self, app):
+        await app._route(self.msg("嗨", mentioned=True))
+        assert app._brain.handled == ["嗨"]
+
+    async def test_指令不受影響(self, app):
+        await app._route(self.msg("/bypass", mentioned=False))
+        assert app._brain.handled == []
+        assert any("用法" in t for t in app._chat.sent)
+
+    async def test_私聊不受影響(self, app):
+        await app._route(
+            self.msg("嗨", conversation_id="42", mentioned=False, is_group=False)
+        )
+        assert app._brain.handled == ["嗨"]
+
+    async def test_任務_topic_接續不受影響(self, app):
+        run_id = app._store.create_run(
+            source="chat", origin_chat_id="-100", action_type="agent", payload={}
+        )
+        app._store.claim_next_pending()
+        app._store.attach_thread(run_id, message_thread_id="55", status_message_id="1")
+        app._store.finish_run(run_id, status="ok", output="done")
+
+        await app._route(self.msg("接著做", thread_id="55", mentioned=False))
+
+        assert app._brain.handled == []
+        run = app._store.claim_next_pending()
+        assert run is not None
+        assert run.payload["task"] == "接著做"
+
+    async def test_該_chat_設成_false_時不需要_mention(self, app):
+        app._config.chat.allowed[-100].require_mention = False
+        await app._route(self.msg("嗨", mentioned=False))
+        assert app._brain.handled == ["嗨"]
+
+    async def test_不同群組各自獨立(self, app):
+        """個人群組不用 @，共用群組要 @，兩者互不影響。"""
+        from telebrain.config import ChatAccess
+
+        app._config.chat.allowed[-200] = ChatAccess(user_ids=[42], require_mention=False)
+
+        await app._route(self.msg("私人的", conversation_id="-200", mentioned=False))
+        assert app._brain.handled == ["私人的"]
+
+        await app._route(self.msg("共用的", mentioned=False))
+        assert app._brain.handled == ["私人的"]  # -100 仍要求 mention，這則被丟棄

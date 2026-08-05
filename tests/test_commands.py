@@ -198,6 +198,7 @@ class TestRouting:
         app._chat = FakeChat()
         app._brain = FakeBrain()
         app._executor = FakeExecutor()
+        app._group_id = "-100"
         return app
 
     def msg(self, text: str):
@@ -258,20 +259,21 @@ class TestWhitelistBlocksCommands:
         from telebrain.chat.telegram import TelegramAdapter
 
         return TelegramAdapter(
-            "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", [-100], [42]
+            "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", {-100: [42]}
         )
 
     def update(self, chat_id: int, text: str, user_id: int = 42):
         from types import SimpleNamespace
 
         return SimpleNamespace(
-            effective_chat=SimpleNamespace(id=chat_id),
+            effective_chat=SimpleNamespace(id=chat_id, type="supergroup"),
             effective_message=SimpleNamespace(
                 message_id=1,
                 text=text,
                 message_thread_id=None,
                 from_user=SimpleNamespace(id=user_id),
                 reply_to_message=None,
+                parse_entities=lambda _types: {},
             ),
         )
 

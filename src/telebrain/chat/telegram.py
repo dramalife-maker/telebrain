@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from typing import AsyncIterator, Sequence
+from typing import AsyncIterator, Mapping, Sequence
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -24,6 +24,14 @@ from .base import Choice, IncomingMessage
 TELEGRAM_MESSAGE_LIMIT = 4096
 
 log = logging.getLogger(__name__)
+
+
+def is_mentioned(mentions: Sequence[str], bot_username: str | None) -> bool:
+    """`mentions` 是訊息裡所有 @xxx 提及字串（含 @）；比對是否含機器人自己。"""
+    if not bot_username:
+        return False
+    target = f"@{bot_username}".lower()
+    return any(m.lower() == target for m in mentions)
 
 
 def check_forum_rights(chat, member, conversation_id: str) -> None:
@@ -52,12 +60,13 @@ class TelegramAdapter:
     def __init__(
         self,
         token: str,
-        allowed_chat_ids: Sequence[int],
-        allowed_user_ids: Sequence[int],
+        allowed_users_by_chat: Mapping[int, Sequence[int]],
     ) -> None:
-        self._allowed = set(allowed_chat_ids)
-        self._allowed_users = set(allowed_user_ids)
+        self._allowed_users_by_chat = {
+            chat_id: set(users) for chat_id, users in allowed_users_by_chat.items()
+        }
         self._app = ApplicationBuilder().token(token).build()
+        self._bot_username: str | None = None
         self._inbox: asyncio.Queue[IncomingMessage] = asyncio.Queue()
         # ask() 等待中的 Future；key 為問題 id。
         self._pending: dict[str, asyncio.Future[str]] = {}
@@ -70,15 +79,16 @@ class TelegramAdapter:
 
     async def start(self) -> None:
         await self._app.initialize()
+        me = await self._app.bot.get_me()
+        self._bot_username = me.username
         await self._app.start()
         updater = self._app.updater
         if updater is None:
             raise RuntimeError("Application 沒有 updater，無法輪詢")
         await updater.start_polling()
         log.info(
-            "Telegram 開始輪詢，白名單 chat=%s user=%s",
-            sorted(self._allowed),
-            sorted(self._allowed_users),
+            "Telegram 開始輪詢，白名單 chat=%s",
+            sorted(self._allowed_users_by_chat),
         )
 
     async def preflight(self, conversation_id: str) -> None:
@@ -104,22 +114,23 @@ class TelegramAdapter:
         if msg is None or chat is None:
             return
         # D9：不在白名單則靜默丟棄（僅本機 log）。
-        if chat.id not in self._allowed:
+        allowed_users = self._allowed_users_by_chat.get(chat.id)
+        if allowed_users is None:
             log.warning(
-                "丟棄來自 chat %s 的訊息：不在 allowed_chat_ids %s 裡",
+                "丟棄來自 chat %s 的訊息：不在白名單 %s 裡",
                 chat.id,
-                sorted(self._allowed),
+                sorted(self._allowed_users_by_chat),
             )
             return
 
         # 另驗 sender；from_user 為 None（頻道貼文、匿名管理員）視為不認得。
         sender = msg.from_user.id if msg.from_user else None
-        if sender not in self._allowed_users:
+        if sender not in allowed_users:
             log.warning(
-                "丟棄來自 user %s（chat %s）的訊息：不在 allowed_user_ids %s 裡",
+                "丟棄來自 user %s（chat %s）的訊息：不在該 chat 的白名單 %s 裡",
                 sender,
                 chat.id,
-                sorted(self._allowed_users),
+                sorted(allowed_users),
             )
             return
 
@@ -129,6 +140,7 @@ class TelegramAdapter:
             msg.message_thread_id,
             (msg.text or "")[:80],
         )
+        mentions = list(msg.parse_entities(["mention"]).values())
         await self._inbox.put(
             IncomingMessage(
                 conversation_id=str(chat.id),
@@ -139,6 +151,8 @@ class TelegramAdapter:
                 reply_to_message_id=(
                     str(msg.reply_to_message.message_id) if msg.reply_to_message else None
                 ),
+                mentioned=is_mentioned(mentions, self._bot_username),
+                is_group=chat.type != "private",
             )
         )
 

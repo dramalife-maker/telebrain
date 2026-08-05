@@ -5,11 +5,17 @@ database: ./telebrain.db
 chat:
   platform: telegram
   token: "<BotFather 給的 token>"
-  allowed_chat_ids:
-    - -1001234567890
-  allowed_user_ids:
-    - 123456789
-  # 任務 topic 所在的 Telegram supergroup。
+  # 允許互動的 chat：key 為 chat_id，含白名單 user_ids 與 require_mention。
+  allowed:
+    -1001234567890:            # 自己的個人群組
+      user_ids: [123456789]
+      require_mention: false
+    -1009876543210:            # 跟別人共用的群組
+      user_ids: [123456789]
+      require_mention: true
+    123456789:                 # 跟 bot 的私聊
+      user_ids: [123456789]
+  # 個人 admin supergroup；任務 topic 開在這裡。必須也出現在上面的 allowed 裡。
   group_id: -1001234567890
 
 # telebrain 內建 MCP server 的監聽位址與存取 token。

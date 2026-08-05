@@ -190,14 +190,17 @@ agents:
 
 要把大腦也換成 Kiro：在上面啟用 `kiro` agent 後，把 `brain.agent` 設成 `kiro`
 （或你的 catalog key）。大腦會注入 telebrain MCP（個人待辦工具名為 `mytodo_*`）；
-前置同樣是本機已 `kiro-cli login`。
+前置同樣是本機已 `kiro-cli login`。`brain.model` / `brain.effort` 會以
+`kiro-cli acp --model … --effort …` 傳入（Kiro ACP 不支援 session 內改 config）。
 
 ```yaml
 brain:
   agent: kiro
+  model: claude-haiku-4.5   # kiro-cli chat --list-models 可見可用 id
 ```
-⚠️ `brain.effort` 只有支援 extended thinking 的 model 吃得下。搭 `haiku` 會讓 agent
-回 Internal error 而啟動失敗——要用 effort 就把 `model` 換成 `sonnet` 以上。
+⚠️ 對 Claude Code brain：`brain.effort` 只有支援 extended thinking 的 model 吃得下。
+搭 `haiku` 會讓 agent 回 Internal error 而啟動失敗——要用 effort 就把 `model`
+換成 `sonnet` 以上。
 
 `mcp.token` 隨便產一組：
 
