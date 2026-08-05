@@ -1,7 +1,7 @@
 -- telebrain schema
 --
 -- 兩個 writer（D15）：MCP server 寫 todos / schedules / projects，
--- telebrain 寫 runs / audit_log 與 schedules.next_run。所以要 WAL。
+-- telebrain 寫 sessions / audit_log 與 schedules.next_run。所以要 WAL。
 
 PRAGMA journal_mode = WAL;
 PRAGMA foreign_keys = ON;
@@ -71,43 +71,17 @@ CREATE INDEX IF NOT EXISTS idx_schedules_due
 
 PRAGMA foreign_keys = ON;
 
--- chat 觸發才建 run；排程觸發不落庫。
-CREATE TABLE IF NOT EXISTS runs (
-    id                INTEGER PRIMARY KEY,
-    source            TEXT    NOT NULL CHECK (source IN ('chat')),
-    schedule_id       INTEGER REFERENCES schedules(id) ON DELETE SET NULL,
-    project_id        INTEGER REFERENCES projects(id) ON DELETE SET NULL,
-
-    -- 結果要回到哪裡（D22：一個長任務一個 topic）
-    origin_chat_id    TEXT    NOT NULL,
-    message_thread_id TEXT,
-    status_message_id TEXT,
-
-    -- 有沒有人在線上可以回答權限徵詢。
-    interactive       INTEGER NOT NULL DEFAULT 1,
-
-    action_type       TEXT    NOT NULL,
-    -- 這筆 run 要做什麼，例如 {"task": "修 login bug"}。跟 output 分開存。
-    payload           TEXT    NOT NULL DEFAULT '{}',
-    status            TEXT    NOT NULL DEFAULT 'pending'
-                      CHECK (status IN ('pending', 'running', 'ok', 'failed',
-                                        'cancelled', 'interrupted', 'waiting_input')),
-    agent             TEXT,
-    acp_session_id    TEXT,
-    -- 使用者在任務 topic 裡接著問時，要接回哪一條 agent session。
-    resume_session_id TEXT,
-    pid               INTEGER,
-    exit_code         INTEGER,
-    total_tokens      INTEGER,
-    output            TEXT,
-    error             TEXT,
-    started_at        TEXT,
-    finished_at       TEXT,
-    created_at        TEXT    NOT NULL DEFAULT (datetime('now'))
+-- 每個 (chat_id, thread_id) 一條持續 session；thread_id NULL = 一般對話。
+-- SQLite 對 PRIMARY KEY 中的 NULL 不強制唯一，一般對話唯一性由應用層 upsert 保證。
+CREATE TABLE IF NOT EXISTS sessions (
+    chat_id        TEXT    NOT NULL,
+    thread_id      TEXT,
+    acp_session_id TEXT    NOT NULL,
+    agent          TEXT    NOT NULL,
+    project_id     INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    updated_at     TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (chat_id, thread_id)
 );
-
-CREATE INDEX IF NOT EXISTS idx_runs_active
-    ON runs (status) WHERE status IN ('pending', 'running', 'waiting_input');
 
 -- 越權嘗試與排程器錯誤的稽核紀錄。
 CREATE TABLE IF NOT EXISTS audit_log (

@@ -1,9 +1,8 @@
-"""schedules 表結構與 runs.source CHECK。"""
+"""schedules 表結構與 sessions 存在性。"""
 
 from pathlib import Path
 
 import pytest
-import sqlite3
 
 from telebrain.db.store import SCHEMA_PATH, Store
 
@@ -45,12 +44,15 @@ def test_schedules_columns_match_redesign(store: Store):
     assert cols == EXPECTED_SCHEDULE_COLUMNS
 
 
-def test_runs_reject_source_schedule(store: Store):
-    with pytest.raises(sqlite3.IntegrityError):
-        store._con.execute(
-            "INSERT INTO runs (source, origin_chat_id, action_type)"
-            " VALUES ('schedule', '-100', 'agent')"
-        )
+def test_sessions_table_exists_and_runs_absent(store: Store):
+    names = {
+        row["name"]
+        for row in store._con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        ).fetchall()
+    }
+    assert "sessions" in names
+    assert "runs" not in names
 
 
 def test_due_index_used_for_active_next_run(store: Store):

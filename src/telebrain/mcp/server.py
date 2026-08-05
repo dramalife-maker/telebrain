@@ -22,9 +22,13 @@ from mcp.server.mcpserver import MCPServer
 from .. import logs
 from ..config import Config, load
 from ..db.userdata import UserDataStore
+from .relay import RELAY_PATH, RelayRouter
 from .tools import MCP_SERVER_NAME, TOOL_NAMES, Tools
 
 log = logging.getLogger("telebrain.mcp")
+
+# 供測試／呼叫端引用同一路徑常數。
+__all__ = ["RELAY_PATH", "BearerAuth", "RelayRouter", "build_app", "build_mcp", "main"]
 
 
 def build_mcp(tools: Tools) -> MCPServer:
@@ -113,7 +117,8 @@ def build_app(config: Config) -> Any:
         agent_names=sorted(config.enabled_agents()),
         timezone=config.scheduler.timezone,
     )
-    return BearerAuth(build_mcp(tools).streamable_http_app(), config.mcp.token)
+    inner = RelayRouter(build_mcp(tools).streamable_http_app(), tools._relay)
+    return BearerAuth(inner, config.mcp.token)
 
 
 def main(argv: list[str] | None = None) -> None:

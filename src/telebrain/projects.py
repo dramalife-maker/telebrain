@@ -112,5 +112,5 @@ def remove(con: sqlite3.Connection, name: str) -> str:
     cur = con.execute("DELETE FROM projects WHERE lower(name) = lower(?)", (name,))
     if cur.rowcount == 0:
         raise ProjectError(f"找不到專案 {name!r}。")
-    # runs.project_id：ON DELETE SET NULL。
+    # schedules.project_id：ON DELETE SET NULL。
     return f"已移除 {name}。相關的排程下次觸發時會自動停用。"

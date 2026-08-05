@@ -274,7 +274,7 @@ class TestAgent:
         assert len(backend.opens) == 1
         assert backend.opens[0]["model"] == "catalog-model"
         assert backend.opens[0]["mode"] is SessionMode.ASK
-        assert store._con.execute("SELECT count(*) c FROM runs").fetchone()["c"] == 0
+        assert store._con.execute("SELECT count(*) c FROM sessions").fetchone()["c"] == 0
         assert any("agent 輸出" in t for t in chat.texts)
 
     async def test_agent_model_覆蓋_catalog(self, scheduler, store, backend):
@@ -306,7 +306,7 @@ class TestAgent:
         await scheduler.tick(now=at("2026-08-03 01:00"))
 
         assert len(backend.opens) == 2
-        assert store._con.execute("SELECT count(*) c FROM runs").fetchone()["c"] == 0
+        assert store._con.execute("SELECT count(*) c FROM sessions").fetchone()["c"] == 0
 
 
 class TestFailure:

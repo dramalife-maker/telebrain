@@ -17,8 +17,10 @@ USAGE = """可用指令：
 /project add <名稱> <路徑>
 /project writable <名稱> on|off
 /project remove <名稱>
+/task [說明]
+  在目前這個群組開新 topic（不能指定其他群組）
 /reset
-  重開 session
+  重載目前 chat/thread 對應的 session
 /bypass on|off
   全域跳過權限詢問，重開會重置
 
@@ -26,6 +28,7 @@ USAGE = """可用指令：
 
 RESET_USAGE = "用法：/reset"
 BYPASS_USAGE = "用法：/bypass on|off"
+TASK_USAGE = "用法：/task [說明]（只能開在目前這個群組）"
 
 
 def looks_like_command(text: str) -> bool:
@@ -82,6 +85,23 @@ def take_bypass(text: str) -> str | None:
     return "usage"
 
 
+def take_task(text: str) -> str | None:
+    """辨識 /task：回傳任務說明字串（可為空）、'usage' 不該出現的參數、None 不是 task。
+
+    不能帶其他 chat_id；開 topic 的副作用由 App 處理。
+    """
+    if not looks_like_command(text):
+        return None
+    parts = _parts(text)
+    if not parts:
+        return None
+    verb = parts[0].lstrip("/").split("@", 1)[0].lower()
+    if verb != "task":
+        return None
+    # 其餘 token 全當說明；沒有「指定 chat_id」參數。
+    return " ".join(parts[1:]).strip()
+
+
 def run(con: sqlite3.Connection, text: str) -> str:
     """執行一則指令，回傳要送回去的文字。呼叫端要先用 looks_like_command 判斷。"""
     parts = _parts(text)
@@ -100,6 +120,8 @@ def run(con: sqlite3.Connection, text: str) -> str:
         return RESET_USAGE
     if verb == "bypass":
         return BYPASS_USAGE
+    if verb == "task":
+        return TASK_USAGE
     if verb != "project":
         return f"不認得的指令 /{verb}。\n\n{USAGE}"
 

@@ -2,9 +2,9 @@
 
 用聊天軟體當前端的個人 agent gateway。
 
-在 Telegram 上跟它說話，它幫你記待辦、排時間，需要動到程式碼時把工作派給
-Claude Code 之類的 agent CLI 去做。每個任務在群組裡開一個 topic，進度和結果
-都回報在那裡。時間到了它也會自己動。
+在 Telegram 上跟它說話，它幫你記待辦、排時間，需要動到程式碼時用 `/task` 開
+topic 交給 agent CLI。每個 `(chat, topic)` 各有一條 session；回覆靠 agent 呼叫
+`send_message`（可指定 plain/markdown/html）。時間到了它也會自己動。
 
 一個人用的東西，不是多租戶服務。
 
@@ -12,11 +12,11 @@ Claude Code 之類的 agent CLI 去做。每個任務在群組裡開一個 topic
 
 ```
               ┌──────────┐
-  Telegram ───┤   大腦   ├─── MCP ──┐
-              └──────────┘          │   todo / schedule / project / dispatch
-                                    │
+  Telegram ───┤ sessions ├─── MCP ──┐
+  (per chat/  └──────────┘          │   todo / schedule / project / send_message
+   thread)                          │
                               ┌─────▼─────┐
-   chat 派工 ─────────────────►   runs    │  ← 只有當場派工建 run
+   /task 開 topic ───────────►   runs    │  ← slash 或排程觸發
                               └─────┬─────┘
                                     │
                               ┌─────▼─────┐
@@ -27,11 +27,11 @@ Claude Code 之類的 agent CLI 去做。每個任務在群組裡開一個 topic
            └► agent：開全新 session 執行，結果／失敗直接通知（不建 run）
 ```
 
-**大腦**本身就是一條常駐的 agent session，吃你現有的訂閱而不是另外付 API 錢。
-它的工作目錄是空的、除了 MCP 工具什麼都沒有——它只負責判斷你要什麼、然後派工。
+**一般對話**對應 `(chat_id, thread_id=None)` 的一條常駐 session；**任務 topic** 對應
+`(chat_id, topic_id)`。各自吃你現有的訂閱。session 只活在 process 記憶體裡，重啟即開新的。
 
-**工人**是每次派工新起的 agent 行程，在指定的 repo 裡工作。它手上沒有 telebrain
-的工具，不能派工也不能改待辦。
+一般對話 session 的工作目錄是空的、主要靠 MCP 工具；回覆必須呼叫 `send_message`。
+任務 session 掛上同一套 telebrain MCP，同樣用 `send_message` 決定送出內容與格式。
 
 **排程觸發不建 run**：結果或失敗都直接送到該排程綁定的聊天／topic，不落執行歷史、
 也不接續上次的 agent session。
@@ -247,6 +247,7 @@ python -m telebrain project remove <name>
 /project add <名稱> <路徑> [--writable]
 /project writable <名稱> on|off
 /project remove <名稱>
+/task [說明]
 /reset
 /bypass on|off
 ```
@@ -255,8 +256,12 @@ python -m telebrain project remove <name>
 打指令是同一個信任層級——模型偽造不出一則來自你的訊息，所以 `writable` 開放在這裡設定
 不會多出任何攻擊面。
 
-改完 `/project writable` 之後權限本身已即時生效；若大腦對話還記著舊的唯讀／拒絕脈絡，
-打 `/reset` 強制重開大腦 session（含新 briefing），不必重啟程序或關掉對話。
+`/task` 只在**下指令當下所在的群組**開新 topic（不能指定其他 chat），並為該 topic
+登記一條 session。後續在那個 topic 裡說話即可。
+
+改完 `/project writable` 之後權限本身已即時生效；若當下 chat/thread 的對話還記著舊的
+唯讀／拒絕脈絡，打 `/reset` 強制重載**目前 chat/thread 對應的 session**（含新
+briefing），不必重啟程序。
 
 ### 或者叫大腦提議
 
@@ -275,7 +280,7 @@ python -m telebrain project remove <name>
 MCP server 會被自動當成子行程帶起來，你不用另外開。（要單獨除錯的話：
 `python -m telebrain.mcp --config config.yaml`）
 
-起來之後群組裡會收到一則訊息，列出大腦用哪個模型、有哪些 agent 可以派工，
+起來之後群組裡會收到一則訊息，列出大腦用哪個模型、有哪些 agent，
 以及上次有沒有沒跑完的工作。
 
 `Ctrl+C` 收工。加 `-v` 會輸出 DEBUG 等級的日誌（含每則收到的訊息）：
@@ -308,23 +313,13 @@ BotFather → `/mybots` → 選 bot → Bot Settings → Group Privacy → **Tur
 在群組主對話裡直接說話就好：
 
 - 「明天早上提醒我交報告」→ 建一個 `kind=static` 的 once 排程
-- 「幫我看一下 web 專案的 login 為什麼會 500」→ 開一個 topic 派工去查
+- 「幫我看一下 web 專案的 login 為什麼會 500」→ 用 `/task` 開 topic 去查
 - 「每天早上九點跑一次 web 的測試」→ 建一個 `kind=agent` 的 cron 排程
 
-派工之後任務會在群組裡開一個新 topic，進度就地更新、結果另外發一則。
+新任務用 `/task` 在群組裡開 topic；agent 透過 `send_message` 送出回覆（可選
+markdown/html）。同一 topic 裡繼續說話會重用該 topic 的 session。
 
-**跑完之後可以在同一個 topic 裡接著問**，會接回同一條 agent session，它還記得剛剛
-做過什麼。telebrain 重開過也接得回去。topic 不會自動關閉，要不要收起來由你決定。
-
-**在主對話裡追問同一件事也會回到原本那個 topic**，不會另開一個，worker 一樣接著先前
-的脈絡。大腦是靠自己記得上次派工的編號來接的，所以 `session_reset_after_hours` 到了
-或你打過 `/reset` 之後，同一件事會被當成新的來辦、另開一個 topic——這時想接回去就在
-原本的 topic 裡直接問。
-
-同一個 topic 裡不論跑過幾輪，topic 名稱、進度訊息和結果報告上的編號都是第一輪那個。
-
-先前那一輪如果沒能成功啟動（agent 起不來之類），接不回舊 session，這時會在同一個
-topic 開新的一輪並明講「它不記得之前談過什麼」。
+telebrain **重啟後** session 登記表清空，下則訊息會開新 session（已知限制）。
 
 任務**進行中**不要插話，目前還不支援，它只會回你「還在跑」。
 
@@ -356,10 +351,9 @@ topic 開新的一輪並明講「它不記得之前談過什麼」。
 裡因為 bypass 而自動放行的動作會標成 `[Bypass 允許]`，方便事後回頭檢查做了什麼。
 
 大腦本身平常只能呼叫白名單裡的幾個 MCP 工具（`mytodo_add`、`project_propose`、
-`dispatch` 等），不讀檔、不改檔、不跑指令，硬試會被拒絕。`/bypass on` 開著時例外：
-大腦背後的 agent 自帶的讀檔/改檔/跑指令工具會直接放行，等於它不用先派工給
-worker，就能自己直接動手——這一條不分專案、不看 `writable`，`/bypass` 開著就是
-全部放行。
+`send_message` 等），不讀檔、不改檔、不跑指令，硬試會被拒絕。`/bypass on` 開著時例外：
+大腦背後的 agent 自帶的讀檔/改檔/跑指令工具會直接放行，等於它可以自己直接動手——
+這一條不分專案、不看 `writable`，`/bypass` 開著就是全部放行。
 
 若在 `config.yaml` 把 `permissions.bypass_default` 設成 `true`，telebrain 開機時
 bypass 就是 on 的狀態，且會在日誌與開場訊息強制印出警告。
@@ -405,4 +399,4 @@ bypass 就是 on 的狀態，且會在日誌與開場訊息強制印出警告。
 
 - 任務**進行中**沒辦法插話，要等它跑完（`runs.waiting_input` 這個狀態還沒實作）
 - 長輸出只做截斷，沒有摘要（完整內容留在 `runs.output`）
-- 常駐的大腦 session 靠 `session_reset_after_hours` 定期重開，不是真的記憶管理
+- 每個 chat/thread 的 session 靠 `session_reset_after_hours` 定期重開，不是真的記憶管理

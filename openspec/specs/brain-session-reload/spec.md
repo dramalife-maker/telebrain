@@ -8,69 +8,95 @@ TBD - created by archiving change 'reload-session-after-permission-change'. Upda
 
 ### Requirement: User can force-reload the brain session via slash command
 
-The system SHALL expose a Telegram slash command `/reset` that forces the resident brain ACP session to close (if open) and open a new session with a fresh briefing. Messages that look like this command MUST be handled on the deterministic command path and MUST NOT be forwarded to the brain as a normal user prompt.
+The system SHALL expose a Telegram slash command `/reset` that forces the session registered for the `(chat_id, thread_id)` where the command was issued to close (if open) and open a new session with a fresh briefing. Messages that look like this command MUST be handled on the deterministic command path and MUST NOT be forwarded to that session as a normal user prompt.
 
-#### Scenario: Reset closes and reopens the brain session
+#### Scenario: Reset closes and reopens the session for the current chat/thread
 
 - **WHEN** the allowed user sends `/reset` in an allowed chat
-- **THEN** telebrain closes the current brain session if one exists, opens a new brain session, sends the briefing to that new session, and replies to the user with a confirmation that the session was reloaded
+- **THEN** telebrain closes the session registered for that `(chat_id, thread_id)` if one exists, opens a new session for the same key, sends the briefing to that new session, and replies to the user with a confirmation that the session was reloaded
 
 ##### Example: reset after an existing session
 
-- **GIVEN** a brain session with id `old-1` is already open
-- **WHEN** the user sends `/reset`
-- **THEN** session `old-1` is closed, a different session id is opened, and the user-visible reply indicates success
+- **GIVEN** the session registered for `(chat_id, thread_id)` has id `old-1` and is already open
+- **WHEN** the user sends `/reset` in that chat/thread
+- **THEN** session `old-1` is closed, a different session id is opened for the same `(chat_id, thread_id)`, and the user-visible reply indicates success
 
 #### Scenario: Reset works when no session is open yet
 
-- **WHEN** the user sends `/reset` while the brain has no open session
-- **THEN** telebrain opens a new brain session with briefing and replies with a success confirmation
+- **WHEN** the user sends `/reset` while no session is registered for that `(chat_id, thread_id)`
+- **THEN** telebrain opens a new session for that key with briefing and replies with a success confirmation
 
-#### Scenario: Reset is not forwarded to the brain prompt
+#### Scenario: Reset is not forwarded to the session as a prompt
 
 - **WHEN** the user sends `/reset`
-- **THEN** the command path handles it and `Brain.handle` is not invoked for that message
+- **THEN** the command path handles it and the reset target session's prompt handler is not invoked for that message
 
 #### Scenario: Bot-suffixed command form is accepted
 
 - **WHEN** the user sends `/reset@SomeBot` in a group
-- **THEN** telebrain treats it as `/reset` and performs the same reload behavior
+- **THEN** telebrain treats it as `/reset` and performs the same reload behavior, scoped to the `(chat_id, thread_id)` the command was sent in
 
 
 <!-- @trace
-source: reload-session-after-permission-change
-updated: 2026-08-04
+source: thread-scoped-reply-channel
+updated: 2026-08-05
 code:
-  - src/telebrain/projects.py
   - src/telebrain/brain.py
-  - src/telebrain/__main__.py
-  - README.md
   - src/telebrain/commands.py
+  - src/telebrain/mcp/tools.py
+  - src/telebrain/sessions.py
+  - README.md
+  - src/telebrain/chat/base.py
+  - src/telebrain/executor.py
+  - src/telebrain/mcp/server.py
+  - uv.lock
+  - src/telebrain/mcp/relay.py
+  - src/telebrain/__main__.py
+  - src/telebrain/chat/telegram.py
 tests:
+  - tests/test_executor.py
+  - tests/test_sessions.py
+  - tests/test_mcp_tools.py
+  - tests/test_reply_relay.py
   - tests/test_brain.py
+  - tests/test_telegram.py
+  - tests/test_chat_adapter.py
   - tests/test_commands.py
 -->
 
 ---
 ### Requirement: Help lists the reset command
 
-The command usage text returned for `/help` and `/start` SHALL include `/reset` and a short description that it reloads the brain session (for example after project permission changes).
+The command usage text returned for `/help` and `/start` SHALL include `/reset` and a short description that it reloads the session for the current chat/thread (for example after project permission changes).
 
 #### Scenario: Help mentions reset
 
 - **WHEN** the user sends `/help`
-- **THEN** the reply includes `/reset` and indicates it reloads the brain session
+- **THEN** the reply includes `/reset` and indicates it reloads the session for the current chat/thread
 
 <!-- @trace
-source: reload-session-after-permission-change
-updated: 2026-08-04
+source: thread-scoped-reply-channel
+updated: 2026-08-05
 code:
-  - src/telebrain/projects.py
   - src/telebrain/brain.py
-  - src/telebrain/__main__.py
-  - README.md
   - src/telebrain/commands.py
+  - src/telebrain/mcp/tools.py
+  - src/telebrain/sessions.py
+  - README.md
+  - src/telebrain/chat/base.py
+  - src/telebrain/executor.py
+  - src/telebrain/mcp/server.py
+  - uv.lock
+  - src/telebrain/mcp/relay.py
+  - src/telebrain/__main__.py
+  - src/telebrain/chat/telegram.py
 tests:
+  - tests/test_executor.py
+  - tests/test_sessions.py
+  - tests/test_mcp_tools.py
+  - tests/test_reply_relay.py
   - tests/test_brain.py
+  - tests/test_telegram.py
+  - tests/test_chat_adapter.py
   - tests/test_commands.py
 -->

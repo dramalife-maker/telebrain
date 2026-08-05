@@ -22,7 +22,7 @@ from .agents.acp import AcpBackend
 from .agents.base import AgentBackend, McpServerRef
 from .agents.profiles import get_profile
 from .approvals import Approvals
-from .brain import Brain
+from .brain import Brain, mcp_base_url
 from .chat.base import ChatAdapter, IncomingMessage
 from .chat.telegram import TelegramAdapter
 from .config import Config, load
@@ -32,6 +32,7 @@ from .mcp.tools import MCP_SERVER_NAME
 from .notion_reporter import resolve_notion_reporter_ref
 from . import commands, logs, projects
 from .scheduler import Scheduler
+from .sessions import SessionRegistry
 
 MCP_STARTUP_TIMEOUT = 30.0
 
@@ -137,10 +138,9 @@ class App:
             await self._start()
             assert self._executor is not None and self._scheduler is not None
             assert self._approvals is not None
-            # TaskGroup：任一任務失敗則整組取消。
+            # TaskGroup：任一任務失敗則整組取消。無 Executor 佇列——topic 平行處理。
             async with asyncio.TaskGroup() as tg:
                 tg.create_task(self._listen(), name="chat")
-                tg.create_task(self._executor.run_forever(), name="executor")
                 tg.create_task(self._scheduler.run_forever(), name="scheduler")
                 tg.create_task(self._approvals.run_forever(), name="approvals")
         finally:
@@ -149,10 +149,6 @@ class App:
     # ------------------------------------------------------------------
 
     async def _start(self) -> None:
-        interrupted = self._store.reset_interrupted()
-        if interrupted:
-            log.info("上次沒跑完的 run 標成中斷：%s", interrupted)
-
         log.info("啟動 MCP server 子行程 → %s", self._config.mcp.url)
         proc = _spawn_mcp(self._config_path, self._verbose)
         self._mcp_proc = proc
@@ -172,6 +168,7 @@ class App:
         await self._chat.preflight(self._group_id)
 
         brain_agent = self._config.brain.agent
+        registry = SessionRegistry()
         self._brain = Brain(
             backend=self._backends[brain_agent],
             chat=self._chat,
@@ -182,6 +179,8 @@ class App:
             workdir=_brain_workdir(self._config.database),
             agent_catalog=self._config.agents,
             bypass_source=lambda: self._executor.bypass,
+            registry=registry,
+            agent_name=brain_agent,
         )
         if self._config.permissions.bypass_default:
             log.warning("⚠️ bypass 模式由 config.yaml 開機啟用；權限詢問全部自動放行")
@@ -192,6 +191,9 @@ class App:
             group_id=self._group_id,
             self_repo=_detect_self_repo(),
             bypass_default=self._config.permissions.bypass_default,
+            mcp=mcp,
+            mcp_base_url=mcp_base_url(mcp.url),
+            registry=registry,
         )
         self._scheduler = Scheduler(
             store=self._store,
@@ -216,11 +218,11 @@ class App:
             sorted(self._config.enabled_agents()),
             self._group_id,
         )
-        # 先啟動大腦再送開場訊息；設定錯誤時不打招呼。
+        # 先啟動大腦再送開場訊息；設定錯誤時不打招呼。不在啟動時 resume 任何 session。
         await self._brain.start()
         log.info("大腦就緒")
 
-        await self._chat.send(self._group_id, _hello(self._config, interrupted))
+        await self._chat.send(self._group_id, _hello(self._config))
 
     async def _listen(self) -> None:
         assert self._brain is not None
@@ -240,13 +242,16 @@ class App:
     async def _route(self, msg: IncomingMessage) -> None:
         assert self._brain is not None
 
-        # 指令不進大腦。/reset、/bypass 副作用分別在 Brain、Executor，不經 commands.run。
+        # 指令不進大腦。/reset、/bypass、/task 副作用不經 commands.run。
         if commands.looks_like_command(msg.text):
             log.info("指令：%s", msg.text)
             reset = commands.take_reset(msg.text)
             bypass = commands.take_bypass(msg.text)
+            task = commands.take_task(msg.text)
             if reset == "do":
-                reply = await self._brain.reload_session()
+                reply = await self._brain.reload_session(
+                    msg.conversation_id, msg.thread_id
+                )
             elif reset == "usage":
                 reply = commands.RESET_USAGE
             elif bypass in ("on", "off"):
@@ -254,6 +259,8 @@ class App:
                 reply = f"bypass 已{'開啟' if bypass == 'on' else '關閉'}。"
             elif bypass == "usage":
                 reply = commands.BYPASS_USAGE
+            elif task is not None:
+                reply = await self._open_task_topic(msg, task)
             else:
                 reply = commands.run(self._projects_con, msg.text)
             await self._chat.send(
@@ -275,49 +282,40 @@ class App:
 
         await self._brain.handle(msg)
 
+    async def _open_task_topic(self, msg: IncomingMessage, description: str) -> str:
+        """在下指令當下的 chat 開新 topic 並登記 session；不可跨群。"""
+        assert self._brain is not None
+        title = (description or "任務")[:128]
+        thread_id = await self._chat.open_thread(msg.conversation_id, title)
+        await self._brain.open_thread_session(msg.conversation_id, thread_id)
+        log.info(
+            "slash /task 開了 topic %s chat=%s",
+            thread_id,
+            msg.conversation_id,
+        )
+        return (
+            f"已在目前群組開了新 topic（thread={thread_id}）。"
+            "後續請在那個 topic 裡繼續說。"
+        )
+
     async def _route_in_thread(self, msg: IncomingMessage) -> bool:
-        """任務 topic 裡的訊息。回傳有沒有處理掉。"""
+        """任務 topic 裡的訊息：餵給既有 session，不建 run。"""
+        assert self._brain is not None
         assert msg.thread_id is not None
-        previous = self._store.latest_run_in_thread(msg.thread_id)
-        if previous is None:
+        chat_id = msg.conversation_id
+        thread_id = msg.thread_id
+        if not self._brain.knows_session(chat_id, thread_id):
             return False
 
-        running = self._store.active_run_in_thread(msg.thread_id)
-        if running is not None:
-            # waiting_input（執行中插話）尚未實作。
+        if self._brain.is_busy(chat_id, thread_id):
             await self._chat.send(
-                msg.conversation_id,
-                f"run #{running} 還在跑，等它回報完再說。",
-                thread_id=msg.thread_id,
+                chat_id,
+                "還在跑，等它回報完再說。",
+                thread_id=thread_id,
             )
             return True
 
-        # 同 topic 新建 run，並盡量接回同一條 session。
-        resume = previous.acp_session_id or previous.resume_session_id
-        run_id = self._store.create_run(
-            source="chat",
-            origin_chat_id=self._group_id,
-            action_type=previous.action_type,
-            payload={"task": msg.text},
-            project_id=previous.project_id,
-            agent=previous.agent,
-            message_thread_id=msg.thread_id,
-            resume_session_id=resume,
-        )
-        log.info(
-            "thread %s 接續 → run #%s（%s）",
-            msg.thread_id,
-            run_id,
-            f"接回 {resume}" if resume else "全新 session",
-        )
-        if resume is None:
-            # 沒有可接回的 session；此 run 無對話記憶。
-            await self._chat.send(
-                msg.conversation_id,
-                "接不回原本的 session（先前那一輪沒能成功啟動），"
-                "這是全新的一輪，它不記得之前談過什麼。",
-                thread_id=msg.thread_id,
-            )
+        await self._brain.handle(msg)
         return True
 
     async def _shutdown(self) -> None:
@@ -350,17 +348,12 @@ def _brain_workdir(database: Path) -> str:
     return str(workdir)
 
 
-def _hello(config: Config, interrupted: list[int]) -> str:
+def _hello(config: Config) -> str:
     lines = [
         f"telebrain 起來了。大腦：{config.brain.agent}"
         + (f"（{config.brain.model}）" if config.brain.model else ""),
-        f"可派工：{', '.join(sorted(config.enabled_agents())) or '（沒有）'}",
+        f"可用 agent：{', '.join(sorted(config.enabled_agents())) or '（沒有）'}",
     ]
-    if interrupted:
-        lines.append(
-            f"上次有 {len(interrupted)} 筆工作沒跑完被標成中斷："
-            f"{', '.join(f'#{i}' for i in interrupted)}"
-        )
     if config.permissions.bypass_default:
         lines.append(
             "⚠️ Bypass 模式由 config.yaml 開機啟用中。用 /bypass off 關閉。"

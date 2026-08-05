@@ -1,0 +1,40 @@
+## MODIFIED Requirements
+
+### Requirement: User can force-reload the brain session via slash command
+
+The system SHALL expose a Telegram slash command `/reset` that forces the session registered for the `(chat_id, thread_id)` where the command was issued to close (if open) and open a new session with a fresh briefing. Messages that look like this command MUST be handled on the deterministic command path and MUST NOT be forwarded to that session as a normal user prompt.
+
+#### Scenario: Reset closes and reopens the session for the current chat/thread
+
+- **WHEN** the allowed user sends `/reset` in an allowed chat
+- **THEN** telebrain closes the session registered for that `(chat_id, thread_id)` if one exists, opens a new session for the same key, sends the briefing to that new session, and replies to the user with a confirmation that the session was reloaded
+
+##### Example: reset after an existing session
+
+- **GIVEN** the session registered for `(chat_id, thread_id)` has id `old-1` and is already open
+- **WHEN** the user sends `/reset` in that chat/thread
+- **THEN** session `old-1` is closed, a different session id is opened for the same `(chat_id, thread_id)`, and the user-visible reply indicates success
+
+#### Scenario: Reset works when no session is open yet
+
+- **WHEN** the user sends `/reset` while no session is registered for that `(chat_id, thread_id)`
+- **THEN** telebrain opens a new session for that key with briefing and replies with a success confirmation
+
+#### Scenario: Reset is not forwarded to the session as a prompt
+
+- **WHEN** the user sends `/reset`
+- **THEN** the command path handles it and the reset target session's prompt handler is not invoked for that message
+
+#### Scenario: Bot-suffixed command form is accepted
+
+- **WHEN** the user sends `/reset@SomeBot` in a group
+- **THEN** telebrain treats it as `/reset` and performs the same reload behavior, scoped to the `(chat_id, thread_id)` the command was sent in
+
+### Requirement: Help lists the reset command
+
+The command usage text returned for `/help` and `/start` SHALL include `/reset` and a short description that it reloads the session for the current chat/thread (for example after project permission changes).
+
+#### Scenario: Help mentions reset
+
+- **WHEN** the user sends `/help`
+- **THEN** the reply includes `/reset` and indicates it reloads the session for the current chat/thread

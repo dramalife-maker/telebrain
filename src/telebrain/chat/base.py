@@ -9,7 +9,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import AsyncIterator, Protocol, Sequence, runtime_checkable
+from typing import AsyncIterator, Literal, Protocol, Sequence, runtime_checkable
+
+MessageFormat = Literal["plain", "markdown", "html"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -78,11 +80,19 @@ class ChatAdapter(Protocol):
         *,
         thread_id: str | None = None,
         reply_to_message_id: str | None = None,
+        format: MessageFormat = "plain",
     ) -> str:
         """送一則訊息，回傳 message_id 供之後編輯。"""
         ...
 
-    async def edit(self, conversation_id: str, message_id: str, text: str) -> None:
+    async def edit(
+        self,
+        conversation_id: str,
+        message_id: str,
+        text: str,
+        *,
+        format: MessageFormat = "plain",
+    ) -> None:
         """就地改寫已送出的訊息。不發通知，用於進度更新（D8）。"""
         ...
 

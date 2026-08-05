@@ -1,0 +1,136 @@
+# thread-scoped-sessions Specification
+
+## Purpose
+
+TBD - created by archiving change 'thread-scoped-reply-channel'. Update Purpose after archive.
+
+## Requirements
+
+### Requirement: Each chat/thread maps to exactly one session
+
+The system SHALL maintain a session registry keyed by `(chat_id, thread_id)`, where `thread_id` MAY be `None` to represent a group's general conversation (outside any topic). For a given key, the system SHALL reuse the existing session if one is alive, and SHALL open a new session only when none exists for that key.
+
+#### Scenario: Reusing an existing session
+
+- **WHEN** a message arrives for a `(chat_id, thread_id)` that already has a live session
+- **THEN** the system sends the message to that existing session instead of opening a new one
+
+#### Scenario: Opening a session for a new key
+
+- **WHEN** a message arrives for a `(chat_id, thread_id)` with no live session
+- **THEN** the system opens a new session for that key before handling the message
+
+#### Scenario: General conversation uses a null thread_id
+
+- **WHEN** a user sends a message in a group's general conversation (not inside any topic)
+- **THEN** the system routes it through the session keyed by `(chat_id, None)`
+
+
+<!-- @trace
+source: thread-scoped-reply-channel
+updated: 2026-08-05
+code:
+  - src/telebrain/brain.py
+  - src/telebrain/commands.py
+  - src/telebrain/mcp/tools.py
+  - src/telebrain/sessions.py
+  - README.md
+  - src/telebrain/chat/base.py
+  - src/telebrain/executor.py
+  - src/telebrain/mcp/server.py
+  - uv.lock
+  - src/telebrain/mcp/relay.py
+  - src/telebrain/__main__.py
+  - src/telebrain/chat/telegram.py
+tests:
+  - tests/test_executor.py
+  - tests/test_sessions.py
+  - tests/test_mcp_tools.py
+  - tests/test_reply_relay.py
+  - tests/test_brain.py
+  - tests/test_telegram.py
+  - tests/test_chat_adapter.py
+  - tests/test_commands.py
+-->
+
+---
+### Requirement: New topics are opened only through a slash command, scoped to the invoking chat
+
+Agents SHALL NOT be able to open a new topic on their own initiative. A new topic SHALL be created only in response to a user-issued slash command, and the topic SHALL be opened in the same `chat_id` the command was issued in. The system SHALL NOT accept a target `chat_id` different from the one the command was issued in.
+
+#### Scenario: Slash command opens a topic in the current chat
+
+- **WHEN** an allowed user issues the new-topic slash command inside chat `A`
+- **THEN** the system opens a new topic in chat `A`
+- **AND** a new session is registered for `(A, <new topic id>)`
+
+#### Scenario: Agents cannot initiate a new topic
+
+- **WHEN** an agent session is running
+- **THEN** the agent has no tool available to it that creates a new topic
+
+
+<!-- @trace
+source: thread-scoped-reply-channel
+updated: 2026-08-05
+code:
+  - src/telebrain/brain.py
+  - src/telebrain/commands.py
+  - src/telebrain/mcp/tools.py
+  - src/telebrain/sessions.py
+  - README.md
+  - src/telebrain/chat/base.py
+  - src/telebrain/executor.py
+  - src/telebrain/mcp/server.py
+  - uv.lock
+  - src/telebrain/mcp/relay.py
+  - src/telebrain/__main__.py
+  - src/telebrain/chat/telegram.py
+tests:
+  - tests/test_executor.py
+  - tests/test_sessions.py
+  - tests/test_mcp_tools.py
+  - tests/test_reply_relay.py
+  - tests/test_brain.py
+  - tests/test_telegram.py
+  - tests/test_chat_adapter.py
+  - tests/test_commands.py
+-->
+
+---
+### Requirement: Sessions do not persist across telebrain restarts
+
+The session registry SHALL be held in the main telebrain process's memory only. A telebrain restart SHALL clear the registry; a subsequent message or slash command for a previously-known `(chat_id, thread_id)` SHALL open a fresh session rather than resuming the prior one.
+
+#### Scenario: Restart clears the registry
+
+- **WHEN** telebrain restarts
+- **THEN** the session registry is empty
+- **AND** the next message for any `(chat_id, thread_id)` opens a new session
+
+<!-- @trace
+source: thread-scoped-reply-channel
+updated: 2026-08-05
+code:
+  - src/telebrain/brain.py
+  - src/telebrain/commands.py
+  - src/telebrain/mcp/tools.py
+  - src/telebrain/sessions.py
+  - README.md
+  - src/telebrain/chat/base.py
+  - src/telebrain/executor.py
+  - src/telebrain/mcp/server.py
+  - uv.lock
+  - src/telebrain/mcp/relay.py
+  - src/telebrain/__main__.py
+  - src/telebrain/chat/telegram.py
+tests:
+  - tests/test_executor.py
+  - tests/test_sessions.py
+  - tests/test_mcp_tools.py
+  - tests/test_reply_relay.py
+  - tests/test_brain.py
+  - tests/test_telegram.py
+  - tests/test_chat_adapter.py
+  - tests/test_commands.py
+-->

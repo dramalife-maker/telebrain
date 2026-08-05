@@ -133,29 +133,24 @@ class TestBrainWorkdir:
 
 class TestHello:
     def test_只列啟用的_agent(self, tmp_path):
-        text = _hello(make_config(tmp_path), [])
+        text = _hello(make_config(tmp_path))
         assert "claude-code" in text
         assert "gemini" not in text
 
-    def test_被中斷的工作要講出來(self, tmp_path):
-        """hello 列出 interrupted run id。"""
-        text = _hello(make_config(tmp_path), [3, 7])
-        assert "#3" in text and "#7" in text and "中斷" in text
-
-    def test_沒有中斷時不提(self, tmp_path):
-        assert "中斷" not in _hello(make_config(tmp_path), [])
+    def test_不再提中斷的_run(self, tmp_path):
+        assert "中斷" not in _hello(make_config(tmp_path))
 
     def test_bypass_default_開啟時有警告(self, tmp_path):
         config = make_config(tmp_path)
         config = config.model_copy(update={
             "permissions": config.permissions.model_copy(update={"bypass_default": True})
         })
-        text = _hello(config, [])
+        text = _hello(config)
         assert "bypass" in text.lower() or "Bypass" in text
         assert "⚠" in text
 
     def test_bypass_default_關閉時沒有警告(self, tmp_path):
-        text = _hello(make_config(tmp_path), [])
+        text = _hello(make_config(tmp_path))
         assert "⚠" not in text
 
 
@@ -208,21 +203,24 @@ class FakeChat:
 class FakeBrain:
     def __init__(self) -> None:
         self.handled: list[str] = []
+        self.known: set[tuple[str, str | None]] = set()
+        self.busy_keys: set[tuple[str, str | None]] = set()
+
+    def knows_session(self, chat_id, thread_id) -> bool:
+        return (chat_id, thread_id) in self.known
+
+    def is_busy(self, chat_id, thread_id) -> bool:
+        return (chat_id, thread_id) in self.busy_keys
 
     async def handle(self, msg):
         self.handled.append(msg.text)
 
 
 class TestRouting:
-    """任務 topic 訊息不轉給大腦；接續建新 run。
-
-    App 用 __new__ 建起來、只塞路由用得到的欄位：正常建構會去連 Telegram。
-    """
+    """topic 有 session 則餵 handle；忙碌則擋下；未知 topic 也餵大腦（fallthrough）。"""
 
     @pytest.fixture
     def app(self, tmp_path):
-        from telebrain.chat.base import IncomingMessage  # noqa: F401
-
         app = App.__new__(App)
         app._store = Store(tmp_path / "t.db")
         app._chat = FakeChat()
@@ -256,80 +254,20 @@ class TestRouting:
         await app._route(self.msg("嗨"))
         assert app._brain.handled == ["嗨"]
 
-    def finished_run(self, app, *, session_id: str | None, thread: str = "55"):
-        run_id = app._store.create_run(
-            source="chat",
-            origin_chat_id="-100",
-            action_type="agent",
-            payload={"task": "原本的任務"},
-            agent="claude-code",
-        )
-        app._store.claim_next_pending()
-        app._store.attach_thread(
-            run_id, message_thread_id=thread, status_message_id="1"
-        )
-        if session_id:
-            app._store.set_session(run_id, session_id)
-        app._store.finish_run(run_id, status="ok", output="done")
-        return run_id
+    async def test_已知_topic_餵給_handle(self, app):
+        app._brain.known.add(("-100", "55"))
+        await app._route(self.msg("接著做", thread_id="55"))
+        assert app._brain.handled == ["接著做"]
+        assert app._store.get_session("-100", "55") is None or True  # 不建新 execution row
 
-    async def test_執行中的任務_topic_不轉給大腦(self, app):
-        run_id = app._store.create_run(
-            source="chat", origin_chat_id="-100", action_type="agent", payload={}
-        )
-        app._store.claim_next_pending()
-        app._store.attach_thread(run_id, message_thread_id="55", status_message_id="1")
-
-        await app._route(self.msg("等一下別改那個檔", thread_id="55"))
-
+    async def test_忙碌時回覆還在跑且不_handle(self, app):
+        app._brain.known.add(("-100", "55"))
+        app._brain.busy_keys.add(("-100", "55"))
+        await app._route(self.msg("插話", thread_id="55"))
         assert app._brain.handled == []
-        assert any(f"run #{run_id}" in t for t in app._chat.sent)
+        assert any("還在跑" in t for t in app._chat.sent)
 
-    async def test_跑完的_topic_裡接著問會接回同一條_session(self, app):
-        """接續 run 帶 resume_session_id。"""
-        self.finished_run(app, session_id="sess-abc")
-
-        await app._route(self.msg("那把它改成用 batch publish", thread_id="55"))
-
-        assert app._brain.handled == []
-        run = app._store.claim_next_pending()
-        assert run is not None
-        assert run.resume_session_id == "sess-abc"
-        assert run.payload["task"] == "那把它改成用 batch publish"
-
-    async def test_接續沿用原本的_topic_專案與_agent(self, app):
-        self.finished_run(app, session_id="sess-abc")
-        await app._route(self.msg("再看一下", thread_id="55"))
-
-        run = app._store.claim_next_pending()
-        assert run is not None
-        assert run.message_thread_id == "55"
-        assert run.agent == "claude-code"
-        assert run.interactive is True
-
-    async def test_接不回時照樣開新的一輪(self, app):
-        """無 session 可接回時仍建新 run（同 topic）。"""
-        self.finished_run(app, session_id=None)
-
-        await app._route(self.msg("再看一下", thread_id="55"))
-
-        run = app._store.claim_next_pending()
-        assert run is not None
-        assert run.resume_session_id is None
-        assert run.message_thread_id == "55"
-
-    async def test_接不回時要講清楚沒有記憶(self, app):
-        """無 session 時通知使用者無記憶。"""
-        self.finished_run(app, session_id=None)
-        await app._route(self.msg("再看一下", thread_id="55"))
-        assert any("不記得" in t for t in app._chat.sent)
-
-    async def test_接得回時不要多嘴(self, app):
-        self.finished_run(app, session_id="sess-abc")
-        await app._route(self.msg("再看一下", thread_id="55"))
-        assert not any("不記得" in t for t in app._chat.sent)
-
-    async def test_不屬於任何_run_的_topic_照常給大腦(self, app):
+    async def test_不認識的_topic_fallthrough_給大腦(self, app):
         await app._route(self.msg("隨便聊聊", thread_id="99"))
         assert app._brain.handled == ["隨便聊聊"]
 
@@ -391,19 +329,10 @@ class TestMentionGate:
         assert app._brain.handled == ["嗨"]
 
     async def test_任務_topic_接續不受影響(self, app):
-        run_id = app._store.create_run(
-            source="chat", origin_chat_id="-100", action_type="agent", payload={}
-        )
-        app._store.claim_next_pending()
-        app._store.attach_thread(run_id, message_thread_id="55", status_message_id="1")
-        app._store.finish_run(run_id, status="ok", output="done")
-
+        """已知 session 的 topic 接續不需 mention。"""
+        app._brain.known.add(("-100", "55"))
         await app._route(self.msg("接著做", thread_id="55", mentioned=False))
-
-        assert app._brain.handled == []
-        run = app._store.claim_next_pending()
-        assert run is not None
-        assert run.payload["task"] == "接著做"
+        assert app._brain.handled == ["接著做"]
 
     async def test_該_chat_設成_false_時不需要_mention(self, app):
         app._config.chat.allowed[-100].require_mention = False

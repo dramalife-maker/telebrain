@@ -46,9 +46,11 @@ class TestBriefing:
         assert "project_propose" in text
         assert "唯讀" in text
 
-    def test_有講清楚同一件事的後續要帶_resume_run(self):
+    def test_有講清楚用_send_message_回覆(self):
         text = _briefing(CATALOG)
-        assert "resume_run" in text
+        assert "send_message" in text
+        assert "resume_run" not in text
+        assert "dispatch" not in text
 
     def test_未啟用_notion_時不提_notion_reporter(self):
         text = _briefing(CATALOG, notion_enabled=False)
@@ -119,6 +121,7 @@ class FakeBackend:
         self.fail = fail
         self.session = FakeSession()
         self.opened: list[dict] = []
+        self.resumed: list[dict] = []
         self._n = 0
 
     async def open_session(self, **kwargs):
@@ -129,6 +132,14 @@ class FakeBackend:
         self.opened.append(kwargs)
         return self.session
 
+    async def resume_session(self, session_id, **kwargs):
+        if self.fail:
+            raise self.fail
+        self._n += 1
+        self.session = FakeSession(session_id=f"r{self._n}")
+        self.resumed.append({"session_id": session_id, **kwargs})
+        return self.session
+
     async def aclose(self): ...
 
 
@@ -137,22 +148,21 @@ class FakeChat:
 
     def __init__(self, *, fail_edit: bool = False) -> None:
         self.sent: list[str] = []
-        self.edited: list[str] = []
+        self.edited: list[dict] = []
         self._fail_edit = fail_edit
 
     async def send(self, conversation_id, text, thread_id=None, **kwargs):
         self.sent.append(text)
         return "placeholder1"
 
-    async def edit(self, conversation_id, message_id, text):
+    async def edit(self, conversation_id, message_id, text, *, format="plain", **kwargs):
         if self._fail_edit:
             raise RuntimeError("Message is not modified")
-        self.edited.append(text)
+        self.edited.append({"text": text, "format": format})
 
 
 class TestHandle:
-    """handle() 收尾時的最後一次 edit 內容可能跟串流最後一次相同；Telegram 對
-    這種「沒改變」的編輯會丟例外，不該讓整輪處理失敗。"""
+    """handle() 收尾改走 relay；edit 失敗不該讓整輪炸掉。"""
 
     def _brain(self, tmp_path, chat) -> Brain:
         return Brain(
@@ -165,30 +175,59 @@ class TestHandle:
             agent_catalog=CATALOG,
         )
 
-    async def test_最後一次_edit_失敗不會讓整輪處理出錯(self, tmp_path):
+    async def test_最後一次_edit_失敗不會讓整輪處理出錯(self, tmp_path, monkeypatch):
         from telebrain.chat.base import IncomingMessage
 
+        async def fake_fetch(**_k):
+            return None
+
+        monkeypatch.setattr("telebrain.brain.fetch_relayed_reply", fake_fetch)
         chat = FakeChat(fail_edit=True)
-        brain = self._brain(tmp_path, chat)
-        msg = IncomingMessage(
-            conversation_id="-100", message_id="1", sender_id="1", text="嗨"
-        )
-        await brain.handle(msg)  # 不應該丟出例外
-
-    async def test_edit_正常時仍會更新訊息(self, tmp_path):
-        from telebrain.chat.base import IncomingMessage
-
-        chat = FakeChat(fail_edit=False)
         brain = self._brain(tmp_path, chat)
         msg = IncomingMessage(
             conversation_id="-100", message_id="1", sender_id="1", text="嗨"
         )
         await brain.handle(msg)
 
-    async def test_送給_agent_的_prompt_前面帶著來源標記(self, tmp_path):
-        """agent 呼叫 schedule_add 時要能原樣帶出 chat_id，標記得先送到位。"""
+    async def test_有_relay_內容時套用格式(self, tmp_path, monkeypatch):
+        from telebrain.chat.base import IncomingMessage
+        from telebrain.mcp.relay import RelayedReply
+
+        async def fake_fetch(**_k):
+            return RelayedReply(text="你好", format="markdown")
+
+        monkeypatch.setattr("telebrain.brain.fetch_relayed_reply", fake_fetch)
+        chat = FakeChat(fail_edit=False)
+        brain = self._brain(tmp_path, chat)
+        msg = IncomingMessage(
+            conversation_id="-100", message_id="1", sender_id="1", text="嗨"
+        )
+        await brain.handle(msg)
+        assert chat.edited[-1]["text"] == "你好"
+        assert chat.edited[-1]["format"] == "markdown"
+
+    async def test_無_relay_時送固定_fallback(self, tmp_path, monkeypatch):
         from telebrain.chat.base import IncomingMessage
 
+        async def fake_fetch(**_k):
+            return None
+
+        monkeypatch.setattr("telebrain.brain.fetch_relayed_reply", fake_fetch)
+        chat = FakeChat()
+        brain = self._brain(tmp_path, chat)
+        msg = IncomingMessage(
+            conversation_id="-100", message_id="1", sender_id="1", text="嗨"
+        )
+        await brain.handle(msg)
+        assert chat.edited[-1]["text"] == "（沒有回應）"
+
+    async def test_送給_agent_的_prompt_前面帶著來源標記(self, tmp_path, monkeypatch):
+        from telebrain.chat.base import IncomingMessage
+
+        async def fake_fetch(**_k):
+            return None
+
+        monkeypatch.setattr("telebrain.brain.fetch_relayed_reply", fake_fetch)
         chat = FakeChat()
         brain = self._brain(tmp_path, chat)
         msg = IncomingMessage(
@@ -197,15 +236,16 @@ class TestHandle:
         )
         await brain.handle(msg)
 
-        prompted = brain._backend.session.prompts[-1]
+        slot = brain.registry.get("-100", "42")
+        assert slot is not None
+        prompted = slot.session.prompts[-1]
         assert prompted.startswith("[chat_id=-100 thread=42]\n")
         assert prompted.endswith("嗨")
-
-        assert chat.edited  # 最後一次收尾 edit 有成功送出
+        assert chat.edited
 
 
 class TestReloadSession:
-    """Brain.reload_session：關舊開新並送 briefing。"""
+    """Brain.reload_session：只重載指定 (chat_id, thread_id)。"""
 
     def _brain(self, tmp_path, backend):
         return Brain(
@@ -222,44 +262,59 @@ class TestReloadSession:
         """GIVEN old-1 open; WHEN reload; THEN old closed, new id, success text."""
         backend = FakeBackend()
         brain = self._brain(tmp_path, backend)
-        await brain.start()
-        old = backend.session
+        await brain._ensure_slot("-100", None)
+        old = brain.registry.get("-100", None).session
         assert old.session_id == "s1"
 
-        reply = await brain.reload_session()
+        reply = await brain.reload_session("-100", None)
 
         assert old.closed is True
-        assert backend.session.session_id == "s2"
-        assert brain._session is backend.session
+        new = brain.registry.get("-100", None).session
+        assert new.session_id == "s2"
         assert "已重載" in reply
-        assert any("telebrain 的協調者" in p for p in backend.session.prompts)
+        assert any("telebrain 的協調者" in p for p in new.prompts)
 
     async def test_尚無_session_仍成功開新(self, tmp_path):
         backend = FakeBackend()
         brain = self._brain(tmp_path, backend)
 
-        reply = await brain.reload_session()
+        reply = await brain.reload_session("-100", None)
 
         assert len(backend.opened) == 1
-        assert backend.session.session_id == "s1"
+        assert brain.registry.get("-100", None).session.session_id == "s1"
         assert "已重載" in reply
-        assert any("telebrain 的協調者" in p for p in backend.session.prompts)
+        assert any(
+            "telebrain 的協調者" in p
+            for p in brain.registry.get("-100", None).session.prompts
+        )
+
+    async def test_只影響下指令的_chat_thread(self, tmp_path):
+        backend = FakeBackend()
+        brain = self._brain(tmp_path, backend)
+        await brain._ensure_slot("-100", None)
+        await brain._ensure_slot("-200", None)
+        other = brain.registry.get("-200", None).session
+
+        await brain.reload_session("-100", None)
+
+        assert brain.registry.get("-200", None).session is other
+        assert not other.closed
 
     async def test_開不起來回錯誤摘要(self, tmp_path):
         backend = FakeBackend(fail=RuntimeError("boom"))
         brain = self._brain(tmp_path, backend)
 
-        reply = await brain.reload_session()
+        reply = await brain.reload_session("-100", None)
 
         assert "錯誤" in reply or "boom" in reply
         assert "已重載" not in reply
-        assert brain._session is None
+        assert brain.registry.get("-100", None) is None
 
 
 class TestStart:
-    """start() 開啟 session；設定錯誤於啟動時拋出。"""
+    """start() 驗證可開 session；不寫入登記表。"""
 
-    async def test_啟動時就開_session_並送_briefing(self, tmp_path):
+    async def test_啟動時就開_session_驗證設定(self, tmp_path):
         backend = FakeBackend()
         brain = Brain(
             backend=backend,
@@ -274,7 +329,9 @@ class TestStart:
 
         assert len(backend.opened) == 1
         assert backend.opened[0]["model"] == "haiku"
-        assert "telebrain 的協調者" in backend.session.prompts[0]
+        assert len(backend.resumed) == 0
+        assert len(brain.registry) == 0
+        assert backend.session.closed
 
     async def test_開不起來就往外丟(self, tmp_path):
         brain = Brain(
@@ -304,9 +361,9 @@ class TestStart:
         servers = backend.opened[0]["mcp_servers"]
         assert len(servers) == 1
         assert servers[0] is LOCAL_MCP
-        assert "notion-reporter" not in backend.session.prompts[0]
+        assert len(brain.registry) == 0
 
-    async def test_啟用_notion_時掛兩個_mcp_並送分流_briefing(self, tmp_path):
+    async def test_啟用_notion_時掛兩個_mcp(self, tmp_path):
         backend = FakeBackend()
         brain = Brain(
             backend=backend,
@@ -324,7 +381,7 @@ class TestStart:
         assert servers[0] is LOCAL_MCP
         assert servers[1] is NOTION_MCP
         assert servers[1].name == NOTION_REPORTER_NAME
-        assert "notion-reporter" in backend.session.prompts[0]
+        assert len(brain.registry) == 0
 
 
 class TestPermissionTitles:
@@ -352,12 +409,12 @@ class TestGate:
 
     async def test_放行自己的_mcp_工具(self, brain):
         """白名單內工具回 True。"""
-        for tool in ("mytodo_add", "project_list", "dispatch"):
+        for tool in ("mytodo_add", "project_list", "send_message"):
             assert await brain._gate(ask(qualified_name(tool))) is True
 
     async def test_放行_cursor_形態的_telebrain_title(self, brain):
         assert await brain._gate(ask("telebrain-mytodo_list: mytodo_list")) is True
-        assert await brain._gate(ask("telebrain-dispatch: dispatch")) is True
+        assert await brain._gate(ask("telebrain-send_message: send_message")) is True
 
     @pytest.mark.parametrize(
         "kind,title,allowed",

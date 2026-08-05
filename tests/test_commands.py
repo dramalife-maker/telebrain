@@ -140,10 +140,12 @@ class TestMisc:
         assert "/project writable" in commands.run(con, "/help")
 
     def test_help_列出_reset(self, con):
-        """USAGE 含 /reset 與重載大腦 session 說明。"""
+        """USAGE 含 /reset 與重載目前 chat/thread session 說明。"""
         for verb in ("/help", "/start"):
             out = commands.run(con, verb)
             assert "/reset" in out
+            assert "目前 chat/thread" in out or "對應的 session" in out
+            assert "/task" in out
             assert "session" in out.lower() or "大腦" in out
 
     def test_引號沒對齊不會丟例外(self, con):
@@ -168,22 +170,31 @@ class TestRouting:
 
             def __init__(self):
                 self.sent = []
+                self.threads = []
 
             async def send(self, conversation_id, text, **kwargs):
                 self.sent.append(text)
                 return "1"
 
+            async def open_thread(self, conversation_id, title):
+                self.threads.append((conversation_id, title))
+                return "tid-9"
+
         class FakeBrain:
             def __init__(self):
                 self.handled = []
-                self.reloads = 0
+                self.reloads = []
+                self.opened_topics = []
 
             async def handle(self, msg):
                 self.handled.append(msg.text)
 
-            async def reload_session(self):
-                self.reloads += 1
+            async def reload_session(self, chat_id, thread_id=None):
+                self.reloads.append((chat_id, thread_id))
                 return "大腦 session 已重載。"
+
+            async def open_thread_session(self, chat_id, thread_id):
+                self.opened_topics.append((chat_id, thread_id))
 
         class FakeExecutor:
             def __init__(self):
@@ -219,20 +230,33 @@ class TestRouting:
 
     async def test_reset_呼叫大腦重載且不進_handle(self, app):
         await app._route(self.msg("/reset"))
-        assert app._brain.reloads == 1
+        assert app._brain.reloads == [("-100", None)]
         assert app._brain.handled == []
         assert any("已重載" in t for t in app._chat.sent)
 
     async def test_reset_at_後綴也重載(self, app):
         await app._route(self.msg("/reset@SomeBot"))
-        assert app._brain.reloads == 1
+        assert app._brain.reloads == [("-100", None)]
         assert app._brain.handled == []
 
     async def test_reset_多餘參數不重載(self, app):
         await app._route(self.msg("/reset now"))
-        assert app._brain.reloads == 0
+        assert app._brain.reloads == []
         assert app._brain.handled == []
         assert any("用法" in t for t in app._chat.sent)
+
+    async def test_task_在目前群組開_topic(self, app):
+        await app._route(self.msg("/task 修 bug"))
+        assert app._chat.threads == [("-100", "修 bug")]
+        assert app._brain.opened_topics == [("-100", "tid-9")]
+        assert app._brain.handled == []
+        assert any("tid-9" in t for t in app._chat.sent)
+
+    async def test_task_指令沒有跨群_chat_id_參數(self):
+        """take_task 只吃說明文字，沒有獨立 chat_id 參數。"""
+        assert commands.take_task("/task 說明") == "說明"
+        assert commands.take_task("/task@Bot") == ""
+        assert "chat_id" not in commands.TASK_USAGE.lower()
 
     async def test_bypass_on_呼叫_executor_set_bypass(self, app):
         await app._route(self.msg("/bypass on"))

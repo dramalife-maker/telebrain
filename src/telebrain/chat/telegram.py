@@ -11,6 +11,7 @@ import uuid
 from typing import AsyncIterator, Mapping, Sequence
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
+from telegram.constants import ParseMode
 from telegram.ext import (
     ApplicationBuilder,
     CallbackQueryHandler,
@@ -19,11 +20,17 @@ from telegram.ext import (
     filters,
 )
 
-from .base import Choice, IncomingMessage
+from .base import Choice, IncomingMessage, MessageFormat
 
 TELEGRAM_MESSAGE_LIMIT = 4096
 
 log = logging.getLogger(__name__)
+
+_PARSE_MODE: dict[MessageFormat, ParseMode | None] = {
+    "plain": None,
+    "markdown": ParseMode.MARKDOWN_V2,
+    "html": ParseMode.HTML,
+}
 
 
 def is_mentioned(mentions: Sequence[str], bot_username: str | None) -> bool:
@@ -169,19 +176,39 @@ class TelegramAdapter:
         *,
         thread_id: str | None = None,
         reply_to_message_id: str | None = None,
+        format: MessageFormat = "plain",
     ) -> str:
-        msg = await self._app.bot.send_message(
-            chat_id=int(conversation_id),
-            text=text,
-            message_thread_id=int(thread_id) if thread_id else None,
-            reply_to_message_id=int(reply_to_message_id) if reply_to_message_id else None,
-        )
+        kwargs: dict = {
+            "chat_id": int(conversation_id),
+            "text": text,
+            "message_thread_id": int(thread_id) if thread_id else None,
+            "reply_to_message_id": (
+                int(reply_to_message_id) if reply_to_message_id else None
+            ),
+        }
+        parse_mode = _PARSE_MODE[format]
+        if parse_mode is not None:
+            kwargs["parse_mode"] = parse_mode
+        msg = await self._app.bot.send_message(**kwargs)
         return str(msg.message_id)
 
-    async def edit(self, conversation_id: str, message_id: str, text: str) -> None:
-        await self._app.bot.edit_message_text(
-            chat_id=int(conversation_id), message_id=int(message_id), text=text
-        )
+    async def edit(
+        self,
+        conversation_id: str,
+        message_id: str,
+        text: str,
+        *,
+        format: MessageFormat = "plain",
+    ) -> None:
+        kwargs: dict = {
+            "chat_id": int(conversation_id),
+            "message_id": int(message_id),
+            "text": text,
+        }
+        parse_mode = _PARSE_MODE[format]
+        if parse_mode is not None:
+            kwargs["parse_mode"] = parse_mode
+        await self._app.bot.edit_message_text(**kwargs)
 
     # ---- thread / topic ----
 
