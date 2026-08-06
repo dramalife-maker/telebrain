@@ -44,6 +44,8 @@ class ChatConfig(_Strict):
     """哪些 chat_id 允許互動，及各自的白名單使用者與 mention 規則。"""
     group_id: int
     """個人 admin supergroup；能開任務 topic。必須也出現在 allowed 裡。"""
+    admin_id: int
+    """唯一能下 slash 指令的 Telegram user id；須出現在某個 allowed chat 的 user_ids。"""
 
     @model_validator(mode="after")
     def _check_group_id_in_allowed(self) -> ChatConfig:
@@ -51,6 +53,17 @@ class ChatConfig(_Strict):
             raise ValueError(
                 f"chat.group_id = {self.group_id} 沒有出現在 chat.allowed 裡；"
                 "group_id 也要有自己的白名單設定"
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _check_admin_id_in_user_ids(self) -> ChatConfig:
+        if not any(
+            self.admin_id in access.user_ids for access in self.allowed.values()
+        ):
+            raise ValueError(
+                f"chat.admin_id = {self.admin_id} 沒有出現在任何 "
+                "chat.allowed.*.user_ids 裡"
             )
         return self
 

@@ -15,6 +15,7 @@ def _base_data(tmp_path, **extra) -> dict:
             "token": "x",
             "allowed": {-100: {"user_ids": [42]}},
             "group_id": -100,
+            "admin_id": 42,
         },
         "mcp": {"host": "127.0.0.1", "port": 8765, "token": "t"},
         "brain": {"agent": "claude-code"},
@@ -90,6 +91,7 @@ chat:
     -100:
       user_ids: [42]
   group_id: -100
+  admin_id: 42
 mcp:
   host: 127.0.0.1
   port: 8765

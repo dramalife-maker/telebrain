@@ -4,6 +4,7 @@
 """
 
 import asyncio
+from types import SimpleNamespace
 
 import pytest
 
@@ -275,6 +276,12 @@ class TestRouting:
                 self.bypass_calls.append(value)
 
         class FakeConfig:
+            def __init__(self):
+                self.chat = SimpleNamespace(
+                    admin_id=1,
+                    require_mention_for=lambda _chat_id: False,
+                )
+
             def enabled_agents(self):
                 return {
                     "claude-code": object(),
@@ -291,13 +298,13 @@ class TestRouting:
         app._group_id = "-100"
         return app
 
-    def msg(self, text: str, thread_id: str | None = None):
+    def msg(self, text: str, thread_id: str | None = None, sender_id: str = "1"):
         from telebrain.chat.base import IncomingMessage
 
         return IncomingMessage(
             conversation_id="-100",
             message_id="1",
-            sender_id="1",
+            sender_id=sender_id,
             text=text,
             thread_id=thread_id,
         )
@@ -433,6 +440,132 @@ class TestRouting:
         assert app._chat.threads == []
         assert any("可用 agent" in t for t in app._chat.sent)
         assert any("cursor" in t for t in app._chat.sent)
+
+
+class TestAdminOnlyCommands:
+    """Only the configured admin can trigger slash commands。"""
+
+    @pytest.fixture
+    def app(self, tmp_path):
+        from telebrain.__main__ import App
+        from telebrain.db.store import Store
+
+        class FakeChat:
+            max_message_length = 4096
+
+            def __init__(self):
+                self.sent = []
+                self.threads = []
+
+            async def send(self, conversation_id, text, **kwargs):
+                self.sent.append(text)
+                return "1"
+
+            async def open_thread(self, conversation_id, title):
+                self.threads.append((conversation_id, title))
+                return "tid-9"
+
+        class FakeBrain:
+            def __init__(self):
+                self.handled = []
+
+            async def handle(self, msg):
+                self.handled.append(msg.text)
+
+            async def reload_session(self, chat_id, thread_id=None):
+                return "大腦 session 已重載。"
+
+            async def extract_task(self, description):
+                return None, (description or "任務")[:128]
+
+            async def open_thread_session(
+                self, chat_id, thread_id, project=None, agent_name=None
+            ):
+                return None
+
+            async def run_in_thread(self, chat_id, thread_id, text):
+                return None
+
+        class FakeConfig:
+            def __init__(self):
+                self.chat = SimpleNamespace(
+                    admin_id=1,
+                    require_mention_for=lambda _chat_id: False,
+                )
+
+            def enabled_agents(self):
+                return {"claude-code": object(), "cursor": object()}
+
+        app = App.__new__(App)
+        app._store = Store(tmp_path / "t.db")
+        app._projects_con = projects.connect(tmp_path / "t.db")
+        app._chat = FakeChat()
+        app._brain = FakeBrain()
+        app._executor = SimpleNamespace(set_bypass=lambda _v: None)
+        app._config = FakeConfig()
+        app._group_id = "-100"
+        return app
+
+    def msg(self, text: str, sender_id: str = "1"):
+        from telebrain.chat.base import IncomingMessage
+
+        return IncomingMessage(
+            conversation_id="-100",
+            message_id="1",
+            sender_id=sender_id,
+            text=text,
+        )
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "/task 到 crm-tool 專案中，執行 crm 更新流程",
+            "/project list",
+            "/reset",
+            "/bypass on",
+        ],
+    )
+    async def test_admin_可送出指令(self, app, text, monkeypatch):
+        take_calls: list[str] = []
+        real_take_reset = commands.take_reset
+
+        def wrap_reset(t):
+            take_calls.append("take_reset")
+            return real_take_reset(t)
+
+        monkeypatch.setattr(commands, "take_reset", wrap_reset)
+        await app._route(self.msg(text, sender_id="1"))
+        assert take_calls or app._chat.sent
+        assert app._brain.handled == []
+
+    async def test_非_admin_指令靜默丟棄(self, app, monkeypatch, caplog):
+        import logging
+
+        take_calls: list[str] = []
+
+        def boom(*_a, **_k):
+            take_calls.append("called")
+            raise AssertionError("不應解析指令")
+
+        monkeypatch.setattr(commands, "take_reset", boom)
+        monkeypatch.setattr(commands, "take_bypass", boom)
+        monkeypatch.setattr(commands, "take_agent", boom)
+        monkeypatch.setattr(commands, "take_task", boom)
+        monkeypatch.setattr(commands, "take_system", boom)
+        monkeypatch.setattr(commands, "run", boom)
+
+        with caplog.at_level(logging.WARNING):
+            await app._route(self.msg("/task 修 bug", sender_id="999"))
+
+        assert take_calls == []
+        assert app._chat.sent == []
+        assert app._brain.handled == []
+        assert "999" in caplog.text or "admin" in caplog.text.lower()
+
+    async def test_非_admin_一般對話不受影響(self, app):
+        await app._route(self.msg("幫我看一下 login", sender_id="999"))
+        assert app._brain.handled == ["幫我看一下 login"]
+        assert app._chat.sent == []
 
 
 class TestTakeAgent:

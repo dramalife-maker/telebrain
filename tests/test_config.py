@@ -13,6 +13,7 @@ def _minimal_config(**overrides) -> Config:
             "token": "t",
             "allowed": {1: {"user_ids": [1]}},
             "group_id": 1,
+            "admin_id": 1,
         },
         mcp={"token": "t"},
         brain={"agent": "claude-code"},
@@ -39,6 +40,7 @@ class TestRequireMentionFor:
             "token": "t",
             "allowed": {1: {"user_ids": [1], "require_mention": True}},
             "group_id": 1,
+            "admin_id": 1,
         })
         assert config.chat.require_mention_for(1) is True
 
@@ -50,6 +52,7 @@ class TestRequireMentionFor:
                 2: {"user_ids": [1], "require_mention": False},
             },
             "group_id": 1,
+            "admin_id": 1,
         })
         assert config.chat.require_mention_for(1) is True
         assert config.chat.require_mention_for(2) is False
@@ -61,19 +64,66 @@ class TestRequireMentionFor:
 class TestChatAllowed:
     def test_allowed_不得為空(self):
         with pytest.raises(ValidationError, match="allowed"):
-            _minimal_config(chat={"token": "t", "allowed": {}, "group_id": 1})
+            _minimal_config(chat={
+                "token": "t", "allowed": {}, "group_id": 1, "admin_id": 1,
+            })
 
     def test_每個_chat_的_user_ids_不得為空(self):
         with pytest.raises(ValidationError):
             _minimal_config(chat={
-                "token": "t", "allowed": {1: {"user_ids": []}}, "group_id": 1,
+                "token": "t",
+                "allowed": {1: {"user_ids": []}},
+                "group_id": 1,
+                "admin_id": 1,
             })
 
     def test_group_id_沒出現在_allowed_裡就_fail_fast(self):
         with pytest.raises(ValueError, match="group_id"):
             _minimal_config(chat={
-                "token": "t", "allowed": {1: {"user_ids": [1]}}, "group_id": 2,
+                "token": "t",
+                "allowed": {1: {"user_ids": [1]}},
+                "group_id": 2,
+                "admin_id": 1,
             })
+
+
+class TestAdminIdConfig:
+    """config.chat.admin_id is required and must be a member of some chat's user_ids。"""
+
+    def test_缺少_admin_id_載入失敗(self):
+        with pytest.raises(ValidationError):
+            Config(
+                database="telebrain.db",
+                chat={
+                    "token": "t",
+                    "allowed": {1: {"user_ids": [1]}},
+                    "group_id": 1,
+                },
+                mcp={"token": "t"},
+                brain={"agent": "claude-code"},
+                agents={"claude-code": {"command": "claude-agent-acp"}},
+            )
+
+    def test_admin_id_不在任何_user_ids_載入失敗(self):
+        with pytest.raises(ValueError, match="admin_id"):
+            _minimal_config(chat={
+                "token": "t",
+                "allowed": {1: {"user_ids": [1]}},
+                "group_id": 1,
+                "admin_id": 999,
+            })
+
+    def test_admin_id_出現在某個_user_ids_可載入(self):
+        config = _minimal_config(chat={
+            "token": "t",
+            "allowed": {
+                1: {"user_ids": [1]},
+                2: {"user_ids": [42]},
+            },
+            "group_id": 1,
+            "admin_id": 42,
+        })
+        assert config.chat.admin_id == 42
 
 
 class TestThreadIdsConfig:
@@ -88,6 +138,7 @@ class TestThreadIdsConfig:
             "token": "t",
             "allowed": {1: {"user_ids": [1], "thread_ids": [None, 42]}},
             "group_id": 1,
+            "admin_id": 1,
         })
         assert config.chat.allowed[1].thread_ids == [None, 42]
 
@@ -97,6 +148,7 @@ class TestThreadIdsConfig:
                 "token": "t",
                 "allowed": {1: {"user_ids": [1], "thread_ids": []}},
                 "group_id": 1,
+                "admin_id": 1,
             })
 
     def test_拒絕字面_1(self):
@@ -105,6 +157,7 @@ class TestThreadIdsConfig:
                 "token": "t",
                 "allowed": {1: {"user_ids": [1], "thread_ids": [1]}},
                 "group_id": 1,
+                "admin_id": 1,
             })
 
 

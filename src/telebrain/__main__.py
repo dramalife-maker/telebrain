@@ -254,6 +254,14 @@ class App:
 
         # 指令不進大腦。/reset、/bypass、/task 副作用不經 commands.run。
         if commands.looks_like_command(msg.text):
+            if msg.sender_id != str(self._config.chat.admin_id):
+                log.warning(
+                    "丟棄來自 user %s 的指令：僅 admin %s 可下 slash 指令：%s",
+                    msg.sender_id,
+                    self._config.chat.admin_id,
+                    (msg.text or "")[:80],
+                )
+                return
             log.info("指令：%s", msg.text)
             reset = commands.take_reset(msg.text)
             bypass = commands.take_bypass(msg.text)
