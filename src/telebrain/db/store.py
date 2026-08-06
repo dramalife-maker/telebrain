@@ -64,6 +64,15 @@ class Store:
         ).fetchone()
         return _project(row) if row else None
 
+    def list_enabled_project_candidates(self) -> list[sqlite3.Row]:
+        """enabled 專案的 name / description / aliases，供 /task 抽取用。"""
+        return list(
+            self._con.execute(
+                "SELECT name, description, aliases FROM projects"
+                " WHERE enabled = 1 ORDER BY name"
+            )
+        )
+
     # ---- sessions ----
 
     def upsert_session(

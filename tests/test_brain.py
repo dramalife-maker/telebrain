@@ -7,11 +7,12 @@ import asyncio
 
 import pytest
 
-from telebrain.agents.base import McpServerRef, PermissionAsk
+from telebrain.agents.base import McpServerRef, PermissionAsk, TextChunk
 from telebrain.brain import (
     NOTION_ALLOWED_TOOLS,
     NOTION_REPORTER_NAME,
     Brain,
+    NO_REPLY_FALLBACK,
     _briefing,
     notion_qualified_name,
 )
@@ -103,14 +104,21 @@ def ask(title: str, kind: str = "other", command: str | None = None) -> Permissi
 
 
 class FakeSession:
-    def __init__(self, session_id: str = "s1") -> None:
+    def __init__(
+        self, session_id: str = "s1", *, on_event=None
+    ) -> None:
         self.session_id = session_id
         self.prompts: list[str] = []
         self.closed = False
         self.cancel_calls = 0
+        self._on_event = on_event
+        self.stream_chunks: list[str] = []
 
     async def prompt(self, text):
         self.prompts.append(text)
+        if self._on_event is not None:
+            for chunk in self.stream_chunks:
+                await self._on_event(TextChunk(text=chunk))
         return None
 
     async def cancel(self):
@@ -123,8 +131,8 @@ class FakeSession:
 class BlockingFakeSession(FakeSession):
     """prompt() 卡住直到 cancel() 放行。"""
 
-    def __init__(self, session_id: str = "s1") -> None:
-        super().__init__(session_id=session_id)
+    def __init__(self, session_id: str = "s1", *, on_event=None) -> None:
+        super().__init__(session_id=session_id, on_event=on_event)
         self.prompt_started = asyncio.Event()
         self._release = asyncio.Event()
 
@@ -140,18 +148,42 @@ class BlockingFakeSession(FakeSession):
 
 
 class FakeBackend:
-    def __init__(self, fail: Exception | None = None) -> None:
+    def __init__(
+        self,
+        fail: Exception | None = None,
+        *,
+        extract_reply: str | None = None,
+        extract_fail: Exception | None = None,
+    ) -> None:
         self.fail = fail
+        self.extract_reply = extract_reply
+        self.extract_fail = extract_fail
         self.session = FakeSession()
         self.opened: list[dict] = []
         self.resumed: list[dict] = []
         self._n = 0
 
     async def open_session(self, **kwargs):
+        from telebrain.agents.base import SessionMode
+
+        if kwargs.get("mode") is SessionMode.PLAN:
+            if self.extract_fail is not None:
+                raise self.extract_fail
+            self._n += 1
+            session = FakeSession(
+                session_id=f"plan{self._n}", on_event=kwargs.get("on_event")
+            )
+            if self.extract_reply is not None:
+                session.stream_chunks = [self.extract_reply]
+            self.opened.append(kwargs)
+            self.session = session
+            return session
         if self.fail:
             raise self.fail
         self._n += 1
-        self.session = FakeSession(session_id=f"s{self._n}")
+        self.session = FakeSession(
+            session_id=f"s{self._n}", on_event=kwargs.get("on_event")
+        )
         self.opened.append(kwargs)
         return self.session
 
@@ -159,11 +191,30 @@ class FakeBackend:
         if self.fail:
             raise self.fail
         self._n += 1
-        self.session = FakeSession(session_id=f"r{self._n}")
+        self.session = FakeSession(
+            session_id=f"r{self._n}", on_event=kwargs.get("on_event")
+        )
         self.resumed.append({"session_id": session_id, **kwargs})
         return self.session
 
     async def aclose(self): ...
+
+
+def _insert_project(
+    store: Store,
+    *,
+    name: str,
+    path: str,
+    writable: int = 0,
+    description: str = "",
+    aliases: str = "[]",
+) -> int:
+    cur = store._con.execute(
+        "INSERT INTO projects (name, path, writable, description, aliases)"
+        " VALUES (?, ?, ?, ?, ?)",
+        (name, path, writable, description, aliases),
+    )
+    return int(cur.lastrowid)
 
 
 class FakeChat:
@@ -245,7 +296,76 @@ class TestHandle:
             conversation_id="-100", message_id="1", sender_id="1", text="嗨"
         )
         await brain.handle(msg)
-        assert chat.edited[-1]["text"] == "（沒有回應）"
+        assert chat.edited[-1]["text"] == NO_REPLY_FALLBACK
+
+    async def test_無_relay_有串流文字時當作回覆(self, tmp_path, monkeypatch):
+        from telebrain.chat.base import IncomingMessage
+
+        async def fake_fetch(**_k):
+            return None
+
+        monkeypatch.setattr("telebrain.brain.fetch_relayed_reply", fake_fetch)
+        chat = FakeChat()
+        backend = FakeBackend()
+        brain = Brain(
+            backend=backend,
+            chat=chat,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+        )
+        await brain.open_thread_session("-100", "250")
+        slot = brain.registry.get("-100", "250")
+        assert slot is not None
+        slot.session.stream_chunks = ["碼/配置？\n", "請告訴我你具體想達成什麼目標。"]
+        await brain.handle(
+            IncomingMessage(
+                conversation_id="-100",
+                message_id="1",
+                sender_id="1",
+                text="嗨",
+                thread_id="250",
+            )
+        )
+        assert chat.edited[-1]["text"] == "碼/配置？\n請告訴我你具體想達成什麼目標。"
+        assert chat.edited[-1]["format"] == "plain"
+
+    async def test_有_relay_時優先於串流文字(self, tmp_path, monkeypatch):
+        from telebrain.chat.base import IncomingMessage
+        from telebrain.mcp.relay import RelayedReply
+
+        async def fake_fetch(**_k):
+            return RelayedReply(text="來自工具", format="html")
+
+        monkeypatch.setattr("telebrain.brain.fetch_relayed_reply", fake_fetch)
+        chat = FakeChat()
+        backend = FakeBackend()
+        brain = Brain(
+            backend=backend,
+            chat=chat,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+        )
+        await brain.open_thread_session("-100", "250")
+        slot = brain.registry.get("-100", "250")
+        assert slot is not None
+        slot.session.stream_chunks = ["不該出現"]
+        await brain.handle(
+            IncomingMessage(
+                conversation_id="-100",
+                message_id="1",
+                sender_id="1",
+                text="嗨",
+                thread_id="250",
+            )
+        )
+        assert chat.edited[-1]["text"] == "來自工具"
+        assert chat.edited[-1]["format"] == "html"
 
     async def test_送給_agent_的_prompt_前面帶著來源標記(self, tmp_path, monkeypatch):
         from telebrain.chat.base import IncomingMessage
@@ -638,3 +758,337 @@ class TestGateBypass:
     async def test_未設定_bypass_來源時預設等同關閉(self, brain):
         """既有 fixture 不帶 bypass_source，行為跟 bypass=False 一致（向後相容）。"""
         assert await brain._gate(ask("Bash", kind="execute", command="rm -rf /")) is False
+
+
+class TestExtractTask:
+    """extract_task：一次性 PLAN session 抽出 project 與濃縮標題。"""
+
+    def _brain(self, tmp_path, backend) -> Brain:
+        return Brain(
+            backend=backend,
+            chat=FakeChat(),
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path / "workdir"),
+            agent_catalog=CATALOG,
+        )
+
+    async def test_描述提到已註冊專案名稱(self, tmp_path):
+        backend = FakeBackend(
+            extract_reply='{"project": "crm-tool", "title": "執行 crm 更新"}'
+        )
+        brain = self._brain(tmp_path, backend)
+        _insert_project(
+            brain._store,
+            name="crm-tool",
+            path=str(tmp_path / "crm"),
+            description="CRM",
+            aliases='["crm"]',
+        )
+        (tmp_path / "crm").mkdir()
+
+        project, title = await brain.extract_task(
+            "到 crm-tool 專案中，執行 crm 更新流程"
+        )
+
+        assert project is not None
+        assert project.name == "crm-tool"
+        assert title == "執行 crm 更新"
+        assert title != "到 crm-tool 專案中，執行 crm 更新流程"[:128]
+        plan_opens = [
+            o for o in backend.opened
+            if o.get("mode").value == "plan"
+        ]
+        assert len(plan_opens) == 1
+        assert plan_opens[0]["mcp_servers"] == ()
+        # prompt 含候選與原句；session 已關閉且未進 registry
+        assert backend.session.closed is True
+        assert not brain.registry._slots
+        assert any("crm-tool" in p for p in backend.session.prompts)
+        assert any(
+            "到 crm-tool 專案中，執行 crm 更新流程" in p
+            for p in backend.session.prompts
+        )
+
+    async def test_描述未提及任何專案(self, tmp_path):
+        backend = FakeBackend(
+            extract_reply='{"project": null, "title": "看一下今天行程"}'
+        )
+        brain = self._brain(tmp_path, backend)
+        _insert_project(
+            brain._store, name="crm-tool", path=str(tmp_path / "crm")
+        )
+        (tmp_path / "crm").mkdir()
+
+        project, title = await brain.extract_task("幫我看一下今天的行程")
+
+        assert project is None
+        assert title == "看一下今天行程"
+
+    async def test_json_解析失敗回退截斷標題(self, tmp_path):
+        long = "x" * 200
+        backend = FakeBackend(extract_reply="不是 JSON")
+        brain = self._brain(tmp_path, backend)
+
+        project, title = await brain.extract_task(long)
+
+        assert project is None
+        assert title == long[:128]
+
+    async def test_專案名稱查無回退截斷標題(self, tmp_path):
+        desc = "到 ghost 專案做點事"
+        backend = FakeBackend(
+            extract_reply='{"project": "ghost", "title": "做點事"}'
+        )
+        brain = self._brain(tmp_path, backend)
+
+        project, title = await brain.extract_task(desc)
+
+        assert project is None
+        assert title == desc[:128]
+
+    async def test_呼叫拋例外回退且不往外傳播(self, tmp_path):
+        backend = FakeBackend(extract_fail=RuntimeError("boom"))
+        brain = self._brain(tmp_path, backend)
+        desc = "到 crm-tool 做事"
+
+        project, title = await brain.extract_task(desc)
+
+        assert project is None
+        assert title == desc[:128]
+
+    async def test_空描述跳過抽取(self, tmp_path):
+        backend = FakeBackend(extract_reply='{"project": null, "title": "x"}')
+        brain = self._brain(tmp_path, backend)
+
+        project, title = await brain.extract_task("")
+
+        assert project is None
+        assert title == "任務"
+        assert backend.opened == []
+
+
+class TestEnsureSlotProject:
+    """_ensure_slot / open_thread_session 的 cwd 與 project_id。"""
+
+    def _brain(self, tmp_path, backend) -> Brain:
+        return Brain(
+            backend=backend,
+            chat=FakeChat(),
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path / "workdir"),
+            agent_catalog=CATALOG,
+        )
+
+    async def test_傳入_project_時_cwd_與_project_id_正確(self, tmp_path):
+        backend = FakeBackend()
+        brain = self._brain(tmp_path, backend)
+        proj_path = tmp_path / "crm"
+        proj_path.mkdir()
+        pid = _insert_project(
+            brain._store, name="crm-tool", path=str(proj_path), writable=1
+        )
+        project = brain._store.find_project("crm-tool")
+        assert project is not None
+
+        await brain.open_thread_session("-100", "tid-1", project=project)
+
+        assert backend.opened[-1]["cwd"] == str(proj_path)
+        recorded = brain._store.get_session("-100", "tid-1")
+        assert recorded is not None
+        assert recorded.project_id == pid
+
+    async def test_open_thread_session_轉傳_project_進_ensure_slot(
+        self, tmp_path, monkeypatch
+    ):
+        backend = FakeBackend()
+        brain = self._brain(tmp_path, backend)
+        proj_path = tmp_path / "crm"
+        proj_path.mkdir()
+        _insert_project(brain._store, name="crm-tool", path=str(proj_path))
+        project = brain._store.find_project("crm-tool")
+        seen: list = []
+
+        async def spy(chat_id, thread_id, project=None):
+            seen.append((chat_id, thread_id, project))
+            return await Brain._ensure_slot(
+                brain, chat_id, thread_id, project=project
+            )
+
+        monkeypatch.setattr(brain, "_ensure_slot", spy)
+        await brain.open_thread_session("-100", "tid-2", project=project)
+        assert seen == [("-100", "tid-2", project)]
+
+    async def test_resume_依_project_id_推回_cwd(self, tmp_path):
+        backend = FakeBackend()
+        brain = self._brain(tmp_path, backend)
+        proj_path = tmp_path / "crm"
+        proj_path.mkdir()
+        pid = _insert_project(
+            brain._store, name="crm-tool", path=str(proj_path)
+        )
+        brain._store.upsert_session(
+            chat_id="-100",
+            thread_id="tid-r",
+            acp_session_id="old-acp",
+            agent="claude-code",
+            project_id=pid,
+        )
+
+        await brain._ensure_slot("-100", "tid-r")
+
+        assert backend.resumed[-1]["cwd"] == str(proj_path)
+        assert backend.resumed[-1]["session_id"] == "old-acp"
+
+    async def test_resume_專案已移除時回退_workdir(self, tmp_path):
+        backend = FakeBackend()
+        brain = self._brain(tmp_path, backend)
+        workdir = str(tmp_path / "workdir")
+        path = tmp_path / "gone"
+        path.mkdir()
+        pid = _insert_project(brain._store, name="gone", path=str(path))
+        brain._store._con.execute(
+            "UPDATE projects SET enabled = 0 WHERE id = ?", (pid,)
+        )
+        brain._store.upsert_session(
+            chat_id="-100",
+            thread_id="tid-gone",
+            acp_session_id="old-acp",
+            agent="claude-code",
+            project_id=pid,
+        )
+
+        slot = await brain._ensure_slot("-100", "tid-gone")
+
+        assert backend.resumed[-1]["cwd"] == workdir
+        assert slot is not None
+
+
+class TestGateForProject:
+    """_gate_for：writable × bypass 與 MCP 白名單。"""
+
+    def _project(self, tmp_path, *, writable: bool):
+        store = Store(tmp_path / "t.db")
+        path = tmp_path / ("w" if writable else "r")
+        path.mkdir(exist_ok=True)
+        _insert_project(
+            store,
+            name="p",
+            path=str(path),
+            writable=1 if writable else 0,
+        )
+        return store.find_project("p")
+
+    def _brain(self, tmp_path, *, bypass: bool) -> Brain:
+        return Brain(
+            backend=None,
+            chat=None,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+            bypass_source=lambda: bypass,
+        )
+
+    @pytest.mark.parametrize(
+        "writable,bypass,kind,allowed",
+        [
+            (False, False, "read", True),
+            (False, False, "edit", False),
+            (False, False, "execute", False),
+            (False, True, "execute", True),
+            (True, False, "edit", True),
+            (True, False, "execute", True),
+            (True, True, "edit", True),
+        ],
+    )
+    async def test_非白名單動作依_writable_與_bypass(
+        self, tmp_path, writable, bypass, kind, allowed
+    ):
+        brain = self._brain(tmp_path, bypass=bypass)
+        project = self._project(tmp_path, writable=writable)
+        assert project is not None
+        gate = brain._gate_for(project)
+        assert await gate(ask("Bash", kind=kind, command="ls")) is allowed
+
+    async def test_writable_0_寫入被拒時寫入_audit(self, tmp_path):
+        brain = self._brain(tmp_path, bypass=False)
+        project = self._project(tmp_path, writable=False)
+        gate = brain._gate_for(project)
+        assert await gate(ask("Edit", kind="edit")) is False
+        assert any(
+            "越權被拒" in r["content"] for r in brain._store.recent_audit_log()
+        )
+
+    async def test_mcp_白名單不受_writable_影響(self, tmp_path):
+        brain = self._brain(tmp_path, bypass=False)
+        project = self._project(tmp_path, writable=False)
+        gate = brain._gate_for(project)
+        assert await gate(ask(qualified_name("mytodo_add"))) is True
+
+    async def test_project_為_none_等同_gate(self, tmp_path):
+        brain = self._brain(tmp_path, bypass=False)
+        gate = brain._gate_for(None)
+        assert await gate(ask("Bash", kind="execute")) is False
+        assert await gate(ask(qualified_name("mytodo_add"))) is True
+        brain_on = self._brain(tmp_path, bypass=True)
+        assert await brain_on._gate_for(None)(ask("Bash", kind="execute")) is True
+
+    async def test_ensure_slot_專案已知時用_gate_for(self, tmp_path):
+        backend = FakeBackend()
+        brain = Brain(
+            backend=backend,
+            chat=FakeChat(),
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path / "workdir"),
+            agent_catalog=CATALOG,
+            bypass_source=lambda: False,
+        )
+        path = tmp_path / "crm"
+        path.mkdir()
+        _insert_project(brain._store, name="crm", path=str(path), writable=0)
+        project = brain._store.find_project("crm")
+        await brain.open_thread_session("-100", "t1", project=project)
+        on_perm = backend.opened[-1]["on_permission"]
+        assert await on_perm(ask("Edit", kind="edit")) is False
+        assert await on_perm(ask(qualified_name("send_message"))) is True
+
+
+class TestRunInThread:
+    """run_in_thread：佔位 → prompt → edit。"""
+
+    async def test_佔位後編輯成執行結果(self, tmp_path, monkeypatch):
+        async def fake_fetch(**_k):
+            return None
+
+        monkeypatch.setattr("telebrain.brain.fetch_relayed_reply", fake_fetch)
+        chat = FakeChat()
+        backend = FakeBackend()
+        brain = Brain(
+            backend=backend,
+            chat=chat,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+        )
+        await brain.open_thread_session("-100", "250")
+        slot = brain.registry.get("-100", "250")
+        assert slot is not None
+        slot.session.stream_chunks = ["做完了"]
+
+        await brain.run_in_thread("-100", "250", "到 crm-tool 專案中，執行更新")
+
+        assert chat.events[0] == ("send", "…")
+        assert chat.edited[-1]["text"] == "做完了"
+        assert slot.session.prompts[-1] == "到 crm-tool 專案中，執行更新"
+        assert not any(
+            p.startswith("[chat_id=") for p in slot.session.prompts
+        )

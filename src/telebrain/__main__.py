@@ -284,20 +284,40 @@ class App:
         await self._brain.handle(msg)
 
     async def _open_task_topic(self, msg: IncomingMessage, description: str) -> str:
-        """在下指令當下的 chat 開新 topic 並登記 session；不可跨群。"""
+        """在下指令當下的 chat 開新 topic、登記 session，並自動執行原句。"""
         assert self._brain is not None
-        title = (description or "任務")[:128]
+        project, title = await self._brain.extract_task(description)
         thread_id = await self._chat.open_thread(msg.conversation_id, title)
-        await self._brain.open_thread_session(msg.conversation_id, thread_id)
+        await self._brain.open_thread_session(
+            msg.conversation_id, thread_id, project=project
+        )
         log.info(
-            "slash /task 開了 topic %s chat=%s",
+            "slash /task 開了 topic %s chat=%s project=%s",
             thread_id,
             msg.conversation_id,
+            project.name if project else None,
+        )
+        # 原群組只回確認；執行結果出現在新 topic。
+        asyncio.create_task(
+            self._auto_run_task_topic(
+                msg.conversation_id, thread_id, description
+            )
         )
         return (
             f"已在目前群組開了新 topic（thread={thread_id}）。"
             "後續請在那個 topic 裡繼續說。"
         )
+
+    async def _auto_run_task_topic(
+        self, chat_id: str, thread_id: str, description: str
+    ) -> None:
+        assert self._brain is not None
+        try:
+            await self._brain.run_in_thread(chat_id, thread_id, description)
+        except Exception:  # noqa: BLE001
+            log.exception(
+                "/task 自動執行失敗 chat=%s thread=%s", chat_id, thread_id
+            )
 
     async def _route_in_thread(self, msg: IncomingMessage) -> bool:
         """任務 topic 裡的訊息：餵給既有 session，不建 run。"""

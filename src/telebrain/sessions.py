@@ -18,6 +18,8 @@ class SessionSlot:
     session: AgentSession
     opened_at: float = field(default_factory=time.monotonic)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    # handle() 進行中才非 None；收集本輪 agent_message_chunk。
+    stream_buf: list[str] | None = None
 
 
 class SessionRegistry:

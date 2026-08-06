@@ -3,6 +3,8 @@
 驗證指令解析、writable 路徑，及指令不進大腦。
 """
 
+import asyncio
+
 import pytest
 
 from telebrain import commands, projects
@@ -185,6 +187,7 @@ class TestRouting:
                 self.handled = []
                 self.reloads = []
                 self.opened_topics = []
+                self.run_in_thread_calls = []
 
             async def handle(self, msg):
                 self.handled.append(msg.text)
@@ -193,8 +196,14 @@ class TestRouting:
                 self.reloads.append((chat_id, thread_id))
                 return "大腦 session 已重載。"
 
-            async def open_thread_session(self, chat_id, thread_id):
-                self.opened_topics.append((chat_id, thread_id))
+            async def extract_task(self, description):
+                return None, (description or "任務")[:128]
+
+            async def open_thread_session(self, chat_id, thread_id, project=None):
+                self.opened_topics.append((chat_id, thread_id, project))
+
+            async def run_in_thread(self, chat_id, thread_id, text):
+                self.run_in_thread_calls.append((chat_id, thread_id, text))
 
         class FakeExecutor:
             def __init__(self):
@@ -248,9 +257,39 @@ class TestRouting:
     async def test_task_在目前群組開_topic(self, app):
         await app._route(self.msg("/task 修 bug"))
         assert app._chat.threads == [("-100", "修 bug")]
-        assert app._brain.opened_topics == [("-100", "tid-9")]
+        assert app._brain.opened_topics == [("-100", "tid-9", None)]
         assert app._brain.handled == []
         assert any("tid-9" in t for t in app._chat.sent)
+        # create_task 非同步；讓其跑完再斷言
+        await asyncio.sleep(0)
+        assert app._brain.run_in_thread_calls == [
+            ("-100", "tid-9", "修 bug")
+        ]
+
+    async def test_task_比對到專案時帶_project_並自動執行(self, app, tmp_path):
+        from telebrain.db.store import Project
+
+        proj = Project(
+            id=1,
+            name="crm-tool",
+            path=str(tmp_path / "crm"),
+            writable=True,
+            description="",
+        )
+
+        async def extract(description):
+            return proj, "執行 crm 更新"
+
+        app._brain.extract_task = extract
+        await app._route(self.msg("/task 到 crm-tool 專案中，執行 crm 更新流程"))
+        assert app._chat.threads == [("-100", "執行 crm 更新")]
+        assert app._brain.opened_topics == [("-100", "tid-9", proj)]
+        await asyncio.sleep(0)
+        assert app._brain.run_in_thread_calls == [
+            ("-100", "tid-9", "到 crm-tool 專案中，執行 crm 更新流程")
+        ]
+        assert any("tid-9" in t for t in app._chat.sent)
+        assert app._brain.handled == []
 
     async def test_task_指令沒有跨群_chat_id_參數(self):
         """take_task 只吃說明文字，沒有獨立 chat_id 參數。"""
