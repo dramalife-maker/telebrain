@@ -181,6 +181,7 @@ class App:
             bypass_source=lambda: self._executor.bypass,
             registry=registry,
             agent_name=brain_agent,
+            backends=self._backends,
         )
         if self._config.permissions.bypass_default:
             log.warning("⚠️ bypass 模式由 config.yaml 開機啟用；權限詢問全部自動放行")
@@ -248,7 +249,9 @@ class App:
             log.info("指令：%s", msg.text)
             reset = commands.take_reset(msg.text)
             bypass = commands.take_bypass(msg.text)
-            task = commands.take_task(msg.text)
+            task = commands.take_task(
+                msg.text, self._config.enabled_agents()
+            )
             if reset == "do":
                 reply = await self._brain.reload_session(
                     msg.conversation_id, msg.thread_id
@@ -260,7 +263,9 @@ class App:
                 reply = f"bypass 已{'開啟' if bypass == 'on' else '關閉'}。"
             elif bypass == "usage":
                 reply = commands.BYPASS_USAGE
-            elif task is not None:
+            elif task == "usage":
+                reply = commands.task_usage(self._config.enabled_agents())
+            elif isinstance(task, commands.TaskCommand):
                 reply = await self._open_task_topic(msg, task)
             else:
                 reply = commands.run(self._projects_con, msg.text)
@@ -283,24 +288,30 @@ class App:
 
         await self._brain.handle(msg)
 
-    async def _open_task_topic(self, msg: IncomingMessage, description: str) -> str:
+    async def _open_task_topic(
+        self, msg: IncomingMessage, task: commands.TaskCommand
+    ) -> str:
         """在下指令當下的 chat 開新 topic、登記 session，並自動執行原句。"""
         assert self._brain is not None
-        project, title = await self._brain.extract_task(description)
+        project, title = await self._brain.extract_task(task.description)
         thread_id = await self._chat.open_thread(msg.conversation_id, title)
         await self._brain.open_thread_session(
-            msg.conversation_id, thread_id, project=project
+            msg.conversation_id,
+            thread_id,
+            project=project,
+            agent_name=task.agent,
         )
         log.info(
-            "slash /task 開了 topic %s chat=%s project=%s",
+            "slash /task 開了 topic %s chat=%s project=%s agent=%s",
             thread_id,
             msg.conversation_id,
             project.name if project else None,
+            task.agent,
         )
         # 原群組只回確認；執行結果出現在新 topic。
         asyncio.create_task(
             self._auto_run_task_topic(
-                msg.conversation_id, thread_id, description
+                msg.conversation_id, thread_id, task.description
             )
         )
         return (

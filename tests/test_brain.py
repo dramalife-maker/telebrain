@@ -912,10 +912,10 @@ class TestEnsureSlotProject:
         project = brain._store.find_project("crm-tool")
         seen: list = []
 
-        async def spy(chat_id, thread_id, project=None):
+        async def spy(chat_id, thread_id, project=None, agent_name=None):
             seen.append((chat_id, thread_id, project))
             return await Brain._ensure_slot(
-                brain, chat_id, thread_id, project=project
+                brain, chat_id, thread_id, project=project, agent_name=agent_name
             )
 
         monkeypatch.setattr(brain, "_ensure_slot", spy)
@@ -1091,4 +1091,143 @@ class TestRunInThread:
         assert slot.session.prompts[-1] == "到 crm-tool 專案中，執行更新"
         assert not any(
             p.startswith("[chat_id=") for p in slot.session.prompts
+        )
+
+
+MULTI_CATALOG = {
+    "claude-code": AgentConfig(
+        command="claude-agent-acp",
+        model="haiku",
+        effort="low",
+        good_at="協調",
+    ),
+    "cursor": AgentConfig(
+        command="agent",
+        args=["acp"],
+        model="sonnet",
+        effort="high",
+        good_at="改碼",
+        profile="cursor",
+    ),
+}
+
+
+class TestEnsureSlotAgent:
+    """_ensure_slot / open_thread_session 的 agent_name 與 resume。"""
+
+    def _brain(self, tmp_path, *, default: FakeBackend, cursor: FakeBackend) -> Brain:
+        return Brain(
+            backend=default,
+            chat=FakeChat(),
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(model="brain-model", effort="brain-effort"),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path / "workdir"),
+            agent_catalog=MULTI_CATALOG,
+            agent_name="claude-code",
+            backends={"claude-code": default, "cursor": cursor},
+        )
+
+    async def test_指定_agent_用對應_backend_model_effort(self, tmp_path):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+
+        await brain.open_thread_session("-100", "tid-a", agent_name="cursor")
+
+        assert default.opened == []
+        assert len(cursor.opened) == 1
+        assert cursor.opened[-1]["model"] == "sonnet"
+        assert cursor.opened[-1]["effort"] == "high"
+        recorded = brain._store.get_session("-100", "tid-a")
+        assert recorded is not None
+        assert recorded.agent == "cursor"
+
+    async def test_open_thread_session_轉傳_agent_name(
+        self, tmp_path, monkeypatch
+    ):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+        seen: list = []
+
+        async def spy(chat_id, thread_id, project=None, agent_name=None):
+            seen.append((chat_id, thread_id, agent_name))
+            return await Brain._ensure_slot(
+                brain, chat_id, thread_id, project=project, agent_name=agent_name
+            )
+
+        monkeypatch.setattr(brain, "_ensure_slot", spy)
+        await brain.open_thread_session("-100", "tid-b", agent_name="cursor")
+        assert seen == [("-100", "tid-b", "cursor")]
+
+    async def test_resume_依_sessions_agent_選_backend(self, tmp_path):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+        brain._store.upsert_session(
+            chat_id="-100",
+            thread_id="tid-r",
+            acp_session_id="old-acp",
+            agent="cursor",
+            project_id=None,
+        )
+
+        await brain._ensure_slot("-100", "tid-r")
+
+        assert default.resumed == []
+        assert cursor.resumed[-1]["session_id"] == "old-acp"
+        assert cursor.resumed[-1]["model"] == "sonnet"
+        assert cursor.resumed[-1]["effort"] == "high"
+
+    async def test_resume_agent_失效回退預設(self, tmp_path):
+        default = FakeBackend()
+        brain = Brain(
+            backend=default,
+            chat=FakeChat(),
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(model="brain-model", effort="brain-effort"),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path / "workdir"),
+            agent_catalog=MULTI_CATALOG,
+            agent_name="claude-code",
+            backends={"claude-code": default},
+        )
+        brain._store.upsert_session(
+            chat_id="-100",
+            thread_id="tid-gone",
+            acp_session_id="old-acp",
+            agent="cursor",
+            project_id=None,
+        )
+
+        slot = await brain._ensure_slot("-100", "tid-gone")
+
+        assert default.resumed[-1]["session_id"] == "old-acp"
+        assert default.resumed[-1]["model"] == "brain-model"
+        assert default.resumed[-1]["effort"] == "brain-effort"
+        assert slot is not None
+        recorded = brain._store.get_session("-100", "tid-gone")
+        assert recorded is not None
+        assert recorded.agent == "claude-code"
+
+    async def test_抽取一律用預設_backend(self, tmp_path):
+        default = FakeBackend(
+            extract_reply='{"project": null, "title": "更新"}'
+        )
+        cursor = FakeBackend(
+            extract_reply='{"project": null, "title": "不該用這個"}'
+        )
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+
+        await brain.extract_task("到 crm-tool 專案中，執行更新")
+
+        plan = [o for o in default.opened if o.get("mode").value == "plan"]
+        assert len(plan) == 1
+        assert cursor.opened == []
+        assert any(
+            "--agent" not in p for p in default.session.prompts
+        )
+        assert any(
+            "到 crm-tool 專案中，執行更新" in p for p in default.session.prompts
         )

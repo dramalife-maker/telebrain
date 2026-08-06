@@ -284,7 +284,7 @@ class TestMentionGate:
         app._group_id = "-100"
         config = make_config(tmp_path)
         config.chat.allowed[-100].require_mention = True
-        app._config = SimpleNamespace(chat=config.chat)
+        app._config = config
         return app
 
     def msg(

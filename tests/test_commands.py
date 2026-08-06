@@ -188,6 +188,7 @@ class TestRouting:
                 self.reloads = []
                 self.opened_topics = []
                 self.run_in_thread_calls = []
+                self.extract_calls = []
 
             async def handle(self, msg):
                 self.handled.append(msg.text)
@@ -197,10 +198,15 @@ class TestRouting:
                 return "大腦 session 已重載。"
 
             async def extract_task(self, description):
+                self.extract_calls.append(description)
                 return None, (description or "任務")[:128]
 
-            async def open_thread_session(self, chat_id, thread_id, project=None):
-                self.opened_topics.append((chat_id, thread_id, project))
+            async def open_thread_session(
+                self, chat_id, thread_id, project=None, agent_name=None
+            ):
+                self.opened_topics.append(
+                    (chat_id, thread_id, project, agent_name)
+                )
 
             async def run_in_thread(self, chat_id, thread_id, text):
                 self.run_in_thread_calls.append((chat_id, thread_id, text))
@@ -212,12 +218,20 @@ class TestRouting:
             def set_bypass(self, value):
                 self.bypass_calls.append(value)
 
+        class FakeConfig:
+            def enabled_agents(self):
+                return {
+                    "claude-code": object(),
+                    "cursor": object(),
+                }
+
         app = App.__new__(App)
         app._store = Store(tmp_path / "t.db")
         app._projects_con = projects.connect(tmp_path / "t.db")
         app._chat = FakeChat()
         app._brain = FakeBrain()
         app._executor = FakeExecutor()
+        app._config = FakeConfig()
         app._group_id = "-100"
         return app
 
@@ -257,7 +271,7 @@ class TestRouting:
     async def test_task_在目前群組開_topic(self, app):
         await app._route(self.msg("/task 修 bug"))
         assert app._chat.threads == [("-100", "修 bug")]
-        assert app._brain.opened_topics == [("-100", "tid-9", None)]
+        assert app._brain.opened_topics == [("-100", "tid-9", None, None)]
         assert app._brain.handled == []
         assert any("tid-9" in t for t in app._chat.sent)
         # create_task 非同步；讓其跑完再斷言
@@ -283,7 +297,7 @@ class TestRouting:
         app._brain.extract_task = extract
         await app._route(self.msg("/task 到 crm-tool 專案中，執行 crm 更新流程"))
         assert app._chat.threads == [("-100", "執行 crm 更新")]
-        assert app._brain.opened_topics == [("-100", "tid-9", proj)]
+        assert app._brain.opened_topics == [("-100", "tid-9", proj, None)]
         await asyncio.sleep(0)
         assert app._brain.run_in_thread_calls == [
             ("-100", "tid-9", "到 crm-tool 專案中，執行 crm 更新流程")
@@ -291,10 +305,38 @@ class TestRouting:
         assert any("tid-9" in t for t in app._chat.sent)
         assert app._brain.handled == []
 
+    async def test_task_合法_agent_傳入_open_thread_session(self, app):
+        await app._route(
+            self.msg("/task --agent cursor 到 crm-tool 專案中，執行更新")
+        )
+        assert app._brain.opened_topics == [
+            ("-100", "tid-9", None, "cursor")
+        ]
+        assert app._brain.extract_calls == ["到 crm-tool 專案中，執行更新"]
+        await asyncio.sleep(0)
+        assert app._brain.run_in_thread_calls == [
+            ("-100", "tid-9", "到 crm-tool 專案中，執行更新")
+        ]
+        assert any("--agent" not in c for c in app._brain.extract_calls)
+
+    async def test_task_不合法_agent_不開_topic(self, app):
+        await app._route(self.msg("/task --agent nope 做點事"))
+        assert app._chat.threads == []
+        assert app._brain.opened_topics == []
+        assert app._brain.extract_calls == []
+        assert app._brain.run_in_thread_calls == []
+        assert any("可用 agent" in t for t in app._chat.sent)
+        assert any("cursor" in t for t in app._chat.sent)
+
     async def test_task_指令沒有跨群_chat_id_參數(self):
         """take_task 只吃說明文字，沒有獨立 chat_id 參數。"""
-        assert commands.take_task("/task 說明") == "說明"
-        assert commands.take_task("/task@Bot") == ""
+        names = {"claude-code", "cursor"}
+        assert commands.take_task("/task 說明", names) == commands.TaskCommand(
+            None, "說明"
+        )
+        assert commands.take_task("/task@Bot", names) == commands.TaskCommand(
+            None, ""
+        )
         assert "chat_id" not in commands.TASK_USAGE.lower()
 
     async def test_bypass_on_呼叫_executor_set_bypass(self, app):
@@ -312,6 +354,48 @@ class TestRouting:
         assert app._executor.bypass_calls == []
         assert app._brain.handled == []
         assert any("用法" in t for t in app._chat.sent)
+
+
+class TestTakeTaskAgent:
+    """take_task：--agent flag 解析與驗證。"""
+
+    NAMES = {"claude-code", "cursor"}
+
+    def test_無_agent(self):
+        assert commands.take_task("/task 修 bug", self.NAMES) == commands.TaskCommand(
+            None, "修 bug"
+        )
+
+    def test_合法_agent(self):
+        assert commands.take_task(
+            "/task --agent cursor 到 crm 做更新", self.NAMES
+        ) == commands.TaskCommand("cursor", "到 crm 做更新")
+
+    def test_不合法_agent(self):
+        assert (
+            commands.take_task("/task --agent nope 做點事", self.NAMES) == "usage"
+        )
+
+    def test_停用的_agent_視為不合法(self):
+        # agent_names 只含 enabled；停用者不在集合內。
+        assert (
+            commands.take_task("/task --agent gemini 做點事", self.NAMES) == "usage"
+        )
+
+    def test_agent_沒接值(self):
+        assert commands.take_task("/task --agent", self.NAMES) == "usage"
+
+    def test_agent_出現在非緊接位置視為描述(self):
+        result = commands.take_task(
+            "/task 修 --agent cursor 那個 bug", self.NAMES
+        )
+        assert result == commands.TaskCommand(
+            None, "修 --agent cursor 那個 bug"
+        )
+
+    def test_不是_task_回_none(self):
+        assert commands.take_task("/reset", self.NAMES) is None
+        assert commands.take_task("普通訊息", self.NAMES) is None
 
 
 class TestWhitelistBlocksCommands:

@@ -94,6 +94,7 @@ class Brain:
         bypass_source: Callable[[], bool] = lambda: False,
         registry: SessionRegistry | None = None,
         agent_name: str = "claude-code",
+        backends: Mapping[str, AgentBackend] | None = None,
     ) -> None:
         self._backend = backend
         self._chat = chat
@@ -109,6 +110,12 @@ class Brain:
         self._mcp_base = mcp_base_url(mcp.url)
         self._mcp_token = mcp.token
         self._agent_name = agent_name
+        # 預設 backend；backends 缺省時只含預設 agent。
+        self._backends: dict[str, AgentBackend] = (
+            dict(backends) if backends is not None else {agent_name: backend}
+        )
+        if agent_name not in self._backends:
+            self._backends[agent_name] = backend
         # 僅在 handle() 期間有值；briefing 輸出不轉發。
         self._on_event: EventHandler | None = None
 
@@ -184,9 +191,12 @@ class Brain:
         chat_id: str,
         thread_id: str,
         project: Project | None = None,
+        agent_name: str | None = None,
     ) -> None:
         """為 slash 指令開出的 topic 登記一條 session。"""
-        await self._ensure_slot(chat_id, thread_id, project=project)
+        await self._ensure_slot(
+            chat_id, thread_id, project=project, agent_name=agent_name
+        )
 
     async def extract_task(
         self, description: str
@@ -304,11 +314,41 @@ class Brain:
             servers.append(self._notion_mcp)
         return servers
 
+    def _resolve_agent(
+        self,
+        agent_name: str | None,
+        recorded_agent: str | None,
+    ) -> tuple[str, AgentBackend, str | None, str | None]:
+        """決定本輪要用的 agent 名稱／backend／model／effort；失效則回退預設。"""
+        candidate = agent_name if agent_name is not None else recorded_agent
+        if candidate is not None and candidate in self._backends:
+            cfg = self._catalog.get(candidate)
+            if cfg is not None:
+                return (
+                    candidate,
+                    self._backends[candidate],
+                    cfg.model,
+                    cfg.effort,
+                )
+            return (
+                candidate,
+                self._backends[candidate],
+                self._config.model,
+                self._config.effort,
+            )
+        return (
+            self._agent_name,
+            self._backend,
+            self._config.model,
+            self._config.effort,
+        )
+
     async def _ensure_slot(
         self,
         chat_id: str,
         thread_id: str | None,
         project: Project | None = None,
+        agent_name: str | None = None,
     ) -> SessionSlot:
         """先查記憶體，再被動 resume，否則開新；成功後 upsert sessions。"""
         existing = self._registry.get(chat_id, thread_id)
@@ -329,28 +369,33 @@ class Brain:
         on_permission = (
             self._gate if effective is None else self._gate_for(effective)
         )
+        resolved_name, backend, model, effort = self._resolve_agent(
+            agent_name,
+            recorded.agent if recorded is not None else None,
+        )
 
         session = None
         is_new = True
         if recorded is not None:
             try:
-                session = await self._backend.resume_session(
+                session = await backend.resume_session(
                     recorded.acp_session_id,
                     cwd=cwd,
                     mode=SessionMode.ASK,
                     on_event=self._event_handler_for(chat_id, thread_id),
                     on_permission=on_permission,
-                    model=self._config.model,
-                    effort=self._config.effort,
+                    model=model,
+                    effort=effort,
                     mcp_servers=self._mcp_servers(),
                 )
                 is_new = False
                 log.info(
-                    "resume session %s → %s chat=%s thread=%s",
+                    "resume session %s → %s chat=%s thread=%s agent=%s",
                     recorded.acp_session_id,
                     session.session_id,
                     chat_id,
                     thread_id,
+                    resolved_name,
                 )
             except Exception:  # noqa: BLE001
                 log.warning(
@@ -362,20 +407,21 @@ class Brain:
                 session = None
 
         if session is None:
-            session = await self._backend.open_session(
+            session = await backend.open_session(
                 cwd=cwd,
                 mode=SessionMode.ASK,
                 on_event=self._event_handler_for(chat_id, thread_id),
                 on_permission=on_permission,
-                model=self._config.model,
-                effort=self._config.effort,
+                model=model,
+                effort=effort,
                 mcp_servers=self._mcp_servers(),
             )
             log.info(
-                "開了新 session %s chat=%s thread=%s",
+                "開了新 session %s chat=%s thread=%s agent=%s",
                 session.session_id,
                 chat_id,
                 thread_id,
+                resolved_name,
             )
 
         project_id = (
@@ -387,7 +433,7 @@ class Brain:
             chat_id=chat_id,
             thread_id=thread_id,
             acp_session_id=session.session_id,
-            agent=self._agent_name,
+            agent=resolved_name,
             project_id=project_id,
         )
         slot = await self._registry.put(chat_id, thread_id, session)

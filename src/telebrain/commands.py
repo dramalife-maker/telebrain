@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import shlex
 import sqlite3
+from collections.abc import Collection
+from typing import Literal, NamedTuple
 
 from . import projects
 from .projects import ProjectError
@@ -17,7 +19,7 @@ USAGE = """可用指令：
 /project add <名稱> <路徑>
 /project writable <名稱> on|off
 /project remove <名稱>
-/task [說明]
+/task [--agent <名稱>] [說明]
   在目前這個群組開新 topic（不能指定其他群組）
 /reset
   重載目前 chat/thread 對應的 session
@@ -28,7 +30,14 @@ USAGE = """可用指令：
 
 RESET_USAGE = "用法：/reset"
 BYPASS_USAGE = "用法：/bypass on|off"
-TASK_USAGE = "用法：/task [說明]（只能開在目前這個群組）"
+TASK_USAGE = "用法：/task [--agent <名稱>] [說明]（只能開在目前這個群組）"
+
+
+class TaskCommand(NamedTuple):
+    """/task 解析結果：可選 agent，以及扣除 --agent flag 後的說明。"""
+
+    agent: str | None
+    description: str
 
 
 def looks_like_command(text: str) -> bool:
@@ -85,10 +94,13 @@ def take_bypass(text: str) -> str | None:
     return "usage"
 
 
-def take_task(text: str) -> str | None:
-    """辨識 /task：回傳任務說明字串（可為空）、'usage' 不該出現的參數、None 不是 task。
+def take_task(
+    text: str, agent_names: Collection[str]
+) -> TaskCommand | Literal["usage"] | None:
+    """辨識 /task [--agent <名稱>] [說明]。
 
-    不能帶其他 chat_id；開 topic 的副作用由 App 處理。
+    回傳 TaskCommand、'usage'（agent 不合法或 --agent 缺值）、None（不是 task）。
+    `--agent` 必須緊接在 /task 之後；其餘位置視為說明文字。
     """
     if not looks_like_command(text):
         return None
@@ -98,8 +110,22 @@ def take_task(text: str) -> str | None:
     verb = parts[0].lstrip("/").split("@", 1)[0].lower()
     if verb != "task":
         return None
-    # 其餘 token 全當說明；沒有「指定 chat_id」參數。
-    return " ".join(parts[1:]).strip()
+    rest = parts[1:]
+    agent: str | None = None
+    if rest and rest[0] == "--agent":
+        if len(rest) < 2:
+            return "usage"
+        agent = rest[1]
+        if agent not in agent_names:
+            return "usage"
+        rest = rest[2:]
+    return TaskCommand(agent=agent, description=" ".join(rest).strip())
+
+
+def task_usage(agent_names: Collection[str]) -> str:
+    """無效 --agent 時回給使用者的用法（含目前可用 agent）。"""
+    available = ", ".join(sorted(agent_names)) or "（沒有）"
+    return f"{TASK_USAGE}\n可用 agent：{available}"
 
 
 def run(con: sqlite3.Connection, text: str) -> str:
