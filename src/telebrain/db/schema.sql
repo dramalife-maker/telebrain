@@ -26,6 +26,7 @@ CREATE TABLE IF NOT EXISTS projects (
     writable    INTEGER NOT NULL DEFAULT 0,
     description TEXT    NOT NULL DEFAULT '',
     enabled     INTEGER NOT NULL DEFAULT 1,
+    system_prompt TEXT,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -79,6 +80,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     acp_session_id TEXT    NOT NULL,
     agent          TEXT    NOT NULL,
     project_id     INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    system_prompt  TEXT,
     updated_at     TEXT    NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (chat_id, thread_id)
 );

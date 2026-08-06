@@ -90,6 +90,34 @@ class TestWritable:
             projects.set_writable(con, "nope", True)
 
 
+class TestSystemPrompt:
+    def test_設定文字(self, con, repo):
+        projects.add(con, name="crm-tool", path=str(repo))
+        out = projects.set_system_prompt(
+            con, "crm-tool", "這個專案是 CRM 工具，改動前先看 CHANGELOG.md"
+        )
+        assert "CRM" in out or "system" in out.lower() or "已" in out
+        row = con.execute(
+            "SELECT system_prompt FROM projects WHERE name = 'crm-tool'"
+        ).fetchone()
+        assert row["system_prompt"] == (
+            "這個專案是 CRM 工具，改動前先看 CHANGELOG.md"
+        )
+
+    def test_空字串清除為_null(self, con, repo):
+        projects.add(con, name="crm-tool", path=str(repo))
+        projects.set_system_prompt(con, "crm-tool", "先有值")
+        projects.set_system_prompt(con, "crm-tool", "")
+        row = con.execute(
+            "SELECT system_prompt FROM projects WHERE name = 'crm-tool'"
+        ).fetchone()
+        assert row["system_prompt"] is None
+
+    def test_查無專案名稱(self, con):
+        with pytest.raises(ProjectError, match="找不到"):
+            projects.set_system_prompt(con, "not-a-real-project", "x")
+
+
 class TestRemove:
     def test_移除後就查不到(self, con, repo):
         projects.add(con, name="web", path=str(repo))

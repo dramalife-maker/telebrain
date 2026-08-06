@@ -18,11 +18,14 @@ USAGE = """可用指令：
 /project list
 /project add <名稱> <路徑>
 /project writable <名稱> on|off
+/project system <名稱> <文字>
 /project remove <名稱>
 /task [--agent <名稱>] [說明]
   在目前這個群組開新 topic（不能指定其他群組）
 /agent <名稱>
   切換目前 chat/thread 的 agent 並重建 session（保留專案綁定）
+/system [文字]
+  設定目前 chat/thread 的 system prompt（空文字清除）
 /reset
   重載目前 chat/thread 對應的 session
 /bypass on|off
@@ -34,6 +37,7 @@ RESET_USAGE = "用法：/reset"
 BYPASS_USAGE = "用法：/bypass on|off"
 TASK_USAGE = "用法：/task [--agent <名稱>] [說明]（只能開在目前這個群組）"
 AGENT_USAGE = "用法：/agent <名稱>"
+SYSTEM_USAGE = "用法：/system [文字]"
 
 # Telegram／手機輸入常把 -- 轉成 em/en dash；正規化後再比對。
 _DASH_TRANSLATION = str.maketrans({
@@ -171,6 +175,19 @@ def agent_usage(agent_names: Collection[str]) -> str:
     return f"{AGENT_USAGE}\n可用 agent：{available}"
 
 
+def take_system(text: str) -> str | None:
+    """辨識 /system [文字]：回傳 trim 後文字（空字串＝清除）、或 None（不是 system）。"""
+    if not looks_like_command(text):
+        return None
+    parts = _parts(text)
+    if not parts:
+        return None
+    verb = parts[0].lstrip("/").split("@", 1)[0].lower()
+    if verb != "system":
+        return None
+    return " ".join(parts[1:]).strip()
+
+
 def run(con: sqlite3.Connection, text: str) -> str:
     """執行一則指令，回傳要送回去的文字。呼叫端要先用 looks_like_command 判斷。"""
     parts = _parts(text)
@@ -193,6 +210,8 @@ def run(con: sqlite3.Connection, text: str) -> str:
         return TASK_USAGE
     if verb == "agent":
         return AGENT_USAGE
+    if verb == "system":
+        return SYSTEM_USAGE
     if verb != "project":
         return f"不認得的指令 /{verb}。\n\n{USAGE}"
 
@@ -222,6 +241,12 @@ def _project(con: sqlite3.Connection, args: list[str]) -> str:
         if len(rest) != 2 or rest[1].lower() not in ("on", "off"):
             return "用法：/project writable <名稱> on|off"
         return projects.set_writable(con, rest[0], rest[1].lower() == "on")
+
+    if action == "system":
+        if len(rest) < 2:
+            return "用法：/project system <名稱> <文字>"
+        name, text = rest[0], " ".join(rest[1:])
+        return projects.set_system_prompt(con, name, text)
 
     if action == "remove":
         if len(rest) != 1:

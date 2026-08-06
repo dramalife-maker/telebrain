@@ -13,7 +13,7 @@ import threading
 from pathlib import Path
 from typing import Any, Sequence
 
-from .store import SCHEMA_PATH
+from .store import apply_schema
 
 _SCHEDULE_EDITABLE_COLUMNS = frozenset({
     "title", "kind", "prompt", "cron", "is_recurring", "next_run",
@@ -30,7 +30,7 @@ class UserDataStore:
         )
         self._con.row_factory = sqlite3.Row
         # schema 兩側皆可能先啟動；使用 IF NOT EXISTS。
-        self._con.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        apply_schema(self._con)
 
     def close(self) -> None:
         with self._lock:

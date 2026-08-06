@@ -17,6 +17,7 @@ from urllib.parse import urlparse
 from .agents.base import (
     AgentBackend,
     AgentEvent,
+    AgentSession,
     EventHandler,
     McpServerRef,
     PermissionAsk,
@@ -26,7 +27,7 @@ from .agents.base import (
 )
 from .chat.base import ChatAdapter, IncomingMessage, MessageFormat
 from .config import AgentConfig, BrainConfig
-from .db.store import Project, Store
+from .db.store import Project, SessionRecord, Store
 from .mcp.relay import fetch_relayed_reply
 from .mcp.tools import MCP_SERVER_NAME, TOOL_NAMES, permission_titles
 from .notion_reporter import NOTION_REPORTER_NAME
@@ -298,13 +299,31 @@ class Brain:
             async with slot.lock:
                 pass
         await self._close_slot(chat_id, thread_id)
-        self._store.delete_session(chat_id, thread_id)
         try:
             await self._ensure_slot(chat_id, thread_id)
         except Exception as exc:  # noqa: BLE001
             log.exception("session 重載失敗 chat=%s thread=%s", chat_id, thread_id)
             return f"大腦重載失敗：{exc!r}"
         return "大腦 session 已重載。"
+
+    async def set_system_prompt(
+        self, chat_id: str, thread_id: str | None, text: str
+    ) -> str:
+        """設定目前 (chat_id, thread_id) 的 system prompt；非空時立刻送一輪 prompt。"""
+        try:
+            slot = await self._ensure_slot(chat_id, thread_id)
+        except Exception as exc:  # noqa: BLE001
+            log.exception(
+                "設定 system prompt 時開 session 失敗 chat=%s thread=%s",
+                chat_id,
+                thread_id,
+            )
+            return f"設定 system prompt 失敗：{exc!r}"
+        self._store.set_session_system_prompt(chat_id, thread_id, text)
+        if text:
+            await slot.session.prompt(text)
+            return "system prompt 已更新。"
+        return "system prompt 已清除。"
 
     async def switch_agent(
         self, chat_id: str, thread_id: str | None, agent_name: str
@@ -358,8 +377,10 @@ class Brain:
             acp_session_id=session.session_id,
             agent=resolved_name,
             project_id=project_id,
+            system_prompt=recorded.system_prompt if recorded else None,
         )
         await self._registry.put(chat_id, thread_id, session)
+        await self._send_system_prompts(session, project, recorded)
         if thread_id is None:
             await session.prompt(
                 _briefing(
@@ -505,17 +526,35 @@ class Brain:
             acp_session_id=session.session_id,
             agent=resolved_name,
             project_id=project_id,
+            system_prompt=recorded.system_prompt if recorded else None,
         )
         slot = await self._registry.put(chat_id, thread_id, session)
-        # 一般對話開新才送 briefing；resume 成功或任務 topic 不送。
-        if is_new and thread_id is None:
-            await session.prompt(
-                _briefing(
-                    self._catalog,
-                    notion_enabled=self._notion_mcp is not None,
+        # 新建底層 session：先送專案／thread system prompt，再送一般對話 briefing。
+        if is_new:
+            await self._send_system_prompts(session, effective, recorded)
+            if thread_id is None:
+                await session.prompt(
+                    _briefing(
+                        self._catalog,
+                        notion_enabled=self._notion_mcp is not None,
+                    )
                 )
-            )
         return slot
+
+    async def _send_system_prompts(
+        self,
+        session: AgentSession,
+        project: Project | None,
+        recorded: SessionRecord | None,
+    ) -> None:
+        """對新建底層 session 依序送出專案預設與 thread 自己的 system prompt。"""
+        layers: list[str] = []
+        if project is not None and project.system_prompt:
+            layers.append(project.system_prompt)
+        if recorded is not None and recorded.system_prompt:
+            layers.append(recorded.system_prompt)
+        for text in layers:
+            await session.prompt(text)
 
     async def _close_slot(self, chat_id: str, thread_id: str | None) -> None:
         slot = await self._registry.remove(chat_id, thread_id)

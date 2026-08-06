@@ -16,6 +16,21 @@ from typing import Iterable
 SCHEMA_PATH = Path(__file__).with_name("schema.sql")
 
 
+def apply_schema(con: sqlite3.Connection) -> None:
+    """套用 schema.sql，並對既有庫補上可空的 system_prompt 欄位。"""
+    con.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    _ensure_column(con, "projects", "system_prompt", "TEXT")
+    _ensure_column(con, "sessions", "system_prompt", "TEXT")
+
+
+def _ensure_column(
+    con: sqlite3.Connection, table: str, column: str, decl: str
+) -> None:
+    cols = {row[1] for row in con.execute(f"PRAGMA table_info({table})")}
+    if column not in cols:
+        con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+
+
 @dataclass(frozen=True, slots=True)
 class Project:
     id: int
@@ -23,6 +38,7 @@ class Project:
     path: str
     writable: bool
     description: str
+    system_prompt: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,6 +50,7 @@ class SessionRecord:
     acp_session_id: str
     agent: str
     project_id: int | None
+    system_prompt: str | None = None
 
 
 class Store:
@@ -41,7 +58,7 @@ class Store:
         self._path = Path(path)
         self._con = sqlite3.connect(self._path, isolation_level=None)
         self._con.row_factory = sqlite3.Row
-        self._con.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+        apply_schema(self._con)
 
     def close(self) -> None:
         self._con.close()
@@ -50,16 +67,16 @@ class Store:
 
     def get_project(self, project_id: int) -> Project | None:
         row = self._con.execute(
-            "SELECT id, name, path, writable, description FROM projects"
-            " WHERE id = ? AND enabled = 1",
+            "SELECT id, name, path, writable, description, system_prompt"
+            " FROM projects WHERE id = ? AND enabled = 1",
             (project_id,),
         ).fetchone()
         return _project(row) if row else None
 
     def find_project(self, name: str) -> Project | None:
         row = self._con.execute(
-            "SELECT id, name, path, writable, description FROM projects"
-            " WHERE enabled = 1 AND lower(name) = lower(?)",
+            "SELECT id, name, path, writable, description, system_prompt"
+            " FROM projects WHERE enabled = 1 AND lower(name) = lower(?)",
             (name,),
         ).fetchone()
         return _project(row) if row else None
@@ -82,6 +99,7 @@ class Store:
         acp_session_id: str,
         agent: str,
         project_id: int | None,
+        system_prompt: str | None = None,
     ) -> None:
         """寫入或覆寫一筆 session；一般對話（thread_id IS NULL）每個 chat 至多一筆。"""
         if thread_id is None:
@@ -93,44 +111,76 @@ class Store:
             if existing is not None:
                 self._con.execute(
                     "UPDATE sessions SET acp_session_id = ?, agent = ?,"
-                    " project_id = ?, updated_at = datetime('now')"
+                    " project_id = ?, system_prompt = ?,"
+                    " updated_at = datetime('now')"
                     " WHERE rowid = ?",
-                    (acp_session_id, agent, project_id, existing["rowid"]),
+                    (
+                        acp_session_id,
+                        agent,
+                        project_id,
+                        system_prompt,
+                        existing["rowid"],
+                    ),
                 )
                 return
             self._con.execute(
                 "INSERT INTO sessions"
-                " (chat_id, thread_id, acp_session_id, agent, project_id)"
-                " VALUES (?, NULL, ?, ?, ?)",
-                (chat_id, acp_session_id, agent, project_id),
+                " (chat_id, thread_id, acp_session_id, agent, project_id,"
+                " system_prompt)"
+                " VALUES (?, NULL, ?, ?, ?, ?)",
+                (chat_id, acp_session_id, agent, project_id, system_prompt),
             )
             return
 
         self._con.execute(
             "INSERT INTO sessions"
-            " (chat_id, thread_id, acp_session_id, agent, project_id)"
-            " VALUES (?, ?, ?, ?, ?)"
+            " (chat_id, thread_id, acp_session_id, agent, project_id,"
+            " system_prompt)"
+            " VALUES (?, ?, ?, ?, ?, ?)"
             " ON CONFLICT(chat_id, thread_id) DO UPDATE SET"
             " acp_session_id = excluded.acp_session_id,"
             " agent = excluded.agent,"
             " project_id = excluded.project_id,"
+            " system_prompt = excluded.system_prompt,"
             " updated_at = datetime('now')",
-            (chat_id, thread_id, acp_session_id, agent, project_id),
+            (chat_id, thread_id, acp_session_id, agent, project_id, system_prompt),
         )
+
+    def set_session_system_prompt(
+        self, chat_id: str, thread_id: str | None, text: str | None
+    ) -> None:
+        """只更新 sessions.system_prompt；空字串／None 存 NULL。"""
+        value = text if text else None
+        if thread_id is None:
+            self._con.execute(
+                "UPDATE sessions SET system_prompt = ?,"
+                " updated_at = datetime('now')"
+                " WHERE chat_id = ? AND thread_id IS NULL",
+                (value, chat_id),
+            )
+        else:
+            self._con.execute(
+                "UPDATE sessions SET system_prompt = ?,"
+                " updated_at = datetime('now')"
+                " WHERE chat_id = ? AND thread_id = ?",
+                (value, chat_id, thread_id),
+            )
 
     def get_session(
         self, chat_id: str, thread_id: str | None
     ) -> SessionRecord | None:
         if thread_id is None:
             row = self._con.execute(
-                "SELECT chat_id, thread_id, acp_session_id, agent, project_id"
-                " FROM sessions WHERE chat_id = ? AND thread_id IS NULL",
+                "SELECT chat_id, thread_id, acp_session_id, agent, project_id,"
+                " system_prompt FROM sessions"
+                " WHERE chat_id = ? AND thread_id IS NULL",
                 (chat_id,),
             ).fetchone()
         else:
             row = self._con.execute(
-                "SELECT chat_id, thread_id, acp_session_id, agent, project_id"
-                " FROM sessions WHERE chat_id = ? AND thread_id = ?",
+                "SELECT chat_id, thread_id, acp_session_id, agent, project_id,"
+                " system_prompt FROM sessions"
+                " WHERE chat_id = ? AND thread_id = ?",
                 (chat_id, thread_id),
             ).fetchone()
         return _session(row) if row else None
@@ -195,6 +245,7 @@ def _project(row: sqlite3.Row) -> Project:
         path=row["path"],
         writable=bool(row["writable"]),
         description=row["description"],
+        system_prompt=row["system_prompt"],
     )
 
 
@@ -205,4 +256,5 @@ def _session(row: sqlite3.Row) -> SessionRecord:
         acp_session_id=row["acp_session_id"],
         agent=row["agent"],
         project_id=row["project_id"],
+        system_prompt=row["system_prompt"],
     )

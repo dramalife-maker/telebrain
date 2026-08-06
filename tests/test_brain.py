@@ -105,13 +105,14 @@ def ask(title: str, kind: str = "other", command: str | None = None) -> Permissi
 
 class FakeSession:
     def __init__(
-        self, session_id: str = "s1", *, on_event=None
+        self, session_id: str = "s1", *, on_event=None, backend=None
     ) -> None:
         self.session_id = session_id
         self.prompts: list[str] = []
         self.closed = False
         self.cancel_calls = 0
         self._on_event = on_event
+        self._backend = backend
         self.stream_chunks: list[str] = []
 
     async def prompt(self, text):
@@ -126,13 +127,15 @@ class FakeSession:
 
     async def close(self):
         self.closed = True
+        if self._backend is not None:
+            self._backend.closed_ids.add(self.session_id)
 
 
 class BlockingFakeSession(FakeSession):
     """prompt() 卡住直到 cancel() 放行。"""
 
-    def __init__(self, session_id: str = "s1", *, on_event=None) -> None:
-        super().__init__(session_id=session_id, on_event=on_event)
+    def __init__(self, session_id: str = "s1", *, on_event=None, backend=None) -> None:
+        super().__init__(session_id=session_id, on_event=on_event, backend=backend)
         self.prompt_started = asyncio.Event()
         self._release = asyncio.Event()
 
@@ -158,9 +161,10 @@ class FakeBackend:
         self.fail = fail
         self.extract_reply = extract_reply
         self.extract_fail = extract_fail
-        self.session = FakeSession()
+        self.session = FakeSession(backend=self)
         self.opened: list[dict] = []
         self.resumed: list[dict] = []
+        self.closed_ids: set[str] = set()
         self._n = 0
 
     async def open_session(self, **kwargs):
@@ -171,7 +175,9 @@ class FakeBackend:
                 raise self.extract_fail
             self._n += 1
             session = FakeSession(
-                session_id=f"plan{self._n}", on_event=kwargs.get("on_event")
+                session_id=f"plan{self._n}",
+                on_event=kwargs.get("on_event"),
+                backend=self,
             )
             if self.extract_reply is not None:
                 session.stream_chunks = [self.extract_reply]
@@ -182,17 +188,23 @@ class FakeBackend:
             raise self.fail
         self._n += 1
         self.session = FakeSession(
-            session_id=f"s{self._n}", on_event=kwargs.get("on_event")
+            session_id=f"s{self._n}",
+            on_event=kwargs.get("on_event"),
+            backend=self,
         )
         self.opened.append(kwargs)
         return self.session
 
     async def resume_session(self, session_id, **kwargs):
+        if session_id in self.closed_ids:
+            raise RuntimeError(f"session {session_id} already closed")
         if self.fail:
             raise self.fail
         self._n += 1
         self.session = FakeSession(
-            session_id=f"r{self._n}", on_event=kwargs.get("on_event")
+            session_id=f"r{self._n}",
+            on_event=kwargs.get("on_event"),
+            backend=self,
         )
         self.resumed.append({"session_id": session_id, **kwargs})
         return self.session
@@ -519,7 +531,9 @@ class TestReloadSession:
         )
         await brain._ensure_slot("-100", None)
         slot = brain.registry.get("-100", None)
-        blocking = BlockingFakeSession(session_id=slot.session.session_id)
+        blocking = BlockingFakeSession(
+            session_id=slot.session.session_id, backend=backend
+        )
         slot.session = blocking
 
         handle_task = asyncio.create_task(
@@ -543,6 +557,48 @@ class TestReloadSession:
 
         await handle_task
         assert all("大腦出錯" not in e["text"] for e in chat.edited)
+
+    async def test_reset_保留_project_綁定(self, tmp_path):
+        backend = FakeBackend()
+        brain = self._brain(tmp_path, backend)
+        proj_path = tmp_path / "crm"
+        proj_path.mkdir()
+        pid = _insert_project(
+            brain._store, name="crm-tool", path=str(proj_path), writable=1
+        )
+        project = brain._store.get_project(pid)
+        await brain.open_thread_session("-100", "tid-1", project=project)
+
+        await brain.reload_session("-100", "tid-1")
+
+        recorded = brain._store.get_session("-100", "tid-1")
+        assert recorded is not None
+        assert recorded.project_id == pid
+        assert backend.opened[-1]["cwd"] == str(proj_path)
+
+    async def test_reset_保留非預設_agent(self, tmp_path):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = Brain(
+            backend=default,
+            chat=None,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(model="brain-model", effort="brain-effort"),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path),
+            agent_catalog=MULTI_CATALOG,
+            agent_name="claude-code",
+            backends={"claude-code": default, "cursor": cursor},
+        )
+        await brain.open_thread_session("-100", "tid-1", agent_name="cursor")
+
+        await brain.reload_session("-100", "tid-1")
+
+        recorded = brain._store.get_session("-100", "tid-1")
+        assert recorded is not None
+        assert recorded.agent == "cursor"
+        assert cursor.opened[-1]["model"] == "sonnet"
+        assert cursor.opened[-1]["effort"] == "high"
 
 
 class TestStart:
@@ -1322,3 +1378,197 @@ class TestSwitchAgent:
         recorded = brain._store.get_session("-100", None)
         assert recorded is not None
         assert recorded.agent == "cursor"
+
+
+class TestSystemPromptInjection:
+    """新建底層 session 時依序送出專案／thread system prompt。"""
+
+    def _brain(self, tmp_path) -> tuple[Brain, FakeBackend]:
+        backend = FakeBackend()
+        brain = Brain(
+            backend=backend,
+            chat=FakeChat(),
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path / "workdir"),
+            agent_catalog=CATALOG,
+            agent_name="claude-code",
+            backends={"claude-code": backend},
+        )
+        return brain, backend
+
+    def _project_with_prompt(self, brain: Brain, tmp_path, text: str):
+        path = tmp_path / "crm"
+        path.mkdir()
+        pid = _insert_project(
+            brain._store, name="crm-tool", path=str(path), writable=1
+        )
+        brain._store._con.execute(
+            "UPDATE projects SET system_prompt = ? WHERE id = ?",
+            (text, pid),
+        )
+        return brain._store.get_project(pid)
+
+    async def test_只有專案預設(self, tmp_path):
+        brain, backend = self._brain(tmp_path)
+        project = self._project_with_prompt(
+            brain, tmp_path, "這個專案是 CRM 工具"
+        )
+        await brain.open_thread_session("-100", "tid-1", project=project)
+        assert backend.session.prompts == ["這個專案是 CRM 工具"]
+
+    async def test_只有_thread_自己的(self, tmp_path, monkeypatch):
+        brain, backend = self._brain(tmp_path)
+        await brain.open_thread_session("-100", "tid-1")
+        brain._store.set_session_system_prompt("-100", "tid-1", "S")
+        await brain._close_slot("-100", "tid-1")
+
+        async def boom(*_a, **_k):
+            raise RuntimeError("resume fail")
+
+        monkeypatch.setattr(backend, "resume_session", boom)
+        await brain._ensure_slot("-100", "tid-1")
+        assert backend.session.prompts == ["S"]
+
+    async def test_兩者都有順序專案先(self, tmp_path, monkeypatch):
+        brain, backend = self._brain(tmp_path)
+        project = self._project_with_prompt(brain, tmp_path, "P")
+        await brain.open_thread_session("-100", "tid-1", project=project)
+        brain._store.set_session_system_prompt("-100", "tid-1", "S")
+        await brain._close_slot("-100", "tid-1")
+
+        async def boom(*_a, **_k):
+            raise RuntimeError("resume fail")
+
+        monkeypatch.setattr(backend, "resume_session", boom)
+        await brain._ensure_slot("-100", "tid-1")
+        assert backend.session.prompts == ["P", "S"]
+
+    async def test_resume_成功不重送(self, tmp_path):
+        brain, backend = self._brain(tmp_path)
+        project = self._project_with_prompt(brain, tmp_path, "P")
+        await brain.open_thread_session("-100", "tid-1", project=project)
+        brain._store.set_session_system_prompt("-100", "tid-1", "S")
+        # 只清記憶體登記、不 close：模擬行程重啟後仍可 resume
+        brain._registry._slots.pop(("-100", "tid-1"), None)
+        await brain._ensure_slot("-100", "tid-1")
+        assert backend.session.prompts == []
+        assert backend.resumed
+
+    async def test_switch_agent_重建也送兩層(self, tmp_path):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = Brain(
+            backend=default,
+            chat=FakeChat(),
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path / "workdir"),
+            agent_catalog=MULTI_CATALOG,
+            agent_name="claude-code",
+            backends={"claude-code": default, "cursor": cursor},
+        )
+        project = self._project_with_prompt(brain, tmp_path, "P")
+        await brain.open_thread_session(
+            "-100", "tid-1", project=project, agent_name="claude-code"
+        )
+        brain._store.set_session_system_prompt("-100", "tid-1", "S")
+
+        await brain.switch_agent("-100", "tid-1", "cursor")
+
+        assert cursor.session.prompts == ["P", "S"]
+
+
+    async def test_一般對話_system_prompt_在_briefing_之前(self, tmp_path, monkeypatch):
+        brain, backend = self._brain(tmp_path)
+        (tmp_path / "workdir").mkdir(exist_ok=True)
+        project = self._project_with_prompt(brain, tmp_path, "P")
+        # 綁定一般對話到專案：先開 thread 寫入 project，再改用 null thread
+        brain._store.upsert_session(
+            "-100", None, "seed", "claude-code", project.id, system_prompt="S"
+        )
+
+        async def boom(*_a, **_k):
+            raise RuntimeError("resume fail")
+
+        monkeypatch.setattr(backend, "resume_session", boom)
+        await brain._ensure_slot("-100", None)
+
+        prompts = backend.session.prompts
+        assert prompts[0] == "P"
+        assert prompts[1] == "S"
+        assert any("telebrain 的協調者" in p for p in prompts)
+        assert prompts.index("P") < prompts.index("S")
+        briefing_i = next(i for i, p in enumerate(prompts) if "telebrain 的協調者" in p)
+        assert briefing_i > prompts.index("S")
+
+
+class TestSetSystemPrompt:
+    """Brain.set_system_prompt：寫入 DB、非空文字立刻 prompt。"""
+
+    def _brain(self, tmp_path) -> tuple[Brain, FakeBackend]:
+        backend = FakeBackend()
+        brain = Brain(
+            backend=backend,
+            chat=FakeChat(),
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path / "workdir"),
+            agent_catalog=CATALOG,
+            agent_name="claude-code",
+            backends={"claude-code": backend},
+        )
+        return brain, backend
+
+    async def test_已有_session_時寫入並_prompt(self, tmp_path):
+        brain, backend = self._brain(tmp_path)
+        await brain.open_thread_session("-100", "tid-1")
+        session = brain.registry.get("-100", "tid-1").session
+        before = list(session.prompts)
+
+        reply = await brain.set_system_prompt(
+            "-100", "tid-1", "這次先不要動 migration"
+        )
+
+        assert "已" in reply
+        assert brain._store.get_session("-100", "tid-1").system_prompt == (
+            "這次先不要動 migration"
+        )
+        assert session.prompts[len(before) :] == ["這次先不要動 migration"]
+
+    async def test_尚無_session_時先開再寫(self, tmp_path):
+        brain, backend = self._brain(tmp_path)
+        (tmp_path / "workdir").mkdir()
+
+        reply = await brain.set_system_prompt("-100", None, "一般對話指示")
+
+        assert "已" in reply
+        assert len(backend.opened) == 1
+        assert backend.opened[0]["cwd"] == str(tmp_path / "workdir")
+        recorded = brain._store.get_session("-100", None)
+        assert recorded is not None
+        assert recorded.system_prompt == "一般對話指示"
+        assert "一般對話指示" in backend.session.prompts
+
+    async def test_二次覆蓋不累加(self, tmp_path):
+        brain, _backend = self._brain(tmp_path)
+        await brain.open_thread_session("-100", "tid-1")
+        await brain.set_system_prompt("-100", "tid-1", "A")
+        await brain.set_system_prompt("-100", "tid-1", "B")
+        assert brain._store.get_session("-100", "tid-1").system_prompt == "B"
+
+    async def test_空文字清除且不送_prompt(self, tmp_path):
+        brain, _backend = self._brain(tmp_path)
+        await brain.open_thread_session("-100", "tid-1")
+        await brain.set_system_prompt("-100", "tid-1", "先有值")
+        session = brain.registry.get("-100", "tid-1").session
+        before = len(session.prompts)
+
+        reply = await brain.set_system_prompt("-100", "tid-1", "")
+
+        assert "清除" in reply or "已" in reply
+        assert brain._store.get_session("-100", "tid-1").system_prompt is None
+        assert len(session.prompts) == before

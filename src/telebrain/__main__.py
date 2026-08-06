@@ -263,6 +263,7 @@ class App:
             task = commands.take_task(
                 msg.text, self._config.enabled_agents()
             )
+            system = commands.take_system(msg.text)
             if reset == "do":
                 reply = await self._brain.reload_session(
                     msg.conversation_id, msg.thread_id
@@ -284,6 +285,10 @@ class App:
                 reply = commands.task_usage(self._config.enabled_agents())
             elif isinstance(task, commands.TaskCommand):
                 reply = await self._open_task_topic(msg, task)
+            elif system is not None:
+                reply = await self._brain.set_system_prompt(
+                    msg.conversation_id, msg.thread_id, system
+                )
             else:
                 reply = commands.run(self._projects_con, msg.text)
             await self._chat.send(

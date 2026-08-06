@@ -8,7 +8,7 @@ TBD - created by archiving change 'reload-session-after-permission-change'. Upda
 
 ### Requirement: User can force-reload the brain session via slash command
 
-The system SHALL expose a Telegram slash command `/reset` that forces the session registered for the `(chat_id, thread_id)` where the command was issued to close (if open) and open a new session with a fresh briefing. Messages that look like this command MUST be handled on the deterministic command path and MUST NOT be forwarded to that session as a normal user prompt. When the session registered for that `(chat_id, thread_id)` is currently processing a turn (has an in-flight `prompt()` call), the system SHALL cancel that turn and wait for it to release its lock before closing the session, rather than closing the underlying connection while the turn is still in flight.
+The system SHALL expose a Telegram slash command `/reset` that forces the session registered for the `(chat_id, thread_id)` where the command was issued to close (if open) and open a new session with a fresh briefing. Messages that look like this command MUST be handled on the deterministic command path and MUST NOT be forwarded to that session as a normal user prompt. When the session registered for that `(chat_id, thread_id)` is currently processing a turn (has an in-flight `prompt()` call), the system SHALL cancel that turn and wait for it to release its lock before closing the session, rather than closing the underlying connection while the turn is still in flight. The new session SHALL retain the `(chat_id, thread_id)`'s previously bound `project_id` and `agent`, if any were previously recorded for that key — `/reset` SHALL NOT reset either binding to the brain's defaults.
 
 #### Scenario: Reset closes and reopens the session for the current chat/thread
 
@@ -49,18 +49,36 @@ The system SHALL expose a Telegram slash command `/reset` that forces the sessio
 - **THEN** the cancelled turn's own completion (whatever reply or fallback it produces) is handled entirely before `/reset`'s reload confirmation is sent
 - **AND** the user does not receive an out-of-order error message referencing the cancelled turn after the new session has already started
 
+#### Scenario: Reset preserves a project-scoped thread's binding
+
+- **WHEN** the allowed user sends `/reset` in a `/task`-opened topic whose `sessions` row has a non-`NULL` `project_id`
+- **THEN** the newly opened session uses that same project's `path` as its `cwd`
+- **AND** the `sessions` row for that `(chat_id, thread_id)` after reload still has the same `project_id`
+
+#### Scenario: Reset preserves a thread's non-default agent binding
+
+- **WHEN** the allowed user sends `/reset` for a `(chat_id, thread_id)` whose `sessions` row has `agent` set to a non-default, still-`enabled` agent
+- **THEN** the newly opened session uses that same agent's backend, model, and effort
+- **AND** the `sessions` row for that `(chat_id, thread_id)` after reload still has the same `agent`
+
 
 <!-- @trace
-source: reset-cancels-inflight-turn
+source: session-system-prompt
 updated: 2026-08-06
 code:
-  - src/telebrain/chat/telegram.py
-  - src/telebrain/brain.py
+  - src/telebrain/db/userdata.py
+  - src/telebrain/commands.py
   - uv.lock
+  - src/telebrain/projects.py
+  - src/telebrain/__main__.py
+  - src/telebrain/db/schema.sql
+  - src/telebrain/db/store.py
+  - src/telebrain/brain.py
 tests:
-  - tests/test_telegram.py
-  - tests/test_logging.py
+  - tests/test_sessions_store.py
   - tests/test_brain.py
+  - tests/test_commands.py
+  - tests/test_projects.py
 -->
 
 ---

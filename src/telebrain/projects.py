@@ -8,7 +8,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from .db.store import SCHEMA_PATH
+from .db.store import apply_schema
 
 
 class ProjectError(ValueError):
@@ -18,7 +18,7 @@ class ProjectError(ValueError):
 def connect(database: str | Path) -> sqlite3.Connection:
     con = sqlite3.connect(Path(database), isolation_level=None)
     con.row_factory = sqlite3.Row
-    con.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
+    apply_schema(con)
     return con
 
 
@@ -90,6 +90,19 @@ def set_writable(con: sqlite3.Connection, name: str, value: bool) -> str:
             f"{hint}"
         )
     return f"{name} 現在唯讀。{hint}"
+
+
+def set_system_prompt(con: sqlite3.Connection, name: str, text: str) -> str:
+    value = text if text else None
+    cur = con.execute(
+        "UPDATE projects SET system_prompt = ? WHERE lower(name) = lower(?)",
+        (value, name),
+    )
+    if cur.rowcount == 0:
+        raise ProjectError(f"找不到專案 {name!r}。")
+    if value is None:
+        return f"{name} 的 project system prompt 已清除。"
+    return f"{name} 的 project system prompt 已設定。"
 
 
 def next_proposal(con: sqlite3.Connection) -> sqlite3.Row | None:

@@ -58,6 +58,37 @@ class TestWritable:
         assert "找不到" in commands.run(con, "/project writable nope on")
 
 
+class TestProjectSystem:
+    def test_設定文字(self, con, repo):
+        projects.add(con, name="crm-tool", path=str(repo))
+        out = commands.run(
+            con,
+            "/project system crm-tool 這個專案是 CRM 工具，改動前先看 CHANGELOG.md",
+        )
+        assert "錯誤" not in out
+        assert "已設定" in out
+        row = con.execute(
+            "SELECT system_prompt FROM projects WHERE name = 'crm-tool'"
+        ).fetchone()
+        assert row["system_prompt"] == (
+            "這個專案是 CRM 工具，改動前先看 CHANGELOG.md"
+        )
+
+    def test_空字串清除(self, con, repo):
+        projects.add(con, name="crm-tool", path=str(repo))
+        commands.run(con, "/project system crm-tool 先有值")
+        out = commands.run(con, '/project system crm-tool ""')
+        assert "已清除" in out
+        row = con.execute(
+            "SELECT system_prompt FROM projects WHERE name = 'crm-tool'"
+        ).fetchone()
+        assert row["system_prompt"] is None
+
+    def test_查無專案(self, con):
+        out = commands.run(con, "/project system not-a-real-project hello")
+        assert "錯誤" in out and "找不到" in out
+
+
 class TestAdd:
     def test_預設唯讀(self, con, repo):
         commands.run(con, f"/project add web {repo}")
@@ -127,6 +158,26 @@ class TestBypass:
 
     def test_at_後綴也認得(self):
         assert commands.take_bypass("/bypass@SomeBot on") == "on"
+
+
+class TestTakeSystem:
+    def test_有文字(self):
+        assert commands.take_system("/system 這次先不要動 migration") == (
+            "這次先不要動 migration"
+        )
+
+    def test_空文字清除(self):
+        assert commands.take_system("/system") == ""
+
+    def test_空白等同清除(self):
+        assert commands.take_system("/system   ") == ""
+
+    def test_at_後綴也認得(self):
+        assert commands.take_system("/system@SomeBot hello") == "hello"
+
+    @pytest.mark.parametrize("text", ["/project list", "/help", "system x", "/systematic"])
+    def test_其他訊息不是_system(self, text):
+        assert commands.take_system(text) is None
 
 
 class TestMisc:
