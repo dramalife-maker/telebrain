@@ -300,7 +300,7 @@ class Brain:
                 pass
         await self._close_slot(chat_id, thread_id)
         try:
-            await self._ensure_slot(chat_id, thread_id)
+            await self._ensure_slot(chat_id, thread_id, force_new=True)
         except Exception as exc:  # noqa: BLE001
             log.exception("session 重載失敗 chat=%s thread=%s", chat_id, thread_id)
             return f"大腦重載失敗：{exc!r}"
@@ -440,15 +440,21 @@ class Brain:
         thread_id: str | None,
         project: Project | None = None,
         agent_name: str | None = None,
+        *,
+        force_new: bool = False,
     ) -> SessionSlot:
-        """先查記憶體，再被動 resume，否則開新；成功後 upsert sessions。"""
+        """先查記憶體，再被動 resume，否則開新；成功後 upsert sessions。
+
+        force_new=True（/reset）：略過 resume，強制開新底層 session，但仍從
+        recorded 讀取 project_id／agent／system_prompt 綁定。
+        """
         existing = self._registry.get(chat_id, thread_id)
         if existing is not None:
             expired = (
                 time.monotonic() - existing.opened_at
                 > self._config.session_reset_after_hours * 3600
             )
-            if not expired:
+            if not expired and not force_new:
                 return existing
             await self._close_slot(chat_id, thread_id)
 
@@ -467,7 +473,7 @@ class Brain:
 
         session = None
         is_new = True
-        if recorded is not None:
+        if recorded is not None and not force_new:
             try:
                 session = await backend.resume_session(
                     recorded.acp_session_id,

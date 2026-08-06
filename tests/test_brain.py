@@ -576,6 +576,50 @@ class TestReloadSession:
         assert recorded.project_id == pid
         assert backend.opened[-1]["cwd"] == str(proj_path)
 
+    async def test_reset_即使可_resume_也強制開新並送最新專案_system_prompt(
+        self, tmp_path, monkeypatch
+    ):
+        """agent 若仍能 resume 舊 id，/reset 仍必須開新並重送目前 projects.system_prompt。"""
+        backend = FakeBackend()
+        brain = self._brain(tmp_path, backend)
+        proj_path = tmp_path / "crm"
+        proj_path.mkdir()
+        pid = _insert_project(
+            brain._store, name="crm-tool", path=str(proj_path), writable=1
+        )
+        brain._store._con.execute(
+            "UPDATE projects SET system_prompt = ? WHERE id = ?",
+            ("舊指示", pid),
+        )
+        project = brain._store.get_project(pid)
+        await brain.open_thread_session("-100", "tid-1", project=project)
+        assert "舊指示" in brain.registry.get("-100", "tid-1").session.prompts
+
+        brain._store._con.execute(
+            "UPDATE projects SET system_prompt = ? WHERE id = ?",
+            ("新指示", pid),
+        )
+
+        async def always_resume(session_id, **kwargs):
+            backend._n += 1
+            session = FakeSession(
+                session_id=f"r{backend._n}",
+                on_event=kwargs.get("on_event"),
+                backend=backend,
+            )
+            backend.session = session
+            backend.resumed.append({"session_id": session_id, **kwargs})
+            return session
+
+        monkeypatch.setattr(backend, "resume_session", always_resume)
+
+        await brain.reload_session("-100", "tid-1")
+
+        new = brain.registry.get("-100", "tid-1").session
+        assert backend.resumed == []
+        assert "新指示" in new.prompts
+        assert "舊指示" not in new.prompts
+
     async def test_reset_保留非預設_agent(self, tmp_path):
         default = FakeBackend()
         cursor = FakeBackend()
