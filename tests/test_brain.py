@@ -1231,3 +1231,94 @@ class TestEnsureSlotAgent:
         assert any(
             "到 crm-tool 專案中，執行更新" in p for p in default.session.prompts
         )
+
+
+class TestSwitchAgent:
+    """Brain.switch_agent：換 backend、保留 project_id、不 delete_session。"""
+
+    def _brain(self, tmp_path, *, default: FakeBackend, cursor: FakeBackend) -> Brain:
+        return Brain(
+            backend=default,
+            chat=FakeChat(),
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(model="brain-model", effort="brain-effort"),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path / "workdir"),
+            agent_catalog=MULTI_CATALOG,
+            agent_name="claude-code",
+            backends={"claude-code": default, "cursor": cursor},
+        )
+
+    async def test_切到_cursor_並寫入_sessions_agent(self, tmp_path, monkeypatch):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+        await brain.open_thread_session("-100", "tid-1", agent_name="claude-code")
+        deleted: list[tuple] = []
+        orig = brain._store.delete_session
+
+        def spy_delete(chat_id, thread_id=None):
+            deleted.append((chat_id, thread_id))
+            return orig(chat_id, thread_id)
+
+        monkeypatch.setattr(brain._store, "delete_session", spy_delete)
+        old = brain.registry.get("-100", "tid-1").session
+
+        reply = await brain.switch_agent("-100", "tid-1", "cursor")
+
+        assert "cursor" in reply
+        assert deleted == []
+        assert old.closed is True
+        assert default.opened  # initial open
+        assert len(cursor.opened) == 1
+        assert cursor.opened[-1]["model"] == "sonnet"
+        assert cursor.opened[-1]["effort"] == "high"
+        assert cursor.resumed == []
+        recorded = brain._store.get_session("-100", "tid-1")
+        assert recorded is not None
+        assert recorded.agent == "cursor"
+        assert brain.registry.get("-100", "tid-1").session is cursor.session
+
+    async def test_保留_project_id_與_cwd(self, tmp_path, monkeypatch):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+        proj_path = tmp_path / "crm"
+        proj_path.mkdir()
+        pid = _insert_project(
+            brain._store, name="crm-tool", path=str(proj_path), writable=1
+        )
+        project = brain._store.find_project("crm-tool")
+        await brain.open_thread_session(
+            "-100", "tid-p", project=project, agent_name="claude-code"
+        )
+        deleted: list = []
+        orig = brain._store.delete_session
+
+        def spy_delete(chat_id, thread_id=None):
+            deleted.append((chat_id, thread_id))
+            return orig(chat_id, thread_id)
+
+        monkeypatch.setattr(brain._store, "delete_session", spy_delete)
+
+        await brain.switch_agent("-100", "tid-p", "cursor")
+
+        assert deleted == []
+        recorded = brain._store.get_session("-100", "tid-p")
+        assert recorded is not None
+        assert recorded.project_id == pid
+        assert recorded.agent == "cursor"
+        assert cursor.opened[-1]["cwd"] == str(proj_path)
+
+    async def test_一般對話也可切換(self, tmp_path):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+        await brain._ensure_slot("-100", None)
+
+        await brain.switch_agent("-100", None, "cursor")
+
+        assert cursor.opened[-1]["model"] == "sonnet"
+        recorded = brain._store.get_session("-100", None)
+        assert recorded is not None
+        assert recorded.agent == "cursor"

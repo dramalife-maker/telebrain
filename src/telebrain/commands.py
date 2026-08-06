@@ -21,6 +21,8 @@ USAGE = """可用指令：
 /project remove <名稱>
 /task [--agent <名稱>] [說明]
   在目前這個群組開新 topic（不能指定其他群組）
+/agent <名稱>
+  切換目前 chat/thread 的 agent 並重建 session（保留專案綁定）
 /reset
   重載目前 chat/thread 對應的 session
 /bypass on|off
@@ -31,6 +33,20 @@ USAGE = """可用指令：
 RESET_USAGE = "用法：/reset"
 BYPASS_USAGE = "用法：/bypass on|off"
 TASK_USAGE = "用法：/task [--agent <名稱>] [說明]（只能開在目前這個群組）"
+AGENT_USAGE = "用法：/agent <名稱>"
+
+# Telegram／手機輸入常把 -- 轉成 em/en dash；正規化後再比對。
+_DASH_TRANSLATION = str.maketrans({
+    "\u2014": "-",  # —
+    "\u2013": "-",  # –
+    "\u2212": "-",  # −
+})
+
+
+def _is_agent_flag(token: str) -> bool:
+    """辨識 --agent；含 Telegram 常見的 —agent／–agent（一個 dash 取代兩個減號）。"""
+    normalized = token.translate(_DASH_TRANSLATION)
+    return normalized in {"--agent", "-agent"}
 
 
 class TaskCommand(NamedTuple):
@@ -112,7 +128,7 @@ def take_task(
         return None
     rest = parts[1:]
     agent: str | None = None
-    if rest and rest[0] == "--agent":
+    if rest and _is_agent_flag(rest[0]):
         if len(rest) < 2:
             return "usage"
         agent = rest[1]
@@ -126,6 +142,33 @@ def task_usage(agent_names: Collection[str]) -> str:
     """無效 --agent 時回給使用者的用法（含目前可用 agent）。"""
     available = ", ".join(sorted(agent_names)) or "（沒有）"
     return f"{TASK_USAGE}\n可用 agent：{available}"
+
+
+def take_agent(
+    text: str, agent_names: Collection[str]
+) -> str | Literal["usage"] | None:
+    """辨識 /agent <名稱>：回傳合法名稱、'usage'、或 None（不是 agent）。"""
+    if not looks_like_command(text):
+        return None
+    parts = _parts(text)
+    if not parts:
+        return None
+    verb = parts[0].lstrip("/").split("@", 1)[0].lower()
+    if verb != "agent":
+        return None
+    args = parts[1:]
+    if len(args) != 1:
+        return "usage"
+    name = args[0]
+    if name not in agent_names:
+        return "usage"
+    return name
+
+
+def agent_usage(agent_names: Collection[str]) -> str:
+    """無效 /agent 時回給使用者的用法（含目前可用 agent）。"""
+    available = ", ".join(sorted(agent_names)) or "（沒有）"
+    return f"{AGENT_USAGE}\n可用 agent：{available}"
 
 
 def run(con: sqlite3.Connection, text: str) -> str:
@@ -148,6 +191,8 @@ def run(con: sqlite3.Connection, text: str) -> str:
         return BYPASS_USAGE
     if verb == "task":
         return TASK_USAGE
+    if verb == "agent":
+        return AGENT_USAGE
     if verb != "project":
         return f"不認得的指令 /{verb}。\n\n{USAGE}"
 

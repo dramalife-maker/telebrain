@@ -249,6 +249,9 @@ class App:
             log.info("指令：%s", msg.text)
             reset = commands.take_reset(msg.text)
             bypass = commands.take_bypass(msg.text)
+            agent = commands.take_agent(
+                msg.text, self._config.enabled_agents()
+            )
             task = commands.take_task(
                 msg.text, self._config.enabled_agents()
             )
@@ -263,6 +266,12 @@ class App:
                 reply = f"bypass 已{'開啟' if bypass == 'on' else '關閉'}。"
             elif bypass == "usage":
                 reply = commands.BYPASS_USAGE
+            elif agent == "usage":
+                reply = commands.agent_usage(self._config.enabled_agents())
+            elif isinstance(agent, str):
+                reply = await self._brain.switch_agent(
+                    msg.conversation_id, msg.thread_id, agent
+                )
             elif task == "usage":
                 reply = commands.task_usage(self._config.enabled_agents())
             elif isinstance(task, commands.TaskCommand):
@@ -314,8 +323,14 @@ class App:
                 msg.conversation_id, thread_id, task.description
             )
         )
+        agent_shown = task.agent
+        if agent_shown is None:
+            agent_shown = getattr(
+                getattr(self._config, "brain", None), "agent", None
+            ) or "default"
         return (
-            f"已在目前群組開了新 topic（thread={thread_id}）。"
+            f"已在目前群組開了新 topic（thread={thread_id}"
+            f"，agent={agent_shown}）。"
             "後續請在那個 topic 裡繼續說。"
         )
 

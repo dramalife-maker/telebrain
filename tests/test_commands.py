@@ -189,6 +189,7 @@ class TestRouting:
                 self.opened_topics = []
                 self.run_in_thread_calls = []
                 self.extract_calls = []
+                self.switch_calls = []
 
             async def handle(self, msg):
                 self.handled.append(msg.text)
@@ -196,6 +197,10 @@ class TestRouting:
             async def reload_session(self, chat_id, thread_id=None):
                 self.reloads.append((chat_id, thread_id))
                 return "大腦 session 已重載。"
+
+            async def switch_agent(self, chat_id, thread_id, agent_name):
+                self.switch_calls.append((chat_id, thread_id, agent_name))
+                return f"已切換到 agent {agent_name} 並重建 session。"
 
             async def extract_task(self, description):
                 self.extract_calls.append(description)
@@ -235,11 +240,15 @@ class TestRouting:
         app._group_id = "-100"
         return app
 
-    def msg(self, text: str):
+    def msg(self, text: str, thread_id: str | None = None):
         from telebrain.chat.base import IncomingMessage
 
         return IncomingMessage(
-            conversation_id="-100", message_id="1", sender_id="1", text=text
+            conversation_id="-100",
+            message_id="1",
+            sender_id="1",
+            text=text,
+            thread_id=thread_id,
         )
 
     async def test_指令不轉給大腦(self, app):
@@ -355,6 +364,53 @@ class TestRouting:
         assert app._brain.handled == []
         assert any("用法" in t for t in app._chat.sent)
 
+    async def test_agent_合法時切換且不開_topic(self, app):
+        await app._route(self.msg("/agent cursor", thread_id="55"))
+        assert app._brain.switch_calls == [("-100", "55", "cursor")]
+        assert app._chat.threads == []
+        assert app._brain.opened_topics == []
+        assert any("cursor" in t for t in app._chat.sent)
+
+    async def test_agent_一般對話也可切換(self, app):
+        await app._route(self.msg("/agent cursor"))
+        assert app._brain.switch_calls == [("-100", None, "cursor")]
+        assert app._chat.threads == []
+
+    async def test_agent_非法不呼叫_brain(self, app):
+        await app._route(self.msg("/agent nope"))
+        assert app._brain.switch_calls == []
+        assert app._chat.threads == []
+        assert any("可用 agent" in t for t in app._chat.sent)
+        assert any("cursor" in t for t in app._chat.sent)
+
+
+class TestTakeAgent:
+    """take_agent：/agent <名稱> 解析與驗證。"""
+
+    NAMES = {"claude-code", "cursor"}
+
+    def test_合法名稱(self):
+        assert commands.take_agent("/agent cursor", self.NAMES) == "cursor"
+
+    def test_未知名稱(self):
+        assert commands.take_agent("/agent nope", self.NAMES) == "usage"
+
+    def test_缺參數(self):
+        assert commands.take_agent("/agent", self.NAMES) == "usage"
+
+    def test_at_後綴(self):
+        assert commands.take_agent("/agent@Bot cursor", self.NAMES) == "cursor"
+
+    def test_不是_agent_指令(self):
+        assert commands.take_agent("/reset", self.NAMES) is None
+        assert commands.take_agent("普通訊息", self.NAMES) is None
+
+    def test_usage_含可用清單(self):
+        text = commands.agent_usage(self.NAMES)
+        assert "用法" in text
+        assert "cursor" in text
+        assert "claude-code" in text
+
 
 class TestTakeTaskAgent:
     """take_task：--agent flag 解析與驗證。"""
@@ -370,6 +426,17 @@ class TestTakeTaskAgent:
         assert commands.take_task(
             "/task --agent cursor 到 crm 做更新", self.NAMES
         ) == commands.TaskCommand("cursor", "到 crm 做更新")
+
+    def test_em_dash_agent_也辨識(self):
+        """Telegram／輸入法常把 -- 轉成 —。"""
+        assert commands.take_task(
+            "/task —agent cursor 我的待辦事項", self.NAMES
+        ) == commands.TaskCommand("cursor", "我的待辦事項")
+
+    def test_en_dash_agent_也辨識(self):
+        assert commands.take_task(
+            "/task –agent cursor 做點事", self.NAMES
+        ) == commands.TaskCommand("cursor", "做點事")
 
     def test_不合法_agent(self):
         assert (
