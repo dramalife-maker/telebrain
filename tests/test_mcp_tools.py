@@ -76,6 +76,7 @@ class TestToolSurface:
             "mytodo_cancel",
             "schedule_add",
             "schedule_list",
+            "schedule_get",
             "schedule_edit",
             "schedule_remove",
             "project_list",
@@ -334,6 +335,42 @@ class TestScheduleLine:
         prompt = "q" * 200
         line = _schedule_line(self._row(tools, store, prompt), truncate=False)
         assert prompt in line
+
+
+class TestScheduleGet:
+    def _add(self, tools, prompt: str, **overrides) -> None:
+        kwargs = dict(
+            title="早報",
+            kind="static",
+            prompt=prompt,
+            cron="0 9 * * *",
+            is_recurring=True,
+            sphere="personal",
+            chat_id=GROUP,
+        )
+        kwargs.update(overrides)
+        tools.schedule_add(**kwargs)
+
+    def test_回傳完整未截斷的_prompt(self, tools):
+        prompt = "L" * 80
+        self._add(tools, prompt)
+        out = tools.schedule_get(1)
+        assert "#1" in out
+        assert "早報" in out
+        assert "static" in out
+        assert prompt in out
+        assert f"{prompt[:_SCHEDULE_PROMPT_LIST_LIMIT]}…" not in out
+
+    def test_找不到的_id_回錯誤(self, tools):
+        assert "錯誤" in (out := tools.schedule_get(999))
+        assert "999" in out
+
+    def test_已取消的排程仍查得到且看得到狀態(self, tools):
+        self._add(tools, "x")
+        tools.schedule_remove(1)
+        out = tools.schedule_get(1)
+        assert "#1" in out
+        assert "done" in out
 
 
 class TestScheduleEdit:

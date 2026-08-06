@@ -22,6 +22,7 @@ TOOL_NAMES = (
     "mytodo_cancel",
     "schedule_add",
     "schedule_list",
+    "schedule_get",
     "schedule_edit",
     "schedule_remove",
     "project_list",
@@ -267,6 +268,19 @@ class Tools:
         if not rows:
             return "目前沒有排程。"
         return "\n".join(_schedule_line(r, truncate=True) for r in rows)
+
+    def schedule_get(self, schedule_id: int) -> str:
+        """查一筆排程的完整內容，含 schedule_list 會截斷掉的完整 prompt。
+
+        要確認某筆排程實際會送出什麼、或改之前先看原樣時用這個。
+
+        Args:
+            schedule_id: schedule_list 裡看到的編號。
+        """
+        row = self._store.get_schedule(schedule_id)
+        if row is None:
+            return f"錯誤：找不到排程 #{schedule_id}。"
+        return _schedule_line(row, truncate=False)
 
     def schedule_edit(
         self,
