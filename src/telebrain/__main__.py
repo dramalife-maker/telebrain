@@ -268,6 +268,13 @@ class App:
             agent = commands.take_agent(
                 msg.text, self._config.enabled_agents()
             )
+            project_names = {
+                r["name"]
+                for r in self._store.list_enabled_project_candidates()
+            }
+            project_switch = commands.take_project_switch(
+                msg.text, project_names
+            )
             task = commands.take_task(
                 msg.text, self._config.enabled_agents()
             )
@@ -288,6 +295,12 @@ class App:
             elif isinstance(agent, str):
                 reply = await self._brain.switch_agent(
                     msg.conversation_id, msg.thread_id, agent
+                )
+            elif project_switch == "usage":
+                reply = commands.project_switch_usage(project_names)
+            elif isinstance(project_switch, str):
+                reply = await self._brain.switch_project(
+                    msg.conversation_id, msg.thread_id, project_switch
                 )
             elif task == "usage":
                 reply = commands.task_usage(self._config.enabled_agents())

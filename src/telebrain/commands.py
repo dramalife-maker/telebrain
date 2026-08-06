@@ -20,6 +20,8 @@ USAGE = """可用指令：
 /project writable <名稱> on|off
 /project system <名稱> <文字>
 /project remove <名稱>
+/project switch <名稱>|none
+  切換目前 chat/thread 的專案並重建 session（保留 agent 綁定；none 清除）
 /task [--agent <名稱>] [說明]
   在目前這個群組開新 topic（不能指定其他群組）
 /agent <名稱>
@@ -38,6 +40,7 @@ BYPASS_USAGE = "用法：/bypass on|off"
 TASK_USAGE = "用法：/task [--agent <名稱>] [說明]（只能開在目前這個群組）"
 AGENT_USAGE = "用法：/agent <名稱>"
 SYSTEM_USAGE = "用法：/system [文字]"
+PROJECT_SWITCH_USAGE = "用法：/project switch <名稱>|none"
 
 # Telegram／手機輸入常把 -- 轉成 em/en dash；正規化後再比對。
 _DASH_TRANSLATION = str.maketrans({
@@ -173,6 +176,42 @@ def agent_usage(agent_names: Collection[str]) -> str:
     """無效 /agent 時回給使用者的用法（含目前可用 agent）。"""
     available = ", ".join(sorted(agent_names)) or "（沒有）"
     return f"{AGENT_USAGE}\n可用 agent：{available}"
+
+
+def take_project_switch(
+    text: str, project_names: Collection[str]
+) -> str | Literal["usage"] | None:
+    """辨識 /project switch <名稱>：合法名稱、'none'、'usage'、或 None。
+
+    `none`（大小寫不拘）是清除專案綁定的 sentinel，不需出現在 project_names。
+    """
+    if not looks_like_command(text):
+        return None
+    parts = _parts(text)
+    if not parts:
+        return None
+    verb = parts[0].lstrip("/").split("@", 1)[0].lower()
+    if verb != "project":
+        return None
+    if len(parts) < 2 or parts[1].lower() != "switch":
+        return None
+    args = parts[2:]
+    if len(args) != 1:
+        return "usage"
+    name = args[0]
+    if name.lower() == "none":
+        return "none"
+    by_lower = {n.lower(): n for n in project_names}
+    matched = by_lower.get(name.lower())
+    if matched is None:
+        return "usage"
+    return matched
+
+
+def project_switch_usage(project_names: Collection[str]) -> str:
+    """無效 /project switch 時回給使用者的用法（含目前可用專案）。"""
+    available = ", ".join(sorted(project_names)) or "（沒有）"
+    return f"{PROJECT_SWITCH_USAGE}\n可用專案：{available}"
 
 
 def take_system(text: str) -> str | None:

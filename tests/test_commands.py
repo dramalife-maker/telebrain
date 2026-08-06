@@ -242,6 +242,7 @@ class TestRouting:
                 self.run_in_thread_calls = []
                 self.extract_calls = []
                 self.switch_calls = []
+                self.project_switch_calls = []
 
             async def handle(self, msg):
                 self.handled.append(msg.text)
@@ -253,6 +254,10 @@ class TestRouting:
             async def switch_agent(self, chat_id, thread_id, agent_name):
                 self.switch_calls.append((chat_id, thread_id, agent_name))
                 return f"已切換到 agent {agent_name} 並重建 session。"
+
+            async def switch_project(self, chat_id, thread_id, name):
+                self.project_switch_calls.append((chat_id, thread_id, name))
+                return f"已切換到專案 {name} 並重建 session。"
 
             async def extract_task(self, description):
                 self.extract_calls.append(description)
@@ -441,6 +446,77 @@ class TestRouting:
         assert any("可用 agent" in t for t in app._chat.sent)
         assert any("cursor" in t for t in app._chat.sent)
 
+    def _seed_projects(self, app, tmp_path):
+        a = tmp_path / "crm"
+        b = tmp_path / "other"
+        a.mkdir()
+        b.mkdir()
+        app._store._con.execute(
+            "INSERT INTO projects (name, path, writable) VALUES (?, ?, 1)",
+            ("crm-tool", str(a)),
+        )
+        app._store._con.execute(
+            "INSERT INTO projects (name, path, writable) VALUES (?, ?, 0)",
+            ("other-tool", str(b)),
+        )
+        return a, b
+
+    async def test_project_switch_手動_topic_首次綁定(self, app, tmp_path):
+        self._seed_projects(app, tmp_path)
+        await app._route(
+            self.msg("/project switch crm-tool", thread_id="manual-1")
+        )
+        assert app._brain.project_switch_calls == [
+            ("-100", "manual-1", "crm-tool")
+        ]
+        assert app._chat.threads == []
+        assert app._brain.opened_topics == []
+        assert app._brain.handled == []
+
+    async def test_project_switch_已綁定_topic_切換(self, app, tmp_path):
+        self._seed_projects(app, tmp_path)
+        app._store.upsert_session(
+            "-100", "tid-task", "old-acp", "claude-code", 1
+        )
+        await app._route(
+            self.msg("/project switch other-tool", thread_id="tid-task")
+        )
+        assert app._brain.project_switch_calls == [
+            ("-100", "tid-task", "other-tool")
+        ]
+        assert app._chat.threads == []
+
+    async def test_project_switch_一般對話(self, app, tmp_path):
+        self._seed_projects(app, tmp_path)
+        await app._route(self.msg("/project switch crm-tool"))
+        assert app._brain.project_switch_calls == [
+            ("-100", None, "crm-tool")
+        ]
+        assert app._chat.threads == []
+
+    async def test_project_switch_無效名稱不呼叫_brain_也不改_sessions(
+        self, app, tmp_path
+    ):
+        self._seed_projects(app, tmp_path)
+        app._store.upsert_session(
+            "-100", "tid-1", "acp-1", "claude-code", 1, system_prompt="S"
+        )
+        before = app._store.get_session("-100", "tid-1")
+
+        await app._route(
+            self.msg("/project switch not-a-real-project", thread_id="tid-1")
+        )
+
+        assert app._brain.project_switch_calls == []
+        after = app._store.get_session("-100", "tid-1")
+        assert after is not None
+        assert after.project_id == before.project_id
+        assert after.agent == before.agent
+        assert after.acp_session_id == before.acp_session_id
+        assert after.system_prompt == before.system_prompt
+        assert any("可用專案" in t for t in app._chat.sent)
+        assert any("crm-tool" in t for t in app._chat.sent)
+
 
 class TestAdminOnlyCommands:
     """Only the configured admin can trigger slash commands。"""
@@ -594,6 +670,57 @@ class TestTakeAgent:
         assert "用法" in text
         assert "cursor" in text
         assert "claude-code" in text
+
+
+class TestTakeProjectSwitch:
+    """take_project_switch：/project switch <名稱>|none 解析與驗證。"""
+
+    NAMES = {"crm-tool", "other-tool"}
+
+    def test_合法專案名稱(self):
+        assert (
+            commands.take_project_switch("/project switch crm-tool", self.NAMES)
+            == "crm-tool"
+        )
+
+    def test_none_各種大小寫(self):
+        for token in ("none", "NONE", "None"):
+            assert (
+                commands.take_project_switch(
+                    f"/project switch {token}", self.NAMES
+                )
+                == "none"
+            )
+
+    def test_查無名稱(self):
+        assert (
+            commands.take_project_switch(
+                "/project switch not-a-real-project", self.NAMES
+            )
+            == "usage"
+        )
+
+    def test_缺名稱(self):
+        assert (
+            commands.take_project_switch("/project switch", self.NAMES)
+            == "usage"
+        )
+
+    def test_不是_project_switch(self):
+        assert commands.take_project_switch("/project list", self.NAMES) is None
+        assert commands.take_project_switch("/agent cursor", self.NAMES) is None
+        assert commands.take_project_switch("普通訊息", self.NAMES) is None
+
+    def test_usage_含可用清單與_none(self):
+        text = commands.project_switch_usage(self.NAMES)
+        assert "/project switch" in text
+        assert "none" in text
+        assert "crm-tool" in text
+        assert "other-tool" in text
+
+    def test_USAGE_列出_project_switch(self):
+        assert "/project switch" in commands.USAGE
+        assert "none" in commands.USAGE
 
 
 class TestTakeTaskAgent:

@@ -1424,6 +1424,161 @@ class TestSwitchAgent:
         assert recorded.agent == "cursor"
 
 
+class TestSwitchProject:
+    """Brain.switch_project：換專案 cwd、保留 agent、不 resume、送兩層 prompt。"""
+
+    def _brain(self, tmp_path, *, default: FakeBackend, cursor: FakeBackend) -> Brain:
+        return Brain(
+            backend=default,
+            chat=FakeChat(),
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(model="brain-model", effort="brain-effort"),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path / "workdir"),
+            agent_catalog=MULTI_CATALOG,
+            agent_name="claude-code",
+            backends={"claude-code": default, "cursor": cursor},
+        )
+
+    def _two_projects(self, brain: Brain, tmp_path):
+        a = tmp_path / "crm"
+        b = tmp_path / "other"
+        a.mkdir()
+        b.mkdir()
+        pid_a = _insert_project(
+            brain._store, name="crm-tool", path=str(a), writable=1
+        )
+        pid_b = _insert_project(
+            brain._store, name="other-tool", path=str(b), writable=0
+        )
+        brain._store._con.execute(
+            "UPDATE projects SET system_prompt = ? WHERE id = ?",
+            ("這個專案是 CRM 工具", pid_a),
+        )
+        brain._store._con.execute(
+            "UPDATE projects SET system_prompt = ? WHERE id = ?",
+            ("other 專案指示", pid_b),
+        )
+        return pid_a, pid_b, a, b
+
+    async def test_切到另一個已註冊專案(self, tmp_path, monkeypatch):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+        pid_a, pid_b, path_a, path_b = self._two_projects(brain, tmp_path)
+        project_a = brain._store.get_project(pid_a)
+        await brain.open_thread_session(
+            "-100", "tid-1", project=project_a, agent_name="claude-code"
+        )
+        old = brain.registry.get("-100", "tid-1").session
+        deleted: list = []
+        orig = brain._store.delete_session
+
+        def spy_delete(chat_id, thread_id=None):
+            deleted.append((chat_id, thread_id))
+            return orig(chat_id, thread_id)
+
+        monkeypatch.setattr(brain._store, "delete_session", spy_delete)
+        opens_before = len(default.opened)
+
+        reply = await brain.switch_project("-100", "tid-1", "other-tool")
+
+        assert "other-tool" in reply
+        assert deleted == []
+        assert old.closed is True
+        assert default.resumed == []
+        assert len(default.opened) == opens_before + 1
+        assert default.opened[-1]["cwd"] == str(path_b)
+        recorded = brain._store.get_session("-100", "tid-1")
+        assert recorded is not None
+        assert recorded.project_id == pid_b
+        assert recorded.agent == "claude-code"
+        assert brain.registry.get("-100", "tid-1").session is default.session
+
+    async def test_切到_none_清除綁定(self, tmp_path):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+        (tmp_path / "workdir").mkdir()
+        pid_a, _pid_b, path_a, _path_b = self._two_projects(brain, tmp_path)
+        project_a = brain._store.get_project(pid_a)
+        await brain.open_thread_session(
+            "-100", "tid-1", project=project_a, agent_name="claude-code"
+        )
+
+        reply = await brain.switch_project("-100", "tid-1", "none")
+
+        assert "清除" in reply or "none" in reply.lower() or "已" in reply
+        assert default.resumed == []
+        assert default.opened[-1]["cwd"] == str(tmp_path / "workdir")
+        recorded = brain._store.get_session("-100", "tid-1")
+        assert recorded is not None
+        assert recorded.project_id is None
+        assert recorded.agent == "claude-code"
+
+    async def test_保留原本非預設_agent(self, tmp_path):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+        pid_a, pid_b, _path_a, path_b = self._two_projects(brain, tmp_path)
+        project_a = brain._store.get_project(pid_a)
+        await brain.open_thread_session(
+            "-100", "tid-1", project=project_a, agent_name="cursor"
+        )
+
+        await brain.switch_project("-100", "tid-1", "other-tool")
+
+        assert cursor.resumed == []
+        assert cursor.opened[-1]["cwd"] == str(path_b)
+        assert cursor.opened[-1]["model"] == "sonnet"
+        assert cursor.opened[-1]["effort"] == "high"
+        recorded = brain._store.get_session("-100", "tid-1")
+        assert recorded is not None
+        assert recorded.agent == "cursor"
+        assert recorded.project_id == pid_b
+        assert brain.registry.get("-100", "tid-1").session is cursor.session
+
+    async def test_重建後依序送兩層_system_prompt(self, tmp_path):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+        pid_a, pid_b, _path_a, _path_b = self._two_projects(brain, tmp_path)
+        project_a = brain._store.get_project(pid_a)
+        await brain.open_thread_session(
+            "-100", "tid-1", project=project_a, agent_name="claude-code"
+        )
+        brain._store.set_session_system_prompt("-100", "tid-1", "S")
+
+        await brain.switch_project("-100", "tid-1", "other-tool")
+
+        assert default.session.prompts == ["other 專案指示", "S"]
+        recorded = brain._store.get_session("-100", "tid-1")
+        assert recorded is not None
+        assert recorded.system_prompt == "S"
+        assert recorded.project_id == pid_b
+
+    async def test_查無專案不重建(self, tmp_path):
+        default = FakeBackend()
+        cursor = FakeBackend()
+        brain = self._brain(tmp_path, default=default, cursor=cursor)
+        pid_a, _pid_b, path_a, _path_b = self._two_projects(brain, tmp_path)
+        project_a = brain._store.get_project(pid_a)
+        await brain.open_thread_session(
+            "-100", "tid-1", project=project_a, agent_name="claude-code"
+        )
+        old = brain.registry.get("-100", "tid-1").session
+        opens_before = len(default.opened)
+
+        reply = await brain.switch_project("-100", "tid-1", "not-a-real-project")
+
+        assert "找不到" in reply or "錯誤" in reply
+        assert old.closed is False
+        assert len(default.opened) == opens_before
+        recorded = brain._store.get_session("-100", "tid-1")
+        assert recorded is not None
+        assert recorded.project_id == pid_a
+
+
 class TestSystemPromptInjection:
     """新建底層 session 時依序送出專案／thread system prompt。"""
 

@@ -397,6 +397,86 @@ class Brain:
         )
         return f"已切換到 agent {resolved_name} 並重建 session。"
 
+    async def switch_project(
+        self, chat_id: str, thread_id: str | None, name: str
+    ) -> str:
+        """切換目前 session 的專案並強制 open 新 ACP；保留 agent 綁定。
+
+        `name` 為 `none`（呼叫端已正規化）時清除專案綁定，cwd 退回 workdir。
+        """
+        if name.lower() == "none":
+            project = None
+            project_id = None
+            label = "none（已清除專案綁定）"
+        else:
+            project = self._store.find_project(name)
+            if project is None:
+                return f"找不到專案 {name!r}。"
+            project_id = project.id
+            label = project.name
+
+        slot = self._registry.get(chat_id, thread_id)
+        if slot is not None and slot.lock.locked():
+            await slot.session.cancel()
+            async with slot.lock:
+                pass
+        await self._close_slot(chat_id, thread_id)
+
+        recorded = self._store.get_session(chat_id, thread_id)
+        cwd = project.path if project is not None else self._workdir
+        on_permission = (
+            self._gate if project is None else self._gate_for(project)
+        )
+        resolved_name, backend, model, effort = self._resolve_agent(
+            None, recorded.agent if recorded is not None else None
+        )
+
+        try:
+            session = await backend.open_session(
+                cwd=cwd,
+                mode=SessionMode.ASK,
+                on_event=self._event_handler_for(chat_id, thread_id),
+                on_permission=on_permission,
+                model=model,
+                effort=effort,
+                mcp_servers=self._mcp_servers(),
+            )
+        except Exception as exc:  # noqa: BLE001
+            log.exception(
+                "切換專案失敗 chat=%s thread=%s project=%s",
+                chat_id,
+                thread_id,
+                name,
+            )
+            return f"切換專案失敗：{exc!r}"
+
+        self._store.upsert_session(
+            chat_id=chat_id,
+            thread_id=thread_id,
+            acp_session_id=session.session_id,
+            agent=resolved_name,
+            project_id=project_id,
+            system_prompt=recorded.system_prompt if recorded else None,
+        )
+        await self._registry.put(chat_id, thread_id, session)
+        await self._send_system_prompts(session, project, recorded)
+        if thread_id is None:
+            await session.prompt(
+                _briefing(
+                    self._catalog,
+                    notion_enabled=self._notion_mcp is not None,
+                )
+            )
+        log.info(
+            "切換專案 → %s chat=%s thread=%s session=%s agent=%s",
+            label,
+            chat_id,
+            thread_id,
+            session.session_id,
+            resolved_name,
+        )
+        return f"已切換到專案 {label} 並重建 session。"
+
     # ------------------------------------------------------------------
 
     def _mcp_servers(self) -> list[McpServerRef]:
