@@ -20,6 +20,19 @@ RELAY_PATH = "/internal/reply-relay"
 RelayKey = tuple[str, str | None]
 
 
+def normalize_thread_id(thread_id: str | None) -> str | None:
+    """正規化 send_message / relay 用的 thread_id。
+
+    空字串、字面 'None'/'null'、Forum General 的 '1' 皆視為一般對話（None）。
+    """
+    if thread_id is None:
+        return None
+    text = thread_id.strip()
+    if not text or text.lower() in {"none", "null"} or text == "1":
+        return None
+    return text
+
+
 @dataclass(frozen=True, slots=True)
 class RelayedReply:
     text: str
@@ -37,7 +50,7 @@ class ReplyRelay:
     def put(
         self, chat_id: str, thread_id: str | None, text: str, format: ReplyFormat
     ) -> None:
-        key: RelayKey = (chat_id, thread_id)
+        key: RelayKey = (chat_id, normalize_thread_id(thread_id))
         with self._lock:
             if key in self._entries:
                 del self._entries[key]
@@ -46,9 +59,20 @@ class ReplyRelay:
             self._entries[key] = RelayedReply(text=text, format=format)
 
     def pop(self, chat_id: str, thread_id: str | None) -> RelayedReply | None:
-        key: RelayKey = (chat_id, thread_id)
+        """先對精確 (chat_id, thread_id)；沒命中則取同 chat 最新一筆。
+
+        Agent 常把錯誤 thread_id（例如舊 topic）寫進 send_message，
+        而使用者其實在一般對話；嚴格精確匹配會整輪落到「沒有回應」。
+        """
+        key: RelayKey = (chat_id, normalize_thread_id(thread_id))
         with self._lock:
-            return self._entries.pop(key, None)
+            hit = self._entries.pop(key, None)
+            if hit is not None:
+                return hit
+            for candidate in reversed(self._entries):
+                if candidate[0] == chat_id:
+                    return self._entries.pop(candidate)
+            return None
 
     def __len__(self) -> int:
         with self._lock:
@@ -79,10 +103,10 @@ class RelayRouter:
             return
         chat_id = chat_ids[0]
         thread_vals = qs.get("thread_id") or []
-        if not thread_vals or thread_vals[0] == "":
+        if not thread_vals:
             thread_id: str | None = None
         else:
-            thread_id = thread_vals[0]
+            thread_id = normalize_thread_id(thread_vals[0])
         reply = self._relay.pop(chat_id, thread_id)
         if reply is None:
             await _json_response(send, 404, {"error": "no_pending_reply"})

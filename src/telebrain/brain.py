@@ -329,7 +329,9 @@ def _briefing(
         "真正要動到專案的工作，由使用者用 /task 指令在群組開新 topic；",
         "待辦跟排程則直接用對應的 MCP 工具完成。",
         "",
-        "回覆使用者時務必呼叫 send_message，並帶上訊息前綴裡的 chat_id／thread。",
+        "回覆使用者時務必呼叫 send_message，並帶上訊息前綴裡的 chat_id。"
+        "一般對話的 thread 為空白：請省略 thread_id 或傳 null，不要發明舊的 topic id、"
+        "也不要傳字串 'None' 或 '1'。",
         "format 可選 plain（預設）、markdown、html；每輪都要重新指定。",
         "",
         "使用者要你加新專案時用 project_propose，它只是送出一則待確認訊息，",
@@ -342,8 +344,9 @@ def _briefing(
         "每則使用者訊息前面都會有一段 `[chat_id=... thread=...]` 標記，",
         "那是這則訊息實際來源。呼叫 send_message 或 schedule_add 時，",
         "chat_id 參數要原樣帶入這段標記裡的 chat_id，不要自己編或延用別次對話的值。",
-        "schedule_add 的 message_thread_id 同理，預設也原樣帶入標記裡的 thread，",
-        "讓排程回報在同一個 topic；使用者另外指定要送去哪裡時才不同。",
+        "thread 非空時，send_message / schedule_add 的 thread 參數原樣帶入；",
+        "thread 為空（一般對話）就不要帶 thread。",
+        "使用者另外指定要送去哪裡時才不同。",
         "",
         "可用的 agent（開 topic 時可指定）：",
     ]
@@ -374,5 +377,9 @@ def _fit(text: str, limit: int) -> str:
 
 
 def _tag(msg: IncomingMessage) -> str:
-    """機器可讀的來源標記，讓 agent 呼叫工具時能原樣帶出 chat_id。"""
-    return f"[chat_id={msg.conversation_id} thread={msg.thread_id}]\n"
+    """機器可讀的來源標記，讓 agent 呼叫工具時能原樣帶出 chat_id。
+
+    thread 空字串 = 一般對話（不要傳 thread_id）；避免寫成 thread=None 讓模型抄成字串。
+    """
+    thread = "" if msg.thread_id is None else msg.thread_id
+    return f"[chat_id={msg.conversation_id} thread={thread}]\n"

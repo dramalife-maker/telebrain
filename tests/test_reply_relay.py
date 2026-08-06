@@ -5,7 +5,12 @@ from __future__ import annotations
 import httpx
 import pytest
 
-from telebrain.mcp.relay import RELAY_PATH, RelayRouter, ReplyRelay
+from telebrain.mcp.relay import (
+    RELAY_PATH,
+    RelayRouter,
+    ReplyRelay,
+    normalize_thread_id,
+)
 
 
 @pytest.fixture
@@ -34,6 +39,21 @@ class TestReplyRelay:
         assert relay.pop("c1", None) is None
         assert relay.pop("c2", None) is not None
         assert relay.pop("c4", None).text == "d"
+
+    def test_thread_字面_None_或_1_正規成一般對話(self, relay):
+        assert normalize_thread_id("None") is None
+        assert normalize_thread_id("1") is None
+        relay.put("c1", "None", "hi", "plain")
+        assert relay.pop("c1", None).text == "hi"
+
+    def test_精確_key_沒命中時回退同_chat_最新一筆(self, relay):
+        """General 收訊但 agent 誤帶 topic id 時仍可送達。"""
+        relay.put("c1", "174999", "晨報", "html")
+        got = relay.pop("c1", None)
+        assert got is not None
+        assert got.text == "晨報"
+        assert relay.pop("c1", "174999") is None
+
 
 
 async def _asgi_get(app, path: str) -> httpx.Response:

@@ -11,7 +11,7 @@ import sqlite3
 from ..db.userdata import UserDataStore
 from ..projects import ProjectError, resolve_path
 from ..schedules import BadSchedule, next_after
-from .relay import ALLOWED_FORMATS, ReplyRelay
+from .relay import ALLOWED_FORMATS, ReplyRelay, normalize_thread_id
 
 MCP_SERVER_NAME = "telebrain"
 
@@ -106,7 +106,7 @@ class Tools:
                 f"錯誤：format 只能是 {sorted(ALLOWED_FORMATS)}，"
                 f"收到 {format!r}。"
             )
-        self._relay.put(chat_id, thread_id, text, format)  # type: ignore[arg-type]
+        self._relay.put(chat_id, normalize_thread_id(thread_id), text, format)  # type: ignore[arg-type]
         return "已排入回覆。"
 
     # ------------------------------------------------------------------
