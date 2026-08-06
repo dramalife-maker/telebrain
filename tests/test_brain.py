@@ -3,6 +3,8 @@
 驗證 briefing 內容與工具／dispatch 參數一致。
 """
 
+import asyncio
+
 import pytest
 
 from telebrain.agents.base import McpServerRef, PermissionAsk
@@ -105,15 +107,36 @@ class FakeSession:
         self.session_id = session_id
         self.prompts: list[str] = []
         self.closed = False
+        self.cancel_calls = 0
 
     async def prompt(self, text):
         self.prompts.append(text)
         return None
 
-    async def cancel(self): ...
+    async def cancel(self):
+        self.cancel_calls += 1
 
     async def close(self):
         self.closed = True
+
+
+class BlockingFakeSession(FakeSession):
+    """prompt() 卡住直到 cancel() 放行。"""
+
+    def __init__(self, session_id: str = "s1") -> None:
+        super().__init__(session_id=session_id)
+        self.prompt_started = asyncio.Event()
+        self._release = asyncio.Event()
+
+    async def prompt(self, text):
+        self.prompts.append(text)
+        self.prompt_started.set()
+        await self._release.wait()
+        return None
+
+    async def cancel(self):
+        await super().cancel()
+        self._release.set()
 
 
 class FakeBackend:
@@ -149,16 +172,19 @@ class FakeChat:
     def __init__(self, *, fail_edit: bool = False) -> None:
         self.sent: list[str] = []
         self.edited: list[dict] = []
+        self.events: list[tuple[str, str]] = []
         self._fail_edit = fail_edit
 
     async def send(self, conversation_id, text, thread_id=None, **kwargs):
         self.sent.append(text)
+        self.events.append(("send", text))
         return "placeholder1"
 
     async def edit(self, conversation_id, message_id, text, *, format="plain", **kwargs):
         if self._fail_edit:
             raise RuntimeError("Message is not modified")
         self.edited.append({"text": text, "format": format})
+        self.events.append(("edit", text))
 
 
 class TestHandle:
@@ -309,6 +335,94 @@ class TestReloadSession:
         assert "錯誤" in reply or "boom" in reply
         assert "已重載" not in reply
         assert brain.registry.get("-100", None) is None
+
+    async def test_忙碌時先_cancel_並等鎖釋放(self, tmp_path):
+        backend = FakeBackend()
+        brain = self._brain(tmp_path, backend)
+        await brain._ensure_slot("-100", None)
+        slot = brain.registry.get("-100", None)
+        old = slot.session
+        await slot.lock.acquire()
+        order: list[str] = []
+
+        async def hold_then_release() -> None:
+            for _ in range(200):
+                if old.cancel_calls:
+                    break
+                await asyncio.sleep(0.01)
+            else:
+                order.append("cancel_missing")
+                slot.lock.release()
+                return
+            order.append("cancel_seen")
+            await asyncio.sleep(0.05)
+            order.append("releasing_lock")
+            slot.lock.release()
+
+        orig_close = old.close
+
+        async def tracked_close() -> None:
+            order.append("close")
+            await orig_close()
+
+        old.close = tracked_close  # type: ignore[method-assign]
+        holder = asyncio.create_task(hold_then_release())
+        reply = await brain.reload_session("-100", None)
+        order.append("reload_returned")
+        await holder
+
+        assert old.cancel_calls == 1
+        assert "cancel_missing" not in order
+        assert order.index("cancel_seen") < order.index("releasing_lock")
+        assert order.index("releasing_lock") < order.index("close")
+        assert order.index("close") < order.index("reload_returned")
+        assert "已重載" in reply
+
+    async def test_取消中的_handle_先收尾且無殘留錯誤(self, tmp_path, monkeypatch):
+        """cancel 後舊 handle 的 edit 在 reload 回傳確認前完成，且無「大腦出錯」。"""
+        from telebrain.chat.base import IncomingMessage
+
+        async def fake_fetch(**_k):
+            return None
+
+        monkeypatch.setattr("telebrain.brain.fetch_relayed_reply", fake_fetch)
+        chat = FakeChat()
+        backend = FakeBackend()
+        brain = Brain(
+            backend=backend,
+            chat=chat,
+            store=Store(tmp_path / "t.db"),
+            config=BrainConfig(),
+            mcp=LOCAL_MCP,
+            workdir=str(tmp_path),
+            agent_catalog=CATALOG,
+        )
+        await brain._ensure_slot("-100", None)
+        slot = brain.registry.get("-100", None)
+        blocking = BlockingFakeSession(session_id=slot.session.session_id)
+        slot.session = blocking
+
+        handle_task = asyncio.create_task(
+            brain.handle(
+                IncomingMessage(
+                    conversation_id="-100",
+                    message_id="1",
+                    sender_id="1",
+                    text="嗨",
+                )
+            )
+        )
+        await asyncio.wait_for(blocking.prompt_started.wait(), timeout=2.0)
+
+        reply = await brain.reload_session("-100", None)
+        assert chat.edited, "placeholder edit must finish before reload returns"
+        assert all("大腦出錯" not in e["text"] for e in chat.edited)
+        assert all("大腦出錯" not in t for t in chat.sent)
+        assert "已重載" in reply
+        assert blocking.cancel_calls == 1
+
+        await handle_task
+        assert all("大腦出錯" not in e["text"] for e in chat.edited)
 
 
 class TestStart:

@@ -171,6 +171,11 @@ class Brain:
         self, chat_id: str, thread_id: str | None = None
     ) -> str:
         """關閉並重開指定 (chat_id, thread_id) 的 session。"""
+        slot = self._registry.get(chat_id, thread_id)
+        if slot is not None and slot.lock.locked():
+            await slot.session.cancel()
+            async with slot.lock:
+                pass
         await self._close_slot(chat_id, thread_id)
         self._store.delete_session(chat_id, thread_id)
         try:
@@ -259,7 +264,7 @@ class Brain:
             project_id=recorded.project_id if recorded else None,
         )
         slot = await self._registry.put(chat_id, thread_id, session)
-        # 一般對話開新才送 briefing；resume 成功或 topic 不送。
+        # 一般對話開新才送 briefing；resume 成功或任務 topic 不送。
         if is_new and thread_id is None:
             await session.prompt(
                 _briefing(

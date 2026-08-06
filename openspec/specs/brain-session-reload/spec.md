@@ -8,7 +8,7 @@ TBD - created by archiving change 'reload-session-after-permission-change'. Upda
 
 ### Requirement: User can force-reload the brain session via slash command
 
-The system SHALL expose a Telegram slash command `/reset` that forces the session registered for the `(chat_id, thread_id)` where the command was issued to close (if open) and open a new session with a fresh briefing. Messages that look like this command MUST be handled on the deterministic command path and MUST NOT be forwarded to that session as a normal user prompt.
+The system SHALL expose a Telegram slash command `/reset` that forces the session registered for the `(chat_id, thread_id)` where the command was issued to close (if open) and open a new session with a fresh briefing. Messages that look like this command MUST be handled on the deterministic command path and MUST NOT be forwarded to that session as a normal user prompt. When the session registered for that `(chat_id, thread_id)` is currently processing a turn (has an in-flight `prompt()` call), the system SHALL cancel that turn and wait for it to release its lock before closing the session, rather than closing the underlying connection while the turn is still in flight.
 
 #### Scenario: Reset closes and reopens the session for the current chat/thread
 
@@ -36,32 +36,31 @@ The system SHALL expose a Telegram slash command `/reset` that forces the sessio
 - **WHEN** the user sends `/reset@SomeBot` in a group
 - **THEN** telebrain treats it as `/reset` and performs the same reload behavior, scoped to the `(chat_id, thread_id)` the command was sent in
 
+#### Scenario: Reset cancels a turn that is still in flight
+
+- **WHEN** the allowed user sends `/reset` for a `(chat_id, thread_id)` whose session currently has an in-flight `prompt()` call
+- **THEN** the system calls `cancel()` on that session before closing it
+- **AND** the in-flight call completes (releasing its lock) before the session is closed
+- **AND** no error message from the cancelled turn is sent after the reload confirmation
+
+#### Scenario: A cancelled turn does not leave a stray error after reload
+
+- **WHEN** a turn is cancelled as part of a `/reset` triggered while it was in flight
+- **THEN** the cancelled turn's own completion (whatever reply or fallback it produces) is handled entirely before `/reset`'s reload confirmation is sent
+- **AND** the user does not receive an out-of-order error message referencing the cancelled turn after the new session has already started
+
 
 <!-- @trace
-source: thread-scoped-reply-channel
-updated: 2026-08-05
+source: reset-cancels-inflight-turn
+updated: 2026-08-06
 code:
-  - src/telebrain/brain.py
-  - src/telebrain/commands.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/sessions.py
-  - README.md
-  - src/telebrain/chat/base.py
-  - src/telebrain/executor.py
-  - src/telebrain/mcp/server.py
-  - uv.lock
-  - src/telebrain/mcp/relay.py
-  - src/telebrain/__main__.py
   - src/telebrain/chat/telegram.py
+  - src/telebrain/brain.py
+  - uv.lock
 tests:
-  - tests/test_executor.py
-  - tests/test_sessions.py
-  - tests/test_mcp_tools.py
-  - tests/test_reply_relay.py
-  - tests/test_brain.py
   - tests/test_telegram.py
-  - tests/test_chat_adapter.py
-  - tests/test_commands.py
+  - tests/test_logging.py
+  - tests/test_brain.py
 -->
 
 ---
