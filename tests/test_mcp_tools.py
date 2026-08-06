@@ -6,7 +6,7 @@
 import pytest
 
 from telebrain.db.userdata import UserDataStore
-from telebrain.mcp.tools import Tools
+from telebrain.mcp.tools import Tools, _SCHEDULE_PROMPT_LIST_LIMIT, _schedule_line
 
 GROUP = "-1001234567890"
 
@@ -223,6 +223,47 @@ class TestSchedule:
         assert "錯誤" in out
         assert store._con.execute("SELECT count(*) c FROM schedules").fetchone()["c"] == 0
 
+    def test_add_回覆含完整_prompt(self, tools):
+        prompt = "完整確認用 prompt " + ("x" * 80)
+        out = tools.schedule_add(
+            title="確認",
+            kind="static",
+            prompt=prompt,
+            cron="0 9 * * *",
+            is_recurring=True,
+            sphere="personal",
+            chat_id=GROUP,
+        )
+        assert prompt in out
+
+    def test_list_長_prompt_截斷短_prompt_完整(self, tools):
+        short = "s" * 40
+        long = "L" * 80
+        tools.schedule_add(
+            title="短",
+            kind="static",
+            prompt=short,
+            cron="0 9 * * *",
+            is_recurring=True,
+            sphere="personal",
+            chat_id=GROUP,
+        )
+        tools.schedule_add(
+            title="長",
+            kind="static",
+            prompt=long,
+            cron="0 10 * * *",
+            is_recurring=True,
+            sphere="personal",
+            chat_id=GROUP,
+        )
+        listing = tools.schedule_list()
+        assert short in listing
+        assert f"{short}…" not in listing
+        shown = long[:_SCHEDULE_PROMPT_LIST_LIMIT]
+        assert f"{shown}…" in listing
+        assert long not in listing
+
     def test_list_含新欄位不含_todo_id(self, tools):
         tools.schedule_add(
             title="早報",
@@ -255,6 +296,44 @@ class TestSchedule:
 
     def test_取消失敗的排程(self, tools):
         assert "錯誤" in tools.schedule_remove(999)
+
+
+class TestScheduleLine:
+    """`_schedule_line()` 對 prompt 的截斷／完整輸出。"""
+
+    def _row(self, tools, store, prompt: str):
+        tools.schedule_add(
+            title="t",
+            kind="static",
+            prompt=prompt,
+            cron="0 9 * * *",
+            is_recurring=True,
+            sphere="personal",
+            chat_id=GROUP,
+        )
+        return store.get_schedule(1)
+
+    @pytest.mark.parametrize(
+        "length",
+        [40, 60, 61, 200],
+        ids=["40", "60", "61", "200"],
+    )
+    def test_truncate_true_依長度截斷(self, tools, store, length):
+        prompt = "p" * length
+        line = _schedule_line(self._row(tools, store, prompt), truncate=True)
+        if length <= _SCHEDULE_PROMPT_LIST_LIMIT:
+            assert prompt in line
+            assert f"{prompt}…" not in line
+        else:
+            shown = prompt[:_SCHEDULE_PROMPT_LIST_LIMIT]
+            assert shown in line
+            assert f"{shown}…" in line
+            assert prompt not in line
+
+    def test_truncate_false_輸出完整_prompt(self, tools, store):
+        prompt = "q" * 200
+        line = _schedule_line(self._row(tools, store, prompt), truncate=False)
+        assert prompt in line
 
 
 class TestScheduleEdit:
@@ -347,6 +426,16 @@ class TestScheduleEdit:
     def test_沒帶任何欄位(self, tools):
         self._static(tools)
         assert "沒有帶任何要改的欄位" in tools.schedule_edit(1)
+
+    def test_edit_回覆含目前完整_prompt(self, tools):
+        long_prompt = "編輯前的 prompt " + ("y" * 90)
+        self._static(tools, prompt=long_prompt)
+        out = tools.schedule_edit(1, title="起床（改）")
+        assert long_prompt in out
+        new_prompt = "改過後的完整 prompt " + ("z" * 70)
+        out2 = tools.schedule_edit(1, prompt=new_prompt)
+        assert new_prompt in out2
+        assert long_prompt not in out2
 
 
 class TestTodo:

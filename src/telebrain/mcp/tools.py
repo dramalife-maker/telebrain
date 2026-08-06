@@ -259,14 +259,14 @@ class Tools:
             agent_model=agent_model,
         )
         created = self._store.get_schedule(schedule_id)
-        return f"已建立排程 #{schedule_id}。\n{_schedule_line(created)}"
+        return f"已建立排程 #{schedule_id}。\n{_schedule_line(created, truncate=False)}"
 
     def schedule_list(self) -> str:
         """列出所有排程，含下次觸發時間（UTC）。"""
         rows = self._store.list_schedules()
         if not rows:
             return "目前沒有排程。"
-        return "\n".join(_schedule_line(r) for r in rows)
+        return "\n".join(_schedule_line(r, truncate=True) for r in rows)
 
     def schedule_edit(
         self,
@@ -386,7 +386,7 @@ class Tools:
 
         self._store.update_schedule(schedule_id, **updates)
         updated = self._store.get_schedule(schedule_id)
-        return f"排程 #{schedule_id} 已更新。\n{_schedule_line(updated)}"
+        return f"排程 #{schedule_id} 已更新。\n{_schedule_line(updated, truncate=False)}"
 
     def schedule_remove(self, schedule_id: int) -> str:
         """取消一個排程（標成 done，不再觸發）。
@@ -492,7 +492,10 @@ def _todo_line(row: sqlite3.Row) -> str:
     return f"#{row['id']} [{row['status']}] {row['content']}{due}"
 
 
-def _schedule_line(row: sqlite3.Row) -> str:
+_SCHEDULE_PROMPT_LIST_LIMIT = 60
+
+
+def _schedule_line(row: sqlite3.Row, *, truncate: bool = False) -> str:
     state = "" if row["status"] == "active" else f" [{row['status']}]"
     nxt = row["next_run"] or "未排定"
     recur = "cron" if row["is_recurring"] else "once"
@@ -506,7 +509,11 @@ def _schedule_line(row: sqlite3.Row) -> str:
             agent_bits += f" model={row['agent_model']}"
         if row["project_id"] is not None:
             agent_bits += f" project_id={row['project_id']}"
+    prompt = row["prompt"]
+    if truncate and len(prompt) > _SCHEDULE_PROMPT_LIST_LIMIT:
+        prompt = prompt[:_SCHEDULE_PROMPT_LIST_LIMIT] + "…"
     return (
         f"#{row['id']}{state} [{row['sphere']}] {row['kind']} {row['title']}"
         f" ({recur}:{row['cron']}) → 下次 {nxt} UTC · {dest}{agent_bits}"
+        f" · prompt={prompt}"
     )
