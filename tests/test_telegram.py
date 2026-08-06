@@ -1,4 +1,4 @@
-"""TelegramAdapter send/edit 的 parse_mode 對應。"""
+"""TelegramAdapter send/edit 的 parse_mode 與 forum thread_id。"""
 
 from __future__ import annotations
 
@@ -8,7 +8,11 @@ from unittest.mock import AsyncMock
 import pytest
 from telegram.constants import ParseMode
 
-from telebrain.chat.telegram import TelegramAdapter
+from telebrain.chat.telegram import (
+    TelegramAdapter,
+    api_message_thread_id,
+    incoming_thread_id,
+)
 
 FAKE_TOKEN = "123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 GROUP = -1001234567890
@@ -52,3 +56,32 @@ async def test_edit_markdown_uses_markdown_v2(adapter):
     await adapter.edit(str(GROUP), "1", "hi", format="markdown")
     kwargs = adapter._app.bot.edit_message_text.await_args.kwargs
     assert kwargs["parse_mode"] == ParseMode.MARKDOWN_V2
+
+
+@pytest.mark.asyncio
+async def test_send_general_topic_omits_message_thread_id(adapter):
+    """General（None / '1'）不能帶 message_thread_id，否則 Message thread not found。"""
+    await adapter.send(str(GROUP), "hi", thread_id="1")
+    assert adapter._app.bot.send_message.await_args.kwargs["message_thread_id"] is None
+    await adapter.send(str(GROUP), "hi", thread_id=None)
+    assert adapter._app.bot.send_message.await_args.kwargs["message_thread_id"] is None
+
+
+@pytest.mark.asyncio
+async def test_send_real_topic_keeps_message_thread_id(adapter):
+    await adapter.send(str(GROUP), "hi", thread_id="42")
+    assert adapter._app.bot.send_message.await_args.kwargs["message_thread_id"] == 42
+
+
+class TestIncomingThreadId:
+    def test_explicit_topic_id_preserved(self):
+        assert incoming_thread_id(42) == "42"
+
+    def test_omitted_stays_none(self):
+        """Forum General 省略欄位 → sessions.thread_id 為 NULL。"""
+        assert incoming_thread_id(None) is None
+
+    def test_api_general_maps_one_to_none(self):
+        assert api_message_thread_id("1") is None
+        assert api_message_thread_id(None) is None
+        assert api_message_thread_id("9") == 9

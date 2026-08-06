@@ -28,9 +28,16 @@ class FakeMessage:
 
 
 class FakeChat:
-    def __init__(self, chat_id: int, type: str = "supergroup") -> None:
+    def __init__(
+        self,
+        chat_id: int,
+        type: str = "supergroup",
+        *,
+        is_forum: bool = False,
+    ) -> None:
         self.id = chat_id
         self.type = type
+        self.is_forum = is_forum
 
 
 class FakeUpdate:
@@ -40,8 +47,10 @@ class FakeUpdate:
         text: str,
         thread_id: int | None = None,
         user_id: int | None = USER,
+        *,
+        is_forum: bool = False,
     ) -> None:
-        self.effective_chat = FakeChat(chat_id)
+        self.effective_chat = FakeChat(chat_id, is_forum=is_forum)
         self.effective_message = FakeMessage(text, thread_id, user_id)
 
 
@@ -89,6 +98,13 @@ class TestWhitelistLogging:
         assert msg.text == "嗨"
         assert msg.conversation_id == str(GROUP)
         assert msg.thread_id == "7"
+
+    async def test_forum_省略_thread_時維持_none(self, adapter):
+        await adapter._on_message(
+            FakeUpdate(GROUP, "嗨", thread_id=None, is_forum=True), None
+        )
+        msg = adapter._inbox.get_nowait()
+        assert msg.thread_id is None
 
 
 class TestSetup:

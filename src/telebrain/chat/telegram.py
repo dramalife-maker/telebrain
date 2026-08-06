@@ -41,6 +41,24 @@ def is_mentioned(mentions: Sequence[str], bot_username: str | None) -> bool:
     return any(m.lower() == target for m in mentions)
 
 
+def incoming_thread_id(message_thread_id: int | None) -> str | None:
+    """Telegram message_thread_id → sessions key。
+
+    Forum General 常省略此欄；此時回傳 None（不要填 '1'）。
+    對 General 送 message_thread_id=1 會 BadRequest: Message thread not found。
+    """
+    if message_thread_id is None:
+        return None
+    return str(message_thread_id)
+
+
+def api_message_thread_id(thread_id: str | None) -> int | None:
+    """送 Telegram API 用的 message_thread_id；General（None / '1'）一律省略。"""
+    if thread_id is None or thread_id == "1":
+        return None
+    return int(thread_id)
+
+
 def check_forum_rights(chat, member, conversation_id: str) -> None:
     """驗證 bot 開得了 topic。分開成純函式，測試不用碰 Telegram 物件。"""
     if not getattr(chat, "is_forum", False):
@@ -154,7 +172,7 @@ class TelegramAdapter:
                 message_id=str(msg.message_id),
                 sender_id=str(msg.from_user.id) if msg.from_user else "",
                 text=msg.text or "",
-                thread_id=str(msg.message_thread_id) if msg.message_thread_id else None,
+                thread_id=incoming_thread_id(msg.message_thread_id),
                 reply_to_message_id=(
                     str(msg.reply_to_message.message_id) if msg.reply_to_message else None
                 ),
@@ -181,7 +199,7 @@ class TelegramAdapter:
         kwargs: dict = {
             "chat_id": int(conversation_id),
             "text": text,
-            "message_thread_id": int(thread_id) if thread_id else None,
+            "message_thread_id": api_message_thread_id(thread_id),
             "reply_to_message_id": (
                 int(reply_to_message_id) if reply_to_message_id else None
             ),
@@ -241,7 +259,7 @@ class TelegramAdapter:
         await self._app.bot.send_message(
             chat_id=int(conversation_id),
             text=question,
-            message_thread_id=int(thread_id) if thread_id else None,
+            message_thread_id=api_message_thread_id(thread_id),
             reply_markup=keyboard,
         )
 
