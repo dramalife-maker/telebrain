@@ -554,3 +554,30 @@ class TestSendMessage:
         reply = tools._relay.pop("-999", None)
         assert reply is not None
         assert reply.text == "任意"
+
+    def test_send_message_不查_thread_ids(self, tools, monkeypatch):
+        """Outbound paths do not re-check the chat allowlist / thread_ids。"""
+        accessed: list[str] = []
+
+        class BoomAccess:
+            @property
+            def thread_ids(self):
+                accessed.append("thread_ids")
+                raise AssertionError("不應查 thread_ids")
+
+            @property
+            def user_ids(self):
+                accessed.append("user_ids")
+                raise AssertionError("不應查 user_ids")
+
+        monkeypatch.setattr(
+            "telebrain.config.ChatAccess",
+            BoomAccess,
+            raising=False,
+        )
+        out = tools.send_message(chat_id=GROUP, thread_id="99", text="出站")
+        assert "錯誤" not in out
+        assert accessed == []
+        reply = tools._relay.pop(GROUP, "99")
+        assert reply is not None
+        assert reply.text == "出站"

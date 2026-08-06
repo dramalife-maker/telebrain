@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class _Strict(BaseModel):
@@ -18,6 +18,23 @@ class ChatAccess(_Strict):
     user_ids: list[int] = Field(min_length=1)
     require_mention: bool = False
     """一般對話需先 @ 機器人才會進大腦；未 @ 則靜默丟棄。指令（/開頭）不受影響。"""
+    thread_ids: list[int | None] | None = None
+    """可選：僅允許清單內的 forum topic；null 元素 = General。省略 = 不限 thread。"""
+
+    @field_validator("thread_ids")
+    @classmethod
+    def _validate_thread_ids(
+        cls, value: list[int | None] | None
+    ) -> list[int | None] | None:
+        if value is None:
+            return None
+        if len(value) < 1:
+            raise ValueError("thread_ids 不得為空清單；省略該欄表示不限制 topic")
+        if any(tid == 1 for tid in value):
+            raise ValueError(
+                "thread_ids 不得含字面 1；允許 General（主話題）請寫 null"
+            )
+        return value
 
 
 class ChatConfig(_Strict):

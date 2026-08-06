@@ -81,7 +81,27 @@ class TestIncomingThreadId:
         """Forum General 省略欄位 → sessions.thread_id 為 NULL。"""
         assert incoming_thread_id(None) is None
 
+    def test_api_general_one_maps_to_none(self):
+        """Telegram General 的 message_thread_id=1 → 內部 None。"""
+        assert incoming_thread_id(1) is None
+
     def test_api_general_maps_one_to_none(self):
         assert api_message_thread_id("1") is None
         assert api_message_thread_id(None) is None
         assert api_message_thread_id("9") == 9
+
+
+class TestIsThreadAllowed:
+    def test_無限制時一律通過(self):
+        from telebrain.chat.telegram import is_thread_allowed
+
+        assert is_thread_allowed("99", None) is True
+        assert is_thread_allowed(None, None) is True
+
+    def test_比對內部表示與設定集合(self):
+        from telebrain.chat.telegram import is_thread_allowed
+
+        allowed = frozenset({None, 42})
+        assert is_thread_allowed("42", allowed) is True
+        assert is_thread_allowed(None, allowed) is True
+        assert is_thread_allowed("99", allowed) is False

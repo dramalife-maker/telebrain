@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
-from typing import AsyncIterator, Mapping, Sequence
+from typing import AsyncIterator, Collection, Mapping, Sequence
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.constants import ParseMode
@@ -44,10 +44,10 @@ def is_mentioned(mentions: Sequence[str], bot_username: str | None) -> bool:
 def incoming_thread_id(message_thread_id: int | None) -> str | None:
     """Telegram message_thread_id → sessions key。
 
-    Forum General 常省略此欄；此時回傳 None（不要填 '1'）。
+    Forum General 常省略此欄，或送 message_thread_id=1；兩者皆對應 None。
     對 General 送 message_thread_id=1 會 BadRequest: Message thread not found。
     """
-    if message_thread_id is None:
+    if message_thread_id is None or message_thread_id == 1:
         return None
     return str(message_thread_id)
 
@@ -57,6 +57,21 @@ def api_message_thread_id(thread_id: str | None) -> int | None:
     if thread_id is None or thread_id == "1":
         return None
     return int(thread_id)
+
+
+def is_thread_allowed(
+    internal_thread_id: str | None,
+    allowed_thread_ids: Collection[int | None] | None,
+) -> bool:
+    """內部 thread_id 是否落在允許集合；allowed_thread_ids 為 None 表示不限制。"""
+    if allowed_thread_ids is None:
+        return True
+    if internal_thread_id is None:
+        return None in allowed_thread_ids
+    try:
+        return int(internal_thread_id) in allowed_thread_ids
+    except ValueError:
+        return False
 
 
 def check_forum_rights(chat, member, conversation_id: str) -> None:
@@ -86,9 +101,18 @@ class TelegramAdapter:
         self,
         token: str,
         allowed_users_by_chat: Mapping[int, Sequence[int]],
+        *,
+        allowed_thread_ids_by_chat: (
+            Mapping[int, Sequence[int | None]] | None
+        ) = None,
     ) -> None:
         self._allowed_users_by_chat = {
             chat_id: set(users) for chat_id, users in allowed_users_by_chat.items()
+        }
+        # chat 不在此 map → 不限 thread；值為允許的內部表示（null = General）。
+        self._allowed_thread_ids_by_chat: dict[int, frozenset[int | None]] = {
+            chat_id: frozenset(threads)
+            for chat_id, threads in (allowed_thread_ids_by_chat or {}).items()
         }
         self._app = ApplicationBuilder().token(token).build()
         self._bot_username: str | None = None
@@ -159,6 +183,21 @@ class TelegramAdapter:
             )
             return
 
+        thread_id = incoming_thread_id(msg.message_thread_id)
+        allowed_threads = self._allowed_thread_ids_by_chat.get(chat.id)
+        if not is_thread_allowed(thread_id, allowed_threads):
+            log.warning(
+                "丟棄來自 chat %s user %s thread %s 的訊息：不在允許 thread 清單 %s 裡",
+                chat.id,
+                sender,
+                thread_id,
+                sorted(
+                    allowed_threads,
+                    key=lambda t: (t is not None, t if t is not None else 0),
+                ),
+            )
+            return
+
         log.debug(
             "收到訊息 chat=%s thread=%s：%s",
             chat.id,
@@ -172,7 +211,7 @@ class TelegramAdapter:
                 message_id=str(msg.message_id),
                 sender_id=str(msg.from_user.id) if msg.from_user else "",
                 text=msg.text or "",
-                thread_id=incoming_thread_id(msg.message_thread_id),
+                thread_id=thread_id,
                 reply_to_message_id=(
                     str(msg.reply_to_message.message_id) if msg.reply_to_message else None
                 ),

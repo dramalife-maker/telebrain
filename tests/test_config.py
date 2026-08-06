@@ -76,6 +76,38 @@ class TestChatAllowed:
             })
 
 
+class TestThreadIdsConfig:
+    """thread_ids configuration shape and validation。"""
+
+    def test_省略_thread_ids_仍可載入(self):
+        config = _minimal_config()
+        assert config.chat.allowed[1].thread_ids is None
+
+    def test_接受_null_與_topic_id(self):
+        config = _minimal_config(chat={
+            "token": "t",
+            "allowed": {1: {"user_ids": [1], "thread_ids": [None, 42]}},
+            "group_id": 1,
+        })
+        assert config.chat.allowed[1].thread_ids == [None, 42]
+
+    def test_拒絕空_thread_ids_清單(self):
+        with pytest.raises(ValidationError):
+            _minimal_config(chat={
+                "token": "t",
+                "allowed": {1: {"user_ids": [1], "thread_ids": []}},
+                "group_id": 1,
+            })
+
+    def test_拒絕字面_1(self):
+        with pytest.raises(ValidationError):
+            _minimal_config(chat={
+                "token": "t",
+                "allowed": {1: {"user_ids": [1], "thread_ids": [1]}},
+                "group_id": 1,
+            })
+
+
 class TestAgentConfigProfile:
     def test_舊_config_不填_profile_預設_claude_code(self):
         agent = AgentConfig(command="claude-agent-acp")

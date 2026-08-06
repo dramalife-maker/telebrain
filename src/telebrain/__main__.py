@@ -122,7 +122,15 @@ class App:
         self._store = Store(config.database)
         self._chat: ChatAdapter = TelegramAdapter(
             config.chat.token,
-            {chat_id: access.user_ids for chat_id, access in config.chat.allowed.items()},
+            {
+                chat_id: access.user_ids
+                for chat_id, access in config.chat.allowed.items()
+            },
+            allowed_thread_ids_by_chat={
+                chat_id: access.thread_ids
+                for chat_id, access in config.chat.allowed.items()
+                if access.thread_ids is not None
+            },
         )
         self._backends = _build_backends(config)
         self._mcp_proc: subprocess.Popen | None = None
