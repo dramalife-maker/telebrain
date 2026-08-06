@@ -173,7 +173,7 @@ tests:
 ---
 ### Requirement: Agent schedule triggers execute via the catalog agent
 
-When a schedule with `kind=agent` triggers, the system SHALL look up the agent catalog entry keyed by `agent_type`, SHALL use that entry's `command`/`args`/`profile`, and SHALL override the entry's `model` with `agent_model` when `agent_model` is non-`NULL`. The system SHALL apply the existing bypass-permission execution arguments, since no interactive user is available to answer a permission prompt at trigger time. The resulting output SHALL be sent to the schedule's `chat_id`/`message_thread_id`.
+When a schedule with `kind=agent` triggers, the system SHALL look up the agent catalog entry keyed by `agent_type`, SHALL use that entry's `command`/`args`/`profile`, and SHALL override the entry's `model` with `agent_model` when `agent_model` is non-`NULL`. The system SHALL apply the existing bypass-permission execution arguments, since no interactive user is available to answer a permission prompt at trigger time. When opening the agent ACP session for that trigger, the system SHALL pass the telebrain built-in MCP server in `mcp_servers` (hybrid attach). The resulting output SHALL be sent to the schedule's `chat_id`/`message_thread_id`.
 
 #### Scenario: An agent schedule fires with an explicit model override
 
@@ -185,30 +185,22 @@ When a schedule with `kind=agent` triggers, the system SHALL look up the agent c
 - **WHEN** an `agent` schedule with a null `agent_model` triggers
 - **THEN** the system SHALL execute the catalog agent identified by `agent_type` using that catalog entry's configured default model
 
+#### Scenario: Agent schedule session receives telebrain MCP
+
+- **WHEN** an `agent` schedule triggers
+- **THEN** the ACP session open for that trigger includes the telebrain built-in MCP server in `mcp_servers`
+
 
 <!-- @trace
-source: redesign-schedules-table
-updated: 2026-08-04
+source: schedule-hybrid-user-mcp
+updated: 2026-08-06
 code:
-  - src/telebrain/db/store.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/schedules.py
-  - src/telebrain/config.py
-  - src/telebrain/executor.py
+  - uv.lock
   - src/telebrain/__main__.py
   - src/telebrain/scheduler.py
-  - README.md
-  - config.example.yaml
-  - src/telebrain/db/userdata.py
-  - src/telebrain/mcp/server.py
-  - docs/architecture.html
-  - src/telebrain/db/schema.sql
+  - scripts/spike_mcp_add_vs_replace.py
 tests:
-  - tests/test_executor.py
   - tests/test_scheduler.py
-  - tests/test_mcp_tools.py
-  - tests/test_schedules.py
-  - tests/test_schema_schedules.py
 -->
 
 ---

@@ -21,6 +21,7 @@ from .agents.base import (
     AgentBackend,
     AgentEvent,
     Finished,
+    McpServerRef,
     PermissionAsk,
     SessionMode,
     TextChunk,
@@ -52,6 +53,7 @@ class Scheduler:
         store: Store,
         chat: ChatAdapter,
         config: SchedulerConfig,
+        mcp: McpServerRef,
         backends: dict[str, AgentBackend] | None = None,
         agents: dict[str, AgentConfig] | None = None,
         self_repo: Path | None = None,
@@ -59,6 +61,7 @@ class Scheduler:
         self._store = store
         self._chat = chat
         self._config = config
+        self._mcp = mcp
         self._backends = backends or {}
         self._agents = agents or {}
         self._self_repo = self_repo.resolve() if self_repo else Path.cwd()
@@ -182,6 +185,7 @@ class Scheduler:
             on_permission=on_permission,
             model=model,
             effort=effort,
+            mcp_servers=[self._mcp],
         )
         try:
             result: Finished = await session.prompt(row["prompt"])

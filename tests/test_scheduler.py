@@ -7,10 +7,17 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from telebrain.agents.base import Finished, SessionMode, TextChunk
+from telebrain.agents.base import Finished, McpServerRef, SessionMode, TextChunk
 from telebrain.config import AgentConfig, SchedulerConfig
 from telebrain.db.store import Store
+from telebrain.mcp.tools import MCP_SERVER_NAME
 from telebrain.scheduler import Scheduler
+
+TELEBRAIN_MCP = McpServerRef(
+    name=MCP_SERVER_NAME,
+    url="http://127.0.0.1:8765/mcp",
+    token="test-token",
+)
 
 
 class FakeChat:
@@ -117,6 +124,7 @@ def scheduler(store, chat, backend, tmp_path):
             )
         },
         self_repo=tmp_path,
+        mcp=TELEBRAIN_MCP,
     )
 
 
@@ -277,6 +285,29 @@ class TestAgent:
         assert store._con.execute("SELECT count(*) c FROM sessions").fetchone()["c"] == 0
         assert any("agent 輸出" in t for t in chat.texts)
 
+    async def test_agent_session_附加_telebrain_mcp(self, scheduler, store, backend):
+        """hybrid：open_session 的 mcp_servers 恰含 App 注入的 telebrain。"""
+        add_schedule(
+            store,
+            kind="agent",
+            prompt="跑測試",
+            agent_type="claude-code",
+            project_id=1,
+        )
+        await scheduler.tick(now=at("2026-08-02 01:00"))
+
+        servers = backend.opens[0]["mcp_servers"]
+        assert len(servers) == 1
+        assert servers[0].name == TELEBRAIN_MCP.name
+        assert servers[0].url == TELEBRAIN_MCP.url
+        assert servers[0].token == TELEBRAIN_MCP.token
+
+    async def test_static_不開_session(self, scheduler, store, backend, chat):
+        add_schedule(store, kind="static", prompt="早安")
+        await scheduler.tick(now=at("2026-08-02 01:00"))
+        assert backend.opens == []
+        assert any(t == "早安" for t in chat.texts)
+
     async def test_agent_model_覆蓋_catalog(self, scheduler, store, backend):
         add_schedule(
             store,
@@ -381,6 +412,7 @@ class TestCrashOrdering:
             config=SchedulerConfig(),
             backends={"claude-code": backend},
             self_repo=tmp_path,
+            mcp=TELEBRAIN_MCP,
         )
         await scheduler.tick(now=at("2026-08-02 01:00"))
         assert schedule_row(store, sid)["next_run"] == "2026-08-03 01:00:00"

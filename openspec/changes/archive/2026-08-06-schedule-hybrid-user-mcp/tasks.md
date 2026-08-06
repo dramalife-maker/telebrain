@@ -1,0 +1,5 @@
+## 1. 排程附加 telebrain MCP（hybrid）
+
+- [x] 1.1 Decision: Strategy 固定 hybrid = 自載 + 只附加 telebrain — Decision: Scheduler 注入點與接線：建立 Scheduler 時傳入與 brain 同源的 telebrain `McpServerRef`；`_run_agent` 開 session 時 `mcp_servers=[telebrain]`。對應需求 "User MCP strategy is always hybrid"、"Agent schedule triggers execute via the catalog agent" 的 telebrain scenario，以及 "Scheduled sessions attach telebrain MCP without parsing user MCP files"。驗證：`tests/test_scheduler.py`（或等價）用假 backend 斷言 agent 排程觸發後 `open_session` 的 `mcp_servers` 恰含 telebrain（name／url／token 符合注入值）；static 排程不開 session；scheduler 模組不讀 `.cursor/mcp.json`／`.claude.json`。
+- [x] 1.2 Decision: 不實作 per-profile user MCP 檔案 resolver（本 change）— 確認本 change 不新增 Cursor／Claude user mcp 全量 HTTP resolver，也不把使用者 server 塞進排程 `mcp_servers`。對應需求 "Hybrid attach is telebrain only"。驗證：程式碼／測試審查——排程 inject 清單來源僅 App 傳入的 telebrain ref。
+- [x] 1.3 Decision: Spike 佐證 merge，當作實作前提 — Decision: 測試以假 backend 參數斷言為準：以單元測試鎖定接線（不在 CI 重跑真實 Cursor／Claude spike）。驗證：1.1 的假 backend 斷言通過；可保留 `scripts/spike_mcp_add_vs_replace.py` 供人工重跑。

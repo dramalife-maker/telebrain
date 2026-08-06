@@ -202,6 +202,7 @@ class App:
             backends=self._backends,
             agents=self._config.agents,
             self_repo=_detect_self_repo(),
+            mcp=mcp,
         )
         self._approvals = Approvals(
             con=self._projects_con,
