@@ -1,8 +1,311 @@
+//! 接線。
+//!
+//! 啟動順序：載設定 → 起聊天 → 起大腦 → 收訊息並路由。
+//!
+//! M4 範圍：不含 MCP server 子行程／Executor／Scheduler／Approvals（M5、M6）。
+//! `Brain` 的 `mcp`/`notion_mcp` 目前固定 `None`；等 M6 把 MCP server 接上
+//! 再傳真的 `McpServerRef` 進來。
+
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
-use telebrain::config::Config;
+use telebrain::agents::acp::AcpBackend;
+use telebrain::agents::base::AgentBackend;
+use telebrain::agents::profiles::get_profile;
+use telebrain::brain::{Brain, BrainOptions};
+use telebrain::chat::telegram::{run_dispatcher, TelegramAdapter};
+use telebrain::chat::{ChatAdapter, IncomingMessage, MessageFormat};
+use telebrain::commands::{self, Take, TaskCommand};
+use telebrain::config::{AgentProfileName, Config};
+use telebrain::db::store::Store;
+use telebrain::sessions::SessionRegistry;
 
-fn main() -> anyhow::Result<()> {
+fn profile_name(profile: AgentProfileName) -> &'static str {
+    match profile {
+        AgentProfileName::ClaudeCode => "claude-code",
+        AgentProfileName::Cursor => "cursor",
+        AgentProfileName::Kiro => "kiro",
+    }
+}
+
+fn build_backends(config: &Config) -> anyhow::Result<HashMap<String, Arc<dyn AgentBackend>>> {
+    let mut backends: HashMap<String, Arc<dyn AgentBackend>> = HashMap::new();
+    for (name, agent) in config.enabled_agents() {
+        let profile = get_profile(profile_name(agent.profile))?;
+        let backend = AcpBackend::new(agent.command.clone(), agent.args.clone(), profile);
+        backends.insert(name.to_string(), Arc::new(backend));
+    }
+    Ok(backends)
+}
+
+/// 大腦的 cwd：空目錄，不得指向任何 repo。
+fn brain_workdir(database: &std::path::Path) -> anyhow::Result<String> {
+    let dir = database
+        .canonicalize()
+        .unwrap_or_else(|_| database.to_path_buf())
+        .parent()
+        .map(|p| p.join(".brain"))
+        .ok_or_else(|| anyhow::anyhow!("database 路徑沒有上層目錄：{}", database.display()))?;
+    std::fs::create_dir_all(&dir)?;
+    Ok(dir.to_string_lossy().to_string())
+}
+
+struct App {
+    config: Config,
+    chat: Arc<TelegramAdapter>,
+    store: Arc<Store>,
+    brain: Arc<Brain>,
+    bypass: Arc<AtomicBool>,
+    backends: HashMap<String, Arc<dyn AgentBackend>>,
+}
+
+impl App {
+    async fn build(config: Config) -> anyhow::Result<Self> {
+        let store = Arc::new(Store::connect(&config.database).await?);
+        let chat = TelegramAdapter::new(
+            &config.chat.token,
+            config
+                .chat
+                .allowed
+                .iter()
+                .map(|(id, access)| (*id, access.user_ids.clone()))
+                .collect(),
+            config
+                .chat
+                .allowed
+                .iter()
+                .filter_map(|(id, access)| {
+                    access
+                        .thread_ids
+                        .as_ref()
+                        .map(|ids| (*id, ids.iter().map(|t| t.map(|v| v as i32)).collect()))
+                })
+                .collect(),
+        );
+
+        let backends = build_backends(&config)?;
+        let brain_agent = config.brain.agent.clone();
+        let brain_backend = backends
+            .get(&brain_agent)
+            .ok_or_else(|| anyhow::anyhow!("brain.agent {brain_agent:?} 沒有對應的 backend"))?
+            .clone();
+        let workdir = brain_workdir(&config.database)?;
+        let bypass = Arc::new(AtomicBool::new(config.permissions.bypass_default));
+        let bypass_for_brain = bypass.clone();
+
+        let brain = Arc::new(Brain::new(BrainOptions {
+            backend: brain_backend,
+            chat: chat.clone(),
+            store: store.clone(),
+            config: config.brain.clone(),
+            mcp: None,
+            notion_mcp: None,
+            workdir,
+            agent_catalog: config.agents.clone(),
+            bypass_source: Arc::new(move || bypass_for_brain.load(Ordering::Relaxed)),
+            registry: Arc::new(SessionRegistry::new()),
+            agent_name: brain_agent,
+            backends: backends.clone(),
+        }));
+
+        Ok(Self { config, chat, store, brain, bypass, backends })
+    }
+
+    async fn run(&self) -> anyhow::Result<()> {
+        self.chat.start().await?;
+        let group_id = self.config.chat.group_id.to_string();
+        self.chat.preflight(&group_id).await?;
+
+        if self.config.permissions.bypass_default {
+            tracing::warn!("⚠️ bypass 模式由 config.yaml 開機啟用；權限詢問全部自動放行");
+        }
+
+        self.brain.start().await?;
+        tracing::info!("大腦就緒");
+
+        let dispatcher = tokio::spawn(run_dispatcher(self.chat.clone()));
+
+        self.chat
+            .send(&group_id, &hello(&self.config), None, None, MessageFormat::Plain)
+            .await?;
+
+        let mut stream = self.chat.listen();
+        use futures::StreamExt;
+        while let Some(msg) = stream.next().await {
+            if let Err(err) = self.route(&msg).await {
+                tracing::error!(chat_id = %msg.conversation_id, ?err, "處理訊息失敗");
+                let _ = self
+                    .chat
+                    .send(
+                        &msg.conversation_id,
+                        &format!("處理這則訊息時出錯：{err:?}"),
+                        msg.thread_id.as_deref(),
+                        None,
+                        MessageFormat::Plain,
+                    )
+                    .await;
+            }
+        }
+
+        dispatcher.abort();
+        Ok(())
+    }
+
+    async fn route(&self, msg: &IncomingMessage) -> anyhow::Result<()> {
+        if commands::looks_like_command(&msg.text) {
+            if msg.sender_id != self.config.chat.admin_id.to_string() {
+                tracing::warn!(
+                    sender = %msg.sender_id, admin = self.config.chat.admin_id,
+                    "丟棄指令：僅 admin 可下 slash 指令"
+                );
+                return Ok(());
+            }
+            tracing::info!(text = %msg.text, "指令");
+            let reply = self.dispatch_command(msg).await;
+            self.chat
+                .send(&msg.conversation_id, &reply, msg.thread_id.as_deref(), None, MessageFormat::Plain)
+                .await?;
+            return Ok(());
+        }
+
+        let chat_id: i64 = msg.conversation_id.parse().unwrap_or_default();
+        if msg.is_group && !msg.mentioned && self.config.chat.require_mention_for(chat_id) {
+            tracing::debug!(chat_id = %msg.conversation_id, "靜默丟棄未 @ 機器人的群組訊息");
+            return Ok(());
+        }
+
+        if msg.thread_id.is_some() && self.route_in_thread(msg).await? {
+            return Ok(());
+        }
+
+        self.brain.handle(msg).await
+    }
+
+    async fn dispatch_command(&self, msg: &IncomingMessage) -> String {
+        let agent_names: Vec<&str> = self.config.enabled_agents().keys().copied().collect();
+        let candidates = self.store.list_enabled_project_candidates().await.unwrap_or_default();
+        let project_names: Vec<&str> = candidates.iter().map(|c| c.name.as_str()).collect();
+        let thread_id = msg.thread_id.as_deref();
+
+        match commands::take_reset(&msg.text) {
+            Take::Ok(()) => return self.brain.reload_session(&msg.conversation_id, thread_id).await,
+            Take::Usage => return commands::RESET_USAGE.to_string(),
+            Take::NotMatched => {}
+        }
+        match commands::take_bypass(&msg.text) {
+            Take::Ok(on) => {
+                self.bypass.store(on, Ordering::Relaxed);
+                return format!("bypass 已{}。", if on { "開啟" } else { "關閉" });
+            }
+            Take::Usage => return commands::BYPASS_USAGE.to_string(),
+            Take::NotMatched => {}
+        }
+        match commands::take_agent(&msg.text, &agent_names) {
+            Take::Ok(agent) => return self.brain.switch_agent(&msg.conversation_id, thread_id, &agent).await,
+            Take::Usage => return commands::agent_usage(&agent_names),
+            Take::NotMatched => {}
+        }
+        match commands::take_project_switch(&msg.text, &project_names) {
+            Take::Ok(name) => {
+                return self.brain.switch_project(&msg.conversation_id, thread_id, &name).await
+            }
+            Take::Usage => return commands::project_switch_usage(&project_names),
+            Take::NotMatched => {}
+        }
+        match commands::take_task(&msg.text, &agent_names) {
+            Take::Ok(task) => return self.open_task_topic(msg, task).await,
+            Take::Usage => return commands::task_usage(&agent_names),
+            Take::NotMatched => {}
+        }
+        if let Some(system) = commands::take_system(&msg.text) {
+            return self.brain.set_system_prompt(&msg.conversation_id, thread_id, &system).await;
+        }
+
+        commands::run(self.store.pool(), &msg.text).await
+    }
+
+    /// 在下指令當下的 chat 開新 topic、登記 session，並自動執行原句。
+    async fn open_task_topic(&self, msg: &IncomingMessage, task: TaskCommand) -> String {
+        let (project, title) = self.brain.extract_task(&task.description).await;
+        let thread_id = match self.chat.open_thread(&msg.conversation_id, &title).await {
+            Ok(id) => id,
+            Err(err) => return format!("開新 topic 失敗：{err}"),
+        };
+        if let Err(err) = self
+            .brain
+            .open_thread_session(&msg.conversation_id, &thread_id, project.clone(), task.agent.as_deref())
+            .await
+        {
+            return format!("開新 topic 的 session 失敗：{err}");
+        }
+        tracing::info!(
+            thread_id, chat_id = %msg.conversation_id,
+            project = project.as_ref().map(|p| p.name.as_str()),
+            agent = task.agent.as_deref(),
+            "slash /task 開了 topic"
+        );
+
+        let brain = self.brain.clone();
+        let chat_id = msg.conversation_id.clone();
+        let description = task.description.clone();
+        let thread_for_task = thread_id.clone();
+        tokio::spawn(async move {
+            brain.run_in_thread(&chat_id, &thread_for_task, &description).await;
+        });
+
+        let agent_shown = task.agent.unwrap_or_else(|| self.config.brain.agent.clone());
+        format!(
+            "已在目前群組開了新 topic（thread={thread_id}，agent={agent_shown}）。後續請在那個 topic 裡繼續說。"
+        )
+    }
+
+    /// 任務 topic 裡的訊息：餵給既有 session，不建 run。
+    async fn route_in_thread(&self, msg: &IncomingMessage) -> anyhow::Result<bool> {
+        let thread_id = msg.thread_id.as_deref().expect("route_in_thread 只在 thread_id 存在時呼叫");
+        if !self.brain.knows_session(&msg.conversation_id, Some(thread_id)).await {
+            return Ok(false);
+        }
+        if self.brain.is_busy(&msg.conversation_id, Some(thread_id)).await {
+            self.chat
+                .send(&msg.conversation_id, "還在跑，等它回報完再說。", Some(thread_id), None, MessageFormat::Plain)
+                .await?;
+            return Ok(true);
+        }
+        self.brain.handle(msg).await?;
+        Ok(true)
+    }
+
+    async fn shutdown(&self) {
+        tracing::info!("收工中…");
+        self.brain.aclose().await;
+        for backend in self.backends.values() {
+            backend.aclose().await;
+        }
+        let _ = self.chat.stop().await;
+        self.store.close().await;
+    }
+}
+
+fn hello(config: &Config) -> String {
+    let mut lines = vec![format!(
+        "telebrain 起來了。大腦：{}{}",
+        config.brain.agent,
+        config.brain.model.as_deref().map(|m| format!("（{m}）")).unwrap_or_default()
+    )];
+    let mut names: Vec<&str> = config.enabled_agents().keys().copied().collect();
+    names.sort();
+    let available = if names.is_empty() { "（沒有）".to_string() } else { names.join(", ") };
+    lines.push(format!("可用 agent：{available}"));
+    if config.permissions.bypass_default {
+        lines.push("⚠️ Bypass 模式由 config.yaml 開機啟用中。用 /bypass off 關閉。".to_string());
+    }
+    lines.join("\n")
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -22,5 +325,8 @@ fn main() -> anyhow::Result<()> {
         "telebrain 設定載入成功"
     );
 
-    Ok(())
+    let app = App::build(config).await?;
+    let result = app.run().await;
+    app.shutdown().await;
+    result
 }

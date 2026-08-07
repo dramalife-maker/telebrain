@@ -65,6 +65,12 @@ impl Store {
         self.pool.close().await;
     }
 
+    /// 底層連線池；`/project` 指令走同一個 pool（sqlx pool 本身處理併發，
+    /// 不像 Python 版 sqlite3 module 需要另開一條連線）。
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     // ---- projects ----
 
     pub async fn get_project(&self, project_id: i64) -> sqlx::Result<Option<Project>> {

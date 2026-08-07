@@ -1,5 +1,9 @@
 pub mod agents;
+pub mod brain;
 pub mod chat;
+pub mod commands;
 pub mod config;
 pub mod db;
+pub mod permissions;
 pub mod projects;
+pub mod sessions;

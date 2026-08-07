@@ -1,0 +1,1017 @@
+//! 一般對話 session：每 (chat_id, thread_id) 一條 ACP session。
+//!
+//! 對應 Python 版 `brain.py`。cwd 指向空目錄；工具只有 MCP。thread_id=None
+//! 代表主對話。
+//!
+//! MCP 相關的兩塊行為留到 M6（`mcp/server.rs` 落地後）才能真的接上：
+//!   - `_allowed_titles`（MCP 工具名單白名單）目前固定是空集合。
+//!   - `_take_reply` 原本會先問 MCP relay 有沒有 `send_message` 進來，
+//!     這裡先一律用本輪串流文字；`mcp` 欄位保留給 M6 接 MCP server 用。
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use std::time::Duration;
+
+use async_trait::async_trait;
+use regex::Regex;
+
+use crate::agents::base::{
+    AgentBackend, AgentEvent, AgentSession, EventSink, McpServerRef, OpenSessionOptions,
+    PermissionAsk, PermissionGate, SessionMode,
+};
+use crate::chat::{ChatAdapter, IncomingMessage, MessageFormat};
+use crate::config::{AgentConfig, BrainConfig};
+use crate::db::store::{Project, SessionRecord, Store};
+use crate::permissions::{decide, Action, Context, Decision, Trigger};
+use crate::sessions::{SessionRegistry, SessionSlot};
+
+const NO_REPLY_FALLBACK: &str = "（沒有回應）";
+
+fn action_for_kind(kind: &str) -> Action {
+    match kind.to_lowercase().as_str() {
+        "read" | "search" | "fetch" | "think" => Action::Read,
+        "execute" => Action::Shell,
+        "edit" | "delete" | "move" => Action::Write,
+        _ => Action::Write,
+    }
+}
+
+pub type BypassSource = Arc<dyn Fn() -> bool + Send + Sync>;
+
+pub struct Brain {
+    backend: Arc<dyn AgentBackend>,
+    chat: Arc<dyn ChatAdapter>,
+    store: Arc<Store>,
+    config: BrainConfig,
+    mcp: Option<McpServerRef>,
+    notion_mcp: Option<McpServerRef>,
+    workdir: String,
+    catalog: HashMap<String, AgentConfig>,
+    /// MCP 工具名單白名單；M6 前固定空集合（尚無 MCP server 可比對）。
+    allowed_titles: Arc<HashSet<String>>,
+    bypass_source: BypassSource,
+    registry: Arc<SessionRegistry>,
+    agent_name: String,
+    backends: HashMap<String, Arc<dyn AgentBackend>>,
+}
+
+pub struct BrainOptions {
+    pub backend: Arc<dyn AgentBackend>,
+    pub chat: Arc<dyn ChatAdapter>,
+    pub store: Arc<Store>,
+    pub config: BrainConfig,
+    pub mcp: Option<McpServerRef>,
+    pub notion_mcp: Option<McpServerRef>,
+    pub workdir: String,
+    pub agent_catalog: HashMap<String, AgentConfig>,
+    pub bypass_source: BypassSource,
+    pub registry: Arc<SessionRegistry>,
+    pub agent_name: String,
+    pub backends: HashMap<String, Arc<dyn AgentBackend>>,
+}
+
+impl Brain {
+    pub fn new(opts: BrainOptions) -> Self {
+        let mut backends = opts.backends;
+        backends
+            .entry(opts.agent_name.clone())
+            .or_insert_with(|| opts.backend.clone());
+        Self {
+            backend: opts.backend,
+            chat: opts.chat,
+            store: opts.store,
+            config: opts.config,
+            mcp: opts.mcp,
+            notion_mcp: opts.notion_mcp,
+            workdir: opts.workdir,
+            catalog: opts.agent_catalog,
+            allowed_titles: Arc::new(HashSet::new()),
+            bypass_source: opts.bypass_source,
+            registry: opts.registry,
+            agent_name: opts.agent_name,
+            backends,
+        }
+    }
+
+    pub fn registry(&self) -> &Arc<SessionRegistry> {
+        &self.registry
+    }
+
+    /// 記憶體或 sessions 表是否有該 key。
+    pub async fn knows_session(&self, chat_id: &str, thread_id: Option<&str>) -> bool {
+        if self.registry.get(chat_id, thread_id).await.is_some() {
+            return true;
+        }
+        self.store.has_session(chat_id, thread_id).await.unwrap_or(false)
+    }
+
+    pub async fn is_busy(&self, chat_id: &str, thread_id: Option<&str>) -> bool {
+        match self.registry.get(chat_id, thread_id).await {
+            Some(slot) => slot.lock.try_lock().is_err(),
+            None => false,
+        }
+    }
+
+    // ------------------------------------------------------------------
+
+    /// 啟動時驗證 model / effort 能開 session（不登記）。
+    pub async fn start(&self) -> anyhow::Result<()> {
+        let session = self
+            .backend
+            .open_session(OpenSessionOptions {
+                cwd: self.workdir.clone(),
+                mode: SessionMode::Ask,
+                on_event: Arc::new(NoopSink),
+                on_permission: self.global_gate(),
+                model: self.config.model.clone(),
+                effort: self.config.effort.clone(),
+                mcp_servers: self.mcp_servers(),
+            })
+            .await?;
+        let _ = session.close().await;
+        Ok(())
+    }
+
+    /// 處理一則使用者訊息；依 (conversation_id, thread_id) 取用 session。
+    pub async fn handle(&self, msg: &IncomingMessage) -> anyhow::Result<()> {
+        let chat_id = &msg.conversation_id;
+        let thread_id = msg.thread_id.as_deref();
+        let slot = self.ensure_slot(chat_id, thread_id, None, None, false).await?;
+        let text = format!("{}{}", tag(msg), msg.text);
+        self.run_prompt(&slot, chat_id, thread_id, &text).await;
+        Ok(())
+    }
+
+    /// 對已登記的 thread slot 執行一輪 prompt(text)，流程比照 handle()。
+    pub async fn run_in_thread(&self, chat_id: &str, thread_id: &str, text: &str) {
+        let Some(slot) = self.registry.get(chat_id, Some(thread_id)).await else {
+            tracing::warn!(chat_id, thread_id, "run_in_thread 找不到 slot");
+            return;
+        };
+        self.run_prompt(&slot, chat_id, Some(thread_id), text).await;
+    }
+
+    async fn run_prompt(
+        &self,
+        slot: &Arc<SessionSlot>,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        text: &str,
+    ) {
+        let _guard = slot.lock.lock().await;
+        let placeholder = match self.chat.send(chat_id, "…", thread_id, None, MessageFormat::Plain).await {
+            Ok(id) => id,
+            Err(err) => {
+                tracing::warn!(?err, "送出佔位訊息失敗");
+                return;
+            }
+        };
+        *slot.stream_buf.lock().unwrap() = Some(Vec::new());
+        let (reply, fmt) = match slot.session.prompt(text).await {
+            Ok(_) => {
+                let streamed = slot
+                    .stream_buf
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .map(|v| v.concat())
+                    .unwrap_or_default();
+                self.take_reply(&streamed)
+            }
+            Err(err) => {
+                tracing::error!(chat_id, ?thread_id, ?err, "session 這一輪出錯");
+                (format!("大腦出錯：{err}"), MessageFormat::Plain)
+            }
+        };
+        *slot.stream_buf.lock().unwrap() = None;
+
+        let fitted = fit(&reply, self.chat.max_message_length());
+        if let Err(err) = self.chat.edit(chat_id, &placeholder, &fitted, fmt).await {
+            tracing::warn!(?err, "改寫佔位訊息失敗");
+        }
+    }
+
+    /// 為 slash 指令開出的 topic 登記一條 session。
+    pub async fn open_thread_session(
+        &self,
+        chat_id: &str,
+        thread_id: &str,
+        project: Option<Project>,
+        agent_name: Option<&str>,
+    ) -> anyhow::Result<()> {
+        self.ensure_slot(chat_id, Some(thread_id), project, agent_name, false)
+            .await?;
+        Ok(())
+    }
+
+    /// 從 /task 說明抽出專案與濃縮標題；失敗時回退 (None, 截斷標題)。
+    pub async fn extract_task(&self, description: &str) -> (Option<Project>, String) {
+        let fallback = task_fallback_title(description);
+        if description.trim().is_empty() {
+            return (None, fallback);
+        }
+
+        let candidates = self.store.list_enabled_project_candidates().await.unwrap_or_default();
+        let buf = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+
+        let session = self
+            .backend
+            .open_session(OpenSessionOptions {
+                cwd: self.workdir.clone(),
+                mode: SessionMode::Plan,
+                on_event: Arc::new(BufCollector { buf: buf.clone() }),
+                on_permission: Arc::new(DenyGate),
+                model: self.config.model.clone(),
+                effort: self.config.effort.clone(),
+                mcp_servers: Vec::new(),
+            })
+            .await;
+
+        let session = match session {
+            Ok(s) => s,
+            Err(err) => {
+                tracing::warn!(?err, "/task 專案抽取失敗（開 session 失敗），回退預設標題");
+                return (None, fallback);
+            }
+        };
+
+        let candidate_lines: Vec<String> = candidates
+            .iter()
+            .map(|c| format!("- name={:?} description={:?} aliases={}", c.name, c.description, c.aliases))
+            .collect();
+        let prompt = extraction_prompt(&candidate_lines, description);
+        let result = session.prompt(&prompt).await;
+        let _ = session.close().await;
+
+        if let Err(err) = result {
+            tracing::warn!(?err, "/task 專案抽取失敗，回退預設標題");
+            return (None, fallback);
+        }
+
+        let text = buf.lock().unwrap().concat();
+        let (project, title) = self.parse_extraction(&text, &fallback).await;
+        if let Some(p) = &project {
+            tracing::info!(project = %p.name, %title, "/task 比對到專案");
+        }
+        (project, title)
+    }
+
+    /// 關閉登記表中所有 session。
+    pub async fn aclose(&self) {
+        for (chat_id, thread_id) in self.registry.keys().await {
+            self.close_slot(&chat_id, thread_id.as_deref()).await;
+        }
+    }
+
+    /// 關閉並重開指定 (chat_id, thread_id) 的 session。
+    pub async fn reload_session(&self, chat_id: &str, thread_id: Option<&str>) -> String {
+        if let Some(slot) = self.registry.get(chat_id, thread_id).await {
+            if slot.lock.try_lock().is_err() {
+                let _ = slot.session.cancel().await;
+                let _guard = slot.lock.lock().await;
+            }
+        }
+        self.close_slot(chat_id, thread_id).await;
+        match self.ensure_slot(chat_id, thread_id, None, None, true).await {
+            Ok(_) => "大腦 session 已重載。".to_string(),
+            Err(err) => {
+                tracing::error!(chat_id, ?thread_id, ?err, "session 重載失敗");
+                format!("大腦重載失敗：{err}")
+            }
+        }
+    }
+
+    /// 設定目前 (chat_id, thread_id) 的 system prompt；非空時立刻送一輪 prompt。
+    pub async fn set_system_prompt(&self, chat_id: &str, thread_id: Option<&str>, text: &str) -> String {
+        let slot = match self.ensure_slot(chat_id, thread_id, None, None, false).await {
+            Ok(slot) => slot,
+            Err(err) => {
+                tracing::error!(chat_id, ?thread_id, ?err, "設定 system prompt 時開 session 失敗");
+                return format!("設定 system prompt 失敗：{err}");
+            }
+        };
+        let value = if text.is_empty() { None } else { Some(text) };
+        let _ = self.store.set_session_system_prompt(chat_id, thread_id, value).await;
+        if !text.is_empty() {
+            let _ = slot.session.prompt(text).await;
+            "system prompt 已更新。".to_string()
+        } else {
+            "system prompt 已清除。".to_string()
+        }
+    }
+
+    /// 切換目前 session 的 agent 並強制 open 新 ACP；保留 project_id。
+    pub async fn switch_agent(&self, chat_id: &str, thread_id: Option<&str>, agent_name: &str) -> String {
+        if !self.backends.contains_key(agent_name) {
+            return format!("找不到 agent {agent_name:?}。");
+        }
+
+        if let Some(slot) = self.registry.get(chat_id, thread_id).await {
+            if slot.lock.try_lock().is_err() {
+                let _ = slot.session.cancel().await;
+                let _guard = slot.lock.lock().await;
+            }
+        }
+        self.close_slot(chat_id, thread_id).await;
+
+        let recorded = self.store.get_session(chat_id, thread_id).await.unwrap_or(None);
+        let project_id = recorded.as_ref().and_then(|r| r.project_id);
+        let project = match project_id {
+            Some(id) => self.store.get_project(id).await.unwrap_or(None),
+            None => None,
+        };
+        let cwd = project.as_ref().map(|p| p.path.clone()).unwrap_or_else(|| self.workdir.clone());
+        let on_permission = self.gate_for(project.clone());
+        let (resolved_name, backend, model, effort) = self.resolve_agent(Some(agent_name), None);
+
+        let session = match backend
+            .open_session(OpenSessionOptions {
+                cwd,
+                mode: SessionMode::Ask,
+                on_event: self.event_handler_for(chat_id, thread_id),
+                on_permission,
+                model,
+                effort,
+                mcp_servers: self.mcp_servers(),
+            })
+            .await
+        {
+            Ok(s) => s,
+            Err(err) => {
+                tracing::error!(chat_id, ?thread_id, agent = agent_name, ?err, "切換 agent 失敗");
+                return format!("切換 agent 失敗：{err}");
+            }
+        };
+
+        let system_prompt = recorded.as_ref().and_then(|r| r.system_prompt.clone());
+        let _ = self
+            .store
+            .upsert_session(
+                chat_id,
+                thread_id,
+                session.session_id(),
+                &resolved_name,
+                project_id,
+                system_prompt.as_deref(),
+            )
+            .await;
+        self.registry.put(chat_id, thread_id, boxed(session)).await;
+        let slot = self.registry.get(chat_id, thread_id).await.unwrap();
+        self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
+        if thread_id.is_none() {
+            let _ = slot.session.prompt(&briefing(&self.catalog, self.notion_mcp.is_some())).await;
+        }
+        tracing::info!(agent = %resolved_name, chat_id, ?thread_id, "切換 agent");
+        format!("已切換到 agent {resolved_name} 並重建 session。")
+    }
+
+    /// 切換目前 session 的專案並強制 open 新 ACP；保留 agent 綁定。
+    ///
+    /// `name` 為 `none`（呼叫端已正規化）時清除專案綁定，cwd 退回 workdir。
+    pub async fn switch_project(&self, chat_id: &str, thread_id: Option<&str>, name: &str) -> String {
+        let (project, project_id, label) = if name.eq_ignore_ascii_case("none") {
+            (None, None, "none（已清除專案綁定）".to_string())
+        } else {
+            match self.store.find_project(name).await.unwrap_or(None) {
+                Some(p) => {
+                    let id = p.id;
+                    let label = p.name.clone();
+                    (Some(p), Some(id), label)
+                }
+                None => return format!("找不到專案 {name:?}。"),
+            }
+        };
+
+        if let Some(slot) = self.registry.get(chat_id, thread_id).await {
+            if slot.lock.try_lock().is_err() {
+                let _ = slot.session.cancel().await;
+                let _guard = slot.lock.lock().await;
+            }
+        }
+        self.close_slot(chat_id, thread_id).await;
+
+        let recorded = self.store.get_session(chat_id, thread_id).await.unwrap_or(None);
+        let cwd = project.as_ref().map(|p| p.path.clone()).unwrap_or_else(|| self.workdir.clone());
+        let on_permission = self.gate_for(project.clone());
+        let (resolved_name, backend, model, effort) =
+            self.resolve_agent(None, recorded.as_ref().map(|r| r.agent.as_str()));
+
+        let session = match backend
+            .open_session(OpenSessionOptions {
+                cwd,
+                mode: SessionMode::Ask,
+                on_event: self.event_handler_for(chat_id, thread_id),
+                on_permission,
+                model,
+                effort,
+                mcp_servers: self.mcp_servers(),
+            })
+            .await
+        {
+            Ok(s) => s,
+            Err(err) => {
+                tracing::error!(chat_id, ?thread_id, project = name, ?err, "切換專案失敗");
+                return format!("切換專案失敗：{err}");
+            }
+        };
+
+        let system_prompt = recorded.as_ref().and_then(|r| r.system_prompt.clone());
+        let _ = self
+            .store
+            .upsert_session(
+                chat_id,
+                thread_id,
+                session.session_id(),
+                &resolved_name,
+                project_id,
+                system_prompt.as_deref(),
+            )
+            .await;
+        self.registry.put(chat_id, thread_id, boxed(session)).await;
+        let slot = self.registry.get(chat_id, thread_id).await.unwrap();
+        self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
+        if thread_id.is_none() {
+            let _ = slot.session.prompt(&briefing(&self.catalog, self.notion_mcp.is_some())).await;
+        }
+        tracing::info!(project = %label, chat_id, ?thread_id, agent = %resolved_name, "切換專案");
+        format!("已切換到專案 {label} 並重建 session。")
+    }
+
+    // ------------------------------------------------------------------
+
+    fn mcp_servers(&self) -> Vec<McpServerRef> {
+        let mut servers = Vec::new();
+        if let Some(mcp) = &self.mcp {
+            servers.push(mcp.clone());
+        }
+        if let Some(notion) = &self.notion_mcp {
+            servers.push(notion.clone());
+        }
+        servers
+    }
+
+    /// 決定本輪要用的 agent 名稱／backend／model／effort；失效則回退預設。
+    fn resolve_agent(
+        &self,
+        agent_name: Option<&str>,
+        recorded_agent: Option<&str>,
+    ) -> (String, Arc<dyn AgentBackend>, Option<String>, Option<String>) {
+        let candidate = agent_name.or(recorded_agent);
+        if let Some(candidate) = candidate {
+            if let Some(backend) = self.backends.get(candidate) {
+                let (model, effort) = match self.catalog.get(candidate) {
+                    Some(cfg) => (cfg.model.clone(), cfg.effort.clone()),
+                    None => (self.config.model.clone(), self.config.effort.clone()),
+                };
+                return (candidate.to_string(), backend.clone(), model, effort);
+            }
+        }
+        (
+            self.agent_name.clone(),
+            self.backend.clone(),
+            self.config.model.clone(),
+            self.config.effort.clone(),
+        )
+    }
+
+    /// 先查記憶體，再被動 resume，否則開新；成功後 upsert sessions。
+    ///
+    /// force_new=true（/reset）：略過 resume，強制開新底層 session，但仍從
+    /// recorded 讀取 project_id／agent／system_prompt 綁定。
+    async fn ensure_slot(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        project: Option<Project>,
+        agent_name: Option<&str>,
+        force_new: bool,
+    ) -> anyhow::Result<Arc<SessionSlot>> {
+        if let Some(existing) = self.registry.get(chat_id, thread_id).await {
+            let expired = existing.opened_at.elapsed()
+                > Duration::from_secs(self.config.session_reset_after_hours * 3600);
+            if !expired && !force_new {
+                return Ok(existing);
+            }
+            self.close_slot(chat_id, thread_id).await;
+        }
+
+        let recorded = self.store.get_session(chat_id, thread_id).await?;
+        let effective = match &project {
+            Some(p) => Some(p.clone()),
+            None => match recorded.as_ref().and_then(|r| r.project_id) {
+                Some(id) => self.store.get_project(id).await?,
+                None => None,
+            },
+        };
+        let cwd = effective.as_ref().map(|p| p.path.clone()).unwrap_or_else(|| self.workdir.clone());
+        let on_permission = self.gate_for(effective.clone());
+        let (resolved_name, backend, model, effort) =
+            self.resolve_agent(agent_name, recorded.as_ref().map(|r| r.agent.as_str()));
+
+        let mut session: Option<Box<dyn AgentSession>> = None;
+        let mut is_new = true;
+        if let Some(rec) = &recorded {
+            if !force_new {
+                match backend
+                    .resume_session(
+                        &rec.acp_session_id,
+                        OpenSessionOptions {
+                            cwd: cwd.clone(),
+                            mode: SessionMode::Ask,
+                            on_event: self.event_handler_for(chat_id, thread_id),
+                            on_permission: on_permission.clone(),
+                            model: model.clone(),
+                            effort: effort.clone(),
+                            mcp_servers: self.mcp_servers(),
+                        },
+                    )
+                    .await
+                {
+                    Ok(s) => {
+                        is_new = false;
+                        tracing::info!(
+                            from = %rec.acp_session_id,
+                            to = %s.session_id(),
+                            chat_id, ?thread_id, agent = %resolved_name,
+                            "resume session"
+                        );
+                        session = Some(s);
+                    }
+                    Err(err) => {
+                        tracing::warn!(chat_id, ?thread_id, ?err, "resume 失敗，改開新 session");
+                    }
+                }
+            }
+        }
+
+        let session = match session {
+            Some(s) => s,
+            None => {
+                let s = backend
+                    .open_session(OpenSessionOptions {
+                        cwd,
+                        mode: SessionMode::Ask,
+                        on_event: self.event_handler_for(chat_id, thread_id),
+                        on_permission,
+                        model,
+                        effort,
+                        mcp_servers: self.mcp_servers(),
+                    })
+                    .await?;
+                tracing::info!(session_id = %s.session_id(), chat_id, ?thread_id, agent = %resolved_name, "開了新 session");
+                s
+            }
+        };
+
+        let project_id = project
+            .as_ref()
+            .map(|p| p.id)
+            .or_else(|| recorded.as_ref().and_then(|r| r.project_id));
+        let system_prompt = recorded.as_ref().and_then(|r| r.system_prompt.clone());
+        self.store
+            .upsert_session(
+                chat_id,
+                thread_id,
+                session.session_id(),
+                &resolved_name,
+                project_id,
+                system_prompt.as_deref(),
+            )
+            .await?;
+        let slot = self.registry.put(chat_id, thread_id, session).await;
+        // 新建底層 session：先送專案／thread system prompt，再送一般對話 briefing。
+        if is_new {
+            self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref()).await;
+            if thread_id.is_none() {
+                let _ = slot.session.prompt(&briefing(&self.catalog, self.notion_mcp.is_some())).await;
+            }
+        }
+        Ok(slot)
+    }
+
+    /// 對新建底層 session 依序送出專案預設與 thread 自己的 system prompt。
+    async fn send_system_prompts(
+        &self,
+        session: &Box<dyn AgentSession>,
+        project: Option<&Project>,
+        recorded: Option<&SessionRecord>,
+    ) {
+        let mut layers = Vec::new();
+        if let Some(p) = project {
+            if let Some(sp) = &p.system_prompt {
+                if !sp.is_empty() {
+                    layers.push(sp.clone());
+                }
+            }
+        }
+        if let Some(r) = recorded {
+            if let Some(sp) = &r.system_prompt {
+                if !sp.is_empty() {
+                    layers.push(sp.clone());
+                }
+            }
+        }
+        for text in layers {
+            let _ = session.prompt(&text).await;
+        }
+    }
+
+    async fn close_slot(&self, chat_id: &str, thread_id: Option<&str>) {
+        if let Some(slot) = self.registry.remove(chat_id, thread_id).await {
+            let _ = slot.session.close().await;
+        }
+    }
+
+    /// 沒有 MCP relay 可問（M6 才接上），一律用本輪串流文字；再沒有才 fallback。
+    fn take_reply(&self, streamed: &str) -> (String, MessageFormat) {
+        let text = streamed.trim();
+        if !text.is_empty() {
+            (text.to_string(), MessageFormat::Plain)
+        } else {
+            (NO_REPLY_FALLBACK.to_string(), MessageFormat::Plain)
+        }
+    }
+
+    /// 綁定到特定 (chat_id, thread_id)，以便平行 topic 各自收集串流。
+    fn event_handler_for(&self, chat_id: &str, thread_id: Option<&str>) -> Arc<dyn EventSink> {
+        Arc::new(StreamCollector {
+            registry: self.registry.clone(),
+            chat_id: chat_id.to_string(),
+            thread_id: thread_id.map(str::to_string),
+        })
+    }
+
+    fn global_gate(&self) -> Arc<dyn PermissionGate> {
+        Arc::new(GlobalGate {
+            allowed_titles: self.allowed_titles.clone(),
+            bypass_source: self.bypass_source.clone(),
+            store: self.store.clone(),
+        })
+    }
+
+    /// 專案已知時以 writable + decide() 審核；否則等同全域 gate。
+    fn gate_for(&self, project: Option<Project>) -> Arc<dyn PermissionGate> {
+        match project {
+            None => self.global_gate(),
+            Some(project) => Arc::new(ProjectGate {
+                project,
+                allowed_titles: self.allowed_titles.clone(),
+                bypass_source: self.bypass_source.clone(),
+                store: self.store.clone(),
+            }),
+        }
+    }
+
+    /// 從抽取回覆解析 (project, title)；解析失敗時回退。
+    async fn parse_extraction(&self, text: &str, fallback_title: &str) -> (Option<Project>, String) {
+        let Some(json_str) = extract_json_object(text) else {
+            tracing::warn!("/task 抽取回覆無法解析為 JSON");
+            return (None, fallback_title.to_string());
+        };
+        let Ok(data) = serde_json::from_str::<serde_json::Value>(&json_str) else {
+            tracing::warn!("/task 抽取回覆 JSON 解析失敗");
+            return (None, fallback_title.to_string());
+        };
+        let Some(obj) = data.as_object() else {
+            return (None, fallback_title.to_string());
+        };
+
+        let title = obj
+            .get("title")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|s| s.chars().take(128).collect::<String>())
+            .unwrap_or_else(|| fallback_title.to_string());
+
+        match obj.get("project") {
+            None => (None, title),
+            Some(serde_json::Value::Null) => (None, title),
+            Some(serde_json::Value::String(s)) if s.is_empty() => (None, title),
+            Some(serde_json::Value::String(s)) => {
+                match self.store.find_project(s.trim()).await.unwrap_or(None) {
+                    Some(p) => (Some(p), title),
+                    None => {
+                        tracing::warn!(project = %s, "/task 抽取到不存在的專案，回退");
+                        (None, fallback_title.to_string())
+                    }
+                }
+            }
+            Some(_) => (None, fallback_title.to_string()),
+        }
+    }
+}
+
+fn boxed(session: Box<dyn AgentSession>) -> Box<dyn AgentSession> {
+    session
+}
+
+struct NoopSink;
+#[async_trait]
+impl EventSink for NoopSink {
+    async fn on_event(&self, _event: AgentEvent) {}
+}
+
+struct BufCollector {
+    buf: Arc<std::sync::Mutex<Vec<String>>>,
+}
+#[async_trait]
+impl EventSink for BufCollector {
+    async fn on_event(&self, event: AgentEvent) {
+        if let AgentEvent::TextChunk { text } = event {
+            if !text.is_empty() {
+                self.buf.lock().unwrap().push(text);
+            }
+        }
+    }
+}
+
+struct StreamCollector {
+    registry: Arc<SessionRegistry>,
+    chat_id: String,
+    thread_id: Option<String>,
+}
+#[async_trait]
+impl EventSink for StreamCollector {
+    async fn on_event(&self, event: AgentEvent) {
+        if let AgentEvent::TextChunk { text } = event {
+            if text.is_empty() {
+                return;
+            }
+            if let Some(slot) = self.registry.get(&self.chat_id, self.thread_id.as_deref()).await {
+                if let Some(v) = slot.stream_buf.lock().unwrap().as_mut() {
+                    v.push(text);
+                }
+            }
+        }
+    }
+}
+
+struct DenyGate;
+#[async_trait]
+impl PermissionGate for DenyGate {
+    async fn on_permission(&self, _ask: PermissionAsk) -> bool {
+        false
+    }
+}
+
+/// 白名單 MCP title 一律放行（不強制 kind）；其餘：kind 為 MCP-tool（other）
+/// 則拒絕；其他 kind 看全域 bypass。
+struct GlobalGate {
+    allowed_titles: Arc<HashSet<String>>,
+    bypass_source: BypassSource,
+    store: Arc<Store>,
+}
+#[async_trait]
+impl PermissionGate for GlobalGate {
+    async fn on_permission(&self, ask: PermissionAsk) -> bool {
+        if self.allowed_titles.contains(&ask.title) {
+            tracing::info!(title = %ask.title, "大腦呼叫");
+            return true;
+        }
+        if ask.kind != "other" && (self.bypass_source)() {
+            tracing::info!(kind = %ask.kind, cmd = ?ask.command.as_deref().unwrap_or(&ask.title), "大腦直接執行（bypass）");
+            return true;
+        }
+        tracing::warn!(kind = %ask.kind, title = %ask.title, cmd = ?ask.command, "大腦越權被拒");
+        let _ = self
+            .store
+            .add_audit_log(&format!(
+                "[大腦越權被拒] {} {}",
+                ask.kind,
+                ask.command.clone().unwrap_or_else(|| ask.title.clone())
+            ))
+            .await;
+        false
+    }
+}
+
+struct ProjectGate {
+    project: Project,
+    allowed_titles: Arc<HashSet<String>>,
+    bypass_source: BypassSource,
+    store: Arc<Store>,
+}
+#[async_trait]
+impl PermissionGate for ProjectGate {
+    async fn on_permission(&self, ask: PermissionAsk) -> bool {
+        if self.allowed_titles.contains(&ask.title) {
+            tracing::info!(title = %ask.title, "大腦呼叫");
+            return true;
+        }
+        let action = action_for_kind(&ask.kind);
+        let mut ctx = Context::new(action, Trigger::Chat, self.project.writable);
+        ctx.bypass = (self.bypass_source)();
+        let decision = decide(ctx);
+        if decision == Decision::Allow {
+            tracing::info!(project = %self.project.name, kind = %ask.kind, cmd = ?ask.command.as_deref().unwrap_or(&ask.title), "大腦專案放行");
+            return true;
+        }
+        tracing::warn!(
+            project = %self.project.name, kind = %ask.kind, title = %ask.title, cmd = ?ask.command,
+            "大腦專案越權被拒"
+        );
+        let _ = self
+            .store
+            .add_audit_log(&format!(
+                "[大腦越權被拒] {} {}",
+                ask.kind,
+                ask.command.clone().unwrap_or_else(|| ask.title.clone())
+            ))
+            .await;
+        false
+    }
+}
+
+fn task_fallback_title(description: &str) -> String {
+    let trimmed = if description.trim().is_empty() { "任務" } else { description };
+    trimmed.chars().take(128).collect()
+}
+
+fn extract_json_object(text: &str) -> Option<String> {
+    let re = Regex::new(r"(?s)\{.*\}").unwrap();
+    re.find(text).map(|m| m.as_str().to_string())
+}
+
+fn extraction_prompt(candidate_lines: &[String], description: &str) -> String {
+    let mut lines = vec![
+        "從使用者的 /task 說明中抽出對應專案與濃縮 topic 標題。".to_string(),
+        "只回一段 JSON，格式：".to_string(),
+        r#"{"project": "<已註冊專案名稱或 null>", "title": "<濃縮標題>"}"#.to_string(),
+        "規則：".to_string(),
+        "- 只有說明明顯提到已知專案名稱或別名時才填 project；不確定就填 null。".to_string(),
+        "- title 要短，適合當聊天室 topic 標題；不要直接複製整段說明。".to_string(),
+        "- 不要執行任何工具，不要輸出 JSON 以外的說明。".to_string(),
+        String::new(),
+        "已知專案：".to_string(),
+    ];
+    if candidate_lines.is_empty() {
+        lines.push("（目前沒有已註冊專案）".to_string());
+    } else {
+        lines.extend(candidate_lines.iter().cloned());
+    }
+    lines.push(String::new());
+    lines.push("使用者說明：".to_string());
+    lines.push(description.to_string());
+    lines.join("\n")
+}
+
+/// 開場說明。每條 session 只送一次。
+fn briefing(agents: &HashMap<String, AgentConfig>, notion_enabled: bool) -> String {
+    let mut lines = vec![
+        "你是 telebrain 的協調者，透過 Telegram 跟唯一的使用者對話。".to_string(),
+        String::new(),
+        "你自己不讀檔、不改檔、不跑指令——你沒有那些工具，硬試只會被拒絕。".to_string(),
+        "真正要動到專案的工作，由使用者用 /task 指令在群組開新 topic；".to_string(),
+        "待辦跟排程則直接用對應的 MCP 工具完成。".to_string(),
+        String::new(),
+        "回覆使用者時務必呼叫 send_message，並帶上訊息前綴裡的 chat_id。\
+一般對話的 thread 為空白：請省略 thread_id 或傳 null，不要發明舊的 topic id、\
+也不要傳字串 'None' 或 '1'。"
+            .to_string(),
+        "format 可選 plain（預設）、markdown、html；每輪都要重新指定。".to_string(),
+        String::new(),
+        "使用者要你加新專案時用 project_propose，它只是送出一則待確認訊息，".to_string(),
+        "要等使用者按下允許才生效，而且一律註冊成唯讀。".to_string(),
+        String::new(),
+        "你改不了任何專案的權限。使用者問起怎麼讓 agent 能改檔時，".to_string(),
+        "請他自己在對話裡打：/project writable <名稱> on".to_string(),
+        "那是一則指令，不會經過你。".to_string(),
+        String::new(),
+        "每則使用者訊息前面都會有一段 `[chat_id=... thread=...]` 標記，".to_string(),
+        "那是這則訊息實際來源。呼叫 send_message 或 schedule_add 時，".to_string(),
+        "chat_id 參數要原樣帶入這段標記裡的 chat_id，不要自己編或延用別次對話的值。".to_string(),
+        "thread 非空時，send_message / schedule_add 的 thread 參數原樣帶入；".to_string(),
+        "thread 為空（一般對話）就不要帶 thread。".to_string(),
+        "使用者另外指定要送去哪裡時才不同。".to_string(),
+        String::new(),
+        "可用的 agent（開 topic 時可指定）：".to_string(),
+    ];
+    let mut names: Vec<&String> = agents.keys().collect();
+    names.sort();
+    for name in names {
+        let agent = &agents[name];
+        if agent.enabled {
+            let desc = if agent.good_at.is_empty() { "（沒有描述）" } else { &agent.good_at };
+            lines.push(format!("  · {name}：{desc}"));
+        }
+    }
+    if notion_enabled {
+        lines.push(String::new());
+        lines.push("待辦分流（依語意判斷，不要求使用者加標籤或手動指令）：".to_string());
+        lines.push(
+            "  · 工作／公司事務（公司、專案、同事、會議、部署、客戶等）→ 呼叫 notion-reporter 的 create_task。"
+                .to_string(),
+        );
+        lines.push("  · 個人提醒（買東西、吃藥、私人行程等）→ 呼叫既有 mytodo_add。".to_string());
+        lines.push("  · 無法判斷時先問使用者要記在哪裡，不要自行猜測寫錯位置。".to_string());
+        lines.push("  · create_task 若需要專案，先 list_projects 或詢問使用者，不要臆造。".to_string());
+    }
+    lines.push(String::new());
+    lines.push("回話簡短直接，這是手機上的聊天視窗。".to_string());
+    lines.join("\n")
+}
+
+fn fit(text: &str, limit: usize) -> String {
+    if text.chars().count() <= limit {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(limit.saturating_sub(20)).collect();
+    format!("{head}\n…（截斷）")
+}
+
+/// 機器可讀的來源標記，讓 agent 呼叫工具時能原樣帶出 chat_id。
+///
+/// thread 空字串 = 一般對話（不要傳 thread_id）；避免寫成 thread=None 讓模型抄成字串。
+fn tag(msg: &IncomingMessage) -> String {
+    let thread = msg.thread_id.as_deref().unwrap_or("");
+    format!("[chat_id={} thread={}]\n", msg.conversation_id, thread)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn action_for_kind_對應表() {
+        assert_eq!(action_for_kind("read"), Action::Read);
+        assert_eq!(action_for_kind("search"), Action::Read);
+        assert_eq!(action_for_kind("fetch"), Action::Read);
+        assert_eq!(action_for_kind("think"), Action::Read);
+        assert_eq!(action_for_kind("execute"), Action::Shell);
+        assert_eq!(action_for_kind("edit"), Action::Write);
+        assert_eq!(action_for_kind("delete"), Action::Write);
+        assert_eq!(action_for_kind("move"), Action::Write);
+        assert_eq!(action_for_kind("other"), Action::Write);
+        assert_eq!(action_for_kind("EDIT"), Action::Write);
+    }
+
+    #[test]
+    fn task_fallback_title_空白說明回退為_任務() {
+        assert_eq!(task_fallback_title(""), "任務");
+        assert_eq!(task_fallback_title("   "), "任務");
+        assert_eq!(task_fallback_title("fix the bug"), "fix the bug");
+    }
+
+    #[test]
+    fn task_fallback_title_截斷到_128_字() {
+        let long = "a".repeat(200);
+        assert_eq!(task_fallback_title(&long).chars().count(), 128);
+    }
+
+    #[test]
+    fn extract_json_object_取出第一段大括號() {
+        let text = "前言\n{\"project\": null, \"title\": \"x\"}\n後話";
+        let json = extract_json_object(text).unwrap();
+        let data: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(data["title"], "x");
+    }
+
+    #[test]
+    fn extract_json_object_沒有大括號時回_none() {
+        assert!(extract_json_object("沒有 json").is_none());
+    }
+
+    #[test]
+    fn fit_短文字原樣回傳() {
+        assert_eq!(fit("hi", 10), "hi");
+    }
+
+    #[test]
+    fn fit_超長文字截斷並加註記() {
+        let text = "a".repeat(50);
+        let out = fit(&text, 30);
+        assert!(out.ends_with("\n…（截斷）"));
+        assert!(out.chars().count() < text.chars().count());
+    }
+
+    #[test]
+    fn tag_一般對話省略_thread() {
+        let msg = IncomingMessage {
+            conversation_id: "c1".into(),
+            message_id: "m1".into(),
+            sender_id: "u1".into(),
+            text: "hi".into(),
+            thread_id: None,
+            reply_to_message_id: None,
+            mentioned: false,
+            is_group: false,
+        };
+        assert_eq!(tag(&msg), "[chat_id=c1 thread=]\n");
+    }
+
+    #[test]
+    fn tag_帶上_thread_id() {
+        let msg = IncomingMessage {
+            conversation_id: "c1".into(),
+            message_id: "m1".into(),
+            sender_id: "u1".into(),
+            text: "hi".into(),
+            thread_id: Some("42".into()),
+            reply_to_message_id: None,
+            mentioned: false,
+            is_group: false,
+        };
+        assert_eq!(tag(&msg), "[chat_id=c1 thread=42]\n");
+    }
+}
