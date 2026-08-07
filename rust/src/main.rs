@@ -1,10 +1,17 @@
 //! 接線。
 //!
-//! 啟動順序：載設定 → 起聊天 → 起大腦 → 收訊息並路由。
+//! 啟動順序：載設定 → 起聊天 → 起大腦／排程器 → 收訊息並路由。
 //!
-//! M4 範圍：不含 MCP server 子行程／Executor／Scheduler／Approvals（M5、M6）。
-//! `Brain` 的 `mcp`/`notion_mcp` 目前固定 `None`；等 M6 把 MCP server 接上
-//! 再傳真的 `McpServerRef` 進來。
+//! M5 範圍：不含 MCP server 子行程／Approvals（M6）。`Brain` 的
+//! `mcp`/`notion_mcp` 目前固定 `None`；等 M6 把 MCP server 接上再傳真的
+//! `McpServerRef` 進來。`Scheduler` 的 `mcp` 欄位在 Python 版是必填（純設定值，
+//! 不代表 server 真的在跑），這裡照樣從 `config.mcp` 建，跟伺服器是否啟動無關。
+//!
+//! `self_repo`（Python 版用來擋「agent 改到 telebrain 自己原始碼」的比對基準）
+//! 在 Python 版是靠原始碼 checkout 裡的 `pyproject.toml` 定位；Rust 版打包
+//! 成單一執行檔後沒有這種原始碼樹可比對，目前退回目前工作目錄——這個防護
+//! 只在「排程剛好指向跟 telebrain 執行目錄相同的路徑」時才會生效，不影響
+//! M5 驗收（排程本身能不能準時觸發）。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -12,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use telebrain::agents::acp::AcpBackend;
-use telebrain::agents::base::AgentBackend;
+use telebrain::agents::base::{AgentBackend, McpServerRef};
 use telebrain::agents::profiles::get_profile;
 use telebrain::brain::{Brain, BrainOptions};
 use telebrain::chat::telegram::{run_dispatcher, TelegramAdapter};
@@ -20,6 +27,7 @@ use telebrain::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use telebrain::commands::{self, Take, TaskCommand};
 use telebrain::config::{AgentProfileName, Config};
 use telebrain::db::store::Store;
+use telebrain::scheduler::{Scheduler, SchedulerOptions};
 use telebrain::sessions::SessionRegistry;
 
 fn profile_name(profile: AgentProfileName) -> &'static str {
@@ -57,6 +65,7 @@ struct App {
     chat: Arc<TelegramAdapter>,
     store: Arc<Store>,
     brain: Arc<Brain>,
+    scheduler: Arc<Scheduler>,
     bypass: Arc<AtomicBool>,
     backends: HashMap<String, Arc<dyn AgentBackend>>,
 }
@@ -110,7 +119,22 @@ impl App {
             backends: backends.clone(),
         }));
 
-        Ok(Self { config, chat, store, brain, bypass, backends })
+        let self_repo = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let scheduler = Arc::new(Scheduler::new(SchedulerOptions {
+            store: store.clone(),
+            chat: chat.clone(),
+            config: config.scheduler.clone(),
+            mcp: McpServerRef {
+                name: "telebrain".to_string(),
+                url: config.mcp.url(),
+                token: config.mcp.token.clone(),
+            },
+            backends: backends.clone(),
+            agents: config.agents.clone(),
+            self_repo,
+        }));
+
+        Ok(Self { config, chat, store, brain, scheduler, bypass, backends })
     }
 
     async fn run(&self) -> anyhow::Result<()> {
@@ -126,6 +150,10 @@ impl App {
         tracing::info!("大腦就緒");
 
         let dispatcher = tokio::spawn(run_dispatcher(self.chat.clone()));
+        let scheduler_handle = tokio::spawn({
+            let scheduler = self.scheduler.clone();
+            async move { scheduler.run_forever().await }
+        });
 
         self.chat
             .send(&group_id, &hello(&self.config), None, None, MessageFormat::Plain)
@@ -150,6 +178,7 @@ impl App {
         }
 
         dispatcher.abort();
+        scheduler_handle.abort();
         Ok(())
     }
 

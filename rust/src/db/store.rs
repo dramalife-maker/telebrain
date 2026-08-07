@@ -292,7 +292,22 @@ impl Store {
         Ok(contents)
     }
 
-    // ---- schedules（僅 next_run/狀態；完整 schedules 讀取留給 M5 scheduler） ----
+    // ---- schedules ----
+
+    /// 到期（`status = 'active'` 且 `next_run <= now_iso`）的排程；`now_iso` 為
+    /// `SQLITE_FORMAT` 格式的 UTC 字串。
+    pub async fn due_schedules(&self, now_iso: &str) -> sqlx::Result<Vec<ScheduleRow>> {
+        let rows = sqlx::query(
+            "SELECT id, title, kind, prompt, cron, is_recurring, next_run, status, \
+             chat_id, message_thread_id, sphere, project_id, agent_type, agent_model \
+             FROM schedules WHERE status = 'active' AND next_run IS NOT NULL \
+             AND next_run <= ? ORDER BY id",
+        )
+        .bind(now_iso)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(schedule_from_row).collect())
+    }
 
     pub async fn set_next_run(&self, schedule_id: i64, next_run: Option<&str>) -> sqlx::Result<()> {
         sqlx::query("UPDATE schedules SET next_run = ? WHERE id = ?")
@@ -310,6 +325,44 @@ impl Store {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+}
+
+/// 一筆 `schedules` 表紀錄。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduleRow {
+    pub id: i64,
+    pub title: String,
+    pub kind: String,
+    pub prompt: String,
+    pub cron: String,
+    pub is_recurring: bool,
+    pub next_run: Option<String>,
+    pub status: String,
+    pub chat_id: String,
+    pub message_thread_id: Option<String>,
+    pub sphere: String,
+    pub project_id: Option<i64>,
+    pub agent_type: Option<String>,
+    pub agent_model: Option<String>,
+}
+
+fn schedule_from_row(row: sqlx::sqlite::SqliteRow) -> ScheduleRow {
+    ScheduleRow {
+        id: row.get("id"),
+        title: row.get("title"),
+        kind: row.get("kind"),
+        prompt: row.get("prompt"),
+        cron: row.get("cron"),
+        is_recurring: row.get::<i64, _>("is_recurring") != 0,
+        next_run: row.get("next_run"),
+        status: row.get("status"),
+        chat_id: row.get("chat_id"),
+        message_thread_id: row.get("message_thread_id"),
+        sphere: row.get("sphere"),
+        project_id: row.get("project_id"),
+        agent_type: row.get("agent_type"),
+        agent_model: row.get("agent_model"),
     }
 }
 
@@ -458,6 +511,32 @@ mod tests {
             .unwrap();
         store.delete_session("chat1", Some("t1")).await.unwrap();
         assert!(!store.has_session("chat1", Some("t1")).await.unwrap());
+    }
+
+    async fn insert_schedule(store: &Store, title: &str, next_run: &str) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, \
+             status, chat_id, sphere) VALUES (?, 'static', 'x', '0 9 * * *', 1, ?, 'active', \
+             '-100', 'personal') RETURNING id",
+        )
+        .bind(title)
+        .bind(next_run)
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn due_schedules_只回_active_且到期() {
+        let store = temp_store().await;
+        insert_schedule(&store, "a", "2026-08-02 01:00:00").await;
+        insert_schedule(&store, "b", "2026-08-03 01:00:00").await;
+        let done_id = insert_schedule(&store, "c", "2026-08-01 01:00:00").await;
+        store.cancel_schedule(done_id).await.unwrap();
+
+        let rows = store.due_schedules("2026-08-02 01:00:00").await.unwrap();
+        let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, vec!["a"]);
     }
 
     #[tokio::test]

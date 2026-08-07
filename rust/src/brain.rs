@@ -27,7 +27,7 @@ use crate::sessions::{SessionRegistry, SessionSlot};
 
 const NO_REPLY_FALLBACK: &str = "（沒有回應）";
 
-fn action_for_kind(kind: &str) -> Action {
+pub(crate) fn action_for_kind(kind: &str) -> Action {
     match kind.to_lowercase().as_str() {
         "read" | "search" | "fetch" | "think" => Action::Read,
         "execute" => Action::Shell,

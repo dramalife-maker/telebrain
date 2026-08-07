@@ -6,4 +6,6 @@ pub mod config;
 pub mod db;
 pub mod permissions;
 pub mod projects;
+pub mod scheduler;
+pub mod schedules;
 pub mod sessions;
