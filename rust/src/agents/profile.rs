@@ -1,0 +1,87 @@
+//! Agent profile：ACP 協定差異（auth、mode 對應、resume 方式）的單一來源。
+//!
+//! 對應 Python 版 `agents/profiles.py` + `agents/acp.py._start()` 裡依 profile
+//! 欄位分支的部分——但這裡改成 trait 多型：`AcpBackend` 的主流程只呼叫這個
+//! trait 的方法，不判斷是哪個具體 profile。
+
+use agent_client_protocol::schema::v1::{McpServer, NewSessionRequest, SessionId, SessionModeId};
+use agent_client_protocol::{Agent, ConnectionTo};
+use async_trait::async_trait;
+use std::path::Path;
+
+use super::base::{AgentError, AgentResult, SessionMode};
+
+/// 每個 profile 自己決定怎麼開/接回 session、要不要 authenticate、
+/// model/effort 要用 RPC 設定還是已經在 spawn 參數裡處理過。
+#[async_trait]
+pub trait AgentProfile: Send + Sync {
+    fn name(&self) -> &'static str;
+
+    /// spawn 子行程時的額外參數；CLI 傳 model/effort 的 profile（如 Kiro）在這裡塞。
+    fn spawn_args(
+        &self,
+        base: &[String],
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Vec<String> {
+        let _ = (model, effort);
+        base.to_vec()
+    }
+
+    /// initialize 完成後要不要 authenticate；預設 no-op。
+    async fn authenticate(&self, _connection: &ConnectionTo<Agent>) -> AgentResult<()> {
+        Ok(())
+    }
+
+    fn mode_id(&self, mode: SessionMode) -> SessionModeId;
+
+    /// 接回一條先前的 session；每個 profile 自己決定呼叫 `session/resume`
+    /// 還是 `session/load`，呼叫端不必知道方法名稱。
+    async fn resume_session(
+        &self,
+        connection: &ConnectionTo<Agent>,
+        session_id: &str,
+        cwd: &Path,
+        mcp_servers: Vec<McpServer>,
+    ) -> AgentResult<SessionId>;
+
+    /// 開新 session 或接回舊的。沒有 `resume` 時一律走 `session/new`——
+    /// 這是 ACP 協定層面所有 agent 共通的行為，不是 profile 差異，
+    /// 所以這裡提供預設實作；差異只在 `resume_session` 那一支。
+    async fn start_session(
+        &self,
+        connection: &ConnectionTo<Agent>,
+        resume: Option<&str>,
+        cwd: &Path,
+        mcp_servers: Vec<McpServer>,
+    ) -> AgentResult<SessionId> {
+        match resume {
+            Some(session_id) => {
+                self.resume_session(connection, session_id, cwd, mcp_servers)
+                    .await
+            }
+            None => {
+                let response = connection
+                    .send_request(
+                        NewSessionRequest::new(cwd.to_path_buf()).mcp_servers(mcp_servers),
+                    )
+                    .block_task()
+                    .await
+                    .map_err(|e| AgentError::Other(e.into()))?;
+                Ok(response.session_id)
+            }
+        }
+    }
+
+    /// RPC 設定 model/effort；CLI-配置的 profile（Kiro）覆寫成 no-op，
+    /// 因為已經在 `spawn_args` 做掉。
+    async fn apply_model_effort(
+        &self,
+        _connection: &ConnectionTo<Agent>,
+        _session_id: &SessionId,
+        _model: Option<&str>,
+        _effort: Option<&str>,
+    ) -> AgentResult<()> {
+        Ok(())
+    }
+}

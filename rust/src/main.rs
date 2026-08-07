@@ -1,9 +1,6 @@
-mod chat;
-mod config;
-
 use std::path::PathBuf;
 
-use config::Config;
+use telebrain::config::Config;
 
 fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
