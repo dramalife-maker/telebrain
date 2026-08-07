@@ -1,3 +1,4 @@
+mod chat;
 mod config;
 
 use std::path::PathBuf;
