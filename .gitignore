@@ -23,3 +23,9 @@ config.yaml
 *.db-wal
 *.db-shm
 bash.exe.stackdump
+
+# Rust
+target/
+**/*.rs.bk
+Cargo.lock
+!rust/Cargo.lock
