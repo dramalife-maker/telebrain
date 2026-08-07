@@ -1,22 +1,25 @@
 //! 接線。
 //!
-//! 啟動順序：載設定 → 起聊天 → 起大腦／排程器 → 收訊息並路由。
+//! 啟動順序：載設定 → 起 MCP server（背景 task）→ 等它就緒 → 起聊天 →
+//! 起大腦／排程器 → 收訊息並路由。
 //!
-//! M5 範圍：不含 MCP server 子行程／Approvals（M6）。`Brain` 的
-//! `mcp`/`notion_mcp` 目前固定 `None`；等 M6 把 MCP server 接上再傳真的
-//! `McpServerRef` 進來。`Scheduler` 的 `mcp` 欄位在 Python 版是必填（純設定值，
-//! 不代表 server 真的在跑），這裡照樣從 `config.mcp` 建，跟伺服器是否啟動無關。
+//! Python 版把 MCP server 開成獨立子行程，主要是因為 MCP SDK 的工具函式是
+//! 同步的；`rmcp` 原生 async，這裡直接讓它在同一個 tokio runtime 裡當一個
+//! 背景 task 跑（見 `mcp/server.rs` 開頭的說明），不用管子行程收尾，也不需要
+//! Python 版 `_wait_for_mcp` 那種連 URL 路徑／認證錯誤都要分開驗證的邏輯——
+//! client 端（Brain/Scheduler）跟 server 端在這裡是同一份 `Config` 建出來的，
+//! 不會有跨行程設定漂移的風險，只需確認 port 真的開始接受連線。
 //!
 //! `self_repo`（Python 版用來擋「agent 改到 telebrain 自己原始碼」的比對基準）
 //! 在 Python 版是靠原始碼 checkout 裡的 `pyproject.toml` 定位；Rust 版打包
 //! 成單一執行檔後沒有這種原始碼樹可比對，目前退回目前工作目錄——這個防護
-//! 只在「排程剛好指向跟 telebrain 執行目錄相同的路徑」時才會生效，不影響
-//! M5 驗收（排程本身能不能準時觸發）。
+//! 只在「排程剛好指向跟 telebrain 執行目錄相同的路徑」時才會生效。
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
 use telebrain::agents::acp::AcpBackend;
 use telebrain::agents::base::{AgentBackend, McpServerRef};
@@ -27,6 +30,9 @@ use telebrain::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use telebrain::commands::{self, Take, TaskCommand};
 use telebrain::config::{AgentProfileName, Config};
 use telebrain::db::store::Store;
+use telebrain::db::userdata::UserDataStore;
+use telebrain::mcp::relay::ReplyRelay;
+use telebrain::mcp::tools::{Tools, MCP_SERVER_NAME};
 use telebrain::scheduler::{Scheduler, SchedulerOptions};
 use telebrain::sessions::SessionRegistry;
 
@@ -46,6 +52,22 @@ fn build_backends(config: &Config) -> anyhow::Result<HashMap<String, Arc<dyn Age
         backends.insert(name.to_string(), Arc::new(backend));
     }
     Ok(backends)
+}
+
+/// 等 MCP server 開始接受連線；純粹確認 port 有沒有活起來，不驗證路徑／認證
+/// （client 端跟 server 端在這裡是同一份 Config 建出來的，沒有跨行程設定
+/// 漂移的風險，不需要 Python 版 `_wait_for_mcp` 那種更重的檢查）。
+async fn wait_for_mcp_port(host: &str, port: u16) -> anyhow::Result<()> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if tokio::net::TcpStream::connect((host, port)).await.is_ok() {
+            return Ok(());
+        }
+        if tokio::time::Instant::now() >= deadline {
+            anyhow::bail!("MCP server 在 30 秒內沒有開始接受連線（{host}:{port}）");
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
 }
 
 /// 大腦的 cwd：空目錄，不得指向任何 repo。
@@ -68,6 +90,7 @@ struct App {
     scheduler: Arc<Scheduler>,
     bypass: Arc<AtomicBool>,
     backends: HashMap<String, Arc<dyn AgentBackend>>,
+    mcp_router: axum::Router,
 }
 
 impl App {
@@ -104,12 +127,28 @@ impl App {
         let bypass = Arc::new(AtomicBool::new(config.permissions.bypass_default));
         let bypass_for_brain = bypass.clone();
 
+        let mcp_ref = McpServerRef {
+            name: MCP_SERVER_NAME.to_string(),
+            url: config.mcp.url(),
+            token: config.mcp.token.clone(),
+        };
+
+        let userdata = Arc::new(UserDataStore::new(store.pool().clone()));
+        let relay = Arc::new(ReplyRelay::new());
+        let tools = Tools::new(
+            userdata,
+            config.enabled_agents().keys().map(|s| s.to_string()).collect(),
+            config.scheduler.timezone.clone(),
+            relay.clone(),
+        );
+        let mcp_router = telebrain::mcp::server::build_router(tools, relay, &config.mcp.token);
+
         let brain = Arc::new(Brain::new(BrainOptions {
             backend: brain_backend,
             chat: chat.clone(),
             store: store.clone(),
             config: config.brain.clone(),
-            mcp: None,
+            mcp: Some(mcp_ref.clone()),
             notion_mcp: None,
             workdir,
             agent_catalog: config.agents.clone(),
@@ -124,20 +163,24 @@ impl App {
             store: store.clone(),
             chat: chat.clone(),
             config: config.scheduler.clone(),
-            mcp: McpServerRef {
-                name: "telebrain".to_string(),
-                url: config.mcp.url(),
-                token: config.mcp.token.clone(),
-            },
+            mcp: mcp_ref,
             backends: backends.clone(),
             agents: config.agents.clone(),
             self_repo,
         }));
 
-        Ok(Self { config, chat, store, brain, scheduler, bypass, backends })
+        Ok(Self { config, chat, store, brain, scheduler, bypass, backends, mcp_router })
     }
 
     async fn run(&self) -> anyhow::Result<()> {
+        let mcp_handle = tokio::spawn(telebrain::mcp::server::serve(
+            self.mcp_router.clone(),
+            self.config.mcp.host.clone(),
+            self.config.mcp.port,
+        ));
+        wait_for_mcp_port(&self.config.mcp.host, self.config.mcp.port).await?;
+        tracing::info!(url = %self.config.mcp.url(), "MCP server 就緒");
+
         self.chat.start().await?;
         let group_id = self.config.chat.group_id.to_string();
         self.chat.preflight(&group_id).await?;
@@ -179,6 +222,7 @@ impl App {
 
         dispatcher.abort();
         scheduler_handle.abort();
+        mcp_handle.abort();
         Ok(())
     }
 

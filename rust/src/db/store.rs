@@ -347,7 +347,7 @@ pub struct ScheduleRow {
     pub agent_model: Option<String>,
 }
 
-fn schedule_from_row(row: sqlx::sqlite::SqliteRow) -> ScheduleRow {
+pub(crate) fn schedule_from_row(row: sqlx::sqlite::SqliteRow) -> ScheduleRow {
     ScheduleRow {
         id: row.get("id"),
         title: row.get("title"),

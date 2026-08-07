@@ -1,0 +1,802 @@
+//! 內建工具的實際邏輯。跟 MCP 的註冊（`server.rs`）分開，測試不用起 HTTP server。
+//!
+//! 對應 Python 版 `mcp/tools.py`。每個 `#[tool(description = "...")]` 的說明
+//! 是送給模型看的，不是寫給人看的文件。回傳一律是精簡文字——這些工具從不
+//! 拋錯，失敗直接把錯誤文字放進回傳值，跟 Python 版行為一致。
+
+use rmcp::handler::server::router::tool::ToolRouter;
+use rmcp::handler::server::wrapper::Parameters;
+use rmcp::model::{ServerCapabilities, ServerInfo};
+use rmcp::{tool, tool_handler, tool_router, ServerHandler};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use std::sync::Arc;
+
+use crate::db::userdata::{ScheduleUpdate, UserDataStore};
+use crate::projects::resolve_path;
+use crate::schedules::{next_after, BadSchedule};
+
+use super::relay::{ReplyRelay, ALLOWED_FORMATS};
+
+pub const MCP_SERVER_NAME: &str = "telebrain";
+
+/// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
+///
+/// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
+pub const TOOL_NAMES: [&str; 12] = [
+    "mytodo_add",
+    "mytodo_list",
+    "mytodo_complete",
+    "mytodo_cancel",
+    "schedule_add",
+    "schedule_list",
+    "schedule_get",
+    "schedule_edit",
+    "schedule_remove",
+    "project_list",
+    "project_propose",
+    "send_message",
+];
+
+pub fn qualified_name(tool: &str) -> String {
+    format!("mcp__{MCP_SERVER_NAME}__{tool}")
+}
+
+/// 大腦權限白名單用的 MCP tool title 集合。
+///
+/// Claude Code：`mcp__<server>__<tool>`
+/// Cursor：`<server>-<tool>: <tool>`（spike 實測）
+/// Kiro：`Running: @<server>/<tool>`（spike 實測；亦含 `@<server>/<tool>`、bare `<tool>`）
+pub fn permission_titles(server: &str, tool: &str) -> Vec<String> {
+    vec![
+        format!("mcp__{server}__{tool}"),
+        format!("{server}-{tool}: {tool}"),
+        format!("{server}-{tool}"),
+        format!("Running: @{server}/{tool}"),
+        format!("@{server}/{tool}"),
+        tool.to_string(),
+    ]
+}
+
+const TODO_STATUSES: [&str; 3] = ["open", "done", "cancelled"];
+const SCHEDULE_KINDS: [&str; 2] = ["static", "agent"];
+const SCHEDULE_SPHERES: [&str; 2] = ["personal", "work"];
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SendMessageRequest {
+    /// 目標 chat；原樣帶入使用者訊息前綴裡的 chat_id。
+    pub chat_id: String,
+    /// 回覆內容。
+    pub text: String,
+    /// 目標 topic；一般對話省略或傳 null。
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    /// 'plain'（預設）、'markdown' 或 'html'。每輪都要重新指定。
+    #[serde(default)]
+    pub format: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MytodoAddRequest {
+    /// 待辦內容。
+    pub content: String,
+    /// 期限，格式 'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM'。可省略。
+    #[serde(default)]
+    pub due_at: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MytodoListRequest {
+    /// 'open'（預設）、'done'、'cancelled'，或 'all' 列全部。
+    #[serde(default)]
+    pub status: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MytodoIdRequest {
+    /// mytodo_list 裡看到的編號。
+    pub todo_id: i64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ScheduleAddRequest {
+    pub title: String,
+    /// 'static'（原封不動送出 prompt）或 'agent'（把 prompt 當指令丟給 agent）。
+    pub kind: String,
+    pub prompt: String,
+    /// is_recurring=true 時為 cron 運算式（如 '0 9 * * *'）；false 時為本地時間如 '2026-08-03 09:00'。
+    pub cron: String,
+    pub is_recurring: bool,
+    /// 'personal' 或 'work'。
+    pub sphere: String,
+    /// 排程觸發時要回報到哪個 chat；原樣帶入前綴裡的 chat_id，不要自己編。
+    pub chat_id: String,
+    /// kind='agent' 時可選；static 時不可填。
+    #[serde(default)]
+    pub project: Option<String>,
+    /// kind='agent' 時必填；static 時不可填。
+    #[serde(default)]
+    pub agent_type: Option<String>,
+    /// 可選，覆蓋該 agent 的預設 model；static 時不可填。
+    #[serde(default)]
+    pub agent_model: Option<String>,
+    /// 結果送到哪個 topic；預設原樣帶入前綴裡的 thread。
+    #[serde(default)]
+    pub message_thread_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ScheduleIdRequest {
+    /// schedule_list 裡看到的編號。
+    pub schedule_id: i64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ScheduleEditRequest {
+    pub schedule_id: i64,
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub prompt: Option<String>,
+    #[serde(default)]
+    pub cron: Option<String>,
+    #[serde(default)]
+    pub is_recurring: Option<bool>,
+    #[serde(default)]
+    pub sphere: Option<String>,
+    #[serde(default)]
+    pub chat_id: Option<String>,
+    /// 傳空字串清掉目前綁定的專案；省略代表不變。
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub agent_type: Option<String>,
+    #[serde(default)]
+    pub agent_model: Option<String>,
+    /// 傳空字串清掉（改送主對話）；省略代表不變。
+    #[serde(default)]
+    pub message_thread_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct ProjectProposeRequest {
+    /// 之後在對話裡叫它的名字。
+    pub name: String,
+    /// 專案目錄的路徑，要是這台機器上實際存在的目錄。
+    pub path: String,
+    /// 為什麼要加，會原樣顯示給使用者看。
+    pub reason: String,
+    #[serde(default)]
+    pub description: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct Tools {
+    store: Arc<UserDataStore>,
+    agents: Vec<String>,
+    timezone: String,
+    relay: Arc<ReplyRelay>,
+    tool_router: ToolRouter<Self>,
+}
+
+#[tool_router]
+impl Tools {
+    pub fn new(store: Arc<UserDataStore>, agents: Vec<String>, timezone: String, relay: Arc<ReplyRelay>) -> Self {
+        Self { store, agents, timezone, relay, tool_router: Self::tool_router() }
+    }
+
+    /// 送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。
+    #[tool(description = "送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。")]
+    async fn send_message(&self, Parameters(req): Parameters<SendMessageRequest>) -> String {
+        let chat_id = req.chat_id.trim();
+        if chat_id.is_empty() {
+            return "錯誤：chat_id 不能是空的。".to_string();
+        }
+        let format = req.format.as_deref().unwrap_or("plain");
+        if !ALLOWED_FORMATS.contains(&format) {
+            return format!("錯誤：format 只能是 {ALLOWED_FORMATS:?}，收到 {format:?}。");
+        }
+        self.relay.put(chat_id, req.thread_id.as_deref(), &req.text, format);
+        "已排入回覆。".to_string()
+    }
+
+    #[tool(description = "新增一件待辦。只是記下來，不會自動提醒。要在特定時間收到通知或觸發工作，另外用 schedule_add。")]
+    async fn mytodo_add(&self, Parameters(req): Parameters<MytodoAddRequest>) -> String {
+        let content = req.content.trim();
+        if content.is_empty() {
+            return "錯誤：待辦內容不能是空的。".to_string();
+        }
+        match self.store.add_todo(content, req.due_at.as_deref().filter(|s| !s.is_empty())).await {
+            Ok(id) => format!("已新增待辦 #{id}：{content}"),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(description = "列出待辦。")]
+    async fn mytodo_list(&self, Parameters(req): Parameters<MytodoListRequest>) -> String {
+        let status = req.status.as_deref().unwrap_or("open");
+        if status != "all" && !TODO_STATUSES.contains(&status) {
+            return format!("錯誤：status 只能是 {TODO_STATUSES:?} 或 'all'。");
+        }
+        let filter = if status == "all" { None } else { Some(status) };
+        match self.store.list_todos(filter, 50).await {
+            Ok(rows) if rows.is_empty() => "沒有符合的待辦。".to_string(),
+            Ok(rows) => rows
+                .iter()
+                .map(|r| {
+                    let due = r.due_at.as_deref().map(|d| format!(" (期限 {d})")).unwrap_or_default();
+                    format!("#{} [{}] {}{due}", r.id, r.status, r.content)
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(description = "把待辦標記成完成。")]
+    async fn mytodo_complete(&self, Parameters(req): Parameters<MytodoIdRequest>) -> String {
+        self.set_todo(req.todo_id, "done", "完成").await
+    }
+
+    #[tool(description = "取消待辦（不做了，跟完成不一樣）。")]
+    async fn mytodo_cancel(&self, Parameters(req): Parameters<MytodoIdRequest>) -> String {
+        self.set_todo(req.todo_id, "cancelled", "取消").await
+    }
+
+    #[tool(description = "建立一個排程。排程觸發時沒有人在線上可以回答權限徵詢，需要人決定的動作會直接被拒絕。要做有風險的事就當場派工。")]
+    async fn schedule_add(&self, Parameters(req): Parameters<ScheduleAddRequest>) -> String {
+        let title = req.title.trim();
+        let prompt = req.prompt.trim();
+        let cron = req.cron.trim();
+        let chat_id = req.chat_id.trim();
+        if chat_id.is_empty() {
+            return "錯誤：chat_id 不能是空的。".to_string();
+        }
+        if title.is_empty() {
+            return "錯誤：title 不能是空的。".to_string();
+        }
+        if prompt.is_empty() {
+            return "錯誤：prompt 不能是空的。".to_string();
+        }
+        if cron.is_empty() {
+            return "錯誤：cron 不能是空的。".to_string();
+        }
+        if !SCHEDULE_KINDS.contains(&req.kind.as_str()) {
+            return format!("錯誤：kind 只能是 {SCHEDULE_KINDS:?}。");
+        }
+        if !SCHEDULE_SPHERES.contains(&req.sphere.as_str()) {
+            return format!("錯誤：sphere 只能是 {SCHEDULE_SPHERES:?}。");
+        }
+
+        let (agent_type, agent_model, project_id) = if req.kind == "static" {
+            if req.agent_type.is_some() || req.agent_model.is_some() || req.project.is_some() {
+                return "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。".to_string();
+            }
+            (None, None, None)
+        } else {
+            let Some(agent_type) = req.agent_type.as_deref().filter(|s| !s.is_empty()) else {
+                return "錯誤：kind=agent 時必須指定 agent_type。".to_string();
+            };
+            if let Some(err) = self.check_agent(Some(agent_type)) {
+                return err;
+            }
+            let project_id = match &req.project {
+                None => None,
+                Some(name) => match self.resolve_project(name).await {
+                    Ok(p) => Some(p.id),
+                    Err(msg) => return msg,
+                },
+            };
+            (Some(agent_type.to_string()), req.agent_model.clone(), project_id)
+        };
+
+        let first = match next_after(req.is_recurring, cron, &self.timezone, chrono::Utc::now()) {
+            Ok(v) => v,
+            Err(BadSchedule(msg)) => return format!("錯誤：{msg}"),
+        };
+        let Some(first) = first else {
+            return format!("錯誤：{cron:?} 已經過去了，排這個時間永遠不會觸發。");
+        };
+
+        let id = match self
+            .store
+            .add_schedule(
+                title,
+                &req.kind,
+                prompt,
+                cron,
+                req.is_recurring,
+                &first,
+                chat_id,
+                req.message_thread_id.as_deref(),
+                &req.sphere,
+                project_id,
+                agent_type.as_deref(),
+                agent_model.as_deref(),
+            )
+            .await
+        {
+            Ok(id) => id,
+            Err(err) => return format!("錯誤：{err}"),
+        };
+        match self.store.get_schedule(id).await {
+            Ok(Some(row)) => format!("已建立排程 #{id}。\n{}", schedule_line(&row, false)),
+            _ => format!("已建立排程 #{id}。"),
+        }
+    }
+
+    #[tool(description = "列出所有排程，含下次觸發時間（UTC）。")]
+    async fn schedule_list(&self) -> String {
+        match self.store.list_schedules(50).await {
+            Ok(rows) if rows.is_empty() => "目前沒有排程。".to_string(),
+            Ok(rows) => rows.iter().map(|r| schedule_line(r, true)).collect::<Vec<_>>().join("\n"),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(description = "查一筆排程的完整內容，含 schedule_list 會截斷掉的完整 prompt。")]
+    async fn schedule_get(&self, Parameters(req): Parameters<ScheduleIdRequest>) -> String {
+        match self.store.get_schedule(req.schedule_id).await {
+            Ok(Some(row)) => schedule_line(&row, false),
+            Ok(None) => format!("錯誤：找不到排程 #{}。", req.schedule_id),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(description = "修改一個既有排程。只有帶值的參數會被改動，省略的維持原樣。改完會回報完整的排程內容。")]
+    async fn schedule_edit(&self, Parameters(req): Parameters<ScheduleEditRequest>) -> String {
+        let row = match self.store.get_schedule(req.schedule_id).await {
+            Ok(Some(row)) => row,
+            Ok(None) => return format!("錯誤：找不到排程 #{}。", req.schedule_id),
+            Err(err) => return format!("錯誤：{err}"),
+        };
+        if row.status != "active" {
+            return format!("錯誤：排程 #{} 已經是 {}，不能編輯。", req.schedule_id, row.status);
+        }
+
+        let mut update = ScheduleUpdate::default();
+
+        if let Some(title) = &req.title {
+            let title = title.trim();
+            if title.is_empty() {
+                return "錯誤：title 不能是空的。".to_string();
+            }
+            update.title = Some(title.to_string());
+        }
+        if let Some(prompt) = &req.prompt {
+            let prompt = prompt.trim();
+            if prompt.is_empty() {
+                return "錯誤：prompt 不能是空的。".to_string();
+            }
+            update.prompt = Some(prompt.to_string());
+        }
+        if let Some(sphere) = &req.sphere {
+            if !SCHEDULE_SPHERES.contains(&sphere.as_str()) {
+                return format!("錯誤：sphere 只能是 {SCHEDULE_SPHERES:?}。");
+            }
+            update.sphere = Some(sphere.clone());
+        }
+        if let Some(chat_id) = &req.chat_id {
+            let chat_id = chat_id.trim();
+            if chat_id.is_empty() {
+                return "錯誤：chat_id 不能是空的。".to_string();
+            }
+            update.chat_id = Some(chat_id.to_string());
+        }
+        if let Some(mtid) = &req.message_thread_id {
+            update.message_thread_id = Some(if mtid.is_empty() { None } else { Some(mtid.clone()) });
+        }
+
+        let eff_kind = req.kind.clone().unwrap_or_else(|| row.kind.clone());
+        if !SCHEDULE_KINDS.contains(&eff_kind.as_str()) {
+            return format!("錯誤：kind 只能是 {SCHEDULE_KINDS:?}。");
+        }
+
+        if eff_kind == "static" {
+            let has_agent_bits = req.agent_type.as_deref().is_some_and(|s| !s.is_empty())
+                || req.agent_model.as_deref().is_some_and(|s| !s.is_empty())
+                || req.project.as_deref().is_some_and(|s| !s.is_empty());
+            if has_agent_bits {
+                return "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。".to_string();
+            }
+            if req.kind.is_some() {
+                update.kind = req.kind.clone();
+                update.agent_type = Some(None);
+                update.agent_model = Some(None);
+                update.project_id = Some(None);
+            }
+        } else {
+            let eff_agent_type = req.agent_type.clone().or_else(|| row.agent_type.clone());
+            if eff_agent_type.as_deref().unwrap_or("").is_empty() {
+                return "錯誤：kind=agent 時必須指定 agent_type。".to_string();
+            }
+            if let Some(agent_type) = &req.agent_type {
+                if let Some(err) = self.check_agent(Some(agent_type)) {
+                    return err;
+                }
+                update.agent_type = Some(Some(agent_type.clone()));
+            }
+            if let Some(agent_model) = &req.agent_model {
+                update.agent_model = Some(if agent_model.is_empty() { None } else { Some(agent_model.clone()) });
+            }
+            if let Some(project) = &req.project {
+                if project.is_empty() {
+                    update.project_id = Some(None);
+                } else {
+                    match self.resolve_project(project).await {
+                        Ok(p) => update.project_id = Some(Some(p.id)),
+                        Err(msg) => return msg,
+                    }
+                }
+            }
+            if req.kind.is_some() {
+                update.kind = req.kind.clone();
+            }
+        }
+
+        if req.cron.is_some() || req.is_recurring.is_some() {
+            let eff_cron = req.cron.clone().unwrap_or_else(|| row.cron.clone());
+            let eff_cron = eff_cron.trim().to_string();
+            let eff_is_recurring = req.is_recurring.unwrap_or(row.is_recurring);
+            if eff_cron.is_empty() {
+                return "錯誤：cron 不能是空的。".to_string();
+            }
+            let next = match next_after(eff_is_recurring, &eff_cron, &self.timezone, chrono::Utc::now()) {
+                Ok(v) => v,
+                Err(BadSchedule(msg)) => return format!("錯誤：{msg}"),
+            };
+            let Some(next) = next else {
+                return format!("錯誤：{eff_cron:?} 已經過去了，排這個時間永遠不會觸發。");
+            };
+            update.cron = Some(eff_cron);
+            update.is_recurring = Some(eff_is_recurring);
+            update.next_run = Some(next);
+        }
+
+        match self.store.update_schedule(req.schedule_id, &update).await {
+            Ok(false) => "沒有帶任何要改的欄位。".to_string(),
+            Ok(true) => match self.store.get_schedule(req.schedule_id).await {
+                Ok(Some(updated)) => format!("排程 #{} 已更新。\n{}", req.schedule_id, schedule_line(&updated, false)),
+                _ => format!("排程 #{} 已更新。", req.schedule_id),
+            },
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(description = "取消一個排程（標成 done，不再觸發）。")]
+    async fn schedule_remove(&self, Parameters(req): Parameters<ScheduleIdRequest>) -> String {
+        match self.store.cancel_schedule(req.schedule_id).await {
+            Ok(true) => format!("排程 #{} 已取消。", req.schedule_id),
+            Ok(false) => format!("錯誤：找不到可取消的排程 #{}。", req.schedule_id),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(description = "列出可以派工的專案。只有列在這裡的專案 agent 碰得到。要加新專案用 project_propose。")]
+    async fn project_list(&self) -> String {
+        match self.store.list_projects().await {
+            Ok(rows) if rows.is_empty() => {
+                "還沒有註冊任何專案，所以現在沒辦法派工。可以用 project_propose 提議一個。".to_string()
+            }
+            Ok(rows) => rows
+                .iter()
+                .map(|r| {
+                    let mode = if r.writable { "可寫" } else { "唯讀" };
+                    format!("{} [{mode}] {}", r.name, r.description).trim_end().to_string()
+                })
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(description = "提議註冊一個新專案，等使用者在聊天軟體上按確認。只能註冊成唯讀；不會直接生效。")]
+    async fn project_propose(&self, Parameters(req): Parameters<ProjectProposeRequest>) -> String {
+        let name = req.name.trim();
+        if name.is_empty() {
+            return "錯誤：name 不能是空的。".to_string();
+        }
+        let reason = req.reason.trim();
+        if reason.is_empty() {
+            return "錯誤：要說明為什麼要加這個專案，使用者才知道自己在同意什麼。".to_string();
+        }
+
+        match self.store.find_project(name).await {
+            Ok(Some(_)) => return format!("錯誤：已經有一個註冊過的專案叫 {name:?} 了。"),
+            Ok(None) => {}
+            Err(err) => return format!("錯誤：{err}"),
+        }
+        match self.store.has_pending_proposal(name).await {
+            Ok(true) => return format!("{name:?} 已經有一則待確認的提議了，等使用者回覆。"),
+            Ok(false) => {}
+            Err(err) => return format!("錯誤：{err}"),
+        }
+
+        let resolved = match resolve_path(&req.path) {
+            Ok(p) => p,
+            Err(err) => return format!("錯誤：{err}"),
+        };
+
+        let description = req.description.as_deref().unwrap_or("");
+        match self.store.add_proposal(name, &resolved, description, reason).await {
+            Ok(id) => format!("已送出提議 #{id}：{name} → {resolved}（唯讀）。使用者確認之前不能派工到這個專案。"),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    // ------------------------------------------------------------------
+
+    async fn set_todo(&self, todo_id: i64, status: &str, label: &str) -> String {
+        match self.store.set_todo_status(todo_id, status).await {
+            Ok(true) => format!("待辦 #{todo_id} 已{label}。"),
+            Ok(false) => match self.store.todo_exists(todo_id).await {
+                Ok(true) => format!("待辦 #{todo_id} 本來就是這個狀態，沒有改動。"),
+                _ => format!("錯誤：找不到待辦 #{todo_id}。"),
+            },
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    async fn resolve_project(&self, name: &str) -> Result<crate::db::userdata::ProjectRef, String> {
+        if name.is_empty() {
+            return Err("錯誤：要指定 project。先用 project_list 看有哪些。".to_string());
+        }
+        match self.store.find_project(name).await {
+            Ok(Some(row)) => Ok(row),
+            Ok(None) => {
+                let available: Vec<String> =
+                    self.store.list_projects().await.unwrap_or_default().into_iter().map(|r| r.name).collect();
+                let shown = if available.is_empty() { "（一個都沒有）".to_string() } else { format!("{available:?}") };
+                Err(format!("錯誤：沒有註冊過的專案叫 {name:?}。有的是：{shown}"))
+            }
+            Err(err) => Err(format!("錯誤：{err}")),
+        }
+    }
+
+    fn check_agent(&self, agent: Option<&str>) -> Option<String> {
+        match agent {
+            None => None,
+            Some(a) if self.agents.iter().any(|x| x == a) => None,
+            Some(a) => Some(format!("錯誤：沒有 {a:?} 這個 agent。可用的是：{:?}", self.agents)),
+        }
+    }
+}
+
+#[tool_handler(router = self.tool_router)]
+impl ServerHandler for Tools {
+    fn get_info(&self) -> ServerInfo {
+        ServerInfo::new(ServerCapabilities::builder().enable_tools().build())
+    }
+}
+
+const SCHEDULE_PROMPT_LIST_LIMIT: usize = 60;
+
+fn schedule_line(row: &crate::db::store::ScheduleRow, truncate: bool) -> String {
+    let state = if row.status == "active" { String::new() } else { format!(" [{}]", row.status) };
+    let next = row.next_run.as_deref().unwrap_or("未排定");
+    let recur = if row.is_recurring { "cron" } else { "once" };
+    let mut dest = format!("chat={}", row.chat_id);
+    if let Some(mtid) = &row.message_thread_id {
+        if !mtid.is_empty() {
+            dest.push_str(&format!(" thread={mtid}"));
+        }
+    }
+    let mut agent_bits = String::new();
+    if row.kind == "agent" {
+        agent_bits = format!(" agent={}", row.agent_type.as_deref().unwrap_or(""));
+        if let Some(model) = &row.agent_model {
+            agent_bits.push_str(&format!(" model={model}"));
+        }
+        if let Some(pid) = row.project_id {
+            agent_bits.push_str(&format!(" project_id={pid}"));
+        }
+    }
+    let mut prompt = row.prompt.clone();
+    if truncate && prompt.chars().count() > SCHEDULE_PROMPT_LIST_LIMIT {
+        prompt = prompt.chars().take(SCHEDULE_PROMPT_LIST_LIMIT).collect::<String>() + "…";
+    }
+    format!(
+        "#{}{state} [{}] {} {} ({recur}:{}) → 下次 {next} UTC · {dest}{agent_bits} · prompt={prompt}",
+        row.id, row.sphere, row.kind, row.title, row.cron
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::store::Store;
+
+    async fn tools() -> Tools {
+        let dir = std::env::temp_dir().join(format!("telebrain-tools-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::connect(dir.join("t.db")).await.unwrap();
+        let pool = store.pool().clone();
+        Tools::new(
+            Arc::new(UserDataStore::new(pool)),
+            vec!["claude-code".to_string()],
+            "Asia/Taipei".to_string(),
+            Arc::new(ReplyRelay::new()),
+        )
+    }
+
+    #[tokio::test]
+    async fn send_message_排入_relay() {
+        let t = tools().await;
+        let reply = t
+            .send_message(Parameters(SendMessageRequest {
+                chat_id: "c1".into(),
+                text: "hi".into(),
+                thread_id: None,
+                format: None,
+            }))
+            .await;
+        assert_eq!(reply, "已排入回覆。");
+        let popped = t.relay.pop("c1", None).unwrap();
+        assert_eq!(popped.text, "hi");
+        assert_eq!(popped.format, "plain");
+    }
+
+    #[tokio::test]
+    async fn send_message_不合法_format_回錯誤() {
+        let t = tools().await;
+        let reply = t
+            .send_message(Parameters(SendMessageRequest {
+                chat_id: "c1".into(),
+                text: "hi".into(),
+                thread_id: None,
+                format: Some("xml".into()),
+            }))
+            .await;
+        assert!(reply.contains("錯誤"));
+    }
+
+    #[tokio::test]
+    async fn mytodo_add_list_complete_流程() {
+        let t = tools().await;
+        let added = t.mytodo_add(Parameters(MytodoAddRequest { content: "買菜".into(), due_at: None })).await;
+        assert!(added.contains("已新增待辦"));
+        let listed = t.mytodo_list(Parameters(MytodoListRequest { status: None })).await;
+        assert!(listed.contains("買菜"));
+        let completed = t.mytodo_complete(Parameters(MytodoIdRequest { todo_id: 1 })).await;
+        assert!(completed.contains("已完成"));
+        let again = t.mytodo_complete(Parameters(MytodoIdRequest { todo_id: 1 })).await;
+        assert!(again.contains("沒有改動"));
+        let missing = t.mytodo_complete(Parameters(MytodoIdRequest { todo_id: 999 })).await;
+        assert!(missing.contains("找不到"));
+    }
+
+    #[tokio::test]
+    async fn schedule_add_get_edit_remove_流程() {
+        let t = tools().await;
+        let added = t
+            .schedule_add(Parameters(ScheduleAddRequest {
+                title: "提醒".into(),
+                kind: "static".into(),
+                prompt: "起床".into(),
+                cron: "0 9 * * *".into(),
+                is_recurring: true,
+                sphere: "personal".into(),
+                chat_id: "-100".into(),
+                project: None,
+                agent_type: None,
+                agent_model: None,
+                message_thread_id: None,
+            }))
+            .await;
+        assert!(added.contains("已建立排程 #1"));
+
+        let listed = t.schedule_list().await;
+        assert!(listed.contains("提醒"));
+
+        let got = t.schedule_get(Parameters(ScheduleIdRequest { schedule_id: 1 })).await;
+        assert!(got.contains("起床"));
+
+        let edited = t
+            .schedule_edit(Parameters(ScheduleEditRequest {
+                schedule_id: 1,
+                title: Some("新標題".into()),
+                kind: None,
+                prompt: None,
+                cron: None,
+                is_recurring: None,
+                sphere: None,
+                chat_id: None,
+                project: None,
+                agent_type: None,
+                agent_model: None,
+                message_thread_id: None,
+            }))
+            .await;
+        assert!(edited.contains("新標題"));
+
+        let removed = t.schedule_remove(Parameters(ScheduleIdRequest { schedule_id: 1 })).await;
+        assert!(removed.contains("已取消"));
+        let removed_again = t.schedule_remove(Parameters(ScheduleIdRequest { schedule_id: 1 })).await;
+        assert!(removed_again.contains("錯誤"));
+    }
+
+    #[tokio::test]
+    async fn schedule_add_agent_需要合法_agent_type() {
+        let t = tools().await;
+        let bad = t
+            .schedule_add(Parameters(ScheduleAddRequest {
+                title: "x".into(),
+                kind: "agent".into(),
+                prompt: "跑".into(),
+                cron: "0 9 * * *".into(),
+                is_recurring: true,
+                sphere: "work".into(),
+                chat_id: "-100".into(),
+                project: None,
+                agent_type: Some("nope".into()),
+                agent_model: None,
+                message_thread_id: None,
+            }))
+            .await;
+        assert!(bad.contains("沒有") && bad.contains("agent"));
+    }
+
+    #[tokio::test]
+    async fn schedule_add_已過期的_once_回錯誤() {
+        let t = tools().await;
+        let reply = t
+            .schedule_add(Parameters(ScheduleAddRequest {
+                title: "x".into(),
+                kind: "static".into(),
+                prompt: "y".into(),
+                cron: "2000-01-01 09:00".into(),
+                is_recurring: false,
+                sphere: "personal".into(),
+                chat_id: "-100".into(),
+                project: None,
+                agent_type: None,
+                agent_model: None,
+                message_thread_id: None,
+            }))
+            .await;
+        assert!(reply.contains("已經過去了"));
+    }
+
+    #[tokio::test]
+    async fn project_list_與_propose() {
+        let t = tools().await;
+        let empty = t.project_list().await;
+        assert!(empty.contains("還沒有註冊"));
+
+        let proposed = t
+            .project_propose(Parameters(ProjectProposeRequest {
+                name: "demo".into(),
+                path: std::env::temp_dir().to_string_lossy().to_string(),
+                reason: "測試".into(),
+                description: None,
+            }))
+            .await;
+        assert!(proposed.contains("已送出提議"));
+
+        let dup = t
+            .project_propose(Parameters(ProjectProposeRequest {
+                name: "demo".into(),
+                path: std::env::temp_dir().to_string_lossy().to_string(),
+                reason: "again".into(),
+                description: None,
+            }))
+            .await;
+        assert!(dup.contains("待確認的提議"));
+    }
+
+    #[test]
+    fn permission_titles_涵蓋各家_cli_的格式() {
+        let titles = permission_titles("telebrain", "send_message");
+        assert!(titles.contains(&"mcp__telebrain__send_message".to_string()));
+        assert!(titles.contains(&"telebrain-send_message: send_message".to_string()));
+        assert!(titles.contains(&"Running: @telebrain/send_message".to_string()));
+        assert!(titles.contains(&"send_message".to_string()));
+    }
+
+    #[test]
+    fn qualified_name_格式() {
+        assert_eq!(qualified_name("send_message"), "mcp__telebrain__send_message");
+    }
+}

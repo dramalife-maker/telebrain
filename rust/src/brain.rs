@@ -3,10 +3,10 @@
 //! 對應 Python 版 `brain.py`。cwd 指向空目錄；工具只有 MCP。thread_id=None
 //! 代表主對話。
 //!
-//! MCP 相關的兩塊行為留到 M6（`mcp/server.rs` 落地後）才能真的接上：
-//!   - `_allowed_titles`（MCP 工具名單白名單）目前固定是空集合。
-//!   - `_take_reply` 原本會先問 MCP relay 有沒有 `send_message` 進來，
-//!     這裡先一律用本輪串流文字；`mcp` 欄位保留給 M6 接 MCP server 用。
+//! `allowed_titles`（MCP 工具名單白名單）在 `mcp` 有值時，從
+//! `mcp::tools::TOOL_NAMES` + `permission_titles` 算出；`take_reply` 會先問
+//! MCP relay 有沒有 `send_message` 進來，沒有才退回本輪串流文字。notion_mcp
+//! 對應的外部 Notion MCP 整合仍未實作，固定 `None`。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -47,8 +47,11 @@ pub struct Brain {
     notion_mcp: Option<McpServerRef>,
     workdir: String,
     catalog: HashMap<String, AgentConfig>,
-    /// MCP 工具名單白名單；M6 前固定空集合（尚無 MCP server 可比對）。
+    /// MCP 工具名單白名單；`mcp` 為 `None` 時固定空集合。
     allowed_titles: Arc<HashSet<String>>,
+    /// `mcp` 的 `http://host:port`（不含 `/mcp`），供 `take_reply` 問 relay 用。
+    mcp_base: Option<String>,
+    mcp_token: Option<String>,
     bypass_source: BypassSource,
     registry: Arc<SessionRegistry>,
     agent_name: String,
@@ -76,6 +79,16 @@ impl Brain {
         backends
             .entry(opts.agent_name.clone())
             .or_insert_with(|| opts.backend.clone());
+        let (allowed_titles, mcp_base, mcp_token) = match &opts.mcp {
+            Some(mcp) => {
+                let mut titles = HashSet::new();
+                for name in crate::mcp::tools::TOOL_NAMES {
+                    titles.extend(crate::mcp::tools::permission_titles(&mcp.name, name));
+                }
+                (titles, Some(strip_mcp_suffix(&mcp.url)), Some(mcp.token.clone()))
+            }
+            None => (HashSet::new(), None, None),
+        };
         Self {
             backend: opts.backend,
             chat: opts.chat,
@@ -85,7 +98,9 @@ impl Brain {
             notion_mcp: opts.notion_mcp,
             workdir: opts.workdir,
             catalog: opts.agent_catalog,
-            allowed_titles: Arc::new(HashSet::new()),
+            allowed_titles: Arc::new(allowed_titles),
+            mcp_base,
+            mcp_token,
             bypass_source: opts.bypass_source,
             registry: opts.registry,
             agent_name: opts.agent_name,
@@ -176,7 +191,7 @@ impl Brain {
                     .as_ref()
                     .map(|v| v.concat())
                     .unwrap_or_default();
-                self.take_reply(&streamed)
+                self.take_reply(chat_id, thread_id, &streamed).await
             }
             Err(err) => {
                 tracing::error!(chat_id, ?thread_id, ?err, "session 這一輪出錯");
@@ -622,8 +637,20 @@ impl Brain {
         }
     }
 
-    /// 沒有 MCP relay 可問（M6 才接上），一律用本輪串流文字；再沒有才 fallback。
-    fn take_reply(&self, streamed: &str) -> (String, MessageFormat) {
+    /// 優先問 MCP relay 有沒有 `send_message` 進來；沒有（或沒接 MCP）才用
+    /// 本輪串流文字；再沒有才 fallback。
+    async fn take_reply(&self, chat_id: &str, thread_id: Option<&str>, streamed: &str) -> (String, MessageFormat) {
+        if let (Some(base), Some(token)) = (&self.mcp_base, &self.mcp_token) {
+            if let Ok(Some(relayed)) = crate::mcp::relay::fetch_relayed_reply(base, token, chat_id, thread_id).await {
+                let fmt = match relayed.format.as_str() {
+                    "markdown" => MessageFormat::Markdown,
+                    "html" => MessageFormat::Html,
+                    _ => MessageFormat::Plain,
+                };
+                let text = if relayed.text.is_empty() { NO_REPLY_FALLBACK.to_string() } else { relayed.text };
+                return (text, fmt);
+            }
+        }
         let text = streamed.trim();
         if !text.is_empty() {
             (text.to_string(), MessageFormat::Plain)
@@ -912,6 +939,12 @@ fn briefing(agents: &HashMap<String, AgentConfig>, notion_enabled: bool) -> Stri
     lines.join("\n")
 }
 
+/// 從 streamable HTTP URL（`http://host:port/mcp`）取出 origin，供
+/// `take_reply` 問 relay 用。對應 Python 版 `brain.mcp_base_url()`。
+fn strip_mcp_suffix(url: &str) -> String {
+    url.strip_suffix("/mcp").unwrap_or(url).to_string()
+}
+
 fn fit(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_string();
@@ -1013,5 +1046,11 @@ mod tests {
             is_group: false,
         };
         assert_eq!(tag(&msg), "[chat_id=c1 thread=42]\n");
+    }
+
+    #[test]
+    fn strip_mcp_suffix_去掉結尾的_mcp_路徑() {
+        assert_eq!(strip_mcp_suffix("http://127.0.0.1:8765/mcp"), "http://127.0.0.1:8765");
+        assert_eq!(strip_mcp_suffix("http://127.0.0.1:8765"), "http://127.0.0.1:8765");
     }
 }

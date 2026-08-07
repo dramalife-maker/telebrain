@@ -28,3 +28,8 @@ regex = "1"
 chrono = "0.4"
 chrono-tz = "0.10"
 croner = "3"
+rmcp = { version = "3.1.1", features = ["server", "macros", "transport-streamable-http-server"] }
+schemars = "1"
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+urlencoding = "2"
