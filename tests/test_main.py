@@ -312,17 +312,47 @@ class TestMentionGate:
             is_group=is_group,
         )
 
-    async def test_群組未_mention_時靜默丟棄(self, app):
-        await app._route(self.msg("嗨", mentioned=False))
+    async def test_已知_session_的_thread_未_mention_仍靜默丟棄(self, app):
+        """即使 thread 已有 known session，未 @ 仍不得送進大腦。"""
+        app._brain.known.add(("-100", "55"))
+        await app._route(self.msg("接著做", thread_id="55", mentioned=False))
         assert app._brain.handled == []
         assert app._chat.sent == []
 
-    async def test_群組有_mention_時照常交給大腦(self, app):
-        await app._route(self.msg("嗨", mentioned=True))
+    async def test_task_開的_topic_未_mention_同樣被擋(self, app):
+        """/task 開的 topic 與手動 thread 一視同仁都要 @。"""
+        app._brain.known.add(("-100", "tid-task"))
+        await app._route(
+            self.msg("繼續修 bug", thread_id="tid-task", mentioned=False)
+        )
+        assert app._brain.handled == []
+        assert app._chat.sent == []
+
+    async def test_有_mention_仍送進既有_session(self, app):
+        app._brain.known.add(("-100", "55"))
+        await app._route(self.msg("接著做", thread_id="55", mentioned=True))
+        assert app._brain.handled == ["接著做"]
+
+    async def test_該_chat_設成_false_時不需要_mention(self, app):
+        app._config.chat.allowed[-100].require_mention = False
+        app._brain.known.add(("-100", "55"))
+        await app._route(self.msg("嗨", mentioned=False))
         assert app._brain.handled == ["嗨"]
+        await app._route(
+            self.msg("topic 也行", thread_id="55", mentioned=False)
+        )
+        assert app._brain.handled == ["嗨", "topic 也行"]
 
     async def test_指令不受影響(self, app):
         await app._route(self.msg("/bypass", mentioned=False))
+        assert app._brain.handled == []
+        assert any("用法" in t for t in app._chat.sent)
+
+    async def test_已知_session_上的指令也不受_mention_影響(self, app):
+        app._brain.known.add(("-100", "55"))
+        await app._route(
+            self.msg("/bypass", thread_id="55", mentioned=False)
+        )
         assert app._brain.handled == []
         assert any("用法" in t for t in app._chat.sent)
 
@@ -332,15 +362,13 @@ class TestMentionGate:
         )
         assert app._brain.handled == ["嗨"]
 
-    async def test_任務_topic_接續不受影響(self, app):
-        """已知 session 的 topic 接續不需 mention。"""
-        app._brain.known.add(("-100", "55"))
-        await app._route(self.msg("接著做", thread_id="55", mentioned=False))
-        assert app._brain.handled == ["接著做"]
-
-    async def test_該_chat_設成_false_時不需要_mention(self, app):
-        app._config.chat.allowed[-100].require_mention = False
+    async def test_群組未_mention_時靜默丟棄(self, app):
         await app._route(self.msg("嗨", mentioned=False))
+        assert app._brain.handled == []
+        assert app._chat.sent == []
+
+    async def test_群組有_mention_時照常交給大腦(self, app):
+        await app._route(self.msg("嗨", mentioned=True))
         assert app._brain.handled == ["嗨"]
 
     async def test_不同群組各自獨立(self, app):

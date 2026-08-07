@@ -302,6 +302,71 @@ class TestAgent:
         assert servers[0].url == TELEBRAIN_MCP.url
         assert servers[0].token == TELEBRAIN_MCP.token
 
+    async def test_排程放行_telebrain_與_user_scope_MCP(self, scheduler, store, backend):
+        """hybrid：即使專案唯讀，telebrain／user-scope MCP（kind=other）仍 ALLOW。"""
+        from telebrain.agents.base import PermissionAsk
+
+        store._con.execute("UPDATE projects SET writable = 0 WHERE id = 1")
+        add_schedule(
+            store,
+            kind="agent",
+            prompt="晨報",
+            agent_type="claude-code",
+            project_id=1,
+        )
+        await scheduler.tick(now=at("2026-08-02 01:00"))
+        gate = backend.opens[0]["on_permission"]
+
+        assert await gate(
+            PermissionAsk(kind="other", title="mcp__telebrain__mytodo_list")
+        ) is True
+        assert await gate(
+            PermissionAsk(kind="other", title="mytodo_list")
+        ) is True
+        assert await gate(
+            PermissionAsk(kind="other", title="mcp__notion-reporter__list_projects")
+        ) is True
+        assert await gate(
+            PermissionAsk(kind="other", title="query_tasks_by_status")
+        ) is True
+
+    async def test_無專案排程也放行_MCP(self, scheduler, store, backend):
+        from telebrain.agents.base import PermissionAsk
+
+        add_schedule(
+            store,
+            kind="agent",
+            prompt="晨報",
+            agent_type="claude-code",
+            project_id=None,
+        )
+        await scheduler.tick(now=at("2026-08-02 01:00"))
+        gate = backend.opens[0]["on_permission"]
+        assert await gate(
+            PermissionAsk(kind="other", title="mcp__telebrain__mytodo_list")
+        ) is True
+
+    async def test_排程對唯讀專案仍拒_shell_寫入(self, scheduler, store, backend):
+        from telebrain.agents.base import PermissionAsk
+
+        store._con.execute("UPDATE projects SET writable = 0 WHERE id = 1")
+        add_schedule(
+            store,
+            kind="agent",
+            prompt="晨報",
+            agent_type="claude-code",
+            project_id=1,
+        )
+        await scheduler.tick(now=at("2026-08-02 01:00"))
+        gate = backend.opens[0]["on_permission"]
+
+        assert await gate(
+            PermissionAsk(kind="execute", title="Bash", command="rm -rf /")
+        ) is False
+        assert await gate(
+            PermissionAsk(kind="edit", title="Edit", command="foo.py")
+        ) is False
+
     async def test_static_不開_session(self, scheduler, store, backend, chat):
         add_schedule(store, kind="static", prompt="早安")
         await scheduler.tick(now=at("2026-08-02 01:00"))

@@ -1,0 +1,3 @@
+## 1. `__main__.py`：mention 檢查移到 thread 分派之前
+
+- [x] 1.1 調整 `_route()` 的檢查順序：指令判斷（含 admin 檢查）之後，先做 `require_mention` 檢查（`msg.is_group` 且未 mention 且 `require_mention_for(chat_id)` 為真就靜默丟棄、`return`），再進入「有 `thread_id` 就呼叫 `_route_in_thread`、否則呼叫 `_brain.handle()`」的既有分派；`_route_in_thread()` 內部的 busy 檢查與轉送邏輯不變；對應 Requirement "require_mention applies uniformly regardless of whether the thread already has a known session"。驗證：新測試涵蓋「thread 已有 known session 但未 mention → 靜默丟棄、`Brain.handle()` 未被呼叫」「`/task` 開的 topic 裡未 mention → 同樣被擋」「有 mention 的訊息仍正常送進既有 session」「`require_mention=false` 時行為不變」「指令訊息不受 mention 規則影響」五種情境。

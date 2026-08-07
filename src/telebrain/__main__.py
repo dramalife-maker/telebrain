@@ -317,10 +317,6 @@ class App:
             )
             return
 
-        if msg.thread_id:
-            if await self._route_in_thread(msg):
-                return
-
         if (
             msg.is_group
             and not msg.mentioned
@@ -328,6 +324,10 @@ class App:
         ):
             log.debug("靜默丟棄未 @ 機器人的群組訊息 chat=%s", msg.conversation_id)
             return
+
+        if msg.thread_id:
+            if await self._route_in_thread(msg):
+                return
 
         await self._brain.handle(msg)
 

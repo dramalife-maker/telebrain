@@ -29,6 +29,7 @@ from .agents.base import (
 from .chat.base import ChatAdapter
 from .config import AgentConfig, SchedulerConfig
 from .db.store import Store
+from .mcp.tools import MCP_SERVER_NAME, TOOL_NAMES, permission_titles
 from .permissions import Action, Context, Decision, Trigger, decide
 from .schedules import SQLITE_FORMAT, BadSchedule, next_after, parse_sqlite
 
@@ -44,6 +45,16 @@ _ACTION_BY_KIND = {
     "delete": Action.WRITE,
     "move": Action.WRITE,
 }
+
+
+def _telebrain_mcp_titles() -> frozenset[str]:
+    titles: set[str] = set()
+    for name in TOOL_NAMES:
+        titles.update(permission_titles(MCP_SERVER_NAME, name))
+    return frozenset(titles)
+
+
+_TELEBRAIN_MCP_TITLES = _telebrain_mcp_titles()
 
 
 class Scheduler:
@@ -165,6 +176,11 @@ class Scheduler:
                 transcript.append(event.text)
 
         async def on_permission(ask: PermissionAsk) -> bool:
+            # hybrid：telebrain MCP（注入白名單）+ user-scope MCP（kind=other）
+            # 一律放行；檔案／shell 仍走 decide（排程固定 bypass）。
+            if ask.title in _TELEBRAIN_MCP_TITLES or ask.kind == "other":
+                log.info("排程 MCP 放行：%s", ask.title)
+                return True
             action = _ACTION_BY_KIND.get(ask.kind.lower(), Action.WRITE)
             decision = decide(
                 Context(

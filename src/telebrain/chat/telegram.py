@@ -41,6 +41,21 @@ def is_mentioned(mentions: Sequence[str], bot_username: str | None) -> bool:
     return any(m.lower() == target for m in mentions)
 
 
+def strip_leading_mention(text: str, bot_username: str | None) -> str:
+    """去掉開頭的 @BotName（含其後空白），讓後面接的 /指令能被 looks_like_command 認出。
+
+    使用者常見輸入順序是「@BotName /task ...」；不剝除的話整則文字被當成
+    一般對話（開頭不是 `/`），指令永遠解析不到。
+    """
+    if not bot_username:
+        return text
+    stripped = text.lstrip()
+    prefix = f"@{bot_username}"
+    if stripped[: len(prefix)].lower() == prefix.lower():
+        return stripped[len(prefix):].lstrip()
+    return text
+
+
 def incoming_thread_id(message_thread_id: int | None) -> str | None:
     """Telegram message_thread_id → sessions key。
 
@@ -205,12 +220,13 @@ class TelegramAdapter:
             (msg.text or "")[:80],
         )
         mentions = list(msg.parse_entities(["mention"]).values())
+        text = strip_leading_mention(msg.text or "", self._bot_username)
         await self._inbox.put(
             IncomingMessage(
                 conversation_id=str(chat.id),
                 message_id=str(msg.message_id),
                 sender_id=str(msg.from_user.id) if msg.from_user else "",
-                text=msg.text or "",
+                text=text,
                 thread_id=thread_id,
                 reply_to_message_id=(
                     str(msg.reply_to_message.message_id) if msg.reply_to_message else None
