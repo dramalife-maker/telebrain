@@ -27,6 +27,17 @@ use crate::sessions::{SessionRegistry, SessionSlot};
 
 const NO_REPLY_FALLBACK: &str = "（沒有回應）";
 
+/// 關閉前摘要指示；模型應只回純文字、不呼叫工具。
+const SUMMARY_PROMPT: &str = "\
+[telebrain-session-summary]\n\
+請用簡短繁體中文寫出目前對話的延續摘要，只保留進行中的約定、偏好與未完成事項。\n\
+只輸出摘要本文，不要問候、不要條列標題、不要呼叫任何工具（含 send_message）。";
+
+const SUMMARY_MAX_CHARS: usize = 4000;
+const SUMMARY_TIMEOUT: Duration = Duration::from_secs(45);
+
+const SUMMARY_INJECT_PREFIX: &str = "以下是先前對話的延續摘要，請接續：\n";
+
 pub(crate) fn action_for_kind(kind: &str) -> Action {
     match kind.to_lowercase().as_str() {
         "read" | "search" | "fetch" | "think" => Action::Read,
@@ -283,6 +294,7 @@ impl Brain {
                 let _guard = slot.lock.lock().await;
             }
         }
+        self.summarize_before_close(chat_id, thread_id).await;
         self.close_slot(chat_id, thread_id).await;
         match self.ensure_slot(chat_id, thread_id, None, None, true).await {
             Ok(_) => "大腦 session 已重載。".to_string(),
@@ -372,6 +384,7 @@ impl Brain {
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
         if thread_id.is_none() {
             let _ = slot.session.prompt(&briefing(&self.catalog)).await;
+            self.inject_summary(&slot.session, recorded.as_ref()).await;
         }
         tracing::info!(agent = %resolved_name, chat_id, ?thread_id, "切換 agent");
         format!("已切換到 agent {resolved_name} 並重建 session。")
@@ -444,6 +457,7 @@ impl Brain {
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
         if thread_id.is_none() {
             let _ = slot.session.prompt(&briefing(&self.catalog)).await;
+            self.inject_summary(&slot.session, recorded.as_ref()).await;
         }
         tracing::info!(project = %label, chat_id, ?thread_id, agent = %resolved_name, "切換專案");
         format!("已切換到專案 {label} 並重建 session。")
@@ -496,6 +510,10 @@ impl Brain {
                 > Duration::from_secs(self.config.session_reset_after_hours * 3600);
             if !expired && !force_new {
                 return Ok(existing);
+            }
+            if !force_new {
+                // TTL 到期：關閉前先摘要（/reset 已在 reload_session 摘要過）。
+                self.summarize_before_close(chat_id, thread_id).await;
             }
             self.close_slot(chat_id, thread_id).await;
         }
@@ -584,14 +602,72 @@ impl Brain {
             )
             .await?;
         let slot = self.registry.put(chat_id, thread_id, session).await;
-        // 新建底層 session：先送專案／thread system prompt，再送一般對話 briefing。
+        // 新建底層 session：先送專案／thread system prompt，再送一般對話 briefing，最後摘要。
         if is_new {
             self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref()).await;
             if thread_id.is_none() {
                 let _ = slot.session.prompt(&briefing(&self.catalog)).await;
+                self.inject_summary(&slot.session, recorded.as_ref()).await;
             }
         }
         Ok(slot)
+    }
+
+    /// 一般對話關閉前：向活著的 session 索取可覆寫摘要；失敗不擋關閉。
+    async fn summarize_before_close(&self, chat_id: &str, thread_id: Option<&str>) {
+        if thread_id.is_some() {
+            return;
+        }
+        let Some(slot) = self.registry.get(chat_id, thread_id).await else {
+            return;
+        };
+        if slot.lock.try_lock().is_err() {
+            let _ = slot.session.cancel().await;
+        }
+        let _guard = slot.lock.lock().await;
+        *slot.stream_buf.lock().unwrap() = Some(Vec::new());
+        let timed = tokio::time::timeout(SUMMARY_TIMEOUT, slot.session.prompt(SUMMARY_PROMPT)).await;
+        let streamed = slot
+            .stream_buf
+            .lock()
+            .unwrap()
+            .take()
+            .map(|v| v.concat())
+            .unwrap_or_default();
+        if let (Some(base), Some(token)) = (&self.mcp_base, &self.mcp_token) {
+            let _ = crate::mcp::relay::fetch_relayed_reply(base, token, chat_id, thread_id).await;
+        }
+        match timed {
+            Ok(Ok(_)) => {
+                let text = streamed.trim();
+                if text.is_empty() {
+                    tracing::debug!(chat_id, "關閉前摘要為空，保留既有 summary");
+                    return;
+                }
+                let truncated: String = text.chars().take(SUMMARY_MAX_CHARS).collect();
+                if let Err(err) = self
+                    .store
+                    .set_session_summary(chat_id, thread_id, Some(&truncated))
+                    .await
+                {
+                    tracing::warn!(chat_id, ?err, "寫入 session summary 失敗");
+                }
+            }
+            Ok(Err(err)) => {
+                tracing::warn!(chat_id, ?err, "關閉前摘要 prompt 失敗，保留既有 summary");
+            }
+            Err(_) => {
+                tracing::warn!(chat_id, "關閉前摘要超時，保留既有 summary");
+            }
+        }
+    }
+
+    async fn inject_summary(&self, session: &Box<dyn AgentSession>, recorded: Option<&SessionRecord>) {
+        let Some(summary) = recorded.and_then(|r| r.summary.as_ref()).filter(|s| !s.is_empty()) else {
+            return;
+        };
+        let text = format!("{SUMMARY_INJECT_PREFIX}{summary}");
+        let _ = session.prompt(&text).await;
     }
 
     /// 對新建底層 session 依序送出專案預設與 thread 自己的 system prompt。
@@ -1031,5 +1107,327 @@ mod tests {
     fn strip_mcp_suffix_去掉結尾的_mcp_路徑() {
         assert_eq!(strip_mcp_suffix("http://127.0.0.1:8765/mcp"), "http://127.0.0.1:8765");
         assert_eq!(strip_mcp_suffix("http://127.0.0.1:8765"), "http://127.0.0.1:8765");
+    }
+
+    use crate::agents::base::{AgentError, AgentResult, Finished};
+    use crate::config::{AgentConfig, AgentProfileName};
+    use futures::stream::BoxStream;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    struct RecordingSession {
+        id: String,
+        prompts: Arc<Mutex<Vec<String>>>,
+        sink: Arc<dyn EventSink>,
+        summary_reply: Arc<Mutex<Option<String>>>,
+        fail_summary: Arc<AtomicBool>,
+    }
+
+    #[async_trait]
+    impl AgentSession for RecordingSession {
+        fn session_id(&self) -> &str {
+            &self.id
+        }
+        async fn prompt(&self, text: &str) -> AgentResult<Finished> {
+            self.prompts.lock().unwrap().push(text.to_string());
+            if text.contains("[telebrain-session-summary]") {
+                if self.fail_summary.load(Ordering::SeqCst) {
+                    return Err(AgentError::Other(anyhow::anyhow!("summary boom")));
+                }
+                let reply = self.summary_reply.lock().unwrap().clone();
+                if let Some(reply) = reply {
+                    self.sink
+                        .on_event(AgentEvent::TextChunk { text: reply })
+                        .await;
+                }
+            }
+            Ok(Finished {
+                stop_reason: "end_turn".into(),
+                total_tokens: None,
+            })
+        }
+        async fn cancel(&self) -> AgentResult<()> {
+            Ok(())
+        }
+        async fn close(&self) -> AgentResult<()> {
+            Ok(())
+        }
+    }
+
+    struct RecordingBackend {
+        n: AtomicUsize,
+        prompts: Arc<Mutex<Vec<String>>>,
+        resume_ok: AtomicBool,
+        summary_reply: Arc<Mutex<Option<String>>>,
+        fail_summary: Arc<AtomicBool>,
+    }
+
+    impl RecordingBackend {
+        fn new() -> Self {
+            Self {
+                n: AtomicUsize::new(0),
+                prompts: Arc::new(Mutex::new(Vec::new())),
+                resume_ok: AtomicBool::new(false),
+                summary_reply: Arc::new(Mutex::new(Some("延續：改 auth".into()))),
+                fail_summary: Arc::new(AtomicBool::new(false)),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl AgentBackend for RecordingBackend {
+        async fn open_session(
+            &self,
+            opts: OpenSessionOptions,
+        ) -> AgentResult<Box<dyn AgentSession>> {
+            let n = self.n.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(Box::new(RecordingSession {
+                id: format!("sess-{n}"),
+                prompts: self.prompts.clone(),
+                sink: opts.on_event.clone(),
+                summary_reply: self.summary_reply.clone(),
+                fail_summary: self.fail_summary.clone(),
+            }))
+        }
+        async fn resume_session(
+            &self,
+            session_id: &str,
+            opts: OpenSessionOptions,
+        ) -> AgentResult<Box<dyn AgentSession>> {
+            if !self.resume_ok.load(Ordering::SeqCst) {
+                return Err(AgentError::Other(anyhow::anyhow!("no resume")));
+            }
+            Ok(Box::new(RecordingSession {
+                id: session_id.to_string(),
+                prompts: self.prompts.clone(),
+                sink: opts.on_event.clone(),
+                summary_reply: self.summary_reply.clone(),
+                fail_summary: self.fail_summary.clone(),
+            }))
+        }
+        async fn aclose(&self) {}
+    }
+
+    struct FakeChat;
+    #[async_trait]
+    impl ChatAdapter for FakeChat {
+        fn max_message_length(&self) -> usize {
+            4096
+        }
+        async fn start(&self) -> Result<(), crate::chat::ChatError> {
+            Ok(())
+        }
+        async fn stop(&self) -> Result<(), crate::chat::ChatError> {
+            Ok(())
+        }
+        async fn preflight(&self, _: &str) -> Result<(), crate::chat::ChatError> {
+            Ok(())
+        }
+        fn listen(&self) -> BoxStream<'static, IncomingMessage> {
+            Box::pin(futures::stream::empty())
+        }
+        async fn send(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+            _: MessageFormat,
+        ) -> Result<String, crate::chat::ChatError> {
+            Ok("1".into())
+        }
+        async fn edit(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: MessageFormat,
+        ) -> Result<(), crate::chat::ChatError> {
+            Ok(())
+        }
+        async fn open_thread(&self, _: &str, _: &str) -> Result<String, crate::chat::ChatError> {
+            Ok("t1".into())
+        }
+        async fn close_thread(&self, _: &str, _: &str) -> Result<(), crate::chat::ChatError> {
+            Ok(())
+        }
+        async fn ask(
+            &self,
+            _: &str,
+            _: &str,
+            _: &[crate::chat::Choice],
+            _: Option<&str>,
+            _: f64,
+        ) -> Result<Option<String>, crate::chat::ChatError> {
+            Ok(None)
+        }
+    }
+
+    fn test_agent() -> AgentConfig {
+        AgentConfig {
+            command: "fake".into(),
+            args: vec![],
+            model: None,
+            effort: None,
+            good_at: "test".into(),
+            enabled: true,
+            profile: AgentProfileName::ClaudeCode,
+        }
+    }
+
+    async fn test_brain(reset_hours: u64) -> (Brain, Arc<RecordingBackend>, Arc<Store>) {
+        let dir = std::env::temp_dir().join(format!("telebrain-brain-summary-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
+        let backend = Arc::new(RecordingBackend::new());
+        let mut catalog = HashMap::new();
+        catalog.insert("claude-code".into(), test_agent());
+        let brain = Brain::new(BrainOptions {
+            backend: backend.clone(),
+            chat: Arc::new(FakeChat),
+            store: store.clone(),
+            config: BrainConfig {
+                agent: "claude-code".into(),
+                model: None,
+                effort: None,
+                session_reset_after_hours: reset_hours,
+            },
+            mcp: None,
+            workdir: dir.join("empty").to_string_lossy().into(),
+            agent_catalog: catalog,
+            bypass_source: Arc::new(|| false),
+            registry: Arc::new(SessionRegistry::new()),
+            agent_name: "claude-code".into(),
+            backends: HashMap::new(),
+        });
+        (brain, backend, store)
+    }
+
+    #[tokio::test]
+    async fn reset_一般對話會先摘要再重開() {
+        let (brain, backend, store) = test_brain(6).await;
+        brain
+            .set_system_prompt("c1", None, "")
+            .await;
+        backend.prompts.lock().unwrap().clear();
+        let msg = brain.reload_session("c1", None).await;
+        assert!(msg.contains("重載"), "{msg}");
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts.iter().any(|p| p.contains("[telebrain-session-summary]")),
+            "expected summary prompt, got {prompts:?}"
+        );
+        let record = store.get_session("c1", None).await.unwrap().unwrap();
+        assert_eq!(record.summary.as_deref(), Some("延續：改 auth"));
+        assert!(
+            prompts.iter().any(|p| p.contains(SUMMARY_INJECT_PREFIX)),
+            "expected summary inject, got {prompts:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ttl_到期一般對話會先摘要() {
+        let (brain, backend, store) = test_brain(0).await;
+        brain.set_system_prompt("c1", None, "").await;
+        backend.prompts.lock().unwrap().clear();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        brain.set_system_prompt("c1", None, "").await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts.iter().any(|p| p.contains("[telebrain-session-summary]")),
+            "expected summary on TTL, got {prompts:?}"
+        );
+        let record = store.get_session("c1", None).await.unwrap().unwrap();
+        assert_eq!(record.summary.as_deref(), Some("延續：改 auth"));
+    }
+
+    #[tokio::test]
+    async fn topic_reset_不摘要() {
+        let (brain, backend, store) = test_brain(6).await;
+        brain.open_thread_session("c1", "t1", None, None).await.unwrap();
+        store
+            .set_session_summary("c1", Some("t1"), Some("should-stay"))
+            .await
+            .unwrap();
+        backend.prompts.lock().unwrap().clear();
+        brain.reload_session("c1", Some("t1")).await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts.iter().all(|p| !p.contains("[telebrain-session-summary]")),
+            "topic must not summarize: {prompts:?}"
+        );
+        let record = store.get_session("c1", Some("t1")).await.unwrap().unwrap();
+        assert_eq!(record.summary.as_deref(), Some("should-stay"));
+    }
+
+    #[tokio::test]
+    async fn 摘要失敗仍重載且保留舊_summary() {
+        let (brain, backend, store) = test_brain(6).await;
+        brain.set_system_prompt("c1", None, "").await;
+        store
+            .set_session_summary("c1", None, Some("old-summary"))
+            .await
+            .unwrap();
+        backend.fail_summary.store(true, Ordering::SeqCst);
+        *backend.summary_reply.lock().unwrap() = None;
+        backend.prompts.lock().unwrap().clear();
+        let msg = brain.reload_session("c1", None).await;
+        assert!(msg.contains("重載"), "{msg}");
+        let record = store.get_session("c1", None).await.unwrap().unwrap();
+        assert_eq!(record.summary.as_deref(), Some("old-summary"));
+    }
+
+    #[tokio::test]
+    async fn 摘要空白保留舊_summary() {
+        let (brain, backend, store) = test_brain(6).await;
+        brain.set_system_prompt("c1", None, "").await;
+        store
+            .set_session_summary("c1", None, Some("old-summary"))
+            .await
+            .unwrap();
+        *backend.summary_reply.lock().unwrap() = Some("   ".into());
+        brain.reload_session("c1", None).await;
+        let record = store.get_session("c1", None).await.unwrap().unwrap();
+        assert_eq!(record.summary.as_deref(), Some("old-summary"));
+    }
+
+    #[tokio::test]
+    async fn resume_成功不注入_summary() {
+        let (brain, backend, store) = test_brain(6).await;
+        brain.set_system_prompt("c1", None, "").await;
+        store
+            .set_session_summary("c1", None, Some("keep-context"))
+            .await
+            .unwrap();
+        brain.registry().remove("c1", None).await;
+        backend.resume_ok.store(true, Ordering::SeqCst);
+        backend.prompts.lock().unwrap().clear();
+        brain.set_system_prompt("c1", None, "").await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts.iter().all(|p| !p.contains(SUMMARY_INJECT_PREFIX)),
+            "resume must skip inject: {prompts:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn 新session_注入順序含_briefing_與_summary() {
+        let (brain, backend, store) = test_brain(6).await;
+        store
+            .upsert_session("c1", None, "old", "claude-code", None, None)
+            .await
+            .unwrap();
+        store
+            .set_session_summary("c1", None, Some("先前脈絡"))
+            .await
+            .unwrap();
+        backend.prompts.lock().unwrap().clear();
+        brain.reload_session("c1", None).await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let briefing_pos = prompts.iter().position(|p| p.contains("你是 telebrain 的協調者"));
+        let inject_pos = prompts.iter().position(|p| p.contains(SUMMARY_INJECT_PREFIX));
+        assert!(briefing_pos.is_some(), "missing briefing: {prompts:?}");
+        assert!(inject_pos.is_some(), "missing inject: {prompts:?}");
+        assert!(briefing_pos.unwrap() < inject_pos.unwrap(), "order: {prompts:?}");
     }
 }

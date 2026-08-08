@@ -15,7 +15,7 @@ TBD - created by archiving change 'runs-to-sessions-migration'. Update Purpose a
 
 ### Requirement: Sessions are persisted in a dedicated table, not the task-oriented runs table
 
-The system SHALL persist each `(chat_id, thread_id)` session's `acp_session_id`, `agent`, and `project_id` in a `sessions` table. The system SHALL NOT use the `runs` table for this purpose, and the `runs` table SHALL be removed.
+The system SHALL persist each `(chat_id, thread_id)` session's `acp_session_id`, `agent`, `project_id`, and optional `summary` in a `sessions` table. The `summary` column SHALL be NULL-able text holding at most one overwriteable continuation summary for that key. The system SHALL NOT use the `runs` table for this purpose, and the `runs` table SHALL be removed. When the system upserts a sessions row for reasons other than writing a new summary, it SHALL preserve any previously stored non-NULL `summary` for that key.
 
 #### Scenario: A new session is persisted after opening
 
@@ -27,41 +27,30 @@ The system SHALL persist each `(chat_id, thread_id)` session's `acp_session_id`,
 - **WHEN** the database schema is inspected
 - **THEN** no `runs` table is defined
 
+#### Scenario: Session summary can be stored and overwritten
+
+- **WHEN** the system writes a non-empty continuation summary for an existing `(chat_id, thread_id)` sessions row
+- **THEN** that row's `summary` column equals the new text
+- **AND** a later non-empty summary write for the same key replaces the previous value
+
+#### Scenario: Unrelated session upsert preserves summary
+
+- **WHEN** a sessions row already has a non-NULL `summary`
+- **AND** the system upserts that row to update `acp_session_id`, `agent`, or `project_id` without a new summary write
+- **THEN** the row's `summary` remains the previous value
+
 
 <!-- @trace
-source: runs-to-sessions-migration
-updated: 2026-08-05
+source: session-reset-summary
+updated: 2026-08-09
 code:
-  - src/telebrain/chat/telegram.py
-  - src/telebrain/brain.py
-  - src/telebrain/executor.py
-  - src/telebrain/commands.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/db/userdata.py
-  - src/telebrain/db/schema.sql
-  - uv.lock
-  - src/telebrain/db/store.py
-  - src/telebrain/__main__.py
-  - src/telebrain/chat/base.py
-  - src/telebrain/projects.py
-  - src/telebrain/mcp/server.py
-  - src/telebrain/sessions.py
-  - src/telebrain/mcp/relay.py
+  - src/chat/telegram.rs
+  - src/db/store.rs
+  - src/main.rs
+  - src/db/schema.sql
+  - src/brain.rs
   - README.md
-tests:
-  - tests/test_sessions_store.py
-  - tests/test_schema_schedules.py
-  - tests/test_reply_relay.py
-  - tests/test_brain.py
-  - tests/test_commands.py
-  - tests/test_mcp_tools.py
-  - tests/test_telegram.py
-  - tests/test_chat_adapter.py
-  - tests/test_sessions.py
-  - tests/test_executor.py
-  - tests/test_session_persistence.py
-  - tests/test_scheduler.py
-  - tests/test_main.py
+  - src/agents/acp.rs
 -->
 
 ---
@@ -322,4 +311,28 @@ tests:
   - tests/test_session_persistence.py
   - tests/test_scheduler.py
   - tests/test_main.py
+-->
+
+---
+### Requirement: Existing databases gain a sessions.summary column on open
+
+When telebrain opens an existing SQLite database whose `sessions` table lacks a `summary` column, it SHALL add a NULL-able `summary` TEXT column without dropping session rows. Rows that predate the column SHALL read as NULL summary until a summary is written.
+
+#### Scenario: Legacy sessions table is migrated
+
+- **WHEN** telebrain opens a database whose `sessions` table has no `summary` column
+- **THEN** after open, the `sessions` table has a NULL-able `summary` TEXT column
+- **AND** existing session rows remain queryable
+
+<!-- @trace
+source: session-reset-summary
+updated: 2026-08-09
+code:
+  - src/chat/telegram.rs
+  - src/db/store.rs
+  - src/main.rs
+  - src/db/schema.sql
+  - src/brain.rs
+  - README.md
+  - src/agents/acp.rs
 -->

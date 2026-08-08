@@ -13,7 +13,7 @@ TBD - created by archiving change 'reload-session-after-permission-change'. Upda
 
 ### Requirement: User can force-reload the brain session via slash command
 
-The system SHALL expose a Telegram slash command `/reset` that forces the session registered for the `(chat_id, thread_id)` where the command was issued to close (if open) and open a new session with a fresh briefing. Messages that look like this command MUST be handled on the deterministic command path and MUST NOT be forwarded to that session as a normal user prompt. When the session registered for that `(chat_id, thread_id)` is currently processing a turn (has an in-flight `prompt()` call), the system SHALL cancel that turn and wait for it to release its lock before closing the session, rather than closing the underlying connection while the turn is still in flight. The new session SHALL retain the `(chat_id, thread_id)`'s previously bound `project_id` and `agent`, if any were previously recorded for that key — `/reset` SHALL NOT reset either binding to the brain's defaults.
+The system SHALL expose a Telegram slash command `/reset` that forces the session registered for the `(chat_id, thread_id)` where the command was issued to close (if open) and open a new session with a fresh briefing. Messages that look like this command MUST be handled on the deterministic command path and MUST NOT be forwarded to that session as a normal user prompt. When the session registered for that `(chat_id, thread_id)` is currently processing a turn (has an in-flight `prompt()` call), the system SHALL cancel that turn and wait for it to release its lock before closing the session, rather than closing the underlying connection while the turn is still in flight. The new session SHALL retain the `(chat_id, thread_id)`'s previously bound `project_id` and `agent`, if any were previously recorded for that key — `/reset` SHALL NOT reset either binding to the brain's defaults. When `/reset` is issued for the main chat (`thread_id` absent / NULL) and a live in-memory session exists for that key, the system SHALL attempt the main-chat continuation-summary turn defined by `session-reset-summary` before closing that live session.
 
 #### Scenario: Reset closes and reopens the session for the current chat/thread
 
@@ -66,24 +66,24 @@ The system SHALL expose a Telegram slash command `/reset` that forces the sessio
 - **THEN** the newly opened session uses that same agent's backend, model, and effort
 - **AND** the `sessions` row for that `(chat_id, thread_id)` after reload still has the same `agent`
 
+#### Scenario: Main-chat reset attempts continuation summary before close
+
+- **WHEN** the allowed user sends `/reset` in the main chat while a live session exists for that key
+- **THEN** telebrain attempts the continuation-summary turn for that live session before closing it
+- **AND** the user-visible reload confirmation does not depend on summary success
+
 
 <!-- @trace
-source: session-system-prompt
-updated: 2026-08-06
+source: session-reset-summary
+updated: 2026-08-09
 code:
-  - src/telebrain/db/userdata.py
-  - src/telebrain/commands.py
-  - uv.lock
-  - src/telebrain/projects.py
-  - src/telebrain/__main__.py
-  - src/telebrain/db/schema.sql
-  - src/telebrain/db/store.py
-  - src/telebrain/brain.py
-tests:
-  - tests/test_sessions_store.py
-  - tests/test_brain.py
-  - tests/test_commands.py
-  - tests/test_projects.py
+  - src/chat/telegram.rs
+  - src/db/store.rs
+  - src/main.rs
+  - src/db/schema.sql
+  - src/brain.rs
+  - README.md
+  - src/agents/acp.rs
 -->
 
 ---

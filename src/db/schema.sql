@@ -81,6 +81,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     agent          TEXT    NOT NULL,
     project_id     INTEGER REFERENCES projects(id) ON DELETE SET NULL,
     system_prompt  TEXT,
+    summary        TEXT,
     updated_at     TEXT    NOT NULL DEFAULT (datetime('now')),
     PRIMARY KEY (chat_id, thread_id)
 );

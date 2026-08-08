@@ -31,6 +31,7 @@ pub struct SessionRecord {
     pub agent: String,
     pub project_id: Option<i64>,
     pub system_prompt: Option<String>,
+    pub summary: Option<String>,
 }
 
 /// `/task` 抽取用的候選專案：name / description / aliases。
@@ -220,6 +221,40 @@ impl Store {
         Ok(())
     }
 
+    /// 只更新 `sessions.summary`；空字串／`None` 存 `NULL`。
+    pub async fn set_session_summary(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        text: Option<&str>,
+    ) -> sqlx::Result<()> {
+        let value = text.filter(|s| !s.is_empty());
+        match thread_id {
+            None => {
+                sqlx::query(
+                    "UPDATE sessions SET summary = ?, updated_at = datetime('now') \
+                     WHERE chat_id = ? AND thread_id IS NULL",
+                )
+                .bind(value)
+                .bind(chat_id)
+                .execute(&self.pool)
+                .await?;
+            }
+            Some(thread_id) => {
+                sqlx::query(
+                    "UPDATE sessions SET summary = ?, updated_at = datetime('now') \
+                     WHERE chat_id = ? AND thread_id = ?",
+                )
+                .bind(value)
+                .bind(chat_id)
+                .bind(thread_id)
+                .execute(&self.pool)
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
     pub async fn get_session(
         &self,
         chat_id: &str,
@@ -228,7 +263,7 @@ impl Store {
         let row = match thread_id {
             None => {
                 sqlx::query(
-                    "SELECT chat_id, thread_id, acp_session_id, agent, project_id, system_prompt \
+                    "SELECT chat_id, thread_id, acp_session_id, agent, project_id, system_prompt, summary \
                      FROM sessions WHERE chat_id = ? AND thread_id IS NULL",
                 )
                 .bind(chat_id)
@@ -237,7 +272,7 @@ impl Store {
             }
             Some(thread_id) => {
                 sqlx::query(
-                    "SELECT chat_id, thread_id, acp_session_id, agent, project_id, system_prompt \
+                    "SELECT chat_id, thread_id, acp_session_id, agent, project_id, system_prompt, summary \
                      FROM sessions WHERE chat_id = ? AND thread_id = ?",
                 )
                 .bind(chat_id)
@@ -385,6 +420,7 @@ fn session_from_row(row: sqlx::sqlite::SqliteRow) -> SessionRecord {
         agent: row.get("agent"),
         project_id: row.get("project_id"),
         system_prompt: row.get("system_prompt"),
+        summary: row.get("summary"),
     }
 }
 
@@ -394,6 +430,7 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     sqlx::raw_sql(SCHEMA_SQL).execute(pool).await?;
     ensure_column(pool, "projects", "system_prompt", "TEXT").await?;
     ensure_column(pool, "sessions", "system_prompt", "TEXT").await?;
+    ensure_column(pool, "sessions", "summary", "TEXT").await?;
     Ok(())
 }
 
@@ -503,6 +540,47 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn set_session_summary_可寫入並覆寫() {
+        let store = temp_store().await;
+        store
+            .upsert_session("chat1", None, "acp-1", "claude-code", None, None)
+            .await
+            .unwrap();
+        store
+            .set_session_summary("chat1", None, Some("first summary"))
+            .await
+            .unwrap();
+        let record = store.get_session("chat1", None).await.unwrap().unwrap();
+        assert_eq!(record.summary, Some("first summary".to_string()));
+        store
+            .set_session_summary("chat1", None, Some("second summary"))
+            .await
+            .unwrap();
+        let record = store.get_session("chat1", None).await.unwrap().unwrap();
+        assert_eq!(record.summary, Some("second summary".to_string()));
+    }
+
+    #[tokio::test]
+    async fn upsert_session_保留既有_summary() {
+        let store = temp_store().await;
+        store
+            .upsert_session("chat1", None, "acp-1", "claude-code", None, None)
+            .await
+            .unwrap();
+        store
+            .set_session_summary("chat1", None, Some("keep me"))
+            .await
+            .unwrap();
+        store
+            .upsert_session("chat1", None, "acp-2", "cursor", None, None)
+            .await
+            .unwrap();
+        let record = store.get_session("chat1", None).await.unwrap().unwrap();
+        assert_eq!(record.acp_session_id, "acp-2");
+        assert_eq!(record.summary, Some("keep me".to_string()));
+    }
+
+    #[tokio::test]
     async fn delete_session_移除指定紀錄() {
         let store = temp_store().await;
         store
@@ -606,5 +684,43 @@ mod tests {
             .unwrap();
         let record = store.get_session("chat1", None).await.unwrap().unwrap();
         assert_eq!(record.system_prompt, Some("hi".to_string()));
+    }
+
+    #[tokio::test]
+    async fn 既有沒有_summary_欄位的_db_檔會自動補上() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-store-summary-migrate-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+
+        let legacy_schema = SCHEMA_SQL.replace("    summary        TEXT,\n", "");
+        let legacy_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(legacy_schema))
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        legacy_pool.close().await;
+
+        let store = Store::connect(&path).await.unwrap();
+        store
+            .upsert_session("chat1", None, "acp-1", "claude-code", None, None)
+            .await
+            .unwrap();
+        store
+            .set_session_summary("chat1", None, Some("kept"))
+            .await
+            .unwrap();
+        let record = store.get_session("chat1", None).await.unwrap().unwrap();
+        assert_eq!(record.summary, Some("kept".to_string()));
     }
 }

@@ -407,4 +407,7 @@ Scheduler、MCP server + 工具集全部跑得起來，164 個單元測試 + 上
   會把提議寫進 DB，但沒有按鈕讓你「允許」。
 - 沒有跨平台編譯設定；目前只驗證過 Windows。
 - 任務**進行中**沒辦法插話，要等它跑完。
-- 每個 chat/thread 的 session 靠 `session_reset_after_hours` 定期重開，不是真的記憶管理。
+- 一般對話在 TTL（`session_reset_after_hours`）到期或 `/reset` 關閉前，會向當前
+  session 索取一段可覆寫摘要寫入 `sessions.summary`，並在之後**新建**底層 session
+  時注入；成功 resume 則不注入。這不是逐則訊息紀錄——系統仍不會把每一則聊天落庫。
+  長期偏好／約定的明確記憶（`/remember` 等）另案處理。
