@@ -166,7 +166,7 @@ agents:
     enabled: true
 ```
 
-完整欄位（含 `thread_ids`、`notion_reporter`、`permissions.bypass_default` 等可選項）
+完整欄位（含 `thread_ids`、`permissions.bypass_default` 等可選項）
 見 [`config.example.yaml`](config.example.yaml)。
 
 `mcp.token` 隨便產一組隨機字串即可，例如：

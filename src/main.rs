@@ -149,7 +149,6 @@ impl App {
             store: store.clone(),
             config: config.brain.clone(),
             mcp: Some(mcp_ref.clone()),
-            notion_mcp: None,
             workdir,
             agent_catalog: config.agents.clone(),
             bypass_source: Arc::new(move || bypass_for_brain.load(Ordering::Relaxed)),

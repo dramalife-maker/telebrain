@@ -28,12 +28,6 @@ mcp:
   port: 8765
   token: "<自己產一組隨機字串>"
 
-# 工作代辦分流用的 notion-reporter MCP（可選）。
-# 未設定時讀 ~/.claude.json 的 mcpServers.notion-reporter。
-# notion_reporter:
-#   url: "https://your-notion-reporter.example/mcp"
-#   token: "<notion-reporter MCP token>"
-
 # 常駐大腦 ACP session。
 brain:
   agent: claude-code

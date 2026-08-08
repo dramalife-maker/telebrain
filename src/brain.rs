@@ -5,8 +5,8 @@
 //!
 //! `allowed_titles`（MCP 工具名單白名單）在 `mcp` 有值時，從
 //! `mcp::tools::TOOL_NAMES` + `permission_titles` 算出；`take_reply` 會先問
-//! MCP relay 有沒有 `send_message` 進來，沒有才退回本輪串流文字。notion_mcp
-//! 對應的外部 Notion MCP 整合仍未實作，固定 `None`。
+//! MCP relay 有沒有 `send_message` 進來，沒有才退回本輪串流文字。外部 Notion
+//! MCP 整合（Python 版的 work-todo-routing）仍未實作。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -44,7 +44,6 @@ pub struct Brain {
     store: Arc<Store>,
     config: BrainConfig,
     mcp: Option<McpServerRef>,
-    notion_mcp: Option<McpServerRef>,
     workdir: String,
     catalog: HashMap<String, AgentConfig>,
     /// MCP 工具名單白名單；`mcp` 為 `None` 時固定空集合。
@@ -64,7 +63,6 @@ pub struct BrainOptions {
     pub store: Arc<Store>,
     pub config: BrainConfig,
     pub mcp: Option<McpServerRef>,
-    pub notion_mcp: Option<McpServerRef>,
     pub workdir: String,
     pub agent_catalog: HashMap<String, AgentConfig>,
     pub bypass_source: BypassSource,
@@ -95,7 +93,6 @@ impl Brain {
             store: opts.store,
             config: opts.config,
             mcp: opts.mcp,
-            notion_mcp: opts.notion_mcp,
             workdir: opts.workdir,
             catalog: opts.agent_catalog,
             allowed_titles: Arc::new(allowed_titles),
@@ -374,7 +371,7 @@ impl Brain {
         let slot = self.registry.get(chat_id, thread_id).await.unwrap();
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
         if thread_id.is_none() {
-            let _ = slot.session.prompt(&briefing(&self.catalog, self.notion_mcp.is_some())).await;
+            let _ = slot.session.prompt(&briefing(&self.catalog)).await;
         }
         tracing::info!(agent = %resolved_name, chat_id, ?thread_id, "切換 agent");
         format!("已切換到 agent {resolved_name} 並重建 session。")
@@ -446,7 +443,7 @@ impl Brain {
         let slot = self.registry.get(chat_id, thread_id).await.unwrap();
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
         if thread_id.is_none() {
-            let _ = slot.session.prompt(&briefing(&self.catalog, self.notion_mcp.is_some())).await;
+            let _ = slot.session.prompt(&briefing(&self.catalog)).await;
         }
         tracing::info!(project = %label, chat_id, ?thread_id, agent = %resolved_name, "切換專案");
         format!("已切換到專案 {label} 並重建 session。")
@@ -455,14 +452,7 @@ impl Brain {
     // ------------------------------------------------------------------
 
     fn mcp_servers(&self) -> Vec<McpServerRef> {
-        let mut servers = Vec::new();
-        if let Some(mcp) = &self.mcp {
-            servers.push(mcp.clone());
-        }
-        if let Some(notion) = &self.notion_mcp {
-            servers.push(notion.clone());
-        }
-        servers
+        self.mcp.iter().cloned().collect()
     }
 
     /// 決定本輪要用的 agent 名稱／backend／model／effort；失效則回退預設。
@@ -598,7 +588,7 @@ impl Brain {
         if is_new {
             self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref()).await;
             if thread_id.is_none() {
-                let _ = slot.session.prompt(&briefing(&self.catalog, self.notion_mcp.is_some())).await;
+                let _ = slot.session.prompt(&briefing(&self.catalog)).await;
             }
         }
         Ok(slot)
@@ -884,7 +874,7 @@ fn extraction_prompt(candidate_lines: &[String], description: &str) -> String {
 }
 
 /// 開場說明。每條 session 只送一次。
-fn briefing(agents: &HashMap<String, AgentConfig>, notion_enabled: bool) -> String {
+fn briefing(agents: &HashMap<String, AgentConfig>) -> String {
     let mut lines = vec![
         "你是 telebrain 的協調者，透過 Telegram 跟唯一的使用者對話。".to_string(),
         String::new(),
@@ -922,17 +912,6 @@ fn briefing(agents: &HashMap<String, AgentConfig>, notion_enabled: bool) -> Stri
             let desc = if agent.good_at.is_empty() { "（沒有描述）" } else { &agent.good_at };
             lines.push(format!("  · {name}：{desc}"));
         }
-    }
-    if notion_enabled {
-        lines.push(String::new());
-        lines.push("待辦分流（依語意判斷，不要求使用者加標籤或手動指令）：".to_string());
-        lines.push(
-            "  · 工作／公司事務（公司、專案、同事、會議、部署、客戶等）→ 呼叫 notion-reporter 的 create_task。"
-                .to_string(),
-        );
-        lines.push("  · 個人提醒（買東西、吃藥、私人行程等）→ 呼叫既有 mytodo_add。".to_string());
-        lines.push("  · 無法判斷時先問使用者要記在哪裡，不要自行猜測寫錯位置。".to_string());
-        lines.push("  · create_task 若需要專案，先 list_projects 或詢問使用者，不要臆造。".to_string());
     }
     lines.push(String::new());
     lines.push("回話簡短直接，這是手機上的聊天視窗。".to_string());

@@ -229,24 +229,6 @@ fn default_session_reset_after_hours() -> u64 {
     6
 }
 
-/// 外部 notion-reporter MCP；url 與 token 皆非空才視為已啟用。
-#[derive(Debug, Clone, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct NotionReporterConfig {
-    #[serde(default)]
-    pub url: Option<String>,
-    #[serde(default)]
-    pub token: Option<String>,
-}
-
-impl NotionReporterConfig {
-    pub fn enabled(&self) -> bool {
-        let url_ok = self.url.as_deref().is_some_and(|s| !s.trim().is_empty());
-        let token_ok = self.token.as_deref().is_some_and(|s| !s.trim().is_empty());
-        url_ok && token_ok
-    }
-}
-
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PermissionsConfig {
@@ -273,8 +255,6 @@ pub struct Config {
     #[serde(default)]
     pub scheduler: SchedulerConfig,
     pub agents: HashMap<String, AgentConfig>,
-    #[serde(default)]
-    pub notion_reporter: Option<NotionReporterConfig>,
     #[serde(default)]
     pub permissions: PermissionsConfig,
 }
