@@ -204,19 +204,33 @@ impl App {
 
         let mut stream = self.chat.listen();
         use futures::StreamExt;
-        while let Some(msg) = stream.next().await {
-            if let Err(err) = self.route(&msg).await {
-                tracing::error!(chat_id = %msg.conversation_id, ?err, "處理訊息失敗");
-                let _ = self
-                    .chat
-                    .send(
-                        &msg.conversation_id,
-                        &format!("處理這則訊息時出錯：{err:?}"),
-                        msg.thread_id.as_deref(),
-                        None,
-                        MessageFormat::Plain,
-                    )
-                    .await;
+        loop {
+            tokio::select! {
+                maybe_msg = stream.next() => {
+                    let Some(msg) = maybe_msg else { break };
+                    if let Err(err) = self.route(&msg).await {
+                        tracing::error!(chat_id = %msg.conversation_id, ?err, "處理訊息失敗");
+                        let _ = self
+                            .chat
+                            .send(
+                                &msg.conversation_id,
+                                &format!("處理這則訊息時出錯：{err:?}"),
+                                msg.thread_id.as_deref(),
+                                None,
+                                MessageFormat::Plain,
+                            )
+                            .await;
+                    }
+                }
+                _ = tokio::signal::ctrl_c() => {
+                    // teloxide 的 dispatcher 自己也裝了 ctrlc handler（見
+                    // run_dispatcher 的 enable_ctrlc_handler），但那只會關掉
+                    // dispatcher 本身，不會讓這個訊息迴圈跟著結束——tokio 的
+                    // ctrl_c() 支援多個併發監聽者，這裡自己再收一次訊號才能
+                    // 真的跳出迴圈、往下跑收尾。
+                    tracing::info!("收到 Ctrl+C，收工中…");
+                    break;
+                }
             }
         }
 
