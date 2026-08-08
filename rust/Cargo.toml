@@ -1,0 +1,43 @@
+[package]
+name = "telebrain"
+version = "0.1.0"
+edition = "2024"
+
+[[bin]]
+name = "telebrain"
+path = "src/main.rs"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+# 拿掉 debug symbols；panic 仍用預設 unwind——tokio task 各自 panic 不該
+# 拖垮整個 process（JoinHandle 收得到那個 task 的 panic，其餘 task 繼續跑）。
+strip = true
+
+[dependencies]
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+thiserror = "2"
+anyhow = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+async-trait = "0.1.91"
+futures = "0.3.33"
+uuid = { version = "1.24.0", features = ["v4"] }
+teloxide = { version = "0.17.0", features = ["macros"] }
+tokio-stream = "0.1.19"
+agent-client-protocol = "2.0.0"
+serde_json = "1.0.151"
+which = "8.0.5"
+sqlx = { version = "0.9.0", default-features = false, features = ["sqlite", "runtime-tokio"] }
+regex = "1"
+chrono = "0.4"
+chrono-tz = "0.10"
+croner = "3"
+rmcp = { version = "3.1.1", features = ["server", "macros", "transport-streamable-http-server"] }
+schemars = "1"
+axum = "0.8"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+urlencoding = "2"

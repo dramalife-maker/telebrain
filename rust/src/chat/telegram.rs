@@ -1,0 +1,635 @@
+//! Telegram 的 ChatAdapter 實作（supergroup + Topics）。
+//!
+//! 要求 bot 是該 supergroup 的管理員、有 can_manage_topics 權限，且群組開啟 Topics。
+
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use futures::stream::BoxStream;
+use tokio::sync::{mpsc, oneshot, Mutex};
+
+use teloxide::dispatching::{Dispatcher, UpdateFilterExt};
+use teloxide::payloads::{SendMessageSetters, EditMessageTextSetters};
+use teloxide::prelude::*;
+use teloxide::types::{
+    ChatId, ChatMemberKind, InlineKeyboardButton, InlineKeyboardMarkup, MessageId, ParseMode,
+    Recipient, ThreadId,
+};
+use teloxide::Bot;
+
+use super::{ChatAdapter, ChatError, Choice, IncomingMessage, MessageFormat};
+
+pub const TELEGRAM_MESSAGE_LIMIT: usize = 4096;
+
+fn parse_mode_of(format: MessageFormat) -> Option<ParseMode> {
+    match format {
+        MessageFormat::Plain => None,
+        MessageFormat::Markdown => Some(ParseMode::MarkdownV2),
+        MessageFormat::Html => Some(ParseMode::Html),
+    }
+}
+
+/// `mentions` 是訊息裡所有 @xxx 提及字串（含 @）；比對是否含機器人自己。
+pub fn is_mentioned(mentions: &[String], bot_username: Option<&str>) -> bool {
+    let Some(bot_username) = bot_username else {
+        return false;
+    };
+    let target = format!("@{bot_username}").to_lowercase();
+    mentions.iter().any(|m| m.to_lowercase() == target)
+}
+
+/// 去掉開頭的 @BotName（含其後空白），讓後面接的 `/指令` 能被 `looks_like_command` 認出。
+///
+/// 使用者常見輸入順序是「@BotName /task ...」；不剝除的話整則文字被當成
+/// 一般對話（開頭不是 `/`），指令永遠解析不到。
+pub fn strip_leading_mention(text: &str, bot_username: Option<&str>) -> String {
+    let Some(bot_username) = bot_username else {
+        return text.to_string();
+    };
+    let stripped = text.trim_start();
+    let prefix = format!("@{bot_username}");
+    if stripped.len() >= prefix.len()
+        && stripped[..prefix.len()].to_lowercase() == prefix.to_lowercase()
+    {
+        stripped[prefix.len()..].trim_start().to_string()
+    } else {
+        text.to_string()
+    }
+}
+
+/// Telegram `message_thread_id` → sessions key。
+///
+/// Forum General 常省略此欄，或送 `message_thread_id=1`；兩者皆對應 `None`。
+/// 對 General 送 `message_thread_id=1` 會 `BadRequest: Message thread not found`。
+pub fn incoming_thread_id(message_thread_id: Option<i32>) -> Option<String> {
+    match message_thread_id {
+        None | Some(1) => None,
+        Some(id) => Some(id.to_string()),
+    }
+}
+
+/// 送 Telegram API 用的 `message_thread_id`；General（`None` / `"1"`）一律省略。
+pub fn api_message_thread_id(thread_id: Option<&str>) -> Option<i32> {
+    match thread_id {
+        None => None,
+        Some("1") => None,
+        Some(s) => s.parse::<i32>().ok(),
+    }
+}
+
+/// 內部 thread_id 是否落在允許集合；`allowed_thread_ids` 為 `None` 表示不限制。
+pub fn is_thread_allowed(
+    internal_thread_id: Option<&str>,
+    allowed_thread_ids: Option<&HashSet<Option<i32>>>,
+) -> bool {
+    let Some(allowed) = allowed_thread_ids else {
+        return true;
+    };
+    match internal_thread_id {
+        None => allowed.contains(&None),
+        Some(s) => match s.parse::<i32>() {
+            Ok(id) => allowed.contains(&Some(id)),
+            Err(_) => false,
+        },
+    }
+}
+
+/// 驗證 bot 開得了 topic。純函式，測試不用碰 Telegram 物件。
+pub fn check_forum_rights(
+    conversation_id: &str,
+    is_forum: bool,
+    is_administrator: bool,
+    can_manage_topics: bool,
+) -> Result<(), anyhow::Error> {
+    if !is_forum {
+        anyhow::bail!(
+            "群組 {conversation_id} 沒有開啟 Topics。群組設定裡把「話題（Topics）」打開——任務要靠它分開。"
+        );
+    }
+    if !is_administrator {
+        anyhow::bail!(
+            "bot 在群組 {conversation_id} 裡不是管理員。把它設成管理員並勾選「管理話題」。"
+        );
+    }
+    if !can_manage_topics {
+        anyhow::bail!(
+            "bot 在群組 {conversation_id} 裡沒有「管理話題（Manage Topics）」權限，開不了任務 topic。到群組設定 → 管理員 → 選擇 bot → 打開那個開關。"
+        );
+    }
+    Ok(())
+}
+
+fn is_forum(chat: &teloxide::types::ChatFullInfo) -> bool {
+    use teloxide::types::{ChatFullInfoKind, ChatFullInfoPublicKind};
+    match &chat.kind {
+        ChatFullInfoKind::Public(public) => matches!(
+            &public.kind,
+            ChatFullInfoPublicKind::Supergroup(sg) if sg.is_forum
+        ),
+        ChatFullInfoKind::Private(_) => false,
+    }
+}
+
+fn recipient_of(conversation_id: &str) -> Result<Recipient, ChatError> {
+    let id: i64 = conversation_id
+        .parse()
+        .map_err(|e| ChatError::Other(anyhow::anyhow!("不合法的 chat id {conversation_id:?}: {e}")))?;
+    Ok(Recipient::Id(ChatId(id)))
+}
+
+struct PendingAsk {
+    tx: oneshot::Sender<String>,
+}
+
+pub struct TelegramAdapter {
+    bot: Bot,
+    allowed_users_by_chat: HashMap<i64, HashSet<i64>>,
+    allowed_thread_ids_by_chat: HashMap<i64, HashSet<Option<i32>>>,
+    bot_username: Mutex<Option<String>>,
+    inbox_tx: mpsc::UnboundedSender<IncomingMessage>,
+    inbox_rx: Mutex<Option<mpsc::UnboundedReceiver<IncomingMessage>>>,
+    pending: Mutex<HashMap<String, PendingAsk>>,
+}
+
+impl TelegramAdapter {
+    pub fn new(
+        token: &str,
+        allowed_users_by_chat: HashMap<i64, Vec<i64>>,
+        allowed_thread_ids_by_chat: HashMap<i64, Vec<Option<i32>>>,
+    ) -> Arc<Self> {
+        let (inbox_tx, inbox_rx) = mpsc::unbounded_channel();
+        Arc::new(Self {
+            bot: Bot::new(token),
+            allowed_users_by_chat: allowed_users_by_chat
+                .into_iter()
+                .map(|(k, v)| (k, v.into_iter().collect()))
+                .collect(),
+            allowed_thread_ids_by_chat: allowed_thread_ids_by_chat
+                .into_iter()
+                .map(|(k, v)| (k, v.into_iter().collect()))
+                .collect(),
+            bot_username: Mutex::new(None),
+            inbox_tx,
+            inbox_rx: Mutex::new(Some(inbox_rx)),
+            pending: Mutex::new(HashMap::new()),
+        })
+    }
+
+    async fn handle_message(self: &Arc<Self>, msg: Message) {
+        let chat_id = msg.chat.id.0;
+        let Some(allowed_users) = self.allowed_users_by_chat.get(&chat_id) else {
+            tracing::warn!(chat_id, "丟棄訊息：不在白名單裡");
+            return;
+        };
+        let sender = msg.from.as_ref().map(|u| u.id.0 as i64);
+        if !sender.is_some_and(|s| allowed_users.contains(&s)) {
+            tracing::warn!(chat_id, ?sender, "丟棄訊息：sender 不在該 chat 的白名單裡");
+            return;
+        }
+
+        let thread_id = incoming_thread_id(msg.thread_id.map(|t| t.0 .0));
+        if let Some(allowed_threads) = self.allowed_thread_ids_by_chat.get(&chat_id) {
+            if !is_thread_allowed(thread_id.as_deref(), Some(allowed_threads)) {
+                tracing::warn!(chat_id, ?thread_id, "丟棄訊息：不在允許 thread 清單裡");
+                return;
+            }
+        }
+
+        let bot_username = self.bot_username.lock().await.clone();
+        let mentions: Vec<String> = msg
+            .parse_entities()
+            .into_iter()
+            .flatten()
+            .filter(|e| matches!(e.kind(), teloxide::types::MessageEntityKind::Mention))
+            .map(|e| e.text().to_string())
+            .collect();
+        let text = strip_leading_mention(msg.text().unwrap_or(""), bot_username.as_deref());
+
+        let incoming = IncomingMessage {
+            conversation_id: chat_id.to_string(),
+            message_id: msg.id.0.to_string(),
+            sender_id: msg
+                .from
+                .as_ref()
+                .map(|u| u.id.0.to_string())
+                .unwrap_or_default(),
+            text,
+            thread_id,
+            reply_to_message_id: msg.reply_to_message().map(|m| m.id.0.to_string()),
+            mentioned: is_mentioned(&mentions, bot_username.as_deref()),
+            is_group: !matches!(msg.chat.kind, teloxide::types::ChatKind::Private(_)),
+        };
+        let _ = self.inbox_tx.send(incoming);
+    }
+
+    async fn handle_callback(self: &Arc<Self>, query: CallbackQuery) {
+        let Some(data) = query.data.as_ref() else {
+            return;
+        };
+        let _ = self.bot.answer_callback_query(query.id.clone()).await;
+        let (ask_id, choice_id) = match data.split_once(':') {
+            Some((a, b)) => (a.to_string(), b.to_string()),
+            None => return,
+        };
+        let mut pending = self.pending.lock().await;
+        if let Some(entry) = pending.remove(&ask_id) {
+            let _ = entry.tx.send(choice_id);
+        }
+    }
+}
+
+#[async_trait]
+impl ChatAdapter for TelegramAdapter {
+    fn max_message_length(&self) -> usize {
+        TELEGRAM_MESSAGE_LIMIT
+    }
+
+    async fn start(&self) -> Result<(), ChatError> {
+        let me = self
+            .bot
+            .get_me()
+            .await
+            .map_err(|e| ChatError::Other(e.into()))?;
+        *self.bot_username.lock().await = Some(me.username().to_string());
+        tracing::info!(
+            chats = ?self.allowed_users_by_chat.keys().collect::<Vec<_>>(),
+            "Telegram 開始輪詢"
+        );
+        Ok(())
+    }
+
+    async fn stop(&self) -> Result<(), ChatError> {
+        tracing::info!("Telegram 已斷線");
+        Ok(())
+    }
+
+    async fn preflight(&self, conversation_id: &str) -> Result<(), ChatError> {
+        let chat_id: i64 = conversation_id
+            .parse()
+            .map_err(|e| ChatError::Other(anyhow::anyhow!("不合法的 chat id: {e}")))?;
+        let chat = self
+            .bot
+            .get_chat(ChatId(chat_id))
+            .await
+            .map_err(|e| ChatError::Other(e.into()))?;
+        let me = self
+            .bot
+            .get_me()
+            .await
+            .map_err(|e| ChatError::Other(e.into()))?;
+        let member = self
+            .bot
+            .get_chat_member(ChatId(chat_id), me.id)
+            .await
+            .map_err(|e| ChatError::Other(e.into()))?;
+        let (is_administrator, can_manage_topics) = match &member.kind {
+            ChatMemberKind::Owner(_) => (true, true),
+            ChatMemberKind::Administrator(admin) => (true, admin.can_manage_topics),
+            _ => (false, false),
+        };
+        check_forum_rights(conversation_id, is_forum(&chat), is_administrator, can_manage_topics)
+            .map_err(ChatError::Other)?;
+        tracing::info!(conversation_id, "群組檢查通過，開得了 topic");
+        Ok(())
+    }
+
+    fn listen(&self) -> BoxStream<'static, IncomingMessage> {
+        let rx = self
+            .inbox_rx
+            .try_lock()
+            .expect("listen() 只能被呼叫一次")
+            .take()
+            .expect("listen() 只能被呼叫一次");
+        Box::pin(tokio_stream::wrappers::UnboundedReceiverStream::new(rx))
+    }
+
+    async fn send(
+        &self,
+        conversation_id: &str,
+        text: &str,
+        thread_id: Option<&str>,
+        reply_to_message_id: Option<&str>,
+        format: MessageFormat,
+    ) -> Result<String, ChatError> {
+        let recipient = recipient_of(conversation_id)?;
+        let mut req = self.bot.send_message(recipient, text);
+        if let Some(tid) = api_message_thread_id(thread_id) {
+            req = req.message_thread_id(ThreadId(MessageId(tid)));
+        }
+        if let Some(parse_mode) = parse_mode_of(format) {
+            req = req.parse_mode(parse_mode);
+        }
+        if let Some(reply_id) = reply_to_message_id.and_then(|s| s.parse::<i32>().ok()) {
+            req = req.reply_parameters(teloxide::types::ReplyParameters::new(MessageId(reply_id)));
+        }
+        let sent = req.await.map_err(|e| ChatError::Other(e.into()))?;
+        Ok(sent.id.0.to_string())
+    }
+
+    async fn edit(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        text: &str,
+        format: MessageFormat,
+    ) -> Result<(), ChatError> {
+        let recipient = recipient_of(conversation_id)?;
+        let mid: i32 = message_id
+            .parse()
+            .map_err(|e| ChatError::Other(anyhow::anyhow!("不合法的 message id: {e}")))?;
+        let mut req = self.bot.edit_message_text(recipient, MessageId(mid), text);
+        if let Some(parse_mode) = parse_mode_of(format) {
+            req = req.parse_mode(parse_mode);
+        }
+        req.await.map_err(|e| ChatError::Other(e.into()))?;
+        Ok(())
+    }
+
+    async fn open_thread(&self, conversation_id: &str, title: &str) -> Result<String, ChatError> {
+        let recipient = recipient_of(conversation_id)?;
+        let name: String = title.chars().take(128).collect();
+        let topic = self
+            .bot
+            .create_forum_topic(recipient, name)
+            .await
+            .map_err(|e| ChatError::Other(e.into()))?;
+        Ok(topic.thread_id.0 .0.to_string())
+    }
+
+    async fn close_thread(&self, conversation_id: &str, thread_id: &str) -> Result<(), ChatError> {
+        let recipient = recipient_of(conversation_id)?;
+        let tid: i32 = thread_id
+            .parse()
+            .map_err(|e| ChatError::Other(anyhow::anyhow!("不合法的 thread id: {e}")))?;
+        self.bot
+            .close_forum_topic(recipient, ThreadId(MessageId(tid)))
+            .await
+            .map_err(|e| ChatError::Other(e.into()))?;
+        Ok(())
+    }
+
+    async fn ask(
+        &self,
+        conversation_id: &str,
+        question: &str,
+        choices: &[Choice],
+        thread_id: Option<&str>,
+        timeout_seconds: f64,
+    ) -> Result<Option<String>, ChatError> {
+        let ask_id = uuid::Uuid::new_v4().simple().to_string()[..12].to_string();
+        let keyboard = InlineKeyboardMarkup::new(choices.iter().map(|c| {
+            vec![InlineKeyboardButton::callback(
+                c.label.clone(),
+                format!("{ask_id}:{}", c.id),
+            )]
+        }));
+
+        let recipient = recipient_of(conversation_id)?;
+        let mut req = self.bot.send_message(recipient, question).reply_markup(keyboard);
+        if let Some(tid) = api_message_thread_id(thread_id) {
+            req = req.message_thread_id(ThreadId(MessageId(tid)));
+        }
+        req.await.map_err(|e| ChatError::Other(e.into()))?;
+
+        let (tx, rx) = oneshot::channel();
+        self.pending
+            .lock()
+            .await
+            .insert(ask_id.clone(), PendingAsk { tx });
+
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs_f64(timeout_seconds),
+            rx,
+        )
+        .await;
+        self.pending.lock().await.remove(&ask_id);
+        match result {
+            Ok(Ok(choice_id)) => Ok(Some(choice_id)),
+            _ => Ok(None),
+        }
+    }
+}
+
+/// 起 dispatcher，把收到的更新導進 `adapter` 的 inbox；持續執行直到程式結束。
+pub async fn run_dispatcher(adapter: Arc<TelegramAdapter>) {
+    let bot = adapter.bot.clone();
+    let handler = dptree::entry()
+        .branch(Update::filter_message().endpoint({
+            let adapter = adapter.clone();
+            move |msg: Message| {
+                let adapter = adapter.clone();
+                async move {
+                    adapter.handle_message(msg).await;
+                    respond(())
+                }
+            }
+        }))
+        .branch(Update::filter_callback_query().endpoint({
+            let adapter = adapter.clone();
+            move |query: CallbackQuery| {
+                let adapter = adapter.clone();
+                async move {
+                    adapter.handle_callback(query).await;
+                    respond(())
+                }
+            }
+        }));
+
+    Dispatcher::builder(bot, handler)
+        .enable_ctrlc_handler()
+        .build()
+        .dispatch()
+        .await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    mod is_mentioned_tests {
+        use super::*;
+
+        #[test]
+        fn 有提及機器人自己() {
+            assert!(is_mentioned(&["@mybot".to_string()], Some("mybot")));
+        }
+
+        #[test]
+        fn 大小寫不敏感() {
+            assert!(is_mentioned(&["@MyBot".to_string()], Some("mybot")));
+        }
+
+        #[test]
+        fn 沒有任何提及() {
+            assert!(!is_mentioned(&[], Some("mybot")));
+        }
+
+        #[test]
+        fn 提及別人不算() {
+            assert!(!is_mentioned(&["@someoneelse".to_string()], Some("mybot")));
+        }
+
+        #[test]
+        fn bot_username_未知時一律不算() {
+            assert!(!is_mentioned(&["@mybot".to_string()], None));
+        }
+    }
+
+    mod strip_leading_mention_tests {
+        use super::*;
+
+        #[test]
+        fn 剝除開頭的_mention() {
+            assert_eq!(
+                strip_leading_mention("@mybot /task foo", Some("mybot")),
+                "/task foo"
+            );
+        }
+
+        #[test]
+        fn 大小寫不敏感() {
+            assert_eq!(
+                strip_leading_mention("@MyBot /task foo", Some("mybot")),
+                "/task foo"
+            );
+        }
+
+        #[test]
+        fn mention_前有多餘空白() {
+            assert_eq!(
+                strip_leading_mention("  @mybot /task foo", Some("mybot")),
+                "/task foo"
+            );
+        }
+
+        #[test]
+        fn 沒有_mention_原樣回傳() {
+            assert_eq!(strip_leading_mention("/task foo", Some("mybot")), "/task foo");
+        }
+
+        #[test]
+        fn mention_別人不剝除() {
+            assert_eq!(
+                strip_leading_mention("@someoneelse /task foo", Some("mybot")),
+                "@someoneelse /task foo"
+            );
+        }
+
+        #[test]
+        fn mention_出現在中間不剝除() {
+            assert_eq!(
+                strip_leading_mention("/task foo @mybot", Some("mybot")),
+                "/task foo @mybot"
+            );
+        }
+
+        #[test]
+        fn bot_username_未知時原樣回傳() {
+            assert_eq!(
+                strip_leading_mention("@mybot /task foo", None),
+                "@mybot /task foo"
+            );
+        }
+
+        #[test]
+        fn 只有_mention_沒有其他文字() {
+            assert_eq!(strip_leading_mention("@mybot", Some("mybot")), "");
+        }
+    }
+
+    mod thread_id_tests {
+        use super::*;
+
+        #[test]
+        fn incoming_thread_id_none_對應_none() {
+            assert_eq!(incoming_thread_id(None), None);
+        }
+
+        #[test]
+        fn incoming_thread_id_1_對應_none() {
+            assert_eq!(incoming_thread_id(Some(1)), None);
+        }
+
+        #[test]
+        fn incoming_thread_id_其他值原樣轉字串() {
+            assert_eq!(incoming_thread_id(Some(42)), Some("42".to_string()));
+        }
+
+        #[test]
+        fn api_message_thread_id_none_省略() {
+            assert_eq!(api_message_thread_id(None), None);
+        }
+
+        #[test]
+        fn api_message_thread_id_字面_1_省略() {
+            assert_eq!(api_message_thread_id(Some("1")), None);
+        }
+
+        #[test]
+        fn api_message_thread_id_其他值轉整數() {
+            assert_eq!(api_message_thread_id(Some("42")), Some(42));
+        }
+    }
+
+    mod is_thread_allowed_tests {
+        use super::*;
+
+        #[test]
+        fn 未設限時一律允許() {
+            assert!(is_thread_allowed(Some("42"), None));
+            assert!(is_thread_allowed(None, None));
+        }
+
+        #[test]
+        fn general_在允許清單內含_none() {
+            let allowed: HashSet<Option<i32>> = [None, Some(42)].into_iter().collect();
+            assert!(is_thread_allowed(None, Some(&allowed)));
+        }
+
+        #[test]
+        fn general_不在允許清單內時被拒() {
+            let allowed: HashSet<Option<i32>> = [Some(42)].into_iter().collect();
+            assert!(!is_thread_allowed(None, Some(&allowed)));
+        }
+
+        #[test]
+        fn 指定_topic_在清單內() {
+            let allowed: HashSet<Option<i32>> = [Some(42)].into_iter().collect();
+            assert!(is_thread_allowed(Some("42"), Some(&allowed)));
+        }
+
+        #[test]
+        fn 指定_topic_不在清單內() {
+            let allowed: HashSet<Option<i32>> = [Some(42)].into_iter().collect();
+            assert!(!is_thread_allowed(Some("99"), Some(&allowed)));
+        }
+    }
+
+    mod check_forum_rights_tests {
+        use super::*;
+
+        #[test]
+        fn 全部條件滿足時通過() {
+            assert!(check_forum_rights("-100", true, true, true).is_ok());
+        }
+
+        #[test]
+        fn 沒開啟_topics_時失敗() {
+            let err = check_forum_rights("-100", false, true, true).unwrap_err();
+            assert!(err.to_string().contains("Topics"));
+        }
+
+        #[test]
+        fn 不是管理員時失敗() {
+            let err = check_forum_rights("-100", true, false, true).unwrap_err();
+            assert!(err.to_string().contains("管理員"));
+        }
+
+        #[test]
+        fn 沒有管理話題權限時失敗() {
+            let err = check_forum_rights("-100", true, true, false).unwrap_err();
+            assert!(err.to_string().contains("管理話題"));
+        }
+    }
+}

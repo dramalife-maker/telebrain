@@ -1,0 +1,610 @@
+//! telebrain 這一側的 SQLite 存取：sessions / audit_log，外加 schedules.next_run。
+//!
+//! 對應 Python 版 `db/store.py`。使用者資料（todos / schedules / projects）
+//! 由 MCP server 那一側寫（Rust 版對應模組留到 M6），兩個行程同時寫，
+//! 所以 schema 裡的 WAL + busy_timeout 是必要的——這點跟 Python 版一致，
+//! schema.sql 原封不動沿用。
+
+use std::path::Path;
+use std::time::Duration;
+
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+use sqlx::Row;
+
+pub const SCHEMA_SQL: &str = include_str!("schema.sql");
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    pub id: i64,
+    pub name: String,
+    pub path: String,
+    pub writable: bool,
+    pub description: String,
+    pub system_prompt: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionRecord {
+    pub chat_id: String,
+    pub thread_id: Option<String>,
+    pub acp_session_id: String,
+    pub agent: String,
+    pub project_id: Option<i64>,
+    pub system_prompt: Option<String>,
+}
+
+/// `/task` 抽取用的候選專案：name / description / aliases。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectCandidate {
+    pub name: String,
+    pub description: String,
+    pub aliases: String,
+}
+
+pub struct Store {
+    pool: SqlitePool,
+}
+
+impl Store {
+    pub async fn connect(path: impl AsRef<Path>) -> sqlx::Result<Self> {
+        let options = SqliteConnectOptions::new()
+            .filename(path.as_ref())
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal)
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_millis(5000));
+        let pool = SqlitePoolOptions::new()
+            .max_connections(5)
+            .connect_with(options)
+            .await?;
+        apply_schema(&pool).await?;
+        Ok(Self { pool })
+    }
+
+    pub async fn close(&self) {
+        self.pool.close().await;
+    }
+
+    /// 底層連線池；`/project` 指令走同一個 pool（sqlx pool 本身處理併發，
+    /// 不像 Python 版 sqlite3 module 需要另開一條連線）。
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
+    // ---- projects ----
+
+    pub async fn get_project(&self, project_id: i64) -> sqlx::Result<Option<Project>> {
+        let row = sqlx::query(
+            "SELECT id, name, path, writable, description, system_prompt \
+             FROM projects WHERE id = ? AND enabled = 1",
+        )
+        .bind(project_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(project_from_row))
+    }
+
+    pub async fn find_project(&self, name: &str) -> sqlx::Result<Option<Project>> {
+        let row = sqlx::query(
+            "SELECT id, name, path, writable, description, system_prompt \
+             FROM projects WHERE enabled = 1 AND lower(name) = lower(?)",
+        )
+        .bind(name)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(project_from_row))
+    }
+
+    /// enabled 專案的 name / description / aliases，供 /task 抽取用。
+    pub async fn list_enabled_project_candidates(&self) -> sqlx::Result<Vec<ProjectCandidate>> {
+        let rows = sqlx::query(
+            "SELECT name, description, aliases FROM projects \
+             WHERE enabled = 1 ORDER BY name",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| ProjectCandidate {
+                name: row.get("name"),
+                description: row.get("description"),
+                aliases: row.get("aliases"),
+            })
+            .collect())
+    }
+
+    // ---- sessions ----
+
+    /// 寫入或覆寫一筆 session；一般對話（`thread_id` 為 `None`）每個 chat 至多一筆。
+    pub async fn upsert_session(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        acp_session_id: &str,
+        agent: &str,
+        project_id: Option<i64>,
+        system_prompt: Option<&str>,
+    ) -> sqlx::Result<()> {
+        match thread_id {
+            None => {
+                let existing: Option<i64> = sqlx::query_scalar(
+                    "SELECT rowid FROM sessions WHERE chat_id = ? AND thread_id IS NULL",
+                )
+                .bind(chat_id)
+                .fetch_optional(&self.pool)
+                .await?;
+                if let Some(rowid) = existing {
+                    sqlx::query(
+                        "UPDATE sessions SET acp_session_id = ?, agent = ?, \
+                         project_id = ?, system_prompt = ?, updated_at = datetime('now') \
+                         WHERE rowid = ?",
+                    )
+                    .bind(acp_session_id)
+                    .bind(agent)
+                    .bind(project_id)
+                    .bind(system_prompt)
+                    .bind(rowid)
+                    .execute(&self.pool)
+                    .await?;
+                } else {
+                    sqlx::query(
+                        "INSERT INTO sessions \
+                         (chat_id, thread_id, acp_session_id, agent, project_id, system_prompt) \
+                         VALUES (?, NULL, ?, ?, ?, ?)",
+                    )
+                    .bind(chat_id)
+                    .bind(acp_session_id)
+                    .bind(agent)
+                    .bind(project_id)
+                    .bind(system_prompt)
+                    .execute(&self.pool)
+                    .await?;
+                }
+            }
+            Some(thread_id) => {
+                sqlx::query(
+                    "INSERT INTO sessions \
+                     (chat_id, thread_id, acp_session_id, agent, project_id, system_prompt) \
+                     VALUES (?, ?, ?, ?, ?, ?) \
+                     ON CONFLICT(chat_id, thread_id) DO UPDATE SET \
+                     acp_session_id = excluded.acp_session_id, \
+                     agent = excluded.agent, \
+                     project_id = excluded.project_id, \
+                     system_prompt = excluded.system_prompt, \
+                     updated_at = datetime('now')",
+                )
+                .bind(chat_id)
+                .bind(thread_id)
+                .bind(acp_session_id)
+                .bind(agent)
+                .bind(project_id)
+                .bind(system_prompt)
+                .execute(&self.pool)
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 只更新 `sessions.system_prompt`；空字串／`None` 存 `NULL`。
+    pub async fn set_session_system_prompt(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        text: Option<&str>,
+    ) -> sqlx::Result<()> {
+        let value = text.filter(|s| !s.is_empty());
+        match thread_id {
+            None => {
+                sqlx::query(
+                    "UPDATE sessions SET system_prompt = ?, updated_at = datetime('now') \
+                     WHERE chat_id = ? AND thread_id IS NULL",
+                )
+                .bind(value)
+                .bind(chat_id)
+                .execute(&self.pool)
+                .await?;
+            }
+            Some(thread_id) => {
+                sqlx::query(
+                    "UPDATE sessions SET system_prompt = ?, updated_at = datetime('now') \
+                     WHERE chat_id = ? AND thread_id = ?",
+                )
+                .bind(value)
+                .bind(chat_id)
+                .bind(thread_id)
+                .execute(&self.pool)
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn get_session(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+    ) -> sqlx::Result<Option<SessionRecord>> {
+        let row = match thread_id {
+            None => {
+                sqlx::query(
+                    "SELECT chat_id, thread_id, acp_session_id, agent, project_id, system_prompt \
+                     FROM sessions WHERE chat_id = ? AND thread_id IS NULL",
+                )
+                .bind(chat_id)
+                .fetch_optional(&self.pool)
+                .await?
+            }
+            Some(thread_id) => {
+                sqlx::query(
+                    "SELECT chat_id, thread_id, acp_session_id, agent, project_id, system_prompt \
+                     FROM sessions WHERE chat_id = ? AND thread_id = ?",
+                )
+                .bind(chat_id)
+                .bind(thread_id)
+                .fetch_optional(&self.pool)
+                .await?
+            }
+        };
+        Ok(row.map(session_from_row))
+    }
+
+    pub async fn delete_session(&self, chat_id: &str, thread_id: Option<&str>) -> sqlx::Result<()> {
+        match thread_id {
+            None => {
+                sqlx::query("DELETE FROM sessions WHERE chat_id = ? AND thread_id IS NULL")
+                    .bind(chat_id)
+                    .execute(&self.pool)
+                    .await?;
+            }
+            Some(thread_id) => {
+                sqlx::query("DELETE FROM sessions WHERE chat_id = ? AND thread_id = ?")
+                    .bind(chat_id)
+                    .bind(thread_id)
+                    .execute(&self.pool)
+                    .await?;
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn has_session(&self, chat_id: &str, thread_id: Option<&str>) -> sqlx::Result<bool> {
+        Ok(self.get_session(chat_id, thread_id).await?.is_some())
+    }
+
+    // ---- audit_log ----
+
+    pub async fn add_audit_log(&self, content: &str) -> sqlx::Result<()> {
+        sqlx::query("INSERT INTO audit_log (content) VALUES (?)")
+            .bind(content)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn recent_audit_log(&self, limit: i64) -> sqlx::Result<Vec<String>> {
+        let rows = sqlx::query("SELECT content FROM audit_log ORDER BY id DESC LIMIT ?")
+            .bind(limit)
+            .fetch_all(&self.pool)
+            .await?;
+        let mut contents: Vec<String> = rows.into_iter().map(|r| r.get("content")).collect();
+        contents.reverse();
+        Ok(contents)
+    }
+
+    // ---- schedules ----
+
+    /// 到期（`status = 'active'` 且 `next_run <= now_iso`）的排程；`now_iso` 為
+    /// `SQLITE_FORMAT` 格式的 UTC 字串。
+    pub async fn due_schedules(&self, now_iso: &str) -> sqlx::Result<Vec<ScheduleRow>> {
+        let rows = sqlx::query(
+            "SELECT id, title, kind, prompt, cron, is_recurring, next_run, status, \
+             chat_id, message_thread_id, sphere, project_id, agent_type, agent_model \
+             FROM schedules WHERE status = 'active' AND next_run IS NOT NULL \
+             AND next_run <= ? ORDER BY id",
+        )
+        .bind(now_iso)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(schedule_from_row).collect())
+    }
+
+    pub async fn set_next_run(&self, schedule_id: i64, next_run: Option<&str>) -> sqlx::Result<()> {
+        sqlx::query("UPDATE schedules SET next_run = ? WHERE id = ?")
+            .bind(next_run)
+            .bind(schedule_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    /// 將排程標為 done（終態）。
+    pub async fn cancel_schedule(&self, schedule_id: i64) -> sqlx::Result<()> {
+        sqlx::query("UPDATE schedules SET status = 'done' WHERE id = ?")
+            .bind(schedule_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+}
+
+/// 一筆 `schedules` 表紀錄。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduleRow {
+    pub id: i64,
+    pub title: String,
+    pub kind: String,
+    pub prompt: String,
+    pub cron: String,
+    pub is_recurring: bool,
+    pub next_run: Option<String>,
+    pub status: String,
+    pub chat_id: String,
+    pub message_thread_id: Option<String>,
+    pub sphere: String,
+    pub project_id: Option<i64>,
+    pub agent_type: Option<String>,
+    pub agent_model: Option<String>,
+}
+
+pub(crate) fn schedule_from_row(row: sqlx::sqlite::SqliteRow) -> ScheduleRow {
+    ScheduleRow {
+        id: row.get("id"),
+        title: row.get("title"),
+        kind: row.get("kind"),
+        prompt: row.get("prompt"),
+        cron: row.get("cron"),
+        is_recurring: row.get::<i64, _>("is_recurring") != 0,
+        next_run: row.get("next_run"),
+        status: row.get("status"),
+        chat_id: row.get("chat_id"),
+        message_thread_id: row.get("message_thread_id"),
+        sphere: row.get("sphere"),
+        project_id: row.get("project_id"),
+        agent_type: row.get("agent_type"),
+        agent_model: row.get("agent_model"),
+    }
+}
+
+fn project_from_row(row: sqlx::sqlite::SqliteRow) -> Project {
+    Project {
+        id: row.get("id"),
+        name: row.get("name"),
+        path: row.get("path"),
+        writable: row.get::<i64, _>("writable") != 0,
+        description: row.get("description"),
+        system_prompt: row.get("system_prompt"),
+    }
+}
+
+fn session_from_row(row: sqlx::sqlite::SqliteRow) -> SessionRecord {
+    SessionRecord {
+        chat_id: row.get("chat_id"),
+        thread_id: row.get("thread_id"),
+        acp_session_id: row.get("acp_session_id"),
+        agent: row.get("agent"),
+        project_id: row.get("project_id"),
+        system_prompt: row.get("system_prompt"),
+    }
+}
+
+/// 套用 schema.sql，並對既有庫補上可空的 system_prompt 欄位
+/// （schema.sql 本身已經內含這兩欄，這裡是給更舊的既有 db 檔案的遷移路徑）。
+async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
+    sqlx::raw_sql(SCHEMA_SQL).execute(pool).await?;
+    ensure_column(pool, "projects", "system_prompt", "TEXT").await?;
+    ensure_column(pool, "sessions", "system_prompt", "TEXT").await?;
+    Ok(())
+}
+
+async fn ensure_column(
+    pool: &SqlitePool,
+    table: &str,
+    column: &str,
+    decl: &str,
+) -> sqlx::Result<()> {
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
+        .fetch_all(pool)
+        .await?;
+    let has_column = rows.iter().any(|row| {
+        let name: String = row.get("name");
+        name == column
+    });
+    if !has_column {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE {table} ADD COLUMN {column} {decl}"
+        )))
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn temp_store() -> Store {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-store-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.db");
+        Store::connect(&path).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn 新的_session_可以寫入並讀回() {
+        let store = temp_store().await;
+        store
+            .upsert_session("chat1", Some("thread1"), "acp-1", "claude-code", None, None)
+            .await
+            .unwrap();
+        let record = store.get_session("chat1", Some("thread1")).await.unwrap().unwrap();
+        assert_eq!(record.acp_session_id, "acp-1");
+        assert_eq!(record.agent, "claude-code");
+        assert_eq!(record.project_id, None);
+    }
+
+    #[tokio::test]
+    async fn 一般對話的_session_每個_chat_至多一筆() {
+        let store = temp_store().await;
+        store
+            .upsert_session("chat1", None, "acp-1", "claude-code", None, None)
+            .await
+            .unwrap();
+        store
+            .upsert_session("chat1", None, "acp-2", "cursor", None, None)
+            .await
+            .unwrap();
+        let record = store.get_session("chat1", None).await.unwrap().unwrap();
+        assert_eq!(record.acp_session_id, "acp-2");
+        assert_eq!(record.agent, "cursor");
+    }
+
+    #[tokio::test]
+    async fn upsert_session_對已存在的_thread_覆蓋() {
+        let store = temp_store().await;
+        let project_id: i64 = sqlx::query_scalar(
+            "INSERT INTO projects (name, path, writable, description) VALUES ('p', '/tmp', 1, '') RETURNING id",
+        )
+        .fetch_one(&store.pool)
+        .await
+        .unwrap();
+        store
+            .upsert_session("chat1", Some("t1"), "acp-1", "claude-code", None, None)
+            .await
+            .unwrap();
+        store
+            .upsert_session("chat1", Some("t1"), "acp-2", "cursor", Some(project_id), Some("hi"))
+            .await
+            .unwrap();
+        let record = store.get_session("chat1", Some("t1")).await.unwrap().unwrap();
+        assert_eq!(record.acp_session_id, "acp-2");
+        assert_eq!(record.agent, "cursor");
+        assert_eq!(record.project_id, Some(project_id));
+        assert_eq!(record.system_prompt, Some("hi".to_string()));
+    }
+
+    #[tokio::test]
+    async fn set_session_system_prompt_可以清除() {
+        let store = temp_store().await;
+        store
+            .upsert_session("chat1", Some("t1"), "acp-1", "claude-code", None, Some("hi"))
+            .await
+            .unwrap();
+        store
+            .set_session_system_prompt("chat1", Some("t1"), Some(""))
+            .await
+            .unwrap();
+        let record = store.get_session("chat1", Some("t1")).await.unwrap().unwrap();
+        assert_eq!(record.system_prompt, None);
+    }
+
+    #[tokio::test]
+    async fn delete_session_移除指定紀錄() {
+        let store = temp_store().await;
+        store
+            .upsert_session("chat1", Some("t1"), "acp-1", "claude-code", None, None)
+            .await
+            .unwrap();
+        store.delete_session("chat1", Some("t1")).await.unwrap();
+        assert!(!store.has_session("chat1", Some("t1")).await.unwrap());
+    }
+
+    async fn insert_schedule(store: &Store, title: &str, next_run: &str) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, \
+             status, chat_id, sphere) VALUES (?, 'static', 'x', '0 9 * * *', 1, ?, 'active', \
+             '-100', 'personal') RETURNING id",
+        )
+        .bind(title)
+        .bind(next_run)
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn due_schedules_只回_active_且到期() {
+        let store = temp_store().await;
+        insert_schedule(&store, "a", "2026-08-02 01:00:00").await;
+        insert_schedule(&store, "b", "2026-08-03 01:00:00").await;
+        let done_id = insert_schedule(&store, "c", "2026-08-01 01:00:00").await;
+        store.cancel_schedule(done_id).await.unwrap();
+
+        let rows = store.due_schedules("2026-08-02 01:00:00").await.unwrap();
+        let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, vec!["a"]);
+    }
+
+    #[tokio::test]
+    async fn find_project_大小寫不敏感且只找_enabled() {
+        let store = temp_store().await;
+        sqlx::query(
+            "INSERT INTO projects (name, path, writable, description) VALUES (?, ?, 1, 'x')",
+        )
+        .bind("CRM-Tool")
+        .bind("/srv/crm")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let found = store.find_project("crm-tool").await.unwrap().unwrap();
+        assert_eq!(found.name, "CRM-Tool");
+        assert!(found.writable);
+    }
+
+    #[tokio::test]
+    async fn find_project_查無時回_none() {
+        let store = temp_store().await;
+        assert!(store.find_project("nope").await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn add_audit_log_與_recent_audit_log_依時間先後回傳() {
+        let store = temp_store().await;
+        store.add_audit_log("first").await.unwrap();
+        store.add_audit_log("second").await.unwrap();
+        let logs = store.recent_audit_log(10).await.unwrap();
+        assert_eq!(logs, vec!["first".to_string(), "second".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn 既有沒有_system_prompt_欄位的_db_檔會自動補上() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-store-migrate-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+
+        // 模擬「舊版沒有 system_prompt 欄位」的 schema。
+        let legacy_schema = SCHEMA_SQL
+            .replace("    system_prompt TEXT,\n", "")
+            .replace("    system_prompt  TEXT,\n", "");
+        let legacy_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(legacy_schema))
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        legacy_pool.close().await;
+
+        // 用正式的 Store::connect 開啟，應該自動補欄位、不報錯。
+        let store = Store::connect(&path).await.unwrap();
+        store
+            .upsert_session("chat1", None, "acp-1", "claude-code", None, Some("hi"))
+            .await
+            .unwrap();
+        let record = store.get_session("chat1", None).await.unwrap().unwrap();
+        assert_eq!(record.system_prompt, Some("hi".to_string()));
+    }
+}
