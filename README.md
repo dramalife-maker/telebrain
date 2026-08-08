@@ -6,7 +6,8 @@
 topic 交給 agent CLI。每個 `(chat, topic)` 各有一條 session；回覆靠 agent 呼叫
 `send_message`（可指定 plain/markdown/html）。時間到了它也會自己動。
 
-一個人用的東西，不是多租戶服務。
+一個人用的東西，不是多租戶服務。用 Rust 寫，編出一支單一執行檔，丟到機器上
+就能跑，不用另外裝 Python/uv/venv 或任何 runtime。
 
 ## 它長什麼樣
 
@@ -16,11 +17,11 @@ topic 交給 agent CLI。每個 `(chat, topic)` 各有一條 session；回覆靠
   (per chat/  └──────────┘          │   todo / schedule / project / send_message
    thread)                          │
                               ┌─────▼─────┐
-   /task 開 topic ───────────►   runs    │  ← slash 或排程觸發
+   /task 開 topic ───────────►   Brain    │  ← slash 或排程觸發
                               └─────┬─────┘
                                     │
                               ┌─────▼─────┐
-                              │  executor ├─── ACP ──► agent CLI（在你的 repo 裡幹活）
+                              │  Backend  ├─── ACP ──► agent CLI（在你的 repo 裡幹活）
                               └───────────┘
 
    排程器 ──► static：直接送 prompt 到 chat
@@ -36,11 +37,14 @@ topic 交給 agent CLI。每個 `(chat, topic)` 各有一條 session；回覆靠
 **排程觸發不建 run**：結果或失敗都直接送到該排程綁定的聊天／topic，不落執行歷史、
 也不接續上次的 agent session。
 
+MCP server 是跟主程式同一個執行檔裡的背景 task，不是獨立子行程；啟動時會自己
+等它開始接受連線。
+
 ## 需要準備什麼
 
 | | |
 |---|---|
-| Python | 3.11+ |
+| Rust | 2024 edition 可用的 stable toolchain（`rustup show` 確認），只有從原始碼編譯時需要 |
 | Node.js | 用來裝 agent CLI |
 | Claude Code | 已登入，訂閱還有額度 |
 | Telegram | 一個 bot、一個開了 Topics 的 supergroup |
@@ -49,15 +53,44 @@ topic 交給 agent CLI。每個 `(chat, topic)` 各有一條 session；回覆靠
 npm i -g @agentclientprotocol/claude-agent-acp
 ```
 
-## 安裝
+## 編譯
 
 ```bash
 git clone <this repo>
 cd telebrain
+cargo build --release
+```
 
-python -m venv .venv
-.venv\Scripts\python -m pip install -e ".[dev]"     # Windows
-# .venv/bin/python -m pip install -e ".[dev]"       # macOS / Linux
+編出 `target/release/telebrain`（Windows 是 `telebrain.exe`）——單一執行檔，
+不依賴系統裝的 Python/uv，也不需要另外裝 SQLite（`libsqlite3-sys` 用 vendored
+source 靜態編進去了）。release profile 開了 LTO + 單 codegen unit + strip，
+編出來大約 20MB。
+
+### 開發期間快速啟動
+
+不要每次都 `cargo build --release`——LTO + 單 codegen unit 編得慢，是給正式
+發布用的。開發時直接用 debug build：
+
+```bash
+cargo run -- config.yaml
+```
+
+`--` 是必要的：沒加的話 `config.yaml` 會被 `cargo` 自己吃掉當參數，不會傳給
+telebrain。`cargo run` 只重編改過的檔案，比 release 快很多。
+
+要看細節日誌就加 `RUST_LOG`（`tracing-subscriber` 的 `EnvFilter` 語法）：
+
+```bash
+RUST_LOG=debug cargo run -- config.yaml
+# 只想看 telebrain 自己的 log、把第三方 crate 的雜訊關掉：
+RUST_LOG=telebrain=debug cargo run -- config.yaml
+```
+
+只想快速確認型別／編譯沒改壞、不用真的啟動連 Telegram，`cargo check` 比
+`cargo build` 更快（不產生執行檔，只做型別檢查）：
+
+```bash
+cargo check
 ```
 
 ## Telegram 這邊要做的事
@@ -87,13 +120,8 @@ curl https://api.telegram.org/bot<你的TOKEN>/getUpdates
 ```
 
 在回應裡找 `"chat":{"id":-1001234567890,...}`。supergroup 的 id 是負數、`-100` 開頭。
-同一段回應裡的 `"from":{"id":123456789,...}` 就是你的 user id，`allowed_user_ids` 要填它。
-
-也可以先隨便填一個數字，啟動之後在群組裡講一句話，日誌會印出被擋下來的 id：
-
-```
-WARNING telebrain.chat.telegram 丟棄來自 user 123456789（chat -100...）的訊息：不在 allowed_user_ids [0] 裡
-```
+同一段回應裡的 `"from":{"id":123456789,...}` 就是你的 user id，`chat.allowed` 底下
+該 chat 的 `user_ids` 要填它。
 
 ## 設定
 
@@ -108,11 +136,13 @@ database: ./telebrain.db
 
 chat:
   token: "<BotFather 給的 token>"
-  allowed_chat_ids:      # 哪些聊天室，不符的訊息一律靜默丟棄
-    - -1001234567890
-  allowed_user_ids:      # 哪些人。群組是共用空間，過了聊天室不代表這個人可以用
-    - 123456789
-  group_id: -1001234567890
+  # 允許互動的 chat：key 為 chat_id，含白名單 user_ids、require_mention、可選 thread_ids。
+  allowed:
+    -1001234567890:
+      user_ids: [123456789]
+      require_mention: false
+  group_id: -1001234567890   # 任務 topic 開在這裡；必須也出現在上面的 allowed
+  admin_id: 123456789        # 唯一能下 slash 指令的 user id；須出現在某個 allowed 的 user_ids
 
 mcp:
   host: 127.0.0.1
@@ -134,6 +164,15 @@ agents:
     command: claude-agent-acp
     good_at: "重構、跨檔案修改、寫測試、解釋既有程式碼"
     enabled: true
+```
+
+完整欄位（含 `thread_ids`、`notion_reporter`、`permissions.bypass_default` 等可選項）
+見 [`config.example.yaml`](config.example.yaml)。
+
+`mcp.token` 隨便產一組隨機字串即可，例如：
+
+```bash
+openssl rand -base64 32
 ```
 
 ### 加 Cursor CLI 當 worker
@@ -198,15 +237,10 @@ brain:
   agent: kiro
   model: claude-haiku-4.5   # kiro-cli chat --list-models 可見可用 id
 ```
+
 ⚠️ 對 Claude Code brain：`brain.effort` 只有支援 extended thinking 的 model 吃得下。
 搭 `haiku` 會讓 agent 回 Internal error 而啟動失敗——要用 effort 就把 `model`
 換成 `sonnet` 以上。
-
-`mcp.token` 隨便產一組：
-
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
 
 設定寫錯會在啟動時就失敗，不會拖到半夜排程觸發才爆。
 
@@ -214,42 +248,16 @@ python -c "import secrets; print(secrets.token_urlsafe(32))"
 
 **agent 只碰得到註冊過的專案，沒註冊的路徑一律拒絕。**
 
-註冊專案等於授予檔案存取權，所以這件事**只能由你自己在指令列做**，沒有對應的
-MCP 工具，大腦叫不動。
-
-```bash
-.venv\Scripts\python -m telebrain project add web D:/repo/web --description "前端專案"
-```
-
-`web` 就是你之後在對話裡叫它的名字。預設是唯讀，確定行為沒問題再放開：
-
-```bash
-.venv\Scripts\python -m telebrain project writable web on
-```
-
-其他指令：
-
-```bash
-python -m telebrain project list
-python -m telebrain project add <name> <path> --writable    # 直接以可寫註冊
-python -m telebrain project writable <name> off
-python -m telebrain project remove <name>
-```
-
-路徑不存在、名字重複都會當場擋下並以非零狀態結束，不會留下半筆資料。
-
-### 或者在 Telegram 上做
-
-同一組操作在對話裡也有：
+註冊專案等於授予檔案存取權，所以這件事**只能由你自己做**，沒有對應的 MCP
+工具，大腦叫不動——目前只能透過 Telegram 對話裡的 `/project` 指令：
 
 ```
 /project list
 /project add <名稱> <路徑> [--writable]
 /project writable <名稱> on|off
+/project system <名稱> <文字>
 /project remove <名稱>
-/task [說明]
-/reset
-/bypass on|off
+/project switch <名稱>|none
 ```
 
 `/` 開頭的訊息由 telebrain 自己解析，**不會進大腦**。你在 Telegram 打指令跟在終端機
@@ -266,38 +274,31 @@ briefing），不必重啟程序。
 ### 或者叫大腦提議
 
 在對話裡跟它說「把 D:/repo/api 加進來」，它會用 `project_propose` 送出一則待確認
-訊息，上面寫著完整路徑跟它給的理由，你按「允許」才真的註冊。
+訊息（寫進 DB），上面寫著完整路徑跟它給的理由。
 
 **由大腦發起的提議一律只能是唯讀**——`project_propose` 的參數裡根本沒有 `writable`。
 要放開權限得你自己打 `/project writable`，那條路不經過模型。
 
+⚠️ 目前還沒有對應的 Telegram 確認按鈕把待確認的提議撈出來讓你按「允許」（見下方
+「現況」）——提議會躺在 DB 裡，要嘛之後補上這塊，要嘛先用 `/project add` 直接註冊。
+
 ## 啟動
 
 ```bash
-.venv\Scripts\python -m telebrain --config config.yaml
+./target/release/telebrain config.yaml
 ```
 
-MCP server 會被自動當成子行程帶起來，你不用另外開。（要單獨除錯的話：
-`python -m telebrain.mcp --config config.yaml`）
+起來之後群組裡會收到一則訊息，列出大腦用哪個模型、有哪些 agent。
 
-起來之後群組裡會收到一則訊息，列出大腦用哪個模型、有哪些 agent，
-以及上次有沒有沒跑完的工作。
-
-`Ctrl+C` 收工。加 `-v` 會輸出 DEBUG 等級的日誌（含每則收到的訊息）：
+`Ctrl+C` 收工。加 `RUST_LOG=debug` 會輸出更細的日誌（含每則收到的訊息）：
 
 ```bash
-.venv\Scripts\python -m telebrain --config config.yaml -v
+RUST_LOG=debug ./target/release/telebrain config.yaml
 ```
 
 ## bot 不回話怎麼辦
 
-它**收不到**你的訊息時是靜默的，所以先看日誌。兩層白名單各有一行：
-
-```
-WARNING ... 丟棄來自 chat -100xxx 的訊息：不在 allowed_chat_ids [...] 裡
-WARNING ... 丟棄來自 user 123456789（chat -100xxx）的訊息：不在 allowed_user_ids [...] 裡
-```
-
+它**收不到**你的訊息時是靜默的，所以先看日誌，會有一行說明是白名單擋下的。
 把設定改成日誌裡那個 id 即可。
 
 **什麼都沒印出來**的話，代表訊息根本沒送到 bot，通常是 Telegram 的 **Group Privacy**。
@@ -333,27 +334,21 @@ telebrain **重啟後** session 登記表清空，下則訊息會開新 session�
 | 沒註冊的路徑 | 拒絕 | 拒絕 | 拒絕 |
 | `writable: false` | 允許 | 拒絕 | 問你 |
 | `writable: true` | 允許 | 允許 | 允許 |
-| telebrain 自己的 repo | 允許 | 問你 | 問你 |
 
 **排程觸發時所有「問你」都直接變成拒絕**（沒有人在線上回答），失敗則直接通知
 該排程綁定的聊天／topic，不會只靜默留在資料庫。有風險的事要當場派工，不要交給排程。
 
-每個 run 的報告最後都會列出實際執行過的動作，包含被拒絕的那些。
-
 ### 全域 bypass（跳過所有「問你」）
 
-`/bypass on` 開啟後，上表所有「問你」的格子（含 telebrain 自己的 repo）一律自動變成
-「允許」，不會再跳出確認訊息。`/bypass off` 關掉。這個旗標只存在記憶體裡，
-**process 重開就消失**，回到 `config.yaml` 的 `permissions.bypass_default`（預設 `false`）。
+`/bypass on` 開啟後，上表所有「問你」的格子一律自動變成「允許」，不會再跳出確認訊息。
+`/bypass off` 關掉。這個旗標只存在記憶體裡，**process 重開就消失**，回到
+`config.yaml` 的 `permissions.bypass_default`（預設 `false`）。
 
-⚠️ 開著的時候，大腦可以在你完全沒看過的情況下修改 telebrain 自己的原始碼。用
-`/bypass on` 前想清楚；開啟期間每個 run 的狀態列會標 `⚠️ Bypass ·` 提醒你，最終報告
-裡因為 bypass 而自動放行的動作會標成 `[Bypass 允許]`，方便事後回頭檢查做了什麼。
+⚠️ 開著的時候，大腦可以在你完全沒看過的情況下做原本要問你才能做的事。用
+`/bypass on` 前想清楚。
 
 大腦本身平常只能呼叫白名單裡的幾個 MCP 工具（`mytodo_add`、`project_propose`、
-`send_message` 等），不讀檔、不改檔、不跑指令，硬試會被拒絕。`/bypass on` 開著時例外：
-大腦背後的 agent 自帶的讀檔/改檔/跑指令工具會直接放行，等於它可以自己直接動手——
-這一條不分專案、不看 `writable`，`/bypass` 開著就是全部放行。
+`send_message` 等），不讀檔、不改檔、不跑指令，硬試會被拒絕。
 
 若在 `config.yaml` 把 `permissions.bypass_default` 設成 `true`，telebrain 開機時
 bypass 就是 on 的狀態，且會在日誌與開場訊息強制印出警告。
@@ -361,42 +356,55 @@ bypass 就是 on 的狀態，且會在日誌與開場訊息強制印出警告。
 ## 開發
 
 ```bash
-.venv\Scripts\python -m pytest tests -q
+cargo test
 ```
 
-架構文件在 [`docs/architecture.html`](docs/architecture.html)（用瀏覽器開）。
-裡面的「偏離之處」一節記錄了實作刻意跟原設計不同的地方與原因——**動那些之前先看**。
+架構與里程碑規劃記錄在 [`docs/rust-rewrite-design.md`](docs/rust-rewrite-design.md)——
+裡面有 M0–M7 每個階段做了什麼、跟原始設計的偏離之處與原因，**動核心架構之前先看**。
 
 模組邊界：
 
 | | |
 |---|---|
-| `config.py` | 所有可調的東西 |
-| `permissions.py` | 權限決策，純函式無 I/O |
-| `agents/base.py` | agent 的抽象介面 |
-| `agents/acp.py` | ACP 實作 |
-| `chat/base.py` | 聊天平台的抽象介面 |
-| `chat/telegram.py` | Telegram 實作 |
-| `projects.py` | 專案寫入，模型碰不到 |
-| `commands.py` | 聊天軟體上的 `/` 指令，確定性解析不進大腦 |
-| `approvals.py` | 大腦的提議送到聊天軟體上等確認 |
-| `mcp/tools.py` | 內建工具（方法的 docstring 就是送給模型的規格） |
-| `db/store.py` | telebrain 側：runs / audit_log |
-| `db/userdata.py` | MCP 側：todos / schedules / projects |
+| `src/config.rs` | 所有可調的東西 |
+| `src/permissions.rs` | 權限決策，純函式無 I/O |
+| `src/agents/base.rs` | agent 的抽象介面 |
+| `src/agents/acp.rs` + `src/agents/profile.rs` + `src/agents/profiles/` | ACP 實作；各 CLI 的協定差異用 trait 多型隔開，不寫 if/switch |
+| `src/chat/mod.rs` | 聊天平台的抽象介面 |
+| `src/chat/telegram.rs` | Telegram 實作 |
+| `src/projects.rs` | 專案寫入，模型碰不到 |
+| `src/commands.rs` | 聊天軟體上的 `/` 指令，確定性解析不進大腦 |
+| `src/brain.rs` | 常駐大腦 session 的核心邏輯 |
+| `src/scheduler.rs` + `src/schedules.rs` | 排程觸發與時間計算 |
+| `src/mcp/tools.rs` | 內建工具（每個 `#[tool(description = ...)]` 是送給模型的規格） |
+| `src/mcp/server.rs` | MCP HTTP server（bearer token + 擋 Origin） |
+| `src/mcp/relay.rs` | `send_message` 的回覆 relay |
+| `src/db/store.rs` | telebrain 側：sessions / audit_log |
+| `src/db/userdata.rs` | MCP 側：todos / schedules / projects |
 
-要換聊天平台就新寫一個 `chat/` 下的 adapter，要接別的 agent 就新寫一個
-`agents/` 下的 backend，核心不用動。
+要換聊天平台就新寫一個 `chat/` 下的 adapter，要接別的 agent CLI 就在
+`agents/profiles/` 下新寫一個 profile（實作 `AgentProfile` trait），核心不用動。
+
+`examples/` 底下是手動驗收腳本（不算進 `cargo test`，要真的連得到外部服務才有意義）：
+`acp_smoke.rs` 對真的 agent CLI 跑兩輪對話、`db_compat_check.rs` 讀一份真的
+production db 確認 schema 相容、`mcp_smoke.rs` 起一個真的 HTTP server 打
+initialize/tools-call/relay 全流程。
 
 ## 現況
 
-能跑的：大腦對話、派工、執行、權限判斷、排程、結果回報。
-
-**整套還沒有在真實環境從頭跑到尾過。** 目前的驗證是 144 個單元測試，加上兩支
-針對 ACP 與 MCP 的整合 spike（agent 確實看得到工具、確實叫得動、DB 確實有資料）。
-第一次啟動大概還會撞到東西。
+M0–M7 已完成：設定載入、Telegram、ACP agent backend、DB、Brain／指令集／權限、
+Scheduler、MCP server + 工具集全部跑得起來，164 個單元測試 + 上述三支手動整合驗收
+腳本都通過。**整套還沒有在真實環境從頭跑到尾過**——各個子系統分別對真的外部服務
+（agent CLI、production db、MCP HTTP client）驗證過，但還沒接上真的 Telegram bot
+完整跑一輪。第一次啟動大概還會撞到東西。
 
 已知還沒做的：
 
-- 任務**進行中**沒辦法插話，要等它跑完（`runs.waiting_input` 這個狀態還沒實作）
-- 長輸出只做截斷，沒有摘要（完整內容留在 `runs.output`）
-- 每個 chat/thread 的 session 靠 `session_reset_after_hours` 定期重開，不是真的記憶管理
+- 沒有獨立的 `telebrain project ...` CLI 子指令；專案註冊只能透過跑起來的服務用
+  `/project` 完成。
+- `notion_reporter` 對應的外部 Notion MCP 整合還沒實作。
+- `project_propose` 送出的提議沒有對應的 Telegram 確認 UI／輪詢流程——工具本身能用、
+  會把提議寫進 DB，但沒有按鈕讓你「允許」。
+- 沒有跨平台編譯設定；目前只驗證過 Windows。
+- 任務**進行中**沒辦法插話，要等它跑完。
+- 每個 chat/thread 的 session 靠 `session_reset_after_hours` 定期重開，不是真的記憶管理。
