@@ -41,6 +41,37 @@ source 靜態編進去了）。release profile 開了 LTO + 單 codegen unit + s
 開發期間用 `cargo build`（debug，編譯快很多）；`cargo test` 跑全部 164 個
 單元測試。
 
+## 開發期間快速啟動
+
+不要每次都 `cargo build --release`——LTO + 單 codegen unit 編得慢，是給正式
+發布用的。開發時直接用 debug build：
+
+```bash
+cargo run -- config.yaml
+```
+
+`--` 是必要的：沒加的話 `config.yaml` 會被 `cargo` 自己吃掉當參數，不會傳給
+telebrain。`cargo run` 只重編改過的檔案，比 release 快很多。
+
+要看細節日誌就加 `RUST_LOG`（`tracing-subscriber` 的 `EnvFilter` 語法）：
+
+```bash
+RUST_LOG=debug cargo run -- config.yaml
+```
+
+只想看 telebrain 自己的 log、把第三方 crate 的雜訊關掉：
+
+```bash
+RUST_LOG=telebrain=debug cargo run -- config.yaml
+```
+
+只想快速確認型別／編譯沒改壞、不用真的啟動連 Telegram，`cargo check` 比
+`cargo build` 更快（不產生執行檔，只做型別檢查）：
+
+```bash
+cargo check
+```
+
 ## Telegram 設定與 config.yaml
 
 Telegram bot／群組 Topics／`group_id` 的取得方式，以及 `config.yaml` 完整欄位
