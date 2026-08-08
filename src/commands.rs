@@ -23,6 +23,12 @@ pub const USAGE: &str = "可用指令：
   設定目前 chat/thread 的 system prompt（空文字清除）
 /reset
   重載目前 chat/thread 對應的 session
+/remember add <文字>
+  新增一筆長期記憶
+/remember list
+  列出長期記憶
+/remember remove <id>
+  刪除一筆長期記憶
 /bypass on|off
   全域跳過權限詢問，重開會重置
 
@@ -34,6 +40,7 @@ pub const TASK_USAGE: &str = "用法：/task [--agent <名稱>] [說明]（只�
 pub const AGENT_USAGE: &str = "用法：/agent <名稱>";
 pub const SYSTEM_USAGE: &str = "用法：/system [文字]";
 pub const PROJECT_SWITCH_USAGE: &str = "用法：/project switch <名稱>|none";
+pub const REMEMBER_USAGE: &str = "用法：/remember add <文字> | list | remove <id>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskCommand {
@@ -279,10 +286,53 @@ pub fn take_system(text: &str) -> Option<String> {
     Some(parts[1..].join(" ").trim().to_string())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RememberCmd {
+    Add(String),
+    List,
+    Remove(i64),
+}
+
+/// 辨識 /remember add|list|remove。
+pub fn take_remember(text: &str) -> Take<RememberCmd> {
+    if !looks_like_command(text) {
+        return Take::NotMatched;
+    }
+    let Some(parts) = parts(text) else {
+        return Take::NotMatched;
+    };
+    let Some(first) = parts.first() else {
+        return Take::NotMatched;
+    };
+    if verb(first) != "remember" {
+        return Take::NotMatched;
+    }
+    let args = &parts[1..];
+    let Some(action) = args.first() else {
+        return Take::Usage;
+    };
+    match action.to_lowercase().as_str() {
+        "list" if args.len() == 1 => Take::Ok(RememberCmd::List),
+        "add" if args.len() >= 2 => {
+            let content = args[1..].join(" ").trim().to_string();
+            if content.is_empty() {
+                Take::Usage
+            } else {
+                Take::Ok(RememberCmd::Add(content))
+            }
+        }
+        "remove" if args.len() == 2 => match args[1].parse::<i64>() {
+            Ok(id) => Take::Ok(RememberCmd::Remove(id)),
+            Err(_) => Take::Usage,
+        },
+        _ => Take::Usage,
+    }
+}
+
 /// 執行一則 `/project ...` 指令，回傳要送回去的文字。
 ///
 /// 呼叫端要先用 `looks_like_command` 判斷，且已經在 `_route` 排除掉
-/// reset/bypass/agent/project switch/task/system——這裡只剩 `/project add|list|writable|system|remove`
+/// reset/bypass/agent/project switch/task/system/remember——這裡只剩 `/project add|list|writable|system|remove`
 /// 與未知指令的 fallback。
 pub async fn run(pool: &SqlitePool, text: &str) -> String {
     let Some(parts) = parts(text) else {
@@ -301,6 +351,7 @@ pub async fn run(pool: &SqlitePool, text: &str) -> String {
         "task" => return TASK_USAGE.to_string(),
         "agent" => return AGENT_USAGE.to_string(),
         "system" => return SYSTEM_USAGE.to_string(),
+        "remember" => return REMEMBER_USAGE.to_string(),
         "project" => {}
         _ => return format!("不認得的指令 /{v}。\n\n{USAGE}"),
     }
@@ -377,6 +428,22 @@ mod tests {
         assert_eq!(take_reset("/reset now"), Take::Usage);
         assert_eq!(take_reset("/reset@mybot"), Take::Ok(()));
         assert_eq!(take_reset("hello"), Take::NotMatched);
+    }
+
+    #[test]
+    fn take_remember_辨識_add_list_remove() {
+        assert_eq!(
+            take_remember("/remember add 回覆要短"),
+            Take::Ok(RememberCmd::Add("回覆要短".into()))
+        );
+        assert_eq!(take_remember("/remember list"), Take::Ok(RememberCmd::List));
+        assert_eq!(
+            take_remember("/remember remove 3"),
+            Take::Ok(RememberCmd::Remove(3))
+        );
+        assert_eq!(take_remember("/remember"), Take::Usage);
+        assert_eq!(take_remember("/remember remove x"), Take::Usage);
+        assert_eq!(take_remember("/reset"), Take::NotMatched);
     }
 
     #[test]

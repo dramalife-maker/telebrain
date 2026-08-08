@@ -17,6 +17,14 @@ CREATE TABLE IF NOT EXISTS todos (
     updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
+-- 明確長期記憶（偏好／約束／約定）；非逐則聊天紀錄。
+CREATE TABLE IF NOT EXISTS memories (
+    id          INTEGER PRIMARY KEY,
+    content     TEXT    NOT NULL,
+    created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
 -- 定位與授權同一張表（D11）。writable 同時決定能不能改檔和能不能跑 shell。
 CREATE TABLE IF NOT EXISTS projects (
     id          INTEGER PRIMARY KEY,

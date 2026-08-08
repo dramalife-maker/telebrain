@@ -12,9 +12,10 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::db::userdata::{ScheduleUpdate, UserDataStore};
+use crate::db::userdata::{MemoryAddError, ScheduleUpdate, UserDataStore, MEMORY_MAX_CHARS, MEMORY_MAX_COUNT};
 use crate::projects::resolve_path;
 use crate::schedules::{next_after, BadSchedule};
+use crate::sessions::SessionRegistry;
 
 use super::relay::{ReplyRelay, ALLOWED_FORMATS};
 
@@ -23,7 +24,7 @@ pub const MCP_SERVER_NAME: &str = "telebrain";
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 12] = [
+pub const TOOL_NAMES: [&str; 15] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_complete",
@@ -36,6 +37,9 @@ pub const TOOL_NAMES: [&str; 12] = [
     "project_list",
     "project_propose",
     "send_message",
+    "memory_add",
+    "memory_list",
+    "memory_remove",
 ];
 
 pub fn qualified_name(tool: &str) -> String {
@@ -172,19 +176,45 @@ pub struct ProjectProposeRequest {
     pub description: Option<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MemoryAddRequest {
+    /// 要長期記住的偏好、約束或約定（不是聊天逐則紀錄）。
+    pub content: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MemoryRemoveRequest {
+    pub memory_id: i64,
+}
+
 #[derive(Clone)]
 pub struct Tools {
     store: Arc<UserDataStore>,
     agents: Vec<String>,
     timezone: String,
     relay: Arc<ReplyRelay>,
+    /// 用於新增記憶後通知活著的一般對話 session；測試可為 None。
+    registry: Option<Arc<SessionRegistry>>,
     tool_router: ToolRouter<Self>,
 }
 
 #[tool_router]
 impl Tools {
-    pub fn new(store: Arc<UserDataStore>, agents: Vec<String>, timezone: String, relay: Arc<ReplyRelay>) -> Self {
-        Self { store, agents, timezone, relay, tool_router: Self::tool_router() }
+    pub fn new(
+        store: Arc<UserDataStore>,
+        agents: Vec<String>,
+        timezone: String,
+        relay: Arc<ReplyRelay>,
+        registry: Option<Arc<SessionRegistry>>,
+    ) -> Self {
+        Self {
+            store,
+            agents,
+            timezone,
+            relay,
+            registry,
+            tool_router: Self::tool_router(),
+        }
     }
 
     /// 送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。
@@ -474,6 +504,62 @@ impl Tools {
         }
     }
 
+    #[tool(description = "新增一筆長期記憶（偏好、約束、約定）。不要用來記錄普通聊天內容；使用者要刪除時用 memory_remove。")]
+    async fn memory_add(&self, Parameters(req): Parameters<MemoryAddRequest>) -> String {
+        match self.store.add_memory(&req.content).await {
+            Ok(id) => {
+                let content = req.content.trim();
+                self.notify_memory_added(content).await;
+                format!("已新增長期記憶 #{id}：{content}")
+            }
+            Err(MemoryAddError::Empty) => "錯誤：記憶內容不能是空的。".to_string(),
+            Err(MemoryAddError::TooLong) => {
+                format!("錯誤：單筆記憶最多 {MEMORY_MAX_CHARS} 字。")
+            }
+            Err(MemoryAddError::AtLimit) => {
+                format!("錯誤：長期記憶已達上限 {MEMORY_MAX_COUNT} 筆，請先 memory_remove。")
+            }
+            Err(MemoryAddError::Db(err)) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(description = "列出目前的長期記憶（id 與內容）。")]
+    async fn memory_list(&self) -> String {
+        match self.store.list_memories().await {
+            Ok(rows) if rows.is_empty() => "目前沒有長期記憶。".to_string(),
+            Ok(rows) => rows
+                .iter()
+                .map(|r| format!("#{}: {}", r.id, r.content))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(description = "刪除一筆長期記憶。")]
+    async fn memory_remove(&self, Parameters(req): Parameters<MemoryRemoveRequest>) -> String {
+        match self.store.remove_memory(req.memory_id).await {
+            Ok(true) => format!("已刪除長期記憶 #{}。", req.memory_id),
+            Ok(false) => format!("錯誤：找不到長期記憶 #{}。", req.memory_id),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    async fn notify_memory_added(&self, content: &str) {
+        let Some(registry) = &self.registry else {
+            return;
+        };
+        let text = format!("新增長期記憶：{content}");
+        for (chat_id, thread_id) in registry.keys().await {
+            if thread_id.is_some() {
+                continue;
+            }
+            if let Some(slot) = registry.get(&chat_id, None).await {
+                let _ = slot.session.prompt(&text).await;
+            }
+        }
+    }
+
     #[tool(description = "列出可以派工的專案。只有列在這裡的專案 agent 碰得到。要加新專案用 project_propose。")]
     async fn project_list(&self) -> String {
         match self.store.list_projects().await {
@@ -618,7 +704,38 @@ mod tests {
             vec!["claude-code".to_string()],
             "Asia/Taipei".to_string(),
             Arc::new(ReplyRelay::new()),
+            None,
         )
+    }
+
+    #[tokio::test]
+    async fn memory_add_list_remove_流程() {
+        let t = tools().await;
+        let added = t
+            .memory_add(Parameters(MemoryAddRequest {
+                content: "回覆要短".into(),
+            }))
+            .await;
+        assert!(added.contains("已新增長期記憶"), "{added}");
+        let listed = t.memory_list().await;
+        assert!(listed.contains("回覆要短"), "{listed}");
+        let id: i64 = added
+            .split('#')
+            .nth(1)
+            .and_then(|s| s.split('：').next())
+            .and_then(|s| s.parse().ok())
+            .unwrap();
+        let removed = t
+            .memory_remove(Parameters(MemoryRemoveRequest { memory_id: id }))
+            .await;
+        assert!(removed.contains("已刪除"), "{removed}");
+        assert_eq!(t.memory_list().await, "目前沒有長期記憶。");
+    }
+
+    #[tokio::test]
+    async fn permission_titles_涵蓋_memory_工具() {
+        let titles = permission_titles("telebrain", "memory_add");
+        assert!(titles.iter().any(|t| t.contains("memory_add")));
     }
 
     #[tokio::test]

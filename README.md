@@ -410,4 +410,6 @@ Scheduler、MCP server + 工具集全部跑得起來，164 個單元測試 + 上
 - 一般對話在 TTL（`session_reset_after_hours`）到期或 `/reset` 關閉前，會向當前
   session 索取一段可覆寫摘要寫入 `sessions.summary`，並在之後**新建**底層 session
   時注入；成功 resume 則不注入。這不是逐則訊息紀錄——系統仍不會把每一則聊天落庫。
-  長期偏好／約定的明確記憶（`/remember` 等）另案處理。
+- 長期偏好／約定可用 `/remember add|list|remove` 或 MCP `memory_add`／`memory_list`／
+  `memory_remove` 明確寫入；新建一般對話 session 時會注入目前清單。仍不會自動從
+  聊天內容抽取記憶。

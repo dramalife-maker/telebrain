@@ -20,6 +20,24 @@ pub struct TodoRow {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemoryRow {
+    pub id: i64,
+    pub content: String,
+}
+
+/// 明確長期記憶寫入上限（程式常數，非 config）。
+pub const MEMORY_MAX_CHARS: usize = 800;
+pub const MEMORY_MAX_COUNT: i64 = 50;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemoryAddError {
+    Empty,
+    TooLong,
+    AtLimit,
+    Db(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectListingRow {
     pub id: i64,
     pub name: String,
@@ -137,6 +155,51 @@ impl UserDataStore {
             .fetch_optional(&self.pool)
             .await?;
         Ok(row.is_some())
+    }
+
+    // ---- memories ----
+
+    pub async fn add_memory(&self, content: &str) -> Result<i64, MemoryAddError> {
+        let content = content.trim();
+        if content.is_empty() {
+            return Err(MemoryAddError::Empty);
+        }
+        if content.chars().count() > MEMORY_MAX_CHARS {
+            return Err(MemoryAddError::TooLong);
+        }
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories")
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| MemoryAddError::Db(e.to_string()))?;
+        if count >= MEMORY_MAX_COUNT {
+            return Err(MemoryAddError::AtLimit);
+        }
+        sqlx::query_scalar("INSERT INTO memories (content) VALUES (?) RETURNING id")
+            .bind(content)
+            .fetch_one(&self.pool)
+            .await
+            .map_err(|e| MemoryAddError::Db(e.to_string()))
+    }
+
+    pub async fn list_memories(&self) -> sqlx::Result<Vec<MemoryRow>> {
+        let rows = sqlx::query("SELECT id, content FROM memories ORDER BY id")
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| MemoryRow {
+                id: r.get("id"),
+                content: r.get("content"),
+            })
+            .collect())
+    }
+
+    pub async fn remove_memory(&self, id: i64) -> sqlx::Result<bool> {
+        let result = sqlx::query("DELETE FROM memories WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
     }
 
     // ---- schedules ----
@@ -363,6 +426,33 @@ mod tests {
         let id = ud.add_todo("x", None).await.unwrap();
         assert!(ud.todo_exists(id).await.unwrap());
         assert!(!ud.todo_exists(id + 1000).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn memory_新增列出覆寫上限與刪除() {
+        let ud = temp_userdata().await;
+        assert_eq!(ud.add_memory("").await.unwrap_err(), MemoryAddError::Empty);
+        assert_eq!(
+            ud.add_memory(&"x".repeat(MEMORY_MAX_CHARS + 1)).await.unwrap_err(),
+            MemoryAddError::TooLong
+        );
+        let id = ud.add_memory("回覆要短").await.unwrap();
+        let listed = ud.list_memories().await.unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, id);
+        assert_eq!(listed[0].content, "回覆要短");
+        assert!(ud.remove_memory(id).await.unwrap());
+        assert!(!ud.remove_memory(id).await.unwrap());
+        assert!(ud.list_memories().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn memory_達條數上限拒絕() {
+        let ud = temp_userdata().await;
+        for i in 0..MEMORY_MAX_COUNT {
+            ud.add_memory(&format!("m{i}")).await.unwrap();
+        }
+        assert_eq!(ud.add_memory("overflow").await.unwrap_err(), MemoryAddError::AtLimit);
     }
 
     #[tokio::test]

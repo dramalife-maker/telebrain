@@ -324,6 +324,19 @@ impl Brain {
         }
     }
 
+    /// 新增長期記憶後，靜默通知所有活著的一般對話 session。
+    pub async fn notify_memory_added(&self, content: &str) {
+        let text = format!("新增長期記憶：{content}");
+        for (chat_id, thread_id) in self.registry.keys().await {
+            if thread_id.is_some() {
+                continue;
+            }
+            if let Some(slot) = self.registry.get(&chat_id, None).await {
+                let _ = slot.session.prompt(&text).await;
+            }
+        }
+    }
+
     /// 切換目前 session 的 agent 並強制 open 新 ACP；保留 project_id。
     pub async fn switch_agent(&self, chat_id: &str, thread_id: Option<&str>, agent_name: &str) -> String {
         if !self.backends.contains_key(agent_name) {
@@ -384,6 +397,7 @@ impl Brain {
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
         if thread_id.is_none() {
             let _ = slot.session.prompt(&briefing(&self.catalog)).await;
+            self.inject_memories(&slot.session).await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
         }
         tracing::info!(agent = %resolved_name, chat_id, ?thread_id, "切換 agent");
@@ -457,6 +471,7 @@ impl Brain {
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
         if thread_id.is_none() {
             let _ = slot.session.prompt(&briefing(&self.catalog)).await;
+            self.inject_memories(&slot.session).await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
         }
         tracing::info!(project = %label, chat_id, ?thread_id, agent = %resolved_name, "切換專案");
@@ -607,6 +622,7 @@ impl Brain {
             self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref()).await;
             if thread_id.is_none() {
                 let _ = slot.session.prompt(&briefing(&self.catalog)).await;
+                self.inject_memories(&slot.session).await;
                 self.inject_summary(&slot.session, recorded.as_ref()).await;
             }
         }
@@ -667,6 +683,27 @@ impl Brain {
             return;
         };
         let text = format!("{SUMMARY_INJECT_PREFIX}{summary}");
+        let _ = session.prompt(&text).await;
+    }
+
+    async fn inject_memories(&self, session: &Box<dyn AgentSession>) {
+        let ud = crate::db::userdata::UserDataStore::new(self.store.pool().clone());
+        let rows = match ud.list_memories().await {
+            Ok(rows) => rows,
+            Err(err) => {
+                tracing::warn!(?err, "讀取長期記憶失敗");
+                return;
+            }
+        };
+        if rows.is_empty() {
+            return;
+        }
+        let body = rows
+            .iter()
+            .map(|r| format!("#{}: {}", r.id, r.content))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let text = format!("以下是使用者的長期記憶（偏好與約定），請遵守：\n{body}");
         let _ = session.prompt(&text).await;
     }
 
@@ -957,6 +994,8 @@ fn briefing(agents: &HashMap<String, AgentConfig>) -> String {
         "你自己不讀檔、不改檔、不跑指令——你沒有那些工具，硬試只會被拒絕。".to_string(),
         "真正要動到專案的工作，由使用者用 /task 指令在群組開新 topic；".to_string(),
         "待辦跟排程則直接用對應的 MCP 工具完成。".to_string(),
+        "長期偏好、約束、口頭約定用 memory_add／memory_list／memory_remove；".to_string(),
+        "那是可審查的長期記憶，不是關閉前摘要，也不要拿來記錄每一則聊天。".to_string(),
         String::new(),
         "回覆使用者時務必呼叫 send_message，並帶上訊息前綴裡的 chat_id。\
 一般對話的 thread 為空白：請省略 thread_id 或傳 null，不要發明舊的 topic id、\
@@ -1429,5 +1468,29 @@ mod tests {
         assert!(briefing_pos.is_some(), "missing briefing: {prompts:?}");
         assert!(inject_pos.is_some(), "missing inject: {prompts:?}");
         assert!(briefing_pos.unwrap() < inject_pos.unwrap(), "order: {prompts:?}");
+    }
+
+    #[tokio::test]
+    async fn 新session_注入長期記憶在_briefing_後_summary_前() {
+        let (brain, backend, store) = test_brain(6).await;
+        let ud = crate::db::userdata::UserDataStore::new(store.pool().clone());
+        ud.add_memory("回覆要短").await.unwrap();
+        store
+            .upsert_session("c1", None, "old", "claude-code", None, None)
+            .await
+            .unwrap();
+        store
+            .set_session_summary("c1", None, Some("先前脈絡"))
+            .await
+            .unwrap();
+        backend.prompts.lock().unwrap().clear();
+        brain.reload_session("c1", None).await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let briefing_pos = prompts.iter().position(|p| p.contains("你是 telebrain 的協調者"));
+        let mem_pos = prompts.iter().position(|p| p.contains("長期記憶") && p.contains("回覆要短"));
+        let summary_pos = prompts.iter().position(|p| p.contains(SUMMARY_INJECT_PREFIX));
+        assert!(briefing_pos.is_some() && mem_pos.is_some() && summary_pos.is_some(), "{prompts:?}");
+        assert!(briefing_pos.unwrap() < mem_pos.unwrap());
+        assert!(mem_pos.unwrap() < summary_pos.unwrap());
     }
 }

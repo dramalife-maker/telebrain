@@ -135,11 +135,13 @@ impl App {
 
         let userdata = Arc::new(UserDataStore::new(store.pool().clone()));
         let relay = Arc::new(ReplyRelay::new());
+        let registry = Arc::new(SessionRegistry::new());
         let tools = Tools::new(
             userdata,
             config.enabled_agents().keys().map(|s| s.to_string()).collect(),
             config.scheduler.timezone.clone(),
             relay.clone(),
+            Some(registry.clone()),
         );
         let mcp_router = telebrain::mcp::server::build_router(tools, relay, &config.mcp.token);
 
@@ -152,7 +154,7 @@ impl App {
             workdir,
             agent_catalog: config.agents.clone(),
             bypass_source: Arc::new(move || bypass_for_brain.load(Ordering::Relaxed)),
-            registry: Arc::new(SessionRegistry::new()),
+            registry,
             agent_name: brain_agent,
             backends: backends.clone(),
         }));
@@ -191,7 +193,7 @@ impl App {
         self.brain.start().await?;
         tracing::info!("大腦就緒");
 
-        let dispatcher = tokio::spawn(run_dispatcher(self.chat.clone()));
+        let mut dispatcher = tokio::spawn(run_dispatcher(self.chat.clone()));
         let scheduler_handle = tokio::spawn({
             let scheduler = self.scheduler.clone();
             async move { scheduler.run_forever().await }
@@ -214,6 +216,12 @@ impl App {
         let mut ctrl_c = std::pin::pin!(tokio::signal::ctrl_c());
         loop {
             tokio::select! {
+                // dispatcher 一死就沒人取 updates，但 inbox_tx 還活著、stream 永遠
+                // 不會結束——不在這裡收，整個 process 會靜默裝死。
+                res = &mut dispatcher => {
+                    tracing::error!(?res, "Telegram dispatcher 已結束，收工");
+                    break;
+                }
                 maybe_msg = stream.next() => {
                     let Some(msg) = maybe_msg else { break };
                     if let Err(err) = self.route(&msg).await {
@@ -317,8 +325,48 @@ impl App {
         if let Some(system) = commands::take_system(&msg.text) {
             return self.brain.set_system_prompt(&msg.conversation_id, thread_id, &system).await;
         }
+        match commands::take_remember(&msg.text) {
+            Take::Ok(cmd) => return self.handle_remember(cmd).await,
+            Take::Usage => return commands::REMEMBER_USAGE.to_string(),
+            Take::NotMatched => {}
+        }
 
         commands::run(self.store.pool(), &msg.text).await
+    }
+
+    async fn handle_remember(&self, cmd: commands::RememberCmd) -> String {
+        use telebrain::db::userdata::{MemoryAddError, UserDataStore, MEMORY_MAX_CHARS, MEMORY_MAX_COUNT};
+        let ud = UserDataStore::new(self.store.pool().clone());
+        match cmd {
+            commands::RememberCmd::Add(content) => match ud.add_memory(&content).await {
+                Ok(id) => {
+                    self.brain.notify_memory_added(&content).await;
+                    format!("已新增長期記憶 #{id}：{content}")
+                }
+                Err(MemoryAddError::Empty) => "錯誤：記憶內容不能是空的。".to_string(),
+                Err(MemoryAddError::TooLong) => {
+                    format!("錯誤：單筆記憶最多 {MEMORY_MAX_CHARS} 字。")
+                }
+                Err(MemoryAddError::AtLimit) => {
+                    format!("錯誤：長期記憶已達上限 {MEMORY_MAX_COUNT} 筆，請先 /remember remove。")
+                }
+                Err(MemoryAddError::Db(err)) => format!("錯誤：{err}"),
+            },
+            commands::RememberCmd::List => match ud.list_memories().await {
+                Ok(rows) if rows.is_empty() => "目前沒有長期記憶。".to_string(),
+                Ok(rows) => rows
+                    .iter()
+                    .map(|r| format!("#{}: {}", r.id, r.content))
+                    .collect::<Vec<_>>()
+                    .join("\n"),
+                Err(err) => format!("錯誤：{err}"),
+            },
+            commands::RememberCmd::Remove(id) => match ud.remove_memory(id).await {
+                Ok(true) => format!("已刪除長期記憶 #{id}。"),
+                Ok(false) => format!("錯誤：找不到長期記憶 #{id}。"),
+                Err(err) => format!("錯誤：{err}"),
+            },
+        }
     }
 
     /// 在下指令當下的 chat 開新 topic、登記 session，並自動執行原句。
