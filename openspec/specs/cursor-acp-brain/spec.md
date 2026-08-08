@@ -4,6 +4,13 @@
 
 TBD - created by archiving change 'enable-cursor-brain'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/agents/profiles/cursor.rs`（Cursor profile）、
+`src/brain.rs`（`switch_agent`、`GlobalGate`/`ProjectGate` 的 MCP title 白名單）、
+`src/config.rs`（`brain.agent` 設成 `cursor`）。文件說明見根目錄 `README.md`
+「加 Cursor CLI 當 worker」一節。
+
 ## Requirements
 
 ### Requirement: Cursor catalog agent can serve as the resident brain

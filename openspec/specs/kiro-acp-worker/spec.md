@@ -4,6 +4,12 @@
 
 TBD - created by archiving change 'add-kiro-acp-worker'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/agents/profiles/kiro.rs`（Kiro profile：不呼叫
+authenticate、mode id、resume）、`src/agents/acp.rs`（`resolve_command` 的 Windows
+`.cmd`/`.exe` 解析）。文件說明見根目錄 `README.md`「加 Kiro CLI 當 worker／大腦」一節。
+
 ## Requirements
 
 ### Requirement: Kiro CLI can be configured as an enabled worker

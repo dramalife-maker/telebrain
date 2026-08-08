@@ -4,6 +4,12 @@
 
 TBD - created by archiving change 'mention-gate-thread-consistency'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/chat/telegram.rs`（`is_mentioned`／
+`strip_leading_mention`）、`src/main.rs`（`route` 裡 mention gate 對一般對話與已知
+thread 一致套用，不因 session 是否存在而有差別）。
+
 ## Requirements
 
 ### Requirement: require_mention applies uniformly regardless of whether the thread already has a known session

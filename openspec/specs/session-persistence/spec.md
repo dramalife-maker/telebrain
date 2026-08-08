@@ -4,6 +4,13 @@
 
 TBD - created by archiving change 'runs-to-sessions-migration'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/sessions.rs`（`SessionRegistry`／`SessionSlot`，
+記憶體登記表）、`src/db/store.rs`（`sessions` 表，非 task 導向的 runs 表）、`src/brain.rs`
+（`ensure_slot` 的被動 resume-then-open-new 邏輯、`run_in_thread` 平行處理各 topic、
+不落執行歷史）。
+
 ## Requirements
 
 ### Requirement: Sessions are persisted in a dedicated table, not the task-oriented runs table

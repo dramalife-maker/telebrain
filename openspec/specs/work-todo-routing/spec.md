@@ -4,6 +4,12 @@
 
 TBD - created by archiving change 'route-work-todos-to-notion'. Update Purpose after archive.
 
+## Rust 對應
+
+**尚未實作。** Notion MCP 整合（`notion_reporter`）是 Rust 重寫已知的落差之一——
+`src/brain.rs` 的 `notion_mcp` 欄位固定 `None`，`mcp/tools.rs` 沒有對應的工作/個人
+待辦分流邏輯。見根目錄 `README.md`「現況」一節的已知落差清單。
+
 ## Requirements
 
 ### Requirement: Work items are routed to notion-reporter

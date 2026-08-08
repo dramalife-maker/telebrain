@@ -4,6 +4,14 @@
 
 TBD - created by archiving change 'add-permission-bypass-mode'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/permissions.rs`（`decide()` 的 bypass 分支）、
+`src/main.rs`（bypass 用 `AtomicBool` 取代 Python 版幾乎是空殼的 `Executor`，process
+重開回到 `config.yaml` 的 `permissions.bypass_default`）、`src/commands.rs`（`/bypass
+on|off`）、`src/brain.rs`（`GlobalGate`/`ProjectGate` 讀 `bypass_source`）。文件說明
+見根目錄 `README.md`「全域 bypass」一節。
+
 ## Requirements
 
 ### Requirement: User can toggle a global permission bypass via slash command

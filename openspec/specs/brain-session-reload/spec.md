@@ -4,6 +4,11 @@
 
 TBD - created by archiving change 'reload-session-after-permission-change'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/brain.rs`（`reload_session`）、`src/commands.rs`
+（`take_reset`／`/reset` 的用法說明）。
+
 ## Requirements
 
 ### Requirement: User can force-reload the brain session via slash command

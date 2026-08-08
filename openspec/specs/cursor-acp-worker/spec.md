@@ -4,6 +4,12 @@
 
 TBD - created by archiving change 'add-cursor-acp-worker'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/agents/profiles/cursor.rs`（Cursor profile：
+authenticate、mode id、resume）、`src/agents/acp.rs`（backend 套用 profile、Windows
+`.cmd` 解析）。文件說明見根目錄 `README.md`「加 Cursor CLI 當 worker」一節。
+
 ## Requirements
 
 ### Requirement: Cursor CLI can be configured as an enabled worker

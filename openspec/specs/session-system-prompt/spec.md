@@ -4,6 +4,12 @@
 
 TBD - created by archiving change 'session-system-prompt'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/brain.rs`（`set_system_prompt`／
+`send_system_prompts`，專案層跟 thread 層依序送出）、`src/commands.rs`（`/system`
+指令）、`src/db/store.rs`（`projects.system_prompt`／`sessions.system_prompt` 欄位）。
+
 ## Requirements
 
 ### Requirement: A project can have a default system prompt

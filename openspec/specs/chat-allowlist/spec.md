@@ -4,6 +4,12 @@
 
 TBD - created by archiving change 'thread-scoped-chat-allowlist'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/config.rs`（`ChatAccess`／`allowed`／`admin_id`／
+`thread_ids` 驗證）、`src/chat/telegram.rs`（白名單過濾、`is_thread_allowed`）、
+`src/main.rs`（`_route` 裡 admin_id 檢查與 mention gate）。
+
 ## Requirements
 
 ### Requirement: Inbound allowlist is chat, user, and optional thread

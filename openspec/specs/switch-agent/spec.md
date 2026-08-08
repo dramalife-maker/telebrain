@@ -4,6 +4,11 @@
 
 TBD - created by archiving change 'switch-agent-command'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/brain.rs`（`switch_agent`，保留 project 綁定、
+強制重建底層 session）、`src/commands.rs`（`take_agent`／`/agent` 用法說明）。
+
 ## Requirements
 
 ### Requirement: /agent switches the current chat or topic session to a named enabled agent

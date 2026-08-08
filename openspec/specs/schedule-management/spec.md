@@ -4,6 +4,14 @@
 
 TBD - created by archiving change 'redesign-schedules-table'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/schedules.rs`（`next_after` 時間計算，cron 用
+`croner`、時區用 `chrono-tz` 取代 Python 的 `croniter`/`zoneinfo`）、`src/scheduler.rs`
+（`tick`/`fire`/`advance`/`run_agent`）、`src/mcp/tools.rs`（`schedule_add`/`schedule_list`/
+`schedule_get`/`schedule_edit`/`schedule_remove` 工具）、`src/db/userdata.rs`（排程 CRUD）、
+`src/db/store.rs`（`due_schedules`／`set_next_run`／`cancel_schedule`）。
+
 ## Requirements
 
 ### Requirement: Schedule record fields and validation

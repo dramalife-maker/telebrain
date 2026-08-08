@@ -4,6 +4,12 @@
 
 TBD - created by archiving change 'task-project-routing'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/brain.rs`（`extract_task`：PLAN mode 抽取專案與
+濃縮標題、`open_thread_session`）、`src/main.rs`（`open_task_topic`：開 topic、登記
+session、背景自動執行原句）、`src/commands.rs`（`take_task`／`--agent` flag 解析）。
+
 ## Requirements
 
 ### Requirement: /task extracts a matching project and a condensed title from free text

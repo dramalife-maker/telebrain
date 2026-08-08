@@ -4,6 +4,13 @@
 
 TBD - created by archiving change 'enable-kiro-brain'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/agents/profiles/kiro.rs`（Kiro profile）、
+`src/brain.rs`（`switch_agent`、MCP title 白名單）、`src/config.rs`（`brain.agent`
+設成 `kiro`）、`src/mcp/tools.rs`（個人待辦工具維持 `mytodo_*` 前綴）。文件說明見
+根目錄 `README.md`「加 Kiro CLI 當 worker／大腦」一節。
+
 ## Requirements
 
 ### Requirement: Kiro catalog agent can serve as the resident brain

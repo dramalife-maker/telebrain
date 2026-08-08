@@ -4,6 +4,12 @@
 
 TBD - created by archiving change 'schedule-hybrid-user-mcp'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/scheduler.rs`（`ScheduleGate`：`kind == "other"` 一律
+放行，不解析使用者 MCP 設定檔）、`src/brain.rs`（一般對話走 app wiring 帶入的
+`McpServerRef`，同一份設定用於常駐大腦與排程）。
+
 ## Requirements
 
 ### Requirement: User MCP strategy is always hybrid

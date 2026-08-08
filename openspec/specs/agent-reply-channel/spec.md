@@ -4,6 +4,13 @@
 
 TBD - created by archiving change 'thread-scoped-reply-channel'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/mcp/relay.rs`（`ReplyRelay`／`send_message` 的記憶體
+relay）、`src/mcp/tools.rs`（`send_message` 工具）、`src/mcp/server.rs`（relay 的 HTTP
+endpoint）、`src/brain.rs`（`take_reply` 先問 relay 再退回串流文字）、`src/sessions.rs`、
+`src/chat/mod.rs` + `src/chat/telegram.rs`（`ChatAdapter`／格式化送出）。
+
 ## Requirements
 
 ### Requirement: send_message is the only path for an agent reply to reach Telegram

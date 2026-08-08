@@ -4,6 +4,12 @@
 
 TBD - created by archiving change 'thread-scoped-reply-channel'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/sessions.rs`（`(chat_id, thread_id)` 一對一登記表）、
+`src/brain.rs`、`src/main.rs`（`/task` 只在下指令當下的群組開新 topic；session 只活在
+process 記憶體，重啟即清空）。
+
 ## Requirements
 
 ### Requirement: Each chat/thread maps to exactly one session

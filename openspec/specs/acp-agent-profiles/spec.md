@@ -4,6 +4,14 @@
 
 TBD - created by archiving change 'add-cursor-acp-worker'. Update Purpose after archive.
 
+## Rust 對應
+
+行為契約已在 Rust 版 1:1 複製：`src/agents/base.rs`（`AgentProfile` trait 介面）、
+`src/agents/profile.rs` + `src/agents/profiles/{claude_code,cursor,kiro}.rs`（各家協定差異用
+trait 多型隔開，取代 Python 版的 if/switch 分支）、`src/agents/acp.rs`（backend 套用 profile）、
+`src/config.rs`（profile 名稱解析）、`src/scheduler.rs`（排程觸發附加 telebrain MCP 不解析
+使用者 MCP 檔）。
+
 ## Requirements
 
 ### Requirement: ACP backend applies a named agent profile
