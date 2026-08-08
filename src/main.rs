@@ -203,6 +203,15 @@ impl App {
 
         let mut stream = self.chat.listen();
         use futures::StreamExt;
+        // 建在迴圈外面、用 &mut 借給 select! ——同一個 subscription 整個迴圈
+        // 期間都活著。寫成 `_ = tokio::signal::ctrl_c() => {...}`（每輪迴圈
+        // 都重新呼叫）會在每次 select! 重新進入時建一個新 future：贏家分支
+        // 執行完那一刻，其餘分支（含這個）連同它底下的 OS handler 訂閱一起被
+        // drop；只要 Windows 剛好在兩次進入 select! 之間（例如 route() 還在
+        // await）送 CTRL_C_EVENT，tokio 的 handler 因為找不到活著的訂閱者，
+        // 會回報「沒處理」，讓 Windows 直接用預設動作把整個 process 砍掉
+        // （STATUS_CONTROL_C_EXIT），完全跳過下面的收工邏輯。
+        let mut ctrl_c = std::pin::pin!(tokio::signal::ctrl_c());
         loop {
             tokio::select! {
                 maybe_msg = stream.next() => {
@@ -221,7 +230,7 @@ impl App {
                             .await;
                     }
                 }
-                _ = tokio::signal::ctrl_c() => {
+                _ = &mut ctrl_c => {
                     // teloxide 的 dispatcher 自己也裝了 ctrlc handler（見
                     // run_dispatcher 的 enable_ctrlc_handler），但那只會關掉
                     // dispatcher 本身，不會讓這個訊息迴圈跟著結束——tokio 的
