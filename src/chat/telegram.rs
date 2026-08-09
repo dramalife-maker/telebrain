@@ -1,6 +1,7 @@
-//! Telegram 的 ChatAdapter 實作（supergroup + Topics）。
+//! Telegram 的 ChatAdapter 實作（supergroup + Topics，或非 forum／私聊當 group_id）。
 //!
-//! 要求 bot 是該 supergroup 的管理員、有 can_manage_topics 權限，且群組開啟 Topics。
+//! Forum `group_id`：要求 bot 是管理員、有 can_manage_topics，且群組開啟 Topics。
+//! 非 forum（含私聊）：開機 preflight 放行並警告；無法在此開任務 topic。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -95,17 +96,26 @@ pub fn is_thread_allowed(
     }
 }
 
+/// 開機對 `group_id` 的 forum／topic 能力檢查結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ForumCheck {
+    /// 已開 Topics 且 bot 可管理話題。
+    TopicsReady,
+    /// 非 forum（含私聊）；啟動可繼續，但無法開任務 topic。
+    TopicsUnavailable,
+}
+
 /// 驗證 bot 開得了 topic。純函式，測試不用碰 Telegram 物件。
+///
+/// 非 forum 回傳 `Ok(TopicsUnavailable)`（不擋啟動）；forum 缺權限才 Err。
 pub fn check_forum_rights(
     conversation_id: &str,
     is_forum: bool,
     is_administrator: bool,
     can_manage_topics: bool,
-) -> Result<(), anyhow::Error> {
+) -> Result<ForumCheck, anyhow::Error> {
     if !is_forum {
-        anyhow::bail!(
-            "群組 {conversation_id} 沒有開啟 Topics。群組設定裡把「話題（Topics）」打開——任務要靠它分開。"
-        );
+        return Ok(ForumCheck::TopicsUnavailable);
     }
     if !is_administrator {
         anyhow::bail!(
@@ -117,7 +127,7 @@ pub fn check_forum_rights(
             "bot 在群組 {conversation_id} 裡沒有「管理話題（Manage Topics）」權限，開不了任務 topic。到群組設定 → 管理員 → 選擇 bot → 打開那個開關。"
         );
     }
-    Ok(())
+    Ok(ForumCheck::TopicsReady)
 }
 
 fn is_forum(chat: &teloxide::types::ChatFullInfo) -> bool {
@@ -288,9 +298,24 @@ impl ChatAdapter for TelegramAdapter {
             ChatMemberKind::Administrator(admin) => (true, admin.can_manage_topics),
             _ => (false, false),
         };
-        check_forum_rights(conversation_id, is_forum(&chat), is_administrator, can_manage_topics)
-            .map_err(ChatError::Other)?;
-        tracing::info!(conversation_id, "群組檢查通過，開得了 topic");
+        let check = check_forum_rights(
+            conversation_id,
+            is_forum(&chat),
+            is_administrator,
+            can_manage_topics,
+        )
+        .map_err(ChatError::Other)?;
+        match check {
+            ForumCheck::TopicsReady => {
+                tracing::info!(conversation_id, "群組檢查通過，開得了 topic");
+            }
+            ForumCheck::TopicsUnavailable => {
+                tracing::warn!(
+                    conversation_id,
+                    "group_id 不是 forum（未開 Topics／私聊）；啟動繼續，但此處無法開任務 topic"
+                );
+            }
+        }
         Ok(())
     }
 
@@ -619,13 +644,22 @@ mod tests {
 
         #[test]
         fn 全部條件滿足時通過() {
-            assert!(check_forum_rights("-100", true, true, true).is_ok());
+            assert_eq!(
+                check_forum_rights("-100", true, true, true).unwrap(),
+                ForumCheck::TopicsReady
+            );
         }
 
         #[test]
-        fn 沒開啟_topics_時失敗() {
-            let err = check_forum_rights("-100", false, true, true).unwrap_err();
-            assert!(err.to_string().contains("Topics"));
+        fn 非_forum_時回_topics_unavailable() {
+            assert_eq!(
+                check_forum_rights("-100", false, true, true).unwrap(),
+                ForumCheck::TopicsUnavailable
+            );
+            assert_eq!(
+                check_forum_rights("975702961", false, false, false).unwrap(),
+                ForumCheck::TopicsUnavailable
+            );
         }
 
         #[test]

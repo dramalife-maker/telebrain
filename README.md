@@ -47,7 +47,7 @@ MCP server 是跟主程式同一個執行檔裡的背景 task，不是獨立子�
 | Rust | 2024 edition 可用的 stable toolchain（`rustup show` 確認），只有從原始碼編譯時需要 |
 | Node.js | 用來裝 agent CLI |
 | Claude Code | 已登入，訂閱還有額度 |
-| Telegram | 一個 bot、一個開了 Topics 的 supergroup |
+| Telegram | 一個 bot；`group_id` 建議開 Topics 的 supergroup（私聊也可當家，但無法 `/task`） |
 
 ```bash
 npm i -g @agentclientprotocol/claude-agent-acp
@@ -99,17 +99,17 @@ cargo check
 
 跟 [@BotFather](https://t.me/BotFather) 說 `/newbot`，拿到 token。
 
-**2. 開一個群組並啟用 Topics**
+**2. 開一個群組並啟用 Topics**（若要用 `/task`）
 
 建立群組 → 升級成 supergroup → 群組設定裡把 **Topics** 打開。
-（私訊沒有 topic，所以部署形態一定是群組。）
+若只把 bot 私聊當 `group_id` 主場（搭配可選 `home_thread_id`），可跳過 Topics；開機會警告、仍可啟動，但無法在該 chat 開任務 topic。
 
-**3. 把 bot 加進去，給它管理員權限**
+**3. 把 bot 加進去，給它管理員權限**（forum `group_id` 時）
 
 必須勾到 **Manage Topics（管理話題）**，否則開不了任務 topic。
 
 ⚠️ 如果你是在啟用 Topics **之前**就把 bot 設成管理員的，這個開關預設是關的，
-要回去補勾。telebrain 啟動時會檢查並直接告訴你。
+要回去補勾。telebrain 啟動時會檢查 forum `group_id`；非 forum 則放行並警告。
 
 **4. 查出 group_id**
 
@@ -141,7 +141,7 @@ chat:
     -1001234567890:
       user_ids: [123456789]
       require_mention: false
-  group_id: -1001234567890   # 任務 topic 開在這裡；必須也出現在上面的 allowed
+  group_id: -1001234567890   # 家用 chat（forum 或私聊）；必須也在 allowed。forum 才能 /task
   # home_thread_id: 42       # 可選；group_id 的主場 topic（hello／大腦主對話）。省略 = General；勿寫 1
   admin_id: 123456789        # 唯一能下 slash 指令的 user id；須出現在某個 allowed 的 user_ids
 
