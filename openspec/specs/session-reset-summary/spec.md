@@ -8,7 +8,7 @@ TBD - created by archiving change 'session-reset-summary'. Update Purpose after 
 
 ### Requirement: Main-chat session is summarized before TTL or reset close
 
-When telebrain is about to close a live in-memory session for a main-chat key (`thread_id` is absent / NULL) because `session_reset_after_hours` has elapsed since the slot was opened, or because `/reset` was issued for that key, the system SHALL first attempt to obtain a plain-text continuation summary from that live ACP session, persist it as that row's `sessions.summary` (overwriting any previous value when a non-empty summary is obtained), and only then close the session. The summary turn SHALL instruct the agent to produce only the summary text and SHALL NOT be forwarded to the user as a normal chat reply. The system SHALL NOT create or append per-message conversation logs as part of this behavior.
+When telebrain is about to close a live in-memory session for a main-chat key (operator home classification: with `home_thread_id` unset, `thread_id` absent / NULL; with `home_thread_id` set, only `(group_id, home)`) because `session_reset_after_hours` has elapsed since the slot was opened, or because `/reset` was issued for that key, the system SHALL first attempt to obtain a plain-text continuation summary from that live ACP session, persist it as that row's `sessions.summary` (overwriting any previous value when a non-empty summary is obtained), and only then close the session. The summary turn SHALL instruct the agent to produce only the summary text and SHALL NOT be forwarded to the user as a normal chat reply. The system SHALL NOT create or append per-message conversation logs as part of this behavior.
 
 #### Scenario: TTL expiry on main chat summarizes before close
 
@@ -20,37 +20,43 @@ When telebrain is about to close a live in-memory session for a main-chat key (`
 
 #### Scenario: /reset on main chat summarizes before close
 
-- **WHEN** the allowed user sends `/reset` in the main chat while a live session exists for that key
+- **WHEN** the allowed user sends `/reset` in a main-chat key while a live session exists for that key
 - **THEN** telebrain attempts the summary turn on that live session before closing it
 - **AND** then opens a new session for the same key per existing reload behavior
 
-#### Scenario: Task topics are not summarized
+#### Scenario: Non-main-chat keys are not summarized
 
-- **WHEN** a live session for a non-empty `thread_id` expires by TTL or is closed by `/reset`
+- **WHEN** a live session for a non-main-chat key expires by TTL or is closed by `/reset`
 - **THEN** telebrain does not perform a summary turn for that session as part of this capability
 - **AND** `sessions.summary` for that key is left unchanged by the close path
 
-##### Example: only main chat summarizes
+#### Scenario: Configured home summarizes; General on group_id does not
 
-| key | trigger | summary turn |
-| --- | --- | --- |
-| `(chat, NULL)` | TTL | yes |
-| `(chat, NULL)` | `/reset` | yes |
-| `(chat, topic-1)` | TTL | no |
-| `(chat, topic-1)` | `/reset` | no |
+- **GIVEN** `group_id = G` and `home_thread_id = 42`
+- **WHEN** `/reset` closes a live session for `(G, "42")`
+- **THEN** a summary turn runs for that key
+- **WHEN** `/reset` closes a live session for `(G, None)`
+- **THEN** no summary turn runs for that key as part of this capability
+
+##### Example: only main-chat keys summarize
+
+| home_thread_id | key | trigger | summary turn |
+| --- | --- | --- | --- |
+| omitted | `(chat, NULL)` | TTL | yes |
+| omitted | `(chat, topic-1)` | `/reset` | no |
+| `42` | `(group_id, "42")` | `/reset` | yes |
+| `42` | `(group_id, NULL)` | `/reset` | no |
 
 
 <!-- @trace
-source: session-reset-summary
+source: configurable-home-thread
 updated: 2026-08-09
 code:
-  - src/chat/telegram.rs
-  - src/db/store.rs
-  - src/main.rs
-  - src/db/schema.sql
   - src/brain.rs
+  - src/main.rs
   - README.md
-  - src/agents/acp.rs
+  - config.example.yaml
+  - src/config.rs
 -->
 
 ---
@@ -109,14 +115,12 @@ When telebrain opens a **new** underlying ACP session (`is_new`) for a main-chat
 - **THEN** telebrain does not send an extra summary injection turn
 
 <!-- @trace
-source: session-reset-summary
+source: configurable-home-thread
 updated: 2026-08-09
 code:
-  - src/chat/telegram.rs
-  - src/db/store.rs
-  - src/main.rs
-  - src/db/schema.sql
   - src/brain.rs
+  - src/main.rs
   - README.md
-  - src/agents/acp.rs
+  - config.example.yaml
+  - src/config.rs
 -->

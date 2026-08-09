@@ -161,6 +161,8 @@ impl App {
             chat: chat.clone(),
             store: store.clone(),
             config: config.brain.clone(),
+            group_id: config.chat.group_id,
+            home_thread_id: config.chat.home_thread_id,
             mcp: Some(mcp_ref),
             workdir,
             agent_catalog: config.agents.clone(),
@@ -199,8 +201,15 @@ impl App {
             async move { scheduler.run_forever().await }
         });
 
+        let (hello_chat, hello_thread) = self.config.chat.hello_destination();
         self.chat
-            .send(&group_id, &hello(&self.config), None, None, MessageFormat::Plain)
+            .send(
+                &hello_chat,
+                &hello(&self.config),
+                hello_thread.as_deref(),
+                None,
+                MessageFormat::Plain,
+            )
             .await?;
 
         let mut stream = self.chat.listen();

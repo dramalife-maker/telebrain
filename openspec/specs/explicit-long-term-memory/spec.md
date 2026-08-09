@@ -143,42 +143,38 @@ code:
 ---
 ### Requirement: New main-chat sessions receive the memory list after briefing
 
-When telebrain opens a **new** underlying ACP session for the main chat (`thread_id` absent / NULL) and at least one memory row exists, the system SHALL send one silent prompt turn containing the current memory list after the main-chat briefing (and after project/thread system prompts when those apply). When the memory list is empty, the system SHALL NOT send that extra turn. Task-topic new sessions SHALL NOT receive this memory injection. Successful resume (`is_new` false) SHALL NOT reinject the memory list solely because memories exist.
+When telebrain opens a **new** underlying ACP session for a main-chat key (as defined by the operator home classification: with `home_thread_id` unset, `thread_id` absent / NULL; with `home_thread_id` set, the `(group_id, home)` key only) and at least one memory row exists, the system SHALL send one silent prompt turn containing the current memory list after the main-chat briefing (and after project/thread system prompts when those apply). When the memory list is empty, the system SHALL NOT send that extra turn. Non-main-chat keys (including task topics and, when home is set, `(group_id, None)`) SHALL NOT receive this memory injection. Successful resume (`is_new` false) SHALL NOT reinject the memory list solely because memories exist.
 
-#### Scenario: Non-empty memories are injected on new main-chat session
+#### Scenario: New main-chat session is injected with memories
 
-- **WHEN** a new underlying ACP session is opened for the main chat
+- **WHEN** a new underlying ACP session is opened for a main-chat key
 - **AND** at least one memory row exists
-- **THEN** after briefing, telebrain prompts that session with a listing of current memories
-- **AND** that turn is not shown to the user as a normal chat reply
-
-#### Scenario: Empty memories skip injection
-
-- **WHEN** a new underlying ACP session is opened for the main chat
-- **AND** no memory rows exist
-- **THEN** telebrain does not send a memory-list injection turn
+- **THEN** after system prompts and briefing, telebrain prompts the new session with the current memory list
+- **AND** that injection turn is not relayed to the user as a chat message
 
 #### Scenario: Task topics skip memory injection
 
-- **WHEN** a new underlying ACP session is opened for a non-empty `thread_id`
-- **THEN** telebrain does not send the long-term memory list injection for that session
+- **WHEN** a new underlying ACP session is opened for a non-main-chat key
+- **THEN** telebrain does not send a memory-list injection turn for that session
+
+#### Scenario: Configured home receives injection; General on group_id does not
+
+- **GIVEN** `group_id = G`, `home_thread_id = 42`, and at least one memory row
+- **WHEN** a new session opens for `(G, "42")`
+- **THEN** that session receives the memory-list injection
+- **WHEN** a new session opens for `(G, None)`
+- **THEN** that session does not receive the memory-list injection
 
 
 <!-- @trace
-source: explicit-long-term-memory
+source: configurable-home-thread
 updated: 2026-08-09
 code:
-  - README.md
   - src/brain.rs
-  - src/db/schema.sql
-  - src/commands.rs
-  - src/db/userdata.rs
-  - src/db/store.rs
   - src/main.rs
-  - src/agents/acp.rs
-  - src/chat/telegram.rs
-  - examples/mcp_smoke.rs
-  - src/mcp/tools.rs
+  - README.md
+  - config.example.yaml
+  - src/config.rs
 -->
 
 ---
@@ -222,34 +218,32 @@ code:
 ---
 ### Requirement: Successful add notifies a live main-chat session when present
 
-After a successful `memory_add` or `/remember add`, if a live in-memory main-chat session exists, the system SHALL attempt one silent prompt informing that session of the newly added memory content. Failure of that live notify SHALL NOT roll back the durable insert. Removals SHALL NOT require replaying the full memory list into the live session.
+When a memory entry is successfully created, the system SHALL silently prompt every currently live main-chat session (per the operator home classification) with a short notice that includes the new memory content. The system SHALL NOT notify non-main-chat sessions as part of this path.
 
-#### Scenario: Live main-chat session is notified on add
+#### Scenario: Live main chat is notified
 
-- **WHEN** a memory is successfully added
-- **AND** a live main-chat session slot exists
-- **THEN** telebrain prompts that live session with the new memory content
-- **AND** that notify turn is not shown as a user-facing chat message from the command/MCP path beyond the slash confirmation itself
+- **WHEN** a memory is added while a main-chat session is live in the registry
+- **THEN** that session receives a silent prompt naming the new memory content
 
-#### Scenario: Live notify failure keeps the row
+#### Scenario: Live topic is not notified
 
-- **WHEN** durable insert succeeds
-- **AND** the live notify prompt fails
-- **THEN** the `memories` row remains stored
+- **WHEN** a memory is added while only a non-main-chat session is live
+- **THEN** that session does not receive the memory-added notify prompt
+
+#### Scenario: Notify targets configured home, not General, when home is set
+
+- **GIVEN** `group_id = G` and `home_thread_id = 42`
+- **AND** live sessions exist for both `(G, "42")` and `(G, None)`
+- **WHEN** a memory is added
+- **THEN** only `(G, "42")` receives the memory-added notify prompt
 
 <!-- @trace
-source: explicit-long-term-memory
+source: configurable-home-thread
 updated: 2026-08-09
 code:
-  - README.md
   - src/brain.rs
-  - src/db/schema.sql
-  - src/commands.rs
-  - src/db/userdata.rs
-  - src/db/store.rs
   - src/main.rs
-  - src/agents/acp.rs
-  - src/chat/telegram.rs
-  - examples/mcp_smoke.rs
-  - src/mcp/tools.rs
+  - README.md
+  - config.example.yaml
+  - src/config.rs
 -->

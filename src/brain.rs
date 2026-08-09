@@ -54,6 +54,9 @@ pub struct Brain {
     chat: Arc<dyn ChatAdapter>,
     store: Arc<Store>,
     config: BrainConfig,
+    /// 主場判定用：`group_id` + 可選 `home_thread_id`。
+    group_id: i64,
+    home_thread_id: Option<i64>,
     mcp: Option<McpServerRef>,
     workdir: String,
     catalog: HashMap<String, AgentConfig>,
@@ -73,6 +76,8 @@ pub struct BrainOptions {
     pub chat: Arc<dyn ChatAdapter>,
     pub store: Arc<Store>,
     pub config: BrainConfig,
+    pub group_id: i64,
+    pub home_thread_id: Option<i64>,
     pub mcp: Option<McpServerRef>,
     pub workdir: String,
     pub agent_catalog: HashMap<String, AgentConfig>,
@@ -103,6 +108,8 @@ impl Brain {
             chat: opts.chat,
             store: opts.store,
             config: opts.config,
+            group_id: opts.group_id,
+            home_thread_id: opts.home_thread_id,
             mcp: opts.mcp,
             workdir: opts.workdir,
             catalog: opts.agent_catalog,
@@ -113,6 +120,15 @@ impl Brain {
             registry: opts.registry,
             agent_name: opts.agent_name,
             backends,
+        }
+    }
+
+    fn is_main_chat(&self, chat_id: &str, thread_id: Option<&str>) -> bool {
+        let group = self.group_id.to_string();
+        match (self.home_thread_id, thread_id) {
+            (Some(home), Some(tid)) if chat_id == group => tid == home.to_string(),
+            (Some(_), _) if chat_id == group => false,
+            _ => thread_id.is_none(),
         }
     }
 
@@ -328,10 +344,10 @@ impl Brain {
     pub async fn notify_memory_added(&self, content: &str) {
         let text = format!("新增長期記憶：{content}");
         for (chat_id, thread_id) in self.registry.keys().await {
-            if thread_id.is_some() {
+            if !self.is_main_chat(&chat_id, thread_id.as_deref()) {
                 continue;
             }
-            if let Some(slot) = self.registry.get(&chat_id, None).await {
+            if let Some(slot) = self.registry.get(&chat_id, thread_id.as_deref()).await {
                 let _ = slot.session.prompt(&text).await;
             }
         }
@@ -395,7 +411,7 @@ impl Brain {
         self.registry.put(chat_id, thread_id, boxed(session)).await;
         let slot = self.registry.get(chat_id, thread_id).await.unwrap();
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
-        if thread_id.is_none() {
+        if self.is_main_chat(chat_id, thread_id) {
             let _ = slot.session.prompt(&briefing(&self.catalog)).await;
             self.inject_memories(&slot.session).await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
@@ -469,7 +485,7 @@ impl Brain {
         self.registry.put(chat_id, thread_id, boxed(session)).await;
         let slot = self.registry.get(chat_id, thread_id).await.unwrap();
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
-        if thread_id.is_none() {
+        if self.is_main_chat(chat_id, thread_id) {
             let _ = slot.session.prompt(&briefing(&self.catalog)).await;
             self.inject_memories(&slot.session).await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
@@ -620,7 +636,7 @@ impl Brain {
         // 新建底層 session：先送專案／thread system prompt，再送一般對話 briefing，最後摘要。
         if is_new {
             self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref()).await;
-            if thread_id.is_none() {
+            if self.is_main_chat(chat_id, thread_id) {
                 let _ = slot.session.prompt(&briefing(&self.catalog)).await;
                 self.inject_memories(&slot.session).await;
                 self.inject_summary(&slot.session, recorded.as_ref()).await;
@@ -631,7 +647,7 @@ impl Brain {
 
     /// 一般對話關閉前：向活著的 session 索取可覆寫摘要；失敗不擋關閉。
     async fn summarize_before_close(&self, chat_id: &str, thread_id: Option<&str>) {
-        if thread_id.is_some() {
+        if !self.is_main_chat(chat_id, thread_id) {
             return;
         }
         let Some(slot) = self.registry.get(chat_id, thread_id).await else {
@@ -1315,6 +1331,14 @@ mod tests {
     }
 
     async fn test_brain(reset_hours: u64) -> (Brain, Arc<RecordingBackend>, Arc<Store>) {
+        test_brain_with_home(reset_hours, -100, None).await
+    }
+
+    async fn test_brain_with_home(
+        reset_hours: u64,
+        group_id: i64,
+        home_thread_id: Option<i64>,
+    ) -> (Brain, Arc<RecordingBackend>, Arc<Store>) {
         let dir = std::env::temp_dir().join(format!("telebrain-brain-summary-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
@@ -1331,6 +1355,8 @@ mod tests {
                 effort: None,
                 session_reset_after_hours: reset_hours,
             },
+            group_id,
+            home_thread_id,
             mcp: None,
             workdir: dir.join("empty").to_string_lossy().into(),
             agent_catalog: catalog,
@@ -1492,5 +1518,94 @@ mod tests {
         assert!(briefing_pos.is_some() && mem_pos.is_some() && summary_pos.is_some(), "{prompts:?}");
         assert!(briefing_pos.unwrap() < mem_pos.unwrap());
         assert!(mem_pos.unwrap() < summary_pos.unwrap());
+    }
+
+    #[tokio::test]
+    async fn home_thread_新session_注入記憶與摘要_general_不注入() {
+        let (brain, backend, store) = test_brain_with_home(6, -100, Some(42)).await;
+        let ud = crate::db::userdata::UserDataStore::new(store.pool().clone());
+        ud.add_memory("回覆要短").await.unwrap();
+        store
+            .upsert_session("-100", Some("42"), "old", "claude-code", None, None)
+            .await
+            .unwrap();
+        store
+            .set_session_summary("-100", Some("42"), Some("先前脈絡"))
+            .await
+            .unwrap();
+        backend.prompts.lock().unwrap().clear();
+        brain.reload_session("-100", Some("42")).await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts.iter().any(|p| p.contains("長期記憶") && p.contains("回覆要短")),
+            "home should get memory: {prompts:?}"
+        );
+        assert!(
+            prompts.iter().any(|p| p.contains(SUMMARY_INJECT_PREFIX)),
+            "home should get summary inject: {prompts:?}"
+        );
+
+        backend.prompts.lock().unwrap().clear();
+        brain.reload_session("-100", None).await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts.iter().all(|p| !p.contains("長期記憶")),
+            "general must not get memory when home set: {prompts:?}"
+        );
+        assert!(
+            prompts.iter().all(|p| !p.contains(SUMMARY_INJECT_PREFIX)),
+            "general must not get summary inject when home set: {prompts:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn home_thread_reset_會摘要_general_不摘要() {
+        let (brain, backend, store) = test_brain_with_home(6, -100, Some(42)).await;
+        brain
+            .open_thread_session("-100", "42", None, None)
+            .await
+            .unwrap();
+        backend.prompts.lock().unwrap().clear();
+        brain.reload_session("-100", Some("42")).await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts.iter().any(|p| p.contains("[telebrain-session-summary]")),
+            "home reset should summarize: {prompts:?}"
+        );
+        let record = store.get_session("-100", Some("42")).await.unwrap().unwrap();
+        assert_eq!(record.summary.as_deref(), Some("延續：改 auth"));
+
+        brain.set_system_prompt("-100", None, "").await;
+        store
+            .set_session_summary("-100", None, Some("should-stay"))
+            .await
+            .unwrap();
+        backend.prompts.lock().unwrap().clear();
+        brain.reload_session("-100", None).await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts.iter().all(|p| !p.contains("[telebrain-session-summary]")),
+            "general must not summarize when home set: {prompts:?}"
+        );
+        let record = store.get_session("-100", None).await.unwrap().unwrap();
+        assert_eq!(record.summary.as_deref(), Some("should-stay"));
+    }
+
+    #[tokio::test]
+    async fn home_thread_記憶通知只打_home() {
+        let (brain, backend, _) = test_brain_with_home(6, -100, Some(42)).await;
+        brain
+            .open_thread_session("-100", "42", None, None)
+            .await
+            .unwrap();
+        brain.set_system_prompt("-100", None, "").await;
+        backend.prompts.lock().unwrap().clear();
+        brain.notify_memory_added("新約定").await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let notifies: Vec<_> = prompts
+            .iter()
+            .filter(|p| p.contains("新增長期記憶") && p.contains("新約定"))
+            .collect();
+        assert_eq!(notifies.len(), 1, "only home notified: {prompts:?}");
     }
 }

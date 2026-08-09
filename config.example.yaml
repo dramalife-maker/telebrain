@@ -19,6 +19,9 @@ chat:
       user_ids: [123456789]
   # 個人 admin supergroup；任務 topic 開在這裡。必須也出現在上面的 allowed 裡。
   group_id: -1001234567890
+  # 可選；group_id 的主場 topic（hello／大腦主對話）。省略或 null = General；勿寫字面 1。
+  # 僅在該 chat 沒有可用的 None／General 主場時設定；改設定不遷移舊 (group_id, None) session。
+  # home_thread_id: 42
   # 唯一能下 slash 指令（/task、/project 等）的 Telegram user id；須出現在某個 allowed 的 user_ids。
   admin_id: 123456789
 

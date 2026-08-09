@@ -142,6 +142,7 @@ chat:
       user_ids: [123456789]
       require_mention: false
   group_id: -1001234567890   # 任務 topic 開在這裡；必須也出現在上面的 allowed
+  # home_thread_id: 42       # 可選；group_id 的主場 topic（hello／大腦主對話）。省略 = General；勿寫 1
   admin_id: 123456789        # 唯一能下 slash 指令的 user id；須出現在某個 allowed 的 user_ids
 
 mcp:
@@ -166,8 +167,10 @@ agents:
     enabled: true
 ```
 
-完整欄位（含 `thread_ids`、`permissions.bypass_default` 等可選項）
+完整欄位（含 `thread_ids`、`home_thread_id`、`permissions.bypass_default` 等可選項）
 見 [`config.example.yaml`](config.example.yaml)。
+`home_thread_id` 僅在 `group_id` 那個 chat 沒有可用的 None／General 主場時才需要設；
+改設定不會遷移舊的 `(group_id, None)` session 列。
 
 `mcp.token` 隨便產一組隨機字串即可，例如：
 

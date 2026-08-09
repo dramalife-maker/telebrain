@@ -71,6 +71,9 @@ pub struct ChatConfig {
     pub group_id: i64,
     /// 唯一能下 slash 指令的 Telegram user id；須出現在某個 allowed chat 的 user_ids。
     pub admin_id: i64,
+    /// 可選；`group_id` 的主場 topic。省略／null = General（內部 `None`）；禁止字面 1。
+    #[serde(default)]
+    pub home_thread_id: Option<i64>,
 }
 
 fn default_platform() -> Platform {
@@ -103,7 +106,31 @@ impl ChatConfig {
                 self.admin_id
             )));
         }
+        if self.home_thread_id == Some(1) {
+            return Err(ConfigError::Validation(
+                "chat.home_thread_id 不得為字面 1；General（主話題）請省略或寫 null".to_string(),
+            ));
+        }
         Ok(())
+    }
+
+    /// 內部主場 thread：`None` = General；`Some("42")` = 設定的 topic。
+    pub fn home_thread_key(&self) -> Option<String> {
+        self.home_thread_id.map(|id| id.to_string())
+    }
+
+    /// 開機 hello 的 `(chat_id, thread_id)`。
+    pub fn hello_destination(&self) -> (String, Option<String>) {
+        (self.group_id.to_string(), self.home_thread_key())
+    }
+
+    /// 是否為該 chat 的主對話（briefing／memory／summary 等 main-only 路徑）。
+    pub fn is_main_chat(&self, chat_id: &str, thread_id: Option<&str>) -> bool {
+        let group = self.group_id.to_string();
+        match self.home_thread_key() {
+            Some(home) if chat_id == group => thread_id == Some(home.as_str()),
+            _ => thread_id.is_none(),
+        }
     }
 
     pub fn require_mention_for(&self, chat_id: i64) -> bool {
@@ -436,6 +463,81 @@ agents:
         let path = write_config(&dir, MINIMAL_VALID);
         let config = Config::load(&path).unwrap();
         assert!(!config.chat.require_mention_for(-999));
+    }
+
+    #[test]
+    fn home_thread_id_含字面_1_時載入失敗() {
+        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let contents = MINIMAL_VALID.replace(
+            "  group_id: -100\n",
+            "  group_id: -100\n  home_thread_id: 1\n",
+        );
+        let path = write_config(&dir, &contents);
+        let err = Config::load(&path).unwrap_err();
+        assert!(matches!(err, ConfigError::Validation(msg) if msg.contains("home_thread_id")));
+    }
+
+    #[test]
+    fn home_thread_id_省略或_null_時為_none() {
+        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = write_config(&dir, MINIMAL_VALID);
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.chat.home_thread_id, None);
+
+        let with_null = MINIMAL_VALID.replace(
+            "  group_id: -100\n",
+            "  group_id: -100\n  home_thread_id: null\n",
+        );
+        let path = write_config(&dir, &with_null);
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.chat.home_thread_id, None);
+    }
+
+    #[test]
+    fn home_thread_id_接受非_1_整數() {
+        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let contents = MINIMAL_VALID.replace(
+            "  group_id: -100\n",
+            "  group_id: -100\n  home_thread_id: 42\n",
+        );
+        let path = write_config(&dir, &contents);
+        let config = Config::load(&path).unwrap();
+        assert_eq!(config.chat.home_thread_id, Some(42));
+    }
+
+    #[test]
+    fn is_main_chat_真值表() {
+        let mut chat = ChatConfig {
+            platform: Platform::Telegram,
+            token: "t".into(),
+            allowed: HashMap::new(),
+            group_id: -100,
+            admin_id: 1,
+            home_thread_id: None,
+        };
+        // 無 home：任一 chat 的 None 為主場
+        assert!(chat.is_main_chat("-100", None));
+        assert!(chat.is_main_chat("999", None));
+        assert!(!chat.is_main_chat("-100", Some("42")));
+        assert!(!chat.is_main_chat("999", Some("42")));
+
+        chat.home_thread_id = Some(42);
+        // 有 home：僅 (group_id, "42") 為主場
+        assert!(chat.is_main_chat("-100", Some("42")));
+        assert!(!chat.is_main_chat("-100", None));
+        assert!(!chat.is_main_chat("-100", Some("99")));
+        assert!(chat.is_main_chat("999", None));
+        assert!(!chat.is_main_chat("999", Some("42")));
+        assert_eq!(chat.home_thread_key().as_deref(), Some("42"));
+        assert_eq!(
+            chat.hello_destination(),
+            ("-100".to_string(), Some("42".to_string()))
+        );
+        chat.home_thread_id = None;
+        assert_eq!(chat.hello_destination(), ("-100".to_string(), None));
     }
 
     fn uuid_like() -> String {
