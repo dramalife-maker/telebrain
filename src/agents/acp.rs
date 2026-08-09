@@ -258,7 +258,7 @@ impl AcpBackend {
                                     .block_task()
                                     .await
                                     .map(|response| Finished {
-                                        stop_reason: format!("{:?}", response.stop_reason),
+                                        stop_reason: stop_reason_wire(response.stop_reason),
                                         total_tokens: None,
                                     })
                                     .map_err(|e| AgentError::Other(e.into()));
@@ -338,6 +338,15 @@ fn extract_text(block: ContentBlock) -> Option<String> {
     }
 }
 
+/// ACP `StopReason` 的 wire 值（snake_case）。Debug 是 PascalCase，
+/// 拿去跟協定字面值比對會全部對不上。
+fn stop_reason_wire(reason: agent_client_protocol::schema::v1::StopReason) -> String {
+    serde_json::to_value(reason)
+        .ok()
+        .and_then(|v| v.as_str().map(str::to_string))
+        .unwrap_or_else(|| format!("{reason:?}"))
+}
+
 /// ACP 的 `toolCall.fields` 帶 title／kind；title 缺席才退回 tool_call_id。
 /// kind 一律小寫，對齊 `action_for_kind` 與白名單比較。
 fn translate_permission_ask(
@@ -415,6 +424,14 @@ mod tests {
             ToolCallUpdate::new("toolu_abc", fields),
             vec![],
         )
+    }
+
+    #[test]
+    fn stop_reason_轉_snake_case() {
+        use agent_client_protocol::schema::v1::StopReason;
+        assert_eq!(stop_reason_wire(StopReason::EndTurn), "end_turn");
+        assert_eq!(stop_reason_wire(StopReason::MaxTurnRequests), "max_turn_requests");
+        assert_eq!(stop_reason_wire(StopReason::Cancelled), "cancelled");
     }
 
     #[test]

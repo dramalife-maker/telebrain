@@ -1035,11 +1035,11 @@ fn briefing(agents: &HashMap<String, AgentConfig>) -> String {
 
 /// 從 streamable HTTP URL（`http://host:port/mcp`）取出 origin，供
 /// `take_reply` 問 relay 用。對應 Python 版 `brain.mcp_base_url()`。
-fn strip_mcp_suffix(url: &str) -> String {
+pub(crate) fn strip_mcp_suffix(url: &str) -> String {
     url.strip_suffix("/mcp").unwrap_or(url).to_string()
 }
 
-fn fit(text: &str, limit: usize) -> String {
+pub(crate) fn fit(text: &str, limit: usize) -> String {
     if text.chars().count() <= limit {
         return text.to_string();
     }

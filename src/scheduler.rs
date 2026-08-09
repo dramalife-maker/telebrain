@@ -17,7 +17,7 @@ use crate::agents::base::{
     AgentBackend, AgentEvent, EventSink, McpServerRef, OpenSessionOptions, PermissionAsk,
     PermissionGate, SessionMode,
 };
-use crate::brain::action_for_kind;
+use crate::brain::{action_for_kind, fit, strip_mcp_suffix};
 use crate::chat::{ChatAdapter, MessageFormat};
 use crate::config::{AgentConfig, SchedulerConfig};
 use crate::db::store::{ScheduleRow, Store};
@@ -194,22 +194,69 @@ impl Scheduler {
             .await
             .map_err(|err| anyhow::anyhow!(err))?;
 
-        let result = session.prompt(&row.prompt).await;
+        let result = session.prompt(&schedule_prompt(row, &self.mcp.name)).await;
         let _ = session.close().await;
         let finished = result.map_err(|err| anyhow::anyhow!(err))?;
 
-        let body = {
+        let transcript = {
             let joined = transcript.lock().unwrap().concat();
-            let trimmed = joined.trim().to_string();
-            if trimmed.is_empty() { "（agent 沒有輸出文字）".to_string() } else { trimmed }
+            joined.trim().to_string()
         };
-        let status = if matches!(finished.stop_reason.as_str(), "end_turn" | "completed") {
-            "ok"
-        } else {
-            "failed"
+        let relayed = crate::mcp::relay::fetch_relayed_reply(
+            &strip_mcp_suffix(&self.mcp.url),
+            &self.mcp.token,
+            &row.chat_id,
+            row.message_thread_id.as_deref(),
+        )
+        .await
+        .ok()
+        .flatten()
+        .filter(|r| !r.text.trim().is_empty());
+
+        if finished.stop_reason != "end_turn" {
+            self.report_plain(row, &format!("failed：stop_reason={}", finished.stop_reason), &transcript)
+                .await;
+            return Ok(());
+        }
+        let Some(relayed) = relayed else {
+            self.report_plain(row, "failed：agent 沒有呼叫 send_message", &transcript).await;
+            return Ok(());
         };
-        self.report(row, &format!("⏰ 排程 #{}（{}）{status}\n{body}", row.id, label(row))).await;
+
+        self.report_relayed(row, &relayed).await;
         Ok(())
+    }
+
+    /// 成功路徑：原樣送出 agent 指定的內容與格式；被 Telegram 拒絕就降級重送 Plain。
+    async fn report_relayed(&self, row: &ScheduleRow, relayed: &crate::mcp::relay::RelayedReply) {
+        let format = match relayed.format.as_str() {
+            "markdown" => MessageFormat::Markdown,
+            "html" => MessageFormat::Html,
+            _ => MessageFormat::Plain,
+        };
+        let text = fit(&relayed.text, self.chat.max_message_length());
+        match self
+            .chat
+            .send(&row.chat_id, &text, row.message_thread_id.as_deref(), None, format)
+            .await
+        {
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!(id = row.id, fmt = %relayed.format, ?err, "排程輸出送出失敗，降級 Plain 重送");
+                self.report_plain(
+                    row,
+                    &format!("格式 {} 被 Telegram 拒絕，以純文字重送", relayed.format),
+                    &relayed.text,
+                )
+                .await;
+            }
+        }
+    }
+
+    /// 失敗／降級路徑：header + 內文，一律 Plain 並截到平台上限。
+    async fn report_plain(&self, row: &ScheduleRow, headline: &str, body: &str) {
+        let body = if body.trim().is_empty() { "（agent 沒有輸出文字）" } else { body.trim() };
+        self.report(row, &format!("⏰ 排程 #{}（{}）{headline}\n{body}", row.id, label(row))).await;
     }
 
     async fn report_failure(&self, row: &ScheduleRow, err: &anyhow::Error) {
@@ -217,11 +264,16 @@ impl Scheduler {
         self.report(row, &format!("排程 #{}（{}）觸發失敗：{err:?}", row.id, label(row))).await;
     }
 
+    /// 所有 Plain 通知的唯一出口；截到平台上限，避免超長訊息被 Telegram 整則拒絕。
     async fn report(&self, row: &ScheduleRow, text: &str) {
-        let _ = self
+        let text = fit(text, self.chat.max_message_length());
+        if let Err(err) = self
             .chat
-            .send(&row.chat_id, text, row.message_thread_id.as_deref(), None, MessageFormat::Plain)
-            .await;
+            .send(&row.chat_id, &text, row.message_thread_id.as_deref(), None, MessageFormat::Plain)
+            .await
+        {
+            tracing::error!(id = row.id, ?err, "排程通知送出失敗");
+        }
     }
 }
 
@@ -234,6 +286,25 @@ fn paths_equal(a: &Path, b: &Path) -> bool {
 
 fn label(row: &ScheduleRow) -> String {
     if row.title.is_empty() { format!("#{}", row.id) } else { row.title.clone() }
+}
+
+/// 排程觸發時前置到 prompt 的無人值守 briefing。
+///
+/// 每次觸發現組，不寫進 `schedules.prompt`——既有與新增的排程都自動適用。
+fn schedule_prompt(row: &ScheduleRow, mcp_name: &str) -> String {
+    let thread = match row.message_thread_id.as_deref() {
+        Some(tid) if !tid.is_empty() => format!("，thread={tid}"),
+        _ => "，不要帶 thread".to_string(),
+    };
+    format!(
+        "這是排程自動觸發，沒有人在線上：不要提問、不要要求確認，問了不會有人回答。\n\
+         最終產出必須呼叫 {mcp_name} 的 send_message，帶 chat_id={}{thread}，並指定 format。\n\
+         只把成品放進 send_message：過程說明不要送，也不要用 ```html 或 ```markdown 之類的\n\
+         code fence 包住內容——format 參數已經表明格式了。\n\
+         權限詢問一律視為拒絕，不要等人回答。\n\n\
+         ---\n\n{}",
+        row.chat_id, row.prompt
+    )
 }
 
 fn human(delta: chrono::Duration) -> String {
@@ -358,13 +429,25 @@ mod tests {
 
     struct FakeChat {
         sent: std::sync::Mutex<Vec<(String, String, Option<String>)>>,
+        formats: std::sync::Mutex<Vec<MessageFormat>>,
+        reject_non_plain: bool,
     }
     impl FakeChat {
         fn new() -> Self {
-            Self { sent: std::sync::Mutex::new(Vec::new()) }
+            Self {
+                sent: std::sync::Mutex::new(Vec::new()),
+                formats: std::sync::Mutex::new(Vec::new()),
+                reject_non_plain: false,
+            }
+        }
+        fn rejecting_non_plain() -> Self {
+            Self { reject_non_plain: true, ..Self::new() }
         }
         fn texts(&self) -> Vec<String> {
             self.sent.lock().unwrap().iter().map(|(_, t, _)| t.clone()).collect()
+        }
+        fn formats(&self) -> Vec<MessageFormat> {
+            self.formats.lock().unwrap().clone()
         }
     }
     #[async_trait]
@@ -390,8 +473,12 @@ mod tests {
             text: &str,
             thread_id: Option<&str>,
             _reply_to_message_id: Option<&str>,
-            _format: MessageFormat,
+            format: MessageFormat,
         ) -> Result<String, crate::chat::ChatError> {
+            if self.reject_non_plain && format != MessageFormat::Plain {
+                return Err(crate::chat::ChatError::Other(anyhow::anyhow!("can't parse entities")));
+            }
+            self.formats.lock().unwrap().push(format);
             self.sent.lock().unwrap().push((
                 conversation_id.to_string(),
                 text.to_string(),
@@ -662,6 +749,111 @@ mod tests {
         let opens = backend.opens.lock().unwrap();
         assert_eq!(opens[0].mcp_servers.len(), 1);
         assert_eq!(opens[0].mcp_servers[0].name, mcp_ref().name);
+    }
+
+    fn dummy_row() -> ScheduleRow {
+        ScheduleRow {
+            id: 1,
+            title: "摘要".into(),
+            kind: "agent".into(),
+            prompt: "x".into(),
+            cron: "0 9 * * *".into(),
+            is_recurring: true,
+            next_run: None,
+            status: "active".into(),
+            chat_id: "-100".into(),
+            message_thread_id: None,
+            sphere: "personal".into(),
+            project_id: None,
+            agent_type: Some("claude-code".into()),
+            agent_model: None,
+        }
+    }
+
+    async fn one_row(store: &Store) -> ScheduleRow {
+        store.due_schedules("2099-01-01 00:00:00").await.unwrap().remove(0)
+    }
+
+    #[test]
+    fn schedule_prompt_帶上_chat_id_與_thread() {
+        let row = ScheduleRow {
+            chat_id: "-100".into(),
+            message_thread_id: Some("7".into()),
+            prompt: "整理今天的動態".into(),
+            ..dummy_row()
+        };
+        let text = schedule_prompt(&row, "telebrain");
+        assert!(text.contains("chat_id=-100"));
+        assert!(text.contains("thread=7"));
+        assert!(text.contains("整理今天的動態"));
+        assert!(text.contains("沒有人在線上"));
+        assert!(text.contains("code fence"));
+    }
+
+    #[test]
+    fn schedule_prompt_一般對話明示不要帶_thread() {
+        let row = ScheduleRow { chat_id: "-100".into(), message_thread_id: None, ..dummy_row() };
+        let text = schedule_prompt(&row, "telebrain");
+        assert!(text.contains("不要帶 thread"));
+        assert!(!text.contains("thread="));
+    }
+
+    #[tokio::test]
+    async fn 成功時原樣送出_html_不加_header() {
+        let (dir, store) = setup().await;
+        add_schedule(&store, "摘要", "agent", "x", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        let row = one_row(&store).await;
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir);
+        let relayed = crate::mcp::relay::RelayedReply { text: "<b>標題</b>".into(), format: "html".into() };
+        s.report_relayed(&row, &relayed).await;
+
+        assert_eq!(chat.texts(), vec!["<b>標題</b>".to_string()]);
+        assert_eq!(chat.formats(), vec![MessageFormat::Html]);
+    }
+
+    #[tokio::test]
+    async fn 格式被拒時降級_plain_重送並說明() {
+        let (dir, store) = setup().await;
+        add_schedule(&store, "摘要", "agent", "x", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        let row = one_row(&store).await;
+        let chat = Arc::new(FakeChat::rejecting_non_plain());
+        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir);
+        let relayed = crate::mcp::relay::RelayedReply { text: "<div>不合法</div>".into(), format: "html".into() };
+        s.report_relayed(&row, &relayed).await;
+
+        let texts = chat.texts();
+        assert_eq!(texts.len(), 1);
+        assert!(texts[0].contains("被 Telegram 拒絕"));
+        assert!(texts[0].contains("<div>不合法</div>"));
+        assert_eq!(chat.formats(), vec![MessageFormat::Plain]);
+    }
+
+    #[tokio::test]
+    async fn 沒有呼叫_send_message_視為失敗並附_transcript() {
+        let (dir, store) = setup().await;
+        add_schedule(&store, "摘要", "agent", "x", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("我先講一下…")), dir);
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+
+        let texts = chat.texts();
+        assert_eq!(texts.len(), 1);
+        assert!(texts[0].contains("failed：agent 沒有呼叫 send_message"));
+        assert!(texts[0].contains("我先講一下…"));
+        assert_eq!(chat.formats(), vec![MessageFormat::Plain]);
+    }
+
+    #[tokio::test]
+    async fn 失敗訊息內文為空時給明確佔位() {
+        let (dir, store) = setup().await;
+        add_schedule(&store, "摘要", "agent", "x", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        let row = one_row(&store).await;
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir);
+        s.report_plain(&row, "failed：stop_reason=refusal", "   ").await;
+
+        assert!(chat.texts()[0].contains("（agent 沒有輸出文字）"));
     }
 
     #[tokio::test]
