@@ -182,31 +182,32 @@ tests:
 ---
 ### Requirement: /task auto-executes the original description in the newly opened session
 
-After the new topic's session is opened (with or without a matched project, and using whichever agent was selected via `--agent` or the brain's default), the system SHALL send the full, unmodified `description` — the text following `/task`, with any leading `--agent <name>` flag already removed — as the first prompt to that session, following the same placeholder-message, streamed-reply-collection, timeout, and error-handling flow used for ordinary conversation turns. The reply the group receives from the `/task` command itself SHALL only confirm that a new topic was opened; it SHALL NOT wait for the task execution to complete. The execution result SHALL appear as an edited reply inside the new topic.
+After the new topic's session is opened (with or without a matched project, and using whichever agent was selected via `--agent` or the brain's default), the system SHALL send the full, unmodified `description` — the text following `/task`, with any leading `--agent <name>` flag already removed — as the first prompt to that session, following the same placeholder-message, streamed-reply-collection, timeout, and error-handling flow used for ordinary conversation turns. The reply the issuing chat receives from the `/task` command itself SHALL only confirm that a new topic was opened (including the new thread id and selected agent) and SHALL NOT claim the chat must be a group; it SHALL NOT wait for the task execution to complete. The execution result SHALL appear as an edited reply inside the new topic.
 
-#### Scenario: Task description executes automatically after topic creation
+#### Scenario: Issuer receives a short confirmation while work continues in the topic
 
-- **WHEN** `/task 到 crm-tool 專案中，執行 crm 更新流程` opens a new topic
-- **THEN** the group that issued `/task` receives a short confirmation that the topic was opened
-- **AND** the new topic receives a placeholder message that is later edited to the agent's execution result for the full original description
+- **WHEN** `/task` opens a topic and starts executing the description
+- **THEN** the issuing chat receives a short confirmation that the topic was opened
+- **AND** the confirmation does not wait for the topic execution to finish
 
-#### Scenario: Execution prompt excludes the --agent flag
+#### Scenario: Confirmation works for private chat /task
 
-- **WHEN** `/task --agent cursor 到 crm-tool 專案中，執行 crm 更新流程` opens a new topic
-- **THEN** the prompt sent to the new session is `到 crm-tool 專案中，執行 crm 更新流程`, not the raw command text including `--agent cursor`
+- **WHEN** `/task` successfully opens a topic in a private chat
+- **THEN** the user receives a confirmation naming the new thread id
+- **AND** the confirmation does not say the topic was opened only in a group
 
 
 <!-- @trace
-source: task-agent-flag
-updated: 2026-08-06
+source: private-chat-task-topics
+updated: 2026-08-09
 code:
-  - src/telebrain/commands.py
-  - src/telebrain/brain.py
-  - src/telebrain/__main__.py
-tests:
-  - tests/test_main.py
-  - tests/test_commands.py
-  - tests/test_brain.py
+  - README.md
+  - src/main.rs
+  - src/chat/telegram.rs
+  - src/brain.rs
+  - scripts/spike_private_chat_topics.ps1
+  - config.example.yaml
+  - src/commands.rs
 -->
 
 ---

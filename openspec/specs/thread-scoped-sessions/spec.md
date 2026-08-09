@@ -54,7 +54,7 @@ code:
 ---
 ### Requirement: New topics are opened only through a slash command, scoped to the invoking chat
 
-Agents SHALL NOT be able to open a new topic on their own initiative. A new topic SHALL be created only in response to a user-issued slash command, and the topic SHALL be opened in the same `chat_id` the command was issued in. The system SHALL NOT accept a target `chat_id` different from the one the command was issued in.
+Agents SHALL NOT be able to open a new topic on their own initiative. A new topic SHALL be created only in response to a user-issued slash command, and the topic SHALL be opened in the same `chat_id` the command was issued in — including private chats when the bot private-topics mode allows `createForumTopic`. The system SHALL NOT accept a target `chat_id` different from the one the command was issued in.
 
 #### Scenario: Slash command opens a topic in the current chat
 
@@ -62,37 +62,30 @@ Agents SHALL NOT be able to open a new topic on their own initiative. A new topi
 - **THEN** the system opens a new topic in chat `A`
 - **AND** a new session is registered for `(A, <new topic id>)`
 
+#### Scenario: Slash command opens a topic in a private chat
+
+- **GIVEN** the bot has `has_topics_enabled = true`
+- **WHEN** an allowed user issues `/task` inside a private chat with the bot
+- **THEN** the system opens a new topic in that private chat
+- **AND** a new session is registered for that private chat and topic id
+
 #### Scenario: Agents cannot initiate a new topic
 
-- **WHEN** an agent session is running
+- **WHEN** an agent is running inside any session
 - **THEN** the agent has no tool available to it that creates a new topic
 
 
 <!-- @trace
-source: thread-scoped-reply-channel
-updated: 2026-08-05
+source: private-chat-task-topics
+updated: 2026-08-09
 code:
-  - src/telebrain/brain.py
-  - src/telebrain/commands.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/sessions.py
   - README.md
-  - src/telebrain/chat/base.py
-  - src/telebrain/executor.py
-  - src/telebrain/mcp/server.py
-  - uv.lock
-  - src/telebrain/mcp/relay.py
-  - src/telebrain/__main__.py
-  - src/telebrain/chat/telegram.py
-tests:
-  - tests/test_executor.py
-  - tests/test_sessions.py
-  - tests/test_mcp_tools.py
-  - tests/test_reply_relay.py
-  - tests/test_brain.py
-  - tests/test_telegram.py
-  - tests/test_chat_adapter.py
-  - tests/test_commands.py
+  - src/main.rs
+  - src/chat/telegram.rs
+  - src/brain.rs
+  - scripts/spike_private_chat_topics.ps1
+  - config.example.yaml
+  - src/commands.rs
 -->
 
 ---

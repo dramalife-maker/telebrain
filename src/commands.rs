@@ -16,7 +16,7 @@ pub const USAGE: &str = "可用指令：
 /project switch <名稱>|none
   切換目前 chat/thread 的專案並重建 session（保留 agent 綁定；none 清除）
 /task [--agent <名稱>] [說明]
-  在目前這個群組開新 topic（不能指定其他群組）
+  在目前這個聊天開新 topic（不能指定其他聊天；私聊需 bot 已開 topics mode）
 /agent <名稱>
   切換目前 chat/thread 的 agent 並重建 session（保留專案綁定）
 /system [文字]
@@ -36,7 +36,7 @@ pub const USAGE: &str = "可用指令：
 
 pub const RESET_USAGE: &str = "用法：/reset";
 pub const BYPASS_USAGE: &str = "用法：/bypass on|off";
-pub const TASK_USAGE: &str = "用法：/task [--agent <名稱>] [說明]（只能開在目前這個群組）";
+pub const TASK_USAGE: &str = "用法：/task [--agent <名稱>] [說明]（開在目前這個聊天）";
 pub const AGENT_USAGE: &str = "用法：/agent <名稱>";
 pub const SYSTEM_USAGE: &str = "用法：/system [文字]";
 pub const PROJECT_SWITCH_USAGE: &str = "用法：/project switch <名稱>|none";

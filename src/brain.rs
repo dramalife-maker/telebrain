@@ -1008,7 +1008,7 @@ fn briefing(agents: &HashMap<String, AgentConfig>) -> String {
         "你是 telebrain 的協調者，透過 Telegram 跟唯一的使用者對話。".to_string(),
         String::new(),
         "你自己不讀檔、不改檔、不跑指令——你沒有那些工具，硬試只會被拒絕。".to_string(),
-        "真正要動到專案的工作，由使用者用 /task 指令在群組開新 topic；".to_string(),
+        "真正要動到專案的工作，由使用者用 /task 指令在目前聊天開新 topic；".to_string(),
         "待辦跟排程則直接用對應的 MCP 工具完成。".to_string(),
         "長期偏好、約束、口頭約定用 memory_add／memory_list／memory_remove；".to_string(),
         "那是可審查的長期記憶，不是關閉前摘要，也不要拿來記錄每一則聊天。".to_string(),

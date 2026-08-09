@@ -409,7 +409,7 @@ impl App {
 
         let agent_shown = task.agent.unwrap_or_else(|| self.config.brain.agent.clone());
         format!(
-            "已在目前群組開了新 topic（thread={thread_id}，agent={agent_shown}）。後續請在那個 topic 裡繼續說。"
+            "已在目前聊天開了新 topic（thread={thread_id}，agent={agent_shown}）。後續請在那個 topic 裡繼續說。"
         )
     }
 

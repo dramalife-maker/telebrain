@@ -18,7 +18,7 @@ chat:
     123456789:                 # 跟 bot 的私聊
       user_ids: [123456789]
   # 個人 admin 家用 chat（forum 群或私聊皆可）；必須也出現在上面的 allowed 裡。
-  # forum 才能 /task 開 topic；私聊／非 forum 可啟動，但無法在此開任務 topic。
+  # forum：可 /task。私聊：需 BotFather 開 private topics mode（見 scripts/spike_private_chat_topics.ps1）。
   group_id: -1001234567890
   # 可選；group_id 的主場 topic（hello／大腦主對話）。省略或 null = General；勿寫字面 1。
   # 僅在該 chat 沒有可用的 None／General 主場時設定；改設定不遷移舊 (group_id, None) session。

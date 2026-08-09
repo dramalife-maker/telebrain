@@ -1,7 +1,8 @@
-//! Telegram 的 ChatAdapter 實作（supergroup + Topics，或非 forum／私聊當 group_id）。
+//! Telegram 的 ChatAdapter 實作（supergroup + Topics，或私聊 topics mode）。
 //!
 //! Forum `group_id`：要求 bot 是管理員、有 can_manage_topics，且群組開啟 Topics。
-//! 非 forum（含私聊）：開機 preflight 放行並警告；無法在此開任務 topic。
+//! 私聊：若 bot `has_topics_enabled`，可 `/task` 開 topic；否則開機 warn、啟動繼續。
+//! 其他非 forum 群：開機 warn，無法開任務 topic。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -101,13 +102,13 @@ pub fn is_thread_allowed(
 pub enum ForumCheck {
     /// 已開 Topics 且 bot 可管理話題。
     TopicsReady,
-    /// 非 forum（含私聊）；啟動可繼續，但無法開任務 topic。
+    /// 私聊且 bot 已開 private forum topic mode；可 `/task` 開 topic。
+    PrivateTopicsReady,
+    /// 非 forum 且無法開任務 topic（未開私聊 topics，或非 forum 群）。
     TopicsUnavailable,
 }
 
-/// 驗證 bot 開得了 topic。純函式，測試不用碰 Telegram 物件。
-///
-/// 非 forum 回傳 `Ok(TopicsUnavailable)`（不擋啟動）；forum 缺權限才 Err。
+/// Forum 路徑：缺權限才 Err。
 pub fn check_forum_rights(
     conversation_id: &str,
     is_forum: bool,
@@ -115,7 +116,9 @@ pub fn check_forum_rights(
     can_manage_topics: bool,
 ) -> Result<ForumCheck, anyhow::Error> {
     if !is_forum {
-        return Ok(ForumCheck::TopicsUnavailable);
+        anyhow::bail!(
+            "群組 {conversation_id} 沒有開啟 Topics。群組設定裡把「話題（Topics）」打開——任務要靠它分開。"
+        );
     }
     if !is_administrator {
         anyhow::bail!(
@@ -130,6 +133,24 @@ pub fn check_forum_rights(
     Ok(ForumCheck::TopicsReady)
 }
 
+/// 開機 `group_id` 分類：forum／私聊 topics／其餘非 forum。
+pub fn classify_group_preflight(
+    conversation_id: &str,
+    is_forum: bool,
+    is_private: bool,
+    has_topics_enabled: bool,
+    is_administrator: bool,
+    can_manage_topics: bool,
+) -> Result<ForumCheck, anyhow::Error> {
+    if is_forum {
+        return check_forum_rights(conversation_id, true, is_administrator, can_manage_topics);
+    }
+    if is_private && has_topics_enabled {
+        return Ok(ForumCheck::PrivateTopicsReady);
+    }
+    Ok(ForumCheck::TopicsUnavailable)
+}
+
 fn is_forum(chat: &teloxide::types::ChatFullInfo) -> bool {
     use teloxide::types::{ChatFullInfoKind, ChatFullInfoPublicKind};
     match &chat.kind {
@@ -139,6 +160,34 @@ fn is_forum(chat: &teloxide::types::ChatFullInfo) -> bool {
         ),
         ChatFullInfoKind::Private(_) => false,
     }
+}
+
+fn is_private_chat(chat: &teloxide::types::ChatFullInfo) -> bool {
+    matches!(chat.kind, teloxide::types::ChatFullInfoKind::Private(_))
+}
+
+/// teloxide 0.13 的 `Me` 尚無此欄；用 raw getMe JSON 讀取。
+async fn bot_has_topics_enabled(bot: &Bot) -> Result<bool, ChatError> {
+    let url = bot
+        .api_url()
+        .join(&format!("bot{}/getMe", bot.token()))
+        .map_err(|e| ChatError::Other(e.into()))?;
+    let resp: serde_json::Value = bot
+        .client()
+        .get(url)
+        .send()
+        .await
+        .map_err(|e| ChatError::Other(e.into()))?
+        .error_for_status()
+        .map_err(|e| ChatError::Other(e.into()))?
+        .json()
+        .await
+        .map_err(|e| ChatError::Other(e.into()))?;
+    Ok(resp
+        .get("result")
+        .and_then(|r| r.get("has_topics_enabled"))
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false))
 }
 
 fn recipient_of(conversation_id: &str) -> Result<Recipient, ChatError> {
@@ -298,9 +347,12 @@ impl ChatAdapter for TelegramAdapter {
             ChatMemberKind::Administrator(admin) => (true, admin.can_manage_topics),
             _ => (false, false),
         };
-        let check = check_forum_rights(
+        let has_topics_enabled = bot_has_topics_enabled(&self.bot).await?;
+        let check = classify_group_preflight(
             conversation_id,
             is_forum(&chat),
+            is_private_chat(&chat),
+            has_topics_enabled,
             is_administrator,
             can_manage_topics,
         )
@@ -309,10 +361,16 @@ impl ChatAdapter for TelegramAdapter {
             ForumCheck::TopicsReady => {
                 tracing::info!(conversation_id, "群組檢查通過，開得了 topic");
             }
+            ForumCheck::PrivateTopicsReady => {
+                tracing::info!(
+                    conversation_id,
+                    "私聊 topics mode 已啟用，可在此 /task 開 topic"
+                );
+            }
             ForumCheck::TopicsUnavailable => {
                 tracing::warn!(
                     conversation_id,
-                    "group_id 不是 forum（未開 Topics／私聊）；啟動繼續，但此處無法開任務 topic"
+                    "group_id 無法開任務 topic（非 forum 群，或私聊未開 BotFather topics mode）；啟動繼續"
                 );
             }
         }
@@ -651,15 +709,9 @@ mod tests {
         }
 
         #[test]
-        fn 非_forum_時回_topics_unavailable() {
-            assert_eq!(
-                check_forum_rights("-100", false, true, true).unwrap(),
-                ForumCheck::TopicsUnavailable
-            );
-            assert_eq!(
-                check_forum_rights("975702961", false, false, false).unwrap(),
-                ForumCheck::TopicsUnavailable
-            );
+        fn forum_未開_topics_時失敗() {
+            let err = check_forum_rights("-100", false, true, true).unwrap_err();
+            assert!(err.to_string().contains("Topics"));
         }
 
         #[test]
@@ -672,6 +724,42 @@ mod tests {
         fn 沒有管理話題權限時失敗() {
             let err = check_forum_rights("-100", true, true, false).unwrap_err();
             assert!(err.to_string().contains("管理話題"));
+        }
+    }
+
+    mod classify_group_preflight_tests {
+        use super::*;
+
+        #[test]
+        fn 私聊且_topics_啟用時為_private_topics_ready() {
+            assert_eq!(
+                classify_group_preflight("975702961", false, true, true, false, false).unwrap(),
+                ForumCheck::PrivateTopicsReady
+            );
+        }
+
+        #[test]
+        fn 私聊未開_topics_時為_unavailable() {
+            assert_eq!(
+                classify_group_preflight("975702961", false, true, false, false, false).unwrap(),
+                ForumCheck::TopicsUnavailable
+            );
+        }
+
+        #[test]
+        fn 非_forum_群為_unavailable() {
+            assert_eq!(
+                classify_group_preflight("-100", false, false, true, true, true).unwrap(),
+                ForumCheck::TopicsUnavailable
+            );
+        }
+
+        #[test]
+        fn forum_權限齊全為_topics_ready() {
+            assert_eq!(
+                classify_group_preflight("-100", true, false, false, true, true).unwrap(),
+                ForumCheck::TopicsReady
+            );
         }
     }
 }
