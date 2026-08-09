@@ -68,6 +68,35 @@ impl Scheduler {
         }
     }
 
+    /// 強制立即執行一次 active 排程；不推進 `next_run`、不改 status。
+    pub async fn execute_now(&self, schedule_id: i64) -> Result<String, String> {
+        let row = self
+            .store
+            .get_schedule(schedule_id)
+            .await
+            .map_err(|err| format!("錯誤：{err}"))?
+            .ok_or_else(|| format!("錯誤：找不到排程 #{schedule_id}。"))?;
+        if row.status != "active" {
+            return Err(format!(
+                "錯誤：排程 #{schedule_id} 不是 active（目前 {}）。",
+                row.status
+            ));
+        }
+
+        tracing::info!(id = row.id, kind = %row.kind, "手動執行排程");
+        let result = if row.kind == "static" {
+            self.report(&row, &row.prompt).await;
+            Ok(())
+        } else {
+            self.run_agent(&row).await
+        };
+        if let Err(err) = result {
+            self.report_failure(&row, &err).await;
+            return Err(format!("錯誤：排程 #{} 執行失敗：{err}", row.id));
+        }
+        Ok(format!("已執行排程 #{}（{}）。", row.id, row.title))
+    }
+
     pub async fn tick(&self, now: DateTime<Utc>) -> anyhow::Result<()> {
         let due = self.store.due_schedules(&now.format(SQLITE_FORMAT).to_string()).await?;
         for row in due {
@@ -625,6 +654,99 @@ mod tests {
 
         assert_eq!(*chat.sent.lock().unwrap(), vec![("-42".to_string(), "原文内容".to_string(), Some("7".to_string()))]);
         assert!(backend.opens.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn execute_now_static_不改_next_run_與_status() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "立刻跑",
+            "0 9 * * *",
+            true,
+            "2026-08-10 01:00:00",
+            "-42",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
+        let chat = Arc::new(FakeChat::new());
+        let backend = Arc::new(FakeBackend::new("x"));
+        let s = scheduler(store.clone(), chat.clone(), backend.clone(), dir);
+
+        let msg = s.execute_now(sid).await.unwrap();
+        assert!(msg.contains("已執行") && msg.contains(&sid.to_string()), "{msg}");
+        assert!(chat.texts().iter().any(|t| t == "立刻跑"));
+        assert!(backend.opens.lock().unwrap().is_empty());
+
+        let row = store.get_schedule(sid).await.unwrap().unwrap();
+        assert_eq!(row.status, "active");
+        assert_eq!(row.next_run.as_deref(), Some("2026-08-10 01:00:00"));
+    }
+
+    #[tokio::test]
+    async fn execute_now_agent_不改_lifecycle() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(
+            &store,
+            "agent跑",
+            "agent",
+            "去做",
+            "0 9 * * *",
+            true,
+            "2026-08-10 01:00:00",
+            "-100",
+            None,
+            None,
+            Some("claude-code"),
+            None,
+        )
+        .await;
+        let chat = Arc::new(FakeChat::new());
+        let backend = Arc::new(FakeBackend::new("agent 輸出"));
+        let s = scheduler(store.clone(), chat.clone(), backend.clone(), dir);
+
+        let msg = s.execute_now(sid).await.unwrap();
+        assert!(msg.contains("已執行"), "{msg}");
+        assert!(!backend.opens.lock().unwrap().is_empty());
+
+        let row = store.get_schedule(sid).await.unwrap().unwrap();
+        assert_eq!(row.status, "active");
+        assert_eq!(row.next_run.as_deref(), Some("2026-08-10 01:00:00"));
+    }
+
+    #[tokio::test]
+    async fn execute_now_拒絕未知與非_active() {
+        let (dir, store) = setup().await;
+        let done_id = add_schedule(
+            &store,
+            "done",
+            "static",
+            "x",
+            "0 9 * * *",
+            false,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
+        store.cancel_schedule(done_id).await.unwrap();
+        let chat = Arc::new(FakeChat::new());
+        let backend = Arc::new(FakeBackend::new("x"));
+        let s = scheduler(store, chat.clone(), backend, dir);
+
+        let err = s.execute_now(99999).await.unwrap_err();
+        assert!(err.contains("找不到"), "{err}");
+        let err = s.execute_now(done_id).await.unwrap_err();
+        assert!(err.contains("不是 active"), "{err}");
+        assert!(chat.texts().is_empty());
     }
 
     #[tokio::test]

@@ -316,6 +316,8 @@ BotFather → `/mybots` → 選 bot → Bot Settings → Group Privacy → **Tur
 - 「明天早上提醒我交報告」→ 建一個 `kind=static` 的 once 排程
 - 「幫我看一下 web 專案的 login 為什麼會 500」→ 用 `/task` 開 topic 去查
 - 「每天早上九點跑一次 web 的測試」→ 建一個 `kind=agent` 的 cron 排程
+- 「現在立刻跑一次那個排程」→ 大腦呼叫 `schedule_execute`（多跑一次，**不**改
+  `next_run`／status）
 
 新任務用 `/task` 在群組裡開 topic；agent 透過 `send_message` 送出回覆（可選
 markdown/html）。同一 topic 裡繼續說話會重用該 topic 的 session。

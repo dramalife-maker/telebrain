@@ -136,12 +136,23 @@ impl App {
         let userdata = Arc::new(UserDataStore::new(store.pool().clone()));
         let relay = Arc::new(ReplyRelay::new());
         let registry = Arc::new(SessionRegistry::new());
+        let self_repo = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let scheduler = Arc::new(Scheduler::new(SchedulerOptions {
+            store: store.clone(),
+            chat: chat.clone(),
+            config: config.scheduler.clone(),
+            mcp: mcp_ref.clone(),
+            backends: backends.clone(),
+            agents: config.agents.clone(),
+            self_repo,
+        }));
         let tools = Tools::new(
             userdata,
             config.enabled_agents().keys().map(|s| s.to_string()).collect(),
             config.scheduler.timezone.clone(),
             relay.clone(),
             Some(registry.clone()),
+            Some(scheduler.clone()),
         );
         let mcp_router = telebrain::mcp::server::build_router(tools, relay, &config.mcp.token);
 
@@ -150,24 +161,13 @@ impl App {
             chat: chat.clone(),
             store: store.clone(),
             config: config.brain.clone(),
-            mcp: Some(mcp_ref.clone()),
+            mcp: Some(mcp_ref),
             workdir,
             agent_catalog: config.agents.clone(),
             bypass_source: Arc::new(move || bypass_for_brain.load(Ordering::Relaxed)),
             registry,
             agent_name: brain_agent,
             backends: backends.clone(),
-        }));
-
-        let self_repo = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let scheduler = Arc::new(Scheduler::new(SchedulerOptions {
-            store: store.clone(),
-            chat: chat.clone(),
-            config: config.scheduler.clone(),
-            mcp: mcp_ref,
-            backends: backends.clone(),
-            agents: config.agents.clone(),
-            self_repo,
         }));
 
         Ok(Self { config, chat, store, brain, scheduler, bypass, backends, mcp_router })

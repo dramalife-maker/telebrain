@@ -344,6 +344,18 @@ impl Store {
         Ok(rows.into_iter().map(schedule_from_row).collect())
     }
 
+    pub async fn get_schedule(&self, schedule_id: i64) -> sqlx::Result<Option<ScheduleRow>> {
+        let row = sqlx::query(
+            "SELECT id, title, kind, prompt, cron, is_recurring, next_run, status, chat_id, \
+             message_thread_id, sphere, project_id, agent_type, agent_model \
+             FROM schedules WHERE id = ?",
+        )
+        .bind(schedule_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(schedule_from_row))
+    }
+
     pub async fn set_next_run(&self, schedule_id: i64, next_run: Option<&str>) -> sqlx::Result<()> {
         sqlx::query("UPDATE schedules SET next_run = ? WHERE id = ?")
             .bind(next_run)

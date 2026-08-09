@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use crate::db::userdata::{MemoryAddError, ScheduleUpdate, UserDataStore, MEMORY_MAX_CHARS, MEMORY_MAX_COUNT};
 use crate::projects::resolve_path;
+use crate::scheduler::Scheduler;
 use crate::schedules::{next_after, BadSchedule};
 use crate::sessions::SessionRegistry;
 
@@ -24,7 +25,7 @@ pub const MCP_SERVER_NAME: &str = "telebrain";
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 15] = [
+pub const TOOL_NAMES: [&str; 16] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_complete",
@@ -34,6 +35,7 @@ pub const TOOL_NAMES: [&str; 15] = [
     "schedule_get",
     "schedule_edit",
     "schedule_remove",
+    "schedule_execute",
     "project_list",
     "project_propose",
     "send_message",
@@ -195,6 +197,8 @@ pub struct Tools {
     relay: Arc<ReplyRelay>,
     /// 用於新增記憶後通知活著的一般對話 session；測試可為 None。
     registry: Option<Arc<SessionRegistry>>,
+    /// 強制立即執行排程；測試可為 None。
+    scheduler: Option<Arc<Scheduler>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -206,6 +210,7 @@ impl Tools {
         timezone: String,
         relay: Arc<ReplyRelay>,
         registry: Option<Arc<SessionRegistry>>,
+        scheduler: Option<Arc<Scheduler>>,
     ) -> Self {
         Self {
             store,
@@ -213,6 +218,7 @@ impl Tools {
             timezone,
             relay,
             registry,
+            scheduler,
             tool_router: Self::tool_router(),
         }
     }
@@ -504,6 +510,17 @@ impl Tools {
         }
     }
 
+    #[tool(description = "強制現在執行一次指定排程。不改 next_run／status（多跑一次，不是提前兌現到期）。只對 active 排程有效。")]
+    async fn schedule_execute(&self, Parameters(req): Parameters<ScheduleIdRequest>) -> String {
+        let Some(scheduler) = &self.scheduler else {
+            return "錯誤：排程執行器未就緒。".to_string();
+        };
+        match scheduler.execute_now(req.schedule_id).await {
+            Ok(msg) => msg,
+            Err(err) => err,
+        }
+    }
+
     #[tool(description = "新增一筆長期記憶（偏好、約束、約定）。不要用來記錄普通聊天內容；使用者要刪除時用 memory_remove。")]
     async fn memory_add(&self, Parameters(req): Parameters<MemoryAddRequest>) -> String {
         match self.store.add_memory(&req.content).await {
@@ -705,7 +722,201 @@ mod tests {
             "Asia/Taipei".to_string(),
             Arc::new(ReplyRelay::new()),
             None,
+            None,
         )
+    }
+
+    #[tokio::test]
+    async fn schedule_execute_未接_scheduler_時回錯誤() {
+        let t = tools().await;
+        let reply = t
+            .schedule_execute(Parameters(ScheduleIdRequest { schedule_id: 1 }))
+            .await;
+        assert!(reply.contains("未就緒"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn permission_titles_涵蓋_schedule_execute() {
+        let titles = permission_titles("telebrain", "schedule_execute");
+        assert!(titles.iter().any(|t| t.contains("schedule_execute")));
+    }
+
+    #[tokio::test]
+    async fn schedule_execute_active_成功且不改狀態() {
+        use crate::agents::base::{AgentBackend, AgentResult, AgentSession, Finished, OpenSessionOptions};
+        use crate::chat::{ChatAdapter, ChatError, IncomingMessage, MessageFormat};
+        use crate::config::{AgentConfig, AgentProfileName, SchedulerConfig};
+        use crate::scheduler::{Scheduler, SchedulerOptions};
+        use async_trait::async_trait;
+        use futures::stream::BoxStream;
+        use std::collections::HashMap;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct FakeSession {
+            id: String,
+            sink: Arc<dyn crate::agents::base::EventSink>,
+        }
+        #[async_trait]
+        impl AgentSession for FakeSession {
+            fn session_id(&self) -> &str {
+                &self.id
+            }
+            async fn prompt(&self, _: &str) -> AgentResult<Finished> {
+                self.sink
+                    .on_event(crate::agents::base::AgentEvent::TextChunk {
+                        text: "ok".into(),
+                    })
+                    .await;
+                Ok(Finished {
+                    stop_reason: "end_turn".into(),
+                    total_tokens: None,
+                })
+            }
+            async fn cancel(&self) -> AgentResult<()> {
+                Ok(())
+            }
+            async fn close(&self) -> AgentResult<()> {
+                Ok(())
+            }
+        }
+        struct FakeBackend {
+            n: AtomicUsize,
+        }
+        #[async_trait]
+        impl AgentBackend for FakeBackend {
+            async fn open_session(&self, opts: OpenSessionOptions) -> AgentResult<Box<dyn AgentSession>> {
+                let n = self.n.fetch_add(1, Ordering::SeqCst) + 1;
+                Ok(Box::new(FakeSession {
+                    id: format!("s{n}"),
+                    sink: opts.on_event,
+                }))
+            }
+            async fn resume_session(
+                &self,
+                _: &str,
+                _: OpenSessionOptions,
+            ) -> AgentResult<Box<dyn AgentSession>> {
+                unreachable!()
+            }
+            async fn aclose(&self) {}
+        }
+        struct FakeChat;
+        #[async_trait]
+        impl ChatAdapter for FakeChat {
+            fn max_message_length(&self) -> usize {
+                4096
+            }
+            async fn start(&self) -> Result<(), ChatError> {
+                Ok(())
+            }
+            async fn stop(&self) -> Result<(), ChatError> {
+                Ok(())
+            }
+            async fn preflight(&self, _: &str) -> Result<(), ChatError> {
+                Ok(())
+            }
+            fn listen(&self) -> BoxStream<'static, IncomingMessage> {
+                Box::pin(futures::stream::empty())
+            }
+            async fn send(
+                &self,
+                _: &str,
+                _: &str,
+                _: Option<&str>,
+                _: Option<&str>,
+                _: MessageFormat,
+            ) -> Result<String, ChatError> {
+                Ok("1".into())
+            }
+            async fn edit(&self, _: &str, _: &str, _: &str, _: MessageFormat) -> Result<(), ChatError> {
+                Ok(())
+            }
+            async fn open_thread(&self, _: &str, _: &str) -> Result<String, ChatError> {
+                Ok("t".into())
+            }
+            async fn close_thread(&self, _: &str, _: &str) -> Result<(), ChatError> {
+                Ok(())
+            }
+            async fn ask(
+                &self,
+                _: &str,
+                _: &str,
+                _: &[crate::chat::Choice],
+                _: Option<&str>,
+                _: f64,
+            ) -> Result<Option<String>, ChatError> {
+                Ok(None)
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("telebrain-tools-exec-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
+        let sid: i64 = sqlx::query_scalar(
+            "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, status, \
+             chat_id, sphere) VALUES ('提醒', 'static', 'hi', '0 9 * * *', 1, '2026-08-10 01:00:00', \
+             'active', '-100', 'personal') RETURNING id",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+
+        let mut backends = HashMap::new();
+        backends.insert(
+            "claude-code".to_string(),
+            Arc::new(FakeBackend { n: AtomicUsize::new(0) }) as Arc<dyn AgentBackend>,
+        );
+        let mut agents = HashMap::new();
+        agents.insert(
+            "claude-code".to_string(),
+            AgentConfig {
+                command: "x".into(),
+                args: vec![],
+                model: None,
+                effort: None,
+                good_at: String::new(),
+                enabled: true,
+                profile: AgentProfileName::ClaudeCode,
+            },
+        );
+        let scheduler = Arc::new(Scheduler::new(SchedulerOptions {
+            store: store.clone(),
+            chat: Arc::new(FakeChat),
+            config: SchedulerConfig {
+                poll_interval_seconds: 30,
+                max_lateness_minutes: 30,
+                timezone: "Asia/Taipei".into(),
+            },
+            mcp: crate::agents::base::McpServerRef {
+                name: "telebrain".into(),
+                url: "http://127.0.0.1:9/mcp".into(),
+                token: "t".into(),
+            },
+            backends,
+            agents,
+            self_repo: dir.clone(),
+        }));
+
+        let t = Tools::new(
+            Arc::new(UserDataStore::new(store.pool().clone())),
+            vec!["claude-code".into()],
+            "Asia/Taipei".into(),
+            Arc::new(ReplyRelay::new()),
+            None,
+            Some(scheduler),
+        );
+        let reply = t
+            .schedule_execute(Parameters(ScheduleIdRequest { schedule_id: sid }))
+            .await;
+        assert!(reply.contains("已執行"), "{reply}");
+        let row = store.get_schedule(sid).await.unwrap().unwrap();
+        assert_eq!(row.status, "active");
+        assert_eq!(row.next_run.as_deref(), Some("2026-08-10 01:00:00"));
+
+        let bad = t
+            .schedule_execute(Parameters(ScheduleIdRequest { schedule_id: 99999 }))
+            .await;
+        assert!(bad.contains("找不到"), "{bad}");
     }
 
     #[tokio::test]
