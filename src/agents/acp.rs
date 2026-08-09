@@ -338,12 +338,22 @@ fn extract_text(block: ContentBlock) -> Option<String> {
     }
 }
 
+/// ACP 的 `toolCall.fields` 帶 title／kind；title 缺席才退回 tool_call_id。
+/// kind 一律小寫，對齊 `action_for_kind` 與白名單比較。
 fn translate_permission_ask(
     request: &agent_client_protocol::schema::v1::RequestPermissionRequest,
 ) -> PermissionAsk {
+    let fields = &request.tool_call.fields;
     PermissionAsk {
-        kind: "other".to_string(),
-        title: request.tool_call.tool_call_id.to_string(),
+        kind: fields
+            .kind
+            .as_ref()
+            .map(|k| format!("{k:?}").to_lowercase())
+            .unwrap_or_else(|| "other".to_string()),
+        title: fields
+            .title
+            .clone()
+            .unwrap_or_else(|| request.tool_call.tool_call_id.to_string()),
         command: None,
         raw: serde_json::Map::new(),
     }
@@ -388,6 +398,45 @@ mod tests {
 
     fn option(id: &str, kind: PermissionOptionKind) -> PermissionOption {
         PermissionOption::new(PermissionOptionId::new(id), format!("label-{id}"), kind)
+    }
+
+    fn ask_request(
+        title: Option<&str>,
+        kind: Option<agent_client_protocol::schema::v1::ToolKind>,
+    ) -> agent_client_protocol::schema::v1::RequestPermissionRequest {
+        use agent_client_protocol::schema::v1::{
+            RequestPermissionRequest, SessionId, ToolCallUpdate, ToolCallUpdateFields,
+        };
+        let fields = ToolCallUpdateFields::new()
+            .title(title.map(str::to_string))
+            .kind(kind);
+        RequestPermissionRequest::new(
+            SessionId::new("s1"),
+            ToolCallUpdate::new("toolu_abc", fields),
+            vec![],
+        )
+    }
+
+    #[test]
+    fn permission_ask_用_title_不用_tool_call_id() {
+        let ask = translate_permission_ask(&ask_request(Some("mcp__telebrain__schedule_add"), None));
+        assert_eq!(ask.title, "mcp__telebrain__schedule_add");
+        assert_eq!(ask.kind, "other");
+    }
+
+    #[test]
+    fn permission_ask_kind_轉小寫() {
+        let ask = translate_permission_ask(&ask_request(
+            Some("ls -al"),
+            Some(agent_client_protocol::schema::v1::ToolKind::Execute),
+        ));
+        assert_eq!(ask.kind, "execute");
+    }
+
+    #[test]
+    fn permission_ask_沒有_title_才退回_tool_call_id() {
+        let ask = translate_permission_ask(&ask_request(None, None));
+        assert_eq!(ask.title, "toolu_abc");
     }
 
     #[test]

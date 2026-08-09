@@ -49,12 +49,12 @@ pub fn strip_leading_mention(text: &str, bot_username: Option<&str>) -> String {
     };
     let stripped = text.trim_start();
     let prefix = format!("@{bot_username}");
-    if stripped.len() >= prefix.len()
-        && stripped[..prefix.len()].to_lowercase() == prefix.to_lowercase()
-    {
-        stripped[prefix.len()..].trim_start().to_string()
-    } else {
-        text.to_string()
+    // 用 get() 取前綴：非 char boundary 時回 None，不會像 byte slicing 那樣 panic。
+    match stripped.get(..prefix.len()) {
+        Some(head) if head.eq_ignore_ascii_case(&prefix) => {
+            stripped[prefix.len()..].trim_start().to_string()
+        }
+        _ => text.to_string(),
     }
 }
 
@@ -506,6 +506,14 @@ mod tests {
         #[test]
         fn 沒有_mention_原樣回傳() {
             assert_eq!(strip_leading_mention("/task foo", Some("mybot")), "/task foo");
+        }
+
+        #[test]
+        fn 非_ascii_文字長度等於前綴時不_panic() {
+            assert_eq!(
+                strip_leading_mention("在10月8號早上9點提醒我", Some("power_brainx_bot")),
+                "在10月8號早上9點提醒我"
+            );
         }
 
         #[test]
