@@ -264,6 +264,12 @@ impl Scheduler {
             _ => MessageFormat::Plain,
         };
         let text = fit(&relayed.text, self.chat.max_message_length());
+        tracing::info!(
+            id = row.id,
+            fmt = %relayed.format,
+            chars = text.chars().count(),
+            "排程輸出送出"
+        );
         match self
             .chat
             .send(&row.chat_id, &text, row.message_thread_id.as_deref(), None, format)
