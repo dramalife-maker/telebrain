@@ -166,12 +166,22 @@ fn is_private_chat(chat: &teloxide::types::ChatFullInfo) -> bool {
     matches!(chat.kind, teloxide::types::ChatFullInfoKind::Private(_))
 }
 
+/// Telegram bot token 含 `:`；不可用 `Url::join("bot{token}/…")`（會被當成 scheme）。
+fn telegram_method_url(api_url: reqwest::Url, token: &str, method: &str) -> reqwest::Url {
+    let mut url = api_url;
+    {
+        let mut segments = url
+            .path_segments_mut()
+            .expect("Telegram API base URL must be a base");
+        segments.push(&format!("bot{token}"));
+        segments.push(method);
+    }
+    url
+}
+
 /// teloxide 0.13 的 `Me` 尚無此欄；用 raw getMe JSON 讀取。
 async fn bot_has_topics_enabled(bot: &Bot) -> Result<bool, ChatError> {
-    let url = bot
-        .api_url()
-        .join(&format!("bot{}/getMe", bot.token()))
-        .map_err(|e| ChatError::Other(e.into()))?;
+    let url = telegram_method_url(bot.api_url(), bot.token(), "getMe");
     let resp: serde_json::Value = bot
         .client()
         .get(url)
@@ -761,5 +771,19 @@ mod tests {
                 ForumCheck::TopicsReady
             );
         }
+    }
+
+    #[test]
+    fn telegram_method_url_keeps_token_colon_in_path() {
+        let url = telegram_method_url(
+            reqwest::Url::parse("https://api.telegram.org").unwrap(),
+            "535362388:AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao",
+            "getMe",
+        );
+        assert_eq!(
+            url.as_str(),
+            "https://api.telegram.org/bot535362388:AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao/getMe"
+        );
+        assert_eq!(url.scheme(), "https");
     }
 }
