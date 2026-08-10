@@ -273,9 +273,10 @@ brain:
 `/task` 只在**下指令當下所在的群組**開新 topic（不能指定其他 chat），並為該 topic
 登記一條 session。後續在那個 topic 裡說話即可。
 
-`/close` 關閉**目前所在的 topic**：Telegram `closeForumTopic`（關閉、不刪除話題），並刪除
-對應的 `sessions` 列與記憶體 slot。之後同一 topic 再有活動會開全新 session。必須在
-topic 內下、無參數；General／home（`home_thread_id`）不可用。
+`/close` 結束**目前所在的 topic**並刪除對應的 `sessions` 列與記憶體 slot。之後同一 topic
+再有活動會開全新 session。必須在 topic 內下、無參數；General／home（`home_thread_id`）不可用。
+Telegram：forum 超群用 `closeForumTopic`（關閉）；私聊用 `deleteForumTopic`（刪除 topic 與訊息——
+Bot API 不支援對私聊 `closeForumTopic`）。
 
 改完 `/project writable` 之後權限本身已即時生效；若當下 chat/thread 的對話還記著舊的
 唯讀／拒絕脈絡，打 `/reset` 強制重載**目前 chat/thread 對應的 session**（含新

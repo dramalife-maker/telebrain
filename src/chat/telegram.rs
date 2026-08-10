@@ -3,6 +3,7 @@
 //! Forum `group_id`：要求 bot 是管理員、有 can_manage_topics，且群組開啟 Topics。
 //! 私聊：若 bot `has_topics_enabled`，可 `/task` 開 topic；否則開機 warn、啟動繼續。
 //! 其他非 forum 群：開機 warn，無法開任務 topic。
+//! `/close`：超群 `closeForumTopic`；私聊 `deleteForumTopic`（Bot API 不支援私聊 close）。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -205,6 +206,11 @@ fn recipient_of(conversation_id: &str) -> Result<Recipient, ChatError> {
         .parse()
         .map_err(|e| ChatError::Other(anyhow::anyhow!("不合法的 chat id {conversation_id:?}: {e}")))?;
     Ok(Recipient::Id(ChatId(id)))
+}
+
+/// 私聊（正 chat_id）結束 topic 用 `deleteForumTopic`；forum 超群用 `closeForumTopic`。
+fn private_chat_ends_topic_by_delete(chat_id: i64) -> bool {
+    chat_id > 0
 }
 
 struct PendingAsk {
@@ -452,13 +458,24 @@ impl ChatAdapter for TelegramAdapter {
 
     async fn close_thread(&self, conversation_id: &str, thread_id: &str) -> Result<(), ChatError> {
         let recipient = recipient_of(conversation_id)?;
+        let chat_id: i64 = conversation_id
+            .parse()
+            .map_err(|e| ChatError::Other(anyhow::anyhow!("不合法的 chat id: {e}")))?;
         let tid: i32 = thread_id
             .parse()
             .map_err(|e| ChatError::Other(anyhow::anyhow!("不合法的 thread id: {e}")))?;
-        self.bot
-            .close_forum_topic(recipient, ThreadId(MessageId(tid)))
-            .await
-            .map_err(|e| ChatError::Other(e.into()))?;
+        let thread = ThreadId(MessageId(tid));
+        if private_chat_ends_topic_by_delete(chat_id) {
+            self.bot
+                .delete_forum_topic(recipient, thread)
+                .await
+                .map_err(|e| ChatError::Other(e.into()))?;
+        } else {
+            self.bot
+                .close_forum_topic(recipient, thread)
+                .await
+                .map_err(|e| ChatError::Other(e.into()))?;
+        }
         Ok(())
     }
 
@@ -735,6 +752,13 @@ mod tests {
             let err = check_forum_rights("-100", true, true, false).unwrap_err();
             assert!(err.to_string().contains("管理話題"));
         }
+    }
+
+    #[test]
+    fn private_chat_ends_topic_by_delete_依_chat_id_正負() {
+        assert!(private_chat_ends_topic_by_delete(975702961));
+        assert!(!private_chat_ends_topic_by_delete(-1002346896729));
+        assert!(!private_chat_ends_topic_by_delete(0));
     }
 
     mod classify_group_preflight_tests {

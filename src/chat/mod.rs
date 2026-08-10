@@ -88,7 +88,8 @@ pub trait ChatAdapter: Send + Sync {
     /// 開一個新的 thread/topic，回傳之後定址用的 id。
     async fn open_thread(&self, conversation_id: &str, title: &str) -> Result<String, ChatError>;
 
-    /// 收起 thread。平台不支援就實作成 no-op。
+    /// 收起 thread。Telegram：超群 closeForumTopic；私聊 deleteForumTopic。
+    /// 平台不支援就實作成 no-op。
     async fn close_thread(&self, conversation_id: &str, thread_id: &str) -> Result<(), ChatError>;
 
     /// 問一個選擇題並等到使用者按下去，回傳被選中的 `Choice.id`。

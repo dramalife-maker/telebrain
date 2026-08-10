@@ -18,7 +18,7 @@ pub const USAGE: &str = "可用指令：
 /task [--agent <名稱>] [說明]
   在目前這個聊天開新 topic（不能指定其他聊天；私聊需 bot 已開 topics mode）
 /close
-  關閉目前 topic（Telegram close；刪除 session；不可用於 General／home）
+  結束目前 topic（超群關閉；私聊刪除 topic 與訊息；不可用於 General／home）
 /agent <名稱>
   切換目前 chat/thread 的 agent 並重建 session（保留專案綁定）
 /system [文字]
