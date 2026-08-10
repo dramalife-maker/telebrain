@@ -443,6 +443,8 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     ensure_column(pool, "projects", "system_prompt", "TEXT").await?;
     ensure_column(pool, "sessions", "system_prompt", "TEXT").await?;
     ensure_column(pool, "sessions", "summary", "TEXT").await?;
+    ensure_column(pool, "memories", "chat_id", "TEXT").await?;
+    ensure_column(pool, "memories", "message_thread_id", "TEXT").await?;
     Ok(())
 }
 

@@ -152,6 +152,8 @@ impl App {
             config.scheduler.timezone.clone(),
             relay.clone(),
             Some(registry.clone()),
+            config.chat.group_id,
+            config.chat.home_thread_id,
             Some(scheduler.clone()),
         );
         let mcp_router = telebrain::mcp::server::build_router(tools, relay, &config.mcp.token);
@@ -340,7 +342,7 @@ impl App {
             return self.brain.set_system_prompt(&msg.conversation_id, thread_id, &system).await;
         }
         match commands::take_remember(&msg.text) {
-            Take::Ok(cmd) => return self.handle_remember(cmd).await,
+            Take::Ok(cmd) => return self.handle_remember(msg, cmd).await,
             Take::Usage => return commands::REMEMBER_USAGE.to_string(),
             Take::NotMatched => {}
         }
@@ -348,38 +350,57 @@ impl App {
         commands::run(self.store.pool(), &msg.text).await
     }
 
-    async fn handle_remember(&self, cmd: commands::RememberCmd) -> String {
+    async fn handle_remember(&self, msg: &IncomingMessage, cmd: commands::RememberCmd) -> String {
         use telebrain::db::userdata::{MemoryAddError, UserDataStore, MEMORY_MAX_CHARS, MEMORY_MAX_COUNT};
         let ud = UserDataStore::new(self.store.pool().clone());
+        let chat_id = msg.conversation_id.as_str();
+        let thread_id = msg.thread_id.as_deref();
         match cmd {
-            commands::RememberCmd::Add(content) => match ud.add_memory(&content).await {
-                Ok(id) => {
-                    self.brain.notify_memory_added(&content).await;
-                    format!("已新增長期記憶 #{id}：{content}")
+            commands::RememberCmd::Add { content, global } => {
+                let (scope_chat, scope_thread) = if global {
+                    (None, None)
+                } else {
+                    (Some(chat_id), thread_id)
+                };
+                match ud.add_memory(&content, scope_chat, scope_thread).await {
+                    Ok(id) => {
+                        self.brain
+                            .notify_memory_added(&content, scope_chat, scope_thread)
+                            .await;
+                        format!("已新增長期記憶 #{id}：{content}")
+                    }
+                    Err(MemoryAddError::Empty) => "錯誤：記憶內容不能是空的。".to_string(),
+                    Err(MemoryAddError::TooLong) => {
+                        format!("錯誤：單筆記憶最多 {MEMORY_MAX_CHARS} 字。")
+                    }
+                    Err(MemoryAddError::AtLimit) => {
+                        format!("錯誤：長期記憶已達上限 {MEMORY_MAX_COUNT} 筆，請先 /remember remove。")
+                    }
+                    Err(MemoryAddError::Db(err)) => format!("錯誤：{err}"),
                 }
-                Err(MemoryAddError::Empty) => "錯誤：記憶內容不能是空的。".to_string(),
-                Err(MemoryAddError::TooLong) => {
-                    format!("錯誤：單筆記憶最多 {MEMORY_MAX_CHARS} 字。")
-                }
-                Err(MemoryAddError::AtLimit) => {
-                    format!("錯誤：長期記憶已達上限 {MEMORY_MAX_COUNT} 筆，請先 /remember remove。")
-                }
-                Err(MemoryAddError::Db(err)) => format!("錯誤：{err}"),
-            },
-            commands::RememberCmd::List => match ud.list_memories().await {
+            }
+            commands::RememberCmd::List => match ud.list_memories(Some(chat_id), thread_id).await {
                 Ok(rows) if rows.is_empty() => "目前沒有長期記憶。".to_string(),
                 Ok(rows) => rows
                     .iter()
-                    .map(|r| format!("#{}: {}", r.id, r.content))
+                    .map(|r| {
+                        if r.is_global {
+                            format!("#{}: [全域] {}", r.id, r.content)
+                        } else {
+                            format!("#{}: {}", r.id, r.content)
+                        }
+                    })
                     .collect::<Vec<_>>()
                     .join("\n"),
                 Err(err) => format!("錯誤：{err}"),
             },
-            commands::RememberCmd::Remove(id) => match ud.remove_memory(id).await {
-                Ok(true) => format!("已刪除長期記憶 #{id}。"),
-                Ok(false) => format!("錯誤：找不到長期記憶 #{id}。"),
-                Err(err) => format!("錯誤：{err}"),
-            },
+            commands::RememberCmd::Remove(id) => {
+                match ud.remove_memory(id, Some(chat_id), thread_id, false).await {
+                    Ok(true) => format!("已刪除長期記憶 #{id}。"),
+                    Ok(false) => format!("錯誤：找不到長期記憶 #{id}。"),
+                    Err(err) => format!("錯誤：{err}"),
+                }
+            }
         }
     }
 

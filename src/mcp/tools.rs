@@ -182,11 +182,30 @@ pub struct ProjectProposeRequest {
 pub struct MemoryAddRequest {
     /// 要長期記住的偏好、約束或約定（不是聊天逐則紀錄）。
     pub content: String,
+    /// 呼叫當下的 chat_id；原樣帶入使用者訊息前綴裡的 chat_id。一律寫入該 scope，不能寫全域。
+    pub chat_id: String,
+    /// 呼叫當下的 topic；一般對話省略或傳 null。
+    #[serde(default)]
+    pub thread_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MemoryListRequest {
+    /// 呼叫當下的 chat_id；原樣帶入使用者訊息前綴裡的 chat_id。
+    pub chat_id: String,
+    /// 呼叫當下的 topic；一般對話省略或傳 null。
+    #[serde(default)]
+    pub thread_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MemoryRemoveRequest {
     pub memory_id: i64,
+    /// 呼叫當下的 chat_id；只能刪與此 scope 完全相符的列。
+    pub chat_id: String,
+    /// 呼叫當下的 topic；一般對話省略或傳 null。
+    #[serde(default)]
+    pub thread_id: Option<String>,
 }
 
 #[derive(Clone)]
@@ -197,6 +216,8 @@ pub struct Tools {
     relay: Arc<ReplyRelay>,
     /// 用於新增記憶後通知活著的一般對話 session；測試可為 None。
     registry: Option<Arc<SessionRegistry>>,
+    group_id: i64,
+    home_thread_id: Option<i64>,
     /// 強制立即執行排程；測試可為 None。
     scheduler: Option<Arc<Scheduler>>,
     tool_router: ToolRouter<Self>,
@@ -210,6 +231,8 @@ impl Tools {
         timezone: String,
         relay: Arc<ReplyRelay>,
         registry: Option<Arc<SessionRegistry>>,
+        group_id: i64,
+        home_thread_id: Option<i64>,
         scheduler: Option<Arc<Scheduler>>,
     ) -> Self {
         Self {
@@ -218,6 +241,8 @@ impl Tools {
             timezone,
             relay,
             registry,
+            group_id,
+            home_thread_id,
             scheduler,
             tool_router: Self::tool_router(),
         }
@@ -521,12 +546,22 @@ impl Tools {
         }
     }
 
-    #[tool(description = "新增一筆長期記憶（偏好、約束、約定）。不要用來記錄普通聊天內容；使用者要刪除時用 memory_remove。")]
+    #[tool(description = "新增一筆長期記憶（偏好、約束、約定），綁定呼叫當下的 chat/thread。不要用來記錄普通聊天內容；使用者要刪除時用 memory_remove。全域記憶只能由使用者用 /remember add --global 寫入。")]
     async fn memory_add(&self, Parameters(req): Parameters<MemoryAddRequest>) -> String {
-        match self.store.add_memory(&req.content).await {
+        let chat_id = req.chat_id.trim();
+        if chat_id.is_empty() {
+            return "錯誤：chat_id 不能是空的。".to_string();
+        }
+        let thread_id = req.thread_id.as_deref().filter(|s| !s.is_empty());
+        match self
+            .store
+            .add_memory(&req.content, Some(chat_id), thread_id)
+            .await
+        {
             Ok(id) => {
                 let content = req.content.trim();
-                self.notify_memory_added(content).await;
+                self.notify_memory_added(content, Some(chat_id), thread_id)
+                    .await;
                 format!("已新增長期記憶 #{id}：{content}")
             }
             Err(MemoryAddError::Empty) => "錯誤：記憶內容不能是空的。".to_string(),
@@ -540,38 +575,79 @@ impl Tools {
         }
     }
 
-    #[tool(description = "列出目前的長期記憶（id 與內容）。")]
-    async fn memory_list(&self) -> String {
-        match self.store.list_memories().await {
+    #[tool(description = "列出可見的長期記憶（全域 + 呼叫當下 chat/thread）。")]
+    async fn memory_list(&self, Parameters(req): Parameters<MemoryListRequest>) -> String {
+        let chat_id = req.chat_id.trim();
+        if chat_id.is_empty() {
+            return "錯誤：chat_id 不能是空的。".to_string();
+        }
+        let thread_id = req.thread_id.as_deref().filter(|s| !s.is_empty());
+        match self.store.list_memories(Some(chat_id), thread_id).await {
             Ok(rows) if rows.is_empty() => "目前沒有長期記憶。".to_string(),
             Ok(rows) => rows
                 .iter()
-                .map(|r| format!("#{}: {}", r.id, r.content))
+                .map(|r| {
+                    if r.is_global {
+                        format!("#{}: [全域] {}", r.id, r.content)
+                    } else {
+                        format!("#{}: {}", r.id, r.content)
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join("\n"),
             Err(err) => format!("錯誤：{err}"),
         }
     }
 
-    #[tool(description = "刪除一筆長期記憶。")]
+    #[tool(description = "刪除一筆長期記憶；只能刪呼叫當下 chat/thread 自己的列，不能刪全域或其他 thread。")]
     async fn memory_remove(&self, Parameters(req): Parameters<MemoryRemoveRequest>) -> String {
-        match self.store.remove_memory(req.memory_id).await {
+        let chat_id = req.chat_id.trim();
+        if chat_id.is_empty() {
+            return "錯誤：chat_id 不能是空的。".to_string();
+        }
+        let thread_id = req.thread_id.as_deref().filter(|s| !s.is_empty());
+        match self
+            .store
+            .remove_memory(req.memory_id, Some(chat_id), thread_id, true)
+            .await
+        {
             Ok(true) => format!("已刪除長期記憶 #{}。", req.memory_id),
             Ok(false) => format!("錯誤：找不到長期記憶 #{}。", req.memory_id),
             Err(err) => format!("錯誤：{err}"),
         }
     }
 
-    async fn notify_memory_added(&self, content: &str) {
+    fn is_main_chat(&self, chat_id: &str, thread_id: Option<&str>) -> bool {
+        let group = self.group_id.to_string();
+        match (self.home_thread_id, thread_id) {
+            (Some(home), Some(tid)) if chat_id == group => tid == home.to_string(),
+            (Some(_), _) if chat_id == group => false,
+            _ => thread_id.is_none(),
+        }
+    }
+
+    async fn notify_memory_added(
+        &self,
+        content: &str,
+        memory_chat_id: Option<&str>,
+        memory_thread_id: Option<&str>,
+    ) {
         let Some(registry) = &self.registry else {
             return;
         };
         let text = format!("新增長期記憶：{content}");
         for (chat_id, thread_id) in registry.keys().await {
-            if thread_id.is_some() {
+            if !self.is_main_chat(&chat_id, thread_id.as_deref()) {
                 continue;
             }
-            if let Some(slot) = registry.get(&chat_id, None).await {
+            let matches = match memory_chat_id {
+                None => true,
+                Some(mc) => chat_id == mc && thread_id.as_deref() == memory_thread_id,
+            };
+            if !matches {
+                continue;
+            }
+            if let Some(slot) = registry.get(&chat_id, thread_id.as_deref()).await {
                 let _ = slot.session.prompt(&text).await;
             }
         }
@@ -721,6 +797,8 @@ mod tests {
             vec!["claude-code".to_string()],
             "Asia/Taipei".to_string(),
             Arc::new(ReplyRelay::new()),
+            None,
+            -100,
             None,
             None,
         )
@@ -903,6 +981,8 @@ mod tests {
             "Asia/Taipei".into(),
             Arc::new(ReplyRelay::new()),
             None,
+            -100,
+            None,
             Some(scheduler),
         );
         let reply = t
@@ -925,11 +1005,19 @@ mod tests {
         let added = t
             .memory_add(Parameters(MemoryAddRequest {
                 content: "回覆要短".into(),
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
             }))
             .await;
         assert!(added.contains("已新增長期記憶"), "{added}");
-        let listed = t.memory_list().await;
+        let listed = t
+            .memory_list(Parameters(MemoryListRequest {
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
+            .await;
         assert!(listed.contains("回覆要短"), "{listed}");
+        assert!(!listed.contains("[全域]"), "{listed}");
         let id: i64 = added
             .split('#')
             .nth(1)
@@ -937,10 +1025,63 @@ mod tests {
             .and_then(|s| s.parse().ok())
             .unwrap();
         let removed = t
-            .memory_remove(Parameters(MemoryRemoveRequest { memory_id: id }))
+            .memory_remove(Parameters(MemoryRemoveRequest {
+                memory_id: id,
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
             .await;
         assert!(removed.contains("已刪除"), "{removed}");
-        assert_eq!(t.memory_list().await, "目前沒有長期記憶。");
+        assert_eq!(
+            t.memory_list(Parameters(MemoryListRequest {
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
+            .await,
+            "目前沒有長期記憶。"
+        );
+    }
+
+    #[tokio::test]
+    async fn memory_remove_不能刪全域或其他_thread() {
+        let t = tools().await;
+        let g = t
+            .store
+            .add_memory("全域", None, None)
+            .await
+            .unwrap();
+        let other = t
+            .store
+            .add_memory("其他", Some("c1"), Some("t2"))
+            .await
+            .unwrap();
+        let own = t
+            .memory_add(Parameters(MemoryAddRequest {
+                content: "自己".into(),
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
+            .await;
+        assert!(own.contains("已新增"), "{own}");
+
+        let bad_g = t
+            .memory_remove(Parameters(MemoryRemoveRequest {
+                memory_id: g,
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
+            .await;
+        assert!(bad_g.contains("找不到"), "{bad_g}");
+        assert!(t.store.list_memories(None, None).await.unwrap().iter().any(|r| r.id == g));
+
+        let bad_o = t
+            .memory_remove(Parameters(MemoryRemoveRequest {
+                memory_id: other,
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
+            .await;
+        assert!(bad_o.contains("找不到"), "{bad_o}");
     }
 
     #[tokio::test]

@@ -18,9 +18,12 @@ CREATE TABLE IF NOT EXISTS todos (
 );
 
 -- 明確長期記憶（偏好／約束／約定）；非逐則聊天紀錄。
+-- chat_id IS NULL = 全域；有值時與 message_thread_id 成對綁定 thread。
 CREATE TABLE IF NOT EXISTS memories (
     id          INTEGER PRIMARY KEY,
     content     TEXT    NOT NULL,
+    chat_id     TEXT,
+    message_thread_id TEXT,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );

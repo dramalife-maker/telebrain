@@ -11,6 +11,35 @@ use sqlx::Row;
 
 use super::store::{schedule_from_row, ScheduleRow};
 
+/// 全域寫入時強制 thread 也為 NULL；有 chat 時保留 thread（可為 None＝該 chat 的 General）。
+fn normalize_memory_scope<'a>(
+    chat_id: Option<&'a str>,
+    thread_id: Option<&'a str>,
+) -> (Option<&'a str>, Option<&'a str>) {
+    match chat_id {
+        None => (None, None),
+        Some(cid) => (Some(cid), thread_id),
+    }
+}
+
+fn memory_row_from(r: sqlx::sqlite::SqliteRow) -> MemoryRow {
+    let chat_id: Option<String> = r.get("chat_id");
+    MemoryRow {
+        id: r.get("id"),
+        content: r.get("content"),
+        is_global: chat_id.is_none(),
+        message_thread_id: r.get("message_thread_id"),
+        chat_id,
+    }
+}
+
+fn memory_visible_to(mem: &MemoryRow, viewer_chat_id: Option<&str>, viewer_thread_id: Option<&str>) -> bool {
+    if mem.is_global {
+        return true;
+    }
+    mem.chat_id.as_deref() == viewer_chat_id && mem.message_thread_id.as_deref() == viewer_thread_id
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TodoRow {
     pub id: i64,
@@ -23,11 +52,14 @@ pub struct TodoRow {
 pub struct MemoryRow {
     pub id: i64,
     pub content: String,
+    pub chat_id: Option<String>,
+    pub message_thread_id: Option<String>,
+    pub is_global: bool,
 }
 
 /// 明確長期記憶寫入上限（程式常數，非 config）。
 pub const MEMORY_MAX_CHARS: usize = 800;
-pub const MEMORY_MAX_COUNT: i64 = 50;
+pub const MEMORY_MAX_COUNT: i64 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MemoryAddError {
@@ -159,7 +191,13 @@ impl UserDataStore {
 
     // ---- memories ----
 
-    pub async fn add_memory(&self, content: &str) -> Result<i64, MemoryAddError> {
+    /// `chat_id`/`thread_id` 皆為 `None` → 全域；否則成對寫入 thread-scoped。
+    pub async fn add_memory(
+        &self,
+        content: &str,
+        chat_id: Option<&str>,
+        thread_id: Option<&str>,
+    ) -> Result<i64, MemoryAddError> {
         let content = content.trim();
         if content.is_empty() {
             return Err(MemoryAddError::Empty);
@@ -167,39 +205,135 @@ impl UserDataStore {
         if content.chars().count() > MEMORY_MAX_CHARS {
             return Err(MemoryAddError::TooLong);
         }
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM memories")
-            .fetch_one(&self.pool)
+        let (chat_id, thread_id) = normalize_memory_scope(chat_id, thread_id);
+        let count = self
+            .count_memories_in_scope(chat_id, thread_id)
             .await
             .map_err(|e| MemoryAddError::Db(e.to_string()))?;
         if count >= MEMORY_MAX_COUNT {
             return Err(MemoryAddError::AtLimit);
         }
-        sqlx::query_scalar("INSERT INTO memories (content) VALUES (?) RETURNING id")
-            .bind(content)
-            .fetch_one(&self.pool)
-            .await
-            .map_err(|e| MemoryAddError::Db(e.to_string()))
+        sqlx::query_scalar(
+            "INSERT INTO memories (content, chat_id, message_thread_id) VALUES (?, ?, ?) RETURNING id",
+        )
+        .bind(content)
+        .bind(chat_id)
+        .bind(thread_id)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(|e| MemoryAddError::Db(e.to_string()))
     }
 
-    pub async fn list_memories(&self) -> sqlx::Result<Vec<MemoryRow>> {
-        let rows = sqlx::query("SELECT id, content FROM memories ORDER BY id")
-            .fetch_all(&self.pool)
-            .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| MemoryRow {
-                id: r.get("id"),
-                content: r.get("content"),
-            })
-            .collect())
+    /// 回傳全域列，加上與 `chat_id`/`thread_id` 完全相符的 thread-scoped 列。
+    pub async fn list_memories(
+        &self,
+        chat_id: Option<&str>,
+        thread_id: Option<&str>,
+    ) -> sqlx::Result<Vec<MemoryRow>> {
+        let (chat_id, thread_id) = normalize_memory_scope(chat_id, thread_id);
+        let rows = match (chat_id, thread_id) {
+            (None, _) => {
+                sqlx::query(
+                    "SELECT id, content, chat_id, message_thread_id FROM memories \
+                     WHERE chat_id IS NULL ORDER BY id",
+                )
+                .fetch_all(&self.pool)
+                .await?
+            }
+            (Some(cid), None) => {
+                sqlx::query(
+                    "SELECT id, content, chat_id, message_thread_id FROM memories \
+                     WHERE chat_id IS NULL \
+                        OR (chat_id = ? AND message_thread_id IS NULL) \
+                     ORDER BY id",
+                )
+                .bind(cid)
+                .fetch_all(&self.pool)
+                .await?
+            }
+            (Some(cid), Some(tid)) => {
+                sqlx::query(
+                    "SELECT id, content, chat_id, message_thread_id FROM memories \
+                     WHERE chat_id IS NULL \
+                        OR (chat_id = ? AND message_thread_id = ?) \
+                     ORDER BY id",
+                )
+                .bind(cid)
+                .bind(tid)
+                .fetch_all(&self.pool)
+                .await?
+            }
+        };
+        Ok(rows.into_iter().map(memory_row_from).collect())
     }
 
-    pub async fn remove_memory(&self, id: i64) -> sqlx::Result<bool> {
+    /// `exact_scope_only=true`（MCP）：僅刪與 viewer scope 完全相符的非全域列。
+    /// `exact_scope_only=false`（slash）：可見範圍（全域或相符 scope）內可刪。
+    pub async fn remove_memory(
+        &self,
+        id: i64,
+        viewer_chat_id: Option<&str>,
+        viewer_thread_id: Option<&str>,
+        exact_scope_only: bool,
+    ) -> sqlx::Result<bool> {
+        let (viewer_chat_id, viewer_thread_id) =
+            normalize_memory_scope(viewer_chat_id, viewer_thread_id);
+        let row = sqlx::query(
+            "SELECT id, content, chat_id, message_thread_id FROM memories WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(false);
+        };
+        let mem = memory_row_from(row);
+        let allowed = if exact_scope_only {
+            !mem.is_global
+                && mem.chat_id.as_deref() == viewer_chat_id
+                && mem.message_thread_id.as_deref() == viewer_thread_id
+        } else {
+            memory_visible_to(&mem, viewer_chat_id, viewer_thread_id)
+        };
+        if !allowed {
+            return Ok(false);
+        }
         let result = sqlx::query("DELETE FROM memories WHERE id = ?")
             .bind(id)
             .execute(&self.pool)
             .await?;
         Ok(result.rows_affected() > 0)
+    }
+
+    async fn count_memories_in_scope(
+        &self,
+        chat_id: Option<&str>,
+        thread_id: Option<&str>,
+    ) -> sqlx::Result<i64> {
+        match (chat_id, thread_id) {
+            (None, _) => {
+                sqlx::query_scalar("SELECT COUNT(*) FROM memories WHERE chat_id IS NULL")
+                    .fetch_one(&self.pool)
+                    .await
+            }
+            (Some(cid), None) => {
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM memories WHERE chat_id = ? AND message_thread_id IS NULL",
+                )
+                .bind(cid)
+                .fetch_one(&self.pool)
+                .await
+            }
+            (Some(cid), Some(tid)) => {
+                sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM memories WHERE chat_id = ? AND message_thread_id = ?",
+                )
+                .bind(cid)
+                .bind(tid)
+                .fetch_one(&self.pool)
+                .await
+            }
+        }
     }
 
     // ---- schedules ----
@@ -431,28 +565,111 @@ mod tests {
     #[tokio::test]
     async fn memory_新增列出覆寫上限與刪除() {
         let ud = temp_userdata().await;
-        assert_eq!(ud.add_memory("").await.unwrap_err(), MemoryAddError::Empty);
         assert_eq!(
-            ud.add_memory(&"x".repeat(MEMORY_MAX_CHARS + 1)).await.unwrap_err(),
+            ud.add_memory("", None, None).await.unwrap_err(),
+            MemoryAddError::Empty
+        );
+        assert_eq!(
+            ud.add_memory(&"x".repeat(MEMORY_MAX_CHARS + 1), None, None)
+                .await
+                .unwrap_err(),
             MemoryAddError::TooLong
         );
-        let id = ud.add_memory("回覆要短").await.unwrap();
-        let listed = ud.list_memories().await.unwrap();
+        let id = ud.add_memory("回覆要短", None, None).await.unwrap();
+        let listed = ud.list_memories(Some("c1"), Some("t1")).await.unwrap();
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, id);
         assert_eq!(listed[0].content, "回覆要短");
-        assert!(ud.remove_memory(id).await.unwrap());
-        assert!(!ud.remove_memory(id).await.unwrap());
-        assert!(ud.list_memories().await.unwrap().is_empty());
+        assert!(listed[0].is_global);
+        assert!(ud
+            .remove_memory(id, Some("c1"), Some("t1"), false)
+            .await
+            .unwrap());
+        assert!(!ud
+            .remove_memory(id, Some("c1"), Some("t1"), false)
+            .await
+            .unwrap());
+        assert!(ud.list_memories(Some("c1"), Some("t1")).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn memory_scope_寫入與過濾() {
+        let ud = temp_userdata().await;
+        let g = ud.add_memory("全域", None, None).await.unwrap();
+        let t1 = ud
+            .add_memory("t1約定", Some("c1"), Some("t1"))
+            .await
+            .unwrap();
+        let _t2 = ud
+            .add_memory("t2約定", Some("c1"), Some("t2"))
+            .await
+            .unwrap();
+
+        let listed = ud.list_memories(Some("c1"), Some("t1")).await.unwrap();
+        assert_eq!(listed.len(), 2);
+        assert!(listed.iter().any(|r| r.id == g && r.is_global));
+        assert!(listed.iter().any(|r| r.id == t1 && !r.is_global));
+        assert!(!listed.iter().any(|r| r.content == "t2約定"));
+
+        let g_row = ud.add_memory("g2", None, None).await.unwrap();
+        assert!(ud
+            .remove_memory(g_row, Some("c1"), Some("t1"), false)
+            .await
+            .unwrap());
+        assert!(!ud
+            .remove_memory(t1, Some("c1"), Some("t2"), false)
+            .await
+            .unwrap());
+        assert!(ud
+            .remove_memory(t1, Some("c1"), Some("t1"), true)
+            .await
+            .unwrap());
+        assert!(!ud
+            .remove_memory(g, Some("c1"), Some("t1"), true)
+            .await
+            .unwrap());
     }
 
     #[tokio::test]
     async fn memory_達條數上限拒絕() {
         let ud = temp_userdata().await;
         for i in 0..MEMORY_MAX_COUNT {
-            ud.add_memory(&format!("m{i}")).await.unwrap();
+            ud.add_memory(&format!("m{i}"), None, None).await.unwrap();
         }
-        assert_eq!(ud.add_memory("overflow").await.unwrap_err(), MemoryAddError::AtLimit);
+        assert_eq!(
+            ud.add_memory("overflow", None, None).await.unwrap_err(),
+            MemoryAddError::AtLimit
+        );
+        // 全域滿不影響其他 scope
+        ud.add_memory("thread-ok", Some("c1"), Some("t1"))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn memory_per_scope_上限互不排擠() {
+        let ud = temp_userdata().await;
+        for i in 0..MEMORY_MAX_COUNT {
+            ud.add_memory(&format!("g{i}"), None, None).await.unwrap();
+        }
+        assert_eq!(
+            ud.add_memory("g-overflow", None, None).await.unwrap_err(),
+            MemoryAddError::AtLimit
+        );
+        for i in 0..MEMORY_MAX_COUNT {
+            ud.add_memory(&format!("t{i}"), Some("c1"), Some("t1"))
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            ud.add_memory("t-overflow", Some("c1"), Some("t1"))
+                .await
+                .unwrap_err(),
+            MemoryAddError::AtLimit
+        );
+        ud.add_memory("other-thread", Some("c1"), Some("t2"))
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

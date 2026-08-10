@@ -25,12 +25,12 @@ pub const USAGE: &str = "可用指令：
   設定目前 chat/thread 的 system prompt（空文字清除）
 /reset
   重載目前 chat/thread 對應的 session
-/remember add <文字>
-  新增一筆長期記憶
+/remember add [--global] <文字>
+  新增一筆長期記憶（預設綁目前 chat/thread；--global 寫全域）
 /remember list
-  列出長期記憶
+  列出可見的長期記憶（全域 + 目前 chat/thread）
 /remember remove <id>
-  刪除一筆長期記憶
+  刪除一筆可見的長期記憶
 /bypass on|off
   全域跳過權限詢問，重開會重置
 
@@ -44,7 +44,8 @@ pub const TASK_USAGE: &str = "用法：/task [--agent <名稱>] [說明]（開�
 pub const AGENT_USAGE: &str = "用法：/agent <名稱>";
 pub const SYSTEM_USAGE: &str = "用法：/system [文字]";
 pub const PROJECT_SWITCH_USAGE: &str = "用法：/project switch <名稱>|none";
-pub const REMEMBER_USAGE: &str = "用法：/remember add <文字> | list | remove <id>";
+pub const REMEMBER_USAGE: &str =
+    "用法：/remember add [--global] <文字> | list | remove <id>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskCommand {
@@ -310,12 +311,12 @@ pub fn take_system(text: &str) -> Option<String> {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RememberCmd {
-    Add(String),
+    Add { content: String, global: bool },
     List,
     Remove(i64),
 }
 
-/// 辨識 /remember add|list|remove。
+/// 辨識 /remember add|list|remove；`add` 可帶 `--global`。
 pub fn take_remember(text: &str) -> Take<RememberCmd> {
     if !looks_like_command(text) {
         return Take::NotMatched;
@@ -336,11 +337,17 @@ pub fn take_remember(text: &str) -> Take<RememberCmd> {
     match action.to_lowercase().as_str() {
         "list" if args.len() == 1 => Take::Ok(RememberCmd::List),
         "add" if args.len() >= 2 => {
-            let content = args[1..].join(" ").trim().to_string();
+            let mut rest = &args[1..];
+            let mut global = false;
+            if rest.first().map(|s| s.as_str()) == Some("--global") {
+                global = true;
+                rest = &rest[1..];
+            }
+            let content = rest.join(" ").trim().to_string();
             if content.is_empty() {
                 Take::Usage
             } else {
-                Take::Ok(RememberCmd::Add(content))
+                Take::Ok(RememberCmd::Add { content, global })
             }
         }
         "remove" if args.len() == 2 => match args[1].parse::<i64>() {
@@ -475,7 +482,17 @@ mod tests {
     fn take_remember_辨識_add_list_remove() {
         assert_eq!(
             take_remember("/remember add 回覆要短"),
-            Take::Ok(RememberCmd::Add("回覆要短".into()))
+            Take::Ok(RememberCmd::Add {
+                content: "回覆要短".into(),
+                global: false,
+            })
+        );
+        assert_eq!(
+            take_remember("/remember add --global 回覆要短"),
+            Take::Ok(RememberCmd::Add {
+                content: "回覆要短".into(),
+                global: true,
+            })
         );
         assert_eq!(take_remember("/remember list"), Take::Ok(RememberCmd::List));
         assert_eq!(
@@ -484,6 +501,7 @@ mod tests {
         );
         assert_eq!(take_remember("/remember"), Take::Usage);
         assert_eq!(take_remember("/remember remove x"), Take::Usage);
+        assert_eq!(take_remember("/remember add --global"), Take::Usage);
         assert_eq!(take_remember("/reset"), Take::NotMatched);
     }
 

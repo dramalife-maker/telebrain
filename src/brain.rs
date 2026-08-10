@@ -359,11 +359,24 @@ impl Brain {
         }
     }
 
-    /// 新增長期記憶後，靜默通知所有活著的一般對話 session。
-    pub async fn notify_memory_added(&self, content: &str) {
+    /// 新增長期記憶後，依 scope 靜默通知 live main-chat session。
+    /// `memory_chat_id`/`memory_thread_id` 皆 `None` 表示全域。
+    pub async fn notify_memory_added(
+        &self,
+        content: &str,
+        memory_chat_id: Option<&str>,
+        memory_thread_id: Option<&str>,
+    ) {
         let text = format!("新增長期記憶：{content}");
         for (chat_id, thread_id) in self.registry.keys().await {
             if !self.is_main_chat(&chat_id, thread_id.as_deref()) {
+                continue;
+            }
+            let matches = match memory_chat_id {
+                None => true,
+                Some(mc) => chat_id == mc && thread_id.as_deref() == memory_thread_id,
+            };
+            if !matches {
                 continue;
             }
             if let Some(slot) = self.registry.get(&chat_id, thread_id.as_deref()).await {
@@ -432,7 +445,7 @@ impl Brain {
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
         if self.is_main_chat(chat_id, thread_id) {
             let _ = slot.session.prompt(&briefing(&self.catalog)).await;
-            self.inject_memories(&slot.session).await;
+            self.inject_memories(&slot.session, chat_id, thread_id).await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
         }
         tracing::info!(agent = %resolved_name, chat_id, ?thread_id, "切換 agent");
@@ -506,7 +519,7 @@ impl Brain {
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
         if self.is_main_chat(chat_id, thread_id) {
             let _ = slot.session.prompt(&briefing(&self.catalog)).await;
-            self.inject_memories(&slot.session).await;
+            self.inject_memories(&slot.session, chat_id, thread_id).await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
         }
         tracing::info!(project = %label, chat_id, ?thread_id, agent = %resolved_name, "切換專案");
@@ -657,7 +670,7 @@ impl Brain {
             self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref()).await;
             if self.is_main_chat(chat_id, thread_id) {
                 let _ = slot.session.prompt(&briefing(&self.catalog)).await;
-                self.inject_memories(&slot.session).await;
+                self.inject_memories(&slot.session, chat_id, thread_id).await;
                 self.inject_summary(&slot.session, recorded.as_ref()).await;
             }
         }
@@ -721,9 +734,14 @@ impl Brain {
         let _ = session.prompt(&text).await;
     }
 
-    async fn inject_memories(&self, session: &Box<dyn AgentSession>) {
+    async fn inject_memories(
+        &self,
+        session: &Box<dyn AgentSession>,
+        chat_id: &str,
+        thread_id: Option<&str>,
+    ) {
         let ud = crate::db::userdata::UserDataStore::new(self.store.pool().clone());
-        let rows = match ud.list_memories().await {
+        let rows = match ud.list_memories(Some(chat_id), thread_id).await {
             Ok(rows) => rows,
             Err(err) => {
                 tracing::warn!(?err, "讀取長期記憶失敗");
@@ -735,7 +753,13 @@ impl Brain {
         }
         let body = rows
             .iter()
-            .map(|r| format!("#{}: {}", r.id, r.content))
+            .map(|r| {
+                if r.is_global {
+                    format!("#{}: [全域] {}", r.id, r.content)
+                } else {
+                    format!("#{}: {}", r.id, r.content)
+                }
+            })
             .collect::<Vec<_>>()
             .join("\n");
         let text = format!("以下是使用者的長期記憶（偏好與約定），請遵守：\n{body}");
@@ -1562,7 +1586,7 @@ mod tests {
     async fn 新session_注入長期記憶在_briefing_後_summary_前() {
         let (brain, backend, store) = test_brain(6).await;
         let ud = crate::db::userdata::UserDataStore::new(store.pool().clone());
-        ud.add_memory("回覆要短").await.unwrap();
+        ud.add_memory("回覆要短", None, None).await.unwrap();
         store
             .upsert_session("c1", None, "old", "claude-code", None, None)
             .await
@@ -1583,10 +1607,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn 新session_注入記憶只含全域與自己_scope() {
+        let (brain, backend, store) = test_brain(6).await;
+        let ud = crate::db::userdata::UserDataStore::new(store.pool().clone());
+        ud.add_memory("全域偏好", None, None).await.unwrap();
+        ud.add_memory("c1約定", Some("c1"), None).await.unwrap();
+        ud.add_memory("c2約定", Some("c2"), None).await.unwrap();
+        backend.prompts.lock().unwrap().clear();
+        brain.reload_session("c1", None).await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let mem = prompts
+            .iter()
+            .find(|p| p.contains("以下是使用者的長期記憶"))
+            .cloned();
+        let mem = mem.expect(&format!("missing memory inject: {prompts:?}"));
+        assert!(mem.contains("全域偏好"), "{mem}");
+        assert!(mem.contains("c1約定"), "{mem}");
+        assert!(!mem.contains("c2約定"), "{mem}");
+    }
+
+    #[tokio::test]
     async fn home_thread_新session_注入記憶與摘要_general_不注入() {
         let (brain, backend, store) = test_brain_with_home(6, -100, Some(42)).await;
         let ud = crate::db::userdata::UserDataStore::new(store.pool().clone());
-        ud.add_memory("回覆要短").await.unwrap();
+        ud.add_memory("回覆要短", None, None).await.unwrap();
         store
             .upsert_session("-100", Some("42"), "old", "claude-code", None, None)
             .await
@@ -1662,7 +1706,7 @@ mod tests {
             .unwrap();
         brain.set_system_prompt("-100", None, "").await;
         backend.prompts.lock().unwrap().clear();
-        brain.notify_memory_added("新約定").await;
+        brain.notify_memory_added("新約定", None, None).await;
         let prompts = backend.prompts.lock().unwrap().clone();
         let notifies: Vec<_> = prompts
             .iter()
