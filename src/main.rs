@@ -331,6 +331,11 @@ impl App {
             Take::Usage => return commands::task_usage(&agent_names),
             Take::NotMatched => {}
         }
+        match commands::take_close(&msg.text) {
+            Take::Ok(()) => return self.close_topic(msg).await,
+            Take::Usage => return commands::CLOSE_USAGE.to_string(),
+            Take::NotMatched => {}
+        }
         if let Some(system) = commands::take_system(&msg.text) {
             return self.brain.set_system_prompt(&msg.conversation_id, thread_id, &system).await;
         }
@@ -376,6 +381,22 @@ impl App {
                 Err(err) => format!("錯誤：{err}"),
             },
         }
+    }
+
+    /// 關閉目前 topic：Telegram close + 刪 sessions 列。General／home 拒絕。
+    async fn close_topic(&self, msg: &IncomingMessage) -> String {
+        let is_main = self
+            .config
+            .chat
+            .is_main_chat(&msg.conversation_id, msg.thread_id.as_deref());
+        if !commands::topic_close_allowed(msg.thread_id.as_deref(), is_main) {
+            if msg.thread_id.is_none() {
+                return commands::CLOSE_USAGE.to_string();
+            }
+            return commands::CLOSE_HOME_REJECTED.to_string();
+        }
+        let thread_id = msg.thread_id.as_deref().expect("topic_close_allowed 保證有 thread_id");
+        self.brain.close_topic(&msg.conversation_id, thread_id).await
     }
 
     /// 在下指令當下的 chat 開新 topic、登記 session，並自動執行原句。

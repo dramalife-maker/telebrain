@@ -302,6 +302,25 @@ impl Brain {
         }
     }
 
+    /// 關閉 topic：cancel（若忙）→ Telegram `close_thread` → `close_slot` → `delete_session`。
+    pub async fn close_topic(&self, chat_id: &str, thread_id: &str) -> String {
+        if let Some(slot) = self.registry.get(chat_id, Some(thread_id)).await {
+            if slot.lock.try_lock().is_err() {
+                let _ = slot.session.cancel().await;
+                let _guard = slot.lock.lock().await;
+            }
+        }
+        if let Err(err) = self.chat.close_thread(chat_id, thread_id).await {
+            return format!("關閉 topic 失敗：{err}");
+        }
+        self.close_slot(chat_id, Some(thread_id)).await;
+        if let Err(err) = self.store.delete_session(chat_id, Some(thread_id)).await {
+            tracing::error!(chat_id, thread_id, ?err, "/close 刪 sessions 列失敗");
+            return format!("topic 已在 Telegram 關閉，但刪除 session 失敗：{err}");
+        }
+        format!("已關閉 topic（thread={thread_id}）。")
+    }
+
     /// 關閉並重開指定 (chat_id, thread_id) 的 session。
     pub async fn reload_session(&self, chat_id: &str, thread_id: Option<&str>) -> String {
         if let Some(slot) = self.registry.get(chat_id, thread_id).await {
@@ -1176,6 +1195,7 @@ mod tests {
         sink: Arc<dyn EventSink>,
         summary_reply: Arc<Mutex<Option<String>>>,
         fail_summary: Arc<AtomicBool>,
+        cancels: Arc<AtomicUsize>,
     }
 
     #[async_trait]
@@ -1202,6 +1222,7 @@ mod tests {
             })
         }
         async fn cancel(&self) -> AgentResult<()> {
+            self.cancels.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
         async fn close(&self) -> AgentResult<()> {
@@ -1215,6 +1236,7 @@ mod tests {
         resume_ok: AtomicBool,
         summary_reply: Arc<Mutex<Option<String>>>,
         fail_summary: Arc<AtomicBool>,
+        cancels: Arc<AtomicUsize>,
     }
 
     impl RecordingBackend {
@@ -1225,6 +1247,7 @@ mod tests {
                 resume_ok: AtomicBool::new(false),
                 summary_reply: Arc::new(Mutex::new(Some("延續：改 auth".into()))),
                 fail_summary: Arc::new(AtomicBool::new(false)),
+                cancels: Arc::new(AtomicUsize::new(0)),
             }
         }
     }
@@ -1242,6 +1265,7 @@ mod tests {
                 sink: opts.on_event.clone(),
                 summary_reply: self.summary_reply.clone(),
                 fail_summary: self.fail_summary.clone(),
+                cancels: self.cancels.clone(),
             }))
         }
         async fn resume_session(
@@ -1258,14 +1282,28 @@ mod tests {
                 sink: opts.on_event.clone(),
                 summary_reply: self.summary_reply.clone(),
                 fail_summary: self.fail_summary.clone(),
+                cancels: self.cancels.clone(),
             }))
         }
         async fn aclose(&self) {}
     }
 
-    struct FakeChat;
+    struct RecordingChat {
+        closed: Arc<Mutex<Vec<(String, String)>>>,
+        fail_close: Arc<AtomicBool>,
+    }
+
+    impl RecordingChat {
+        fn new() -> Self {
+            Self {
+                closed: Arc::new(Mutex::new(Vec::new())),
+                fail_close: Arc::new(AtomicBool::new(false)),
+            }
+        }
+    }
+
     #[async_trait]
-    impl ChatAdapter for FakeChat {
+    impl ChatAdapter for RecordingChat {
         fn max_message_length(&self) -> usize {
             4096
         }
@@ -1303,7 +1341,14 @@ mod tests {
         async fn open_thread(&self, _: &str, _: &str) -> Result<String, crate::chat::ChatError> {
             Ok("t1".into())
         }
-        async fn close_thread(&self, _: &str, _: &str) -> Result<(), crate::chat::ChatError> {
+        async fn close_thread(&self, conversation_id: &str, thread_id: &str) -> Result<(), crate::chat::ChatError> {
+            if self.fail_close.load(Ordering::SeqCst) {
+                return Err(crate::chat::ChatError::Other(anyhow::anyhow!("close boom")));
+            }
+            self.closed
+                .lock()
+                .unwrap()
+                .push((conversation_id.to_string(), thread_id.to_string()));
             Ok(())
         }
         async fn ask(
@@ -1331,7 +1376,8 @@ mod tests {
     }
 
     async fn test_brain(reset_hours: u64) -> (Brain, Arc<RecordingBackend>, Arc<Store>) {
-        test_brain_with_home(reset_hours, -100, None).await
+        let (_chat, brain, backend, store) = test_brain_full(reset_hours, -100, None).await;
+        (brain, backend, store)
     }
 
     async fn test_brain_with_home(
@@ -1339,15 +1385,31 @@ mod tests {
         group_id: i64,
         home_thread_id: Option<i64>,
     ) -> (Brain, Arc<RecordingBackend>, Arc<Store>) {
+        let (_chat, brain, backend, store) =
+            test_brain_full(reset_hours, group_id, home_thread_id).await;
+        (brain, backend, store)
+    }
+
+    async fn test_brain_full(
+        reset_hours: u64,
+        group_id: i64,
+        home_thread_id: Option<i64>,
+    ) -> (
+        Arc<RecordingChat>,
+        Brain,
+        Arc<RecordingBackend>,
+        Arc<Store>,
+    ) {
         let dir = std::env::temp_dir().join(format!("telebrain-brain-summary-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
         let backend = Arc::new(RecordingBackend::new());
+        let chat = Arc::new(RecordingChat::new());
         let mut catalog = HashMap::new();
         catalog.insert("claude-code".into(), test_agent());
         let brain = Brain::new(BrainOptions {
             backend: backend.clone(),
-            chat: Arc::new(FakeChat),
+            chat: chat.clone(),
             store: store.clone(),
             config: BrainConfig {
                 agent: "claude-code".into(),
@@ -1365,7 +1427,7 @@ mod tests {
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
         });
-        (brain, backend, store)
+        (chat, brain, backend, store)
     }
 
     #[tokio::test]
@@ -1607,5 +1669,67 @@ mod tests {
             .filter(|p| p.contains("新增長期記憶") && p.contains("新約定"))
             .collect();
         assert_eq!(notifies.len(), 1, "only home notified: {prompts:?}");
+    }
+
+    #[tokio::test]
+    async fn close_topic_關閉_telegram_刪列且再開為新_session() {
+        let (chat, brain, backend, store) = test_brain_full(6, -100, None).await;
+        brain.open_thread_session("c1", "42", None, None).await.unwrap();
+        let old = store.get_session("c1", Some("42")).await.unwrap().unwrap();
+        assert_eq!(old.acp_session_id, "sess-1");
+        assert!(brain.knows_session("c1", Some("42")).await);
+
+        let msg = brain.close_topic("c1", "42").await;
+        assert!(msg.contains("已關閉"), "{msg}");
+        assert_eq!(
+            chat.closed.lock().unwrap().clone(),
+            vec![("c1".into(), "42".into())]
+        );
+        assert!(store.get_session("c1", Some("42")).await.unwrap().is_none());
+        assert!(!brain.knows_session("c1", Some("42")).await);
+
+        backend.resume_ok.store(true, Ordering::SeqCst);
+        brain.open_thread_session("c1", "42", None, None).await.unwrap();
+        let fresh = store.get_session("c1", Some("42")).await.unwrap().unwrap();
+        assert_ne!(fresh.acp_session_id, "sess-1");
+        assert_eq!(fresh.acp_session_id, "sess-2");
+    }
+
+    #[tokio::test]
+    async fn close_topic_telegram_失敗不刪_session() {
+        let (chat, brain, _, store) = test_brain_full(6, -100, None).await;
+        brain.open_thread_session("c1", "42", None, None).await.unwrap();
+        chat.fail_close.store(true, Ordering::SeqCst);
+
+        let msg = brain.close_topic("c1", "42").await;
+        assert!(msg.contains("失敗"), "{msg}");
+        assert!(chat.closed.lock().unwrap().is_empty());
+        assert!(store.get_session("c1", Some("42")).await.unwrap().is_some());
+        assert!(brain.knows_session("c1", Some("42")).await);
+    }
+
+    #[tokio::test]
+    async fn close_topic_忙碌時先_cancel() {
+        let (chat, brain, backend, store) = test_brain_full(6, -100, None).await;
+        brain.open_thread_session("c1", "42", None, None).await.unwrap();
+        let slot = brain.registry.get("c1", Some("42")).await.expect("slot");
+        let holder_slot = slot.clone();
+        let holder = tokio::spawn(async move {
+            let _guard = holder_slot.lock.lock().await;
+            tokio::time::sleep(Duration::from_millis(80)).await;
+        });
+        while !brain.is_busy("c1", Some("42")).await {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+
+        let msg = brain.close_topic("c1", "42").await;
+        assert!(msg.contains("已關閉"), "{msg}");
+        assert!(backend.cancels.load(Ordering::SeqCst) >= 1);
+        assert_eq!(
+            chat.closed.lock().unwrap().clone(),
+            vec![("c1".into(), "42".into())]
+        );
+        assert!(store.get_session("c1", Some("42")).await.unwrap().is_none());
+        let _ = holder.await;
     }
 }

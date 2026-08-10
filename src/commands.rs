@@ -17,6 +17,8 @@ pub const USAGE: &str = "可用指令：
   切換目前 chat/thread 的專案並重建 session（保留 agent 綁定；none 清除）
 /task [--agent <名稱>] [說明]
   在目前這個聊天開新 topic（不能指定其他聊天；私聊需 bot 已開 topics mode）
+/close
+  關閉目前 topic（Telegram close；刪除 session；不可用於 General／home）
 /agent <名稱>
   切換目前 chat/thread 的 agent 並重建 session（保留專案綁定）
 /system [文字]
@@ -35,6 +37,8 @@ pub const USAGE: &str = "可用指令：
 其他訊息都會交給我。";
 
 pub const RESET_USAGE: &str = "用法：/reset";
+pub const CLOSE_USAGE: &str = "用法：/close（必須在非 home 的 topic 內下，無參數）";
+pub const CLOSE_HOME_REJECTED: &str = "不可關閉主場（General／home thread）。";
 pub const BYPASS_USAGE: &str = "用法：/bypass on|off";
 pub const TASK_USAGE: &str = "用法：/task [--agent <名稱>] [說明]（開在目前這個聊天）";
 pub const AGENT_USAGE: &str = "用法：/agent <名稱>";
@@ -142,6 +146,24 @@ pub fn take_reset(text: &str) -> Take<()> {
         return Take::NotMatched;
     }
     if parts.len() > 1 { Take::Usage } else { Take::Ok(()) }
+}
+
+/// 辨識 /close：無參數；副作用由呼叫端處理。
+pub fn take_close(text: &str) -> Take<()> {
+    if !looks_like_command(text) {
+        return Take::NotMatched;
+    }
+    let Some(parts) = parts(text) else { return Take::NotMatched };
+    let Some(first) = parts.first() else { return Take::NotMatched };
+    if verb(first) != "close" {
+        return Take::NotMatched;
+    }
+    if parts.len() > 1 { Take::Usage } else { Take::Ok(()) }
+}
+
+/// `/close` 目標是否允許：須有 topic `thread_id`，且不是主場（General／home）。
+pub fn topic_close_allowed(thread_id: Option<&str>, is_main_chat: bool) -> bool {
+    thread_id.is_some() && !is_main_chat
 }
 
 /// 辨識 /bypass on|off：'on'/'off' 切換、'usage' 參數錯、None 不是 bypass。
@@ -347,6 +369,7 @@ pub async fn run(pool: &SqlitePool, text: &str) -> String {
     match v.as_str() {
         "help" | "start" => return USAGE.to_string(),
         "reset" => return RESET_USAGE.to_string(),
+        "close" => return CLOSE_USAGE.to_string(),
         "bypass" => return BYPASS_USAGE.to_string(),
         "task" => return TASK_USAGE.to_string(),
         "agent" => return AGENT_USAGE.to_string(),
@@ -428,6 +451,24 @@ mod tests {
         assert_eq!(take_reset("/reset now"), Take::Usage);
         assert_eq!(take_reset("/reset@mybot"), Take::Ok(()));
         assert_eq!(take_reset("hello"), Take::NotMatched);
+    }
+
+    #[test]
+    fn take_close_只接受無參數() {
+        assert_eq!(take_close("/close"), Take::Ok(()));
+        assert_eq!(take_close("/close@mybot"), Take::Ok(()));
+        assert_eq!(take_close("/close now"), Take::Usage);
+        assert_eq!(take_close("hello"), Take::NotMatched);
+        assert_eq!(take_close("/reset"), Take::NotMatched);
+    }
+
+    #[test]
+    fn topic_close_allowed_拒絕_general_與_home() {
+        assert!(!topic_close_allowed(None, false));
+        assert!(!topic_close_allowed(None, true));
+        assert!(!topic_close_allowed(Some("42"), true));
+        assert!(topic_close_allowed(Some("99"), false));
+        assert!(topic_close_allowed(Some("42"), false));
     }
 
     #[test]
