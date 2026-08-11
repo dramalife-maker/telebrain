@@ -55,6 +55,18 @@ fn build_backends(config: &Config) -> anyhow::Result<HashMap<String, Arc<dyn Age
     Ok(backends)
 }
 
+/// 明確 bind MCP server 的 port，讓啟動失敗（尤其 port 被佔用）當場就有
+/// 具體錯誤可回報，不必依賴 `wait_for_mcp_port` 的 30 秒逾時才發現。
+async fn bind_mcp_listener(host: &str, port: u16) -> anyhow::Result<tokio::net::TcpListener> {
+    tokio::net::TcpListener::bind((host, port)).await.map_err(|err| {
+        if err.kind() == std::io::ErrorKind::AddrInUse {
+            anyhow::anyhow!("MCP server 啟動失敗：port {port} 已被其他程式佔用")
+        } else {
+            anyhow::anyhow!("MCP server 啟動失敗（{host}:{port}）：{err}")
+        }
+    })
+}
+
 /// 等 MCP server 開始接受連線；純粹確認 port 有沒有活起來，不驗證路徑／認證
 /// （client 端跟 server 端在這裡是同一份 Config 建出來的，沒有跨行程設定
 /// 漂移的風險，不需要 Python 版 `_wait_for_mcp` 那種更重的檢查）。
@@ -178,12 +190,12 @@ impl App {
         Ok(Self { config, chat, store, brain, scheduler, bypass, backends, mcp_router })
     }
 
-    async fn run(&self) -> anyhow::Result<()> {
-        let mcp_handle = tokio::spawn(telebrain::mcp::server::serve(
-            self.mcp_router.clone(),
-            self.config.mcp.host.clone(),
-            self.config.mcp.port,
-        ));
+    /// `shutdown_signal`：收工訊號來源。前景模式傳 Ctrl+C；tray 模式傳
+    /// 監聽 `watch` channel 的 future，由選單「結束」觸發同一顆
+    /// sender——兩種模式走同一條下面的收工路徑，不重複收工邏輯。
+    async fn run(&self, shutdown_signal: impl std::future::Future<Output = ()>) -> anyhow::Result<()> {
+        let listener = bind_mcp_listener(&self.config.mcp.host, self.config.mcp.port).await?;
+        let mcp_handle = tokio::spawn(telebrain::mcp::server::serve_on(listener, self.mcp_router.clone()));
         wait_for_mcp_port(&self.config.mcp.host, self.config.mcp.port).await?;
         tracing::info!(url = %self.config.mcp.url(), "MCP server 就緒");
 
@@ -224,8 +236,10 @@ impl App {
         // drop；只要 Windows 剛好在兩次進入 select! 之間（例如 route() 還在
         // await）送 CTRL_C_EVENT，tokio 的 handler 因為找不到活著的訂閱者，
         // 會回報「沒處理」，讓 Windows 直接用預設動作把整個 process 砍掉
-        // （STATUS_CONTROL_C_EXIT），完全跳過下面的收工邏輯。
-        let mut ctrl_c = std::pin::pin!(tokio::signal::ctrl_c());
+        // （STATUS_CONTROL_C_EXIT），完全跳過下面的收工邏輯。前景模式呼叫端
+        // 傳入的正是這種 `tokio::signal::ctrl_c()` future；同理，這裡只能
+        // pin 一次、借用給每輪 select!，不能在分支裡重新建立。
+        let mut shutdown_signal = std::pin::pin!(shutdown_signal);
         loop {
             tokio::select! {
                 // dispatcher 一死就沒人取 updates，但 inbox_tx 還活著、stream 永遠
@@ -250,13 +264,12 @@ impl App {
                             .await;
                     }
                 }
-                _ = &mut ctrl_c => {
+                _ = &mut shutdown_signal => {
                     // teloxide 的 dispatcher 自己也裝了 ctrlc handler（見
                     // run_dispatcher 的 enable_ctrlc_handler），但那只會關掉
-                    // dispatcher 本身，不會讓這個訊息迴圈跟著結束——tokio 的
-                    // ctrl_c() 支援多個併發監聽者，這裡自己再收一次訊號才能
-                    // 真的跳出迴圈、往下跑收尾。
-                    tracing::info!("收到 Ctrl+C，收工中…");
+                    // dispatcher 本身，不會讓這個訊息迴圈跟著結束——這裡自己
+                    // 再收一次收工訊號才能真的跳出迴圈、往下跑收尾。
+                    tracing::info!("收到收工訊號，收工中…");
                     break;
                 }
             }
@@ -483,6 +496,226 @@ impl App {
     }
 }
 
+/// 初始化 tracing。前景模式只寫 stdout；tray 模式只寫 `log_dir` 下的
+/// 每日輪替檔（無 console，寫 stdout 沒有意義且會在 FreeConsole 後遺失）。
+/// 回傳的 guard 必須留在呼叫端 scope 內，drop 掉會讓 non-blocking writer
+/// 提早停工、遺失尚未 flush 的紀錄。
+fn init_tracing(log_dir: Option<&std::path::Path>) -> Option<tracing_appender::non_blocking::WorkerGuard> {
+    // 不手動呼叫 `tracing_log::LogTracer::init()`：`tracing-subscriber`
+    // 預設啟用 `tracing-log` feature，`.init()` 內部已經會呼叫
+    // `log::set_logger` 把 `log` crate 的紀錄橋接進 tracing（teloxide
+    // 內部用 `log::info!` 的訊息因此仍看得到）；手動再呼叫一次會讓
+    // `log::set_logger` 被呼叫兩次而 panic（`SetLoggerError`）。
+    let env_filter = || {
+        tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"))
+    };
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+
+    match log_dir {
+        None => {
+            tracing_subscriber::registry()
+                .with(env_filter())
+                .with(tracing_subscriber::fmt::layer())
+                .init();
+            None
+        }
+        Some(dir) => {
+            let file_appender = tracing_appender::rolling::daily(dir, "telebrain.log");
+            let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
+            tracing_subscriber::registry()
+                .with(env_filter())
+                .with(tracing_subscriber::fmt::layer().with_writer(file_writer).with_ansi(false))
+                .init();
+            Some(guard)
+        }
+    }
+}
+
+fn main() -> anyhow::Result<()> {
+    let cli = telebrain::cli::parse(std::env::args().skip(1));
+
+    #[cfg(windows)]
+    if cli.tray {
+        return run_tray(cli);
+    }
+
+    run_foreground(cli)
+}
+
+/// 前景 console 模式：行為與現行release完全一致——stdout log、
+/// Ctrl+C 收工、`config.yaml` 相對於 cwd 的預設路徑。
+fn run_foreground(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
+    let _log_guard = init_tracing(None);
+    let config_path = cli.config_path.unwrap_or_else(|| PathBuf::from("config.yaml"));
+
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(async move {
+        let config = Config::load(&config_path)?;
+        tracing::info!(
+            agent = %config.brain.agent,
+            chats = config.chat.allowed.len(),
+            "telebrain 設定載入成功"
+        );
+
+        let app = App::build(config).await?;
+        let result = app.run(async { let _ = tokio::signal::ctrl_c().await; }).await;
+        app.shutdown().await;
+        result
+    })
+}
+
+/// tray 模式：脫離 console → 單一實例檢查 → log 寫檔 → 載設定 → 背景
+/// thread 跑 tokio runtime（現有 `App::run`/`App::build`）→ 主執行緒跑
+/// tao 事件迴圈（tray 圖示與選單）。啟動期任何失敗都用對話框呈現＋非零
+/// exit，因為沒有 console 可看 stderr。
+#[cfg(windows)]
+fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
+    use std::sync::mpsc;
+    use telebrain::tray;
+
+    tray::free_console();
+
+    let _instance_guard = match tray::acquire_single_instance() {
+        Ok(guard) => guard,
+        Err(()) => {
+            tray::show_message_box("telebrain", tray::ALREADY_RUNNING_MESSAGE, false);
+            std::process::exit(1);
+        }
+    };
+
+    let appdata = match std::env::var_os("APPDATA") {
+        Some(v) => PathBuf::from(v),
+        None => {
+            tray::show_message_box("telebrain", "找不到 %APPDATA% 環境變數，無法決定預設設定檔路徑。", true);
+            std::process::exit(1);
+        }
+    };
+    let config_path = tray::resolve_config_path(cli.config_path.as_deref(), &appdata);
+
+    if !config_path.exists() {
+        tray::show_message_box(
+            "telebrain",
+            &format!("找不到設定檔：{}\n請先建立這個檔案再啟動。", config_path.display()),
+            true,
+        );
+        std::process::exit(1);
+    }
+
+    let log_dir = config_path
+        .parent()
+        .map(|p| p.join("logs"))
+        .unwrap_or_else(|| PathBuf::from("logs"));
+    if let Err(err) = std::fs::create_dir_all(&log_dir) {
+        tray::show_message_box(
+            "telebrain",
+            &format!("無法建立 log 目錄 {}：{err}", log_dir.display()),
+            true,
+        );
+        std::process::exit(1);
+    }
+    let _log_guard = init_tracing(Some(&log_dir));
+
+    let exe_path = std::env::current_exe().ok();
+    let initial_auto_start = tray::autostart_is_enabled();
+
+    // `shutdown_tx` 由 tray「結束」選項與（若未來需要）其他來源觸發；
+    // `App::run` 只認得 watch channel 被寫入，不關心是誰寫的。
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
+    let (exit_notify_tx, exit_notify_rx) = mpsc::channel::<()>();
+    let (worker_result_tx, worker_result_rx) = mpsc::channel::<anyhow::Result<()>>();
+    // 事件迴圈就緒後才會填入；背景 thread 在那之前不會啟動（見下方
+    // `on_ready`），所以不會有競態視窗漏掉早期失敗通知。
+    let proxy_slot: Arc<std::sync::Mutex<Option<tray::TrayEventProxy>>> =
+        Arc::new(std::sync::Mutex::new(None));
+    let proxy_slot_for_worker = proxy_slot.clone();
+
+    let worker_config_path = config_path.clone();
+    std::thread::spawn(move || {
+        let notify_failure = |message: String| {
+            if let Some(proxy) = proxy_slot_for_worker.lock().unwrap().as_ref() {
+                proxy.notify_worker_failed(message);
+            }
+        };
+        let runtime = match tokio::runtime::Runtime::new() {
+            Ok(rt) => rt,
+            Err(err) => {
+                let message = format!("啟動失敗：建立 tokio runtime 失敗：{err}");
+                tracing::error!(%message);
+                notify_failure(message.clone());
+                let _ = worker_result_tx.send(Err(anyhow::anyhow!(message)));
+                let _ = exit_notify_tx.send(());
+                return;
+            }
+        };
+        let result = runtime.block_on(async move {
+            let config = Config::load(&worker_config_path)?;
+            tracing::info!(
+                agent = %config.brain.agent,
+                chats = config.chat.allowed.len(),
+                "telebrain 設定載入成功"
+            );
+            let app = App::build(config).await?;
+            let mut shutdown_rx = shutdown_rx;
+            let result = app
+                .run(async move {
+                    let _ = shutdown_rx.changed().await;
+                })
+                .await;
+            app.shutdown().await;
+            result
+        });
+        if let Err(err) = &result {
+            let message = format!("telebrain 啟動失敗：{err:?}");
+            tracing::error!(%message);
+            notify_failure(message);
+        }
+        let _ = worker_result_tx.send(result);
+        let _ = exit_notify_tx.send(());
+    });
+
+    // tao 事件迴圈跑在主執行緒，`!` 回傳型別代表它只會透過
+    // `ControlFlow::ExitWithCode`（見選單「結束」分支或
+    // `UserEvent::WorkerFailed` 分支）結束。`on_ready` 在事件迴圈建立完成
+    // 後、開始跑之前執行，把 proxy 交給背景 thread 用，確保背景 thread
+    // 啟動失敗時一定有 proxy 可用（不會有競態視窗）。
+    tray::run_event_loop(
+        initial_auto_start,
+        move |proxy| {
+            *proxy_slot.lock().unwrap() = Some(proxy);
+        },
+        move |action| match action {
+            tray::TrayAction::OpenConfig => {
+                let _ = open::that(&config_path);
+                false
+            }
+            tray::TrayAction::OpenLogDir => {
+                let _ = open::that(&log_dir);
+                false
+            }
+            tray::TrayAction::ToggleAutoStart => {
+                let currently_enabled = tray::autostart_is_enabled();
+                let Some(exe) = exe_path.as_ref() else { return false };
+                let command = format!("\"{}\" --tray", exe.display());
+                let _ = tray::autostart_set_enabled(!currently_enabled, &command);
+                false
+            }
+            tray::TrayAction::Exit => {
+                let _ = shutdown_tx.send(true);
+                // 等背景 thread 真正跑完既有的收工路徑（brain／backends／
+                // MCP server 都關閉）才讓事件迴圈退出；`App::run` 的收工
+                // 邏輯本身是 `await` 完成式的，這裡阻塞等它一次性做完。
+                let _ = exit_notify_rx.recv();
+                if let Ok(Err(err)) = worker_result_rx.try_recv() {
+                    tracing::error!(?err, "收工時回報錯誤");
+                }
+                true
+            }
+        },
+    )
+}
+
 fn hello(config: &Config) -> String {
     let mut lines = vec![format!(
         "telebrain 起來了。大腦：{}{}",
@@ -499,44 +732,18 @@ fn hello(config: &Config) -> String {
     lines.join("\n")
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
-    // 把 `log` crate 的紀錄橋接進 tracing——teloxide 內部（例如 polling
-    // listener 的重試訊息）用的是 `log::info!`，沒橋接的話這裡完全看不到。
-    tracing_log::LogTracer::init().expect("LogTracer 只能 init 一次");
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-    let file_appender = tracing_appender::rolling::daily("logs", "telebrain.log");
-    let (file_writer, _log_guard) = tracing_appender::non_blocking(file_appender);
-    // `_log_guard` 綁在 main() 的 scope；non_blocking writer 靠它在程式結束
-    // 時 flush 剩餘 buffer，drop 掉會讓 writer 提早停工，故意不用 `_` 開頭
-    // 以外的方式丟棄。
+    #[tokio::test]
+    async fn bind_mcp_listener_port已佔用時錯誤訊息含port號() {
+        let first = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = first.local_addr().unwrap().port();
 
-    let env_filter = || {
-        tracing_subscriber::EnvFilter::try_from_default_env()
-            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"))
-    };
-    use tracing_subscriber::layer::SubscriberExt;
-    use tracing_subscriber::util::SubscriberInitExt;
-    tracing_subscriber::registry()
-        .with(env_filter())
-        .with(tracing_subscriber::fmt::layer())
-        .with(tracing_subscriber::fmt::layer().with_writer(file_writer).with_ansi(false))
-        .init();
-
-    let config_path = std::env::args()
-        .nth(1)
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from("config.yaml"));
-
-    let config = Config::load(&config_path)?;
-    tracing::info!(
-        agent = %config.brain.agent,
-        chats = config.chat.allowed.len(),
-        "telebrain 設定載入成功"
-    );
-
-    let app = App::build(config).await?;
-    let result = app.run().await;
-    app.shutdown().await;
-    result
+        let err = bind_mcp_listener("127.0.0.1", port).await.unwrap_err();
+        let message = err.to_string();
+        assert!(message.contains(&port.to_string()), "錯誤訊息應含 port 號，實際：{message}");
+        assert!(message.contains("已被其他程式佔用"));
+    }
 }

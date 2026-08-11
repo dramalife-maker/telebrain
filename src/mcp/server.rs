@@ -48,6 +48,12 @@ pub fn build_router(tools: Tools, relay: Arc<ReplyRelay>, token: &str) -> Router
 
 pub async fn serve(router: Router, host: String, port: u16) -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind((host.as_str(), port)).await?;
+    serve_on(listener, router).await
+}
+
+/// 用呼叫端已經 bind 好的 listener 起 server；呼叫端因此能在 bind 那一刻
+/// 就拿到具體錯誤（含 port 號），不必等 `serve` 內部 bind 失敗才知道。
+pub async fn serve_on(listener: tokio::net::TcpListener, router: Router) -> anyhow::Result<()> {
     axum::serve(listener, router).await?;
     Ok(())
 }
