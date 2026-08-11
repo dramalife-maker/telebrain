@@ -501,11 +501,26 @@ fn hello(config: &Config) -> String {
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_default_env()
-                .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
-        )
+    // 把 `log` crate 的紀錄橋接進 tracing——teloxide 內部（例如 polling
+    // listener 的重試訊息）用的是 `log::info!`，沒橋接的話這裡完全看不到。
+    tracing_log::LogTracer::init().expect("LogTracer 只能 init 一次");
+
+    let file_appender = tracing_appender::rolling::daily("logs", "telebrain.log");
+    let (file_writer, _log_guard) = tracing_appender::non_blocking(file_appender);
+    // `_log_guard` 綁在 main() 的 scope；non_blocking writer 靠它在程式結束
+    // 時 flush 剩餘 buffer，drop 掉會讓 writer 提早停工，故意不用 `_` 開頭
+    // 以外的方式丟棄。
+
+    let env_filter = || {
+        tracing_subscriber::EnvFilter::try_from_default_env()
+            .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info"))
+    };
+    use tracing_subscriber::layer::SubscriberExt;
+    use tracing_subscriber::util::SubscriberInitExt;
+    tracing_subscriber::registry()
+        .with(env_filter())
+        .with(tracing_subscriber::fmt::layer())
+        .with(tracing_subscriber::fmt::layer().with_writer(file_writer).with_ansi(false))
         .init();
 
     let config_path = std::env::args()
