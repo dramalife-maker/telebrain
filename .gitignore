@@ -30,3 +30,6 @@ target/
 **/*.rs.bk
 Cargo.lock
 !rust/Cargo.lock
+
+# Windows packaging output (scripts/package.ps1)
+dist/
