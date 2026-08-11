@@ -252,6 +252,10 @@ impl TelegramAdapter {
     }
 
     async fn handle_message(self: &Arc<Self>, msg: Message) {
+        if msg.text().is_none() {
+            tracing::debug!(chat_id = msg.chat.id.0, "丟棄訊息：非文字訊息（service message，如改 thread 名、貼圖、置頂）");
+            return;
+        }
         let chat_id = msg.chat.id.0;
         let Some(allowed_users) = self.allowed_users_by_chat.get(&chat_id) else {
             tracing::warn!(chat_id, "丟棄訊息：不在白名單裡");
@@ -809,5 +813,49 @@ mod tests {
             "https://api.telegram.org/bot535362388:AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao/getMe"
         );
         assert_eq!(url.scheme(), "https");
+    }
+
+    mod handle_message_tests {
+        use super::*;
+        use serde_json::json;
+
+        fn service_message(chat_id: i64) -> Message {
+            serde_json::from_value(json!({
+                "message_id": 2,
+                "date": 1_700_000_000,
+                "chat": {"id": chat_id, "type": "private"},
+                "forum_topic_edited": {}
+            }))
+            .unwrap()
+        }
+
+        fn text_message(chat_id: i64, user_id: i64, text: &str) -> Message {
+            serde_json::from_value(json!({
+                "message_id": 1,
+                "date": 1_700_000_000,
+                "chat": {"id": chat_id, "type": "private"},
+                "from": {"id": user_id, "is_bot": false, "first_name": "Test"},
+                "text": text
+            }))
+            .unwrap()
+        }
+
+        #[tokio::test]
+        async fn 非文字的_service_message_不進_inbox() {
+            let adapter = TelegramAdapter::new("dummy:token", HashMap::new(), HashMap::new());
+            adapter.handle_message(service_message(111)).await;
+            let mut guard = adapter.inbox_rx.lock().await;
+            assert!(guard.as_mut().unwrap().try_recv().is_err());
+        }
+
+        #[tokio::test]
+        async fn 一般文字訊息仍會進_inbox() {
+            let allowed_users = HashMap::from([(111i64, vec![42i64])]);
+            let adapter = TelegramAdapter::new("dummy:token", allowed_users, HashMap::new());
+            adapter.handle_message(text_message(111, 42, "hi")).await;
+            let mut guard = adapter.inbox_rx.lock().await;
+            let incoming = guard.as_mut().unwrap().try_recv().expect("應該收到一則訊息");
+            assert_eq!(incoming.text, "hi");
+        }
     }
 }
