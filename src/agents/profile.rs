@@ -4,7 +4,9 @@
 //! 欄位分支的部分——但這裡改成 trait 多型：`AcpBackend` 的主流程只呼叫這個
 //! trait 的方法，不判斷是哪個具體 profile。
 
-use agent_client_protocol::schema::v1::{McpServer, NewSessionRequest, SessionId, SessionModeId};
+use agent_client_protocol::schema::v1::{
+    McpServer, NewSessionRequest, SessionId, SessionModeId, SetSessionModeRequest,
+};
 use agent_client_protocol::{Agent, ConnectionTo};
 use async_trait::async_trait;
 use std::path::Path;
@@ -34,6 +36,26 @@ pub trait AgentProfile: Send + Sync {
     }
 
     fn mode_id(&self, mode: SessionMode) -> SessionModeId;
+
+    /// 套用 session mode。預設走 ACP 標準的 `session/set_mode`（帶 `mode_id`）；
+    /// 沒有 `session/set_mode`、改用 config option 表達 mode 的 profile（如 Codex）
+    /// 覆寫這支。
+    async fn apply_mode(
+        &self,
+        connection: &ConnectionTo<Agent>,
+        session_id: &SessionId,
+        mode: SessionMode,
+    ) -> AgentResult<()> {
+        connection
+            .send_request(SetSessionModeRequest::new(
+                session_id.clone(),
+                self.mode_id(mode),
+            ))
+            .block_task()
+            .await
+            .map_err(|e| AgentError::Other(e.into()))?;
+        Ok(())
+    }
 
     /// 接回一條先前的 session；每個 profile 自己決定呼叫 `session/resume`
     /// 還是 `session/load`，呼叫端不必知道方法名稱。

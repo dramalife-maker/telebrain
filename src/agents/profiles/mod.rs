@@ -1,4 +1,5 @@
 pub mod claude_code;
+pub mod codex;
 pub mod cursor;
 pub mod kiro;
 
@@ -11,6 +12,9 @@ pub fn get_profile(name: &str) -> anyhow::Result<Arc<dyn AgentProfile>> {
         "claude-code" => Ok(Arc::new(claude_code::ClaudeCodeProfile)),
         "cursor" => Ok(Arc::new(cursor::CursorProfile)),
         "kiro" => Ok(Arc::new(kiro::KiroProfile)),
-        other => anyhow::bail!("未知的 agent profile {other:?}；可用的有 claude-code, cursor, kiro"),
+        "codex" => Ok(Arc::new(codex::CodexProfile)),
+        other => {
+            anyhow::bail!("未知的 agent profile {other:?}；可用的有 claude-code, cursor, kiro, codex")
+        }
     }
 }

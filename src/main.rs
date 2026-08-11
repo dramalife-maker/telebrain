@@ -41,6 +41,7 @@ fn profile_name(profile: AgentProfileName) -> &'static str {
         AgentProfileName::ClaudeCode => "claude-code",
         AgentProfileName::Cursor => "cursor",
         AgentProfileName::Kiro => "kiro",
+        AgentProfileName::Codex => "codex",
     }
 }
 

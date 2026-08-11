@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use agent_client_protocol::schema::v1::{
     ContentBlock, HttpHeader, InitializeRequest, McpServer, McpServerHttp, PromptRequest,
-    SetSessionModeRequest, TextContent,
+    TextContent,
 };
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::{Agent, AcpAgent, Client, ConnectionTo};
@@ -218,14 +218,7 @@ impl AcpBackend {
                         let session_id = profile
                             .start_session(&connection, resume.as_deref(), Path::new(&cwd), mcp_servers)
                             .await?;
-                        connection
-                            .send_request(SetSessionModeRequest::new(
-                                session_id.clone(),
-                                profile.mode_id(mode),
-                            ))
-                            .block_task()
-                            .await
-                            .map_err(|e| AgentError::Other(e.into()))?;
+                        profile.apply_mode(&connection, &session_id, mode).await?;
                         profile
                             .apply_model_effort(&connection, &session_id, model.as_deref(), effort.as_deref())
                             .await?;

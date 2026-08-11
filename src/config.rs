@@ -172,6 +172,7 @@ pub enum AgentProfileName {
     ClaudeCode,
     Cursor,
     Kiro,
+    Codex,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -374,6 +375,22 @@ agents:
         let config = Config::load(&path).unwrap();
         assert_eq!(config.chat.admin_id, 1);
         assert!(config.chat.require_mention_for(-100) == false);
+    }
+
+    #[test]
+    fn profile_接受_codex() {
+        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let contents = MINIMAL_VALID.replace(
+            "  claude-code:\n    command: claude\n",
+            "  claude-code:\n    command: claude\n  codex:\n    command: codex\n    profile: codex\n",
+        );
+        let path = write_config(&dir, &contents);
+        let config = Config::load(&path).unwrap();
+        assert_eq!(
+            config.agents.get("codex").unwrap().profile,
+            AgentProfileName::Codex
+        );
     }
 
     #[test]
