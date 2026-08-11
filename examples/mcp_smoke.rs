@@ -18,7 +18,16 @@ async fn main() -> anyhow::Result<()> {
     let store = Store::connect(dir.join("t.db")).await?;
     let userdata = Arc::new(UserDataStore::new(store.pool().clone()));
     let relay = Arc::new(ReplyRelay::new());
-    let tools = Tools::new(userdata, vec!["claude-code".to_string()], "Asia/Taipei".to_string(), relay.clone(), None, None);
+    let tools = Tools::new(
+        userdata,
+        vec!["claude-code".to_string()],
+        "Asia/Taipei".to_string(),
+        relay.clone(),
+        None,
+        0,
+        None,
+        None,
+    );
     let token = "smoke-token";
     let router = build_router(tools, relay, token);
 
