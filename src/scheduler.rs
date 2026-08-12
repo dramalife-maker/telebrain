@@ -6,7 +6,7 @@
 //!   2. 遲到超過 max_lateness_minutes 則跳過
 //!   3. agent 觸發固定 bypass=True，且不接續 session
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,8 +21,9 @@ use crate::brain::{action_for_kind, fit, strip_mcp_suffix};
 use crate::chat::{ChatAdapter, MessageFormat};
 use crate::config::{AgentConfig, SchedulerConfig};
 use crate::db::store::{ScheduleRow, Store};
-use crate::permissions::{decide, Context, Decision, Trigger};
-use crate::schedules::{next_after, parse_sqlite, SQLITE_FORMAT};
+use crate::mcp::tools::{TOOL_NAMES, permission_titles};
+use crate::permissions::{Context, Decision, Trigger, decide};
+use crate::schedules::{SQLITE_FORMAT, next_after, parse_sqlite};
 
 pub struct Scheduler {
     store: Arc<Store>,
@@ -31,6 +32,7 @@ pub struct Scheduler {
     mcp: McpServerRef,
     backends: HashMap<String, Arc<dyn AgentBackend>>,
     agents: HashMap<String, AgentConfig>,
+    schedule_allowed_titles: Arc<HashSet<String>>,
     self_repo: PathBuf,
 }
 
@@ -46,6 +48,7 @@ pub struct SchedulerOptions {
 
 impl Scheduler {
     pub fn new(opts: SchedulerOptions) -> Self {
+        let schedule_allowed_titles = Arc::new(schedule_allowed_titles(&opts.mcp.name));
         Self {
             store: opts.store,
             chat: opts.chat,
@@ -53,6 +56,7 @@ impl Scheduler {
             mcp: opts.mcp,
             backends: opts.backends,
             agents: opts.agents,
+            schedule_allowed_titles,
             self_repo: opts.self_repo,
         }
     }
@@ -61,10 +65,15 @@ impl Scheduler {
         loop {
             if let Err(err) = self.tick(Utc::now()).await {
                 tracing::error!(?err, "排程器這一輪失敗");
-                let _ = self.store.add_audit_log(&format!("[排程器錯誤] {err:?}")).await;
+                let _ = self
+                    .store
+                    .add_audit_log(&format!("[排程器錯誤] {err:?}"))
+                    .await;
             }
-            tokio::time::sleep(std::time::Duration::from_secs(self.config.poll_interval_seconds))
-                .await;
+            tokio::time::sleep(std::time::Duration::from_secs(
+                self.config.poll_interval_seconds,
+            ))
+            .await;
         }
     }
 
@@ -98,7 +107,10 @@ impl Scheduler {
     }
 
     pub async fn tick(&self, now: DateTime<Utc>) -> anyhow::Result<()> {
-        let due = self.store.due_schedules(&now.format(SQLITE_FORMAT).to_string()).await?;
+        let due = self
+            .store
+            .due_schedules(&now.format(SQLITE_FORMAT).to_string())
+            .await?;
         for row in due {
             if let Err(err) = self.fire(&row, now).await {
                 self.report_failure(&row, &err).await;
@@ -188,15 +200,13 @@ impl Scheduler {
             .or_else(|| catalog.and_then(|c| c.model.clone()));
         let effort = catalog.and_then(|c| c.effort.clone());
 
-        let project = match row.project_id {
-            Some(id) => Some(
-                self.store
-                    .get_project(id)
-                    .await?
-                    .ok_or_else(|| anyhow::anyhow!("排程 #{} 指向的專案不見了或被停用了", row.id))?,
-            ),
-            None => None,
-        };
+        let project =
+            match row.project_id {
+                Some(id) => Some(self.store.get_project(id).await?.ok_or_else(|| {
+                    anyhow::anyhow!("排程 #{} 指向的專案不見了或被停用了", row.id)
+                })?),
+                None => None,
+            };
 
         let cwd = project
             .as_ref()
@@ -214,8 +224,14 @@ impl Scheduler {
             .open_session(OpenSessionOptions {
                 cwd,
                 mode: SessionMode::Ask,
-                on_event: Arc::new(TranscriptSink { transcript: transcript.clone() }),
-                on_permission: Arc::new(ScheduleGate { writable, is_self }),
+                on_event: Arc::new(TranscriptSink {
+                    transcript: transcript.clone(),
+                }),
+                on_permission: Arc::new(ScheduleGate {
+                    writable,
+                    is_self,
+                    allowed_titles: self.schedule_allowed_titles.clone(),
+                }),
                 model,
                 effort,
                 mcp_servers: vec![self.mcp.clone()],
@@ -243,12 +259,17 @@ impl Scheduler {
         .filter(|r| !r.text.trim().is_empty());
 
         if finished.stop_reason != "end_turn" {
-            self.report_plain(row, &format!("failed：stop_reason={}", finished.stop_reason), &transcript)
-                .await;
+            self.report_plain(
+                row,
+                &format!("failed：stop_reason={}", finished.stop_reason),
+                &transcript,
+            )
+            .await;
             return Ok(());
         }
         let Some(relayed) = relayed else {
-            self.report_plain(row, "failed：agent 沒有呼叫 send_message", &transcript).await;
+            self.report_plain(row, "failed：agent 沒有呼叫 send_message", &transcript)
+                .await;
             return Ok(());
         };
 
@@ -272,7 +293,13 @@ impl Scheduler {
         );
         match self
             .chat
-            .send(&row.chat_id, &text, row.message_thread_id.as_deref(), None, format)
+            .send(
+                &row.chat_id,
+                &text,
+                row.message_thread_id.as_deref(),
+                None,
+                format,
+            )
             .await
         {
             Ok(_) => {}
@@ -290,13 +317,25 @@ impl Scheduler {
 
     /// 失敗／降級路徑：header + 內文，一律 Plain 並截到平台上限。
     async fn report_plain(&self, row: &ScheduleRow, headline: &str, body: &str) {
-        let body = if body.trim().is_empty() { "（agent 沒有輸出文字）" } else { body.trim() };
-        self.report(row, &format!("⏰ 排程 #{}（{}）{headline}\n{body}", row.id, label(row))).await;
+        let body = if body.trim().is_empty() {
+            "（agent 沒有輸出文字）"
+        } else {
+            body.trim()
+        };
+        self.report(
+            row,
+            &format!("⏰ 排程 #{}（{}）{headline}\n{body}", row.id, label(row)),
+        )
+        .await;
     }
 
     async fn report_failure(&self, row: &ScheduleRow, err: &anyhow::Error) {
         tracing::error!(id = row.id, ?err, "排程執行失敗");
-        self.report(row, &format!("排程 #{}（{}）觸發失敗：{err:?}", row.id, label(row))).await;
+        self.report(
+            row,
+            &format!("排程 #{}（{}）觸發失敗：{err:?}", row.id, label(row)),
+        )
+        .await;
     }
 
     /// 所有 Plain 通知的唯一出口；截到平台上限，避免超長訊息被 Telegram 整則拒絕。
@@ -304,7 +343,13 @@ impl Scheduler {
         let text = fit(text, self.chat.max_message_length());
         if let Err(err) = self
             .chat
-            .send(&row.chat_id, &text, row.message_thread_id.as_deref(), None, MessageFormat::Plain)
+            .send(
+                &row.chat_id,
+                &text,
+                row.message_thread_id.as_deref(),
+                None,
+                MessageFormat::Plain,
+            )
             .await
         {
             tracing::error!(id = row.id, ?err, "排程通知送出失敗");
@@ -320,7 +365,11 @@ fn paths_equal(a: &Path, b: &Path) -> bool {
 }
 
 fn label(row: &ScheduleRow) -> String {
-    if row.title.is_empty() { format!("#{}", row.id) } else { row.title.clone() }
+    if row.title.is_empty() {
+        format!("#{}", row.id)
+    } else {
+        row.title.clone()
+    }
 }
 
 /// 排程觸發時前置到 prompt 的無人值守 briefing。
@@ -367,18 +416,23 @@ impl EventSink for TranscriptSink {
     }
 }
 
-/// hybrid：telebrain MCP（`kind=other`，M6 才有真的白名單可比對）與
-/// user-scope MCP 一律放行；檔案／shell 仍走 `decide`（排程固定 bypass）。
+/// 排程只允許已知 MCP title 與明確列出的唯讀 web 工具；其他空 kind 不視為 MCP。
 struct ScheduleGate {
     writable: bool,
     is_self: bool,
+    allowed_titles: Arc<HashSet<String>>,
 }
+
 #[async_trait]
 impl PermissionGate for ScheduleGate {
     async fn on_permission(&self, ask: PermissionAsk) -> bool {
-        if ask.kind == "other" {
-            tracing::info!(title = %ask.title, "排程 MCP 放行");
+        if self.allowed_titles.contains(&ask.title) {
+            tracing::info!(title = %ask.title, "排程白名單工具放行");
             return true;
+        }
+        if ask.kind.is_empty() || ask.kind == "other" {
+            tracing::warn!(kind = %ask.kind, title = %ask.title, "排程拒絕未知工具");
+            return false;
         }
         let action = action_for_kind(&ask.kind);
         // project_id 有值時一定是已註冊的專案；沒有 project 時 cwd 是
@@ -388,6 +442,19 @@ impl PermissionGate for ScheduleGate {
         ctx.bypass = true;
         decide(ctx) == Decision::Allow
     }
+}
+
+fn schedule_allowed_titles(server: &str) -> HashSet<String> {
+    let mut titles = HashSet::new();
+    for tool in TOOL_NAMES {
+        titles.extend(permission_titles(server, tool));
+    }
+    titles.extend(
+        ["Fetching web content", "Searching the web"]
+            .into_iter()
+            .map(str::to_string),
+    );
+    titles
 }
 
 #[cfg(test)]
@@ -411,10 +478,19 @@ mod tests {
         }
         async fn prompt(&self, _text: &str) -> AgentResult<Finished> {
             if self.boom {
-                return Err(crate::agents::base::AgentError::Other(anyhow::anyhow!("agent exploded")));
+                return Err(crate::agents::base::AgentError::Other(anyhow::anyhow!(
+                    "agent exploded"
+                )));
             }
-            self.sink.on_event(AgentEvent::TextChunk { text: self.reply.clone() }).await;
-            Ok(Finished { stop_reason: "end_turn".into(), total_tokens: None })
+            self.sink
+                .on_event(AgentEvent::TextChunk {
+                    text: self.reply.clone(),
+                })
+                .await;
+            Ok(Finished {
+                stop_reason: "end_turn".into(),
+                total_tokens: None,
+            })
         }
         async fn cancel(&self) -> AgentResult<()> {
             Ok(())
@@ -432,7 +508,12 @@ mod tests {
     }
     impl FakeBackend {
         fn new(reply: &str) -> Self {
-            Self { n: AtomicUsize::new(0), boom: false, reply: reply.to_string(), opens: std::sync::Mutex::new(Vec::new()) }
+            Self {
+                n: AtomicUsize::new(0),
+                boom: false,
+                reply: reply.to_string(),
+                opens: std::sync::Mutex::new(Vec::new()),
+            }
         }
     }
     #[async_trait]
@@ -476,10 +557,18 @@ mod tests {
             }
         }
         fn rejecting_non_plain() -> Self {
-            Self { reject_non_plain: true, ..Self::new() }
+            Self {
+                reject_non_plain: true,
+                ..Self::new()
+            }
         }
         fn texts(&self) -> Vec<String> {
-            self.sent.lock().unwrap().iter().map(|(_, t, _)| t.clone()).collect()
+            self.sent
+                .lock()
+                .unwrap()
+                .iter()
+                .map(|(_, t, _)| t.clone())
+                .collect()
         }
         fn formats(&self) -> Vec<MessageFormat> {
             self.formats.lock().unwrap().clone()
@@ -511,7 +600,9 @@ mod tests {
             format: MessageFormat,
         ) -> Result<String, crate::chat::ChatError> {
             if self.reject_non_plain && format != MessageFormat::Plain {
-                return Err(crate::chat::ChatError::Other(anyhow::anyhow!("can't parse entities")));
+                return Err(crate::chat::ChatError::Other(anyhow::anyhow!(
+                    "can't parse entities"
+                )));
             }
             self.formats.lock().unwrap().push(format);
             self.sent.lock().unwrap().push((
@@ -530,10 +621,18 @@ mod tests {
         ) -> Result<(), crate::chat::ChatError> {
             Ok(())
         }
-        async fn open_thread(&self, _conversation_id: &str, _title: &str) -> Result<String, crate::chat::ChatError> {
+        async fn open_thread(
+            &self,
+            _conversation_id: &str,
+            _title: &str,
+        ) -> Result<String, crate::chat::ChatError> {
             Ok("t1".to_string())
         }
-        async fn close_thread(&self, _conversation_id: &str, _thread_id: &str) -> Result<(), crate::chat::ChatError> {
+        async fn close_thread(
+            &self,
+            _conversation_id: &str,
+            _thread_id: &str,
+        ) -> Result<(), crate::chat::ChatError> {
             Ok(())
         }
         async fn ask(
@@ -549,11 +648,16 @@ mod tests {
     }
 
     fn mcp_ref() -> McpServerRef {
-        McpServerRef { name: "telebrain".into(), url: "http://127.0.0.1:8765/mcp".into(), token: "test-token".into() }
+        McpServerRef {
+            name: "telebrain".into(),
+            url: "http://127.0.0.1:8765/mcp".into(),
+            token: "test-token".into(),
+        }
     }
 
     async fn setup() -> (std::path::PathBuf, Arc<Store>) {
-        let dir = std::env::temp_dir().join(format!("telebrain-scheduler-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-scheduler-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
         sqlx::query("INSERT INTO projects (name, path, writable) VALUES ('web', ?, 1)")
@@ -600,10 +704,17 @@ mod tests {
     }
 
     fn at(text: &str) -> DateTime<Utc> {
-        chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M").unwrap().and_utc()
+        chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M")
+            .unwrap()
+            .and_utc()
     }
 
-    fn scheduler(store: Arc<Store>, chat: Arc<dyn ChatAdapter>, backend: Arc<FakeBackend>, self_repo: std::path::PathBuf) -> Scheduler {
+    fn scheduler(
+        store: Arc<Store>,
+        chat: Arc<dyn ChatAdapter>,
+        backend: Arc<FakeBackend>,
+        self_repo: std::path::PathBuf,
+    ) -> Scheduler {
         let mut backends: HashMap<String, Arc<dyn AgentBackend>> = HashMap::new();
         backends.insert("claude-code".to_string(), backend);
         let mut agents = HashMap::new();
@@ -622,7 +733,11 @@ mod tests {
         Scheduler::new(SchedulerOptions {
             store,
             chat,
-            config: SchedulerConfig { poll_interval_seconds: 30, max_lateness_minutes: 30, timezone: "Asia/Taipei".into() },
+            config: SchedulerConfig {
+                poll_interval_seconds: 30,
+                max_lateness_minutes: 30,
+                timezone: "Asia/Taipei".into(),
+            },
             mcp: mcp_ref(),
             backends,
             agents,
@@ -633,9 +748,51 @@ mod tests {
     #[tokio::test]
     async fn 只挑出_active_且到期的排程() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "due", "static", "起床", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
-        add_schedule(&store, "future", "static", "未來", "0 9 * * *", true, "2026-08-03 01:00:00", "-100", None, None, None, None).await;
-        let done_id = add_schedule(&store, "done", "static", "完成", "0 9 * * *", true, "2026-08-01 01:00:00", "-100", None, None, None, None).await;
+        add_schedule(
+            &store,
+            "due",
+            "static",
+            "起床",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
+        add_schedule(
+            &store,
+            "future",
+            "static",
+            "未來",
+            "0 9 * * *",
+            true,
+            "2026-08-03 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
+        let done_id = add_schedule(
+            &store,
+            "done",
+            "static",
+            "完成",
+            "0 9 * * *",
+            true,
+            "2026-08-01 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
         store.cancel_schedule(done_id).await.unwrap();
 
         let chat = Arc::new(FakeChat::new());
@@ -652,13 +809,34 @@ mod tests {
     #[tokio::test]
     async fn static_送出_prompt_原文且不碰_agent() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "提醒", "static", "原文内容", "0 9 * * *", true, "2026-08-02 01:00:00", "-42", Some("7"), None, None, None).await;
+        add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "原文内容",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-42",
+            Some("7"),
+            None,
+            None,
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store, chat.clone(), backend.clone(), dir);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
 
-        assert_eq!(*chat.sent.lock().unwrap(), vec![("-42".to_string(), "原文内容".to_string(), Some("7".to_string()))]);
+        assert_eq!(
+            *chat.sent.lock().unwrap(),
+            vec![(
+                "-42".to_string(),
+                "原文内容".to_string(),
+                Some("7".to_string())
+            )]
+        );
         assert!(backend.opens.lock().unwrap().is_empty());
     }
 
@@ -685,7 +863,10 @@ mod tests {
         let s = scheduler(store.clone(), chat.clone(), backend.clone(), dir);
 
         let msg = s.execute_now(sid).await.unwrap();
-        assert!(msg.contains("已執行") && msg.contains(&sid.to_string()), "{msg}");
+        assert!(
+            msg.contains("已執行") && msg.contains(&sid.to_string()),
+            "{msg}"
+        );
         assert!(chat.texts().iter().any(|t| t == "立刻跑"));
         assert!(backend.opens.lock().unwrap().is_empty());
 
@@ -758,7 +939,21 @@ mod tests {
     #[tokio::test]
     async fn 推進_next_run() {
         let (dir, store) = setup().await;
-        let sid = add_schedule(&store, "提醒", "static", "起床", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
+        let sid = add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "起床",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store.clone(), chat, backend, dir);
@@ -772,7 +967,21 @@ mod tests {
     #[tokio::test]
     async fn 同一輪不會重複觸發() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "提醒", "static", "起床", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
+        add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "起床",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store, chat.clone(), backend, dir);
@@ -784,7 +993,21 @@ mod tests {
     #[tokio::test]
     async fn 還沒到時間不會觸發() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "提醒", "static", "起床", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
+        add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "起床",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store, chat.clone(), backend, dir);
@@ -795,21 +1018,53 @@ mod tests {
     #[tokio::test]
     async fn 遲到太久就跳過但仍然告知() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "提醒", "static", "起床", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
+        add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "起床",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store, chat.clone(), backend, dir);
         s.tick(at("2026-08-02 09:00")).await.unwrap();
 
         let texts = chat.texts();
-        assert!(texts.iter().any(|t| t.contains("錯過") && t.contains("跳過")));
+        assert!(
+            texts
+                .iter()
+                .any(|t| t.contains("錯過") && t.contains("跳過"))
+        );
         assert!(!texts.iter().any(|t| t == "起床"));
     }
 
     #[tokio::test]
     async fn 只遲到一點還是照跑() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "提醒", "static", "起床", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
+        add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "起床",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store, chat.clone(), backend, dir);
@@ -820,7 +1075,21 @@ mod tests {
     #[tokio::test]
     async fn once_觸發後_status_變_done() {
         let (dir, store) = setup().await;
-        let sid = add_schedule(&store, "提醒", "static", "起床", "2026-08-02 09:00", false, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
+        let sid = add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "起床",
+            "2026-08-02 09:00",
+            false,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store.clone(), chat.clone(), backend, dir);
@@ -838,7 +1107,21 @@ mod tests {
     #[tokio::test]
     async fn once_done_後不再觸發() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "提醒", "static", "起床", "2026-08-02 09:00", false, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
+        add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "起床",
+            "2026-08-02 09:00",
+            false,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store, chat.clone(), backend, dir);
@@ -850,7 +1133,21 @@ mod tests {
     #[tokio::test]
     async fn agent_使用_catalog_預設_model() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "提醒", "agent", "跑測試", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        add_schedule(
+            &store,
+            "提醒",
+            "agent",
+            "跑測試",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("agent 輸出"));
         let s = scheduler(store.clone(), chat.clone(), backend.clone(), dir);
@@ -860,7 +1157,10 @@ mod tests {
         assert_eq!(opens.len(), 1);
         assert_eq!(opens[0].model.as_deref(), Some("catalog-model"));
         assert_eq!(opens[0].mode, SessionMode::Ask);
-        let session_count: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions").fetch_one(store.pool()).await.unwrap();
+        let session_count: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
         assert_eq!(session_count, 0);
         assert!(chat.texts().iter().any(|t| t.contains("agent 輸出")));
     }
@@ -868,7 +1168,21 @@ mod tests {
     #[tokio::test]
     async fn agent_附加_telebrain_mcp() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "提醒", "agent", "跑測試", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        add_schedule(
+            &store,
+            "提醒",
+            "agent",
+            "跑測試",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store, chat, backend.clone(), dir);
@@ -899,7 +1213,11 @@ mod tests {
     }
 
     async fn one_row(store: &Store) -> ScheduleRow {
-        store.due_schedules("2099-01-01 00:00:00").await.unwrap().remove(0)
+        store
+            .due_schedules("2099-01-01 00:00:00")
+            .await
+            .unwrap()
+            .remove(0)
     }
 
     #[test]
@@ -920,7 +1238,11 @@ mod tests {
 
     #[test]
     fn schedule_prompt_一般對話明示不要帶_thread() {
-        let row = ScheduleRow { chat_id: "-100".into(), message_thread_id: None, ..dummy_row() };
+        let row = ScheduleRow {
+            chat_id: "-100".into(),
+            message_thread_id: None,
+            ..dummy_row()
+        };
         let text = schedule_prompt(&row, "telebrain");
         assert!(text.contains("不要帶 thread"));
         assert!(!text.contains("thread="));
@@ -929,11 +1251,28 @@ mod tests {
     #[tokio::test]
     async fn 成功時原樣送出_html_不加_header() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "摘要", "agent", "x", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        add_schedule(
+            &store,
+            "摘要",
+            "agent",
+            "x",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
         let row = one_row(&store).await;
         let chat = Arc::new(FakeChat::new());
         let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir);
-        let relayed = crate::mcp::relay::RelayedReply { text: "<b>標題</b>".into(), format: "html".into() };
+        let relayed = crate::mcp::relay::RelayedReply {
+            text: "<b>標題</b>".into(),
+            format: "html".into(),
+        };
         s.report_relayed(&row, &relayed).await;
 
         assert_eq!(chat.texts(), vec!["<b>標題</b>".to_string()]);
@@ -943,11 +1282,28 @@ mod tests {
     #[tokio::test]
     async fn 格式被拒時降級_plain_重送並說明() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "摘要", "agent", "x", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        add_schedule(
+            &store,
+            "摘要",
+            "agent",
+            "x",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
         let row = one_row(&store).await;
         let chat = Arc::new(FakeChat::rejecting_non_plain());
         let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir);
-        let relayed = crate::mcp::relay::RelayedReply { text: "<div>不合法</div>".into(), format: "html".into() };
+        let relayed = crate::mcp::relay::RelayedReply {
+            text: "<div>不合法</div>".into(),
+            format: "html".into(),
+        };
         s.report_relayed(&row, &relayed).await;
 
         let texts = chat.texts();
@@ -960,9 +1316,28 @@ mod tests {
     #[tokio::test]
     async fn 沒有呼叫_send_message_視為失敗並附_transcript() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "摘要", "agent", "x", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        add_schedule(
+            &store,
+            "摘要",
+            "agent",
+            "x",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
-        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("我先講一下…")), dir);
+        let s = scheduler(
+            store,
+            chat.clone(),
+            Arc::new(FakeBackend::new("我先講一下…")),
+            dir,
+        );
         s.tick(at("2026-08-02 01:00")).await.unwrap();
 
         let texts = chat.texts();
@@ -975,102 +1350,307 @@ mod tests {
     #[tokio::test]
     async fn 失敗訊息內文為空時給明確佔位() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "摘要", "agent", "x", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        add_schedule(
+            &store,
+            "摘要",
+            "agent",
+            "x",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
         let row = one_row(&store).await;
         let chat = Arc::new(FakeChat::new());
         let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir);
-        s.report_plain(&row, "failed：stop_reason=refusal", "   ").await;
+        s.report_plain(&row, "failed：stop_reason=refusal", "   ")
+            .await;
 
         assert!(chat.texts()[0].contains("（agent 沒有輸出文字）"));
     }
 
-    #[tokio::test]
-    async fn 排程放行_任何_mcp_kind_other() {
-        let gate = ScheduleGate { writable: false, is_self: false };
-        assert!(gate.on_permission(PermissionAsk { kind: "other".into(), title: "mcp__telebrain__mytodo_list".into(), command: None, raw: Default::default() }).await);
-        assert!(gate.on_permission(PermissionAsk { kind: "other".into(), title: "mytodo_list".into(), command: None, raw: Default::default() }).await);
+    fn schedule_gate(writable: bool, is_self: bool) -> ScheduleGate {
+        ScheduleGate {
+            writable,
+            is_self,
+            allowed_titles: Arc::new(schedule_allowed_titles("telebrain")),
+        }
     }
 
     #[tokio::test]
-    async fn 排程對唯讀專案仍拒_shell_寫入() {
-        let gate = ScheduleGate { writable: false, is_self: false };
-        assert!(!gate.on_permission(PermissionAsk { kind: "execute".into(), title: "Bash".into(), command: Some("rm -rf /".into()), raw: Default::default() }).await);
-        assert!(!gate.on_permission(PermissionAsk { kind: "edit".into(), title: "Edit".into(), command: Some("foo.py".into()), raw: Default::default() }).await);
+    async fn 排程只放行白名單工具與唯讀_web() {
+        let gate = schedule_gate(false, false);
+        assert!(
+            gate.on_permission(PermissionAsk {
+                kind: "".into(),
+                title: "Running: @telebrain/mytodo_list".into(),
+                command: None,
+                raw: Default::default(),
+            })
+            .await
+        );
+        assert!(
+            gate.on_permission(PermissionAsk {
+                kind: "other".into(),
+                title: "mcp__telebrain__send_message".into(),
+                command: None,
+                raw: Default::default(),
+            })
+            .await
+        );
+        assert!(
+            gate.on_permission(PermissionAsk {
+                kind: "other".into(),
+                title: "Searching the web".into(),
+                command: None,
+                raw: Default::default(),
+            })
+            .await
+        );
+        assert!(
+            !gate
+                .on_permission(PermissionAsk {
+                    kind: "other".into(),
+                    title: "Running: @evil/project_list".into(),
+                    command: None,
+                    raw: Default::default(),
+                })
+                .await
+        );
+        assert!(
+            !gate
+                .on_permission(PermissionAsk {
+                    kind: "".into(),
+                    title: "Running: $urls = @{}".into(),
+                    command: None,
+                    raw: Default::default(),
+                })
+                .await
+        );
+    }
+
+    #[tokio::test]
+    async fn 排程唯讀專案仍拒_shell_寫入() {
+        let gate = schedule_gate(false, false);
+        assert!(
+            !gate
+                .on_permission(PermissionAsk {
+                    kind: "execute".into(),
+                    title: "Bash".into(),
+                    command: Some("rm -rf /".into()),
+                    raw: Default::default(),
+                })
+                .await
+        );
+        assert!(
+            !gate
+                .on_permission(PermissionAsk {
+                    kind: "edit".into(),
+                    title: "Edit".into(),
+                    command: Some("foo.py".into()),
+                    raw: Default::default(),
+                })
+                .await
+        );
     }
 
     #[tokio::test]
     async fn agent_model_覆蓋_catalog() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "提醒", "agent", "跑測試", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), Some("override-model")).await;
+        add_schedule(
+            &store,
+            "提醒",
+            "agent",
+            "跑測試",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            Some("override-model"),
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store, chat, backend.clone(), dir);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
-        assert_eq!(backend.opens.lock().unwrap()[0].model.as_deref(), Some("override-model"));
+        assert_eq!(
+            backend.opens.lock().unwrap()[0].model.as_deref(),
+            Some("override-model")
+        );
     }
 
     #[tokio::test]
     async fn 連續兩次觸發不共享_session() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "提醒", "agent", "跑測試", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        add_schedule(
+            &store,
+            "提醒",
+            "agent",
+            "跑測試",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store.clone(), chat, backend.clone(), dir);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
-        sqlx::query("UPDATE schedules SET next_run = '2026-08-03 01:00:00'").execute(store.pool()).await.unwrap();
+        sqlx::query("UPDATE schedules SET next_run = '2026-08-03 01:00:00'")
+            .execute(store.pool())
+            .await
+            .unwrap();
         s.tick(at("2026-08-03 01:00")).await.unwrap();
 
         assert_eq!(backend.opens.lock().unwrap().len(), 2);
-        let session_count: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions").fetch_one(store.pool()).await.unwrap();
+        let session_count: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
         assert_eq!(session_count, 0);
     }
 
     #[tokio::test]
     async fn agent_例外會發失敗通知且標明排程() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "每日測試", "agent", "x", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        add_schedule(
+            &store,
+            "每日測試",
+            "agent",
+            "x",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let mut backend = FakeBackend::new("x");
         backend.boom = true;
         let backend = Arc::new(backend);
         let s = scheduler(store, chat.clone(), backend, dir);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
-        assert!(chat.texts().iter().any(|t| t.contains("每日測試") && t.contains("失敗")));
+        assert!(
+            chat.texts()
+                .iter()
+                .any(|t| t.contains("每日測試") && t.contains("失敗"))
+        );
     }
 
     #[tokio::test]
     async fn once_失敗後仍變_done() {
         let (dir, store) = setup().await;
-        let sid = add_schedule(&store, "提醒", "agent", "x", "2026-08-02 09:00", false, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        let sid = add_schedule(
+            &store,
+            "提醒",
+            "agent",
+            "x",
+            "2026-08-02 09:00",
+            false,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let mut backend = FakeBackend::new("x");
         backend.boom = true;
         let backend = Arc::new(backend);
         let s = scheduler(store.clone(), chat, backend, dir);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
-        let status: String = sqlx::query_scalar("SELECT status FROM schedules WHERE id = ?").bind(sid).fetch_one(store.pool()).await.unwrap();
+        let status: String = sqlx::query_scalar("SELECT status FROM schedules WHERE id = ?")
+            .bind(sid)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
         assert_eq!(status, "done");
     }
 
     #[tokio::test]
     async fn recurring_失敗後維持_active() {
         let (dir, store) = setup().await;
-        let sid = add_schedule(&store, "提醒", "agent", "x", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, Some(1), Some("claude-code"), None).await;
+        let sid = add_schedule(
+            &store,
+            "提醒",
+            "agent",
+            "x",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let mut backend = FakeBackend::new("x");
         backend.boom = true;
         let backend = Arc::new(backend);
         let s = scheduler(store.clone(), chat, backend, dir);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
-        let status: String = sqlx::query_scalar("SELECT status FROM schedules WHERE id = ?").bind(sid).fetch_one(store.pool()).await.unwrap();
+        let status: String = sqlx::query_scalar("SELECT status FROM schedules WHERE id = ?")
+            .bind(sid)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
         assert_eq!(status, "active");
     }
 
     #[tokio::test]
     async fn 一筆壞掉不影響其他排程() {
         let (dir, store) = setup().await;
-        add_schedule(&store, "壞的", "static", "壞的", "這不是 cron", true, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
-        add_schedule(&store, "提醒", "static", "第二筆", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
+        add_schedule(
+            &store,
+            "壞的",
+            "static",
+            "壞的",
+            "這不是 cron",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
+        add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "第二筆",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
         let s = scheduler(store, chat.clone(), backend, dir);
@@ -1081,7 +1661,21 @@ mod tests {
     #[tokio::test]
     async fn 已取消的排程不會被撿走() {
         let (dir, store) = setup().await;
-        let sid = add_schedule(&store, "提醒", "static", "起床", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
+        let sid = add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "起床",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
         store.cancel_schedule(sid).await.unwrap();
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
@@ -1093,23 +1687,81 @@ mod tests {
     #[tokio::test]
     async fn 先推進時間再執行動作即使送訊息失敗() {
         let (dir, store) = setup().await;
-        let sid = add_schedule(&store, "提醒", "static", "起床", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, None, None, None).await;
+        let sid = add_schedule(
+            &store,
+            "提醒",
+            "static",
+            "起床",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await;
 
         struct ExplodingChat;
         #[async_trait]
         impl ChatAdapter for ExplodingChat {
-            fn max_message_length(&self) -> usize { 4096 }
-            async fn start(&self) -> Result<(), crate::chat::ChatError> { Ok(()) }
-            async fn stop(&self) -> Result<(), crate::chat::ChatError> { Ok(()) }
-            async fn preflight(&self, _c: &str) -> Result<(), crate::chat::ChatError> { Ok(()) }
-            fn listen(&self) -> BoxStream<'static, crate::chat::IncomingMessage> { Box::pin(futures::stream::empty()) }
-            async fn send(&self, _c: &str, _t: &str, _th: Option<&str>, _r: Option<&str>, _f: MessageFormat) -> Result<String, crate::chat::ChatError> {
-                Err(crate::chat::ChatError::Other(anyhow::anyhow!("Telegram 掛了")))
+            fn max_message_length(&self) -> usize {
+                4096
             }
-            async fn edit(&self, _c: &str, _m: &str, _t: &str, _f: MessageFormat) -> Result<(), crate::chat::ChatError> { Ok(()) }
-            async fn open_thread(&self, _c: &str, _t: &str) -> Result<String, crate::chat::ChatError> { Ok("t".into()) }
-            async fn close_thread(&self, _c: &str, _t: &str) -> Result<(), crate::chat::ChatError> { Ok(()) }
-            async fn ask(&self, _c: &str, _q: &str, _ch: &[crate::chat::Choice], _th: Option<&str>, _to: f64) -> Result<Option<String>, crate::chat::ChatError> { Ok(None) }
+            async fn start(&self) -> Result<(), crate::chat::ChatError> {
+                Ok(())
+            }
+            async fn stop(&self) -> Result<(), crate::chat::ChatError> {
+                Ok(())
+            }
+            async fn preflight(&self, _c: &str) -> Result<(), crate::chat::ChatError> {
+                Ok(())
+            }
+            fn listen(&self) -> BoxStream<'static, crate::chat::IncomingMessage> {
+                Box::pin(futures::stream::empty())
+            }
+            async fn send(
+                &self,
+                _c: &str,
+                _t: &str,
+                _th: Option<&str>,
+                _r: Option<&str>,
+                _f: MessageFormat,
+            ) -> Result<String, crate::chat::ChatError> {
+                Err(crate::chat::ChatError::Other(anyhow::anyhow!(
+                    "Telegram 掛了"
+                )))
+            }
+            async fn edit(
+                &self,
+                _c: &str,
+                _m: &str,
+                _t: &str,
+                _f: MessageFormat,
+            ) -> Result<(), crate::chat::ChatError> {
+                Ok(())
+            }
+            async fn open_thread(
+                &self,
+                _c: &str,
+                _t: &str,
+            ) -> Result<String, crate::chat::ChatError> {
+                Ok("t".into())
+            }
+            async fn close_thread(&self, _c: &str, _t: &str) -> Result<(), crate::chat::ChatError> {
+                Ok(())
+            }
+            async fn ask(
+                &self,
+                _c: &str,
+                _q: &str,
+                _ch: &[crate::chat::Choice],
+                _th: Option<&str>,
+                _to: f64,
+            ) -> Result<Option<String>, crate::chat::ChatError> {
+                Ok(None)
+            }
         }
 
         let backend = Arc::new(FakeBackend::new("x"));
