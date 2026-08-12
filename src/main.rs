@@ -855,8 +855,25 @@ async fn supervise(
                 }
             }
             Err(err) => {
+                // run() 前段（MCP 就緒探測、chat.start/preflight、brain.start、
+                // hello 訊息）任何一步失敗都代表這份設定實際跑不起來（例如
+                // token 無效、group_id 沒把 bot 拉進群），跟 App::build 失敗
+                // 同樣視為設定問題，回設定模式讓使用者修，而不是直接關閉整個
+                // process。main loop 本身只回 Ok 分支，不會走到這裡。
                 app.shutdown().await;
-                return Err(err);
+                let entered = run_setup_mode(
+                    &config_path,
+                    &apply_tx,
+                    &mut apply_rx,
+                    &mut shutdown_signal,
+                    on_setup_mode,
+                    format!("{err:?}"),
+                )
+                .await?;
+                if !entered {
+                    return Ok(());
+                }
+                continue;
             }
         }
     }
