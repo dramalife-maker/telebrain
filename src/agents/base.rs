@@ -98,10 +98,7 @@ pub trait AgentSession: Send + Sync {
 
 #[async_trait]
 pub trait AgentBackend: Send + Sync {
-    async fn open_session(
-        &self,
-        opts: OpenSessionOptions,
-    ) -> AgentResult<Box<dyn AgentSession>>;
+    async fn open_session(&self, opts: OpenSessionOptions) -> AgentResult<Box<dyn AgentSession>>;
 
     /// 接回一條先前的 session。
     ///

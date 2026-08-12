@@ -14,7 +14,9 @@ pub fn get_profile(name: &str) -> anyhow::Result<Arc<dyn AgentProfile>> {
         "kiro" => Ok(Arc::new(kiro::KiroProfile)),
         "codex" => Ok(Arc::new(codex::CodexProfile)),
         other => {
-            anyhow::bail!("未知的 agent profile {other:?}；可用的有 claude-code, cursor, kiro, codex")
+            anyhow::bail!(
+                "未知的 agent profile {other:?}；可用的有 claude-code, cursor, kiro, codex"
+            )
         }
     }
 }

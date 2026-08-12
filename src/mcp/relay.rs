@@ -21,7 +21,11 @@ pub struct RelayedReply {
 /// 空字串、字面 'None'/'null'、Forum General 的 '1' 皆視為一般對話（`None`）。
 pub fn normalize_thread_id(thread_id: Option<&str>) -> Option<String> {
     let text = thread_id?.trim();
-    if text.is_empty() || text.eq_ignore_ascii_case("none") || text.eq_ignore_ascii_case("null") || text == "1" {
+    if text.is_empty()
+        || text.eq_ignore_ascii_case("none")
+        || text.eq_ignore_ascii_case("null")
+        || text == "1"
+    {
         None
     } else {
         Some(text.to_string())
@@ -42,7 +46,10 @@ impl ReplyRelay {
     }
 
     pub fn with_capacity(max: usize) -> Self {
-        Self { max, entries: Mutex::new(VecDeque::new()) }
+        Self {
+            max,
+            entries: Mutex::new(VecDeque::new()),
+        }
     }
 
     pub fn put(&self, chat_id: &str, thread_id: Option<&str>, text: &str, format: &str) {
@@ -52,7 +59,13 @@ impl ReplyRelay {
         if entries.len() >= self.max {
             entries.pop_front();
         }
-        entries.push_back((key, RelayedReply { text: text.to_string(), format: format.to_string() }));
+        entries.push_back((
+            key,
+            RelayedReply {
+                text: text.to_string(),
+                format: format.to_string(),
+            },
+        ));
     }
 
     /// 先對精確 (chat_id, thread_id)；沒命中則取同 chat 最新一筆。
@@ -95,13 +108,23 @@ pub async fn fetch_relayed_reply(
     chat_id: &str,
     thread_id: Option<&str>,
 ) -> anyhow::Result<Option<RelayedReply>> {
-    let mut url = format!("{}{}?chat_id={}", base_url.trim_end_matches('/'), RELAY_PATH, urlencoding::encode(chat_id));
+    let mut url = format!(
+        "{}{}?chat_id={}",
+        base_url.trim_end_matches('/'),
+        RELAY_PATH,
+        urlencoding::encode(chat_id)
+    );
     if let Some(tid) = thread_id {
         url.push_str("&thread_id=");
         url.push_str(&urlencoding::encode(tid));
     }
     let client = reqwest::Client::new();
-    let resp = client.get(&url).bearer_auth(token).timeout(std::time::Duration::from_secs(5)).send().await?;
+    let resp = client
+        .get(&url)
+        .bearer_auth(token)
+        .timeout(std::time::Duration::from_secs(5))
+        .send()
+        .await?;
     if resp.status() == reqwest::StatusCode::NOT_FOUND {
         return Ok(None);
     }
@@ -112,7 +135,10 @@ pub async fn fetch_relayed_reply(
         format: String,
     }
     let payload: Payload = resp.json().await?;
-    Ok(Some(RelayedReply { text: payload.text, format: payload.format }))
+    Ok(Some(RelayedReply {
+        text: payload.text,
+        format: payload.format,
+    }))
 }
 
 #[cfg(test)]

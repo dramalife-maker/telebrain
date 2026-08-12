@@ -7,18 +7,20 @@
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ServerCapabilities, ServerInfo};
-use rmcp::{tool, tool_handler, tool_router, ServerHandler};
+use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::db::userdata::{MemoryAddError, ScheduleUpdate, UserDataStore, MEMORY_MAX_CHARS, MEMORY_MAX_COUNT};
+use crate::db::userdata::{
+    MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, ScheduleUpdate, UserDataStore,
+};
 use crate::projects::resolve_path;
 use crate::scheduler::Scheduler;
-use crate::schedules::{next_after, BadSchedule};
+use crate::schedules::{BadSchedule, next_after};
 use crate::sessions::SessionRegistry;
 
-use super::relay::{ReplyRelay, ALLOWED_FORMATS};
+use super::relay::{ALLOWED_FORMATS, ReplyRelay};
 
 pub const MCP_SERVER_NAME: &str = "telebrain";
 
@@ -249,7 +251,9 @@ impl Tools {
     }
 
     /// 送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。
-    #[tool(description = "送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。")]
+    #[tool(
+        description = "送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。"
+    )]
     async fn send_message(&self, Parameters(req): Parameters<SendMessageRequest>) -> String {
         let chat_id = req.chat_id.trim();
         if chat_id.is_empty() {
@@ -259,17 +263,24 @@ impl Tools {
         if !ALLOWED_FORMATS.contains(&format) {
             return format!("錯誤：format 只能是 {ALLOWED_FORMATS:?}，收到 {format:?}。");
         }
-        self.relay.put(chat_id, req.thread_id.as_deref(), &req.text, format);
+        self.relay
+            .put(chat_id, req.thread_id.as_deref(), &req.text, format);
         "已排入回覆。".to_string()
     }
 
-    #[tool(description = "新增一件待辦。只是記下來，不會自動提醒。要在特定時間收到通知或觸發工作，另外用 schedule_add。")]
+    #[tool(
+        description = "新增一件待辦。只是記下來，不會自動提醒。要在特定時間收到通知或觸發工作，另外用 schedule_add。"
+    )]
     async fn mytodo_add(&self, Parameters(req): Parameters<MytodoAddRequest>) -> String {
         let content = req.content.trim();
         if content.is_empty() {
             return "錯誤：待辦內容不能是空的。".to_string();
         }
-        match self.store.add_todo(content, req.due_at.as_deref().filter(|s| !s.is_empty())).await {
+        match self
+            .store
+            .add_todo(content, req.due_at.as_deref().filter(|s| !s.is_empty()))
+            .await
+        {
             Ok(id) => format!("已新增待辦 #{id}：{content}"),
             Err(err) => format!("錯誤：{err}"),
         }
@@ -287,7 +298,11 @@ impl Tools {
             Ok(rows) => rows
                 .iter()
                 .map(|r| {
-                    let due = r.due_at.as_deref().map(|d| format!(" (期限 {d})")).unwrap_or_default();
+                    let due = r
+                        .due_at
+                        .as_deref()
+                        .map(|d| format!(" (期限 {d})"))
+                        .unwrap_or_default();
                     format!("#{} [{}] {}{due}", r.id, r.status, r.content)
                 })
                 .collect::<Vec<_>>()
@@ -306,7 +321,9 @@ impl Tools {
         self.set_todo(req.todo_id, "cancelled", "取消").await
     }
 
-    #[tool(description = "建立一個排程。排程觸發時沒有人在線上可以回答權限徵詢，需要人決定的動作會直接被拒絕。要做有風險的事就當場派工。")]
+    #[tool(
+        description = "建立一個排程。排程觸發時沒有人在線上可以回答權限徵詢，需要人決定的動作會直接被拒絕。要做有風險的事就當場派工。"
+    )]
     async fn schedule_add(&self, Parameters(req): Parameters<ScheduleAddRequest>) -> String {
         let title = req.title.trim();
         let prompt = req.prompt.trim();
@@ -333,7 +350,8 @@ impl Tools {
 
         let (agent_type, agent_model, project_id) = if req.kind == "static" {
             if req.agent_type.is_some() || req.agent_model.is_some() || req.project.is_some() {
-                return "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。".to_string();
+                return "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。"
+                    .to_string();
             }
             (None, None, None)
         } else {
@@ -350,7 +368,11 @@ impl Tools {
                     Err(msg) => return msg,
                 },
             };
-            (Some(agent_type.to_string()), req.agent_model.clone(), project_id)
+            (
+                Some(agent_type.to_string()),
+                req.agent_model.clone(),
+                project_id,
+            )
         };
 
         let first = match next_after(req.is_recurring, cron, &self.timezone, chrono::Utc::now()) {
@@ -392,7 +414,11 @@ impl Tools {
     async fn schedule_list(&self) -> String {
         match self.store.list_schedules(50).await {
             Ok(rows) if rows.is_empty() => "目前沒有排程。".to_string(),
-            Ok(rows) => rows.iter().map(|r| schedule_line(r, true)).collect::<Vec<_>>().join("\n"),
+            Ok(rows) => rows
+                .iter()
+                .map(|r| schedule_line(r, true))
+                .collect::<Vec<_>>()
+                .join("\n"),
             Err(err) => format!("錯誤：{err}"),
         }
     }
@@ -406,7 +432,9 @@ impl Tools {
         }
     }
 
-    #[tool(description = "修改一個既有排程。只有帶值的參數會被改動，省略的維持原樣。改完會回報完整的排程內容。")]
+    #[tool(
+        description = "修改一個既有排程。只有帶值的參數會被改動，省略的維持原樣。改完會回報完整的排程內容。"
+    )]
     async fn schedule_edit(&self, Parameters(req): Parameters<ScheduleEditRequest>) -> String {
         let row = match self.store.get_schedule(req.schedule_id).await {
             Ok(Some(row)) => row,
@@ -414,7 +442,10 @@ impl Tools {
             Err(err) => return format!("錯誤：{err}"),
         };
         if row.status != "active" {
-            return format!("錯誤：排程 #{} 已經是 {}，不能編輯。", req.schedule_id, row.status);
+            return format!(
+                "錯誤：排程 #{} 已經是 {}，不能編輯。",
+                req.schedule_id, row.status
+            );
         }
 
         let mut update = ScheduleUpdate::default();
@@ -447,7 +478,11 @@ impl Tools {
             update.chat_id = Some(chat_id.to_string());
         }
         if let Some(mtid) = &req.message_thread_id {
-            update.message_thread_id = Some(if mtid.is_empty() { None } else { Some(mtid.clone()) });
+            update.message_thread_id = Some(if mtid.is_empty() {
+                None
+            } else {
+                Some(mtid.clone())
+            });
         }
 
         let eff_kind = req.kind.clone().unwrap_or_else(|| row.kind.clone());
@@ -460,7 +495,8 @@ impl Tools {
                 || req.agent_model.as_deref().is_some_and(|s| !s.is_empty())
                 || req.project.as_deref().is_some_and(|s| !s.is_empty());
             if has_agent_bits {
-                return "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。".to_string();
+                return "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。"
+                    .to_string();
             }
             if req.kind.is_some() {
                 update.kind = req.kind.clone();
@@ -480,7 +516,11 @@ impl Tools {
                 update.agent_type = Some(Some(agent_type.clone()));
             }
             if let Some(agent_model) = &req.agent_model {
-                update.agent_model = Some(if agent_model.is_empty() { None } else { Some(agent_model.clone()) });
+                update.agent_model = Some(if agent_model.is_empty() {
+                    None
+                } else {
+                    Some(agent_model.clone())
+                });
             }
             if let Some(project) = &req.project {
                 if project.is_empty() {
@@ -504,7 +544,12 @@ impl Tools {
             if eff_cron.is_empty() {
                 return "錯誤：cron 不能是空的。".to_string();
             }
-            let next = match next_after(eff_is_recurring, &eff_cron, &self.timezone, chrono::Utc::now()) {
+            let next = match next_after(
+                eff_is_recurring,
+                &eff_cron,
+                &self.timezone,
+                chrono::Utc::now(),
+            ) {
                 Ok(v) => v,
                 Err(BadSchedule(msg)) => return format!("錯誤：{msg}"),
             };
@@ -519,7 +564,11 @@ impl Tools {
         match self.store.update_schedule(req.schedule_id, &update).await {
             Ok(false) => "沒有帶任何要改的欄位。".to_string(),
             Ok(true) => match self.store.get_schedule(req.schedule_id).await {
-                Ok(Some(updated)) => format!("排程 #{} 已更新。\n{}", req.schedule_id, schedule_line(&updated, false)),
+                Ok(Some(updated)) => format!(
+                    "排程 #{} 已更新。\n{}",
+                    req.schedule_id,
+                    schedule_line(&updated, false)
+                ),
                 _ => format!("排程 #{} 已更新。", req.schedule_id),
             },
             Err(err) => format!("錯誤：{err}"),
@@ -535,7 +584,9 @@ impl Tools {
         }
     }
 
-    #[tool(description = "強制現在執行一次指定排程。不改 next_run／status（多跑一次，不是提前兌現到期）。只對 active 排程有效。")]
+    #[tool(
+        description = "強制現在執行一次指定排程。不改 next_run／status（多跑一次，不是提前兌現到期）。只對 active 排程有效。"
+    )]
     async fn schedule_execute(&self, Parameters(req): Parameters<ScheduleIdRequest>) -> String {
         let Some(scheduler) = &self.scheduler else {
             return "錯誤：排程執行器未就緒。".to_string();
@@ -546,7 +597,9 @@ impl Tools {
         }
     }
 
-    #[tool(description = "新增一筆長期記憶（偏好、約束、約定），綁定呼叫當下的 chat/thread。不要用來記錄普通聊天內容；使用者要刪除時用 memory_remove。全域記憶只能由使用者用 /remember add --global 寫入。")]
+    #[tool(
+        description = "新增一筆長期記憶（偏好、約束、約定），綁定呼叫當下的 chat/thread。不要用來記錄普通聊天內容；使用者要刪除時用 memory_remove。全域記憶只能由使用者用 /remember add --global 寫入。"
+    )]
     async fn memory_add(&self, Parameters(req): Parameters<MemoryAddRequest>) -> String {
         let chat_id = req.chat_id.trim();
         if chat_id.is_empty() {
@@ -599,7 +652,9 @@ impl Tools {
         }
     }
 
-    #[tool(description = "刪除一筆長期記憶；只能刪呼叫當下 chat/thread 自己的列，不能刪全域或其他 thread。")]
+    #[tool(
+        description = "刪除一筆長期記憶；只能刪呼叫當下 chat/thread 自己的列，不能刪全域或其他 thread。"
+    )]
     async fn memory_remove(&self, Parameters(req): Parameters<MemoryRemoveRequest>) -> String {
         let chat_id = req.chat_id.trim();
         if chat_id.is_empty() {
@@ -653,17 +708,22 @@ impl Tools {
         }
     }
 
-    #[tool(description = "列出可以派工的專案。只有列在這裡的專案 agent 碰得到。要加新專案用 project_propose。")]
+    #[tool(
+        description = "列出可以派工的專案。只有列在這裡的專案 agent 碰得到。要加新專案用 project_propose。"
+    )]
     async fn project_list(&self) -> String {
         match self.store.list_projects().await {
             Ok(rows) if rows.is_empty() => {
-                "還沒有註冊任何專案，所以現在沒辦法派工。可以用 project_propose 提議一個。".to_string()
+                "還沒有註冊任何專案，所以現在沒辦法派工。可以用 project_propose 提議一個。"
+                    .to_string()
             }
             Ok(rows) => rows
                 .iter()
                 .map(|r| {
                     let mode = if r.writable { "可寫" } else { "唯讀" };
-                    format!("{} [{mode}] {}", r.name, r.description).trim_end().to_string()
+                    format!("{} [{mode}] {}", r.name, r.description)
+                        .trim_end()
+                        .to_string()
                 })
                 .collect::<Vec<_>>()
                 .join("\n"),
@@ -671,7 +731,9 @@ impl Tools {
         }
     }
 
-    #[tool(description = "提議註冊一個新專案，等使用者在聊天軟體上按確認。只能註冊成唯讀；不會直接生效。")]
+    #[tool(
+        description = "提議註冊一個新專案，等使用者在聊天軟體上按確認。只能註冊成唯讀；不會直接生效。"
+    )]
     async fn project_propose(&self, Parameters(req): Parameters<ProjectProposeRequest>) -> String {
         let name = req.name.trim();
         if name.is_empty() {
@@ -699,8 +761,14 @@ impl Tools {
         };
 
         let description = req.description.as_deref().unwrap_or("");
-        match self.store.add_proposal(name, &resolved, description, reason).await {
-            Ok(id) => format!("已送出提議 #{id}：{name} → {resolved}（唯讀）。使用者確認之前不能派工到這個專案。"),
+        match self
+            .store
+            .add_proposal(name, &resolved, description, reason)
+            .await
+        {
+            Ok(id) => format!(
+                "已送出提議 #{id}：{name} → {resolved}（唯讀）。使用者確認之前不能派工到這個專案。"
+            ),
             Err(err) => format!("錯誤：{err}"),
         }
     }
@@ -725,10 +793,22 @@ impl Tools {
         match self.store.find_project(name).await {
             Ok(Some(row)) => Ok(row),
             Ok(None) => {
-                let available: Vec<String> =
-                    self.store.list_projects().await.unwrap_or_default().into_iter().map(|r| r.name).collect();
-                let shown = if available.is_empty() { "（一個都沒有）".to_string() } else { format!("{available:?}") };
-                Err(format!("錯誤：沒有註冊過的專案叫 {name:?}。有的是：{shown}"))
+                let available: Vec<String> = self
+                    .store
+                    .list_projects()
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|r| r.name)
+                    .collect();
+                let shown = if available.is_empty() {
+                    "（一個都沒有）".to_string()
+                } else {
+                    format!("{available:?}")
+                };
+                Err(format!(
+                    "錯誤：沒有註冊過的專案叫 {name:?}。有的是：{shown}"
+                ))
             }
             Err(err) => Err(format!("錯誤：{err}")),
         }
@@ -738,7 +818,10 @@ impl Tools {
         match agent {
             None => None,
             Some(a) if self.agents.iter().any(|x| x == a) => None,
-            Some(a) => Some(format!("錯誤：沒有 {a:?} 這個 agent。可用的是：{:?}", self.agents)),
+            Some(a) => Some(format!(
+                "錯誤：沒有 {a:?} 這個 agent。可用的是：{:?}",
+                self.agents
+            )),
         }
     }
 }
@@ -753,7 +836,11 @@ impl ServerHandler for Tools {
 const SCHEDULE_PROMPT_LIST_LIMIT: usize = 60;
 
 fn schedule_line(row: &crate::db::store::ScheduleRow, truncate: bool) -> String {
-    let state = if row.status == "active" { String::new() } else { format!(" [{}]", row.status) };
+    let state = if row.status == "active" {
+        String::new()
+    } else {
+        format!(" [{}]", row.status)
+    };
     let next = row.next_run.as_deref().unwrap_or("未排定");
     let recur = if row.is_recurring { "cron" } else { "once" };
     let mut dest = format!("chat={}", row.chat_id);
@@ -774,7 +861,11 @@ fn schedule_line(row: &crate::db::store::ScheduleRow, truncate: bool) -> String 
     }
     let mut prompt = row.prompt.clone();
     if truncate && prompt.chars().count() > SCHEDULE_PROMPT_LIST_LIMIT {
-        prompt = prompt.chars().take(SCHEDULE_PROMPT_LIST_LIMIT).collect::<String>() + "…";
+        prompt = prompt
+            .chars()
+            .take(SCHEDULE_PROMPT_LIST_LIMIT)
+            .collect::<String>()
+            + "…";
     }
     format!(
         "#{}{state} [{}] {} {} ({recur}:{}) → 下次 {next} UTC · {dest}{agent_bits} · prompt={prompt}",
@@ -788,7 +879,8 @@ mod tests {
     use crate::db::store::Store;
 
     async fn tools() -> Tools {
-        let dir = std::env::temp_dir().join(format!("telebrain-tools-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-tools-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::connect(dir.join("t.db")).await.unwrap();
         let pool = store.pool().clone();
@@ -821,7 +913,9 @@ mod tests {
 
     #[tokio::test]
     async fn schedule_execute_active_成功且不改狀態() {
-        use crate::agents::base::{AgentBackend, AgentResult, AgentSession, Finished, OpenSessionOptions};
+        use crate::agents::base::{
+            AgentBackend, AgentResult, AgentSession, Finished, OpenSessionOptions,
+        };
         use crate::chat::{ChatAdapter, ChatError, IncomingMessage, MessageFormat};
         use crate::config::{AgentConfig, AgentProfileName, SchedulerConfig};
         use crate::scheduler::{Scheduler, SchedulerOptions};
@@ -841,9 +935,7 @@ mod tests {
             }
             async fn prompt(&self, _: &str) -> AgentResult<Finished> {
                 self.sink
-                    .on_event(crate::agents::base::AgentEvent::TextChunk {
-                        text: "ok".into(),
-                    })
+                    .on_event(crate::agents::base::AgentEvent::TextChunk { text: "ok".into() })
                     .await;
                 Ok(Finished {
                     stop_reason: "end_turn".into(),
@@ -862,7 +954,10 @@ mod tests {
         }
         #[async_trait]
         impl AgentBackend for FakeBackend {
-            async fn open_session(&self, opts: OpenSessionOptions) -> AgentResult<Box<dyn AgentSession>> {
+            async fn open_session(
+                &self,
+                opts: OpenSessionOptions,
+            ) -> AgentResult<Box<dyn AgentSession>> {
                 let n = self.n.fetch_add(1, Ordering::SeqCst) + 1;
                 Ok(Box::new(FakeSession {
                     id: format!("s{n}"),
@@ -906,7 +1001,13 @@ mod tests {
             ) -> Result<String, ChatError> {
                 Ok("1".into())
             }
-            async fn edit(&self, _: &str, _: &str, _: &str, _: MessageFormat) -> Result<(), ChatError> {
+            async fn edit(
+                &self,
+                _: &str,
+                _: &str,
+                _: &str,
+                _: MessageFormat,
+            ) -> Result<(), ChatError> {
                 Ok(())
             }
             async fn open_thread(&self, _: &str, _: &str) -> Result<String, ChatError> {
@@ -927,7 +1028,8 @@ mod tests {
             }
         }
 
-        let dir = std::env::temp_dir().join(format!("telebrain-tools-exec-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-tools-exec-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
         let sid: i64 = sqlx::query_scalar(
@@ -942,7 +1044,9 @@ mod tests {
         let mut backends = HashMap::new();
         backends.insert(
             "claude-code".to_string(),
-            Arc::new(FakeBackend { n: AtomicUsize::new(0) }) as Arc<dyn AgentBackend>,
+            Arc::new(FakeBackend {
+                n: AtomicUsize::new(0),
+            }) as Arc<dyn AgentBackend>,
         );
         let mut agents = HashMap::new();
         agents.insert(
@@ -1045,11 +1149,7 @@ mod tests {
     #[tokio::test]
     async fn memory_remove_不能刪全域或其他_thread() {
         let t = tools().await;
-        let g = t
-            .store
-            .add_memory("全域", None, None)
-            .await
-            .unwrap();
+        let g = t.store.add_memory("全域", None, None).await.unwrap();
         let other = t
             .store
             .add_memory("其他", Some("c1"), Some("t2"))
@@ -1072,7 +1172,14 @@ mod tests {
             }))
             .await;
         assert!(bad_g.contains("找不到"), "{bad_g}");
-        assert!(t.store.list_memories(None, None).await.unwrap().iter().any(|r| r.id == g));
+        assert!(
+            t.store
+                .list_memories(None, None)
+                .await
+                .unwrap()
+                .iter()
+                .any(|r| r.id == g)
+        );
 
         let bad_o = t
             .memory_remove(Parameters(MemoryRemoveRequest {
@@ -1124,15 +1231,28 @@ mod tests {
     #[tokio::test]
     async fn mytodo_add_list_complete_流程() {
         let t = tools().await;
-        let added = t.mytodo_add(Parameters(MytodoAddRequest { content: "買菜".into(), due_at: None })).await;
+        let added = t
+            .mytodo_add(Parameters(MytodoAddRequest {
+                content: "買菜".into(),
+                due_at: None,
+            }))
+            .await;
         assert!(added.contains("已新增待辦"));
-        let listed = t.mytodo_list(Parameters(MytodoListRequest { status: None })).await;
+        let listed = t
+            .mytodo_list(Parameters(MytodoListRequest { status: None }))
+            .await;
         assert!(listed.contains("買菜"));
-        let completed = t.mytodo_complete(Parameters(MytodoIdRequest { todo_id: 1 })).await;
+        let completed = t
+            .mytodo_complete(Parameters(MytodoIdRequest { todo_id: 1 }))
+            .await;
         assert!(completed.contains("已完成"));
-        let again = t.mytodo_complete(Parameters(MytodoIdRequest { todo_id: 1 })).await;
+        let again = t
+            .mytodo_complete(Parameters(MytodoIdRequest { todo_id: 1 }))
+            .await;
         assert!(again.contains("沒有改動"));
-        let missing = t.mytodo_complete(Parameters(MytodoIdRequest { todo_id: 999 })).await;
+        let missing = t
+            .mytodo_complete(Parameters(MytodoIdRequest { todo_id: 999 }))
+            .await;
         assert!(missing.contains("找不到"));
     }
 
@@ -1159,7 +1279,9 @@ mod tests {
         let listed = t.schedule_list().await;
         assert!(listed.contains("提醒"));
 
-        let got = t.schedule_get(Parameters(ScheduleIdRequest { schedule_id: 1 })).await;
+        let got = t
+            .schedule_get(Parameters(ScheduleIdRequest { schedule_id: 1 }))
+            .await;
         assert!(got.contains("起床"));
 
         let edited = t
@@ -1180,9 +1302,13 @@ mod tests {
             .await;
         assert!(edited.contains("新標題"));
 
-        let removed = t.schedule_remove(Parameters(ScheduleIdRequest { schedule_id: 1 })).await;
+        let removed = t
+            .schedule_remove(Parameters(ScheduleIdRequest { schedule_id: 1 }))
+            .await;
         assert!(removed.contains("已取消"));
-        let removed_again = t.schedule_remove(Parameters(ScheduleIdRequest { schedule_id: 1 })).await;
+        let removed_again = t
+            .schedule_remove(Parameters(ScheduleIdRequest { schedule_id: 1 }))
+            .await;
         assert!(removed_again.contains("錯誤"));
     }
 
@@ -1266,6 +1392,9 @@ mod tests {
 
     #[test]
     fn qualified_name_格式() {
-        assert_eq!(qualified_name("send_message"), "mcp__telebrain__send_message");
+        assert_eq!(
+            qualified_name("send_message"),
+            "mcp__telebrain__send_message"
+        );
     }
 }

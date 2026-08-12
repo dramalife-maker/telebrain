@@ -32,7 +32,11 @@ pub fn next_after(
 
     if !is_recurring {
         let when = parse_once(cron, &tz)?;
-        return Ok(if when > base { Some(to_utc_text(when)) } else { None });
+        return Ok(if when > base {
+            Some(to_utc_text(when))
+        } else {
+            None
+        });
     }
 
     let parsed = Cron::from_str(cron)
@@ -96,7 +100,13 @@ mod tests {
     fn once_未來的時間換算成_utc() {
         // Asia/Taipei UTC+8：本地 09:00 → UTC 01:00。
         assert_eq!(
-            next_after(false, "2026-08-03 09:00", "Asia/Taipei", at("2026-08-01 00:00")).unwrap(),
+            next_after(
+                false,
+                "2026-08-03 09:00",
+                "Asia/Taipei",
+                at("2026-08-01 00:00")
+            )
+            .unwrap(),
             Some("2026-08-03 01:00:00".to_string())
         );
     }
@@ -104,7 +114,13 @@ mod tests {
     #[test]
     fn once_已經過去的回_none() {
         assert_eq!(
-            next_after(false, "2026-08-01 09:00", "Asia/Taipei", at("2026-08-05 00:00")).unwrap(),
+            next_after(
+                false,
+                "2026-08-01 09:00",
+                "Asia/Taipei",
+                at("2026-08-05 00:00")
+            )
+            .unwrap(),
             None
         );
     }
@@ -112,7 +128,13 @@ mod tests {
     #[test]
     fn once_剛好等於參考時間回_none() {
         assert_eq!(
-            next_after(false, "2026-08-04 09:00", "Asia/Taipei", at("2026-08-04 01:00")).unwrap(),
+            next_after(
+                false,
+                "2026-08-04 09:00",
+                "Asia/Taipei",
+                at("2026-08-04 01:00")
+            )
+            .unwrap(),
             None
         );
     }

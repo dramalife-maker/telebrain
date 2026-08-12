@@ -3,7 +3,7 @@
 //! Process 被強殺時 OS 會回收具名 mutex（lock file 不會），所以不用
 //! lock file 判斷「是否已在執行」。
 
-use windows_sys::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HANDLE};
+use windows_sys::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
 use windows_sys::Win32::System::Threading::CreateMutexW;
 
 const MUTEX_NAME: &str = "Local\\telebrain-single-instance";

@@ -6,10 +6,10 @@
 //! 跑在同一個 tokio runtime 裡（見 `mcp/server.rs` 的說明），所以這裡直接共用
 //! `db/store.rs` 開好的同一個 sqlx pool，不再另外 connect 一次。
 
-use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
+use sqlx::sqlite::SqlitePool;
 
-use super::store::{schedule_from_row, ScheduleRow};
+use super::store::{ScheduleRow, schedule_from_row};
 
 /// 全域寫入時強制 thread 也為 NULL；有 chat 時保留 thread（可為 None＝該 chat 的 General）。
 fn normalize_memory_scope<'a>(
@@ -33,7 +33,11 @@ fn memory_row_from(r: sqlx::sqlite::SqliteRow) -> MemoryRow {
     }
 }
 
-fn memory_visible_to(mem: &MemoryRow, viewer_chat_id: Option<&str>, viewer_thread_id: Option<&str>) -> bool {
+fn memory_visible_to(
+    mem: &MemoryRow,
+    viewer_chat_id: Option<&str>,
+    viewer_thread_id: Option<&str>,
+) -> bool {
     if mem.is_global {
         return true;
     }
@@ -165,7 +169,12 @@ impl UserDataStore {
         };
         Ok(rows
             .into_iter()
-            .map(|r| TodoRow { id: r.get("id"), content: r.get("content"), status: r.get("status"), due_at: r.get("due_at") })
+            .map(|r| TodoRow {
+                id: r.get("id"),
+                content: r.get("content"),
+                status: r.get("status"),
+                due_at: r.get("due_at"),
+            })
             .collect())
     }
 
@@ -388,7 +397,11 @@ impl UserDataStore {
     }
 
     /// 部分更新一筆 active 排程；只有帶值的欄位會被改動。
-    pub async fn update_schedule(&self, schedule_id: i64, update: &ScheduleUpdate) -> sqlx::Result<bool> {
+    pub async fn update_schedule(
+        &self,
+        schedule_id: i64,
+        update: &ScheduleUpdate,
+    ) -> sqlx::Result<bool> {
         if update.is_empty() {
             return Ok(false);
         }
@@ -440,7 +453,9 @@ impl UserDataStore {
             set_field!("agent_model", v.clone());
         }
         let _ = first;
-        qb.push(" WHERE id = ").push_bind(schedule_id).push(" AND status = 'active'");
+        qb.push(" WHERE id = ")
+            .push_bind(schedule_id)
+            .push(" AND status = 'active'");
         let result = qb.build().execute(&self.pool).await?;
         Ok(result.rows_affected() > 0)
     }
@@ -459,10 +474,11 @@ impl UserDataStore {
 
     /// 把 status 設為 done；列不存在或已是 done 時回 false。
     pub async fn cancel_schedule(&self, schedule_id: i64) -> sqlx::Result<bool> {
-        let result = sqlx::query("UPDATE schedules SET status = 'done' WHERE id = ? AND status = 'active'")
-            .bind(schedule_id)
-            .execute(&self.pool)
-            .await?;
+        let result =
+            sqlx::query("UPDATE schedules SET status = 'done' WHERE id = ? AND status = 'active'")
+                .bind(schedule_id)
+                .execute(&self.pool)
+                .await?;
         Ok(result.rows_affected() > 0)
     }
 
@@ -501,7 +517,13 @@ impl UserDataStore {
         }))
     }
 
-    pub async fn add_proposal(&self, name: &str, path: &str, description: &str, reason: &str) -> sqlx::Result<i64> {
+    pub async fn add_proposal(
+        &self,
+        name: &str,
+        path: &str,
+        description: &str,
+        reason: &str,
+    ) -> sqlx::Result<i64> {
         sqlx::query_scalar(
             "INSERT INTO project_proposals (name, path, description, reason) VALUES (?, ?, ?, ?) RETURNING id",
         )
@@ -530,7 +552,8 @@ mod tests {
     use crate::db::store::Store;
 
     async fn temp_userdata() -> UserDataStore {
-        let dir = std::env::temp_dir().join(format!("telebrain-userdata-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-userdata-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::connect(dir.join("test.db")).await.unwrap();
         UserDataStore::new(store.pool().clone())
@@ -581,15 +604,22 @@ mod tests {
         assert_eq!(listed[0].id, id);
         assert_eq!(listed[0].content, "回覆要短");
         assert!(listed[0].is_global);
-        assert!(ud
-            .remove_memory(id, Some("c1"), Some("t1"), false)
-            .await
-            .unwrap());
-        assert!(!ud
-            .remove_memory(id, Some("c1"), Some("t1"), false)
-            .await
-            .unwrap());
-        assert!(ud.list_memories(Some("c1"), Some("t1")).await.unwrap().is_empty());
+        assert!(
+            ud.remove_memory(id, Some("c1"), Some("t1"), false)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !ud.remove_memory(id, Some("c1"), Some("t1"), false)
+                .await
+                .unwrap()
+        );
+        assert!(
+            ud.list_memories(Some("c1"), Some("t1"))
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]
@@ -612,22 +642,26 @@ mod tests {
         assert!(!listed.iter().any(|r| r.content == "t2約定"));
 
         let g_row = ud.add_memory("g2", None, None).await.unwrap();
-        assert!(ud
-            .remove_memory(g_row, Some("c1"), Some("t1"), false)
-            .await
-            .unwrap());
-        assert!(!ud
-            .remove_memory(t1, Some("c1"), Some("t2"), false)
-            .await
-            .unwrap());
-        assert!(ud
-            .remove_memory(t1, Some("c1"), Some("t1"), true)
-            .await
-            .unwrap());
-        assert!(!ud
-            .remove_memory(g, Some("c1"), Some("t1"), true)
-            .await
-            .unwrap());
+        assert!(
+            ud.remove_memory(g_row, Some("c1"), Some("t1"), false)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !ud.remove_memory(t1, Some("c1"), Some("t2"), false)
+                .await
+                .unwrap()
+        );
+        assert!(
+            ud.remove_memory(t1, Some("c1"), Some("t1"), true)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !ud.remove_memory(g, Some("c1"), Some("t1"), true)
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]
@@ -676,7 +710,20 @@ mod tests {
     async fn schedule_新增查詢與更新() {
         let ud = temp_userdata().await;
         let id = ud
-            .add_schedule("提醒", "static", "起床", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, "personal", None, None, None)
+            .add_schedule(
+                "提醒",
+                "static",
+                "起床",
+                "0 9 * * *",
+                true,
+                "2026-08-02 01:00:00",
+                "-100",
+                None,
+                "personal",
+                None,
+                None,
+                None,
+            )
             .await
             .unwrap();
         let row = ud.get_schedule(id).await.unwrap().unwrap();
@@ -693,7 +740,20 @@ mod tests {
     async fn schedule_取消後不能再更新() {
         let ud = temp_userdata().await;
         let id = ud
-            .add_schedule("提醒", "static", "起床", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, "personal", None, None, None)
+            .add_schedule(
+                "提醒",
+                "static",
+                "起床",
+                "0 9 * * *",
+                true,
+                "2026-08-02 01:00:00",
+                "-100",
+                None,
+                "personal",
+                None,
+                None,
+                None,
+            )
             .await
             .unwrap();
         assert!(ud.cancel_schedule(id).await.unwrap());
@@ -713,7 +773,20 @@ mod tests {
         .await
         .unwrap();
         let id = ud
-            .add_schedule("提醒", "agent", "跑", "0 9 * * *", true, "2026-08-02 01:00:00", "-100", None, "personal", Some(pid), Some("claude-code"), None)
+            .add_schedule(
+                "提醒",
+                "agent",
+                "跑",
+                "0 9 * * *",
+                true,
+                "2026-08-02 01:00:00",
+                "-100",
+                None,
+                "personal",
+                Some(pid),
+                Some("claude-code"),
+                None,
+            )
             .await
             .unwrap();
         let mut update = ScheduleUpdate::default();
@@ -737,7 +810,9 @@ mod tests {
         assert!(!found.writable);
 
         assert!(!ud.has_pending_proposal("newproj").await.unwrap());
-        ud.add_proposal("newproj", "/srv/newproj", "desc", "because").await.unwrap();
+        ud.add_proposal("newproj", "/srv/newproj", "desc", "because")
+            .await
+            .unwrap();
         assert!(ud.has_pending_proposal("newproj").await.unwrap());
     }
 }

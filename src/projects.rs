@@ -4,8 +4,8 @@
 //! （`project_proposals` 表）留到 M6 MCP server 實作 `project_propose`
 //! 工具時再一起加，這裡先做 `/project` 指令實際會用到的部分。
 
-use sqlx::sqlite::SqlitePool;
 use sqlx::Row;
+use sqlx::sqlite::SqlitePool;
 
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
@@ -30,7 +30,10 @@ pub fn resolve_path(path: &str) -> Result<String, ProjectError> {
         .map_err(|e| ProjectError(format!("無法解析路徑 {}：{e}", target.display())))?;
     // canonicalize 在 Windows 上會回傳 \\?\ 前綴的擴充路徑；去掉它比較好讀。
     let display = resolved.to_string_lossy().to_string();
-    Ok(display.strip_prefix(r"\\?\").unwrap_or(&display).to_string())
+    Ok(display
+        .strip_prefix(r"\\?\")
+        .unwrap_or(&display)
+        .to_string())
 }
 
 fn expand_tilde(path: &str) -> String {
@@ -81,10 +84,12 @@ pub async fn add(
 }
 
 pub async fn listing(pool: &SqlitePool) -> Result<String, ProjectError> {
-    let rows = sqlx::query("SELECT name, path, writable, enabled, description FROM projects ORDER BY name")
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ProjectError(e.to_string()))?;
+    let rows = sqlx::query(
+        "SELECT name, path, writable, enabled, description FROM projects ORDER BY name",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ProjectError(e.to_string()))?;
     if rows.is_empty() {
         return Ok("還沒有註冊任何專案。".to_string());
     }
@@ -109,7 +114,11 @@ pub async fn listing(pool: &SqlitePool) -> Result<String, ProjectError> {
     Ok(lines.join("\n"))
 }
 
-pub async fn set_writable(pool: &SqlitePool, name: &str, value: bool) -> Result<String, ProjectError> {
+pub async fn set_writable(
+    pool: &SqlitePool,
+    name: &str,
+    value: bool,
+) -> Result<String, ProjectError> {
     let result = sqlx::query("UPDATE projects SET writable = ? WHERE lower(name) = lower(?)")
         .bind(value as i64)
         .bind(name)
@@ -190,10 +199,8 @@ mod tests {
     /// 先用 `Store::connect` 套用 schema，再開第二條 pool 操作，
     /// 對應 Python 版 telebrain 主程式（`Store`）跟 `/project` 指令（獨立 connection）分開的架構。
     async fn setup() -> (std::path::PathBuf, SqlitePool) {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-projects-test-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-projects-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("test.db");
         let store = Store::connect(&db_path).await.unwrap();
@@ -228,8 +235,12 @@ mod tests {
         let (dir, pool) = setup().await;
         let target = dir.join("dup");
         std::fs::create_dir_all(&target).unwrap();
-        add(&pool, "dup", target.to_str().unwrap(), false, "").await.unwrap();
-        let err = add(&pool, "dup", target.to_str().unwrap(), false, "").await.unwrap_err();
+        add(&pool, "dup", target.to_str().unwrap(), false, "")
+            .await
+            .unwrap();
+        let err = add(&pool, "dup", target.to_str().unwrap(), false, "")
+            .await
+            .unwrap_err();
         assert!(err.0.contains("已經有一個專案叫"));
     }
 
@@ -245,7 +256,9 @@ mod tests {
         let (dir, pool) = setup().await;
         let target = dir.join("p");
         std::fs::create_dir_all(&target).unwrap();
-        add(&pool, "p", target.to_str().unwrap(), false, "").await.unwrap();
+        add(&pool, "p", target.to_str().unwrap(), false, "")
+            .await
+            .unwrap();
         let msg = set_writable(&pool, "p", true).await.unwrap();
         assert!(msg.contains("現在可寫"));
     }
@@ -255,7 +268,9 @@ mod tests {
         let (dir, pool) = setup().await;
         let target = dir.join("p");
         std::fs::create_dir_all(&target).unwrap();
-        add(&pool, "p", target.to_str().unwrap(), false, "").await.unwrap();
+        add(&pool, "p", target.to_str().unwrap(), false, "")
+            .await
+            .unwrap();
         let msg = set_system_prompt(&pool, "p", "hello").await.unwrap();
         assert!(msg.contains("已設定"));
         let msg = set_system_prompt(&pool, "p", "").await.unwrap();

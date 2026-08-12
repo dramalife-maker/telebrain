@@ -403,28 +403,3 @@ cargo test
 production db 確認 schema 相容、`mcp_smoke.rs` 起一個真的 HTTP server 打
 initialize/tools-call/relay 全流程。
 
-## 現況
-
-M0–M7 已完成：設定載入、Telegram、ACP agent backend、DB、Brain／指令集／權限、
-Scheduler、MCP server + 工具集全部跑得起來，164 個單元測試 + 上述三支手動整合驗收
-腳本都通過。**整套還沒有在真實環境從頭跑到尾過**——各個子系統分別對真的外部服務
-（agent CLI、production db、MCP HTTP client）驗證過，但還沒接上真的 Telegram bot
-完整跑一輪。第一次啟動大概還會撞到東西。
-
-已知還沒做的：
-
-- 沒有獨立的 `telebrain project ...` CLI 子指令；專案註冊只能透過跑起來的服務用
-  `/project` 完成。
-- `notion_reporter` 對應的外部 Notion MCP 整合還沒實作。
-- `project_propose` 送出的提議沒有對應的 Telegram 確認 UI／輪詢流程——工具本身能用、
-  會把提議寫進 DB，但沒有按鈕讓你「允許」。
-- 沒有跨平台編譯設定；目前只驗證過 Windows。
-- 任務**進行中**沒辦法插話，要等它跑完。
-- 一般對話在 TTL（`session_reset_after_hours`）到期或 `/reset` 關閉前，會向當前
-  session 索取一段可覆寫摘要寫入 `sessions.summary`，並在之後**新建**底層 session
-  時注入；成功 resume 則不注入。這不是逐則訊息紀錄——系統仍不會把每一則聊天落庫。
-- 長期偏好／約定可用 `/remember add [--global]|list|remove` 或 MCP `memory_add`／
-  `memory_list`／`memory_remove` 明確寫入。預設（slash 無 `--global`、以及全部 MCP
-  寫入）綁定呼叫當下的 chat/thread；`--global` 寫入跨 chat 的全域記憶。list／注入
-  只看「全域 + 目前 scope」；MCP `memory_remove` 只能刪自己 scope（不能刪全域）。
-  每 scope 最多 100 筆。仍不會自動從聊天內容抽取記憶。

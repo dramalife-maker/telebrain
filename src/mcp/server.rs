@@ -13,7 +13,7 @@
 use std::sync::Arc;
 
 use axum::extract::{Query, Request, State};
-use axum::http::{header, StatusCode};
+use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
@@ -23,7 +23,7 @@ use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, Stream
 use serde::Deserialize;
 use serde_json::json;
 
-use super::relay::{normalize_thread_id, ReplyRelay, RELAY_PATH};
+use super::relay::{RELAY_PATH, ReplyRelay, normalize_thread_id};
 use super::tools::Tools;
 
 #[derive(Clone)]
@@ -38,11 +38,17 @@ pub fn build_router(tools: Tools, relay: Arc<ReplyRelay>, token: &str) -> Router
         Arc::new(LocalSessionManager::default()),
         StreamableHttpServerConfig::default(),
     );
-    let state = AppState { token: Arc::from(token), relay };
+    let state = AppState {
+        token: Arc::from(token),
+        relay,
+    };
     Router::new()
         .route_service("/mcp", mcp_service)
         .route(RELAY_PATH, get(relay_handler))
-        .layer(middleware::from_fn_with_state(state.clone(), auth_middleware))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            auth_middleware,
+        ))
         .with_state(state)
 }
 
@@ -64,7 +70,11 @@ async fn auth_middleware(State(state): State<AppState>, req: Request, next: Next
         return (StatusCode::FORBIDDEN, "不接受帶 Origin 的請求").into_response();
     }
     let expected = format!("Bearer {}", state.token);
-    let got = req.headers().get(header::AUTHORIZATION).and_then(|v| v.to_str().ok()).unwrap_or("");
+    let got = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
     if !constant_time_eq(got.as_bytes(), expected.as_bytes()) {
         tracing::warn!(path = %req.uri().path(), "擋下沒有正確 token 的請求");
         return (StatusCode::UNAUTHORIZED, "unauthorized").into_response();
@@ -90,14 +100,25 @@ struct RelayQuery {
 }
 
 /// `GET /internal/reply-relay?chat_id=&thread_id=` → pop 一筆待送回覆。
-async fn relay_handler(State(state): State<AppState>, Query(params): Query<RelayQuery>) -> Response {
+async fn relay_handler(
+    State(state): State<AppState>,
+    Query(params): Query<RelayQuery>,
+) -> Response {
     let Some(chat_id) = params.chat_id.filter(|s| !s.is_empty()) else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "chat_id_required"}))).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "chat_id_required"})),
+        )
+            .into_response();
     };
     let thread_id = normalize_thread_id(params.thread_id.as_deref());
     match state.relay.pop(&chat_id, thread_id.as_deref()) {
         Some(reply) => Json(json!({"text": reply.text, "format": reply.format})).into_response(),
-        None => (StatusCode::NOT_FOUND, Json(json!({"error": "no_pending_reply"}))).into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"error": "no_pending_reply"})),
+        )
+            .into_response(),
     }
 }
 

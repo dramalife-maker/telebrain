@@ -42,7 +42,11 @@ async fn main() -> anyhow::Result<()> {
     let client = reqwest::Client::new();
 
     println!("1) 沒帶 token → 期待 401");
-    let resp = client.post(format!("{base}/mcp")).json(&serde_json::json!({})).send().await?;
+    let resp = client
+        .post(format!("{base}/mcp"))
+        .json(&serde_json::json!({}))
+        .send()
+        .await?;
     assert_eq!(resp.status(), 401, "沒帶 token 應該被擋");
     println!("   ok: {}", resp.status());
 
@@ -109,7 +113,11 @@ async fn main() -> anyhow::Result<()> {
     assert!(text.contains("已排入回覆"), "回覆內容應該含工具的回傳文字");
 
     println!("5) 呼叫 relay endpoint pop 剛剛那筆回覆");
-    let resp = client.get(format!("{base}/internal/reply-relay?chat_id=c1")).bearer_auth(token).send().await?;
+    let resp = client
+        .get(format!("{base}/internal/reply-relay?chat_id=c1"))
+        .bearer_auth(token)
+        .send()
+        .await?;
     assert_eq!(resp.status(), 200);
     let payload: serde_json::Value = resp.json().await?;
     println!("   relay payload={payload}");

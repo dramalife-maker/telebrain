@@ -124,7 +124,10 @@ mod tests {
 
     #[test]
     fn mode_對應_collaboration_mode() {
-        assert_eq!(CodexProfile::collaboration_mode(SessionMode::Ask), "default");
+        assert_eq!(
+            CodexProfile::collaboration_mode(SessionMode::Ask),
+            "default"
+        );
         assert_eq!(CodexProfile::collaboration_mode(SessionMode::Plan), "plan");
     }
 

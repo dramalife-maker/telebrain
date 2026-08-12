@@ -38,19 +38,37 @@ mod tests {
     #[test]
     fn 無參數時_tray關閉且無路徑() {
         let result = parse(args(&[]));
-        assert_eq!(result, CliArgs { tray: false, config_path: None });
+        assert_eq!(
+            result,
+            CliArgs {
+                tray: false,
+                config_path: None
+            }
+        );
     }
 
     #[test]
     fn 僅tray_flag時_tray開啟且無路徑() {
         let result = parse(args(&["--tray"]));
-        assert_eq!(result, CliArgs { tray: true, config_path: None });
+        assert_eq!(
+            result,
+            CliArgs {
+                tray: true,
+                config_path: None
+            }
+        );
     }
 
     #[test]
     fn 僅路徑時_tray關閉且有路徑() {
         let result = parse(args(&["config.yaml"]));
-        assert_eq!(result, CliArgs { tray: false, config_path: Some(PathBuf::from("config.yaml")) });
+        assert_eq!(
+            result,
+            CliArgs {
+                tray: false,
+                config_path: Some(PathBuf::from("config.yaml"))
+            }
+        );
     }
 
     #[test]
@@ -58,7 +76,10 @@ mod tests {
         let result = parse(args(&["--tray", "my-config.yaml"]));
         assert_eq!(
             result,
-            CliArgs { tray: true, config_path: Some(PathBuf::from("my-config.yaml")) }
+            CliArgs {
+                tray: true,
+                config_path: Some(PathBuf::from("my-config.yaml"))
+            }
         );
 
         let result_reversed = parse(args(&["my-config.yaml", "--tray"]));

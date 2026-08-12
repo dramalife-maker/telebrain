@@ -22,7 +22,7 @@ use crate::agents::base::{
 use crate::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use crate::config::{AgentConfig, BrainConfig};
 use crate::db::store::{Project, SessionRecord, Store};
-use crate::permissions::{decide, Action, Context, Decision, Trigger};
+use crate::permissions::{Action, Context, Decision, Trigger, decide};
 use crate::sessions::{SessionRegistry, SessionSlot};
 
 const NO_REPLY_FALLBACK: &str = "（沒有回應）";
@@ -99,7 +99,11 @@ impl Brain {
                 for name in crate::mcp::tools::TOOL_NAMES {
                     titles.extend(crate::mcp::tools::permission_titles(&mcp.name, name));
                 }
-                (titles, Some(strip_mcp_suffix(&mcp.url)), Some(mcp.token.clone()))
+                (
+                    titles,
+                    Some(strip_mcp_suffix(&mcp.url)),
+                    Some(mcp.token.clone()),
+                )
             }
             None => (HashSet::new(), None, None),
         };
@@ -141,7 +145,10 @@ impl Brain {
         if self.registry.get(chat_id, thread_id).await.is_some() {
             return true;
         }
-        self.store.has_session(chat_id, thread_id).await.unwrap_or(false)
+        self.store
+            .has_session(chat_id, thread_id)
+            .await
+            .unwrap_or(false)
     }
 
     pub async fn is_busy(&self, chat_id: &str, thread_id: Option<&str>) -> bool {
@@ -175,7 +182,9 @@ impl Brain {
     pub async fn handle(&self, msg: &IncomingMessage) -> anyhow::Result<()> {
         let chat_id = &msg.conversation_id;
         let thread_id = msg.thread_id.as_deref();
-        let slot = self.ensure_slot(chat_id, thread_id, None, None, false).await?;
+        let slot = self
+            .ensure_slot(chat_id, thread_id, None, None, false)
+            .await?;
         let text = format!("{}{}", tag(msg), msg.text);
         self.run_prompt(&slot, chat_id, thread_id, &text).await;
         Ok(())
@@ -198,7 +207,11 @@ impl Brain {
         text: &str,
     ) {
         let _guard = slot.lock.lock().await;
-        let placeholder = match self.chat.send(chat_id, "…", thread_id, None, MessageFormat::Plain).await {
+        let placeholder = match self
+            .chat
+            .send(chat_id, "…", thread_id, None, MessageFormat::Plain)
+            .await
+        {
             Ok(id) => id,
             Err(err) => {
                 tracing::warn!(?err, "送出佔位訊息失敗");
@@ -250,7 +263,11 @@ impl Brain {
             return (None, fallback);
         }
 
-        let candidates = self.store.list_enabled_project_candidates().await.unwrap_or_default();
+        let candidates = self
+            .store
+            .list_enabled_project_candidates()
+            .await
+            .unwrap_or_default();
         let buf = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
 
         let session = self
@@ -276,7 +293,12 @@ impl Brain {
 
         let candidate_lines: Vec<String> = candidates
             .iter()
-            .map(|c| format!("- name={:?} description={:?} aliases={}", c.name, c.description, c.aliases))
+            .map(|c| {
+                format!(
+                    "- name={:?} description={:?} aliases={}",
+                    c.name, c.description, c.aliases
+                )
+            })
             .collect();
         let prompt = extraction_prompt(&candidate_lines, description);
         let result = session.prompt(&prompt).await;
@@ -341,16 +363,32 @@ impl Brain {
     }
 
     /// 設定目前 (chat_id, thread_id) 的 system prompt；非空時立刻送一輪 prompt。
-    pub async fn set_system_prompt(&self, chat_id: &str, thread_id: Option<&str>, text: &str) -> String {
-        let slot = match self.ensure_slot(chat_id, thread_id, None, None, false).await {
+    pub async fn set_system_prompt(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        text: &str,
+    ) -> String {
+        let slot = match self
+            .ensure_slot(chat_id, thread_id, None, None, false)
+            .await
+        {
             Ok(slot) => slot,
             Err(err) => {
-                tracing::error!(chat_id, ?thread_id, ?err, "設定 system prompt 時開 session 失敗");
+                tracing::error!(
+                    chat_id,
+                    ?thread_id,
+                    ?err,
+                    "設定 system prompt 時開 session 失敗"
+                );
                 return format!("設定 system prompt 失敗：{err}");
             }
         };
         let value = if text.is_empty() { None } else { Some(text) };
-        let _ = self.store.set_session_system_prompt(chat_id, thread_id, value).await;
+        let _ = self
+            .store
+            .set_session_system_prompt(chat_id, thread_id, value)
+            .await;
         if !text.is_empty() {
             let _ = slot.session.prompt(text).await;
             "system prompt 已更新。".to_string()
@@ -386,7 +424,12 @@ impl Brain {
     }
 
     /// 切換目前 session 的 agent 並強制 open 新 ACP；保留 project_id。
-    pub async fn switch_agent(&self, chat_id: &str, thread_id: Option<&str>, agent_name: &str) -> String {
+    pub async fn switch_agent(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        agent_name: &str,
+    ) -> String {
         if !self.backends.contains_key(agent_name) {
             return format!("找不到 agent {agent_name:?}。");
         }
@@ -399,13 +442,20 @@ impl Brain {
         }
         self.close_slot(chat_id, thread_id).await;
 
-        let recorded = self.store.get_session(chat_id, thread_id).await.unwrap_or(None);
+        let recorded = self
+            .store
+            .get_session(chat_id, thread_id)
+            .await
+            .unwrap_or(None);
         let project_id = recorded.as_ref().and_then(|r| r.project_id);
         let project = match project_id {
             Some(id) => self.store.get_project(id).await.unwrap_or(None),
             None => None,
         };
-        let cwd = project.as_ref().map(|p| p.path.clone()).unwrap_or_else(|| self.workdir.clone());
+        let cwd = project
+            .as_ref()
+            .map(|p| p.path.clone())
+            .unwrap_or_else(|| self.workdir.clone());
         let on_permission = self.gate_for(project.clone());
         let (resolved_name, backend, model, effort) = self.resolve_agent(Some(agent_name), None);
 
@@ -423,7 +473,13 @@ impl Brain {
         {
             Ok(s) => s,
             Err(err) => {
-                tracing::error!(chat_id, ?thread_id, agent = agent_name, ?err, "切換 agent 失敗");
+                tracing::error!(
+                    chat_id,
+                    ?thread_id,
+                    agent = agent_name,
+                    ?err,
+                    "切換 agent 失敗"
+                );
                 return format!("切換 agent 失敗：{err}");
             }
         };
@@ -442,10 +498,12 @@ impl Brain {
             .await;
         self.registry.put(chat_id, thread_id, boxed(session)).await;
         let slot = self.registry.get(chat_id, thread_id).await.unwrap();
-        self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
+        self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref())
+            .await;
         if self.is_main_chat(chat_id, thread_id) {
             let _ = slot.session.prompt(&briefing(&self.catalog)).await;
-            self.inject_memories(&slot.session, chat_id, thread_id).await;
+            self.inject_memories(&slot.session, chat_id, thread_id)
+                .await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
         }
         tracing::info!(agent = %resolved_name, chat_id, ?thread_id, "切換 agent");
@@ -455,7 +513,12 @@ impl Brain {
     /// 切換目前 session 的專案並強制 open 新 ACP；保留 agent 綁定。
     ///
     /// `name` 為 `none`（呼叫端已正規化）時清除專案綁定，cwd 退回 workdir。
-    pub async fn switch_project(&self, chat_id: &str, thread_id: Option<&str>, name: &str) -> String {
+    pub async fn switch_project(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        name: &str,
+    ) -> String {
         let (project, project_id, label) = if name.eq_ignore_ascii_case("none") {
             (None, None, "none（已清除專案綁定）".to_string())
         } else {
@@ -477,8 +540,15 @@ impl Brain {
         }
         self.close_slot(chat_id, thread_id).await;
 
-        let recorded = self.store.get_session(chat_id, thread_id).await.unwrap_or(None);
-        let cwd = project.as_ref().map(|p| p.path.clone()).unwrap_or_else(|| self.workdir.clone());
+        let recorded = self
+            .store
+            .get_session(chat_id, thread_id)
+            .await
+            .unwrap_or(None);
+        let cwd = project
+            .as_ref()
+            .map(|p| p.path.clone())
+            .unwrap_or_else(|| self.workdir.clone());
         let on_permission = self.gate_for(project.clone());
         let (resolved_name, backend, model, effort) =
             self.resolve_agent(None, recorded.as_ref().map(|r| r.agent.as_str()));
@@ -516,10 +586,12 @@ impl Brain {
             .await;
         self.registry.put(chat_id, thread_id, boxed(session)).await;
         let slot = self.registry.get(chat_id, thread_id).await.unwrap();
-        self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref()).await;
+        self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref())
+            .await;
         if self.is_main_chat(chat_id, thread_id) {
             let _ = slot.session.prompt(&briefing(&self.catalog)).await;
-            self.inject_memories(&slot.session, chat_id, thread_id).await;
+            self.inject_memories(&slot.session, chat_id, thread_id)
+                .await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
         }
         tracing::info!(project = %label, chat_id, ?thread_id, agent = %resolved_name, "切換專案");
@@ -537,7 +609,12 @@ impl Brain {
         &self,
         agent_name: Option<&str>,
         recorded_agent: Option<&str>,
-    ) -> (String, Arc<dyn AgentBackend>, Option<String>, Option<String>) {
+    ) -> (
+        String,
+        Arc<dyn AgentBackend>,
+        Option<String>,
+        Option<String>,
+    ) {
         let candidate = agent_name.or(recorded_agent);
         if let Some(candidate) = candidate {
             if let Some(backend) = self.backends.get(candidate) {
@@ -589,7 +666,10 @@ impl Brain {
                 None => None,
             },
         };
-        let cwd = effective.as_ref().map(|p| p.path.clone()).unwrap_or_else(|| self.workdir.clone());
+        let cwd = effective
+            .as_ref()
+            .map(|p| p.path.clone())
+            .unwrap_or_else(|| self.workdir.clone());
         let on_permission = self.gate_for(effective.clone());
         let (resolved_name, backend, model, effort) =
             self.resolve_agent(agent_name, recorded.as_ref().map(|r| r.agent.as_str()));
@@ -667,10 +747,12 @@ impl Brain {
         let slot = self.registry.put(chat_id, thread_id, session).await;
         // 新建底層 session：先送專案／thread system prompt，再送一般對話 briefing，最後摘要。
         if is_new {
-            self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref()).await;
+            self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref())
+                .await;
             if self.is_main_chat(chat_id, thread_id) {
                 let _ = slot.session.prompt(&briefing(&self.catalog)).await;
-                self.inject_memories(&slot.session, chat_id, thread_id).await;
+                self.inject_memories(&slot.session, chat_id, thread_id)
+                    .await;
                 self.inject_summary(&slot.session, recorded.as_ref()).await;
             }
         }
@@ -690,7 +772,8 @@ impl Brain {
         }
         let _guard = slot.lock.lock().await;
         *slot.stream_buf.lock().unwrap() = Some(Vec::new());
-        let timed = tokio::time::timeout(SUMMARY_TIMEOUT, slot.session.prompt(SUMMARY_PROMPT)).await;
+        let timed =
+            tokio::time::timeout(SUMMARY_TIMEOUT, slot.session.prompt(SUMMARY_PROMPT)).await;
         let streamed = slot
             .stream_buf
             .lock()
@@ -726,8 +809,15 @@ impl Brain {
         }
     }
 
-    async fn inject_summary(&self, session: &Box<dyn AgentSession>, recorded: Option<&SessionRecord>) {
-        let Some(summary) = recorded.and_then(|r| r.summary.as_ref()).filter(|s| !s.is_empty()) else {
+    async fn inject_summary(
+        &self,
+        session: &Box<dyn AgentSession>,
+        recorded: Option<&SessionRecord>,
+    ) {
+        let Some(summary) = recorded
+            .and_then(|r| r.summary.as_ref())
+            .filter(|s| !s.is_empty())
+        else {
             return;
         };
         let text = format!("{SUMMARY_INJECT_PREFIX}{summary}");
@@ -801,15 +891,26 @@ impl Brain {
 
     /// 優先問 MCP relay 有沒有 `send_message` 進來；沒有（或沒接 MCP）才用
     /// 本輪串流文字；再沒有才 fallback。
-    async fn take_reply(&self, chat_id: &str, thread_id: Option<&str>, streamed: &str) -> (String, MessageFormat) {
+    async fn take_reply(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        streamed: &str,
+    ) -> (String, MessageFormat) {
         if let (Some(base), Some(token)) = (&self.mcp_base, &self.mcp_token) {
-            if let Ok(Some(relayed)) = crate::mcp::relay::fetch_relayed_reply(base, token, chat_id, thread_id).await {
+            if let Ok(Some(relayed)) =
+                crate::mcp::relay::fetch_relayed_reply(base, token, chat_id, thread_id).await
+            {
                 let fmt = match relayed.format.as_str() {
                     "markdown" => MessageFormat::Markdown,
                     "html" => MessageFormat::Html,
                     _ => MessageFormat::Plain,
                 };
-                let text = if relayed.text.is_empty() { NO_REPLY_FALLBACK.to_string() } else { relayed.text };
+                let text = if relayed.text.is_empty() {
+                    NO_REPLY_FALLBACK.to_string()
+                } else {
+                    relayed.text
+                };
                 return (text, fmt);
             }
         }
@@ -852,7 +953,11 @@ impl Brain {
     }
 
     /// 從抽取回覆解析 (project, title)；解析失敗時回退。
-    async fn parse_extraction(&self, text: &str, fallback_title: &str) -> (Option<Project>, String) {
+    async fn parse_extraction(
+        &self,
+        text: &str,
+        fallback_title: &str,
+    ) -> (Option<Project>, String) {
         let Some(json_str) = extract_json_object(text) else {
             tracing::warn!("/task 抽取回覆無法解析為 JSON");
             return (None, fallback_title.to_string());
@@ -927,7 +1032,11 @@ impl EventSink for StreamCollector {
             if text.is_empty() {
                 return;
             }
-            if let Some(slot) = self.registry.get(&self.chat_id, self.thread_id.as_deref()).await {
+            if let Some(slot) = self
+                .registry
+                .get(&self.chat_id, self.thread_id.as_deref())
+                .await
+            {
                 if let Some(v) = slot.stream_buf.lock().unwrap().as_mut() {
                     v.push(text);
                 }
@@ -1013,7 +1122,11 @@ impl PermissionGate for ProjectGate {
 }
 
 fn task_fallback_title(description: &str) -> String {
-    let trimmed = if description.trim().is_empty() { "任務" } else { description };
+    let trimmed = if description.trim().is_empty() {
+        "任務"
+    } else {
+        description
+    };
     trimmed.chars().take(128).collect()
 }
 
@@ -1083,7 +1196,11 @@ fn briefing(agents: &HashMap<String, AgentConfig>) -> String {
     for name in names {
         let agent = &agents[name];
         if agent.enabled {
-            let desc = if agent.good_at.is_empty() { "（沒有描述）" } else { &agent.good_at };
+            let desc = if agent.good_at.is_empty() {
+                "（沒有描述）"
+            } else {
+                &agent.good_at
+            };
             lines.push(format!("  · {name}：{desc}"));
         }
     }
@@ -1203,15 +1320,21 @@ mod tests {
 
     #[test]
     fn strip_mcp_suffix_去掉結尾的_mcp_路徑() {
-        assert_eq!(strip_mcp_suffix("http://127.0.0.1:8765/mcp"), "http://127.0.0.1:8765");
-        assert_eq!(strip_mcp_suffix("http://127.0.0.1:8765"), "http://127.0.0.1:8765");
+        assert_eq!(
+            strip_mcp_suffix("http://127.0.0.1:8765/mcp"),
+            "http://127.0.0.1:8765"
+        );
+        assert_eq!(
+            strip_mcp_suffix("http://127.0.0.1:8765"),
+            "http://127.0.0.1:8765"
+        );
     }
 
     use crate::agents::base::{AgentError, AgentResult, Finished};
     use crate::config::{AgentConfig, AgentProfileName};
     use futures::stream::BoxStream;
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     struct RecordingSession {
         id: String,
@@ -1365,7 +1488,11 @@ mod tests {
         async fn open_thread(&self, _: &str, _: &str) -> Result<String, crate::chat::ChatError> {
             Ok("t1".into())
         }
-        async fn close_thread(&self, conversation_id: &str, thread_id: &str) -> Result<(), crate::chat::ChatError> {
+        async fn close_thread(
+            &self,
+            conversation_id: &str,
+            thread_id: &str,
+        ) -> Result<(), crate::chat::ChatError> {
             if self.fail_close.load(Ordering::SeqCst) {
                 return Err(crate::chat::ChatError::Other(anyhow::anyhow!("close boom")));
             }
@@ -1418,13 +1545,9 @@ mod tests {
         reset_hours: u64,
         group_id: i64,
         home_thread_id: Option<i64>,
-    ) -> (
-        Arc<RecordingChat>,
-        Brain,
-        Arc<RecordingBackend>,
-        Arc<Store>,
-    ) {
-        let dir = std::env::temp_dir().join(format!("telebrain-brain-summary-{}", uuid::Uuid::new_v4()));
+    ) -> (Arc<RecordingChat>, Brain, Arc<RecordingBackend>, Arc<Store>) {
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-brain-summary-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
         let backend = Arc::new(RecordingBackend::new());
@@ -1457,15 +1580,15 @@ mod tests {
     #[tokio::test]
     async fn reset_一般對話會先摘要再重開() {
         let (brain, backend, store) = test_brain(6).await;
-        brain
-            .set_system_prompt("c1", None, "")
-            .await;
+        brain.set_system_prompt("c1", None, "").await;
         backend.prompts.lock().unwrap().clear();
         let msg = brain.reload_session("c1", None).await;
         assert!(msg.contains("重載"), "{msg}");
         let prompts = backend.prompts.lock().unwrap().clone();
         assert!(
-            prompts.iter().any(|p| p.contains("[telebrain-session-summary]")),
+            prompts
+                .iter()
+                .any(|p| p.contains("[telebrain-session-summary]")),
             "expected summary prompt, got {prompts:?}"
         );
         let record = store.get_session("c1", None).await.unwrap().unwrap();
@@ -1485,7 +1608,9 @@ mod tests {
         brain.set_system_prompt("c1", None, "").await;
         let prompts = backend.prompts.lock().unwrap().clone();
         assert!(
-            prompts.iter().any(|p| p.contains("[telebrain-session-summary]")),
+            prompts
+                .iter()
+                .any(|p| p.contains("[telebrain-session-summary]")),
             "expected summary on TTL, got {prompts:?}"
         );
         let record = store.get_session("c1", None).await.unwrap().unwrap();
@@ -1495,7 +1620,10 @@ mod tests {
     #[tokio::test]
     async fn topic_reset_不摘要() {
         let (brain, backend, store) = test_brain(6).await;
-        brain.open_thread_session("c1", "t1", None, None).await.unwrap();
+        brain
+            .open_thread_session("c1", "t1", None, None)
+            .await
+            .unwrap();
         store
             .set_session_summary("c1", Some("t1"), Some("should-stay"))
             .await
@@ -1504,7 +1632,9 @@ mod tests {
         brain.reload_session("c1", Some("t1")).await;
         let prompts = backend.prompts.lock().unwrap().clone();
         assert!(
-            prompts.iter().all(|p| !p.contains("[telebrain-session-summary]")),
+            prompts
+                .iter()
+                .all(|p| !p.contains("[telebrain-session-summary]")),
             "topic must not summarize: {prompts:?}"
         );
         let record = store.get_session("c1", Some("t1")).await.unwrap().unwrap();
@@ -1575,11 +1705,18 @@ mod tests {
         backend.prompts.lock().unwrap().clear();
         brain.reload_session("c1", None).await;
         let prompts = backend.prompts.lock().unwrap().clone();
-        let briefing_pos = prompts.iter().position(|p| p.contains("你是 telebrain 的協調者"));
-        let inject_pos = prompts.iter().position(|p| p.contains(SUMMARY_INJECT_PREFIX));
+        let briefing_pos = prompts
+            .iter()
+            .position(|p| p.contains("你是 telebrain 的協調者"));
+        let inject_pos = prompts
+            .iter()
+            .position(|p| p.contains(SUMMARY_INJECT_PREFIX));
         assert!(briefing_pos.is_some(), "missing briefing: {prompts:?}");
         assert!(inject_pos.is_some(), "missing inject: {prompts:?}");
-        assert!(briefing_pos.unwrap() < inject_pos.unwrap(), "order: {prompts:?}");
+        assert!(
+            briefing_pos.unwrap() < inject_pos.unwrap(),
+            "order: {prompts:?}"
+        );
     }
 
     #[tokio::test]
@@ -1598,10 +1735,19 @@ mod tests {
         backend.prompts.lock().unwrap().clear();
         brain.reload_session("c1", None).await;
         let prompts = backend.prompts.lock().unwrap().clone();
-        let briefing_pos = prompts.iter().position(|p| p.contains("你是 telebrain 的協調者"));
-        let mem_pos = prompts.iter().position(|p| p.contains("長期記憶") && p.contains("回覆要短"));
-        let summary_pos = prompts.iter().position(|p| p.contains(SUMMARY_INJECT_PREFIX));
-        assert!(briefing_pos.is_some() && mem_pos.is_some() && summary_pos.is_some(), "{prompts:?}");
+        let briefing_pos = prompts
+            .iter()
+            .position(|p| p.contains("你是 telebrain 的協調者"));
+        let mem_pos = prompts
+            .iter()
+            .position(|p| p.contains("長期記憶") && p.contains("回覆要短"));
+        let summary_pos = prompts
+            .iter()
+            .position(|p| p.contains(SUMMARY_INJECT_PREFIX));
+        assert!(
+            briefing_pos.is_some() && mem_pos.is_some() && summary_pos.is_some(),
+            "{prompts:?}"
+        );
         assert!(briefing_pos.unwrap() < mem_pos.unwrap());
         assert!(mem_pos.unwrap() < summary_pos.unwrap());
     }
@@ -1643,7 +1789,9 @@ mod tests {
         brain.reload_session("-100", Some("42")).await;
         let prompts = backend.prompts.lock().unwrap().clone();
         assert!(
-            prompts.iter().any(|p| p.contains("長期記憶") && p.contains("回覆要短")),
+            prompts
+                .iter()
+                .any(|p| p.contains("長期記憶") && p.contains("回覆要短")),
             "home should get memory: {prompts:?}"
         );
         assert!(
@@ -1675,10 +1823,16 @@ mod tests {
         brain.reload_session("-100", Some("42")).await;
         let prompts = backend.prompts.lock().unwrap().clone();
         assert!(
-            prompts.iter().any(|p| p.contains("[telebrain-session-summary]")),
+            prompts
+                .iter()
+                .any(|p| p.contains("[telebrain-session-summary]")),
             "home reset should summarize: {prompts:?}"
         );
-        let record = store.get_session("-100", Some("42")).await.unwrap().unwrap();
+        let record = store
+            .get_session("-100", Some("42"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(record.summary.as_deref(), Some("延續：改 auth"));
 
         brain.set_system_prompt("-100", None, "").await;
@@ -1690,7 +1844,9 @@ mod tests {
         brain.reload_session("-100", None).await;
         let prompts = backend.prompts.lock().unwrap().clone();
         assert!(
-            prompts.iter().all(|p| !p.contains("[telebrain-session-summary]")),
+            prompts
+                .iter()
+                .all(|p| !p.contains("[telebrain-session-summary]")),
             "general must not summarize when home set: {prompts:?}"
         );
         let record = store.get_session("-100", None).await.unwrap().unwrap();
@@ -1718,7 +1874,10 @@ mod tests {
     #[tokio::test]
     async fn close_topic_關閉_telegram_刪列且再開為新_session() {
         let (chat, brain, backend, store) = test_brain_full(6, -100, None).await;
-        brain.open_thread_session("c1", "42", None, None).await.unwrap();
+        brain
+            .open_thread_session("c1", "42", None, None)
+            .await
+            .unwrap();
         let old = store.get_session("c1", Some("42")).await.unwrap().unwrap();
         assert_eq!(old.acp_session_id, "sess-1");
         assert!(brain.knows_session("c1", Some("42")).await);
@@ -1733,7 +1892,10 @@ mod tests {
         assert!(!brain.knows_session("c1", Some("42")).await);
 
         backend.resume_ok.store(true, Ordering::SeqCst);
-        brain.open_thread_session("c1", "42", None, None).await.unwrap();
+        brain
+            .open_thread_session("c1", "42", None, None)
+            .await
+            .unwrap();
         let fresh = store.get_session("c1", Some("42")).await.unwrap().unwrap();
         assert_ne!(fresh.acp_session_id, "sess-1");
         assert_eq!(fresh.acp_session_id, "sess-2");
@@ -1742,7 +1904,10 @@ mod tests {
     #[tokio::test]
     async fn close_topic_telegram_失敗不刪_session() {
         let (chat, brain, _, store) = test_brain_full(6, -100, None).await;
-        brain.open_thread_session("c1", "42", None, None).await.unwrap();
+        brain
+            .open_thread_session("c1", "42", None, None)
+            .await
+            .unwrap();
         chat.fail_close.store(true, Ordering::SeqCst);
 
         let msg = brain.close_topic("c1", "42").await;
@@ -1755,7 +1920,10 @@ mod tests {
     #[tokio::test]
     async fn close_topic_忙碌時先_cancel() {
         let (chat, brain, backend, store) = test_brain_full(6, -100, None).await;
-        brain.open_thread_session("c1", "42", None, None).await.unwrap();
+        brain
+            .open_thread_session("c1", "42", None, None)
+            .await
+            .unwrap();
         let slot = brain.registry.get("c1", Some("42")).await.expect("slot");
         let holder_slot = slot.clone();
         let holder = tokio::spawn(async move {

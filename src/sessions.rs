@@ -56,7 +56,11 @@ impl SessionRegistry {
         chat_id: &str,
         thread_id: Option<&str>,
     ) -> Option<std::sync::Arc<SessionSlot>> {
-        self.slots.lock().await.get(&Self::key(chat_id, thread_id)).cloned()
+        self.slots
+            .lock()
+            .await
+            .get(&Self::key(chat_id, thread_id))
+            .cloned()
     }
 
     pub async fn put(
@@ -78,11 +82,17 @@ impl SessionRegistry {
         chat_id: &str,
         thread_id: Option<&str>,
     ) -> Option<std::sync::Arc<SessionSlot>> {
-        self.slots.lock().await.remove(&Self::key(chat_id, thread_id))
+        self.slots
+            .lock()
+            .await
+            .remove(&Self::key(chat_id, thread_id))
     }
 
     pub async fn contains(&self, chat_id: &str, thread_id: Option<&str>) -> bool {
-        self.slots.lock().await.contains_key(&Self::key(chat_id, thread_id))
+        self.slots
+            .lock()
+            .await
+            .contains_key(&Self::key(chat_id, thread_id))
     }
 
     pub async fn len(&self) -> usize {
@@ -118,7 +128,10 @@ mod tests {
             self.0
         }
         async fn prompt(&self, _text: &str) -> AgentResult<Finished> {
-            Ok(Finished { stop_reason: "end_turn".into(), total_tokens: None })
+            Ok(Finished {
+                stop_reason: "end_turn".into(),
+                total_tokens: None,
+            })
         }
         async fn cancel(&self) -> AgentResult<()> {
             Ok(())
@@ -131,7 +144,9 @@ mod tests {
     #[tokio::test]
     async fn put_後可以用同一把_key_取回() {
         let registry = SessionRegistry::new();
-        registry.put("chat1", Some("t1"), Box::new(FakeSession("s1"))).await;
+        registry
+            .put("chat1", Some("t1"), Box::new(FakeSession("s1")))
+            .await;
         let slot = registry.get("chat1", Some("t1")).await.unwrap();
         assert_eq!(slot.session.session_id(), "s1");
     }
@@ -139,16 +154,38 @@ mod tests {
     #[tokio::test]
     async fn thread_id_為_none_與_some_是不同_key() {
         let registry = SessionRegistry::new();
-        registry.put("chat1", None, Box::new(FakeSession("general"))).await;
-        registry.put("chat1", Some("t1"), Box::new(FakeSession("thread"))).await;
-        assert_eq!(registry.get("chat1", None).await.unwrap().session.session_id(), "general");
-        assert_eq!(registry.get("chat1", Some("t1")).await.unwrap().session.session_id(), "thread");
+        registry
+            .put("chat1", None, Box::new(FakeSession("general")))
+            .await;
+        registry
+            .put("chat1", Some("t1"), Box::new(FakeSession("thread")))
+            .await;
+        assert_eq!(
+            registry
+                .get("chat1", None)
+                .await
+                .unwrap()
+                .session
+                .session_id(),
+            "general"
+        );
+        assert_eq!(
+            registry
+                .get("chat1", Some("t1"))
+                .await
+                .unwrap()
+                .session
+                .session_id(),
+            "thread"
+        );
     }
 
     #[tokio::test]
     async fn remove_後查不到且回傳被移除的_slot() {
         let registry = SessionRegistry::new();
-        registry.put("chat1", None, Box::new(FakeSession("s1"))).await;
+        registry
+            .put("chat1", None, Box::new(FakeSession("s1")))
+            .await;
         let removed = registry.remove("chat1", None).await;
         assert!(removed.is_some());
         assert!(registry.get("chat1", None).await.is_none());
@@ -165,7 +202,9 @@ mod tests {
     async fn contains_與_len_反映登記表狀態() {
         let registry = SessionRegistry::new();
         assert!(registry.is_empty().await);
-        registry.put("chat1", None, Box::new(FakeSession("s1"))).await;
+        registry
+            .put("chat1", None, Box::new(FakeSession("s1")))
+            .await;
         assert!(registry.contains("chat1", None).await);
         assert_eq!(registry.len().await, 1);
         registry.remove("chat1", None).await;
@@ -175,10 +214,17 @@ mod tests {
     #[tokio::test]
     async fn stream_buf_可以在_lock_期間累積再清空() {
         let registry = SessionRegistry::new();
-        let slot = registry.put("chat1", None, Box::new(FakeSession("s1"))).await;
+        let slot = registry
+            .put("chat1", None, Box::new(FakeSession("s1")))
+            .await;
         let _guard = slot.lock.lock().await;
         *slot.stream_buf.lock().unwrap() = Some(Vec::new());
-        slot.stream_buf.lock().unwrap().as_mut().unwrap().push("hi".to_string());
+        slot.stream_buf
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .push("hi".to_string());
         let joined: String = slot.stream_buf.lock().unwrap().take().unwrap().join("");
         assert_eq!(joined, "hi");
     }

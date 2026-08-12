@@ -8,8 +8,8 @@
 use std::path::Path;
 use std::time::Duration;
 
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 use sqlx::Row;
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
 
 pub const SCHEMA_SQL: &str = include_str!("schema.sql");
 
@@ -476,10 +476,8 @@ mod tests {
     use super::*;
 
     async fn temp_store() -> Store {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-store-test-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-store-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test.db");
         Store::connect(&path).await.unwrap()
@@ -492,7 +490,11 @@ mod tests {
             .upsert_session("chat1", Some("thread1"), "acp-1", "claude-code", None, None)
             .await
             .unwrap();
-        let record = store.get_session("chat1", Some("thread1")).await.unwrap().unwrap();
+        let record = store
+            .get_session("chat1", Some("thread1"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(record.acp_session_id, "acp-1");
         assert_eq!(record.agent, "claude-code");
         assert_eq!(record.project_id, None);
@@ -528,10 +530,21 @@ mod tests {
             .await
             .unwrap();
         store
-            .upsert_session("chat1", Some("t1"), "acp-2", "cursor", Some(project_id), Some("hi"))
+            .upsert_session(
+                "chat1",
+                Some("t1"),
+                "acp-2",
+                "cursor",
+                Some(project_id),
+                Some("hi"),
+            )
             .await
             .unwrap();
-        let record = store.get_session("chat1", Some("t1")).await.unwrap().unwrap();
+        let record = store
+            .get_session("chat1", Some("t1"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(record.acp_session_id, "acp-2");
         assert_eq!(record.agent, "cursor");
         assert_eq!(record.project_id, Some(project_id));
@@ -542,14 +555,25 @@ mod tests {
     async fn set_session_system_prompt_可以清除() {
         let store = temp_store().await;
         store
-            .upsert_session("chat1", Some("t1"), "acp-1", "claude-code", None, Some("hi"))
+            .upsert_session(
+                "chat1",
+                Some("t1"),
+                "acp-1",
+                "claude-code",
+                None,
+                Some("hi"),
+            )
             .await
             .unwrap();
         store
             .set_session_system_prompt("chat1", Some("t1"), Some(""))
             .await
             .unwrap();
-        let record = store.get_session("chat1", Some("t1")).await.unwrap().unwrap();
+        let record = store
+            .get_session("chat1", Some("t1"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(record.system_prompt, None);
     }
 

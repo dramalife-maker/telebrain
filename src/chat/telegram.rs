@@ -10,16 +10,16 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{Mutex, mpsc, oneshot};
 
+use teloxide::Bot;
 use teloxide::dispatching::{Dispatcher, UpdateFilterExt};
-use teloxide::payloads::{SendMessageSetters, EditMessageTextSetters};
+use teloxide::payloads::{EditMessageTextSetters, SendMessageSetters};
 use teloxide::prelude::*;
 use teloxide::types::{
     ChatId, ChatMemberKind, InlineKeyboardButton, InlineKeyboardMarkup, MessageId, ParseMode,
     Recipient, ThreadId,
 };
-use teloxide::Bot;
 
 use super::{ChatAdapter, ChatError, Choice, IncomingMessage, MessageFormat};
 
@@ -202,9 +202,9 @@ async fn bot_has_topics_enabled(bot: &Bot) -> Result<bool, ChatError> {
 }
 
 fn recipient_of(conversation_id: &str) -> Result<Recipient, ChatError> {
-    let id: i64 = conversation_id
-        .parse()
-        .map_err(|e| ChatError::Other(anyhow::anyhow!("不合法的 chat id {conversation_id:?}: {e}")))?;
+    let id: i64 = conversation_id.parse().map_err(|e| {
+        ChatError::Other(anyhow::anyhow!("不合法的 chat id {conversation_id:?}: {e}"))
+    })?;
     Ok(Recipient::Id(ChatId(id)))
 }
 
@@ -253,7 +253,10 @@ impl TelegramAdapter {
 
     async fn handle_message(self: &Arc<Self>, msg: Message) {
         if msg.text().is_none() {
-            tracing::debug!(chat_id = msg.chat.id.0, "丟棄訊息：非文字訊息（service message，如改 thread 名、貼圖、置頂）");
+            tracing::debug!(
+                chat_id = msg.chat.id.0,
+                "丟棄訊息：非文字訊息（service message，如改 thread 名、貼圖、置頂）"
+            );
             return;
         }
         let chat_id = msg.chat.id.0;
@@ -267,7 +270,7 @@ impl TelegramAdapter {
             return;
         }
 
-        let thread_id = incoming_thread_id(msg.thread_id.map(|t| t.0 .0));
+        let thread_id = incoming_thread_id(msg.thread_id.map(|t| t.0.0));
         if let Some(allowed_threads) = self.allowed_thread_ids_by_chat.get(&chat_id) {
             if !is_thread_allowed(thread_id.as_deref(), Some(allowed_threads)) {
                 tracing::warn!(chat_id, ?thread_id, "丟棄訊息：不在允許 thread 清單裡");
@@ -457,7 +460,7 @@ impl ChatAdapter for TelegramAdapter {
             .create_forum_topic(recipient, name)
             .await
             .map_err(|e| ChatError::Other(e.into()))?;
-        Ok(topic.thread_id.0 .0.to_string())
+        Ok(topic.thread_id.0.0.to_string())
     }
 
     async fn close_thread(&self, conversation_id: &str, thread_id: &str) -> Result<(), ChatError> {
@@ -500,7 +503,10 @@ impl ChatAdapter for TelegramAdapter {
         }));
 
         let recipient = recipient_of(conversation_id)?;
-        let mut req = self.bot.send_message(recipient, question).reply_markup(keyboard);
+        let mut req = self
+            .bot
+            .send_message(recipient, question)
+            .reply_markup(keyboard);
         if let Some(tid) = api_message_thread_id(thread_id) {
             req = req.message_thread_id(ThreadId(MessageId(tid)));
         }
@@ -512,11 +518,8 @@ impl ChatAdapter for TelegramAdapter {
             .await
             .insert(ask_id.clone(), PendingAsk { tx });
 
-        let result = tokio::time::timeout(
-            std::time::Duration::from_secs_f64(timeout_seconds),
-            rx,
-        )
-        .await;
+        let result =
+            tokio::time::timeout(std::time::Duration::from_secs_f64(timeout_seconds), rx).await;
         self.pending.lock().await.remove(&ask_id);
         match result {
             Ok(Ok(choice_id)) => Ok(Some(choice_id)),
@@ -619,7 +622,10 @@ mod tests {
 
         #[test]
         fn 沒有_mention_原樣回傳() {
-            assert_eq!(strip_leading_mention("/task foo", Some("mybot")), "/task foo");
+            assert_eq!(
+                strip_leading_mention("/task foo", Some("mybot")),
+                "/task foo"
+            );
         }
 
         #[test]
@@ -854,7 +860,11 @@ mod tests {
             let adapter = TelegramAdapter::new("dummy:token", allowed_users, HashMap::new());
             adapter.handle_message(text_message(111, 42, "hi")).await;
             let mut guard = adapter.inbox_rx.lock().await;
-            let incoming = guard.as_mut().unwrap().try_recv().expect("應該收到一則訊息");
+            let incoming = guard
+                .as_mut()
+                .unwrap()
+                .try_recv()
+                .expect("應該收到一則訊息");
             assert_eq!(incoming.text, "hi");
         }
     }

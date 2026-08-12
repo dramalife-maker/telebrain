@@ -15,7 +15,12 @@ impl AgentProfile for KiroProfile {
     }
 
     /// Kiro 用 CLI 參數帶 model/effort（spawn 時就決定，不走 RPC）。
-    fn spawn_args(&self, base: &[String], model: Option<&str>, effort: Option<&str>) -> Vec<String> {
+    fn spawn_args(
+        &self,
+        base: &[String],
+        model: Option<&str>,
+        effort: Option<&str>,
+    ) -> Vec<String> {
         let mut args = base.to_vec();
         if let Some(model) = model {
             args.push("--model".to_string());

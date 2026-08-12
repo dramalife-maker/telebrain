@@ -44,8 +44,7 @@ pub const TASK_USAGE: &str = "用法：/task [--agent <名稱>] [說明]（開�
 pub const AGENT_USAGE: &str = "用法：/agent <名稱>";
 pub const SYSTEM_USAGE: &str = "用法：/system [文字]";
 pub const PROJECT_SWITCH_USAGE: &str = "用法：/project switch <名稱>|none";
-pub const REMEMBER_USAGE: &str =
-    "用法：/remember add [--global] <文字> | list | remove <id>";
+pub const REMEMBER_USAGE: &str = "用法：/remember add [--global] <文字> | list | remove <id>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskCommand {
@@ -119,7 +118,12 @@ fn parts(text: &str) -> Option<Vec<String>> {
 }
 
 fn verb(first: &str) -> String {
-    first.trim_start_matches('/').split('@').next().unwrap_or("").to_lowercase()
+    first
+        .trim_start_matches('/')
+        .split('@')
+        .next()
+        .unwrap_or("")
+        .to_lowercase()
 }
 
 /// 辨識 --agent；含 Telegram 常見的 —agent／–agent（一個 dash 取代兩個減號）。
@@ -141,12 +145,20 @@ pub fn take_reset(text: &str) -> Take<()> {
     if !looks_like_command(text) {
         return Take::NotMatched;
     }
-    let Some(parts) = parts(text) else { return Take::NotMatched };
-    let Some(first) = parts.first() else { return Take::NotMatched };
+    let Some(parts) = parts(text) else {
+        return Take::NotMatched;
+    };
+    let Some(first) = parts.first() else {
+        return Take::NotMatched;
+    };
     if verb(first) != "reset" {
         return Take::NotMatched;
     }
-    if parts.len() > 1 { Take::Usage } else { Take::Ok(()) }
+    if parts.len() > 1 {
+        Take::Usage
+    } else {
+        Take::Ok(())
+    }
 }
 
 /// 辨識 /close：無參數；副作用由呼叫端處理。
@@ -154,12 +166,20 @@ pub fn take_close(text: &str) -> Take<()> {
     if !looks_like_command(text) {
         return Take::NotMatched;
     }
-    let Some(parts) = parts(text) else { return Take::NotMatched };
-    let Some(first) = parts.first() else { return Take::NotMatched };
+    let Some(parts) = parts(text) else {
+        return Take::NotMatched;
+    };
+    let Some(first) = parts.first() else {
+        return Take::NotMatched;
+    };
     if verb(first) != "close" {
         return Take::NotMatched;
     }
-    if parts.len() > 1 { Take::Usage } else { Take::Ok(()) }
+    if parts.len() > 1 {
+        Take::Usage
+    } else {
+        Take::Ok(())
+    }
 }
 
 /// `/close` 目標是否允許：須有 topic `thread_id`，且不是主場（General／home）。
@@ -174,8 +194,12 @@ pub fn take_bypass(text: &str) -> Take<bool> {
     if !looks_like_command(text) {
         return Take::NotMatched;
     }
-    let Some(parts) = parts(text) else { return Take::NotMatched };
-    let Some(first) = parts.first() else { return Take::NotMatched };
+    let Some(parts) = parts(text) else {
+        return Take::NotMatched;
+    };
+    let Some(first) = parts.first() else {
+        return Take::NotMatched;
+    };
     if verb(first) != "bypass" {
         return Take::NotMatched;
     }
@@ -197,8 +221,12 @@ pub fn take_task(text: &str, agent_names: &[&str]) -> Take<TaskCommand> {
     if !looks_like_command(text) {
         return Take::NotMatched;
     }
-    let Some(parts) = parts(text) else { return Take::NotMatched };
-    let Some(first) = parts.first() else { return Take::NotMatched };
+    let Some(parts) = parts(text) else {
+        return Take::NotMatched;
+    };
+    let Some(first) = parts.first() else {
+        return Take::NotMatched;
+    };
     if verb(first) != "task" {
         return Take::NotMatched;
     }
@@ -227,7 +255,11 @@ pub fn take_task(text: &str, agent_names: &[&str]) -> Take<TaskCommand> {
 pub fn task_usage(agent_names: &[&str]) -> String {
     let mut names: Vec<&str> = agent_names.to_vec();
     names.sort();
-    let available = if names.is_empty() { "（沒有）".to_string() } else { names.join(", ") };
+    let available = if names.is_empty() {
+        "（沒有）".to_string()
+    } else {
+        names.join(", ")
+    };
     format!("{TASK_USAGE}\n可用 agent：{available}")
 }
 
@@ -236,8 +268,12 @@ pub fn take_agent(text: &str, agent_names: &[&str]) -> Take<String> {
     if !looks_like_command(text) {
         return Take::NotMatched;
     }
-    let Some(parts) = parts(text) else { return Take::NotMatched };
-    let Some(first) = parts.first() else { return Take::NotMatched };
+    let Some(parts) = parts(text) else {
+        return Take::NotMatched;
+    };
+    let Some(first) = parts.first() else {
+        return Take::NotMatched;
+    };
     if verb(first) != "agent" {
         return Take::NotMatched;
     }
@@ -255,7 +291,11 @@ pub fn take_agent(text: &str, agent_names: &[&str]) -> Take<String> {
 pub fn agent_usage(agent_names: &[&str]) -> String {
     let mut names: Vec<&str> = agent_names.to_vec();
     names.sort();
-    let available = if names.is_empty() { "（沒有）".to_string() } else { names.join(", ") };
+    let available = if names.is_empty() {
+        "（沒有）".to_string()
+    } else {
+        names.join(", ")
+    };
     format!("{AGENT_USAGE}\n可用 agent：{available}")
 }
 
@@ -266,8 +306,12 @@ pub fn take_project_switch(text: &str, project_names: &[&str]) -> Take<String> {
     if !looks_like_command(text) {
         return Take::NotMatched;
     }
-    let Some(parts) = parts(text) else { return Take::NotMatched };
-    let Some(first) = parts.first() else { return Take::NotMatched };
+    let Some(parts) = parts(text) else {
+        return Take::NotMatched;
+    };
+    let Some(first) = parts.first() else {
+        return Take::NotMatched;
+    };
     if verb(first) != "project" {
         return Take::NotMatched;
     }
@@ -282,7 +326,10 @@ pub fn take_project_switch(text: &str, project_names: &[&str]) -> Take<String> {
     if name.to_lowercase() == "none" {
         return Take::Ok("none".to_string());
     }
-    match project_names.iter().find(|n| n.to_lowercase() == name.to_lowercase()) {
+    match project_names
+        .iter()
+        .find(|n| n.to_lowercase() == name.to_lowercase())
+    {
         Some(matched) => Take::Ok(matched.to_string()),
         None => Take::Usage,
     }
@@ -292,7 +339,11 @@ pub fn take_project_switch(text: &str, project_names: &[&str]) -> Take<String> {
 pub fn project_switch_usage(project_names: &[&str]) -> String {
     let mut names: Vec<&str> = project_names.to_vec();
     names.sort();
-    let available = if names.is_empty() { "（沒有）".to_string() } else { names.join(", ") };
+    let available = if names.is_empty() {
+        "（沒有）".to_string()
+    } else {
+        names.join(", ")
+    };
     format!("{PROJECT_SWITCH_USAGE}\n可用專案：{available}")
 }
 
@@ -407,7 +458,11 @@ async fn run_project(pool: &SqlitePool, args: &[String]) -> Result<String, proje
                 return Ok("用法：/project add <名稱> <路徑> [--writable]".to_string());
             }
             let name = rest[0];
-            let path = rest[1..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" ");
+            let path = rest[1..]
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(" ");
             projects::add(pool, name, &path, writable, "").await
         }
         "writable" => {
@@ -519,7 +574,10 @@ mod tests {
         let agents = ["claude-code", "cursor"];
         assert_eq!(
             take_task("/task fix the bug", &agents),
-            Take::Ok(TaskCommand { agent: None, description: "fix the bug".to_string() })
+            Take::Ok(TaskCommand {
+                agent: None,
+                description: "fix the bug".to_string()
+            })
         );
         assert_eq!(
             take_task("/task --agent cursor fix it", &agents),
@@ -537,14 +595,23 @@ mod tests {
         );
         assert_eq!(take_task("/task --agent nope go", &agents), Take::Usage);
         assert_eq!(take_task("/task --agent", &agents), Take::Usage);
-        assert_eq!(take_task("/task", &agents), Take::Ok(TaskCommand { agent: None, description: String::new() }));
+        assert_eq!(
+            take_task("/task", &agents),
+            Take::Ok(TaskCommand {
+                agent: None,
+                description: String::new()
+            })
+        );
         assert_eq!(take_task("not a command", &agents), Take::NotMatched);
     }
 
     #[test]
     fn take_agent_辨識合法與非法名稱() {
         let agents = ["claude-code", "cursor"];
-        assert_eq!(take_agent("/agent cursor", &agents), Take::Ok("cursor".to_string()));
+        assert_eq!(
+            take_agent("/agent cursor", &agents),
+            Take::Ok("cursor".to_string())
+        );
         assert_eq!(take_agent("/agent nope", &agents), Take::Usage);
         assert_eq!(take_agent("/agent", &agents), Take::Usage);
         assert_eq!(take_agent("/agent a b", &agents), Take::Usage);
@@ -558,30 +625,58 @@ mod tests {
             take_project_switch("/project switch crm-tool", &projects),
             Take::Ok("CRM-Tool".to_string())
         );
-        assert_eq!(take_project_switch("/project switch none", &projects), Take::Ok("none".to_string()));
-        assert_eq!(take_project_switch("/project switch NONE", &projects), Take::Ok("none".to_string()));
-        assert_eq!(take_project_switch("/project switch nope", &projects), Take::Usage);
-        assert_eq!(take_project_switch("/project switch", &projects), Take::Usage);
-        assert_eq!(take_project_switch("/project list", &projects), Take::NotMatched);
-        assert_eq!(take_project_switch("/task foo", &projects), Take::NotMatched);
+        assert_eq!(
+            take_project_switch("/project switch none", &projects),
+            Take::Ok("none".to_string())
+        );
+        assert_eq!(
+            take_project_switch("/project switch NONE", &projects),
+            Take::Ok("none".to_string())
+        );
+        assert_eq!(
+            take_project_switch("/project switch nope", &projects),
+            Take::Usage
+        );
+        assert_eq!(
+            take_project_switch("/project switch", &projects),
+            Take::Usage
+        );
+        assert_eq!(
+            take_project_switch("/project list", &projects),
+            Take::NotMatched
+        );
+        assert_eq!(
+            take_project_switch("/task foo", &projects),
+            Take::NotMatched
+        );
     }
 
     #[test]
     fn take_system_保留文字或清除() {
-        assert_eq!(take_system("/system be terse"), Some("be terse".to_string()));
+        assert_eq!(
+            take_system("/system be terse"),
+            Some("be terse".to_string())
+        );
         assert_eq!(take_system("/system"), Some(String::new()));
         assert_eq!(take_system("hi"), None);
     }
 
     #[test]
     fn parts_處理引號與未收尾引號() {
-        assert_eq!(parts("/project add \"My Project\" C:\\path").unwrap(), vec!["/project", "add", "My Project", "C:\\path"].iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(
+            parts("/project add \"My Project\" C:\\path").unwrap(),
+            vec!["/project", "add", "My Project", "C:\\path"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+        );
         assert!(parts("/project add \"unterminated").is_none());
     }
 
     async fn temp_pool() -> SqlitePool {
         use crate::db::store::Store;
-        let dir = std::env::temp_dir().join(format!("telebrain-commands-test-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-commands-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test.db");
         let store = Store::connect(&path).await.unwrap();
@@ -589,7 +684,11 @@ mod tests {
         use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
         SqlitePoolOptions::new()
             .max_connections(5)
-            .connect_with(SqliteConnectOptions::new().filename(&path).foreign_keys(true))
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .foreign_keys(true),
+            )
             .await
             .unwrap()
     }
@@ -610,7 +709,8 @@ mod tests {
 
     #[tokio::test]
     async fn run_project_add_成功並可_list() {
-        let dir = std::env::temp_dir().join(format!("telebrain-commands-proj-{}", uuid::Uuid::new_v4()));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-commands-proj-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let pool = temp_pool().await;
         let msg = run(&pool, &format!("/project add demo {}", dir.display())).await;

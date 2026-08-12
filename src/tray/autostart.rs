@@ -2,8 +2,8 @@
 //! 底下名為 `telebrain` 的值。per-user，不需 admin 權限。
 
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW, HKEY,
-    HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ,
+    HKEY, HKEY_CURRENT_USER, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_SZ, RegCloseKey, RegDeleteValueW,
+    RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 
 const RUN_KEY_PATH: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
@@ -19,25 +19,28 @@ fn open_run_key(access: u32) -> Option<HKEY> {
     let mut hkey: HKEY = std::ptr::null_mut();
     // SAFETY：path 是本函式持有的、NUL 結尾寬字串；hkey 是本函式擁有的
     // 輸出位置；HKEY_CURRENT_USER 是固定的 predefined handle，不需要關閉。
-    let status = unsafe {
-        RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, access, &mut hkey)
-    };
-    if status == 0 {
-        Some(hkey)
-    } else {
-        None
-    }
+    let status = unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, path.as_ptr(), 0, access, &mut hkey) };
+    if status == 0 { Some(hkey) } else { None }
 }
 
 /// 目前是否已註冊自動啟動（`telebrain` 值存在於 Run key 下）。
 pub fn is_enabled() -> bool {
-    let Some(hkey) = open_run_key(KEY_QUERY_VALUE) else { return false };
+    let Some(hkey) = open_run_key(KEY_QUERY_VALUE) else {
+        return false;
+    };
     let name = to_wide(VALUE_NAME);
     let mut buf_len: u32 = 0;
     // SAFETY：hkey 剛由 open_run_key 開啟且尚未關閉；name 是本函式持有的
     // NUL 結尾寬字串；傳 null 資料指標只查長度是合法用法。
     let status = unsafe {
-        RegQueryValueExW(hkey, name.as_ptr(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut(), &mut buf_len)
+        RegQueryValueExW(
+            hkey,
+            name.as_ptr(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut buf_len,
+        )
     };
     // SAFETY：hkey 是本函式開啟、尚未使用過的有效 handle，用完即關閉。
     unsafe {
@@ -55,12 +58,20 @@ pub fn set_enabled(enabled: bool, exe_command: &str) -> Result<(), String> {
     let name = to_wide(VALUE_NAME);
     let status = if enabled {
         let value = to_wide(exe_command);
-        let bytes: &[u8] = unsafe {
-            std::slice::from_raw_parts(value.as_ptr() as *const u8, value.len() * 2)
-        };
+        let bytes: &[u8] =
+            unsafe { std::slice::from_raw_parts(value.as_ptr() as *const u8, value.len() * 2) };
         // SAFETY：hkey 有效；name／bytes 皆為本函式持有的緩衝區，呼叫期間
         // 不會被釋放；REG_SZ 搭配 UTF-16LE bytes 是合法用法。
-        unsafe { RegSetValueExW(hkey, name.as_ptr(), 0, REG_SZ, bytes.as_ptr(), bytes.len() as u32) }
+        unsafe {
+            RegSetValueExW(
+                hkey,
+                name.as_ptr(),
+                0,
+                REG_SZ,
+                bytes.as_ptr(),
+                bytes.len() as u32,
+            )
+        }
     } else {
         // SAFETY：hkey 有效，name 是本函式持有的 NUL 結尾寬字串。
         unsafe { RegDeleteValueW(hkey, name.as_ptr()) }

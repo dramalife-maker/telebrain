@@ -68,7 +68,11 @@ pub fn decide(ctx: Context) -> Decision {
         if ctx.trigger == Trigger::Schedule {
             return Decision::Deny;
         }
-        return if ctx.bypass { Decision::Allow } else { Decision::Ask };
+        return if ctx.bypass {
+            Decision::Allow
+        } else {
+            Decision::Ask
+        };
     }
 
     if ctx.writable {
@@ -83,7 +87,11 @@ pub fn decide(ctx: Context) -> Decision {
     if ctx.trigger != Trigger::Chat {
         return Decision::Deny;
     }
-    if ctx.bypass { Decision::Allow } else { Decision::Ask }
+    if ctx.bypass {
+        Decision::Allow
+    } else {
+        Decision::Ask
+    }
 }
 
 pub fn requires_human(decision: Decision) -> bool {
@@ -118,7 +126,10 @@ mod tests {
     fn 讀取永遠放行() {
         for &trigger in &TRIGGERS {
             for &writable in &[true, false] {
-                assert_eq!(decide(ctx(Action::Read, trigger, writable)), Decision::Allow);
+                assert_eq!(
+                    decide(ctx(Action::Read, trigger, writable)),
+                    Decision::Allow
+                );
             }
         }
     }
@@ -134,22 +145,34 @@ mod tests {
 
     #[test]
     fn 唯讀專案不准改檔() {
-        assert_eq!(decide(ctx(Action::Write, Trigger::Chat, false)), Decision::Deny);
+        assert_eq!(
+            decide(ctx(Action::Write, Trigger::Chat, false)),
+            Decision::Deny
+        );
     }
 
     #[test]
     fn 唯讀專案排程時不准改檔() {
-        assert_eq!(decide(ctx(Action::Write, Trigger::Schedule, false)), Decision::Deny);
+        assert_eq!(
+            decide(ctx(Action::Write, Trigger::Schedule, false)),
+            Decision::Deny
+        );
     }
 
     #[test]
     fn 唯讀專案聊天時跑指令要確認() {
-        assert_eq!(decide(ctx(Action::Shell, Trigger::Chat, false)), Decision::Ask);
+        assert_eq!(
+            decide(ctx(Action::Shell, Trigger::Chat, false)),
+            Decision::Ask
+        );
     }
 
     #[test]
     fn 唯讀專案排程時跑指令直接拒絕() {
-        assert_eq!(decide(ctx(Action::Shell, Trigger::Schedule, false)), Decision::Deny);
+        assert_eq!(
+            decide(ctx(Action::Shell, Trigger::Schedule, false)),
+            Decision::Deny
+        );
     }
 
     #[test]

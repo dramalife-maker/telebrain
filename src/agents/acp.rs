@@ -14,12 +14,12 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::schema::v1::{
     ContentBlock, HttpHeader, InitializeRequest, McpServer, McpServerHttp, PromptRequest,
     TextContent,
 };
-use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::{Agent, AcpAgent, Client, ConnectionTo};
+use agent_client_protocol::{AcpAgent, Agent, Client, ConnectionTo};
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot};
 
@@ -52,7 +52,9 @@ fn send_failed() -> AgentError {
 }
 
 fn reply_lost() -> AgentError {
-    AgentError::Other(anyhow::anyhow!("沒收到 agent 背景連線的回應（可能已經關閉）"))
+    AgentError::Other(anyhow::anyhow!(
+        "沒收到 agent 背景連線的回應（可能已經關閉）"
+    ))
 }
 
 #[async_trait]
@@ -116,9 +118,12 @@ fn mcp_payload(servers: &[McpServerRef]) -> Vec<McpServer> {
     servers
         .iter()
         .map(|m| {
-            McpServer::Http(McpServerHttp::new(m.name.clone(), m.url.clone()).headers(vec![
-                HttpHeader::new("Authorization", format!("Bearer {}", m.token)),
-            ]))
+            McpServer::Http(
+                McpServerHttp::new(m.name.clone(), m.url.clone()).headers(vec![HttpHeader::new(
+                    "Authorization",
+                    format!("Bearer {}", m.token),
+                )]),
+            )
         })
         .collect()
 }
@@ -130,7 +135,11 @@ pub struct AcpBackend {
 }
 
 impl AcpBackend {
-    pub fn new(command: impl Into<String>, args: Vec<String>, profile: Arc<dyn AgentProfile>) -> Self {
+    pub fn new(
+        command: impl Into<String>,
+        args: Vec<String>,
+        profile: Arc<dyn AgentProfile>,
+    ) -> Self {
         Self {
             command: command.into(),
             args,
@@ -143,13 +152,12 @@ impl AcpBackend {
         resume: Option<String>,
         opts: OpenSessionOptions,
     ) -> AgentResult<Box<dyn AgentSession>> {
-        let spawn_args = self.profile.spawn_args(
-            &self.args,
-            opts.model.as_deref(),
-            opts.effort.as_deref(),
-        );
+        let spawn_args =
+            self.profile
+                .spawn_args(&self.args, opts.model.as_deref(), opts.effort.as_deref());
         let mut full_command = vec![resolve_command(&self.command)];
         full_command.extend(spawn_args);
+        tracing::info!(command = %full_command.join(" "), "spawning ACP agent");
         let agent = AcpAgent::from_args(full_command)
             .map_err(|e| AgentError::Other(anyhow::anyhow!("{e}")))?;
 
@@ -313,8 +321,9 @@ fn translate_update(
 ) -> Option<AgentEvent> {
     use agent_client_protocol::schema::v1::SessionUpdate;
     match update {
-        SessionUpdate::AgentMessageChunk(chunk) => extract_text(chunk.content)
-            .map(|text| AgentEvent::TextChunk { text }),
+        SessionUpdate::AgentMessageChunk(chunk) => {
+            extract_text(chunk.content).map(|text| AgentEvent::TextChunk { text })
+        }
         SessionUpdate::ToolCall(tool_call) => Some(AgentEvent::ToolEvent {
             kind: format!("{:?}", tool_call.kind),
             title: tool_call.title,
@@ -373,18 +382,15 @@ fn pick_outcome(
     } else {
         PermissionOptionKind::RejectOnce
     };
-    let chosen = options
-        .iter()
-        .find(|o| o.kind == wanted)
-        .or_else(|| {
-            options.iter().find(|o| {
-                matches!(
-                    (allow, &o.kind),
-                    (true, PermissionOptionKind::AllowAlways)
-                        | (false, PermissionOptionKind::RejectAlways)
-                )
-            })
-        });
+    let chosen = options.iter().find(|o| o.kind == wanted).or_else(|| {
+        options.iter().find(|o| {
+            matches!(
+                (allow, &o.kind),
+                (true, PermissionOptionKind::AllowAlways)
+                    | (false, PermissionOptionKind::RejectAlways)
+            )
+        })
+    });
     match chosen {
         Some(option) => RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(
             option.option_id.clone(),
@@ -396,7 +402,9 @@ fn pick_outcome(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use agent_client_protocol::schema::v1::{PermissionOption, PermissionOptionId, PermissionOptionKind};
+    use agent_client_protocol::schema::v1::{
+        PermissionOption, PermissionOptionId, PermissionOptionKind,
+    };
 
     fn option(id: &str, kind: PermissionOptionKind) -> PermissionOption {
         PermissionOption::new(PermissionOptionId::new(id), format!("label-{id}"), kind)
@@ -423,13 +431,17 @@ mod tests {
     fn stop_reason_轉_snake_case() {
         use agent_client_protocol::schema::v1::StopReason;
         assert_eq!(stop_reason_wire(StopReason::EndTurn), "end_turn");
-        assert_eq!(stop_reason_wire(StopReason::MaxTurnRequests), "max_turn_requests");
+        assert_eq!(
+            stop_reason_wire(StopReason::MaxTurnRequests),
+            "max_turn_requests"
+        );
         assert_eq!(stop_reason_wire(StopReason::Cancelled), "cancelled");
     }
 
     #[test]
     fn permission_ask_用_title_不用_tool_call_id() {
-        let ask = translate_permission_ask(&ask_request(Some("mcp__telebrain__schedule_add"), None));
+        let ask =
+            translate_permission_ask(&ask_request(Some("mcp__telebrain__schedule_add"), None));
         assert_eq!(ask.title, "mcp__telebrain__schedule_add");
         assert_eq!(ask.kind, "other");
     }
