@@ -33,3 +33,6 @@ Cargo.lock
 
 # Windows packaging output (scripts/package.ps1)
 dist/
+
+# Tauri-generated capability/ACL schema cache (tauri-build, regenerated per build)
+gen/

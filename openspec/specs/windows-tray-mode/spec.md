@@ -50,7 +50,7 @@ code:
 ---
 ### Requirement: Tray menu
 
-In tray mode the system SHALL display a tray icon with a menu containing exactly these items: open config file, open log directory, a checkable auto-start-on-login item, and exit. The open-config item SHALL open the actually loaded config file with the system default application. The open-log-directory item SHALL open the log output directory in Explorer.
+In tray mode the system SHALL display a tray icon with a menu containing exactly these items: open config file, open log directory, open settings page, a checkable auto-start-on-login item, and exit. The open-config item SHALL open the actually loaded config file with the system default application. The open-log-directory item SHALL open the log output directory in Explorer. The open-settings-page item SHALL open a native window navigated to the current settings page URL and give it input focus.
 
 #### Scenario: Open config file
 
@@ -62,26 +62,24 @@ In tray mode the system SHALL display a tray icon with a menu containing exactly
 - **WHEN** the user selects the open-log-directory menu item
 - **THEN** the directory containing the current log files opens in Explorer
 
+#### Scenario: Open settings page from tray menu
+
+- **WHEN** the user selects the open-settings-page menu item while the application is running normally with a valid config
+- **THEN** a native window opens navigated to `http://127.0.0.1:<port>/settings` using the currently configured MCP port, and the window takes focus
+
 
 <!-- @trace
-source: add-windows-tray-mode
-updated: 2026-08-11
+source: add-tauri-desktop-shell
+updated: 2026-08-12
 code:
-  - src/chat/telegram.rs
-  - src/lib.rs
+  - build.rs
   - src/main.rs
-  - src/mcp/server.rs
-  - src/tray/mod.rs
-  - src/agents/profiles/mod.rs
-  - examples/mcp_smoke.rs
-  - src/agents/profile.rs
-  - src/agents/profiles/codex.rs
-  - src/tray/mutex.rs
-  - src/cli.rs
-  - src/config.rs
-  - src/tray/autostart.rs
+  - src/tray/window.rs
   - Cargo.toml
-  - src/agents/acp.rs
+  - scripts/package.ps1
+  - tauri.conf.json
+  - src/tray/mod.rs
+  - installer/telebrain.iss
 -->
 
 ---
@@ -195,45 +193,39 @@ code:
 ---
 ### Requirement: Startup errors surfaced in tray mode
 
-In tray mode, startup failures that prevent the application from running SHALL be surfaced to the user via an error dialog before the process exits with a non-zero code, because there is no console for stderr output. This includes config parse errors and MCP server startup failures such as the configured port being already in use; a port conflict message SHALL name the affected port number. Foreground mode SHALL keep reporting errors to stderr.
+When a startup or runtime failure causes the application to enter setup mode — config missing, config invalid, the configured MCP port already in use, or a runtime failure such as an invalid Telegram token — tray mode SHALL automatically open and focus a native window navigated to the setup-mode settings page URL. Tray mode SHALL NOT show a message-box dialog for these cases, and the process SHALL NOT exit. When a background failure leaves the application unable to continue running at all (an irrecoverable failure outside setup mode's handling), tray mode SHALL show an error dialog summarizing the failure and then exit with a non-zero code.
 
-#### Scenario: Port already in use
+#### Scenario: Settings window shown on setup mode entry
 
-- **GIVEN** the configured MCP server port is already bound by another process
-- **WHEN** the user launches `telebrain --tray`
-- **THEN** an error dialog names the affected port number, the error is also written to the log file, and the process exits non-zero
+- **GIVEN** the application enters setup mode for any reason (config missing, config invalid, port conflict, or runtime startup failure)
+- **WHEN** setup mode starts
+- **THEN** a native window automatically opens and takes focus, navigated to the setup-mode settings page URL, and no message-box dialog is shown
 
-#### Scenario: Config parse error in tray mode
+#### Scenario: Irrecoverable background failure still surfaces a dialog and exits
 
-- **WHEN** the user launches `telebrain --tray` with a malformed config file
-- **THEN** an error dialog shows a summary of the parse error and the process exits non-zero
+- **GIVEN** a background failure occurs that the application cannot recover from outside setup mode's handling
+- **WHEN** the failure is reported
+- **THEN** an error dialog summarizing the failure is shown and the process exits with a non-zero code
 
 
 <!-- @trace
-source: add-windows-tray-mode
-updated: 2026-08-11
+source: add-tauri-desktop-shell
+updated: 2026-08-12
 code:
-  - src/chat/telegram.rs
-  - src/lib.rs
+  - build.rs
   - src/main.rs
-  - src/mcp/server.rs
-  - src/tray/mod.rs
-  - src/agents/profiles/mod.rs
-  - examples/mcp_smoke.rs
-  - src/agents/profile.rs
-  - src/agents/profiles/codex.rs
-  - src/tray/mutex.rs
-  - src/cli.rs
-  - src/config.rs
-  - src/tray/autostart.rs
+  - src/tray/window.rs
   - Cargo.toml
-  - src/agents/acp.rs
+  - scripts/package.ps1
+  - tauri.conf.json
+  - src/tray/mod.rs
+  - installer/telebrain.iss
 -->
 
 ---
 ### Requirement: Tray-mode default config location
 
-In tray mode, when no positional config path is given, the system SHALL default to `%APPDATA%\telebrain\config.yaml` instead of the working-directory-relative `config.yaml`. If that file does not exist, the application SHALL show an error dialog naming the expected path and exit with a non-zero code; it SHALL NOT generate a config file.
+In tray mode, when no positional config path is given, the system SHALL default to `%APPDATA%\telebrain\config.yaml` instead of the working-directory-relative `config.yaml`. If that file does not exist, the application SHALL enter setup mode at that path and automatically show the settings window navigated to the setup-mode URL; it SHALL NOT generate a config file and SHALL NOT exit.
 
 #### Scenario: Default config found
 
@@ -243,28 +235,21 @@ In tray mode, when no positional config path is given, the system SHALL default 
 #### Scenario: Default config missing
 
 - **WHEN** the user runs `telebrain --tray` and `%APPDATA%\telebrain\config.yaml` does not exist
-- **THEN** an error dialog names the expected path and the process exits non-zero without creating any file
+- **THEN** the application enters setup mode, a native window automatically opens navigated to the setup-mode settings page URL, the expected path appears in the log, no config file is created, and the process does not exit
 
 
 <!-- @trace
-source: add-windows-tray-mode
-updated: 2026-08-11
+source: add-tauri-desktop-shell
+updated: 2026-08-12
 code:
-  - src/chat/telegram.rs
-  - src/lib.rs
+  - build.rs
   - src/main.rs
-  - src/mcp/server.rs
-  - src/tray/mod.rs
-  - src/agents/profiles/mod.rs
-  - examples/mcp_smoke.rs
-  - src/agents/profile.rs
-  - src/agents/profiles/codex.rs
-  - src/tray/mutex.rs
-  - src/cli.rs
-  - src/config.rs
-  - src/tray/autostart.rs
+  - src/tray/window.rs
   - Cargo.toml
-  - src/agents/acp.rs
+  - scripts/package.ps1
+  - tauri.conf.json
+  - src/tray/mod.rs
+  - installer/telebrain.iss
 -->
 
 ---

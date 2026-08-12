@@ -40,6 +40,27 @@ use telebrain::sessions::SessionRegistry;
 /// 無視 `McpConfig.host` 的外部位址（見 settings-web-ui spec）。
 const SETTINGS_BIND_HOST: &str = "127.0.0.1";
 
+/// 跨執行緒共享「目前設定頁 URL」；`supervise()` 在設定模式啟動、以及正常
+/// 模式 MCP server 就緒時各更新一次，供 tray 視窗層（`--tray` 模式）讀取
+/// 當下該 navigate 到哪個網址。`clone()` 共享同一份底層狀態。
+#[derive(Clone, Default)]
+struct SettingsUrl(Arc<std::sync::Mutex<Option<String>>>);
+
+impl SettingsUrl {
+    fn set(&self, url: String) {
+        *self.0.lock().unwrap() = Some(url);
+    }
+
+    fn get(&self) -> Option<String> {
+        self.0.lock().unwrap().clone()
+    }
+}
+
+/// 正常模式下設定頁的網址；設定頁與 MCP server 掛在同一個 loopback listener。
+fn settings_page_url(host: &str, port: u16) -> String {
+    format!("http://{host}:{port}/settings")
+}
+
 fn profile_name(profile: AgentProfileName) -> &'static str {
     match profile {
         AgentProfileName::ClaudeCode => "claude-code",
@@ -322,6 +343,7 @@ impl App {
         router: axum::Router,
         shutdown_signal: &mut std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
         apply_rx: &mut tokio::sync::mpsc::Receiver<ApplyRequest>,
+        on_settings_ready: &dyn Fn(&str),
     ) -> anyhow::Result<RunEnd> {
         let mcp_handle = tokio::spawn(telebrain::mcp::server::serve_on(listener, router));
         // 設定頁與 MCP 同 listener，一律綁 loopback；就緒探測也走 loopback。
@@ -331,6 +353,7 @@ impl App {
             url = %self.config.mcp.url(),
             "MCP server 就緒"
         );
+        on_settings_ready(&settings_page_url(SETTINGS_BIND_HOST, self.config.mcp.port));
 
         self.chat.start().await?;
         let group_id = self.config.chat.group_id.to_string();
@@ -756,6 +779,7 @@ async fn supervise(
     config_path: PathBuf,
     mut shutdown_signal: std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
     on_setup_mode: &dyn Fn(&str, &str),
+    on_settings_ready: &dyn Fn(&str),
 ) -> anyhow::Result<()> {
     let (apply_tx, mut apply_rx) = tokio::sync::mpsc::channel::<ApplyRequest>(4);
     loop {
@@ -828,7 +852,13 @@ async fn supervise(
         });
         let router = app.mcp_router.clone().merge(settings);
         match app
-            .run(listener, router, &mut shutdown_signal, &mut apply_rx)
+            .run(
+                listener,
+                router,
+                &mut shutdown_signal,
+                &mut apply_rx,
+                on_settings_ready,
+            )
             .await
         {
             Ok(RunEnd::Shutdown) => {
@@ -893,17 +923,19 @@ fn run_foreground(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
             let _ = tokio::signal::ctrl_c().await;
         });
         let on_setup_mode = |_url: &str, _reason: &str| {};
-        supervise(config_path, shutdown, &on_setup_mode).await
+        let on_settings_ready = |_url: &str| {};
+        supervise(config_path, shutdown, &on_setup_mode, &on_settings_ready).await
     })
 }
 
 /// tray 模式：脫離 console → 單一實例檢查 → log 寫檔 → 載設定 → 背景
-/// thread 跑 tokio runtime（現有 `App::run`/`App::build`）→ 主執行緒跑
-/// tao 事件迴圈（tray 圖示與選單）。啟動期任何失敗都用對話框呈現＋非零
-/// exit，因為沒有 console 可看 stderr。
+/// thread 跑 tokio runtime（現有 `App::run`/`App::build`）→ Tauri 主執行緒
+/// 跑 tray 圖示、選單與（設定模式／「開啟設定頁」觸發的）設定頁視窗。
+/// 啟動期任何失敗都用對話框呈現＋非零 exit，因為沒有 console 可看 stderr。
 #[cfg(windows)]
 fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
     use std::sync::mpsc;
+    use tauri::Manager;
     use telebrain::tray;
 
     tray::free_console();
@@ -951,95 +983,131 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
     let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let (exit_notify_tx, exit_notify_rx) = mpsc::channel::<()>();
     let (worker_result_tx, worker_result_rx) = mpsc::channel::<anyhow::Result<()>>();
-    // 事件迴圈就緒後才會填入；背景 thread 在那之前不會啟動（見下方
-    // `on_ready`），所以不會有競態視窗漏掉早期失敗通知。
-    let proxy_slot: Arc<std::sync::Mutex<Option<tray::TrayEventProxy>>> =
-        Arc::new(std::sync::Mutex::new(None));
-    let proxy_slot_for_worker = proxy_slot.clone();
+    // `on_menu_event` 要求回呼是 `Sync`；`mpsc::Receiver` 只有 `Send`，包一層
+    // Mutex 換取 Sync（Exit 只會被點一次，鎖競爭不是問題）。
+    let exit_notify_rx = std::sync::Mutex::new(exit_notify_rx);
+    let worker_result_rx = std::sync::Mutex::new(worker_result_rx);
 
-    let proxy_slot_for_setup = proxy_slot_for_worker.clone();
+    // `settings_url` 記錄 supervise() 當下實際在跑的設定頁網址（設定模式的
+    // ephemeral URL，或正常模式的 `/settings`），供之後（tray 選單「開啟
+    // 設定頁」、設定模式自動彈出視窗）讀取當下該 navigate 到哪裡。
+    let settings_url = SettingsUrl::default();
+    let settings_url_for_worker = settings_url.clone();
+
     let worker_config_path = config_path.clone();
-    std::thread::spawn(move || {
-        let notify_failure = |message: String| {
-            if let Some(proxy) = proxy_slot_for_worker.lock().unwrap().as_ref() {
-                proxy.notify_worker_failed(message);
-            }
-        };
-        let runtime = match tokio::runtime::Runtime::new() {
-            Ok(rt) => rt,
-            Err(err) => {
-                let message = format!("啟動失敗：建立 tokio runtime 失敗：{err}");
-                tracing::error!(%message);
-                notify_failure(message.clone());
-                let _ = worker_result_tx.send(Err(anyhow::anyhow!(message)));
-                let _ = exit_notify_tx.send(());
-                return;
-            }
-        };
-        let result = runtime.block_on(async move {
-            let mut shutdown_rx = shutdown_rx;
-            let shutdown = std::pin::pin!(async move {
-                let _ = shutdown_rx.changed().await;
-            });
-            let on_setup_mode = move |url: &str, reason: &str| {
-                if let Some(proxy) = proxy_slot_for_setup.lock().unwrap().as_ref() {
-                    proxy.notify_setup_mode(format!(
-                        "telebrain 進入設定模式（{reason}）。\n\n完整服務未啟動。請用瀏覽器開啟：\n{url}"
-                    ));
+    let tauri_app = tauri::Builder::default()
+        .setup(move |app| {
+            let handle = app.handle().clone();
+            let settings_url_for_menu = settings_url.clone();
+
+            let tray = tray::build_tray(app.handle(), initial_auto_start, move |app_handle, action| {
+                match action {
+                    tray::TrayAction::OpenConfig => {
+                        let _ = open::that(&config_path);
+                    }
+                    tray::TrayAction::OpenLogDir => {
+                        let _ = open::that(&log_dir);
+                    }
+                    tray::TrayAction::OpenSettings => {
+                        // `WebviewWindowBuilder::build()` 在 Windows 上若從
+                        // 同步的 menu event handler 內呼叫可能 deadlock
+                        // （見 tray::window 文件），故派到獨立 thread 執行。
+                        if let Some(url) = settings_url_for_menu.get() {
+                            let app_handle = app_handle.clone();
+                            std::thread::spawn(move || {
+                                tray::show_settings_window_or_report(&app_handle, &url);
+                            });
+                        }
+                    }
+                    tray::TrayAction::ToggleAutoStart => {
+                        let currently_enabled = tray::autostart_is_enabled();
+                        if let Some(exe) = exe_path.as_ref() {
+                            let command = format!("\"{}\" --tray", exe.display());
+                            let _ = tray::autostart_set_enabled(!currently_enabled, &command);
+                        }
+                    }
+                    tray::TrayAction::Exit => {
+                        let _ = shutdown_tx.send(true);
+                        // 等背景 thread 真正跑完既有的收工路徑（brain／
+                        // backends／MCP server 都關閉）才真正結束 process；
+                        // `App::run` 的收工邏輯本身是 `await` 完成式的，
+                        // 這裡阻塞等它一次性做完。
+                        let _ = exit_notify_rx.lock().unwrap().recv();
+                        if let Ok(Err(err)) = worker_result_rx.lock().unwrap().try_recv() {
+                            tracing::error!(?err, "收工時回報錯誤");
+                        }
+                        app_handle.exit(0);
+                    }
                 }
-            };
-            supervise(worker_config_path, shutdown, &on_setup_mode).await
-        });
-        if let Err(err) = &result {
-            let message = format!("telebrain 啟動失敗：{err:?}");
-            tracing::error!(%message);
-            notify_failure(message);
+            })?;
+            app.manage(tray);
+
+            std::thread::spawn(move || {
+                let handle_for_setup_mode = handle.clone();
+                let notify_failure = move |message: String| {
+                    tracing::error!(%message);
+                    tray::show_message_box("telebrain", &message, true);
+                    handle.exit(1);
+                };
+                let runtime = match tokio::runtime::Runtime::new() {
+                    Ok(rt) => rt,
+                    Err(err) => {
+                        let message = format!("啟動失敗：建立 tokio runtime 失敗：{err}");
+                        notify_failure(message.clone());
+                        let _ = worker_result_tx.send(Err(anyhow::anyhow!(message)));
+                        let _ = exit_notify_tx.send(());
+                        return;
+                    }
+                };
+                let result = runtime.block_on(async move {
+                    let mut shutdown_rx = shutdown_rx;
+                    let shutdown = std::pin::pin!(async move {
+                        let _ = shutdown_rx.changed().await;
+                    });
+                    let settings_url_for_setup = settings_url_for_worker.clone();
+                    // 設定模式一律自動彈出設定頁視窗（原因已由 run_setup_mode
+                    // 記錄到 log，頁面本身也會顯示設定錯誤摘要），不再跳
+                    // MessageBoxW；建窗呼叫從獨立 thread 執行，避開
+                    // WebviewWindowBuilder 在同步 event handler 內可能
+                    // deadlock 的已知限制（見 tray::window 文件）。
+                    let on_setup_mode = move |url: &str, _reason: &str| {
+                        settings_url_for_setup.set(url.to_string());
+                        tray::show_settings_window_or_report(&handle_for_setup_mode, url);
+                    };
+                    let on_settings_ready = move |url: &str| {
+                        settings_url_for_worker.set(url.to_string());
+                    };
+                    supervise(
+                        worker_config_path,
+                        shutdown,
+                        &on_setup_mode,
+                        &on_settings_ready,
+                    )
+                    .await
+                });
+                if let Err(err) = &result {
+                    let message = format!("telebrain 啟動失敗：{err:?}");
+                    notify_failure(message);
+                }
+                let _ = worker_result_tx.send(result);
+                let _ = exit_notify_tx.send(());
+            });
+
+            Ok(())
+        })
+        .build(tauri::generate_context!())?;
+
+    tauri_app.run(|_app_handle, event| {
+        if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
+            if code.is_none() {
+                // 使用者關掉最後一個視窗（例如設定頁）——tray 模式不該因此
+                // 收工，只有明確呼叫 `AppHandle::exit()` 才算數。
+                api.prevent_exit();
+            }
         }
-        let _ = worker_result_tx.send(result);
-        let _ = exit_notify_tx.send(());
     });
 
-    // tao 事件迴圈跑在主執行緒，`!` 回傳型別代表它只會透過
-    // `ControlFlow::ExitWithCode`（見選單「結束」分支或
-    // `UserEvent::WorkerFailed` 分支）結束。`on_ready` 在事件迴圈建立完成
-    // 後、開始跑之前執行，把 proxy 交給背景 thread 用，確保背景 thread
-    // 啟動失敗時一定有 proxy 可用（不會有競態視窗）。
-    tray::run_event_loop(
-        initial_auto_start,
-        move |proxy| {
-            *proxy_slot.lock().unwrap() = Some(proxy);
-        },
-        move |action| match action {
-            tray::TrayAction::OpenConfig => {
-                let _ = open::that(&config_path);
-                false
-            }
-            tray::TrayAction::OpenLogDir => {
-                let _ = open::that(&log_dir);
-                false
-            }
-            tray::TrayAction::ToggleAutoStart => {
-                let currently_enabled = tray::autostart_is_enabled();
-                let Some(exe) = exe_path.as_ref() else {
-                    return false;
-                };
-                let command = format!("\"{}\" --tray", exe.display());
-                let _ = tray::autostart_set_enabled(!currently_enabled, &command);
-                false
-            }
-            tray::TrayAction::Exit => {
-                let _ = shutdown_tx.send(true);
-                // 等背景 thread 真正跑完既有的收工路徑（brain／backends／
-                // MCP server 都關閉）才讓事件迴圈退出；`App::run` 的收工
-                // 邏輯本身是 `await` 完成式的，這裡阻塞等它一次性做完。
-                let _ = exit_notify_rx.recv();
-                if let Ok(Err(err)) = worker_result_rx.try_recv() {
-                    tracing::error!(?err, "收工時回報錯誤");
-                }
-                true
-            }
-        },
-    )
+    Ok(())
 }
 
 fn hello(config: &Config) -> String {
@@ -1146,6 +1214,36 @@ mod tests {
             relay_resp.status(),
             StatusCode::UNAUTHORIZED,
             "MCP 原有路由仍應擋無 token 請求"
+        );
+    }
+
+    #[test]
+    fn settings_url_clone共享同一份狀態() {
+        let state = SettingsUrl::default();
+        assert_eq!(state.get(), None);
+
+        let writer = state.clone();
+        writer.set("http://127.0.0.1:9999/settings".to_string());
+
+        assert_eq!(
+            state.get(),
+            Some("http://127.0.0.1:9999/settings".to_string())
+        );
+    }
+
+    #[test]
+    fn settings_url_後寫入的值覆蓋先前的值() {
+        let state = SettingsUrl::default();
+        state.set("http://127.0.0.1:1111/settings".to_string());
+        state.set("http://127.0.0.1:2222/settings".to_string());
+        assert_eq!(state.get(), Some("http://127.0.0.1:2222/settings".to_string()));
+    }
+
+    #[test]
+    fn settings_page_url_組出正確格式() {
+        assert_eq!(
+            settings_page_url("127.0.0.1", 8765),
+            "http://127.0.0.1:8765/settings"
         );
     }
 }

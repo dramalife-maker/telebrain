@@ -1,15 +1,17 @@
 //! Windows 系統匣常駐模式。
 //!
-//! 對應 openspec change `add-windows-tray-mode`：`--tray` 啟動時脫離
-//! console、GUI 訊息迴圈跑主執行緒、tokio runtime 搬到背景 thread、
-//! log 寫檔、單一實例、自動啟動、graceful shutdown 與前景 Ctrl+C 匯流。
+//! 對應 openspec change `add-windows-tray-mode`；tray icon／選單／視窗殼
+//! 由 Tauri v2 提供（見 `add-tauri-desktop-shell`），tokio runtime 仍搬到
+//! 背景 thread 跑，log 寫檔、單一實例、自動啟動、graceful shutdown 與
+//! 前景 Ctrl+C 匯流的既有設計不變。
 
 use std::path::{Path, PathBuf};
 
-use tao::event::Event;
-use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
-use tray_icon::TrayIconBuilder;
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
+use tauri::image::Image;
+use tauri::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIcon;
+use tauri::tray::TrayIconBuilder;
+use tauri::AppHandle;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Console::FreeConsole;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -18,9 +20,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 mod autostart;
 mod mutex;
+mod window;
 
 pub use autostart::{is_enabled as autostart_is_enabled, set_enabled as autostart_set_enabled};
 pub use mutex::{SingleInstanceGuard, acquire as acquire_single_instance};
+pub use window::show_settings_window_or_report;
 
 /// 決定 tray 模式下要載入的設定檔路徑。
 ///
@@ -44,7 +48,9 @@ pub fn free_console() {
     }
 }
 
-/// 用 `MessageBoxW` 顯示一個資訊或錯誤對話框（阻塞直到使用者關閉）。
+/// 用 `MessageBoxW` 顯示一個資訊或錯誤對話框（阻塞直到使用者關閉）。可從
+/// 任何執行緒呼叫（`MessageBoxW` 本身是執行緒安全的，不需要在主執行緒／
+/// Tauri event loop 上執行）。
 pub fn show_message_box(title: &str, message: &str, is_error: bool) {
     let title_w = to_wide(title);
     let message_w = to_wide(message);
@@ -69,156 +75,96 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// tray 選單四個項目點擊後對應的動作；由呼叫端（main）決定實際行為。
+/// tray 選單項目點擊後對應的動作；由呼叫端（main）決定實際行為。
 pub enum TrayAction {
     OpenConfig,
     OpenLogDir,
+    OpenSettings,
     ToggleAutoStart,
     Exit,
 }
 
 struct TrayMenuIds {
-    open_config: muda::MenuId,
-    open_log_dir: muda::MenuId,
-    auto_start: muda::MenuId,
-    exit: muda::MenuId,
-}
-
-use tray_icon::menu as muda;
-
-/// 建立 4 選項的 tray 選單：開啟設定檔／開啟 log 目錄／自動啟動勾選／結束。
-/// `auto_start_checked` 是啟動當下從 registry 讀回的初始勾選狀態。
-fn build_menu(auto_start_checked: bool) -> (Menu, TrayMenuIds, CheckMenuItem) {
-    let menu = Menu::new();
-    let open_config = MenuItem::new("開啟設定檔", true, None);
-    let open_log_dir = MenuItem::new("開啟 log 目錄", true, None);
-    let auto_start = CheckMenuItem::new("登入時自動啟動", true, auto_start_checked, None);
-    let exit = MenuItem::new("結束", true, None);
-
-    menu.append(&open_config).expect("插入選單項目不應失敗");
-    menu.append(&open_log_dir).expect("插入選單項目不應失敗");
-    menu.append(&PredefinedMenuItem::separator())
-        .expect("插入選單項目不應失敗");
-    menu.append(&auto_start).expect("插入選單項目不應失敗");
-    menu.append(&PredefinedMenuItem::separator())
-        .expect("插入選單項目不應失敗");
-    menu.append(&exit).expect("插入選單項目不應失敗");
-
-    let ids = TrayMenuIds {
-        open_config: open_config.id().clone(),
-        open_log_dir: open_log_dir.id().clone(),
-        auto_start: auto_start.id().clone(),
-        exit: exit.id().clone(),
-    };
-    (menu, ids, auto_start)
+    open_config: MenuId,
+    open_log_dir: MenuId,
+    open_settings: MenuId,
+    auto_start: MenuId,
+    exit: MenuId,
 }
 
 /// 最簡單的單色方塊圖示——首期不附美術資源，之後要換真圖示只需替換
 /// 這個函式。
-fn placeholder_icon() -> tray_icon::Icon {
+fn placeholder_icon() -> Image<'static> {
     const SIZE: u32 = 32;
     let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
     for _ in 0..(SIZE * SIZE) {
         rgba.extend_from_slice(&[0x2b, 0x6c, 0xb0, 0xff]);
     }
-    tray_icon::Icon::from_rgba(rgba, SIZE, SIZE).expect("固定尺寸的純色圖示不應建立失敗")
+    Image::new_owned(rgba, SIZE, SIZE)
 }
 
-enum UserEvent {
-    Menu(MenuEvent),
-    /// 背景 thread（tokio runtime）啟動或收工期間失敗，附錯誤摘要文字；
-    /// 用來讓主執行緒的事件迴圈跳對話框並結束，不必等使用者手動點「結束」。
-    WorkerFailed(String),
-    /// 進入設定模式，附設定頁 URL 與原因；跳對話框但程式繼續跑。
-    SetupMode(String),
-}
-
-/// 送到事件迴圈的自訂事件代理；`run_event_loop` 建立好 `EventLoop` 後
-/// 透過 `on_created` 回呼把它交給呼叫端，讓背景 thread 能推送
-/// `WorkerFailed` 事件。
-pub struct TrayEventProxy(EventLoopProxy<UserEvent>);
-
-impl TrayEventProxy {
-    /// 通知事件迴圈：背景 thread 失敗，應顯示錯誤對話框並結束程式。
-    pub fn notify_worker_failed(&self, message: String) {
-        let _ = self.0.send_event(UserEvent::WorkerFailed(message));
-    }
-
-    /// 通知事件迴圈：已進入設定模式，應顯示含設定頁 URL 的對話框（不結束程式）。
-    pub fn notify_setup_mode(&self, message: String) {
-        let _ = self.0.send_event(UserEvent::SetupMode(message));
-    }
-}
-
-// SAFETY 說明：`EventLoopProxy` 本身即設計為可跨執行緒使用（其存在目的
-// 就是讓非事件迴圈執行緒喚醒事件迴圈），這裡包一層只是縮小對外曝露的介面。
-unsafe impl Send for TrayEventProxy {}
-
-/// 執行 tray 事件迴圈（**必須在主執行緒呼叫**，且會一直跑到使用者選「結束」
-/// 或背景 thread 回報失敗為止；此函式不返回，`!`）。
+/// 建立 tray icon 與選單（開啟設定檔／開啟 log 目錄／開啟設定頁／自動啟動
+/// 勾選／結束），點擊時把 muda/Tauri 的選單事件轉譯成 [`TrayAction`] 交給
+/// `on_action`。
+/// `on_action` 在 Tauri 的主執行緒（event loop 執行緒）上被呼叫；`Exit`
+/// 分支需要阻塞等既有收工路徑跑完才能保證 process 退出前 brain／
+/// backends／MCP server 都已關閉，其餘分支不應長時間阻塞。
 ///
-/// `on_ready`：事件迴圈建立完成、尚未開始跑之前呼叫一次，把 `TrayEventProxy`
-/// 交給呼叫端，讓背景 thread 能在啟動失敗時推送事件過來。
-///
-/// `on_action`：選單事件轉譯後的回呼，呼叫在事件迴圈執行緒（主執行緒）上；
-/// 需要碰 tokio 資源時請自行派工，不要在這裡長時間阻塞（`Exit` 分支例外：
-/// 它必須阻塞等既有收工路徑跑完，才能保證 process 退出前 brain／backends／
-/// MCP server 都已關閉）。回呼回傳 `true` 表示應該結束事件迴圈。
-pub fn run_event_loop(
-    initial_auto_start: bool,
-    on_ready: impl FnOnce(TrayEventProxy),
-    mut on_action: impl FnMut(TrayAction) -> bool + 'static,
-) -> ! {
-    let event_loop: EventLoop<UserEvent> = EventLoopBuilder::with_user_event().build();
-    let proxy: EventLoopProxy<UserEvent> = event_loop.create_proxy();
+/// `auto_start_checked` 是啟動當下從 registry 讀回的初始勾選狀態。回傳的
+/// `TrayIcon` 必須由呼叫端保留（例如 `app.manage(..)`）——一旦被 drop，
+/// tray icon 就會從通知區消失。
+pub fn build_tray(
+    app: &AppHandle,
+    auto_start_checked: bool,
+    on_action: impl Fn(&AppHandle, TrayAction) + Send + Sync + 'static,
+) -> tauri::Result<TrayIcon> {
+    let open_config = MenuItem::new(app, "開啟設定檔", true, None::<&str>)?;
+    let open_log_dir = MenuItem::new(app, "開啟 log 目錄", true, None::<&str>)?;
+    let open_settings = MenuItem::new(app, "開啟設定頁", true, None::<&str>)?;
+    let auto_start = CheckMenuItem::new(app, "登入時自動啟動", true, auto_start_checked, None::<&str>)?;
+    let exit = MenuItem::new(app, "結束", true, None::<&str>)?;
 
-    let menu_proxy = proxy.clone();
-    MenuEvent::set_event_handler(Some(move |event| {
-        let _ = menu_proxy.send_event(UserEvent::Menu(event));
-    }));
+    let menu = Menu::new(app)?;
+    menu.append(&open_config)?;
+    menu.append(&open_log_dir)?;
+    menu.append(&open_settings)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&auto_start)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&exit)?;
 
-    on_ready(TrayEventProxy(proxy));
+    let ids = TrayMenuIds {
+        open_config: open_config.id().clone(),
+        open_log_dir: open_log_dir.id().clone(),
+        open_settings: open_settings.id().clone(),
+        auto_start: auto_start.id().clone(),
+        exit: exit.id().clone(),
+    };
 
-    let (menu, ids, _auto_start_item) = build_menu(initial_auto_start);
-    let _tray = TrayIconBuilder::new()
-        .with_menu(Box::new(menu))
-        .with_tooltip("telebrain")
-        .with_icon(placeholder_icon())
-        .build()
-        .expect("建立 tray icon 失敗");
-
-    event_loop.run(move |event, _target, control_flow| {
-        *control_flow = ControlFlow::Wait;
-
-        match event {
-            Event::UserEvent(UserEvent::Menu(event)) => {
-                let action = if event.id == ids.open_config {
-                    Some(TrayAction::OpenConfig)
-                } else if event.id == ids.open_log_dir {
-                    Some(TrayAction::OpenLogDir)
-                } else if event.id == ids.auto_start {
-                    Some(TrayAction::ToggleAutoStart)
-                } else if event.id == ids.exit {
-                    Some(TrayAction::Exit)
-                } else {
-                    None
-                };
-                if let Some(action) = action {
-                    if on_action(action) {
-                        *control_flow = ControlFlow::ExitWithCode(0);
-                    }
-                }
+    TrayIconBuilder::new()
+        .icon(placeholder_icon())
+        .tooltip("telebrain")
+        .menu(&menu)
+        .on_menu_event(move |app_handle, event| {
+            let id = event.id();
+            let action = if *id == ids.open_config {
+                Some(TrayAction::OpenConfig)
+            } else if *id == ids.open_log_dir {
+                Some(TrayAction::OpenLogDir)
+            } else if *id == ids.open_settings {
+                Some(TrayAction::OpenSettings)
+            } else if *id == ids.auto_start {
+                Some(TrayAction::ToggleAutoStart)
+            } else if *id == ids.exit {
+                Some(TrayAction::Exit)
+            } else {
+                None
+            };
+            if let Some(action) = action {
+                on_action(app_handle, action);
             }
-            Event::UserEvent(UserEvent::WorkerFailed(message)) => {
-                show_message_box("telebrain", &message, true);
-                *control_flow = ControlFlow::ExitWithCode(1);
-            }
-            Event::UserEvent(UserEvent::SetupMode(message)) => {
-                show_message_box("telebrain", &message, false);
-            }
-            _ => {}
-        }
-    })
+        })
+        .build(app)
 }
 
 /// 已在執行中的提示對話框文案，Duplicate launch 情境用。
