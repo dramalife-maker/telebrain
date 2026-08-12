@@ -8,17 +8,19 @@ use std::path::{Path, PathBuf};
 
 use tao::event::Event;
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
-use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::TrayIconBuilder;
+use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Console::FreeConsole;
-use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_ICONINFORMATION, MB_OK};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW,
+};
 
 mod autostart;
 mod mutex;
 
 pub use autostart::{is_enabled as autostart_is_enabled, set_enabled as autostart_set_enabled};
-pub use mutex::{acquire as acquire_single_instance, SingleInstanceGuard};
+pub use mutex::{SingleInstanceGuard, acquire as acquire_single_instance};
 
 /// 決定 tray 模式下要載入的設定檔路徑。
 ///
@@ -46,11 +48,20 @@ pub fn free_console() {
 pub fn show_message_box(title: &str, message: &str, is_error: bool) {
     let title_w = to_wide(title);
     let message_w = to_wide(message);
-    let icon = if is_error { MB_ICONERROR } else { MB_ICONINFORMATION };
+    let icon = if is_error {
+        MB_ICONERROR
+    } else {
+        MB_ICONINFORMATION
+    };
     // SAFETY：hwnd 傳 0（無 owner window）是合法用法；兩個字串都是本函式
     // 持有的、以 NUL 結尾的 `Vec<u16>`，呼叫期間不會被釋放。
     unsafe {
-        MessageBoxW(0 as HWND, message_w.as_ptr(), title_w.as_ptr(), MB_OK | icon);
+        MessageBoxW(
+            0 as HWND,
+            message_w.as_ptr(),
+            title_w.as_ptr(),
+            MB_OK | icon,
+        );
     }
 }
 
@@ -86,9 +97,11 @@ fn build_menu(auto_start_checked: bool) -> (Menu, TrayMenuIds, CheckMenuItem) {
 
     menu.append(&open_config).expect("插入選單項目不應失敗");
     menu.append(&open_log_dir).expect("插入選單項目不應失敗");
-    menu.append(&PredefinedMenuItem::separator()).expect("插入選單項目不應失敗");
+    menu.append(&PredefinedMenuItem::separator())
+        .expect("插入選單項目不應失敗");
     menu.append(&auto_start).expect("插入選單項目不應失敗");
-    menu.append(&PredefinedMenuItem::separator()).expect("插入選單項目不應失敗");
+    menu.append(&PredefinedMenuItem::separator())
+        .expect("插入選單項目不應失敗");
     menu.append(&exit).expect("插入選單項目不應失敗");
 
     let ids = TrayMenuIds {
@@ -116,6 +129,8 @@ enum UserEvent {
     /// 背景 thread（tokio runtime）啟動或收工期間失敗，附錯誤摘要文字；
     /// 用來讓主執行緒的事件迴圈跳對話框並結束，不必等使用者手動點「結束」。
     WorkerFailed(String),
+    /// 進入設定模式，附設定頁 URL 與原因；跳對話框但程式繼續跑。
+    SetupMode(String),
 }
 
 /// 送到事件迴圈的自訂事件代理；`run_event_loop` 建立好 `EventLoop` 後
@@ -127,6 +142,11 @@ impl TrayEventProxy {
     /// 通知事件迴圈：背景 thread 失敗，應顯示錯誤對話框並結束程式。
     pub fn notify_worker_failed(&self, message: String) {
         let _ = self.0.send_event(UserEvent::WorkerFailed(message));
+    }
+
+    /// 通知事件迴圈：已進入設定模式，應顯示含設定頁 URL 的對話框（不結束程式）。
+    pub fn notify_setup_mode(&self, message: String) {
+        let _ = self.0.send_event(UserEvent::SetupMode(message));
     }
 }
 
@@ -193,6 +213,9 @@ pub fn run_event_loop(
                 show_message_box("telebrain", &message, true);
                 *control_flow = ControlFlow::ExitWithCode(1);
             }
+            Event::UserEvent(UserEvent::SetupMode(message)) => {
+                show_message_box("telebrain", &message, false);
+            }
             _ => {}
         }
     })
@@ -216,8 +239,7 @@ mod tests {
 
     #[test]
     fn 無positional路徑時用appdata預設() {
-        let result =
-            resolve_config_path(None, Path::new(r"C:\Users\test\AppData\Roaming"));
+        let result = resolve_config_path(None, Path::new(r"C:\Users\test\AppData\Roaming"));
         assert_eq!(
             result,
             PathBuf::from(r"C:\Users\test\AppData\Roaming\telebrain\config.yaml")

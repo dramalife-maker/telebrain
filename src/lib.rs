@@ -11,6 +11,7 @@ pub mod projects;
 pub mod scheduler;
 pub mod schedules;
 pub mod sessions;
+pub mod settings;
 
 #[cfg(windows)]
 pub mod tray;

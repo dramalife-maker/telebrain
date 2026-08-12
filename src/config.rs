@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
@@ -20,7 +20,34 @@ pub enum ConfigError {
     Validation(String),
 }
 
-#[derive(Debug, Clone, Deserialize)]
+/// API 回傳 secret 欄位時的遮罩值；PUT 收到此值表示「保留原值」。
+/// 此字串為保留值，不得作為真實 token 寫入。
+pub const SECRET_MASK: &str = "__KEEP__";
+
+/// 逐欄位的驗證錯誤，供設定 API 回傳給頁面標示。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FieldError {
+    pub field: String,
+    pub message: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    #[error("設定驗證失敗")]
+    Validation(Vec<FieldError>),
+    #[error("寫入設定檔失敗：{0}")]
+    Io(#[from] std::io::Error),
+    #[error("設定序列化失敗：{0}")]
+    Serialize(#[from] serde_yaml::Error),
+}
+
+/// 嘗試綁定指定 host/port 判斷可用性；只反映檢查當下，綁定與實際啟動之間
+/// 仍可能被搶佔（TOCTOU），正式啟動的 bind 錯誤才是最終依據。
+pub fn port_available(host: &str, port: u16) -> bool {
+    std::net::TcpListener::bind((host, port)).is_ok()
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChatAccess {
     pub user_ids: Vec<i64>,
@@ -33,9 +60,7 @@ pub struct ChatAccess {
 impl ChatAccess {
     fn validate(&self) -> Result<(), ConfigError> {
         if self.user_ids.is_empty() {
-            return Err(ConfigError::Validation(
-                "user_ids 不得為空清單".to_string(),
-            ));
+            return Err(ConfigError::Validation("user_ids 不得為空清單".to_string()));
         }
         if let Some(thread_ids) = &self.thread_ids {
             if thread_ids.is_empty() {
@@ -53,13 +78,13 @@ impl ChatAccess {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
     Telegram,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ChatConfig {
     #[serde(default = "default_platform")]
@@ -83,9 +108,7 @@ fn default_platform() -> Platform {
 impl ChatConfig {
     fn validate(&self) -> Result<(), ConfigError> {
         if self.allowed.is_empty() {
-            return Err(ConfigError::Validation(
-                "chat.allowed 不得為空".to_string(),
-            ));
+            return Err(ConfigError::Validation("chat.allowed 不得為空".to_string()));
         }
         for access in self.allowed.values() {
             access.validate()?;
@@ -141,7 +164,7 @@ impl ChatConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct McpConfig {
     #[serde(default = "default_mcp_host")]
@@ -166,7 +189,7 @@ impl McpConfig {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AgentProfileName {
     ClaudeCode,
@@ -175,7 +198,7 @@ pub enum AgentProfileName {
     Codex,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
     pub command: String,
@@ -201,7 +224,7 @@ fn default_profile() -> AgentProfileName {
     AgentProfileName::ClaudeCode
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct SchedulerConfig {
     #[serde(default = "default_poll_interval")]
@@ -236,7 +259,7 @@ impl Default for SchedulerConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BrainConfig {
     #[serde(default = "default_brain_agent")]
@@ -257,7 +280,7 @@ fn default_session_reset_after_hours() -> u64 {
     6
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct PermissionsConfig {
     /// 開機時 bypass 旗標的初始值；重開 process 後一律以此為準，不看上次關閉前的狀態。
@@ -273,7 +296,7 @@ impl Default for PermissionsConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     pub database: PathBuf,
@@ -328,6 +351,126 @@ impl Config {
             .map(|(name, agent)| (name.as_str(), agent))
             .collect()
     }
+
+    /// 回傳 secret 遮罩後的副本，供設定 API 回傳（不回傳明文 token）。
+    pub fn masked(&self) -> Config {
+        let mut config = self.clone();
+        if !config.chat.token.is_empty() {
+            config.chat.token = SECRET_MASK.to_string();
+        }
+        config
+    }
+
+    /// PUT 收到遮罩值時保留原設定的 secret；在驗證與寫回之前呼叫。
+    pub fn keep_masked_secrets(&mut self, original: &Config) {
+        if self.chat.token == SECRET_MASK {
+            self.chat.token = original.chat.token.clone();
+        }
+    }
+
+    /// 儲存前驗證：必填欄位、數值範圍、結構（沿用載入時的 validate）、
+    /// port 可用性。`bound_by_us` 是本 process 目前佔用的 MCP listen 位址；
+    /// 新設定與它相同時跳過 port 檢查（apply 會先收工再重建，相同位址合法）。
+    pub fn validate_for_save(&self, bound_by_us: Option<(&str, u16)>) -> Vec<FieldError> {
+        let mut errors = Vec::new();
+        let mut check = |field: &str, bad: bool, message: &str| {
+            if bad {
+                errors.push(FieldError {
+                    field: field.to_string(),
+                    message: message.to_string(),
+                });
+            }
+        };
+        check(
+            "chat.token",
+            self.chat.token.trim().is_empty(),
+            "Telegram bot token 不得為空",
+        );
+        check(
+            "chat.token",
+            self.chat.token == SECRET_MASK,
+            &format!("{SECRET_MASK} 為遮罩保留值，不得作為 token"),
+        );
+        check(
+            "mcp.token",
+            self.mcp.token.trim().is_empty(),
+            "MCP token 不得為空",
+        );
+        check(
+            "mcp.port",
+            self.mcp.port == 0,
+            "port 不得為 0（0 表示由 OS 指派，不適用於固定服務）",
+        );
+        check(
+            "scheduler.poll_interval_seconds",
+            self.scheduler.poll_interval_seconds == 0,
+            "poll_interval_seconds 不得為 0",
+        );
+        check(
+            "scheduler.max_lateness_minutes",
+            self.scheduler.max_lateness_minutes == 0,
+            "max_lateness_minutes 不得為 0",
+        );
+        check(
+            "brain.session_reset_after_hours",
+            self.brain.session_reset_after_hours == 0,
+            "session_reset_after_hours 不得為 0",
+        );
+        if self.database.as_os_str().is_empty() {
+            errors.push(FieldError {
+                field: "database".to_string(),
+                message: "database 路徑不得為空".to_string(),
+            });
+        }
+        if let Err(err) = self.validate() {
+            errors.push(FieldError {
+                field: "general".to_string(),
+                message: err.to_string(),
+            });
+        }
+        let exempt = bound_by_us.is_some_and(|(_, p)| p == self.mcp.port);
+        // 設定頁／MCP listener 一律綁 127.0.0.1，可用性以 loopback 為準。
+        if !exempt && self.mcp.port != 0 && !port_available("127.0.0.1", self.mcp.port) {
+            errors.push(FieldError {
+                field: "mcp.port".to_string(),
+                message: format!(
+                    "127.0.0.1:{} 目前無法綁定（可能被其他程式佔用）",
+                    self.mcp.port
+                ),
+            });
+        }
+        errors
+    }
+
+    /// 驗證通過才寫回；寫入前把原檔複製為 `<path>.bak`。
+    /// 寫回會正規化 YAML，註解與排版不保留（備份檔留有原始內容）。
+    pub fn save(
+        path: impl AsRef<Path>,
+        config: &Config,
+        bound_by_us: Option<(&str, u16)>,
+    ) -> Result<(), SaveError> {
+        let path = path.as_ref();
+        let errors = config.validate_for_save(bound_by_us);
+        if !errors.is_empty() {
+            return Err(SaveError::Validation(errors));
+        }
+        if path.exists() {
+            std::fs::copy(path, backup_path(path))?;
+        }
+        let text = serde_yaml::to_string(config)?;
+        std::fs::write(path, text)?;
+        Ok(())
+    }
+}
+
+/// `config.yaml` → `config.yaml.bak`（附加在完整檔名後，非替換副檔名）。
+pub fn backup_path(path: &Path) -> PathBuf {
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    name.push(".bak");
+    path.with_file_name(name)
 }
 
 #[cfg(test)]
@@ -564,5 +707,154 @@ agents:
             .unwrap()
             .as_nanos();
         format!("{nanos}-{:?}", std::thread::current().id())
+    }
+
+    fn temp_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn masked_把token換成遮罩_空token不遮() {
+        let dir = temp_dir();
+        let path = write_config(&dir, MINIMAL_VALID);
+        let config = Config::load(&path).unwrap();
+        let masked = config.masked();
+        assert_eq!(masked.chat.token, SECRET_MASK);
+        assert_eq!(config.chat.token, "bot-token", "原設定不應被修改");
+    }
+
+    #[test]
+    fn keep_masked_secrets_收到遮罩時保留原值() {
+        let dir = temp_dir();
+        let path = write_config(&dir, MINIMAL_VALID);
+        let original = Config::load(&path).unwrap();
+        let mut edited = original.masked();
+        edited.chat.admin_id = 1;
+        edited.keep_masked_secrets(&original);
+        assert_eq!(edited.chat.token, "bot-token");
+
+        let mut edited = original.masked();
+        edited.chat.token = "new-token".to_string();
+        edited.keep_masked_secrets(&original);
+        assert_eq!(
+            edited.chat.token, "new-token",
+            "明確改過的 token 不應被原值覆蓋"
+        );
+    }
+
+    #[test]
+    fn port_available_已佔用與空閒() {
+        let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let occupied = held.local_addr().unwrap().port();
+        assert!(!port_available("127.0.0.1", occupied));
+
+        let free = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        // listener 已 drop，port 釋放
+        assert!(port_available("127.0.0.1", free));
+    }
+
+    #[test]
+    fn validate_for_save_必填與範圍錯誤逐欄位回報() {
+        let dir = temp_dir();
+        let path = write_config(&dir, MINIMAL_VALID);
+        let mut config = Config::load(&path).unwrap();
+        config.chat.token = "  ".to_string();
+        config.mcp.token = String::new();
+        config.mcp.port = 0;
+        config.scheduler.poll_interval_seconds = 0;
+        let errors = config.validate_for_save(None);
+        let fields: Vec<&str> = errors.iter().map(|e| e.field.as_str()).collect();
+        assert!(fields.contains(&"chat.token"), "實際：{fields:?}");
+        assert!(fields.contains(&"mcp.token"), "實際：{fields:?}");
+        assert!(fields.contains(&"mcp.port"), "實際：{fields:?}");
+        assert!(
+            fields.contains(&"scheduler.poll_interval_seconds"),
+            "實際：{fields:?}"
+        );
+    }
+
+    #[test]
+    fn validate_for_save_port被佔用時報mcp_port_豁免自己佔用的位址() {
+        let dir = temp_dir();
+        let path = write_config(&dir, MINIMAL_VALID);
+        let mut config = Config::load(&path).unwrap();
+
+        let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let occupied = held.local_addr().unwrap().port();
+        config.mcp.port = occupied;
+
+        let errors = config.validate_for_save(None);
+        assert!(
+            errors.iter().any(|e| e.field == "mcp.port"),
+            "實際：{errors:?}"
+        );
+
+        let errors = config.validate_for_save(Some(("127.0.0.1", occupied)));
+        assert!(
+            !errors.iter().any(|e| e.field == "mcp.port"),
+            "自己佔用的位址應豁免，實際：{errors:?}"
+        );
+    }
+
+    #[test]
+    fn save_驗證失敗時不寫檔也不留備份() {
+        let dir = temp_dir();
+        let path = write_config(&dir, MINIMAL_VALID);
+        let original_text = std::fs::read_to_string(&path).unwrap();
+        let mut config = Config::load(&path).unwrap();
+
+        let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        config.mcp.port = held.local_addr().unwrap().port();
+
+        let err = Config::save(&path, &config, None).unwrap_err();
+        assert!(matches!(err, SaveError::Validation(_)));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            original_text,
+            "驗證失敗不得動原檔"
+        );
+        assert!(
+            !path.with_extension("yaml.bak").exists(),
+            "驗證失敗不得留備份"
+        );
+    }
+
+    #[test]
+    fn save_成功時先備份原檔再寫入_且遮罩token保留原值() {
+        let dir = temp_dir();
+        let path = write_config(&dir, MINIMAL_VALID);
+        let original_text = std::fs::read_to_string(&path).unwrap();
+        let original = Config::load(&path).unwrap();
+
+        let free = std::net::TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let mut edited = original.masked();
+        edited.mcp.port = free;
+        edited.keep_masked_secrets(&original);
+
+        Config::save(&path, &edited, None).unwrap();
+
+        let bak = path.with_extension("yaml.bak");
+        assert_eq!(
+            std::fs::read_to_string(&bak).unwrap(),
+            original_text,
+            "備份應為原檔內容"
+        );
+
+        let reloaded = Config::load(&path).unwrap();
+        assert_eq!(
+            reloaded.chat.token, "bot-token",
+            "遮罩未動的 token 應保留原值"
+        );
+        assert_eq!(reloaded.mcp.port, free);
     }
 }

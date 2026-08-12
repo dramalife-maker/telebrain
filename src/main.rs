@@ -17,24 +17,28 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use telebrain::agents::acp::AcpBackend;
 use telebrain::agents::base::{AgentBackend, McpServerRef};
 use telebrain::agents::profiles::get_profile;
 use telebrain::brain::{Brain, BrainOptions};
-use telebrain::chat::telegram::{run_dispatcher, TelegramAdapter};
+use telebrain::chat::telegram::{TelegramAdapter, run_dispatcher};
 use telebrain::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use telebrain::commands::{self, Take, TaskCommand};
 use telebrain::config::{AgentProfileName, Config};
 use telebrain::db::store::Store;
 use telebrain::db::userdata::UserDataStore;
 use telebrain::mcp::relay::ReplyRelay;
-use telebrain::mcp::tools::{Tools, MCP_SERVER_NAME};
+use telebrain::mcp::tools::{MCP_SERVER_NAME, Tools};
 use telebrain::scheduler::{Scheduler, SchedulerOptions};
 use telebrain::sessions::SessionRegistry;
+
+/// 設定頁（與正常模式掛載它的 MCP listener）一律只綁 loopback，
+/// 無視 `McpConfig.host` 的外部位址（見 settings-web-ui spec）。
+const SETTINGS_BIND_HOST: &str = "127.0.0.1";
 
 fn profile_name(profile: AgentProfileName) -> &'static str {
     match profile {
@@ -58,13 +62,15 @@ fn build_backends(config: &Config) -> anyhow::Result<HashMap<String, Arc<dyn Age
 /// 明確 bind MCP server 的 port，讓啟動失敗（尤其 port 被佔用）當場就有
 /// 具體錯誤可回報，不必依賴 `wait_for_mcp_port` 的 30 秒逾時才發現。
 async fn bind_mcp_listener(host: &str, port: u16) -> anyhow::Result<tokio::net::TcpListener> {
-    tokio::net::TcpListener::bind((host, port)).await.map_err(|err| {
-        if err.kind() == std::io::ErrorKind::AddrInUse {
-            anyhow::anyhow!("MCP server 啟動失敗：port {port} 已被其他程式佔用")
-        } else {
-            anyhow::anyhow!("MCP server 啟動失敗（{host}:{port}）：{err}")
-        }
-    })
+    tokio::net::TcpListener::bind((host, port))
+        .await
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::AddrInUse {
+                anyhow::anyhow!("MCP server 啟動失敗：port {port} 已被其他程式佔用")
+            } else {
+                anyhow::anyhow!("MCP server 啟動失敗（{host}:{port}）：{err}")
+            }
+        })
 }
 
 /// 等 MCP server 開始接受連線；純粹確認 port 有沒有活起來，不驗證路徑／認證
@@ -106,6 +112,104 @@ struct App {
     mcp_router: axum::Router,
 }
 
+/// 設定頁「套用並重啟」的請求；結果由 supervisor 在重建完成（或失敗）後回覆。
+struct ApplyRequest {
+    result_tx: tokio::sync::oneshot::Sender<Result<(), String>>,
+}
+
+/// `App::run` 的結束原因。
+enum RunEnd {
+    Shutdown,
+    /// 套用請求；`mcp_handle` 仍在跑，好讓 HTTP 回應先送出再拆 listener。
+    Apply {
+        req: ApplyRequest,
+        mcp_handle: tokio::task::JoinHandle<anyhow::Result<()>>,
+    },
+}
+
+/// 給設定路由的 apply 回呼：把請求轉交 supervisor，等重建結果。
+fn apply_callback(
+    apply_tx: tokio::sync::mpsc::Sender<ApplyRequest>,
+) -> telebrain::settings::ApplyCallback {
+    Arc::new(move || {
+        let tx = apply_tx.clone();
+        Box::pin(async move {
+            let (result_tx, result_rx) = tokio::sync::oneshot::channel();
+            tx.send(ApplyRequest { result_tx })
+                .await
+                .map_err(|_| "主程序已停止，無法套用".to_string())?;
+            result_rx
+                .await
+                .unwrap_or_else(|_| Err("主程序已停止，無法套用".to_string()))
+        })
+    })
+}
+
+/// 設定模式：只起 127.0.0.1 ephemeral port 的設定 listener，完整 runtime
+/// 不啟動。回傳 `true` 表示 apply 成功、應重試正常啟動；`false` 表示收到收工訊號。
+async fn run_setup_mode(
+    config_path: &std::path::Path,
+    apply_tx: &tokio::sync::mpsc::Sender<ApplyRequest>,
+    apply_rx: &mut tokio::sync::mpsc::Receiver<ApplyRequest>,
+    shutdown_signal: &mut std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
+    on_setup_mode: &dyn Fn(&str, &str),
+    reason: String,
+) -> anyhow::Result<bool> {
+    let listener = tokio::net::TcpListener::bind((SETTINGS_BIND_HOST, 0)).await?;
+    let url = format!("http://{}/settings", listener.local_addr()?);
+    tracing::warn!(%url, %reason, "進入設定模式：完整服務未啟動，請由設定頁修正設定");
+    on_setup_mode(&url, &reason);
+
+    let state = telebrain::settings::SettingsState {
+        config_path: Arc::new(config_path.to_path_buf()),
+        bound_by_us: None,
+        apply: apply_callback(apply_tx.clone()),
+    };
+    let server = tokio::spawn(telebrain::mcp::server::serve_on(
+        listener,
+        telebrain::settings::router(state),
+    ));
+
+    let mut applied = false;
+    loop {
+        tokio::select! {
+            _ = shutdown_signal.as_mut() => break,
+            req = apply_rx.recv() => {
+                let Some(req) = req else { break };
+                match probe_normal_start(config_path).await {
+                    Ok(()) => {
+                        let _ = req.result_tx.send(Ok(()));
+                        // 等 HTTP 回應送出後再拆 listener，否則套用成功的回應會被連線中斷吃掉。
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        applied = true;
+                        break;
+                    }
+                    Err(message) => {
+                        let _ = req.result_tx.send(Err(message));
+                    }
+                }
+            }
+        }
+    }
+    server.abort();
+    Ok(applied)
+}
+
+/// 在設定模式套用前預檢：載入設定、試綁正式 port、試建 `App`（含開 DB）。
+/// 成功後立刻 shutdown 釋放資源，真正的啟動由 `supervise` 下一輪負責。
+async fn probe_normal_start(config_path: &std::path::Path) -> Result<(), String> {
+    let config = Config::load(config_path).map_err(|err| err.to_string())?;
+    let listener = bind_mcp_listener(SETTINGS_BIND_HOST, config.mcp.port)
+        .await
+        .map_err(|err| err.to_string())?;
+    drop(listener);
+    let app = App::build(config)
+        .await
+        .map_err(|err| format!("重建失敗：{err:?}"))?;
+    app.shutdown().await;
+    Ok(())
+}
+
 impl App {
     async fn build(config: Config) -> anyhow::Result<Self> {
         let store = Arc::new(Store::connect(&config.database).await?);
@@ -142,7 +246,9 @@ impl App {
 
         let mcp_ref = McpServerRef {
             name: MCP_SERVER_NAME.to_string(),
-            url: config.mcp.url(),
+            // listener 一律綁 127.0.0.1；agent 端連線位址跟 bind 一致，不跟
+            // 可能是 0.0.0.0 的 mcp.host 走。
+            url: format!("http://127.0.0.1:{}/mcp", config.mcp.port),
             token: config.mcp.token.clone(),
         };
 
@@ -161,7 +267,11 @@ impl App {
         }));
         let tools = Tools::new(
             userdata,
-            config.enabled_agents().keys().map(|s| s.to_string()).collect(),
+            config
+                .enabled_agents()
+                .keys()
+                .map(|s| s.to_string())
+                .collect(),
             config.scheduler.timezone.clone(),
             relay.clone(),
             Some(registry.clone()),
@@ -187,17 +297,40 @@ impl App {
             backends: backends.clone(),
         }));
 
-        Ok(Self { config, chat, store, brain, scheduler, bypass, backends, mcp_router })
+        Ok(Self {
+            config,
+            chat,
+            store,
+            brain,
+            scheduler,
+            bypass,
+            backends,
+            mcp_router,
+        })
     }
 
     /// `shutdown_signal`：收工訊號來源。前景模式傳 Ctrl+C；tray 模式傳
     /// 監聽 `watch` channel 的 future，由選單「結束」觸發同一顆
     /// sender——兩種模式走同一條下面的收工路徑，不重複收工邏輯。
-    async fn run(&self, shutdown_signal: impl std::future::Future<Output = ()>) -> anyhow::Result<()> {
-        let listener = bind_mcp_listener(&self.config.mcp.host, self.config.mcp.port).await?;
-        let mcp_handle = tokio::spawn(telebrain::mcp::server::serve_on(listener, self.mcp_router.clone()));
-        wait_for_mcp_port(&self.config.mcp.host, self.config.mcp.port).await?;
-        tracing::info!(url = %self.config.mcp.url(), "MCP server 就緒");
+    ///
+    /// `listener` 由呼叫端（`supervise`）事先綁定——綁定失敗是進設定模式的
+    /// 分流依據，必須在進入 run 之前完成。`router` 是已 merge 設定頁路由的
+    /// 完整 router。
+    async fn run(
+        &self,
+        listener: tokio::net::TcpListener,
+        router: axum::Router,
+        shutdown_signal: &mut std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
+        apply_rx: &mut tokio::sync::mpsc::Receiver<ApplyRequest>,
+    ) -> anyhow::Result<RunEnd> {
+        let mcp_handle = tokio::spawn(telebrain::mcp::server::serve_on(listener, router));
+        // 設定頁與 MCP 同 listener，一律綁 loopback；就緒探測也走 loopback。
+        wait_for_mcp_port(SETTINGS_BIND_HOST, self.config.mcp.port).await?;
+        tracing::info!(
+            bind = %format!("{SETTINGS_BIND_HOST}:{}", self.config.mcp.port),
+            url = %self.config.mcp.url(),
+            "MCP server 就緒"
+        );
 
         self.chat.start().await?;
         let group_id = self.config.chat.group_id.to_string();
@@ -229,17 +362,13 @@ impl App {
 
         let mut stream = self.chat.listen();
         use futures::StreamExt;
-        // 建在迴圈外面、用 &mut 借給 select! ——同一個 subscription 整個迴圈
-        // 期間都活著。寫成 `_ = tokio::signal::ctrl_c() => {...}`（每輪迴圈
-        // 都重新呼叫）會在每次 select! 重新進入時建一個新 future：贏家分支
-        // 執行完那一刻，其餘分支（含這個）連同它底下的 OS handler 訂閱一起被
-        // drop；只要 Windows 剛好在兩次進入 select! 之間（例如 route() 還在
+        // shutdown_signal 由呼叫端 pin 好傳進來，這裡每輪 select! 用
+        // `as_mut()` 借用——不能重新建立 future：贏家分支執行完那一刻，其餘
+        // 分支（含重新建立的 ctrl_c 訂閱）連同 OS handler 訂閱一起被 drop；
+        // 只要 Windows 剛好在兩次進入 select! 之間（例如 route() 還在
         // await）送 CTRL_C_EVENT，tokio 的 handler 因為找不到活著的訂閱者，
         // 會回報「沒處理」，讓 Windows 直接用預設動作把整個 process 砍掉
-        // （STATUS_CONTROL_C_EXIT），完全跳過下面的收工邏輯。前景模式呼叫端
-        // 傳入的正是這種 `tokio::signal::ctrl_c()` future；同理，這裡只能
-        // pin 一次、借用給每輪 select!，不能在分支裡重新建立。
-        let mut shutdown_signal = std::pin::pin!(shutdown_signal);
+        // （STATUS_CONTROL_C_EXIT），完全跳過下面的收工邏輯。
         loop {
             tokio::select! {
                 // dispatcher 一死就沒人取 updates，但 inbox_tx 還活著、stream 永遠
@@ -264,7 +393,15 @@ impl App {
                             .await;
                     }
                 }
-                _ = &mut shutdown_signal => {
+                req = apply_rx.recv() => {
+                    let Some(req) = req else { continue };
+                    tracing::info!("收到套用並重啟請求，收工後以新設定重建");
+                    dispatcher.abort();
+                    scheduler_handle.abort();
+                    // 先不 abort mcp：supervise 要等套用結果寫回 HTTP 回應後再拆。
+                    return Ok(RunEnd::Apply { req, mcp_handle });
+                }
+                _ = shutdown_signal.as_mut() => {
                     // teloxide 的 dispatcher 自己也裝了 ctrlc handler（見
                     // run_dispatcher 的 enable_ctrlc_handler），但那只會關掉
                     // dispatcher 本身，不會讓這個訊息迴圈跟著結束——這裡自己
@@ -278,7 +415,7 @@ impl App {
         dispatcher.abort();
         scheduler_handle.abort();
         mcp_handle.abort();
-        Ok(())
+        Ok(RunEnd::Shutdown)
     }
 
     async fn route(&self, msg: &IncomingMessage) -> anyhow::Result<()> {
@@ -293,7 +430,13 @@ impl App {
             tracing::info!(text = %msg.text, "指令");
             let reply = self.dispatch_command(msg).await;
             self.chat
-                .send(&msg.conversation_id, &reply, msg.thread_id.as_deref(), None, MessageFormat::Plain)
+                .send(
+                    &msg.conversation_id,
+                    &reply,
+                    msg.thread_id.as_deref(),
+                    None,
+                    MessageFormat::Plain,
+                )
                 .await?;
             return Ok(());
         }
@@ -313,12 +456,21 @@ impl App {
 
     async fn dispatch_command(&self, msg: &IncomingMessage) -> String {
         let agent_names: Vec<&str> = self.config.enabled_agents().keys().copied().collect();
-        let candidates = self.store.list_enabled_project_candidates().await.unwrap_or_default();
+        let candidates = self
+            .store
+            .list_enabled_project_candidates()
+            .await
+            .unwrap_or_default();
         let project_names: Vec<&str> = candidates.iter().map(|c| c.name.as_str()).collect();
         let thread_id = msg.thread_id.as_deref();
 
         match commands::take_reset(&msg.text) {
-            Take::Ok(()) => return self.brain.reload_session(&msg.conversation_id, thread_id).await,
+            Take::Ok(()) => {
+                return self
+                    .brain
+                    .reload_session(&msg.conversation_id, thread_id)
+                    .await;
+            }
             Take::Usage => return commands::RESET_USAGE.to_string(),
             Take::NotMatched => {}
         }
@@ -331,13 +483,21 @@ impl App {
             Take::NotMatched => {}
         }
         match commands::take_agent(&msg.text, &agent_names) {
-            Take::Ok(agent) => return self.brain.switch_agent(&msg.conversation_id, thread_id, &agent).await,
+            Take::Ok(agent) => {
+                return self
+                    .brain
+                    .switch_agent(&msg.conversation_id, thread_id, &agent)
+                    .await;
+            }
             Take::Usage => return commands::agent_usage(&agent_names),
             Take::NotMatched => {}
         }
         match commands::take_project_switch(&msg.text, &project_names) {
             Take::Ok(name) => {
-                return self.brain.switch_project(&msg.conversation_id, thread_id, &name).await
+                return self
+                    .brain
+                    .switch_project(&msg.conversation_id, thread_id, &name)
+                    .await;
             }
             Take::Usage => return commands::project_switch_usage(&project_names),
             Take::NotMatched => {}
@@ -353,7 +513,10 @@ impl App {
             Take::NotMatched => {}
         }
         if let Some(system) = commands::take_system(&msg.text) {
-            return self.brain.set_system_prompt(&msg.conversation_id, thread_id, &system).await;
+            return self
+                .brain
+                .set_system_prompt(&msg.conversation_id, thread_id, &system)
+                .await;
         }
         match commands::take_remember(&msg.text) {
             Take::Ok(cmd) => return self.handle_remember(msg, cmd).await,
@@ -365,7 +528,9 @@ impl App {
     }
 
     async fn handle_remember(&self, msg: &IncomingMessage, cmd: commands::RememberCmd) -> String {
-        use telebrain::db::userdata::{MemoryAddError, UserDataStore, MEMORY_MAX_CHARS, MEMORY_MAX_COUNT};
+        use telebrain::db::userdata::{
+            MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, UserDataStore,
+        };
         let ud = UserDataStore::new(self.store.pool().clone());
         let chat_id = msg.conversation_id.as_str();
         let thread_id = msg.thread_id.as_deref();
@@ -388,7 +553,9 @@ impl App {
                         format!("錯誤：單筆記憶最多 {MEMORY_MAX_CHARS} 字。")
                     }
                     Err(MemoryAddError::AtLimit) => {
-                        format!("錯誤：長期記憶已達上限 {MEMORY_MAX_COUNT} 筆，請先 /remember remove。")
+                        format!(
+                            "錯誤：長期記憶已達上限 {MEMORY_MAX_COUNT} 筆，請先 /remember remove。"
+                        )
                     }
                     Err(MemoryAddError::Db(err)) => format!("錯誤：{err}"),
                 }
@@ -430,8 +597,13 @@ impl App {
             }
             return commands::CLOSE_HOME_REJECTED.to_string();
         }
-        let thread_id = msg.thread_id.as_deref().expect("topic_close_allowed 保證有 thread_id");
-        self.brain.close_topic(&msg.conversation_id, thread_id).await
+        let thread_id = msg
+            .thread_id
+            .as_deref()
+            .expect("topic_close_allowed 保證有 thread_id");
+        self.brain
+            .close_topic(&msg.conversation_id, thread_id)
+            .await
     }
 
     /// 在下指令當下的 chat 開新 topic、登記 session，並自動執行原句。
@@ -443,7 +615,12 @@ impl App {
         };
         if let Err(err) = self
             .brain
-            .open_thread_session(&msg.conversation_id, &thread_id, project.clone(), task.agent.as_deref())
+            .open_thread_session(
+                &msg.conversation_id,
+                &thread_id,
+                project.clone(),
+                task.agent.as_deref(),
+            )
             .await
         {
             return format!("開新 topic 的 session 失敗：{err}");
@@ -460,10 +637,14 @@ impl App {
         let description = task.description.clone();
         let thread_for_task = thread_id.clone();
         tokio::spawn(async move {
-            brain.run_in_thread(&chat_id, &thread_for_task, &description).await;
+            brain
+                .run_in_thread(&chat_id, &thread_for_task, &description)
+                .await;
         });
 
-        let agent_shown = task.agent.unwrap_or_else(|| self.config.brain.agent.clone());
+        let agent_shown = task
+            .agent
+            .unwrap_or_else(|| self.config.brain.agent.clone());
         format!(
             "已在目前聊天開了新 topic（thread={thread_id}，agent={agent_shown}）。後續請在那個 topic 裡繼續說。"
         )
@@ -471,13 +652,30 @@ impl App {
 
     /// 任務 topic 裡的訊息：餵給既有 session，不建 run。
     async fn route_in_thread(&self, msg: &IncomingMessage) -> anyhow::Result<bool> {
-        let thread_id = msg.thread_id.as_deref().expect("route_in_thread 只在 thread_id 存在時呼叫");
-        if !self.brain.knows_session(&msg.conversation_id, Some(thread_id)).await {
+        let thread_id = msg
+            .thread_id
+            .as_deref()
+            .expect("route_in_thread 只在 thread_id 存在時呼叫");
+        if !self
+            .brain
+            .knows_session(&msg.conversation_id, Some(thread_id))
+            .await
+        {
             return Ok(false);
         }
-        if self.brain.is_busy(&msg.conversation_id, Some(thread_id)).await {
+        if self
+            .brain
+            .is_busy(&msg.conversation_id, Some(thread_id))
+            .await
+        {
             self.chat
-                .send(&msg.conversation_id, "還在跑，等它回報完再說。", Some(thread_id), None, MessageFormat::Plain)
+                .send(
+                    &msg.conversation_id,
+                    "還在跑，等它回報完再說。",
+                    Some(thread_id),
+                    None,
+                    MessageFormat::Plain,
+                )
                 .await?;
             return Ok(true);
         }
@@ -500,7 +698,9 @@ impl App {
 /// 每日輪替檔（無 console，寫 stdout 沒有意義且會在 FreeConsole 後遺失）。
 /// 回傳的 guard 必須留在呼叫端 scope 內，drop 掉會讓 non-blocking writer
 /// 提早停工、遺失尚未 flush 的紀錄。
-fn init_tracing(log_dir: Option<&std::path::Path>) -> Option<tracing_appender::non_blocking::WorkerGuard> {
+fn init_tracing(
+    log_dir: Option<&std::path::Path>,
+) -> Option<tracing_appender::non_blocking::WorkerGuard> {
     // 不手動呼叫 `tracing_log::LogTracer::init()`：`tracing-subscriber`
     // 預設啟用 `tracing-log` feature，`.init()` 內部已經會呼叫
     // `log::set_logger` 把 `log` crate 的紀錄橋接進 tracing（teloxide
@@ -526,7 +726,11 @@ fn init_tracing(log_dir: Option<&std::path::Path>) -> Option<tracing_appender::n
             let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
             tracing_subscriber::registry()
                 .with(env_filter())
-                .with(tracing_subscriber::fmt::layer().with_writer(file_writer).with_ansi(false))
+                .with(
+                    tracing_subscriber::fmt::layer()
+                        .with_writer(file_writer)
+                        .with_ansi(false),
+                )
                 .init();
             Some(guard)
         }
@@ -544,25 +748,135 @@ fn main() -> anyhow::Result<()> {
     run_foreground(cli)
 }
 
-/// 前景 console 模式：行為與現行release完全一致——stdout log、
-/// Ctrl+C 收工、`config.yaml` 相對於 cwd 的預設路徑。
-fn run_foreground(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
-    let _log_guard = init_tracing(None);
-    let config_path = cli.config_path.unwrap_or_else(|| PathBuf::from("config.yaml"));
-
-    let runtime = tokio::runtime::Runtime::new()?;
-    runtime.block_on(async move {
-        let config = Config::load(&config_path)?;
+/// 兩段式啟動的監督迴圈：設定缺失／無效或 MCP port 被佔用時進設定模式
+/// （只跑 127.0.0.1 ephemeral port 的設定 listener）；正常路徑起完整
+/// runtime，設定路由 merge 進 MCP server 同一 listener。收到 apply 時
+/// 收工後以新設定重建；收到收工訊號才返回。
+async fn supervise(
+    config_path: PathBuf,
+    mut shutdown_signal: std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
+    on_setup_mode: &dyn Fn(&str, &str),
+) -> anyhow::Result<()> {
+    let (apply_tx, mut apply_rx) = tokio::sync::mpsc::channel::<ApplyRequest>(4);
+    loop {
+        let config = match Config::load(&config_path) {
+            Ok(config) => config,
+            Err(err) => {
+                let entered = run_setup_mode(
+                    &config_path,
+                    &apply_tx,
+                    &mut apply_rx,
+                    &mut shutdown_signal,
+                    on_setup_mode,
+                    err.to_string(),
+                )
+                .await?;
+                if !entered {
+                    return Ok(());
+                }
+                continue;
+            }
+        };
         tracing::info!(
             agent = %config.brain.agent,
             chats = config.chat.allowed.len(),
             "telebrain 設定載入成功"
         );
+        let listener = match bind_mcp_listener(SETTINGS_BIND_HOST, config.mcp.port).await {
+            Ok(listener) => listener,
+            Err(err) => {
+                let entered = run_setup_mode(
+                    &config_path,
+                    &apply_tx,
+                    &mut apply_rx,
+                    &mut shutdown_signal,
+                    on_setup_mode,
+                    format!("{err:?}"),
+                )
+                .await?;
+                if !entered {
+                    return Ok(());
+                }
+                continue;
+            }
+        };
 
-        let app = App::build(config).await?;
-        let result = app.run(async { let _ = tokio::signal::ctrl_c().await; }).await;
-        app.shutdown().await;
-        result
+        let app = match App::build(config).await {
+            Ok(app) => app,
+            Err(err) => {
+                // build 失敗（例如 DB）視同設定問題，進設定模式讓使用者修。
+                let entered = run_setup_mode(
+                    &config_path,
+                    &apply_tx,
+                    &mut apply_rx,
+                    &mut shutdown_signal,
+                    on_setup_mode,
+                    format!("{err:?}"),
+                )
+                .await?;
+                if !entered {
+                    return Ok(());
+                }
+                continue;
+            }
+        };
+        let settings = telebrain::settings::router(telebrain::settings::SettingsState {
+            config_path: Arc::new(config_path.clone()),
+            // 實際 listen 位址（loopback），供儲存驗證豁免自己佔用的 port。
+            bound_by_us: Some((SETTINGS_BIND_HOST.to_string(), app.config.mcp.port)),
+            apply: apply_callback(apply_tx.clone()),
+        });
+        let router = app.mcp_router.clone().merge(settings);
+        match app
+            .run(listener, router, &mut shutdown_signal, &mut apply_rx)
+            .await
+        {
+            Ok(RunEnd::Shutdown) => {
+                app.shutdown().await;
+                return Ok(());
+            }
+            Ok(RunEnd::Apply { req, mcp_handle }) => {
+                app.shutdown().await;
+                // 正常模式套用：預檢新設定後回覆 HTTP，再拆舊 listener，下一輪重建。
+                // 失敗不退回設定模式（狀態機單向：設定→正常；反向需重開 process）。
+                match probe_normal_start(&config_path).await {
+                    Ok(()) => {
+                        let _ = req.result_tx.send(Ok(()));
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        mcp_handle.abort();
+                        continue;
+                    }
+                    Err(message) => {
+                        let _ = req.result_tx.send(Err(message.clone()));
+                        tokio::time::sleep(Duration::from_millis(150)).await;
+                        mcp_handle.abort();
+                        anyhow::bail!("套用失敗，請重新啟動 telebrain：{message}");
+                    }
+                }
+            }
+            Err(err) => {
+                app.shutdown().await;
+                return Err(err);
+            }
+        }
+    }
+}
+
+/// 前景 console 模式：stdout log、Ctrl+C 收工、`config.yaml` 相對於 cwd 的
+/// 預設路徑。設定異常或 port 衝突時進設定模式（URL 見 log）。
+fn run_foreground(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
+    let _log_guard = init_tracing(None);
+    let config_path = cli
+        .config_path
+        .unwrap_or_else(|| PathBuf::from("config.yaml"));
+
+    let runtime = tokio::runtime::Runtime::new()?;
+    runtime.block_on(async move {
+        let shutdown = std::pin::pin!(async {
+            let _ = tokio::signal::ctrl_c().await;
+        });
+        let on_setup_mode = |_url: &str, _reason: &str| {};
+        supervise(config_path, shutdown, &on_setup_mode).await
     })
 }
 
@@ -588,20 +902,15 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
     let appdata = match std::env::var_os("APPDATA") {
         Some(v) => PathBuf::from(v),
         None => {
-            tray::show_message_box("telebrain", "找不到 %APPDATA% 環境變數，無法決定預設設定檔路徑。", true);
+            tray::show_message_box(
+                "telebrain",
+                "找不到 %APPDATA% 環境變數，無法決定預設設定檔路徑。",
+                true,
+            );
             std::process::exit(1);
         }
     };
     let config_path = tray::resolve_config_path(cli.config_path.as_deref(), &appdata);
-
-    if !config_path.exists() {
-        tray::show_message_box(
-            "telebrain",
-            &format!("找不到設定檔：{}\n請先建立這個檔案再啟動。", config_path.display()),
-            true,
-        );
-        std::process::exit(1);
-    }
 
     let log_dir = config_path
         .parent()
@@ -631,6 +940,7 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
         Arc::new(std::sync::Mutex::new(None));
     let proxy_slot_for_worker = proxy_slot.clone();
 
+    let proxy_slot_for_setup = proxy_slot_for_worker.clone();
     let worker_config_path = config_path.clone();
     std::thread::spawn(move || {
         let notify_failure = |message: String| {
@@ -650,21 +960,18 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
             }
         };
         let result = runtime.block_on(async move {
-            let config = Config::load(&worker_config_path)?;
-            tracing::info!(
-                agent = %config.brain.agent,
-                chats = config.chat.allowed.len(),
-                "telebrain 設定載入成功"
-            );
-            let app = App::build(config).await?;
             let mut shutdown_rx = shutdown_rx;
-            let result = app
-                .run(async move {
-                    let _ = shutdown_rx.changed().await;
-                })
-                .await;
-            app.shutdown().await;
-            result
+            let shutdown = std::pin::pin!(async move {
+                let _ = shutdown_rx.changed().await;
+            });
+            let on_setup_mode = move |url: &str, reason: &str| {
+                if let Some(proxy) = proxy_slot_for_setup.lock().unwrap().as_ref() {
+                    proxy.notify_setup_mode(format!(
+                        "telebrain 進入設定模式（{reason}）。\n\n完整服務未啟動。請用瀏覽器開啟：\n{url}"
+                    ));
+                }
+            };
+            supervise(worker_config_path, shutdown, &on_setup_mode).await
         });
         if let Err(err) = &result {
             let message = format!("telebrain 啟動失敗：{err:?}");
@@ -696,7 +1003,9 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
             }
             tray::TrayAction::ToggleAutoStart => {
                 let currently_enabled = tray::autostart_is_enabled();
-                let Some(exe) = exe_path.as_ref() else { return false };
+                let Some(exe) = exe_path.as_ref() else {
+                    return false;
+                };
                 let command = format!("\"{}\" --tray", exe.display());
                 let _ = tray::autostart_set_enabled(!currently_enabled, &command);
                 false
@@ -720,11 +1029,20 @@ fn hello(config: &Config) -> String {
     let mut lines = vec![format!(
         "telebrain 起來了。大腦：{}{}",
         config.brain.agent,
-        config.brain.model.as_deref().map(|m| format!("（{m}）")).unwrap_or_default()
+        config
+            .brain
+            .model
+            .as_deref()
+            .map(|m| format!("（{m}）"))
+            .unwrap_or_default()
     )];
     let mut names: Vec<&str> = config.enabled_agents().keys().copied().collect();
     names.sort();
-    let available = if names.is_empty() { "（沒有）".to_string() } else { names.join(", ") };
+    let available = if names.is_empty() {
+        "（沒有）".to_string()
+    } else {
+        names.join(", ")
+    };
     lines.push(format!("可用 agent：{available}"));
     if config.permissions.bypass_default {
         lines.push("⚠️ Bypass 模式由 config.yaml 開機啟用中。用 /bypass off 關閉。".to_string());
@@ -738,12 +1056,79 @@ mod tests {
 
     #[tokio::test]
     async fn bind_mcp_listener_port已佔用時錯誤訊息含port號() {
-        let first = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let first = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let port = first.local_addr().unwrap().port();
 
         let err = bind_mcp_listener("127.0.0.1", port).await.unwrap_err();
         let message = err.to_string();
-        assert!(message.contains(&port.to_string()), "錯誤訊息應含 port 號，實際：{message}");
+        assert!(
+            message.contains(&port.to_string()),
+            "錯誤訊息應含 port 號，實際：{message}"
+        );
         assert!(message.contains("已被其他程式佔用"));
+    }
+
+    /// 正常模式下設定路由 merge 進 MCP server 同一 router：設定頁不吃
+    /// bearer（瀏覽器沒有 token），MCP 原有路由仍要 token。
+    #[tokio::test]
+    async fn 設定路由掛進mcp_server後不需token_原有路由仍要() {
+        use axum::body::Body;
+        use axum::http::{Request, StatusCode};
+        use tower::ServiceExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-merge-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::connect(dir.join("t.db")).await.unwrap();
+        let relay = Arc::new(ReplyRelay::new());
+        let tools = Tools::new(
+            Arc::new(UserDataStore::new(store.pool().clone())),
+            vec!["claude-code".to_string()],
+            "Asia/Taipei".to_string(),
+            relay.clone(),
+            None,
+            -100,
+            None,
+            None,
+        );
+        let mcp_router = telebrain::mcp::server::build_router(tools, relay, "tok");
+
+        let config_path = dir.join("config.yaml");
+        std::fs::write(&config_path, "database: t.db\n").unwrap();
+        let settings = telebrain::settings::router(telebrain::settings::SettingsState {
+            config_path: Arc::new(config_path),
+            bound_by_us: None,
+            apply: apply_callback(tokio::sync::mpsc::channel(1).0),
+        });
+        let merged = mcp_router.merge(settings);
+
+        let page = merged
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/settings")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(page.status(), StatusCode::OK, "設定頁不應要求 bearer token");
+
+        let relay_resp = merged
+            .oneshot(
+                Request::builder()
+                    .uri("/internal/reply-relay?chat_id=1")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            relay_resp.status(),
+            StatusCode::UNAUTHORIZED,
+            "MCP 原有路由仍應擋無 token 請求"
+        );
     }
 }

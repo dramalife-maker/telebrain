@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>telebrain 設定</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; background: #16181d; color: #d7dae0; margin: 0; padding: 24px; }
+  main { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .path { color: #7a8194; font-size: 12px; word-break: break-all; margin-bottom: 20px; }
+  fieldset { border: 1px solid #2c313c; border-radius: 8px; margin: 0 0 16px; padding: 12px 16px 16px; }
+  legend { padding: 0 6px; color: #8ab4f8; font-size: 13px; }
+  .row { display: flex; align-items: baseline; gap: 12px; margin: 8px 0; }
+  .row > label { flex: 0 0 220px; font-size: 13px; color: #9aa1b2; word-break: break-all; }
+  .row input[type=text], .row input[type=number], .row input[type=password] {
+    flex: 1; background: #0f1115; border: 1px solid #2c313c; border-radius: 6px;
+    color: #d7dae0; padding: 6px 10px; font-size: 13px; font-family: Consolas, monospace; min-width: 0;
+  }
+  .row input:focus { outline: none; border-color: #8ab4f8; }
+  .row input.invalid { border-color: #e06c75; }
+  .hint { font-size: 12px; color: #7a8194; margin-left: 232px; }
+  .field-error { font-size: 12px; color: #e06c75; margin-left: 232px; }
+  button { background: #2b6cb0; border: none; border-radius: 6px; color: #fff; padding: 8px 18px; font-size: 14px; cursor: pointer; }
+  button.secondary { background: #2c313c; }
+  button:hover { filter: brightness(1.15); }
+  .actions { display: flex; gap: 12px; margin-top: 20px; }
+  #banner { display: none; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; white-space: pre-wrap; }
+  #banner.error { display: block; background: #3a2226; border: 1px solid #e06c75; color: #f0b5bc; }
+  #banner.info { display: block; background: #1d2b1f; border: 1px solid #61af7a; color: #a9d9b6; }
+  .check-result { font-size: 12px; margin-left: 8px; }
+  .masked-note { font-size: 12px; color: #7a8194; }
+</style>
+</head>
+<body>
+<main>
+  <h1>telebrain 設定</h1>
+  <div class="path" id="config-path"></div>
+  <div id="banner"></div>
+  <form id="form" onsubmit="return false"></form>
+  <div class="actions">
+    <button id="save">儲存</button>
+    <button id="apply" class="secondary">套用並重啟</button>
+  </div>
+  <p class="masked-note">儲存會把設定檔正規化（YAML 註解與排版不保留），寫入前會先備份為 <code>.bak</code>。token 顯示 <code>__KEEP__</code> 表示保留原值。</p>
+</main>
+<script>
+const form = document.getElementById('form');
+const banner = document.getElementById('banner');
+
+function showBanner(kind, text) {
+  banner.className = kind;
+  banner.textContent = text;
+}
+function clearBanner() { banner.className = ''; banner.textContent = ''; }
+
+function fieldPath(prefix, key) { return prefix ? prefix + '.' + key : key; }
+
+function renderValue(path, key, value) {
+  const full = fieldPath(path, key);
+  if (value !== null && typeof value === 'object' && !Array.isArray(value)) return renderObject(full, key, value);
+  const row = document.createElement('div');
+  row.className = 'row';
+  const label = document.createElement('label');
+  label.textContent = key;
+  label.htmlFor = 'f-' + full;
+  row.appendChild(label);
+  let input;
+  if (typeof value === 'boolean') {
+    input = document.createElement('input');
+    input.type = 'checkbox';
+    input.checked = value;
+  } else if (typeof value === 'number') {
+    input = document.createElement('input');
+    input.type = 'number';
+    input.value = value;
+  } else if (Array.isArray(value)) {
+    input = document.createElement('input');
+    input.type = 'text';
+    input.value = value.map(v => (v === null ? 'null' : String(v))).join(', ');
+  } else {
+    input = document.createElement('input');
+    input.type = 'text';
+    input.value = value === null ? '' : String(value);
+  }
+  input.id = 'f-' + full;
+  input.dataset.field = full;
+  input.dataset.kind = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
+  row.appendChild(input);
+  if (full === 'chat.token' && value === '__KEEP__') {
+    const note = document.createElement('span');
+    note.className = 'masked-note';
+    note.textContent = '（已設定，保留原值）';
+    row.appendChild(note);
+  }
+  if (full === 'mcp.port') {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'secondary';
+    btn.textContent = '檢查 port';
+    btn.style.padding = '4px 10px';
+    btn.style.fontSize = '12px';
+    const result = document.createElement('span');
+    result.className = 'check-result';
+    btn.onclick = async () => {
+      const host = document.getElementById('f-mcp.host').value || '127.0.0.1';
+      const port = Number(input.value);
+      const res = await fetch('/settings/api/check-port', {
+        method: 'POST', headers: {'content-type': 'application/json'},
+        body: JSON.stringify({host, port}),
+      }).then(r => r.json());
+      result.textContent = res.available ? '✓ 可用' : '✗ 被佔用';
+      result.style.color = res.available ? '#61af7a' : '#e06c75';
+    };
+    row.appendChild(btn);
+    row.appendChild(result);
+  }
+  return row;
+}
+
+function renderObject(path, key, obj) {
+  const fs = document.createElement('fieldset');
+  if (key) {
+    const legend = document.createElement('legend');
+    legend.textContent = key;
+    fs.appendChild(legend);
+  }
+  for (const [k, v] of Object.entries(obj)) fs.appendChild(renderValue(path, k, v));
+  return fs;
+}
+
+function parseInput(input) {
+  const kind = input.dataset.kind;
+  if (kind === 'boolean') return input.checked;
+  if (kind === 'number') return Number(input.value);
+  if (kind === 'array') {
+    const text = input.value.trim();
+    if (!text) return null;
+    return text.split(',').map(s => {
+      const t = s.trim();
+      if (t === 'null') return null;
+      const n = Number(t);
+      return Number.isNaN(n) ? t : n;
+    });
+  }
+  if (kind === 'null') return input.value === '' ? null : input.value;
+  return input.value;
+}
+
+function collect() {
+  const root = {};
+  for (const input of form.querySelectorAll('input[data-field]')) {
+    const parts = input.dataset.field.split('.');
+    let node = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const key = parts[i];
+      if (!(key in node)) node[key] = /^-?\d+$/.test(parts[i + 1]) ? {} : {};
+      node = node[key];
+    }
+    node[parts[parts.length - 1]] = parseInput(input);
+  }
+  // map 類欄位（allowed、agents）的 key 是字串化的整數或名稱；JSON 物件
+  // 鍵一律為字串，serde 端會自行轉回整數 key。
+  return root;
+}
+
+function showFieldErrors(errors) {
+  for (const el of form.querySelectorAll('.field-error')) el.remove();
+  for (const input of form.querySelectorAll('input.invalid')) input.classList.remove('invalid');
+  const general = [];
+  for (const err of errors) {
+    const input = document.getElementById('f-' + err.field);
+    if (input) {
+      input.classList.add('invalid');
+      const div = document.createElement('div');
+      div.className = 'field-error';
+      div.textContent = err.message;
+      input.closest('.row').after(div);
+    } else {
+      general.push(err.field === 'general' ? err.message : err.field + '：' + err.message);
+    }
+  }
+  if (general.length) showBanner('error', general.join('\n'));
+}
+
+async function load() {
+  const res = await fetch('/settings/api/config').then(r => r.json());
+  document.getElementById('config-path').textContent = res.path || '';
+  if (!res.ok) {
+    form.innerHTML = '';
+    showBanner('error', '設定檔無法載入：' + res.error + '\n\n請用文字編輯器修正上面路徑的設定檔（或從 config.example.yaml 複製一份），修好後直接按「套用並重啟」。');
+    document.getElementById('save').disabled = true;
+    return;
+  }
+  form.innerHTML = '';
+  form.appendChild(renderObject('', null, res.config));
+}
+
+document.getElementById('save').onclick = async () => {
+  clearBanner();
+  const res = await fetch('/settings/api/config', {
+    method: 'PUT', headers: {'content-type': 'application/json'},
+    body: JSON.stringify(collect()),
+  });
+  const json = await res.json();
+  if (json.ok) {
+    showBanner('info', '已儲存（原檔已備份為 .bak）。要讓新設定生效請按「套用並重啟」。');
+  } else {
+    showFieldErrors(json.errors || [{field: 'general', message: '儲存失敗'}]);
+  }
+};
+
+document.getElementById('apply').onclick = async () => {
+  clearBanner();
+  const json = await fetch('/settings/api/apply', {method: 'POST'}).then(r => r.json());
+  if (json.ok) {
+    showBanner('info', '已套用新設定，完整服務已在背景重建。');
+  } else {
+    showBanner('error', '套用失敗：' + (json.error || '未知錯誤'));
+  }
+};
+
+load();
+</script>
+</body>
+</html>
