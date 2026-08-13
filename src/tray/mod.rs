@@ -12,6 +12,7 @@ use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIcon;
 use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Console::FreeConsole;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -75,18 +76,14 @@ fn to_wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-/// tray 選單項目點擊後對應的動作；由呼叫端（main）決定實際行為。
+/// tray 選單／左鍵點擊後對應的動作；由呼叫端（main）決定實際行為。
 pub enum TrayAction {
-    OpenConfig,
-    OpenLogDir,
     OpenSettings,
     ToggleAutoStart,
     Exit,
 }
 
 struct TrayMenuIds {
-    open_config: MenuId,
-    open_log_dir: MenuId,
     open_settings: MenuId,
     auto_start: MenuId,
     exit: MenuId,
@@ -103,9 +100,9 @@ fn placeholder_icon() -> Image<'static> {
     Image::new_owned(rgba, SIZE, SIZE)
 }
 
-/// 建立 tray icon 與選單（開啟設定檔／開啟 log 目錄／開啟視窗／自動啟動
-/// 勾選／結束），點擊時把 muda/Tauri 的選單事件轉譯成 [`TrayAction`] 交給
-/// `on_action`。
+/// 建立 tray icon 與選單（開啟視窗／自動啟動勾選／結束）。左鍵點圖示
+/// 等同「開啟視窗」；右鍵才出選單。點擊時把事件轉譯成 [`TrayAction`]
+/// 交給 `on_action`。
 /// `on_action` 在 Tauri 的主執行緒（event loop 執行緒）上被呼叫；`Exit`
 /// 分支需要阻塞等既有收工路徑跑完才能保證 process 退出前 brain／
 /// backends／MCP server 都已關閉，其餘分支不應長時間阻塞。
@@ -118,8 +115,6 @@ pub fn build_tray(
     auto_start_checked: bool,
     on_action: impl Fn(&AppHandle, TrayAction) + Send + Sync + 'static,
 ) -> tauri::Result<TrayIcon> {
-    let open_config = MenuItem::new(app, "開啟設定檔", true, None::<&str>)?;
-    let open_log_dir = MenuItem::new(app, "開啟 log 目錄", true, None::<&str>)?;
     let open_settings = MenuItem::new(app, "開啟視窗", true, None::<&str>)?;
     let auto_start = CheckMenuItem::new(
         app,
@@ -131,8 +126,6 @@ pub fn build_tray(
     let exit = MenuItem::new(app, "結束", true, None::<&str>)?;
 
     let menu = Menu::new(app)?;
-    menu.append(&open_config)?;
-    menu.append(&open_log_dir)?;
     menu.append(&open_settings)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&auto_start)?;
@@ -140,24 +133,23 @@ pub fn build_tray(
     menu.append(&exit)?;
 
     let ids = TrayMenuIds {
-        open_config: open_config.id().clone(),
-        open_log_dir: open_log_dir.id().clone(),
         open_settings: open_settings.id().clone(),
         auto_start: auto_start.id().clone(),
         exit: exit.id().clone(),
     };
 
+    let on_action = std::sync::Arc::new(on_action);
+    let on_menu = on_action.clone();
+    let on_click = on_action;
+
     TrayIconBuilder::new()
         .icon(placeholder_icon())
         .tooltip("telebrain")
         .menu(&menu)
+        .show_menu_on_left_click(false)
         .on_menu_event(move |app_handle, event| {
             let id = event.id();
-            let action = if *id == ids.open_config {
-                Some(TrayAction::OpenConfig)
-            } else if *id == ids.open_log_dir {
-                Some(TrayAction::OpenLogDir)
-            } else if *id == ids.open_settings {
+            let action = if *id == ids.open_settings {
                 Some(TrayAction::OpenSettings)
             } else if *id == ids.auto_start {
                 Some(TrayAction::ToggleAutoStart)
@@ -167,7 +159,17 @@ pub fn build_tray(
                 None
             };
             if let Some(action) = action {
-                on_action(app_handle, action);
+                on_menu(app_handle, action);
+            }
+        })
+        .on_tray_icon_event(move |tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                on_click(tray.app_handle(), TrayAction::OpenSettings);
             }
         })
         .build(app)
@@ -199,6 +201,36 @@ mod tests {
         assert!(
             !src.contains("MenuItem::new(app, \"開啟設定頁\""),
             "不得再用「開啟設定頁」"
+        );
+    }
+
+    #[test]
+    fn 選單不含開檔與開目錄() {
+        let src = include_str!("mod.rs");
+        assert!(
+            src.contains("MenuItem::new(app, \"開啟視窗\""),
+            "仍應有「開啟視窗」"
+        );
+        for label in ["開啟設定檔", "開啟 log 目錄"] {
+            let needle = format!("MenuItem::new(app, \"{label}\"");
+            assert!(!src.contains(&needle), "不得含選單項 {label}");
+        }
+        let open_config = format!("{}::{}", "TrayAction", "OpenConfig");
+        let open_log_dir = format!("{}::{}", "TrayAction", "OpenLogDir");
+        assert!(!src.contains(&open_config), "不得含 {open_config}");
+        assert!(!src.contains(&open_log_dir), "不得含 {open_log_dir}");
+    }
+
+    #[test]
+    fn 左鍵開窗右鍵出選單() {
+        let src = include_str!("mod.rs");
+        assert!(
+            src.contains(&format!("show_menu_on_left_click({})", false)),
+            "左鍵不得出選單"
+        );
+        assert!(
+            src.contains(&format!("{}::Left", "MouseButton")),
+            "左鍵應開視窗"
         );
     }
 

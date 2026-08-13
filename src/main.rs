@@ -1012,7 +1012,7 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
     let settings_url = SettingsUrl::default();
     let settings_url_for_worker = settings_url.clone();
 
-    let worker_config_path = config_path.clone();
+    let worker_config_path = config_path;
     let tauri_app = tauri::Builder::default()
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1023,12 +1023,6 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
                 initial_auto_start,
                 move |app_handle, action| {
                     match action {
-                        tray::TrayAction::OpenConfig => {
-                            let _ = open::that(&config_path);
-                        }
-                        tray::TrayAction::OpenLogDir => {
-                            let _ = open::that(&log_dir);
-                        }
                         tray::TrayAction::OpenSettings => {
                             // `WebviewWindowBuilder::build()` 在 Windows 上若從
                             // 同步的 menu event handler 內呼叫可能 deadlock
