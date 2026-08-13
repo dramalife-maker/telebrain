@@ -7,11 +7,11 @@
 
 use std::path::{Path, PathBuf};
 
+use tauri::AppHandle;
 use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIcon;
 use tauri::tray::TrayIconBuilder;
-use tauri::AppHandle;
 use windows_sys::Win32::Foundation::HWND;
 use windows_sys::Win32::System::Console::FreeConsole;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
@@ -121,7 +121,13 @@ pub fn build_tray(
     let open_config = MenuItem::new(app, "開啟設定檔", true, None::<&str>)?;
     let open_log_dir = MenuItem::new(app, "開啟 log 目錄", true, None::<&str>)?;
     let open_settings = MenuItem::new(app, "開啟設定頁", true, None::<&str>)?;
-    let auto_start = CheckMenuItem::new(app, "登入時自動啟動", true, auto_start_checked, None::<&str>)?;
+    let auto_start = CheckMenuItem::new(
+        app,
+        "登入時自動啟動",
+        true,
+        auto_start_checked,
+        None::<&str>,
+    )?;
     let exit = MenuItem::new(app, "結束", true, None::<&str>)?;
 
     let menu = Menu::new(app)?;

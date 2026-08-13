@@ -7,48 +7,169 @@
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
-  body { font-family: "Segoe UI", "Microsoft JhengHei", sans-serif; background: #16181d; color: #d7dae0; margin: 0; padding: 24px; }
-  main { max-width: 720px; margin: 0 auto; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  .path { color: #7a8194; font-size: 12px; word-break: break-all; margin-bottom: 20px; }
-  fieldset { border: 1px solid #2c313c; border-radius: 8px; margin: 0 0 16px; padding: 12px 16px 16px; }
-  legend { padding: 0 6px; color: #8ab4f8; font-size: 13px; }
+  body {
+    font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
+    background: #16181d; color: #d7dae0; margin: 0; min-height: 100vh;
+  }
+  .shell { display: flex; min-height: 100vh; }
+  nav.side {
+    flex: 0 0 160px; background: #12141a; border-right: 1px solid #2c313c;
+    padding: 20px 0; display: flex; flex-direction: column; gap: 4px;
+  }
+  nav.side button {
+    background: transparent; border: none; border-radius: 0; color: #9aa1b2;
+    text-align: left; padding: 10px 20px; font-size: 14px; cursor: pointer;
+  }
+  nav.side button.active { background: #1e2430; color: #8ab4f8; }
+  nav.side button:hover { filter: none; color: #d7dae0; }
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .main-body { flex: 1; padding: 24px 28px 12px; overflow: auto; }
+  h1 { font-size: 20px; margin: 0 0 16px; }
+  section[data-section-panel][hidden] { display: none; }
+  h2 { font-size: 15px; color: #8ab4f8; font-weight: 600; margin: 0 0 12px; }
   .row { display: flex; align-items: baseline; gap: 12px; margin: 8px 0; }
-  .row > label { flex: 0 0 220px; font-size: 13px; color: #9aa1b2; word-break: break-all; }
-  .row input[type=text], .row input[type=number], .row input[type=password] {
+  .row > label { flex: 0 0 180px; font-size: 13px; color: #9aa1b2; }
+  .row input[type=text], .row input[type=number], .row select, .row textarea {
     flex: 1; background: #0f1115; border: 1px solid #2c313c; border-radius: 6px;
     color: #d7dae0; padding: 6px 10px; font-size: 13px; font-family: Consolas, monospace; min-width: 0;
   }
-  .row input:focus { outline: none; border-color: #8ab4f8; }
-  .row input.invalid { border-color: #e06c75; }
-  .hint { font-size: 12px; color: #7a8194; margin-left: 232px; }
-  .field-error { font-size: 12px; color: #e06c75; margin-left: 232px; }
+  .row input:focus, .row select:focus, .row textarea:focus { outline: none; border-color: #8ab4f8; }
+  .row input.invalid, .row select.invalid { border-color: #e06c75; }
+  .hint { font-size: 12px; color: #7a8194; margin: 0 0 8px 192px; }
+  .field-error { font-size: 12px; color: #e06c75; margin: 0 0 8px 192px; }
+  .token-note { font-size: 12px; color: #7a8194; white-space: nowrap; }
   button { background: #2b6cb0; border: none; border-radius: 6px; color: #fff; padding: 8px 18px; font-size: 14px; cursor: pointer; }
   button.secondary { background: #2c313c; }
   button:hover { filter: brightness(1.15); }
-  .actions { display: flex; gap: 12px; margin-top: 20px; }
+  button.small { padding: 4px 10px; font-size: 12px; }
+  .actions {
+    display: flex; gap: 12px; padding: 16px 28px; border-top: 1px solid #2c313c; background: #12141a;
+  }
   #banner { display: none; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; white-space: pre-wrap; }
   #banner.error { display: block; background: #3a2226; border: 1px solid #e06c75; color: #f0b5bc; }
   #banner.info { display: block; background: #1d2b1f; border: 1px solid #61af7a; color: #a9d9b6; }
   .check-result { font-size: 12px; margin-left: 8px; }
-  .masked-note { font-size: 12px; color: #7a8194; }
+  .item-row {
+    border: 1px solid #2c313c; border-radius: 8px; padding: 12px 14px; margin: 0 0 12px; background: #12141a;
+  }
+  .item-row .item-head { display: flex; justify-content: flex-end; margin-bottom: 4px; }
+  .list-actions { margin: 8px 0 16px; }
 </style>
 </head>
 <body>
-<main>
-  <h1>telebrain 設定</h1>
-  <div class="path" id="config-path"></div>
-  <div id="banner"></div>
-  <form id="form" onsubmit="return false"></form>
-  <div class="actions">
-    <button id="save">儲存</button>
-    <button id="apply" class="secondary">套用並重啟</button>
+<div class="shell">
+  <nav class="side" aria-label="設定分類">
+    <button type="button" data-section="chat" class="active">聊天</button>
+    <button type="button" data-section="brain">大腦</button>
+    <button type="button" data-section="agents">Agent</button>
+    <button type="button" data-section="system">系統</button>
+  </nav>
+  <div class="main">
+    <div class="main-body">
+      <h1>telebrain 設定</h1>
+      <div id="banner"></div>
+      <form id="form" onsubmit="return false">
+        <section data-section-panel="chat">
+          <h2>聊天</h2>
+          <div class="row">
+            <label for="f-chat.token">Bot token</label>
+            <input id="f-chat.token" type="text" autocomplete="off">
+            <span id="token-set-note" class="token-note" hidden>已設定</span>
+          </div>
+          <div class="row">
+            <label for="f-chat.admin_id">管理員 ID</label>
+            <input id="f-chat.admin_id" type="number">
+          </div>
+          <div class="row">
+            <label for="f-chat.group_id">家用群組 ID</label>
+            <input id="f-chat.group_id" type="number">
+          </div>
+          <div class="row">
+            <label for="f-chat.home_thread_id">主場話題 ID（可選）</label>
+            <input id="f-chat.home_thread_id" type="number">
+          </div>
+          <h2>允許的聊天</h2>
+          <p class="hint" style="margin-left:0">使用者 ID 以逗號分隔。空白列儲存時會略過。</p>
+          <div id="allowed-rows"></div>
+          <div class="list-actions">
+            <button type="button" id="add-allowed" class="secondary small">新增一列</button>
+          </div>
+        </section>
+        <section data-section-panel="brain" hidden>
+          <h2>大腦</h2>
+          <div class="row">
+            <label for="f-brain.agent">大腦 Agent</label>
+            <input id="f-brain.agent" type="text">
+          </div>
+          <div class="row">
+            <label for="f-brain.model">模型（可選）</label>
+            <input id="f-brain.model" type="text">
+          </div>
+          <div class="row">
+            <label for="f-brain.effort">Effort（可選）</label>
+            <input id="f-brain.effort" type="text">
+          </div>
+          <div class="row">
+            <label for="f-brain.session_reset_after_hours">工作階段重設（小時）</label>
+            <input id="f-brain.session_reset_after_hours" type="number" min="1">
+          </div>
+        </section>
+        <section data-section-panel="agents" hidden>
+          <h2>Agent</h2>
+          <div id="agent-rows"></div>
+          <div class="list-actions">
+            <button type="button" id="add-agent" class="secondary small">新增 Agent</button>
+          </div>
+        </section>
+        <section data-section-panel="system" hidden>
+          <h2>系統</h2>
+          <div class="row">
+            <label for="f-mcp.host">MCP 主機</label>
+            <input id="f-mcp.host" type="text">
+          </div>
+          <div class="row">
+            <label for="f-mcp.port">MCP 連接埠</label>
+            <input id="f-mcp.port" type="number" min="1">
+            <button type="button" id="check-port" class="secondary small">檢查連接埠</button>
+            <span id="check-port-result" class="check-result"></span>
+          </div>
+          <div class="row">
+            <label for="f-mcp.token">MCP token</label>
+            <input id="f-mcp.token" type="text" autocomplete="off">
+          </div>
+          <div class="row">
+            <label for="f-database">資料庫路徑</label>
+            <input id="f-database" type="text">
+          </div>
+          <div class="row">
+            <label for="f-scheduler.poll_interval_seconds">輪詢間隔（秒）</label>
+            <input id="f-scheduler.poll_interval_seconds" type="number" min="1">
+          </div>
+          <div class="row">
+            <label for="f-scheduler.max_lateness_minutes">最大延遲（分鐘）</label>
+            <input id="f-scheduler.max_lateness_minutes" type="number" min="1">
+          </div>
+          <div class="row">
+            <label for="f-scheduler.timezone">時區</label>
+            <input id="f-scheduler.timezone" type="text">
+          </div>
+          <div class="row">
+            <label for="f-permissions.bypass_default">開機時略過權限確認</label>
+            <input id="f-permissions.bypass_default" type="checkbox">
+          </div>
+        </section>
+      </form>
+    </div>
+    <div class="actions">
+      <button id="save">儲存</button>
+      <button id="apply" class="secondary">套用並重啟</button>
+    </div>
   </div>
-  <p class="masked-note">儲存會把設定檔正規化（YAML 註解與排版不保留），寫入前會先備份為 <code>.bak</code>。token 顯示 <code>__KEEP__</code> 表示保留原值。</p>
-</main>
+</div>
 <script>
 const form = document.getElementById('form');
 const banner = document.getElementById('banner');
+let chatPlatform = 'telegram';
 
 function showBanner(kind, text) {
   banner.className = kind;
@@ -56,122 +177,242 @@ function showBanner(kind, text) {
 }
 function clearBanner() { banner.className = ''; banner.textContent = ''; }
 
-function fieldPath(prefix, key) { return prefix ? prefix + '.' + key : key; }
+function showSection(name) {
+  for (const panel of document.querySelectorAll('[data-section-panel]')) {
+    panel.hidden = panel.getAttribute('data-section-panel') !== name;
+  }
+  for (const btn of document.querySelectorAll('nav.side [data-section]')) {
+    btn.classList.toggle('active', btn.getAttribute('data-section') === name);
+  }
+}
 
-function renderValue(path, key, value) {
-  const full = fieldPath(path, key);
-  if (value !== null && typeof value === 'object' && !Array.isArray(value)) return renderObject(full, key, value);
+for (const btn of document.querySelectorAll('nav.side [data-section]')) {
+  btn.addEventListener('click', () => showSection(btn.getAttribute('data-section')));
+}
+
+function el(id) { return document.getElementById(id); }
+function val(id) { return el(id).value; }
+function setVal(id, value) { el(id).value = value == null ? '' : String(value); }
+function num(id) { return Number(val(id)); }
+function optStr(id) {
+  const v = val(id).trim();
+  return v === '' ? null : v;
+}
+function optNum(id) {
+  const v = val(id).trim();
+  if (v === '') return null;
+  const n = Number(v);
+  return Number.isNaN(n) ? null : n;
+}
+
+function parseIdList(text) {
+  if (!text.trim()) return [];
+  return text.split(',').map(s => Number(s.trim())).filter(n => !Number.isNaN(n));
+}
+
+function parseThreadList(text) {
+  if (!text.trim()) return null;
+  return text.split(',').map(s => {
+    const t = s.trim();
+    if (t === '' || t === 'null') return null;
+    const n = Number(t);
+    return Number.isNaN(n) ? null : n;
+  });
+}
+
+function formatThreadList(value) {
+  if (!value || !value.length) return '';
+  return value.map(v => (v === null ? 'null' : String(v))).join(', ');
+}
+
+function addAllowedRow(chatId, access) {
+  access = access || {};
   const row = document.createElement('div');
-  row.className = 'row';
-  const label = document.createElement('label');
-  label.textContent = key;
-  label.htmlFor = 'f-' + full;
-  row.appendChild(label);
-  let input;
-  if (typeof value === 'boolean') {
-    input = document.createElement('input');
-    input.type = 'checkbox';
-    input.checked = value;
-  } else if (typeof value === 'number') {
-    input = document.createElement('input');
-    input.type = 'number';
-    input.value = value;
-  } else if (Array.isArray(value)) {
-    input = document.createElement('input');
-    input.type = 'text';
-    input.value = value.map(v => (v === null ? 'null' : String(v))).join(', ');
-  } else {
-    input = document.createElement('input');
-    input.type = 'text';
-    input.value = value === null ? '' : String(value);
-  }
-  input.id = 'f-' + full;
-  input.dataset.field = full;
-  input.dataset.kind = value === null ? 'null' : Array.isArray(value) ? 'array' : typeof value;
-  row.appendChild(input);
-  if (full === 'chat.token' && value === '__KEEP__') {
-    const note = document.createElement('span');
-    note.className = 'masked-note';
-    note.textContent = '（已設定，保留原值）';
-    row.appendChild(note);
-  }
-  if (full === 'mcp.port') {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'secondary';
-    btn.textContent = '檢查 port';
-    btn.style.padding = '4px 10px';
-    btn.style.fontSize = '12px';
-    const result = document.createElement('span');
-    result.className = 'check-result';
-    btn.onclick = async () => {
-      const host = document.getElementById('f-mcp.host').value || '127.0.0.1';
-      const port = Number(input.value);
-      const res = await fetch('/settings/api/check-port', {
-        method: 'POST', headers: {'content-type': 'application/json'},
-        body: JSON.stringify({host, port}),
-      }).then(r => r.json());
-      result.textContent = res.available ? '✓ 可用' : '✗ 被佔用';
-      result.style.color = res.available ? '#61af7a' : '#e06c75';
+  row.className = 'item-row';
+  row.innerHTML =
+    '<div class="item-head"><button type="button" class="secondary small remove-row">刪除</button></div>' +
+    '<div class="row"><label>Chat ID</label><input data-f="chat-id" type="text"></div>' +
+    '<div class="row"><label>使用者 ID</label><input data-f="user-ids" type="text"></div>' +
+    '<div class="row"><label>需要 mention</label><input data-f="mention" type="checkbox"></div>' +
+    '<div class="row"><label>話題 ID（可選）</label><input data-f="threads" type="text"></div>';
+  row.querySelector('[data-f=chat-id]').value = chatId == null ? '' : String(chatId);
+  row.querySelector('[data-f=user-ids]').value = (access.user_ids || []).join(', ');
+  row.querySelector('[data-f=mention]').checked = !!access.require_mention;
+  row.querySelector('[data-f=threads]').value = formatThreadList(access.thread_ids);
+  row.querySelector('.remove-row').onclick = () => row.remove();
+  el('allowed-rows').appendChild(row);
+}
+
+function addAgentRow(name, agent) {
+  agent = agent || {};
+  const row = document.createElement('div');
+  row.className = 'item-row';
+  row.innerHTML =
+    '<div class="item-head"><button type="button" class="secondary small remove-row">刪除</button></div>' +
+    '<div class="row"><label>名稱</label><input data-f="name" type="text"></div>' +
+    '<div class="row"><label>命令</label><input data-f="command" type="text"></div>' +
+    '<div class="row"><label>參數</label><input data-f="args" type="text"></div>' +
+    '<div class="row"><label>模型</label><input data-f="model" type="text"></div>' +
+    '<div class="row"><label>Effort</label><input data-f="effort" type="text"></div>' +
+    '<div class="row"><label>啟用</label><input data-f="enabled" type="checkbox"></div>' +
+    '<div class="row"><label>Profile</label><select data-f="profile">' +
+      '<option value="claude-code">claude-code</option>' +
+      '<option value="cursor">cursor</option>' +
+      '<option value="kiro">kiro</option>' +
+      '<option value="codex">codex</option>' +
+    '</select></div>' +
+    '<div class="row"><label>擅長</label><input data-f="good_at" type="text"></div>';
+  row.querySelector('[data-f=name]').value = name || '';
+  row.querySelector('[data-f=command]').value = agent.command || '';
+  row.querySelector('[data-f=args]').value = (agent.args || []).join(', ');
+  row.querySelector('[data-f=model]').value = agent.model || '';
+  row.querySelector('[data-f=effort]').value = agent.effort || '';
+  row.querySelector('[data-f=enabled]').checked = agent.enabled !== false;
+  row.querySelector('[data-f=profile]').value = agent.profile || 'claude-code';
+  row.querySelector('[data-f=good_at]').value = agent.good_at || '';
+  row.querySelector('.remove-row').onclick = () => row.remove();
+  el('agent-rows').appendChild(row);
+}
+
+el('add-allowed').onclick = () => addAllowedRow('', {});
+el('add-agent').onclick = () => addAgentRow('', { enabled: true, profile: 'claude-code' });
+
+el('check-port').onclick = async () => {
+  const host = val('f-mcp.host') || '127.0.0.1';
+  const port = Number(val('f-mcp.port'));
+  const res = await fetch('/settings/api/check-port', {
+    method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({host, port}),
+  }).then(r => r.json());
+  const result = el('check-port-result');
+  result.textContent = res.available ? '✓ 可用' : '✗ 被佔用';
+  result.style.color = res.available ? '#61af7a' : '#e06c75';
+};
+
+function collectAllowed() {
+  const allowed = {};
+  for (const row of el('allowed-rows').querySelectorAll('.item-row')) {
+    const chatId = row.querySelector('[data-f=chat-id]').value.trim();
+    const userIdsText = row.querySelector('[data-f=user-ids]').value.trim();
+    if (!chatId && !userIdsText) continue;
+    if (!chatId) continue;
+    const access = {
+      user_ids: parseIdList(userIdsText),
+      require_mention: row.querySelector('[data-f=mention]').checked,
     };
-    row.appendChild(btn);
-    row.appendChild(result);
+    const threads = parseThreadList(row.querySelector('[data-f=threads]').value);
+    if (threads) access.thread_ids = threads;
+    allowed[chatId] = access;
   }
-  return row;
+  return allowed;
 }
 
-function renderObject(path, key, obj) {
-  const fs = document.createElement('fieldset');
-  if (key) {
-    const legend = document.createElement('legend');
-    legend.textContent = key;
-    fs.appendChild(legend);
+function collectAgents() {
+  const agents = {};
+  for (const row of el('agent-rows').querySelectorAll('.item-row')) {
+    const name = row.querySelector('[data-f=name]').value.trim();
+    if (!name) continue;
+    const argsText = row.querySelector('[data-f=args]').value.trim();
+    agents[name] = {
+      command: row.querySelector('[data-f=command]').value.trim(),
+      args: argsText ? argsText.split(',').map(s => s.trim()).filter(Boolean) : [],
+      model: (() => { const v = row.querySelector('[data-f=model]').value.trim(); return v === '' ? null : v; })(),
+      effort: (() => { const v = row.querySelector('[data-f=effort]').value.trim(); return v === '' ? null : v; })(),
+      enabled: row.querySelector('[data-f=enabled]').checked,
+      profile: row.querySelector('[data-f=profile]').value,
+      good_at: row.querySelector('[data-f=good_at]').value,
+    };
   }
-  for (const [k, v] of Object.entries(obj)) fs.appendChild(renderValue(path, k, v));
-  return fs;
-}
-
-function parseInput(input) {
-  const kind = input.dataset.kind;
-  if (kind === 'boolean') return input.checked;
-  if (kind === 'number') return Number(input.value);
-  if (kind === 'array') {
-    const text = input.value.trim();
-    if (!text) return null;
-    return text.split(',').map(s => {
-      const t = s.trim();
-      if (t === 'null') return null;
-      const n = Number(t);
-      return Number.isNaN(n) ? t : n;
-    });
-  }
-  if (kind === 'null') return input.value === '' ? null : input.value;
-  return input.value;
+  return agents;
 }
 
 function collect() {
-  const root = {};
-  for (const input of form.querySelectorAll('input[data-field]')) {
-    const parts = input.dataset.field.split('.');
-    let node = root;
-    for (let i = 0; i < parts.length - 1; i++) {
-      const key = parts[i];
-      if (!(key in node)) node[key] = /^-?\d+$/.test(parts[i + 1]) ? {} : {};
-      node = node[key];
-    }
-    node[parts[parts.length - 1]] = parseInput(input);
+  return {
+    database: val('f-database').trim(),
+    chat: {
+      platform: chatPlatform,
+      token: val('f-chat.token'),
+      admin_id: num('f-chat.admin_id'),
+      group_id: num('f-chat.group_id'),
+      home_thread_id: optNum('f-chat.home_thread_id'),
+      allowed: collectAllowed(),
+    },
+    mcp: {
+      host: val('f-mcp.host').trim(),
+      port: num('f-mcp.port'),
+      token: val('f-mcp.token'),
+    },
+    brain: {
+      agent: val('f-brain.agent').trim(),
+      model: optStr('f-brain.model'),
+      effort: optStr('f-brain.effort'),
+      session_reset_after_hours: num('f-brain.session_reset_after_hours'),
+    },
+    scheduler: {
+      poll_interval_seconds: num('f-scheduler.poll_interval_seconds'),
+      max_lateness_minutes: num('f-scheduler.max_lateness_minutes'),
+      timezone: val('f-scheduler.timezone').trim(),
+    },
+    agents: collectAgents(),
+    permissions: {
+      bypass_default: el('f-permissions.bypass_default').checked,
+    },
+  };
+}
+
+function fillForm(config) {
+  chatPlatform = (config.chat && config.chat.platform) || 'telegram';
+  const token = (config.chat && config.chat.token) || '';
+  setVal('f-chat.token', token);
+  el('token-set-note').hidden = !token;
+  setVal('f-chat.admin_id', config.chat && config.chat.admin_id);
+  setVal('f-chat.group_id', config.chat && config.chat.group_id);
+  setVal('f-chat.home_thread_id', config.chat && config.chat.home_thread_id);
+  el('allowed-rows').innerHTML = '';
+  const allowed = (config.chat && config.chat.allowed) || {};
+  const allowedKeys = Object.keys(allowed);
+  if (allowedKeys.length === 0) addAllowedRow('', {});
+  else allowedKeys.forEach(id => addAllowedRow(id, allowed[id]));
+
+  setVal('f-brain.agent', config.brain && config.brain.agent);
+  setVal('f-brain.model', config.brain && config.brain.model);
+  setVal('f-brain.effort', config.brain && config.brain.effort);
+  setVal('f-brain.session_reset_after_hours', config.brain && config.brain.session_reset_after_hours);
+
+  el('agent-rows').innerHTML = '';
+  const agents = config.agents || {};
+  Object.keys(agents).forEach(name => addAgentRow(name, agents[name]));
+
+  setVal('f-mcp.host', config.mcp && config.mcp.host);
+  setVal('f-mcp.port', config.mcp && config.mcp.port);
+  setVal('f-mcp.token', config.mcp && config.mcp.token);
+  setVal('f-database', config.database);
+  setVal('f-scheduler.poll_interval_seconds', config.scheduler && config.scheduler.poll_interval_seconds);
+  setVal('f-scheduler.max_lateness_minutes', config.scheduler && config.scheduler.max_lateness_minutes);
+  setVal('f-scheduler.timezone', config.scheduler && config.scheduler.timezone);
+  el('f-permissions.bypass_default').checked = !!(config.permissions && config.permissions.bypass_default);
+}
+
+function sectionFor(field) {
+  if (!field || field === 'general') return null;
+  if (field === 'database' || field.startsWith('mcp.') || field.startsWith('scheduler.') || field.startsWith('permissions.')) {
+    return 'system';
   }
-  // map 類欄位（allowed、agents）的 key 是字串化的整數或名稱；JSON 物件
-  // 鍵一律為字串，serde 端會自行轉回整數 key。
-  return root;
+  if (field.startsWith('chat.')) return 'chat';
+  if (field.startsWith('brain.')) return 'brain';
+  if (field.startsWith('agents')) return 'agents';
+  return null;
 }
 
 function showFieldErrors(errors) {
-  for (const el of form.querySelectorAll('.field-error')) el.remove();
-  for (const input of form.querySelectorAll('input.invalid')) input.classList.remove('invalid');
+  for (const node of form.querySelectorAll('.field-error')) node.remove();
+  for (const input of form.querySelectorAll('.invalid')) input.classList.remove('invalid');
   const general = [];
+  let firstSection = null;
   for (const err of errors) {
-    const input = document.getElementById('f-' + err.field);
+    const input = el('f-' + err.field);
+    const section = sectionFor(err.field);
+    if (section && !firstSection) firstSection = section;
     if (input) {
       input.classList.add('invalid');
       const div = document.createElement('div');
@@ -182,20 +423,16 @@ function showFieldErrors(errors) {
       general.push(err.field === 'general' ? err.message : err.field + '：' + err.message);
     }
   }
+  if (firstSection) showSection(firstSection);
   if (general.length) showBanner('error', general.join('\n'));
 }
 
 async function load() {
   const res = await fetch('/settings/api/config').then(r => r.json());
-  document.getElementById('config-path').textContent = res.path || '';
-  if (!res.ok) {
-    form.innerHTML = '';
-    showBanner('error', '設定檔無法載入：' + res.error + '\n\n請用文字編輯器修正上面路徑的設定檔（或從 config.example.yaml 複製一份），修好後直接按「套用並重啟」。');
-    document.getElementById('save').disabled = true;
-    return;
-  }
-  form.innerHTML = '';
-  form.appendChild(renderObject('', null, res.config));
+  if (res.notice) showBanner('info', res.notice);
+  else clearBanner();
+  fillForm(res.config || {});
+  showSection('chat');
 }
 
 document.getElementById('save').onclick = async () => {
@@ -206,7 +443,7 @@ document.getElementById('save').onclick = async () => {
   });
   const json = await res.json();
   if (json.ok) {
-    showBanner('info', '已儲存（原檔已備份為 .bak）。要讓新設定生效請按「套用並重啟」。');
+    showBanner('info', '已儲存。要讓新設定生效請按「套用並重啟」。');
   } else {
     showFieldErrors(json.errors || [{field: 'general', message: '儲存失敗'}]);
   }

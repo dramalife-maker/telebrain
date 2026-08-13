@@ -26,10 +26,11 @@ fn show_settings_window(app: &AppHandle, url: &str) -> Result<(), String> {
         let _ = existing.close();
     }
     let parsed = parse_external_url(url)?;
-    let window = WebviewWindowBuilder::new(app, SETTINGS_WINDOW_LABEL, WebviewUrl::External(parsed))
-        .title(SETTINGS_WINDOW_TITLE)
-        .build()
-        .map_err(|err| format!("建立設定頁視窗失敗：{err}"))?;
+    let window =
+        WebviewWindowBuilder::new(app, SETTINGS_WINDOW_LABEL, WebviewUrl::External(parsed))
+            .title(SETTINGS_WINDOW_TITLE)
+            .build()
+            .map_err(|err| format!("建立設定頁視窗失敗：{err}"))?;
     window
         .set_focus()
         .map_err(|err| format!("設定頁視窗取得焦點失敗：{err}"))?;

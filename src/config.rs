@@ -311,6 +311,49 @@ pub struct Config {
 }
 
 impl Config {
+    /// First-run 表單用的可填範本；不呼叫 `validate`（允許空 token、空 allowed）。
+    /// MCP token 為 hyphen-less uuid；每次呼叫新產一組。
+    pub fn first_run_template() -> Config {
+        let mut agents = HashMap::new();
+        agents.insert(
+            "claude-code".to_string(),
+            AgentConfig {
+                command: "claude-agent-acp".to_string(),
+                args: Vec::new(),
+                model: None,
+                effort: None,
+                good_at: String::new(),
+                enabled: true,
+                profile: AgentProfileName::ClaudeCode,
+            },
+        );
+        Config {
+            database: PathBuf::from("telebrain.db"),
+            chat: ChatConfig {
+                platform: Platform::Telegram,
+                token: String::new(),
+                allowed: HashMap::new(),
+                group_id: 0,
+                admin_id: 0,
+                home_thread_id: None,
+            },
+            mcp: McpConfig {
+                host: default_mcp_host(),
+                port: default_mcp_port(),
+                token: uuid::Uuid::new_v4().simple().to_string(),
+            },
+            brain: BrainConfig {
+                agent: default_brain_agent(),
+                model: None,
+                effort: None,
+                session_reset_after_hours: default_session_reset_after_hours(),
+            },
+            scheduler: SchedulerConfig::default(),
+            agents,
+            permissions: PermissionsConfig::default(),
+        }
+    }
+
     pub fn load(path: impl AsRef<Path>) -> Result<Config, ConfigError> {
         let path = path.as_ref();
         if !path.exists() {
@@ -856,5 +899,47 @@ agents:
             "遮罩未動的 token 應保留原值"
         );
         assert_eq!(reloaded.mcp.port, free);
+    }
+
+    #[test]
+    fn first_run_template_產出空token與產生的mcp_token() {
+        let config = Config::first_run_template();
+        assert_eq!(config.chat.token, "");
+        assert!(config.chat.allowed.is_empty());
+        assert_eq!(config.chat.admin_id, 0);
+        assert_eq!(config.chat.group_id, 0);
+        assert_eq!(config.mcp.host, "127.0.0.1");
+        assert_eq!(config.mcp.port, 8765);
+        assert!(
+            config.mcp.token.len() >= 8,
+            "MCP token 應為非空產生值，實際：{:?}",
+            config.mcp.token
+        );
+        assert!(
+            !config.mcp.token.contains('-'),
+            "MCP token 應為 hyphen-less uuid，實際：{}",
+            config.mcp.token
+        );
+        assert_eq!(config.brain.agent, "claude-code");
+        assert_eq!(config.brain.session_reset_after_hours, 6);
+        let agent = config
+            .agents
+            .get("claude-code")
+            .expect("應含 enabled 的 claude-code agent");
+        assert!(agent.enabled);
+        assert_eq!(agent.command, "claude-agent-acp");
+        assert_eq!(config.database, PathBuf::from("telebrain.db"));
+
+        let again = Config::first_run_template();
+        assert_ne!(
+            config.mcp.token, again.mcp.token,
+            "每次呼叫應新產一組 MCP token"
+        );
+
+        let errors = config.validate_for_save(None);
+        assert!(
+            errors.iter().any(|e| e.field == "chat.token"),
+            "範本不得當成已可跑的完整設定，實際：{errors:?}"
+        );
     }
 }

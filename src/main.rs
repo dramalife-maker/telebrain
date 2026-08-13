@@ -1003,46 +1003,50 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
             let handle = app.handle().clone();
             let settings_url_for_menu = settings_url.clone();
 
-            let tray = tray::build_tray(app.handle(), initial_auto_start, move |app_handle, action| {
-                match action {
-                    tray::TrayAction::OpenConfig => {
-                        let _ = open::that(&config_path);
-                    }
-                    tray::TrayAction::OpenLogDir => {
-                        let _ = open::that(&log_dir);
-                    }
-                    tray::TrayAction::OpenSettings => {
-                        // `WebviewWindowBuilder::build()` 在 Windows 上若從
-                        // 同步的 menu event handler 內呼叫可能 deadlock
-                        // （見 tray::window 文件），故派到獨立 thread 執行。
-                        if let Some(url) = settings_url_for_menu.get() {
-                            let app_handle = app_handle.clone();
-                            std::thread::spawn(move || {
-                                tray::show_settings_window_or_report(&app_handle, &url);
-                            });
+            let tray = tray::build_tray(
+                app.handle(),
+                initial_auto_start,
+                move |app_handle, action| {
+                    match action {
+                        tray::TrayAction::OpenConfig => {
+                            let _ = open::that(&config_path);
+                        }
+                        tray::TrayAction::OpenLogDir => {
+                            let _ = open::that(&log_dir);
+                        }
+                        tray::TrayAction::OpenSettings => {
+                            // `WebviewWindowBuilder::build()` 在 Windows 上若從
+                            // 同步的 menu event handler 內呼叫可能 deadlock
+                            // （見 tray::window 文件），故派到獨立 thread 執行。
+                            if let Some(url) = settings_url_for_menu.get() {
+                                let app_handle = app_handle.clone();
+                                std::thread::spawn(move || {
+                                    tray::show_settings_window_or_report(&app_handle, &url);
+                                });
+                            }
+                        }
+                        tray::TrayAction::ToggleAutoStart => {
+                            let currently_enabled = tray::autostart_is_enabled();
+                            if let Some(exe) = exe_path.as_ref() {
+                                let command = format!("\"{}\" --tray", exe.display());
+                                let _ = tray::autostart_set_enabled(!currently_enabled, &command);
+                            }
+                        }
+                        tray::TrayAction::Exit => {
+                            let _ = shutdown_tx.send(true);
+                            // 等背景 thread 真正跑完既有的收工路徑（brain／
+                            // backends／MCP server 都關閉）才真正結束 process；
+                            // `App::run` 的收工邏輯本身是 `await` 完成式的，
+                            // 這裡阻塞等它一次性做完。
+                            let _ = exit_notify_rx.lock().unwrap().recv();
+                            if let Ok(Err(err)) = worker_result_rx.lock().unwrap().try_recv() {
+                                tracing::error!(?err, "收工時回報錯誤");
+                            }
+                            app_handle.exit(0);
                         }
                     }
-                    tray::TrayAction::ToggleAutoStart => {
-                        let currently_enabled = tray::autostart_is_enabled();
-                        if let Some(exe) = exe_path.as_ref() {
-                            let command = format!("\"{}\" --tray", exe.display());
-                            let _ = tray::autostart_set_enabled(!currently_enabled, &command);
-                        }
-                    }
-                    tray::TrayAction::Exit => {
-                        let _ = shutdown_tx.send(true);
-                        // 等背景 thread 真正跑完既有的收工路徑（brain／
-                        // backends／MCP server 都關閉）才真正結束 process；
-                        // `App::run` 的收工邏輯本身是 `await` 完成式的，
-                        // 這裡阻塞等它一次性做完。
-                        let _ = exit_notify_rx.lock().unwrap().recv();
-                        if let Ok(Err(err)) = worker_result_rx.lock().unwrap().try_recv() {
-                            tracing::error!(?err, "收工時回報錯誤");
-                        }
-                        app_handle.exit(0);
-                    }
-                }
-            })?;
+                },
+            )?;
             app.manage(tray);
 
             std::thread::spawn(move || {
@@ -1239,7 +1243,10 @@ mod tests {
         let state = SettingsUrl::default();
         state.set("http://127.0.0.1:1111/settings".to_string());
         state.set("http://127.0.0.1:2222/settings".to_string());
-        assert_eq!(state.get(), Some("http://127.0.0.1:2222/settings".to_string()));
+        assert_eq!(
+            state.get(),
+            Some("http://127.0.0.1:2222/settings".to_string())
+        );
     }
 
     #[test]

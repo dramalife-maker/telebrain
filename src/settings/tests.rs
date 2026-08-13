@@ -5,6 +5,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use tower::ServiceExt;
 
+use super::PAGE_HTML;
 use super::handlers::unimplemented_apply;
 use super::state::SettingsState;
 use super::*;
@@ -28,7 +29,7 @@ agents:
     command: claude
 "#;
 
-fn temp_config(contents: &str) -> PathBuf {
+fn temp_dir() -> PathBuf {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -38,9 +39,30 @@ fn temp_config(contents: &str) -> PathBuf {
         std::thread::current().id()
     ));
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("config.yaml");
+    dir
+}
+
+fn temp_config(contents: &str) -> PathBuf {
+    let path = temp_dir().join("config.yaml");
     std::fs::write(&path, contents).unwrap();
     path
+}
+
+fn missing_config_path() -> PathBuf {
+    temp_dir().join("config.yaml")
+}
+
+fn assert_no_forbidden_copy(text: &str) {
+    for needle in [
+        "yaml",
+        "YAML",
+        "config.yaml",
+        "config.example.yaml",
+        "文字編輯器",
+        "__KEEP__",
+    ] {
+        assert!(!text.contains(needle), "操作者文案不得含 {needle}：{text}");
+    }
 }
 
 fn test_state(config_path: PathBuf) -> SettingsState {
@@ -73,6 +95,74 @@ fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
         .unwrap()
 }
 
+#[test]
+fn page_html_含四分類且不含禁用文案() {
+    assert!(PAGE_HTML.contains("聊天"), "應有左邊分類「聊天」");
+    assert!(PAGE_HTML.contains("大腦"), "應有左邊分類「大腦」");
+    assert!(PAGE_HTML.contains("Agent"), "應有左邊分類「Agent」");
+    assert!(PAGE_HTML.contains("系統"), "應有左邊分類「系統」");
+    assert!(
+        PAGE_HTML.contains("data-section=\"chat\""),
+        "聊天分類應有 data-section"
+    );
+    assert!(
+        PAGE_HTML.contains("data-section=\"brain\""),
+        "大腦分類應有 data-section"
+    );
+    assert!(
+        PAGE_HTML.contains("data-section=\"agents\""),
+        "Agent 分類應有 data-section"
+    );
+    assert!(
+        PAGE_HTML.contains("data-section=\"system\""),
+        "系統分類應有 data-section"
+    );
+    assert_no_forbidden_copy(PAGE_HTML);
+    assert!(
+        !PAGE_HTML.contains("disabled = true"),
+        "缺檔時不得 disable 儲存"
+    );
+    assert!(!PAGE_HTML.contains("config-path"), "不得顯示設定檔路徑");
+    assert!(PAGE_HTML.contains("已設定"), "已有 token 應顯示「已設定」");
+    assert!(
+        PAGE_HTML.contains("showSection('chat')"),
+        "載入後應顯示聊天分類"
+    );
+}
+
+#[test]
+fn page_html_含新增列控制() {
+    assert!(
+        PAGE_HTML.contains("id=\"add-allowed\""),
+        "應能新增允許的聊天列"
+    );
+    assert!(PAGE_HTML.contains("id=\"add-agent\""), "應能新增 Agent 列");
+    assert!(
+        PAGE_HTML.contains("if (!chatId && !userIdsText) continue"),
+        "收集時應略過 chat id 與 user ids 都空的列"
+    );
+}
+
+#[test]
+fn page_html_欄位錯誤會切到對應分類() {
+    assert!(
+        PAGE_HTML.contains("function showFieldErrors"),
+        "PUT 逐欄位錯誤應標紅"
+    );
+    assert!(
+        PAGE_HTML.contains("function sectionFor"),
+        "應把欄位對應到分類"
+    );
+    assert!(
+        PAGE_HTML.contains("if (field.startsWith('chat.')) return 'chat'"),
+        "chat.token 錯誤應對應聊天分類"
+    );
+    assert!(
+        PAGE_HTML.contains("showSection(firstSection)"),
+        "有欄位錯誤時應切到該分類"
+    );
+}
+
 #[tokio::test]
 async fn get_settings_回傳內嵌html() {
     let router = router(test_state(temp_config(MINIMAL_VALID)));
@@ -92,21 +182,53 @@ async fn get_config_遮罩token不回傳明文() {
     assert_eq!(status, StatusCode::OK);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["ok"], true);
+    assert_eq!(json["source"], "file");
+    assert!(
+        json["notice"].is_null(),
+        "讀得到檔時 notice 應為 null，實際：{body}"
+    );
     assert_eq!(json["config"]["chat"]["token"], SECRET_MASK);
     assert!(!body.contains("bot-token"), "回應不得含明文 token：{body}");
 }
 
 #[tokio::test]
-async fn get_config_設定檔損壞時回傳錯誤摘要() {
+async fn get_config_設定檔不存在時回傳範本() {
+    let router = router(test_state(missing_config_path()));
+    let (status, body) = call(router, get("/settings/api/config")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["source"], "template");
+    let notice = json["notice"].as_str().expect("缺檔 notice 應為非空字串");
+    assert!(!notice.is_empty(), "實際：{body}");
+    assert_no_forbidden_copy(notice);
+    assert_eq!(json["config"]["chat"]["token"], "");
+    assert_eq!(json["config"]["mcp"]["port"], 8765);
+    let mcp_token = json["config"]["mcp"]["token"]
+        .as_str()
+        .expect("mcp.token 應為字串");
+    assert!(
+        mcp_token.len() >= 8,
+        "mcp.token 應為非空產生值，實際：{mcp_token}"
+    );
+    assert!(
+        json["config"]["agents"].get("claude-code").is_some(),
+        "範本應含 claude-code agent，實際：{body}"
+    );
+}
+
+#[tokio::test]
+async fn get_config_設定檔損壞時回傳範本() {
     let router = router(test_state(temp_config("chat: [不是合法結構")));
     let (status, body) = call(router, get("/settings/api/config")).await;
     assert_eq!(status, StatusCode::OK);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(json["ok"], false);
-    assert!(
-        json["error"].as_str().unwrap().contains("格式錯誤"),
-        "實際：{body}"
-    );
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["source"], "template");
+    let notice = json["notice"].as_str().expect("讀不到 notice 應為非空字串");
+    assert!(!notice.is_empty(), "實際：{body}");
+    assert_no_forbidden_copy(notice);
+    assert_eq!(json["config"]["chat"]["token"], "");
 }
 
 /// 指定一個當下空閒的 mcp port，避免與本機正在跑的服務撞 port。
@@ -117,6 +239,59 @@ fn minimal_with_free_port() -> String {
         .unwrap()
         .port();
     MINIMAL_VALID.replace("mcp:\n  token:", &format!("mcp:\n  port: {free}\n  token:"))
+}
+
+fn valid_put_body() -> serde_json::Value {
+    let free = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    serde_json::json!({
+        "database": "db.sqlite3",
+        "chat": {
+            "token": "bot-token",
+            "admin_id": 1,
+            "group_id": -100,
+            "allowed": {
+                "-100": { "user_ids": [1] }
+            }
+        },
+        "mcp": {
+            "host": "127.0.0.1",
+            "port": free,
+            "token": "mcp-token"
+        },
+        "brain": { "agent": "claude-code" },
+        "agents": {
+            "claude-code": { "command": "claude" }
+        }
+    })
+}
+
+#[tokio::test]
+async fn put_config_缺檔時建立檔案且不產生備份() {
+    let path = missing_config_path();
+    assert!(!path.exists());
+    let router = router(test_state(path.clone()));
+
+    let (status, body) = call(
+        router,
+        json_req("PUT", "/settings/api/config", valid_put_body()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    assert!(path.exists(), "缺檔路徑上第一次儲存應建立設定檔");
+    assert!(
+        !crate::config::backup_path(&path).exists(),
+        "第一次儲存不得產生 .bak"
+    );
+
+    let reloaded = crate::config::Config::load(&path).unwrap();
+    assert_eq!(reloaded.chat.token, "bot-token");
+    assert_eq!(reloaded.chat.admin_id, 1);
+    assert_eq!(reloaded.chat.group_id, -100);
+    assert!(reloaded.chat.allowed.contains_key(&-100));
 }
 
 #[tokio::test]

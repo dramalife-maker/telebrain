@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 
 use super::PAGE_HTML;
 use super::state::SettingsState;
-use crate::config::{Config, SECRET_MASK, SaveError, port_available};
+use crate::config::{Config, ConfigError, SECRET_MASK, SaveError, port_available};
 
 pub fn router(state: SettingsState) -> Router {
     Router::new()
@@ -49,21 +49,39 @@ async fn settings_page() -> Html<&'static str> {
     Html(PAGE_HTML)
 }
 
-/// GET 目前設定：讀檔 → 遮罩 secret 後回傳；讀取或解析失敗時回傳錯誤摘要，
-/// 頁面据此進入「請修正設定檔後套用」的提示狀態。
+/// GET 目前設定：讀檔成功則遮罩 secret 後回傳 `source: file`；檔案不存在
+/// 或讀不到則回傳 first-run 範本與操作者提示（`ok` 仍為 true，表單可編）。
+/// `ConfigError` 的 Display 可能含檔名，不得原樣進 `notice`。
 async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
     let path = state.config_path.display().to_string();
     match Config::load(state.config_path.as_ref()) {
         Ok(config) => {
-            let masked = config.masked();
-            match serde_json::to_value(&masked) {
-                Ok(config_json) => Json(json!({ "ok": true, "config": config_json, "path": path })),
-                Err(err) => Json(
-                    json!({ "ok": false, "error": format!("設定序列化失敗：{err}"), "path": path }),
-                ),
-            }
+            let config_json =
+                serde_json::to_value(&config.masked()).expect("Config 可序列化為 JSON");
+            Json(json!({
+                "ok": true,
+                "path": path,
+                "source": "file",
+                "notice": Value::Null,
+                "config": config_json,
+            }))
         }
-        Err(err) => Json(json!({ "ok": false, "error": err.to_string(), "path": path })),
+        Err(err) => {
+            let notice = match &err {
+                ConfigError::NotFound(_) => "尚未建立設定，填好後按儲存即可",
+                _ => "設定讀不到，填好後按儲存會建立新的設定",
+            };
+            tracing::warn!(error = %err, %path, "設定讀取失敗，回傳 first-run 範本");
+            let config_json =
+                serde_json::to_value(&Config::first_run_template()).expect("範本可序列化為 JSON");
+            Json(json!({
+                "ok": true,
+                "path": path,
+                "source": "template",
+                "notice": notice,
+                "config": config_json,
+            }))
+        }
     }
 }
 
