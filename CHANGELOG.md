@@ -6,6 +6,8 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-08-13
+
 ### Changed
 
 - `--tray` mode's window/tray/event-loop stack now runs on Tauri v2

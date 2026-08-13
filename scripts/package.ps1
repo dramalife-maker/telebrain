@@ -50,11 +50,18 @@ Write-Host "Portable package: $portableZip"
 
 Write-Host '--- installer (Tauri / NSIS) ---'
 $nsisDir = Join-Path $repoRoot 'target\release\bundle\nsis'
-$builtInstaller = Get-ChildItem -Path $nsisDir -Filter '*-setup.exe' -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $builtInstaller) { throw "NSIS installer not found under $nsisDir" }
+# Built by the exact Cargo.toml version, not picked from a directory listing:
+# tauri.conf.json's own (independent) version field controls what Tauri
+# actually names/embeds in the bundle, so if the two version fields drift
+# apart this look-up fails loudly instead of silently grabbing a stale
+# leftover *-setup.exe from a previous build with a different version.
+$builtInstallerPath = Join-Path $nsisDir "telebrain_${version}_x64-setup.exe"
+if (-not (Test-Path $builtInstallerPath)) {
+    throw "Expected NSIS installer not found at $builtInstallerPath — check that tauri.conf.json's version matches Cargo.toml's ($version)"
+}
 
 $installerDest = Join-Path $distDir "telebrain-setup-$version.exe"
-Copy-Item $builtInstaller.FullName $installerDest -Force
+Copy-Item $builtInstallerPath $installerDest -Force
 Write-Host "Installer package: $installerDest"
 
 Write-Host "Done. Packages are in $distDir"
