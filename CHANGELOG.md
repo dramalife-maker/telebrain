@@ -6,6 +6,20 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING (Windows)**: launching with no flags now starts tray mode.
+  Foreground console mode requires the new `--console` flag. The
+  installed shortcut passes no arguments, so the previous default sent
+  users to a console window telling them to open the settings page
+  instead of the GUI. `--tray` is still accepted.
+
+### Fixed
+
+- The NSIS installer and uninstaller now use `assets/icon.ico` instead
+  of Tauri's default icon (`installerIcon` / `uninstallerIcon` are
+  separate from the app icon and were never set).
+
 ## [0.2.0] - 2026-08-13
 
 ### Changed

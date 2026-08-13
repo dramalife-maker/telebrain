@@ -763,8 +763,11 @@ fn init_tracing(
 fn main() -> anyhow::Result<()> {
     let cli = telebrain::cli::parse(std::env::args().skip(1));
 
+    // Windows 上 tray 是預設（見 `CliArgs::wants_tray`）：安裝後的捷徑不帶
+    // 參數，那條路徑必須給到 GUI 而不是 console 視窗。其他平台沒有 tray
+    // 實作，一律前景。
     #[cfg(windows)]
-    if cli.tray {
+    if cli.wants_tray() {
         return run_tray(cli);
     }
 
