@@ -8,7 +8,7 @@
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 
 const SETTINGS_WINDOW_LABEL: &str = "settings";
-const SETTINGS_WINDOW_TITLE: &str = "telebrain 設定";
+const SETTINGS_WINDOW_TITLE: &str = "telebrain";
 
 fn parse_external_url(url: &str) -> Result<tauri::Url, String> {
     url.parse()

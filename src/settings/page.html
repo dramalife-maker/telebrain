@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>telebrain 設定</title>
+<title>telebrain</title>
 <style>
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -12,6 +12,28 @@
     background: #16181d; color: #d7dae0; margin: 0; min-height: 100vh;
   }
   .shell { display: flex; min-height: 100vh; }
+  nav.tools {
+    flex: 0 0 88px; background: #0e1016; border-right: 1px solid #2c313c;
+    padding: 16px 0; display: flex; flex-direction: column; gap: 4px;
+  }
+  nav.tools button {
+    background: transparent; border: none; border-radius: 0; color: #9aa1b2;
+    text-align: center; padding: 12px 8px; font-size: 13px; cursor: pointer;
+  }
+  nav.tools button.active { background: #1e2430; color: #8ab4f8; }
+  nav.tools button:hover { filter: none; color: #d7dae0; }
+  .workspace { flex: 1; display: flex; min-width: 0; min-height: 100vh; }
+  .workspace > [data-tool-panel][hidden] { display: none; }
+  #view-status, #view-logs { flex: 1; padding: 24px 28px; overflow: auto; }
+  #view-settings { flex: 1; display: flex; min-width: 0; }
+  #view-settings[hidden] { display: none; }
+  #log-text {
+    background: #0f1115; border: 1px solid #2c313c; border-radius: 8px;
+    padding: 12px; font-size: 12px; white-space: pre-wrap; word-break: break-all;
+    max-height: calc(100vh - 120px); overflow: auto; margin: 0;
+  }
+  .status-mode { font-size: 18px; margin: 0 0 8px; }
+  .status-reason { color: #9aa1b2; font-size: 13px; white-space: pre-wrap; }
   nav.side {
     flex: 0 0 160px; background: #12141a; border-right: 1px solid #2c313c;
     padding: 20px 0; display: flex; flex-direction: column; gap: 4px;
@@ -58,6 +80,23 @@
 </head>
 <body>
 <div class="shell">
+  <nav class="tools" aria-label="工具">
+    <button type="button" data-tool="status">狀態</button>
+    <button type="button" data-tool="logs">紀錄</button>
+    <button type="button" data-tool="settings">設定</button>
+  </nav>
+  <div class="workspace">
+    <section id="view-status" data-tool-panel="status" hidden>
+      <h1>狀態</h1>
+      <p id="status-mode" class="status-mode"></p>
+      <p id="status-reason" class="status-reason"></p>
+    </section>
+    <section id="view-logs" data-tool-panel="logs" hidden>
+      <h1>紀錄</h1>
+      <p id="log-notice" class="status-reason"></p>
+      <pre id="log-text"></pre>
+    </section>
+    <div id="view-settings" data-tool-panel="settings" hidden>
   <nav class="side" aria-label="設定分類">
     <button type="button" data-section="chat" class="active">聊天</button>
     <button type="button" data-section="brain">大腦</button>
@@ -165,11 +204,77 @@
       <button id="apply" class="secondary">套用並重啟</button>
     </div>
   </div>
+    </div>
+  </div>
 </div>
 <script>
 const form = document.getElementById('form');
 const banner = document.getElementById('banner');
 let chatPlatform = 'telegram';
+let statusTimer = null;
+let logsTimer = null;
+const POLL_MS = 3000;
+
+function currentView() {
+  const params = new URLSearchParams(location.search);
+  const view = params.get('view');
+  if (view === 'status' || view === 'logs' || view === 'settings') return view;
+  if (location.pathname === '/settings' || location.pathname.endsWith('/settings')) return 'settings';
+  return 'status';
+}
+
+function stopPolls() {
+  if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
+  if (logsTimer) { clearInterval(logsTimer); logsTimer = null; }
+}
+
+async function refreshStatus() {
+  const res = await fetch('/api/status').then(r => r.json());
+  const modeEl = el('status-mode');
+  const reasonEl = el('status-reason');
+  if (res.mode === 'running') {
+    modeEl.textContent = '服務運行中';
+    reasonEl.textContent = '';
+  } else {
+    modeEl.textContent = '設定模式';
+    reasonEl.textContent = res.reason || '';
+  }
+}
+
+async function refreshLogs() {
+  const pre = el('log-text');
+  const nearBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+  const res = await fetch('/api/logs').then(r => r.json());
+  el('log-notice').textContent = res.notice || '';
+  pre.textContent = res.text || '';
+  if (nearBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+function showTool(name) {
+  for (const panel of document.querySelectorAll('[data-tool-panel]')) {
+    panel.hidden = panel.getAttribute('data-tool-panel') !== name;
+  }
+  for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
+    btn.classList.toggle('active', btn.getAttribute('data-tool') === name);
+  }
+  stopPolls();
+  if (name === 'status') {
+    refreshStatus();
+    statusTimer = setInterval(refreshStatus, POLL_MS);
+  } else if (name === 'logs') {
+    refreshLogs();
+    logsTimer = setInterval(refreshLogs, POLL_MS);
+  } else if (name === 'settings') {
+    showSection('chat');
+  }
+  const url = new URL(location.href);
+  url.searchParams.set('view', name);
+  history.replaceState(null, '', url.pathname + url.search);
+}
+
+for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
+  btn.addEventListener('click', () => showTool(btn.getAttribute('data-tool')));
+}
 
 function showBanner(kind, text) {
   banner.className = kind;
@@ -433,6 +538,7 @@ async function load() {
   else clearBanner();
   fillForm(res.config || {});
   showSection('chat');
+  showTool(currentView());
 }
 
 document.getElementById('save').onclick = async () => {

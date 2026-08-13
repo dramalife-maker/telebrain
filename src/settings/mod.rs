@@ -10,7 +10,7 @@ use axum::Router;
 mod handlers;
 mod state;
 
-pub use state::{ApplyCallback, SettingsState};
+pub use state::{ApplyCallback, RuntimeMode, RuntimeStatus, SettingsState};
 
 /// 設定頁與 API 的 router。掛進既有 MCP axum instance 時要放在 auth
 /// middleware 之外（見 `mcp/server.rs`）。

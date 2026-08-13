@@ -8,13 +8,19 @@ TBD - created by archiving change 'add-settings-web-ui'. Update Purpose after ar
 
 ### Requirement: Built-in settings page
 
-The system SHALL serve a single-page settings UI from the built-in HTTP server, embedded in the binary without any frontend build step. When the full runtime is healthy, the settings page and its API SHALL be mounted on the same axum instance as the MCP server under `/settings` and `/settings/api/*`. All settings listeners SHALL bind to 127.0.0.1 only.
+The system SHALL serve a single-page desktop UI from the built-in HTTP server, embedded in the binary without any frontend build step. When the full runtime is healthy, the UI and its APIs SHALL be mounted on the same axum instance as the MCP server. `GET /` and `GET /settings` SHALL return that page. Settings JSON APIs SHALL remain under `/settings/api/*`. All listeners for this UI SHALL bind to 127.0.0.1 only. Opening `/settings` SHALL show the Settings tool.
 
 #### Scenario: Settings page available in normal mode
 
 - **GIVEN** the application started normally with a valid config
 - **WHEN** the user opens `/settings` on the configured MCP host and port in a browser
-- **THEN** the settings page loads and can call the settings API on the same origin
+- **THEN** the settings tool loads and can call the settings API on the same origin
+
+#### Scenario: App shell available at root
+
+- **GIVEN** the application started normally with a valid config
+- **WHEN** the user opens `/` on the configured MCP host and port
+- **THEN** the same embedded page loads
 
 #### Scenario: Settings listener never binds externally
 
@@ -23,54 +29,24 @@ The system SHALL serve a single-page settings UI from the built-in HTTP server, 
 
 
 <!-- @trace
-source: add-settings-web-ui
-updated: 2026-08-12
+source: desktop-app-status-logs
+updated: 2026-08-13
 code:
-  - src/schedules.rs
-  - src/agents/profile.rs
-  - examples/mcp_smoke.rs
-  - src/lib.rs
-  - src/permissions.rs
-  - src/agents/profiles/kiro.rs
-  - src/commands.rs
-  - src/mcp/relay.rs
-  - src/tray/mod.rs
-  - Cargo.toml
-  - src/scheduler.rs
-  - installer/telebrain.iss
-  - src/agents/acp.rs
-  - src/agents/profiles/codex.rs
-  - assets/icon.ico
-  - build.rs
-  - src/main.rs
-  - src/brain.rs
-  - src/mcp/tools.rs
-  - src/settings/handlers.rs
-  - scripts/package.ps1
-  - src/settings/mod.rs
-  - src/settings/state.rs
-  - src/agents/base.rs
-  - src/sessions.rs
-  - README.md
-  - src/db/userdata.rs
-  - src/projects.rs
-  - src/settings/tests.rs
-  - src/tray/autostart.rs
-  - src/cli.rs
-  - assets/new.png
-  - src/tray/mutex.rs
-  - src/db/store.rs
   - src/settings/page.html
-  - src/mcp/server.rs
-  - src/chat/telegram.rs
+  - src/main.rs
+  - src/settings/tests.rs
   - src/config.rs
-  - src/agents/profiles/mod.rs
+  - src/settings/mod.rs
+  - src/tray/mod.rs
+  - src/tray/window.rs
+  - src/settings/handlers.rs
+  - src/settings/state.rs
 -->
 
 ---
 ### Requirement: Setup mode on invalid config or port conflict
 
-When the config file is missing or invalid, or the configured MCP port is already in use, the system SHALL start a setup-mode listener on an OS-assigned ephemeral port serving only the settings page and API, without starting the full runtime (no Telegram polling, brain, or scheduler). The actual setup URL SHALL be written to the log, and in tray mode SHALL also be shown in a dialog.
+When the config file is missing or invalid, or the configured MCP port is already in use, the system SHALL start a setup-mode listener on an OS-assigned ephemeral port serving the desktop UI (Status, Logs, and Settings tools) and their APIs, without starting the full runtime (no Telegram polling, brain, or scheduler). The actual setup URL SHALL be written to the log.
 
 #### Scenario: Port conflict enters setup mode
 
@@ -95,6 +71,13 @@ When the config file is missing or invalid, or the configured MCP port is alread
 - **AND** the settings page shows an editable template form
 - **AND** Save is enabled
 
+#### Scenario: Setup mode serves status and logs APIs
+
+- **GIVEN** the application is in setup mode
+- **WHEN** a same-origin client requests `GET /api/status` or `GET /api/logs`
+- **THEN** the setup-mode listener responds 200 with JSON
+- **AND** the full runtime does not start
+
 #### Scenario: Normal startup unchanged
 
 - **GIVEN** a valid config and a free MCP port
@@ -103,16 +86,18 @@ When the config file is missing or invalid, or the configured MCP port is alread
 
 
 <!-- @trace
-source: settings-ui-without-yaml
+source: desktop-app-status-logs
 updated: 2026-08-13
 code:
-  - src/settings/handlers.rs
-  - src/settings/tests.rs
   - src/settings/page.html
-  - src/tray/window.rs
-  - src/tray/mod.rs
   - src/main.rs
+  - src/settings/tests.rs
   - src/config.rs
+  - src/settings/mod.rs
+  - src/tray/mod.rs
+  - src/tray/window.rs
+  - src/settings/handlers.rs
+  - src/settings/state.rs
 -->
 
 ---
@@ -312,11 +297,11 @@ code:
 ---
 ### Requirement: Settings page left navigation
 
-The settings page SHALL present exactly four left-navigation sections: Chat, Brain, Agent, and System. The Chat section SHALL contain Telegram bot token, admin id, home group id, optional home thread id, and the allowlist editor. The Brain section SHALL contain brain agent, model, effort, and session reset hours. The Agent section SHALL contain the agent catalog editor. The System section SHALL contain MCP host, MCP port, MCP token, database path, scheduler fields, and permissions. The page SHALL open on the Chat section. Save and Apply SHALL remain global actions that submit the whole configuration, not the visible section only.
+When the Settings tool is active, the UI SHALL present exactly four inner navigation sections: Chat, Brain, Agent, and System. The Chat section SHALL contain Telegram bot token, admin id, home group id, optional home thread id, and the allowlist editor. The Brain section SHALL contain brain agent, model, effort, and session reset hours. The Agent section SHALL contain the agent catalog editor. The System section SHALL contain MCP host, MCP port, MCP token, database path, scheduler fields, and permissions. Opening the Settings tool SHALL show the Chat section. Save and Apply SHALL remain global to the configuration and SHALL be shown only while the Settings tool is active.
 
 #### Scenario: First load shows Chat section
 
-- **WHEN** the settings page finishes loading
+- **WHEN** the Settings tool becomes active
 - **THEN** the Chat section is visible and the other three sections are not the active view
 
 #### Scenario: Switching sections does not save
@@ -327,16 +312,18 @@ The settings page SHALL present exactly four left-navigation sections: Chat, Bra
 
 
 <!-- @trace
-source: settings-ui-without-yaml
+source: desktop-app-status-logs
 updated: 2026-08-13
 code:
-  - src/settings/handlers.rs
-  - src/settings/tests.rs
   - src/settings/page.html
-  - src/tray/window.rs
-  - src/tray/mod.rs
   - src/main.rs
+  - src/settings/tests.rs
   - src/config.rs
+  - src/settings/mod.rs
+  - src/tray/mod.rs
+  - src/tray/window.rs
+  - src/settings/handlers.rs
+  - src/settings/state.rs
 -->
 
 ---

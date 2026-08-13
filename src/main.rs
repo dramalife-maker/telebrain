@@ -56,9 +56,9 @@ impl SettingsUrl {
     }
 }
 
-/// 正常模式下設定頁的網址；設定頁與 MCP server 掛在同一個 loopback listener。
-fn settings_page_url(host: &str, port: u16) -> String {
-    format!("http://{host}:{port}/settings")
+/// 桌面視窗的 app 殼網址；`view` 為 `status` 或 `settings`。
+fn app_shell_url(host: &str, port: u16, view: &str) -> String {
+    format!("http://{host}:{port}/?view={view}")
 }
 
 fn profile_name(profile: AgentProfileName) -> &'static str {
@@ -177,7 +177,7 @@ async fn run_setup_mode(
     reason: String,
 ) -> anyhow::Result<bool> {
     let listener = tokio::net::TcpListener::bind((SETTINGS_BIND_HOST, 0)).await?;
-    let url = format!("http://{}/settings", listener.local_addr()?);
+    let url = format!("http://{}/?view=settings", listener.local_addr()?);
     tracing::warn!(%url, %reason, "進入設定模式：完整服務未啟動，請由設定頁修正設定");
     on_setup_mode(&url, &reason);
 
@@ -185,6 +185,9 @@ async fn run_setup_mode(
         config_path: Arc::new(config_path.to_path_buf()),
         bound_by_us: None,
         apply: apply_callback(apply_tx.clone()),
+        runtime: Arc::new(std::sync::Mutex::new(
+            telebrain::settings::RuntimeStatus::setup(reason.clone()),
+        )),
     };
     let server = tokio::spawn(telebrain::mcp::server::serve_on(
         listener,
@@ -353,7 +356,11 @@ impl App {
             url = %self.config.mcp.url(),
             "MCP server 就緒"
         );
-        on_settings_ready(&settings_page_url(SETTINGS_BIND_HOST, self.config.mcp.port));
+        on_settings_ready(&app_shell_url(
+            SETTINGS_BIND_HOST,
+            self.config.mcp.port,
+            "status",
+        ));
 
         self.chat.start().await?;
         let group_id = self.config.chat.group_id.to_string();
@@ -847,20 +854,28 @@ async fn supervise(
                 continue;
             }
         };
+        let runtime = Arc::new(std::sync::Mutex::new(
+            telebrain::settings::RuntimeStatus::setup("啟動中"),
+        ));
         let settings = telebrain::settings::router(telebrain::settings::SettingsState {
             config_path: Arc::new(config_path.clone()),
             // 實際 listen 位址（loopback），供儲存驗證豁免自己佔用的 port。
             bound_by_us: Some((SETTINGS_BIND_HOST.to_string(), app.config.mcp.port)),
             apply: apply_callback(apply_tx.clone()),
+            runtime: runtime.clone(),
         });
         let router = app.mcp_router.clone().merge(settings);
+        let on_ready = |url: &str| {
+            *runtime.lock().unwrap() = telebrain::settings::RuntimeStatus::running();
+            on_settings_ready(url);
+        };
         match app
             .run(
                 listener,
                 router,
                 &mut shutdown_signal,
                 &mut apply_rx,
-                on_settings_ready,
+                &on_ready,
             )
             .await
         {
@@ -933,7 +948,7 @@ fn run_foreground(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
 
 /// tray 模式：脫離 console → 單一實例檢查 → log 寫檔 → 載設定 → 背景
 /// thread 跑 tokio runtime（現有 `App::run`/`App::build`）→ Tauri 主執行緒
-/// 跑 tray 圖示、選單與（設定模式／「開啟設定頁」觸發的）設定頁視窗。
+/// 跑 tray 圖示、選單與（設定模式／「開啟視窗」觸發的）app 殼視窗。
 /// 啟動期任何失敗都用對話框呈現＋非零 exit，因為沒有 console 可看 stderr。
 #[cfg(windows)]
 fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
@@ -1193,6 +1208,9 @@ mod tests {
             config_path: Arc::new(config_path),
             bound_by_us: None,
             apply: apply_callback(tokio::sync::mpsc::channel(1).0),
+            runtime: Arc::new(std::sync::Mutex::new(
+                telebrain::settings::RuntimeStatus::running(),
+            )),
         });
         let merged = mcp_router.merge(settings);
 
@@ -1250,10 +1268,14 @@ mod tests {
     }
 
     #[test]
-    fn settings_page_url_組出正確格式() {
+    fn app_shell_url_組出正確格式() {
         assert_eq!(
-            settings_page_url("127.0.0.1", 8765),
-            "http://127.0.0.1:8765/settings"
+            app_shell_url("127.0.0.1", 8765, "status"),
+            "http://127.0.0.1:8765/?view=status"
+        );
+        assert_eq!(
+            app_shell_url("127.0.0.1", 8765, "settings"),
+            "http://127.0.0.1:8765/?view=settings"
         );
     }
 }

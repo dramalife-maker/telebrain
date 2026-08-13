@@ -1,3 +1,6 @@
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+
 use axum::extract::{Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
@@ -11,9 +14,15 @@ use super::PAGE_HTML;
 use super::state::SettingsState;
 use crate::config::{Config, ConfigError, SECRET_MASK, SaveError, port_available};
 
+/// 紀錄 API 回傳的檔尾上限；截斷可能落在非 UTF-8 邊界，以 lossy 解碼。
+const LOG_TAIL_MAX_BYTES: u64 = 64 * 1024;
+
 pub fn router(state: SettingsState) -> Router {
     Router::new()
+        .route("/", get(settings_page))
         .route("/settings", get(settings_page))
+        .route("/api/status", get(get_status))
+        .route("/api/logs", get(get_logs))
         .route("/settings/api/config", get(get_config).put(put_config))
         .route("/settings/api/check-port", post(check_port))
         .route("/settings/api/apply", post(apply))
@@ -47,6 +56,78 @@ async fn same_origin_guard(req: Request, next: Next) -> Response {
 
 async fn settings_page() -> Html<&'static str> {
     Html(PAGE_HTML)
+}
+
+async fn get_status(State(state): State<SettingsState>) -> Json<Value> {
+    let snap = state.runtime.lock().unwrap().clone();
+    Json(json!({
+        "ok": true,
+        "mode": snap.mode,
+        "reason": snap.reason,
+    }))
+}
+
+fn logs_dir(config_path: &Path) -> PathBuf {
+    config_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("logs")
+}
+
+fn today_log_path(config_path: &Path) -> PathBuf {
+    let date = chrono::Local::now().format("%Y-%m-%d");
+    logs_dir(config_path).join(format!("telebrain.log.{date}"))
+}
+
+fn read_log_tail(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let len = file.metadata()?.len();
+    let start = len.saturating_sub(LOG_TAIL_MAX_BYTES);
+    file.seek(SeekFrom::Start(start))?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)?;
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
+async fn get_logs(State(state): State<SettingsState>) -> Json<Value> {
+    let dir = logs_dir(state.config_path.as_ref());
+    if !dir.is_dir() {
+        let notice = if dir.exists() {
+            "紀錄讀取失敗"
+        } else {
+            "目前沒有紀錄檔；前景模式的紀錄會顯示在終端機"
+        };
+        return Json(json!({
+            "ok": true,
+            "source": "none",
+            "notice": notice,
+            "text": "",
+        }));
+    }
+    let path = today_log_path(state.config_path.as_ref());
+    match read_log_tail(&path) {
+        Ok(text) => Json(json!({
+            "ok": true,
+            "source": "file",
+            "notice": Value::Null,
+            "text": text,
+        })),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Json(json!({
+            "ok": true,
+            "source": "none",
+            "notice": "尚無今日紀錄",
+            "text": "",
+        })),
+        Err(err) => {
+            tracing::warn!(error = %err, path = %path.display(), "讀取紀錄檔失敗");
+            Json(json!({
+                "ok": true,
+                "source": "none",
+                "notice": "紀錄讀取失敗",
+                "text": "",
+            }))
+        }
+    }
 }
 
 /// GET 目前設定：讀檔成功則遮罩 secret 後回傳 `source: file`；檔案不存在

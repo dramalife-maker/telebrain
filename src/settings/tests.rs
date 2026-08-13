@@ -1,5 +1,5 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
@@ -7,7 +7,7 @@ use tower::ServiceExt;
 
 use super::PAGE_HTML;
 use super::handlers::unimplemented_apply;
-use super::state::SettingsState;
+use super::state::{RuntimeStatus, SettingsState};
 use super::*;
 use crate::config::SECRET_MASK;
 
@@ -65,12 +65,17 @@ fn assert_no_forbidden_copy(text: &str) {
     }
 }
 
-fn test_state(config_path: PathBuf) -> SettingsState {
+fn test_state_with_runtime(config_path: PathBuf, status: RuntimeStatus) -> SettingsState {
     SettingsState {
         config_path: Arc::new(config_path),
         bound_by_us: None,
         apply: unimplemented_apply(),
+        runtime: Arc::new(Mutex::new(status)),
     }
+}
+
+fn test_state(config_path: PathBuf) -> SettingsState {
+    test_state_with_runtime(config_path, RuntimeStatus::running())
 }
 
 async fn call(router: Router, req: Request<Body>) -> (StatusCode, String) {
@@ -97,6 +102,21 @@ fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
 
 #[test]
 fn page_html_含四分類且不含禁用文案() {
+    assert!(PAGE_HTML.contains("狀態"), "應有外層工具「狀態」");
+    assert!(PAGE_HTML.contains("紀錄"), "應有外層工具「紀錄」");
+    assert!(PAGE_HTML.contains("設定"), "應有外層工具「設定」");
+    assert!(
+        PAGE_HTML.contains("data-tool=\"status\""),
+        "狀態工具應有 data-tool"
+    );
+    assert!(
+        PAGE_HTML.contains("data-tool=\"logs\""),
+        "紀錄工具應有 data-tool"
+    );
+    assert!(
+        PAGE_HTML.contains("data-tool=\"settings\""),
+        "設定工具應有 data-tool"
+    );
     assert!(PAGE_HTML.contains("聊天"), "應有左邊分類「聊天」");
     assert!(PAGE_HTML.contains("大腦"), "應有左邊分類「大腦」");
     assert!(PAGE_HTML.contains("Agent"), "應有左邊分類「Agent」");
@@ -127,6 +147,15 @@ fn page_html_含四分類且不含禁用文案() {
     assert!(
         PAGE_HTML.contains("showSection('chat')"),
         "載入後應顯示聊天分類"
+    );
+    assert!(
+        PAGE_HTML.contains("/api/status"),
+        "狀態工具應輪詢 /api/status"
+    );
+    assert!(PAGE_HTML.contains("/api/logs"), "紀錄工具應輪詢 /api/logs");
+    assert!(
+        PAGE_HTML.contains("POLL_MS = 3000"),
+        "紀錄輪詢間隔不得小於 3 秒"
     );
 }
 
@@ -172,6 +201,95 @@ async fn get_settings_回傳內嵌html() {
         body.contains("<html"),
         "應為 HTML 頁面，實際開頭：{:.80}",
         body
+    );
+}
+
+#[tokio::test]
+async fn get_root_回傳內嵌html() {
+    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let (status, body) = call(router, get("/")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        body.contains("<html"),
+        "應為 HTML 頁面，實際開頭：{:.80}",
+        body
+    );
+}
+
+#[tokio::test]
+async fn api_status_setup時回setup與原因() {
+    let router = router(test_state_with_runtime(
+        temp_config(MINIMAL_VALID),
+        RuntimeStatus::setup("設定讀不到"),
+    ));
+    let (status, body) = call(router, get("/api/status")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["mode"], "setup");
+    let reason = json["reason"].as_str().expect("setup 應有 reason");
+    assert!(!reason.is_empty(), "實際：{body}");
+}
+
+#[tokio::test]
+async fn api_status_running時reason為null() {
+    let router = router(test_state_with_runtime(
+        temp_config(MINIMAL_VALID),
+        RuntimeStatus::running(),
+    ));
+    let (status, body) = call(router, get("/api/status")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["mode"], "running");
+    assert!(json["reason"].is_null(), "實際：{body}");
+}
+
+#[tokio::test]
+async fn api_logs_無logs目錄時source為none() {
+    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let (status, body) = call(router, get("/api/logs")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["source"], "none");
+    assert_eq!(json["text"], "");
+    let notice = json["notice"].as_str().expect("無檔時 notice 應非空");
+    assert!(!notice.is_empty(), "實際：{body}");
+}
+
+#[tokio::test]
+async fn api_logs_有今日檔時回檔尾() {
+    let path = temp_config(MINIMAL_VALID);
+    let logs = path.parent().unwrap().join("logs");
+    std::fs::create_dir_all(&logs).unwrap();
+    let date = chrono::Local::now().format("%Y-%m-%d");
+    let log_path = logs.join(format!("telebrain.log.{date}"));
+    let head = b"HEAD-MARKER";
+    let mid = vec![b'x'; 64 * 1024];
+    let tail = b"TAIL-MARKER";
+    let mut contents = Vec::new();
+    contents.extend_from_slice(head);
+    contents.extend_from_slice(&mid);
+    contents.extend_from_slice(tail);
+    std::fs::write(&log_path, &contents).unwrap();
+
+    let router = router(test_state(path));
+    let (status, body) = call(router, get("/api/logs")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["source"], "file");
+    let text = json["text"].as_str().expect("應有 text");
+    assert!(
+        text.contains("TAIL-MARKER"),
+        "應含檔尾，實際長度 {}",
+        text.len()
+    );
+    assert!(!text.contains("HEAD-MARKER"), "超過 64KiB 應截斷檔頭");
+    assert!(
+        text.len() <= 64 * 1024,
+        "text 不得超過 64KiB，實際 {}",
+        text.len()
     );
 }
 
@@ -396,6 +514,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         config_path: Arc::new(path.clone()),
         bound_by_us: None,
         apply: Arc::new(|| Box::pin(async { Ok(()) })),
+        runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
     };
     let (_, body) = call(
         router(ok_state),
@@ -411,6 +530,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         config_path: Arc::new(path),
         bound_by_us: None,
         apply: Arc::new(|| Box::pin(async { Err("重建失敗：port 被佔用".to_string()) })),
+        runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
     };
     let (_, body) = call(
         router(fail_state),

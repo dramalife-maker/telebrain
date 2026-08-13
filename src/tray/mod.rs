@@ -103,7 +103,7 @@ fn placeholder_icon() -> Image<'static> {
     Image::new_owned(rgba, SIZE, SIZE)
 }
 
-/// 建立 tray icon 與選單（開啟設定檔／開啟 log 目錄／開啟設定頁／自動啟動
+/// 建立 tray icon 與選單（開啟設定檔／開啟 log 目錄／開啟視窗／自動啟動
 /// 勾選／結束），點擊時把 muda/Tauri 的選單事件轉譯成 [`TrayAction`] 交給
 /// `on_action`。
 /// `on_action` 在 Tauri 的主執行緒（event loop 執行緒）上被呼叫；`Exit`
@@ -120,7 +120,7 @@ pub fn build_tray(
 ) -> tauri::Result<TrayIcon> {
     let open_config = MenuItem::new(app, "開啟設定檔", true, None::<&str>)?;
     let open_log_dir = MenuItem::new(app, "開啟 log 目錄", true, None::<&str>)?;
-    let open_settings = MenuItem::new(app, "開啟設定頁", true, None::<&str>)?;
+    let open_settings = MenuItem::new(app, "開啟視窗", true, None::<&str>)?;
     let auto_start = CheckMenuItem::new(
         app,
         "登入時自動啟動",
@@ -187,6 +187,19 @@ mod tests {
             Path::new(r"C:\Users\test\AppData\Roaming"),
         );
         assert_eq!(result, PathBuf::from("my-config.yaml"));
+    }
+
+    #[test]
+    fn 選單文案為開啟視窗() {
+        let src = include_str!("mod.rs");
+        assert!(
+            src.contains("MenuItem::new(app, \"開啟視窗\""),
+            "tray 選單應為「開啟視窗」"
+        );
+        assert!(
+            !src.contains("MenuItem::new(app, \"開啟設定頁\""),
+            "不得再用「開啟設定頁」"
+        );
     }
 
     #[test]
