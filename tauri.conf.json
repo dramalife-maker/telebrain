@@ -19,8 +19,7 @@
     "windows": {
       "nsis": {
         "installMode": "currentUser",
-        "installerIcon": "assets/icon.ico",
-        "uninstallerIcon": "assets/icon.ico"
+        "installerIcon": "assets/icon.ico"
       }
     }
   }
