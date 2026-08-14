@@ -8,7 +8,6 @@
 use std::path::{Path, PathBuf};
 
 use tauri::AppHandle;
-use tauri::image::Image;
 use tauri::menu::{CheckMenuItem, Menu, MenuId, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIcon;
 use tauri::tray::TrayIconBuilder;
@@ -89,17 +88,6 @@ struct TrayMenuIds {
     exit: MenuId,
 }
 
-/// 最簡單的單色方塊圖示——首期不附美術資源，之後要換真圖示只需替換
-/// 這個函式。
-fn placeholder_icon() -> Image<'static> {
-    const SIZE: u32 = 32;
-    let mut rgba = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for _ in 0..(SIZE * SIZE) {
-        rgba.extend_from_slice(&[0x2b, 0x6c, 0xb0, 0xff]);
-    }
-    Image::new_owned(rgba, SIZE, SIZE)
-}
-
 /// 建立 tray icon 與選單（開啟視窗／自動啟動勾選／結束）。左鍵點圖示
 /// 等同「開啟視窗」；右鍵才出選單。點擊時把事件轉譯成 [`TrayAction`]
 /// 交給 `on_action`。
@@ -142,8 +130,13 @@ pub fn build_tray(
     let on_menu = on_action.clone();
     let on_click = on_action;
 
+    let icon = app
+        .default_window_icon()
+        .cloned()
+        .ok_or_else(|| tauri::Error::AssetNotFound("default window icon".into()))?;
+
     TrayIconBuilder::new()
-        .icon(placeholder_icon())
+        .icon(icon)
         .tooltip("telebrain")
         .menu(&menu)
         .show_menu_on_left_click(false)
@@ -241,5 +234,20 @@ mod tests {
             result,
             PathBuf::from(r"C:\Users\test\AppData\Roaming\telebrain\config.yaml")
         );
+    }
+
+    #[test]
+    fn tray圖示用應用程式預設而非純色方塊() {
+        let src = include_str!("mod.rs");
+        assert!(
+            src.contains(&format!("{}()", "default_window_icon")),
+            "tray 應使用應用程式預設圖示"
+        );
+        assert!(
+            !src.contains(&format!("{}{}", "placeholder", "_icon")),
+            "不得再畫 placeholder 方塊"
+        );
+        let blue = format!("0x2b, 0x6c, 0x{}", "b0");
+        assert!(!src.contains(&blue), "不得含純色 {blue}");
     }
 }
