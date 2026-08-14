@@ -6,6 +6,25 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-08-14
+
+### Changed
+
+- The desktop window is now an app shell with status and logs views,
+  not just the settings form. Tray and setup-mode windows open
+  `/?view=status` or `/?view=settings` instead of `/settings` only.
+- Closing the desktop window from its title bar hides it to the tray
+  instead of destroying it; the tray's exit item remains the only
+  graceful shutdown path.
+- The tray menu drops the items that opened `config.yaml` in a text
+  editor and the log directory in Explorer — both are now reachable
+  from inside the app shell. Left-clicking the tray icon opens the
+  window; the menu is right-click only.
+- `GET /settings/api/config` returns `ok: true` with a fillable
+  template when the config file is missing or unreadable, instead of
+  `ok: false`, so the settings form stays usable on a fresh install
+  with no YAML present.
+
 ## [0.2.0] - 2026-08-13
 
 ### Changed
