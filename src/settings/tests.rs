@@ -71,6 +71,7 @@ fn test_state_with_runtime(config_path: PathBuf, status: RuntimeStatus) -> Setti
         bound_by_us: None,
         apply: unimplemented_apply(),
         runtime: Arc::new(Mutex::new(status)),
+        started_at: std::time::Instant::now(),
     }
 }
 
@@ -156,6 +157,37 @@ fn page_html_含四分類且不含禁用文案() {
     assert!(
         PAGE_HTML.contains("POLL_MS = 3000"),
         "紀錄輪詢間隔不得小於 3 秒"
+    );
+}
+
+#[test]
+fn page_html_狀態頁含版本已運行與原因() {
+    assert!(PAGE_HTML.contains(">版本<"), "應有版本標籤");
+    assert!(
+        PAGE_HTML.contains("id=\"status-version\""),
+        "應顯示 API 版本"
+    );
+    assert!(PAGE_HTML.contains(">已運行<"), "應有已運行標籤");
+    assert!(
+        PAGE_HTML.contains("id=\"status-uptime\""),
+        "應顯示可讀已運行時間"
+    );
+    assert!(PAGE_HTML.contains(">原因<"), "設定模式應有原因標籤");
+    assert!(
+        PAGE_HTML.contains("id=\"status-reason\""),
+        "應顯示設定模式原因"
+    );
+    assert!(
+        PAGE_HTML.contains("function formatUptime"),
+        "uptime_seconds 應轉成可讀時間"
+    );
+    assert!(
+        !PAGE_HTML.contains("config-path"),
+        "狀態頁不得顯示設定檔路徑"
+    );
+    assert!(
+        !PAGE_HTML.contains("data-subsystem"),
+        "不得畫 Telegram／大腦／排程分燈"
     );
 }
 
@@ -285,6 +317,15 @@ async fn api_status_setup時回setup與原因() {
     assert_eq!(json["mode"], "setup");
     let reason = json["reason"].as_str().expect("setup 應有 reason");
     assert!(!reason.is_empty(), "實際：{body}");
+    assert_eq!(
+        json["version"],
+        env!("CARGO_PKG_VERSION"),
+        "version 應為 Cargo 套件版本，實際：{body}"
+    );
+    let uptime = json["uptime_seconds"]
+        .as_u64()
+        .expect("uptime_seconds 應為非負整數");
+    let _ = uptime;
 }
 
 #[tokio::test]
@@ -299,6 +340,15 @@ async fn api_status_running時reason為null() {
     assert_eq!(json["ok"], true);
     assert_eq!(json["mode"], "running");
     assert!(json["reason"].is_null(), "實際：{body}");
+    assert_eq!(
+        json["version"],
+        env!("CARGO_PKG_VERSION"),
+        "version 應為 Cargo 套件版本，實際：{body}"
+    );
+    let uptime = json["uptime_seconds"]
+        .as_u64()
+        .expect("uptime_seconds 應為非負整數");
+    let _ = uptime;
 }
 
 #[tokio::test]
@@ -571,6 +621,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         bound_by_us: None,
         apply: Arc::new(|| Box::pin(async { Ok(()) })),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        started_at: std::time::Instant::now(),
     };
     let (_, body) = call(
         router(ok_state),
@@ -587,6 +638,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         bound_by_us: None,
         apply: Arc::new(|| Box::pin(async { Err("重建失敗：port 被佔用".to_string()) })),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        started_at: std::time::Instant::now(),
     };
     let (_, body) = call(
         router(fail_state),

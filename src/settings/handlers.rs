@@ -64,6 +64,8 @@ async fn get_status(State(state): State<SettingsState>) -> Json<Value> {
         "ok": true,
         "mode": snap.mode,
         "reason": snap.reason,
+        "version": env!("CARGO_PKG_VERSION"),
+        "uptime_seconds": state.started_at.elapsed().as_secs(),
     }))
 }
 

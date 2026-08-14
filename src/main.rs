@@ -188,6 +188,7 @@ async fn run_setup_mode(
         runtime: Arc::new(std::sync::Mutex::new(
             telebrain::settings::RuntimeStatus::setup(reason.clone()),
         )),
+        started_at: std::time::Instant::now(),
     };
     let server = tokio::spawn(telebrain::mcp::server::serve_on(
         listener,
@@ -863,6 +864,7 @@ async fn supervise(
             bound_by_us: Some((SETTINGS_BIND_HOST.to_string(), app.config.mcp.port)),
             apply: apply_callback(apply_tx.clone()),
             runtime: runtime.clone(),
+            started_at: std::time::Instant::now(),
         });
         let router = app.mcp_router.clone().merge(settings);
         let on_ready = |url: &str| {
@@ -1205,6 +1207,7 @@ mod tests {
             runtime: Arc::new(std::sync::Mutex::new(
                 telebrain::settings::RuntimeStatus::running(),
             )),
+            started_at: std::time::Instant::now(),
         });
         let merged = mcp_router.merge(settings);
 

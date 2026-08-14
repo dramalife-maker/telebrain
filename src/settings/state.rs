@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use futures::future::BoxFuture;
 use serde::Serialize;
@@ -49,4 +50,6 @@ pub struct SettingsState {
     pub apply: ApplyCallback,
     /// supervise 寫入、狀態 API 讀取。
     pub runtime: Arc<Mutex<RuntimeStatus>>,
+    /// 本 listener／state 建立時刻；`uptime_seconds` 由此起算，setup→running 不重置。
+    pub started_at: Instant,
 }

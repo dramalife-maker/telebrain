@@ -32,8 +32,16 @@
     padding: 12px; font-size: 12px; white-space: pre-wrap; word-break: break-all;
     max-height: calc(100vh - 120px); overflow: auto; margin: 0;
   }
-  .status-mode { font-size: 18px; margin: 0 0 8px; }
+  .status-mode { font-size: 18px; margin: 0; }
   .status-reason { color: #9aa1b2; font-size: 13px; white-space: pre-wrap; }
+  .status-dl { margin: 0; }
+  .status-dl > div {
+    display: grid; grid-template-columns: 72px 1fr; gap: 4px 16px;
+    margin: 0 0 12px; align-items: baseline;
+  }
+  .status-dl dt { margin: 0; font-size: 13px; color: #9aa1b2; font-weight: 400; }
+  .status-dl dd { margin: 0; }
+  .status-dl #status-reason-row[hidden] { display: none; }
   nav.side {
     flex: 0 0 160px; background: #12141a; border-right: 1px solid #2c313c;
     padding: 20px 0; display: flex; flex-direction: column; gap: 4px;
@@ -92,8 +100,24 @@
   <div class="workspace">
     <section id="view-status" data-tool-panel="status" hidden>
       <h1>狀態</h1>
-      <p id="status-mode" class="status-mode"></p>
-      <p id="status-reason" class="status-reason"></p>
+      <dl class="status-dl">
+        <div>
+          <dt>狀態</dt>
+          <dd id="status-mode" class="status-mode"></dd>
+        </div>
+        <div>
+          <dt>版本</dt>
+          <dd id="status-version"></dd>
+        </div>
+        <div>
+          <dt>已運行</dt>
+          <dd id="status-uptime"></dd>
+        </div>
+        <div id="status-reason-row" hidden>
+          <dt>原因</dt>
+          <dd id="status-reason" class="status-reason"></dd>
+        </div>
+      </dl>
     </section>
     <section id="view-logs" data-tool-panel="logs" hidden>
       <h1>紀錄</h1>
@@ -241,13 +265,29 @@ async function refreshStatus() {
   const res = await fetch('/api/status').then(r => r.json());
   const modeEl = el('status-mode');
   const reasonEl = el('status-reason');
+  const reasonRow = el('status-reason-row');
   if (res.mode === 'running') {
     modeEl.textContent = '服務運行中';
     reasonEl.textContent = '';
+    reasonRow.hidden = true;
   } else {
     modeEl.textContent = '設定模式';
-    reasonEl.textContent = res.reason || '';
+    const reason = res.reason || '';
+    reasonEl.textContent = reason;
+    reasonRow.hidden = !reason;
   }
+  el('status-version').textContent = res.version || '';
+  el('status-uptime').textContent = formatUptime(res.uptime_seconds);
+}
+
+function formatUptime(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h > 0) return h + ' 小時 ' + m + ' 分 ' + s + ' 秒';
+  if (m > 0) return m + ' 分 ' + s + ' 秒';
+  return s + ' 秒';
 }
 
 async function refreshLogs() {
