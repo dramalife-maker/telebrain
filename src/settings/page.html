@@ -76,6 +76,10 @@
   }
   .item-row .item-head { display: flex; justify-content: flex-end; margin-bottom: 4px; }
   .list-actions { margin: 8px 0 16px; }
+  #view-settings.simple-setup nav.side { display: none; }
+  #view-settings.simple-setup [data-advanced] { display: none; }
+  #simple-setup { margin-bottom: 16px; }
+  #simple-setup[hidden] { display: none; }
 </style>
 </head>
 <body>
@@ -107,6 +111,10 @@
     <div class="main-body">
       <h1>telebrain 設定</h1>
       <div id="banner"></div>
+      <div id="simple-setup" hidden>
+        <p class="hint" style="margin-left:0">先填這三項即可開始。之後可在設定裡加其他聊天。</p>
+        <button type="button" id="advanced-settings" class="secondary small">進階設定</button>
+      </div>
       <form id="form" onsubmit="return false">
         <section data-section-panel="chat">
           <h2>聊天</h2>
@@ -123,18 +131,18 @@
             <label for="f-chat.group_id">家用群組 ID</label>
             <input id="f-chat.group_id" type="number">
           </div>
-          <div class="row">
+          <div class="row" data-advanced>
             <label for="f-chat.home_thread_id">主場話題 ID（可選）</label>
             <input id="f-chat.home_thread_id" type="number">
           </div>
-          <h2>允許的聊天</h2>
-          <p class="hint" style="margin-left:0">使用者 ID 以逗號分隔。空白列儲存時會略過。</p>
-          <div id="allowed-rows"></div>
-          <div class="list-actions">
+          <h2 data-advanced>允許的聊天</h2>
+          <p class="hint" data-advanced style="margin-left:0">使用者 ID 以逗號分隔。空白列儲存時會略過。</p>
+          <div id="allowed-rows" data-advanced></div>
+          <div class="list-actions" data-advanced>
             <button type="button" id="add-allowed" class="secondary small">新增一列</button>
           </div>
         </section>
-        <section data-section-panel="brain" hidden>
+        <section data-section-panel="brain" data-advanced hidden>
           <h2>大腦</h2>
           <div class="row">
             <label for="f-brain.agent">大腦 Agent</label>
@@ -153,14 +161,14 @@
             <input id="f-brain.session_reset_after_hours" type="number" min="1">
           </div>
         </section>
-        <section data-section-panel="agents" hidden>
+        <section data-section-panel="agents" data-advanced hidden>
           <h2>Agent</h2>
           <div id="agent-rows"></div>
           <div class="list-actions">
             <button type="button" id="add-agent" class="secondary small">新增 Agent</button>
           </div>
         </section>
-        <section data-section-panel="system" hidden>
+        <section data-section-panel="system" data-advanced hidden>
           <h2>系統</h2>
           <div class="row">
             <label for="f-mcp.host">MCP 主機</label>
@@ -211,6 +219,7 @@
 const form = document.getElementById('form');
 const banner = document.getElementById('banner');
 let chatPlatform = 'telegram';
+let simpleMode = false;
 let statusTimer = null;
 let logsTimer = null;
 const POLL_MS = 3000;
@@ -281,6 +290,32 @@ function showBanner(kind, text) {
   banner.textContent = text;
 }
 function clearBanner() { banner.className = ''; banner.textContent = ''; }
+
+function setSimpleMode(on) {
+  simpleMode = on;
+  document.getElementById('view-settings').classList.toggle('simple-setup', on);
+  el('simple-setup').hidden = !on;
+}
+
+function allowlistRowsEmpty() {
+  for (const row of el('allowed-rows').querySelectorAll('.item-row')) {
+    const chatId = row.querySelector('[data-f=chat-id]').value.trim();
+    const userIdsText = row.querySelector('[data-f=user-ids]').value.trim();
+    if (chatId || userIdsText) return false;
+  }
+  return true;
+}
+
+function openAdvanced() {
+  if (allowlistRowsEmpty()) {
+    el('allowed-rows').innerHTML = '';
+    const groupId = val('f-chat.group_id').trim();
+    const admin_id = num('f-chat.admin_id');
+    addAllowedRow(groupId, { user_ids: [admin_id], require_mention: false });
+  }
+  setSimpleMode(false);
+  showSection('chat');
+}
 
 function showSection(name) {
   for (const panel of document.querySelectorAll('[data-section-panel]')) {
@@ -381,6 +416,7 @@ function addAgentRow(name, agent) {
 
 el('add-allowed').onclick = () => addAllowedRow('', {});
 el('add-agent').onclick = () => addAgentRow('', { enabled: true, profile: 'claude-code' });
+el('advanced-settings').onclick = () => openAdvanced();
 
 el('check-port').onclick = async () => {
   const host = val('f-mcp.host') || '127.0.0.1';
@@ -432,6 +468,17 @@ function collectAgents() {
 }
 
 function collect() {
+  let allowed = collectAllowed();
+  let home_thread_id = optNum('f-chat.home_thread_id');
+  if (simpleMode) {
+    const admin_id = num('f-chat.admin_id');
+    const group_id = val('f-chat.group_id').trim();
+    allowed = {};
+    if (group_id !== '') {
+      allowed[group_id] = { user_ids: [admin_id], require_mention: false };
+    }
+    home_thread_id = null;
+  }
   return {
     database: val('f-database').trim(),
     chat: {
@@ -439,8 +486,8 @@ function collect() {
       token: val('f-chat.token'),
       admin_id: num('f-chat.admin_id'),
       group_id: num('f-chat.group_id'),
-      home_thread_id: optNum('f-chat.home_thread_id'),
-      allowed: collectAllowed(),
+      home_thread_id,
+      allowed,
     },
     mcp: {
       host: val('f-mcp.host').trim(),
@@ -537,6 +584,13 @@ async function load() {
   if (res.notice) showBanner('info', res.notice);
   else clearBanner();
   fillForm(res.config || {});
+  if (res.source === 'template') {
+    setSimpleMode(true);
+  } else if (res.source === 'file') {
+    setSimpleMode(false);
+  } else {
+    setSimpleMode(false);
+  }
   showSection('chat');
   showTool(currentView());
 }

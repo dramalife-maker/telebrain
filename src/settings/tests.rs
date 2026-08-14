@@ -160,6 +160,62 @@ fn page_html_含四分類且不含禁用文案() {
 }
 
 #[test]
+fn page_html_含簡易first_run() {
+    assert!(
+        PAGE_HTML.contains("id=\"simple-setup\""),
+        "應有簡易模式標記 simple-setup"
+    );
+    assert!(PAGE_HTML.contains("進階設定"), "應能切到進階設定");
+    assert!(
+        PAGE_HTML.contains("id=\"advanced-settings\""),
+        "應有進階設定控制"
+    );
+    assert!(PAGE_HTML.contains("Bot token"), "簡易表單應含 Bot token");
+    assert!(PAGE_HTML.contains("管理員 ID"), "簡易表單應含管理員 ID");
+    assert!(PAGE_HTML.contains("家用群組 ID"), "簡易表單應含家用群組 ID");
+    assert!(
+        PAGE_HTML.contains("source === 'template'"),
+        "僅 template 來源進入簡易模式"
+    );
+    assert!(
+        PAGE_HTML.contains("source === 'file'"),
+        "file 來源維持完整四分類"
+    );
+}
+
+#[test]
+fn page_html_簡易儲存合成allowed() {
+    assert!(
+        PAGE_HTML.contains("if (simpleMode)"),
+        "簡易模式 collect 應走合成 allowed"
+    );
+    assert!(
+        PAGE_HTML.contains("require_mention: false"),
+        "合成 allowed 的 require_mention 為 false"
+    );
+    assert!(
+        PAGE_HTML.contains("user_ids: [admin_id]"),
+        "合成 allowed 的 user_ids 含 admin_id"
+    );
+}
+
+#[test]
+fn page_html_進階設定帶入三欄並預填allowlist() {
+    assert!(
+        PAGE_HTML.contains("function openAdvanced"),
+        "進階設定應切完整表單"
+    );
+    assert!(
+        PAGE_HTML.contains("addAllowedRow(groupId"),
+        "空 allowlist 應預填家用群組 ID"
+    );
+    assert!(
+        PAGE_HTML.contains("el('advanced-settings').onclick"),
+        "進階設定按鈕應切換"
+    );
+}
+
+#[test]
 fn page_html_含新增列控制() {
     assert!(
         PAGE_HTML.contains("id=\"add-allowed\""),
