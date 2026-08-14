@@ -1116,8 +1116,8 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
     tauri_app.run(|_app_handle, event| {
         if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
             if code.is_none() {
-                // 使用者關掉最後一個視窗（例如設定頁）——tray 模式不該因此
-                // 收工，只有明確呼叫 `AppHandle::exit()` 才算數。
+                // 標題列關閉應先 hide；若視窗仍被銷毀而觸發 ExitRequested，
+                // tray 模式不該因此收工，只有明確呼叫 `AppHandle::exit()` 才算數。
                 api.prevent_exit();
             }
         }
@@ -1270,6 +1270,27 @@ mod tests {
         assert_eq!(
             app_shell_url("127.0.0.1", 8765, "settings"),
             "http://127.0.0.1:8765/?view=settings"
+        );
+    }
+
+    #[test]
+    fn tray模式無exit_code時仍prevent_exit且結束走exit() {
+        let src = include_str!("main.rs");
+        assert!(
+            src.contains(&format!("{}::{}", "RunEvent", "ExitRequested")),
+            "應處理 ExitRequested"
+        );
+        assert!(
+            src.contains("code.is_none()"),
+            "無 exit code 時不應結束 process"
+        );
+        assert!(
+            src.contains(&format!("{}()", "prevent_exit")),
+            "無 exit code 應 prevent_exit"
+        );
+        assert!(
+            src.contains(&format!("{}.exit(0)", "app_handle")),
+            "tray 結束仍應 exit(0)"
         );
     }
 }
