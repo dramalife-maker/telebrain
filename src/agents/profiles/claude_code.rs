@@ -16,6 +16,23 @@ impl AgentProfile for ClaudeCodeProfile {
         "claude-code"
     }
 
+    fn spawn_args(
+        &self,
+        base: &[String],
+        _model: Option<&str>,
+        _effort: Option<&str>,
+        skip_agent_permissions: bool,
+    ) -> Vec<String> {
+        let mut args = base.to_vec();
+        if skip_agent_permissions {
+            if !args.iter().any(|a| a == "--permission-mode") {
+                args.push("--permission-mode".to_string());
+                args.push("bypassPermissions".to_string());
+            }
+        }
+        args
+    }
+
     fn mode_id(&self, mode: SessionMode) -> SessionModeId {
         match mode {
             SessionMode::Ask => SessionModeId::new("default"),
@@ -71,5 +88,35 @@ impl AgentProfile for ClaudeCodeProfile {
                 .map_err(|e| AgentError::Other(e.into()))?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawn_args_skip_true_加_permission_mode() {
+        let args = ClaudeCodeProfile.spawn_args(&[], None, None, true);
+        assert!(args.iter().any(|a| a == "--permission-mode"));
+        assert!(args.iter().any(|a| a == "bypassPermissions"));
+    }
+
+    #[test]
+    fn spawn_args_skip_false_不加旗標() {
+        let args = ClaudeCodeProfile.spawn_args(&[], None, None, false);
+        assert!(!args.iter().any(|a| a == "--permission-mode"));
+        assert!(!args.iter().any(|a| a == "bypassPermissions"));
+    }
+
+    #[test]
+    fn spawn_args_base_已有_permission_mode_不重複() {
+        let base = vec![
+            "--permission-mode".to_string(),
+            "bypassPermissions".to_string(),
+        ];
+        let args = ClaudeCodeProfile.spawn_args(&base, None, None, true);
+        assert_eq!(args.iter().filter(|a| *a == "--permission-mode").count(), 1);
+        assert_eq!(args.iter().filter(|a| *a == "bypassPermissions").count(), 1);
     }
 }

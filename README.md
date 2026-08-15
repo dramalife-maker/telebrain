@@ -357,6 +357,10 @@ telebrain **重啟後** session 登記表清空，下則訊息會開新 session�
 `/bypass off` 關掉。這個旗標只存在記憶體裡，**process 重開就消失**，回到
 `config.yaml` 的 `permissions.bypass_default`（預設 `false`）。
 
+開啟 bypass 後，下次開／resume 的 agent session 會帶上該 profile 的 CLI
+跳過授權旗標（例如 Cursor `--force`、Claude `--permission-mode bypassPermissions`）。
+關掉 bypass 後若要拿掉已開 session 上的 agent 端旗標，請 `/reset`（或等 TTL 換新）。
+
 ⚠️ 開著的時候，大腦可以在你完全沒看過的情況下做原本要問你才能做的事。用
 `/bypass on` 前想清楚。
 

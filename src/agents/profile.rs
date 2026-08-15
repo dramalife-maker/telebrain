@@ -20,13 +20,16 @@ pub trait AgentProfile: Send + Sync {
     fn name(&self) -> &'static str;
 
     /// spawn 子行程時的額外參數；CLI 傳 model/effort 的 profile（如 Kiro）在這裡塞。
+    /// `skip_agent_permissions` 為 true 時，bypass-gated profile（Claude／Cursor）
+    /// 注入跳過授權旗標；Codex／Kiro 一律注入（不看此旗標）。
     fn spawn_args(
         &self,
         base: &[String],
         model: Option<&str>,
         effort: Option<&str>,
+        skip_agent_permissions: bool,
     ) -> Vec<String> {
-        let _ = (model, effort);
+        let _ = (model, effort, skip_agent_permissions);
         base.to_vec()
     }
 
@@ -105,5 +108,12 @@ pub trait AgentProfile: Send + Sync {
         _effort: Option<&str>,
     ) -> AgentResult<()> {
         Ok(())
+    }
+}
+
+/// 若 `args` 尚未含相同 token，附加之（避免與 config base args 重複）。
+pub fn push_unique_arg(args: &mut Vec<String>, token: &str) {
+    if !args.iter().any(|a| a == token) {
+        args.push(token.to_string());
     }
 }

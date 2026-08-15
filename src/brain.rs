@@ -172,6 +172,7 @@ impl Brain {
                 model: self.config.model.clone(),
                 effort: self.config.effort.clone(),
                 mcp_servers: self.mcp_servers(),
+                skip_agent_permissions: (self.bypass_source)(),
             })
             .await?;
         let _ = session.close().await;
@@ -280,6 +281,7 @@ impl Brain {
                 model: self.config.model.clone(),
                 effort: self.config.effort.clone(),
                 mcp_servers: Vec::new(),
+                skip_agent_permissions: (self.bypass_source)(),
             })
             .await;
 
@@ -468,6 +470,7 @@ impl Brain {
                 model,
                 effort,
                 mcp_servers: self.mcp_servers(),
+                skip_agent_permissions: (self.bypass_source)(),
             })
             .await
         {
@@ -562,6 +565,7 @@ impl Brain {
                 model,
                 effort,
                 mcp_servers: self.mcp_servers(),
+                skip_agent_permissions: (self.bypass_source)(),
             })
             .await
         {
@@ -689,6 +693,7 @@ impl Brain {
                             model: model.clone(),
                             effort: effort.clone(),
                             mcp_servers: self.mcp_servers(),
+                            skip_agent_permissions: (self.bypass_source)(),
                         },
                     )
                     .await
@@ -722,6 +727,7 @@ impl Brain {
                         model,
                         effort,
                         mcp_servers: self.mcp_servers(),
+                        skip_agent_permissions: (self.bypass_source)(),
                     })
                     .await?;
                 tracing::info!(session_id = %s.session_id(), chat_id, ?thread_id, agent = %resolved_name, "開了新 session");
@@ -1384,6 +1390,7 @@ mod tests {
         summary_reply: Arc<Mutex<Option<String>>>,
         fail_summary: Arc<AtomicBool>,
         cancels: Arc<AtomicUsize>,
+        open_skips: Arc<Mutex<Vec<bool>>>,
     }
 
     impl RecordingBackend {
@@ -1395,6 +1402,7 @@ mod tests {
                 summary_reply: Arc::new(Mutex::new(Some("延續：改 auth".into()))),
                 fail_summary: Arc::new(AtomicBool::new(false)),
                 cancels: Arc::new(AtomicUsize::new(0)),
+                open_skips: Arc::new(Mutex::new(Vec::new())),
             }
         }
     }
@@ -1405,6 +1413,10 @@ mod tests {
             &self,
             opts: OpenSessionOptions,
         ) -> AgentResult<Box<dyn AgentSession>> {
+            self.open_skips
+                .lock()
+                .unwrap()
+                .push(opts.skip_agent_permissions);
             let n = self.n.fetch_add(1, Ordering::SeqCst) + 1;
             Ok(Box::new(RecordingSession {
                 id: format!("sess-{n}"),
@@ -1420,6 +1432,10 @@ mod tests {
             session_id: &str,
             opts: OpenSessionOptions,
         ) -> AgentResult<Box<dyn AgentSession>> {
+            self.open_skips
+                .lock()
+                .unwrap()
+                .push(opts.skip_agent_permissions);
             if !self.resume_ok.load(Ordering::SeqCst) {
                 return Err(AgentError::Other(anyhow::anyhow!("no resume")));
             }
@@ -1527,7 +1543,7 @@ mod tests {
     }
 
     async fn test_brain(reset_hours: u64) -> (Brain, Arc<RecordingBackend>, Arc<Store>) {
-        let (_chat, brain, backend, store) = test_brain_full(reset_hours, -100, None).await;
+        let (_chat, brain, backend, store) = test_brain_full(reset_hours, -100, None, false).await;
         (brain, backend, store)
     }
 
@@ -1537,7 +1553,7 @@ mod tests {
         home_thread_id: Option<i64>,
     ) -> (Brain, Arc<RecordingBackend>, Arc<Store>) {
         let (_chat, brain, backend, store) =
-            test_brain_full(reset_hours, group_id, home_thread_id).await;
+            test_brain_full(reset_hours, group_id, home_thread_id, false).await;
         (brain, backend, store)
     }
 
@@ -1545,6 +1561,7 @@ mod tests {
         reset_hours: u64,
         group_id: i64,
         home_thread_id: Option<i64>,
+        bypass: bool,
     ) -> (Arc<RecordingChat>, Brain, Arc<RecordingBackend>, Arc<Store>) {
         let dir =
             std::env::temp_dir().join(format!("telebrain-brain-summary-{}", uuid::Uuid::new_v4()));
@@ -1569,12 +1586,25 @@ mod tests {
             mcp: None,
             workdir: dir.join("empty").to_string_lossy().into(),
             agent_catalog: catalog,
-            bypass_source: Arc::new(|| false),
+            bypass_source: Arc::new(move || bypass),
             registry: Arc::new(SessionRegistry::new()),
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
         });
         (chat, brain, backend, store)
+    }
+
+    #[tokio::test]
+    async fn open_session_skip_隨_bypass() {
+        let (_chat, brain_off, backend_off, _) = test_brain_full(6, -100, None, false).await;
+        backend_off.open_skips.lock().unwrap().clear();
+        brain_off.start().await.unwrap();
+        assert_eq!(backend_off.open_skips.lock().unwrap().as_slice(), &[false]);
+
+        let (_chat, brain_on, backend_on, _) = test_brain_full(6, -100, None, true).await;
+        backend_on.open_skips.lock().unwrap().clear();
+        brain_on.start().await.unwrap();
+        assert_eq!(backend_on.open_skips.lock().unwrap().as_slice(), &[true]);
     }
 
     #[tokio::test]
@@ -1873,7 +1903,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_topic_關閉_telegram_刪列且再開為新_session() {
-        let (chat, brain, backend, store) = test_brain_full(6, -100, None).await;
+        let (chat, brain, backend, store) = test_brain_full(6, -100, None, false).await;
         brain
             .open_thread_session("c1", "42", None, None)
             .await
@@ -1903,7 +1933,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_topic_telegram_失敗不刪_session() {
-        let (chat, brain, _, store) = test_brain_full(6, -100, None).await;
+        let (chat, brain, _, store) = test_brain_full(6, -100, None, false).await;
         brain
             .open_thread_session("c1", "42", None, None)
             .await
@@ -1919,7 +1949,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_topic_忙碌時先_cancel() {
-        let (chat, brain, backend, store) = test_brain_full(6, -100, None).await;
+        let (chat, brain, backend, store) = test_brain_full(6, -100, None, false).await;
         brain
             .open_thread_session("c1", "42", None, None)
             .await
