@@ -1,48 +1,58 @@
 //! 設定頁視窗：`--tray` 模式下顯示既有 app 殼頁面的原生視窗殼。
 //!
-//! 標題列關閉會 hide，不結束 process。再次開啟仍「先銷毀再建」：目前 URL
-//! 可能在兩次顯示之間換掉（apply 後 port 改變、setup↔normal 模式切換），
-//! 若既有（含隱藏）視窗存在就先標記允許銷毀並 close，再用當下的 URL 建
-//! 一個新的，避免視窗停在舊網址。
-
-use std::sync::atomic::{AtomicBool, Ordering};
+//! 標題列關閉會 hide，不結束 process。再次開啟若既有（含隱藏）視窗存在，
+//! 則 show／unminimize／set_focus，不新建；目標 URL 與目前不同時先 navigate。
 
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 const SETTINGS_WINDOW_LABEL: &str = "settings";
 const SETTINGS_WINDOW_TITLE: &str = "telebrain";
 
-/// 下一發 `CloseRequested` 是否允許真的銷毀（程式重建用）；使用者按 X 時為 false，走 hide。
-static ALLOW_DESTROY_ON_CLOSE: AtomicBool = AtomicBool::new(false);
-
 fn parse_external_url(url: &str) -> Result<tauri::Url, String> {
     url.parse()
         .map_err(|err| format!("設定頁網址格式錯誤 {url:?}：{err}"))
 }
 
-/// 顯示設定頁視窗，navigate 到 `url`（既有 `/settings` 頁面，不是 Tauri
-/// 自帶前端資源）；若既有視窗存在先關閉銷毀。
+/// 顯示設定頁視窗，navigate 到 `url`（既有 app 殼頁面，不是 Tauri
+/// 自帶前端資源）；若既有視窗存在則顯示該窗，不新建。
 ///
 /// 呼叫端注意：`WebviewWindowBuilder::build()` 在 Windows 上，若從同步的
 /// event handler／command 內呼叫可能 deadlock（WebView2 COM 執行緒模型的
 /// 已知限制，見 tauri 文件）；需要從獨立 thread 或非同步情境呼叫。
 fn show_settings_window(app: &AppHandle, url: &str) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window(SETTINGS_WINDOW_LABEL) {
-        ALLOW_DESTROY_ON_CLOSE.store(true, Ordering::SeqCst);
-        let _ = existing.close();
+        let parsed = parse_external_url(url)?;
+        let needs_navigate = match existing.url() {
+            Ok(current) => current != parsed,
+            Err(_) => true,
+        };
+        if needs_navigate {
+            existing
+                .navigate(parsed)
+                .map_err(|err| format!("設定頁視窗導向失敗：{err}"))?;
+        }
+        existing
+            .show()
+            .map_err(|err| format!("顯示設定頁視窗失敗：{err}"))?;
+        existing
+            .unminimize()
+            .map_err(|err| format!("還原設定頁視窗失敗：{err}"))?;
+        existing
+            .set_focus()
+            .map_err(|err| format!("設定頁視窗取得焦點失敗：{err}"))?;
+        return Ok(());
     }
     let parsed = parse_external_url(url)?;
     let window =
         WebviewWindowBuilder::new(app, SETTINGS_WINDOW_LABEL, WebviewUrl::External(parsed))
             .title(SETTINGS_WINDOW_TITLE)
+            .inner_size(960.0, 720.0)
+            .min_inner_size(800.0, 600.0)
             .build()
             .map_err(|err| format!("建立設定頁視窗失敗：{err}"))?;
     let to_hide = window.clone();
     window.on_window_event(move |event| {
         if let WindowEvent::CloseRequested { api, .. } = event {
-            if ALLOW_DESTROY_ON_CLOSE.swap(false, Ordering::SeqCst) {
-                return;
-            }
             api.prevent_close();
             if let Err(err) = to_hide.hide() {
                 tracing::error!(%err, "隱藏設定頁視窗失敗");
@@ -83,6 +93,47 @@ mod tests {
     }
 
     #[test]
+    fn 既有窗路徑會navigate到目標url() {
+        let src = include_str!("window.rs");
+        let reuse_start = src.find("get_webview_window").expect("應先找既有窗");
+        let reuse_end = src[reuse_start..]
+            .find("WebviewWindowBuilder")
+            .map(|i| reuse_start + i)
+            .expect("既有窗分支應在 Builder 之前結束");
+        let reuse = &src[reuse_start..reuse_end];
+        assert!(
+            reuse.contains(&format!(".{}", "navigate")),
+            "既有窗路徑應 navigate"
+        );
+        assert!(
+            reuse.contains("parse_external_url"),
+            "既有窗 navigate 目標應來自 parse_external_url"
+        );
+    }
+
+    #[test]
+    fn 既有窗再開改為顯示並聚焦() {
+        let src = include_str!("window.rs");
+        assert!(
+            src.contains("get_webview_window"),
+            "再開應先找既有 settings 視窗"
+        );
+        assert!(
+            src.contains(&format!("{}()", "unminimize")),
+            "既有窗應 unminimize"
+        );
+        assert!(src.contains(&format!(".{}()", "show")), "既有窗應 show");
+        assert!(
+            src.contains(&format!("{}()", "set_focus")),
+            "既有窗應 set_focus"
+        );
+        assert!(
+            !src.contains(&format!("{}.{}()", "existing", "close")),
+            "既有窗分支不得 close 再建"
+        );
+    }
+
+    #[test]
     fn 標題列關閉會藏窗() {
         let src = include_str!("window.rs");
         assert!(
@@ -96,24 +147,6 @@ mod tests {
         assert!(
             src.contains(&format!("{}()", "hide")),
             "使用者關閉應 hide 視窗"
-        );
-    }
-
-    #[test]
-    fn 程式重建可銷毀隱藏窗() {
-        let src = include_str!("window.rs");
-        let atomic = format!("{}", "AtomicBool");
-        assert!(
-            src.contains(&format!("static ALLOW_DESTROY_ON_CLOSE: {atomic}")),
-            "重建前應有允許銷毀旗標"
-        );
-        assert!(
-            src.contains(&format!("{}.store(true,", "ALLOW_DESTROY_ON_CLOSE")),
-            "對既有視窗 close 前應標記允許銷毀"
-        );
-        assert!(
-            src.contains(&format!("{}.swap(false,", "ALLOW_DESTROY_ON_CLOSE")),
-            "CloseRequested 應讀取並清除允許銷毀旗標"
         );
     }
 }
