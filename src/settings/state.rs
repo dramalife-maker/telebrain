@@ -5,6 +5,8 @@ use std::time::Instant;
 use futures::future::BoxFuture;
 use serde::Serialize;
 
+use crate::db::store::Store;
+
 /// 「套用並重啟」的動作。回傳 Err 的訊息會原樣顯示在設定頁上；
 /// 成功時完整 runtime 已在同一 process 內重建（見 `main.rs`）。
 pub type ApplyCallback = Arc<dyn Fn() -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
@@ -52,4 +54,6 @@ pub struct SettingsState {
     pub runtime: Arc<Mutex<RuntimeStatus>>,
     /// 本 listener／state 建立時刻；`uptime_seconds` 由此起算，setup→running 不重置。
     pub started_at: Instant,
+    /// 完整 runtime 的 DB；設定模式為 None，記憶 API 此時回 503。
+    pub store: Option<Arc<Store>>,
 }

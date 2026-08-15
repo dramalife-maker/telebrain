@@ -74,6 +74,14 @@ pub enum MemoryAddError {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MemoryUpdateError {
+    Empty,
+    TooLong,
+    NotFound,
+    Db(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProjectListingRow {
     pub id: i64,
     pub name: String,
@@ -233,6 +241,27 @@ impl UserDataStore {
         .map_err(|e| MemoryAddError::Db(e.to_string()))
     }
 
+    /// 只更新 `content`；不改 chat_id／message_thread_id。
+    pub async fn update_memory(&self, id: i64, content: &str) -> Result<(), MemoryUpdateError> {
+        let content = content.trim();
+        if content.is_empty() {
+            return Err(MemoryUpdateError::Empty);
+        }
+        if content.chars().count() > MEMORY_MAX_CHARS {
+            return Err(MemoryUpdateError::TooLong);
+        }
+        let result = sqlx::query("UPDATE memories SET content = ? WHERE id = ?")
+            .bind(content)
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| MemoryUpdateError::Db(e.to_string()))?;
+        if result.rows_affected() == 0 {
+            return Err(MemoryUpdateError::NotFound);
+        }
+        Ok(())
+    }
+
     /// 回傳全域列，加上與 `chat_id`/`thread_id` 完全相符的 thread-scoped 列。
     pub async fn list_memories(
         &self,
@@ -276,6 +305,15 @@ impl UserDataStore {
         Ok(rows.into_iter().map(memory_row_from).collect())
     }
 
+    /// 全部 memories 列，不分 scope，`ORDER BY id`。
+    pub async fn list_all_memories(&self) -> sqlx::Result<Vec<MemoryRow>> {
+        let rows =
+            sqlx::query("SELECT id, content, chat_id, message_thread_id FROM memories ORDER BY id")
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(rows.into_iter().map(memory_row_from).collect())
+    }
+
     /// `exact_scope_only=true`（MCP）：僅刪與 viewer scope 完全相符的非全域列。
     /// `exact_scope_only=false`（slash）：可見範圍（全域或相符 scope）內可刪。
     pub async fn remove_memory(
@@ -307,6 +345,15 @@ impl UserDataStore {
         if !allowed {
             return Ok(false);
         }
+        let result = sqlx::query("DELETE FROM memories WHERE id = ?")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// 按 id 刪除任意列（含全域）；桌面管理員用。未知 id 回 false。
+    pub async fn remove_memory_by_id(&self, id: i64) -> sqlx::Result<bool> {
         let result = sqlx::query("DELETE FROM memories WHERE id = ?")
             .bind(id)
             .execute(&self.pool)
@@ -583,6 +630,75 @@ mod tests {
         let id = ud.add_todo("x", None).await.unwrap();
         assert!(ud.todo_exists(id).await.unwrap());
         assert!(!ud.todo_exists(id + 1000).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn memory_remove_by_id_可刪全域與scoped() {
+        let ud = temp_userdata().await;
+        let g = ud.add_memory("全域列", None, None).await.unwrap();
+        let t = ud
+            .add_memory("thread列", Some("C"), Some("T"))
+            .await
+            .unwrap();
+        assert!(ud.remove_memory_by_id(g).await.unwrap());
+        assert!(ud.remove_memory_by_id(t).await.unwrap());
+        assert!(!ud.remove_memory_by_id(g).await.unwrap());
+        assert!(ud.list_all_memories().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn memory_list_all_含多scope() {
+        let ud = temp_userdata().await;
+        let g = ud.add_memory("G", None, None).await.unwrap();
+        let a = ud.add_memory("A", Some("C"), Some("T1")).await.unwrap();
+        let b = ud.add_memory("B", Some("C"), Some("T2")).await.unwrap();
+        let all = ud.list_all_memories().await.unwrap();
+        assert_eq!(all.len(), 3);
+        assert!(all.iter().any(|r| r.id == g && r.content == "G"));
+        assert!(all.iter().any(|r| r.id == a && r.content == "A"));
+        assert!(all.iter().any(|r| r.id == b && r.content == "B"));
+        let ids: Vec<i64> = all.iter().map(|r| r.id).collect();
+        let mut sorted = ids.clone();
+        sorted.sort();
+        assert_eq!(ids, sorted);
+    }
+
+    #[tokio::test]
+    async fn memory_update_成功只改content() {
+        let ud = temp_userdata().await;
+        let id = ud.add_memory("短回覆", Some("C"), Some("T")).await.unwrap();
+        ud.update_memory(id, "回覆要更短").await.unwrap();
+        let listed = ud.list_memories(Some("C"), Some("T")).await.unwrap();
+        let row = listed.iter().find(|r| r.id == id).unwrap();
+        assert_eq!(row.content, "回覆要更短");
+        assert_eq!(row.chat_id.as_deref(), Some("C"));
+        assert_eq!(row.message_thread_id.as_deref(), Some("T"));
+        assert!(!row.is_global);
+    }
+
+    #[tokio::test]
+    async fn memory_update_空與過長與不存在拒絕() {
+        let ud = temp_userdata().await;
+        let id = ud.add_memory("短回覆", Some("C"), Some("T")).await.unwrap();
+        assert_eq!(
+            ud.update_memory(id, "   ").await.unwrap_err(),
+            MemoryUpdateError::Empty
+        );
+        assert_eq!(
+            ud.update_memory(id, &"x".repeat(MEMORY_MAX_CHARS + 1))
+                .await
+                .unwrap_err(),
+            MemoryUpdateError::TooLong
+        );
+        let listed = ud.list_memories(Some("C"), Some("T")).await.unwrap();
+        assert_eq!(
+            listed.iter().find(|r| r.id == id).unwrap().content,
+            "短回覆"
+        );
+        assert_eq!(
+            ud.update_memory(id + 999, "新內容").await.unwrap_err(),
+            MemoryUpdateError::NotFound
+        );
     }
 
     #[tokio::test]

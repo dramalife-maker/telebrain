@@ -72,6 +72,7 @@ fn test_state_with_runtime(config_path: PathBuf, status: RuntimeStatus) -> Setti
         apply: unimplemented_apply(),
         runtime: Arc::new(Mutex::new(status)),
         started_at: std::time::Instant::now(),
+        store: None,
     }
 }
 
@@ -105,6 +106,7 @@ fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
 fn page_html_含四分類且不含禁用文案() {
     assert!(PAGE_HTML.contains("狀態"), "應有外層工具「狀態」");
     assert!(PAGE_HTML.contains("紀錄"), "應有外層工具「紀錄」");
+    assert!(PAGE_HTML.contains("記憶"), "應有外層工具「記憶」");
     assert!(PAGE_HTML.contains("設定"), "應有外層工具「設定」");
     assert!(
         PAGE_HTML.contains("data-tool=\"status\""),
@@ -115,8 +117,32 @@ fn page_html_含四分類且不含禁用文案() {
         "紀錄工具應有 data-tool"
     );
     assert!(
+        PAGE_HTML.contains("data-tool=\"memory\""),
+        "記憶工具應有 data-tool"
+    );
+    assert!(
         PAGE_HTML.contains("data-tool=\"settings\""),
         "設定工具應有 data-tool"
+    );
+    let status_pos = PAGE_HTML.find("data-tool=\"status\"").unwrap();
+    let logs_pos = PAGE_HTML.find("data-tool=\"logs\"").unwrap();
+    let memory_pos = PAGE_HTML.find("data-tool=\"memory\"").unwrap();
+    let settings_pos = PAGE_HTML.find("data-tool=\"settings\"").unwrap();
+    assert!(
+        status_pos < logs_pos && logs_pos < memory_pos && memory_pos < settings_pos,
+        "工具順序應為狀態／紀錄／記憶／設定"
+    );
+    assert!(
+        PAGE_HTML.contains("view === 'memory'"),
+        "應支援 ?view=memory"
+    );
+    assert!(
+        PAGE_HTML.contains("/api/memories"),
+        "記憶工具應呼叫 /api/memories"
+    );
+    assert!(
+        PAGE_HTML.contains("服務未就緒，無法管理記憶"),
+        "無 store 應顯示不可用提示"
     );
     assert!(PAGE_HTML.contains("聊天"), "應有左邊分類「聊天」");
     assert!(PAGE_HTML.contains("大腦"), "應有左邊分類「大腦」");
@@ -622,6 +648,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         apply: Arc::new(|| Box::pin(async { Ok(()) })),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
         started_at: std::time::Instant::now(),
+        store: None,
     };
     let (_, body) = call(
         router(ok_state),
@@ -639,6 +666,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         apply: Arc::new(|| Box::pin(async { Err("重建失敗：port 被佔用".to_string()) })),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
         started_at: std::time::Instant::now(),
+        store: None,
     };
     let (_, body) = call(
         router(fail_state),
@@ -678,4 +706,246 @@ async fn 跨源請求被擋_同源與無origin放行() {
         .unwrap();
     let (status, _) = call(router, same).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+async fn test_state_with_store(config_path: PathBuf) -> SettingsState {
+    let db = config_path
+        .parent()
+        .unwrap()
+        .join(format!("memories-{}.db", uuid::Uuid::new_v4()));
+    let store = crate::db::store::Store::connect(&db).await.unwrap();
+    SettingsState {
+        config_path: Arc::new(config_path),
+        bound_by_us: None,
+        apply: unimplemented_apply(),
+        runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        started_at: std::time::Instant::now(),
+        store: Some(Arc::new(store)),
+    }
+}
+
+#[tokio::test]
+async fn memories_無store回503() {
+    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let (status, body) = call(router.clone(), get("/api/memories")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(
+        json["error"].as_str().unwrap().contains("服務未就緒"),
+        "實際：{body}"
+    );
+
+    let (status, _) = call(
+        router,
+        json_req(
+            "POST",
+            "/api/memories",
+            serde_json::json!({ "content": "x" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn memories_list與crud() {
+    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let router = router(state);
+
+    let (status, body) = call(router.clone(), get("/api/memories")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["memories"].as_array().unwrap().len(), 0);
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/api/memories",
+            serde_json::json!({ "content": "全域偏好" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let global_id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/api/memories",
+            serde_json::json!({
+                "content": "thread約定",
+                "chat_id": "C",
+                "message_thread_id": "T"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let scoped_id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let (status, body) = call(router.clone(), get("/api/memories")).await;
+    assert_eq!(status, StatusCode::OK);
+    let list = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+    assert_eq!(list["memories"].as_array().unwrap().len(), 2);
+    let scoped = list["memories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == scoped_id)
+        .unwrap();
+    assert_eq!(scoped["is_global"], false);
+    assert_eq!(scoped["chat_id"], "C");
+    assert_eq!(scoped["message_thread_id"], "T");
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "PUT",
+            &format!("/api/memories/{scoped_id}"),
+            serde_json::json!({ "content": "新" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["ok"],
+        true
+    );
+
+    let (status, body) = call(router.clone(), get("/api/memories")).await;
+    assert_eq!(status, StatusCode::OK);
+    let list = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+    let updated = list["memories"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["id"] == scoped_id)
+        .unwrap();
+    assert_eq!(updated["content"], "新");
+    assert_eq!(updated["chat_id"], "C");
+    assert_eq!(updated["message_thread_id"], "T");
+
+    let (status, _) = call(
+        router.clone(),
+        Request::builder()
+            .method("DELETE")
+            .uri(&format!("/api/memories/{global_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = call(router.clone(), get("/api/memories")).await;
+    assert_eq!(status, StatusCode::OK);
+    let list = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+    assert_eq!(list["memories"].as_array().unwrap().len(), 1);
+    assert_eq!(list["memories"][0]["id"], scoped_id);
+}
+
+#[tokio::test]
+async fn memories_驗證失敗與404() {
+    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let router = router(state);
+
+    let (status, _) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/api/memories",
+            serde_json::json!({ "content": "   " }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/api/memories",
+            serde_json::json!({ "content": "x".repeat(crate::db::userdata::MEMORY_MAX_CHARS + 1) }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/api/memories",
+            serde_json::json!({ "content": "ok" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let (status, _) = call(
+        router.clone(),
+        json_req(
+            "PUT",
+            &format!("/api/memories/{id}"),
+            serde_json::json!({ "content": "   " }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(
+        router.clone(),
+        json_req(
+            "PUT",
+            "/api/memories/99999",
+            serde_json::json!({ "content": "新" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, _) = call(
+        router.clone(),
+        Request::builder()
+            .method("DELETE")
+            .uri("/api/memories/99999")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 達上限：已有 1 筆，再加到 MEMORY_MAX_COUNT 後拒絕
+    for i in 1..crate::db::userdata::MEMORY_MAX_COUNT {
+        let (status, _) = call(
+            router.clone(),
+            json_req(
+                "POST",
+                "/api/memories",
+                serde_json::json!({ "content": format!("m{i}") }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "第 {i} 筆應成功");
+    }
+    let (status, _) = call(
+        router,
+        json_req(
+            "POST",
+            "/api/memories",
+            serde_json::json!({ "content": "overflow" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 }

@@ -1,11 +1,11 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use axum::extract::{Request, State};
+use axum::extract::{Path as PathParam, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 use super::PAGE_HTML;
 use super::state::SettingsState;
 use crate::config::{Config, ConfigError, SECRET_MASK, SaveError, port_available};
+use crate::db::userdata::{MemoryAddError, MemoryUpdateError, UserDataStore};
 
 /// 紀錄 API 回傳的檔尾上限；截斷可能落在非 UTF-8 邊界，以 lossy 解碼。
 const LOG_TAIL_MAX_BYTES: u64 = 64 * 1024;
@@ -23,6 +24,11 @@ pub fn router(state: SettingsState) -> Router {
         .route("/settings", get(settings_page))
         .route("/api/status", get(get_status))
         .route("/api/logs", get(get_logs))
+        .route("/api/memories", get(list_memories).post(create_memory))
+        .route(
+            "/api/memories/{id}",
+            put(update_memory).delete(delete_memory),
+        )
         .route("/settings/api/config", get(get_config).put(put_config))
         .route("/settings/api/check-port", post(check_port))
         .route("/settings/api/apply", post(apply))
@@ -228,6 +234,186 @@ async fn apply(State(state): State<SettingsState>) -> Json<Value> {
     match (state.apply)().await {
         Ok(()) => Json(json!({ "ok": true })),
         Err(message) => Json(json!({ "ok": false, "error": message })),
+    }
+}
+
+fn memory_store_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "ok": false,
+            "error": "服務未就緒，無法管理記憶",
+        })),
+    )
+        .into_response()
+}
+
+fn userdata_from(state: &SettingsState) -> Option<UserDataStore> {
+    state
+        .store
+        .as_ref()
+        .map(|store| UserDataStore::new(store.pool().clone()))
+}
+
+async fn list_memories(State(state): State<SettingsState>) -> Response {
+    let Some(ud) = userdata_from(&state) else {
+        return memory_store_unavailable();
+    };
+    match ud.list_all_memories().await {
+        Ok(rows) => {
+            let memories: Vec<Value> = rows
+                .into_iter()
+                .map(|r| {
+                    json!({
+                        "id": r.id,
+                        "content": r.content,
+                        "chat_id": r.chat_id,
+                        "message_thread_id": r.message_thread_id,
+                        "is_global": r.is_global,
+                    })
+                })
+                .collect();
+            Json(json!({ "ok": true, "memories": memories })).into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "列出記憶失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出記憶失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateMemoryRequest {
+    content: String,
+    #[serde(default)]
+    chat_id: Option<String>,
+    #[serde(default)]
+    message_thread_id: Option<String>,
+}
+
+async fn create_memory(
+    State(state): State<SettingsState>,
+    body: Result<Json<CreateMemoryRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(ud) = userdata_from(&state) else {
+        return memory_store_unavailable();
+    };
+    let Json(req) = match body {
+        Ok(v) => v,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("請求無法解析：{err}") })),
+            )
+                .into_response();
+        }
+    };
+    let chat_id = req.chat_id.as_deref().filter(|s| !s.is_empty());
+    let thread_id = req.message_thread_id.as_deref().filter(|s| !s.is_empty());
+    match ud.add_memory(&req.content, chat_id, thread_id).await {
+        Ok(id) => Json(json!({ "ok": true, "id": id })).into_response(),
+        Err(err @ (MemoryAddError::Empty | MemoryAddError::TooLong | MemoryAddError::AtLimit)) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": memory_add_error_message(&err) })),
+        )
+            .into_response(),
+        Err(MemoryAddError::Db(err)) => {
+            tracing::error!(%err, "新增記憶失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "新增記憶失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+fn memory_add_error_message(err: &MemoryAddError) -> &'static str {
+    match err {
+        MemoryAddError::Empty => "記憶內容不可為空",
+        MemoryAddError::TooLong => "記憶內容超過字數上限",
+        MemoryAddError::AtLimit => "此範圍記憶筆數已達上限",
+        MemoryAddError::Db(_) => "新增記憶失敗",
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateMemoryRequest {
+    content: String,
+}
+
+async fn update_memory(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+    body: Result<Json<UpdateMemoryRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(ud) = userdata_from(&state) else {
+        return memory_store_unavailable();
+    };
+    let Json(req) = match body {
+        Ok(v) => v,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("請求無法解析：{err}") })),
+            )
+                .into_response();
+        }
+    };
+    match ud.update_memory(id, &req.content).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(MemoryUpdateError::Empty) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "記憶內容不可為空" })),
+        )
+            .into_response(),
+        Err(MemoryUpdateError::TooLong) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "記憶內容超過字數上限" })),
+        )
+            .into_response(),
+        Err(MemoryUpdateError::NotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到該記憶" })),
+        )
+            .into_response(),
+        Err(MemoryUpdateError::Db(err)) => {
+            tracing::error!(%err, "更新記憶失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "更新記憶失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+async fn delete_memory(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(ud) = userdata_from(&state) else {
+        return memory_store_unavailable();
+    };
+    match ud.remove_memory_by_id(id).await {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到該記憶" })),
+        )
+            .into_response(),
+        Err(err) => {
+            tracing::error!(%err, "刪除記憶失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "刪除記憶失敗" })),
+            )
+                .into_response()
+        }
     }
 }
 

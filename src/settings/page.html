@@ -24,9 +24,30 @@
   nav.tools button:hover { filter: none; color: #d7dae0; }
   .workspace { flex: 1; display: flex; min-width: 0; min-height: 100vh; }
   .workspace > [data-tool-panel][hidden] { display: none; }
-  #view-status, #view-logs { flex: 1; padding: 24px 28px; overflow: auto; }
+  #view-status, #view-logs, #view-memory { flex: 1; padding: 24px 28px; overflow: auto; }
   #view-settings { flex: 1; display: flex; min-width: 0; }
   #view-settings[hidden] { display: none; }
+  #memory-notice { color: #9aa1b2; font-size: 13px; }
+  #memory-notice[hidden] { display: none; }
+  #memory-form { margin: 0 0 20px; }
+  #memory-form textarea {
+    width: 100%; min-height: 72px; background: #0f1115; border: 1px solid #2c313c;
+    border-radius: 6px; color: #d7dae0; padding: 8px 10px; font-size: 13px;
+    font-family: Consolas, monospace; resize: vertical;
+  }
+  #memory-form .scope-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 8px 0; font-size: 13px; }
+  #memory-form .scope-row input[type=text] {
+    width: 140px; background: #0f1115; border: 1px solid #2c313c; border-radius: 6px;
+    color: #d7dae0; padding: 6px 10px; font-size: 13px; font-family: Consolas, monospace;
+  }
+  .memory-row textarea {
+    width: 100%; min-height: 56px; background: #0f1115; border: 1px solid #2c313c;
+    border-radius: 6px; color: #d7dae0; padding: 8px 10px; font-size: 13px;
+    font-family: Consolas, monospace; resize: vertical; margin: 8px 0;
+  }
+  .memory-meta { font-size: 12px; color: #7a8194; }
+  .memory-row .item-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .memory-row .item-actions { display: flex; gap: 8px; }
   #log-text {
     background: #0f1115; border: 1px solid #2c313c; border-radius: 8px;
     padding: 12px; font-size: 12px; white-space: pre-wrap; word-break: break-all;
@@ -95,6 +116,7 @@
   <nav class="tools" aria-label="工具">
     <button type="button" data-tool="status">狀態</button>
     <button type="button" data-tool="logs">紀錄</button>
+    <button type="button" data-tool="memory">記憶</button>
     <button type="button" data-tool="settings">設定</button>
   </nav>
   <div class="workspace">
@@ -123,6 +145,24 @@
       <h1>紀錄</h1>
       <p id="log-notice" class="status-reason"></p>
       <pre id="log-text"></pre>
+    </section>
+    <section id="view-memory" data-tool-panel="memory" hidden>
+      <h1>記憶</h1>
+      <p id="memory-notice" hidden></p>
+      <div id="memory-editor">
+        <div id="memory-form" class="item-row">
+          <h2>新增</h2>
+          <textarea id="memory-new-content" placeholder="記憶內容"></textarea>
+          <div class="scope-row">
+            <label><input type="checkbox" id="memory-new-global" checked> 全域</label>
+            <label>chat_id <input type="text" id="memory-new-chat" disabled></label>
+            <label>thread_id <input type="text" id="memory-new-thread" disabled></label>
+            <button type="button" id="memory-add" class="small">新增</button>
+          </div>
+          <p id="memory-form-error" class="field-error" style="margin-left:0" hidden></p>
+        </div>
+        <div id="memory-list"></div>
+      </div>
     </section>
     <div id="view-settings" data-tool-panel="settings" hidden>
   <nav class="side" aria-label="設定分類">
@@ -251,7 +291,7 @@ const POLL_MS = 3000;
 function currentView() {
   const params = new URLSearchParams(location.search);
   const view = params.get('view');
-  if (view === 'status' || view === 'logs' || view === 'settings') return view;
+  if (view === 'status' || view === 'logs' || view === 'memory' || view === 'settings') return view;
   if (location.pathname === '/settings' || location.pathname.endsWith('/settings')) return 'settings';
   return 'status';
 }
@@ -313,12 +353,133 @@ function showTool(name) {
   } else if (name === 'logs') {
     refreshLogs();
     logsTimer = setInterval(refreshLogs, POLL_MS);
+  } else if (name === 'memory') {
+    refreshMemories();
   } else if (name === 'settings') {
     showSection('chat');
   }
   const url = new URL(location.href);
   url.searchParams.set('view', name);
   history.replaceState(null, '', url.pathname + url.search);
+}
+
+function memoryScopeLabel(row) {
+  if (row.is_global) return '全域';
+  const chat = row.chat_id || '';
+  const thread = row.message_thread_id;
+  if (thread == null || thread === '') return 'chat ' + chat + ' / General';
+  return 'chat ' + chat + ' / thread ' + thread;
+}
+
+function setMemoryUnavailable(message) {
+  el('memory-notice').hidden = false;
+  el('memory-notice').textContent = message || '服務未就緒，無法管理記憶';
+  el('memory-editor').hidden = true;
+}
+
+function setMemoryAvailable() {
+  el('memory-notice').hidden = true;
+  el('memory-notice').textContent = '';
+  el('memory-editor').hidden = false;
+}
+
+function renderMemoryList(memories) {
+  const list = el('memory-list');
+  list.innerHTML = '';
+  for (const row of memories) {
+    const wrap = document.createElement('div');
+    wrap.className = 'item-row memory-row';
+    wrap.dataset.id = String(row.id);
+    wrap.innerHTML =
+      '<div class="item-head">' +
+        '<span class="memory-meta">#' + row.id + ' · ' + memoryScopeLabel(row) + '</span>' +
+        '<span class="item-actions">' +
+          '<button type="button" class="secondary small" data-act="save">儲存</button>' +
+          '<button type="button" class="secondary small" data-act="delete">刪除</button>' +
+        '</span>' +
+      '</div>' +
+      '<textarea data-act="content"></textarea>';
+    wrap.querySelector('textarea').value = row.content || '';
+    list.appendChild(wrap);
+  }
+}
+
+async function refreshMemories() {
+  const res = await fetch('/api/memories');
+  let body = {};
+  try { body = await res.json(); } catch (_) {}
+  if (res.status === 503) {
+    setMemoryUnavailable(body.error || '服務未就緒，無法管理記憶');
+    return;
+  }
+  if (!res.ok || !body.ok) {
+    setMemoryUnavailable(body.error || '無法載入記憶');
+    return;
+  }
+  setMemoryAvailable();
+  renderMemoryList(body.memories || []);
+}
+
+function syncMemoryScopeInputs() {
+  const global = el('memory-new-global').checked;
+  el('memory-new-chat').disabled = global;
+  el('memory-new-thread').disabled = global;
+}
+
+async function addMemory() {
+  const err = el('memory-form-error');
+  err.hidden = true;
+  err.textContent = '';
+  const content = el('memory-new-content').value;
+  const body = { content };
+  if (!el('memory-new-global').checked) {
+    body.chat_id = el('memory-new-chat').value.trim();
+    if (!body.chat_id) {
+      err.textContent = '非全域時請填 chat_id';
+      err.hidden = false;
+      return;
+    }
+    const thread = el('memory-new-thread').value.trim();
+    if (thread) body.message_thread_id = thread;
+  }
+  const res = await fetch('/api/memories', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    err.textContent = json.error || '新增失敗';
+    err.hidden = false;
+    return;
+  }
+  el('memory-new-content').value = '';
+  await refreshMemories();
+}
+
+async function saveMemory(id, content) {
+  const res = await fetch('/api/memories/' + id, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ content }),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    alert(json.error || '儲存失敗');
+    return;
+  }
+  await refreshMemories();
+}
+
+async function deleteMemory(id) {
+  if (!confirm('確定刪除記憶 #' + id + '？')) return;
+  const res = await fetch('/api/memories/' + id, { method: 'DELETE' });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    alert(json.error || '刪除失敗');
+    return;
+  }
+  await refreshMemories();
 }
 
 for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
@@ -658,6 +819,22 @@ document.getElementById('apply').onclick = async () => {
     showBanner('error', '套用失敗：' + (json.error || '未知錯誤'));
   }
 };
+
+el('memory-new-global').addEventListener('change', syncMemoryScopeInputs);
+el('memory-add').addEventListener('click', () => addMemory());
+el('memory-list').addEventListener('click', (ev) => {
+  const btn = ev.target.closest('[data-act]');
+  if (!btn || btn.tagName !== 'BUTTON') return;
+  const row = btn.closest('.memory-row');
+  if (!row) return;
+  const id = Number(row.dataset.id);
+  if (btn.getAttribute('data-act') === 'save') {
+    saveMemory(id, row.querySelector('textarea').value);
+  } else if (btn.getAttribute('data-act') === 'delete') {
+    deleteMemory(id);
+  }
+});
+syncMemoryScopeInputs();
 
 load();
 </script>

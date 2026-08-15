@@ -8,12 +8,17 @@ TBD - created by archiving change 'desktop-app-status-logs'. Update Purpose afte
 
 ### Requirement: App-level tools
 
-The desktop UI SHALL present exactly three top-level tools in a left navigation: Status, Logs, and Settings. The Settings tool SHALL contain the existing four settings sections (Chat, Brain, Agent, System). Save and Apply SHALL appear only while the Settings tool is active and SHALL still submit the whole configuration. The Status and Logs tools SHALL NOT show Save or Apply.
+The desktop UI SHALL present exactly four top-level tools in a left navigation: Status, Logs, Memory, and Settings. The Settings tool SHALL contain the existing settings sections (including Chat, Brain, Agent, and System, and any first-run simple form). Save and Apply SHALL appear only while the Settings tool is active and SHALL still submit the whole configuration. The Status, Logs, and Memory tools SHALL NOT show Save or Apply.
 
 #### Scenario: Default tool from query
 
 - **WHEN** the operator opens `/?view=status`
 - **THEN** the Status tool is the active view
+
+#### Scenario: Memory tool from query
+
+- **WHEN** the operator opens `/?view=memory`
+- **THEN** the Memory tool is the active view
 
 #### Scenario: Settings tool keeps inner sections
 
@@ -31,18 +36,15 @@ The desktop UI SHALL present exactly three top-level tools in a left navigation:
 
 
 <!-- @trace
-source: desktop-app-status-logs
-updated: 2026-08-13
+source: desktop-memory-editor
+updated: 2026-08-15
 code:
   - src/settings/page.html
-  - src/main.rs
   - src/settings/tests.rs
-  - src/config.rs
-  - src/settings/mod.rs
-  - src/tray/mod.rs
-  - src/tray/window.rs
+  - src/db/userdata.rs
   - src/settings/handlers.rs
   - src/settings/state.rs
+  - src/main.rs
 -->
 
 ---
@@ -136,4 +138,41 @@ code:
   - src/tray/window.rs
   - src/settings/handlers.rs
   - src/settings/state.rs
+-->
+
+---
+### Requirement: Desktop memory management tool
+
+The Memory tool SHALL let the operator list all durable memory rows, add a row (global or with explicit chat_id and optional message_thread_id), edit a row's content in place without changing its scope, and delete a row by id. The tool SHALL call same-origin loopback REST under `/api/memories`. When the desktop settings state has no database store (for example setup mode), the tool SHALL show an unavailable notice and memory mutating requests SHALL fail without writing.
+
+#### Scenario: List shows every scope
+
+- **GIVEN** a global memory and a thread-scoped memory exist
+- **WHEN** the Memory tool loads the list
+- **THEN** both rows appear with id, content, and scope indication
+
+#### Scenario: Edit changes only content
+
+- **GIVEN** a memory with id `7` scoped to chat `C` thread `T` and content `舊`
+- **WHEN** the operator saves content `新` for id `7`
+- **THEN** that row's content is `新`
+- **AND** its chat_id and message_thread_id remain `C` and `T`
+
+#### Scenario: Unavailable without store
+
+- **GIVEN** the application is in setup mode without a store on the settings state
+- **WHEN** the operator opens the Memory tool
+- **THEN** an unavailable notice is shown
+- **AND** no memory row is written
+
+<!-- @trace
+source: desktop-memory-editor
+updated: 2026-08-15
+code:
+  - src/settings/page.html
+  - src/settings/tests.rs
+  - src/db/userdata.rs
+  - src/settings/handlers.rs
+  - src/settings/state.rs
+  - src/main.rs
 -->
