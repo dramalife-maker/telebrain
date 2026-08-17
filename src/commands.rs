@@ -29,6 +29,8 @@ pub const USAGE: &str = "可用指令：
   新增一筆長期記憶（預設綁目前 chat/thread；--global 寫全域）
 /remember list
   列出可見的長期記憶（全域 + 目前 chat/thread）
+/remember update <id> <文字>
+  更新一筆可見的長期記憶內容（不改範圍）
 /remember remove <id>
   刪除一筆可見的長期記憶
 /bypass on|off
@@ -44,7 +46,8 @@ pub const TASK_USAGE: &str = "用法：/task [--agent <名稱>] [說明]（開�
 pub const AGENT_USAGE: &str = "用法：/agent <名稱>";
 pub const SYSTEM_USAGE: &str = "用法：/system [文字]";
 pub const PROJECT_SWITCH_USAGE: &str = "用法：/project switch <名稱>|none";
-pub const REMEMBER_USAGE: &str = "用法：/remember add [--global] <文字> | list | remove <id>";
+pub const REMEMBER_USAGE: &str =
+    "用法：/remember add [--global] <文字> | list | update <id> <文字> | remove <id>";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskCommand {
@@ -364,10 +367,11 @@ pub fn take_system(text: &str) -> Option<String> {
 pub enum RememberCmd {
     Add { content: String, global: bool },
     List,
+    Update { id: i64, content: String },
     Remove(i64),
 }
 
-/// 辨識 /remember add|list|remove；`add` 可帶 `--global`。
+/// 辨識 /remember add|list|update|remove；`add` 可帶 `--global`。
 pub fn take_remember(text: &str) -> Take<RememberCmd> {
     if !looks_like_command(text) {
         return Take::NotMatched;
@@ -401,6 +405,17 @@ pub fn take_remember(text: &str) -> Take<RememberCmd> {
                 Take::Ok(RememberCmd::Add { content, global })
             }
         }
+        "update" if args.len() >= 3 => match args[1].parse::<i64>() {
+            Ok(id) => {
+                let content = args[2..].join(" ").trim().to_string();
+                if content.is_empty() {
+                    Take::Usage
+                } else {
+                    Take::Ok(RememberCmd::Update { id, content })
+                }
+            }
+            Err(_) => Take::Usage,
+        },
         "remove" if args.len() == 2 => match args[1].parse::<i64>() {
             Ok(id) => Take::Ok(RememberCmd::Remove(id)),
             Err(_) => Take::Usage,
@@ -551,11 +566,21 @@ mod tests {
         );
         assert_eq!(take_remember("/remember list"), Take::Ok(RememberCmd::List));
         assert_eq!(
+            take_remember("/remember update 3 回覆要更短"),
+            Take::Ok(RememberCmd::Update {
+                id: 3,
+                content: "回覆要更短".into(),
+            })
+        );
+        assert_eq!(
             take_remember("/remember remove 3"),
             Take::Ok(RememberCmd::Remove(3))
         );
         assert_eq!(take_remember("/remember"), Take::Usage);
         assert_eq!(take_remember("/remember remove x"), Take::Usage);
+        assert_eq!(take_remember("/remember update"), Take::Usage);
+        assert_eq!(take_remember("/remember update x 文字"), Take::Usage);
+        assert_eq!(take_remember("/remember update 3"), Take::Usage);
         assert_eq!(take_remember("/remember add --global"), Take::Usage);
         assert_eq!(take_remember("/reset"), Take::NotMatched);
     }

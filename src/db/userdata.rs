@@ -241,7 +241,8 @@ impl UserDataStore {
         .map_err(|e| MemoryAddError::Db(e.to_string()))
     }
 
-    /// 只更新 `content`；不改 chat_id／message_thread_id。
+    /// 以 `id` 覆寫既有 memory 的 `content`；成功時僅改 content，保留原 scope。
+    /// 無可見性限制（桌面管理端）。
     pub async fn update_memory(&self, id: i64, content: &str) -> Result<(), MemoryUpdateError> {
         let content = content.trim();
         if content.is_empty() {
@@ -250,16 +251,76 @@ impl UserDataStore {
         if content.chars().count() > MEMORY_MAX_CHARS {
             return Err(MemoryUpdateError::TooLong);
         }
-        let result = sqlx::query("UPDATE memories SET content = ? WHERE id = ?")
+        let n = sqlx::query("UPDATE memories SET content = ? WHERE id = ?")
             .bind(content)
             .bind(id)
             .execute(&self.pool)
             .await
-            .map_err(|e| MemoryUpdateError::Db(e.to_string()))?;
-        if result.rows_affected() == 0 {
+            .map_err(|e| MemoryUpdateError::Db(e.to_string()))?
+            .rows_affected();
+        if n == 0 {
             return Err(MemoryUpdateError::NotFound);
         }
         Ok(())
+    }
+
+    /// 依可見性規則覆寫 content；成功時僅改 content，保留原 scope，並回傳更新後的列。
+    ///
+    /// - `exact_scope_only = true`：僅可更新與 viewer scope 完全相符的非全域列（MCP）。
+    /// - `exact_scope_only = false`：可更新 `memory_visible_to` 可見的列（slash `/remember update`）。
+    /// 找不到或不在允許範圍時回 `NotFound`。
+    pub async fn update_memory_scoped(
+        &self,
+        id: i64,
+        content: &str,
+        viewer_chat_id: Option<&str>,
+        viewer_thread_id: Option<&str>,
+        exact_scope_only: bool,
+    ) -> Result<MemoryRow, MemoryUpdateError> {
+        let content = content.trim();
+        if content.is_empty() {
+            return Err(MemoryUpdateError::Empty);
+        }
+        if content.chars().count() > MEMORY_MAX_CHARS {
+            return Err(MemoryUpdateError::TooLong);
+        }
+
+        let (viewer_chat_id, viewer_thread_id) =
+            normalize_memory_scope(viewer_chat_id, viewer_thread_id);
+        let row = sqlx::query(
+            "SELECT id, content, chat_id, message_thread_id FROM memories WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|e| MemoryUpdateError::Db(e.to_string()))?;
+        let Some(row) = row else {
+            return Err(MemoryUpdateError::NotFound);
+        };
+        let mut mem = memory_row_from(row);
+        let allowed = if exact_scope_only {
+            !mem.is_global
+                && mem.chat_id.as_deref() == viewer_chat_id
+                && mem.message_thread_id.as_deref() == viewer_thread_id
+        } else {
+            memory_visible_to(&mem, viewer_chat_id, viewer_thread_id)
+        };
+        if !allowed {
+            return Err(MemoryUpdateError::NotFound);
+        }
+
+        let n = sqlx::query("UPDATE memories SET content = ? WHERE id = ?")
+            .bind(content)
+            .bind(id)
+            .execute(&self.pool)
+            .await
+            .map_err(|e| MemoryUpdateError::Db(e.to_string()))?
+            .rows_affected();
+        if n == 0 {
+            return Err(MemoryUpdateError::NotFound);
+        }
+        mem.content = content.to_string();
+        Ok(mem)
     }
 
     /// 回傳全域列，加上與 `chat_id`/`thread_id` 完全相符的 thread-scoped 列。
@@ -661,6 +722,121 @@ mod tests {
         let mut sorted = ids.clone();
         sorted.sort();
         assert_eq!(ids, sorted);
+    }
+
+    #[tokio::test]
+    async fn memory_update_scoped_exact_只改自己的thread列() {
+        let ud = temp_userdata().await;
+        let g = ud.add_memory("全域", None, None).await.unwrap();
+        let t1 = ud
+            .add_memory("t1約定", Some("c1"), Some("t1"))
+            .await
+            .unwrap();
+        let t2 = ud
+            .add_memory("t2約定", Some("c1"), Some("t2"))
+            .await
+            .unwrap();
+
+        ud.update_memory_scoped(t1, "回覆要更短", Some("c1"), Some("t1"), true)
+            .await
+            .unwrap();
+        let listed = ud.list_memories(Some("c1"), Some("t1")).await.unwrap();
+        let row = listed.iter().find(|r| r.id == t1).unwrap();
+        assert_eq!(row.content, "回覆要更短");
+        assert_eq!(row.chat_id.as_deref(), Some("c1"));
+        assert_eq!(row.message_thread_id.as_deref(), Some("t1"));
+
+        assert_eq!(
+            ud.update_memory_scoped(g, "改全域", Some("c1"), Some("t1"), true)
+                .await
+                .unwrap_err(),
+            MemoryUpdateError::NotFound
+        );
+        assert_eq!(
+            ud.update_memory_scoped(t2, "改他thread", Some("c1"), Some("t1"), true)
+                .await
+                .unwrap_err(),
+            MemoryUpdateError::NotFound
+        );
+        assert_eq!(
+            ud.update_memory_scoped(t1 + 999, "無此id", Some("c1"), Some("t1"), true)
+                .await
+                .unwrap_err(),
+            MemoryUpdateError::NotFound
+        );
+        assert_eq!(
+            ud.list_memories(None, None)
+                .await
+                .unwrap()
+                .iter()
+                .find(|r| r.id == g)
+                .unwrap()
+                .content,
+            "全域"
+        );
+        assert_eq!(
+            ud.list_memories(Some("c1"), Some("t2"))
+                .await
+                .unwrap()
+                .iter()
+                .find(|r| r.id == t2)
+                .unwrap()
+                .content,
+            "t2約定"
+        );
+    }
+
+    #[tokio::test]
+    async fn memory_update_scoped_可見範圍可改全域且驗證空與過長() {
+        let ud = temp_userdata().await;
+        let g = ud.add_memory("全域", None, None).await.unwrap();
+        let t1 = ud
+            .add_memory("t1約定", Some("c1"), Some("t1"))
+            .await
+            .unwrap();
+
+        ud.update_memory_scoped(g, "新全域", Some("c1"), Some("t1"), false)
+            .await
+            .unwrap();
+        assert_eq!(
+            ud.list_memories(None, None)
+                .await
+                .unwrap()
+                .iter()
+                .find(|r| r.id == g)
+                .unwrap()
+                .content,
+            "新全域"
+        );
+
+        assert_eq!(
+            ud.update_memory_scoped(t1, "   ", Some("c1"), Some("t1"), true)
+                .await
+                .unwrap_err(),
+            MemoryUpdateError::Empty
+        );
+        assert_eq!(
+            ud.update_memory_scoped(
+                t1,
+                &"x".repeat(MEMORY_MAX_CHARS + 1),
+                Some("c1"),
+                Some("t1"),
+                true
+            )
+            .await
+            .unwrap_err(),
+            MemoryUpdateError::TooLong
+        );
+        assert_eq!(
+            ud.list_memories(Some("c1"), Some("t1"))
+                .await
+                .unwrap()
+                .iter()
+                .find(|r| r.id == t1)
+                .unwrap()
+                .content,
+            "t1約定"
+        );
     }
 
     #[tokio::test]

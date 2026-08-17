@@ -13,7 +13,8 @@ use serde::Deserialize;
 use std::sync::Arc;
 
 use crate::db::userdata::{
-    MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, ScheduleUpdate, UserDataStore,
+    MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError, ScheduleUpdate,
+    UserDataStore,
 };
 use crate::projects::resolve_path;
 use crate::scheduler::Scheduler;
@@ -27,7 +28,7 @@ pub const MCP_SERVER_NAME: &str = "telebrain";
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 16] = [
+pub const TOOL_NAMES: [&str; 17] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_complete",
@@ -43,6 +44,7 @@ pub const TOOL_NAMES: [&str; 16] = [
     "send_message",
     "memory_add",
     "memory_list",
+    "memory_update",
     "memory_remove",
 ];
 
@@ -204,6 +206,18 @@ pub struct MemoryListRequest {
 pub struct MemoryRemoveRequest {
     pub memory_id: i64,
     /// 呼叫當下的 chat_id；只能刪與此 scope 完全相符的列。
+    pub chat_id: String,
+    /// 呼叫當下的 topic；一般對話省略或傳 null。
+    #[serde(default)]
+    pub thread_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MemoryUpdateRequest {
+    pub memory_id: i64,
+    /// 覆寫後的內容；不改 scope。
+    pub content: String,
+    /// 呼叫當下的 chat_id；只能改與此 scope 完全相符的列。
     pub chat_id: String,
     /// 呼叫當下的 topic；一般對話省略或傳 null。
     #[serde(default)]
@@ -598,7 +612,7 @@ impl Tools {
     }
 
     #[tool(
-        description = "新增一筆長期記憶（偏好、約束、約定），綁定呼叫當下的 chat/thread。不要用來記錄普通聊天內容；使用者要刪除時用 memory_remove。全域記憶只能由使用者用 /remember add --global 寫入。"
+        description = "新增一筆長期記憶（偏好、約束、約定），綁定呼叫當下的 chat/thread。不要用來記錄普通聊天內容；要改內容用 memory_update，要刪除用 memory_remove。全域記憶只能由使用者用 /remember add --global 寫入。"
     )]
     async fn memory_add(&self, Parameters(req): Parameters<MemoryAddRequest>) -> String {
         let chat_id = req.chat_id.trim();
@@ -653,6 +667,41 @@ impl Tools {
     }
 
     #[tool(
+        description = "更新一筆長期記憶的內容；只能改呼叫當下 chat/thread 自己的列，不能改全域或其他 thread，也不改 scope。"
+    )]
+    async fn memory_update(&self, Parameters(req): Parameters<MemoryUpdateRequest>) -> String {
+        let chat_id = req.chat_id.trim();
+        if chat_id.is_empty() {
+            return "錯誤：chat_id 不能是空的。".to_string();
+        }
+        let thread_id = req.thread_id.as_deref().filter(|s| !s.is_empty());
+        match self
+            .store
+            .update_memory_scoped(req.memory_id, &req.content, Some(chat_id), thread_id, true)
+            .await
+        {
+            Ok(row) => {
+                let content = row.content.as_str();
+                self.notify_memory_updated(
+                    content,
+                    row.chat_id.as_deref(),
+                    row.message_thread_id.as_deref(),
+                )
+                .await;
+                format!("已更新長期記憶 #{}：{content}", req.memory_id)
+            }
+            Err(MemoryUpdateError::Empty) => "錯誤：記憶內容不能是空的。".to_string(),
+            Err(MemoryUpdateError::TooLong) => {
+                format!("錯誤：單筆記憶最多 {MEMORY_MAX_CHARS} 字。")
+            }
+            Err(MemoryUpdateError::NotFound) => {
+                format!("錯誤：找不到長期記憶 #{}。", req.memory_id)
+            }
+            Err(MemoryUpdateError::Db(err)) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(
         description = "刪除一筆長期記憶；只能刪呼叫當下 chat/thread 自己的列，不能刪全域或其他 thread。"
     )]
     async fn memory_remove(&self, Parameters(req): Parameters<MemoryRemoveRequest>) -> String {
@@ -687,10 +736,31 @@ impl Tools {
         memory_chat_id: Option<&str>,
         memory_thread_id: Option<&str>,
     ) {
+        self.notify_memory_change("新增", content, memory_chat_id, memory_thread_id)
+            .await;
+    }
+
+    async fn notify_memory_updated(
+        &self,
+        content: &str,
+        memory_chat_id: Option<&str>,
+        memory_thread_id: Option<&str>,
+    ) {
+        self.notify_memory_change("更新", content, memory_chat_id, memory_thread_id)
+            .await;
+    }
+
+    async fn notify_memory_change(
+        &self,
+        verb: &str,
+        content: &str,
+        memory_chat_id: Option<&str>,
+        memory_thread_id: Option<&str>,
+    ) {
         let Some(registry) = &self.registry else {
             return;
         };
-        let text = format!("新增長期記憶：{content}");
+        let text = format!("{verb}長期記憶：{content}");
         for (chat_id, thread_id) in registry.keys().await {
             if !self.is_main_chat(&chat_id, thread_id.as_deref()) {
                 continue;
@@ -1192,9 +1262,96 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn memory_update_成功改自己的列且拒絕全域他thread空過長() {
+        let t = tools().await;
+        let g = t.store.add_memory("全域", None, None).await.unwrap();
+        let other = t
+            .store
+            .add_memory("其他", Some("c1"), Some("t2"))
+            .await
+            .unwrap();
+        let own = t
+            .store
+            .add_memory("自己", Some("c1"), Some("t1"))
+            .await
+            .unwrap();
+
+        let ok = t
+            .memory_update(Parameters(MemoryUpdateRequest {
+                memory_id: own,
+                content: "回覆要更短".into(),
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
+            .await;
+        assert!(ok.contains("已更新長期記憶"), "{ok}");
+        assert!(ok.contains("回覆要更短"), "{ok}");
+        let listed = t
+            .memory_list(Parameters(MemoryListRequest {
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
+            .await;
+        assert!(listed.contains("回覆要更短"), "{listed}");
+        assert!(!listed.contains("自己"), "{listed}");
+
+        let bad_g = t
+            .memory_update(Parameters(MemoryUpdateRequest {
+                memory_id: g,
+                content: "改全域".into(),
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
+            .await;
+        assert!(bad_g.contains("找不到"), "{bad_g}");
+
+        let bad_o = t
+            .memory_update(Parameters(MemoryUpdateRequest {
+                memory_id: other,
+                content: "改他thread".into(),
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
+            .await;
+        assert!(bad_o.contains("找不到"), "{bad_o}");
+
+        let bad_empty = t
+            .memory_update(Parameters(MemoryUpdateRequest {
+                memory_id: own,
+                content: "   ".into(),
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
+            .await;
+        assert!(bad_empty.contains("不能是空的"), "{bad_empty}");
+
+        let bad_long = t
+            .memory_update(Parameters(MemoryUpdateRequest {
+                memory_id: own,
+                content: "x".repeat(MEMORY_MAX_CHARS + 1),
+                chat_id: "c1".into(),
+                thread_id: Some("t1".into()),
+            }))
+            .await;
+        assert!(bad_long.contains("最多"), "{bad_long}");
+
+        let still = t
+            .store
+            .list_memories(Some("c1"), Some("t1"))
+            .await
+            .unwrap();
+        assert_eq!(
+            still.iter().find(|r| r.id == own).unwrap().content,
+            "回覆要更短"
+        );
+    }
+
+    #[tokio::test]
     async fn permission_titles_涵蓋_memory_工具() {
         let titles = permission_titles("telebrain", "memory_add");
         assert!(titles.iter().any(|t| t.contains("memory_add")));
+        let update = permission_titles("telebrain", "memory_update");
+        assert!(update.iter().any(|t| t.contains("memory_update")));
     }
 
     #[tokio::test]

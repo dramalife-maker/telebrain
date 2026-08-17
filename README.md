@@ -278,6 +278,20 @@ brain:
 Telegram：forum 超群用 `closeForumTopic`（關閉）；私聊用 `deleteForumTopic`（刪除 topic 與訊息——
 Bot API 不支援對私聊 `closeForumTopic`）。
 
+長期記憶（偏好、約束、約定）用 `/remember` 管理，與大腦 MCP `memory_*` 共用同一張表：
+
+```
+/remember add [--global] <文字>
+/remember list
+/remember update <id> <文字>
+/remember remove <id>
+```
+
+預設寫入目前 chat/thread；`--global` 寫全域。`list`／`update`／`remove` 的可見範圍是
+全域 + 目前 chat/thread。大腦可用 `memory_add`／`memory_list`／`memory_update`／`memory_remove`
+（只能動自己 thread 的列，不能寫／改／刪全域）。單筆最多 800 字；每個 scope 最多 100 筆
+（add 時檢查；update 不受筆數上限擋下）。
+
 改完 `/project writable` 之後權限本身已即時生效；若當下 chat/thread 的對話還記著舊的
 唯讀／拒絕脈絡，打 `/reset` 強制重載**目前 chat/thread 對應的 session**（含新
 briefing），不必重啟程序。

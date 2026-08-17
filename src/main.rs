@@ -561,7 +561,7 @@ impl App {
 
     async fn handle_remember(&self, msg: &IncomingMessage, cmd: commands::RememberCmd) -> String {
         use telebrain::db::userdata::{
-            MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, UserDataStore,
+            MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError, UserDataStore,
         };
         let ud = UserDataStore::new(self.store.pool().clone());
         let chat_id = msg.conversation_id.as_str();
@@ -607,6 +607,31 @@ impl App {
                     .join("\n"),
                 Err(err) => format!("錯誤：{err}"),
             },
+            commands::RememberCmd::Update { id, content } => {
+                match ud
+                    .update_memory_scoped(id, &content, Some(chat_id), thread_id, false)
+                    .await
+                {
+                    Ok(row) => {
+                        self.brain
+                            .notify_memory_updated(
+                                &row.content,
+                                row.chat_id.as_deref(),
+                                row.message_thread_id.as_deref(),
+                            )
+                            .await;
+                        format!("已更新長期記憶 #{id}：{}", row.content)
+                    }
+                    Err(MemoryUpdateError::Empty) => "錯誤：記憶內容不能是空的。".to_string(),
+                    Err(MemoryUpdateError::TooLong) => {
+                        format!("錯誤：單筆記憶最多 {MEMORY_MAX_CHARS} 字。")
+                    }
+                    Err(MemoryUpdateError::NotFound) => {
+                        format!("錯誤：找不到長期記憶 #{id}。")
+                    }
+                    Err(MemoryUpdateError::Db(err)) => format!("錯誤：{err}"),
+                }
+            }
             commands::RememberCmd::Remove(id) => {
                 match ud.remove_memory(id, Some(chat_id), thread_id, false).await {
                     Ok(true) => format!("已刪除長期記憶 #{id}。"),

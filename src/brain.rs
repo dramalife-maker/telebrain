@@ -407,7 +407,30 @@ impl Brain {
         memory_chat_id: Option<&str>,
         memory_thread_id: Option<&str>,
     ) {
-        let text = format!("新增長期記憶：{content}");
+        self.notify_memory_change("新增", content, memory_chat_id, memory_thread_id)
+            .await;
+    }
+
+    /// 更新長期記憶後，依 scope 靜默通知 live main-chat session。
+    /// `memory_chat_id`/`memory_thread_id` 皆 `None` 表示全域。
+    pub async fn notify_memory_updated(
+        &self,
+        content: &str,
+        memory_chat_id: Option<&str>,
+        memory_thread_id: Option<&str>,
+    ) {
+        self.notify_memory_change("更新", content, memory_chat_id, memory_thread_id)
+            .await;
+    }
+
+    async fn notify_memory_change(
+        &self,
+        verb: &str,
+        content: &str,
+        memory_chat_id: Option<&str>,
+        memory_thread_id: Option<&str>,
+    ) {
+        let text = format!("{verb}長期記憶：{content}");
         for (chat_id, thread_id) in self.registry.keys().await {
             if !self.is_main_chat(&chat_id, thread_id.as_deref()) {
                 continue;
@@ -1172,7 +1195,7 @@ fn briefing(agents: &HashMap<String, AgentConfig>) -> String {
         "你自己不讀檔、不改檔、不跑指令——你沒有那些工具，硬試只會被拒絕。".to_string(),
         "真正要動到專案的工作，由使用者用 /task 指令在目前聊天開新 topic；".to_string(),
         "待辦跟排程則直接用對應的 MCP 工具完成。".to_string(),
-        "長期偏好、約束、口頭約定用 memory_add／memory_list／memory_remove；".to_string(),
+        "長期偏好、約束、口頭約定用 memory_add／memory_list／memory_update／memory_remove；".to_string(),
         "那是可審查的長期記憶，不是關閉前摘要，也不要拿來記錄每一則聊天。".to_string(),
         String::new(),
         "回覆使用者時務必呼叫 send_message，並帶上訊息前綴裡的 chat_id。\
@@ -1897,6 +1920,24 @@ mod tests {
         let notifies: Vec<_> = prompts
             .iter()
             .filter(|p| p.contains("新增長期記憶") && p.contains("新約定"))
+            .collect();
+        assert_eq!(notifies.len(), 1, "only home notified: {prompts:?}");
+    }
+
+    #[tokio::test]
+    async fn home_thread_記憶更新通知只打_home() {
+        let (brain, backend, _) = test_brain_with_home(6, -100, Some(42)).await;
+        brain
+            .open_thread_session("-100", "42", None, None)
+            .await
+            .unwrap();
+        brain.set_system_prompt("-100", None, "").await;
+        backend.prompts.lock().unwrap().clear();
+        brain.notify_memory_updated("新約定", None, None).await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let notifies: Vec<_> = prompts
+            .iter()
+            .filter(|p| p.contains("更新長期記憶") && p.contains("新約定"))
             .collect();
         assert_eq!(notifies.len(), 1, "only home notified: {prompts:?}");
     }
