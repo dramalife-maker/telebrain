@@ -1556,7 +1556,7 @@ mod tests {
     fn test_agent() -> AgentConfig {
         AgentConfig {
             command: "fake".into(),
-            args: vec![],
+            args: Some(vec![]),
             model: None,
             effort: None,
             good_at: "test".into(),

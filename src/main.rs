@@ -74,7 +74,11 @@ fn build_backends(config: &Config) -> anyhow::Result<HashMap<String, Arc<dyn Age
     let mut backends: HashMap<String, Arc<dyn AgentBackend>> = HashMap::new();
     for (name, agent) in config.enabled_agents() {
         let profile = get_profile(profile_name(agent.profile))?;
-        let backend = AcpBackend::new(agent.command.clone(), agent.args.clone(), profile);
+        let backend = AcpBackend::new(
+            agent.effective_command().to_string(),
+            agent.effective_args(),
+            profile,
+        );
         backends.insert(name.to_string(), Arc::new(backend));
     }
     Ok(backends)

@@ -723,7 +723,7 @@ mod tests {
             "claude-code".to_string(),
             AgentConfig {
                 command: "claude-agent-acp".into(),
-                args: vec![],
+                args: Some(vec![]),
                 model: Some("catalog-model".into()),
                 effort: None,
                 good_at: String::new(),

@@ -184,6 +184,9 @@ openssl rand -base64 32
 ### 加 Cursor CLI 當 worker
 
 前置：本機裝好 [Cursor CLI](https://docs.cursor.com/cli) 並跑過一次 `agent login`。
+選 `profile: cursor` 會套用預設 command `agent` 與 args `["acp"]`（可省略這兩欄）。
+Windows 上 `agent` 會自動補 `.cmd`；本機是 `agent.exe` 就在 YAML 覆寫 `command`。
+進階覆寫只存在於手改 YAML；從桌面再儲存會寫回該 profile 的預設值。
 
 ```yaml
 agents:
@@ -193,9 +196,7 @@ agents:
     enabled: true
 
   cursor:
-    command: agent          # Windows 上會自動補 .cmd；本機是 agent.exe 就直接寫全名
-    args: ["acp"]
-    profile: cursor          # 套用 Cursor 的協定差異（authenticate、mode id、resume）
+    profile: cursor
     good_at: "同 Cursor 訂閱涵蓋的重構、寫測試工作"
     enabled: true
 ```
@@ -215,8 +216,9 @@ brain:
 
 ### 加 Kiro CLI 當 worker／大腦
 
-前置：本機裝好 `kiro-cli` 並跑過一次 `kiro-cli login`。Windows 可寫 `kiro-cli`
-（telebrain 會在 PATH 找到 `.exe` 時使用），或直接寫 `kiro-cli.exe`。
+前置：本機裝好 `kiro-cli` 並跑過一次 `kiro-cli login`。
+選 `profile: kiro` 會套用預設 command `kiro-cli` 與 args `["acp"]`（可省略這兩欄）。
+Windows 可覆寫 `command: kiro-cli.exe`；從桌面再儲存會寫回預設值。
 
 ```yaml
 agents:
@@ -226,9 +228,7 @@ agents:
     enabled: true
 
   kiro:
-    command: kiro-cli
-    args: ["acp"]
-    profile: kiro            # 套用 Kiro 的協定差異（不呼叫 authenticate、mode id、resume）
+    profile: kiro
     good_at: "同 Kiro 訂閱涵蓋的重構、寫測試工作"
     enabled: true
 ```

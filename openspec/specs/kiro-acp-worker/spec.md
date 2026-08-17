@@ -14,16 +14,16 @@ authenticate、mode id、resume）、`src/agents/acp.rs`（`resolve_command` 的
 
 ### Requirement: Kiro CLI can be configured as an enabled worker
 
-Operators SHALL be able to add a Kiro agent entry under `agents` with command `kiro-cli` and args including `acp`, mark it `enabled: true`, and have telebrain build an ACP backend for it using the Kiro profile. In this change the documented default keeps `brain.agent` on a non-Kiro agent.
+Operators SHALL be able to add a Kiro agent entry under `agents` with `profile: kiro` and `enabled: true`, and have telebrain build an ACP backend for it using the Kiro profile. When `command` or `args` are omitted, spawn SHALL use the Kiro profile defaults (`kiro-cli` and `["acp"]`). Explicit `command` and `args` SHALL still be accepted as overrides.
 
 #### Scenario: Enabled kiro agent appears in dispatchable agents
 
-- **WHEN** config contains an enabled agent named `kiro` with command `kiro-cli` and args `[acp]`
+- **WHEN** config contains an enabled agent named `kiro` with `profile: kiro`
 - **THEN** telebrain startup includes `kiro` among enabled backends and the brain prompt listing of dispatchable agents includes `kiro` with its `good_at` text
 
 ##### Example: example config shape
 
-- **GIVEN** agents include `claude-code` (brain) and `kiro` (worker)
+- **GIVEN** agents include `claude-code` (brain) and `kiro` (worker with `profile: kiro`)
 - **WHEN** `brain.agent` is `claude-code` and `kiro.enabled` is true
 - **THEN** dispatch is able to select `kiro` while the resident brain session still uses `claude-code`
 
@@ -34,17 +34,18 @@ Operators SHALL be able to add a Kiro agent entry under `agents` with command `k
 
 
 <!-- @trace
-source: add-kiro-acp-worker
-updated: 2026-08-04
+source: bind-agent-cli-to-profile
+updated: 2026-08-17
 code:
-  - config.example.yaml
-  - src/telebrain/config.py
+  - src/scheduler.rs
+  - src/config.rs
+  - src/main.rs
+  - src/settings/page.html
   - README.md
-  - src/telebrain/agents/profiles.py
-tests:
-  - tests/test_config.py
-  - tests/test_main.py
-  - tests/test_profiles.py
+  - src/mcp/tools.rs
+  - src/brain.rs
+  - src/settings/tests.rs
+  - config.example.yaml
 -->
 
 ---
@@ -80,29 +81,25 @@ tests:
 ---
 ### Requirement: Documentation states Kiro worker prerequisites and limits
 
-`config.example.yaml` and README SHALL document how to enable the Kiro worker, that the operator must install `kiro-cli` and run `kiro-cli login` beforehand. Documentation that mentions brain composition SHALL allow Kiro as `brain.agent` and SHALL NOT claim that brain must remain on a non-Kiro agent.
+`config.example.yaml` and README SHALL document how to enable the Kiro worker, that the operator must install `kiro-cli` and run `kiro-cli login` beforehand, and that choosing the `kiro` profile supplies the default command and `acp` args. Documentation that mentions brain composition SHALL allow Kiro as `brain.agent` and SHALL NOT claim that brain must remain on a non-Kiro agent.
 
 #### Scenario: Example config shows kiro agent
 
 - **WHEN** an operator reads `config.example.yaml`
-- **THEN** they find a `kiro` agent example (commented or live) with `command` naming the Kiro CLI and `args` containing `acp`
+- **THEN** they find a `kiro` agent example (commented or live) with `profile: kiro`
+- **AND** if that example includes `command` or `args`, they match the Kiro profile defaults
 
 <!-- @trace
-source: enable-kiro-brain
-updated: 2026-08-05
+source: bind-agent-cli-to-profile
+updated: 2026-08-17
 code:
-  - AGENTS.md
-  - config.example.yaml
-  - src/telebrain/agents/acp.py
-  - src/telebrain/mcp/tools.py
-  - scripts/spike_cursor_brain.py
-  - src/telebrain/brain.py
+  - src/scheduler.rs
+  - src/config.rs
+  - src/main.rs
+  - src/settings/page.html
   - README.md
-  - src/telebrain/db/schema.sql
-  - scripts/spike_kiro_brain.py
-tests:
-  - tests/test_mcp_tools.py
-  - tests/test_acp.py
-  - tests/test_config.py
-  - tests/test_brain.py
+  - src/mcp/tools.rs
+  - src/brain.rs
+  - src/settings/tests.rs
+  - config.example.yaml
 -->

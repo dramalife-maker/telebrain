@@ -57,25 +57,20 @@ agents:
     good_at: "重構、跨檔案修改、寫測試、解釋既有程式碼"
     enabled: true
 
+  # gemini 尚未支援：沒有對應 profile，不能從桌面加入。
   # gemini:
   #   command: gemini
   #   args: ["--experimental-acp"]
   #   good_at: "長文件閱讀、大量 context 的分析"
 
-  # Cursor CLI（需本機已 agent login）。profile: cursor 套用其 ACP 差異。
+  # Cursor CLI worker；省略 command／args 時用 profile 預設（agent + acp）。
   # cursor:
-  #   command: agent
-  #   args: ["acp"]
   #   profile: cursor
   #   good_at: "同 Cursor 訂閱涵蓋的重構、寫測試工作"
   #   enabled: true
 
-  # Kiro CLI（需本機已 kiro-cli login）。profile: kiro 套用其 ACP 差異。
-  # 亦可設 brain.agent: kiro 當常駐大腦（會注入 telebrain MCP；個人待辦為 mytodo_*）。
-  # Windows 可寫 kiro-cli 或 kiro-cli.exe。
+  # Kiro CLI worker；省略 command／args 時用 profile 預設（kiro-cli + acp）。
   # kiro:
-  #   command: kiro-cli
-  #   args: ["acp"]
   #   profile: kiro
   #   good_at: "同 Kiro 訂閱涵蓋的重構、寫測試工作"
   #   enabled: true

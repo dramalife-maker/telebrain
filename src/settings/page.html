@@ -591,8 +591,6 @@ function addAgentRow(name, agent) {
   row.innerHTML =
     '<div class="item-head"><button type="button" class="secondary small remove-row">刪除</button></div>' +
     '<div class="row"><label>名稱</label><input data-f="name" type="text"></div>' +
-    '<div class="row"><label>命令</label><input data-f="command" type="text"></div>' +
-    '<div class="row"><label>參數</label><input data-f="args" type="text"></div>' +
     '<div class="row"><label>模型</label><input data-f="model" type="text"></div>' +
     '<div class="row"><label>Effort</label><input data-f="effort" type="text"></div>' +
     '<div class="row"><label>啟用</label><input data-f="enabled" type="checkbox"></div>' +
@@ -604,8 +602,6 @@ function addAgentRow(name, agent) {
     '</select></div>' +
     '<div class="row"><label>擅長</label><input data-f="good_at" type="text"></div>';
   row.querySelector('[data-f=name]').value = name || '';
-  row.querySelector('[data-f=command]').value = agent.command || '';
-  row.querySelector('[data-f=args]').value = (agent.args || []).join(', ');
   row.querySelector('[data-f=model]').value = agent.model || '';
   row.querySelector('[data-f=effort]').value = agent.effort || '';
   row.querySelector('[data-f=enabled]').checked = agent.enabled !== false;
@@ -654,10 +650,7 @@ function collectAgents() {
   for (const row of el('agent-rows').querySelectorAll('.item-row')) {
     const name = row.querySelector('[data-f=name]').value.trim();
     if (!name) continue;
-    const argsText = row.querySelector('[data-f=args]').value.trim();
     agents[name] = {
-      command: row.querySelector('[data-f=command]').value.trim(),
-      args: argsText ? argsText.split(',').map(s => s.trim()).filter(Boolean) : [],
       model: (() => { const v = row.querySelector('[data-f=model]').value.trim(); return v === '' ? null : v; })(),
       effort: (() => { const v = row.querySelector('[data-f=effort]').value.trim(); return v === '' ? null : v; })(),
       enabled: row.querySelector('[data-f=enabled]').checked,

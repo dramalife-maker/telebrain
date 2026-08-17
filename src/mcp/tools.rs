@@ -1123,7 +1123,7 @@ mod tests {
             "claude-code".to_string(),
             AgentConfig {
                 command: "x".into(),
-                args: vec![],
+                args: Some(vec![]),
                 model: None,
                 effort: None,
                 good_at: String::new(),

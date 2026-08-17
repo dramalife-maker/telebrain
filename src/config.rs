@@ -198,12 +198,33 @@ pub enum AgentProfileName {
     Codex,
 }
 
+impl AgentProfileName {
+    pub fn default_command(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude-agent-acp",
+            Self::Cursor => "agent",
+            Self::Kiro => "kiro-cli",
+            Self::Codex => "codex",
+        }
+    }
+
+    pub fn default_args(self) -> &'static [&'static str] {
+        match self {
+            Self::ClaudeCode | Self::Codex => &[],
+            Self::Cursor | Self::Kiro => &["acp"],
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentConfig {
-    pub command: String,
+    /// 省略或空字串時 spawn 用 `profile` 的預設 command。
     #[serde(default)]
-    pub args: Vec<String>,
+    pub command: String,
+    /// `None` = YAML 未寫 `args`，spawn 用 profile 預設；`Some`（含空陣列）用寫入值。
+    #[serde(default)]
+    pub args: Option<Vec<String>>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -214,6 +235,48 @@ pub struct AgentConfig {
     pub enabled: bool,
     #[serde(default = "default_profile")]
     pub profile: AgentProfileName,
+}
+
+impl AgentConfig {
+    fn command_omitted(&self) -> bool {
+        self.command.trim().is_empty()
+    }
+
+    pub fn effective_command(&self) -> &str {
+        if self.command_omitted() {
+            self.profile.default_command()
+        } else {
+            self.command.trim()
+        }
+    }
+
+    pub fn effective_args(&self) -> Vec<String> {
+        match &self.args {
+            Some(args) => args.clone(),
+            None => self
+                .profile
+                .default_args()
+                .iter()
+                .map(|s| (*s).to_string())
+                .collect(),
+        }
+    }
+
+    /// 把省略的 command／args 寫成該 profile 預設，供桌面儲存保持可 spawn 的檔案形狀。
+    pub fn materialize_profile_defaults(&mut self) {
+        if self.command_omitted() {
+            self.command = self.profile.default_command().to_string();
+        }
+        if self.args.is_none() {
+            self.args = Some(
+                self.profile
+                    .default_args()
+                    .iter()
+                    .map(|s| (*s).to_string())
+                    .collect(),
+            );
+        }
+    }
 }
 
 fn default_true() -> bool {
@@ -319,7 +382,7 @@ impl Config {
             "claude-code".to_string(),
             AgentConfig {
                 command: "claude-agent-acp".to_string(),
-                args: Vec::new(),
+                args: Some(Vec::new()),
                 model: None,
                 effort: None,
                 good_at: String::new(),
@@ -500,7 +563,11 @@ impl Config {
         if path.exists() {
             std::fs::copy(path, backup_path(path))?;
         }
-        let text = serde_yaml::to_string(config)?;
+        let mut config = config.clone();
+        for agent in config.agents.values_mut() {
+            agent.materialize_profile_defaults();
+        }
+        let text = serde_yaml::to_string(&config)?;
         std::fs::write(path, text)?;
         Ok(())
     }
@@ -941,5 +1008,72 @@ agents:
             errors.iter().any(|e| e.field == "chat.token"),
             "範本不得當成已可跑的完整設定，實際：{errors:?}"
         );
+    }
+
+    #[test]
+    fn profile_預設command與args() {
+        assert_eq!(
+            AgentProfileName::ClaudeCode.default_command(),
+            "claude-agent-acp"
+        );
+        assert!(AgentProfileName::ClaudeCode.default_args().is_empty());
+        assert_eq!(AgentProfileName::Cursor.default_command(), "agent");
+        assert_eq!(AgentProfileName::Cursor.default_args(), &["acp"]);
+        assert_eq!(AgentProfileName::Kiro.default_command(), "kiro-cli");
+        assert_eq!(AgentProfileName::Kiro.default_args(), &["acp"]);
+        assert_eq!(AgentProfileName::Codex.default_command(), "codex");
+        assert!(AgentProfileName::Codex.default_args().is_empty());
+    }
+
+    #[test]
+    fn 省略command與args時用profile預設() {
+        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let contents = MINIMAL_VALID.replace(
+            "  claude-code:\n    command: claude\n",
+            "  claude-code:\n    command: claude\n  kiro:\n    profile: kiro\n",
+        );
+        let path = write_config(&dir, &contents);
+        let config = Config::load(&path).unwrap();
+        let kiro = config.agents.get("kiro").unwrap();
+        assert_eq!(kiro.effective_command(), "kiro-cli");
+        assert_eq!(kiro.effective_args(), vec!["acp".to_string()]);
+    }
+
+    #[test]
+    fn 省略command的kiro與cursor仍為enabled且effective對應預設() {
+        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let contents = MINIMAL_VALID.replace(
+            "  claude-code:\n    command: claude\n",
+            "  claude-code:\n    command: claude\n  kiro:\n    profile: kiro\n    enabled: true\n  cursor:\n    profile: cursor\n    enabled: true\n",
+        );
+        let path = write_config(&dir, &contents);
+        let config = Config::load(&path).unwrap();
+        let enabled = config.enabled_agents();
+        assert!(enabled.contains_key("kiro"));
+        assert!(enabled.contains_key("cursor"));
+        assert_eq!(enabled["kiro"].effective_command(), "kiro-cli");
+        assert_eq!(enabled["kiro"].effective_args(), vec!["acp".to_string()]);
+        assert_eq!(enabled["cursor"].effective_command(), "agent");
+        assert_eq!(enabled["cursor"].effective_args(), vec!["acp".to_string()]);
+    }
+
+    #[test]
+    fn 顯式command覆寫且空args不套用預設() {
+        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let contents = MINIMAL_VALID.replace(
+            "  claude-code:\n    command: claude\n",
+            "  claude-code:\n    command: claude\n  kiro:\n    profile: kiro\n    command: kiro-cli.exe\n  cursor:\n    profile: cursor\n    command: agent\n    args: []\n",
+        );
+        let path = write_config(&dir, &contents);
+        let config = Config::load(&path).unwrap();
+        let kiro = config.agents.get("kiro").unwrap();
+        assert_eq!(kiro.effective_command(), "kiro-cli.exe");
+        assert_eq!(kiro.effective_args(), vec!["acp".to_string()]);
+        let cursor = config.agents.get("cursor").unwrap();
+        assert_eq!(cursor.effective_command(), "agent");
+        assert!(cursor.effective_args().is_empty());
     }
 }

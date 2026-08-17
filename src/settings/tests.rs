@@ -287,6 +287,26 @@ fn page_html_含新增列控制() {
 }
 
 #[test]
+fn page_html_agent列含profile不含命令參數() {
+    assert!(
+        PAGE_HTML.contains("<select data-f=\"profile\">"),
+        "Agent 列應有 profile 下拉"
+    );
+    assert!(PAGE_HTML.contains("value=\"claude-code\""));
+    assert!(PAGE_HTML.contains("value=\"cursor\""));
+    assert!(PAGE_HTML.contains("value=\"kiro\""));
+    assert!(PAGE_HTML.contains("value=\"codex\""));
+    assert!(
+        !PAGE_HTML.contains("<label>命令</label>"),
+        "Agent 列不得有命令欄"
+    );
+    assert!(
+        !PAGE_HTML.contains("<label>參數</label>"),
+        "Agent 列不得有參數欄"
+    );
+}
+
+#[test]
 fn page_html_欄位錯誤會切到對應分類() {
     assert!(
         PAGE_HTML.contains("function showFieldErrors"),
@@ -542,6 +562,35 @@ async fn put_config_缺檔時建立檔案且不產生備份() {
     assert_eq!(reloaded.chat.admin_id, 1);
     assert_eq!(reloaded.chat.group_id, -100);
     assert!(reloaded.chat.allowed.contains_key(&-100));
+}
+
+#[tokio::test]
+async fn put_config_kiro_profile無command寫出預設且可多名() {
+    use crate::config::AgentProfileName;
+    let path = missing_config_path();
+    let router = router(test_state(path.clone()));
+    let mut body = valid_put_body();
+    body["agents"] = serde_json::json!({
+        "claude-code": { "command": "claude" },
+        "kiro": { "profile": "kiro", "enabled": true },
+        "crm-devops": { "profile": "kiro", "enabled": true, "good_at": "crm" }
+    });
+
+    let (status, resp) = call(router, json_req("PUT", "/settings/api/config", body)).await;
+    assert_eq!(status, StatusCode::OK, "實際：{resp}");
+
+    let reloaded = crate::config::Config::load(&path).unwrap();
+    for name in ["kiro", "crm-devops"] {
+        let agent = reloaded.agents.get(name).expect(name);
+        assert_eq!(agent.profile, AgentProfileName::Kiro);
+        assert_eq!(agent.command, "kiro-cli");
+        let args = agent.args.as_ref().expect("save 應寫出 args");
+        assert!(args.iter().any(|a| a == "acp"), "{name} args={args:?}");
+    }
+    assert_eq!(
+        reloaded.agents.get("crm-devops").unwrap().good_at,
+        "crm"
+    );
 }
 
 #[tokio::test]
