@@ -105,7 +105,7 @@ fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
 #[test]
 fn page_html_含四分類且不含禁用文案() {
     assert!(PAGE_HTML.contains("狀態"), "應有外層工具「狀態」");
-    assert!(PAGE_HTML.contains("紀錄"), "應有外層工具「紀錄」");
+    assert!(PAGE_HTML.contains("日誌"), "應有外層工具「日誌」");
     assert!(PAGE_HTML.contains("記憶"), "應有外層工具「記憶」");
     assert!(PAGE_HTML.contains("設定"), "應有外層工具「設定」");
     assert!(
@@ -114,7 +114,7 @@ fn page_html_含四分類且不含禁用文案() {
     );
     assert!(
         PAGE_HTML.contains("data-tool=\"logs\""),
-        "紀錄工具應有 data-tool"
+        "日誌工具應有 data-tool"
     );
     assert!(
         PAGE_HTML.contains("data-tool=\"memory\""),
@@ -130,7 +130,7 @@ fn page_html_含四分類且不含禁用文案() {
     let settings_pos = PAGE_HTML.find("data-tool=\"settings\"").unwrap();
     assert!(
         status_pos < logs_pos && logs_pos < memory_pos && memory_pos < settings_pos,
-        "工具順序應為狀態／紀錄／記憶／設定"
+        "工具順序應為狀態／日誌／記憶／設定"
     );
     assert!(
         PAGE_HTML.contains("view === 'memory'"),
@@ -179,10 +179,10 @@ fn page_html_含四分類且不含禁用文案() {
         PAGE_HTML.contains("/api/status"),
         "狀態工具應輪詢 /api/status"
     );
-    assert!(PAGE_HTML.contains("/api/logs"), "紀錄工具應輪詢 /api/logs");
+    assert!(PAGE_HTML.contains("/api/logs"), "日誌工具應輪詢 /api/logs");
     assert!(
         PAGE_HTML.contains("POLL_MS = 3000"),
-        "紀錄輪詢間隔不得小於 3 秒"
+        "日誌輪詢間隔不得小於 3 秒"
     );
 }
 
