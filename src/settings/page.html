@@ -117,6 +117,7 @@
     <button type="button" data-tool="status">狀態</button>
     <button type="button" data-tool="logs">日誌</button>
     <button type="button" data-tool="memory">記憶</button>
+    <button type="button" data-tool="project">專案</button>
     <button type="button" data-tool="settings">設定</button>
   </nav>
   <div class="workspace">
@@ -162,6 +163,27 @@
           <p id="memory-form-error" class="field-error" style="margin-left:0" hidden></p>
         </div>
         <div id="memory-list"></div>
+      </div>
+    </section>
+    <section id="view-project" data-tool-panel="project" hidden>
+      <h1>專案</h1>
+      <p id="project-notice" hidden></p>
+      <div id="project-editor">
+        <div id="project-form" class="item-row">
+          <h2>新增</h2>
+          <div class="row"><label>名稱</label><input id="project-new-name" type="text"></div>
+          <div class="row"><label>路徑</label><input id="project-new-path" type="text"></div>
+          <div class="row"><label>說明</label><input id="project-new-description" type="text"></div>
+          <div class="row"><label>Aliases</label><input id="project-new-aliases" type="text" placeholder="逗號分隔"></div>
+          <div class="row"><label>System prompt</label><textarea id="project-new-system"></textarea></div>
+          <div class="scope-row">
+            <label><input type="checkbox" id="project-new-writable"> 可寫</label>
+            <label><input type="checkbox" id="project-new-enabled" checked> 啟用</label>
+            <button type="button" id="project-add" class="small">新增</button>
+          </div>
+          <p id="project-form-error" class="field-error" style="margin-left:0" hidden></p>
+        </div>
+        <div id="project-list"></div>
       </div>
     </section>
     <div id="view-settings" data-tool-panel="settings" hidden>
@@ -291,7 +313,7 @@ const POLL_MS = 3000;
 function currentView() {
   const params = new URLSearchParams(location.search);
   const view = params.get('view');
-  if (view === 'status' || view === 'logs' || view === 'memory' || view === 'settings') return view;
+  if (view === 'status' || view === 'logs' || view === 'memory' || view === 'project' || view === 'settings') return view;
   if (location.pathname === '/settings' || location.pathname.endsWith('/settings')) return 'settings';
   return 'status';
 }
@@ -355,6 +377,8 @@ function showTool(name) {
     logsTimer = setInterval(refreshLogs, POLL_MS);
   } else if (name === 'memory') {
     refreshMemories();
+  } else if (name === 'project') {
+    refreshProjects();
   } else if (name === 'settings') {
     showSection('chat');
   }
@@ -480,6 +504,143 @@ async function deleteMemory(id) {
     return;
   }
   await refreshMemories();
+}
+
+function parseAliasList(text) {
+  return text.split(',').map(s => s.trim()).filter(Boolean);
+}
+
+function setProjectUnavailable(message) {
+  el('project-notice').hidden = false;
+  el('project-notice').textContent = message || '服務未就緒，無法管理專案';
+  el('project-editor').hidden = true;
+}
+
+function setProjectAvailable() {
+  el('project-notice').hidden = true;
+  el('project-notice').textContent = '';
+  el('project-editor').hidden = false;
+}
+
+function renderProjectList(projects) {
+  const list = el('project-list');
+  list.innerHTML = '';
+  for (const row of projects) {
+    const wrap = document.createElement('div');
+    wrap.className = 'item-row';
+    wrap.dataset.id = String(row.id);
+    wrap.innerHTML =
+      '<div class="item-head">' +
+        '<span class="memory-meta">#' + row.id + '</span>' +
+        '<span class="item-actions">' +
+          '<button type="button" class="secondary small" data-act="save">儲存</button>' +
+          '<button type="button" class="secondary small" data-act="delete">刪除</button>' +
+        '</span>' +
+      '</div>' +
+      '<div class="row"><label>名稱</label><input data-f="name" type="text"></div>' +
+      '<div class="row"><label>路徑</label><input data-f="path" type="text"></div>' +
+      '<div class="row"><label>說明</label><input data-f="description" type="text"></div>' +
+      '<div class="row"><label>Aliases</label><input data-f="aliases" type="text"></div>' +
+      '<div class="row"><label>System prompt</label><textarea data-f="system"></textarea></div>' +
+      '<div class="scope-row">' +
+        '<label><input data-f="writable" type="checkbox"> 可寫</label>' +
+        '<label><input data-f="enabled" type="checkbox"> 啟用</label>' +
+      '</div>';
+    wrap.querySelector('[data-f=name]').value = row.name || '';
+    wrap.querySelector('[data-f=path]').value = row.path || '';
+    wrap.querySelector('[data-f=description]').value = row.description || '';
+    wrap.querySelector('[data-f=aliases]').value = (row.aliases || []).join(', ');
+    wrap.querySelector('[data-f=system]').value = row.system_prompt || '';
+    wrap.querySelector('[data-f=writable]').checked = !!row.writable;
+    wrap.querySelector('[data-f=enabled]').checked = row.enabled !== false;
+    wrap.querySelector('[data-act=save]').onclick = () => saveProject(row.id, wrap);
+    wrap.querySelector('[data-act=delete]').onclick = () => deleteProject(row.id);
+    list.appendChild(wrap);
+  }
+}
+
+async function refreshProjects() {
+  const res = await fetch('/api/projects');
+  let body = {};
+  try { body = await res.json(); } catch (_) {}
+  if (res.status === 503) {
+    setProjectUnavailable(body.error || '服務未就緒，無法管理專案');
+    return;
+  }
+  if (!res.ok || !body.ok) {
+    setProjectUnavailable(body.error || '無法載入專案');
+    return;
+  }
+  setProjectAvailable();
+  renderProjectList(body.projects || []);
+}
+
+async function addProject() {
+  const err = el('project-form-error');
+  err.hidden = true;
+  err.textContent = '';
+  const payload = {
+    name: el('project-new-name').value.trim(),
+    path: el('project-new-path').value.trim(),
+    description: el('project-new-description').value,
+    aliases: parseAliasList(el('project-new-aliases').value),
+    system_prompt: el('project-new-system').value,
+    writable: el('project-new-writable').checked,
+    enabled: el('project-new-enabled').checked,
+  };
+  const res = await fetch('/api/projects', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    err.textContent = json.error || '新增失敗';
+    err.hidden = false;
+    return;
+  }
+  el('project-new-name').value = '';
+  el('project-new-path').value = '';
+  el('project-new-description').value = '';
+  el('project-new-aliases').value = '';
+  el('project-new-system').value = '';
+  el('project-new-writable').checked = false;
+  el('project-new-enabled').checked = true;
+  await refreshProjects();
+}
+
+async function saveProject(id, wrap) {
+  const payload = {
+    name: wrap.querySelector('[data-f=name]').value.trim(),
+    path: wrap.querySelector('[data-f=path]').value.trim(),
+    description: wrap.querySelector('[data-f=description]').value,
+    aliases: parseAliasList(wrap.querySelector('[data-f=aliases]').value),
+    system_prompt: wrap.querySelector('[data-f=system]').value,
+    writable: wrap.querySelector('[data-f=writable]').checked,
+    enabled: wrap.querySelector('[data-f=enabled]').checked,
+  };
+  const res = await fetch('/api/projects/' + id, {
+    method: 'PUT',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    alert(json.error || '儲存失敗');
+    return;
+  }
+  await refreshProjects();
+}
+
+async function deleteProject(id) {
+  if (!confirm('確定刪除專案 #' + id + '？')) return;
+  const res = await fetch('/api/projects/' + id, { method: 'DELETE' });
+  const json = await res.json().catch(() => ({}));
+  if (!res.ok || !json.ok) {
+    alert(json.error || '刪除失敗');
+    return;
+  }
+  await refreshProjects();
 }
 
 for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
@@ -815,6 +976,7 @@ document.getElementById('apply').onclick = async () => {
 
 el('memory-new-global').addEventListener('change', syncMemoryScopeInputs);
 el('memory-add').addEventListener('click', () => addMemory());
+el('project-add').addEventListener('click', () => addProject());
 el('memory-list').addEventListener('click', (ev) => {
   const btn = ev.target.closest('[data-act]');
   if (!btn || btn.tagName !== 'BUTTON') return;

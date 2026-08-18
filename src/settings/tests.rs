@@ -307,6 +307,66 @@ fn page_html_agent列含profile不含命令參數() {
 }
 
 #[test]
+fn page_html_含專案工具() {
+    assert!(PAGE_HTML.contains(">專案<") || PAGE_HTML.contains("data-tool=\"project\""));
+    assert!(
+        PAGE_HTML.contains("data-tool=\"project\""),
+        "專案工具應有 data-tool"
+    );
+    assert!(
+        PAGE_HTML.contains("view === 'project'"),
+        "應支援 ?view=project"
+    );
+    assert!(
+        PAGE_HTML.contains("/api/projects"),
+        "專案工具應呼叫 /api/projects"
+    );
+    let status_pos = PAGE_HTML.find("data-tool=\"status\"").unwrap();
+    let logs_pos = PAGE_HTML.find("data-tool=\"logs\"").unwrap();
+    let memory_pos = PAGE_HTML.find("data-tool=\"memory\"").unwrap();
+    let project_pos = PAGE_HTML.find("data-tool=\"project\"").unwrap();
+    let settings_pos = PAGE_HTML.find("data-tool=\"settings\"").unwrap();
+    assert!(
+        status_pos < logs_pos
+            && logs_pos < memory_pos
+            && memory_pos < project_pos
+            && project_pos < settings_pos,
+        "工具順序應為狀態／日誌／記憶／專案／設定"
+    );
+    let project_panel = PAGE_HTML
+        .split("data-tool-panel=\"project\"")
+        .nth(1)
+        .and_then(|s| s.split("data-tool-panel=\"settings\"").next())
+        .unwrap_or("");
+    assert!(
+        !project_panel.contains("套用並重啟"),
+        "專案面板不得含設定的套用"
+    );
+    assert!(
+        !project_panel.contains("id=\"save\""),
+        "專案面板不得含設定的儲存列"
+    );
+    assert!(
+        PAGE_HTML.contains("服務未就緒，無法管理專案"),
+        "無 store 應顯示不可用提示"
+    );
+    assert!(PAGE_HTML.contains("id=\"project-new-name\""), "新增表單應有名稱");
+    assert!(PAGE_HTML.contains("id=\"project-new-path\""), "新增表單應有路徑");
+    assert!(PAGE_HTML.contains("id=\"project-new-writable\""), "新增表單應有可寫");
+    assert!(PAGE_HTML.contains("id=\"project-new-enabled\""), "新增表單應有啟用");
+    assert!(PAGE_HTML.contains("id=\"project-new-description\""), "新增表單應有說明");
+    assert!(PAGE_HTML.contains("id=\"project-new-aliases\""), "新增表單應有 aliases");
+    assert!(
+        PAGE_HTML.contains("id=\"project-new-system\""),
+        "新增表單應有 system prompt"
+    );
+    assert!(
+        !PAGE_HTML.contains("project_propose") && !PAGE_HTML.contains("project-switch"),
+        "不得提供提議列表或 session switch"
+    );
+}
+
+#[test]
 fn page_html_欄位錯誤會切到對應分類() {
     assert!(
         PAGE_HTML.contains("function showFieldErrors"),
@@ -997,4 +1057,154 @@ async fn memories_驗證失敗與404() {
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn projects_無store回503() {
+    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let (status, body) = call(router.clone(), get("/api/projects")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(
+        json["error"].as_str().unwrap().contains("服務未就緒"),
+        "實際：{body}"
+    );
+
+    let (status, _) = call(
+        router,
+        json_req(
+            "POST",
+            "/api/projects",
+            serde_json::json!({ "name": "demo", "path": "." }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn projects_post_get_round_trip_aliases為陣列() {
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("demo");
+    std::fs::create_dir_all(&path).unwrap();
+    let router = router(test_state_with_store(temp_config(MINIMAL_VALID)).await);
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/api/projects",
+            serde_json::json!({
+                "name": "demo",
+                "path": path.to_str().unwrap(),
+                "aliases": ["d"]
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let created: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(created["ok"], true);
+    let id = created["id"].as_i64().expect("應回 id");
+
+    let (status, body) = call(router, get("/api/projects")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    let row = json["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .expect("GET 應含新增列");
+    assert_eq!(row["name"], "demo");
+    assert_eq!(row["writable"], false);
+    assert_eq!(row["enabled"], true);
+    assert!(row["aliases"].is_array());
+    assert_eq!(row["aliases"][0], "d");
+}
+
+#[tokio::test]
+async fn projects_put改writable_enabled_delete未知id404_缺目錄post400() {
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("crm");
+    std::fs::create_dir_all(&path).unwrap();
+    let router = router(test_state_with_store(temp_config(MINIMAL_VALID)).await);
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/api/projects",
+            serde_json::json!({ "name": "crm", "path": path.to_str().unwrap() }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "PUT",
+            &format!("/api/projects/{id}"),
+            serde_json::json!({
+                "name": "crm-tool",
+                "path": path.to_str().unwrap(),
+                "writable": true,
+                "enabled": false
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+
+    let (status, body) = call(router.clone(), get("/api/projects")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let row = json["projects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["id"] == id)
+        .unwrap();
+    assert_eq!(row["name"], "crm-tool");
+    assert_eq!(row["writable"], true);
+    assert_eq!(row["enabled"], false);
+
+    let (status, _) = call(
+        router.clone(),
+        Request::builder()
+            .method("DELETE")
+            .uri("/api/projects/99999")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/api/projects",
+            serde_json::json!({ "name": "missing", "path": "/definitely/does/not/exist" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "實際：{body}");
+    let listed = call(router, get("/api/projects")).await.1;
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert!(
+        listed["projects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|p| p["name"] != "missing")
+    );
 }

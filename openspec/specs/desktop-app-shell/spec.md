@@ -8,7 +8,7 @@ TBD - created by archiving change 'desktop-app-status-logs'. Update Purpose afte
 
 ### Requirement: App-level tools
 
-The desktop UI SHALL present exactly four top-level tools in a left navigation: Status, Logs, Memory, and Settings. The Settings tool SHALL contain the existing settings sections (including Chat, Brain, Agent, and System, and any first-run simple form). Save and Apply SHALL appear only while the Settings tool is active and SHALL still submit the whole configuration. The Status, Logs, and Memory tools SHALL NOT show Save or Apply.
+The desktop UI SHALL present exactly five top-level tools in a left navigation: Status, Logs, Memory, Project, and Settings. The Settings tool SHALL contain the existing settings sections (including Chat, Brain, Agent, and System, and any first-run simple form). Save and Apply SHALL appear only while the Settings tool is active and SHALL still submit the whole configuration. The Status, Logs, Memory, and Project tools SHALL NOT show Save or Apply.
 
 #### Scenario: Default tool from query
 
@@ -19,6 +19,11 @@ The desktop UI SHALL present exactly four top-level tools in a left navigation: 
 
 - **WHEN** the operator opens `/?view=memory`
 - **THEN** the Memory tool is the active view
+
+#### Scenario: Project tool from query
+
+- **WHEN** the operator opens `/?view=project`
+- **THEN** the Project tool is the active view
 
 #### Scenario: Settings tool keeps inner sections
 
@@ -36,15 +41,21 @@ The desktop UI SHALL present exactly four top-level tools in a left navigation: 
 
 
 <!-- @trace
-source: desktop-memory-editor
-updated: 2026-08-15
+source: desktop-project-crud
+updated: 2026-08-18
 code:
-  - src/settings/page.html
-  - src/settings/tests.rs
-  - src/db/userdata.rs
+  - README.md
+  - src/scheduler.rs
   - src/settings/handlers.rs
-  - src/settings/state.rs
+  - src/settings/tests.rs
   - src/main.rs
+  - src/brain.rs
+  - config.example.yaml
+  - src/settings/page.html
+  - src/projects.rs
+  - src/mcp/tools.rs
+  - src/commands.rs
+  - src/config.rs
 -->
 
 ---

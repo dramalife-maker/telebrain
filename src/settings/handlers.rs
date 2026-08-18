@@ -14,6 +14,7 @@ use super::PAGE_HTML;
 use super::state::SettingsState;
 use crate::config::{Config, ConfigError, SECRET_MASK, SaveError, port_available};
 use crate::db::userdata::{MemoryAddError, MemoryUpdateError, UserDataStore};
+use crate::projects::{self, ProjectWrite};
 
 /// 紀錄 API 回傳的檔尾上限；截斷可能落在非 UTF-8 邊界，以 lossy 解碼。
 const LOG_TAIL_MAX_BYTES: u64 = 64 * 1024;
@@ -28,6 +29,11 @@ pub fn router(state: SettingsState) -> Router {
         .route(
             "/api/memories/{id}",
             put(update_memory).delete(delete_memory),
+        )
+        .route("/api/projects", get(list_projects).post(create_project))
+        .route(
+            "/api/projects/{id}",
+            put(update_project).delete(delete_project),
         )
         .route("/settings/api/config", get(get_config).put(put_config))
         .route("/settings/api/check-port", post(check_port))
@@ -414,6 +420,165 @@ async fn delete_memory(
             )
                 .into_response()
         }
+    }
+}
+
+fn project_store_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "ok": false,
+            "error": "服務未就緒，無法管理專案",
+        })),
+    )
+        .into_response()
+}
+
+fn pool_from(state: &SettingsState) -> Option<sqlx::sqlite::SqlitePool> {
+    state.store.as_ref().map(|store| store.pool().clone())
+}
+
+#[derive(Debug, Deserialize)]
+struct ProjectBody {
+    name: String,
+    path: String,
+    #[serde(default)]
+    writable: Option<bool>,
+    #[serde(default)]
+    enabled: Option<bool>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    aliases: Option<Vec<String>>,
+    #[serde(default)]
+    system_prompt: Option<String>,
+}
+
+impl ProjectBody {
+    fn into_write(self, default_writable: bool, default_enabled: bool) -> ProjectWrite {
+        let prompt = self
+            .system_prompt
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        ProjectWrite {
+            name: self.name,
+            path: self.path,
+            writable: self.writable.unwrap_or(default_writable),
+            enabled: self.enabled.unwrap_or(default_enabled),
+            description: self.description.unwrap_or_default(),
+            aliases: self.aliases.unwrap_or_default(),
+            system_prompt: prompt,
+        }
+    }
+}
+
+fn project_json(row: &projects::ProjectRow) -> Value {
+    json!({
+        "id": row.id,
+        "name": row.name,
+        "path": row.path,
+        "aliases": row.aliases,
+        "writable": row.writable,
+        "enabled": row.enabled,
+        "description": row.description,
+        "system_prompt": row.system_prompt,
+    })
+}
+
+fn project_err_response(err: projects::ProjectError) -> Response {
+    if err.is_not_found() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "ok": false, "error": err.to_string() })),
+    )
+        .into_response()
+}
+
+async fn list_projects(State(state): State<SettingsState>) -> Response {
+    let Some(pool) = pool_from(&state) else {
+        return project_store_unavailable();
+    };
+    match projects::list_all(&pool).await {
+        Ok(rows) => {
+            let list: Vec<Value> = rows.iter().map(project_json).collect();
+            Json(json!({ "ok": true, "projects": list })).into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "列出專案失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出專案失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+async fn create_project(
+    State(state): State<SettingsState>,
+    body: Result<Json<ProjectBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(pool) = pool_from(&state) else {
+        return project_store_unavailable();
+    };
+    let Json(req) = match body {
+        Ok(v) => v,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("請求無法解析：{err}") })),
+            )
+                .into_response();
+        }
+    };
+    let write = req.into_write(false, true);
+    match projects::create(&pool, &write).await {
+        Ok(id) => Json(json!({ "ok": true, "id": id })).into_response(),
+        Err(err) => project_err_response(err),
+    }
+}
+
+async fn update_project(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+    body: Result<Json<ProjectBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(pool) = pool_from(&state) else {
+        return project_store_unavailable();
+    };
+    let Json(req) = match body {
+        Ok(v) => v,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("請求無法解析：{err}") })),
+            )
+                .into_response();
+        }
+    };
+    let write = req.into_write(false, true);
+    match projects::update(&pool, id, &write).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(err) => project_err_response(err),
+    }
+}
+
+async fn delete_project(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(pool) = pool_from(&state) else {
+        return project_store_unavailable();
+    };
+    match projects::remove_by_id(&pool, id).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(err) => project_err_response(err),
     }
 }
 

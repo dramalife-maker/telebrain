@@ -1,4 +1,5 @@
-//! 專案註冊。僅人手操作（`/project` 指令）；無對應 MCP 寫入工具。
+//! 專案註冊。人手操作：Telegram `/project` 或桌面專案工具。
+//! MCP 沒有對應的寫入工具（只能 list／propose）。
 //!
 //! 對應 Python 版 `projects.py`。`next_proposal`/`decide_proposal`
 //! （`project_proposals` 表）留到 M6 MCP server 實作 `project_propose`
@@ -11,8 +12,65 @@ use sqlx::sqlite::SqlitePool;
 #[error("{0}")]
 pub struct ProjectError(pub String);
 
+impl ProjectError {
+    pub fn is_not_found(&self) -> bool {
+        self.0.contains("找不到專案")
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProjectRow {
+    pub id: i64,
+    pub name: String,
+    pub path: String,
+    pub aliases: Vec<String>,
+    pub writable: bool,
+    pub enabled: bool,
+    pub description: String,
+    pub system_prompt: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProjectWrite {
+    pub name: String,
+    pub path: String,
+    pub writable: bool,
+    pub enabled: bool,
+    pub description: String,
+    pub aliases: Vec<String>,
+    pub system_prompt: Option<String>,
+}
+
 fn not_found(name: &str) -> ProjectError {
     ProjectError(format!("找不到專案 {name:?}。"))
+}
+
+fn not_found_id(id: i64) -> ProjectError {
+    ProjectError(format!("找不到專案 #{id}。"))
+}
+
+fn parse_aliases(raw: &str) -> Vec<String> {
+    serde_json::from_str(raw).unwrap_or_default()
+}
+
+fn encode_aliases(aliases: &[String]) -> String {
+    serde_json::to_string(aliases).unwrap_or_else(|_| "[]".to_string())
+}
+
+fn project_row_from(row: sqlx::sqlite::SqliteRow) -> ProjectRow {
+    let aliases_raw: String = row.get("aliases");
+    let writable: i64 = row.get("writable");
+    let enabled: i64 = row.get("enabled");
+    ProjectRow {
+        id: row.get("id"),
+        name: row.get("name"),
+        path: row.get("path"),
+        aliases: parse_aliases(&aliases_raw),
+        writable: writable != 0,
+        enabled: enabled != 0,
+        description: row.get("description"),
+        system_prompt: row.get("system_prompt"),
+    }
 }
 
 /// 檢查並轉成絕對路徑；目錄必須存在。
@@ -81,6 +139,104 @@ pub async fn add(
         "  唯讀：agent 只能讀跟分析。要放開用 `project writable`。"
     };
     Ok(format!("已註冊 {name} → {resolved}\n{mode_line}"))
+}
+
+/// 管理員列表：含停用列，aliases 已解成字串陣列。
+pub async fn list_all(pool: &SqlitePool) -> Result<Vec<ProjectRow>, ProjectError> {
+    let rows = sqlx::query(
+        "SELECT id, name, path, aliases, writable, enabled, description, system_prompt \
+         FROM projects ORDER BY name",
+    )
+        .fetch_all(pool)
+        .await
+        .map_err(|e| ProjectError(e.to_string()))?;
+    Ok(rows.into_iter().map(project_row_from).collect())
+}
+
+pub async fn create(pool: &SqlitePool, write: &ProjectWrite) -> Result<i64, ProjectError> {
+    let name = write.name.trim();
+    if name.is_empty() {
+        return Err(ProjectError("name 不能是空的。".to_string()));
+    }
+    let resolved = resolve_path(&write.path)?;
+    let aliases = encode_aliases(&write.aliases);
+    let prompt = write
+        .system_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let id = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO projects (name, path, aliases, writable, description, enabled, system_prompt) \
+         VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+    )
+    .bind(name)
+    .bind(&resolved)
+    .bind(aliases)
+    .bind(write.writable as i64)
+    .bind(&write.description)
+    .bind(write.enabled as i64)
+    .bind(prompt)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| map_write_err(e, name))?;
+    Ok(id)
+}
+
+pub async fn update(
+    pool: &SqlitePool,
+    id: i64,
+    write: &ProjectWrite,
+) -> Result<(), ProjectError> {
+    let name = write.name.trim();
+    if name.is_empty() {
+        return Err(ProjectError("name 不能是空的。".to_string()));
+    }
+    let resolved = resolve_path(&write.path)?;
+    let aliases = encode_aliases(&write.aliases);
+    let prompt = write
+        .system_prompt
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let result = sqlx::query(
+        "UPDATE projects SET name = ?, path = ?, aliases = ?, writable = ?, description = ?, \
+         enabled = ?, system_prompt = ? WHERE id = ?",
+    )
+    .bind(name)
+    .bind(&resolved)
+    .bind(aliases)
+    .bind(write.writable as i64)
+    .bind(&write.description)
+    .bind(write.enabled as i64)
+    .bind(prompt)
+    .bind(id)
+    .execute(pool)
+    .await
+    .map_err(|e| map_write_err(e, name))?;
+    if result.rows_affected() == 0 {
+        return Err(not_found_id(id));
+    }
+    Ok(())
+}
+
+pub async fn remove_by_id(pool: &SqlitePool, id: i64) -> Result<(), ProjectError> {
+    let result = sqlx::query("DELETE FROM projects WHERE id = ?")
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| ProjectError(e.to_string()))?;
+    if result.rows_affected() == 0 {
+        return Err(not_found_id(id));
+    }
+    Ok(())
+}
+
+fn map_write_err(err: sqlx::Error, name: &str) -> ProjectError {
+    if is_unique_violation(&err) {
+        ProjectError(format!("已經有一個專案叫 {name:?} 了。"))
+    } else {
+        ProjectError(err.to_string())
+    }
 }
 
 pub async fn listing(pool: &SqlitePool) -> Result<String, ProjectError> {
@@ -289,5 +445,133 @@ mod tests {
         let (_dir, pool) = setup().await;
         let msg = listing(&pool).await.unwrap();
         assert_eq!(msg, "還沒有註冊任何專案。");
+    }
+
+    #[tokio::test]
+    async fn list_all_含停用列與aliases_enabled_system_prompt() {
+        let (dir, pool) = setup().await;
+        let crm = dir.join("crm");
+        let old = dir.join("old");
+        std::fs::create_dir_all(&crm).unwrap();
+        std::fs::create_dir_all(&old).unwrap();
+        add(&pool, "crm", crm.to_str().unwrap(), false, "客戶")
+            .await
+            .unwrap();
+        add(&pool, "old", old.to_str().unwrap(), false, "")
+            .await
+            .unwrap();
+        sqlx::query(
+            "UPDATE projects SET enabled = 0, aliases = ?, system_prompt = ? WHERE name = 'old'",
+        )
+        .bind(r#"["legacy"]"#)
+        .bind("舊專案提示")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let rows = list_all(&pool).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        let crm_row = rows.iter().find(|r| r.name == "crm").unwrap();
+        assert!(crm_row.enabled);
+        assert_eq!(crm_row.description, "客戶");
+        assert!(crm_row.aliases.is_empty());
+        assert_eq!(crm_row.system_prompt, None);
+        let old_row = rows.iter().find(|r| r.name == "old").unwrap();
+        assert!(!old_row.enabled);
+        assert_eq!(old_row.aliases, vec!["legacy".to_string()]);
+        assert_eq!(old_row.system_prompt.as_deref(), Some("舊專案提示"));
+    }
+
+    #[tokio::test]
+    async fn update_可改name_path_writable_enabled_且拒絕壞path與重複name() {
+        let (dir, pool) = setup().await;
+        let a = dir.join("a");
+        let b = dir.join("b");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        add(&pool, "crm", a.to_str().unwrap(), false, "")
+            .await
+            .unwrap();
+        add(&pool, "other", b.to_str().unwrap(), false, "")
+            .await
+            .unwrap();
+        let id = list_all(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.name == "crm")
+            .unwrap()
+            .id;
+        let new_path = b.to_str().unwrap();
+        update(
+            &pool,
+            id,
+            &ProjectWrite {
+                name: "crm-tool".into(),
+                path: new_path.into(),
+                writable: true,
+                enabled: false,
+                description: "改過".into(),
+                aliases: vec!["crm".into()],
+                system_prompt: Some("hi".into()),
+            },
+        )
+        .await
+        .unwrap();
+        let row = list_all(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == id)
+            .unwrap();
+        assert_eq!(row.name, "crm-tool");
+        assert!(row.writable);
+        assert!(!row.enabled);
+        assert_eq!(row.description, "改過");
+        assert_eq!(row.aliases, vec!["crm".to_string()]);
+        assert_eq!(row.system_prompt.as_deref(), Some("hi"));
+        assert_eq!(row.path, resolve_path(new_path).unwrap());
+
+        let missing_err = update(
+            &pool,
+            id,
+            &ProjectWrite {
+                name: "crm-tool".into(),
+                path: "/definitely/does/not/exist".into(),
+                writable: true,
+                enabled: false,
+                description: "改過".into(),
+                aliases: vec!["crm".into()],
+                system_prompt: Some("hi".into()),
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(missing_err.0.contains("不是一個存在的目錄"));
+        let unchanged = list_all(&pool)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|r| r.id == id)
+            .unwrap();
+        assert_eq!(unchanged.name, "crm-tool");
+        assert!(unchanged.writable);
+
+        let dup = update(
+            &pool,
+            id,
+            &ProjectWrite {
+                name: "other".into(),
+                path: new_path.into(),
+                writable: true,
+                enabled: false,
+                description: String::new(),
+                aliases: vec![],
+                system_prompt: None,
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(dup.0.contains("已經有一個專案叫"));
     }
 }

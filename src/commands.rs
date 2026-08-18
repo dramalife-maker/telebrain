@@ -1,7 +1,7 @@
 //! 聊天軟體上的指令。
 //!
 //! 對應 Python 版 `commands.py`。`/` 開頭由這裡確定性解析，不進大腦。
-//! writable 只能經由此路徑切換。
+//! writable 由人手路徑（slash `/project writable` 或桌面專案工具）切換；MCP 不能寫。
 
 use crate::projects;
 use sqlx::sqlite::SqlitePool;
