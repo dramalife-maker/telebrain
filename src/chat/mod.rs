@@ -85,6 +85,15 @@ pub trait ChatAdapter: Send + Sync {
         format: MessageFormat,
     ) -> Result<(), ChatError>;
 
+    /// 送一個本機檔案（Telegram document），回傳 message_id。
+    async fn send_file(
+        &self,
+        conversation_id: &str,
+        path: &str,
+        thread_id: Option<&str>,
+        caption: Option<&str>,
+    ) -> Result<String, ChatError>;
+
     /// 開一個新的 thread/topic，回傳之後定址用的 id。
     async fn open_thread(&self, conversation_id: &str, title: &str) -> Result<String, ChatError>;
 

@@ -15,11 +15,11 @@ endpoint）、`src/brain.rs`（`take_reply` 先問 relay 再退回串流文字�
 
 ### Requirement: send_message is the only path for an agent reply to reach Telegram
 
-The system SHALL expose an MCP tool `send_message(chat_id, thread_id, text, format)`. Text an agent emits as ordinary streamed output SHALL NOT be treated as a reply to the user. A reply SHALL only be delivered to Telegram when the agent calls `send_message`.
+The system SHALL expose MCP tools `send_message(chat_id, thread_id, text, format)` and `send_file(chat_id, thread_id, path, caption)`. Text an agent emits as ordinary streamed output SHALL NOT be treated as a reply to the user. A text reply SHALL only be delivered to Telegram when the agent calls `send_message`. A file SHALL only be delivered when the agent calls `send_file`. Calling `send_file` without `send_message` SHALL still count as a produced reply (no empty-reply fallback text).
 
 #### Scenario: Streamed text alone produces no reply
 
-- **WHEN** an agent session emits text chunks during a turn and never calls `send_message`
+- **WHEN** an agent session emits text chunks during a turn and never calls `send_message` or `send_file`
 - **THEN** no reply derived from those text chunks is sent to Telegram
 
 #### Scenario: Calling send_message delivers the reply
@@ -27,32 +27,25 @@ The system SHALL expose an MCP tool `send_message(chat_id, thread_id, text, form
 - **WHEN** an agent calls `send_message` with `chat_id`, `thread_id`, and `text`
 - **THEN** the system delivers `text` to that chat/thread on Telegram
 
+#### Scenario: Calling send_file delivers a document
+
+- **WHEN** an agent calls `send_file` with `chat_id`, `thread_id`, and a path under a registered enabled project
+- **THEN** the system delivers that file to that chat/thread as a Telegram document
+
 
 <!-- @trace
-source: thread-scoped-reply-channel
-updated: 2026-08-05
+source: mcp-send-file
+updated: 2026-08-18
 code:
-  - src/telebrain/brain.py
-  - src/telebrain/commands.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/sessions.py
-  - README.md
-  - src/telebrain/chat/base.py
-  - src/telebrain/executor.py
-  - src/telebrain/mcp/server.py
-  - uv.lock
-  - src/telebrain/mcp/relay.py
-  - src/telebrain/__main__.py
-  - src/telebrain/chat/telegram.py
-tests:
-  - tests/test_executor.py
-  - tests/test_sessions.py
-  - tests/test_mcp_tools.py
-  - tests/test_reply_relay.py
-  - tests/test_brain.py
-  - tests/test_telegram.py
-  - tests/test_chat_adapter.py
-  - tests/test_commands.py
+  - src/scheduler.rs
+  - src/projects.rs
+  - src/chat/telegram.rs
+  - src/mcp/relay.rs
+  - src/mcp/server.rs
+  - src/brain.rs
+  - src/mcp/tools.rs
+  - src/chat/mod.rs
+  - src/db/userdata.rs
 -->
 
 ---
@@ -150,7 +143,7 @@ tests:
 ---
 ### Requirement: send_message relays through the owning process rather than calling Telegram directly
 
-`send_message` SHALL be registered on the existing `telebrain-mcp` server; the system SHALL NOT run a second, Telegram-specific MCP server. A `send_message` call SHALL store `(text, format)` in memory on the `telebrain-mcp` process, keyed by `(chat_id, thread_id)`, without persisting it to a database. The process that owns the session for that `(chat_id, thread_id)` SHALL retrieve and remove that entry after its turn completes, via an internal HTTP route on the same server, protected by the same bearer-token authentication as the existing MCP tool calls.
+`send_message` and `send_file` SHALL be registered on the existing `telebrain-mcp` server; the system SHALL NOT run a second, Telegram-specific MCP server. A `send_message` call SHALL store `(text, format)` in memory on the `telebrain-mcp` process, keyed by `(chat_id, thread_id)`, without persisting it to a database. A `send_file` call SHALL append `(path, caption)` to that same keyed entry's file list. The process that owns the session for that `(chat_id, thread_id)` SHALL retrieve and remove that entry after its turn completes, via an internal HTTP route on the same server, protected by the same bearer-token authentication as the existing MCP tool calls. The JSON payload SHALL include `text`, `format`, and `files`.
 
 #### Scenario: Owning process retrieves and consumes the relayed reply
 
@@ -164,110 +157,125 @@ tests:
 - **WHEN** the owning process queries the internal relay route for a `(chat_id, thread_id)` with no stored entry
 - **THEN** the response signals "no pending reply", distinct from a reply whose text is an empty string
 
+#### Scenario: send_file is retrieved with send_message on the same key
+
+- **WHEN** an agent calls `send_file` then `send_message` for the same `(chat_id, thread_id)`
+- **AND** the owning process queries the relay route
+- **THEN** the payload contains the message text and the file list
+- **AND** the entry is removed
+
 
 <!-- @trace
-source: thread-scoped-reply-channel
-updated: 2026-08-05
+source: mcp-send-file
+updated: 2026-08-18
 code:
-  - src/telebrain/brain.py
-  - src/telebrain/commands.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/sessions.py
-  - README.md
-  - src/telebrain/chat/base.py
-  - src/telebrain/executor.py
-  - src/telebrain/mcp/server.py
-  - uv.lock
-  - src/telebrain/mcp/relay.py
-  - src/telebrain/__main__.py
-  - src/telebrain/chat/telegram.py
-tests:
-  - tests/test_executor.py
-  - tests/test_sessions.py
-  - tests/test_mcp_tools.py
-  - tests/test_reply_relay.py
-  - tests/test_brain.py
-  - tests/test_telegram.py
-  - tests/test_chat_adapter.py
-  - tests/test_commands.py
+  - src/scheduler.rs
+  - src/projects.rs
+  - src/chat/telegram.rs
+  - src/mcp/relay.rs
+  - src/mcp/server.rs
+  - src/brain.rs
+  - src/mcp/tools.rs
+  - src/chat/mod.rs
+  - src/db/userdata.rs
 -->
 
 ---
 ### Requirement: send_message does not re-validate the chat allowlist
 
-`send_message` SHALL NOT check `chat_id` against `config.chat.allowed`. The system SHALL rely on the existing allowlist check performed when a message or slash command is first received, since any session capable of eventually delivering a `send_message` result already originated from an allowed chat.
+`send_message` and `send_file` SHALL NOT check `chat_id` against `config.chat.allowed`. The system SHALL rely on the existing allowlist check performed when a message or slash command is first received, since any session capable of eventually delivering a `send_message` or `send_file` result already originated from an allowed chat.
 
 #### Scenario: No second allowlist check on send_message
 
 - **WHEN** `send_message` is called with a `chat_id` that belongs to an active, allowed session
-- **THEN** the system does not perform an additional allowlist lookup before storing the relay entry
+- **THEN** the tool call is not rejected for allowlist reasons
+
+#### Scenario: No second allowlist check on send_file
+
+- **WHEN** `send_file` is called with a `chat_id` that belongs to an active, allowed session
+- **THEN** the tool call is not rejected for allowlist reasons
 
 
 <!-- @trace
-source: thread-scoped-reply-channel
-updated: 2026-08-05
+source: mcp-send-file
+updated: 2026-08-18
 code:
-  - src/telebrain/brain.py
-  - src/telebrain/commands.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/sessions.py
-  - README.md
-  - src/telebrain/chat/base.py
-  - src/telebrain/executor.py
-  - src/telebrain/mcp/server.py
-  - uv.lock
-  - src/telebrain/mcp/relay.py
-  - src/telebrain/__main__.py
-  - src/telebrain/chat/telegram.py
-tests:
-  - tests/test_executor.py
-  - tests/test_sessions.py
-  - tests/test_mcp_tools.py
-  - tests/test_reply_relay.py
-  - tests/test_brain.py
-  - tests/test_telegram.py
-  - tests/test_chat_adapter.py
-  - tests/test_commands.py
+  - src/scheduler.rs
+  - src/projects.rs
+  - src/chat/telegram.rs
+  - src/mcp/relay.rs
+  - src/mcp/server.rs
+  - src/brain.rs
+  - src/mcp/tools.rs
+  - src/chat/mod.rs
+  - src/db/userdata.rs
 -->
 
 ---
 ### Requirement: A finished turn without a send_message call still produces a reply
 
-When a session's turn ends (successfully, on timeout, or on error) and no `send_message` call was relayed for it, the system SHALL still send a reply to the user: for a task topic, the existing completion report (including status and audit information) SHALL be sent with a fallback body indicating no reply was received from the agent; for a general conversation turn, a fixed fallback message SHALL be sent.
+When a session's turn ends (successfully, on timeout, or on error) and no `send_message` and no `send_file` call was relayed for it, the system SHALL still send a reply to the user: for a task topic, the existing completion report (including status and audit information) SHALL be sent with a fallback body indicating no reply was received from the agent; for a general conversation turn, a fixed fallback message SHALL be sent. When only `send_file` was relayed, the system SHALL NOT use that empty-reply fallback body.
 
 #### Scenario: Task topic falls back to the completion report
 
-- **WHEN** an Executor-run task finishes and no `send_message` call was relayed during that run
+- **WHEN** an Executor-run task finishes and no `send_message` call and no `send_file` call was relayed during that run
 - **THEN** the system sends a completion report containing status and audit information, with a fallback body noting the agent produced no reply
 
 #### Scenario: General conversation falls back to a fixed message
 
-- **WHEN** a general-conversation turn finishes and no `send_message` call was relayed during that turn
+- **WHEN** a general-conversation turn finishes and no `send_message` call and no `send_file` call was relayed during that turn
 - **THEN** the system sends a fixed fallback reply to the user
 
+#### Scenario: File-only turn skips empty-reply fallback
+
+- **WHEN** a general-conversation turn finishes with relayed files and empty text
+- **THEN** the user receives the documents
+- **AND** the system does not send the fixed empty-reply fallback as the only content
+
+
 <!-- @trace
-source: thread-scoped-reply-channel
-updated: 2026-08-05
+source: mcp-send-file
+updated: 2026-08-18
 code:
-  - src/telebrain/brain.py
-  - src/telebrain/commands.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/sessions.py
-  - README.md
-  - src/telebrain/chat/base.py
-  - src/telebrain/executor.py
-  - src/telebrain/mcp/server.py
-  - uv.lock
-  - src/telebrain/mcp/relay.py
-  - src/telebrain/__main__.py
-  - src/telebrain/chat/telegram.py
-tests:
-  - tests/test_executor.py
-  - tests/test_sessions.py
-  - tests/test_mcp_tools.py
-  - tests/test_reply_relay.py
-  - tests/test_brain.py
-  - tests/test_telegram.py
-  - tests/test_chat_adapter.py
-  - tests/test_commands.py
+  - src/scheduler.rs
+  - src/projects.rs
+  - src/chat/telegram.rs
+  - src/mcp/relay.rs
+  - src/mcp/server.rs
+  - src/brain.rs
+  - src/mcp/tools.rs
+  - src/chat/mod.rs
+  - src/db/userdata.rs
+-->
+
+---
+### Requirement: send_file accepts only files inside registered projects
+
+`send_file` SHALL require a non-empty `path` that canonicalizes to an existing regular file whose resolved path is under an enabled row in `projects`. Paths outside every enabled project, missing files, directories, and files larger than 50 MiB SHALL fail the tool call without enqueueing a relay entry. Caption is optional; when longer than 1024 characters the system SHALL truncate it. Delivery SHALL use Telegram `sendDocument`.
+
+#### Scenario: File inside a project is queued
+
+- **GIVEN** enabled project `demo` with path `D:\work\demo` and file `D:\work\demo\out.pdf` exists and is at most 50 MiB
+- **WHEN** `send_file` is called with that path
+- **THEN** the relay for that chat/thread includes that file
+
+#### Scenario: Path outside projects is rejected
+
+- **WHEN** `send_file` is called with a path that is not under any enabled project
+- **THEN** the tool returns an error
+- **AND** no relay file entry is stored
+
+<!-- @trace
+source: mcp-send-file
+updated: 2026-08-18
+code:
+  - src/scheduler.rs
+  - src/projects.rs
+  - src/chat/telegram.rs
+  - src/mcp/relay.rs
+  - src/mcp/server.rs
+  - src/brain.rs
+  - src/mcp/tools.rs
+  - src/chat/mod.rs
+  - src/db/userdata.rs
 -->

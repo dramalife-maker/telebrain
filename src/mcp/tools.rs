@@ -16,19 +16,19 @@ use crate::db::userdata::{
     MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError, ScheduleUpdate,
     UserDataStore,
 };
-use crate::projects::resolve_path;
+use crate::projects::{resolve_path, validate_send_file_path};
 use crate::scheduler::Scheduler;
 use crate::schedules::{BadSchedule, next_after};
 use crate::sessions::SessionRegistry;
 
-use super::relay::{ALLOWED_FORMATS, ReplyRelay};
+use super::relay::{ALLOWED_FORMATS, MAX_SEND_FILE_CAPTION_CHARS, ReplyRelay};
 
 pub const MCP_SERVER_NAME: &str = "telebrain";
 
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 17] = [
+pub const TOOL_NAMES: [&str; 18] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_complete",
@@ -42,6 +42,7 @@ pub const TOOL_NAMES: [&str; 17] = [
     "project_list",
     "project_propose",
     "send_message",
+    "send_file",
     "memory_add",
     "memory_list",
     "memory_update",
@@ -84,6 +85,20 @@ pub struct SendMessageRequest {
     /// 'plain'（預設）、'markdown' 或 'html'。每輪都要重新指定。
     #[serde(default)]
     pub format: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct SendFileRequest {
+    /// 目標 chat；原樣帶入使用者訊息前綴裡的 chat_id。
+    pub chat_id: String,
+    /// 本機檔案的絕對路徑；必須在已啟用專案目錄內。
+    pub path: String,
+    /// 目標 topic；一般對話省略或傳 null。
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    /// 可選；Telegram document caption，超過 1024 字元會截斷。
+    #[serde(default)]
+    pub caption: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -280,6 +295,36 @@ impl Tools {
         self.relay
             .put(chat_id, req.thread_id.as_deref(), &req.text, format);
         "已排入回覆。".to_string()
+    }
+
+    /// 排入一個 Telegram document；與 send_message 共用 relay key。
+    #[tool(
+        description = "送出本機檔案給使用者（Telegram document）。路徑必須在已註冊且啟用的專案內。"
+    )]
+    async fn send_file(&self, Parameters(req): Parameters<SendFileRequest>) -> String {
+        let chat_id = req.chat_id.trim();
+        if chat_id.is_empty() {
+            return "錯誤：chat_id 不能是空的。".to_string();
+        }
+        let path = req.path.trim();
+        if path.is_empty() {
+            return "錯誤：path 不能是空的。".to_string();
+        }
+        let resolved = match validate_send_file_path(self.store.pool(), path).await {
+            Ok(p) => p,
+            Err(err) => return format!("錯誤：{err}"),
+        };
+        let caption = req
+            .caption
+            .as_deref()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(MAX_SEND_FILE_CAPTION_CHARS)
+            .collect::<String>();
+        self.relay
+            .append_file(chat_id, req.thread_id.as_deref(), &resolved, &caption);
+        "已排入檔案。".to_string()
     }
 
     #[tool(
@@ -1080,6 +1125,15 @@ mod tests {
             ) -> Result<(), ChatError> {
                 Ok(())
             }
+            async fn send_file(
+                &self,
+                _: &str,
+                _: &str,
+                _: Option<&str>,
+                _: Option<&str>,
+            ) -> Result<String, ChatError> {
+                Ok("2".into())
+            }
             async fn open_thread(&self, _: &str, _: &str) -> Result<String, ChatError> {
                 Ok("t".into())
             }
@@ -1383,6 +1437,137 @@ mod tests {
             }))
             .await;
         assert!(reply.contains("錯誤"));
+    }
+
+    async fn tools_with_project(dir: &std::path::Path) -> (Tools, std::path::PathBuf) {
+        let proj = dir.join("demo");
+        std::fs::create_dir_all(&proj).unwrap();
+        let file = proj.join("out.pdf");
+        std::fs::write(&file, b"%PDF-1").unwrap();
+        let store = Store::connect(dir.join("t.db")).await.unwrap();
+        sqlx::query(
+            "INSERT INTO projects (name, path, writable, description, enabled) VALUES ('demo', ?, 1, '', 1)",
+        )
+        .bind(proj.to_string_lossy().to_string())
+        .execute(store.pool())
+        .await
+        .unwrap();
+        let t = Tools::new(
+            Arc::new(UserDataStore::new(store.pool().clone())),
+            vec!["claude-code".to_string()],
+            "Asia/Taipei".to_string(),
+            Arc::new(ReplyRelay::new()),
+            None,
+            -100,
+            None,
+            None,
+        );
+        (t, file)
+    }
+
+    #[tokio::test]
+    async fn send_file_專案內檔進_relay_且_send_message_保留_files() {
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-send-file-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (t, file) = tools_with_project(&dir).await;
+        let path = file.to_string_lossy().to_string();
+        let ok = t
+            .send_file(Parameters(SendFileRequest {
+                chat_id: "c1".into(),
+                path: path.clone(),
+                thread_id: None,
+                caption: Some("圖表".into()),
+            }))
+            .await;
+        assert_eq!(ok, "已排入檔案。");
+        let msg = t
+            .send_message(Parameters(SendMessageRequest {
+                chat_id: "c1".into(),
+                text: "請收".into(),
+                thread_id: None,
+                format: None,
+            }))
+            .await;
+        assert_eq!(msg, "已排入回覆。");
+        let popped = t.relay.pop("c1", None).unwrap();
+        assert_eq!(popped.text, "請收");
+        assert_eq!(popped.files.len(), 1);
+        assert!(popped.files[0].path.replace('\\', "/").ends_with("out.pdf"));
+        assert_eq!(popped.files[0].caption, "圖表");
+    }
+
+    #[tokio::test]
+    async fn send_file_專案外缺檔目錄過大_不進_relay() {
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-send-file-bad-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (t, file) = tools_with_project(&dir).await;
+        let outside = dir.join("outside.txt");
+        std::fs::write(&outside, b"x").unwrap();
+        let big = dir.join("demo").join("big.bin");
+        std::fs::write(&big, vec![0u8; (crate::mcp::relay::MAX_SEND_FILE_BYTES + 1) as usize])
+            .unwrap();
+
+        let bad_outside = t
+            .send_file(Parameters(SendFileRequest {
+                chat_id: "c1".into(),
+                path: outside.to_string_lossy().to_string(),
+                thread_id: None,
+                caption: None,
+            }))
+            .await;
+        assert!(bad_outside.contains("錯誤"), "{bad_outside}");
+        assert!(bad_outside.contains("專案"), "{bad_outside}");
+
+        let bad_missing = t
+            .send_file(Parameters(SendFileRequest {
+                chat_id: "c1".into(),
+                path: dir.join("demo").join("nope.pdf").to_string_lossy().to_string(),
+                thread_id: None,
+                caption: None,
+            }))
+            .await;
+        assert!(bad_missing.contains("錯誤"), "{bad_missing}");
+
+        let bad_dir = t
+            .send_file(Parameters(SendFileRequest {
+                chat_id: "c1".into(),
+                path: dir.join("demo").to_string_lossy().to_string(),
+                thread_id: None,
+                caption: None,
+            }))
+            .await;
+        assert!(bad_dir.contains("錯誤"), "{bad_dir}");
+        assert!(bad_dir.contains("目錄"), "{bad_dir}");
+
+        let bad_big = t
+            .send_file(Parameters(SendFileRequest {
+                chat_id: "c1".into(),
+                path: big.to_string_lossy().to_string(),
+                thread_id: None,
+                caption: None,
+            }))
+            .await;
+        assert!(bad_big.contains("錯誤"), "{bad_big}");
+        assert!(bad_big.contains("50"), "{bad_big}");
+
+        let ok = t
+            .send_file(Parameters(SendFileRequest {
+                chat_id: "c1".into(),
+                path: file.to_string_lossy().to_string(),
+                thread_id: None,
+                caption: None,
+            }))
+            .await;
+        assert_eq!(ok, "已排入檔案。");
+        assert!(t.relay.pop("c1", None).is_some());
+    }
+
+    #[test]
+    fn permission_titles_涵蓋_send_file() {
+        let titles = permission_titles("telebrain", "send_file");
+        assert!(titles.contains(&"mcp__telebrain__send_file".to_string()));
     }
 
     #[tokio::test]

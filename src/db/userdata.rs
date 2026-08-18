@@ -143,6 +143,10 @@ impl UserDataStore {
         Self { pool }
     }
 
+    pub fn pool(&self) -> &SqlitePool {
+        &self.pool
+    }
+
     // ---- todos ----
 
     pub async fn add_todo(&self, content: &str, due_at: Option<&str>) -> sqlx::Result<i64> {

@@ -113,7 +113,14 @@ async fn relay_handler(
     };
     let thread_id = normalize_thread_id(params.thread_id.as_deref());
     match state.relay.pop(&chat_id, thread_id.as_deref()) {
-        Some(reply) => Json(json!({"text": reply.text, "format": reply.format})).into_response(),
+        Some(reply) => {
+            let files: Vec<_> = reply
+                .files
+                .iter()
+                .map(|f| json!({"path": f.path, "caption": f.caption}))
+                .collect();
+            Json(json!({"text": reply.text, "format": reply.format, "files": files})).into_response()
+        }
         None => (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "no_pending_reply"})),
@@ -125,6 +132,13 @@ async fn relay_handler(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode, header};
+    use tower::ServiceExt;
+
+    use crate::db::store::Store;
+    use crate::db::userdata::UserDataStore;
+    use crate::mcp::relay::ReplyRelay;
 
     #[test]
     fn constant_time_eq_長度不同一律不等() {
@@ -135,5 +149,50 @@ mod tests {
     fn constant_time_eq_內容相同才相等() {
         assert!(constant_time_eq(b"secret", b"secret"));
         assert!(!constant_time_eq(b"secret", b"wrongo"));
+    }
+
+    #[tokio::test]
+    async fn relay_pop_json_含_files() {
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-relay-json-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let relay = Arc::new(ReplyRelay::new());
+        relay.append_file("c1", None, "/proj/out.pdf", "附檔");
+        relay.put("c1", None, "說明", "plain");
+        let tools = Tools::new(
+            Arc::new(UserDataStore::new(
+                Store::connect(dir.join("t.db"))
+                    .await
+                    .unwrap()
+                    .pool()
+                    .clone(),
+            )),
+            vec![],
+            "Asia/Taipei".into(),
+            relay.clone(),
+            None,
+            -100,
+            None,
+            None,
+        );
+        let router = build_router(tools, relay, "tok");
+        let resp = router
+            .oneshot(
+                Request::builder()
+                    .uri("/internal/reply-relay?chat_id=c1")
+                    .header(header::AUTHORIZATION, "Bearer tok")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(json["text"], "說明");
+        assert_eq!(json["files"][0]["path"], "/proj/out.pdf");
+        assert_eq!(json["files"][0]["caption"], "附檔");
     }
 }

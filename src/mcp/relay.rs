@@ -9,11 +9,21 @@ use std::sync::Mutex;
 pub const ALLOWED_FORMATS: [&str; 3] = ["plain", "markdown", "html"];
 pub const MAX_RELAY_ENTRIES: usize = 256;
 pub const RELAY_PATH: &str = "/internal/reply-relay";
+pub const FILES_ONLY_REPLY: &str = "已傳送檔案";
+pub const MAX_SEND_FILE_BYTES: u64 = 50 * 1024 * 1024;
+pub const MAX_SEND_FILE_CAPTION_CHARS: usize = 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RelayedFile {
+    pub path: String,
+    pub caption: String,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelayedReply {
     pub text: String,
     pub format: String,
+    pub files: Vec<RelayedFile>,
 }
 
 /// 正規化 send_message / relay 用的 thread_id。
@@ -55,6 +65,11 @@ impl ReplyRelay {
     pub fn put(&self, chat_id: &str, thread_id: Option<&str>, text: &str, format: &str) {
         let key: RelayKey = (chat_id.to_string(), normalize_thread_id(thread_id));
         let mut entries = self.entries.lock().unwrap();
+        let files = entries
+            .iter()
+            .find(|(k, _)| k == &key)
+            .map(|(_, v)| v.files.clone())
+            .unwrap_or_default();
         entries.retain(|(k, _)| k != &key);
         if entries.len() >= self.max {
             entries.pop_front();
@@ -64,6 +79,38 @@ impl ReplyRelay {
             RelayedReply {
                 text: text.to_string(),
                 format: format.to_string(),
+                files,
+            },
+        ));
+    }
+
+    /// 在既有 entry 上 append 一個檔；尚無 entry 時建立空 text。
+    pub fn append_file(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        path: &str,
+        caption: &str,
+    ) {
+        let key: RelayKey = (chat_id.to_string(), normalize_thread_id(thread_id));
+        let file = RelayedFile {
+            path: path.to_string(),
+            caption: caption.to_string(),
+        };
+        let mut entries = self.entries.lock().unwrap();
+        if let Some(pos) = entries.iter().position(|(k, _)| k == &key) {
+            entries[pos].1.files.push(file);
+            return;
+        }
+        if entries.len() >= self.max {
+            entries.pop_front();
+        }
+        entries.push_back((
+            key,
+            RelayedReply {
+                text: String::new(),
+                format: "plain".to_string(),
+                files: vec![file],
             },
         ));
     }
@@ -130,14 +177,30 @@ pub async fn fetch_relayed_reply(
     }
     let resp = resp.error_for_status()?;
     #[derive(serde::Deserialize)]
+    struct PayloadFile {
+        path: String,
+        #[serde(default)]
+        caption: String,
+    }
+    #[derive(serde::Deserialize)]
     struct Payload {
         text: String,
         format: String,
+        #[serde(default)]
+        files: Vec<PayloadFile>,
     }
     let payload: Payload = resp.json().await?;
     Ok(Some(RelayedReply {
         text: payload.text,
         format: payload.format,
+        files: payload
+            .files
+            .into_iter()
+            .map(|f| RelayedFile {
+                path: f.path,
+                caption: f.caption,
+            })
+            .collect(),
     }))
 }
 
@@ -201,5 +264,29 @@ mod tests {
         assert!(relay.pop("c1", None).is_none());
         assert!(relay.pop("c2", None).is_some());
         assert!(relay.pop("c3", None).is_some());
+    }
+
+    #[test]
+    fn send_file_append_後_send_message_蓋寫_text_但保留_files() {
+        let relay = ReplyRelay::new();
+        relay.append_file("c1", None, "/proj/a.pdf", "圖表");
+        relay.put("c1", None, "說明", "markdown");
+        let reply = relay.pop("c1", None).unwrap();
+        assert_eq!(reply.text, "說明");
+        assert_eq!(reply.format, "markdown");
+        assert_eq!(reply.files.len(), 1);
+        assert_eq!(reply.files[0].path, "/proj/a.pdf");
+        assert_eq!(reply.files[0].caption, "圖表");
+    }
+
+    #[test]
+    fn 多個_send_file_都留在同一_key() {
+        let relay = ReplyRelay::new();
+        relay.append_file("c1", None, "/proj/a.pdf", "");
+        relay.append_file("c1", None, "/proj/b.pdf", "附檔");
+        let reply = relay.pop("c1", None).unwrap();
+        assert_eq!(reply.files.len(), 2);
+        assert_eq!(reply.files[0].path, "/proj/a.pdf");
+        assert_eq!(reply.files[1].path, "/proj/b.pdf");
     }
 }

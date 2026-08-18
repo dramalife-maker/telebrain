@@ -257,7 +257,7 @@ impl Scheduler {
         .await
         .ok()
         .flatten()
-        .filter(|r| !r.text.trim().is_empty());
+        .filter(|r| !r.text.trim().is_empty() || !r.files.is_empty());
 
         if finished.stop_reason != "end_turn" {
             self.report_plain(
@@ -285,33 +285,49 @@ impl Scheduler {
             "html" => MessageFormat::Html,
             _ => MessageFormat::Plain,
         };
-        let text = fit(&relayed.text, self.chat.max_message_length());
-        tracing::info!(
-            id = row.id,
-            fmt = %relayed.format,
-            chars = text.chars().count(),
-            "排程輸出送出"
-        );
-        match self
-            .chat
-            .send(
-                &row.chat_id,
-                &text,
-                row.message_thread_id.as_deref(),
-                None,
-                format,
-            )
-            .await
-        {
-            Ok(_) => {}
-            Err(err) => {
-                tracing::warn!(id = row.id, fmt = %relayed.format, ?err, "排程輸出送出失敗，降級 Plain 重送");
-                self.report_plain(
-                    row,
-                    &format!("格式 {} 被 Telegram 拒絕，以純文字重送", relayed.format),
-                    &relayed.text,
+        if !relayed.text.trim().is_empty() {
+            let text = fit(&relayed.text, self.chat.max_message_length());
+            tracing::info!(
+                id = row.id,
+                fmt = %relayed.format,
+                chars = text.chars().count(),
+                "排程輸出送出"
+            );
+            match self
+                .chat
+                .send(
+                    &row.chat_id,
+                    &text,
+                    row.message_thread_id.as_deref(),
+                    None,
+                    format,
                 )
-                .await;
+                .await
+            {
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!(id = row.id, fmt = %relayed.format, ?err, "排程輸出送出失敗，降級 Plain 重送");
+                    self.report_plain(
+                        row,
+                        &format!("格式 {} 被 Telegram 拒絕，以純文字重送", relayed.format),
+                        &relayed.text,
+                    )
+                    .await;
+                }
+            }
+        }
+        for file in &relayed.files {
+            if let Err(err) = self
+                .chat
+                .send_file(
+                    &row.chat_id,
+                    &file.path,
+                    row.message_thread_id.as_deref(),
+                    Some(file.caption.as_str()).filter(|s| !s.is_empty()),
+                )
+                .await
+            {
+                tracing::warn!(id = row.id, path = %file.path, ?err, "排程送檔失敗");
             }
         }
     }
@@ -383,7 +399,8 @@ fn schedule_prompt(row: &ScheduleRow, mcp_name: &str) -> String {
     };
     format!(
         "這是排程自動觸發，沒有人在線上：不要提問、不要要求確認，問了不會有人回答。\n\
-         最終產出必須呼叫 {mcp_name} 的 send_message，帶 chat_id={}{thread}，並指定 format。\n\
+         最終產出必須呼叫 {mcp_name} 的 send_message 或 send_file，帶 chat_id={}{thread}；\
+文字用 send_message 並指定 format，檔案用 send_file（路徑須在專案內）。\n\
          只把成品放進 send_message：過程說明不要送，也不要用 ```html 或 ```markdown 之類的\n\
          code fence 包住內容——format 參數已經表明格式了。\n\
          權限詢問一律視為拒絕，不要等人回答。\n\n\
@@ -471,6 +488,7 @@ mod tests {
         reply: String,
         boom: bool,
         sink: Arc<dyn EventSink>,
+        relay_on_prompt: Option<(Arc<crate::mcp::relay::ReplyRelay>, String, String)>,
     }
     #[async_trait]
     impl AgentSession for FakeSession {
@@ -482,6 +500,9 @@ mod tests {
                 return Err(crate::agents::base::AgentError::Other(anyhow::anyhow!(
                     "agent exploded"
                 )));
+            }
+            if let Some((relay, chat_id, path)) = &self.relay_on_prompt {
+                relay.append_file(chat_id, None, path, "");
             }
             self.sink
                 .on_event(AgentEvent::TextChunk {
@@ -506,6 +527,7 @@ mod tests {
         boom: bool,
         reply: String,
         opens: std::sync::Mutex<Vec<OpenSessionOptions>>,
+        relay_on_prompt: Option<(Arc<crate::mcp::relay::ReplyRelay>, String, String)>,
     }
     impl FakeBackend {
         fn new(reply: &str) -> Self {
@@ -514,6 +536,7 @@ mod tests {
                 boom: false,
                 reply: reply.to_string(),
                 opens: std::sync::Mutex::new(Vec::new()),
+                relay_on_prompt: None,
             }
         }
     }
@@ -530,6 +553,7 @@ mod tests {
                 reply: self.reply.clone(),
                 boom: self.boom,
                 sink,
+                relay_on_prompt: self.relay_on_prompt.clone(),
             };
             self.opens.lock().unwrap().push(opts);
             Ok(Box::new(session))
@@ -547,6 +571,7 @@ mod tests {
     struct FakeChat {
         sent: std::sync::Mutex<Vec<(String, String, Option<String>)>>,
         formats: std::sync::Mutex<Vec<MessageFormat>>,
+        files: std::sync::Mutex<Vec<(String, String, Option<String>)>>,
         reject_non_plain: bool,
     }
     impl FakeChat {
@@ -554,6 +579,7 @@ mod tests {
             Self {
                 sent: std::sync::Mutex::new(Vec::new()),
                 formats: std::sync::Mutex::new(Vec::new()),
+                files: std::sync::Mutex::new(Vec::new()),
                 reject_non_plain: false,
             }
         }
@@ -573,6 +599,9 @@ mod tests {
         }
         fn formats(&self) -> Vec<MessageFormat> {
             self.formats.lock().unwrap().clone()
+        }
+        fn sent_files(&self) -> Vec<(String, String, Option<String>)> {
+            self.files.lock().unwrap().clone()
         }
     }
     #[async_trait]
@@ -621,6 +650,21 @@ mod tests {
             _format: MessageFormat,
         ) -> Result<(), crate::chat::ChatError> {
             Ok(())
+        }
+        async fn send_file(
+            &self,
+            conversation_id: &str,
+            path: &str,
+            thread_id: Option<&str>,
+            caption: Option<&str>,
+        ) -> Result<String, crate::chat::ChatError> {
+            let _ = caption;
+            self.files.lock().unwrap().push((
+                conversation_id.to_string(),
+                path.to_string(),
+                thread_id.map(str::to_string),
+            ));
+            Ok("2".to_string())
         }
         async fn open_thread(
             &self,
@@ -715,7 +759,9 @@ mod tests {
         chat: Arc<dyn ChatAdapter>,
         backend: Arc<FakeBackend>,
         self_repo: std::path::PathBuf,
+        mcp: Option<McpServerRef>,
     ) -> Scheduler {
+        let mcp = mcp.unwrap_or_else(mcp_ref);
         let mut backends: HashMap<String, Arc<dyn AgentBackend>> = HashMap::new();
         backends.insert("claude-code".to_string(), backend);
         let mut agents = HashMap::new();
@@ -739,11 +785,43 @@ mod tests {
                 max_lateness_minutes: 30,
                 timezone: "Asia/Taipei".into(),
             },
-            mcp: mcp_ref(),
+            mcp,
             backends,
             agents,
             self_repo,
         })
+    }
+
+    async fn spawn_scheduler_mcp(
+        relay: Arc<crate::mcp::relay::ReplyRelay>,
+        store: &Store,
+    ) -> McpServerRef {
+        use crate::db::userdata::UserDataStore;
+        use crate::mcp::server::{build_router, serve_on};
+        use crate::mcp::tools::Tools;
+
+        let tools = Tools::new(
+            Arc::new(UserDataStore::new(store.pool().clone())),
+            vec!["claude-code".into()],
+            "Asia/Taipei".into(),
+            relay.clone(),
+            None,
+            -100,
+            None,
+            None,
+        );
+        let router = build_router(tools, relay, "test-token");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = serve_on(listener, router).await;
+        });
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        McpServerRef {
+            name: "telebrain".into(),
+            url: format!("http://{addr}/mcp"),
+            token: "test-token".into(),
+        }
     }
 
     #[tokio::test]
@@ -798,7 +876,7 @@ mod tests {
 
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("agent 輸出"));
-        let s = scheduler(store, chat.clone(), backend, dir);
+        let s = scheduler(store, chat.clone(), backend, dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
 
         let texts = chat.texts();
@@ -827,7 +905,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store, chat.clone(), backend.clone(), dir);
+        let s = scheduler(store, chat.clone(), backend.clone(), dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
 
         assert_eq!(
@@ -861,7 +939,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store.clone(), chat.clone(), backend.clone(), dir);
+        let s = scheduler(store.clone(), chat.clone(), backend.clone(), dir, None);
 
         let msg = s.execute_now(sid).await.unwrap();
         assert!(
@@ -896,7 +974,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("agent 輸出"));
-        let s = scheduler(store.clone(), chat.clone(), backend.clone(), dir);
+        let s = scheduler(store.clone(), chat.clone(), backend.clone(), dir, None);
 
         let msg = s.execute_now(sid).await.unwrap();
         assert!(msg.contains("已執行"), "{msg}");
@@ -928,7 +1006,7 @@ mod tests {
         store.cancel_schedule(done_id).await.unwrap();
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store, chat.clone(), backend, dir);
+        let s = scheduler(store, chat.clone(), backend, dir, None);
 
         let err = s.execute_now(99999).await.unwrap_err();
         assert!(err.contains("找不到"), "{err}");
@@ -957,7 +1035,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store.clone(), chat, backend, dir);
+        let s = scheduler(store.clone(), chat, backend, dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
 
         let row = store.due_schedules("2099-01-01 00:00:00").await.unwrap();
@@ -985,7 +1063,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store, chat.clone(), backend, dir);
+        let s = scheduler(store, chat.clone(), backend, dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
         s.tick(at("2026-08-02 01:00")).await.unwrap();
         assert_eq!(chat.texts().len(), 1);
@@ -1011,7 +1089,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store, chat.clone(), backend, dir);
+        let s = scheduler(store, chat.clone(), backend, dir, None);
         s.tick(at("2026-08-02 00:59")).await.unwrap();
         assert!(chat.texts().is_empty());
     }
@@ -1036,7 +1114,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store, chat.clone(), backend, dir);
+        let s = scheduler(store, chat.clone(), backend, dir, None);
         s.tick(at("2026-08-02 09:00")).await.unwrap();
 
         let texts = chat.texts();
@@ -1068,7 +1146,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store, chat.clone(), backend, dir);
+        let s = scheduler(store, chat.clone(), backend, dir, None);
         s.tick(at("2026-08-02 01:20")).await.unwrap();
         assert!(chat.texts().iter().any(|t| t == "起床"));
     }
@@ -1093,7 +1171,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store.clone(), chat.clone(), backend, dir);
+        let s = scheduler(store.clone(), chat.clone(), backend, dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
 
         let status: String = sqlx::query_scalar("SELECT status FROM schedules WHERE id = ?")
@@ -1125,7 +1203,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store, chat.clone(), backend, dir);
+        let s = scheduler(store, chat.clone(), backend, dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
         s.tick(at("2026-08-02 01:01")).await.unwrap();
         assert_eq!(chat.texts().len(), 1);
@@ -1151,7 +1229,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("agent 輸出"));
-        let s = scheduler(store.clone(), chat.clone(), backend.clone(), dir);
+        let s = scheduler(store.clone(), chat.clone(), backend.clone(), dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
 
         let opens = backend.opens.lock().unwrap();
@@ -1187,7 +1265,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store, chat, backend.clone(), dir);
+        let s = scheduler(store, chat, backend.clone(), dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
 
         let opens = backend.opens.lock().unwrap();
@@ -1250,6 +1328,87 @@ mod tests {
         assert!(!text.contains("thread="));
     }
 
+    #[test]
+    fn schedule_prompt_提及_send_file() {
+        let row = ScheduleRow {
+            chat_id: "-100".into(),
+            ..dummy_row()
+        };
+        let text = schedule_prompt(&row, "telebrain");
+        assert!(text.contains("send_file"));
+    }
+
+    #[tokio::test]
+    async fn 只_relay_files_算成功並送檔() {
+        let (dir, store) = setup().await;
+        std::fs::create_dir_all(dir.join("web")).unwrap();
+        let proj_file = dir.join("web").join("out.pdf");
+        std::fs::write(&proj_file, b"%PDF").unwrap();
+        add_schedule(
+            &store,
+            "送檔",
+            "agent",
+            "產出報表",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
+        let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
+        let mcp = spawn_scheduler_mcp(relay.clone(), &store).await;
+        let path = proj_file.to_string_lossy().to_string();
+        let mut backend = FakeBackend::new("");
+        backend.relay_on_prompt = Some((relay, "-100".into(), path));
+        let backend = Arc::new(backend);
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(store, chat.clone(), backend, dir, Some(mcp));
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+
+        assert!(chat.texts().is_empty(), "file-only must not fail headline");
+        let files = chat.sent_files();
+        assert_eq!(files.len(), 1);
+        assert!(files[0].1.replace('\\', "/").ends_with("out.pdf"));
+    }
+
+    #[tokio::test]
+    async fn report_relayed_只有_files_也會送檔() {
+        let (dir, store) = setup().await;
+        add_schedule(
+            &store,
+            "送檔",
+            "agent",
+            "x",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
+        let row = one_row(&store).await;
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir, None);
+        let relayed = crate::mcp::relay::RelayedReply {
+            text: String::new(),
+            format: "plain".into(),
+            files: vec![crate::mcp::relay::RelayedFile {
+                path: "/proj/out.pdf".into(),
+                caption: "附檔".into(),
+            }],
+        };
+        s.report_relayed(&row, &relayed).await;
+        assert!(chat.texts().is_empty());
+        assert_eq!(chat.sent_files().len(), 1);
+    }
+
     #[tokio::test]
     async fn 成功時原樣送出_html_不加_header() {
         let (dir, store) = setup().await;
@@ -1270,10 +1429,11 @@ mod tests {
         .await;
         let row = one_row(&store).await;
         let chat = Arc::new(FakeChat::new());
-        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir);
+        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir, None);
         let relayed = crate::mcp::relay::RelayedReply {
             text: "<b>標題</b>".into(),
             format: "html".into(),
+            files: vec![],
         };
         s.report_relayed(&row, &relayed).await;
 
@@ -1301,10 +1461,11 @@ mod tests {
         .await;
         let row = one_row(&store).await;
         let chat = Arc::new(FakeChat::rejecting_non_plain());
-        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir);
+        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir, None);
         let relayed = crate::mcp::relay::RelayedReply {
             text: "<div>不合法</div>".into(),
             format: "html".into(),
+            files: vec![],
         };
         s.report_relayed(&row, &relayed).await;
 
@@ -1339,6 +1500,7 @@ mod tests {
             chat.clone(),
             Arc::new(FakeBackend::new("我先講一下…")),
             dir,
+            None,
         );
         s.tick(at("2026-08-02 01:00")).await.unwrap();
 
@@ -1369,7 +1531,7 @@ mod tests {
         .await;
         let row = one_row(&store).await;
         let chat = Arc::new(FakeChat::new());
-        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir);
+        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir, None);
         s.report_plain(&row, "failed：stop_reason=refusal", "   ")
             .await;
 
@@ -1481,7 +1643,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store, chat, backend.clone(), dir);
+        let s = scheduler(store, chat, backend.clone(), dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
         assert_eq!(
             backend.opens.lock().unwrap()[0].model.as_deref(),
@@ -1509,7 +1671,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store.clone(), chat, backend.clone(), dir);
+        let s = scheduler(store.clone(), chat, backend.clone(), dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
         sqlx::query("UPDATE schedules SET next_run = '2026-08-03 01:00:00'")
             .execute(store.pool())
@@ -1547,7 +1709,7 @@ mod tests {
         let mut backend = FakeBackend::new("x");
         backend.boom = true;
         let backend = Arc::new(backend);
-        let s = scheduler(store, chat.clone(), backend, dir);
+        let s = scheduler(store, chat.clone(), backend, dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
         assert!(
             chat.texts()
@@ -1578,7 +1740,7 @@ mod tests {
         let mut backend = FakeBackend::new("x");
         backend.boom = true;
         let backend = Arc::new(backend);
-        let s = scheduler(store.clone(), chat, backend, dir);
+        let s = scheduler(store.clone(), chat, backend, dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
         let status: String = sqlx::query_scalar("SELECT status FROM schedules WHERE id = ?")
             .bind(sid)
@@ -1610,7 +1772,7 @@ mod tests {
         let mut backend = FakeBackend::new("x");
         backend.boom = true;
         let backend = Arc::new(backend);
-        let s = scheduler(store.clone(), chat, backend, dir);
+        let s = scheduler(store.clone(), chat, backend, dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
         let status: String = sqlx::query_scalar("SELECT status FROM schedules WHERE id = ?")
             .bind(sid)
@@ -1655,7 +1817,7 @@ mod tests {
         .await;
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store, chat.clone(), backend, dir);
+        let s = scheduler(store, chat.clone(), backend, dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
         assert!(chat.texts().iter().any(|t| t == "第二筆"));
     }
@@ -1681,7 +1843,7 @@ mod tests {
         store.cancel_schedule(sid).await.unwrap();
         let chat = Arc::new(FakeChat::new());
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store, chat.clone(), backend, dir);
+        let s = scheduler(store, chat.clone(), backend, dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
         assert!(chat.texts().is_empty());
     }
@@ -1744,6 +1906,15 @@ mod tests {
             ) -> Result<(), crate::chat::ChatError> {
                 Ok(())
             }
+            async fn send_file(
+                &self,
+                _c: &str,
+                _p: &str,
+                _th: Option<&str>,
+                _cap: Option<&str>,
+            ) -> Result<String, crate::chat::ChatError> {
+                Ok("2".into())
+            }
             async fn open_thread(
                 &self,
                 _c: &str,
@@ -1767,7 +1938,7 @@ mod tests {
         }
 
         let backend = Arc::new(FakeBackend::new("x"));
-        let s = scheduler(store.clone(), Arc::new(ExplodingChat), backend, dir);
+        let s = scheduler(store.clone(), Arc::new(ExplodingChat), backend, dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
 
         let row = store.due_schedules("2099-01-01 00:00:00").await.unwrap();

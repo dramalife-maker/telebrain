@@ -452,6 +452,28 @@ impl ChatAdapter for TelegramAdapter {
         Ok(())
     }
 
+    async fn send_file(
+        &self,
+        conversation_id: &str,
+        path: &str,
+        thread_id: Option<&str>,
+        caption: Option<&str>,
+    ) -> Result<String, ChatError> {
+        use teloxide::types::InputFile;
+
+        let recipient = recipient_of(conversation_id)?;
+        let document = InputFile::file(path);
+        let mut req = self.bot.send_document(recipient, document);
+        if let Some(tid) = api_message_thread_id(thread_id) {
+            req = req.message_thread_id(ThreadId(MessageId(tid)));
+        }
+        if let Some(cap) = caption.filter(|s| !s.is_empty()) {
+            req = req.caption(cap);
+        }
+        let sent = req.await.map_err(|e| ChatError::Other(e.into()))?;
+        Ok(sent.id.0.to_string())
+    }
+
     async fn open_thread(&self, conversation_id: &str, title: &str) -> Result<String, ChatError> {
         let recipient = recipient_of(conversation_id)?;
         let name: String = title.chars().take(128).collect();

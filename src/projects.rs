@@ -105,6 +105,64 @@ fn expand_tilde(path: &str) -> String {
     path.to_string()
 }
 
+/// canonicalize 後去掉 Windows `\\?\` 前綴。
+pub fn strip_extended_path_prefix(path: &str) -> &str {
+    path.strip_prefix(r"\\?\").unwrap_or(path)
+}
+
+fn is_under_project_root(file_path: &str, project_root: &str) -> bool {
+    let file = strip_extended_path_prefix(file_path);
+    let root = strip_extended_path_prefix(project_root);
+    if file == root {
+        return false;
+    }
+    if !file.starts_with(root) {
+        return false;
+    }
+    let rest = &file[root.len()..];
+    rest.starts_with('/') || rest.starts_with('\\')
+}
+
+/// `send_file` 路徑驗證：必須是 enabled 專案內的普通檔，且 ≤ 50 MiB。
+pub async fn validate_send_file_path(
+    pool: &SqlitePool,
+    path: &str,
+) -> Result<String, ProjectError> {
+    let expanded = expand_tilde(path.trim());
+    if expanded.is_empty() {
+        return Err(ProjectError("path 不能是空的。".to_string()));
+    }
+    let target = std::path::Path::new(&expanded);
+    let resolved = target.canonicalize().map_err(|_| {
+        ProjectError("無法解析路徑；請傳絕對路徑。".to_string())
+    })?;
+    if resolved.is_dir() {
+        return Err(ProjectError("路徑是目錄，不是檔案。".to_string()));
+    }
+    if !resolved.is_file() {
+        return Err(ProjectError("檔案不存在。".to_string()));
+    }
+    let display = strip_extended_path_prefix(&resolved.to_string_lossy()).to_string();
+    let meta = std::fs::metadata(&resolved)
+        .map_err(|e| ProjectError(format!("無法讀取檔案：{e}")))?;
+    if meta.len() > crate::mcp::relay::MAX_SEND_FILE_BYTES {
+        return Err(ProjectError("檔案超過 50 MiB。".to_string()));
+    }
+    let rows = list_all(pool).await?;
+    let under_enabled = rows.iter().any(|row| {
+        if !row.enabled {
+            return false;
+        }
+        resolve_path(&row.path)
+            .ok()
+            .is_some_and(|root| is_under_project_root(&display, &root))
+    });
+    if !under_enabled {
+        return Err(ProjectError("路徑不在任何已啟用的專案內。".to_string()));
+    }
+    Ok(display)
+}
+
 pub async fn add(
     pool: &SqlitePool,
     name: &str,

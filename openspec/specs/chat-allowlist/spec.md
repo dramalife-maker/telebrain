@@ -146,27 +146,32 @@ tests:
 ---
 ### Requirement: Outbound paths do not re-check the chat allowlist
 
-`send_message` and other outbound delivery paths SHALL NOT re-validate `config.chat.allowed` (including `thread_ids`). Inbound admission remains the gate, consistent with the existing agent reply channel rules for `chat_id`.
+`send_message`, `send_file`, and other outbound delivery paths SHALL NOT re-validate `config.chat.allowed` (including `thread_ids`). Inbound admission remains the gate, consistent with the existing agent reply channel rules for `chat_id`.
 
 #### Scenario: send_message does not consult thread_ids
 
 - **WHEN** `send_message` is invoked with any `chat_id` / `thread_id` pair
 - **THEN** the call does not query or enforce `config.chat.allowed` / `thread_ids` as a precondition of accepting the tool call
 
+#### Scenario: send_file does not consult thread_ids
+
+- **WHEN** `send_file` is invoked with any `chat_id` / `thread_id` pair
+- **THEN** the call does not query or enforce `config.chat.allowed` / `thread_ids` as a precondition of accepting the tool call
+
+
 <!-- @trace
-source: thread-scoped-chat-allowlist
-updated: 2026-08-06
+source: mcp-send-file
+updated: 2026-08-18
 code:
-  - src/telebrain/__main__.py
-  - config.example.yaml
-  - src/telebrain/chat/telegram.py
-  - uv.lock
-  - src/telebrain/config.py
-tests:
-  - tests/test_logging.py
-  - tests/test_config.py
-  - tests/test_mcp_tools.py
-  - tests/test_telegram.py
+  - src/scheduler.rs
+  - src/projects.rs
+  - src/chat/telegram.rs
+  - src/mcp/relay.rs
+  - src/mcp/server.rs
+  - src/brain.rs
+  - src/mcp/tools.rs
+  - src/chat/mod.rs
+  - src/db/userdata.rs
 -->
 
 ---

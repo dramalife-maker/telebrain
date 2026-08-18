@@ -23,7 +23,14 @@ use crate::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use crate::config::{AgentConfig, BrainConfig};
 use crate::db::store::{Project, SessionRecord, Store};
 use crate::permissions::{Action, Context, Decision, Trigger, decide};
+use crate::mcp::relay::{FILES_ONLY_REPLY, RelayedFile};
 use crate::sessions::{SessionRegistry, SessionSlot};
+
+struct ResolvedReply {
+    text: String,
+    format: MessageFormat,
+    files: Vec<RelayedFile>,
+}
 
 const NO_REPLY_FALLBACK: &str = "（沒有回應）";
 
@@ -220,7 +227,7 @@ impl Brain {
             }
         };
         *slot.stream_buf.lock().unwrap() = Some(Vec::new());
-        let (reply, fmt) = match slot.session.prompt(text).await {
+        let resolved = match slot.session.prompt(text).await {
             Ok(_) => {
                 let streamed = slot
                     .stream_buf
@@ -233,14 +240,36 @@ impl Brain {
             }
             Err(err) => {
                 tracing::error!(chat_id, ?thread_id, ?err, "session 這一輪出錯");
-                (format!("大腦出錯：{err}"), MessageFormat::Plain)
+                ResolvedReply {
+                    text: format!("大腦出錯：{err}"),
+                    format: MessageFormat::Plain,
+                    files: Vec::new(),
+                }
             }
         };
         *slot.stream_buf.lock().unwrap() = None;
 
-        let fitted = fit(&reply, self.chat.max_message_length());
-        if let Err(err) = self.chat.edit(chat_id, &placeholder, &fitted, fmt).await {
+        let fitted = fit(&resolved.text, self.chat.max_message_length());
+        if let Err(err) = self
+            .chat
+            .edit(chat_id, &placeholder, &fitted, resolved.format)
+            .await
+        {
             tracing::warn!(?err, "改寫佔位訊息失敗");
+        }
+        for file in &resolved.files {
+            if let Err(err) = self
+                .chat
+                .send_file(
+                    chat_id,
+                    &file.path,
+                    thread_id,
+                    Some(file.caption.as_str()).filter(|s| !s.is_empty()),
+                )
+                .await
+            {
+                tracing::warn!(?err, path = %file.path, "送檔失敗");
+            }
         }
     }
 
@@ -925,7 +954,7 @@ impl Brain {
         chat_id: &str,
         thread_id: Option<&str>,
         streamed: &str,
-    ) -> (String, MessageFormat) {
+    ) -> ResolvedReply {
         if let (Some(base), Some(token)) = (&self.mcp_base, &self.mcp_token) {
             if let Ok(Some(relayed)) =
                 crate::mcp::relay::fetch_relayed_reply(base, token, chat_id, thread_id).await
@@ -935,19 +964,33 @@ impl Brain {
                     "html" => MessageFormat::Html,
                     _ => MessageFormat::Plain,
                 };
-                let text = if relayed.text.is_empty() {
-                    NO_REPLY_FALLBACK.to_string()
-                } else {
+                let text = if !relayed.text.is_empty() {
                     relayed.text
+                } else if !relayed.files.is_empty() {
+                    FILES_ONLY_REPLY.to_string()
+                } else {
+                    NO_REPLY_FALLBACK.to_string()
                 };
-                return (text, fmt);
+                return ResolvedReply {
+                    text,
+                    format: fmt,
+                    files: relayed.files,
+                };
             }
         }
         let text = streamed.trim();
         if !text.is_empty() {
-            (text.to_string(), MessageFormat::Plain)
+            ResolvedReply {
+                text: text.to_string(),
+                format: MessageFormat::Plain,
+                files: Vec::new(),
+            }
         } else {
-            (NO_REPLY_FALLBACK.to_string(), MessageFormat::Plain)
+            ResolvedReply {
+                text: NO_REPLY_FALLBACK.to_string(),
+                format: MessageFormat::Plain,
+                files: Vec::new(),
+            }
         }
     }
 
@@ -1199,6 +1242,7 @@ fn briefing(agents: &HashMap<String, AgentConfig>) -> String {
         "那是可審查的長期記憶，不是關閉前摘要，也不要拿來記錄每一則聊天。".to_string(),
         String::new(),
         "回覆使用者時務必呼叫 send_message，並帶上訊息前綴裡的 chat_id。\
+需要送檔案時用 send_file（路徑須在已啟用專案內）。\
 一般對話的 thread 為空白：請省略 thread_id 或傳 null，不要發明舊的 topic id、\
 也不要傳字串 'None' 或 '1'。"
             .to_string(),
@@ -1372,6 +1416,7 @@ mod tests {
         summary_reply: Arc<Mutex<Option<String>>>,
         fail_summary: Arc<AtomicBool>,
         cancels: Arc<AtomicUsize>,
+        relay_on_prompt: Option<Arc<crate::mcp::relay::ReplyRelay>>,
     }
 
     #[async_trait]
@@ -1390,6 +1435,10 @@ mod tests {
                     self.sink
                         .on_event(AgentEvent::TextChunk { text: reply })
                         .await;
+                }
+            } else if let Some(relay) = &self.relay_on_prompt {
+                if text.starts_with("[chat_id=") {
+                    relay.append_file("c1", None, "/proj/out.pdf", "");
                 }
             }
             Ok(Finished {
@@ -1414,6 +1463,7 @@ mod tests {
         fail_summary: Arc<AtomicBool>,
         cancels: Arc<AtomicUsize>,
         open_skips: Arc<Mutex<Vec<bool>>>,
+        relay_on_prompt: Option<Arc<crate::mcp::relay::ReplyRelay>>,
     }
 
     impl RecordingBackend {
@@ -1426,6 +1476,7 @@ mod tests {
                 fail_summary: Arc::new(AtomicBool::new(false)),
                 cancels: Arc::new(AtomicUsize::new(0)),
                 open_skips: Arc::new(Mutex::new(Vec::new())),
+                relay_on_prompt: None,
             }
         }
     }
@@ -1448,6 +1499,7 @@ mod tests {
                 summary_reply: self.summary_reply.clone(),
                 fail_summary: self.fail_summary.clone(),
                 cancels: self.cancels.clone(),
+                relay_on_prompt: self.relay_on_prompt.clone(),
             }))
         }
         async fn resume_session(
@@ -1469,6 +1521,7 @@ mod tests {
                 summary_reply: self.summary_reply.clone(),
                 fail_summary: self.fail_summary.clone(),
                 cancels: self.cancels.clone(),
+                relay_on_prompt: self.relay_on_prompt.clone(),
             }))
         }
         async fn aclose(&self) {}
@@ -1477,6 +1530,8 @@ mod tests {
     struct RecordingChat {
         closed: Arc<Mutex<Vec<(String, String)>>>,
         fail_close: Arc<AtomicBool>,
+        edits: Arc<Mutex<Vec<String>>>,
+        files: Arc<Mutex<Vec<String>>>,
     }
 
     impl RecordingChat {
@@ -1484,6 +1539,8 @@ mod tests {
             Self {
                 closed: Arc::new(Mutex::new(Vec::new())),
                 fail_close: Arc::new(AtomicBool::new(false)),
+                edits: Arc::new(Mutex::new(Vec::new())),
+                files: Arc::new(Mutex::new(Vec::new())),
             }
         }
     }
@@ -1519,10 +1576,21 @@ mod tests {
             &self,
             _: &str,
             _: &str,
-            _: &str,
+            text: &str,
             _: MessageFormat,
         ) -> Result<(), crate::chat::ChatError> {
+            self.edits.lock().unwrap().push(text.to_string());
             Ok(())
+        }
+        async fn send_file(
+            &self,
+            _: &str,
+            path: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<String, crate::chat::ChatError> {
+            self.files.lock().unwrap().push(path.to_string());
+            Ok("2".into())
         }
         async fn open_thread(&self, _: &str, _: &str) -> Result<String, crate::chat::ChatError> {
             Ok("t1".into())
@@ -2014,5 +2082,146 @@ mod tests {
         );
         assert!(store.get_session("c1", Some("42")).await.unwrap().is_none());
         let _ = holder.await;
+    }
+
+    async fn spawn_test_mcp(
+        relay: Arc<crate::mcp::relay::ReplyRelay>,
+        store: Arc<Store>,
+    ) -> (String, String) {
+        use crate::db::userdata::UserDataStore;
+        use crate::mcp::server::{build_router, serve_on};
+        use crate::mcp::tools::Tools;
+
+        let tools = Tools::new(
+            Arc::new(UserDataStore::new(store.pool().clone())),
+            vec!["claude-code".into()],
+            "Asia/Taipei".into(),
+            relay.clone(),
+            None,
+            -100,
+            None,
+            None,
+        );
+        let router = build_router(tools, relay.clone(), "tok");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            let _ = serve_on(listener, router).await;
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        (format!("http://{addr}/mcp"), "tok".into())
+    }
+
+    async fn test_brain_with_mcp(
+        relay: Arc<crate::mcp::relay::ReplyRelay>,
+    ) -> (Arc<RecordingChat>, Brain, Arc<RecordingBackend>, Arc<Store>) {
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-brain-mcp-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
+        let mut backend = RecordingBackend::new();
+        backend.relay_on_prompt = Some(relay.clone());
+        let backend = Arc::new(backend);
+        let chat = Arc::new(RecordingChat::new());
+        let (url, token) = spawn_test_mcp(relay, store.clone()).await;
+        let mut catalog = HashMap::new();
+        catalog.insert("claude-code".into(), test_agent());
+        let brain = Brain::new(BrainOptions {
+            backend: backend.clone(),
+            chat: chat.clone(),
+            store: store.clone(),
+            config: BrainConfig {
+                agent: "claude-code".into(),
+                model: None,
+                effort: None,
+                session_reset_after_hours: 6,
+            },
+            group_id: -100,
+            home_thread_id: None,
+            mcp: Some(McpServerRef {
+                name: "telebrain".into(),
+                url,
+                token,
+            }),
+            workdir: dir.join("empty").to_string_lossy().into(),
+            agent_catalog: catalog,
+            bypass_source: Arc::new(|| false),
+            registry: Arc::new(SessionRegistry::new()),
+            agent_name: "claude-code".into(),
+            backends: HashMap::new(),
+        });
+        (chat, brain, backend, store)
+    }
+
+    #[tokio::test]
+    async fn 只有_files_不用空回覆_fallback() {
+        let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
+        let (chat, brain, _, _) = test_brain_with_mcp(relay).await;
+        brain.start().await.unwrap();
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "c1".into(),
+                message_id: "1".into(),
+                sender_id: "u".into(),
+                text: "給我檔案".into(),
+                thread_id: None,
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: false,
+            })
+            .await
+            .unwrap();
+        let edits = chat.edits.lock().unwrap().clone();
+        assert_eq!(edits.len(), 1, "{edits:?}");
+        assert_eq!(edits[0], FILES_ONLY_REPLY);
+        assert!(!edits[0].contains("沒有回應"));
+        let files = chat.files.lock().unwrap().clone();
+        assert_eq!(files, vec!["/proj/out.pdf".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn 摘要回合_含_file_的_relay_會被丟棄() {
+        let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-brain-summary-relay-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
+        let backend = Arc::new(RecordingBackend::new());
+        let chat = Arc::new(RecordingChat::new());
+        let (url, token) = spawn_test_mcp(relay.clone(), store.clone()).await;
+        let mut catalog = HashMap::new();
+        catalog.insert("claude-code".into(), test_agent());
+        let brain = Brain::new(BrainOptions {
+            backend: backend.clone(),
+            chat: chat.clone(),
+            store: store.clone(),
+            config: BrainConfig {
+                agent: "claude-code".into(),
+                model: None,
+                effort: None,
+                session_reset_after_hours: 6,
+            },
+            group_id: -100,
+            home_thread_id: None,
+            mcp: Some(McpServerRef {
+                name: "telebrain".into(),
+                url,
+                token,
+            }),
+            workdir: dir.join("empty").to_string_lossy().into(),
+            agent_catalog: catalog,
+            bypass_source: Arc::new(|| false),
+            registry: Arc::new(SessionRegistry::new()),
+            agent_name: "claude-code".into(),
+            backends: HashMap::new(),
+        });
+        brain.start().await.unwrap();
+        brain.set_system_prompt("c1", None, "").await;
+        relay.append_file("c1", None, "/proj/secret.pdf", "");
+        relay.put("c1", None, "摘要誤送", "plain");
+        brain.reload_session("c1", None).await;
+        assert!(relay.is_empty(), "summary turn must discard relay");
+        let record = store.get_session("c1", None).await.unwrap().unwrap();
+        assert_eq!(record.summary.as_deref(), Some("延續：改 auth"));
     }
 }
