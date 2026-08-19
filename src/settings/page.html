@@ -105,6 +105,25 @@
   }
   .item-row .item-head { display: flex; justify-content: flex-end; margin-bottom: 4px; }
   .list-actions { margin: 8px 0 16px; }
+  .project-item {
+    border: 1px solid #2c313c; border-radius: 8px; margin: 0 0 8px; background: #12141a; overflow: hidden;
+  }
+  .project-summary {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 10px 14px; cursor: pointer;
+  }
+  .project-summary-main { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+  .project-name { font-size: 14px; color: #d7dae0; white-space: nowrap; }
+  .project-path {
+    font-size: 12px; color: #7a8194; font-family: Consolas, monospace;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .project-summary-side { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; }
+  .badge {
+    font-size: 11px; color: #9aa1b2; border: 1px solid #2c313c; border-radius: 10px; padding: 2px 8px;
+  }
+  .badge-off { color: #e06c75; border-color: #e06c75; }
+  .project-detail { border-top: 1px solid #2c313c; border-radius: 0; margin: 0; }
   #view-settings.simple-setup nav.side { display: none; }
   #view-settings.simple-setup [data-advanced] { display: none; }
   #simple-setup { margin-bottom: 16px; }
@@ -527,25 +546,39 @@ function renderProjectList(projects) {
   list.innerHTML = '';
   for (const row of projects) {
     const wrap = document.createElement('div');
-    wrap.className = 'item-row';
+    wrap.className = 'project-item';
     wrap.dataset.id = String(row.id);
     wrap.innerHTML =
-      '<div class="item-head">' +
-        '<span class="memory-meta">#' + row.id + '</span>' +
-        '<span class="item-actions">' +
-          '<button type="button" class="secondary small" data-act="save">儲存</button>' +
-          '<button type="button" class="secondary small" data-act="delete">刪除</button>' +
-        '</span>' +
+      '<div class="project-summary">' +
+        '<div class="project-summary-main">' +
+          '<span class="project-name" data-f="name-label"></span>' +
+          '<span class="project-path" data-f="path-label"></span>' +
+        '</div>' +
+        '<div class="project-summary-side">' +
+          '<span class="badge badge-off" data-f="off-badge" hidden>停用</span>' +
+          '<span class="badge" data-f="writable-badge" hidden>可寫</span>' +
+          '<span class="item-actions">' +
+            '<button type="button" class="secondary small" data-act="toggle">編輯</button>' +
+            '<button type="button" class="secondary small" data-act="delete">刪除</button>' +
+          '</span>' +
+        '</div>' +
       '</div>' +
-      '<div class="row"><label>名稱</label><input data-f="name" type="text"></div>' +
-      '<div class="row"><label>路徑</label><input data-f="path" type="text"></div>' +
-      '<div class="row"><label>說明</label><input data-f="description" type="text"></div>' +
-      '<div class="row"><label>Aliases</label><input data-f="aliases" type="text"></div>' +
-      '<div class="row"><label>System prompt</label><textarea data-f="system"></textarea></div>' +
-      '<div class="scope-row">' +
-        '<label><input data-f="writable" type="checkbox"> 可寫</label>' +
-        '<label><input data-f="enabled" type="checkbox"> 啟用</label>' +
+      '<div class="project-detail item-row" hidden>' +
+        '<div class="row"><label>名稱</label><input data-f="name" type="text"></div>' +
+        '<div class="row"><label>路徑</label><input data-f="path" type="text"></div>' +
+        '<div class="row"><label>說明</label><input data-f="description" type="text"></div>' +
+        '<div class="row"><label>Aliases</label><input data-f="aliases" type="text"></div>' +
+        '<div class="row"><label>System prompt</label><textarea data-f="system"></textarea></div>' +
+        '<div class="scope-row">' +
+          '<label><input data-f="writable" type="checkbox"> 可寫</label>' +
+          '<label><input data-f="enabled" type="checkbox"> 啟用</label>' +
+          '<button type="button" class="small" data-act="save">儲存</button>' +
+        '</div>' +
       '</div>';
+    wrap.querySelector('[data-f=name-label]').textContent = row.name || '(未命名)';
+    wrap.querySelector('[data-f=path-label]').textContent = row.path || '';
+    wrap.querySelector('[data-f=off-badge]').hidden = row.enabled !== false;
+    wrap.querySelector('[data-f=writable-badge]').hidden = !row.writable;
     wrap.querySelector('[data-f=name]').value = row.name || '';
     wrap.querySelector('[data-f=path]').value = row.path || '';
     wrap.querySelector('[data-f=description]').value = row.description || '';
@@ -553,6 +586,8 @@ function renderProjectList(projects) {
     wrap.querySelector('[data-f=system]').value = row.system_prompt || '';
     wrap.querySelector('[data-f=writable]').checked = !!row.writable;
     wrap.querySelector('[data-f=enabled]').checked = row.enabled !== false;
+    const detail = wrap.querySelector('.project-detail');
+    wrap.querySelector('[data-act=toggle]').onclick = () => { detail.hidden = !detail.hidden; };
     wrap.querySelector('[data-act=save]').onclick = () => saveProject(row.id, wrap);
     wrap.querySelector('[data-act=delete]').onclick = () => deleteProject(row.id);
     list.appendChild(wrap);
