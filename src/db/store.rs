@@ -42,6 +42,18 @@ pub struct ProjectCandidate {
     pub aliases: String,
 }
 
+/// 設定頁「Session」分頁瀏覽用；比 `SessionRecord` 多帶 `project_name` 與 `updated_at`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionSummary {
+    pub chat_id: String,
+    pub thread_id: Option<String>,
+    pub acp_session_id: String,
+    pub agent: String,
+    pub project_name: Option<String>,
+    pub summary: Option<String>,
+    pub updated_at: String,
+}
+
 pub struct Store {
     pool: SqlitePool,
 }
@@ -305,6 +317,30 @@ impl Store {
 
     pub async fn has_session(&self, chat_id: &str, thread_id: Option<&str>) -> sqlx::Result<bool> {
         Ok(self.get_session(chat_id, thread_id).await?.is_some())
+    }
+
+    /// 設定頁「Session」分頁用；依 `updated_at` 新到舊排序。
+    pub async fn list_all_sessions(&self) -> sqlx::Result<Vec<SessionSummary>> {
+        let rows = sqlx::query(
+            "SELECT s.chat_id, s.thread_id, s.acp_session_id, s.agent, \
+             p.name AS project_name, s.summary, s.updated_at \
+             FROM sessions s LEFT JOIN projects p ON p.id = s.project_id \
+             ORDER BY s.updated_at DESC",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| SessionSummary {
+                chat_id: row.get("chat_id"),
+                thread_id: row.get("thread_id"),
+                acp_session_id: row.get("acp_session_id"),
+                agent: row.get("agent"),
+                project_name: row.get("project_name"),
+                summary: row.get("summary"),
+                updated_at: row.get("updated_at"),
+            })
+            .collect())
     }
 
     // ---- audit_log ----

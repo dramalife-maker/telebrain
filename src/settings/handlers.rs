@@ -35,6 +35,7 @@ pub fn router(state: SettingsState) -> Router {
             "/api/projects/{id}",
             put(update_project).delete(delete_project),
         )
+        .route("/api/sessions", get(list_sessions))
         .route("/settings/api/config", get(get_config).put(put_config))
         .route("/settings/api/check-port", post(check_port))
         .route("/settings/api/apply", post(apply))
@@ -579,6 +580,50 @@ async fn delete_project(
     match projects::remove_by_id(&pool, id).await {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(err) => project_err_response(err),
+    }
+}
+
+fn session_store_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "ok": false,
+            "error": "服務未就緒，無法瀏覽 session",
+        })),
+    )
+        .into_response()
+}
+
+async fn list_sessions(State(state): State<SettingsState>) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return session_store_unavailable();
+    };
+    match store.list_all_sessions().await {
+        Ok(rows) => {
+            let list: Vec<Value> = rows
+                .iter()
+                .map(|r| {
+                    json!({
+                        "chat_id": r.chat_id,
+                        "thread_id": r.thread_id,
+                        "acp_session_id": r.acp_session_id,
+                        "agent": r.agent,
+                        "project_name": r.project_name,
+                        "summary": r.summary,
+                        "updated_at": r.updated_at,
+                    })
+                })
+                .collect();
+            Json(json!({ "ok": true, "sessions": list })).into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "列出 session 失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出 session 失敗" })),
+            )
+                .into_response()
+        }
     }
 }
 
