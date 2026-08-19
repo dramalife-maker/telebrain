@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use std::path::Path;
 
 use crate::agents::base::{AgentError, AgentResult, SessionMode};
-use crate::agents::profile::AgentProfile;
+use crate::agents::profile::{AgentProfile, ModelEntry};
 
 pub struct ClaudeCodeProfile;
 
@@ -58,6 +58,13 @@ impl AgentProfile for ClaudeCodeProfile {
         Ok(SessionId::new(session_id))
     }
 
+    async fn list_models(&self, _command: &str) -> AgentResult<Vec<ModelEntry>> {
+        Ok(crate::db::store::claude_code_seed_entries()
+            .into_iter()
+            .map(|(id, label)| ModelEntry { id, label })
+            .collect())
+    }
+
     async fn apply_model_effort(
         &self,
         connection: &ConnectionTo<Agent>,
@@ -94,6 +101,13 @@ impl AgentProfile for ClaudeCodeProfile {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn list_models不依賴cli且含seeder_id() {
+        let entries = ClaudeCodeProfile.list_models("nonexistent-binary").await.unwrap();
+        let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        assert!(ids.contains(&"haiku"), "應含 haiku，實際：{ids:?}");
+        assert!(ids.contains(&"opus"), "應含 opus，實際：{ids:?}");
+    }
 
     #[test]
     fn spawn_args_skip_true_加_permission_mode() {

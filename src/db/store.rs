@@ -71,6 +71,7 @@ impl Store {
             .connect_with(options)
             .await?;
         apply_schema(&pool).await?;
+        seed_models(&pool).await?;
         Ok(Self { pool })
     }
 
@@ -343,6 +344,43 @@ impl Store {
             .collect())
     }
 
+    // ---- agent_models ----
+
+    pub async fn list_models(&self, profile: &str) -> sqlx::Result<Vec<ModelRow>> {
+        let rows = sqlx::query(
+            "SELECT profile, model_id, label, source FROM agent_models \
+             WHERE profile = ? ORDER BY rowid",
+        )
+        .bind(profile)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(model_row_from_row).collect())
+    }
+
+    /// CLI 刷新成功：刪除該 profile 的 `source = 'cli'` 列，插入新列。
+    pub async fn refresh_cli_models(
+        &self,
+        profile: &str,
+        models: &[(String, String)],
+    ) -> sqlx::Result<()> {
+        sqlx::query("DELETE FROM agent_models WHERE profile = ? AND source = 'cli'")
+            .bind(profile)
+            .execute(&self.pool)
+            .await?;
+        for (id, label) in models {
+            sqlx::query(
+                "INSERT OR REPLACE INTO agent_models (profile, model_id, label, source) \
+                 VALUES (?, ?, ?, 'cli')",
+            )
+            .bind(profile)
+            .bind(id)
+            .bind(label)
+            .execute(&self.pool)
+            .await?;
+        }
+        Ok(())
+    }
+
     // ---- audit_log ----
 
     pub async fn add_audit_log(&self, content: &str) -> sqlx::Result<()> {
@@ -411,6 +449,15 @@ impl Store {
     }
 }
 
+/// 一筆 `agent_models` 表紀錄。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelRow {
+    pub profile: String,
+    pub model_id: String,
+    pub label: String,
+    pub source: String,
+}
+
 /// 一筆 `schedules` 表紀錄。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScheduleRow {
@@ -449,6 +496,15 @@ pub(crate) fn schedule_from_row(row: sqlx::sqlite::SqliteRow) -> ScheduleRow {
     }
 }
 
+fn model_row_from_row(row: sqlx::sqlite::SqliteRow) -> ModelRow {
+    ModelRow {
+        profile: row.get("profile"),
+        model_id: row.get("model_id"),
+        label: row.get("label"),
+        source: row.get("source"),
+    }
+}
+
 fn project_from_row(row: sqlx::sqlite::SqliteRow) -> Project {
     Project {
         id: row.get("id"),
@@ -481,6 +537,47 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     ensure_column(pool, "sessions", "summary", "TEXT").await?;
     ensure_column(pool, "memories", "chat_id", "TEXT").await?;
     ensure_column(pool, "memories", "message_thread_id", "TEXT").await?;
+    Ok(())
+}
+
+const CLAUDE_CODE_SEEDS: &[(&str, &str)] = &[
+    ("haiku", "Haiku"),
+    ("sonnet", "Sonnet"),
+    ("opus", "Opus"),
+    ("fable", "Fable"),
+    ("claude-haiku-4-5", "Claude Haiku 4.5"),
+    ("claude-sonnet-4-5", "Claude Sonnet 4.5"),
+    ("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+    ("claude-sonnet-5", "Claude Sonnet 5"),
+    ("claude-opus-4-6", "Claude Opus 4.6"),
+    ("claude-opus-4-7", "Claude Opus 4.7"),
+    ("claude-opus-4-8", "Claude Opus 4.8"),
+    ("claude-opus-5", "Claude Opus 5"),
+    ("claude-fable-5", "Claude Fable 5"),
+];
+
+/// 公開 seed 清單供 profile 直接引用（不經 DB 路徑）。
+pub fn claude_code_seed_entries() -> Vec<(String, String)> {
+    CLAUDE_CODE_SEEDS
+        .iter()
+        .map(|(id, label)| (id.to_string(), label.to_string()))
+        .collect()
+}
+
+async fn seed_models(pool: &SqlitePool) -> sqlx::Result<()> {
+    sqlx::query("DELETE FROM agent_models WHERE profile = 'claude-code' AND source = 'seed'")
+        .execute(pool)
+        .await?;
+    for (id, label) in CLAUDE_CODE_SEEDS {
+        sqlx::query(
+            "INSERT OR REPLACE INTO agent_models (profile, model_id, label, source) \
+             VALUES ('claude-code', ?, ?, 'seed')",
+        )
+        .bind(id)
+        .bind(label)
+        .execute(pool)
+        .await?;
+    }
     Ok(())
 }
 
@@ -720,6 +817,62 @@ mod tests {
         store.add_audit_log("second").await.unwrap();
         let logs = store.recent_audit_log(10).await.unwrap();
         assert_eq!(logs, vec!["first".to_string(), "second".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn connect後claude_code有seed列() {
+        let store = temp_store().await;
+        let models = store.list_models("claude-code").await.unwrap();
+        let ids: Vec<&str> = models.iter().map(|m| m.model_id.as_str()).collect();
+        for expected in [
+            "haiku", "sonnet", "opus", "fable",
+            "claude-haiku-4-5", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-sonnet-5",
+            "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5",
+            "claude-fable-5",
+        ] {
+            assert!(ids.contains(&expected), "缺少 seed id {expected}，實際：{ids:?}");
+        }
+        for m in &models {
+            assert_eq!(m.source, "seed");
+        }
+    }
+
+    #[tokio::test]
+    async fn seeder再跑會更新seed列且不刪cli列() {
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-seeder-rerun-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.db");
+
+        let store = Store::connect(&path).await.unwrap();
+        // 插入一筆 cli 列
+        store
+            .refresh_cli_models("claude-code", &[("custom-x".into(), "Custom X".into())])
+            .await
+            .unwrap();
+        store.close().await;
+
+        // 再次 connect（seeder 再跑）
+        let store = Store::connect(&path).await.unwrap();
+        let models = store.list_models("claude-code").await.unwrap();
+        let ids: Vec<&str> = models.iter().map(|m| m.model_id.as_str()).collect();
+        assert!(ids.contains(&"custom-x"), "cli 列應保留，實際：{ids:?}");
+        assert!(ids.contains(&"haiku"), "seed 列應存在，實際：{ids:?}");
+        let custom = models.iter().find(|m| m.model_id == "custom-x").unwrap();
+        assert_eq!(custom.source, "cli");
+    }
+
+    #[tokio::test]
+    async fn cli刷新失敗時既有cli列仍在() {
+        let store = temp_store().await;
+        store
+            .refresh_cli_models("kiro", &[("old-model".into(), "Old".into())])
+            .await
+            .unwrap();
+        // 模擬刷新失敗：不呼叫 refresh_cli_models
+        let models = store.list_models("kiro").await.unwrap();
+        let ids: Vec<&str> = models.iter().map(|m| m.model_id.as_str()).collect();
+        assert!(ids.contains(&"old-model"), "失敗時既有 cli 列應保留");
     }
 
     #[tokio::test]

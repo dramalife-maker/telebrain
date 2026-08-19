@@ -233,3 +233,45 @@ code:
   - src/settings/tests.rs
   - config.example.yaml
 -->
+
+---
+### Requirement: Profile owns model list
+
+Each known agent profile SHALL expose a model list. Profiles that have a non-interactive vendor CLI list command SHALL spawn that command using the given command binary and parse model ids from its output. The Claude Code profile SHALL NOT spawn a CLI to list models; its list SHALL come from the seeder catalog. A parse or spawn failure SHALL return an error to the caller and SHALL NOT invent a list.
+
+#### Scenario: Kiro lists models via CLI
+
+- **WHEN** `list_models` runs for the kiro profile with a command that prints a JSON model list
+- **THEN** the returned entries include the model ids from that output
+
+#### Scenario: Claude Code does not spawn a list CLI
+
+- **WHEN** `list_models` runs for the claude-code profile
+- **THEN** the implementation does not require a vendor `model list` subprocess to succeed
+- **AND** the returned ids include the seeder ids such as `haiku` and `opus`
+
+<!-- @trace
+source: profile-model-list-cache
+updated: 2026-08-19
+code:
+  - src/agents/profiles/kiro.rs
+  - src/settings/handlers.rs
+  - src/brain.rs
+  - src/chat/mod.rs
+  - src/chat/telegram.rs
+  - src/mcp/relay.rs
+  - src/mcp/server.rs
+  - src/agents/profiles/claude_code.rs
+  - src/db/userdata.rs
+  - src/mcp/tools.rs
+  - src/db/schema.sql
+  - src/agents/profiles/cursor.rs
+  - src/commands.rs
+  - src/settings/tests.rs
+  - src/db/store.rs
+  - src/agents/profiles/codex.rs
+  - src/scheduler.rs
+  - src/settings/page.html
+  - src/agents/profile.rs
+  - src/projects.rs
+-->

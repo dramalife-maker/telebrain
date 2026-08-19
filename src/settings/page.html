@@ -281,7 +281,7 @@
           </div>
           <div class="row">
             <label for="f-brain.model">模型（可選）</label>
-            <input id="f-brain.model" type="text">
+            <select id="f-brain.model"><option value="">（預設）</option></select>
           </div>
           <div class="row">
             <label for="f-brain.effort">Effort（可選）</label>
@@ -835,6 +835,34 @@ function formatThreadList(value) {
   return value.map(v => (v === null ? 'null' : String(v))).join(', ');
 }
 
+const modelCache = {};
+async function fetchModels(profile) {
+  if (modelCache[profile]) return modelCache[profile];
+  try {
+    const res = await fetch('/api/models?profile=' + encodeURIComponent(profile));
+    const data = await res.json();
+    if (data.ok && data.models) { modelCache[profile] = data.models; return data.models; }
+  } catch (e) {}
+  return null;
+}
+function populateModelSelect(sel, profile, currentValue) {
+  fetchModels(profile).then(models => {
+    sel.innerHTML = '<option value="">（預設）</option>';
+    if (models) {
+      for (const m of models) {
+        const opt = document.createElement('option');
+        opt.value = m.id; opt.textContent = m.label || m.id;
+        sel.appendChild(opt);
+      }
+    }
+    if (currentValue) {
+      const exists = Array.from(sel.options).some(o => o.value === currentValue);
+      if (!exists) { const opt = document.createElement('option'); opt.value = currentValue; opt.textContent = currentValue; sel.appendChild(opt); }
+      sel.value = currentValue;
+    }
+  });
+}
+
 function addAllowedRow(chatId, access) {
   access = access || {};
   const row = document.createElement('div');
@@ -866,18 +894,23 @@ function addAgentRow(name, agent) {
       '<option value="kiro">kiro</option>' +
       '<option value="codex">codex</option>' +
     '</select></div>' +
-    '<div class="row"><label>模型</label><input data-f="model" type="text"></div>' +
+    '<div class="row"><label>模型</label><select data-f="model"><option value="">（預設）</option></select></div>' +
     '<div class="row"><label>Effort</label><input data-f="effort" type="text"></div>' +
     '<div class="row"><label>啟用</label><input data-f="enabled" type="checkbox"></div>' +
     '<div class="row"><label>擅長</label><input data-f="good_at" type="text"></div>';
   row.querySelector('[data-f=name]').value = name || '';
-  row.querySelector('[data-f=model]').value = agent.model || '';
   row.querySelector('[data-f=effort]').value = agent.effort || '';
   row.querySelector('[data-f=enabled]').checked = agent.enabled !== false;
-  row.querySelector('[data-f=profile]').value = agent.profile || 'claude-code';
+  const profileSel = row.querySelector('[data-f=profile]');
+  profileSel.value = agent.profile || 'claude-code';
   row.querySelector('[data-f=good_at]').value = agent.good_at || '';
   row.querySelector('.remove-row').onclick = () => row.remove();
   el('agent-rows').appendChild(row);
+  const modelSel = row.querySelector('[data-f=model]');
+  populateModelSelect(modelSel, profileSel.value, agent.model || '');
+  profileSel.addEventListener('change', () => {
+    populateModelSelect(modelSel, profileSel.value, modelSel.value);
+  });
 }
 
 el('add-allowed').onclick = () => addAllowedRow('', {});
@@ -990,7 +1023,10 @@ function fillForm(config) {
   else allowedKeys.forEach(id => addAllowedRow(id, allowed[id]));
 
   setVal('f-brain.agent', config.brain && config.brain.agent);
-  setVal('f-brain.model', config.brain && config.brain.model);
+  const brainAgentName = config.brain && config.brain.agent;
+  const brainAgentCfg = brainAgentName && config.agents && config.agents[brainAgentName];
+  const brainProfile = (brainAgentCfg && brainAgentCfg.profile) || brainAgentName || 'claude-code';
+  populateModelSelect(el('f-brain.model'), brainProfile, (config.brain && config.brain.model) || '');
   setVal('f-brain.effort', config.brain && config.brain.effort);
   setVal('f-brain.session_reset_after_hours', config.brain && config.brain.session_reset_after_hours);
 

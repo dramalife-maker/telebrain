@@ -1,7 +1,7 @@
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
-use axum::extract::{Path as PathParam, Request, State};
+use axum::extract::{Path as PathParam, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
@@ -36,6 +36,7 @@ pub fn router(state: SettingsState) -> Router {
             put(update_project).delete(delete_project),
         )
         .route("/api/sessions", get(list_sessions))
+        .route("/api/models", get(get_models))
         .route("/settings/api/config", get(get_config).put(put_config))
         .route("/settings/api/check-port", post(check_port))
         .route("/settings/api/apply", post(apply))
@@ -621,6 +622,113 @@ async fn list_sessions(State(state): State<SettingsState>) -> Response {
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "ok": false, "error": "列出 session 失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+const KNOWN_PROFILES: &[&str] = &["claude-code", "cursor", "kiro", "codex"];
+
+#[derive(Debug, Deserialize)]
+struct ModelsQuery {
+    profile: Option<String>,
+    #[serde(default)]
+    refresh: Option<String>,
+}
+
+async fn get_models(
+    State(state): State<SettingsState>,
+    Query(query): Query<ModelsQuery>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "服務未就緒" })),
+        )
+            .into_response();
+    };
+
+    let Some(profile_name) = query.profile.as_deref().filter(|s| !s.is_empty()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "缺少 profile 參數" })),
+        )
+            .into_response();
+    };
+
+    if !KNOWN_PROFILES.contains(&profile_name) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": format!("未知的 profile：{profile_name}") })),
+        )
+            .into_response();
+    }
+
+    let mut notice: Option<String> = None;
+    let do_refresh = query.refresh.as_deref() == Some("1");
+
+    // CLI-backed profiles: if cache empty or refresh=1, attempt refresh
+    if profile_name != "claude-code" {
+        let models = store.list_models(profile_name).await.unwrap_or_default();
+        if models.is_empty() || do_refresh {
+            match crate::agents::profiles::get_profile(profile_name) {
+                Ok(profile) => {
+                    let default_cmd = match profile_name {
+                        "kiro" => "kiro-cli",
+                        "cursor" => "cursor",
+                        "codex" => "codex",
+                        _ => profile_name,
+                    };
+                    match profile.list_models(default_cmd).await {
+                        Ok(entries) => {
+                            let pairs: Vec<(String, String)> = entries
+                                .into_iter()
+                                .map(|e| (e.id, e.label))
+                                .collect();
+                            if let Err(e) = store.refresh_cli_models(profile_name, &pairs).await {
+                                tracing::warn!(%e, "寫入 cli 快取失敗");
+                                notice = Some("寫入快取失敗".to_string());
+                            }
+                        }
+                        Err(e) => {
+                            tracing::debug!(%e, profile = profile_name, "CLI 刷新失敗");
+                            notice = Some(format!("CLI 刷新失敗：{e}"));
+                        }
+                    }
+                }
+                Err(e) => {
+                    notice = Some(format!("profile 錯誤：{e}"));
+                }
+            }
+        }
+    }
+
+    match store.list_models(profile_name).await {
+        Ok(models) => {
+            let list: Vec<Value> = models
+                .iter()
+                .map(|m| {
+                    json!({
+                        "id": m.model_id,
+                        "label": m.label,
+                        "source": m.source,
+                    })
+                })
+                .collect();
+            Json(json!({
+                "ok": true,
+                "profile": profile_name,
+                "models": list,
+                "notice": notice,
+            }))
+            .into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "讀取模型快取失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "讀取模型快取失敗" })),
             )
                 .into_response()
         }

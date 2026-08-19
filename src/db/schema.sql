@@ -97,6 +97,16 @@ CREATE TABLE IF NOT EXISTS sessions (
     PRIMARY KEY (chat_id, thread_id)
 );
 
+-- profile 模型清單快取；seed = 程式內建，cli = CLI 刷新取得。
+CREATE TABLE IF NOT EXISTS agent_models (
+    profile     TEXT NOT NULL,
+    model_id    TEXT NOT NULL,
+    label       TEXT NOT NULL DEFAULT '',
+    source      TEXT NOT NULL CHECK (source IN ('seed', 'cli')),
+    fetched_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (profile, model_id)
+);
+
 -- 越權嘗試與排程器錯誤的稽核紀錄。
 CREATE TABLE IF NOT EXISTS audit_log (
     id         INTEGER PRIMARY KEY,

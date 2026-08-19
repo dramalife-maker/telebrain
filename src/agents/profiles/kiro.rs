@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use std::path::Path;
 
 use crate::agents::base::{AgentError, AgentResult, SessionMode};
-use crate::agents::profile::{AgentProfile, push_unique_arg};
+use crate::agents::profile::{AgentProfile, ModelEntry, push_unique_arg};
 
 pub struct KiroProfile;
 
@@ -61,12 +61,64 @@ impl AgentProfile for KiroProfile {
         Ok(SessionId::new(session_id))
     }
 
+    async fn list_models(&self, command: &str) -> AgentResult<Vec<ModelEntry>> {
+        let output = tokio::process::Command::new(command)
+            .args(["chat", "--list-models", "--format", "json"])
+            .output()
+            .await
+            .map_err(|e| AgentError::Other(e.into()))?;
+        if !output.status.success() {
+            return Err(AgentError::Other(anyhow::anyhow!(
+                "kiro list-models exited {}",
+                output.status
+            )));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let items: Vec<serde_json::Value> =
+            serde_json::from_str(stdout.trim()).map_err(|e| AgentError::Other(e.into()))?;
+        Ok(items
+            .into_iter()
+            .filter_map(|v| {
+                let id = v.get("modelId")?.as_str()?.to_string();
+                let label = v
+                    .get("label")
+                    .and_then(|l| l.as_str())
+                    .unwrap_or(&id)
+                    .to_string();
+                Some(ModelEntry { id, label })
+            })
+            .collect())
+    }
+
     // apply_model_effort 用 trait 預設的 no-op：spawn_args 已經處理過了。
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn list_models_parse假cli輸出() {
+        // 建立假 script，輸出 JSON
+        let dir = std::env::temp_dir().join(format!("kiro-list-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(windows)]
+        let script = {
+            let p = dir.join("fake-kiro.bat");
+            std::fs::write(&p, "@echo off\necho [{\"modelId\":\"claude-haiku-4.5\"},{\"modelId\":\"auto\"}]").unwrap();
+            p
+        };
+        #[cfg(not(windows))]
+        let script = {
+            let p = dir.join("fake-kiro");
+            std::fs::write(&p, "#!/bin/sh\necho '[{\"modelId\":\"claude-haiku-4.5\"},{\"modelId\":\"auto\"}]'").unwrap();
+            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            p
+        };
+        let entries = KiroProfile.list_models(script.to_str().unwrap()).await.unwrap();
+        let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        assert!(ids.contains(&"claude-haiku-4.5"), "實際：{ids:?}");
+        assert!(ids.contains(&"auto"), "實際：{ids:?}");
+    }
 
     #[test]
     fn spawn_args_一律加_trust_all_tools() {

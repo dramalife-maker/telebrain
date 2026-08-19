@@ -13,6 +13,13 @@ use std::path::Path;
 
 use super::base::{AgentError, AgentResult, SessionMode};
 
+/// 模型清單中的一筆。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ModelEntry {
+    pub id: String,
+    pub label: String,
+}
+
 /// 每個 profile 自己決定怎麼開/接回 session、要不要 authenticate、
 /// model/effort 要用 RPC 設定還是已經在 spawn 參數裡處理過。
 #[async_trait]
@@ -96,6 +103,12 @@ pub trait AgentProfile: Send + Sync {
                 Ok(response.session_id)
             }
         }
+    }
+
+    /// 列出該 profile 可用的模型。有 CLI 的 profile spawn 解析；
+    /// Claude Code 回傳 seeder 同一份靜態清單。
+    async fn list_models(&self, _command: &str) -> AgentResult<Vec<ModelEntry>> {
+        Ok(vec![])
     }
 
     /// RPC 設定 model/effort；CLI-配置的 profile（Kiro）覆寫成 no-op，

@@ -6,7 +6,7 @@ use async_trait::async_trait;
 use std::path::Path;
 
 use crate::agents::base::{AgentError, AgentResult, SessionMode};
-use crate::agents::profile::{AgentProfile, push_unique_arg};
+use crate::agents::profile::{AgentProfile, ModelEntry, push_unique_arg};
 
 pub struct CodexProfile;
 
@@ -90,6 +90,37 @@ impl AgentProfile for CodexProfile {
             .await
             .map_err(|e| AgentError::Other(e.into()))?;
         Ok(SessionId::new(session_id))
+    }
+
+    async fn list_models(&self, command: &str) -> AgentResult<Vec<ModelEntry>> {
+        let output = tokio::process::Command::new(command)
+            .args(["debug", "models"])
+            .output()
+            .await
+            .map_err(|e| AgentError::Other(e.into()))?;
+        if !output.status.success() {
+            return Err(AgentError::Other(anyhow::anyhow!(
+                "codex debug models exited {}",
+                output.status
+            )));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(stdout.trim()) {
+            return Ok(items
+                .into_iter()
+                .filter_map(|v| {
+                    let id = v.get("id").or_else(|| v.get("modelId"))?.as_str()?.to_string();
+                    let label = v.get("label").and_then(|l| l.as_str()).unwrap_or(&id).to_string();
+                    Some(ModelEntry { id, label })
+                })
+                .collect());
+        }
+        Ok(stdout
+            .lines()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty())
+            .map(|l| ModelEntry { id: l.to_string(), label: l.to_string() })
+            .collect())
     }
 
     /// model 走 `model` config option、effort 走 `reasoning_effort` config option。

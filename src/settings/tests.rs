@@ -367,6 +367,18 @@ fn page_html_含專案工具() {
 }
 
 #[test]
+fn page_html_模型欄用api_models做selector() {
+    assert!(
+        PAGE_HTML.contains("/api/models"),
+        "模型欄應呼叫 /api/models"
+    );
+    assert!(
+        PAGE_HTML.contains("data-f=\"model\""),
+        "Agent 列應有 model 下拉欄"
+    );
+}
+
+#[test]
 fn page_html_欄位錯誤會切到對應分類() {
     assert!(
         PAGE_HTML.contains("function showFieldErrors"),
@@ -1207,6 +1219,38 @@ async fn projects_put改writable_enabled_delete未知id404_缺目錄post400() {
             .iter()
             .all(|p| p["name"] != "missing")
     );
+}
+
+#[tokio::test]
+async fn models_有store回claude_code_seed列() {
+    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let router = router(state);
+    let (status, body) = call(router, get("/api/models?profile=claude-code")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["profile"], "claude-code");
+    let models = json["models"].as_array().expect("models 應為陣列");
+    let ids: Vec<&str> = models.iter().filter_map(|m| m["id"].as_str()).collect();
+    assert!(ids.contains(&"haiku"), "應含 haiku，實際：{ids:?}");
+    assert!(ids.contains(&"opus"), "應含 opus，實際：{ids:?}");
+    let haiku = models.iter().find(|m| m["id"] == "haiku").unwrap();
+    assert_eq!(haiku["source"], "seed");
+}
+
+#[tokio::test]
+async fn models_無store回503() {
+    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let (status, body) = call(router, get("/api/models?profile=claude-code")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "實際：{body}");
+}
+
+#[tokio::test]
+async fn models_未知profile回400() {
+    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let router = router(state);
+    let (status, body) = call(router, get("/api/models?profile=unknown-xyz")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "實際：{body}");
 }
 
 #[tokio::test]
