@@ -1253,6 +1253,51 @@ async fn models_未知profile回400() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "實際：{body}");
 }
 
+/// config.yaml 裡把 kiro 的 command 指到自訂路徑（例如 CLI 不在 PATH 上）時，
+/// 刷新應該呼叫那個路徑，而不是硬編的 `kiro-cli`。
+#[tokio::test]
+async fn models_kiro刷新時用config裡的自訂command() {
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    #[cfg(windows)]
+    let script = {
+        let p = dir.join("fake-kiro.bat");
+        std::fs::write(
+            &p,
+            "@echo off\r\necho [{\"modelId\":\"custom-model\",\"label\":\"Custom Model\"}]",
+        )
+        .unwrap();
+        p
+    };
+    #[cfg(not(windows))]
+    let script = {
+        let p = dir.join("fake-kiro");
+        std::fs::write(
+            &p,
+            "#!/bin/sh\necho '[{\"modelId\":\"custom-model\",\"label\":\"Custom Model\"}]'",
+        )
+        .unwrap();
+        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        p
+    };
+    let command = script.to_str().unwrap().replace('\\', "\\\\");
+    let config = format!(
+        "{MINIMAL_VALID}  kiro:\n    profile: kiro\n    command: \"{command}\"\n"
+    );
+    let state = test_state_with_store(temp_config(&config)).await;
+    let router = router(state);
+
+    let (status, body) = call(router, get("/api/models?profile=kiro")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let models = json["models"].as_array().expect("models 應為陣列");
+    let ids: Vec<&str> = models.iter().filter_map(|m| m["id"].as_str()).collect();
+    assert!(
+        ids.contains(&"custom-model"),
+        "應呼叫 config 裡的自訂 command 並取回結果，實際：{body}"
+    );
+}
+
 #[tokio::test]
 async fn sessions_無store回503() {
     let router = router(test_state(temp_config(MINIMAL_VALID)));

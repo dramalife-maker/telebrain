@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 
 use super::PAGE_HTML;
 use super::state::SettingsState;
-use crate::config::{Config, ConfigError, SECRET_MASK, SaveError, port_available};
+use crate::config::{AgentProfileName, Config, ConfigError, SECRET_MASK, SaveError, port_available};
 use crate::db::userdata::{MemoryAddError, MemoryUpdateError, UserDataStore};
 use crate::projects::{self, ProjectWrite};
 
@@ -630,6 +630,15 @@ async fn list_sessions(State(state): State<SettingsState>) -> Response {
 
 const KNOWN_PROFILES: &[&str] = &["claude-code", "cursor", "kiro", "codex"];
 
+fn agent_profile_str(profile: AgentProfileName) -> &'static str {
+    match profile {
+        AgentProfileName::ClaudeCode => "claude-code",
+        AgentProfileName::Cursor => "cursor",
+        AgentProfileName::Kiro => "kiro",
+        AgentProfileName::Codex => "codex",
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct ModelsQuery {
     profile: Option<String>,
@@ -674,13 +683,27 @@ async fn get_models(
         if models.is_empty() || do_refresh {
             match crate::agents::profiles::get_profile(profile_name) {
                 Ok(profile) => {
-                    let default_cmd = match profile_name {
-                        "kiro" => "kiro-cli",
-                        "cursor" => "cursor",
-                        "codex" => "codex",
-                        _ => profile_name,
-                    };
-                    match profile.list_models(default_cmd).await {
+                    // 使用者可能在 config.yaml 把這個 profile 的 command 改成自訂路徑
+                    // （例如 CLI 不在 PATH 上）；沒對到任何 agent 才退回 profile 預設值。
+                    let configured_cmd = Config::load(state.config_path.as_ref())
+                        .ok()
+                        .and_then(|config| {
+                            config
+                                .agents
+                                .values()
+                                .find(|a| a.enabled && agent_profile_str(a.profile) == profile_name)
+                                .map(|a| a.effective_command().to_string())
+                        });
+                    let default_cmd = configured_cmd.unwrap_or_else(|| {
+                        match profile_name {
+                            "kiro" => "kiro-cli",
+                            "cursor" => "cursor",
+                            "codex" => "codex",
+                            _ => profile_name,
+                        }
+                        .to_string()
+                    });
+                    match profile.list_models(&default_cmd).await {
                         Ok(entries) => {
                             let pairs: Vec<(String, String)> = entries
                                 .into_iter()
