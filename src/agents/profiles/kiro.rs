@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use std::path::Path;
 
 use crate::agents::base::{AgentError, AgentResult, SessionMode};
-use crate::agents::profile::{AgentProfile, ModelEntry, push_unique_arg};
+use crate::agents::profile::{AgentProfile, ModelEntry, no_window_command, push_unique_arg};
 
 pub struct KiroProfile;
 
@@ -62,7 +62,7 @@ impl AgentProfile for KiroProfile {
     }
 
     async fn list_models(&self, command: &str) -> AgentResult<Vec<ModelEntry>> {
-        let output = tokio::process::Command::new(command)
+        let output = no_window_command(command)
             .args(["chat", "--list-models", "--format", "json"])
             .output()
             .await

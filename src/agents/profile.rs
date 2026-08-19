@@ -130,3 +130,17 @@ pub fn push_unique_arg(args: &mut Vec<String>, token: &str) {
         args.push(token.to_string());
     }
 }
+
+/// Windows 上不帶 `CREATE_NO_WINDOW` spawn 主控台程式，GUI 行程（Tauri）會閃一個
+/// cmd 視窗；`list_models` 這類短命的背景探測呼叫一律走這個建構子。
+pub fn no_window_command(command: &str) -> tokio::process::Command {
+    let cmd = tokio::process::Command::new(command);
+    #[cfg(windows)]
+    let mut cmd = cmd;
+    #[cfg(windows)]
+    {
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
