@@ -1208,3 +1208,49 @@ async fn projects_put改writable_enabled_delete未知id404_缺目錄post400() {
             .all(|p| p["name"] != "missing")
     );
 }
+
+#[tokio::test]
+async fn sessions_無store回503() {
+    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let (status, body) = call(router, get("/api/sessions")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(
+        json["error"].as_str().unwrap().contains("服務未就緒"),
+        "實際：{body}"
+    );
+}
+
+#[tokio::test]
+async fn sessions_list含專案名稱並依更新時間新到舊排序() {
+    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let store = state.store.clone().unwrap();
+    store
+        .upsert_session("chat-a", None, "acp-a", "claude", None, None)
+        .await
+        .unwrap();
+    store
+        .upsert_session("chat-b", Some("t1"), "acp-b", "claude", None, None)
+        .await
+        .unwrap();
+    store
+        .set_session_summary("chat-b", Some("t1"), Some("摘要文字"))
+        .await
+        .unwrap();
+    let router = router(state);
+
+    let (status, body) = call(router, get("/api/sessions")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    let sessions = json["sessions"].as_array().unwrap();
+    assert_eq!(sessions.len(), 2);
+    let by_chat_b = sessions
+        .iter()
+        .find(|s| s["chat_id"] == "chat-b")
+        .expect("應含 chat-b");
+    assert_eq!(by_chat_b["thread_id"], "t1");
+    assert_eq!(by_chat_b["summary"], "摘要文字");
+    assert!(by_chat_b["project_name"].is_null());
+}
