@@ -36,7 +36,9 @@ pub fn router(state: SettingsState) -> Router {
             put(update_project).delete(delete_project),
         )
         .route("/api/sessions", get(list_sessions))
+        .route("/api/schedules", get(list_schedules))
         .route("/api/models", get(get_models))
+        .route("/api/models/toggle", put(toggle_model))
         .route("/settings/api/config", get(get_config).put(put_config))
         .route("/settings/api/check-port", post(check_port))
         .route("/settings/api/apply", post(apply))
@@ -628,6 +630,67 @@ async fn list_sessions(State(state): State<SettingsState>) -> Response {
     }
 }
 
+fn schedule_store_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "ok": false,
+            "error": "服務未就緒，無法瀏覽排程",
+        })),
+    )
+        .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct SchedulesQuery {
+    #[serde(default)]
+    status: Option<String>,
+}
+
+async fn list_schedules(
+    State(state): State<SettingsState>,
+    Query(query): Query<SchedulesQuery>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let status_filter = query.status.as_deref().filter(|s| !s.is_empty() && *s != "all");
+    match store.list_all_schedules().await {
+        Ok(rows) => {
+            let list: Vec<Value> = rows
+                .iter()
+                .filter(|r| status_filter.is_none_or(|f| r.status == f))
+                .map(|r| {
+                    json!({
+                        "id": r.id,
+                        "title": r.title,
+                        "kind": r.kind,
+                        "cron": r.cron,
+                        "is_recurring": r.is_recurring,
+                        "next_run": r.next_run,
+                        "status": r.status,
+                        "chat_id": r.chat_id,
+                        "message_thread_id": r.message_thread_id,
+                        "sphere": r.sphere,
+                        "project_name": r.project_name,
+                        "agent_type": r.agent_type,
+                        "agent_model": r.agent_model,
+                    })
+                })
+                .collect();
+            Json(json!({ "ok": true, "schedules": list })).into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "列出排程失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出排程失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
 const KNOWN_PROFILES: &[&str] = &["claude-code", "cursor", "kiro", "codex"];
 
 fn agent_profile_str(profile: AgentProfileName) -> &'static str {
@@ -736,6 +799,7 @@ async fn get_models(
                         "id": m.model_id,
                         "label": m.label,
                         "source": m.source,
+                        "enabled": m.enabled,
                     })
                 })
                 .collect();
@@ -752,6 +816,69 @@ async fn get_models(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "ok": false, "error": "讀取模型快取失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct ToggleModelRequest {
+    profile: String,
+    model_id: String,
+    enabled: bool,
+}
+
+async fn toggle_model(
+    State(state): State<SettingsState>,
+    body: Result<Json<ToggleModelRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "服務未就緒" })),
+        )
+            .into_response();
+    };
+    let Json(req) = match body {
+        Ok(v) => v,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("請求無法解析：{err}") })),
+            )
+                .into_response();
+        }
+    };
+    if !KNOWN_PROFILES.contains(&req.profile.as_str()) {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": format!("未知的 profile：{}", req.profile) })),
+        )
+            .into_response();
+    }
+    if req.model_id.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "model_id 不可為空" })),
+        )
+            .into_response();
+    }
+    match store
+        .set_model_enabled(&req.profile, &req.model_id, req.enabled)
+        .await
+    {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到該模型" })),
+        )
+            .into_response(),
+        Err(err) => {
+            tracing::error!(%err, "更新模型啟用狀態失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "更新模型啟用狀態失敗" })),
             )
                 .into_response()
         }

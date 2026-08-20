@@ -24,7 +24,7 @@
   nav.tools button:hover { filter: none; color: #d7dae0; }
   .workspace { flex: 1; display: flex; min-width: 0; min-height: 100vh; }
   .workspace > [data-tool-panel][hidden] { display: none; }
-  #view-status, #view-logs, #view-memory, #view-session { flex: 1; padding: 24px 28px; overflow: auto; }
+  #view-status, #view-logs, #view-memory, #view-session, #view-schedule { flex: 1; padding: 24px 28px; overflow: auto; }
   #view-settings { flex: 1; display: flex; min-width: 0; }
   #view-settings[hidden] { display: none; }
   #memory-notice { color: #9aa1b2; font-size: 13px; }
@@ -128,10 +128,38 @@
   #session-table th, #session-table td {
     text-align: left; padding: 8px 10px; border-bottom: 1px solid #2c313c; vertical-align: top;
   }
+  #model-catalog { margin-bottom: 20px; }
+  .model-catalog-grid {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-bottom: 16px;
+  }
+  .model-catalog-card {
+    border: 1px solid #2c313c; border-radius: 8px; padding: 12px 14px; background: #12141a;
+  }
+  .model-catalog-card h3 { font-size: 14px; margin: 0 0 8px; color: #d7dae0; }
+  .model-catalog-empty { font-size: 12px; color: #7a8194; margin: 8px 0; }
+  .model-catalog-error { font-size: 12px; color: #e06c75; margin: 8px 0; white-space: pre-wrap; }
+  .model-catalog-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .model-catalog-table th, .model-catalog-table td {
+    text-align: left; padding: 4px 6px; border-bottom: 1px solid #2c313c; vertical-align: middle;
+  }
+  .model-row-disabled { opacity: 0.55; }
+  .model-row-disabled td:first-child { text-decoration: line-through; }
+  .source-badge {
+    font-size: 10px; border: 1px solid #2c313c; border-radius: 8px; padding: 1px 6px; color: #9aa1b2;
+  }
   #session-table th { color: #9aa1b2; font-weight: 400; font-size: 12px; }
   #session-table td.session-summary { color: #9aa1b2; max-width: 320px; overflow-wrap: anywhere; }
   #session-notice { color: #9aa1b2; font-size: 13px; }
   #session-notice[hidden] { display: none; }
+  #view-schedule { min-width: 0; }
+  #schedule-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  #schedule-table th, #schedule-table td {
+    text-align: left; padding: 8px 10px; border-bottom: 1px solid #2c313c; vertical-align: top;
+    overflow-wrap: anywhere;
+  }
+  #schedule-table th { color: #9aa1b2; font-weight: 400; font-size: 12px; }
+  #schedule-notice { color: #9aa1b2; font-size: 13px; }
+  #schedule-notice[hidden] { display: none; }
   #view-settings.simple-setup nav.side { display: none; }
   #view-settings.simple-setup [data-advanced] { display: none; }
   #simple-setup { margin-bottom: 16px; }
@@ -146,6 +174,7 @@
     <button type="button" data-tool="memory">記憶</button>
     <button type="button" data-tool="project">專案</button>
     <button type="button" data-tool="session">Session</button>
+    <button type="button" data-tool="schedule">排程</button>
     <button type="button" data-tool="settings">設定</button>
   </nav>
   <div class="workspace">
@@ -231,6 +260,31 @@
         <tbody id="session-list"></tbody>
       </table>
     </section>
+    <section id="view-schedule" data-tool-panel="schedule" hidden>
+      <h1>排程</h1>
+      <p id="schedule-notice" hidden></p>
+      <div class="row" style="margin: 0 0 12px">
+        <label for="schedule-status-filter">狀態</label>
+        <select id="schedule-status-filter">
+          <option value="active" selected>active</option>
+          <option value="done">done</option>
+          <option value="all">全部</option>
+        </select>
+      </div>
+      <table id="schedule-table">
+        <thead>
+          <tr>
+            <th>標題</th>
+            <th>下次執行</th>
+            <th>Cron</th>
+            <th>狀態</th>
+            <th>Agent</th>
+            <th>專案</th>
+          </tr>
+        </thead>
+        <tbody id="schedule-list"></tbody>
+      </table>
+    </section>
     <div id="view-settings" data-tool-panel="settings" hidden>
   <nav class="side" aria-label="設定分類">
     <button type="button" data-section="chat" class="active">聊天</button>
@@ -293,6 +347,38 @@
           </div>
         </section>
         <section data-section-panel="agents" data-advanced hidden>
+          <div id="model-catalog">
+            <h2>模型清單</h2>
+            <div class="model-catalog-grid">
+              <div class="model-catalog-card" data-model-profile="claude-code">
+                <h3>claude-code</h3>
+                <div class="model-catalog-list"></div>
+                <div class="model-catalog-empty">載入中…</div>
+                <div class="model-catalog-error" hidden></div>
+              </div>
+              <div class="model-catalog-card" data-model-profile="cursor">
+                <h3>cursor</h3>
+                <button type="button" class="secondary small" data-refresh-profile="cursor">刷新</button>
+                <div class="model-catalog-list"></div>
+                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+                <div class="model-catalog-error" hidden></div>
+              </div>
+              <div class="model-catalog-card" data-model-profile="kiro">
+                <h3>kiro</h3>
+                <button type="button" class="secondary small" data-refresh-profile="kiro">刷新</button>
+                <div class="model-catalog-list"></div>
+                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+                <div class="model-catalog-error" hidden></div>
+              </div>
+              <div class="model-catalog-card" data-model-profile="codex">
+                <h3>codex</h3>
+                <button type="button" class="secondary small" data-refresh-profile="codex">刷新</button>
+                <div class="model-catalog-list"></div>
+                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+                <div class="model-catalog-error" hidden></div>
+              </div>
+            </div>
+          </div>
           <h2>Agent</h2>
           <div id="agent-rows"></div>
           <div class="list-actions">
@@ -358,7 +444,7 @@ const POLL_MS = 3000;
 function currentView() {
   const params = new URLSearchParams(location.search);
   const view = params.get('view');
-  if (view === 'status' || view === 'logs' || view === 'memory' || view === 'project' || view === 'session' || view === 'settings') return view;
+  if (view === 'status' || view === 'logs' || view === 'memory' || view === 'project' || view === 'session' || view === 'schedule' || view === 'settings') return view;
   if (location.pathname === '/settings' || location.pathname.endsWith('/settings')) return 'settings';
   return 'status';
 }
@@ -426,6 +512,8 @@ function showTool(name) {
     refreshProjects();
   } else if (name === 'session') {
     refreshSessions();
+  } else if (name === 'schedule') {
+    refreshSchedules();
   } else if (name === 'settings') {
     showSection('chat');
   }
@@ -683,6 +771,52 @@ async function refreshSessions() {
   renderSessionList(body.sessions || []);
 }
 
+function renderScheduleList(schedules) {
+  const list = el('schedule-list');
+  list.innerHTML = '';
+  for (const row of schedules) {
+    const tr = document.createElement('tr');
+    const agent = row.agent_type ? row.agent_type + (row.agent_model ? ' (' + row.agent_model + ')' : '') : '';
+    const cells = [
+      row.title || '',
+      row.next_run || '',
+      row.cron || '',
+      row.status || '',
+      agent,
+      row.project_name || '',
+    ];
+    for (const value of cells) {
+      const td = document.createElement('td');
+      td.textContent = value;
+      tr.appendChild(td);
+    }
+    list.appendChild(tr);
+  }
+}
+
+async function refreshSchedules() {
+  const notice = el('schedule-notice');
+  const status = el('schedule-status-filter').value;
+  const res = await fetch('/api/schedules?status=' + encodeURIComponent(status));
+  let body = {};
+  try { body = await res.json(); } catch (_) {}
+  if (res.status === 503) {
+    notice.hidden = false;
+    notice.textContent = body.error || '服務未就緒，無法瀏覽排程';
+    el('schedule-table').hidden = true;
+    return;
+  }
+  if (!res.ok || !body.ok) {
+    notice.hidden = false;
+    notice.textContent = body.error || '無法載入排程';
+    el('schedule-table').hidden = true;
+    return;
+  }
+  notice.hidden = true;
+  el('schedule-table').hidden = false;
+  renderScheduleList(body.schedules || []);
+}
+
 async function addProject() {
   const err = el('project-form-error');
   err.hidden = true;
@@ -794,6 +928,9 @@ function showSection(name) {
   for (const btn of document.querySelectorAll('nav.side [data-section]')) {
     btn.classList.toggle('active', btn.getAttribute('data-section') === name);
   }
+  if (name === 'agents') {
+    loadModelCatalogCard('claude-code');
+  }
 }
 
 for (const btn of document.querySelectorAll('nav.side [data-section]')) {
@@ -845,11 +982,129 @@ async function fetchModels(profile) {
   } catch (e) {}
   return null;
 }
+function invalidateModelCache(profile) {
+  delete modelCache[profile];
+}
+function modelCatalogCard(profile) {
+  return document.querySelector('.model-catalog-card[data-model-profile="' + profile + '"]');
+}
+function renderModelCatalogTable(card, models) {
+  const listEl = card.querySelector('.model-catalog-list');
+  const emptyEl = card.querySelector('.model-catalog-empty');
+  const errEl = card.querySelector('.model-catalog-error');
+  errEl.hidden = true;
+  errEl.textContent = '';
+  if (!models || models.length === 0) {
+    listEl.innerHTML = '';
+    emptyEl.hidden = false;
+    emptyEl.textContent = '目前沒有模型';
+    return;
+  }
+  emptyEl.hidden = true;
+  const profile = card.getAttribute('data-model-profile');
+  let html = '<table class="model-catalog-table"><thead><tr>' +
+    '<th>Model ID</th><th>Label</th><th>來源</th><th>啟用</th></tr></thead><tbody>';
+  for (const m of models) {
+    const rowClass = m.enabled ? '' : ' class="model-row-disabled"';
+    html += '<tr' + rowClass + '>' +
+      '<td>' + escapeHtml(m.id) + '</td>' +
+      '<td>' + escapeHtml(m.label || m.id) + '</td>' +
+      '<td><span class="source-badge">' + escapeHtml(m.source) + '</span></td>' +
+      '<td><input type="checkbox" data-toggle-model="' + escapeHtml(m.id) + '"' +
+      (m.enabled ? ' checked' : '') + '></td></tr>';
+  }
+  html += '</tbody></table>';
+  listEl.innerHTML = html;
+  for (const cb of listEl.querySelectorAll('input[data-toggle-model]')) {
+    cb.addEventListener('change', () => toggleModelCatalogModel(profile, cb));
+  }
+}
+function showModelCatalogError(card, message) {
+  const errEl = card.querySelector('.model-catalog-error');
+  errEl.hidden = false;
+  errEl.textContent = message;
+}
+async function loadModelCatalogCard(profile, refresh) {
+  const card = modelCatalogCard(profile);
+  if (!card) return;
+  if (card.dataset.loaded === '1' && !refresh) return;
+  const emptyEl = card.querySelector('.model-catalog-empty');
+  emptyEl.hidden = false;
+  emptyEl.textContent = refresh ? '刷新中…' : (profile === 'claude-code' ? '載入中…' : emptyEl.textContent);
+  let url = '/api/models?profile=' + encodeURIComponent(profile);
+  if (refresh) url += '&refresh=1';
+  try {
+    const res = await fetch(url);
+    const data = await res.json();
+    if (!data.ok) {
+      showModelCatalogError(card, data.error || data.notice || '載入失敗');
+      return;
+    }
+    if (data.notice) showModelCatalogError(card, data.notice);
+    modelCache[profile] = data.models;
+    renderModelCatalogTable(card, data.models);
+    card.dataset.loaded = '1';
+  } catch (e) {
+    showModelCatalogError(card, '載入失敗');
+  }
+}
+async function refreshModelCatalog(profile, btn) {
+  const card = modelCatalogCard(profile);
+  if (!card) return;
+  const prevText = btn.textContent;
+  btn.disabled=true;
+  btn.textContent = '刷新中…';
+  await loadModelCatalogCard(profile, true);
+  btn.disabled = false;
+  btn.textContent = prevText;
+}
+async function toggleModelCatalogModel(profile, checkbox) {
+  const modelId = checkbox.getAttribute('data-toggle-model');
+  const enabled = checkbox.checked;
+  const prev = !enabled;
+  const row = checkbox.closest('tr');
+  try {
+    const res = await fetch('/api/models/toggle', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ profile, model_id: modelId, enabled }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      checkbox.checked = prev;
+      showModelCatalogError(modelCatalogCard(profile), data.error || '更新失敗');
+      return;
+    }
+    invalidateModelCache(profile);
+    if (modelCache[profile]) {
+      for (const m of modelCache[profile]) {
+        if (m.id === modelId) m.enabled = enabled;
+      }
+    }
+    if (row) row.classList.toggle('model-row-disabled', !enabled);
+    const errEl = modelCatalogCard(profile).querySelector('.model-catalog-error');
+    errEl.hidden = true;
+    errEl.textContent = '';
+  } catch (e) {
+    checkbox.checked = prev;
+    showModelCatalogError(modelCatalogCard(profile), '更新失敗');
+  }
+}
+function escapeHtml(text) {
+  return String(text)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+for (const btn of document.querySelectorAll('[data-refresh-profile]')) {
+  btn.addEventListener('click', () => refreshModelCatalog(btn.getAttribute('data-refresh-profile'), btn));
+}
 function populateModelSelect(sel, profile, currentValue) {
   fetchModels(profile).then(models => {
     sel.innerHTML = '<option value="">（預設）</option>';
     if (models) {
-      for (const m of models) {
+      for (const m of models.filter(m => m.enabled)) {
         const opt = document.createElement('option');
         opt.value = m.id; opt.textContent = m.label || m.id;
         sel.appendChild(opt);
@@ -1121,6 +1376,7 @@ document.getElementById('apply').onclick = async () => {
 el('memory-new-global').addEventListener('change', syncMemoryScopeInputs);
 el('memory-add').addEventListener('click', () => addMemory());
 el('project-add').addEventListener('click', () => addProject());
+el('schedule-status-filter').addEventListener('change', () => refreshSchedules());
 el('memory-list').addEventListener('click', (ev) => {
   const btn = ev.target.closest('[data-act]');
   if (!btn || btn.tagName !== 'BUTTON') return;

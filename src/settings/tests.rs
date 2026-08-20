@@ -376,6 +376,47 @@ fn page_html_模型欄用api_models做selector() {
         PAGE_HTML.contains("data-f=\"model\""),
         "Agent 列應有 model 下拉欄"
     );
+    assert!(
+        PAGE_HTML.contains("models.filter(m => m.enabled)"),
+        "下拉選單應只列出 enabled 模型"
+    );
+}
+
+#[test]
+fn page_html_agent分類含模型清單區塊() {
+    let agents_panel = PAGE_HTML
+        .split("data-section-panel=\"agents\"")
+        .nth(1)
+        .and_then(|s| s.split("data-section-panel=\"system\"").next())
+        .expect("應有 agents section");
+    assert!(agents_panel.contains("id=\"model-catalog\""));
+    for profile in ["claude-code", "cursor", "kiro", "codex"] {
+        assert!(
+            agents_panel.contains(&format!("data-model-profile=\"{profile}\"")),
+            "應有 {profile} 卡片"
+        );
+    }
+    assert!(
+        agents_panel.contains("data-model-profile=\"claude-code\""),
+        "應有 claude-code 卡片"
+    );
+    assert!(
+        !agents_panel.contains("data-refresh-profile=\"claude-code\""),
+        "claude-code 不應有刷新控制"
+    );
+    for profile in ["cursor", "kiro", "codex"] {
+        assert!(
+            PAGE_HTML.contains("refresh=1"),
+            "{profile} 刷新應帶 refresh=1"
+        );
+        assert!(
+            agents_panel.contains(&format!("data-refresh-profile=\"{profile}\"")),
+            "應有 {profile} 刷新按鈕"
+        );
+    }
+    assert!(PAGE_HTML.contains("/api/models/toggle"));
+    assert!(PAGE_HTML.contains("model-row-disabled"));
+    assert!(PAGE_HTML.contains("loadModelCatalogCard"));
 }
 
 #[test]
@@ -1236,6 +1277,73 @@ async fn models_有store回claude_code_seed列() {
     assert!(ids.contains(&"opus"), "應含 opus，實際：{ids:?}");
     let haiku = models.iter().find(|m| m["id"] == "haiku").unwrap();
     assert_eq!(haiku["source"], "seed");
+    assert_eq!(haiku["enabled"], true);
+    for m in models {
+        assert!(m["enabled"].is_boolean(), "每筆模型應含 enabled 布林值：{m}");
+    }
+}
+
+#[tokio::test]
+async fn models_toggle_成功404與無store503() {
+    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let router = router(state);
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "PUT",
+            "/api/models/toggle",
+            serde_json::json!({
+                "profile": "claude-code",
+                "model_id": "haiku",
+                "enabled": false
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["ok"], true);
+
+    let (_, body) = call(router.clone(), get("/api/models?profile=claude-code")).await;
+    let json = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+    let haiku = json["models"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["id"] == "haiku")
+        .unwrap();
+    assert_eq!(haiku["enabled"], false);
+
+    let (status, _) = call(
+        router.clone(),
+        json_req(
+            "PUT",
+            "/api/models/toggle",
+            serde_json::json!({
+                "profile": "claude-code",
+                "model_id": "missing-model",
+                "enabled": false
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let no_store = super::router(test_state(temp_config(MINIMAL_VALID)));
+    let (status, _) = call(
+        no_store,
+        json_req(
+            "PUT",
+            "/api/models/toggle",
+            serde_json::json!({
+                "profile": "claude-code",
+                "model_id": "haiku",
+                "enabled": true
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
 }
 
 #[tokio::test]
@@ -1342,4 +1450,71 @@ async fn sessions_list含專案名稱並依更新時間新到舊排序() {
     assert_eq!(by_chat_b["thread_id"], "t1");
     assert_eq!(by_chat_b["summary"], "摘要文字");
     assert!(by_chat_b["project_name"].is_null());
+}
+
+async fn insert_schedule(pool: &sqlx::sqlite::SqlitePool, title: &str, status: &str) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, \
+         status, chat_id, sphere) VALUES (?, 'static', 'x', '0 9 * * *', 1, \
+         '2026-08-02 01:00:00', ?, '-100', 'personal') RETURNING id",
+    )
+    .bind(title)
+    .bind(status)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn schedules_無store回503() {
+    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let (status, body) = call(router, get("/api/schedules")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(
+        json["error"].as_str().unwrap().contains("服務未就緒"),
+        "實際：{body}"
+    );
+}
+
+#[tokio::test]
+async fn schedules_預設status篩選active() {
+    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let store = state.store.clone().unwrap();
+    insert_schedule(store.pool(), "still-active", "active").await;
+    let done_id = insert_schedule(store.pool(), "finished", "active").await;
+    sqlx::query("UPDATE schedules SET status = 'done' WHERE id = ?")
+        .bind(done_id)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    let router = router(state);
+
+    let (status, body) = call(router.clone(), get("/api/schedules?status=active")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let titles: Vec<&str> = json["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["title"].as_str())
+        .collect();
+    assert_eq!(titles, vec!["still-active"], "實際：{body}");
+
+    let (status, body) = call(router.clone(), get("/api/schedules?status=done")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let titles: Vec<&str> = json["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["title"].as_str())
+        .collect();
+    assert_eq!(titles, vec!["finished"], "實際：{body}");
+
+    let (status, body) = call(router, get("/api/schedules?status=all")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["schedules"].as_array().unwrap().len(), 2, "實際：{body}");
 }

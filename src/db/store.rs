@@ -5,6 +5,7 @@
 //! 所以 schema 裡的 WAL + busy_timeout 是必要的——這點跟 Python 版一致，
 //! schema.sql 原封不動沿用。
 
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -52,6 +53,24 @@ pub struct SessionSummary {
     pub project_name: Option<String>,
     pub summary: Option<String>,
     pub updated_at: String,
+}
+
+/// 設定頁「排程」分頁瀏覽用；比 `ScheduleRow` 多帶 `project_name`，省略 `prompt`。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScheduleSummary {
+    pub id: i64,
+    pub title: String,
+    pub kind: String,
+    pub cron: String,
+    pub is_recurring: bool,
+    pub next_run: Option<String>,
+    pub status: String,
+    pub chat_id: String,
+    pub message_thread_id: Option<String>,
+    pub sphere: String,
+    pub project_name: Option<String>,
+    pub agent_type: Option<String>,
+    pub agent_model: Option<String>,
 }
 
 pub struct Store {
@@ -348,7 +367,7 @@ impl Store {
 
     pub async fn list_models(&self, profile: &str) -> sqlx::Result<Vec<ModelRow>> {
         let rows = sqlx::query(
-            "SELECT profile, model_id, label, source FROM agent_models \
+            "SELECT profile, model_id, label, source, enabled FROM agent_models \
              WHERE profile = ? ORDER BY rowid",
         )
         .bind(profile)
@@ -357,28 +376,31 @@ impl Store {
         Ok(rows.into_iter().map(model_row_from_row).collect())
     }
 
-    /// CLI 刷新成功：刪除該 profile 的 `source = 'cli'` 列，插入新列。
+    /// CLI 刷新成功：保留既有 `enabled`，upsert 新列，刪除新清單裡沒有的舊 `cli` 列。
     pub async fn refresh_cli_models(
         &self,
         profile: &str,
         models: &[(String, String)],
     ) -> sqlx::Result<()> {
-        sqlx::query("DELETE FROM agent_models WHERE profile = ? AND source = 'cli'")
-            .bind(profile)
-            .execute(&self.pool)
-            .await?;
-        for (id, label) in models {
-            sqlx::query(
-                "INSERT OR REPLACE INTO agent_models (profile, model_id, label, source) \
-                 VALUES (?, ?, ?, 'cli')",
-            )
-            .bind(profile)
-            .bind(id)
-            .bind(label)
-            .execute(&self.pool)
-            .await?;
-        }
-        Ok(())
+        replace_models_preserving_enabled(&self.pool, profile, "cli", models).await
+    }
+
+    /// 更新指定模型的啟用狀態；回傳是否真的有列被更新。
+    pub async fn set_model_enabled(
+        &self,
+        profile: &str,
+        model_id: &str,
+        enabled: bool,
+    ) -> sqlx::Result<bool> {
+        let result = sqlx::query(
+            "UPDATE agent_models SET enabled = ? WHERE profile = ? AND model_id = ?",
+        )
+        .bind(i64::from(enabled))
+        .bind(profile)
+        .bind(model_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
     }
 
     // ---- audit_log ----
@@ -447,6 +469,37 @@ impl Store {
             .await?;
         Ok(())
     }
+
+    /// 設定頁「排程」分頁用；依 `status`（active 優先）再依 `next_run` 排序。
+    pub async fn list_all_schedules(&self) -> sqlx::Result<Vec<ScheduleSummary>> {
+        let rows = sqlx::query(
+            "SELECT s.id, s.title, s.kind, s.cron, s.is_recurring, s.next_run, s.status, \
+             s.chat_id, s.message_thread_id, s.sphere, p.name AS project_name, \
+             s.agent_type, s.agent_model \
+             FROM schedules s LEFT JOIN projects p ON p.id = s.project_id \
+             ORDER BY s.status = 'done', s.next_run IS NULL, s.next_run",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| ScheduleSummary {
+                id: row.get("id"),
+                title: row.get("title"),
+                kind: row.get("kind"),
+                cron: row.get("cron"),
+                is_recurring: row.get::<i64, _>("is_recurring") != 0,
+                next_run: row.get("next_run"),
+                status: row.get("status"),
+                chat_id: row.get("chat_id"),
+                message_thread_id: row.get("message_thread_id"),
+                sphere: row.get("sphere"),
+                project_name: row.get("project_name"),
+                agent_type: row.get("agent_type"),
+                agent_model: row.get("agent_model"),
+            })
+            .collect())
+    }
 }
 
 /// 一筆 `agent_models` 表紀錄。
@@ -456,6 +509,7 @@ pub struct ModelRow {
     pub model_id: String,
     pub label: String,
     pub source: String,
+    pub enabled: bool,
 }
 
 /// 一筆 `schedules` 表紀錄。
@@ -502,6 +556,7 @@ fn model_row_from_row(row: sqlx::sqlite::SqliteRow) -> ModelRow {
         model_id: row.get("model_id"),
         label: row.get("label"),
         source: row.get("source"),
+        enabled: row.get::<i64, _>("enabled") != 0,
     }
 }
 
@@ -537,6 +592,13 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     ensure_column(pool, "sessions", "summary", "TEXT").await?;
     ensure_column(pool, "memories", "chat_id", "TEXT").await?;
     ensure_column(pool, "memories", "message_thread_id", "TEXT").await?;
+    ensure_column(
+        pool,
+        "agent_models",
+        "enabled",
+        "INTEGER NOT NULL DEFAULT 1",
+    )
+    .await?;
     Ok(())
 }
 
@@ -564,21 +626,67 @@ pub fn claude_code_seed_entries() -> Vec<(String, String)> {
         .collect()
 }
 
-async fn seed_models(pool: &SqlitePool) -> sqlx::Result<()> {
-    sqlx::query("DELETE FROM agent_models WHERE profile = 'claude-code' AND source = 'seed'")
-        .execute(pool)
-        .await?;
-    for (id, label) in CLAUDE_CODE_SEEDS {
+async fn replace_models_preserving_enabled(
+    pool: &SqlitePool,
+    profile: &str,
+    source: &str,
+    new_rows: &[(String, String)],
+) -> sqlx::Result<()> {
+    let mut tx = pool.begin().await?;
+    let existing = sqlx::query(
+        "SELECT model_id, enabled FROM agent_models WHERE profile = ? AND source = ?",
+    )
+    .bind(profile)
+    .bind(source)
+    .fetch_all(&mut *tx)
+    .await?;
+    let enabled_map: HashMap<String, bool> = existing
+        .iter()
+        .map(|row| {
+            (
+                row.get::<String, _>("model_id"),
+                row.get::<i64, _>("enabled") != 0,
+            )
+        })
+        .collect();
+    let new_ids: HashSet<&str> = new_rows.iter().map(|(id, _)| id.as_str()).collect();
+    for old_id in enabled_map.keys() {
+        if !new_ids.contains(old_id.as_str()) {
+            sqlx::query(
+                "DELETE FROM agent_models WHERE profile = ? AND model_id = ? AND source = ?",
+            )
+            .bind(profile)
+            .bind(old_id)
+            .bind(source)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    for (id, label) in new_rows {
+        let enabled = enabled_map.get(id).copied().unwrap_or(true);
         sqlx::query(
-            "INSERT OR REPLACE INTO agent_models (profile, model_id, label, source) \
-             VALUES ('claude-code', ?, ?, 'seed')",
+            "INSERT OR REPLACE INTO agent_models \
+             (profile, model_id, label, source, enabled, fetched_at) \
+             VALUES (?, ?, ?, ?, ?, datetime('now'))",
         )
+        .bind(profile)
         .bind(id)
         .bind(label)
-        .execute(pool)
+        .bind(source)
+        .bind(i64::from(enabled))
+        .execute(&mut *tx)
         .await?;
     }
+    tx.commit().await?;
     Ok(())
+}
+
+async fn seed_models(pool: &SqlitePool) -> sqlx::Result<()> {
+    let rows: Vec<(String, String)> = CLAUDE_CODE_SEEDS
+        .iter()
+        .map(|(id, label)| (id.to_string(), label.to_string()))
+        .collect();
+    replace_models_preserving_enabled(pool, "claude-code", "seed", &rows).await
 }
 
 async fn ensure_column(
@@ -834,7 +942,143 @@ mod tests {
         }
         for m in &models {
             assert_eq!(m.source, "seed");
+            assert!(m.enabled, "{} 預設應啟用", m.model_id);
         }
+    }
+
+    #[tokio::test]
+    async fn seeder重跑保留enabled狀態且新列預設啟用() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-seeder-enabled-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("test.db");
+
+        let store = Store::connect(&path).await.unwrap();
+        store
+            .set_model_enabled("claude-code", "haiku", false)
+            .await
+            .unwrap();
+        store.close().await;
+
+        let store = Store::connect(&path).await.unwrap();
+        let haiku = store
+            .list_models("claude-code")
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.model_id == "haiku")
+            .unwrap();
+        assert!(!haiku.enabled, "seeder 重跑不應重設 enabled");
+        let sonnet = store
+            .list_models("claude-code")
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.model_id == "sonnet")
+            .unwrap();
+        assert!(sonnet.enabled);
+    }
+
+    #[tokio::test]
+    async fn refresh_cli_models保留enabled且清除消失列() {
+        let store = temp_store().await;
+        store
+            .refresh_cli_models(
+                "kiro",
+                &[
+                    ("model-a".into(), "A".into()),
+                    ("model-b".into(), "B".into()),
+                ],
+            )
+            .await
+            .unwrap();
+        store
+            .set_model_enabled("kiro", "model-a", false)
+            .await
+            .unwrap();
+
+        store
+            .refresh_cli_models("kiro", &[("model-a".into(), "A".into())])
+            .await
+            .unwrap();
+        let models = store.list_models("kiro").await.unwrap();
+        let ids: Vec<&str> = models.iter().map(|m| m.model_id.as_str()).collect();
+        assert_eq!(ids, vec!["model-a"]);
+        let a = models.iter().find(|m| m.model_id == "model-a").unwrap();
+        assert!(!a.enabled, "refresh 應保留 enabled");
+    }
+
+    #[tokio::test]
+    async fn set_model_enabled_命中與未命中() {
+        let store = temp_store().await;
+        assert!(
+            store
+                .set_model_enabled("claude-code", "haiku", false)
+                .await
+                .unwrap()
+        );
+        let haiku = store
+            .list_models("claude-code")
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.model_id == "haiku")
+            .unwrap();
+        assert!(!haiku.enabled);
+        assert!(
+            !store
+                .set_model_enabled("claude-code", "no-such-model", false)
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn 既有沒有_enabled_欄位的_db_檔會自動補上() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-agent-models-enabled-migrate-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+
+        let legacy_schema = SCHEMA_SQL.replace(
+            "    enabled     INTEGER NOT NULL DEFAULT 1,\n",
+            "",
+        );
+        let legacy_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(legacy_schema))
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO agent_models (profile, model_id, label, source) \
+             VALUES ('claude-code', 'haiku', 'Haiku', 'seed')",
+        )
+        .execute(&legacy_pool)
+        .await
+        .unwrap();
+        legacy_pool.close().await;
+
+        let store = Store::connect(&path).await.unwrap();
+        let haiku = store
+            .list_models("claude-code")
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|m| m.model_id == "haiku")
+            .unwrap();
+        assert!(haiku.enabled);
     }
 
     #[tokio::test]

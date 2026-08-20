@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS agent_models (
     label       TEXT NOT NULL DEFAULT '',
     source      TEXT NOT NULL CHECK (source IN ('seed', 'cli')),
     fetched_at  TEXT NOT NULL DEFAULT (datetime('now')),
+    enabled     INTEGER NOT NULL DEFAULT 1,
     PRIMARY KEY (profile, model_id)
 );
 
