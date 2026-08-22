@@ -17,8 +17,8 @@ use teloxide::dispatching::{Dispatcher, UpdateFilterExt};
 use teloxide::payloads::{EditMessageTextSetters, SendMessageSetters};
 use teloxide::prelude::*;
 use teloxide::types::{
-    ChatId, ChatMemberKind, InlineKeyboardButton, InlineKeyboardMarkup, MessageId, ParseMode,
-    Recipient, ThreadId,
+    ChatId, ChatMemberKind, InlineKeyboardButton, InlineKeyboardMarkup, MessageId, MessageOrigin,
+    ParseMode, Recipient, ThreadId,
 };
 
 use super::{ChatAdapter, ChatError, Choice, IncomingMessage, MessageFormat};
@@ -58,6 +58,54 @@ pub fn strip_leading_mention(text: &str, bot_username: Option<&str>) -> String {
             stripped[prefix.len()..].trim_start().to_string()
         }
         _ => text.to_string(),
+    }
+}
+
+/// Forward origin 的 FYR 來源顯示名；欄位缺損時為 `未知來源`。
+pub fn fyr_source(origin: &MessageOrigin) -> String {
+    match origin {
+        MessageOrigin::User { sender_user, .. } => {
+            let name = sender_user.full_name();
+            if !name.trim().is_empty() {
+                name
+            } else if let Some(username) = sender_user.username.as_deref() {
+                let username = username.trim();
+                if username.is_empty() {
+                    "未知來源".to_string()
+                } else {
+                    format!("@{username}")
+                }
+            } else {
+                "未知來源".to_string()
+            }
+        }
+        MessageOrigin::HiddenUser {
+            sender_user_name, ..
+        } => {
+            let name = sender_user_name.trim();
+            if name.is_empty() {
+                "未知來源".to_string()
+            } else {
+                name.to_string()
+            }
+        }
+        MessageOrigin::Chat { sender_chat, .. } => chat_title_or_unknown(sender_chat),
+        MessageOrigin::Channel { chat, .. } => chat_title_or_unknown(chat),
+    }
+}
+
+fn chat_title_or_unknown(chat: &teloxide::types::Chat) -> String {
+    match chat.title().map(str::trim) {
+        Some(title) if !title.is_empty() => title.to_string(),
+        _ => "未知來源".to_string(),
+    }
+}
+
+/// 有 forward origin 時在原文前加上 `[FYR | 來自 …]\n`；無 origin 時原文不變。
+pub fn apply_fyr_prefix(text: &str, origin: Option<&MessageOrigin>) -> String {
+    match origin {
+        Some(origin) => format!("[FYR | 來自 {}]\n{text}", fyr_source(origin)),
+        None => text.to_string(),
     }
 }
 
@@ -287,6 +335,7 @@ impl TelegramAdapter {
             .map(|e| e.text().to_string())
             .collect();
         let text = strip_leading_mention(msg.text().unwrap_or(""), bot_username.as_deref());
+        let text = apply_fyr_prefix(&text, msg.forward_origin());
 
         let incoming = IncomingMessage {
             conversation_id: chat_id.to_string(),
@@ -688,6 +737,126 @@ mod tests {
         }
     }
 
+    mod fyr_prefix_tests {
+        use super::*;
+        use serde_json::json;
+
+        fn origin_user(
+            first_name: &str,
+            last_name: Option<&str>,
+            username: Option<&str>,
+        ) -> MessageOrigin {
+            serde_json::from_value(json!({
+                "type": "user",
+                "date": 1_700_000_000,
+                "sender_user": {
+                    "id": 1,
+                    "is_bot": false,
+                    "first_name": first_name,
+                    "last_name": last_name,
+                    "username": username,
+                }
+            }))
+            .unwrap()
+        }
+
+        fn origin_hidden(name: &str) -> MessageOrigin {
+            serde_json::from_value(json!({
+                "type": "hidden_user",
+                "date": 1_700_000_000,
+                "sender_user_name": name,
+            }))
+            .unwrap()
+        }
+
+        fn origin_chat(title: Option<&str>) -> MessageOrigin {
+            let mut chat = json!({"id": -1001, "type": "supergroup"});
+            if let Some(title) = title {
+                chat["title"] = json!(title);
+            }
+            serde_json::from_value(json!({
+                "type": "chat",
+                "date": 1_700_000_000,
+                "sender_chat": chat,
+            }))
+            .unwrap()
+        }
+
+        fn origin_channel(title: Option<&str>) -> MessageOrigin {
+            let mut chat = json!({"id": -1002, "type": "channel"});
+            if let Some(title) = title {
+                chat["title"] = json!(title);
+            }
+            serde_json::from_value(json!({
+                "type": "channel",
+                "date": 1_700_000_000,
+                "chat": chat,
+                "message_id": 1,
+            }))
+            .unwrap()
+        }
+
+        #[test]
+        fn 來源_user_顯示名稱() {
+            assert_eq!(fyr_source(&origin_user("小美", None, None)), "小美");
+        }
+
+        #[test]
+        fn 來源_user_無顯示名稱時用_username() {
+            assert_eq!(
+                fyr_source(&origin_user("", None, Some("alice"))),
+                "@alice"
+            );
+        }
+
+        #[test]
+        fn 來源_hidden_user() {
+            assert_eq!(fyr_source(&origin_hidden("匿名同事")), "匿名同事");
+        }
+
+        #[test]
+        fn 來源_chat_title() {
+            assert_eq!(fyr_source(&origin_chat(Some("工作群"))), "工作群");
+        }
+
+        #[test]
+        fn 來源_channel_title() {
+            assert_eq!(fyr_source(&origin_channel(Some("新聞頻道"))), "新聞頻道");
+        }
+
+        #[test]
+        fn 來源缺損時為未知來源() {
+            assert_eq!(fyr_source(&origin_user("", None, None)), "未知來源");
+            assert_eq!(fyr_source(&origin_hidden("")), "未知來源");
+            assert_eq!(fyr_source(&origin_hidden("   ")), "未知來源");
+            assert_eq!(fyr_source(&origin_chat(None)), "未知來源");
+            assert_eq!(fyr_source(&origin_channel(None)), "未知來源");
+        }
+
+        #[test]
+        fn 有_origin_時加上_fyr_前綴() {
+            let origin = origin_user("小美", None, None);
+            assert_eq!(
+                apply_fyr_prefix("請幫我改設定", Some(&origin)),
+                "[FYR | 來自 小美]\n請幫我改設定"
+            );
+        }
+
+        #[test]
+        fn 無_origin_時原文不變() {
+            assert_eq!(apply_fyr_prefix("普通訊息", None), "普通訊息");
+        }
+
+        #[test]
+        fn 缺來源時前綴用未知來源() {
+            let origin = origin_channel(None);
+            assert_eq!(
+                apply_fyr_prefix("內容", Some(&origin)),
+                "[FYR | 來自 未知來源]\n內容"
+            );
+        }
+    }
+
     mod thread_id_tests {
         use super::*;
 
@@ -868,6 +1037,31 @@ mod tests {
             .unwrap()
         }
 
+        fn forwarded_text_message(
+            chat_id: i64,
+            user_id: i64,
+            text: &str,
+            origin_first_name: &str,
+        ) -> Message {
+            serde_json::from_value(json!({
+                "message_id": 1,
+                "date": 1_700_000_000,
+                "chat": {"id": chat_id, "type": "private"},
+                "from": {"id": user_id, "is_bot": false, "first_name": "Test"},
+                "text": text,
+                "forward_origin": {
+                    "type": "user",
+                    "date": 1_700_000_000,
+                    "sender_user": {
+                        "id": 99,
+                        "is_bot": false,
+                        "first_name": origin_first_name,
+                    }
+                }
+            }))
+            .unwrap()
+        }
+
         #[tokio::test]
         async fn 非文字的_service_message_不進_inbox() {
             let adapter = TelegramAdapter::new("dummy:token", HashMap::new(), HashMap::new());
@@ -888,6 +1082,22 @@ mod tests {
                 .try_recv()
                 .expect("應該收到一則訊息");
             assert_eq!(incoming.text, "hi");
+        }
+
+        #[tokio::test]
+        async fn 轉發文字訊息帶_fyr_前綴() {
+            let allowed_users = HashMap::from([(111i64, vec![42i64])]);
+            let adapter = TelegramAdapter::new("dummy:token", allowed_users, HashMap::new());
+            adapter
+                .handle_message(forwarded_text_message(111, 42, "請幫我改設定", "小美"))
+                .await;
+            let mut guard = adapter.inbox_rx.lock().await;
+            let incoming = guard
+                .as_mut()
+                .unwrap()
+                .try_recv()
+                .expect("應該收到一則訊息");
+            assert_eq!(incoming.text, "[FYR | 來自 小美]\n請幫我改設定");
         }
     }
 }
