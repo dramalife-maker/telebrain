@@ -161,6 +161,7 @@ pub struct ScheduleEditRequest {
     pub schedule_id: i64,
     #[serde(default)]
     pub title: Option<String>,
+    /// 'static' 或 'agent'；省略代表不變。
     #[serde(default)]
     pub kind: Option<String>,
     #[serde(default)]
@@ -169,15 +170,18 @@ pub struct ScheduleEditRequest {
     pub cron: Option<String>,
     #[serde(default)]
     pub is_recurring: Option<bool>,
+    /// 'personal' 或 'work'；省略代表不變。
     #[serde(default)]
     pub sphere: Option<String>,
     #[serde(default)]
     pub chat_id: Option<String>,
-    /// 傳空字串清掉目前綁定的專案；省略代表不變。
+    /// 傳空字串清掉目前綁定的專案；省略代表不變。static 時不可填非空值。
     #[serde(default)]
     pub project: Option<String>,
+    /// kind='agent' 時可改；必須是 catalog 裡有的 agent。省略代表不變。
     #[serde(default)]
     pub agent_type: Option<String>,
+    /// 覆蓋該 agent 的預設 model；傳空字串清掉（改回 catalog 預設）；省略代表不變。static 時不可填非空值。
     #[serde(default)]
     pub agent_model: Option<String>,
     /// 傳空字串清掉（改送主對話）；省略代表不變。
@@ -492,7 +496,7 @@ impl Tools {
     }
 
     #[tool(
-        description = "修改一個既有排程。只有帶值的參數會被改動，省略的維持原樣。改完會回報完整的排程內容。"
+        description = "修改一個既有排程。只有帶值的參數會被改動，省略的維持原樣。可改 agent_type、agent_model（空字串清掉 model）、project、prompt、cron 等。改完會回報完整的排程內容。"
     )]
     async fn schedule_edit(&self, Parameters(req): Parameters<ScheduleEditRequest>) -> String {
         let row = match self.store.get_schedule(req.schedule_id).await {
