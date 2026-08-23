@@ -293,6 +293,7 @@
     <button type="button" data-section="chat" class="active">聊天</button>
     <button type="button" data-section="brain">大腦</button>
     <button type="button" data-section="agents">Agent</button>
+    <button type="button" data-section="models">模型</button>
     <button type="button" data-section="system">系統</button>
   </nav>
   <div class="main">
@@ -350,6 +351,13 @@
           </div>
         </section>
         <section data-section-panel="agents" data-advanced hidden>
+          <h2>Agent</h2>
+          <div id="agent-rows"></div>
+          <div class="list-actions">
+            <button type="button" id="add-agent" class="secondary small">新增 Agent</button>
+          </div>
+        </section>
+        <section data-section-panel="models" data-advanced hidden>
           <div id="model-catalog">
             <h2>模型清單</h2>
             <div class="model-catalog-grid">
@@ -381,11 +389,6 @@
                 <div class="model-catalog-error" hidden></div>
               </div>
             </div>
-          </div>
-          <h2>Agent</h2>
-          <div id="agent-rows"></div>
-          <div class="list-actions">
-            <button type="button" id="add-agent" class="secondary small">新增 Agent</button>
           </div>
         </section>
         <section data-section-panel="system" data-advanced hidden>
@@ -931,7 +934,7 @@ function showSection(name) {
   for (const btn of document.querySelectorAll('nav.side [data-section]')) {
     btn.classList.toggle('active', btn.getAttribute('data-section') === name);
   }
-  if (name === 'agents') {
+  if (name === 'models') {
     loadModelCatalogCard('claude-code');
   }
 }

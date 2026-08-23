@@ -103,7 +103,7 @@ fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
 }
 
 #[test]
-fn page_html_含四分類且不含禁用文案() {
+fn page_html_含五分類且不含禁用文案() {
     assert!(PAGE_HTML.contains("狀態"), "應有外層工具「狀態」");
     assert!(PAGE_HTML.contains("日誌"), "應有外層工具「日誌」");
     assert!(PAGE_HTML.contains("記憶"), "應有外層工具「記憶」");
@@ -147,6 +147,7 @@ fn page_html_含四分類且不含禁用文案() {
     assert!(PAGE_HTML.contains("聊天"), "應有左邊分類「聊天」");
     assert!(PAGE_HTML.contains("大腦"), "應有左邊分類「大腦」");
     assert!(PAGE_HTML.contains("Agent"), "應有左邊分類「Agent」");
+    assert!(PAGE_HTML.contains("模型"), "應有左邊分類「模型」");
     assert!(PAGE_HTML.contains("系統"), "應有左邊分類「系統」");
     assert!(
         PAGE_HTML.contains("data-section=\"chat\""),
@@ -161,8 +162,28 @@ fn page_html_含四分類且不含禁用文案() {
         "Agent 分類應有 data-section"
     );
     assert!(
+        PAGE_HTML.contains("data-section=\"models\""),
+        "模型分類應有 data-section"
+    );
+    assert!(
         PAGE_HTML.contains("data-section=\"system\""),
         "系統分類應有 data-section"
+    );
+    assert!(
+        PAGE_HTML.contains("data-section-panel=\"models\""),
+        "應有模型分類 panel"
+    );
+    let chat_pos = PAGE_HTML.find("data-section=\"chat\"").unwrap();
+    let brain_pos = PAGE_HTML.find("data-section=\"brain\"").unwrap();
+    let agents_pos = PAGE_HTML.find("data-section=\"agents\"").unwrap();
+    let models_pos = PAGE_HTML.find("data-section=\"models\"").unwrap();
+    let system_pos = PAGE_HTML.find("data-section=\"system\"").unwrap();
+    assert!(
+        chat_pos < brain_pos
+            && brain_pos < agents_pos
+            && agents_pos < models_pos
+            && models_pos < system_pos,
+        "內部分類順序應為聊天／大腦／Agent／模型／系統"
     );
     assert_no_forbidden_copy(PAGE_HTML);
     assert!(
@@ -383,25 +404,30 @@ fn page_html_模型欄用api_models做selector() {
 }
 
 #[test]
-fn page_html_agent分類含模型清單區塊() {
+fn page_html_模型分類含模型清單區塊() {
+    let models_panel = PAGE_HTML
+        .split("data-section-panel=\"models\"")
+        .nth(1)
+        .and_then(|s| s.split("data-section-panel=\"system\"").next())
+        .expect("應有 models section");
     let agents_panel = PAGE_HTML
         .split("data-section-panel=\"agents\"")
         .nth(1)
-        .and_then(|s| s.split("data-section-panel=\"system\"").next())
+        .and_then(|s| s.split("data-section-panel=\"models\"").next())
         .expect("應有 agents section");
-    assert!(agents_panel.contains("id=\"model-catalog\""));
+    assert!(models_panel.contains("id=\"model-catalog\""));
+    assert!(
+        !agents_panel.contains("id=\"model-catalog\""),
+        "Agent 分類不得含模型清單"
+    );
     for profile in ["claude-code", "cursor", "kiro", "codex"] {
         assert!(
-            agents_panel.contains(&format!("data-model-profile=\"{profile}\"")),
+            models_panel.contains(&format!("data-model-profile=\"{profile}\"")),
             "應有 {profile} 卡片"
         );
     }
     assert!(
-        agents_panel.contains("data-model-profile=\"claude-code\""),
-        "應有 claude-code 卡片"
-    );
-    assert!(
-        !agents_panel.contains("data-refresh-profile=\"claude-code\""),
+        !models_panel.contains("data-refresh-profile=\"claude-code\""),
         "claude-code 不應有刷新控制"
     );
     for profile in ["cursor", "kiro", "codex"] {
@@ -410,13 +436,21 @@ fn page_html_agent分類含模型清單區塊() {
             "{profile} 刷新應帶 refresh=1"
         );
         assert!(
-            agents_panel.contains(&format!("data-refresh-profile=\"{profile}\"")),
+            models_panel.contains(&format!("data-refresh-profile=\"{profile}\"")),
             "應有 {profile} 刷新按鈕"
         );
     }
     assert!(PAGE_HTML.contains("/api/models/toggle"));
     assert!(PAGE_HTML.contains("model-row-disabled"));
     assert!(PAGE_HTML.contains("loadModelCatalogCard"));
+    assert!(
+        PAGE_HTML.contains("if (name === 'models')"),
+        "進入模型分類應載入 claude-code"
+    );
+    assert!(
+        !PAGE_HTML.contains("if (name === 'agents') {\n    loadModelCatalogCard('claude-code');"),
+        "進入 Agent 分類不得載入模型清單"
+    );
 }
 
 #[test]
