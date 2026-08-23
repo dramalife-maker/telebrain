@@ -18,6 +18,7 @@ venv/
 .pytest_cache/
 
 # telebrain
+google-news-rss.xml
 config.yaml
 *.db
 *.db-wal
