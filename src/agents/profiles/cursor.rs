@@ -7,7 +7,9 @@ use async_trait::async_trait;
 use std::path::Path;
 
 use crate::agents::base::{AgentError, AgentResult, SessionMode};
-use crate::agents::profile::{AgentProfile, ModelEntry, no_window_command, push_unique_arg};
+use crate::agents::profile::{
+    AgentProfile, ModelEntry, list_models_cli_error, no_window_command, push_unique_arg,
+};
 
 pub struct CursorProfile;
 
@@ -79,32 +81,9 @@ impl AgentProfile for CursorProfile {
             .await
             .map_err(|e| AgentError::Other(e.into()))?;
         if !output.status.success() {
-            return Err(AgentError::Other(anyhow::anyhow!(
-                "cursor list-models exited {}",
-                output.status
-            )));
+            return Err(list_models_cli_error("cursor list-models", &output));
         }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        // Try JSON first, fallback to line-per-model
-        if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(stdout.trim()) {
-            return Ok(items
-                .into_iter()
-                .filter_map(|v| {
-                    let id = v.get("id").or_else(|| v.get("modelId"))?.as_str()?.to_string();
-                    let label = v.get("label").and_then(|l| l.as_str()).unwrap_or(&id).to_string();
-                    Some(ModelEntry { id, label })
-                })
-                .collect());
-        }
-        Ok(stdout
-            .lines()
-            .map(|l| l.trim())
-            .filter(|l| !l.is_empty())
-            .map(|l| ModelEntry {
-                id: l.to_string(),
-                label: l.to_string(),
-            })
-            .collect())
+        Ok(parse_cursor_models(&String::from_utf8_lossy(&output.stdout)))
     }
 
     async fn apply_model_effort(
@@ -140,6 +119,50 @@ impl AgentProfile for CursorProfile {
     }
 }
 
+/// Cursor `agent --list-models` 印 `id - label` 文字表；測試假 CLI 可能印 JSON 陣列。
+fn parse_cursor_models(stdout: &str) -> Vec<ModelEntry> {
+    let trimmed = stdout.trim();
+    if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(trimmed) {
+        return items
+            .into_iter()
+            .filter_map(|v| {
+                let id = v.get("id").or_else(|| v.get("modelId"))?.as_str()?.to_string();
+                let label = v
+                    .get("label")
+                    .and_then(|l| l.as_str())
+                    .unwrap_or(&id)
+                    .to_string();
+                Some(ModelEntry { id, label })
+            })
+            .collect();
+    }
+    trimmed
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .filter(|l| !l.eq_ignore_ascii_case("available models"))
+        .filter_map(|l| {
+            if let Some((id, label)) = l.split_once(" - ") {
+                let id = id.trim();
+                if id.is_empty() || id.contains(char::is_whitespace) {
+                    return None;
+                }
+                Some(ModelEntry {
+                    id: id.to_string(),
+                    label: label.trim().to_string(),
+                })
+            } else if !l.contains(char::is_whitespace) {
+                Some(ModelEntry {
+                    id: l.to_string(),
+                    label: l.to_string(),
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -164,5 +187,16 @@ mod tests {
         let args = CursorProfile.spawn_args(&base, None, None, true);
         assert_eq!(args.iter().filter(|a| *a == "--force").count(), 1);
         assert_eq!(args, vec!["--force".to_string(), "acp".to_string()]);
+    }
+
+    #[test]
+    fn parse_cursor_models_文字表id減號label() {
+        let stdout = "Available models\n\nauto - Auto (current, default)\ngpt-5.3-codex-low - Codex 5.3 Low\n";
+        let entries = parse_cursor_models(stdout);
+        assert_eq!(entries[0].id, "auto");
+        assert_eq!(entries[0].label, "Auto (current, default)");
+        assert_eq!(entries[1].id, "gpt-5.3-codex-low");
+        assert_eq!(entries[1].label, "Codex 5.3 Low");
+        assert_eq!(entries.len(), 2);
     }
 }

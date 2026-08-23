@@ -4,7 +4,9 @@ use async_trait::async_trait;
 use std::path::Path;
 
 use crate::agents::base::{AgentError, AgentResult, SessionMode};
-use crate::agents::profile::{AgentProfile, ModelEntry, no_window_command, push_unique_arg};
+use crate::agents::profile::{
+    AgentProfile, ModelEntry, list_models_cli_error, no_window_command, push_unique_arg,
+};
 
 pub struct KiroProfile;
 
@@ -68,29 +70,46 @@ impl AgentProfile for KiroProfile {
             .await
             .map_err(|e| AgentError::Other(e.into()))?;
         if !output.status.success() {
-            return Err(AgentError::Other(anyhow::anyhow!(
-                "kiro list-models exited {}",
-                output.status
-            )));
+            return Err(list_models_cli_error("kiro list-models", &output));
         }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        let items: Vec<serde_json::Value> =
-            serde_json::from_str(stdout.trim()).map_err(|e| AgentError::Other(e.into()))?;
-        Ok(items
-            .into_iter()
-            .filter_map(|v| {
-                let id = v.get("modelId")?.as_str()?.to_string();
-                let label = v
-                    .get("label")
-                    .and_then(|l| l.as_str())
-                    .unwrap_or(&id)
-                    .to_string();
-                Some(ModelEntry { id, label })
-            })
-            .collect())
+        parse_kiro_models(&String::from_utf8_lossy(&output.stdout))
     }
 
     // apply_model_effort 用 trait 預設的 no-op：spawn_args 已經處理過了。
+}
+
+/// `kiro-cli chat --list-models --format json` 實際輸出 `{ "models": [ { "model_id", "model_name" } ] }`；
+/// 測試假 CLI 仍可能印頂層 JSON 陣列與 `modelId`。
+fn parse_kiro_models(stdout: &str) -> AgentResult<Vec<ModelEntry>> {
+    let value: serde_json::Value =
+        serde_json::from_str(stdout.trim()).map_err(|e| AgentError::Other(e.into()))?;
+    let items = value
+        .as_array()
+        .cloned()
+        .or_else(|| {
+            value
+                .get("models")
+                .and_then(|m| m.as_array())
+                .cloned()
+        })
+        .ok_or_else(|| AgentError::Other(anyhow::anyhow!("kiro list-models JSON 不是模型陣列")))?;
+    Ok(items
+        .into_iter()
+        .filter_map(|v| {
+            let id = v
+                .get("model_id")
+                .or_else(|| v.get("modelId"))?
+                .as_str()?
+                .to_string();
+            let label = v
+                .get("model_name")
+                .or_else(|| v.get("label"))
+                .and_then(|l| l.as_str())
+                .unwrap_or(&id)
+                .to_string();
+            Some(ModelEntry { id, label })
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -118,6 +137,17 @@ mod tests {
         let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
         assert!(ids.contains(&"claude-haiku-4.5"), "實際：{ids:?}");
         assert!(ids.contains(&"auto"), "實際：{ids:?}");
+    }
+
+    #[test]
+    fn parse_kiro_models_物件包models陣列與model_id() {
+        let stdout = r#"{"models":[{"model_name":"auto","model_id":"auto"},{"model_name":"Claude Haiku","model_id":"claude-haiku-4.5"}],"default_model":"auto"}"#;
+        let entries = parse_kiro_models(stdout).unwrap();
+        let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        assert!(ids.contains(&"auto"), "實際：{ids:?}");
+        assert!(ids.contains(&"claude-haiku-4.5"), "實際：{ids:?}");
+        let haiku = entries.iter().find(|e| e.id == "claude-haiku-4.5").unwrap();
+        assert_eq!(haiku.label, "Claude Haiku");
     }
 
     #[test]

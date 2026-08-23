@@ -131,10 +131,32 @@ pub fn push_unique_arg(args: &mut Vec<String>, token: &str) {
     }
 }
 
+/// Windows 上無副檔名時：PATH 有 `.cmd` 用 `.cmd`，否則有 `.exe` 用 `.exe`，
+/// 否則保留原名交 OS/PATH（避免把僅有 `.exe` 的 CLI 硬補成不存在的 `.cmd`）。
+///
+/// `std::process::Command` 在 Windows 上不像 cmd.exe 那樣沿 PATHEXT 自動補副檔名，
+/// npm／vendor 全域安裝的 CLI（例如 `agent`、`codex`）常常只有 `.cmd` wrapper。
+pub fn resolve_command(command: &str) -> String {
+    if !cfg!(windows) {
+        return command.to_string();
+    }
+    let lower = command.to_lowercase();
+    if lower.ends_with(".exe") || lower.ends_with(".cmd") || lower.ends_with(".bat") {
+        return command.to_string();
+    }
+    if which::which(format!("{command}.cmd")).is_ok() {
+        return format!("{command}.cmd");
+    }
+    if which::which(format!("{command}.exe")).is_ok() {
+        return format!("{command}.exe");
+    }
+    command.to_string()
+}
+
 /// Windows 上不帶 `CREATE_NO_WINDOW` spawn 主控台程式，GUI 行程（Tauri）會閃一個
 /// cmd 視窗；`list_models` 這類短命的背景探測呼叫一律走這個建構子。
 pub fn no_window_command(command: &str) -> tokio::process::Command {
-    let cmd = tokio::process::Command::new(command);
+    let cmd = tokio::process::Command::new(resolve_command(command));
     #[cfg(windows)]
     let mut cmd = cmd;
     #[cfg(windows)]
@@ -143,4 +165,28 @@ pub fn no_window_command(command: &str) -> tokio::process::Command {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
     cmd
+}
+
+pub fn list_models_cli_error(label: &str, output: &std::process::Output) -> AgentError {
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    let stderr = stderr.trim();
+    if stderr.is_empty() {
+        AgentError::Other(anyhow::anyhow!("{label} exited {}", output.status))
+    } else {
+        AgentError::Other(anyhow::anyhow!(
+            "{label} exited {}: {stderr}",
+            output.status
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolve_command_已有副檔名時原樣回傳() {
+        assert_eq!(resolve_command("foo.exe"), "foo.exe");
+        assert_eq!(resolve_command("foo.cmd"), "foo.cmd");
+    }
 }

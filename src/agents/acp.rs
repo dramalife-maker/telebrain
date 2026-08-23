@@ -27,7 +27,7 @@ use super::base::{
     AgentBackend, AgentError, AgentEvent, AgentResult, AgentSession, Finished, McpServerRef,
     OpenSessionOptions, PermissionAsk,
 };
-use super::profile::AgentProfile;
+use super::profile::{AgentProfile, resolve_command};
 
 enum Command {
     Prompt {
@@ -89,29 +89,6 @@ impl AgentSession for AcpSession {
             .map_err(|_| send_failed())?;
         rx.await.map_err(|_| reply_lost())?
     }
-}
-
-/// Windows 上無副檔名時：PATH 有 `.cmd` 用 `.cmd`，否則有 `.exe` 用 `.exe`，
-/// 否則保留原名交 OS/PATH（避免把僅有 `.exe` 的 CLI 硬補成不存在的 `.cmd`）。
-///
-/// `std::process::Command` 在 Windows 上不像 cmd.exe 那樣沿 PATHEXT 自動補副檔名，
-/// npm 全域安裝的 CLI（例如 `claude-agent-acp`）常常只有 `.cmd` wrapper，不補的話
-/// spawn 會回「program not found」。
-fn resolve_command(command: &str) -> String {
-    if !cfg!(windows) {
-        return command.to_string();
-    }
-    let lower = command.to_lowercase();
-    if lower.ends_with(".exe") || lower.ends_with(".cmd") || lower.ends_with(".bat") {
-        return command.to_string();
-    }
-    if which::which(format!("{command}.cmd")).is_ok() {
-        return format!("{command}.cmd");
-    }
-    if which::which(format!("{command}.exe")).is_ok() {
-        return format!("{command}.exe");
-    }
-    command.to_string()
 }
 
 fn mcp_payload(servers: &[McpServerRef]) -> Vec<McpServer> {
@@ -536,9 +513,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn resolve_command_已有副檔名時原樣回傳() {
-        assert_eq!(resolve_command("foo.exe"), "foo.exe");
-        assert_eq!(resolve_command("foo.cmd"), "foo.cmd");
-    }
 }

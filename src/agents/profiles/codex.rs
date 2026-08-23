@@ -6,7 +6,9 @@ use async_trait::async_trait;
 use std::path::Path;
 
 use crate::agents::base::{AgentError, AgentResult, SessionMode};
-use crate::agents::profile::{AgentProfile, ModelEntry, no_window_command, push_unique_arg};
+use crate::agents::profile::{
+    AgentProfile, ModelEntry, list_models_cli_error, no_window_command, push_unique_arg,
+};
 
 pub struct CodexProfile;
 
@@ -99,28 +101,9 @@ impl AgentProfile for CodexProfile {
             .await
             .map_err(|e| AgentError::Other(e.into()))?;
         if !output.status.success() {
-            return Err(AgentError::Other(anyhow::anyhow!(
-                "codex debug models exited {}",
-                output.status
-            )));
+            return Err(list_models_cli_error("codex debug models", &output));
         }
-        let stdout = String::from_utf8_lossy(&output.stdout);
-        if let Ok(items) = serde_json::from_str::<Vec<serde_json::Value>>(stdout.trim()) {
-            return Ok(items
-                .into_iter()
-                .filter_map(|v| {
-                    let id = v.get("id").or_else(|| v.get("modelId"))?.as_str()?.to_string();
-                    let label = v.get("label").and_then(|l| l.as_str()).unwrap_or(&id).to_string();
-                    Some(ModelEntry { id, label })
-                })
-                .collect());
-        }
-        Ok(stdout
-            .lines()
-            .map(|l| l.trim())
-            .filter(|l| !l.is_empty())
-            .map(|l| ModelEntry { id: l.to_string(), label: l.to_string() })
-            .collect())
+        parse_codex_models(&String::from_utf8_lossy(&output.stdout))
     }
 
     /// model 走 `model` config option、effort 走 `reasoning_effort` config option。
@@ -155,6 +138,48 @@ impl AgentProfile for CodexProfile {
         }
         Ok(())
     }
+}
+
+/// `codex debug models` 實際輸出 `{ "models": [ { "slug", "display_name" } ] }`；
+/// 測試假 CLI 仍可能印頂層 JSON 陣列。
+fn parse_codex_models(stdout: &str) -> AgentResult<Vec<ModelEntry>> {
+    let value: serde_json::Value = match serde_json::from_str(stdout.trim()) {
+        Ok(v) => v,
+        Err(_) => {
+            return Ok(stdout
+                .lines()
+                .map(|l| l.trim())
+                .filter(|l| !l.is_empty())
+                .map(|l| ModelEntry {
+                    id: l.to_string(),
+                    label: l.to_string(),
+                })
+                .collect());
+        }
+    };
+    let items = value
+        .as_array()
+        .cloned()
+        .or_else(|| value.get("models").and_then(|m| m.as_array()).cloned())
+        .ok_or_else(|| AgentError::Other(anyhow::anyhow!("codex debug models JSON 不是模型陣列")))?;
+    Ok(items
+        .into_iter()
+        .filter_map(|v| {
+            let id = v
+                .get("slug")
+                .or_else(|| v.get("id"))
+                .or_else(|| v.get("modelId"))?
+                .as_str()?
+                .to_string();
+            let label = v
+                .get("display_name")
+                .or_else(|| v.get("label"))
+                .and_then(|l| l.as_str())
+                .unwrap_or(&id)
+                .to_string();
+            Some(ModelEntry { id, label })
+        })
+        .collect())
 }
 
 #[cfg(test)]
@@ -209,5 +234,16 @@ mod tests {
         let base = vec!["acp".to_string(), "--yolo".to_string()];
         let args = CodexProfile.spawn_args(&base, None, None, true);
         assert_eq!(args.iter().filter(|a| *a == "--yolo").count(), 1);
+    }
+
+    #[test]
+    fn parse_codex_models_物件包models陣列與slug() {
+        let stdout = r#"{"models":[{"slug":"gpt-5.3-codex","display_name":"GPT-5.3-Codex"},{"slug":"gpt-5.2","display_name":"GPT-5.2"}]}"#;
+        let entries = parse_codex_models(stdout).unwrap();
+        let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
+        assert!(ids.contains(&"gpt-5.3-codex"), "實際：{ids:?}");
+        assert!(ids.contains(&"gpt-5.2"), "實際：{ids:?}");
+        let row = entries.iter().find(|e| e.id == "gpt-5.3-codex").unwrap();
+        assert_eq!(row.label, "GPT-5.3-Codex");
     }
 }

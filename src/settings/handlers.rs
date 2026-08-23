@@ -759,9 +759,9 @@ async fn get_models(
                         });
                     let default_cmd = configured_cmd.unwrap_or_else(|| {
                         match profile_name {
-                            "kiro" => "kiro-cli",
-                            "cursor" => "cursor",
-                            "codex" => "codex",
+                            "kiro" => AgentProfileName::Kiro.default_command(),
+                            "cursor" => AgentProfileName::Cursor.default_command(),
+                            "codex" => AgentProfileName::Codex.default_command(),
                             _ => profile_name,
                         }
                         .to_string()
