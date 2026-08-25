@@ -62,7 +62,7 @@ pub struct MemoryRow {
 }
 
 /// 明確長期記憶寫入上限（程式常數，非 config）。
-pub const MEMORY_MAX_CHARS: usize = 800;
+pub const MEMORY_MAX_CHARS: usize = 1200;
 pub const MEMORY_MAX_COUNT: i64 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
