@@ -4,6 +4,7 @@
 //! 是送給模型看的，不是寫給人看的文件。回傳一律是精簡文字——這些工具從不
 //! 拋錯，失敗直接把錯誤文字放進回傳值，跟 Python 版行為一致。
 
+use chrono_tz::Tz;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{ServerCapabilities, ServerInfo};
@@ -28,7 +29,7 @@ pub const MCP_SERVER_NAME: &str = "telebrain";
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 18] = [
+pub const TOOL_NAMES: [&str; 21] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_complete",
@@ -47,6 +48,9 @@ pub const TOOL_NAMES: [&str; 18] = [
     "memory_list",
     "memory_update",
     "memory_remove",
+    "datetime_now",
+    "datetime_convert",
+    "datetime_add",
 ];
 
 pub fn qualified_name(tool: &str) -> String {
@@ -72,6 +76,10 @@ pub fn permission_titles(server: &str, tool: &str) -> Vec<String> {
 const TODO_STATUSES: [&str; 3] = ["open", "done", "cancelled"];
 const SCHEDULE_KINDS: [&str; 2] = ["static", "agent"];
 const SCHEDULE_SPHERES: [&str; 2] = ["personal", "work"];
+
+/// datetime_* 工具共用的日期時間字串格式。
+const DATETIME_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
+const EXAMPLE_DATETIME: &str = "2026-08-25 14:30:00";
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SendMessageRequest {
@@ -241,6 +249,37 @@ pub struct MemoryUpdateRequest {
     /// 呼叫當下的 topic；一般對話省略或傳 null。
     #[serde(default)]
     pub thread_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DatetimeConvertRequest {
+    /// 要轉換的日期時間字串，格式 'YYYY-MM-DD HH:MM:SS'。
+    pub date_time: String,
+    /// date_time 所在的 IANA 時區，例如 'Asia/Taipei'。
+    pub from_zone: String,
+    /// 要轉換到的 IANA 時區，例如 'America/New_York'。
+    pub to_zone: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct DatetimeAddRequest {
+    /// 要調整的日期時間字串，格式 'YYYY-MM-DD HH:MM:SS'。
+    pub date_time: String,
+    /// 要加減的天數，可為負數。
+    #[serde(default)]
+    pub days: Option<i64>,
+    /// 要加減的小時數，可為負數。
+    #[serde(default)]
+    pub hours: Option<i64>,
+    /// 要加減的分鐘數，可為負數。
+    #[serde(default)]
+    pub minutes: Option<i64>,
+    /// 要加減的月數，可為負數；用日曆加法。
+    #[serde(default)]
+    pub months: Option<i32>,
+    /// 要加減的年數，可為負數。
+    #[serde(default)]
+    pub years: Option<i32>,
 }
 
 #[derive(Clone)]
@@ -890,6 +929,99 @@ impl Tools {
             ),
             Err(err) => format!("錯誤：{err}"),
         }
+    }
+
+    #[tool(
+        description = "取得目前日期時間與所在時區（telebrain 設定的時區，不是 UTC）。使用者講相對時間（今天/明天/下週/幾分鐘後等）時，先呼叫這個換算成絕對時間再操作。"
+    )]
+    async fn datetime_now(&self) -> String {
+        let Ok(tz) = self.timezone.parse::<Tz>() else {
+            return format!("錯誤：設定的時區 {:?} 無法解析。", self.timezone);
+        };
+        let now = chrono::Utc::now().with_timezone(&tz);
+        format!(
+            "{}, {} in {}",
+            now.format(DATETIME_FORMAT),
+            now.format("%A"),
+            self.timezone
+        )
+    }
+
+    #[tool(
+        description = "把一個日期時間字串從一個 IANA 時區轉換到另一個。日期時間格式須為 'YYYY-MM-DD HH:MM:SS'（例如 '2026-08-25 14:30:00'），時區須為合法 IANA 名稱（例如 'Asia/Taipei'、'America/New_York'）。"
+    )]
+    async fn datetime_convert(
+        &self,
+        Parameters(req): Parameters<DatetimeConvertRequest>,
+    ) -> String {
+        let Ok(from_tz) = req.from_zone.parse::<Tz>() else {
+            return format!("錯誤：認不得的時區 {:?}。", req.from_zone);
+        };
+        let Ok(to_tz) = req.to_zone.parse::<Tz>() else {
+            return format!("錯誤：認不得的時區 {:?}。", req.to_zone);
+        };
+        let naive =
+            match chrono::NaiveDateTime::parse_from_str(req.date_time.trim(), DATETIME_FORMAT) {
+                Ok(dt) => dt,
+                Err(_) => {
+                    return format!(
+                        "錯誤：日期時間格式不對：{:?}。必須是 'YYYY-MM-DD HH:MM:SS'，例如 {EXAMPLE_DATETIME:?}。",
+                        req.date_time
+                    );
+                }
+            };
+        let zoned = match naive.and_local_timezone(from_tz) {
+            chrono::LocalResult::Single(dt) => dt,
+            chrono::LocalResult::Ambiguous(dt, _) => dt,
+            chrono::LocalResult::None => {
+                return format!(
+                    "錯誤：{:?} 在時區 {:?} 不存在（可能落在夏令時間跳點）。",
+                    req.date_time, req.from_zone
+                );
+            }
+        };
+        let converted = zoned.with_timezone(&to_tz);
+        format!(
+            "{}, {} in {}",
+            converted.format(DATETIME_FORMAT),
+            converted.format("%A"),
+            req.to_zone
+        )
+    }
+
+    #[tool(
+        description = "調整一個日期時間字串：加減天／小時／分鐘／月／年（皆可為負數）。日期時間格式須為 'YYYY-MM-DD HH:MM:SS'。月／年用日曆加法，先套用再套用天／小時／分鐘。"
+    )]
+    async fn datetime_add(&self, Parameters(req): Parameters<DatetimeAddRequest>) -> String {
+        let naive =
+            match chrono::NaiveDateTime::parse_from_str(req.date_time.trim(), DATETIME_FORMAT) {
+                Ok(dt) => dt,
+                Err(_) => {
+                    return format!(
+                        "錯誤：日期時間格式不對：{:?}。必須是 'YYYY-MM-DD HH:MM:SS'，例如 {EXAMPLE_DATETIME:?}。",
+                        req.date_time
+                    );
+                }
+            };
+
+        let months_total = req.years.unwrap_or(0) * 12 + req.months.unwrap_or(0);
+        let after_months = if months_total >= 0 {
+            naive.checked_add_months(chrono::Months::new(months_total as u32))
+        } else {
+            naive.checked_sub_months(chrono::Months::new((-months_total) as u32))
+        };
+        let Some(after_months) = after_months else {
+            return "錯誤：調整後的日期超出範圍。".to_string();
+        };
+
+        let delta = chrono::Duration::days(req.days.unwrap_or(0))
+            + chrono::Duration::hours(req.hours.unwrap_or(0))
+            + chrono::Duration::minutes(req.minutes.unwrap_or(0));
+        let Some(result) = after_months.checked_add_signed(delta) else {
+            return "錯誤：調整後的日期超出範圍。".to_string();
+        };
+
+        result.format(DATETIME_FORMAT).to_string()
     }
 
     // ------------------------------------------------------------------
@@ -1742,5 +1874,163 @@ mod tests {
             qualified_name("send_message"),
             "mcp__telebrain__send_message"
         );
+    }
+
+    #[tokio::test]
+    async fn datetime_now_回傳目前時區() {
+        let t = tools().await;
+        let reply = t.datetime_now().await;
+        assert!(reply.contains("Asia/Taipei"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn datetime_convert_台北轉紐約() {
+        let t = tools().await;
+        let reply = t
+            .datetime_convert(Parameters(DatetimeConvertRequest {
+                date_time: "2026-01-01 09:00:00".into(),
+                from_zone: "Asia/Taipei".into(),
+                to_zone: "America/New_York".into(),
+            }))
+            .await;
+        assert!(reply.contains("2025-12-31 20:00:00"), "{reply}");
+        assert!(reply.contains("America/New_York"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn datetime_convert_台北轉_utc_跨日邊界() {
+        let t = tools().await;
+        // Asia/Taipei (UTC+8) 00:00:00 剛好是前一天 UTC 16:00:00，日期會往回跳一天。
+        let reply = t
+            .datetime_convert(Parameters(DatetimeConvertRequest {
+                date_time: "2026-01-01 00:00:00".into(),
+                from_zone: "Asia/Taipei".into(),
+                to_zone: "UTC".into(),
+            }))
+            .await;
+        assert!(reply.contains("2025-12-31 16:00:00"), "{reply}");
+
+        // 07:59:59 仍是 UTC 前一天最後一秒；08:00:00 才跨到新的一天。
+        let just_before = t
+            .datetime_convert(Parameters(DatetimeConvertRequest {
+                date_time: "2026-01-01 07:59:59".into(),
+                from_zone: "Asia/Taipei".into(),
+                to_zone: "UTC".into(),
+            }))
+            .await;
+        assert!(just_before.contains("2025-12-31 23:59:59"), "{just_before}");
+
+        let at_boundary = t
+            .datetime_convert(Parameters(DatetimeConvertRequest {
+                date_time: "2026-01-01 08:00:00".into(),
+                from_zone: "Asia/Taipei".into(),
+                to_zone: "UTC".into(),
+            }))
+            .await;
+        assert!(at_boundary.contains("2026-01-01 00:00:00"), "{at_boundary}");
+    }
+
+    #[tokio::test]
+    async fn datetime_convert_utc_轉台北跨日邊界() {
+        let t = tools().await;
+        // UTC 16:00:00 是台北隔天 00:00:00，往前跨一天。
+        let reply = t
+            .datetime_convert(Parameters(DatetimeConvertRequest {
+                date_time: "2025-12-31 16:00:00".into(),
+                from_zone: "UTC".into(),
+                to_zone: "Asia/Taipei".into(),
+            }))
+            .await;
+        assert!(reply.contains("2026-01-01 00:00:00"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn datetime_convert_不合法時區回錯誤() {
+        let t = tools().await;
+        let reply = t
+            .datetime_convert(Parameters(DatetimeConvertRequest {
+                date_time: "2026-01-01 09:00:00".into(),
+                from_zone: "Nowhere/Nope".into(),
+                to_zone: "America/New_York".into(),
+            }))
+            .await;
+        assert!(reply.contains("錯誤"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn datetime_convert_不合法格式回錯誤() {
+        let t = tools().await;
+        let reply = t
+            .datetime_convert(Parameters(DatetimeConvertRequest {
+                date_time: "not-a-date".into(),
+                from_zone: "Asia/Taipei".into(),
+                to_zone: "America/New_York".into(),
+            }))
+            .await;
+        assert!(reply.contains("錯誤"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn datetime_add_日月年混合() {
+        let t = tools().await;
+        let reply = t
+            .datetime_add(Parameters(DatetimeAddRequest {
+                date_time: "2026-01-31 10:00:00".into(),
+                days: None,
+                hours: Some(2),
+                minutes: Some(-30),
+                months: Some(1),
+                years: None,
+            }))
+            .await;
+        assert_eq!(reply, "2026-02-28 11:30:00");
+    }
+
+    #[tokio::test]
+    async fn datetime_add_不合法格式回錯誤() {
+        let t = tools().await;
+        let reply = t
+            .datetime_add(Parameters(DatetimeAddRequest {
+                date_time: "2026/01/31".into(),
+                days: Some(1),
+                hours: None,
+                minutes: None,
+                months: None,
+                years: None,
+            }))
+            .await;
+        assert!(reply.contains("錯誤"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn datetime_convert_dst_跳點回錯誤() {
+        let t = tools().await;
+        // 2026-03-08 美東進入夏令時間，02:00 直接跳到 03:00，02:30 這個時刻不存在。
+        let reply = t
+            .datetime_convert(Parameters(DatetimeConvertRequest {
+                date_time: "2026-03-08 02:30:00".into(),
+                from_zone: "America/New_York".into(),
+                to_zone: "UTC".into(),
+            }))
+            .await;
+        assert!(reply.contains("錯誤"), "{reply}");
+        assert!(reply.contains("不存在"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn datetime_add_超出範圍回錯誤() {
+        let t = tools().await;
+        let reply = t
+            .datetime_add(Parameters(DatetimeAddRequest {
+                date_time: "9999-01-01 00:00:00".into(),
+                days: None,
+                hours: None,
+                minutes: None,
+                months: None,
+                years: Some(300_000),
+            }))
+            .await;
+        assert!(reply.contains("錯誤"), "{reply}");
+        assert!(reply.contains("超出範圍"), "{reply}");
     }
 }
