@@ -26,14 +26,14 @@ pub use autostart::{is_enabled as autostart_is_enabled, set_enabled as autostart
 pub use mutex::{SingleInstanceGuard, acquire as acquire_single_instance};
 pub use window::show_settings_window_or_report;
 
-/// 決定 tray 模式下要載入的設定檔路徑。
+/// 決定 tray 模式下要開啟的 SQLite 資料庫路徑。
 ///
-/// positional 參數優先；沒有的話用 `%APPDATA%\telebrain\config.yaml`
+/// positional 參數優先；沒有的話用 `%APPDATA%\telebrain\telebrain.db`
 /// （`appdata` 由呼叫端傳入，方便測試，不在此處讀環境變數）。
-pub fn resolve_config_path(positional: Option<&Path>, appdata: &Path) -> PathBuf {
+pub fn resolve_db_path(positional: Option<&Path>, appdata: &Path) -> PathBuf {
     match positional {
         Some(path) => path.to_path_buf(),
-        None => appdata.join("telebrain").join("config.yaml"),
+        None => appdata.join("telebrain").join("telebrain.db"),
     }
 }
 
@@ -177,11 +177,11 @@ mod tests {
 
     #[test]
     fn 有positional路徑時優先採用() {
-        let result = resolve_config_path(
-            Some(Path::new("my-config.yaml")),
+        let result = resolve_db_path(
+            Some(Path::new("my-telebrain.db")),
             Path::new(r"C:\Users\test\AppData\Roaming"),
         );
-        assert_eq!(result, PathBuf::from("my-config.yaml"));
+        assert_eq!(result, PathBuf::from("my-telebrain.db"));
     }
 
     #[test]
@@ -229,10 +229,10 @@ mod tests {
 
     #[test]
     fn 無positional路徑時用appdata預設() {
-        let result = resolve_config_path(None, Path::new(r"C:\Users\test\AppData\Roaming"));
+        let result = resolve_db_path(None, Path::new(r"C:\Users\test\AppData\Roaming"));
         assert_eq!(
             result,
-            PathBuf::from(r"C:\Users\test\AppData\Roaming\telebrain\config.yaml")
+            PathBuf::from(r"C:\Users\test\AppData\Roaming\telebrain\telebrain.db")
         );
     }
 

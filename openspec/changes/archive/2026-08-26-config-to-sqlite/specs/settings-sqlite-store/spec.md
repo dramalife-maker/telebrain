@@ -1,0 +1,83 @@
+## ADDED Requirements
+
+### Requirement: Runtime settings live in SQLite tables
+
+The system SHALL persist runtime configuration in the application SQLite database using tables `app_settings` (exactly one row with `id = 1`), `chat_allowed` (one row per allowed chat id), and `agents` (one row per agent name). The database file path itself SHALL NOT be stored in these tables. Opening the store SHALL apply schema for these tables.
+
+#### Scenario: Schema present after connect
+
+- **WHEN** the application opens a new empty database file
+- **THEN** tables `app_settings`, `chat_allowed`, and `agents` exist
+
+#### Scenario: Database path is not a settings column
+
+- **WHEN** an operator inspects `app_settings` columns
+- **THEN** there is no column that stores the SQLite file path
+
+##### Example: app_settings singleton
+
+- **GIVEN** a freshly migrated database with imported settings
+- **WHEN** `SELECT COUNT(*) FROM app_settings` runs
+- **THEN** the count is `1` and the row has `id = 1`
+
+### Requirement: Store assembles and validates an in-memory Config
+
+Loading settings SHALL read `app_settings`, all `chat_allowed` rows, and all `agents` rows, assemble an in-memory `Config`, and run the same validation rules previously applied to YAML-backed configuration (non-empty allowlist, `group_id` in allowlist, `admin_id` in some `user_ids`, `home_thread_id` not literal `1`, `thread_ids` encoding rules, brain agent present and enabled). A successful load SHALL return that `Config`. A validation failure SHALL fail the load with a validation error and SHALL NOT start the full runtime as healthy.
+
+#### Scenario: Valid rows load successfully
+
+- **GIVEN** `app_settings`, `chat_allowed`, and `agents` rows that satisfy validation
+- **WHEN** settings are loaded from the store
+- **THEN** an in-memory `Config` is returned and validation passes
+
+#### Scenario: admin_id missing from allowlist users fails load
+
+- **GIVEN** `app_settings.chat_admin_id` is `99` and no `chat_allowed.user_ids_json` contains `99`
+- **WHEN** settings are loaded from the store
+- **THEN** loading fails with a validation error
+
+##### Example: thread_ids General encoding
+
+- **GIVEN** a `chat_allowed` row with `thread_ids_json` equal to `[null, 42]`
+- **WHEN** settings are loaded
+- **THEN** that chat allows General (`None`) and topic `42`
+
+### Requirement: Agent args null means profile defaults
+
+In table `agents`, a SQL `NULL` `args_json` SHALL mean use the profile default args (Rust `None`). A JSON array value including `[]` SHALL mean the explicit args list. An empty-string `command` SHALL mean use the profile default command.
+
+#### Scenario: Null args_json uses profile defaults
+
+- **GIVEN** an agent row with `profile` `cursor`, `command` empty string, and `args_json` NULL
+- **WHEN** the assembled `Config` resolves effective spawn argv
+- **THEN** command and args match the cursor profile defaults
+
+#### Scenario: Empty array args_json is explicit
+
+- **GIVEN** an agent row with `args_json` `[]`
+- **WHEN** the assembled `Config` resolves effective args
+- **THEN** the effective args list is empty, not the profile defaults
+
+### Requirement: One-shot YAML import into empty settings
+
+When the store is opened and `app_settings` has no row, and a legacy `config.yaml` is found beside the database path (same directory, fixed filename `config.yaml`) and parses successfully, the system SHALL import chat, mcp, brain, scheduler, agents, and permissions into the three settings tables inside one transaction and SHALL NOT leave a partial import. After a successful import, runtime load SHALL use SQLite only. If no legacy file exists, the store SHALL remain without settings rows so callers can treat the state as first-run template. If the legacy file exists but fails to parse or validate, the system SHALL NOT write settings rows and SHALL surface a non-empty operator notice through the settings API path without mentioning YAML filenames in user-visible copy.
+
+#### Scenario: Empty DB imports sibling config.yaml
+
+- **GIVEN** database path `D:/data/telebrain.db` with no `app_settings` row
+- **AND** a valid `D:/data/config.yaml` exists
+- **WHEN** the store opens
+- **THEN** settings rows are written from that file
+- **AND** a subsequent load returns persisted settings from SQLite
+
+#### Scenario: Empty DB with no sibling YAML stays first-run
+
+- **GIVEN** a new database with no `app_settings` row and no sibling `config.yaml`
+- **WHEN** the store opens
+- **THEN** no settings rows are inserted automatically
+
+#### Scenario: Invalid sibling YAML does not write rows
+
+- **GIVEN** a new database and a sibling `config.yaml` that fails validation
+- **WHEN** the store opens
+- **THEN** `app_settings` still has zero rows

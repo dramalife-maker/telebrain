@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use super::PAGE_HTML;
 use super::state::SettingsState;
-use crate::config::{AgentProfileName, Config, ConfigError, SECRET_MASK, SaveError, port_available};
+use crate::config::{AgentProfileName, Config, SECRET_MASK, SaveError, port_available};
+use crate::db::settings::LoadOutcome;
 use crate::db::userdata::{MemoryAddError, MemoryUpdateError, UserDataStore};
 use crate::projects::{self, ProjectWrite};
 
@@ -85,16 +86,13 @@ async fn get_status(State(state): State<SettingsState>) -> Json<Value> {
     }))
 }
 
-fn logs_dir(config_path: &Path) -> PathBuf {
-    config_path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("logs")
+fn logs_dir(db_path: &Path) -> PathBuf {
+    db_path.parent().unwrap_or_else(|| Path::new(".")).join("logs")
 }
 
-fn today_log_path(config_path: &Path) -> PathBuf {
+fn today_log_path(db_path: &Path) -> PathBuf {
     let date = chrono::Local::now().format("%Y-%m-%d");
-    logs_dir(config_path).join(format!("telebrain.log.{date}"))
+    logs_dir(db_path).join(format!("telebrain.log.{date}"))
 }
 
 fn read_log_tail(path: &Path) -> std::io::Result<String> {
@@ -108,7 +106,7 @@ fn read_log_tail(path: &Path) -> std::io::Result<String> {
 }
 
 async fn get_logs(State(state): State<SettingsState>) -> Json<Value> {
-    let dir = logs_dir(state.config_path.as_ref());
+    let dir = logs_dir(state.db_path.as_ref());
     if !dir.is_dir() {
         let notice = if dir.exists() {
             "紀錄讀取失敗"
@@ -122,7 +120,7 @@ async fn get_logs(State(state): State<SettingsState>) -> Json<Value> {
             "text": "",
         }));
     }
-    let path = today_log_path(state.config_path.as_ref());
+    let path = today_log_path(state.db_path.as_ref());
     match read_log_tail(&path) {
         Ok(text) => Json(json!({
             "ok": true,
@@ -148,44 +146,58 @@ async fn get_logs(State(state): State<SettingsState>) -> Json<Value> {
     }
 }
 
-/// GET 目前設定：讀檔成功則遮罩 secret 後回傳 `source: file`；檔案不存在
-/// 或讀不到則回傳 first-run 範本與操作者提示（`ok` 仍為 true，表單可編）。
-/// `ConfigError` 的 Display 可能含檔名，不得原樣進 `notice`。
+/// GET 目前設定：讀得到且驗證通過則遮罩 secret 後回傳 `source: store`；
+/// 尚無設定列或讀不到則回傳 first-run 範本與操作者提示（`ok` 仍為 true，表單可編）。
+/// notice 文字不得含 yaml／檔名字樣。
 async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
-    let path = state.config_path.display().to_string();
-    match Config::load(state.config_path.as_ref()) {
-        Ok(config) => {
+    match crate::db::settings::load(&state.settings_pool).await {
+        Ok(LoadOutcome::Loaded(config)) => {
             let config_json =
                 serde_json::to_value(&config.masked()).expect("Config 可序列化為 JSON");
             Json(json!({
                 "ok": true,
-                "path": path,
-                "source": "file",
+                "source": "store",
                 "notice": Value::Null,
                 "config": config_json,
             }))
         }
-        Err(err) => {
-            let notice = match &err {
-                ConfigError::NotFound(_) => "尚未建立設定，填好後按儲存即可",
-                _ => "設定讀不到，填好後按儲存會建立新的設定",
-            };
-            tracing::warn!(error = %err, %path, "設定讀取失敗，回傳 first-run 範本");
+        Ok(LoadOutcome::Empty) => {
             let config_json =
                 serde_json::to_value(&Config::first_run_template()).expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
-                "path": path,
                 "source": "template",
-                "notice": notice,
+                "notice": "尚未建立設定，填好後按儲存即可",
+                "config": config_json,
+            }))
+        }
+        Ok(LoadOutcome::Invalid(msg)) => {
+            tracing::warn!(error = %msg, "設定讀取失敗，回傳 first-run 範本");
+            let config_json =
+                serde_json::to_value(&Config::first_run_template()).expect("範本可序列化為 JSON");
+            Json(json!({
+                "ok": true,
+                "source": "template",
+                "notice": "設定讀不到，填好後按儲存會建立新的設定",
+                "config": config_json,
+            }))
+        }
+        Err(err) => {
+            tracing::error!(%err, "讀取設定資料庫失敗，回傳 first-run 範本");
+            let config_json =
+                serde_json::to_value(&Config::first_run_template()).expect("範本可序列化為 JSON");
+            Json(json!({
+                "ok": true,
+                "source": "template",
+                "notice": "設定讀不到，填好後按儲存會建立新的設定",
                 "config": config_json,
             }))
         }
     }
 }
 
-/// PUT 寫回設定：遮罩 secret 對照原檔保留原值，驗證（含 port 可用性）
-/// 通過才寫檔；失敗回 400 與逐欄位錯誤，不動原檔。
+/// PUT 寫回設定：遮罩 secret 對照原設定保留原值，驗證（含 port 可用性）
+/// 通過才以一個交易寫入三表；失敗回 400 與逐欄位錯誤，不動原設定。
 async fn put_config(
     State(state): State<SettingsState>,
     body: Result<Json<Config>, axum::extract::rejection::JsonRejection>,
@@ -200,8 +212,16 @@ async fn put_config(
                 .into_response();
         }
     };
-    match Config::load(state.config_path.as_ref()) {
-        Ok(original) => config.keep_masked_secrets(&original),
+    match crate::db::settings::load(&state.settings_pool).await {
+        Ok(LoadOutcome::Loaded(original)) => config.keep_masked_secrets(&original),
+        Ok(_) if config.chat.token == SECRET_MASK => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "errors": [{ "field": "chat.token", "message": "原設定無法讀取，遮罩的 token 無從保留；請填入完整 token" }] })),
+            )
+                .into_response();
+        }
+        Ok(_) => {}
         Err(_) if config.chat.token == SECRET_MASK => {
             return (
                 StatusCode::BAD_REQUEST,
@@ -212,7 +232,7 @@ async fn put_config(
         Err(_) => {}
     }
     let bound = state.bound_by_us.as_ref().map(|(h, p)| (h.as_str(), *p));
-    match Config::save(state.config_path.as_ref(), &config, bound) {
+    match crate::db::settings::save(&state.settings_pool, &config, bound).await {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(SaveError::Validation(errors)) => {
             (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "errors": errors }))).into_response()
@@ -746,17 +766,16 @@ async fn get_models(
         if models.is_empty() || do_refresh {
             match crate::agents::profiles::get_profile(profile_name) {
                 Ok(profile) => {
-                    // 使用者可能在 config.yaml 把這個 profile 的 command 改成自訂路徑
+                    // 使用者可能把這個 profile 的 command 設定成自訂路徑
                     // （例如 CLI 不在 PATH 上）；沒對到任何 agent 才退回 profile 預設值。
-                    let configured_cmd = Config::load(state.config_path.as_ref())
-                        .ok()
-                        .and_then(|config| {
-                            config
-                                .agents
-                                .values()
-                                .find(|a| a.enabled && agent_profile_str(a.profile) == profile_name)
-                                .map(|a| a.effective_command().to_string())
-                        });
+                    let configured_cmd = match crate::db::settings::load(store.pool()).await {
+                        Ok(LoadOutcome::Loaded(config)) => config
+                            .agents
+                            .values()
+                            .find(|a| a.enabled && agent_profile_str(a.profile) == profile_name)
+                            .map(|a| a.effective_command().to_string()),
+                        _ => None,
+                    };
                     let default_cmd = configured_cmd.unwrap_or_else(|| {
                         match profile_name {
                             "kiro" => AgentProfileName::Kiro.default_command(),

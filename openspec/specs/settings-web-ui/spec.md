@@ -103,26 +103,26 @@ code:
 ---
 ### Requirement: Config read and write with validation
 
-The settings API SHALL return a renderable configuration on every successful `GET /settings/api/config`: the loaded file with secret fields (Telegram bot token) masked when the file can be read, or a first-run template when the file is missing or unreadable. The JSON SHALL include `ok` true, `source` (`file` or `template`), `notice` (null when `source` is `file`), and `config`. Saving SHALL validate required fields, value ranges, and port availability, and SHALL write back to the config file only when validation passes. When a previous file exists, saving SHALL copy it to `config.yaml.bak` first. When no previous file exists, saving SHALL create the file without a backup. A secret field received with the mask placeholder SHALL retain its existing value when the original file can be read.
+The settings API SHALL return a renderable configuration on every successful `GET /settings/api/config`: persisted settings from SQLite with secret fields (Telegram bot token) masked when settings rows can be loaded, or a first-run template when settings are missing or unreadable. The JSON SHALL include `ok` true, `source` (`store` or `template`), `notice` (null when `source` is `store`), and `config`. The `config` object SHALL NOT include a `database` field. Saving SHALL validate required fields, value ranges, and port availability, and SHALL write settings to SQLite only when validation passes. Writes SHALL replace `app_settings`, `chat_allowed`, and `agents` in one transaction. The system SHALL NOT create a `config.yaml.bak` file. A secret field received with the mask placeholder SHALL retain its existing value when the original store value can be read.
 
 #### Scenario: Secrets masked on read
 
-- **WHEN** the settings page requests the current config from a readable file that has a Telegram token
-- **THEN** `source` is `file`
+- **WHEN** the settings page requests the current config from a readable store that has a Telegram token
+- **THEN** `source` is `store`
 - **AND** the Telegram token field contains the mask placeholder, not the plaintext token
 
-#### Scenario: Missing file returns template
+#### Scenario: Missing settings returns template
 
-- **GIVEN** the config file does not exist
+- **GIVEN** the database has no settings rows
 - **WHEN** the settings page requests the current config
 - **THEN** `ok` is true
 - **AND** `source` is `template`
 - **AND** `config` is the first-run template
 - **AND** Save remains enabled on the page
 
-#### Scenario: Unreadable file returns template
+#### Scenario: Unreadable settings returns template
 
-- **GIVEN** the config file exists but cannot be parsed
+- **GIVEN** settings rows exist but cannot be assembled into a valid config
 - **WHEN** the settings page requests the current config
 - **THEN** `ok` is true
 - **AND** `source` is `template`
@@ -131,38 +131,45 @@ The settings API SHALL return a renderable configuration on every successful `GE
 #### Scenario: Save with validation failure
 
 - **WHEN** the user saves a config whose port is already in use
-- **THEN** the API responds with per-field errors naming the unavailable port and the config file is not modified
+- **THEN** the API responds with per-field errors naming the unavailable port and the store settings are not modified
 
 #### Scenario: Masked secret preserved on save
 
-- **GIVEN** the config already contains a Telegram token
+- **GIVEN** the store already contains a Telegram token
 - **WHEN** the user saves changes to other fields while the token field still shows the mask placeholder
-- **THEN** the written config retains the original token value
+- **THEN** the written settings retain the original token value
 
-#### Scenario: Backup created before write
+#### Scenario: Save writes store without yaml backup
 
-- **WHEN** a save passes validation and a previous config file exists
-- **THEN** the previous config file is copied to `config.yaml.bak` before the new content is written
-
-#### Scenario: First save creates the file without backup
-
-- **GIVEN** the config file does not exist
 - **WHEN** a save passes validation
-- **THEN** the config file is created
-- **AND** no `.bak` file is created
+- **THEN** settings are written to SQLite in one transaction
+- **AND** no `config.yaml.bak` file is created
+
+#### Scenario: Config JSON omits database path
+
+- **WHEN** `GET /settings/api/config` succeeds with either `store` or `template`
+- **THEN** the `config` object has no `database` field
 
 
 <!-- @trace
-source: settings-ui-without-yaml
-updated: 2026-08-13
+source: config-to-sqlite
+updated: 2026-08-26
 code:
   - src/settings/handlers.rs
+  - src/db/settings.rs
+  - src/db/schema.sql
+  - src/tray/mod.rs
+  - CHANGELOG.md
+  - src/db/mod.rs
+  - src/db/store.rs
+  - src/main.rs
+  - src/cli.rs
   - src/settings/tests.rs
   - src/settings/page.html
-  - src/tray/window.rs
-  - src/tray/mod.rs
-  - src/main.rs
+  - src/settings/state.rs
   - src/config.rs
+  - config.example.yaml
+  - README.md
 -->
 
 ---
@@ -329,34 +336,42 @@ code:
 ---
 ### Requirement: Operator-facing copy never mentions YAML
 
-User-visible strings on the settings page and in `notice` from `GET /settings/api/config` SHALL NOT contain `yaml`, `YAML`, `config.yaml`, `config.example.yaml`, `文字編輯器`, or `__KEEP__`. A Telegram token that already has a stored value SHALL be presented as already set (masked), without exposing the mask placeholder as instructional copy. The settings page SHALL NOT display the config file path. The settings page SHALL NOT tell the operator to open or copy a text file.
+User-visible strings on the settings page and in `notice` from `GET /settings/api/config` SHALL NOT contain `yaml`, `YAML`, `config.yaml`, `config.example.yaml`, `文字編輯器`, or `__KEEP__`. A Telegram token that already has a stored value SHALL be presented as already set (masked), without exposing the mask placeholder as instructional copy. The settings page SHALL NOT display the database file path. The settings page SHALL NOT tell the operator to open or copy a text file.
 
-#### Scenario: Missing-config notice has no file-format words
+#### Scenario: Missing-settings notice has no file-format words
 
-- **GIVEN** the config file does not exist
+- **GIVEN** the database has no settings rows
 - **WHEN** the settings page loads
 - **THEN** the notice tells the operator to fill in settings and save
 - **AND** the notice does not mention YAML, a config filename, or a text editor
 
-#### Scenario: Unreadable-config notice has no file-format words
+#### Scenario: Unreadable-settings notice has no file-format words
 
-- **GIVEN** the config file exists but cannot be parsed
+- **GIVEN** settings rows exist but cannot be assembled into a valid config
 - **WHEN** the settings page loads
 - **THEN** the notice tells the operator that settings could not be read and that saving will create new settings
 - **AND** the notice does not mention YAML, a config filename, or a text editor
 
 
 <!-- @trace
-source: settings-ui-without-yaml
-updated: 2026-08-13
+source: config-to-sqlite
+updated: 2026-08-26
 code:
   - src/settings/handlers.rs
+  - src/db/settings.rs
+  - src/db/schema.sql
+  - src/tray/mod.rs
+  - CHANGELOG.md
+  - src/db/mod.rs
+  - src/db/store.rs
+  - src/main.rs
+  - src/cli.rs
   - src/settings/tests.rs
   - src/settings/page.html
-  - src/tray/window.rs
-  - src/tray/mod.rs
-  - src/main.rs
+  - src/settings/state.rs
   - src/config.rs
+  - config.example.yaml
+  - README.md
 -->
 
 ---
@@ -393,11 +408,11 @@ code:
 ---
 ### Requirement: First-run template includes generated MCP token
 
-When `GET /settings/api/config` returns `source` `template`, the config object SHALL include an empty Telegram bot token, empty allowlist, `mcp.port` 8765, a non-empty generated MCP token, `brain.agent` `claude-code`, and an enabled `claude-code` agent. The template SHALL NOT be validated as a complete runnable config before the operator saves.
+When `GET /settings/api/config` returns `source` `template`, the config object SHALL include an empty Telegram bot token, empty allowlist, `mcp.port` 8765, a non-empty generated MCP token, `brain.agent` `claude-code`, and an enabled `claude-code` agent. The template SHALL NOT be validated as a complete runnable config before the operator saves. The template object SHALL NOT include a `database` field.
 
 #### Scenario: Template is fillable but not yet valid
 
-- **GIVEN** the config file does not exist
+- **GIVEN** the database has no settings rows
 - **WHEN** the settings page requests the current config
 - **THEN** `source` is `template`
 - **AND** `chat.token` is an empty string
@@ -405,33 +420,42 @@ When `GET /settings/api/config` returns `source` `template`, the config object S
 - **AND** `mcp.port` is 8765
 - **AND** `agents` contains `claude-code`
 
-##### Example: missing file GET body
+##### Example: missing settings GET body
 
-- **GIVEN** no file at the configured config path
+- **GIVEN** no settings rows in the database
 - **WHEN** `GET /settings/api/config`
 - **THEN** `ok` is true, `source` is `"template"`, `config.chat.token` is `""`, `config.mcp.port` is `8765`, and `config.mcp.token` has length at least 8
 
+
 <!-- @trace
-source: settings-ui-without-yaml
-updated: 2026-08-13
+source: config-to-sqlite
+updated: 2026-08-26
 code:
   - src/settings/handlers.rs
+  - src/db/settings.rs
+  - src/db/schema.sql
+  - src/tray/mod.rs
+  - CHANGELOG.md
+  - src/db/mod.rs
+  - src/db/store.rs
+  - src/main.rs
+  - src/cli.rs
   - src/settings/tests.rs
   - src/settings/page.html
-  - src/tray/window.rs
-  - src/tray/mod.rs
-  - src/main.rs
+  - src/settings/state.rs
   - src/config.rs
+  - config.example.yaml
+  - README.md
 -->
 
 ---
 ### Requirement: First-run simple setup form
 
-When `GET /settings/api/config` returns `source` `template`, the Settings tool SHALL default to a simple setup form that shows only the Telegram bot token, admin id, and home group id fields, plus Save, Apply, and an control to open advanced settings. The simple form SHALL NOT require the operator to edit the allowlist, brain, agents, or system sections. Saving from the simple form SHALL submit a full configuration that includes the template defaults for unspecified fields and an `allowed` map containing exactly one entry whose key is the home group id and whose `user_ids` contain the admin id with `require_mention` false.
+When `GET /settings/api/config` returns `source` `template`, the Settings tool SHALL default to a simple setup form that shows only the Telegram bot token, admin id, and home group id fields, plus Save, Apply, and a control to open advanced settings. The simple form SHALL NOT require the operator to edit the allowlist, brain, agents, or system sections. Saving from the simple form SHALL submit a full configuration that includes the template defaults for unspecified fields and an `allowed` map containing exactly one entry whose key is the home group id and whose `user_ids` contain the admin id with `require_mention` false.
 
 #### Scenario: Template opens simple form
 
-- **GIVEN** the config file does not exist
+- **GIVEN** the database has no settings rows
 - **WHEN** the Settings tool loads
 - **THEN** the simple setup form is shown
 - **AND** the four-section advanced navigation is not the default view
@@ -440,7 +464,7 @@ When `GET /settings/api/config` returns `source` `template`, the Settings tool S
 
 - **GIVEN** the simple setup form with bot token `t`, admin id `1`, and group id `-100`
 - **WHEN** the operator saves
-- **THEN** the written config has `chat.token` `t`, `chat.admin_id` `1`, `chat.group_id` `-100`
+- **THEN** the written settings have `chat.token` `t`, `chat.admin_id` `1`, `chat.group_id` `-100`
 - **AND** `chat.allowed` contains key `-100` with `user_ids` including `1`
 
 ##### Example: synthesized allowed
@@ -457,43 +481,58 @@ When `GET /settings/api/config` returns `source` `template`, the Settings tool S
 
 
 <!-- @trace
-source: first-run-simple-setup
-updated: 2026-08-14
+source: config-to-sqlite
+updated: 2026-08-26
 code:
-  - src/settings/tests.rs
-  - CHANGELOG.md
-  - Cargo.toml
-  - src/main.rs
-  - src/tray/window.rs
-  - src/settings/page.html
-  - tauri.conf.json
+  - src/settings/handlers.rs
+  - src/db/settings.rs
+  - src/db/schema.sql
   - src/tray/mod.rs
+  - CHANGELOG.md
+  - src/db/mod.rs
+  - src/db/store.rs
+  - src/main.rs
+  - src/cli.rs
+  - src/settings/tests.rs
+  - src/settings/page.html
+  - src/settings/state.rs
+  - src/config.rs
+  - config.example.yaml
+  - README.md
 -->
 
 ---
 ### Requirement: Existing config keeps full settings form
 
-When `GET /settings/api/config` returns `source` `file`, the Settings tool SHALL show the existing four-section settings form and SHALL NOT open in the simple first-run form.
+When `GET /settings/api/config` returns `source` `store`, the Settings tool SHALL show the existing four-section settings form and SHALL NOT open in the simple first-run form.
 
-#### Scenario: File source uses full form
+#### Scenario: Store source uses full form
 
-- **GIVEN** a readable config file
+- **GIVEN** readable settings rows in the database
 - **WHEN** the Settings tool loads
 - **THEN** the Chat, Brain, Agent, and System sections are available
 - **AND** the simple-only three-field layout is not the default
 
+
 <!-- @trace
-source: first-run-simple-setup
-updated: 2026-08-14
+source: config-to-sqlite
+updated: 2026-08-26
 code:
-  - src/settings/tests.rs
-  - CHANGELOG.md
-  - Cargo.toml
-  - src/main.rs
-  - src/tray/window.rs
-  - src/settings/page.html
-  - tauri.conf.json
+  - src/settings/handlers.rs
+  - src/db/settings.rs
+  - src/db/schema.sql
   - src/tray/mod.rs
+  - CHANGELOG.md
+  - src/db/mod.rs
+  - src/db/store.rs
+  - src/main.rs
+  - src/cli.rs
+  - src/settings/tests.rs
+  - src/settings/page.html
+  - src/settings/state.rs
+  - src/config.rs
+  - config.example.yaml
+  - README.md
 -->
 
 ---

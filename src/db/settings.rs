@@ -1,0 +1,637 @@
+//! 執行期設定的 SQLite 讀寫：`app_settings`／`chat_allowed`／`agents` 三表
+//! 與記憶體 `Config` 互相組裝、拆解。取代原本的 `config.yaml` 讀寫。
+//!
+//! 對應 openspec change `config-to-sqlite`；資料庫檔案路徑本身不存在這三
+//! 表裡，那是啟動參數，不是「設定」的一部分。
+
+use std::collections::HashMap;
+use std::path::Path;
+
+use serde::Deserialize;
+use sqlx::Row;
+use sqlx::sqlite::SqlitePool;
+
+use crate::config::{
+    AgentConfig, AgentProfileName, BrainConfig, ChatAccess, ChatConfig, Config, McpConfig,
+    Platform, SaveError, SchedulerConfig,
+};
+
+/// 讀取設定時得到的三種結果；`Invalid` 的訊息不含 yaml 字樣，可直接顯示給操作者。
+pub enum LoadOutcome {
+    /// `app_settings` 尚無列：first-run。
+    Empty,
+    Invalid(String),
+    Loaded(Box<Config>),
+}
+
+struct AppSettingsRow {
+    chat_token: String,
+    chat_group_id: i64,
+    chat_admin_id: i64,
+    chat_home_thread_id: Option<i64>,
+    mcp_host: String,
+    mcp_port: i64,
+    mcp_token: String,
+    brain_agent: String,
+    brain_model: Option<String>,
+    brain_effort: Option<String>,
+    brain_session_reset_after_hours: i64,
+    scheduler_poll_interval_seconds: i64,
+    scheduler_max_lateness_minutes: i64,
+    scheduler_timezone: String,
+    permissions_bypass_default: i64,
+}
+
+async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSettingsRow>> {
+    let row = sqlx::query(
+        "SELECT chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
+         mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
+         brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
+         scheduler_max_lateness_minutes, scheduler_timezone, permissions_bypass_default \
+         FROM app_settings WHERE id = 1",
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| AppSettingsRow {
+        chat_token: row.get("chat_token"),
+        chat_group_id: row.get("chat_group_id"),
+        chat_admin_id: row.get("chat_admin_id"),
+        chat_home_thread_id: row.get("chat_home_thread_id"),
+        mcp_host: row.get("mcp_host"),
+        mcp_port: row.get("mcp_port"),
+        mcp_token: row.get("mcp_token"),
+        brain_agent: row.get("brain_agent"),
+        brain_model: row.get("brain_model"),
+        brain_effort: row.get("brain_effort"),
+        brain_session_reset_after_hours: row.get("brain_session_reset_after_hours"),
+        scheduler_poll_interval_seconds: row.get("scheduler_poll_interval_seconds"),
+        scheduler_max_lateness_minutes: row.get("scheduler_max_lateness_minutes"),
+        scheduler_timezone: row.get("scheduler_timezone"),
+        permissions_bypass_default: row.get("permissions_bypass_default"),
+    }))
+}
+
+async fn fetch_chat_allowed(pool: &SqlitePool) -> sqlx::Result<HashMap<i64, ChatAccess>> {
+    let rows = sqlx::query(
+        "SELECT chat_id, user_ids_json, require_mention, thread_ids_json FROM chat_allowed",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut allowed = HashMap::new();
+    for row in rows {
+        let chat_id: i64 = row.get("chat_id");
+        let user_ids_json: String = row.get("user_ids_json");
+        let user_ids: Vec<i64> = serde_json::from_str(&user_ids_json).unwrap_or_default();
+        let thread_ids_json: Option<String> = row.get("thread_ids_json");
+        let thread_ids: Option<Vec<Option<i64>>> = thread_ids_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok());
+        allowed.insert(
+            chat_id,
+            ChatAccess {
+                user_ids,
+                require_mention: row.get::<i64, _>("require_mention") != 0,
+                thread_ids,
+            },
+        );
+    }
+    Ok(allowed)
+}
+
+async fn fetch_agents(pool: &SqlitePool) -> sqlx::Result<HashMap<String, AgentConfig>> {
+    let rows = sqlx::query(
+        "SELECT name, profile, command, args_json, model, effort, good_at, enabled FROM agents",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut agents = HashMap::new();
+    for row in rows {
+        let name: String = row.get("name");
+        let profile_str: String = row.get("profile");
+        let profile = parse_profile(&profile_str);
+        let args_json: Option<String> = row.get("args_json");
+        let args: Option<Vec<String>> = args_json.as_deref().and_then(|s| serde_json::from_str(s).ok());
+        agents.insert(
+            name,
+            AgentConfig {
+                command: row.get("command"),
+                args,
+                model: row.get("model"),
+                effort: row.get("effort"),
+                good_at: row.get("good_at"),
+                enabled: row.get::<i64, _>("enabled") != 0,
+                profile,
+            },
+        );
+    }
+    Ok(agents)
+}
+
+fn parse_profile(s: &str) -> AgentProfileName {
+    match s {
+        "cursor" => AgentProfileName::Cursor,
+        "kiro" => AgentProfileName::Kiro,
+        "codex" => AgentProfileName::Codex,
+        _ => AgentProfileName::ClaudeCode,
+    }
+}
+
+fn profile_str(profile: AgentProfileName) -> &'static str {
+    match profile {
+        AgentProfileName::ClaudeCode => "claude-code",
+        AgentProfileName::Cursor => "cursor",
+        AgentProfileName::Kiro => "kiro",
+        AgentProfileName::Codex => "codex",
+    }
+}
+
+fn assemble(
+    settings: AppSettingsRow,
+    allowed: HashMap<i64, ChatAccess>,
+    agents: HashMap<String, AgentConfig>,
+) -> Config {
+    Config {
+        chat: ChatConfig {
+            platform: Platform::Telegram,
+            token: settings.chat_token,
+            allowed,
+            group_id: settings.chat_group_id,
+            admin_id: settings.chat_admin_id,
+            home_thread_id: settings.chat_home_thread_id,
+        },
+        mcp: McpConfig {
+            host: settings.mcp_host,
+            port: settings.mcp_port as u16,
+            token: settings.mcp_token,
+        },
+        brain: BrainConfig {
+            agent: settings.brain_agent,
+            model: settings.brain_model,
+            effort: settings.brain_effort,
+            session_reset_after_hours: settings.brain_session_reset_after_hours as u64,
+        },
+        scheduler: SchedulerConfig {
+            poll_interval_seconds: settings.scheduler_poll_interval_seconds as u64,
+            max_lateness_minutes: settings.scheduler_max_lateness_minutes as u64,
+            timezone: settings.scheduler_timezone,
+        },
+        agents,
+        permissions: crate::config::PermissionsConfig {
+            bypass_default: settings.permissions_bypass_default != 0,
+        },
+    }
+}
+
+/// 讀取 `app_settings`／`chat_allowed`／`agents`，組裝並驗證記憶體 `Config`。
+pub async fn load(pool: &SqlitePool) -> sqlx::Result<LoadOutcome> {
+    let Some(settings) = fetch_app_settings(pool).await? else {
+        return Ok(LoadOutcome::Empty);
+    };
+    let allowed = fetch_chat_allowed(pool).await?;
+    let agents = fetch_agents(pool).await?;
+    let config = assemble(settings, allowed, agents);
+    if let Err(err) = config.validate() {
+        return Ok(LoadOutcome::Invalid(err.to_string()));
+    }
+    Ok(LoadOutcome::Loaded(Box::new(config)))
+}
+
+/// 驗證（含 port 可用性）通過才寫入；寫入以一個交易覆寫三表。
+/// `bound_by_us` 見 `Config::validate_for_save`。
+pub async fn save(
+    pool: &SqlitePool,
+    config: &Config,
+    bound_by_us: Option<(&str, u16)>,
+) -> Result<(), SaveError> {
+    let errors = config.validate_for_save(bound_by_us);
+    if !errors.is_empty() {
+        return Err(SaveError::Validation(errors));
+    }
+    write_unchecked(pool, config).await?;
+    Ok(())
+}
+
+/// 不驗證直接寫入三表；供已驗證過的呼叫端（`save`／`import_yaml_if_empty`）
+/// 與測試種子資料使用。
+pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Result<(), sqlx::Error> {
+    let mut config = config.clone();
+    for agent in config.agents.values_mut() {
+        agent.materialize_profile_defaults();
+    }
+
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "INSERT INTO app_settings \
+         (id, chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
+          mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
+          brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
+          scheduler_max_lateness_minutes, scheduler_timezone, permissions_bypass_default) \
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT(id) DO UPDATE SET \
+         chat_token = excluded.chat_token, \
+         chat_group_id = excluded.chat_group_id, \
+         chat_admin_id = excluded.chat_admin_id, \
+         chat_home_thread_id = excluded.chat_home_thread_id, \
+         mcp_host = excluded.mcp_host, \
+         mcp_port = excluded.mcp_port, \
+         mcp_token = excluded.mcp_token, \
+         brain_agent = excluded.brain_agent, \
+         brain_model = excluded.brain_model, \
+         brain_effort = excluded.brain_effort, \
+         brain_session_reset_after_hours = excluded.brain_session_reset_after_hours, \
+         scheduler_poll_interval_seconds = excluded.scheduler_poll_interval_seconds, \
+         scheduler_max_lateness_minutes = excluded.scheduler_max_lateness_minutes, \
+         scheduler_timezone = excluded.scheduler_timezone, \
+         permissions_bypass_default = excluded.permissions_bypass_default",
+    )
+    .bind(&config.chat.token)
+    .bind(config.chat.group_id)
+    .bind(config.chat.admin_id)
+    .bind(config.chat.home_thread_id)
+    .bind(&config.mcp.host)
+    .bind(config.mcp.port as i64)
+    .bind(&config.mcp.token)
+    .bind(&config.brain.agent)
+    .bind(&config.brain.model)
+    .bind(&config.brain.effort)
+    .bind(config.brain.session_reset_after_hours as i64)
+    .bind(config.scheduler.poll_interval_seconds as i64)
+    .bind(config.scheduler.max_lateness_minutes as i64)
+    .bind(&config.scheduler.timezone)
+    .bind(i64::from(config.permissions.bypass_default))
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("DELETE FROM chat_allowed").execute(&mut *tx).await?;
+    for (chat_id, access) in &config.chat.allowed {
+        let user_ids_json = serde_json::to_string(&access.user_ids).unwrap_or_default();
+        let thread_ids_json = access
+            .thread_ids
+            .as_ref()
+            .map(|ids| serde_json::to_string(ids).unwrap_or_default());
+        sqlx::query(
+            "INSERT INTO chat_allowed (chat_id, user_ids_json, require_mention, thread_ids_json) \
+             VALUES (?, ?, ?, ?)",
+        )
+        .bind(chat_id)
+        .bind(user_ids_json)
+        .bind(i64::from(access.require_mention))
+        .bind(thread_ids_json)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    sqlx::query("DELETE FROM agents").execute(&mut *tx).await?;
+    for (name, agent) in &config.agents {
+        let args_json = agent
+            .args
+            .as_ref()
+            .map(|args| serde_json::to_string(args).unwrap_or_default());
+        sqlx::query(
+            "INSERT INTO agents (name, profile, command, args_json, model, effort, good_at, enabled) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(name)
+        .bind(profile_str(agent.profile))
+        .bind(&agent.command)
+        .bind(args_json)
+        .bind(&agent.model)
+        .bind(&agent.effort)
+        .bind(&agent.good_at)
+        .bind(i64::from(agent.enabled))
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+    Ok(())
+}
+
+/// 舊版 `config.yaml` 的形狀（含 `database` 欄位）；只用於一次性 import，
+/// 讀完即轉成當前 `Config`（不含 `database`）。
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LegacyYamlConfig {
+    #[allow(dead_code)]
+    #[serde(default)]
+    database: std::path::PathBuf,
+    chat: ChatConfig,
+    mcp: McpConfig,
+    brain: BrainConfig,
+    #[serde(default)]
+    scheduler: SchedulerConfig,
+    agents: HashMap<String, AgentConfig>,
+    #[serde(default)]
+    permissions: crate::config::PermissionsConfig,
+}
+
+impl From<LegacyYamlConfig> for Config {
+    fn from(legacy: LegacyYamlConfig) -> Self {
+        Config {
+            chat: legacy.chat,
+            mcp: legacy.mcp,
+            brain: legacy.brain,
+            scheduler: legacy.scheduler,
+            agents: legacy.agents,
+            permissions: legacy.permissions,
+        }
+    }
+}
+
+/// 一次性匯入結果；僅供 log／診斷用，呼叫端一律視為成功（匯入失敗不擋開庫）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ImportOutcome {
+    /// `app_settings` 已有列，不嘗試匯入。
+    NotAttempted,
+    /// `app_settings` 無列，且 db_path 旁沒有 `config.yaml`。
+    NoSiblingFile,
+    /// 找到 `config.yaml` 但解析或驗證失敗，未寫入任何設定列。
+    Failed,
+    /// 已成功匯入並寫入三表。
+    Imported,
+}
+
+/// 若 `app_settings` 尚無列，嘗試從 `db_path` 同目錄的 `config.yaml` 匯入。
+pub async fn import_yaml_if_empty(
+    pool: &SqlitePool,
+    db_path: &Path,
+) -> sqlx::Result<ImportOutcome> {
+    if fetch_app_settings(pool).await?.is_some() {
+        return Ok(ImportOutcome::NotAttempted);
+    }
+    let yaml_path = db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("config.yaml");
+    if !yaml_path.exists() {
+        return Ok(ImportOutcome::NoSiblingFile);
+    }
+    let Ok(text) = std::fs::read_to_string(&yaml_path) else {
+        return Ok(ImportOutcome::Failed);
+    };
+    let Ok(legacy) = serde_yaml::from_str::<LegacyYamlConfig>(&text) else {
+        return Ok(ImportOutcome::Failed);
+    };
+    let config: Config = legacy.into();
+    if config.validate().is_err() {
+        return Ok(ImportOutcome::Failed);
+    }
+    write_unchecked(pool, &config).await?;
+    Ok(ImportOutcome::Imported)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::tests::{MINIMAL_VALID, parse_and_validate};
+    use crate::db::store::Store;
+
+    async fn temp_store() -> (Store, std::path::PathBuf) {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-settings-store-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        (Store::connect(&path).await.unwrap(), path)
+    }
+
+    #[tokio::test]
+    async fn load_空庫回_empty() {
+        let (store, _) = temp_store().await;
+        match load(store.pool()).await.unwrap() {
+            LoadOutcome::Empty => {}
+            _ => panic!("空庫應回 Empty"),
+        }
+    }
+
+    /// 指定一個當下空閒的 port，避免與本機正在跑的服務撞 8765。
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port()
+    }
+
+    #[tokio::test]
+    async fn save_後_load_回組裝且驗證通過的_config() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        save(store.pool(), &config, None).await.unwrap();
+
+        match load(store.pool()).await.unwrap() {
+            LoadOutcome::Loaded(loaded) => {
+                assert_eq!(loaded.chat.token, "bot-token");
+                assert_eq!(loaded.chat.admin_id, 1);
+                assert_eq!(loaded.chat.group_id, -100);
+                assert_eq!(
+                    loaded.chat.allowed.get(&-100).unwrap().user_ids,
+                    vec![1]
+                );
+                assert_eq!(loaded.mcp.token, "mcp-token");
+                assert_eq!(loaded.brain.agent, "claude-code");
+            }
+            LoadOutcome::Empty => panic!("save 後應有列"),
+            LoadOutcome::Invalid(msg) => panic!("save 後應驗證通過：{msg}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn thread_ids_含_general_的_null_往返不失真() {
+        let (store, _) = temp_store().await;
+        let contents = MINIMAL_VALID.replace(
+            "      user_ids: [1]\n",
+            "      user_ids: [1]\n      thread_ids: [null, 42]\n",
+        );
+        let mut config = parse_and_validate(&contents).unwrap();
+        config.mcp.port = free_port();
+        save(store.pool(), &config, None).await.unwrap();
+
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(
+            loaded.chat.allowed.get(&-100).unwrap().thread_ids,
+            Some(vec![None, Some(42)])
+        );
+    }
+
+    #[tokio::test]
+    async fn agent_args_json_為_null_代表_profile_預設_空陣列代表明確空() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.agents.insert(
+            "kiro".to_string(),
+            AgentConfig {
+                command: String::new(),
+                args: None,
+                model: None,
+                effort: None,
+                good_at: String::new(),
+                enabled: true,
+                profile: AgentProfileName::Kiro,
+            },
+        );
+        config.agents.insert(
+            "cursor".to_string(),
+            AgentConfig {
+                command: "agent".to_string(),
+                args: Some(Vec::new()),
+                model: None,
+                effort: None,
+                good_at: String::new(),
+                enabled: true,
+                profile: AgentProfileName::Cursor,
+            },
+        );
+        save(store.pool(), &config, None).await.unwrap();
+
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        let kiro = loaded.agents.get("kiro").unwrap();
+        assert_eq!(kiro.effective_command(), "kiro-cli");
+        assert_eq!(kiro.effective_args(), vec!["acp".to_string()]);
+        let cursor = loaded.agents.get("cursor").unwrap();
+        assert_eq!(cursor.effective_command(), "agent");
+        assert!(cursor.effective_args().is_empty());
+    }
+
+    #[tokio::test]
+    async fn admin_id_不在任何_user_ids_時_load_回_invalid() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        // 繞過 Config::validate（save 會擋），直接寫入不合法的列，
+        // 模擬「資料庫被直接改壞」的情境。
+        config.chat.admin_id = 999;
+        write_unchecked(store.pool(), &config).await.unwrap();
+
+        match load(store.pool()).await.unwrap() {
+            LoadOutcome::Invalid(msg) => assert!(msg.contains("admin_id"), "{msg}"),
+            _ => panic!("admin_id 不在 user_ids 時應為 Invalid"),
+        }
+    }
+
+    #[tokio::test]
+    async fn import_有效_sibling_yaml_寫入三表且之後只從_sqlite_讀() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-import-yaml-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("telebrain.db");
+        std::fs::write(
+            dir.join("config.yaml"),
+            format!("database: telebrain.db\n{MINIMAL_VALID}"),
+        )
+        .unwrap();
+
+        let pool = connect_pool(&db_path).await;
+        let outcome = import_yaml_if_empty(&pool, &db_path).await.unwrap();
+        assert_eq!(outcome, ImportOutcome::Imported);
+
+        match load(&pool).await.unwrap() {
+            LoadOutcome::Loaded(config) => {
+                assert_eq!(config.chat.token, "bot-token");
+                assert_eq!(config.chat.admin_id, 1);
+            }
+            _ => panic!("匯入後應可從 SQLite 載入"),
+        }
+
+        // 之後不再重新匯入：即使把 YAML 改壞，既有列仍原封不動。
+        std::fs::write(dir.join("config.yaml"), "chat: [不是合法結構").unwrap();
+        let again = import_yaml_if_empty(&pool, &db_path).await.unwrap();
+        assert_eq!(again, ImportOutcome::NotAttempted);
+        match load(&pool).await.unwrap() {
+            LoadOutcome::Loaded(config) => assert_eq!(config.chat.token, "bot-token"),
+            _ => panic!("既有列不應被壞掉的 YAML 影響"),
+        }
+    }
+
+    #[tokio::test]
+    async fn import_無_sibling_yaml_維持_first_run() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-import-none-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("telebrain.db");
+        let pool = connect_pool(&db_path).await;
+
+        let outcome = import_yaml_if_empty(&pool, &db_path).await.unwrap();
+        assert_eq!(outcome, ImportOutcome::NoSiblingFile);
+        match load(&pool).await.unwrap() {
+            LoadOutcome::Empty => {}
+            _ => panic!("無 sibling YAML 時不應插入任何列"),
+        }
+    }
+
+    #[tokio::test]
+    async fn import_無效_sibling_yaml_不寫入任何列() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-import-invalid-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("telebrain.db");
+        std::fs::write(dir.join("config.yaml"), "chat: [不是合法結構").unwrap();
+        let pool = connect_pool(&db_path).await;
+
+        let outcome = import_yaml_if_empty(&pool, &db_path).await.unwrap();
+        assert_eq!(outcome, ImportOutcome::Failed);
+        match load(&pool).await.unwrap() {
+            LoadOutcome::Empty => {}
+            _ => panic!("解析失敗的 YAML 不應寫入任何列"),
+        }
+    }
+
+    #[tokio::test]
+    async fn import_驗證失敗的_sibling_yaml_不寫入任何列() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-import-invalid-validate-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("telebrain.db");
+        let bad = MINIMAL_VALID.replace("admin_id: 1", "admin_id: 999");
+        std::fs::write(dir.join("config.yaml"), format!("database: t.db\n{bad}")).unwrap();
+        let pool = connect_pool(&db_path).await;
+
+        let outcome = import_yaml_if_empty(&pool, &db_path).await.unwrap();
+        assert_eq!(outcome, ImportOutcome::Failed);
+        match load(&pool).await.unwrap() {
+            LoadOutcome::Empty => {}
+            _ => panic!("驗證失敗的 YAML 不應寫入任何列"),
+        }
+    }
+
+    async fn connect_pool(db_path: &std::path::Path) -> SqlitePool {
+        use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+        let options = SqliteConnectOptions::new()
+            .filename(db_path)
+            .create_if_missing(true);
+        let pool = SqlitePoolOptions::new().connect_with(options).await.unwrap();
+        sqlx::raw_sql(crate::db::store::SCHEMA_SQL)
+            .execute(&pool)
+            .await
+            .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn save_驗證失敗時不寫入任何表() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.token = String::new();
+
+        let err = save(store.pool(), &config, None).await.unwrap_err();
+        assert!(matches!(err, SaveError::Validation(_)));
+        match load(store.pool()).await.unwrap() {
+            LoadOutcome::Empty => {}
+            _ => panic!("驗證失敗不得寫入任何列"),
+        }
+    }
+}

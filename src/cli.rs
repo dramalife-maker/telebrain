@@ -1,6 +1,6 @@
 //! CLI 參數解析。純函式，不碰 `std::env`，方便測試。
 //!
-//! 支援 `--tray`／`--console` flag 與 positional config 路徑並存，三者互不
+//! 支援 `--tray`／`--console` flag 與 positional 資料庫路徑並存，三者互不
 //! 影響彼此的解析。
 
 use std::path::PathBuf;
@@ -12,9 +12,10 @@ pub struct CliArgs {
     pub tray: bool,
     /// 明確要求前景 console 模式（stdout log、Ctrl+C 收工）。
     pub console: bool,
-    /// positional 參數指定的設定檔路徑；未提供時由呼叫端決定預設值
-    /// （前景模式用 `config.yaml`，tray 模式用 `%APPDATA%\telebrain\config.yaml`）。
-    pub config_path: Option<PathBuf>,
+    /// positional 參數指定的 SQLite 資料庫路徑；未提供時由呼叫端決定預設值
+    /// （前景模式用 cwd 相對的 `telebrain.db`，tray 模式用
+    /// `%APPDATA%\telebrain\telebrain.db`）。
+    pub db_path: Option<PathBuf>,
 }
 
 impl CliArgs {
@@ -33,20 +34,20 @@ impl CliArgs {
 pub fn parse(args: impl IntoIterator<Item = String>) -> CliArgs {
     let mut tray = false;
     let mut console = false;
-    let mut config_path = None;
+    let mut db_path = None;
     for arg in args {
         if arg == "--tray" {
             tray = true;
         } else if arg == "--console" {
             console = true;
-        } else if config_path.is_none() {
-            config_path = Some(PathBuf::from(arg));
+        } else if db_path.is_none() {
+            db_path = Some(PathBuf::from(arg));
         }
     }
     CliArgs {
         tray,
         console,
-        config_path,
+        db_path,
     }
 }
 
@@ -66,7 +67,7 @@ mod tests {
             CliArgs {
                 tray: false,
                 console: false,
-                config_path: None
+                db_path: None
             }
         );
     }
@@ -79,7 +80,7 @@ mod tests {
             CliArgs {
                 tray: true,
                 console: false,
-                config_path: None
+                db_path: None
             }
         );
     }
@@ -92,7 +93,7 @@ mod tests {
             CliArgs {
                 tray: false,
                 console: false,
-                config_path: Some(PathBuf::from("config.yaml"))
+                db_path: Some(PathBuf::from("config.yaml"))
             }
         );
     }
@@ -105,7 +106,7 @@ mod tests {
             CliArgs {
                 tray: true,
                 console: false,
-                config_path: Some(PathBuf::from("my-config.yaml"))
+                db_path: Some(PathBuf::from("my-config.yaml"))
             }
         );
 
@@ -121,7 +122,7 @@ mod tests {
             CliArgs {
                 tray: false,
                 console: true,
-                config_path: Some(PathBuf::from("my-config.yaml"))
+                db_path: Some(PathBuf::from("my-config.yaml"))
             }
         );
 
@@ -133,7 +134,7 @@ mod tests {
     #[test]
     fn console_flag不佔用positional路徑() {
         let result = parse(args(&["--console"]));
-        assert_eq!(result.config_path, None);
+        assert_eq!(result.db_path, None);
         assert!(result.console);
     }
 

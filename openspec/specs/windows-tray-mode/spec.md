@@ -8,43 +8,43 @@ TBD - created by archiving change 'add-windows-tray-mode'. Update Purpose after 
 
 ### Requirement: Tray mode activation
 
-The system SHALL provide a `--tray` CLI flag that starts telebrain in Windows system-tray resident mode. When the flag is absent, the application SHALL behave exactly as the existing foreground console mode: logs to stdout, shutdown via Ctrl+C. The positional config path argument SHALL remain valid in both modes and SHALL take precedence over any default path.
+The system SHALL provide a `--tray` CLI flag that starts telebrain in Windows system-tray resident mode. When the flag is absent, the application SHALL behave exactly as the existing foreground console mode: logs to stdout, shutdown via Ctrl+C. The positional database path argument SHALL remain valid in both modes and SHALL take precedence over any default path.
 
 #### Scenario: Foreground mode unchanged
 
 - **WHEN** the user runs `telebrain` without `--tray`
-- **THEN** the application runs in the foreground with stdout logging and exits on Ctrl+C, with no behavioral difference from the current release
+- **THEN** the application runs in the foreground with stdout logging and exits on Ctrl+C, with no behavioral difference from the current release aside from loading settings from SQLite
 
 #### Scenario: Tray mode activated
 
 - **WHEN** the user runs `telebrain --tray`
 - **THEN** no console window remains attached, a tray icon appears in the Windows notification area, and logs are written to file instead of stdout
 
-#### Scenario: Tray mode with explicit config path
+#### Scenario: Tray mode with explicit database path
 
-- **WHEN** the user runs `telebrain --tray path\to\my-config.yaml`
-- **THEN** the application loads configuration from the given path instead of the tray-mode default
+- **WHEN** the user runs `telebrain --tray path\to\telebrain.db`
+- **THEN** the application uses that SQLite database path instead of the tray-mode default
 
 
 <!-- @trace
-source: add-windows-tray-mode
-updated: 2026-08-11
+source: config-to-sqlite
+updated: 2026-08-26
 code:
-  - src/chat/telegram.rs
-  - src/lib.rs
-  - src/main.rs
-  - src/mcp/server.rs
+  - src/settings/handlers.rs
+  - src/db/settings.rs
+  - src/db/schema.sql
   - src/tray/mod.rs
-  - src/agents/profiles/mod.rs
-  - examples/mcp_smoke.rs
-  - src/agents/profile.rs
-  - src/agents/profiles/codex.rs
-  - src/tray/mutex.rs
+  - CHANGELOG.md
+  - src/db/mod.rs
+  - src/db/store.rs
+  - src/main.rs
   - src/cli.rs
+  - src/settings/tests.rs
+  - src/settings/page.html
+  - src/settings/state.rs
   - src/config.rs
-  - src/tray/autostart.rs
-  - Cargo.toml
-  - src/agents/acp.rs
+  - config.example.yaml
+  - README.md
 -->
 
 ---
@@ -234,32 +234,38 @@ code:
 ---
 ### Requirement: Tray-mode default config location
 
-In tray mode, when no positional config path is given, the system SHALL default to `%APPDATA%\telebrain\config.yaml` instead of the working-directory-relative `config.yaml`. If that file does not exist, the application SHALL enter setup mode at that path and automatically show the native window navigated to the setup-mode app-shell URL with the Settings tool selected; it SHALL NOT generate a config file and SHALL NOT exit.
+In tray mode, when no positional database path is given, the system SHALL default to `%APPDATA%\telebrain\telebrain.db` instead of a working-directory-relative database. If that database has no loadable settings (and no successful one-shot YAML import), the application SHALL enter setup mode for that database path and automatically show the native window navigated to the setup-mode app-shell URL with the Settings tool selected; it SHALL NOT invent settings rows automatically beyond schema application and optional YAML import, and it SHALL NOT exit.
 
-#### Scenario: Default config found
+#### Scenario: Default database with settings found
 
-- **WHEN** the user runs `telebrain --tray` and `%APPDATA%\telebrain\config.yaml` exists
-- **THEN** the application loads that file
+- **WHEN** the user runs `telebrain --tray` and `%APPDATA%\telebrain\telebrain.db` has loadable settings
+- **THEN** the application loads settings from that database
 
-#### Scenario: Default config missing
+#### Scenario: Default database missing settings
 
-- **WHEN** the user runs `telebrain --tray` and `%APPDATA%\telebrain\config.yaml` does not exist
-- **THEN** the application enters setup mode, a native window automatically opens navigated to the setup-mode URL with `view=settings`, the expected path appears in the log, no config file is created, and the process does not exit
+- **WHEN** the user runs `telebrain --tray` and `%APPDATA%\telebrain\telebrain.db` has no loadable settings
+- **THEN** the application enters setup mode, a native window automatically opens navigated to the setup-mode URL with `view=settings`, the expected database path appears in the log, and the process does not exit
 
 
 <!-- @trace
-source: desktop-app-status-logs
-updated: 2026-08-13
+source: config-to-sqlite
+updated: 2026-08-26
 code:
-  - src/settings/page.html
-  - src/main.rs
-  - src/settings/tests.rs
-  - src/config.rs
-  - src/settings/mod.rs
-  - src/tray/mod.rs
-  - src/tray/window.rs
   - src/settings/handlers.rs
+  - src/db/settings.rs
+  - src/db/schema.sql
+  - src/tray/mod.rs
+  - CHANGELOG.md
+  - src/db/mod.rs
+  - src/db/store.rs
+  - src/main.rs
+  - src/cli.rs
+  - src/settings/tests.rs
+  - src/settings/page.html
   - src/settings/state.rs
+  - src/config.rs
+  - config.example.yaml
+  - README.md
 -->
 
 ---

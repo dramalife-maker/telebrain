@@ -72,18 +72,20 @@ source 靜態編進去了）。release profile 開了 LTO + 單 codegen unit + s
 發布用的。開發時直接用 debug build：
 
 ```bash
-cargo run -- config.yaml
+cargo run -- telebrain.db
 ```
 
-`--` 是必要的：沒加的話 `config.yaml` 會被 `cargo` 自己吃掉當參數，不會傳給
-telebrain。`cargo run` 只重編改過的檔案，比 release 快很多。
+`--` 是必要的：沒加的話 `telebrain.db` 會被 `cargo` 自己吃掉當參數，不會傳給
+telebrain。`cargo run` 只重編改過的檔案，比 release 快很多。位置參數是 SQLite
+資料庫路徑（省略時前景模式用 cwd 相對的 `telebrain.db`）；設定本身存在這顆
+資料庫裡，見下方「設定」一節。
 
 要看細節日誌就加 `RUST_LOG`（`tracing-subscriber` 的 `EnvFilter` 語法）：
 
 ```bash
-RUST_LOG=debug cargo run -- config.yaml
+RUST_LOG=debug cargo run -- telebrain.db
 # 只想看 telebrain 自己的 log、把第三方 crate 的雜訊關掉：
-RUST_LOG=telebrain=debug cargo run -- config.yaml
+RUST_LOG=telebrain=debug cargo run -- telebrain.db
 ```
 
 只想快速確認型別／編譯沒改壞、不用真的啟動連 Telegram，`cargo check` 比
@@ -127,15 +129,18 @@ curl https://api.telegram.org/bot<你的TOKEN>/getUpdates
 
 ## 設定
 
-```bash
-cp config.example.yaml config.yaml
-```
+執行期設定存在跟資料庫同一顆 SQLite 檔（`telebrain.db`）裡，不是檔案。第一次
+啟動、或現有設定讀不到時，telebrain 會自動開一個本機網頁（設定頁），填好
+Bot token、管理員 ID、家用群組 ID 後按儲存即可；之後可在設定頁改所有欄位、
+按「套用並重啟」在同一個 process 內生效，不必手動重開程序。
 
-`config.yaml` 不進版控（裡面有 token）。要填的：
+若手上已經有舊版的 `config.yaml`（`cp config.example.yaml config.yaml` 後填好），
+把它放在跟資料庫檔同目錄、檔名固定 `config.yaml`，資料庫**尚無任何設定列**時
+啟動一次會自動一次性匯入，之後就只讀 SQLite，那份 YAML 可以刪掉。
+
+以下是各欄位的意思（不論用設定頁填、還是用 `config.yaml` 一次性匯入，欄位是同一組）：
 
 ```yaml
-database: ./telebrain.db
-
 chat:
   token: "<BotFather 給的 token>"
   # 允許互動的 chat：key 為 chat_id，含白名單 user_ids、require_mention、可選 thread_ids。
@@ -170,7 +175,7 @@ agents:
 ```
 
 完整欄位（含 `thread_ids`、`home_thread_id`、`permissions.bypass_default` 等可選項）
-見 [`config.example.yaml`](config.example.yaml)。
+見 [`config.example.yaml`](config.example.yaml)——那份檔案只用於上述一次性匯入。
 `home_thread_id` 僅在 `group_id` 那個 chat 沒有可用的 None／General 主場時才需要設；
 改設定不會遷移舊的 `(group_id, None)` session 列。
 私聊 `/task` 需 BotFather 開啟 private forum topic mode；人工驗證見 `scripts/spike_private_chat_topics.ps1`。
@@ -310,15 +315,17 @@ briefing），不必重啟程序。
 ## 啟動
 
 ```bash
-./target/release/telebrain config.yaml
+./target/release/telebrain telebrain.db
 ```
 
-起來之後群組裡會收到一則訊息，列出大腦用哪個模型、有哪些 agent。
+第一次跑（或設定還沒填、讀不到）會自動開設定頁；填好按儲存、按「套用並重啟」
+後才會真的連上 Telegram。設定已存在時直接照設定跑，起來後群組裡會收到一則
+訊息，列出大腦用哪個模型、有哪些 agent。
 
 `Ctrl+C` 收工。加 `RUST_LOG=debug` 會輸出更細的日誌（含每則收到的訊息）：
 
 ```bash
-RUST_LOG=debug ./target/release/telebrain config.yaml
+RUST_LOG=debug ./target/release/telebrain telebrain.db
 ```
 
 ## bot 不回話怎麼辦
@@ -369,7 +376,8 @@ telebrain **重啟後** session 登記表清空，下則訊息會開新 session�
 
 `/bypass on` 開啟後，上表所有「問你」的格子一律自動變成「允許」，不會再跳出確認訊息。
 `/bypass off` 關掉。這個旗標只存在記憶體裡，**process 重開就消失**，回到
-`config.yaml` 的 `permissions.bypass_default`（預設 `false`）。
+設定頁「系統」分類裡的 `permissions.bypass_default`（預設 `false`；存在 SQLite，
+不必手改任何檔案）。
 
 開啟 bypass 後，下次開／resume 的 agent session 會帶上該 profile 的 CLI
 跳過授權旗標（例如 Cursor `--force`、Claude `--permission-mode bypassPermissions`）。
@@ -381,8 +389,8 @@ telebrain **重啟後** session 登記表清空，下則訊息會開新 session�
 大腦本身平常只能呼叫白名單裡的幾個 MCP 工具（`mytodo_add`、`project_propose`、
 `send_message` 等），不讀檔、不改檔、不跑指令，硬試會被拒絕。
 
-若在 `config.yaml` 把 `permissions.bypass_default` 設成 `true`，telebrain 開機時
-bypass 就是 on 的狀態，且會在日誌與開場訊息強制印出警告。
+若在設定頁把 `permissions.bypass_default` 設成 `true`，telebrain 開機時 bypass
+就是 on 的狀態，且會在日誌與開場訊息強制印出警告。
 
 ## 開發
 

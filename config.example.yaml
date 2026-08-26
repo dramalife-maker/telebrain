@@ -1,4 +1,7 @@
-# telebrain 設定檔範本。複製成 config.yaml 後填入自己的值。
+# telebrain 執行期設定現在存在 SQLite（見設定頁 UI），這份 YAML 只在資料庫
+# 尚無設定列時做一次性匯入：複製成與資料庫檔同目錄的 config.yaml，填好值後
+# 啟動一次即可；之後執行期只讀 SQLite，可以刪掉這份檔案。
+# database：匯入用的資料庫檔路徑；匯入後不再讀取，不會存進 SQLite。
 
 database: ./telebrain.db
 

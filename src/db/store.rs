@@ -91,6 +91,7 @@ impl Store {
             .await?;
         apply_schema(&pool).await?;
         seed_models(&pool).await?;
+        let _ = crate::db::settings::import_yaml_if_empty(&pool, path.as_ref()).await?;
         Ok(Self { pool })
     }
 
@@ -1193,5 +1194,27 @@ mod tests {
             .unwrap();
         let record = store.get_session("chat1", None).await.unwrap().unwrap();
         assert_eq!(record.summary, Some("kept".to_string()));
+    }
+
+    #[tokio::test]
+    async fn 空庫連線後存在設定三表且_app_settings_無資料庫路徑欄位() {
+        let store = temp_store().await;
+        for table in ["app_settings", "chat_allowed", "agents"] {
+            let rows = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
+                .fetch_all(store.pool())
+                .await
+                .unwrap();
+            assert!(!rows.is_empty(), "資料表 {table} 應存在");
+        }
+        let columns = sqlx::query("PRAGMA table_info(app_settings)")
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
+        assert!(
+            columns
+                .iter()
+                .all(|row| { let name: String = row.get("name"); name != "db_path" && name != "database" }),
+            "app_settings 不得有資料庫路徑欄位"
+        );
     }
 }

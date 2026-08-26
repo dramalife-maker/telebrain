@@ -70,7 +70,7 @@ When the bypass flag is enabled, `permissions.decide()` SHALL return `Decision.A
 ---
 ### Requirement: Process restart resets bypass to its configured default
 
-On process startup, the bypass flag SHALL be initialized from `permissions.bypass_default` in configuration (defaulting to `false` when unset), and MUST NOT be restored from any prior persisted state. When the configured default is `true`, telebrain SHALL emit a warning in its log output and MUST include a warning in the first chat message it sends to the operator group after startup.
+On process startup, the bypass flag SHALL be initialized from `permissions.bypass_default` in the settings store (defaulting to `false` when unset), and MUST NOT be restored from any prior runtime-only state. When the configured default is `true`, telebrain SHALL emit a warning in its log output and MUST include a warning in the first chat message it sends to the operator group after startup.
 
 #### Scenario: Default false keeps bypass off after restart
 
@@ -79,8 +79,30 @@ On process startup, the bypass flag SHALL be initialized from `permissions.bypas
 
 #### Scenario: Default true warns on startup
 
-- **WHEN** telebrain starts with `permissions.bypass_default` set to `true`
+- **WHEN** telebrain starts with `permissions.bypass_default` set to `true` in the settings store
 - **THEN** the bypass flag is initialized to `true`, a warning is written to the log, and the startup chat message sent to the operator group includes a warning that bypass is active
+
+
+<!-- @trace
+source: config-to-sqlite
+updated: 2026-08-26
+code:
+  - src/settings/handlers.rs
+  - src/db/settings.rs
+  - src/db/schema.sql
+  - src/tray/mod.rs
+  - CHANGELOG.md
+  - src/db/mod.rs
+  - src/db/store.rs
+  - src/main.rs
+  - src/cli.rs
+  - src/settings/tests.rs
+  - src/settings/page.html
+  - src/settings/state.rs
+  - src/config.rs
+  - config.example.yaml
+  - README.md
+-->
 
 ---
 ### Requirement: Bypass state is visible during and after each run
@@ -120,12 +142,35 @@ The resident brain session's permission gate SHALL distinguish MCP-tool-kind req
 ---
 ### Requirement: Documentation states bypass prerequisites and risk
 
-`config.example.yaml` and README SHALL document the `/bypass on|off` command, the `permissions.bypass_default` configuration key, that enabling it (via command or default) removes confirmation prompts including for changes to telebrain's own source code and for the brain's own direct file/shell actions, and that the flag resets to its configured default on every process restart.
+README and operator documentation SHALL document the `/bypass on|off` command, the `permissions.bypass_default` setting (stored in SQLite `app_settings`), that enabling it (via command or default) removes confirmation prompts including for changes to telebrain's own source code and for the brain's own direct file/shell actions, and that the flag resets to its configured default on every process restart. Documentation SHALL NOT require operators to edit a YAML file to change `bypass_default`.
 
-#### Scenario: Example config shows the permissions section
+#### Scenario: Docs describe bypass_default without requiring YAML edits
 
-- **WHEN** an operator reads `config.example.yaml`
-- **THEN** they find a `permissions` section (commented or live) documenting `bypass_default` and its effect
+- **WHEN** an operator reads the README bypass section
+- **THEN** they find documentation of `bypass_default` and its effect
+- **AND** they are directed to the settings UI or store-backed configuration, not to hand-editing `config.yaml`
+
+
+<!-- @trace
+source: config-to-sqlite
+updated: 2026-08-26
+code:
+  - src/settings/handlers.rs
+  - src/db/settings.rs
+  - src/db/schema.sql
+  - src/tray/mod.rs
+  - CHANGELOG.md
+  - src/db/mod.rs
+  - src/db/store.rs
+  - src/main.rs
+  - src/cli.rs
+  - src/settings/tests.rs
+  - src/settings/page.html
+  - src/settings/state.rs
+  - src/config.rs
+  - config.example.yaml
+  - README.md
+-->
 
 ---
 ### Requirement: Bypass spawns agent CLI with profile skip-permission flags

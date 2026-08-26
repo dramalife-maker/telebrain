@@ -115,13 +115,13 @@ async fn wait_for_mcp_port(host: &str, port: u16) -> anyhow::Result<()> {
 }
 
 /// 大腦的 cwd：空目錄，不得指向任何 repo。
-fn brain_workdir(database: &std::path::Path) -> anyhow::Result<String> {
-    let dir = database
+fn brain_workdir(db_path: &std::path::Path) -> anyhow::Result<String> {
+    let dir = db_path
         .canonicalize()
-        .unwrap_or_else(|_| database.to_path_buf())
+        .unwrap_or_else(|_| db_path.to_path_buf())
         .parent()
         .map(|p| p.join(".brain"))
-        .ok_or_else(|| anyhow::anyhow!("database 路徑沒有上層目錄：{}", database.display()))?;
+        .ok_or_else(|| anyhow::anyhow!("資料庫路徑沒有上層目錄：{}", db_path.display()))?;
     std::fs::create_dir_all(&dir)?;
     Ok(dir.to_string_lossy().to_string())
 }
@@ -170,10 +170,25 @@ fn apply_callback(
     })
 }
 
+/// 開一顆暫時的 Store 讀取設定（連線本身已套用 schema 與一次性 YAML
+/// import），讀完立刻關閉；不與 `App::build` 共用連線，維持「每個階段各自
+/// 開關 DB」的既有模式（`probe_normal_start` 早已如此，`App::build` 內部
+/// 也是自己 `Store::connect`）。
+async fn open_and_load_settings(
+    db_path: &std::path::Path,
+) -> anyhow::Result<telebrain::db::settings::LoadOutcome> {
+    let store = Store::connect(db_path).await?;
+    let outcome = telebrain::db::settings::load(store.pool()).await?;
+    store.close().await;
+    Ok(outcome)
+}
+
+const FIRST_RUN_NOTICE: &str = "尚未建立設定，填好後按儲存即可";
+
 /// 設定模式：只起 127.0.0.1 ephemeral port 的設定 listener，完整 runtime
 /// 不啟動。回傳 `true` 表示 apply 成功、應重試正常啟動；`false` 表示收到收工訊號。
 async fn run_setup_mode(
-    config_path: &std::path::Path,
+    db_path: &std::path::Path,
     apply_tx: &tokio::sync::mpsc::Sender<ApplyRequest>,
     apply_rx: &mut tokio::sync::mpsc::Receiver<ApplyRequest>,
     shutdown_signal: &mut std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
@@ -185,8 +200,12 @@ async fn run_setup_mode(
     tracing::warn!(%url, %reason, "進入設定模式：完整服務未啟動，請由設定頁修正設定");
     on_setup_mode(&url, &reason);
 
+    // 設定 API 在 setup 模式下也要能讀寫，所以這裡另開一個 Store 專供
+    // `settings_pool` 用；`store: None` 只影響記憶／專案等其他 API 的 503 gate。
+    let store = Store::connect(db_path).await?;
     let state = telebrain::settings::SettingsState {
-        config_path: Arc::new(config_path.to_path_buf()),
+        db_path: Arc::new(db_path.to_path_buf()),
+        settings_pool: store.pool().clone(),
         bound_by_us: None,
         apply: apply_callback(apply_tx.clone()),
         runtime: Arc::new(std::sync::Mutex::new(
@@ -206,7 +225,7 @@ async fn run_setup_mode(
             _ = shutdown_signal.as_mut() => break,
             req = apply_rx.recv() => {
                 let Some(req) = req else { break };
-                match probe_normal_start(config_path).await {
+                match probe_normal_start(db_path).await {
                     Ok(()) => {
                         let _ = req.result_tx.send(Ok(()));
                         // 等 HTTP 回應送出後再拆 listener，否則套用成功的回應會被連線中斷吃掉。
@@ -222,18 +241,26 @@ async fn run_setup_mode(
         }
     }
     server.abort();
+    store.close().await;
     Ok(applied)
 }
 
 /// 在設定模式套用前預檢：載入設定、試綁正式 port、試建 `App`（含開 DB）。
 /// 成功後立刻 shutdown 釋放資源，真正的啟動由 `supervise` 下一輪負責。
-async fn probe_normal_start(config_path: &std::path::Path) -> Result<(), String> {
-    let config = Config::load(config_path).map_err(|err| err.to_string())?;
+async fn probe_normal_start(db_path: &std::path::Path) -> Result<(), String> {
+    let outcome = open_and_load_settings(db_path)
+        .await
+        .map_err(|err| err.to_string())?;
+    let config = match outcome {
+        telebrain::db::settings::LoadOutcome::Loaded(config) => *config,
+        telebrain::db::settings::LoadOutcome::Empty => return Err(FIRST_RUN_NOTICE.to_string()),
+        telebrain::db::settings::LoadOutcome::Invalid(msg) => return Err(msg),
+    };
     let listener = bind_mcp_listener(SETTINGS_BIND_HOST, config.mcp.port)
         .await
         .map_err(|err| err.to_string())?;
     drop(listener);
-    let app = App::build(config)
+    let app = App::build(config, db_path)
         .await
         .map_err(|err| format!("重建失敗：{err:?}"))?;
     app.shutdown().await;
@@ -241,8 +268,8 @@ async fn probe_normal_start(config_path: &std::path::Path) -> Result<(), String>
 }
 
 impl App {
-    async fn build(config: Config) -> anyhow::Result<Self> {
-        let store = Arc::new(Store::connect(&config.database).await?);
+    async fn build(config: Config, db_path: &std::path::Path) -> anyhow::Result<Self> {
+        let store = Arc::new(Store::connect(db_path).await?);
         let chat = TelegramAdapter::new(
             &config.chat.token,
             config
@@ -270,7 +297,7 @@ impl App {
             .get(&brain_agent)
             .ok_or_else(|| anyhow::anyhow!("brain.agent {brain_agent:?} 沒有對應的 backend"))?
             .clone();
-        let workdir = brain_workdir(&config.database)?;
+        let workdir = brain_workdir(db_path)?;
         let bypass = Arc::new(AtomicBool::new(config.permissions.bypass_default));
         let bypass_for_brain = bypass.clone();
 
@@ -373,7 +400,7 @@ impl App {
         self.chat.preflight(&group_id).await?;
 
         if self.config.permissions.bypass_default {
-            tracing::warn!("⚠️ bypass 模式由 config.yaml 開機啟用；權限詢問全部自動放行");
+            tracing::warn!("⚠️ bypass 模式由設定的 permissions.bypass_default 開機啟用；權限詢問全部自動放行");
         }
 
         self.brain.start().await?;
@@ -817,23 +844,39 @@ fn main() -> anyhow::Result<()> {
 /// runtime，設定路由 merge 進 MCP server 同一 listener。收到 apply 時
 /// 收工後以新設定重建；收到收工訊號才返回。
 async fn supervise(
-    config_path: PathBuf,
+    db_path: PathBuf,
     mut shutdown_signal: std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
     on_setup_mode: &dyn Fn(&str, &str),
     on_settings_ready: &dyn Fn(&str),
 ) -> anyhow::Result<()> {
     let (apply_tx, mut apply_rx) = tokio::sync::mpsc::channel::<ApplyRequest>(4);
     loop {
-        let config = match Config::load(&config_path) {
-            Ok(config) => config,
-            Err(err) => {
+        let outcome = open_and_load_settings(&db_path).await?;
+        let config = match outcome {
+            telebrain::db::settings::LoadOutcome::Loaded(config) => *config,
+            telebrain::db::settings::LoadOutcome::Empty => {
                 let entered = run_setup_mode(
-                    &config_path,
+                    &db_path,
                     &apply_tx,
                     &mut apply_rx,
                     &mut shutdown_signal,
                     on_setup_mode,
-                    err.to_string(),
+                    FIRST_RUN_NOTICE.to_string(),
+                )
+                .await?;
+                if !entered {
+                    return Ok(());
+                }
+                continue;
+            }
+            telebrain::db::settings::LoadOutcome::Invalid(msg) => {
+                let entered = run_setup_mode(
+                    &db_path,
+                    &apply_tx,
+                    &mut apply_rx,
+                    &mut shutdown_signal,
+                    on_setup_mode,
+                    msg,
                 )
                 .await?;
                 if !entered {
@@ -851,7 +894,7 @@ async fn supervise(
             Ok(listener) => listener,
             Err(err) => {
                 let entered = run_setup_mode(
-                    &config_path,
+                    &db_path,
                     &apply_tx,
                     &mut apply_rx,
                     &mut shutdown_signal,
@@ -866,12 +909,12 @@ async fn supervise(
             }
         };
 
-        let app = match App::build(config).await {
+        let app = match App::build(config, &db_path).await {
             Ok(app) => app,
             Err(err) => {
                 // build 失敗（例如 DB）視同設定問題，進設定模式讓使用者修。
                 let entered = run_setup_mode(
-                    &config_path,
+                    &db_path,
                     &apply_tx,
                     &mut apply_rx,
                     &mut shutdown_signal,
@@ -889,7 +932,8 @@ async fn supervise(
             telebrain::settings::RuntimeStatus::setup("啟動中"),
         ));
         let settings = telebrain::settings::router(telebrain::settings::SettingsState {
-            config_path: Arc::new(config_path.clone()),
+            db_path: Arc::new(db_path.clone()),
+            settings_pool: app.store.pool().clone(),
             // 實際 listen 位址（loopback），供儲存驗證豁免自己佔用的 port。
             bound_by_us: Some((SETTINGS_BIND_HOST.to_string(), app.config.mcp.port)),
             apply: apply_callback(apply_tx.clone()),
@@ -920,7 +964,7 @@ async fn supervise(
                 app.shutdown().await;
                 // 正常模式套用：預檢新設定後回覆 HTTP，再拆舊 listener，下一輪重建。
                 // 失敗不退回設定模式（狀態機單向：設定→正常；反向需重開 process）。
-                match probe_normal_start(&config_path).await {
+                match probe_normal_start(&db_path).await {
                     Ok(()) => {
                         let _ = req.result_tx.send(Ok(()));
                         tokio::time::sleep(Duration::from_millis(150)).await;
@@ -943,7 +987,7 @@ async fn supervise(
                 // process。main loop 本身只回 Ok 分支，不會走到這裡。
                 app.shutdown().await;
                 let entered = run_setup_mode(
-                    &config_path,
+                    &db_path,
                     &apply_tx,
                     &mut apply_rx,
                     &mut shutdown_signal,
@@ -960,13 +1004,11 @@ async fn supervise(
     }
 }
 
-/// 前景 console 模式：stdout log、Ctrl+C 收工、`config.yaml` 相對於 cwd 的
+/// 前景 console 模式：stdout log、Ctrl+C 收工、`telebrain.db` 相對於 cwd 的
 /// 預設路徑。設定異常或 port 衝突時進設定模式（URL 見 log）。
 fn run_foreground(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
     let _log_guard = init_tracing(None);
-    let config_path = cli
-        .config_path
-        .unwrap_or_else(|| PathBuf::from("config.yaml"));
+    let db_path = cli.db_path.unwrap_or_else(|| PathBuf::from("telebrain.db"));
 
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async move {
@@ -975,7 +1017,7 @@ fn run_foreground(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
         });
         let on_setup_mode = |_url: &str, _reason: &str| {};
         let on_settings_ready = |_url: &str| {};
-        supervise(config_path, shutdown, &on_setup_mode, &on_settings_ready).await
+        supervise(db_path, shutdown, &on_setup_mode, &on_settings_ready).await
     })
 }
 
@@ -1004,15 +1046,15 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
         None => {
             tray::show_message_box(
                 "telebrain",
-                "找不到 %APPDATA% 環境變數，無法決定預設設定檔路徑。",
+                "找不到 %APPDATA% 環境變數，無法決定預設資料庫路徑。",
                 true,
             );
             std::process::exit(1);
         }
     };
-    let config_path = tray::resolve_config_path(cli.config_path.as_deref(), &appdata);
+    let db_path = tray::resolve_db_path(cli.db_path.as_deref(), &appdata);
 
-    let log_dir = config_path
+    let log_dir = db_path
         .parent()
         .map(|p| p.join("logs"))
         .unwrap_or_else(|| PathBuf::from("logs"));
@@ -1045,7 +1087,7 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
     let settings_url = SettingsUrl::default();
     let settings_url_for_worker = settings_url.clone();
 
-    let worker_config_path = config_path;
+    let worker_db_path = db_path;
     let tauri_app = tauri::Builder::default()
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -1127,7 +1169,7 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
                         settings_url_for_worker.set(url.to_string());
                     };
                     supervise(
-                        worker_config_path,
+                        worker_db_path,
                         shutdown,
                         &on_setup_mode,
                         &on_settings_ready,
@@ -1179,7 +1221,7 @@ fn hello(config: &Config) -> String {
     };
     lines.push(format!("可用 agent：{available}"));
     if config.permissions.bypass_default {
-        lines.push("⚠️ Bypass 模式由 config.yaml 開機啟用中。用 /bypass off 關閉。".to_string());
+        lines.push("⚠️ Bypass 模式由設定開機啟用中。用 /bypass off 關閉。".to_string());
     }
     lines.join("\n")
 }
@@ -1229,10 +1271,11 @@ mod tests {
         );
         let mcp_router = telebrain::mcp::server::build_router(tools, relay, "tok");
 
-        let config_path = dir.join("config.yaml");
-        std::fs::write(&config_path, "database: t.db\n").unwrap();
+        let db_path = dir.join("t.db");
+        let pool = store.pool().clone();
         let settings = telebrain::settings::router(telebrain::settings::SettingsState {
-            config_path: Arc::new(config_path),
+            db_path: Arc::new(db_path),
+            settings_pool: pool,
             bound_by_us: None,
             apply: apply_callback(tokio::sync::mpsc::channel(1).0),
             runtime: Arc::new(std::sync::Mutex::new(

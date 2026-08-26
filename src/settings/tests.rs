@@ -10,24 +10,8 @@ use super::handlers::unimplemented_apply;
 use super::state::{RuntimeStatus, SettingsState};
 use super::*;
 use crate::config::SECRET_MASK;
-
-const MINIMAL_VALID: &str = r#"
-database: db.sqlite3
-chat:
-  token: "bot-token"
-  admin_id: 1
-  group_id: -100
-  allowed:
-    -100:
-      user_ids: [1]
-mcp:
-  token: "mcp-token"
-brain:
-  agent: claude-code
-agents:
-  claude-code:
-    command: claude
-"#;
+use crate::config::tests::{MINIMAL_VALID, parse_and_validate};
+use crate::db::store::Store;
 
 fn temp_dir() -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -40,16 +24,6 @@ fn temp_dir() -> PathBuf {
     ));
     std::fs::create_dir_all(&dir).unwrap();
     dir
-}
-
-fn temp_config(contents: &str) -> PathBuf {
-    let path = temp_dir().join("config.yaml");
-    std::fs::write(&path, contents).unwrap();
-    path
-}
-
-fn missing_config_path() -> PathBuf {
-    temp_dir().join("config.yaml")
 }
 
 fn assert_no_forbidden_copy(text: &str) {
@@ -65,19 +39,68 @@ fn assert_no_forbidden_copy(text: &str) {
     }
 }
 
-fn test_state_with_runtime(config_path: PathBuf, status: RuntimeStatus) -> SettingsState {
+/// 開一個全新的 Store；不寫入任何設定列（= first-run／template 狀態）。
+async fn connect_empty() -> (Store, PathBuf) {
+    let dir = temp_dir();
+    let db_path = dir.join("t.db");
+    let store = Store::connect(&db_path).await.unwrap();
+    (store, db_path)
+}
+
+/// 開一個 Store 並直接（不驗證）寫入給定設定；對應舊版「直接寫設定檔」的
+/// 測試種子語意——種子資料本身的合法性由呼叫端保證，不重複走 port 檢查。
+async fn connect_seeded(config: &crate::config::Config) -> (Store, PathBuf) {
+    let (store, db_path) = connect_empty().await;
+    crate::db::settings::write_unchecked(store.pool(), config)
+        .await
+        .unwrap();
+    (store, db_path)
+}
+
+fn state_of(
+    db_path: PathBuf,
+    pool: sqlx::sqlite::SqlitePool,
+    store: Option<Arc<Store>>,
+    status: RuntimeStatus,
+) -> SettingsState {
     SettingsState {
-        config_path: Arc::new(config_path),
+        db_path: Arc::new(db_path),
+        settings_pool: pool,
         bound_by_us: None,
         apply: unimplemented_apply(),
         runtime: Arc::new(Mutex::new(status)),
         started_at: std::time::Instant::now(),
-        store: None,
+        store,
     }
 }
 
-fn test_state(config_path: PathBuf) -> SettingsState {
-    test_state_with_runtime(config_path, RuntimeStatus::running())
+/// 無設定列（template）、`store: None`（記憶／專案等 API 回 503）的 running 狀態。
+async fn empty_state() -> SettingsState {
+    let (store, db_path) = connect_empty().await;
+    let pool = store.pool().clone();
+    state_of(db_path, pool, None, RuntimeStatus::running())
+}
+
+/// 已種好給定設定、`store: None` 的 running 狀態。
+async fn seeded_state(config: &crate::config::Config) -> SettingsState {
+    let (store, db_path) = connect_seeded(config).await;
+    let pool = store.pool().clone();
+    state_of(db_path, pool, None, RuntimeStatus::running())
+}
+
+/// 已種好給定設定、`store: Some(...)`（記憶／專案等 API 可用）的 running 狀態。
+async fn seeded_state_with_store(config: &crate::config::Config) -> SettingsState {
+    let (store, db_path) = connect_seeded(config).await;
+    let pool = store.pool().clone();
+    state_of(db_path, pool, Some(Arc::new(store)), RuntimeStatus::running())
+}
+
+/// 無設定列、`store: Some(...)` 的 running 狀態；供只需要 store（不需要
+/// 具體設定內容）的測試（記憶／專案／session／排程／模型）使用。
+async fn test_state_with_store() -> SettingsState {
+    let (store, db_path) = connect_empty().await;
+    let pool = store.pool().clone();
+    state_of(db_path, pool, Some(Arc::new(store)), RuntimeStatus::running())
 }
 
 async fn call(router: Router, req: Request<Body>) -> (StatusCode, String) {
@@ -208,6 +231,18 @@ fn page_html_含五分類且不含禁用文案() {
 }
 
 #[test]
+fn page_html_不顯示資料庫路徑() {
+    assert!(
+        !PAGE_HTML.contains("f-database"),
+        "不得有資料庫路徑輸入欄"
+    );
+    assert!(
+        !PAGE_HTML.contains("資料庫路徑"),
+        "不得顯示「資料庫路徑」文案"
+    );
+}
+
+#[test]
 fn page_html_狀態頁含版本已運行與原因() {
     assert!(PAGE_HTML.contains(">版本<"), "應有版本標籤");
     assert!(
@@ -257,8 +292,8 @@ fn page_html_含簡易first_run() {
         "僅 template 來源進入簡易模式"
     );
     assert!(
-        PAGE_HTML.contains("source === 'file'"),
-        "file 來源維持完整四分類"
+        PAGE_HTML.contains("source === 'store'"),
+        "store 來源維持完整四分類"
     );
 }
 
@@ -475,7 +510,7 @@ fn page_html_欄位錯誤會切到對應分類() {
 
 #[tokio::test]
 async fn get_settings_回傳內嵌html() {
-    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let router = router(empty_state().await);
     let (status, body) = call(router, get("/settings")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
@@ -487,7 +522,7 @@ async fn get_settings_回傳內嵌html() {
 
 #[tokio::test]
 async fn get_root_回傳內嵌html() {
-    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let router = router(empty_state().await);
     let (status, body) = call(router, get("/")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
@@ -499,10 +534,9 @@ async fn get_root_回傳內嵌html() {
 
 #[tokio::test]
 async fn api_status_setup時回setup與原因() {
-    let router = router(test_state_with_runtime(
-        temp_config(MINIMAL_VALID),
-        RuntimeStatus::setup("設定讀不到"),
-    ));
+    let mut state = empty_state().await;
+    state.runtime = Arc::new(Mutex::new(RuntimeStatus::setup("設定讀不到")));
+    let router = router(state);
     let (status, body) = call(router, get("/api/status")).await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -523,10 +557,7 @@ async fn api_status_setup時回setup與原因() {
 
 #[tokio::test]
 async fn api_status_running時reason為null() {
-    let router = router(test_state_with_runtime(
-        temp_config(MINIMAL_VALID),
-        RuntimeStatus::running(),
-    ));
+    let router = router(empty_state().await);
     let (status, body) = call(router, get("/api/status")).await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -546,7 +577,7 @@ async fn api_status_running時reason為null() {
 
 #[tokio::test]
 async fn api_logs_無logs目錄時source為none() {
-    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let router = router(empty_state().await);
     let (status, body) = call(router, get("/api/logs")).await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -559,8 +590,8 @@ async fn api_logs_無logs目錄時source為none() {
 
 #[tokio::test]
 async fn api_logs_有今日檔時回檔尾() {
-    let path = temp_config(MINIMAL_VALID);
-    let logs = path.parent().unwrap().join("logs");
+    let state = empty_state().await;
+    let logs = state.db_path.parent().unwrap().join("logs");
     std::fs::create_dir_all(&logs).unwrap();
     let date = chrono::Local::now().format("%Y-%m-%d");
     let log_path = logs.join(format!("telebrain.log.{date}"));
@@ -573,7 +604,7 @@ async fn api_logs_有今日檔時回檔尾() {
     contents.extend_from_slice(tail);
     std::fs::write(&log_path, &contents).unwrap();
 
-    let router = router(test_state(path));
+    let router = router(state);
     let (status, body) = call(router, get("/api/logs")).await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -594,29 +625,31 @@ async fn api_logs_有今日檔時回檔尾() {
 
 #[tokio::test]
 async fn get_config_遮罩token不回傳明文() {
-    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let router = router(seeded_state(&config).await);
     let (status, body) = call(router, get("/settings/api/config")).await;
     assert_eq!(status, StatusCode::OK);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["ok"], true);
-    assert_eq!(json["source"], "file");
+    assert_eq!(json["source"], "store");
     assert!(
         json["notice"].is_null(),
-        "讀得到檔時 notice 應為 null，實際：{body}"
+        "讀得到設定時 notice 應為 null，實際：{body}"
     );
     assert_eq!(json["config"]["chat"]["token"], SECRET_MASK);
     assert!(!body.contains("bot-token"), "回應不得含明文 token：{body}");
+    assert!(!body.contains("database"), "回應不得含 database 欄位：{body}");
 }
 
 #[tokio::test]
-async fn get_config_設定檔不存在時回傳範本() {
-    let router = router(test_state(missing_config_path()));
+async fn get_config_無設定列時回傳範本() {
+    let router = router(empty_state().await);
     let (status, body) = call(router, get("/settings/api/config")).await;
     assert_eq!(status, StatusCode::OK);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["ok"], true);
     assert_eq!(json["source"], "template");
-    let notice = json["notice"].as_str().expect("缺檔 notice 應為非空字串");
+    let notice = json["notice"].as_str().expect("缺設定 notice 應為非空字串");
     assert!(!notice.is_empty(), "實際：{body}");
     assert_no_forbidden_copy(notice);
     assert_eq!(json["config"]["chat"]["token"], "");
@@ -635,8 +668,11 @@ async fn get_config_設定檔不存在時回傳範本() {
 }
 
 #[tokio::test]
-async fn get_config_設定檔損壞時回傳範本() {
-    let router = router(test_state(temp_config("chat: [不是合法結構")));
+async fn get_config_設定損壞時回傳範本() {
+    // 模擬「設定列存在但組不出合法 Config」：admin_id 不在任何 user_ids 裡。
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.chat.admin_id = 999;
+    let router = router(seeded_state(&config).await);
     let (status, body) = call(router, get("/settings/api/config")).await;
     assert_eq!(status, StatusCode::OK);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -649,13 +685,15 @@ async fn get_config_設定檔損壞時回傳範本() {
 }
 
 /// 指定一個當下空閒的 mcp port，避免與本機正在跑的服務撞 port。
-fn minimal_with_free_port() -> String {
+fn minimal_with_free_port() -> crate::config::Config {
     let free = std::net::TcpListener::bind(("127.0.0.1", 0))
         .unwrap()
         .local_addr()
         .unwrap()
         .port();
-    MINIMAL_VALID.replace("mcp:\n  token:", &format!("mcp:\n  port: {free}\n  token:"))
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.mcp.port = free;
+    config
 }
 
 fn valid_put_body() -> serde_json::Value {
@@ -665,7 +703,6 @@ fn valid_put_body() -> serde_json::Value {
         .unwrap()
         .port();
     serde_json::json!({
-        "database": "db.sqlite3",
         "chat": {
             "token": "bot-token",
             "admin_id": 1,
@@ -687,10 +724,10 @@ fn valid_put_body() -> serde_json::Value {
 }
 
 #[tokio::test]
-async fn put_config_缺檔時建立檔案且不產生備份() {
-    let path = missing_config_path();
-    assert!(!path.exists());
-    let router = router(test_state(path.clone()));
+async fn put_config_無設定列時首次儲存建立設定() {
+    let state = empty_state().await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
 
     let (status, body) = call(
         router,
@@ -698,13 +735,12 @@ async fn put_config_缺檔時建立檔案且不產生備份() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
-    assert!(path.exists(), "缺檔路徑上第一次儲存應建立設定檔");
-    assert!(
-        !crate::config::backup_path(&path).exists(),
-        "第一次儲存不得產生 .bak"
-    );
 
-    let reloaded = crate::config::Config::load(&path).unwrap();
+    let crate::db::settings::LoadOutcome::Loaded(reloaded) =
+        crate::db::settings::load(&pool).await.unwrap()
+    else {
+        panic!("PUT 成功後應可載入設定");
+    };
     assert_eq!(reloaded.chat.token, "bot-token");
     assert_eq!(reloaded.chat.admin_id, 1);
     assert_eq!(reloaded.chat.group_id, -100);
@@ -714,8 +750,9 @@ async fn put_config_缺檔時建立檔案且不產生備份() {
 #[tokio::test]
 async fn put_config_kiro_profile無command寫出預設且可多名() {
     use crate::config::AgentProfileName;
-    let path = missing_config_path();
-    let router = router(test_state(path.clone()));
+    let state = empty_state().await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
     let mut body = valid_put_body();
     body["agents"] = serde_json::json!({
         "claude-code": { "command": "claude" },
@@ -726,7 +763,11 @@ async fn put_config_kiro_profile無command寫出預設且可多名() {
     let (status, resp) = call(router, json_req("PUT", "/settings/api/config", body)).await;
     assert_eq!(status, StatusCode::OK, "實際：{resp}");
 
-    let reloaded = crate::config::Config::load(&path).unwrap();
+    let crate::db::settings::LoadOutcome::Loaded(reloaded) =
+        crate::db::settings::load(&pool).await.unwrap()
+    else {
+        panic!("PUT 成功後應可載入設定");
+    };
     for name in ["kiro", "crm-devops"] {
         let agent = reloaded.agents.get(name).expect(name);
         assert_eq!(agent.profile, AgentProfileName::Kiro);
@@ -734,50 +775,50 @@ async fn put_config_kiro_profile無command寫出預設且可多名() {
         let args = agent.args.as_ref().expect("save 應寫出 args");
         assert!(args.iter().any(|a| a == "acp"), "{name} args={args:?}");
     }
-    assert_eq!(
-        reloaded.agents.get("crm-devops").unwrap().good_at,
-        "crm"
-    );
+    assert_eq!(reloaded.agents.get("crm-devops").unwrap().good_at, "crm");
 }
 
 #[tokio::test]
-async fn put_config_遮罩token保留原值並寫檔() {
-    let path = temp_config(&minimal_with_free_port());
-    let router = router(test_state(path.clone()));
+async fn put_config_遮罩token保留原值() {
+    let config = minimal_with_free_port();
+    let state = seeded_state(&config).await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
 
     let (_, body) = call(router.clone(), get("/settings/api/config")).await;
-    let mut config = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
-    config["brain"]["model"] = serde_json::json!("haiku");
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["brain"]["model"] = serde_json::json!("haiku");
 
-    let (status, body) = call(router, json_req("PUT", "/settings/api/config", config)).await;
+    let (status, body) = call(router, json_req("PUT", "/settings/api/config", submitted)).await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
 
-    let reloaded = crate::config::Config::load(&path).unwrap();
+    let crate::db::settings::LoadOutcome::Loaded(reloaded) =
+        crate::db::settings::load(&pool).await.unwrap()
+    else {
+        panic!("PUT 成功後應可載入設定");
+    };
     assert_eq!(
         reloaded.chat.token, "bot-token",
         "遮罩未動的 token 應保留原值"
     );
     assert_eq!(reloaded.brain.model.as_deref(), Some("haiku"));
-    assert!(
-        crate::config::backup_path(&path).exists(),
-        "寫入前應產生 .bak 備份"
-    );
 }
 
 #[tokio::test]
-async fn put_config_port被佔用時回400逐欄位錯誤且不寫檔() {
-    let path = temp_config(MINIMAL_VALID);
-    let original_text = std::fs::read_to_string(&path).unwrap();
-    let router = router(test_state(path.clone()));
+async fn put_config_port被佔用時回400逐欄位錯誤且不動原設定() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state(&config).await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
 
     let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let occupied = held.local_addr().unwrap().port();
 
     let (_, body) = call(router.clone(), get("/settings/api/config")).await;
-    let mut config = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
-    config["mcp"]["port"] = serde_json::json!(occupied);
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["mcp"]["port"] = serde_json::json!(occupied);
 
-    let (status, body) = call(router, json_req("PUT", "/settings/api/config", config)).await;
+    let (status, body) = call(router, json_req("PUT", "/settings/api/config", submitted)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "實際：{body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     let fields: Vec<&str> = json["errors"]
@@ -787,16 +828,19 @@ async fn put_config_port被佔用時回400逐欄位錯誤且不寫檔() {
         .filter_map(|e| e["field"].as_str())
         .collect();
     assert!(fields.contains(&"mcp.port"), "實際：{fields:?}");
-    assert_eq!(
-        std::fs::read_to_string(&path).unwrap(),
-        original_text,
-        "驗證失敗不得動原檔"
-    );
+
+    let crate::db::settings::LoadOutcome::Loaded(reloaded) =
+        crate::db::settings::load(&pool).await.unwrap()
+    else {
+        panic!("驗證失敗不應清空既有設定");
+    };
+    assert_eq!(reloaded.mcp.port, config.mcp.port, "驗證失敗不得動原設定");
 }
 
 #[tokio::test]
 async fn check_port_已佔用與空閒() {
-    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let router = router(seeded_state(&config).await);
 
     let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let occupied = held.local_addr().unwrap().port();
@@ -837,9 +881,11 @@ async fn check_port_已佔用與空閒() {
 
 #[tokio::test]
 async fn apply_回呼成功與失敗都反映於回應() {
-    let path = temp_config(MINIMAL_VALID);
+    let (store, db_path) = connect_seeded(&parse_and_validate(MINIMAL_VALID).unwrap()).await;
+    let pool = store.pool().clone();
     let ok_state = SettingsState {
-        config_path: Arc::new(path.clone()),
+        db_path: Arc::new(db_path.clone()),
+        settings_pool: pool.clone(),
         bound_by_us: None,
         apply: Arc::new(|| Box::pin(async { Ok(()) })),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
@@ -857,7 +903,8 @@ async fn apply_回呼成功與失敗都反映於回應() {
     );
 
     let fail_state = SettingsState {
-        config_path: Arc::new(path),
+        db_path: Arc::new(db_path),
+        settings_pool: pool,
         bound_by_us: None,
         apply: Arc::new(|| Box::pin(async { Err("重建失敗：port 被佔用".to_string()) })),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
@@ -879,7 +926,8 @@ async fn apply_回呼成功與失敗都反映於回應() {
 
 #[tokio::test]
 async fn 跨源請求被擋_同源與無origin放行() {
-    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let router = router(seeded_state(&config).await);
 
     let cross = Request::builder()
         .method("POST")
@@ -904,25 +952,9 @@ async fn 跨源請求被擋_同源與無origin放行() {
     assert_eq!(status, StatusCode::OK);
 }
 
-async fn test_state_with_store(config_path: PathBuf) -> SettingsState {
-    let db = config_path
-        .parent()
-        .unwrap()
-        .join(format!("memories-{}.db", uuid::Uuid::new_v4()));
-    let store = crate::db::store::Store::connect(&db).await.unwrap();
-    SettingsState {
-        config_path: Arc::new(config_path),
-        bound_by_us: None,
-        apply: unimplemented_apply(),
-        runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
-        started_at: std::time::Instant::now(),
-        store: Some(Arc::new(store)),
-    }
-}
-
 #[tokio::test]
 async fn memories_無store回503() {
-    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let router = router(empty_state().await);
     let (status, body) = call(router.clone(), get("/api/memories")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -946,7 +978,7 @@ async fn memories_無store回503() {
 
 #[tokio::test]
 async fn memories_list與crud() {
-    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let state = test_state_with_store().await;
     let router = router(state);
 
     let (status, body) = call(router.clone(), get("/api/memories")).await;
@@ -1049,7 +1081,7 @@ async fn memories_list與crud() {
 
 #[tokio::test]
 async fn memories_驗證失敗與404() {
-    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let state = test_state_with_store().await;
     let router = router(state);
 
     let (status, _) = call(
@@ -1148,7 +1180,7 @@ async fn memories_驗證失敗與404() {
 
 #[tokio::test]
 async fn projects_無store回503() {
-    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let router = router(empty_state().await);
     let (status, body) = call(router.clone(), get("/api/projects")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -1176,7 +1208,7 @@ async fn projects_post_get_round_trip_aliases為陣列() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("demo");
     std::fs::create_dir_all(&path).unwrap();
-    let router = router(test_state_with_store(temp_config(MINIMAL_VALID)).await);
+    let router = router(test_state_with_store().await);
 
     let (status, body) = call(
         router.clone(),
@@ -1219,7 +1251,7 @@ async fn projects_put改writable_enabled_delete未知id404_缺目錄post400() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("crm");
     std::fs::create_dir_all(&path).unwrap();
-    let router = router(test_state_with_store(temp_config(MINIMAL_VALID)).await);
+    let router = router(test_state_with_store().await);
 
     let (status, body) = call(
         router.clone(),
@@ -1298,7 +1330,7 @@ async fn projects_put改writable_enabled_delete未知id404_缺目錄post400() {
 
 #[tokio::test]
 async fn models_有store回claude_code_seed列() {
-    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let state = test_state_with_store().await;
     let router = router(state);
     let (status, body) = call(router, get("/api/models?profile=claude-code")).await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
@@ -1319,7 +1351,7 @@ async fn models_有store回claude_code_seed列() {
 
 #[tokio::test]
 async fn models_toggle_成功404與無store503() {
-    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let state = test_state_with_store().await;
     let router = router(state);
 
     let (status, body) = call(
@@ -1363,7 +1395,7 @@ async fn models_toggle_成功404與無store503() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
 
-    let no_store = super::router(test_state(temp_config(MINIMAL_VALID)));
+    let no_store = super::router(empty_state().await);
     let (status, _) = call(
         no_store,
         json_req(
@@ -1382,23 +1414,23 @@ async fn models_toggle_成功404與無store503() {
 
 #[tokio::test]
 async fn models_無store回503() {
-    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let router = router(empty_state().await);
     let (status, body) = call(router, get("/api/models?profile=claude-code")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "實際：{body}");
 }
 
 #[tokio::test]
 async fn models_未知profile回400() {
-    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let state = test_state_with_store().await;
     let router = router(state);
     let (status, body) = call(router, get("/api/models?profile=unknown-xyz")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "實際：{body}");
 }
 
-/// config.yaml 裡把 kiro 的 command 指到自訂路徑（例如 CLI 不在 PATH 上）時，
+/// 設定裡把 kiro 的 command 指到自訂路徑（例如 CLI 不在 PATH 上）時，
 /// 刷新應該呼叫那個路徑，而不是硬編的 `kiro-cli`。
 #[tokio::test]
-async fn models_kiro刷新時用config裡的自訂command() {
+async fn models_kiro刷新時用設定裡的自訂command() {
     let dir = temp_dir();
     std::fs::create_dir_all(&dir).unwrap();
     #[cfg(windows)]
@@ -1422,11 +1454,21 @@ async fn models_kiro刷新時用config裡的自訂command() {
         std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         p
     };
-    let command = script.to_str().unwrap().replace('\\', "\\\\");
-    let config = format!(
-        "{MINIMAL_VALID}  kiro:\n    profile: kiro\n    command: \"{command}\"\n"
+    let command = script.to_str().unwrap().to_string();
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.agents.insert(
+        "kiro".to_string(),
+        crate::config::AgentConfig {
+            command,
+            args: None,
+            model: None,
+            effort: None,
+            good_at: String::new(),
+            enabled: true,
+            profile: crate::config::AgentProfileName::Kiro,
+        },
     );
-    let state = test_state_with_store(temp_config(&config)).await;
+    let state = seeded_state_with_store(&config).await;
     let router = router(state);
 
     let (status, body) = call(router, get("/api/models?profile=kiro")).await;
@@ -1436,13 +1478,13 @@ async fn models_kiro刷新時用config裡的自訂command() {
     let ids: Vec<&str> = models.iter().filter_map(|m| m["id"].as_str()).collect();
     assert!(
         ids.contains(&"custom-model"),
-        "應呼叫 config 裡的自訂 command 並取回結果，實際：{body}"
+        "應呼叫設定裡的自訂 command 並取回結果，實際：{body}"
     );
 }
 
 #[tokio::test]
 async fn sessions_無store回503() {
-    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let router = router(empty_state().await);
     let (status, body) = call(router, get("/api/sessions")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -1455,7 +1497,7 @@ async fn sessions_無store回503() {
 
 #[tokio::test]
 async fn sessions_list含專案名稱並依更新時間新到舊排序() {
-    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let state = test_state_with_store().await;
     let store = state.store.clone().unwrap();
     store
         .upsert_session("chat-a", None, "acp-a", "claude", None, None)
@@ -1501,7 +1543,7 @@ async fn insert_schedule(pool: &sqlx::sqlite::SqlitePool, title: &str, status: &
 
 #[tokio::test]
 async fn schedules_無store回503() {
-    let router = router(test_state(temp_config(MINIMAL_VALID)));
+    let router = router(empty_state().await);
     let (status, body) = call(router, get("/api/schedules")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -1514,7 +1556,7 @@ async fn schedules_無store回503() {
 
 #[tokio::test]
 async fn schedules_預設status篩選active() {
-    let state = test_state_with_store(temp_config(MINIMAL_VALID)).await;
+    let state = test_state_with_store().await;
     let store = state.store.clone().unwrap();
     insert_schedule(store.pool(), "still-active", "active").await;
     let done_id = insert_schedule(store.pool(), "finished", "active").await;

@@ -6,6 +6,23 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING**: runtime configuration now lives in the SQLite database
+  (`app_settings`, `chat_allowed`, `agents` tables), not `config.yaml`.
+  The CLI/tray positional argument is now the database path instead of
+  a config file path (foreground default: cwd-relative `telebrain.db`;
+  tray default: `%APPDATA%\telebrain\telebrain.db`). An existing
+  `config.yaml` next to the database path is imported once into the
+  database on first open when no settings rows exist yet; after that,
+  telebrain only reads SQLite and the YAML file can be deleted.
+- `GET`/`PUT /settings/api/config` read and write the database instead
+  of the config file: `source` is now `store` or `template` (was
+  `file`/`template`), the `config` object no longer has a `database`
+  field, and saving no longer writes a `.bak` backup file.
+- `permissions.bypass_default` is documented as a database-backed
+  setting, editable from the settings page; no YAML edit required.
+
 ## [0.3.0] - 2026-08-14
 
 ### Changed

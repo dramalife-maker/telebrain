@@ -114,3 +114,46 @@ CREATE TABLE IF NOT EXISTS audit_log (
     content    TEXT    NOT NULL,
     created_at TEXT    NOT NULL DEFAULT (datetime('now'))
 );
+
+-- 執行期設定（原 config.yaml）純量欄位；固定單列 id=1。不存資料庫檔案
+-- 自身的路徑——那由啟動參數決定，不是「設定」的一部分。
+CREATE TABLE IF NOT EXISTS app_settings (
+    id                               INTEGER PRIMARY KEY CHECK (id = 1),
+    chat_token                       TEXT    NOT NULL DEFAULT '',
+    chat_group_id                    INTEGER NOT NULL DEFAULT 0,
+    chat_admin_id                    INTEGER NOT NULL DEFAULT 0,
+    chat_home_thread_id              INTEGER,
+    mcp_host                         TEXT    NOT NULL DEFAULT '127.0.0.1',
+    mcp_port                         INTEGER NOT NULL DEFAULT 8765,
+    mcp_token                        TEXT    NOT NULL DEFAULT '',
+    brain_agent                      TEXT    NOT NULL DEFAULT 'claude-code',
+    brain_model                      TEXT,
+    brain_effort                     TEXT,
+    brain_session_reset_after_hours  INTEGER NOT NULL DEFAULT 6,
+    scheduler_poll_interval_seconds  INTEGER NOT NULL DEFAULT 30,
+    scheduler_max_lateness_minutes   INTEGER NOT NULL DEFAULT 30,
+    scheduler_timezone               TEXT    NOT NULL DEFAULT 'Asia/Taipei',
+    permissions_bypass_default       INTEGER NOT NULL DEFAULT 0
+);
+
+-- 允許互動的 chat；user_ids_json／thread_ids_json 為 JSON 陣列字串。
+-- thread_ids_json 為 NULL 表示不限制 topic；陣列中的 JSON null 代表 General。
+CREATE TABLE IF NOT EXISTS chat_allowed (
+    chat_id         INTEGER PRIMARY KEY,
+    user_ids_json   TEXT    NOT NULL,
+    require_mention INTEGER NOT NULL DEFAULT 0,
+    thread_ids_json TEXT
+);
+
+-- 可派工的 agent；args_json 為 NULL 代表用 profile 預設 args，
+-- JSON 陣列（含空陣列）代表明確指定的 args。
+CREATE TABLE IF NOT EXISTS agents (
+    name       TEXT    PRIMARY KEY,
+    profile    TEXT    NOT NULL,
+    command    TEXT    NOT NULL DEFAULT '',
+    args_json  TEXT,
+    model      TEXT,
+    effort     TEXT,
+    good_at    TEXT    NOT NULL DEFAULT '',
+    enabled    INTEGER NOT NULL DEFAULT 1
+);

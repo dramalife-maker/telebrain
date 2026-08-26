@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use futures::future::BoxFuture;
 use serde::Serialize;
+use sqlx::sqlite::SqlitePool;
 
 use crate::db::store::Store;
 
@@ -44,8 +45,11 @@ impl RuntimeStatus {
 
 #[derive(Clone)]
 pub struct SettingsState {
-    /// 讀寫目標；啟動時決定，之後不變。
-    pub config_path: Arc<PathBuf>,
+    /// SQLite 資料庫檔案路徑；決定 log 目錄位置，不再是設定的儲存來源本身。
+    pub db_path: Arc<PathBuf>,
+    /// 設定讀寫用的 pool；不論 setup／running 都存在（設定 API 在兩種模式下
+    /// 都要能運作，尤其 setup 模式正是需要修正設定的時候）。
+    pub settings_pool: SqlitePool,
     /// 本 process 目前佔用的 MCP listen 位址；port 檢查與儲存驗證對它豁免
     /// （apply 會先收工再重建，相同位址合法）。設定模式下為 None。
     pub bound_by_us: Option<(String, u16)>,
@@ -54,6 +58,6 @@ pub struct SettingsState {
     pub runtime: Arc<Mutex<RuntimeStatus>>,
     /// 本 listener／state 建立時刻；`uptime_seconds` 由此起算，setup→running 不重置。
     pub started_at: Instant,
-    /// 完整 runtime 的 DB；設定模式為 None，記憶 API 此時回 503。
+    /// 完整 runtime 的 DB；設定模式為 None，記憶／專案／session／排程／模型 API 此時回 503。
     pub store: Option<Arc<Store>>,
 }

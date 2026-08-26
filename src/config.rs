@@ -1,21 +1,15 @@
-//! 設定檔載入。所有可調的東西集中在 config.yaml，驗證一律 fail fast。
+//! 執行期設定的型別與驗證規則；讀寫由 `db::settings` 負責（SQLite 三表組裝
+//! ／拆解成這裡的 `Config`），這個模組只定義形狀與 fail-fast 驗證。
 //!
-//! 對應 Python 版 `config.py`；`deny_unknown_fields` 對應 pydantic 的
-//! `extra="forbid"`，`Config::load()` 裡的檢查對應各個 `model_validator`。
+//! `deny_unknown_fields` 同時套用在設定 API 的 JSON 與 `db::settings` 一次性
+//! 匯入舊版 `config.yaml` 時的解析——多餘欄位在兩種路徑都視為錯誤。
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("找不到設定檔 {0}，可以從 config.example.yaml 複製一份")]
-    NotFound(PathBuf),
-    #[error("讀取設定檔失敗：{0}")]
-    Io(#[from] std::io::Error),
-    #[error("設定檔格式錯誤：{0}")]
-    Parse(#[from] serde_yaml::Error),
     #[error("{0}")]
     Validation(String),
 }
@@ -35,10 +29,8 @@ pub struct FieldError {
 pub enum SaveError {
     #[error("設定驗證失敗")]
     Validation(Vec<FieldError>),
-    #[error("寫入設定檔失敗：{0}")]
-    Io(#[from] std::io::Error),
-    #[error("設定序列化失敗：{0}")]
-    Serialize(#[from] serde_yaml::Error),
+    #[error("寫入設定失敗：{0}")]
+    Db(#[from] sqlx::Error),
 }
 
 /// 嘗試綁定指定 host/port 判斷可用性；只反映檢查當下，綁定與實際啟動之間
@@ -362,7 +354,6 @@ impl Default for PermissionsConfig {
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
-    pub database: PathBuf,
     pub chat: ChatConfig,
     pub mcp: McpConfig,
     pub brain: BrainConfig,
@@ -391,7 +382,6 @@ impl Config {
             },
         );
         Config {
-            database: PathBuf::from("telebrain.db"),
             chat: ChatConfig {
                 platform: Platform::Telegram,
                 token: String::new(),
@@ -417,18 +407,7 @@ impl Config {
         }
     }
 
-    pub fn load(path: impl AsRef<Path>) -> Result<Config, ConfigError> {
-        let path = path.as_ref();
-        if !path.exists() {
-            return Err(ConfigError::NotFound(path.to_path_buf()));
-        }
-        let text = std::fs::read_to_string(path)?;
-        let config: Config = serde_yaml::from_str(&text)?;
-        config.validate()?;
-        Ok(config)
-    }
-
-    fn validate(&self) -> Result<(), ConfigError> {
+    pub(crate) fn validate(&self) -> Result<(), ConfigError> {
         self.chat.validate()?;
         match self.agents.get(&self.brain.agent) {
             None => {
@@ -522,12 +501,6 @@ impl Config {
             self.brain.session_reset_after_hours == 0,
             "session_reset_after_hours 不得為 0",
         );
-        if self.database.as_os_str().is_empty() {
-            errors.push(FieldError {
-                field: "database".to_string(),
-                message: "database 路徑不得為空".to_string(),
-            });
-        }
         if let Err(err) = self.validate() {
             errors.push(FieldError {
                 field: "general".to_string(),
@@ -547,54 +520,21 @@ impl Config {
         }
         errors
     }
-
-    /// 驗證通過才寫回；寫入前把原檔複製為 `<path>.bak`。
-    /// 寫回會正規化 YAML，註解與排版不保留（備份檔留有原始內容）。
-    pub fn save(
-        path: impl AsRef<Path>,
-        config: &Config,
-        bound_by_us: Option<(&str, u16)>,
-    ) -> Result<(), SaveError> {
-        let path = path.as_ref();
-        let errors = config.validate_for_save(bound_by_us);
-        if !errors.is_empty() {
-            return Err(SaveError::Validation(errors));
-        }
-        if path.exists() {
-            std::fs::copy(path, backup_path(path))?;
-        }
-        let mut config = config.clone();
-        for agent in config.agents.values_mut() {
-            agent.materialize_profile_defaults();
-        }
-        let text = serde_yaml::to_string(&config)?;
-        std::fs::write(path, text)?;
-        Ok(())
-    }
-}
-
-/// `config.yaml` → `config.yaml.bak`（附加在完整檔名後，非替換副檔名）。
-pub fn backup_path(path: &Path) -> PathBuf {
-    let mut name = path
-        .file_name()
-        .map(|n| n.to_os_string())
-        .unwrap_or_default();
-    name.push(".bak");
-    path.with_file_name(name)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn write_config(dir: &std::path::Path, contents: &str) -> PathBuf {
-        let path = dir.join("config.yaml");
-        std::fs::write(&path, contents).unwrap();
-        path
+    /// 解析並驗證一段 YAML（無 `database:` 欄位——那是舊版 YAML 專用，見
+    /// `db::settings::LegacyYamlConfig`）；供本模組與 `db::settings` 的測試共用。
+    pub(crate) fn parse_and_validate(yaml: &str) -> Result<Config, ConfigError> {
+        let config: Config = serde_yaml::from_str(yaml).expect("應能解析為 YAML");
+        config.validate()?;
+        Ok(config)
     }
 
-    const MINIMAL_VALID: &str = r#"
-database: db.sqlite3
+    pub(crate) const MINIMAL_VALID: &str = r#"
 chat:
   token: "bot-token"
   admin_id: 1
@@ -612,34 +552,19 @@ agents:
 "#;
 
     #[test]
-    fn 缺少設定檔時回報找不到() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let missing = dir.join("no-such-config.yaml");
-        let err = Config::load(&missing).unwrap_err();
-        assert!(matches!(err, ConfigError::NotFound(_)));
-    }
-
-    #[test]
     fn 最小合法設定載入成功() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = write_config(&dir, MINIMAL_VALID);
-        let config = Config::load(&path).unwrap();
+        let config = parse_and_validate(MINIMAL_VALID).unwrap();
         assert_eq!(config.chat.admin_id, 1);
         assert!(config.chat.require_mention_for(-100) == false);
     }
 
     #[test]
     fn profile_接受_codex() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = MINIMAL_VALID.replace(
             "  claude-code:\n    command: claude\n",
             "  claude-code:\n    command: claude\n  codex:\n    command: codex\n    profile: codex\n",
         );
-        let path = write_config(&dir, &contents);
-        let config = Config::load(&path).unwrap();
+        let config = parse_and_validate(&contents).unwrap();
         assert_eq!(
             config.agents.get("codex").unwrap().profile,
             AgentProfileName::Codex
@@ -648,133 +573,99 @@ agents:
 
     #[test]
     fn 未知欄位視為錯誤() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = format!("{MINIMAL_VALID}\nnot_a_real_field: 1\n");
-        let path = write_config(&dir, &contents);
-        let err = Config::load(&path).unwrap_err();
-        assert!(matches!(err, ConfigError::Parse(_)));
+        let err = serde_yaml::from_str::<Config>(&contents).unwrap_err();
+        let _ = err;
     }
 
     #[test]
     fn admin_id_不在任何_user_ids_裡時載入失敗() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = MINIMAL_VALID.replace("admin_id: 1", "admin_id: 999");
-        let path = write_config(&dir, &contents);
-        let err = Config::load(&path).unwrap_err();
+        let err = parse_and_validate(&contents).unwrap_err();
         assert!(matches!(err, ConfigError::Validation(msg) if msg.contains("admin_id")));
     }
 
     #[test]
     fn group_id_不在_allowed_裡時載入失敗() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = MINIMAL_VALID.replace("group_id: -100", "group_id: -200");
-        let path = write_config(&dir, &contents);
-        let err = Config::load(&path).unwrap_err();
+        let err = parse_and_validate(&contents).unwrap_err();
         assert!(matches!(err, ConfigError::Validation(msg) if msg.contains("group_id")));
     }
 
     #[test]
     fn brain_agent_不存在時載入失敗() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = MINIMAL_VALID.replace("agent: claude-code", "agent: nope");
-        let path = write_config(&dir, &contents);
-        let err = Config::load(&path).unwrap_err();
+        let err = parse_and_validate(&contents).unwrap_err();
         assert!(matches!(err, ConfigError::Validation(msg) if msg.contains("brain.agent")));
     }
 
     #[test]
     fn brain_agent_被停用時載入失敗() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = format!("{MINIMAL_VALID}\n").replace(
             "  claude-code:\n    command: claude\n",
             "  claude-code:\n    command: claude\n    enabled: false\n",
         );
-        let path = write_config(&dir, &contents);
-        let err = Config::load(&path).unwrap_err();
+        let err = parse_and_validate(&contents).unwrap_err();
         assert!(matches!(err, ConfigError::Validation(msg) if msg.contains("enabled: false")));
     }
 
     #[test]
     fn thread_ids_含字面_1_時載入失敗() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = MINIMAL_VALID.replace(
             "      user_ids: [1]\n",
             "      user_ids: [1]\n      thread_ids: [1]\n",
         );
-        let path = write_config(&dir, &contents);
-        let err = Config::load(&path).unwrap_err();
+        let err = parse_and_validate(&contents).unwrap_err();
         assert!(matches!(err, ConfigError::Validation(msg) if msg.contains("thread_ids")));
     }
 
     #[test]
     fn thread_ids_接受_null_代表_general() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = MINIMAL_VALID.replace(
             "      user_ids: [1]\n",
             "      user_ids: [1]\n      thread_ids: [null, 42]\n",
         );
-        let path = write_config(&dir, &contents);
-        let config = Config::load(&path).unwrap();
+        let config = parse_and_validate(&contents).unwrap();
         let access = &config.chat.allowed[&-100];
         assert_eq!(access.thread_ids, Some(vec![None, Some(42)]));
     }
 
     #[test]
     fn require_mention_未設定的_chat_一律回傳_false() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = write_config(&dir, MINIMAL_VALID);
-        let config = Config::load(&path).unwrap();
+        let config = parse_and_validate(MINIMAL_VALID).unwrap();
         assert!(!config.chat.require_mention_for(-999));
     }
 
     #[test]
     fn home_thread_id_含字面_1_時載入失敗() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = MINIMAL_VALID.replace(
             "  group_id: -100\n",
             "  group_id: -100\n  home_thread_id: 1\n",
         );
-        let path = write_config(&dir, &contents);
-        let err = Config::load(&path).unwrap_err();
+        let err = parse_and_validate(&contents).unwrap_err();
         assert!(matches!(err, ConfigError::Validation(msg) if msg.contains("home_thread_id")));
     }
 
     #[test]
     fn home_thread_id_省略或_null_時為_none() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = write_config(&dir, MINIMAL_VALID);
-        let config = Config::load(&path).unwrap();
+        let config = parse_and_validate(MINIMAL_VALID).unwrap();
         assert_eq!(config.chat.home_thread_id, None);
 
         let with_null = MINIMAL_VALID.replace(
             "  group_id: -100\n",
             "  group_id: -100\n  home_thread_id: null\n",
         );
-        let path = write_config(&dir, &with_null);
-        let config = Config::load(&path).unwrap();
+        let config = parse_and_validate(&with_null).unwrap();
         assert_eq!(config.chat.home_thread_id, None);
     }
 
     #[test]
     fn home_thread_id_接受非_1_整數() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = MINIMAL_VALID.replace(
             "  group_id: -100\n",
             "  group_id: -100\n  home_thread_id: 42\n",
         );
-        let path = write_config(&dir, &contents);
-        let config = Config::load(&path).unwrap();
+        let config = parse_and_validate(&contents).unwrap();
         assert_eq!(config.chat.home_thread_id, Some(42));
     }
 
@@ -810,26 +701,9 @@ agents:
         assert_eq!(chat.hello_destination(), ("-100".to_string(), None));
     }
 
-    fn uuid_like() -> String {
-        use std::time::{SystemTime, UNIX_EPOCH};
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        format!("{nanos}-{:?}", std::thread::current().id())
-    }
-
-    fn temp_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn masked_把token換成遮罩_空token不遮() {
-        let dir = temp_dir();
-        let path = write_config(&dir, MINIMAL_VALID);
-        let config = Config::load(&path).unwrap();
+        let config = parse_and_validate(MINIMAL_VALID).unwrap();
         let masked = config.masked();
         assert_eq!(masked.chat.token, SECRET_MASK);
         assert_eq!(config.chat.token, "bot-token", "原設定不應被修改");
@@ -837,9 +711,7 @@ agents:
 
     #[test]
     fn keep_masked_secrets_收到遮罩時保留原值() {
-        let dir = temp_dir();
-        let path = write_config(&dir, MINIMAL_VALID);
-        let original = Config::load(&path).unwrap();
+        let original = parse_and_validate(MINIMAL_VALID).unwrap();
         let mut edited = original.masked();
         edited.chat.admin_id = 1;
         edited.keep_masked_secrets(&original);
@@ -871,9 +743,7 @@ agents:
 
     #[test]
     fn validate_for_save_必填與範圍錯誤逐欄位回報() {
-        let dir = temp_dir();
-        let path = write_config(&dir, MINIMAL_VALID);
-        let mut config = Config::load(&path).unwrap();
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
         config.chat.token = "  ".to_string();
         config.mcp.token = String::new();
         config.mcp.port = 0;
@@ -891,9 +761,7 @@ agents:
 
     #[test]
     fn validate_for_save_port被佔用時報mcp_port_豁免自己佔用的位址() {
-        let dir = temp_dir();
-        let path = write_config(&dir, MINIMAL_VALID);
-        let mut config = Config::load(&path).unwrap();
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
 
         let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
         let occupied = held.local_addr().unwrap().port();
@@ -910,62 +778,6 @@ agents:
             !errors.iter().any(|e| e.field == "mcp.port"),
             "自己佔用的位址應豁免，實際：{errors:?}"
         );
-    }
-
-    #[test]
-    fn save_驗證失敗時不寫檔也不留備份() {
-        let dir = temp_dir();
-        let path = write_config(&dir, MINIMAL_VALID);
-        let original_text = std::fs::read_to_string(&path).unwrap();
-        let mut config = Config::load(&path).unwrap();
-
-        let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        config.mcp.port = held.local_addr().unwrap().port();
-
-        let err = Config::save(&path, &config, None).unwrap_err();
-        assert!(matches!(err, SaveError::Validation(_)));
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            original_text,
-            "驗證失敗不得動原檔"
-        );
-        assert!(
-            !path.with_extension("yaml.bak").exists(),
-            "驗證失敗不得留備份"
-        );
-    }
-
-    #[test]
-    fn save_成功時先備份原檔再寫入_且遮罩token保留原值() {
-        let dir = temp_dir();
-        let path = write_config(&dir, MINIMAL_VALID);
-        let original_text = std::fs::read_to_string(&path).unwrap();
-        let original = Config::load(&path).unwrap();
-
-        let free = std::net::TcpListener::bind(("127.0.0.1", 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let mut edited = original.masked();
-        edited.mcp.port = free;
-        edited.keep_masked_secrets(&original);
-
-        Config::save(&path, &edited, None).unwrap();
-
-        let bak = path.with_extension("yaml.bak");
-        assert_eq!(
-            std::fs::read_to_string(&bak).unwrap(),
-            original_text,
-            "備份應為原檔內容"
-        );
-
-        let reloaded = Config::load(&path).unwrap();
-        assert_eq!(
-            reloaded.chat.token, "bot-token",
-            "遮罩未動的 token 應保留原值"
-        );
-        assert_eq!(reloaded.mcp.port, free);
     }
 
     #[test]
@@ -995,7 +807,6 @@ agents:
             .expect("應含 enabled 的 claude-code agent");
         assert!(agent.enabled);
         assert_eq!(agent.command, "claude-agent-acp");
-        assert_eq!(config.database, PathBuf::from("telebrain.db"));
 
         let again = Config::first_run_template();
         assert_ne!(
@@ -1027,14 +838,11 @@ agents:
 
     #[test]
     fn 省略command與args時用profile預設() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = MINIMAL_VALID.replace(
             "  claude-code:\n    command: claude\n",
             "  claude-code:\n    command: claude\n  kiro:\n    profile: kiro\n",
         );
-        let path = write_config(&dir, &contents);
-        let config = Config::load(&path).unwrap();
+        let config = parse_and_validate(&contents).unwrap();
         let kiro = config.agents.get("kiro").unwrap();
         assert_eq!(kiro.effective_command(), "kiro-cli");
         assert_eq!(kiro.effective_args(), vec!["acp".to_string()]);
@@ -1042,14 +850,11 @@ agents:
 
     #[test]
     fn 省略command的kiro與cursor仍為enabled且effective對應預設() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = MINIMAL_VALID.replace(
             "  claude-code:\n    command: claude\n",
             "  claude-code:\n    command: claude\n  kiro:\n    profile: kiro\n    enabled: true\n  cursor:\n    profile: cursor\n    enabled: true\n",
         );
-        let path = write_config(&dir, &contents);
-        let config = Config::load(&path).unwrap();
+        let config = parse_and_validate(&contents).unwrap();
         let enabled = config.enabled_agents();
         assert!(enabled.contains_key("kiro"));
         assert!(enabled.contains_key("cursor"));
@@ -1061,14 +866,11 @@ agents:
 
     #[test]
     fn 顯式command覆寫且空args不套用預設() {
-        let dir = std::env::temp_dir().join(format!("telebrain-test-{}", uuid_like()));
-        std::fs::create_dir_all(&dir).unwrap();
         let contents = MINIMAL_VALID.replace(
             "  claude-code:\n    command: claude\n",
             "  claude-code:\n    command: claude\n  kiro:\n    profile: kiro\n    command: kiro-cli.exe\n  cursor:\n    profile: cursor\n    command: agent\n    args: []\n",
         );
-        let path = write_config(&dir, &contents);
-        let config = Config::load(&path).unwrap();
+        let config = parse_and_validate(&contents).unwrap();
         let kiro = config.agents.get("kiro").unwrap();
         assert_eq!(kiro.effective_command(), "kiro-cli.exe");
         assert_eq!(kiro.effective_args(), vec!["acp".to_string()]);

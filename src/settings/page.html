@@ -408,10 +408,6 @@
             <input id="f-mcp.token" type="text" autocomplete="off">
           </div>
           <div class="row">
-            <label for="f-database">資料庫路徑</label>
-            <input id="f-database" type="text">
-          </div>
-          <div class="row">
             <label for="f-scheduler.poll_interval_seconds">輪詢間隔（秒）</label>
             <input id="f-scheduler.poll_interval_seconds" type="number" min="1">
           </div>
@@ -1237,7 +1233,6 @@ function collect() {
     home_thread_id = null;
   }
   return {
-    database: val('f-database').trim(),
     chat: {
       platform: chatPlatform,
       token: val('f-chat.token'),
@@ -1298,7 +1293,6 @@ function fillForm(config) {
   setVal('f-mcp.host', config.mcp && config.mcp.host);
   setVal('f-mcp.port', config.mcp && config.mcp.port);
   setVal('f-mcp.token', config.mcp && config.mcp.token);
-  setVal('f-database', config.database);
   setVal('f-scheduler.poll_interval_seconds', config.scheduler && config.scheduler.poll_interval_seconds);
   setVal('f-scheduler.max_lateness_minutes', config.scheduler && config.scheduler.max_lateness_minutes);
   setVal('f-scheduler.timezone', config.scheduler && config.scheduler.timezone);
@@ -1307,7 +1301,7 @@ function fillForm(config) {
 
 function sectionFor(field) {
   if (!field || field === 'general') return null;
-  if (field === 'database' || field.startsWith('mcp.') || field.startsWith('scheduler.') || field.startsWith('permissions.')) {
+  if (field.startsWith('mcp.') || field.startsWith('scheduler.') || field.startsWith('permissions.')) {
     return 'system';
   }
   if (field.startsWith('chat.')) return 'chat';
@@ -1346,7 +1340,7 @@ async function load() {
   fillForm(res.config || {});
   if (res.source === 'template') {
     setSimpleMode(true);
-  } else if (res.source === 'file') {
+  } else if (res.source === 'store') {
     setSimpleMode(false);
   } else {
     setSimpleMode(false);
