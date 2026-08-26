@@ -304,6 +304,7 @@ fn translate_update(
         SessionUpdate::AgentMessageChunk(chunk) => {
             extract_text(chunk.content).map(|text| AgentEvent::TextChunk { text })
         }
+        SessionUpdate::AgentThoughtChunk(_) => Some(AgentEvent::ThoughtChunk),
         SessionUpdate::ToolCall(tool_call) => Some(AgentEvent::ToolEvent {
             kind: format!("{:?}", tool_call.kind),
             title: tool_call.title,
@@ -510,6 +511,34 @@ mod tests {
                 assert_eq!(http.headers[0].value, "Bearer secret");
             }
             other => panic!("預期 Http，得到 {other:?}"),
+        }
+    }
+
+    #[test]
+    fn translate_update_agent_thought_chunk_回傳_thought_chunk() {
+        use agent_client_protocol::schema::v1::{
+            ContentBlock, ContentChunk, SessionUpdate, TextContent,
+        };
+        let update = SessionUpdate::AgentThoughtChunk(ContentChunk::new(ContentBlock::Text(
+            TextContent::new("內部推理不應出現在狀態字"),
+        )));
+        let event = translate_update(update).expect("thought 不得被丟棄");
+        assert_eq!(event, AgentEvent::ThoughtChunk);
+    }
+
+    #[test]
+    fn translate_update_tool_call_仍回傳_tool_event() {
+        use agent_client_protocol::schema::v1::{SessionUpdate, ToolCall};
+        let update = SessionUpdate::ToolCall(ToolCall::new(
+            "toolu_1",
+            "mcp__telebrain__mytodo_add",
+        ));
+        let event = translate_update(update).expect("tool call 須翻譯");
+        match event {
+            AgentEvent::ToolEvent { title, .. } => {
+                assert_eq!(title, "mcp__telebrain__mytodo_add");
+            }
+            other => panic!("預期 ToolEvent，得到 {other:?}"),
         }
     }
 

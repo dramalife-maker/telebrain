@@ -24,6 +24,7 @@ use crate::config::{AgentConfig, BrainConfig};
 use crate::db::store::{Project, SessionRecord, Store};
 use crate::permissions::{Action, Context, Decision, Trigger, decide};
 use crate::mcp::relay::{FILES_ONLY_REPLY, RelayedFile};
+use crate::placeholder_status::{self, LiveStatusHandle};
 use crate::sessions::{SessionRegistry, SessionSlot};
 
 struct ResolvedReply {
@@ -215,9 +216,11 @@ impl Brain {
         text: &str,
     ) {
         let _guard = slot.lock.lock().await;
+        let bypass = (self.bypass_source)();
+        let initial = placeholder_status::initial_placeholder_text(bypass);
         let placeholder = match self
             .chat
-            .send(chat_id, "…", thread_id, None, MessageFormat::Plain)
+            .send(chat_id, &initial, thread_id, None, MessageFormat::Plain)
             .await
         {
             Ok(id) => id,
@@ -226,6 +229,13 @@ impl Brain {
                 return;
             }
         };
+        let live = LiveStatusHandle::start(
+            self.chat.clone(),
+            chat_id.to_string(),
+            placeholder.clone(),
+            bypass,
+        );
+        *slot.live_status.lock().unwrap() = Some(live.clone());
         *slot.stream_buf.lock().unwrap() = Some(Vec::new());
         let resolved = match slot.session.prompt(text).await {
             Ok(_) => {
@@ -247,6 +257,8 @@ impl Brain {
                 }
             }
         };
+        live.stop();
+        *slot.live_status.lock().unwrap() = None;
         *slot.stream_buf.lock().unwrap() = None;
 
         let fitted = fit(&resolved.text, self.chat.max_message_length());
@@ -1100,19 +1112,23 @@ struct StreamCollector {
 #[async_trait]
 impl EventSink for StreamCollector {
     async fn on_event(&self, event: AgentEvent) {
-        if let AgentEvent::TextChunk { text } = event {
-            if text.is_empty() {
-                return;
-            }
-            if let Some(slot) = self
-                .registry
-                .get(&self.chat_id, self.thread_id.as_deref())
-                .await
-            {
+        let Some(slot) = self
+            .registry
+            .get(&self.chat_id, self.thread_id.as_deref())
+            .await
+        else {
+            return;
+        };
+        let live = slot.live_status.lock().unwrap().clone();
+        if let AgentEvent::TextChunk { text } = &event {
+            if !text.is_empty() {
                 if let Some(v) = slot.stream_buf.lock().unwrap().as_mut() {
-                    v.push(text);
+                    v.push(text.clone());
                 }
             }
+        }
+        if let Some(live) = live {
+            live.on_agent_event(&event).await;
         }
     }
 }
@@ -1432,6 +1448,7 @@ mod tests {
         fail_summary: Arc<AtomicBool>,
         cancels: Arc<AtomicUsize>,
         relay_on_prompt: Option<Arc<crate::mcp::relay::ReplyRelay>>,
+        events_on_prompt: Arc<Mutex<Vec<AgentEvent>>>,
     }
 
     #[async_trait]
@@ -1454,6 +1471,11 @@ mod tests {
             } else if let Some(relay) = &self.relay_on_prompt {
                 if text.starts_with("[chat_id=") {
                     relay.append_file("c1", None, "/proj/out.pdf", "");
+                }
+            } else {
+                let events = self.events_on_prompt.lock().unwrap().clone();
+                for event in events {
+                    self.sink.on_event(event).await;
                 }
             }
             Ok(Finished {
@@ -1479,6 +1501,7 @@ mod tests {
         cancels: Arc<AtomicUsize>,
         open_skips: Arc<Mutex<Vec<bool>>>,
         relay_on_prompt: Option<Arc<crate::mcp::relay::ReplyRelay>>,
+        events_on_prompt: Arc<Mutex<Vec<AgentEvent>>>,
     }
 
     impl RecordingBackend {
@@ -1492,6 +1515,7 @@ mod tests {
                 cancels: Arc::new(AtomicUsize::new(0)),
                 open_skips: Arc::new(Mutex::new(Vec::new())),
                 relay_on_prompt: None,
+                events_on_prompt: Arc::new(Mutex::new(Vec::new())),
             }
         }
     }
@@ -1515,6 +1539,7 @@ mod tests {
                 fail_summary: self.fail_summary.clone(),
                 cancels: self.cancels.clone(),
                 relay_on_prompt: self.relay_on_prompt.clone(),
+                events_on_prompt: self.events_on_prompt.clone(),
             }))
         }
         async fn resume_session(
@@ -1537,6 +1562,7 @@ mod tests {
                 fail_summary: self.fail_summary.clone(),
                 cancels: self.cancels.clone(),
                 relay_on_prompt: self.relay_on_prompt.clone(),
+                events_on_prompt: self.events_on_prompt.clone(),
             }))
         }
         async fn aclose(&self) {}
@@ -1546,6 +1572,7 @@ mod tests {
         closed: Arc<Mutex<Vec<(String, String)>>>,
         fail_close: Arc<AtomicBool>,
         edits: Arc<Mutex<Vec<String>>>,
+        edit_ids: Arc<Mutex<Vec<String>>>,
         files: Arc<Mutex<Vec<String>>>,
     }
 
@@ -1555,6 +1582,7 @@ mod tests {
                 closed: Arc::new(Mutex::new(Vec::new())),
                 fail_close: Arc::new(AtomicBool::new(false)),
                 edits: Arc::new(Mutex::new(Vec::new())),
+                edit_ids: Arc::new(Mutex::new(Vec::new())),
                 files: Arc::new(Mutex::new(Vec::new())),
             }
         }
@@ -1585,15 +1613,16 @@ mod tests {
             _: Option<&str>,
             _: MessageFormat,
         ) -> Result<String, crate::chat::ChatError> {
-            Ok("1".into())
+            Ok("ph-1".into())
         }
         async fn edit(
             &self,
             _: &str,
-            _: &str,
+            message_id: &str,
             text: &str,
             _: MessageFormat,
         ) -> Result<(), crate::chat::ChatError> {
+            self.edit_ids.lock().unwrap().push(message_id.to_string());
             self.edits.lock().unwrap().push(text.to_string());
             Ok(())
         }
@@ -2238,5 +2267,46 @@ mod tests {
         assert!(relay.is_empty(), "summary turn must discard relay");
         let record = store.get_session("c1", None).await.unwrap().unwrap();
         assert_eq!(record.summary.as_deref(), Some("延續：改 auth"));
+    }
+
+    #[tokio::test]
+    async fn live_status_與最終回覆共用同一佔位_message_id() {
+        let (chat, brain, backend, _) = test_brain_full(6, -100, None, false).await;
+        brain.start().await.unwrap();
+        backend.events_on_prompt.lock().unwrap().clear();
+        backend
+            .events_on_prompt
+            .lock()
+            .unwrap()
+            .push(AgentEvent::ThoughtChunk);
+        backend.events_on_prompt.lock().unwrap().push(AgentEvent::TextChunk {
+            text: "最終回覆".into(),
+        });
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "c1".into(),
+                message_id: "m1".into(),
+                sender_id: "u".into(),
+                text: "你好".into(),
+                thread_id: None,
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: false,
+            })
+            .await
+            .unwrap();
+
+        let edits = chat.edits.lock().unwrap().clone();
+        let ids = chat.edit_ids.lock().unwrap().clone();
+        assert!(
+            edits.iter().any(|t| t == placeholder_status::LABEL_THINKING),
+            "應有思考中狀態 edit，得到 {edits:?}"
+        );
+        assert_eq!(edits.last().map(String::as_str), Some("最終回覆"));
+        assert!(
+            !ids.is_empty() && ids.iter().all(|id| id == "ph-1"),
+            "狀態 edit 與最終 edit 須用同一 message id，得到 {ids:?}"
+        );
+        assert_eq!(backend.cancels.load(Ordering::SeqCst), 0);
     }
 }

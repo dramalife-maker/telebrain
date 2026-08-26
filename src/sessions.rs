@@ -11,6 +11,7 @@ use std::time::Instant;
 use tokio::sync::Mutex as AsyncMutex;
 
 use crate::agents::base::AgentSession;
+use crate::placeholder_status::LiveStatusHandle;
 
 pub type SessionKey = (String, Option<String>);
 
@@ -22,6 +23,8 @@ pub struct SessionSlot {
     pub lock: AsyncMutex<()>,
     /// handle() 進行中才為 Some；收集本輪 agent_message_chunk。
     pub stream_buf: StdMutex<Option<Vec<String>>>,
+    /// chat 觸發輪次的 live-status 編輯器；prompt 結束後清掉。
+    pub live_status: StdMutex<Option<std::sync::Arc<LiveStatusHandle>>>,
 }
 
 impl SessionSlot {
@@ -31,6 +34,7 @@ impl SessionSlot {
             opened_at: Instant::now(),
             lock: AsyncMutex::new(()),
             stream_buf: StdMutex::new(None),
+            live_status: StdMutex::new(None),
         }
     }
 }

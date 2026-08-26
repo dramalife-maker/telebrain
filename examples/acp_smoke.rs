@@ -22,6 +22,7 @@ impl EventSink for PrintEvents {
     async fn on_event(&self, event: AgentEvent) {
         match event {
             AgentEvent::TextChunk { text } => print!("{text}"),
+            AgentEvent::ThoughtChunk => {}
             AgentEvent::ToolEvent { kind, title, .. } => {
                 println!("\n[tool call: {kind} — {title}]");
             }

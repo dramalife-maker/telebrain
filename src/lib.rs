@@ -7,6 +7,7 @@ pub mod config;
 pub mod db;
 pub mod mcp;
 pub mod permissions;
+pub mod placeholder_status;
 pub mod projects;
 pub mod scheduler;
 pub mod schedules;

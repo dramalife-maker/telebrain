@@ -38,6 +38,8 @@ pub enum AgentEvent {
     TextChunk {
         text: String,
     },
+    /// ACP `AgentThoughtChunk`；僅作活動訊號，不渲染內文。
+    ThoughtChunk,
     ToolEvent {
         kind: String,
         title: String,
