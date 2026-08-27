@@ -419,10 +419,6 @@
             <label for="f-scheduler.timezone">時區</label>
             <input id="f-scheduler.timezone" type="text">
           </div>
-          <div class="row">
-            <label for="f-permissions.bypass_default">開機時略過權限確認</label>
-            <input id="f-permissions.bypass_default" type="checkbox">
-          </div>
         </section>
       </form>
     </div>
@@ -1267,9 +1263,6 @@ function collect() {
       timezone: val('f-scheduler.timezone').trim(),
     },
     agents: collectAgents(),
-    permissions: {
-      bypass_default: el('f-permissions.bypass_default').checked,
-    },
   };
 }
 
@@ -1305,12 +1298,11 @@ function fillForm(config) {
   setVal('f-scheduler.poll_interval_seconds', config.scheduler && config.scheduler.poll_interval_seconds);
   setVal('f-scheduler.max_lateness_minutes', config.scheduler && config.scheduler.max_lateness_minutes);
   setVal('f-scheduler.timezone', config.scheduler && config.scheduler.timezone);
-  el('f-permissions.bypass_default').checked = !!(config.permissions && config.permissions.bypass_default);
 }
 
 function sectionFor(field) {
   if (!field || field === 'general') return null;
-  if (field.startsWith('mcp.') || field.startsWith('scheduler.') || field.startsWith('permissions.')) {
+  if (field.startsWith('mcp.') || field.startsWith('scheduler.')) {
     return 'system';
   }
   if (field.startsWith('chat.')) return 'chat';

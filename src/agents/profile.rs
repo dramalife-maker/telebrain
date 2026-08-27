@@ -27,16 +27,14 @@ pub trait AgentProfile: Send + Sync {
     fn name(&self) -> &'static str;
 
     /// spawn 子行程時的額外參數；CLI 傳 model/effort 的 profile（如 Kiro）在這裡塞。
-    /// `skip_agent_permissions` 為 true 時，bypass-gated profile（Claude／Cursor）
-    /// 注入跳過授權旗標；Codex／Kiro 一律注入（不看此旗標）。
+    /// 各 profile 一律注入自己的跳過授權旗標。
     fn spawn_args(
         &self,
         base: &[String],
         model: Option<&str>,
         effort: Option<&str>,
-        skip_agent_permissions: bool,
     ) -> Vec<String> {
-        let _ = (model, effort, skip_agent_permissions);
+        let _ = (model, effort);
         base.to_vec()
     }
 

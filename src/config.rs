@@ -340,22 +340,6 @@ fn default_session_reset_after_hours() -> u64 {
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-pub struct PermissionsConfig {
-    /// 開機時 bypass 旗標的初始值；重開 process 後一律以此為準，不看上次關閉前的狀態。
-    #[serde(default)]
-    pub bypass_default: bool,
-}
-
-impl Default for PermissionsConfig {
-    fn default() -> Self {
-        Self {
-            bypass_default: false,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
 pub struct Config {
     pub chat: ChatConfig,
     pub mcp: McpConfig,
@@ -363,8 +347,6 @@ pub struct Config {
     #[serde(default)]
     pub scheduler: SchedulerConfig,
     pub agents: HashMap<String, AgentConfig>,
-    #[serde(default)]
-    pub permissions: PermissionsConfig,
 }
 
 impl Config {
@@ -406,7 +388,6 @@ impl Config {
             },
             scheduler: SchedulerConfig::default(),
             agents,
-            permissions: PermissionsConfig::default(),
         }
     }
 

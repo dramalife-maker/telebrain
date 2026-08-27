@@ -39,7 +39,6 @@ struct AppSettingsRow {
     scheduler_poll_interval_seconds: i64,
     scheduler_max_lateness_minutes: i64,
     scheduler_timezone: String,
-    permissions_bypass_default: i64,
 }
 
 async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSettingsRow>> {
@@ -47,7 +46,7 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         "SELECT chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
          mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
          brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
-         scheduler_max_lateness_minutes, scheduler_timezone, permissions_bypass_default \
+         scheduler_max_lateness_minutes, scheduler_timezone \
          FROM app_settings WHERE id = 1",
     )
     .fetch_optional(pool)
@@ -67,7 +66,6 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         scheduler_poll_interval_seconds: row.get("scheduler_poll_interval_seconds"),
         scheduler_max_lateness_minutes: row.get("scheduler_max_lateness_minutes"),
         scheduler_timezone: row.get("scheduler_timezone"),
-        permissions_bypass_default: row.get("permissions_bypass_default"),
     }))
 }
 
@@ -185,9 +183,6 @@ fn assemble(
             timezone: settings.scheduler_timezone,
         },
         agents,
-        permissions: crate::config::PermissionsConfig {
-            bypass_default: settings.permissions_bypass_default != 0,
-        },
     }
 }
 
@@ -234,8 +229,8 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
          (id, chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
           mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
           brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
-          scheduler_max_lateness_minutes, scheduler_timezone, permissions_bypass_default) \
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+          scheduler_max_lateness_minutes, scheduler_timezone) \
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(id) DO UPDATE SET \
          chat_token = excluded.chat_token, \
          chat_group_id = excluded.chat_group_id, \
@@ -250,8 +245,7 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
          brain_session_reset_after_hours = excluded.brain_session_reset_after_hours, \
          scheduler_poll_interval_seconds = excluded.scheduler_poll_interval_seconds, \
          scheduler_max_lateness_minutes = excluded.scheduler_max_lateness_minutes, \
-         scheduler_timezone = excluded.scheduler_timezone, \
-         permissions_bypass_default = excluded.permissions_bypass_default",
+         scheduler_timezone = excluded.scheduler_timezone",
     )
     .bind(&config.chat.token)
     .bind(config.chat.group_id)
@@ -267,7 +261,6 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
     .bind(config.scheduler.poll_interval_seconds as i64)
     .bind(config.scheduler.max_lateness_minutes as i64)
     .bind(&config.scheduler.timezone)
-    .bind(i64::from(config.permissions.bypass_default))
     .execute(&mut *tx)
     .await?;
 
@@ -336,8 +329,10 @@ struct LegacyYamlConfig {
     #[serde(default)]
     scheduler: SchedulerConfig,
     agents: HashMap<String, AgentConfig>,
+    /// 舊版 yaml 可能含此區塊；匯入時略過。
     #[serde(default)]
-    permissions: crate::config::PermissionsConfig,
+    #[allow(dead_code)]
+    permissions: Option<serde_yaml::Value>,
 }
 
 impl From<LegacyYamlConfig> for Config {
@@ -348,7 +343,6 @@ impl From<LegacyYamlConfig> for Config {
             brain: legacy.brain,
             scheduler: legacy.scheduler,
             agents: legacy.agents,
-            permissions: legacy.permissions,
         }
     }
 }

@@ -601,6 +601,7 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     )
     .await?;
     ensure_column(pool, "chat_allowed", "label", "TEXT").await?;
+    drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     Ok(())
 }
 
@@ -691,6 +692,29 @@ async fn seed_models(pool: &SqlitePool) -> sqlx::Result<()> {
     replace_models_preserving_enabled(pool, "claude-code", "seed", &rows).await
 }
 
+
+async fn drop_column_if_exists(
+    pool: &SqlitePool,
+    table: &str,
+    column: &str,
+) -> sqlx::Result<()> {
+    let rows = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
+        .fetch_all(pool)
+        .await?;
+    let has_column = rows.iter().any(|row| {
+        let name: String = row.get("name");
+        name == column
+    });
+    if has_column {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "ALTER TABLE {table} DROP COLUMN {column}"
+        )))
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
 async fn ensure_column(
     pool: &SqlitePool,
     table: &str,
@@ -724,6 +748,71 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test.db");
         Store::connect(&path).await.unwrap()
+    }
+
+    async fn app_settings_column_names(pool: &SqlitePool) -> Vec<String> {
+        let rows = sqlx::query("PRAGMA table_info(app_settings)")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|row| row.get::<String, _>("name"))
+            .collect()
+    }
+
+    #[tokio::test]
+    async fn 新庫_app_settings_不含_permissions_bypass_default() {
+        let store = temp_store().await;
+        let cols = app_settings_column_names(store.pool()).await;
+        assert!(
+            !cols.iter().any(|c| c == "permissions_bypass_default"),
+            "實際欄位：{cols:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_schema_會_drop_舊的_permissions_bypass_default_欄位() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-drop-col-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+        let opts = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal);
+        let pool = SqlitePoolOptions::new()
+            .connect_with(opts)
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE app_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                chat_token TEXT NOT NULL DEFAULT '',
+                permissions_bypass_default INTEGER NOT NULL DEFAULT 0
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before = app_settings_column_names(&pool).await;
+        assert!(before.iter().any(|c| c == "permissions_bypass_default"));
+        apply_schema(&pool).await.unwrap();
+        let after = app_settings_column_names(&pool).await;
+        assert!(
+            !after.iter().any(|c| c == "permissions_bypass_default"),
+            "實際欄位：{after:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_schema_對已遷移庫重複執行是_no_op() {
+        let store = temp_store().await;
+        apply_schema(store.pool()).await.unwrap();
+        apply_schema(store.pool()).await.unwrap();
+        let cols = app_settings_column_names(store.pool()).await;
+        assert!(!cols.iter().any(|c| c == "permissions_bypass_default"));
     }
 
     #[tokio::test]

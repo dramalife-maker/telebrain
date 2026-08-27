@@ -83,9 +83,6 @@ pub struct OpenSessionOptions {
     pub model: Option<String>,
     pub effort: Option<String>,
     pub mcp_servers: Vec<McpServerRef>,
-    /// 為 true 時，bypass-gated profile（Claude／Cursor）在 spawn argv
-    /// 注入跳過授權旗標；Codex／Kiro 一律注入，不看此欄。
-    pub skip_agent_permissions: bool,
 }
 
 #[async_trait]

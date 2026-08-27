@@ -34,13 +34,12 @@ impl AgentProfile for CodexProfile {
         "codex"
     }
 
-    /// `--yolo` 一律追加（不看 skip_agent_permissions）。
+    /// `--yolo` 一律追加。
     fn spawn_args(
         &self,
         base: &[String],
         _model: Option<&str>,
         _effort: Option<&str>,
-        _skip_agent_permissions: bool,
     ) -> Vec<String> {
         let mut args = base.to_vec();
         push_unique_arg(&mut args, "--yolo");
@@ -217,13 +216,7 @@ mod tests {
         let base = vec!["acp".to_string()];
         assert!(
             CodexProfile
-                .spawn_args(&base, None, None, false)
-                .iter()
-                .any(|a| a == "--yolo")
-        );
-        assert!(
-            CodexProfile
-                .spawn_args(&base, None, None, true)
+                .spawn_args(&base, None, None)
                 .iter()
                 .any(|a| a == "--yolo")
         );
@@ -232,7 +225,7 @@ mod tests {
     #[test]
     fn spawn_args_base_已有_yolo_不重複() {
         let base = vec!["acp".to_string(), "--yolo".to_string()];
-        let args = CodexProfile.spawn_args(&base, None, None, true);
+        let args = CodexProfile.spawn_args(&base, None, None);
         assert_eq!(args.iter().filter(|a| *a == "--yolo").count(), 1);
     }
 

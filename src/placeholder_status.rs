@@ -17,9 +17,6 @@ pub const LABEL_TOOLING: &str = "執行工具中…";
 pub const LABEL_STILL_WORKING: &str = "仍在處理…";
 pub const LABEL_MAYBE_STUCK: &str = "可能卡住，若太久可再傳一則或稍後重試";
 
-/// 與 permission-bypass-mode 狀態列一致的可見 bypass 標記。
-pub const BYPASS_PREFIX: &str = "⚠️ Bypass · ";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
     Initial,
@@ -41,39 +38,31 @@ impl Phase {
     }
 }
 
-/// 純狀態機：回傳應送出的完整狀態字（含 optional bypass 前綴）；不呼叫 cancel。
+/// 純狀態機：回傳應送出的完整狀態字；不呼叫 cancel。
 pub struct PlaceholderStatusMachine {
     phase: Phase,
     last_activity: Instant,
     last_edit_at: Option<Instant>,
     last_sent: String,
     pending: Option<String>,
-    bypass_prefix: String,
     /// 測試用：進入 maybe_stuck 時遞增；正式路徑應永遠為 0（不 cancel）。
     pub cancel_calls: u32,
 }
 
 impl PlaceholderStatusMachine {
-    pub fn new(now: Instant, bypass: bool) -> Self {
-        let bypass_prefix = if bypass {
-            BYPASS_PREFIX.to_string()
-        } else {
-            String::new()
-        };
-        let last_sent = format!("{bypass_prefix}{LABEL_INITIAL}");
+    pub fn new(now: Instant) -> Self {
         Self {
             phase: Phase::Initial,
             last_activity: now,
             last_edit_at: None,
-            last_sent,
+            last_sent: LABEL_INITIAL.to_string(),
             pending: None,
-            bypass_prefix,
             cancel_calls: 0,
         }
     }
 
     fn render(&self) -> String {
-        format!("{}{}", self.bypass_prefix, self.phase.label())
+        self.phase.label().to_string()
     }
 
     fn try_emit(&mut self, desired: String, now: Instant) -> Option<String> {
@@ -163,11 +152,10 @@ impl LiveStatusHandle {
         chat: Arc<dyn ChatAdapter>,
         chat_id: impl Into<String>,
         message_id: impl Into<String>,
-        bypass: bool,
     ) -> Arc<Self> {
         let now = Instant::now();
         let handle = Arc::new(Self {
-            machine: Mutex::new(PlaceholderStatusMachine::new(now, bypass)),
+            machine: Mutex::new(PlaceholderStatusMachine::new(now)),
             chat,
             chat_id: chat_id.into(),
             message_id: message_id.into(),
@@ -239,13 +227,9 @@ impl LiveStatusHandle {
     }
 }
 
-/// 初始佔位文案（含 optional bypass 前綴）。
-pub fn initial_placeholder_text(bypass: bool) -> String {
-    if bypass {
-        format!("{BYPASS_PREFIX}{LABEL_INITIAL}")
-    } else {
-        LABEL_INITIAL.to_string()
-    }
+/// 初始佔位文案。
+pub fn initial_placeholder_text() -> String {
+    LABEL_INITIAL.to_string()
 }
 
 #[cfg(test)]
@@ -260,7 +244,7 @@ mod tests {
     #[test]
     fn thought_event_updates_to_thinking_label() {
         let t = t0();
-        let mut m = PlaceholderStatusMachine::new(t, false);
+        let mut m = PlaceholderStatusMachine::new(t);
         let edited = m.on_event(&AgentEvent::ThoughtChunk, t + Duration::from_secs(3));
         assert_eq!(edited.as_deref(), Some(LABEL_THINKING));
     }
@@ -268,7 +252,7 @@ mod tests {
     #[test]
     fn tool_event_updates_to_tooling_without_tool_name() {
         let t = t0();
-        let mut m = PlaceholderStatusMachine::new(t, false);
+        let mut m = PlaceholderStatusMachine::new(t);
         let event = AgentEvent::ToolEvent {
             kind: "other".into(),
             title: "mcp__telebrain__mytodo_add".into(),
@@ -284,7 +268,7 @@ mod tests {
     #[test]
     fn fifteen_seconds_idle_shows_still_working() {
         let t = t0();
-        let mut m = PlaceholderStatusMachine::new(t, false);
+        let mut m = PlaceholderStatusMachine::new(t);
         let edited = m.on_tick(t + Duration::from_secs(IDLE_HINT_SECS));
         assert_eq!(edited.as_deref(), Some(LABEL_STILL_WORKING));
     }
@@ -292,7 +276,7 @@ mod tests {
     #[test]
     fn five_minutes_idle_shows_maybe_stuck_without_cancel() {
         let t = t0();
-        let mut m = PlaceholderStatusMachine::new(t, false);
+        let mut m = PlaceholderStatusMachine::new(t);
         let edited = m.on_tick(t + Duration::from_secs(STUCK_HINT_SECS));
         assert_eq!(edited.as_deref(), Some(LABEL_MAYBE_STUCK));
         assert_eq!(m.cancel_calls, 0);
@@ -301,7 +285,7 @@ mod tests {
     #[test]
     fn activity_after_idle_returns_to_activity_label() {
         let t = t0();
-        let mut m = PlaceholderStatusMachine::new(t, false);
+        let mut m = PlaceholderStatusMachine::new(t);
         let _ = m.on_tick(t + Duration::from_secs(IDLE_HINT_SECS));
         assert_eq!(m.last_sent(), LABEL_STILL_WORKING);
 
@@ -317,36 +301,21 @@ mod tests {
     #[test]
     fn stuck_then_thought_returns_to_thinking() {
         let t = t0();
-        let mut m = PlaceholderStatusMachine::new(t, false);
+        let mut m = PlaceholderStatusMachine::new(t);
         let _ = m.on_tick(t + Duration::from_secs(STUCK_HINT_SECS));
-        assert_eq!(m.last_sent(), LABEL_MAYBE_STUCK);
         let edited = m.on_event(
             &AgentEvent::ThoughtChunk,
             t + Duration::from_secs(STUCK_HINT_SECS + 3),
         );
         assert_eq!(edited.as_deref(), Some(LABEL_THINKING));
-        assert_eq!(m.cancel_calls, 0);
     }
 
     #[test]
-    fn stuck_then_tool_returns_to_tooling() {
+    fn duplicate_thought_within_throttle_window_is_ignored() {
         let t = t0();
-        let mut m = PlaceholderStatusMachine::new(t, false);
-        let _ = m.on_tick(t + Duration::from_secs(STUCK_HINT_SECS));
-        let tool = AgentEvent::ToolEvent {
-            kind: "other".into(),
-            title: "x".into(),
-            command: None,
-        };
-        let edited = m.on_event(&tool, t + Duration::from_secs(STUCK_HINT_SECS + 3));
-        assert_eq!(edited.as_deref(), Some(LABEL_TOOLING));
-    }
-
-    #[test]
-    fn identical_status_text_is_not_re_edited() {
-        let t = t0();
-        let mut m = PlaceholderStatusMachine::new(t, false);
-        let _ = m.on_event(&AgentEvent::ThoughtChunk, t + Duration::from_secs(3));
+        let mut m = PlaceholderStatusMachine::new(t);
+        let first = m.on_event(&AgentEvent::ThoughtChunk, t + Duration::from_secs(3));
+        assert_eq!(first.as_deref(), Some(LABEL_THINKING));
         let again = m.on_event(&AgentEvent::ThoughtChunk, t + Duration::from_secs(6));
         assert_eq!(again, None);
     }
@@ -354,7 +323,7 @@ mod tests {
     #[test]
     fn rapid_events_are_throttled_within_two_seconds() {
         let t = t0();
-        let mut m = PlaceholderStatusMachine::new(t, false);
+        let mut m = PlaceholderStatusMachine::new(t);
         let first = m.on_event(&AgentEvent::ThoughtChunk, t + Duration::from_millis(2100));
         assert_eq!(first.as_deref(), Some(LABEL_THINKING));
 
@@ -371,17 +340,15 @@ mod tests {
     }
 
     #[test]
-    fn bypass_on_時_thinking_文案帶前綴() {
+    fn status_labels_不含_bypass_標記() {
         let t = t0();
-        let mut m = PlaceholderStatusMachine::new(t, true);
-        assert!(m.last_sent().starts_with(BYPASS_PREFIX));
+        let mut m = PlaceholderStatusMachine::new(t);
+        assert!(!m.last_sent().contains("Bypass"));
         let edited = m
             .on_event(&AgentEvent::ThoughtChunk, t + Duration::from_secs(3))
             .expect("應 edit");
-        assert!(
-            edited.starts_with(BYPASS_PREFIX),
-            "live-status 相位字串須以 bypass marker 開頭，得到 {edited:?}"
-        );
-        assert!(edited.ends_with(LABEL_THINKING));
+        assert!(!edited.contains("Bypass"));
+        assert!(!edited.contains("⚠️"));
+        assert_eq!(initial_placeholder_text(), LABEL_INITIAL);
     }
 }

@@ -142,23 +142,28 @@ tests:
 ---
 ### Requirement: Non-whitelisted actions on a project-scoped thread are gated by the project's writable flag
 
-For a session whose `(chat_id, thread_id)` has a known, non-`NULL` project, the system SHALL evaluate permission requests that are not in the MCP allowed-titles whitelist using `permissions.decide()` with `Context(trigger=Trigger.CHAT, writable=<project.writable>, is_self=False, in_scope=True, bypass=<current global bypass flag>)`. `Decision.ALLOW` SHALL permit the action; any other decision (`Decision.ASK` or `Decision.DENY`) SHALL deny it and SHALL record an `audit_log` entry. For a session with no known project (including ordinary, non-`/task` conversation), permission evaluation SHALL be unchanged from before this change.
+For a session whose `(chat_id, thread_id)` has a known, non-`NULL` project, the system SHALL evaluate permission requests that are not in the MCP allowed-titles whitelist using `permissions.decide()` with `Context(trigger=Trigger.CHAT, writable=<project.writable>, is_self=False, in_scope=True)`. `Decision.ALLOW` SHALL permit the action; `Decision.DENY` SHALL deny it and SHALL record an `audit_log` entry. For a session with no known project (including ordinary, non-`/task` conversation), permission evaluation SHALL be unchanged from before this change.
 
 #### Scenario: Read action on a read-only project is allowed
 
 - **WHEN** a project-scoped session for a project with `writable=0` requests a `read` action that is not in the MCP whitelist
 - **THEN** the action is allowed
 
-#### Scenario: Write action on a read-only project is denied without global bypass
+#### Scenario: Write action on a read-only project is denied
 
-- **WHEN** a project-scoped session for a project with `writable=0` and global bypass off requests a `write` or `execute` action that is not in the MCP whitelist
+- **WHEN** a project-scoped session for a project with `writable=0` requests a `write` action that is not in the MCP whitelist
 - **THEN** the action is denied
 - **AND** an `audit_log` entry is recorded
 
-#### Scenario: Write action on a writable project is allowed
+#### Scenario: Execute action on a read-only project is allowed
+
+- **WHEN** a project-scoped session for a project with `writable=0` requests an `execute` action that is not in the MCP whitelist
+- **THEN** the action is allowed
+
+#### Scenario: Write or execute action on a writable project is allowed
 
 - **WHEN** a project-scoped session for a project with `writable=1` requests a `write` or `execute` action that is not in the MCP whitelist
-- **THEN** the action is allowed regardless of the global bypass flag
+- **THEN** the action is allowed
 
 #### Scenario: MCP-whitelisted actions bypass project gating
 
@@ -167,16 +172,31 @@ For a session whose `(chat_id, thread_id)` has a known, non-`NULL` project, the 
 
 
 <!-- @trace
-source: task-project-routing
-updated: 2026-08-06
+source: remove-permission-bypass-toggle
+updated: 2026-08-27
 code:
-  - src/telebrain/sessions.py
-  - src/telebrain/__main__.py
-  - src/telebrain/db/store.py
-  - src/telebrain/brain.py
-tests:
-  - tests/test_brain.py
-  - tests/test_commands.py
+  - src/brain.rs
+  - src/agents/profiles/claude_code.rs
+  - src/agents/profile.rs
+  - src/settings/page.html
+  - src/db/settings.rs
+  - README.md
+  - src/agents/profiles/cursor.rs
+  - src/placeholder_status.rs
+  - src/agents/acp.rs
+  - src/scheduler.rs
+  - src/settings/tests.rs
+  - src/config.rs
+  - src/commands.rs
+  - examples/acp_smoke.rs
+  - config.example.yaml
+  - src/agents/base.rs
+  - src/agents/profiles/kiro.rs
+  - src/agents/profiles/codex.rs
+  - src/db/store.rs
+  - src/permissions.rs
+  - src/main.rs
+  - src/db/schema.sql
 -->
 
 ---

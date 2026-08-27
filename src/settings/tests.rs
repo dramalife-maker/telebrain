@@ -216,6 +216,14 @@ fn page_html_含五分類且不含禁用文案() {
     assert!(!PAGE_HTML.contains("config-path"), "不得顯示設定檔路徑");
     assert!(PAGE_HTML.contains("已設定"), "已有 token 應顯示「已設定」");
     assert!(
+        !PAGE_HTML.contains("f-permissions.bypass_default"),
+        "設定頁不得含 bypass 勾選"
+    );
+    assert!(
+        !PAGE_HTML.contains("開機時略過權限確認"),
+        "設定頁不得含 bypass 文案"
+    );
+    assert!(
         PAGE_HTML.contains("showSection('chat')"),
         "載入後應顯示聊天分類"
     );
@@ -663,6 +671,10 @@ async fn get_config_遮罩token不回傳明文() {
     assert_eq!(json["config"]["chat"]["token"], SECRET_MASK);
     assert!(!body.contains("bot-token"), "回應不得含明文 token：{body}");
     assert!(!body.contains("database"), "回應不得含 database 欄位：{body}");
+    assert!(
+        json["config"].get("permissions").is_none(),
+        "config JSON 不得含 permissions 鍵：{body}"
+    );
 }
 
 #[tokio::test]

@@ -132,8 +132,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     brain_session_reset_after_hours  INTEGER NOT NULL DEFAULT 6,
     scheduler_poll_interval_seconds  INTEGER NOT NULL DEFAULT 30,
     scheduler_max_lateness_minutes   INTEGER NOT NULL DEFAULT 30,
-    scheduler_timezone               TEXT    NOT NULL DEFAULT 'Asia/Taipei',
-    permissions_bypass_default       INTEGER NOT NULL DEFAULT 0
+    scheduler_timezone               TEXT    NOT NULL DEFAULT 'Asia/Taipei'
 );
 
 -- 允許互動的 chat；user_ids_json／thread_ids_json 為 JSON 陣列字串。

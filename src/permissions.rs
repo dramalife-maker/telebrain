@@ -23,7 +23,6 @@ pub enum Trigger {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Decision {
     Allow,
-    Ask,
     Deny,
 }
 
@@ -37,8 +36,6 @@ pub struct Context {
     pub is_self: bool,
     /// 目標路徑落在某個已註冊的專案裡。
     pub in_scope: bool,
-    /// 全域 bypass 開啟時，原本會 ASK 的情況一律視同 ALLOW；不影響 DENY。
-    pub bypass: bool,
 }
 
 impl Context {
@@ -49,7 +46,6 @@ impl Context {
             writable,
             is_self: false,
             in_scope: true,
-            bypass: false,
         }
     }
 }
@@ -68,11 +64,7 @@ pub fn decide(ctx: Context) -> Decision {
         if ctx.trigger == Trigger::Schedule {
             return Decision::Deny;
         }
-        return if ctx.bypass {
-            Decision::Allow
-        } else {
-            Decision::Ask
-        };
+        return Decision::Allow;
     }
 
     if ctx.writable {
@@ -87,15 +79,7 @@ pub fn decide(ctx: Context) -> Decision {
     if ctx.trigger != Trigger::Chat {
         return Decision::Deny;
     }
-    if ctx.bypass {
-        Decision::Allow
-    } else {
-        Decision::Ask
-    }
-}
-
-pub fn requires_human(decision: Decision) -> bool {
-    decision == Decision::Ask
+    Decision::Allow
 }
 
 #[cfg(test)]
@@ -160,10 +144,10 @@ mod tests {
     }
 
     #[test]
-    fn 唯讀專案聊天時跑指令要確認() {
+    fn 唯讀專案聊天時跑指令放行() {
         assert_eq!(
             decide(ctx(Action::Shell, Trigger::Chat, false)),
-            Decision::Ask
+            Decision::Allow
         );
     }
 
@@ -176,12 +160,12 @@ mod tests {
     }
 
     #[test]
-    fn 改自己聊天時一律要確認() {
+    fn 改自己聊天時一律放行() {
         for &action in &[Action::Write, Action::Shell] {
             for &writable in &[true, false] {
                 let mut c = ctx(action, Trigger::Chat, writable);
                 c.is_self = true;
-                assert_eq!(decide(c), Decision::Ask);
+                assert_eq!(decide(c), Decision::Allow);
             }
         }
     }
@@ -205,73 +189,24 @@ mod tests {
     }
 
     #[test]
-    fn bypass開啟時聊天跑指令原本要問的變放行() {
-        let mut c = ctx(Action::Shell, Trigger::Chat, false);
-        c.bypass = true;
-        assert_eq!(decide(c), Decision::Allow);
-    }
-
-    #[test]
-    fn bypass開啟時改自己原本要問的變放行() {
-        let mut c = ctx(Action::Write, Trigger::Chat, false);
-        c.is_self = true;
-        c.bypass = true;
-        assert_eq!(decide(c), Decision::Allow);
-    }
-
-    #[test]
-    fn bypass不影響未註冊路徑的拒絕() {
-        let mut c = ctx(Action::Write, Trigger::Chat, false);
-        c.in_scope = false;
-        c.bypass = true;
-        assert_eq!(decide(c), Decision::Deny);
-    }
-
-    #[test]
-    fn bypass不影響改自己排程時的拒絕() {
-        let mut c = ctx(Action::Write, Trigger::Schedule, false);
-        c.is_self = true;
-        c.bypass = true;
-        assert_eq!(decide(c), Decision::Deny);
-    }
-
-    #[test]
-    fn bypass不影響唯讀專案寫入的拒絕() {
-        let mut c = ctx(Action::Write, Trigger::Chat, false);
-        c.bypass = true;
-        assert_eq!(decide(c), Decision::Deny);
-    }
-
-    #[test]
-    fn bypass不影響唯讀專案排程跑指令的拒絕() {
-        let mut c = ctx(Action::Shell, Trigger::Schedule, false);
-        c.bypass = true;
-        assert_eq!(decide(c), Decision::Deny);
-    }
-
-    #[test]
-    fn bypass關閉時行為不變() {
-        let c = ctx(Action::Shell, Trigger::Chat, false);
-        assert_eq!(decide(c), Decision::Ask);
-    }
-
-    #[test]
-    fn 排程觸發永遠不會產生需要人回答的決定() {
-        for &action in &ACTIONS {
-            for &writable in &[true, false] {
-                for &is_self in &[true, false] {
-                    let mut c = ctx(action, Trigger::Schedule, writable);
-                    c.is_self = is_self;
-                    assert_ne!(decide(c), Decision::Ask);
-                }
-            }
+    fn decision_table_without_bypass() {
+        let cases = [
+            (false, Action::Shell, Trigger::Chat, false, true, Decision::Allow),
+            (false, Action::Write, Trigger::Chat, true, true, Decision::Allow),
+            (false, Action::Write, Trigger::Schedule, true, true, Decision::Deny),
+            (false, Action::Write, Trigger::Chat, false, true, Decision::Deny),
+            (false, Action::Shell, Trigger::Schedule, false, true, Decision::Deny),
+            (false, Action::Shell, Trigger::Chat, false, false, Decision::Deny),
+        ];
+        for (writable, action, trigger, is_self, in_scope, expected) in cases {
+            let mut c = ctx(action, trigger, writable);
+            c.is_self = is_self;
+            c.in_scope = in_scope;
+            assert_eq!(
+                decide(c),
+                expected,
+                "writable={writable:?} action={action:?} trigger={trigger:?} is_self={is_self} in_scope={in_scope}"
+            );
         }
-    }
-
-    #[test]
-    fn requires_human_只有_ask_為真() {
-        assert!(requires_human(Decision::Ask));
-        assert!(!requires_human(Decision::Allow));
-        assert!(!requires_human(Decision::Deny));
     }
 }

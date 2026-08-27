@@ -752,3 +752,46 @@ code:
   - src/settings/page.html
   - src/config.rs
 -->
+
+---
+### Requirement: Settings page has no permission-bypass control
+
+The settings page SHALL NOT render any control for a permission-bypass default, and the config JSON exchanged with `/settings/api/config` SHALL NOT include a `permissions` field.
+
+#### Scenario: Settings page has no bypass checkbox
+
+- **WHEN** the operator opens `/settings`
+- **THEN** the rendered page contains no checkbox or field labeled for permission bypass
+
+#### Scenario: Config JSON omits permissions
+
+- **WHEN** the settings page requests or saves the current config via `/settings/api/config`
+- **THEN** the JSON body has no `permissions` key
+
+<!-- @trace
+source: remove-permission-bypass-toggle
+updated: 2026-08-27
+code:
+  - src/brain.rs
+  - src/agents/profiles/claude_code.rs
+  - src/agents/profile.rs
+  - src/settings/page.html
+  - src/db/settings.rs
+  - README.md
+  - src/agents/profiles/cursor.rs
+  - src/placeholder_status.rs
+  - src/agents/acp.rs
+  - src/scheduler.rs
+  - src/settings/tests.rs
+  - src/config.rs
+  - src/commands.rs
+  - examples/acp_smoke.rs
+  - config.example.yaml
+  - src/agents/base.rs
+  - src/agents/profiles/kiro.rs
+  - src/agents/profiles/codex.rs
+  - src/db/store.rs
+  - src/permissions.rs
+  - src/main.rs
+  - src/db/schema.sql
+-->

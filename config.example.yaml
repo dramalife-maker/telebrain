@@ -43,10 +43,6 @@ brain:
   # effort: low     # extended thinking 強度；需 model 支援
   session_reset_after_hours: 6
 
-# 權限 bypass 的開機預設值；執行中可用 /bypass on|off 切換。
-# permissions:
-#   bypass_default: false
-
 # 排程觸發器。
 scheduler:
   poll_interval_seconds: 30

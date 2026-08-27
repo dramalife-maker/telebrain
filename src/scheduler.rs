@@ -235,7 +235,6 @@ impl Scheduler {
                 model,
                 effort,
                 mcp_servers: vec![self.mcp.clone()],
-                skip_agent_permissions: true,
             })
             .await
             .map_err(|err| anyhow::anyhow!(err))?;
@@ -457,7 +456,6 @@ impl PermissionGate for ScheduleGate {
         // self_repo，同樣不算越界——所以排程觸發 in_scope 恆真。
         let mut ctx = Context::new(action, Trigger::Schedule, self.writable);
         ctx.is_self = self.is_self;
-        ctx.bypass = true;
         decide(ctx) == Decision::Allow
     }
 }
@@ -1236,7 +1234,6 @@ mod tests {
         assert_eq!(opens.len(), 1);
         assert_eq!(opens[0].model.as_deref(), Some("catalog-model"));
         assert_eq!(opens[0].mode, SessionMode::Ask);
-        assert!(opens[0].skip_agent_permissions);
         let session_count: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
             .fetch_one(store.pool())
             .await

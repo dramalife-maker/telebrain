@@ -25,14 +25,11 @@ impl AgentProfile for CursorProfile {
         base: &[String],
         _model: Option<&str>,
         _effort: Option<&str>,
-        skip_agent_permissions: bool,
     ) -> Vec<String> {
         let mut args = Vec::new();
-        if skip_agent_permissions {
-            push_unique_arg(&mut args, "--force");
-        }
+        push_unique_arg(&mut args, "--force");
         for token in base {
-            if skip_agent_permissions && token == "--force" && args.iter().any(|a| a == "--force") {
+            if token == "--force" && args.iter().any(|a| a == "--force") {
                 continue;
             }
             args.push(token.clone());
@@ -168,23 +165,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spawn_args_skip_true_force_在_base_前() {
+    fn spawn_args_一律_force_在_base_前() {
         let base = vec!["acp".to_string()];
-        let args = CursorProfile.spawn_args(&base, None, None, true);
+        let args = CursorProfile.spawn_args(&base, None, None);
         assert_eq!(args, vec!["--force".to_string(), "acp".to_string()]);
-    }
-
-    #[test]
-    fn spawn_args_skip_false_不加_force() {
-        let base = vec!["acp".to_string()];
-        let args = CursorProfile.spawn_args(&base, None, None, false);
-        assert_eq!(args, vec!["acp".to_string()]);
     }
 
     #[test]
     fn spawn_args_base_已有_force_不重複() {
         let base = vec!["--force".to_string(), "acp".to_string()];
-        let args = CursorProfile.spawn_args(&base, None, None, true);
+        let args = CursorProfile.spawn_args(&base, None, None);
         assert_eq!(args.iter().filter(|a| *a == "--force").count(), 1);
         assert_eq!(args, vec!["--force".to_string(), "acp".to_string()]);
     }

@@ -48,7 +48,7 @@ code:
 ---
 ### Requirement: Startup hello is delivered to the operator home key
 
-After the brain becomes ready, the system SHALL send the startup hello message to `chat.group_id` using the operator home internal thread id (omitting the API thread field when home is `None`, otherwise targeting that topic). The hello body content rules (agent name, available agents, optional bypass warning) SHALL remain unchanged by this capability.
+After the brain becomes ready, the system SHALL send the startup hello message to `chat.group_id` using the operator home internal thread id (omitting the API thread field when home is `None`, otherwise targeting that topic). The hello body content rules (agent name, available agents) SHALL remain unchanged by this capability.
 
 #### Scenario: Hello uses configured home thread
 
@@ -62,14 +62,31 @@ After the brain becomes ready, the system SHALL send the startup hello message t
 
 
 <!-- @trace
-source: configurable-home-thread
-updated: 2026-08-09
+source: remove-permission-bypass-toggle
+updated: 2026-08-27
 code:
   - src/brain.rs
-  - src/main.rs
+  - src/agents/profiles/claude_code.rs
+  - src/agents/profile.rs
+  - src/settings/page.html
+  - src/db/settings.rs
   - README.md
-  - config.example.yaml
+  - src/agents/profiles/cursor.rs
+  - src/placeholder_status.rs
+  - src/agents/acp.rs
+  - src/scheduler.rs
+  - src/settings/tests.rs
   - src/config.rs
+  - src/commands.rs
+  - examples/acp_smoke.rs
+  - config.example.yaml
+  - src/agents/base.rs
+  - src/agents/profiles/kiro.rs
+  - src/agents/profiles/codex.rs
+  - src/db/store.rs
+  - src/permissions.rs
+  - src/main.rs
+  - src/db/schema.sql
 -->
 
 ---

@@ -33,15 +33,12 @@ pub const USAGE: &str = "可用指令：
   更新一筆可見的長期記憶內容（不改範圍）
 /remember remove <id>
   刪除一筆可見的長期記憶
-/bypass on|off
-  全域跳過權限詢問，重開會重置
 
 其他訊息都會交給我。";
 
 pub const RESET_USAGE: &str = "用法：/reset";
 pub const CLOSE_USAGE: &str = "用法：/close（必須在非 home 的 topic 內下，無參數）";
 pub const CLOSE_HOME_REJECTED: &str = "不可關閉主場（General／home thread）。";
-pub const BYPASS_USAGE: &str = "用法：/bypass on|off";
 pub const TASK_USAGE: &str = "用法：/task [--agent <名稱>] [說明]（開在目前這個聊天）";
 pub const AGENT_USAGE: &str = "用法：/agent <名稱>";
 pub const SYSTEM_USAGE: &str = "用法：/system [文字]";
@@ -188,33 +185,6 @@ pub fn take_close(text: &str) -> Take<()> {
 /// `/close` 目標是否允許：須有 topic `thread_id`，且不是主場（General／home）。
 pub fn topic_close_allowed(thread_id: Option<&str>, is_main_chat: bool) -> bool {
     thread_id.is_some() && !is_main_chat
-}
-
-/// 辨識 /bypass on|off：'on'/'off' 切換、'usage' 參數錯、None 不是 bypass。
-///
-/// 副作用（切換全域旗標）由呼叫端處理，不在這裡。
-pub fn take_bypass(text: &str) -> Take<bool> {
-    if !looks_like_command(text) {
-        return Take::NotMatched;
-    }
-    let Some(parts) = parts(text) else {
-        return Take::NotMatched;
-    };
-    let Some(first) = parts.first() else {
-        return Take::NotMatched;
-    };
-    if verb(first) != "bypass" {
-        return Take::NotMatched;
-    }
-    let args = &parts[1..];
-    if args.len() == 1 {
-        match args[0].to_lowercase().as_str() {
-            "on" => return Take::Ok(true),
-            "off" => return Take::Ok(false),
-            _ => {}
-        }
-    }
-    Take::Usage
 }
 
 /// 辨識 /task [--agent <名稱>] [說明]。
@@ -427,7 +397,7 @@ pub fn take_remember(text: &str) -> Take<RememberCmd> {
 /// 執行一則 `/project ...` 指令，回傳要送回去的文字。
 ///
 /// 呼叫端要先用 `looks_like_command` 判斷，且已經在 `_route` 排除掉
-/// reset/bypass/agent/project switch/task/system/remember——這裡只剩 `/project add|list|writable|system|remove`
+/// reset/agent/project switch/task/system/remember——這裡只剩 `/project add|list|writable|system|remove`
 /// 與未知指令的 fallback。
 pub async fn run(pool: &SqlitePool, text: &str) -> String {
     let Some(parts) = parts(text) else {
@@ -443,7 +413,6 @@ pub async fn run(pool: &SqlitePool, text: &str) -> String {
         "help" | "start" => return USAGE.to_string(),
         "reset" => return RESET_USAGE.to_string(),
         "close" => return CLOSE_USAGE.to_string(),
-        "bypass" => return BYPASS_USAGE.to_string(),
         "task" => return TASK_USAGE.to_string(),
         "agent" => return AGENT_USAGE.to_string(),
         "system" => return SYSTEM_USAGE.to_string(),
@@ -585,13 +554,12 @@ mod tests {
         assert_eq!(take_remember("/reset"), Take::NotMatched);
     }
 
-    #[test]
-    fn take_bypass_辨識_on_off_與非法值() {
-        assert_eq!(take_bypass("/bypass on"), Take::Ok(true));
-        assert_eq!(take_bypass("/bypass OFF"), Take::Ok(false));
-        assert_eq!(take_bypass("/bypass"), Take::Usage);
-        assert_eq!(take_bypass("/bypass maybe"), Take::Usage);
-        assert_eq!(take_bypass("hi"), Take::NotMatched);
+    #[tokio::test]
+    async fn run_bypass_視為未知指令() {
+        let pool = temp_pool().await;
+        let msg = run(&pool, "/bypass on").await;
+        assert!(msg.contains("不認得的指令 /bypass"), "{msg}");
+        assert!(!USAGE.contains("/bypass"));
     }
 
     #[test]

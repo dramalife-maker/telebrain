@@ -55,8 +55,6 @@ pub(crate) fn action_for_kind(kind: &str) -> Action {
     }
 }
 
-pub type BypassSource = Arc<dyn Fn() -> bool + Send + Sync>;
-
 pub struct Brain {
     backend: Arc<dyn AgentBackend>,
     chat: Arc<dyn ChatAdapter>,
@@ -73,7 +71,6 @@ pub struct Brain {
     /// `mcp` 的 `http://host:port`（不含 `/mcp`），供 `take_reply` 問 relay 用。
     mcp_base: Option<String>,
     mcp_token: Option<String>,
-    bypass_source: BypassSource,
     registry: Arc<SessionRegistry>,
     agent_name: String,
     backends: HashMap<String, Arc<dyn AgentBackend>>,
@@ -89,7 +86,6 @@ pub struct BrainOptions {
     pub mcp: Option<McpServerRef>,
     pub workdir: String,
     pub agent_catalog: HashMap<String, AgentConfig>,
-    pub bypass_source: BypassSource,
     pub registry: Arc<SessionRegistry>,
     pub agent_name: String,
     pub backends: HashMap<String, Arc<dyn AgentBackend>>,
@@ -128,7 +124,6 @@ impl Brain {
             allowed_titles: Arc::new(allowed_titles),
             mcp_base,
             mcp_token,
-            bypass_source: opts.bypass_source,
             registry: opts.registry,
             agent_name: opts.agent_name,
             backends,
@@ -180,7 +175,6 @@ impl Brain {
                 model: self.config.model.clone(),
                 effort: self.config.effort.clone(),
                 mcp_servers: self.mcp_servers(),
-                skip_agent_permissions: (self.bypass_source)(),
             })
             .await?;
         let _ = session.close().await;
@@ -216,8 +210,7 @@ impl Brain {
         text: &str,
     ) {
         let _guard = slot.lock.lock().await;
-        let bypass = (self.bypass_source)();
-        let initial = placeholder_status::initial_placeholder_text(bypass);
+        let initial = placeholder_status::initial_placeholder_text();
         let placeholder = match self
             .chat
             .send(chat_id, &initial, thread_id, None, MessageFormat::Plain)
@@ -233,7 +226,6 @@ impl Brain {
             self.chat.clone(),
             chat_id.to_string(),
             placeholder.clone(),
-            bypass,
         );
         *slot.live_status.lock().unwrap() = Some(live.clone());
         *slot.stream_buf.lock().unwrap() = Some(Vec::new());
@@ -322,7 +314,6 @@ impl Brain {
                 model: self.config.model.clone(),
                 effort: self.config.effort.clone(),
                 mcp_servers: Vec::new(),
-                skip_agent_permissions: (self.bypass_source)(),
             })
             .await;
 
@@ -534,7 +525,6 @@ impl Brain {
                 model,
                 effort,
                 mcp_servers: self.mcp_servers(),
-                skip_agent_permissions: (self.bypass_source)(),
             })
             .await
         {
@@ -629,7 +619,6 @@ impl Brain {
                 model,
                 effort,
                 mcp_servers: self.mcp_servers(),
-                skip_agent_permissions: (self.bypass_source)(),
             })
             .await
         {
@@ -757,7 +746,6 @@ impl Brain {
                             model: model.clone(),
                             effort: effort.clone(),
                             mcp_servers: self.mcp_servers(),
-                            skip_agent_permissions: (self.bypass_source)(),
                         },
                     )
                     .await
@@ -791,7 +779,6 @@ impl Brain {
                         model,
                         effort,
                         mcp_servers: self.mcp_servers(),
-                        skip_agent_permissions: (self.bypass_source)(),
                     })
                     .await?;
                 tracing::info!(session_id = %s.session_id(), chat_id, ?thread_id, agent = %resolved_name, "開了新 session");
@@ -1018,7 +1005,6 @@ impl Brain {
     fn global_gate(&self) -> Arc<dyn PermissionGate> {
         Arc::new(GlobalGate {
             allowed_titles: self.allowed_titles.clone(),
-            bypass_source: self.bypass_source.clone(),
             store: self.store.clone(),
         })
     }
@@ -1030,7 +1016,6 @@ impl Brain {
             Some(project) => Arc::new(ProjectGate {
                 project,
                 allowed_titles: self.allowed_titles.clone(),
-                bypass_source: self.bypass_source.clone(),
                 store: self.store.clone(),
             }),
         }
@@ -1142,10 +1127,9 @@ impl PermissionGate for DenyGate {
 }
 
 /// 白名單 MCP title 一律放行（不強制 kind）；其餘：kind 為 MCP-tool（other）
-/// 則拒絕；其他 kind 看全域 bypass。
+/// 則拒絕；其他 kind 一律放行。
 struct GlobalGate {
     allowed_titles: Arc<HashSet<String>>,
-    bypass_source: BypassSource,
     store: Arc<Store>,
 }
 #[async_trait]
@@ -1155,8 +1139,8 @@ impl PermissionGate for GlobalGate {
             tracing::info!(title = %ask.title, "大腦呼叫");
             return true;
         }
-        if ask.kind != "other" && (self.bypass_source)() {
-            tracing::info!(kind = %ask.kind, cmd = ?ask.command.as_deref().unwrap_or(&ask.title), "大腦直接執行（bypass）");
+        if ask.kind != "other" {
+            tracing::info!(kind = %ask.kind, cmd = ?ask.command.as_deref().unwrap_or(&ask.title), "大腦直接執行");
             return true;
         }
         tracing::warn!(kind = %ask.kind, title = %ask.title, cmd = ?ask.command, "大腦越權被拒");
@@ -1175,7 +1159,6 @@ impl PermissionGate for GlobalGate {
 struct ProjectGate {
     project: Project,
     allowed_titles: Arc<HashSet<String>>,
-    bypass_source: BypassSource,
     store: Arc<Store>,
 }
 #[async_trait]
@@ -1186,8 +1169,7 @@ impl PermissionGate for ProjectGate {
             return true;
         }
         let action = action_for_kind(&ask.kind);
-        let mut ctx = Context::new(action, Trigger::Chat, self.project.writable);
-        ctx.bypass = (self.bypass_source)();
+        let ctx = Context::new(action, Trigger::Chat, self.project.writable);
         let decision = decide(ctx);
         if decision == Decision::Allow {
             tracing::info!(project = %self.project.name, kind = %ask.kind, cmd = ?ask.command.as_deref().unwrap_or(&ask.title), "大腦專案放行");
@@ -1338,6 +1320,134 @@ mod tests {
         assert_eq!(action_for_kind("move"), Action::Write);
         assert_eq!(action_for_kind("other"), Action::Write);
         assert_eq!(action_for_kind("EDIT"), Action::Write);
+    }
+
+    #[tokio::test]
+    async fn global_gate_非_mcp_kind_一律放行() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-global-gate-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
+        let gate = GlobalGate {
+            allowed_titles: Arc::new(HashSet::new()),
+            store,
+        };
+        assert!(
+            gate
+                .on_permission(PermissionAsk {
+                    kind: "execute".into(),
+                    title: "Bash".into(),
+                    command: Some("ls".into()),
+                    raw: Default::default(),
+                })
+                .await
+        );
+    }
+
+    #[tokio::test]
+    async fn global_gate_mcp_kind_仍看白名單() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-global-gate-mcp-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
+        let denied = GlobalGate {
+            allowed_titles: Arc::new(HashSet::new()),
+            store: store.clone(),
+        };
+        assert!(
+            !denied
+                .on_permission(PermissionAsk {
+                    kind: "other".into(),
+                    title: "mcp__x__unknown".into(),
+                    command: None,
+                    raw: Default::default(),
+                })
+                .await
+        );
+        let mut titles = HashSet::new();
+        titles.insert("mcp__x__allowed".to_string());
+        let allowed = GlobalGate {
+            allowed_titles: Arc::new(titles),
+            store,
+        };
+        assert!(
+            allowed
+                .on_permission(PermissionAsk {
+                    kind: "other".into(),
+                    title: "mcp__x__allowed".into(),
+                    command: None,
+                    raw: Default::default(),
+                })
+                .await
+        );
+    }
+
+    #[tokio::test]
+    async fn project_gate_唯讀專案聊天_shell_放行() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-project-gate-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
+        let gate = ProjectGate {
+            project: Project {
+                id: 1,
+                name: "ro".into(),
+                path: dir.to_string_lossy().into(),
+                writable: false,
+                description: String::new(),
+                system_prompt: None,
+            },
+            allowed_titles: Arc::new(HashSet::new()),
+            store,
+        };
+        assert!(
+            gate
+                .on_permission(PermissionAsk {
+                    kind: "execute".into(),
+                    title: "Bash".into(),
+                    command: Some("ls".into()),
+                    raw: Default::default(),
+                })
+                .await
+        );
+    }
+
+    #[tokio::test]
+    async fn project_gate_唯讀專案聊天_write_拒絕() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-project-gate-write-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
+        let gate = ProjectGate {
+            project: Project {
+                id: 1,
+                name: "ro".into(),
+                path: dir.to_string_lossy().into(),
+                writable: false,
+                description: String::new(),
+                system_prompt: None,
+            },
+            allowed_titles: Arc::new(HashSet::new()),
+            store,
+        };
+        assert!(
+            !gate
+                .on_permission(PermissionAsk {
+                    kind: "edit".into(),
+                    title: "Edit".into(),
+                    command: None,
+                    raw: Default::default(),
+                })
+                .await
+        );
     }
 
     #[test]
@@ -1499,7 +1609,6 @@ mod tests {
         summary_reply: Arc<Mutex<Option<String>>>,
         fail_summary: Arc<AtomicBool>,
         cancels: Arc<AtomicUsize>,
-        open_skips: Arc<Mutex<Vec<bool>>>,
         relay_on_prompt: Option<Arc<crate::mcp::relay::ReplyRelay>>,
         events_on_prompt: Arc<Mutex<Vec<AgentEvent>>>,
     }
@@ -1513,7 +1622,6 @@ mod tests {
                 summary_reply: Arc::new(Mutex::new(Some("延續：改 auth".into()))),
                 fail_summary: Arc::new(AtomicBool::new(false)),
                 cancels: Arc::new(AtomicUsize::new(0)),
-                open_skips: Arc::new(Mutex::new(Vec::new())),
                 relay_on_prompt: None,
                 events_on_prompt: Arc::new(Mutex::new(Vec::new())),
             }
@@ -1526,10 +1634,6 @@ mod tests {
             &self,
             opts: OpenSessionOptions,
         ) -> AgentResult<Box<dyn AgentSession>> {
-            self.open_skips
-                .lock()
-                .unwrap()
-                .push(opts.skip_agent_permissions);
             let n = self.n.fetch_add(1, Ordering::SeqCst) + 1;
             Ok(Box::new(RecordingSession {
                 id: format!("sess-{n}"),
@@ -1547,10 +1651,6 @@ mod tests {
             session_id: &str,
             opts: OpenSessionOptions,
         ) -> AgentResult<Box<dyn AgentSession>> {
-            self.open_skips
-                .lock()
-                .unwrap()
-                .push(opts.skip_agent_permissions);
             if !self.resume_ok.load(Ordering::SeqCst) {
                 return Err(AgentError::Other(anyhow::anyhow!("no resume")));
             }
@@ -1678,7 +1778,7 @@ mod tests {
     }
 
     async fn test_brain(reset_hours: u64) -> (Brain, Arc<RecordingBackend>, Arc<Store>) {
-        let (_chat, brain, backend, store) = test_brain_full(reset_hours, -100, None, false).await;
+        let (_chat, brain, backend, store) = test_brain_full(reset_hours, -100, None).await;
         (brain, backend, store)
     }
 
@@ -1688,7 +1788,7 @@ mod tests {
         home_thread_id: Option<i64>,
     ) -> (Brain, Arc<RecordingBackend>, Arc<Store>) {
         let (_chat, brain, backend, store) =
-            test_brain_full(reset_hours, group_id, home_thread_id, false).await;
+            test_brain_full(reset_hours, group_id, home_thread_id).await;
         (brain, backend, store)
     }
 
@@ -1696,7 +1796,6 @@ mod tests {
         reset_hours: u64,
         group_id: i64,
         home_thread_id: Option<i64>,
-        bypass: bool,
     ) -> (Arc<RecordingChat>, Brain, Arc<RecordingBackend>, Arc<Store>) {
         let dir =
             std::env::temp_dir().join(format!("telebrain-brain-summary-{}", uuid::Uuid::new_v4()));
@@ -1721,7 +1820,6 @@ mod tests {
             mcp: None,
             workdir: dir.join("empty").to_string_lossy().into(),
             agent_catalog: catalog,
-            bypass_source: Arc::new(move || bypass),
             registry: Arc::new(SessionRegistry::new()),
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
@@ -1729,18 +1827,6 @@ mod tests {
         (chat, brain, backend, store)
     }
 
-    #[tokio::test]
-    async fn open_session_skip_隨_bypass() {
-        let (_chat, brain_off, backend_off, _) = test_brain_full(6, -100, None, false).await;
-        backend_off.open_skips.lock().unwrap().clear();
-        brain_off.start().await.unwrap();
-        assert_eq!(backend_off.open_skips.lock().unwrap().as_slice(), &[false]);
-
-        let (_chat, brain_on, backend_on, _) = test_brain_full(6, -100, None, true).await;
-        backend_on.open_skips.lock().unwrap().clear();
-        brain_on.start().await.unwrap();
-        assert_eq!(backend_on.open_skips.lock().unwrap().as_slice(), &[true]);
-    }
 
     #[tokio::test]
     async fn reset_一般對話會先摘要再重開() {
@@ -2056,7 +2142,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_topic_關閉_telegram_刪列且再開為新_session() {
-        let (chat, brain, backend, store) = test_brain_full(6, -100, None, false).await;
+        let (chat, brain, backend, store) = test_brain_full(6, -100, None).await;
         brain
             .open_thread_session("c1", "42", None, None)
             .await
@@ -2086,7 +2172,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_topic_telegram_失敗不刪_session() {
-        let (chat, brain, _, store) = test_brain_full(6, -100, None, false).await;
+        let (chat, brain, _, store) = test_brain_full(6, -100, None).await;
         brain
             .open_thread_session("c1", "42", None, None)
             .await
@@ -2102,7 +2188,7 @@ mod tests {
 
     #[tokio::test]
     async fn close_topic_忙碌時先_cancel() {
-        let (chat, brain, backend, store) = test_brain_full(6, -100, None, false).await;
+        let (chat, brain, backend, store) = test_brain_full(6, -100, None).await;
         brain
             .open_thread_session("c1", "42", None, None)
             .await
@@ -2189,7 +2275,6 @@ mod tests {
             }),
             workdir: dir.join("empty").to_string_lossy().into(),
             agent_catalog: catalog,
-            bypass_source: Arc::new(|| false),
             registry: Arc::new(SessionRegistry::new()),
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
@@ -2254,7 +2339,6 @@ mod tests {
             }),
             workdir: dir.join("empty").to_string_lossy().into(),
             agent_catalog: catalog,
-            bypass_source: Arc::new(|| false),
             registry: Arc::new(SessionRegistry::new()),
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
@@ -2271,7 +2355,7 @@ mod tests {
 
     #[tokio::test]
     async fn live_status_與最終回覆共用同一佔位_message_id() {
-        let (chat, brain, backend, _) = test_brain_full(6, -100, None, false).await;
+        let (chat, brain, backend, _) = test_brain_full(6, -100, None).await;
         brain.start().await.unwrap();
         backend.events_on_prompt.lock().unwrap().clear();
         backend

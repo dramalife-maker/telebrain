@@ -18,7 +18,6 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use telebrain::agents::acp::AcpBackend;
@@ -132,7 +131,6 @@ struct App {
     store: Arc<Store>,
     brain: Arc<Brain>,
     scheduler: Arc<Scheduler>,
-    bypass: Arc<AtomicBool>,
     backends: HashMap<String, Arc<dyn AgentBackend>>,
     mcp_router: axum::Router,
 }
@@ -298,8 +296,6 @@ impl App {
             .ok_or_else(|| anyhow::anyhow!("brain.agent {brain_agent:?} 沒有對應的 backend"))?
             .clone();
         let workdir = brain_workdir(db_path)?;
-        let bypass = Arc::new(AtomicBool::new(config.permissions.bypass_default));
-        let bypass_for_brain = bypass.clone();
 
         let mcp_ref = McpServerRef {
             name: MCP_SERVER_NAME.to_string(),
@@ -348,7 +344,6 @@ impl App {
             mcp: Some(mcp_ref),
             workdir,
             agent_catalog: config.agents.clone(),
-            bypass_source: Arc::new(move || bypass_for_brain.load(Ordering::Relaxed)),
             registry,
             agent_name: brain_agent,
             backends: backends.clone(),
@@ -360,7 +355,6 @@ impl App {
             store,
             brain,
             scheduler,
-            bypass,
             backends,
             mcp_router,
         })
@@ -398,10 +392,6 @@ impl App {
         self.chat.start().await?;
         let group_id = self.config.chat.group_id.to_string();
         self.chat.preflight(&group_id).await?;
-
-        if self.config.permissions.bypass_default {
-            tracing::warn!("⚠️ bypass 模式由設定的 permissions.bypass_default 開機啟用；權限詢問全部自動放行");
-        }
 
         self.brain.start().await?;
         tracing::info!("大腦就緒");
@@ -535,14 +525,6 @@ impl App {
                     .await;
             }
             Take::Usage => return commands::RESET_USAGE.to_string(),
-            Take::NotMatched => {}
-        }
-        match commands::take_bypass(&msg.text) {
-            Take::Ok(on) => {
-                self.bypass.store(on, Ordering::Relaxed);
-                return format!("bypass 已{}。", if on { "開啟" } else { "關閉" });
-            }
-            Take::Usage => return commands::BYPASS_USAGE.to_string(),
             Take::NotMatched => {}
         }
         match commands::take_agent(&msg.text, &agent_names) {
@@ -1220,15 +1202,20 @@ fn hello(config: &Config) -> String {
         names.join(", ")
     };
     lines.push(format!("可用 agent：{available}"));
-    if config.permissions.bypass_default {
-        lines.push("⚠️ Bypass 模式由設定開機啟用中。用 /bypass off 關閉。".to_string());
-    }
     lines.join("\n")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hello_不含_bypass_警告() {
+        let config = Config::first_run_template();
+        let text = hello(&config);
+        assert!(!text.contains("Bypass"));
+        assert!(!text.contains("/bypass"));
+    }
 
     #[tokio::test]
     async fn bind_mcp_listener_port已佔用時錯誤訊息含port號() {

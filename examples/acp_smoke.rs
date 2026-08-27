@@ -67,7 +67,6 @@ async fn main() -> anyhow::Result<()> {
             model: None,
             effort: None,
             mcp_servers: vec![],
-            skip_agent_permissions: false,
         })
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;

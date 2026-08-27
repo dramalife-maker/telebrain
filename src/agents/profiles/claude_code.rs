@@ -21,14 +21,11 @@ impl AgentProfile for ClaudeCodeProfile {
         base: &[String],
         _model: Option<&str>,
         _effort: Option<&str>,
-        skip_agent_permissions: bool,
     ) -> Vec<String> {
         let mut args = base.to_vec();
-        if skip_agent_permissions {
-            if !args.iter().any(|a| a == "--permission-mode") {
-                args.push("--permission-mode".to_string());
-                args.push("bypassPermissions".to_string());
-            }
+        if !args.iter().any(|a| a == "--permission-mode") {
+            args.push("--permission-mode".to_string());
+            args.push("bypassPermissions".to_string());
         }
         args
     }
@@ -110,17 +107,10 @@ mod tests {
     }
 
     #[test]
-    fn spawn_args_skip_true_加_permission_mode() {
-        let args = ClaudeCodeProfile.spawn_args(&[], None, None, true);
+    fn spawn_args_一律加_permission_mode() {
+        let args = ClaudeCodeProfile.spawn_args(&[], None, None);
         assert!(args.iter().any(|a| a == "--permission-mode"));
         assert!(args.iter().any(|a| a == "bypassPermissions"));
-    }
-
-    #[test]
-    fn spawn_args_skip_false_不加旗標() {
-        let args = ClaudeCodeProfile.spawn_args(&[], None, None, false);
-        assert!(!args.iter().any(|a| a == "--permission-mode"));
-        assert!(!args.iter().any(|a| a == "bypassPermissions"));
     }
 
     #[test]
@@ -129,7 +119,7 @@ mod tests {
             "--permission-mode".to_string(),
             "bypassPermissions".to_string(),
         ];
-        let args = ClaudeCodeProfile.spawn_args(&base, None, None, true);
+        let args = ClaudeCodeProfile.spawn_args(&base, None, None);
         assert_eq!(args.iter().filter(|a| *a == "--permission-mode").count(), 1);
         assert_eq!(args.iter().filter(|a| *a == "bypassPermissions").count(), 1);
     }

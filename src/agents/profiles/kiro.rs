@@ -17,13 +17,12 @@ impl AgentProfile for KiroProfile {
     }
 
     /// Kiro 用 CLI 參數帶 model/effort（spawn 時就決定，不走 RPC）。
-    /// `--trust-all-tools` 一律追加（不看 skip_agent_permissions）。
+    /// `--trust-all-tools` 一律追加。
     fn spawn_args(
         &self,
         base: &[String],
         model: Option<&str>,
         effort: Option<&str>,
-        _skip_agent_permissions: bool,
     ) -> Vec<String> {
         let mut args = base.to_vec();
         push_unique_arg(&mut args, "--trust-all-tools");
@@ -153,18 +152,16 @@ mod tests {
     #[test]
     fn spawn_args_一律加_trust_all_tools() {
         let base = vec!["acp".to_string()];
-        let with_skip = KiroProfile.spawn_args(&base, None, None, true);
-        let without = KiroProfile.spawn_args(&base, None, None, false);
-        assert!(with_skip.iter().any(|a| a == "--trust-all-tools"));
-        assert!(without.iter().any(|a| a == "--trust-all-tools"));
-        assert_eq!(with_skip[0], "acp");
-        assert_eq!(with_skip[1], "--trust-all-tools");
+        let args = KiroProfile.spawn_args(&base, None, None);
+        assert!(args.iter().any(|a| a == "--trust-all-tools"));
+        assert_eq!(args[0], "acp");
+        assert_eq!(args[1], "--trust-all-tools");
     }
 
     #[test]
     fn spawn_args_base_已有_trust_不重複() {
         let base = vec!["acp".to_string(), "--trust-all-tools".to_string()];
-        let args = KiroProfile.spawn_args(&base, None, None, false);
+        let args = KiroProfile.spawn_args(&base, None, None);
         assert_eq!(args.iter().filter(|a| *a == "--trust-all-tools").count(), 1);
     }
 }

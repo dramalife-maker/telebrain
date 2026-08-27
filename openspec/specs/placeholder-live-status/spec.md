@@ -98,7 +98,7 @@ code:
 ---
 ### Requirement: Status edits are throttled
 
-The system SHALL NOT apply status `edit` calls for the live-status placeholder more often than once per 2 seconds. The system SHALL NOT send an `edit` when the rendered status text (including any required bypass prefix) is unchanged from the last successfully applied or last attempted identical text. A failed status `edit` SHALL be logged and SHALL NOT abort the in-flight `prompt()`.
+The system SHALL NOT apply status `edit` calls for the live-status placeholder more often than once per 2 seconds. The system SHALL NOT send an `edit` when the rendered status text is unchanged from the last successfully applied or last attempted identical text. A failed status `edit` SHALL be logged and SHALL NOT abort the in-flight `prompt()`.
 
 #### Scenario: Rapid events do not flood edits
 
@@ -116,14 +116,29 @@ The system SHALL NOT apply status `edit` calls for the live-status placeholder m
 - **THEN** the turn continues waiting on `prompt()` and later may still apply a final reply edit
 
 <!-- @trace
-source: placeholder-live-status
-updated: 2026-08-26
+source: remove-permission-bypass-toggle
+updated: 2026-08-27
 code:
-  - src/lib.rs
-  - examples/acp_smoke.rs
   - src/brain.rs
-  - src/sessions.rs
-  - src/agents/base.rs
+  - src/agents/profiles/claude_code.rs
+  - src/agents/profile.rs
+  - src/settings/page.html
+  - src/db/settings.rs
+  - README.md
+  - src/agents/profiles/cursor.rs
   - src/placeholder_status.rs
   - src/agents/acp.rs
+  - src/scheduler.rs
+  - src/settings/tests.rs
+  - src/config.rs
+  - src/commands.rs
+  - examples/acp_smoke.rs
+  - config.example.yaml
+  - src/agents/base.rs
+  - src/agents/profiles/kiro.rs
+  - src/agents/profiles/codex.rs
+  - src/db/store.rs
+  - src/permissions.rs
+  - src/main.rs
+  - src/db/schema.sql
 -->

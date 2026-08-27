@@ -133,7 +133,6 @@ impl AcpBackend {
             &self.args,
             opts.model.as_deref(),
             opts.effort.as_deref(),
-            opts.skip_agent_permissions,
         );
         let mut full_command = vec![resolve_command(&self.command)];
         full_command.extend(spawn_args);

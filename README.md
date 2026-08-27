@@ -174,7 +174,7 @@ agents:
     enabled: true
 ```
 
-完整欄位（含 `thread_ids`、`home_thread_id`、`permissions.bypass_default` 等可選項）
+完整欄位（含 `thread_ids`、`home_thread_id` 等可選項）
 見 [`config.example.yaml`](config.example.yaml)——那份檔案只用於上述一次性匯入。
 `home_thread_id` 僅在 `group_id` 那個 chat 沒有可用的 None／General 主場時才需要設；
 改設定不會遷移舊的 `(group_id, None)` session 列。
@@ -366,31 +366,15 @@ telebrain **重啟後** session 登記表清空，下則訊息會開新 session�
 | | 讀 | 改檔 | 跑指令 |
 |---|---|---|---|
 | 沒註冊的路徑 | 拒絕 | 拒絕 | 拒絕 |
-| `writable: false` | 允許 | 拒絕 | 問你 |
+| `writable: false` | 允許 | 拒絕 | 允許（聊天）／拒絕（排程） |
 | `writable: true` | 允許 | 允許 | 允許 |
 
-**排程觸發時所有「問你」都直接變成拒絕**（沒有人在線上回答），失敗則直接通知
+**排程觸發時**，唯讀專案的跑指令與改檔一律拒絕（沒有人在線上確認），失敗則直接通知
 該排程綁定的聊天／topic，不會只靜默留在資料庫。有風險的事要當場派工，不要交給排程。
 
-### 全域 bypass（跳過所有「問你」）
-
-`/bypass on` 開啟後，上表所有「問你」的格子一律自動變成「允許」，不會再跳出確認訊息。
-`/bypass off` 關掉。這個旗標只存在記憶體裡，**process 重開就消失**，回到
-設定頁「系統」分類裡的 `permissions.bypass_default`（預設 `false`；存在 SQLite，
-不必手改任何檔案）。
-
-開啟 bypass 後，下次開／resume 的 agent session 會帶上該 profile 的 CLI
-跳過授權旗標（例如 Cursor `--force`、Claude `--permission-mode bypassPermissions`）。
-關掉 bypass 後若要拿掉已開 session 上的 agent 端旗標，請 `/reset`（或等 TTL 換新）。
-
-⚠️ 開著的時候，大腦可以在你完全沒看過的情況下做原本要問你才能做的事。用
-`/bypass on` 前想清楚。
-
 大腦本身平常只能呼叫白名單裡的幾個 MCP 工具（`mytodo_add`、`project_propose`、
-`send_message` 等），不讀檔、不改檔、不跑指令，硬試會被拒絕。
-
-若在設定頁把 `permissions.bypass_default` 設成 `true`，telebrain 開機時 bypass
-就是 on 的狀態，且會在日誌與開場訊息強制印出警告。
+`send_message` 等），不讀檔、不改檔、不跑指令，硬試會被拒絕。開啟 session 時各
+agent profile 會一律帶上各自的 CLI 跳過授權旗標。
 
 ## 開發
 
