@@ -351,7 +351,7 @@ pub struct Config {
 
 impl Config {
     /// First-run 表單用的可填範本；不呼叫 `validate`（允許空 token、空 allowed）。
-    /// MCP token 為 hyphen-less uuid；每次呼叫新產一組。
+    /// `mcp.token` 固定空字串；實際產生點在首次存檔流程。
     pub fn first_run_template() -> Config {
         let mut agents = HashMap::new();
         agents.insert(
@@ -378,7 +378,7 @@ impl Config {
             mcp: McpConfig {
                 host: default_mcp_host(),
                 port: default_mcp_port(),
-                token: uuid::Uuid::new_v4().simple().to_string(),
+                token: String::new(),
             },
             brain: BrainConfig {
                 agent: default_brain_agent(),
@@ -422,11 +422,13 @@ impl Config {
     }
 
     /// 回傳 secret 遮罩後的副本，供設定 API 回傳（不回傳明文 token）。
+    /// `mcp.token` 一律遮罩；`chat.token` 僅非空時遮罩。
     pub fn masked(&self) -> Config {
         let mut config = self.clone();
         if !config.chat.token.is_empty() {
             config.chat.token = SECRET_MASK.to_string();
         }
+        config.mcp.token = SECRET_MASK.to_string();
         config
     }
 
@@ -434,6 +436,9 @@ impl Config {
     pub fn keep_masked_secrets(&mut self, original: &Config) {
         if self.chat.token == SECRET_MASK {
             self.chat.token = original.chat.token.clone();
+        }
+        if self.mcp.token == SECRET_MASK {
+            self.mcp.token = original.mcp.token.clone();
         }
     }
 
@@ -694,6 +699,17 @@ agents:
     }
 
     #[test]
+    fn masked_mcp_token_非空與空一律遮罩() {
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        assert!(!config.mcp.token.is_empty());
+        assert_eq!(config.masked().mcp.token, SECRET_MASK);
+
+        config.mcp.token = String::new();
+        assert_eq!(config.masked().mcp.token, SECRET_MASK);
+        assert_eq!(config.mcp.token, "", "原設定不應被修改");
+    }
+
+    #[test]
     fn keep_masked_secrets_收到遮罩時保留原值() {
         let original = parse_and_validate(MINIMAL_VALID).unwrap();
         let mut edited = original.masked();
@@ -708,6 +724,16 @@ agents:
             edited.chat.token, "new-token",
             "明確改過的 token 不應被原值覆蓋"
         );
+    }
+
+    #[test]
+    fn keep_masked_secrets_mcp_token_遮罩時還原原值() {
+        let original = parse_and_validate(MINIMAL_VALID).unwrap();
+        let expected = original.mcp.token.clone();
+        let mut edited = original.clone();
+        edited.mcp.token = SECRET_MASK.to_string();
+        edited.keep_masked_secrets(&original);
+        assert_eq!(edited.mcp.token, expected);
     }
 
     #[test]
@@ -765,7 +791,7 @@ agents:
     }
 
     #[test]
-    fn first_run_template_產出空token與產生的mcp_token() {
+    fn first_run_template_產出空token與空mcp_token() {
         let config = Config::first_run_template();
         assert_eq!(config.chat.token, "");
         assert!(config.chat.allowed.is_empty());
@@ -773,16 +799,7 @@ agents:
         assert_eq!(config.chat.group_id, 0);
         assert_eq!(config.mcp.host, "127.0.0.1");
         assert_eq!(config.mcp.port, 8765);
-        assert!(
-            config.mcp.token.len() >= 8,
-            "MCP token 應為非空產生值，實際：{:?}",
-            config.mcp.token
-        );
-        assert!(
-            !config.mcp.token.contains('-'),
-            "MCP token 應為 hyphen-less uuid，實際：{}",
-            config.mcp.token
-        );
+        assert_eq!(config.mcp.token, "");
         assert_eq!(config.brain.agent, "claude-code");
         assert_eq!(config.brain.session_reset_after_hours, 6);
         let agent = config
@@ -792,16 +809,14 @@ agents:
         assert!(agent.enabled);
         assert_eq!(agent.command, "claude-agent-acp");
 
-        let again = Config::first_run_template();
-        assert_ne!(
-            config.mcp.token, again.mcp.token,
-            "每次呼叫應新產一組 MCP token"
-        );
-
         let errors = config.validate_for_save(None);
         assert!(
             errors.iter().any(|e| e.field == "chat.token"),
             "範本不得當成已可跑的完整設定，實際：{errors:?}"
+        );
+        assert!(
+            errors.iter().any(|e| e.field == "mcp.token"),
+            "範本 mcp.token 為空，應在 validate_for_save 回報，實際：{errors:?}"
         );
     }
 

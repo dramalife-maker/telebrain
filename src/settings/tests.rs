@@ -224,6 +224,18 @@ fn page_html_含五分類且不含禁用文案() {
         "設定頁不得含 bypass 文案"
     );
     assert!(
+        !PAGE_HTML.contains(">MCP token<") && !PAGE_HTML.contains("label for=\"f-mcp.token\""),
+        "設定頁不得顯示 MCP token 標籤"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"f-mcp.token\" type=\"hidden\""),
+        "MCP token 應以隱藏欄位承接遮罩值"
+    );
+    assert!(
+        !PAGE_HTML.contains("id=\"f-mcp.token\" type=\"text\""),
+        "MCP token 不得為可見文字輸入框"
+    );
+    assert!(
         PAGE_HTML.contains("showSection('chat')"),
         "載入後應顯示聊天分類"
     );
@@ -669,7 +681,9 @@ async fn get_config_遮罩token不回傳明文() {
         "讀得到設定時 notice 應為 null，實際：{body}"
     );
     assert_eq!(json["config"]["chat"]["token"], SECRET_MASK);
+    assert_eq!(json["config"]["mcp"]["token"], SECRET_MASK);
     assert!(!body.contains("bot-token"), "回應不得含明文 token：{body}");
+    assert!(!body.contains("mcp-token"), "回應不得含明文 mcp.token：{body}");
     assert!(!body.contains("database"), "回應不得含 database 欄位：{body}");
     assert!(
         json["config"].get("permissions").is_none(),
@@ -690,13 +704,7 @@ async fn get_config_無設定列時回傳範本() {
     assert_no_forbidden_copy(notice);
     assert_eq!(json["config"]["chat"]["token"], "");
     assert_eq!(json["config"]["mcp"]["port"], 8765);
-    let mcp_token = json["config"]["mcp"]["token"]
-        .as_str()
-        .expect("mcp.token 應為字串");
-    assert!(
-        mcp_token.len() >= 8,
-        "mcp.token 應為非空產生值，實際：{mcp_token}"
-    );
+    assert_eq!(json["config"]["mcp"]["token"], SECRET_MASK);
     assert!(
         json["config"]["agents"].get("claude-code").is_some(),
         "範本應含 claude-code agent，實際：{body}"
@@ -718,6 +726,7 @@ async fn get_config_設定損壞時回傳範本() {
     assert!(!notice.is_empty(), "實際：{body}");
     assert_no_forbidden_copy(notice);
     assert_eq!(json["config"]["chat"]["token"], "");
+    assert_eq!(json["config"]["mcp"]["token"], SECRET_MASK);
 }
 
 /// 指定一個當下空閒的 mcp port，避免與本機正在跑的服務撞 port。
@@ -781,6 +790,140 @@ async fn put_config_無設定列時首次儲存建立設定() {
     assert_eq!(reloaded.chat.admin_id, 1);
     assert_eq!(reloaded.chat.group_id, -100);
     assert!(reloaded.chat.allowed.contains_key(&-100));
+}
+
+#[tokio::test]
+async fn put_config_首次存檔_mcp_token_遮罩時自動產生() {
+    let state = empty_state().await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
+    let mut body = valid_put_body();
+    body["mcp"]["token"] = serde_json::json!(SECRET_MASK);
+
+    let (status, resp) = call(router, json_req("PUT", "/settings/api/config", body)).await;
+    assert_eq!(status, StatusCode::OK, "實際：{resp}");
+    let json: serde_json::Value = serde_json::from_str(&resp).unwrap();
+    assert_eq!(json["ok"], true);
+
+    let crate::db::settings::LoadOutcome::Loaded(reloaded) =
+        crate::db::settings::load(&pool).await.unwrap()
+    else {
+        panic!("PUT 成功後應可載入設定");
+    };
+    assert!(
+        !reloaded.mcp.token.is_empty(),
+        "首次存檔應產生非空 mcp.token"
+    );
+    assert!(
+        !reloaded.mcp.token.contains('-'),
+        "產生的 mcp.token 應為 hyphen-less，實際：{}",
+        reloaded.mcp.token
+    );
+    assert_ne!(reloaded.mcp.token, SECRET_MASK);
+}
+
+#[tokio::test]
+async fn put_config_有既有列時_mcp_token_一律保留原值() {
+    let config = minimal_with_free_port();
+    let original_mcp = config.mcp.token.clone();
+    let state = seeded_state(&config).await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
+
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["mcp"]["token"] = serde_json::json!("attacker-forged-token");
+    submitted["brain"]["model"] = serde_json::json!("haiku");
+
+    let (status, resp) = call(router, json_req("PUT", "/settings/api/config", submitted)).await;
+    assert_eq!(status, StatusCode::OK, "實際：{resp}");
+
+    let crate::db::settings::LoadOutcome::Loaded(reloaded) =
+        crate::db::settings::load(&pool).await.unwrap()
+    else {
+        panic!("PUT 成功後應可載入設定");
+    };
+    assert_eq!(
+        reloaded.mcp.token, original_mcp,
+        "有既有列時 mcp.token 不得被請求值覆寫"
+    );
+    assert_eq!(reloaded.brain.model.as_deref(), Some("haiku"));
+}
+
+/// 首次存檔產生的 mcp.token 可被 MCP server 的 Bearer 驗證接受。
+#[tokio::test]
+async fn 首次存檔產生的_mcp_token_可通過_bearer_驗證() {
+    use crate::db::store::Store;
+    use crate::db::userdata::UserDataStore;
+    use crate::mcp::relay::ReplyRelay;
+    use crate::mcp::server::build_router;
+    use crate::mcp::tools::Tools;
+    use axum::http::header;
+
+    let state = empty_state().await;
+    let pool = state.settings_pool.clone();
+    let settings_router = router(state);
+    let mut body = valid_put_body();
+    body["mcp"]["token"] = serde_json::json!(SECRET_MASK);
+
+    let (status, resp) = call(
+        settings_router,
+        json_req("PUT", "/settings/api/config", body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{resp}");
+
+    let crate::db::settings::LoadOutcome::Loaded(reloaded) =
+        crate::db::settings::load(&pool).await.unwrap()
+    else {
+        panic!("PUT 成功後應可載入設定");
+    };
+    let token = reloaded.mcp.token.clone();
+    assert!(!token.is_empty() && token != SECRET_MASK);
+
+    let dir = temp_dir();
+    let store = Store::connect(dir.join("mcp.db")).await.unwrap();
+    let relay = Arc::new(ReplyRelay::new());
+    let tools = Tools::new(
+        Arc::new(UserDataStore::new(store.pool().clone())),
+        vec![],
+        "Asia/Taipei".into(),
+        relay.clone(),
+        None,
+        -100,
+        None,
+        None,
+    );
+    let mcp = build_router(tools, relay, &token);
+    let ok = mcp
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/internal/reply-relay?chat_id=1")
+                .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_ne!(
+        ok.status(),
+        StatusCode::UNAUTHORIZED,
+        "產生的 token 應通過 MCP Bearer 驗證，實際：{}",
+        ok.status()
+    );
+
+    let denied = mcp
+        .oneshot(
+            Request::builder()
+                .uri("/internal/reply-relay?chat_id=1")
+                .header(header::AUTHORIZATION, "Bearer wrong")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]

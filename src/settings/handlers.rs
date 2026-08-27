@@ -164,8 +164,8 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
             }))
         }
         Ok(LoadOutcome::Empty) => {
-            let config_json =
-                serde_json::to_value(&Config::first_run_template()).expect("範本可序列化為 JSON");
+            let config_json = serde_json::to_value(&Config::first_run_template().masked())
+                .expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
                 "source": "template",
@@ -175,8 +175,8 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
         }
         Ok(LoadOutcome::Invalid(msg)) => {
             tracing::warn!(error = %msg, "設定讀取失敗，回傳 first-run 範本");
-            let config_json =
-                serde_json::to_value(&Config::first_run_template()).expect("範本可序列化為 JSON");
+            let config_json = serde_json::to_value(&Config::first_run_template().masked())
+                .expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
                 "source": "template",
@@ -186,8 +186,8 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
         }
         Err(err) => {
             tracing::error!(%err, "讀取設定資料庫失敗，回傳 first-run 範本");
-            let config_json =
-                serde_json::to_value(&Config::first_run_template()).expect("範本可序列化為 JSON");
+            let config_json = serde_json::to_value(&Config::first_run_template().masked())
+                .expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
                 "source": "template",
@@ -215,7 +215,11 @@ async fn put_config(
         }
     };
     match crate::db::settings::load(&state.settings_pool).await {
-        Ok(LoadOutcome::Loaded(original)) => config.keep_masked_secrets(&original),
+        Ok(LoadOutcome::Loaded(original)) => {
+            config.keep_masked_secrets(&original);
+            // mcp.token 不由設定頁管理：有既有列時一律沿用原值。
+            config.mcp.token = original.mcp.token.clone();
+        }
         Ok(_) if config.chat.token == SECRET_MASK => {
             return (
                 StatusCode::BAD_REQUEST,
@@ -223,7 +227,11 @@ async fn put_config(
             )
                 .into_response();
         }
-        Ok(_) => {}
+        Ok(_) => {
+            if config.mcp.token == SECRET_MASK {
+                config.mcp.token = uuid::Uuid::new_v4().simple().to_string();
+            }
+        }
         Err(_) if config.chat.token == SECRET_MASK => {
             return (
                 StatusCode::BAD_REQUEST,
@@ -231,7 +239,11 @@ async fn put_config(
             )
                 .into_response();
         }
-        Err(_) => {}
+        Err(_) => {
+            if config.mcp.token == SECRET_MASK {
+                config.mcp.token = uuid::Uuid::new_v4().simple().to_string();
+            }
+        }
     }
     let bound = state.bound_by_us.as_ref().map(|(h, p)| (h.as_str(), *p));
     match crate::db::settings::save(&state.settings_pool, &config, bound).await {
