@@ -73,7 +73,7 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
 
 async fn fetch_chat_allowed(pool: &SqlitePool) -> sqlx::Result<HashMap<i64, ChatAccess>> {
     let rows = sqlx::query(
-        "SELECT chat_id, user_ids_json, require_mention, thread_ids_json FROM chat_allowed",
+        "SELECT chat_id, user_ids_json, require_mention, thread_ids_json, label FROM chat_allowed",
     )
     .fetch_all(pool)
     .await?;
@@ -86,12 +86,21 @@ async fn fetch_chat_allowed(pool: &SqlitePool) -> sqlx::Result<HashMap<i64, Chat
         let thread_ids: Option<Vec<Option<i64>>> = thread_ids_json
             .as_deref()
             .and_then(|s| serde_json::from_str(s).ok());
+        let label: Option<String> = row.get::<Option<String>, _>("label").and_then(|s| {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                Some(trimmed.to_string())
+            }
+        });
         allowed.insert(
             chat_id,
             ChatAccess {
                 user_ids,
                 require_mention: row.get::<i64, _>("require_mention") != 0,
                 thread_ids,
+                label,
             },
         );
     }
@@ -269,14 +278,20 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
             .thread_ids
             .as_ref()
             .map(|ids| serde_json::to_string(ids).unwrap_or_default());
+        let label = access
+            .label
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         sqlx::query(
-            "INSERT INTO chat_allowed (chat_id, user_ids_json, require_mention, thread_ids_json) \
-             VALUES (?, ?, ?, ?)",
+            "INSERT INTO chat_allowed (chat_id, user_ids_json, require_mention, thread_ids_json, label) \
+             VALUES (?, ?, ?, ?, ?)",
         )
         .bind(chat_id)
         .bind(user_ids_json)
         .bind(i64::from(access.require_mention))
         .bind(thread_ids_json)
+        .bind(label)
         .execute(&mut *tx)
         .await?;
     }
@@ -633,5 +648,36 @@ mod tests {
             LoadOutcome::Empty => {}
             _ => panic!("驗證失敗不得寫入任何列"),
         }
+    }
+
+    #[tokio::test]
+    async fn chat_allowed_label_往返() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.chat.allowed.get_mut(&-100).unwrap().label = Some("工程群".into());
+        save(store.pool(), &config, None).await.unwrap();
+
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(
+            loaded.chat.allowed.get(&-100).unwrap().label.as_deref(),
+            Some("工程群")
+        );
+    }
+
+    #[tokio::test]
+    async fn chat_allowed_無_label_時為_none() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        assert!(config.chat.allowed.get(&-100).unwrap().label.is_none());
+        save(store.pool(), &config, None).await.unwrap();
+
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(loaded.chat.allowed.get(&-100).unwrap().label, None);
     }
 }

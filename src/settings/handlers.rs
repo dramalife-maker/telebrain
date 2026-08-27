@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
@@ -9,6 +10,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sqlx::{Row, SqlitePool};
 
 use super::PAGE_HTML;
 use super::state::SettingsState;
@@ -285,21 +287,56 @@ fn userdata_from(state: &SettingsState) -> Option<UserDataStore> {
         .map(|store| UserDataStore::new(store.pool().clone()))
 }
 
+/// `chat_allowed.label`：空字串／NULL 不進 map。
+async fn chat_labels_by_id(pool: &SqlitePool) -> sqlx::Result<HashMap<i64, String>> {
+    let rows = sqlx::query("SELECT chat_id, label FROM chat_allowed")
+        .fetch_all(pool)
+        .await?;
+    let mut map = HashMap::new();
+    for row in rows {
+        let chat_id: i64 = row.get("chat_id");
+        if let Some(label) = row.get::<Option<String>, _>("label") {
+            let trimmed = label.trim();
+            if !trimmed.is_empty() {
+                map.insert(chat_id, trimmed.to_string());
+            }
+        }
+    }
+    Ok(map)
+}
+
 async fn list_memories(State(state): State<SettingsState>) -> Response {
     let Some(ud) = userdata_from(&state) else {
         return memory_store_unavailable();
+    };
+    let labels = match chat_labels_by_id(&state.settings_pool).await {
+        Ok(m) => m,
+        Err(err) => {
+            tracing::error!(%err, "讀取 chat_allowed label 失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出記憶失敗" })),
+            )
+                .into_response();
+        }
     };
     match ud.list_all_memories().await {
         Ok(rows) => {
             let memories: Vec<Value> = rows
                 .into_iter()
                 .map(|r| {
+                    let chat_label = r.chat_id.as_ref().and_then(|cid| {
+                        cid.parse::<i64>()
+                            .ok()
+                            .and_then(|id| labels.get(&id).cloned())
+                    });
                     json!({
                         "id": r.id,
                         "content": r.content,
                         "chat_id": r.chat_id,
                         "message_thread_id": r.message_thread_id,
                         "is_global": r.is_global,
+                        "chat_label": chat_label,
                     })
                 })
                 .collect();

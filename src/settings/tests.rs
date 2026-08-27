@@ -314,6 +314,30 @@ fn page_html_簡易儲存合成allowed() {
 }
 
 #[test]
+fn page_html_allowed_列含名稱輸入() {
+    assert!(
+        PAGE_HTML.contains("data-f=\"label\""),
+        "允許的 Chat 列應有名稱輸入框"
+    );
+    assert!(
+        PAGE_HTML.contains("access.label"),
+        "應以 access.label 帶入既有名稱"
+    );
+    assert!(
+        PAGE_HTML.contains("if (label) access.label = label"),
+        "空白名稱不得寫入 label 欄位"
+    );
+}
+
+#[test]
+fn page_html_記憶列表優先顯示_chat_label() {
+    assert!(
+        PAGE_HTML.contains("row.chat_label"),
+        "memoryScopeLabel 應讀取 chat_label"
+    );
+}
+
+#[test]
 fn page_html_進階設定帶入三欄並預填allowlist() {
     assert!(
         PAGE_HTML.contains("function openAdvanced"),
@@ -748,6 +772,31 @@ async fn put_config_無設定列時首次儲存建立設定() {
 }
 
 #[tokio::test]
+async fn put_config_allowed_label_有值與留白() {
+    let state = empty_state().await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
+    let mut body = valid_put_body();
+    body["chat"]["allowed"] = serde_json::json!({
+        "-100": { "user_ids": [1], "label": "工程群" },
+        "-200": { "user_ids": [1] }
+    });
+    let (status, resp) = call(router, json_req("PUT", "/settings/api/config", body)).await;
+    assert_eq!(status, StatusCode::OK, "實際：{resp}");
+
+    let crate::db::settings::LoadOutcome::Loaded(reloaded) =
+        crate::db::settings::load(&pool).await.unwrap()
+    else {
+        panic!("PUT 成功後應可載入設定");
+    };
+    assert_eq!(
+        reloaded.chat.allowed.get(&-100).unwrap().label.as_deref(),
+        Some("工程群")
+    );
+    assert_eq!(reloaded.chat.allowed.get(&-200).unwrap().label, None);
+}
+
+#[tokio::test]
 async fn put_config_kiro_profile無command寫出預設且可多名() {
     use crate::config::AgentProfileName;
     let state = empty_state().await;
@@ -974,6 +1023,44 @@ async fn memories_無store回503() {
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn memories_list_附加_chat_label() {
+    let mut config = minimal_with_free_port();
+    config.chat.allowed.get_mut(&-100).unwrap().label = Some("工程群".into());
+    config.chat.allowed.insert(
+        -300,
+        crate::config::ChatAccess {
+            user_ids: vec![1],
+            require_mention: false,
+            thread_ids: None,
+            label: None,
+        },
+    );
+    let state = seeded_state_with_store(&config).await;
+    let ud = crate::db::userdata::UserDataStore::new(state.settings_pool.clone());
+    ud.add_memory("全域", None, None).await.unwrap();
+    ud.add_memory("有標籤", Some("-100"), None).await.unwrap();
+    ud.add_memory("無對應", Some("-200"), None).await.unwrap();
+    let router = router(state);
+
+    let (status, body) = call(router, get("/api/memories")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let list = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+    let memories = list["memories"].as_array().unwrap();
+    assert_eq!(memories.len(), 3);
+
+    let by_content = |c: &str| {
+        memories
+            .iter()
+            .find(|m| m["content"] == c)
+            .unwrap_or_else(|| panic!("找不到 {c}"))
+            .clone()
+    };
+    assert!(by_content("全域")["chat_label"].is_null());
+    assert_eq!(by_content("有標籤")["chat_label"], "工程群");
+    assert!(by_content("無對應")["chat_label"].is_null());
 }
 
 #[tokio::test]

@@ -142,7 +142,8 @@ CREATE TABLE IF NOT EXISTS chat_allowed (
     chat_id         INTEGER PRIMARY KEY,
     user_ids_json   TEXT    NOT NULL,
     require_mention INTEGER NOT NULL DEFAULT 0,
-    thread_ids_json TEXT
+    thread_ids_json TEXT,
+    label           TEXT
 );
 
 -- 可派工的 agent；args_json 為 NULL 代表用 profile 預設 args，

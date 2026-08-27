@@ -600,6 +600,7 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
         "INTEGER NOT NULL DEFAULT 1",
     )
     .await?;
+    ensure_column(pool, "chat_allowed", "label", "TEXT").await?;
     Ok(())
 }
 
@@ -1215,6 +1216,21 @@ mod tests {
                 .iter()
                 .all(|row| { let name: String = row.get("name"); name != "db_path" && name != "database" }),
             "app_settings 不得有資料庫路徑欄位"
+        );
+    }
+
+    #[tokio::test]
+    async fn 空庫_chat_allowed_有_label_欄位() {
+        let store = temp_store().await;
+        let columns = sqlx::query("PRAGMA table_info(chat_allowed)")
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
+        assert!(
+            columns
+                .iter()
+                .any(|row| row.get::<String, _>("name") == "label"),
+            "chat_allowed 應有可選 label 欄位"
         );
     }
 }

@@ -11,6 +11,7 @@ chat:
   # 允許互動的 chat：key 為 chat_id，含白名單 user_ids、require_mention、可選 thread_ids。
   allowed:
     -1001234567890:            # 自己的個人群組
+      # label: 顯示用名稱（可選）
       user_ids: [123456789]
       require_mention: false
     -1009876543210:            # 跟別人共用的群組

@@ -47,6 +47,9 @@ pub struct ChatAccess {
     pub require_mention: bool,
     #[serde(default)]
     pub thread_ids: Option<Vec<Option<i64>>>,
+    /// 顯示用名稱；不參與白名單比對。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
 }
 
 impl ChatAccess {

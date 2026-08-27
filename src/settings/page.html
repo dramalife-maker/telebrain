@@ -526,8 +526,13 @@ function showTool(name) {
 
 function memoryScopeLabel(row) {
   if (row.is_global) return '全域';
-  const chat = row.chat_id || '';
+  const label = (row.chat_label && String(row.chat_label).trim()) || '';
+  const chat = label || (row.chat_id || '');
   const thread = row.message_thread_id;
+  if (label) {
+    if (thread == null || thread === '') return label + ' / General';
+    return label + ' / thread ' + thread;
+  }
   if (thread == null || thread === '') return 'chat ' + chat + ' / General';
   return 'chat ' + chat + ' / thread ' + thread;
 }
@@ -1127,10 +1132,12 @@ function addAllowedRow(chatId, access) {
   row.innerHTML =
     '<div class="item-head"><button type="button" class="secondary small remove-row">刪除</button></div>' +
     '<div class="row"><label>Chat ID</label><input data-f="chat-id" type="text"></div>' +
+    '<div class="row"><label>名稱</label><input data-f="label" type="text"></div>' +
     '<div class="row"><label>使用者 ID</label><input data-f="user-ids" type="text"></div>' +
     '<div class="row"><label>需要 mention</label><input data-f="mention" type="checkbox"></div>' +
     '<div class="row"><label>話題 ID（可選）</label><input data-f="threads" type="text"></div>';
   row.querySelector('[data-f=chat-id]').value = chatId == null ? '' : String(chatId);
+  row.querySelector('[data-f=label]').value = access.label || '';
   row.querySelector('[data-f=user-ids]').value = (access.user_ids || []).join(', ');
   row.querySelector('[data-f=mention]').checked = !!access.require_mention;
   row.querySelector('[data-f=threads]').value = formatThreadList(access.thread_ids);
@@ -1197,6 +1204,8 @@ function collectAllowed() {
       user_ids: parseIdList(userIdsText),
       require_mention: row.querySelector('[data-f=mention]').checked,
     };
+    const label = row.querySelector('[data-f=label]').value.trim();
+    if (label) access.label = label;
     const threads = parseThreadList(row.querySelector('[data-f=threads]').value);
     if (threads) access.thread_ids = threads;
     allowed[chatId] = access;
