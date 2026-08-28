@@ -80,12 +80,21 @@ telebrain。`cargo run` 只重編改過的檔案，比 release 快很多。位�
 資料庫路徑（省略時前景模式用 cwd 相對的 `telebrain.db`）；設定本身存在這顆
 資料庫裡，見下方「設定」一節。
 
+Windows 上沒帶 flag 時預設是 tray 模式（GUI、脫離 console）。開發／除錯請加
+`--console`：
+
+```bash
+cargo run -- --console telebrain.db
+```
+
+`--console` 與 `telebrain.db` 順序可互換。
+
 要看細節日誌就加 `RUST_LOG`（`tracing-subscriber` 的 `EnvFilter` 語法）：
 
 ```bash
-RUST_LOG=debug cargo run -- telebrain.db
+RUST_LOG=debug cargo run -- --console telebrain.db
 # 只想看 telebrain 自己的 log、把第三方 crate 的雜訊關掉：
-RUST_LOG=telebrain=debug cargo run -- telebrain.db
+RUST_LOG=telebrain=debug cargo run -- --console telebrain.db
 ```
 
 只想快速確認型別／編譯沒改壞、不用真的啟動連 Telegram，`cargo check` 比
@@ -94,6 +103,31 @@ RUST_LOG=telebrain=debug cargo run -- telebrain.db
 ```bash
 cargo check
 ```
+
+### 用 PM2 管開發服務（Windows）
+
+repo 內有 [`ecosystem.config.cjs`](ecosystem.config.cjs)，透過
+[`scripts/pm2-dev.cmd`](scripts/pm2-dev.cmd) 跑 `cargo run -- --console telebrain.db`。
+需先全域安裝 PM2（`npm i -g pm2`）。
+
+```bash
+pm2 start ecosystem.config.cjs    # 啟動 telebrain-dev
+pm2 restart telebrain-dev         # 改碼後重載（會觸發 cargo 重編）
+pm2 stop telebrain-dev
+pm2 delete telebrain-dev
+```
+
+Windows 上 **不要** 在 PM2 裡直接 `script: 'cargo'`（rustup shim 會失敗）；現有
+設定已用 `cmd.exe` 包一層。`pm2 logs` 通常抓不到 `cargo run` 子行程的 stdout——
+看 repo 內 `logs/telebrain.log.YYYY-MM-DD`（`ecosystem.config.cjs` 設了
+`TELEBRAIN_LOG_DIR`）：
+
+```powershell
+Get-Content -Wait logs\telebrain.log.2026-08-28
+```
+
+同一台機器只跑一個 telebrain（不要和 psmux session、手動 `cargo run` 並行）。
+`pm2 stop`／`delete` 後用 `Get-Process telebrain,cargo` 確認沒有孤兒行程。
 
 ## Telegram 這邊要做的事
 

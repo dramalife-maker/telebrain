@@ -988,8 +988,13 @@ async fn supervise(
 
 /// 前景 console 模式：stdout log、Ctrl+C 收工、`telebrain.db` 相對於 cwd 的
 /// 預設路徑。設定異常或 port 衝突時進設定模式（URL 見 log）。
+/// `TELEBRAIN_LOG_DIR` 若已設定，同時寫入該目錄下的每日輪替檔（供 PM2 等
+/// 無法轉發子行程 stdout 的監護程序讀取）。
 fn run_foreground(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
-    let _log_guard = init_tracing(None);
+    let log_dir = std::env::var("TELEBRAIN_LOG_DIR")
+        .ok()
+        .map(PathBuf::from);
+    let _log_guard = init_tracing(log_dir.as_deref());
     let db_path = cli.db_path.unwrap_or_else(|| PathBuf::from("telebrain.db"));
 
     let runtime = tokio::runtime::Runtime::new()?;
