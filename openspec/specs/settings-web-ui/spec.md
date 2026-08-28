@@ -246,7 +246,7 @@ code:
 ---
 ### Requirement: Apply and restart runtime in-process
 
-The settings API SHALL provide an apply endpoint that reloads the saved config and rebuilds the full runtime inside the same process: the existing shutdown sequence runs first, then the app is rebuilt with the new config. If the rebuild fails, the process SHALL stay alive in setup mode and report the error summary to the settings page. Configuration edited externally while running SHALL NOT take effect until the next apply.
+The settings API SHALL provide an apply endpoint that reloads the saved config and rebuilds the full runtime inside the same process: the existing shutdown sequence runs first, then the app is rebuilt with the new config. If the rebuild fails, the process SHALL stay alive in setup mode and report the error summary to the settings page. Configuration edited externally while running SHALL NOT take effect for non-agent settings until the next apply. Changes to the SQLite `agents` table SHALL take effect on the next ACP session open or force-rebuild for the affected agent name without requiring apply-and-restart, as specified by `agent-config-at-session`.
 
 #### Scenario: Apply from setup mode
 
@@ -260,55 +260,31 @@ The settings API SHALL provide an apply endpoint that reloads the saved config a
 - **WHEN** apply is requested but the runtime fails to start with the saved config
 - **THEN** the process remains alive in setup mode and the settings page displays the failure summary
 
-#### Scenario: External edits ignored until apply
+#### Scenario: External non-agent edits ignored until apply
 
 - **GIVEN** the application is running normally
-- **WHEN** the config file is edited externally without an apply request
-- **THEN** runtime behavior continues with the previously applied config
+- **WHEN** non-agent configuration (for example MCP port or chat allowlist) is edited externally without an apply request
+- **THEN** runtime behavior for those settings continues with the previously applied config
+
+#### Scenario: External agents table edit applies on next session open
+
+- **GIVEN** the application is running normally
+- **WHEN** an `agents` table row is updated externally without an apply request
+- **AND** the system later opens or force-rebuilds an ACP session for that agent name
+- **THEN** that session uses the updated row without an apply-and-restart
+
 
 <!-- @trace
-source: add-settings-web-ui
-updated: 2026-08-12
+source: agent-config-at-session
+updated: 2026-08-27
 code:
-  - src/schedules.rs
-  - src/agents/profile.rs
-  - examples/mcp_smoke.rs
-  - src/lib.rs
-  - src/permissions.rs
-  - src/agents/profiles/kiro.rs
-  - src/commands.rs
-  - src/mcp/relay.rs
-  - src/tray/mod.rs
-  - Cargo.toml
   - src/scheduler.rs
-  - installer/telebrain.iss
-  - src/agents/acp.rs
-  - src/agents/profiles/codex.rs
-  - assets/icon.ico
-  - build.rs
+  - src/agents/mod.rs
+  - src/db/settings.rs
   - src/main.rs
+  - src/agents/resolve.rs
   - src/brain.rs
   - src/mcp/tools.rs
-  - src/settings/handlers.rs
-  - scripts/package.ps1
-  - src/settings/mod.rs
-  - src/settings/state.rs
-  - src/agents/base.rs
-  - src/sessions.rs
-  - README.md
-  - src/db/userdata.rs
-  - src/projects.rs
-  - src/settings/tests.rs
-  - src/tray/autostart.rs
-  - src/cli.rs
-  - assets/new.png
-  - src/tray/mutex.rs
-  - src/db/store.rs
-  - src/settings/page.html
-  - src/mcp/server.rs
-  - src/chat/telegram.rs
-  - src/config.rs
-  - src/agents/profiles/mod.rs
 -->
 
 ---

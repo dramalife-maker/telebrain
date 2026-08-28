@@ -19,8 +19,10 @@ use crate::agents::base::{
     AgentBackend, AgentEvent, AgentSession, EventSink, McpServerRef, OpenSessionOptions,
     PermissionAsk, PermissionGate, SessionMode,
 };
+use crate::agents::resolve::{ResolveAgentError, backend_from_config};
 use crate::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use crate::config::{AgentConfig, BrainConfig};
+use crate::db::settings::{LoadAgentError, load_enabled_agent};
 use crate::db::store::{Project, SessionRecord, Store};
 use crate::permissions::{Action, Context, Decision, Trigger, decide};
 use crate::mcp::relay::{FILES_ONLY_REPLY, RelayedFile};
@@ -55,6 +57,19 @@ pub(crate) fn action_for_kind(kind: &str) -> Action {
     }
 }
 
+/// 由 DB 讀到的 `AgentConfig` 組出本輪 session 用的 backend。
+///
+/// 正式環境用 [`default_acp_session_backend_builder`]；測試可注入
+/// RecordingBackend，仍讓 model／effort 走 DB 列。
+pub type SessionBackendBuilder = Arc<
+    dyn Fn(&AgentConfig) -> Result<Arc<dyn AgentBackend>, ResolveAgentError> + Send + Sync,
+>;
+
+/// 正式環境：依 agent 列組 `AcpBackend`。
+pub fn default_acp_session_backend_builder() -> SessionBackendBuilder {
+    Arc::new(|cfg: &AgentConfig| backend_from_config(cfg))
+}
+
 pub struct Brain {
     backend: Arc<dyn AgentBackend>,
     chat: Arc<dyn ChatAdapter>,
@@ -74,6 +89,7 @@ pub struct Brain {
     registry: Arc<SessionRegistry>,
     agent_name: String,
     backends: HashMap<String, Arc<dyn AgentBackend>>,
+    session_backend_builder: SessionBackendBuilder,
 }
 
 pub struct BrainOptions {
@@ -89,6 +105,7 @@ pub struct BrainOptions {
     pub registry: Arc<SessionRegistry>,
     pub agent_name: String,
     pub backends: HashMap<String, Arc<dyn AgentBackend>>,
+    pub session_backend_builder: SessionBackendBuilder,
 }
 
 impl Brain {
@@ -127,6 +144,7 @@ impl Brain {
             registry: opts.registry,
             agent_name: opts.agent_name,
             backends,
+            session_backend_builder: opts.session_backend_builder,
         }
     }
 
@@ -487,8 +505,13 @@ impl Brain {
         thread_id: Option<&str>,
         agent_name: &str,
     ) -> String {
-        if !self.backends.contains_key(agent_name) {
-            return format!("找不到 agent {agent_name:?}。");
+        if let Err(err) = load_enabled_agent(self.store.pool(), agent_name).await {
+            return match err {
+                LoadAgentError::NotFound(_) | LoadAgentError::Disabled(_) => {
+                    format!("找不到 agent {agent_name:?}。")
+                }
+                LoadAgentError::Db(msg) => format!("讀取 agent 失敗：{msg}"),
+            };
         }
 
         if let Some(slot) = self.registry.get(chat_id, thread_id).await {
@@ -514,7 +537,20 @@ impl Brain {
             .map(|p| p.path.clone())
             .unwrap_or_else(|| self.workdir.clone());
         let on_permission = self.gate_for(project.clone());
-        let (resolved_name, backend, model, effort) = self.resolve_agent(Some(agent_name), None);
+        let (resolved_name, backend, model, effort) =
+            match self.resolve_agent(Some(agent_name), None).await {
+                Ok(v) => v,
+                Err(err) => {
+                    tracing::error!(
+                        chat_id,
+                        ?thread_id,
+                        agent = agent_name,
+                        ?err,
+                        "切換 agent 解析失敗"
+                    );
+                    return format!("切換 agent 失敗：{err}");
+                }
+            };
 
         let session = match backend
             .open_session(OpenSessionOptions {
@@ -608,7 +644,16 @@ impl Brain {
             .unwrap_or_else(|| self.workdir.clone());
         let on_permission = self.gate_for(project.clone());
         let (resolved_name, backend, model, effort) =
-            self.resolve_agent(None, recorded.as_ref().map(|r| r.agent.as_str()));
+            match self
+                .resolve_agent(None, recorded.as_ref().map(|r| r.agent.as_str()))
+                .await
+            {
+                Ok(v) => v,
+                Err(err) => {
+                    tracing::error!(chat_id, ?thread_id, project = name, ?err, "切換專案解析失敗");
+                    return format!("切換專案失敗：{err}");
+                }
+            };
 
         let session = match backend
             .open_session(OpenSessionOptions {
@@ -661,33 +706,53 @@ impl Brain {
         self.mcp.iter().cloned().collect()
     }
 
-    /// 決定本輪要用的 agent 名稱／backend／model／effort；失效則回退預設。
-    fn resolve_agent(
+    /// 決定本輪要用的 agent 名稱／backend／model／effort。
+    ///
+    /// 以 SQLite `agents` 列為準組出 model／effort，並經
+    /// `session_backend_builder` 組 backend。非大腦預設名稱若缺列或停用則
+    /// 失敗，不得 fallback。大腦預設名稱在 DB 無列時，退回開機
+    /// `backend`／`backends`（測試用）。
+    async fn resolve_agent(
         &self,
         agent_name: Option<&str>,
         recorded_agent: Option<&str>,
-    ) -> (
+    ) -> anyhow::Result<(
         String,
         Arc<dyn AgentBackend>,
         Option<String>,
         Option<String>,
-    ) {
-        let candidate = agent_name.or(recorded_agent);
-        if let Some(candidate) = candidate {
-            if let Some(backend) = self.backends.get(candidate) {
-                let (model, effort) = match self.catalog.get(candidate) {
-                    Some(cfg) => (cfg.model.clone(), cfg.effort.clone()),
-                    None => (self.config.model.clone(), self.config.effort.clone()),
-                };
-                return (candidate.to_string(), backend.clone(), model, effort);
+    )> {
+        let name = agent_name
+            .or(recorded_agent)
+            .unwrap_or(self.agent_name.as_str())
+            .to_string();
+
+        match load_enabled_agent(self.store.pool(), &name).await {
+            Ok(cfg) => {
+                let backend = (self.session_backend_builder)(&cfg)
+                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                Ok((name, backend, cfg.model.clone(), cfg.effort.clone()))
             }
+            Err(LoadAgentError::NotFound(_)) | Err(LoadAgentError::Disabled(_))
+                if name == self.agent_name =>
+            {
+                if let Some(backend) = self.backends.get(&name) {
+                    return Ok((
+                        name,
+                        backend.clone(),
+                        self.config.model.clone(),
+                        self.config.effort.clone(),
+                    ));
+                }
+                Ok((
+                    self.agent_name.clone(),
+                    self.backend.clone(),
+                    self.config.model.clone(),
+                    self.config.effort.clone(),
+                ))
+            }
+            Err(err) => Err(anyhow::anyhow!("{err}")),
         }
-        (
-            self.agent_name.clone(),
-            self.backend.clone(),
-            self.config.model.clone(),
-            self.config.effort.clone(),
-        )
     }
 
     /// 先查記憶體，再被動 resume，否則開新；成功後 upsert sessions。
@@ -728,8 +793,9 @@ impl Brain {
             .map(|p| p.path.clone())
             .unwrap_or_else(|| self.workdir.clone());
         let on_permission = self.gate_for(effective.clone());
-        let (resolved_name, backend, model, effort) =
-            self.resolve_agent(agent_name, recorded.as_ref().map(|r| r.agent.as_str()));
+        let (resolved_name, backend, model, effort) = self
+            .resolve_agent(agent_name, recorded.as_ref().map(|r| r.agent.as_str()))
+            .await?;
 
         let mut session: Option<Box<dyn AgentSession>> = None;
         let mut is_new = true;
@@ -1611,6 +1677,7 @@ mod tests {
         cancels: Arc<AtomicUsize>,
         relay_on_prompt: Option<Arc<crate::mcp::relay::ReplyRelay>>,
         events_on_prompt: Arc<Mutex<Vec<AgentEvent>>>,
+        last_open_model: Arc<Mutex<Option<Option<String>>>>,
     }
 
     impl RecordingBackend {
@@ -1624,6 +1691,7 @@ mod tests {
                 cancels: Arc::new(AtomicUsize::new(0)),
                 relay_on_prompt: None,
                 events_on_prompt: Arc::new(Mutex::new(Vec::new())),
+                last_open_model: Arc::new(Mutex::new(None)),
             }
         }
     }
@@ -1634,6 +1702,7 @@ mod tests {
             &self,
             opts: OpenSessionOptions,
         ) -> AgentResult<Box<dyn AgentSession>> {
+            *self.last_open_model.lock().unwrap() = Some(opts.model.clone());
             let n = self.n.fetch_add(1, Ordering::SeqCst) + 1;
             Ok(Box::new(RecordingSession {
                 id: format!("sess-{n}"),
@@ -1777,6 +1846,12 @@ mod tests {
         }
     }
 
+    fn recording_session_backend_builder(
+        backend: Arc<RecordingBackend>,
+    ) -> SessionBackendBuilder {
+        Arc::new(move |_cfg: &AgentConfig| Ok(backend.clone() as Arc<dyn AgentBackend>))
+    }
+
     async fn test_brain(reset_hours: u64) -> (Brain, Arc<RecordingBackend>, Arc<Store>) {
         let (_chat, brain, backend, store) = test_brain_full(reset_hours, -100, None).await;
         (brain, backend, store)
@@ -1823,10 +1898,31 @@ mod tests {
             registry: Arc::new(SessionRegistry::new()),
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
+            session_backend_builder: recording_session_backend_builder(backend.clone()),
         });
         (chat, brain, backend, store)
     }
 
+    #[tokio::test]
+    async fn ensure_slot_開新session時model取自db而非catalog() {
+        let (brain, backend, store) = test_brain(6).await;
+        // catalog 仍像舊的 kiro＋haiku；DB 已改 cursor＋model NULL
+        sqlx::query(
+            "INSERT INTO agents (name, profile, command, args_json, model, effort, good_at, enabled) \
+             VALUES ('crm-devops', 'cursor', 'agent', ?, NULL, NULL, 'crm', 1)",
+        )
+        .bind(r#"["acp"]"#)
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+        brain
+            .open_thread_session("c1", "1348", None, Some("crm-devops"))
+            .await
+            .expect("應以 DB 列開 session");
+        let last = backend.last_open_model.lock().unwrap().clone();
+        assert_eq!(last, Some(None), "model 應來自 DB NULL，不得用 catalog haiku");
+    }
 
     #[tokio::test]
     async fn reset_一般對話會先摘要再重開() {
@@ -2278,6 +2374,7 @@ mod tests {
             registry: Arc::new(SessionRegistry::new()),
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
+            session_backend_builder: recording_session_backend_builder(backend.clone()),
         });
         (chat, brain, backend, store)
     }
@@ -2342,6 +2439,7 @@ mod tests {
             registry: Arc::new(SessionRegistry::new()),
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
+            session_backend_builder: recording_session_backend_builder(backend.clone()),
         });
         brain.start().await.unwrap();
         brain.set_system_prompt("c1", None, "").await;

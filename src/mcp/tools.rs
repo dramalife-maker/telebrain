@@ -1164,66 +1164,12 @@ mod tests {
 
     #[tokio::test]
     async fn schedule_execute_active_成功且不改狀態() {
-        use crate::agents::base::{
-            AgentBackend, AgentResult, AgentSession, Finished, OpenSessionOptions,
-        };
         use crate::chat::{ChatAdapter, ChatError, IncomingMessage, MessageFormat};
-        use crate::config::{AgentConfig, AgentProfileName, SchedulerConfig};
+        use crate::config::SchedulerConfig;
         use crate::scheduler::{Scheduler, SchedulerOptions};
         use async_trait::async_trait;
         use futures::stream::BoxStream;
-        use std::collections::HashMap;
-        use std::sync::atomic::{AtomicUsize, Ordering};
 
-        struct FakeSession {
-            id: String,
-            sink: Arc<dyn crate::agents::base::EventSink>,
-        }
-        #[async_trait]
-        impl AgentSession for FakeSession {
-            fn session_id(&self) -> &str {
-                &self.id
-            }
-            async fn prompt(&self, _: &str) -> AgentResult<Finished> {
-                self.sink
-                    .on_event(crate::agents::base::AgentEvent::TextChunk { text: "ok".into() })
-                    .await;
-                Ok(Finished {
-                    stop_reason: "end_turn".into(),
-                    total_tokens: None,
-                })
-            }
-            async fn cancel(&self) -> AgentResult<()> {
-                Ok(())
-            }
-            async fn close(&self) -> AgentResult<()> {
-                Ok(())
-            }
-        }
-        struct FakeBackend {
-            n: AtomicUsize,
-        }
-        #[async_trait]
-        impl AgentBackend for FakeBackend {
-            async fn open_session(
-                &self,
-                opts: OpenSessionOptions,
-            ) -> AgentResult<Box<dyn AgentSession>> {
-                let n = self.n.fetch_add(1, Ordering::SeqCst) + 1;
-                Ok(Box::new(FakeSession {
-                    id: format!("s{n}"),
-                    sink: opts.on_event,
-                }))
-            }
-            async fn resume_session(
-                &self,
-                _: &str,
-                _: OpenSessionOptions,
-            ) -> AgentResult<Box<dyn AgentSession>> {
-                unreachable!()
-            }
-            async fn aclose(&self) {}
-        }
         struct FakeChat;
         #[async_trait]
         impl ChatAdapter for FakeChat {
@@ -1301,26 +1247,6 @@ mod tests {
         .await
         .unwrap();
 
-        let mut backends = HashMap::new();
-        backends.insert(
-            "claude-code".to_string(),
-            Arc::new(FakeBackend {
-                n: AtomicUsize::new(0),
-            }) as Arc<dyn AgentBackend>,
-        );
-        let mut agents = HashMap::new();
-        agents.insert(
-            "claude-code".to_string(),
-            AgentConfig {
-                command: "x".into(),
-                args: Some(vec![]),
-                model: None,
-                effort: None,
-                good_at: String::new(),
-                enabled: true,
-                profile: AgentProfileName::ClaudeCode,
-            },
-        );
         let scheduler = Arc::new(Scheduler::new(SchedulerOptions {
             store: store.clone(),
             chat: Arc::new(FakeChat),
@@ -1334,9 +1260,8 @@ mod tests {
                 url: "http://127.0.0.1:9/mcp".into(),
                 token: "t".into(),
             },
-            backends,
-            agents,
             self_repo: dir.clone(),
+            session_backend_builder: crate::brain::default_acp_session_backend_builder(),
         }));
 
         let t = Tools::new(

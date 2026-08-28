@@ -6,7 +6,7 @@
 //!   2. 遲到超過 max_lateness_minutes 則跳過
 //!   3. agent 觸發固定 bypass=True，且不接續 session
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -14,12 +14,14 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
 use crate::agents::base::{
-    AgentBackend, AgentEvent, EventSink, McpServerRef, OpenSessionOptions, PermissionAsk,
-    PermissionGate, SessionMode,
+    AgentEvent, EventSink, McpServerRef, OpenSessionOptions, PermissionAsk, PermissionGate,
+    SessionMode,
 };
-use crate::brain::{action_for_kind, fit, strip_mcp_suffix};
+use crate::agents::resolve::ResolveAgentError;
+use crate::brain::{SessionBackendBuilder, action_for_kind, fit, strip_mcp_suffix};
 use crate::chat::{ChatAdapter, MessageFormat};
-use crate::config::{AgentConfig, SchedulerConfig};
+use crate::config::SchedulerConfig;
+use crate::db::settings::load_enabled_agent;
 use crate::db::store::{ScheduleRow, Store};
 use crate::mcp::tools::{TOOL_NAMES, permission_titles};
 use crate::permissions::{Context, Decision, Trigger, decide};
@@ -30,10 +32,9 @@ pub struct Scheduler {
     chat: Arc<dyn ChatAdapter>,
     config: SchedulerConfig,
     mcp: McpServerRef,
-    backends: HashMap<String, Arc<dyn AgentBackend>>,
-    agents: HashMap<String, AgentConfig>,
     schedule_allowed_titles: Arc<HashSet<String>>,
     self_repo: PathBuf,
+    session_backend_builder: SessionBackendBuilder,
 }
 
 pub struct SchedulerOptions {
@@ -41,9 +42,8 @@ pub struct SchedulerOptions {
     pub chat: Arc<dyn ChatAdapter>,
     pub config: SchedulerConfig,
     pub mcp: McpServerRef,
-    pub backends: HashMap<String, Arc<dyn AgentBackend>>,
-    pub agents: HashMap<String, AgentConfig>,
     pub self_repo: PathBuf,
+    pub session_backend_builder: SessionBackendBuilder,
 }
 
 impl Scheduler {
@@ -54,10 +54,9 @@ impl Scheduler {
             chat: opts.chat,
             config: opts.config,
             mcp: opts.mcp,
-            backends: opts.backends,
-            agents: opts.agents,
             schedule_allowed_titles,
             self_repo: opts.self_repo,
+            session_backend_builder: opts.session_backend_builder,
         }
     }
 
@@ -189,16 +188,14 @@ impl Scheduler {
             .as_deref()
             .filter(|s| !s.is_empty())
             .ok_or_else(|| anyhow::anyhow!("找不到 agent catalog 項目 {:?}", row.agent_type))?;
-        let backend = self
-            .backends
-            .get(agent_type)
-            .ok_or_else(|| anyhow::anyhow!("找不到 agent catalog 項目 {agent_type:?}"))?;
-        let catalog = self.agents.get(agent_type);
+        let cfg = load_enabled_agent(self.store.pool(), agent_type).await?;
+        let backend = (self.session_backend_builder)(&cfg)
+            .map_err(|e: ResolveAgentError| anyhow::anyhow!("{e}"))?;
         let model = row
             .agent_model
             .clone()
-            .or_else(|| catalog.and_then(|c| c.model.clone()));
-        let effort = catalog.and_then(|c| c.effort.clone());
+            .or_else(|| cfg.model.clone());
+        let effort = cfg.effort.clone();
 
         let project =
             match row.project_id {
@@ -476,7 +473,8 @@ fn schedule_allowed_titles(server: &str) -> HashSet<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::base::{AgentResult, AgentSession, Finished};
+    use crate::agents::base::{AgentBackend, AgentResult, AgentSession, Finished};
+    use crate::config::AgentConfig;
     use crate::db::store::Store;
     use futures::stream::BoxStream;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -725,7 +723,7 @@ mod tests {
         agent_type: Option<&str>,
         agent_model: Option<&str>,
     ) -> i64 {
-        sqlx::query_scalar(
+        let id: i64 = sqlx::query_scalar(
             "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, status, \
              chat_id, message_thread_id, sphere, project_id, agent_type, agent_model) \
              VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, 'personal', ?, ?, ?) RETURNING id",
@@ -743,7 +741,12 @@ mod tests {
         .bind(agent_model)
         .fetch_one(store.pool())
         .await
-        .unwrap()
+        .unwrap();
+        if let Some(name) = agent_type {
+            // 預設 seed；測試若需覆寫 model 可再呼叫 seed_agent
+            seed_agent(store, name, Some("catalog-model")).await;
+        }
+        id
     }
 
     fn at(text: &str) -> DateTime<Utc> {
@@ -760,21 +763,7 @@ mod tests {
         mcp: Option<McpServerRef>,
     ) -> Scheduler {
         let mcp = mcp.unwrap_or_else(mcp_ref);
-        let mut backends: HashMap<String, Arc<dyn AgentBackend>> = HashMap::new();
-        backends.insert("claude-code".to_string(), backend);
-        let mut agents = HashMap::new();
-        agents.insert(
-            "claude-code".to_string(),
-            AgentConfig {
-                command: "claude-agent-acp".into(),
-                args: Some(vec![]),
-                model: Some("catalog-model".into()),
-                effort: None,
-                good_at: String::new(),
-                enabled: true,
-                profile: crate::config::AgentProfileName::ClaudeCode,
-            },
-        );
+        let builder_backend = backend.clone();
         Scheduler::new(SchedulerOptions {
             store,
             chat,
@@ -784,10 +773,24 @@ mod tests {
                 timezone: "Asia/Taipei".into(),
             },
             mcp,
-            backends,
-            agents,
             self_repo,
+            session_backend_builder: Arc::new(move |_cfg: &AgentConfig| {
+                Ok(builder_backend.clone() as Arc<dyn AgentBackend>)
+            }),
         })
+    }
+
+    async fn seed_agent(store: &Store, name: &str, model: Option<&str>) {
+        sqlx::query(
+            "INSERT OR REPLACE INTO agents \
+             (name, profile, command, args_json, model, effort, good_at, enabled) \
+             VALUES (?, 'claude-code', 'claude-agent-acp', '[]', ?, NULL, '', 1)",
+        )
+        .bind(name)
+        .bind(model)
+        .execute(store.pool())
+        .await
+        .unwrap();
     }
 
     async fn spawn_scheduler_mcp(
@@ -1240,6 +1243,32 @@ mod tests {
             .unwrap();
         assert_eq!(session_count, 0);
         assert!(chat.texts().iter().any(|t| t.contains("agent 輸出")));
+    }
+
+    #[tokio::test]
+    async fn agent_排程model取自db列_null時不帶model() {
+        let (dir, store) = setup().await;
+        add_schedule(
+            &store,
+            "提醒",
+            "agent",
+            "跑測試",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
+        seed_agent(&store, "claude-code", None).await;
+        let chat = Arc::new(FakeChat::new());
+        let backend = Arc::new(FakeBackend::new("x"));
+        let s = scheduler(store, chat, backend.clone(), dir, None);
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+        assert_eq!(backend.opens.lock().unwrap()[0].model, None);
     }
 
     #[tokio::test]

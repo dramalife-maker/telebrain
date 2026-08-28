@@ -314,9 +314,8 @@ impl App {
             chat: chat.clone(),
             config: config.scheduler.clone(),
             mcp: mcp_ref.clone(),
-            backends: backends.clone(),
-            agents: config.agents.clone(),
             self_repo,
+            session_backend_builder: telebrain::brain::default_acp_session_backend_builder(),
         }));
         let tools = Tools::new(
             userdata,
@@ -347,6 +346,7 @@ impl App {
             registry,
             agent_name: brain_agent,
             backends: backends.clone(),
+            session_backend_builder: telebrain::brain::default_acp_session_backend_builder(),
         }));
 
         Ok(Self {

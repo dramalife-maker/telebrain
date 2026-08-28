@@ -24,6 +24,58 @@ pub enum LoadOutcome {
     Loaded(Box<Config>),
 }
 
+/// 單列讀取 `agents` 時的錯誤（開／重建 session 路徑用）。
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LoadAgentError {
+    #[error("找不到 agent {0:?}")]
+    NotFound(String),
+    #[error("agent {0:?} 已停用")]
+    Disabled(String),
+    #[error("讀取 agents 失敗：{0}")]
+    Db(String),
+}
+
+/// 從 SQLite 載入指定名稱且 `enabled = 1` 的 agent 列。
+///
+/// 開／重建 ACP session 時呼叫；缺列或停用回傳錯誤，呼叫端不得 fallback
+/// 到其他 agent。非 `agents` 表的設定（MCP／allowlist 等）仍須經 settings
+/// apply-and-restart 才生效。
+pub async fn load_enabled_agent(
+    pool: &SqlitePool,
+    name: &str,
+) -> Result<AgentConfig, LoadAgentError> {
+    let row = sqlx::query(
+        "SELECT name, profile, command, args_json, model, effort, good_at, enabled \
+         FROM agents WHERE name = ?",
+    )
+    .bind(name)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| LoadAgentError::Db(e.to_string()))?;
+
+    let Some(row) = row else {
+        return Err(LoadAgentError::NotFound(name.to_string()));
+    };
+    if row.get::<i64, _>("enabled") == 0 {
+        return Err(LoadAgentError::Disabled(name.to_string()));
+    }
+
+    let profile_str: String = row.get("profile");
+    let args_json: Option<String> = row.get("args_json");
+    let args: Option<Vec<String>> = args_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok());
+    Ok(AgentConfig {
+        command: row.get("command"),
+        args,
+        model: row.get("model"),
+        effort: row.get("effort"),
+        good_at: row.get("good_at"),
+        enabled: true,
+        profile: parse_profile(&profile_str),
+    })
+}
+
 struct AppSettingsRow {
     chat_token: String,
     chat_group_id: i64,
