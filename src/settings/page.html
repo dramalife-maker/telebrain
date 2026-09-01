@@ -312,13 +312,32 @@
     <div id="schedule-drawer" hidden>
       <h2>排程詳情</h2>
       <dl class="schedule-drawer-meta">
-        <dt>標題</dt><dd id="schedule-drawer-title"></dd>
+        <dt>kind</dt><dd id="schedule-drawer-kind"></dd>
         <dt>下次執行</dt><dd id="schedule-drawer-next-run"></dd>
         <dt>Cron</dt><dd id="schedule-drawer-cron"></dd>
         <dt>狀態</dt><dd id="schedule-drawer-status"></dd>
-        <dt>Agent</dt><dd id="schedule-drawer-agent"></dd>
-        <dt>專案</dt><dd id="schedule-drawer-project"></dd>
       </dl>
+      <div class="row"><label for="schedule-drawer-title">標題</label><input id="schedule-drawer-title" type="text"></div>
+      <div class="row">
+        <label for="schedule-drawer-sphere">Sphere</label>
+        <select id="schedule-drawer-sphere">
+          <option value="personal">personal</option>
+          <option value="work">work</option>
+        </select>
+      </div>
+      <div class="row"><label for="schedule-drawer-chat-id">Chat ID</label><input id="schedule-drawer-chat-id" type="text"></div>
+      <div class="row"><label for="schedule-drawer-thread-id">Thread ID</label><input id="schedule-drawer-thread-id" type="text"></div>
+      <div id="schedule-drawer-agent-fields" hidden>
+        <div class="row">
+          <label for="schedule-drawer-agent-type">Agent</label>
+          <select id="schedule-drawer-agent-type"></select>
+        </div>
+        <div class="row"><label for="schedule-drawer-agent-model">Model</label><input id="schedule-drawer-agent-model" type="text"></div>
+        <div class="row">
+          <label for="schedule-drawer-project">專案</label>
+          <select id="schedule-drawer-project"><option value="">（無）</option></select>
+        </div>
+      </div>
       <label for="schedule-drawer-prompt">Prompt</label>
       <textarea id="schedule-drawer-prompt"></textarea>
       <p id="schedule-drawer-error" class="field-error" style="margin-left:0" hidden></p>
@@ -834,7 +853,7 @@ function renderScheduleList(schedules) {
     detailBtn.type = 'button';
     detailBtn.className = 'secondary small';
     detailBtn.textContent = '詳情';
-    detailBtn.onclick = () => openScheduleDrawer(row, agent);
+    detailBtn.onclick = () => openScheduleDrawer(row.id);
     actionsTd.appendChild(detailBtn);
     tr.appendChild(actionsTd);
     list.appendChild(tr);
@@ -842,10 +861,25 @@ function renderScheduleList(schedules) {
 }
 
 let scheduleDrawerId = null;
-let scheduleDrawerOriginalPrompt = '';
+let scheduleDrawerKind = null;
+let scheduleDrawerOriginalSnapshot = '';
+
+function scheduleDrawerSnapshot() {
+  const isAgent = scheduleDrawerKind === 'agent';
+  return JSON.stringify({
+    title: el('schedule-drawer-title').value,
+    sphere: el('schedule-drawer-sphere').value,
+    chat_id: el('schedule-drawer-chat-id').value,
+    thread_id: el('schedule-drawer-thread-id').value,
+    prompt: el('schedule-drawer-prompt').value,
+    agent_type: isAgent ? el('schedule-drawer-agent-type').value : null,
+    agent_model: isAgent ? el('schedule-drawer-agent-model').value : null,
+    project_id: isAgent ? el('schedule-drawer-project').value : null,
+  });
+}
 
 function scheduleDrawerDirty() {
-  return el('schedule-drawer-prompt').value !== scheduleDrawerOriginalPrompt;
+  return scheduleDrawerSnapshot() !== scheduleDrawerOriginalSnapshot;
 }
 
 function closeScheduleDrawer() {
@@ -855,8 +889,25 @@ function closeScheduleDrawer() {
   scheduleDrawerId = null;
 }
 
-async function openScheduleDrawer(row, agentLabel) {
-  const res = await fetch('/api/schedules/' + encodeURIComponent(row.id));
+function populateScheduleSelect(select, items, selectedValue, placeholder) {
+  select.innerHTML = '';
+  if (placeholder !== undefined) {
+    const opt = document.createElement('option');
+    opt.value = '';
+    opt.textContent = placeholder;
+    select.appendChild(opt);
+  }
+  for (const item of items) {
+    const opt = document.createElement('option');
+    opt.value = item.value;
+    opt.textContent = item.label;
+    select.appendChild(opt);
+  }
+  select.value = selectedValue == null ? '' : String(selectedValue);
+}
+
+async function openScheduleDrawer(id) {
+  const res = await fetch('/api/schedules/' + encodeURIComponent(id));
   let body = {};
   try { body = await res.json(); } catch (_) {}
   if (!res.ok || !body.ok) {
@@ -865,16 +916,44 @@ async function openScheduleDrawer(row, agentLabel) {
   }
   const schedule = body.schedule;
   scheduleDrawerId = schedule.id;
-  scheduleDrawerOriginalPrompt = schedule.prompt || '';
-  el('schedule-drawer-title').textContent = schedule.title || '';
+  scheduleDrawerKind = schedule.kind;
+  const isAgent = schedule.kind === 'agent';
+
+  el('schedule-drawer-kind').textContent = schedule.kind || '';
   el('schedule-drawer-next-run').textContent = schedule.next_run || '';
   el('schedule-drawer-cron').textContent = schedule.cron || '';
   el('schedule-drawer-status').textContent = schedule.status || '';
-  el('schedule-drawer-agent').textContent = agentLabel || '';
-  el('schedule-drawer-project').textContent = row.project_name || '';
-  el('schedule-drawer-prompt').value = scheduleDrawerOriginalPrompt;
+  el('schedule-drawer-title').value = schedule.title || '';
+  el('schedule-drawer-sphere').value = schedule.sphere || 'personal';
+  el('schedule-drawer-chat-id').value = schedule.chat_id || '';
+  el('schedule-drawer-thread-id').value = schedule.message_thread_id || '';
+  el('schedule-drawer-prompt').value = schedule.prompt || '';
+  el('schedule-drawer-agent-fields').hidden = !isAgent;
+
+  if (isAgent) {
+    const [configBody, projectsBody] = await Promise.all([
+      fetch('/settings/api/config').then(r => r.json()).catch(() => ({})),
+      fetch('/api/projects').then(r => r.json()).catch(() => ({})),
+    ]);
+    const agentNames = Object.keys((configBody.config && configBody.config.agents) || {});
+    populateScheduleSelect(
+      el('schedule-drawer-agent-type'),
+      agentNames.map(name => ({ value: name, label: name })),
+      schedule.agent_type || '',
+    );
+    el('schedule-drawer-agent-model').value = schedule.agent_model || '';
+    const projects = (projectsBody.projects || []).map(p => ({ value: p.id, label: p.name }));
+    populateScheduleSelect(
+      el('schedule-drawer-project'),
+      projects,
+      schedule.project_id != null ? schedule.project_id : '',
+      '（無）',
+    );
+  }
+
   el('schedule-drawer-error').hidden = true;
   el('schedule-drawer-error').textContent = '';
+  scheduleDrawerOriginalSnapshot = scheduleDrawerSnapshot();
   el('schedule-drawer-overlay').hidden = false;
   el('schedule-drawer').hidden = false;
 }
@@ -883,16 +962,36 @@ async function saveScheduleDrawer() {
   const err = el('schedule-drawer-error');
   err.hidden = true;
   err.textContent = '';
+
+  const title = el('schedule-drawer-title').value.trim();
   const prompt = el('schedule-drawer-prompt').value;
-  if (!prompt.trim()) {
-    err.hidden = false;
-    err.textContent = 'prompt 不可為空';
-    return;
+  const chatId = el('schedule-drawer-chat-id').value.trim();
+  if (!title) { err.hidden = false; err.textContent = '標題不可為空'; return; }
+  if (!prompt.trim()) { err.hidden = false; err.textContent = 'prompt 不可為空'; return; }
+  if (!chatId) { err.hidden = false; err.textContent = 'chat_id 不可為空'; return; }
+
+  const payload = {
+    title,
+    prompt,
+    sphere: el('schedule-drawer-sphere').value,
+    chat_id: chatId,
+    message_thread_id: el('schedule-drawer-thread-id').value.trim() || null,
+  };
+  if (scheduleDrawerKind === 'agent') {
+    const agentType = el('schedule-drawer-agent-type').value;
+    if (!agentType) { err.hidden = false; err.textContent = 'agent 不可為空'; return; }
+    const projectValue = el('schedule-drawer-project').value;
+    payload.agent = {
+      agent_type: agentType,
+      agent_model: el('schedule-drawer-agent-model').value.trim() || null,
+      project_id: projectValue ? Number(projectValue) : null,
+    };
   }
+
   const res = await fetch('/api/schedules/' + encodeURIComponent(scheduleDrawerId), {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify(payload),
   });
   let body = {};
   try { body = await res.json(); } catch (_) {}
@@ -901,7 +1000,6 @@ async function saveScheduleDrawer() {
     err.textContent = body.error || '儲存失敗';
     return;
   }
-  scheduleDrawerOriginalPrompt = prompt;
   el('schedule-drawer').hidden = true;
   el('schedule-drawer-overlay').hidden = true;
   scheduleDrawerId = null;

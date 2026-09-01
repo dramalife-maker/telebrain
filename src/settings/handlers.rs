@@ -16,7 +16,7 @@ use super::PAGE_HTML;
 use super::state::SettingsState;
 use crate::config::{AgentProfileName, Config, SECRET_MASK, SaveError, port_available};
 use crate::db::settings::LoadOutcome;
-use crate::db::userdata::{MemoryAddError, MemoryUpdateError, UserDataStore};
+use crate::db::userdata::{MemoryAddError, MemoryUpdateError, ScheduleUpdate, UserDataStore};
 use crate::projects::{self, ProjectWrite};
 
 /// 紀錄 API 回傳的檔尾上限；截斷可能落在非 UTF-8 邊界，以 lossy 解碼。
@@ -40,10 +40,7 @@ pub fn router(state: SettingsState) -> Router {
         )
         .route("/api/sessions", get(list_sessions))
         .route("/api/schedules", get(list_schedules))
-        .route(
-            "/api/schedules/{id}",
-            get(get_schedule).put(update_schedule_prompt),
-        )
+        .route("/api/schedules/{id}", get(get_schedule).put(update_schedule))
         .route("/api/models", get(get_models))
         .route("/api/models/toggle", put(toggle_model))
         .route("/settings/api/config", get(get_config).put(put_config))
@@ -786,6 +783,7 @@ async fn get_schedule(
                 "chat_id": r.chat_id,
                 "message_thread_id": r.message_thread_id,
                 "sphere": r.sphere,
+                "project_id": r.project_id,
                 "agent_type": r.agent_type,
                 "agent_model": r.agent_model,
             },
@@ -807,15 +805,35 @@ async fn get_schedule(
     }
 }
 
+const SCHEDULE_SPHERES: &[&str] = &["personal", "work"];
+
 #[derive(Debug, Deserialize)]
-struct UpdateSchedulePromptRequest {
-    prompt: String,
+struct UpdateScheduleAgentFields {
+    agent_type: String,
+    #[serde(default)]
+    agent_model: Option<String>,
+    #[serde(default)]
+    project_id: Option<i64>,
 }
 
-async fn update_schedule_prompt(
+/// `agent` 欄位有帶代表這筆排程 `kind = agent`；省略代表 `kind = static`
+/// （static 排程不能設定 agent_type / agent_model / project）。
+#[derive(Debug, Deserialize)]
+struct UpdateScheduleRequest {
+    title: String,
+    prompt: String,
+    sphere: String,
+    chat_id: String,
+    #[serde(default)]
+    message_thread_id: Option<String>,
+    #[serde(default)]
+    agent: Option<UpdateScheduleAgentFields>,
+}
+
+async fn update_schedule(
     State(state): State<SettingsState>,
     PathParam(id): PathParam<i64>,
-    body: Result<Json<UpdateSchedulePromptRequest>, axum::extract::rejection::JsonRejection>,
+    body: Result<Json<UpdateScheduleRequest>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
     let Some(store) = state.store.as_ref() else {
         return schedule_store_unavailable();
@@ -830,23 +848,101 @@ async fn update_schedule_prompt(
                 .into_response();
         }
     };
+
+    let title = req.title.trim();
+    if title.is_empty() {
+        return schedule_bad_request("標題不可為空");
+    }
     let prompt = req.prompt.trim();
     if prompt.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "prompt 不可為空" })),
-        )
-            .into_response();
+        return schedule_bad_request("prompt 不可為空");
     }
-    match store.update_schedule_prompt(id, prompt).await {
+    if !SCHEDULE_SPHERES.contains(&req.sphere.as_str()) {
+        return schedule_bad_request(&format!("sphere 只能是 {SCHEDULE_SPHERES:?}"));
+    }
+    let chat_id = req.chat_id.trim();
+    if chat_id.is_empty() {
+        return schedule_bad_request("chat_id 不可為空");
+    }
+
+    let mut update = ScheduleUpdate {
+        title: Some(title.to_string()),
+        prompt: Some(prompt.to_string()),
+        sphere: Some(req.sphere.clone()),
+        chat_id: Some(chat_id.to_string()),
+        message_thread_id: Some(
+            req.message_thread_id
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        ),
+        ..Default::default()
+    };
+
+    if let Some(agent) = &req.agent {
+        let agent_type = agent.agent_type.trim();
+        if agent_type.is_empty() {
+            return schedule_bad_request("agent_type 不可為空");
+        }
+        match crate::db::settings::load(store.pool()).await {
+            Ok(LoadOutcome::Loaded(config)) if !config.agents.contains_key(agent_type) => {
+                return schedule_bad_request(&format!("沒有 {agent_type:?} 這個 agent"));
+            }
+            _ => {}
+        }
+        if let Some(project_id) = agent.project_id {
+            match projects::list_all(store.pool()).await {
+                Ok(rows) if !rows.iter().any(|p| p.id == project_id) => {
+                    return schedule_bad_request("找不到專案");
+                }
+                Err(err) => {
+                    tracing::error!(%err, "驗證專案失敗");
+                    return (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "ok": false, "error": "驗證專案失敗" })),
+                    )
+                        .into_response();
+                }
+                _ => {}
+            }
+        }
+        update.agent_type = Some(Some(agent_type.to_string()));
+        update.agent_model = Some(
+            agent
+                .agent_model
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        );
+        update.project_id = Some(agent.project_id);
+    }
+
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.update_schedule(id, &update).await {
         Ok(true) => Json(json!({ "ok": true })).into_response(),
-        Ok(false) => (
-            StatusCode::NOT_FOUND,
-            Json(json!({ "ok": false, "error": "排程不存在" })),
-        )
-            .into_response(),
+        Ok(false) => match store.get_schedule(id).await {
+            Ok(Some(row)) if row.status != "active" => {
+                schedule_bad_request("排程已結束，無法編輯")
+            }
+            Ok(Some(_)) => schedule_bad_request("沒有帶任何要改的欄位"),
+            Ok(None) => (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "排程不存在" })),
+            )
+                .into_response(),
+            Err(err) => {
+                tracing::error!(%err, "讀取排程失敗");
+                (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": "讀取排程失敗" })),
+                )
+                    .into_response()
+            }
+        },
         Err(err) => {
-            tracing::error!(%err, "更新排程 prompt 失敗");
+            tracing::error!(%err, "更新排程失敗");
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "ok": false, "error": "更新排程失敗" })),
@@ -854,6 +950,14 @@ async fn update_schedule_prompt(
                 .into_response()
         }
     }
+}
+
+fn schedule_bad_request(error: &str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "ok": false, "error": error })),
+    )
+        .into_response()
 }
 
 const KNOWN_PROFILES: &[&str] = &["claude-code", "cursor", "kiro", "codex"];

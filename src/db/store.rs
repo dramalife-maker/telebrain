@@ -501,20 +501,6 @@ impl Store {
             })
             .collect())
     }
-
-    /// 只更新 `schedules.prompt`；回傳是否真的有列被更新。
-    pub async fn update_schedule_prompt(
-        &self,
-        schedule_id: i64,
-        prompt: &str,
-    ) -> sqlx::Result<bool> {
-        let result = sqlx::query("UPDATE schedules SET prompt = ? WHERE id = ?")
-            .bind(prompt)
-            .bind(schedule_id)
-            .execute(&self.pool)
-            .await?;
-        Ok(result.rows_affected() > 0)
-    }
 }
 
 /// 一筆 `agent_models` 表紀錄。
