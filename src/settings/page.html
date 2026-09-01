@@ -163,6 +163,25 @@
   #schedule-table th { color: #9aa1b2; font-weight: 400; font-size: 12px; }
   #schedule-notice { color: #9aa1b2; font-size: 13px; }
   #schedule-notice[hidden] { display: none; }
+  #schedule-drawer-overlay {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 100;
+  }
+  #schedule-drawer-overlay[hidden] { display: none; }
+  #schedule-drawer {
+    position: fixed; top: 0; right: 0; bottom: 0; width: 60vw; z-index: 101;
+    background: #1c1f27; border-left: 1px solid #2c313c; padding: 20px 24px;
+    display: flex; flex-direction: column; overflow: auto;
+  }
+  #schedule-drawer[hidden] { display: none; }
+  #schedule-drawer h2 { margin: 0 0 12px; font-size: 16px; }
+  #schedule-drawer dl.schedule-drawer-meta {
+    display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px;
+    font-size: 13px; color: #9aa1b2; margin: 0 0 16px;
+  }
+  #schedule-drawer dl.schedule-drawer-meta dt { color: #7a8194; }
+  #schedule-drawer-prompt { flex: 1; min-height: 320px; resize: vertical; }
+  #schedule-drawer-actions { display: flex; gap: 8px; margin-top: 12px; }
+  #schedule-drawer-error { margin: 8px 0 0; }
   #view-settings.simple-setup nav.side { display: none; }
   #view-settings.simple-setup [data-advanced] { display: none; }
   #simple-setup { margin-bottom: 16px; }
@@ -283,11 +302,31 @@
             <th>狀態</th>
             <th>Agent</th>
             <th>專案</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody id="schedule-list"></tbody>
       </table>
     </section>
+    <div id="schedule-drawer-overlay" hidden></div>
+    <div id="schedule-drawer" hidden>
+      <h2>排程詳情</h2>
+      <dl class="schedule-drawer-meta">
+        <dt>標題</dt><dd id="schedule-drawer-title"></dd>
+        <dt>下次執行</dt><dd id="schedule-drawer-next-run"></dd>
+        <dt>Cron</dt><dd id="schedule-drawer-cron"></dd>
+        <dt>狀態</dt><dd id="schedule-drawer-status"></dd>
+        <dt>Agent</dt><dd id="schedule-drawer-agent"></dd>
+        <dt>專案</dt><dd id="schedule-drawer-project"></dd>
+      </dl>
+      <label for="schedule-drawer-prompt">Prompt</label>
+      <textarea id="schedule-drawer-prompt"></textarea>
+      <p id="schedule-drawer-error" class="field-error" style="margin-left:0" hidden></p>
+      <div id="schedule-drawer-actions">
+        <button type="button" id="schedule-drawer-save" class="small">儲存</button>
+        <button type="button" id="schedule-drawer-close" class="secondary small">關閉</button>
+      </div>
+    </div>
     <div id="view-settings" data-tool-panel="settings" hidden>
   <nav class="side" aria-label="設定分類">
     <button type="button" data-section="chat" class="active">聊天</button>
@@ -790,9 +829,91 @@ function renderScheduleList(schedules) {
       td.textContent = value;
       tr.appendChild(td);
     }
+    const actionsTd = document.createElement('td');
+    const detailBtn = document.createElement('button');
+    detailBtn.type = 'button';
+    detailBtn.className = 'secondary small';
+    detailBtn.textContent = '詳情';
+    detailBtn.onclick = () => openScheduleDrawer(row, agent);
+    actionsTd.appendChild(detailBtn);
+    tr.appendChild(actionsTd);
     list.appendChild(tr);
   }
 }
+
+let scheduleDrawerId = null;
+let scheduleDrawerOriginalPrompt = '';
+
+function scheduleDrawerDirty() {
+  return el('schedule-drawer-prompt').value !== scheduleDrawerOriginalPrompt;
+}
+
+function closeScheduleDrawer() {
+  if (scheduleDrawerDirty() && !confirm('有未儲存的變更，確定放棄？')) return;
+  el('schedule-drawer').hidden = true;
+  el('schedule-drawer-overlay').hidden = true;
+  scheduleDrawerId = null;
+}
+
+async function openScheduleDrawer(row, agentLabel) {
+  const res = await fetch('/api/schedules/' + encodeURIComponent(row.id));
+  let body = {};
+  try { body = await res.json(); } catch (_) {}
+  if (!res.ok || !body.ok) {
+    alert(body.error || '無法載入排程詳情');
+    return;
+  }
+  const schedule = body.schedule;
+  scheduleDrawerId = schedule.id;
+  scheduleDrawerOriginalPrompt = schedule.prompt || '';
+  el('schedule-drawer-title').textContent = schedule.title || '';
+  el('schedule-drawer-next-run').textContent = schedule.next_run || '';
+  el('schedule-drawer-cron').textContent = schedule.cron || '';
+  el('schedule-drawer-status').textContent = schedule.status || '';
+  el('schedule-drawer-agent').textContent = agentLabel || '';
+  el('schedule-drawer-project').textContent = row.project_name || '';
+  el('schedule-drawer-prompt').value = scheduleDrawerOriginalPrompt;
+  el('schedule-drawer-error').hidden = true;
+  el('schedule-drawer-error').textContent = '';
+  el('schedule-drawer-overlay').hidden = false;
+  el('schedule-drawer').hidden = false;
+}
+
+async function saveScheduleDrawer() {
+  const err = el('schedule-drawer-error');
+  err.hidden = true;
+  err.textContent = '';
+  const prompt = el('schedule-drawer-prompt').value;
+  if (!prompt.trim()) {
+    err.hidden = false;
+    err.textContent = 'prompt 不可為空';
+    return;
+  }
+  const res = await fetch('/api/schedules/' + encodeURIComponent(scheduleDrawerId), {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt }),
+  });
+  let body = {};
+  try { body = await res.json(); } catch (_) {}
+  if (!res.ok || !body.ok) {
+    err.hidden = false;
+    err.textContent = body.error || '儲存失敗';
+    return;
+  }
+  scheduleDrawerOriginalPrompt = prompt;
+  el('schedule-drawer').hidden = true;
+  el('schedule-drawer-overlay').hidden = true;
+  scheduleDrawerId = null;
+  refreshSchedules();
+}
+
+el('schedule-drawer-close').addEventListener('click', closeScheduleDrawer);
+el('schedule-drawer-save').addEventListener('click', saveScheduleDrawer);
+el('schedule-drawer-overlay').addEventListener('click', closeScheduleDrawer);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !el('schedule-drawer').hidden) closeScheduleDrawer();
+});
 
 async function refreshSchedules() {
   const notice = el('schedule-notice');

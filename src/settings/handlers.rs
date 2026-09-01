@@ -40,6 +40,10 @@ pub fn router(state: SettingsState) -> Router {
         )
         .route("/api/sessions", get(list_sessions))
         .route("/api/schedules", get(list_schedules))
+        .route(
+            "/api/schedules/{id}",
+            get(get_schedule).put(update_schedule_prompt),
+        )
         .route("/api/models", get(get_models))
         .route("/api/models/toggle", put(toggle_model))
         .route("/settings/api/config", get(get_config).put(put_config))
@@ -754,6 +758,98 @@ async fn list_schedules(
             (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "ok": false, "error": "列出排程失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+async fn get_schedule(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    match store.get_schedule(id).await {
+        Ok(Some(r)) => Json(json!({
+            "ok": true,
+            "schedule": {
+                "id": r.id,
+                "title": r.title,
+                "kind": r.kind,
+                "prompt": r.prompt,
+                "cron": r.cron,
+                "is_recurring": r.is_recurring,
+                "next_run": r.next_run,
+                "status": r.status,
+                "chat_id": r.chat_id,
+                "message_thread_id": r.message_thread_id,
+                "sphere": r.sphere,
+                "agent_type": r.agent_type,
+                "agent_model": r.agent_model,
+            },
+        }))
+        .into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "排程不存在" })),
+        )
+            .into_response(),
+        Err(err) => {
+            tracing::error!(%err, "讀取排程失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "讀取排程失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateSchedulePromptRequest {
+    prompt: String,
+}
+
+async fn update_schedule_prompt(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+    body: Result<Json<UpdateSchedulePromptRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let Json(req) = match body {
+        Ok(v) => v,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("請求無法解析：{err}") })),
+            )
+                .into_response();
+        }
+    };
+    let prompt = req.prompt.trim();
+    if prompt.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "prompt 不可為空" })),
+        )
+            .into_response();
+    }
+    match store.update_schedule_prompt(id, prompt).await {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "排程不存在" })),
+        )
+            .into_response(),
+        Err(err) => {
+            tracing::error!(%err, "更新排程 prompt 失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "更新排程失敗" })),
             )
                 .into_response()
         }
