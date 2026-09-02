@@ -173,7 +173,12 @@
     display: flex; flex-direction: column; overflow: hidden;
   }
   #schedule-drawer[hidden] { display: none; }
-  #schedule-drawer h2 { margin: 0 0 12px; font-size: 16px; flex: 0 0 auto; }
+  #schedule-drawer-header {
+    flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin: 0 0 12px;
+  }
+  #schedule-drawer-header h2 { margin: 0; font-size: 16px; }
+  #schedule-drawer-actions { flex: 0 0 auto; display: flex; gap: 8px; }
   #schedule-drawer-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
   #schedule-drawer dl.schedule-drawer-meta {
     display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px;
@@ -181,8 +186,7 @@
   }
   #schedule-drawer dl.schedule-drawer-meta dt { color: #7a8194; }
   #schedule-drawer-prompt { flex: 1; min-height: 320px; resize: vertical; }
-  #schedule-drawer-actions { display: flex; gap: 8px; margin-top: 12px; }
-  #schedule-drawer-error { margin: 8px 0 0; }
+  #schedule-drawer-error { flex: 0 0 auto; margin: 0 0 12px; }
   #view-settings.simple-setup nav.side { display: none; }
   #view-settings.simple-setup [data-advanced] { display: none; }
   #simple-setup { margin-bottom: 16px; }
@@ -311,7 +315,14 @@
     </section>
     <div id="schedule-drawer-overlay" hidden></div>
     <div id="schedule-drawer" hidden>
-      <h2>排程詳情</h2>
+      <div id="schedule-drawer-header">
+        <h2>排程詳情</h2>
+        <div id="schedule-drawer-actions">
+          <button type="button" id="schedule-drawer-save" class="small">儲存</button>
+          <button type="button" id="schedule-drawer-close" class="secondary small">關閉</button>
+        </div>
+      </div>
+      <p id="schedule-drawer-error" class="field-error" style="margin-left:0" hidden></p>
       <div id="schedule-drawer-body">
         <dl class="schedule-drawer-meta">
           <dt>kind</dt><dd id="schedule-drawer-kind"></dd>
@@ -342,11 +353,6 @@
         </div>
         <label for="schedule-drawer-prompt">Prompt</label>
         <textarea id="schedule-drawer-prompt"></textarea>
-        <p id="schedule-drawer-error" class="field-error" style="margin-left:0" hidden></p>
-        <div id="schedule-drawer-actions">
-          <button type="button" id="schedule-drawer-save" class="small">儲存</button>
-          <button type="button" id="schedule-drawer-close" class="secondary small">關閉</button>
-        </div>
       </div>
     </div>
     <div id="view-settings" data-tool-panel="settings" hidden>
