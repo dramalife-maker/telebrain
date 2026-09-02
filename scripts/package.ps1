@@ -1,5 +1,5 @@
 # Builds the release exe and produces both Windows packages into dist/:
-#   - telebrain-portable-v<version>-win64.zip (exe + config.example.yaml)
+#   - telebrain-portable-v<version>-win64.zip (exe only)
 #   - telebrain-setup-<version>.exe (Tauri/NSIS per-user installer)
 #
 # Requires the Rust `tauri-cli` (`cargo install tauri-cli`, not the npm
@@ -40,7 +40,6 @@ $portableStage = Join-Path $env:TEMP "telebrain-portable-$version"
 if (Test-Path $portableStage) { Remove-Item $portableStage -Recurse -Force }
 New-Item -ItemType Directory -Force -Path $portableStage | Out-Null
 Copy-Item $exePath $portableStage
-Copy-Item (Join-Path $repoRoot 'config.example.yaml') $portableStage
 
 $portableZip = Join-Path $distDir "telebrain-portable-v$version-win64.zip"
 if (Test-Path $portableZip) { Remove-Item $portableZip -Force }

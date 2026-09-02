@@ -6,6 +6,27 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-09-02
+
+### Added
+
+- Schedule detail drawer with editable prompt, title, sphere, chat, and
+  agent fields.
+- Built-in MCP datetime tools: `datetime_now`, `datetime_convert`,
+  `datetime_add`.
+- Model catalog on its own Settings tab, with vendor model-list refresh
+  and SQLite-backed profile model cache.
+- Session tab for read-only browsing of the `sessions` table.
+- Desktop project catalog and memory management tools.
+- `send_file` relay and project-scoped document delivery MCP.
+- Optional display labels for allowed chats.
+- Coarse live status on Telegram placeholders during long turns.
+- Version and uptime on the status page; three-field form on first run.
+- In-place long-term memory update via MCP and `/remember` (1200-char
+  per-entry limit).
+- CLI skip-permission flags injected on bypass spawn paths.
+- Forwarded Telegram text prefixed with FYR source labels.
+
 ### Changed
 
 - **BREAKING**: runtime configuration now lives in the SQLite database
@@ -20,8 +41,22 @@ match `Cargo.toml`.
   of the config file: `source` is now `store` or `template` (was
   `file`/`template`), the `config` object no longer has a `database`
   field, and saving no longer writes a `.bak` backup file.
-- `permissions.bypass_default` is documented as a database-backed
-  setting, editable from the settings page; no YAML edit required.
+- Agent row from SQLite is applied when opening ACP sessions; spawn
+  command and args bind to the CLI profile.
+- Settings UI no longer exposes `mcp.token` or the permission-bypass
+  toggle; project list is a summary list with expand-to-edit.
+- Logs tab renamed to 日誌; tray uses the octopus app icon.
+- Idle streamable HTTP MCP sessions are restored in memory.
+
+### Fixed
+
+- Schedule drawer: title stays fixed while body scrolls; save/close
+  buttons pinned top-right.
+- Vendor model-list CLI output parses correctly on Windows; refresh
+  uses the configured command; `list_models` spawn hides the console
+  window.
+- Project settings tab layout is responsive; tray re-shows the settings
+  window after hide.
 
 ## [0.3.0] - 2026-08-14
 
