@@ -5,6 +5,7 @@ pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod db;
+pub mod logging;
 pub mod mcp;
 pub mod permissions;
 pub mod placeholder_status;
