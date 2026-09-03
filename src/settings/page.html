@@ -11,7 +11,7 @@
     font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
     background: #16181d; color: #d7dae0; margin: 0; min-height: 100vh;
   }
-  .shell { display: flex; min-height: 100vh; }
+  .shell { display: flex; height: 100vh; min-height: 100vh; overflow: hidden; }
   nav.tools {
     flex: 0 0 88px; background: #0e1016; border-right: 1px solid #2c313c;
     padding: 16px 0; display: flex; flex-direction: column; gap: 4px;
@@ -22,10 +22,10 @@
   }
   nav.tools button.active { background: #1e2430; color: #8ab4f8; }
   nav.tools button:hover { filter: none; color: #d7dae0; }
-  .workspace { flex: 1; display: flex; min-width: 0; min-height: 100vh; }
+  .workspace { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
   .workspace > [data-tool-panel][hidden] { display: none; }
-  #view-status, #view-logs, #view-memory, #view-project, #view-session, #view-schedule { flex: 1; padding: 24px 28px; overflow: auto; min-width: 0; }
-  #view-settings { flex: 1; display: flex; min-width: 0; }
+  #view-status, #view-logs, #view-memory, #view-project, #view-session, #view-schedule { flex: 1; padding: 24px 28px; overflow: auto; min-width: 0; min-height: 0; }
+  #view-settings { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
   #view-settings[hidden] { display: none; }
   #memory-notice { color: #9aa1b2; font-size: 13px; }
   #memory-notice[hidden] { display: none; }
@@ -46,8 +46,22 @@
     font-family: Consolas, monospace; resize: vertical; margin: 8px 0;
   }
   .memory-meta { font-size: 12px; color: #7a8194; }
-  .memory-row .item-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
-  .memory-row .item-actions { display: flex; gap: 8px; }
+  .memory-row .item-head,
+  .memory-form-head,
+  .project-form-head,
+  .project-detail-head {
+    display: flex; align-items: center; gap: 8px; margin-bottom: 4px;
+  }
+  .memory-row .item-head,
+  .memory-form-head,
+  .project-form-head { justify-content: space-between; }
+  .project-detail-head { justify-content: flex-end; }
+  .memory-form-head h2,
+  .project-form-head h2 { margin: 0; }
+  .memory-row .item-actions,
+  .memory-form-head .item-actions,
+  .project-form-head .item-actions,
+  .project-detail-head .item-actions { display: flex; gap: 8px; }
   #log-text {
     background: #0f1115; border: 1px solid #2c313c; border-radius: 8px;
     padding: 12px; font-size: 12px; white-space: pre-wrap; word-break: break-all;
@@ -73,11 +87,20 @@
   }
   nav.side button.active { background: #1e2430; color: #8ab4f8; }
   nav.side button:hover { filter: none; color: #d7dae0; }
-  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  .main-body { flex: 1; padding: 24px 28px 12px; overflow: auto; }
+  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .main-header {
+    flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; padding: 16px 28px; border-bottom: 1px solid #2c313c; background: #12141a;
+  }
+  .main-header h1 { margin: 0; }
+  .main-body { flex: 1; padding: 24px 28px; overflow: auto; min-height: 0; }
   h1 { font-size: 20px; margin: 0 0 16px; }
   section[data-section-panel][hidden] { display: none; }
   h2 { font-size: 15px; color: #8ab4f8; font-weight: 600; margin: 0 0 12px; }
+  .section-head {
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px;
+  }
+  .section-head h2 { margin: 0; }
   .row { display: flex; align-items: baseline; gap: 12px; margin: 8px 0; }
   .row > label { flex: 0 0 180px; font-size: 13px; color: #9aa1b2; }
   .row input[type=text], .row input[type=number], .row select, .row textarea {
@@ -93,9 +116,7 @@
   button.secondary { background: #2c313c; }
   button:hover { filter: brightness(1.15); }
   button.small { padding: 4px 10px; font-size: 12px; }
-  .actions {
-    display: flex; gap: 12px; padding: 16px 28px; border-top: 1px solid #2c313c; background: #12141a;
-  }
+  .actions { display: flex; gap: 12px; flex: 0 0 auto; }
   #banner { display: none; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; white-space: pre-wrap; }
   #banner.error { display: block; background: #3a2226; border: 1px solid #e06c75; color: #f0b5bc; }
   #banner.info { display: block; background: #1d2b1f; border: 1px solid #61af7a; color: #a9d9b6; }
@@ -236,13 +257,17 @@
       <p id="memory-notice" hidden></p>
       <div id="memory-editor">
         <div id="memory-form" class="item-row">
-          <h2>新增</h2>
+          <div class="memory-form-head">
+            <h2>新增</h2>
+            <span class="item-actions">
+              <button type="button" id="memory-add" class="small">新增</button>
+            </span>
+          </div>
           <textarea id="memory-new-content" placeholder="記憶內容"></textarea>
           <div class="scope-row">
             <label><input type="checkbox" id="memory-new-global" checked> 全域</label>
             <label>chat_id <input type="text" id="memory-new-chat" disabled></label>
             <label>thread_id <input type="text" id="memory-new-thread" disabled></label>
-            <button type="button" id="memory-add" class="small">新增</button>
           </div>
           <p id="memory-form-error" class="field-error" style="margin-left:0" hidden></p>
         </div>
@@ -254,7 +279,12 @@
       <p id="project-notice" hidden></p>
       <div id="project-editor">
         <div id="project-form" class="item-row">
-          <h2>新增</h2>
+          <div class="project-form-head">
+            <h2>新增</h2>
+            <span class="item-actions">
+              <button type="button" id="project-add" class="small">新增</button>
+            </span>
+          </div>
           <div class="row"><label>名稱</label><input id="project-new-name" type="text"></div>
           <div class="row"><label>路徑</label><input id="project-new-path" type="text"></div>
           <div class="row"><label>說明</label><input id="project-new-description" type="text"></div>
@@ -263,7 +293,6 @@
           <div class="scope-row">
             <label><input type="checkbox" id="project-new-writable"> 可寫</label>
             <label><input type="checkbox" id="project-new-enabled" checked> 啟用</label>
-            <button type="button" id="project-add" class="small">新增</button>
           </div>
           <p id="project-form-error" class="field-error" style="margin-left:0" hidden></p>
         </div>
@@ -364,8 +393,14 @@
     <button type="button" data-section="system">系統</button>
   </nav>
   <div class="main">
-    <div class="main-body">
+    <div class="main-header">
       <h1>telebrain 設定</h1>
+      <div class="actions">
+        <button id="save">儲存</button>
+        <button id="apply" class="secondary">套用並重啟</button>
+      </div>
+    </div>
+    <div class="main-body">
       <div id="banner"></div>
       <div id="simple-setup" hidden>
         <p class="hint" style="margin-left:0">先填這三項即可開始。之後可在設定裡加其他聊天。</p>
@@ -391,12 +426,12 @@
             <label for="f-chat.home_thread_id">主場話題 ID（可選）</label>
             <input id="f-chat.home_thread_id" type="number">
           </div>
-          <h2 data-advanced>允許的聊天</h2>
-          <p class="hint" data-advanced style="margin-left:0">使用者 ID 以逗號分隔。空白列儲存時會略過。</p>
-          <div id="allowed-rows" data-advanced></div>
-          <div class="list-actions" data-advanced>
+          <div class="section-head" data-advanced>
+            <h2>允許的聊天</h2>
             <button type="button" id="add-allowed" class="secondary small">新增一列</button>
           </div>
+          <p class="hint" data-advanced style="margin-left:0">使用者 ID 以逗號分隔。空白列儲存時會略過。</p>
+          <div id="allowed-rows" data-advanced></div>
         </section>
         <section data-section-panel="brain" data-advanced hidden>
           <h2>大腦</h2>
@@ -418,11 +453,11 @@
           </div>
         </section>
         <section data-section-panel="agents" data-advanced hidden>
-          <h2>Agent</h2>
-          <div id="agent-rows"></div>
-          <div class="list-actions">
+          <div class="section-head">
+            <h2>Agent</h2>
             <button type="button" id="add-agent" class="secondary small">新增 Agent</button>
           </div>
+          <div id="agent-rows"></div>
         </section>
         <section data-section-panel="models" data-advanced hidden>
           <div id="model-catalog">
@@ -485,10 +520,6 @@
           </div>
         </section>
       </form>
-    </div>
-    <div class="actions">
-      <button id="save">儲存</button>
-      <button id="apply" class="secondary">套用並重啟</button>
     </div>
   </div>
     </div>
@@ -747,6 +778,11 @@ function renderProjectList(projects) {
         '</div>' +
       '</div>' +
       '<div class="project-detail item-row" hidden>' +
+        '<div class="project-detail-head">' +
+          '<span class="item-actions">' +
+            '<button type="button" class="small" data-act="save">儲存</button>' +
+          '</span>' +
+        '</div>' +
         '<div class="row"><label>名稱</label><input data-f="name" type="text"></div>' +
         '<div class="row"><label>路徑</label><input data-f="path" type="text"></div>' +
         '<div class="row"><label>說明</label><input data-f="description" type="text"></div>' +
@@ -755,7 +791,6 @@ function renderProjectList(projects) {
         '<div class="scope-row">' +
           '<label><input data-f="writable" type="checkbox"> 可寫</label>' +
           '<label><input data-f="enabled" type="checkbox"> 啟用</label>' +
-          '<button type="button" class="small" data-act="save">儲存</button>' +
         '</div>' +
       '</div>';
     wrap.querySelector('[data-f=name-label]').textContent = row.name || '(未命名)';
