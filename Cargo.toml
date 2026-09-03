@@ -2,10 +2,15 @@
 name = "telebrain"
 version = "0.4.0"
 edition = "2024"
+default-run = "telebrain"
 
 [[bin]]
 name = "telebrain"
 path = "src/main.rs"
+
+[[bin]]
+name = "acp_shim"
+path = "src/bin/acp_shim.rs"
 
 [profile.release]
 opt-level = 3
@@ -51,7 +56,7 @@ tower = { version = "0.5", features = ["util"] }
 open = "5.4.1"
 tao = { version = "0.36.0", default-features = false }
 tray-icon = { version = "0.24.2", default-features = false }
-windows-sys = { version = "0.61.2", default-features = false, features = ["Win32_Security", "Win32_System_Threading", "Win32_System_Console", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
+windows-sys = { version = "0.61.2", default-features = false, features = ["Win32_Security", "Win32_System_Threading", "Win32_System_JobObjects", "Win32_System_Console", "Win32_System_Registry", "Win32_UI_WindowsAndMessaging", "Win32_Foundation"] }
 tauri = { version = "2", features = ["tray-icon"] }
 
 [target."cfg(windows)".build-dependencies]

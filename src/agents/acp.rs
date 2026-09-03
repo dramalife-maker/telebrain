@@ -13,6 +13,7 @@
 
 use std::path::Path;
 use std::sync::Arc;
+use std::time::Duration;
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::schema::v1::{
@@ -22,12 +23,18 @@ use agent_client_protocol::schema::v1::{
 use agent_client_protocol::{AcpAgent, Agent, Client, ConnectionTo};
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot};
+use tokio::task::AbortHandle;
 
 use super::base::{
     AgentBackend, AgentError, AgentEvent, AgentResult, AgentSession, Finished, McpServerRef,
-    OpenSessionOptions, PermissionAsk,
+    OpenSessionOptions, PermissionAsk, TimeoutPhase,
 };
 use super::profile::{AgentProfile, resolve_command};
+
+/// 初始化握手（ready_rx）上限。
+const DEFAULT_INIT_TIMEOUT: Duration = Duration::from_secs(60);
+/// 單次 prompt 等待回應上限。
+const DEFAULT_PROMPT_TIMEOUT: Duration = Duration::from_secs(600);
 
 enum Command {
     Prompt {
@@ -45,6 +52,8 @@ enum Command {
 pub struct AcpSession {
     session_id: String,
     tx: mpsc::UnboundedSender<Command>,
+    abort: AbortHandle,
+    prompt_timeout: Duration,
 }
 
 fn send_failed() -> AgentError {
@@ -55,6 +64,49 @@ fn reply_lost() -> AgentError {
     AgentError::Other(anyhow::anyhow!(
         "沒收到 agent 背景連線的回應（可能已經關閉）"
     ))
+}
+
+fn timeout_err(phase: TimeoutPhase, timeout: Duration) -> AgentError {
+    AgentError::Timeout {
+        phase,
+        secs: timeout.as_secs().max(1),
+    }
+}
+
+/// Windows：在同目錄（或 `deps/` 的上一層）找 `acp_shim.exe`。
+#[cfg(windows)]
+fn acp_shim_path() -> std::path::PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let same_dir = dir.join("acp_shim.exe");
+            if same_dir.is_file() {
+                return same_dir;
+            }
+            if let Some(parent) = dir.parent() {
+                let sibling = parent.join("acp_shim.exe");
+                if sibling.is_file() {
+                    return sibling;
+                }
+            }
+        }
+    }
+    std::path::PathBuf::from("acp_shim.exe")
+}
+
+/// 組出實際 spawn 的命令列；Windows 外包一層 `acp_shim`。
+fn full_spawn_command(command: &str, spawn_args: Vec<String>) -> Vec<String> {
+    let mut full_command = vec![resolve_command(command)];
+    full_command.extend(spawn_args);
+    #[cfg(windows)]
+    {
+        let mut wrapped = vec![acp_shim_path().to_string_lossy().into_owned()];
+        wrapped.append(&mut full_command);
+        wrapped
+    }
+    #[cfg(not(windows))]
+    {
+        full_command
+    }
 }
 
 #[async_trait]
@@ -71,7 +123,14 @@ impl AgentSession for AcpSession {
                 reply,
             })
             .map_err(|_| send_failed())?;
-        rx.await.map_err(|_| reply_lost())?
+        match tokio::time::timeout(self.prompt_timeout, rx).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err(reply_lost()),
+            Err(_) => {
+                self.abort.abort();
+                Err(timeout_err(TimeoutPhase::Prompt, self.prompt_timeout))
+            }
+        }
     }
 
     async fn cancel(&self) -> AgentResult<()> {
@@ -84,10 +143,17 @@ impl AgentSession for AcpSession {
 
     async fn close(&self) -> AgentResult<()> {
         let (reply, rx) = oneshot::channel();
-        self.tx
-            .send(Command::Close { reply })
-            .map_err(|_| send_failed())?;
-        rx.await.map_err(|_| reply_lost())?
+        if self.tx.send(Command::Close { reply }).is_err() {
+            self.abort.abort();
+            return Ok(());
+        }
+        match tokio::time::timeout(Duration::from_secs(5), rx).await {
+            Ok(Ok(result)) => result,
+            _ => {
+                self.abort.abort();
+                Ok(())
+            }
+        }
     }
 }
 
@@ -109,6 +175,8 @@ pub struct AcpBackend {
     command: String,
     args: Vec<String>,
     profile: Arc<dyn AgentProfile>,
+    init_timeout: Duration,
+    prompt_timeout: Duration,
 }
 
 impl AcpBackend {
@@ -121,7 +189,16 @@ impl AcpBackend {
             command: command.into(),
             args,
             profile,
+            init_timeout: DEFAULT_INIT_TIMEOUT,
+            prompt_timeout: DEFAULT_PROMPT_TIMEOUT,
         }
+    }
+
+    /// 覆寫初始化／prompt timeout（測試與診斷用；正式路徑用 `new` 的預設值）。
+    pub fn with_timeouts(mut self, init: Duration, prompt: Duration) -> Self {
+        self.init_timeout = init;
+        self.prompt_timeout = prompt;
+        self
     }
 
     async fn start(
@@ -134,8 +211,7 @@ impl AcpBackend {
             opts.model.as_deref(),
             opts.effort.as_deref(),
         );
-        let mut full_command = vec![resolve_command(&self.command)];
-        full_command.extend(spawn_args);
+        let full_command = full_spawn_command(&self.command, spawn_args);
         tracing::info!(command = %full_command.join(" "), "spawning ACP agent");
         let agent = AcpAgent::from_args(full_command)
             .map_err(|e| AgentError::Other(anyhow::anyhow!("{e}")))?;
@@ -148,11 +224,13 @@ impl AcpBackend {
         let mcp_servers = mcp_payload(&opts.mcp_servers);
         let on_event = opts.on_event.clone();
         let on_permission = opts.on_permission.clone();
+        let init_timeout = self.init_timeout;
+        let prompt_timeout = self.prompt_timeout;
 
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<Command>();
         let (ready_tx, ready_rx) = oneshot::channel::<AgentResult<String>>();
 
-        tokio::spawn(async move {
+        let join = tokio::spawn(async move {
             let mut ready_tx = Some(ready_tx);
             let result = Client
                 .builder()
@@ -270,10 +348,23 @@ impl AcpBackend {
             }
         });
 
-        let session_id = ready_rx.await.map_err(|_| reply_lost())??;
+        let abort = join.abort_handle();
+        let session_id = match tokio::time::timeout(init_timeout, ready_rx).await {
+            Ok(Ok(result)) => result?,
+            Ok(Err(_)) => {
+                abort.abort();
+                return Err(reply_lost());
+            }
+            Err(_) => {
+                abort.abort();
+                return Err(timeout_err(TimeoutPhase::Initialization, init_timeout));
+            }
+        };
         Ok(Box::new(AcpSession {
             session_id,
             tx: cmd_tx,
+            abort,
+            prompt_timeout,
         }))
     }
 }
@@ -383,8 +474,12 @@ fn pick_outcome(
 mod tests {
     use super::*;
     use agent_client_protocol::schema::v1::{
-        PermissionOption, PermissionOptionId, PermissionOptionKind,
+        PermissionOption, PermissionOptionId, PermissionOptionKind, SessionModeId,
     };
+    use std::sync::Arc;
+
+    use crate::agents::base::{EventSink, PermissionGate, SessionMode};
+    use crate::agents::profile::AgentProfile;
 
     fn option(id: &str, kind: PermissionOptionKind) -> PermissionOption {
         PermissionOption::new(PermissionOptionId::new(id), format!("label-{id}"), kind)
@@ -405,6 +500,52 @@ mod tests {
             ToolCallUpdate::new("toolu_abc", fields),
             vec![],
         )
+    }
+
+    struct NoopSink;
+    #[async_trait]
+    impl EventSink for NoopSink {
+        async fn on_event(&self, _event: AgentEvent) {}
+    }
+
+    struct AllowGate;
+    #[async_trait]
+    impl PermissionGate for AllowGate {
+        async fn on_permission(&self, _ask: PermissionAsk) -> bool {
+            true
+        }
+    }
+
+    struct DummyProfile;
+    #[async_trait]
+    impl AgentProfile for DummyProfile {
+        fn name(&self) -> &'static str {
+            "dummy"
+        }
+        fn mode_id(&self, _mode: SessionMode) -> SessionModeId {
+            SessionModeId::new("ask")
+        }
+        async fn resume_session(
+            &self,
+            _connection: &ConnectionTo<Agent>,
+            _session_id: &str,
+            _cwd: &Path,
+            _mcp_servers: Vec<McpServer>,
+        ) -> AgentResult<agent_client_protocol::schema::v1::SessionId> {
+            unreachable!()
+        }
+    }
+
+    fn open_opts() -> OpenSessionOptions {
+        OpenSessionOptions {
+            cwd: std::env::temp_dir().to_string_lossy().into_owned(),
+            mode: SessionMode::Ask,
+            on_event: Arc::new(NoopSink),
+            on_permission: Arc::new(AllowGate),
+            model: None,
+            effort: None,
+            mcp_servers: vec![],
+        }
     }
 
     #[test]
@@ -528,10 +669,8 @@ mod tests {
     #[test]
     fn translate_update_tool_call_仍回傳_tool_event() {
         use agent_client_protocol::schema::v1::{SessionUpdate, ToolCall};
-        let update = SessionUpdate::ToolCall(ToolCall::new(
-            "toolu_1",
-            "mcp__telebrain__mytodo_add",
-        ));
+        let update =
+            SessionUpdate::ToolCall(ToolCall::new("toolu_1", "mcp__telebrain__mytodo_add"));
         let event = translate_update(update).expect("tool call 須翻譯");
         match event {
             AgentEvent::ToolEvent { title, .. } => {
@@ -541,4 +680,182 @@ mod tests {
         }
     }
 
+    #[test]
+    #[cfg(windows)]
+    fn full_spawn_command_windows_外包_acp_shim() {
+        let cmd = full_spawn_command("my-agent", vec!["--flag".into()]);
+        assert!(
+            cmd[0].ends_with("acp_shim.exe") || cmd[0] == "acp_shim.exe",
+            "first arg should be acp_shim, got {:?}",
+            cmd[0]
+        );
+        assert!(cmd.iter().any(|c| c.contains("my-agent")), "{cmd:?}");
+        assert!(cmd.iter().any(|c| c == "--flag"), "{cmd:?}");
+    }
+
+    #[test]
+    #[cfg(not(windows))]
+    fn full_spawn_command_non_windows_不包_shim() {
+        let cmd = full_spawn_command("my-agent", vec!["--flag".into()]);
+        assert_eq!(cmd[0], "my-agent");
+        assert!(!cmd.iter().any(|c| c.contains("acp_shim")));
+    }
+
+    #[tokio::test]
+    async fn init_ready_rx_timeout_aborts_background() {
+        let (_ready_tx, ready_rx) = oneshot::channel::<AgentResult<String>>();
+        let join = tokio::spawn(std::future::pending::<()>());
+        let abort = join.abort_handle();
+        let timed_out = tokio::time::timeout(Duration::from_millis(50), ready_rx)
+            .await
+            .is_err();
+        assert!(timed_out);
+        abort.abort();
+        let err = timeout_err(
+            TimeoutPhase::Initialization,
+            Duration::from_millis(50),
+        );
+        assert!(matches!(
+            err,
+            AgentError::Timeout {
+                phase: TimeoutPhase::Initialization,
+                ..
+            }
+        ));
+        tokio::time::sleep(Duration::from_millis(30)).await;
+        assert!(join.is_finished());
+    }
+
+    #[tokio::test]
+    async fn start_times_out_when_agent_never_initializes() {
+        #[cfg(windows)]
+        {
+            if !acp_shim_path().is_file() {
+                // 需先建出 acp_shim；整合測試 `acp_init_timeout` 會覆蓋此路徑。
+                return;
+            }
+        }
+        // 永不說 ACP、也不寫 stdout 的假指令；短 init timeout 應回 Timeout。
+        let backend = AcpBackend::new(
+            "powershell",
+            vec![
+                "-NoProfile".into(),
+                "-Command".into(),
+                "Start-Sleep -Seconds 999".into(),
+            ],
+            Arc::new(DummyProfile),
+        )
+        .with_timeouts(Duration::from_millis(400), Duration::from_secs(600));
+
+        let started = tokio::time::Instant::now();
+        let err = match backend.open_session(open_opts()).await {
+            Ok(_) => panic!("應逾時"),
+            Err(e) => e,
+        };
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "逾時應遠小於預設 60 秒，實際 {:?}",
+            started.elapsed()
+        );
+        match err {
+            AgentError::Timeout {
+                phase: TimeoutPhase::Initialization,
+                secs,
+            } => {
+                assert!(secs >= 1, "secs={secs}");
+            }
+            other => panic!("預期 Initialization Timeout，得到 {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn prompt_times_out_when_background_never_replies() {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Command>();
+        let join = tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    Command::Prompt { reply, .. } => {
+                        // 握著手成功後 prompt 永不回應：握著 reply 不送。
+                        std::future::pending::<()>().await;
+                        drop(reply);
+                    }
+                    Command::Cancel { reply } => {
+                        let _ = reply.send(Ok(()));
+                    }
+                    Command::Close { reply } => {
+                        let _ = reply.send(Ok(()));
+                        break;
+                    }
+                }
+            }
+        });
+        let session = AcpSession {
+            session_id: "s1".into(),
+            tx,
+            abort: join.abort_handle(),
+            prompt_timeout: Duration::from_millis(80),
+        };
+        let err = session.prompt("hi").await.expect_err("應逾時");
+        match err {
+            AgentError::Timeout {
+                phase: TimeoutPhase::Prompt,
+                secs,
+            } => {
+                assert!(secs >= 1, "secs={secs}");
+            }
+            other => panic!("預期 Prompt Timeout，得到 {other:?}"),
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(join.is_finished(), "逾時後背景 task 應被 abort");
+    }
+
+    #[tokio::test]
+    async fn prompt_succeeds_when_reply_arrives_before_timeout() {
+        let (tx, mut rx) = mpsc::unbounded_channel::<Command>();
+        let join = tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    Command::Prompt { reply, .. } => {
+                        let _ = reply.send(Ok(Finished {
+                            stop_reason: "end_turn".into(),
+                            total_tokens: None,
+                        }));
+                    }
+                    Command::Cancel { reply } | Command::Close { reply } => {
+                        let _ = reply.send(Ok(()));
+                        break;
+                    }
+                }
+            }
+        });
+        let session = AcpSession {
+            session_id: "s1".into(),
+            tx,
+            abort: join.abort_handle(),
+            prompt_timeout: Duration::from_secs(2),
+        };
+        let finished = session.prompt("hi").await.expect("應成功");
+        assert_eq!(finished.stop_reason, "end_turn");
+        let _ = session.close().await;
+    }
+
+    #[tokio::test]
+    async fn ready_rx_succeeds_when_value_arrives_before_timeout() {
+        let (ready_tx, ready_rx) = oneshot::channel::<AgentResult<String>>();
+        let join = tokio::spawn(async move {
+            let _ = ready_tx.send(Ok("sess-ok".into()));
+            std::future::pending::<()>().await
+        });
+        let abort = join.abort_handle();
+        let session_id = match tokio::time::timeout(Duration::from_secs(2), ready_rx).await {
+            Ok(Ok(result)) => result.expect("ok"),
+            Ok(Err(_)) => panic!("channel closed"),
+            Err(_) => {
+                abort.abort();
+                panic!("不應逾時");
+            }
+        };
+        assert_eq!(session_id, "sess-ok");
+        abort.abort();
+    }
 }

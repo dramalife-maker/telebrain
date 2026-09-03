@@ -66,13 +66,57 @@ pub struct McpServerRef {
     pub token: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeoutPhase {
+    /// 初始化握手（initialize／authenticate／session start／mode／model）。
+    Initialization,
+    /// 單次 prompt 執行。
+    Prompt,
+}
+
+impl std::fmt::Display for TimeoutPhase {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Initialization => write!(f, "初始化握手"),
+            Self::Prompt => write!(f, "prompt 執行"),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
+    #[error("執行逾時（{phase}，超過 {secs} 秒無回應）")]
+    Timeout { phase: TimeoutPhase, secs: u64 },
     #[error("{0}")]
     Other(#[from] anyhow::Error),
 }
 
 pub type AgentResult<T> = Result<T, AgentError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn timeout_display_包含階段與秒數() {
+        let err = AgentError::Timeout {
+            phase: TimeoutPhase::Initialization,
+            secs: 60,
+        };
+        let s = err.to_string();
+        assert!(s.contains("初始化握手"), "{s}");
+        assert!(s.contains("60"), "{s}");
+        assert!(s.contains("逾時"), "{s}");
+
+        let err = AgentError::Timeout {
+            phase: TimeoutPhase::Prompt,
+            secs: 600,
+        };
+        let s = err.to_string();
+        assert!(s.contains("prompt 執行"), "{s}");
+        assert!(s.contains("600"), "{s}");
+    }
+}
 
 /// 開新／resume session 用的選項；欄位太多，集中成一個結構比一長串參數清楚。
 pub struct OpenSessionOptions {

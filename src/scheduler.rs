@@ -100,6 +100,14 @@ impl Scheduler {
         };
         if let Err(err) = result {
             self.report_failure(&row, &err).await;
+            if let Some(crate::agents::base::AgentError::Timeout { phase, secs }) =
+                err.downcast_ref::<crate::agents::base::AgentError>()
+            {
+                return Err(format!(
+                    "錯誤：排程 #{} 執行逾時（{phase}，超過 {secs} 秒無回應），已終止並清理底層 process。",
+                    row.id
+                ));
+            }
             return Err(format!("錯誤：排程 #{} 執行失敗：{err}", row.id));
         }
         Ok(format!("已執行排程 #{}（{}）。", row.id, row.title))
@@ -234,11 +242,11 @@ impl Scheduler {
                 mcp_servers: vec![self.mcp.clone()],
             })
             .await
-            .map_err(|err| anyhow::anyhow!(err))?;
+            .map_err(anyhow::Error::from)?;
 
         let result = session.prompt(&schedule_prompt(row, &self.mcp.name)).await;
         let _ = session.close().await;
-        let finished = result.map_err(|err| anyhow::anyhow!(err))?;
+        let finished = result.map_err(anyhow::Error::from)?;
 
         let transcript = {
             let joined = transcript.lock().unwrap().concat();
@@ -483,6 +491,7 @@ mod tests {
         id: String,
         reply: String,
         boom: bool,
+        timeout: bool,
         sink: Arc<dyn EventSink>,
         relay_on_prompt: Option<(Arc<crate::mcp::relay::ReplyRelay>, String, String)>,
     }
@@ -492,6 +501,12 @@ mod tests {
             &self.id
         }
         async fn prompt(&self, _text: &str) -> AgentResult<Finished> {
+            if self.timeout {
+                return Err(crate::agents::base::AgentError::Timeout {
+                    phase: crate::agents::base::TimeoutPhase::Prompt,
+                    secs: 600,
+                });
+            }
             if self.boom {
                 return Err(crate::agents::base::AgentError::Other(anyhow::anyhow!(
                     "agent exploded"
@@ -521,6 +536,7 @@ mod tests {
     struct FakeBackend {
         n: AtomicUsize,
         boom: bool,
+        timeout: bool,
         reply: String,
         opens: std::sync::Mutex<Vec<OpenSessionOptions>>,
         relay_on_prompt: Option<(Arc<crate::mcp::relay::ReplyRelay>, String, String)>,
@@ -530,6 +546,7 @@ mod tests {
             Self {
                 n: AtomicUsize::new(0),
                 boom: false,
+                timeout: false,
                 reply: reply.to_string(),
                 opens: std::sync::Mutex::new(Vec::new()),
                 relay_on_prompt: None,
@@ -542,12 +559,19 @@ mod tests {
             &self,
             opts: OpenSessionOptions,
         ) -> AgentResult<Box<dyn AgentSession>> {
+            if self.timeout {
+                return Err(crate::agents::base::AgentError::Timeout {
+                    phase: crate::agents::base::TimeoutPhase::Initialization,
+                    secs: 60,
+                });
+            }
             let n = self.n.fetch_add(1, Ordering::SeqCst) + 1;
             let sink = opts.on_event.clone();
             let session = FakeSession {
                 id: format!("sess-{n}"),
                 reply: self.reply.clone(),
                 boom: self.boom,
+                timeout: false,
                 sink,
                 relay_on_prompt: self.relay_on_prompt.clone(),
             };
@@ -1741,6 +1765,97 @@ mod tests {
             chat.texts()
                 .iter()
                 .any(|t| t.contains("每日測試") && t.contains("失敗"))
+        );
+    }
+
+    #[tokio::test]
+    async fn agent_逾時走_report_failure_且不改_status_next_run() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(
+            &store,
+            "逾時排程",
+            "agent",
+            "x",
+            "0 9 * * *",
+            true,
+            "2026-08-10 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
+        let before_next: Option<String> =
+            sqlx::query_scalar("SELECT next_run FROM schedules WHERE id = ?")
+                .bind(sid)
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        let chat = Arc::new(FakeChat::new());
+        let mut backend = FakeBackend::new("x");
+        backend.timeout = true;
+        let backend = Arc::new(backend);
+        let s = scheduler(store.clone(), chat.clone(), backend, dir, None);
+
+        // execute_now 不推進 lifecycle；逾時仍應通知 chat。
+        let err = s.execute_now(sid).await.unwrap_err();
+        assert!(err.contains("逾時"), "{err}");
+        assert!(err.contains("60"), "{err}");
+        assert!(err.contains("清理"), "{err}");
+        assert!(
+            chat.texts()
+                .iter()
+                .any(|t| t.contains("逾時排程") && t.contains("失敗")),
+            "{:?}",
+            chat.texts()
+        );
+
+        let status: String = sqlx::query_scalar("SELECT status FROM schedules WHERE id = ?")
+            .bind(sid)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        let after_next: Option<String> =
+            sqlx::query_scalar("SELECT next_run FROM schedules WHERE id = ?")
+                .bind(sid)
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(status, "active");
+        assert_eq!(after_next, before_next);
+    }
+
+    #[tokio::test]
+    async fn fire_逾時仍送失敗通知() {
+        let (dir, store) = setup().await;
+        add_schedule(
+            &store,
+            "逾時觸發",
+            "agent",
+            "x",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
+        let chat = Arc::new(FakeChat::new());
+        let mut backend = FakeBackend::new("x");
+        backend.timeout = true;
+        let backend = Arc::new(backend);
+        let s = scheduler(store, chat.clone(), backend, dir, None);
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+        assert!(
+            chat.texts()
+                .iter()
+                .any(|t| t.contains("逾時觸發") && t.contains("失敗")),
+            "{:?}",
+            chat.texts()
         );
     }
 
