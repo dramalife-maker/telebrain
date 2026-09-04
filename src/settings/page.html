@@ -451,6 +451,11 @@
             <label for="f-brain.session_reset_after_hours">工作階段重設（小時）</label>
             <input id="f-brain.session_reset_after_hours" type="number" min="1">
           </div>
+          <div class="row">
+            <label for="f-brain.briefing">開場 Briefing 模板</label>
+            <textarea id="f-brain.briefing" rows="12"></textarea>
+          </div>
+          <p class="hint">空白＝使用內建預設。可用 <code>{{agents}}</code> 插入啟用中的 agent 列表。存檔後只影響之後新建或重建的 session。</p>
         </section>
         <section data-section-panel="agents" data-advanced hidden>
           <div class="section-head">
@@ -1515,6 +1520,7 @@ function collect() {
       agent: val('f-brain.agent').trim(),
       model: optStr('f-brain.model'),
       effort: optStr('f-brain.effort'),
+      briefing: optStr('f-brain.briefing'),
       session_reset_after_hours: num('f-brain.session_reset_after_hours'),
     },
     scheduler: {
@@ -1547,6 +1553,7 @@ function fillForm(config) {
   populateModelSelect(el('f-brain.model'), brainProfile, (config.brain && config.brain.model) || '');
   setVal('f-brain.effort', config.brain && config.brain.effort);
   setVal('f-brain.session_reset_after_hours', config.brain && config.brain.session_reset_after_hours);
+  setVal('f-brain.briefing', config.brain && config.brain.briefing);
 
   el('agent-rows').innerHTML = '';
   const agents = config.agents || {};

@@ -326,6 +326,9 @@ pub struct BrainConfig {
     pub model: Option<String>,
     #[serde(default)]
     pub effort: Option<String>,
+    /// 主場開場 briefing 模板；`None`／空白表示用內建預設。
+    #[serde(default)]
+    pub briefing: Option<String>,
     #[serde(default = "default_session_reset_after_hours")]
     pub session_reset_after_hours: u64,
 }
@@ -384,6 +387,7 @@ impl Config {
                 agent: default_brain_agent(),
                 model: None,
                 effort: None,
+                briefing: None,
                 session_reset_after_hours: default_session_reset_after_hours(),
             },
             scheduler: SchedulerConfig::default(),

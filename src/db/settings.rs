@@ -87,6 +87,7 @@ struct AppSettingsRow {
     brain_agent: String,
     brain_model: Option<String>,
     brain_effort: Option<String>,
+    brain_briefing: Option<String>,
     brain_session_reset_after_hours: i64,
     scheduler_poll_interval_seconds: i64,
     scheduler_max_lateness_minutes: i64,
@@ -97,7 +98,7 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
     let row = sqlx::query(
         "SELECT chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
          mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
-         brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
+         brain_briefing, brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
          scheduler_max_lateness_minutes, scheduler_timezone \
          FROM app_settings WHERE id = 1",
     )
@@ -114,6 +115,7 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         brain_agent: row.get("brain_agent"),
         brain_model: row.get("brain_model"),
         brain_effort: row.get("brain_effort"),
+        brain_briefing: row.get("brain_briefing"),
         brain_session_reset_after_hours: row.get("brain_session_reset_after_hours"),
         scheduler_poll_interval_seconds: row.get("scheduler_poll_interval_seconds"),
         scheduler_max_lateness_minutes: row.get("scheduler_max_lateness_minutes"),
@@ -227,6 +229,14 @@ fn assemble(
             agent: settings.brain_agent,
             model: settings.brain_model,
             effort: settings.brain_effort,
+            briefing: settings.brain_briefing.and_then(|s| {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(s)
+                }
+            }),
             session_reset_after_hours: settings.brain_session_reset_after_hours as u64,
         },
         scheduler: SchedulerConfig {
@@ -280,9 +290,9 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
         "INSERT INTO app_settings \
          (id, chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
           mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
-          brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
+          brain_briefing, brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
           scheduler_max_lateness_minutes, scheduler_timezone) \
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(id) DO UPDATE SET \
          chat_token = excluded.chat_token, \
          chat_group_id = excluded.chat_group_id, \
@@ -294,6 +304,7 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
          brain_agent = excluded.brain_agent, \
          brain_model = excluded.brain_model, \
          brain_effort = excluded.brain_effort, \
+         brain_briefing = excluded.brain_briefing, \
          brain_session_reset_after_hours = excluded.brain_session_reset_after_hours, \
          scheduler_poll_interval_seconds = excluded.scheduler_poll_interval_seconds, \
          scheduler_max_lateness_minutes = excluded.scheduler_max_lateness_minutes, \
@@ -309,6 +320,14 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
     .bind(&config.brain.agent)
     .bind(&config.brain.model)
     .bind(&config.brain.effort)
+    .bind(
+        config
+            .brain
+            .briefing
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    )
     .bind(config.brain.session_reset_after_hours as i64)
     .bind(config.scheduler.poll_interval_seconds as i64)
     .bind(config.scheduler.max_lateness_minutes as i64)
@@ -725,5 +744,48 @@ mod tests {
             panic!("應載入成功");
         };
         assert_eq!(loaded.chat.allowed.get(&-100).unwrap().label, None);
+    }
+
+    #[tokio::test]
+    async fn brain_briefing_往返() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.brain.briefing = Some("hello {{agents}}".into());
+        save(store.pool(), &config, None).await.unwrap();
+
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(
+            loaded.brain.briefing.as_deref(),
+            Some("hello {{agents}}")
+        );
+    }
+
+    #[tokio::test]
+    async fn brain_briefing_空字串存成_null() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.brain.briefing = Some("custom".into());
+        save(store.pool(), &config, None).await.unwrap();
+        config.brain.briefing = Some(String::new());
+        save(store.pool(), &config, None).await.unwrap();
+
+        let row: Option<Option<String>> =
+            sqlx::query_scalar("SELECT brain_briefing FROM app_settings WHERE id = 1")
+                .fetch_optional(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(row, Some(None), "空字串應存成 NULL");
+
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert!(
+            loaded.brain.briefing.as_ref().is_none_or(|s| s.is_empty()),
+            "NULL 應對呼叫端呈現為 absent／空"
+        );
     }
 }

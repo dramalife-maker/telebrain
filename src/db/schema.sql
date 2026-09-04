@@ -129,6 +129,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     brain_agent                      TEXT    NOT NULL DEFAULT 'claude-code',
     brain_model                      TEXT,
     brain_effort                     TEXT,
+    brain_briefing                   TEXT,
     brain_session_reset_after_hours  INTEGER NOT NULL DEFAULT 6,
     scheduler_poll_interval_seconds  INTEGER NOT NULL DEFAULT 30,
     scheduler_max_lateness_minutes   INTEGER NOT NULL DEFAULT 30,

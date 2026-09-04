@@ -552,6 +552,37 @@ fn page_html_欄位錯誤會切到對應分類() {
     );
 }
 
+#[test]
+fn page_html_大腦分類有_briefing_編輯器() {
+    let brain_panel = PAGE_HTML
+        .split("data-section-panel=\"brain\"")
+        .nth(1)
+        .and_then(|s| s.split("data-section-panel=\"agents\"").next())
+        .expect("應有 brain section");
+    assert!(
+        brain_panel.contains("id=\"f-brain.briefing\"")
+            && brain_panel.contains("<textarea"),
+        "大腦分類應有多行 briefing 欄位"
+    );
+    assert!(
+        brain_panel.contains("內建預設") || brain_panel.contains("空白"),
+        "應說明空白＝內建預設"
+    );
+    assert!(
+        brain_panel.contains("{{agents}}"),
+        "應說明 {{{{agents}}}} 佔位"
+    );
+    assert!(
+        !brain_panel.contains("立即") && !brain_panel.contains("重送"),
+        "不得宣稱存檔立即重送現行 session"
+    );
+    assert!(
+        PAGE_HTML.contains("f-brain.briefing")
+            && PAGE_HTML.contains("config.brain && config.brain.briefing"),
+        "fillForm／collect 應接上 brain.briefing"
+    );
+}
+
 #[tokio::test]
 async fn get_settings_回傳內嵌html() {
     let router = router(empty_state().await);
@@ -1039,6 +1070,51 @@ async fn put_config_port被佔用時回400逐欄位錯誤且不動原設定() {
         panic!("驗證失敗不應清空既有設定");
     };
     assert_eq!(reloaded.mcp.port, config.mcp.port, "驗證失敗不得動原設定");
+}
+
+#[test]
+fn put_config_路徑不重送_briefing() {
+    let src = include_str!("handlers.rs");
+    let start = src
+        .find("async fn put_config")
+        .expect("handlers.rs 應有 put_config");
+    let rest = &src[start..];
+    let end = rest[1..]
+        .find("\nasync fn ")
+        .map(|i| i + 1)
+        .unwrap_or(rest.len());
+    let body = &rest[..end];
+    assert!(
+        !body.contains("briefing(") && !body.contains("reload_session") && !body.contains(".prompt("),
+        "put_config 不得因存檔重送 briefing 或重建 session"
+    );
+}
+
+#[tokio::test]
+async fn put_config_清空_briefing_後_db_為_null() {
+    let mut config = minimal_with_free_port();
+    config.brain.briefing = Some("custom template {{agents}}".into());
+    let state = seeded_state(&config).await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
+
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    assert_eq!(
+        submitted["brain"]["briefing"].as_str(),
+        Some("custom template {{agents}}")
+    );
+    submitted["brain"]["briefing"] = serde_json::json!("");
+
+    let (status, resp) = call(router, json_req("PUT", "/settings/api/config", submitted)).await;
+    assert_eq!(status, StatusCode::OK, "實際：{resp}");
+
+    let row: Option<Option<String>> =
+        sqlx::query_scalar("SELECT brain_briefing FROM app_settings WHERE id = 1")
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+    assert_eq!(row, Some(None), "清空後應為 NULL");
 }
 
 #[tokio::test]

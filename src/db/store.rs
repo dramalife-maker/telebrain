@@ -601,6 +601,7 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     )
     .await?;
     ensure_column(pool, "chat_allowed", "label", "TEXT").await?;
+    ensure_column(pool, "app_settings", "brain_briefing", "TEXT").await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     Ok(())
 }
@@ -1320,6 +1321,51 @@ mod tests {
                 .iter()
                 .any(|row| row.get::<String, _>("name") == "label"),
             "chat_allowed 應有可選 label 欄位"
+        );
+    }
+
+    #[tokio::test]
+    async fn 空庫連線後_app_settings_有_brain_briefing_欄位() {
+        let store = temp_store().await;
+        let cols = app_settings_column_names(store.pool()).await;
+        assert!(
+            cols.iter().any(|c| c == "brain_briefing"),
+            "app_settings 應有 brain_briefing 欄位，實際：{cols:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn apply_schema_對舊庫補上_brain_briefing_欄位() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-brain-briefing-col-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+        let opts = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal);
+        let pool = SqlitePoolOptions::new()
+            .connect_with(opts)
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE app_settings (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                chat_token TEXT NOT NULL DEFAULT ''
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before = app_settings_column_names(&pool).await;
+        assert!(!before.iter().any(|c| c == "brain_briefing"));
+        apply_schema(&pool).await.unwrap();
+        let after = app_settings_column_names(&pool).await;
+        assert!(
+            after.iter().any(|c| c == "brain_briefing"),
+            "實際欄位：{after:?}"
         );
     }
 }
