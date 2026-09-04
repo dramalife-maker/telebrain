@@ -51,7 +51,7 @@ code:
 ---
 ### Requirement: Reply format defaults to plain and resets every turn
 
-`send_message` SHALL accept a `format` argument restricted to `"plain"`, `"markdown"`, or `"html"`. When `format` is omitted, the system SHALL treat it as `"plain"`. A format choice made in one turn SHALL NOT carry over to any later turn of the same session.
+`send_message` SHALL accept a `format` argument restricted to `"plain"`, `"markdown"`, `"html"`, or `"richMessage"`. When `format` is omitted, the system SHALL treat it as `"plain"`. A format choice made in one turn SHALL NOT carry over to any later turn of the same session.
 
 #### Scenario: Omitted format defaults to plain
 
@@ -64,38 +64,26 @@ code:
 - **AND** calls `send_message` again in the next turn without specifying `format`
 - **THEN** the second reply is sent as plain text
 
+#### Scenario: HTML format is accepted by send_message
+
+- **WHEN** an agent calls `send_message` with `format="html"` and well-formed Telegram HTML text
+- **THEN** the call is accepted by the format allowlist and the reply is delivered with HTML parse mode
+
 
 <!-- @trace
-source: thread-scoped-reply-channel
-updated: 2026-08-05
+source: restore-html-message-format
+updated: 2026-09-04
 code:
-  - src/telebrain/brain.py
-  - src/telebrain/commands.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/sessions.py
-  - README.md
-  - src/telebrain/chat/base.py
-  - src/telebrain/executor.py
-  - src/telebrain/mcp/server.py
-  - uv.lock
-  - src/telebrain/mcp/relay.py
-  - src/telebrain/__main__.py
-  - src/telebrain/chat/telegram.py
-tests:
-  - tests/test_executor.py
-  - tests/test_sessions.py
-  - tests/test_mcp_tools.py
-  - tests/test_reply_relay.py
-  - tests/test_brain.py
-  - tests/test_telegram.py
-  - tests/test_chat_adapter.py
-  - tests/test_commands.py
+  - src/mcp/tools.rs
+  - src/scheduler.rs
+  - src/brain.rs
+  - src/mcp/relay.rs
 -->
 
 ---
 ### Requirement: ChatAdapter delivers replies using the requested format
 
-`ChatAdapter.send()` and `ChatAdapter.edit()` SHALL accept a `format` parameter of `"plain"`, `"markdown"`, or `"html"`, defaulting to `"plain"`. The Telegram implementation SHALL translate `"markdown"` and `"html"` into the corresponding python-telegram-bot `parse_mode`, and SHALL omit `parse_mode` for `"plain"`.
+`ChatAdapter.send()` and `ChatAdapter.edit()` SHALL accept a `format` parameter of `"plain"`, `"markdown"`, `"html"`, or `"richMessage"`, defaulting to `"plain"`. The Telegram implementation SHALL translate `"markdown"` into MarkdownV2 parse mode and `"html"` into HTML parse mode, SHALL omit parse mode for `"plain"`, and SHALL use the rich-message send path for `"richMessage"`.
 
 #### Scenario: Markdown format maps to MarkdownV2
 
@@ -114,30 +102,13 @@ tests:
 
 
 <!-- @trace
-source: thread-scoped-reply-channel
-updated: 2026-08-05
+source: restore-html-message-format
+updated: 2026-09-04
 code:
-  - src/telebrain/brain.py
-  - src/telebrain/commands.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/sessions.py
-  - README.md
-  - src/telebrain/chat/base.py
-  - src/telebrain/executor.py
-  - src/telebrain/mcp/server.py
-  - uv.lock
-  - src/telebrain/mcp/relay.py
-  - src/telebrain/__main__.py
-  - src/telebrain/chat/telegram.py
-tests:
-  - tests/test_executor.py
-  - tests/test_sessions.py
-  - tests/test_mcp_tools.py
-  - tests/test_reply_relay.py
-  - tests/test_brain.py
-  - tests/test_telegram.py
-  - tests/test_chat_adapter.py
-  - tests/test_commands.py
+  - src/mcp/tools.rs
+  - src/scheduler.rs
+  - src/brain.rs
+  - src/mcp/relay.rs
 -->
 
 ---

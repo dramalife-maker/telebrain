@@ -415,7 +415,7 @@ fn schedule_prompt(row: &ScheduleRow, mcp_name: &str) -> String {
     format!(
         "這是排程自動觸發，沒有人在線上：不要提問、不要要求確認，問了不會有人回答。\n\
          最終產出必須呼叫 {mcp_name} 的 send_message 或 send_file，帶 chat_id={}{thread}；\
-文字用 send_message 並指定 format，檔案用 send_file（路徑須在專案內）。\n\
+文字用 send_message 並指定 format（plain／markdown／html／richMessage），檔案用 send_file（路徑須在專案內）。\n\
          format=richMessage 時 text 為合法 JSON 陣列（勿用 code fence）：table 用 cells 勿用 rows；\n\
 heading 用 size（1–6）不要用 level；list item 必須 {{blocks:[{{type:paragraph,...}}]}}，\n\
 不要 {{text,bold:true}}；details/expandable_blockquote 可折疊；不支援 photo/video 等媒體 block。\n\
@@ -1420,6 +1420,10 @@ mod tests {
         };
         let text = schedule_prompt(&row, "telebrain");
         assert!(text.contains("send_file"));
+        assert!(
+            text.contains("plain／markdown／html／richMessage"),
+            "should list html among formats: {text}"
+        );
     }
 
     #[tokio::test]
