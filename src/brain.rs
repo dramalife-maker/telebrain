@@ -1317,7 +1317,8 @@ fn extraction_prompt(candidate_lines: &[String], description: &str) -> String {
 const AGENTS_PLACEHOLDER: &str = "{{agents}}";
 
 /// 內建預設 briefing 模板；`{{agents}}` 由組裝時替換為 enabled agent 列表行。
-fn default_brain_briefing_template() -> &'static str {
+/// Settings GET 以唯讀 `defaults.brain_briefing` 暴露同一字串。
+pub(crate) fn default_brain_briefing_template() -> &'static str {
     concat!(
         "你是 telebrain 的協調者，透過 Telegram 跟唯一的使用者對話。\n",
         "\n",
@@ -1685,6 +1686,26 @@ mod tests {
         assert!(
             !text.contains(AGENTS_PLACEHOLDER),
             "預設組裝後不得留下 {{{{agents}}}}：{text}"
+        );
+    }
+
+    #[test]
+    fn default_brain_briefing_template_與_null_組裝同源() {
+        let defaults = default_brain_briefing_template();
+        assert!(
+            defaults.contains(AGENTS_PLACEHOLDER),
+            "預設模板應含佔位符：{defaults}"
+        );
+        let agents = HashMap::new();
+        assert_eq!(
+            briefing(None, &agents),
+            defaults.replace(AGENTS_PLACEHOLDER, &agent_list_lines(&agents)),
+            "NULL 組裝路徑須與 default_brain_briefing_template 同源"
+        );
+        assert_eq!(
+            briefing(Some("   "), &agents),
+            briefing(None, &agents),
+            "空白 stored 須與 NULL 走同一預設"
         );
     }
 

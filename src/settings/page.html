@@ -107,6 +107,10 @@
     flex: 1; background: #0f1115; border: 1px solid #2c313c; border-radius: 6px;
     color: #d7dae0; padding: 6px 10px; font-size: 13px; font-family: Consolas, monospace; min-width: 0;
   }
+  .briefing-editor {
+    flex: 1; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 0;
+  }
+  .briefing-editor textarea { width: 100%; flex: none; }
   .row input:focus, .row select:focus, .row textarea:focus { outline: none; border-color: #8ab4f8; }
   .row input.invalid, .row select.invalid { border-color: #e06c75; }
   .hint { font-size: 12px; color: #7a8194; margin: 0 0 8px 192px; }
@@ -453,9 +457,12 @@
           </div>
           <div class="row">
             <label for="f-brain.briefing">開場 Briefing 模板</label>
-            <textarea id="f-brain.briefing" rows="12"></textarea>
+            <div class="briefing-editor">
+              <button type="button" id="load-brain-briefing-default" class="secondary small">載入預設</button>
+              <textarea id="f-brain.briefing" rows="12"></textarea>
+            </div>
           </div>
-          <p class="hint">空白＝使用內建預設。可用 <code>{{agents}}</code> 插入啟用中的 agent 列表。存檔後只影響之後新建或重建的 session。</p>
+          <p class="hint">空白＝使用內建預設。可用 <code>{{agents}}</code> 插入啟用中的 agent 列表。「載入預設」會覆寫目前編輯內容，不會自動存檔。存檔後只影響之後新建或重建的 session。</p>
         </section>
         <section data-section-panel="agents" data-advanced hidden>
           <div class="section-head">
@@ -1208,6 +1215,18 @@ for (const btn of document.querySelectorAll('nav.side [data-section]')) {
 function el(id) { return document.getElementById(id); }
 function val(id) { return el(id).value; }
 function setVal(id, value) { el(id).value = value == null ? '' : String(value); }
+
+/** GET /settings/api/config 的唯讀 defaults；載入預設按鈕從此取值。 */
+let settingsDefaults = null;
+
+function loadBrainBriefingDefault() {
+  const text = settingsDefaults && settingsDefaults.brain_briefing;
+  if (typeof text !== 'string') {
+    showBanner('error', '尚未取得內建預設，請重新載入頁面後再試');
+    return;
+  }
+  setVal('f-brain.briefing', text);
+}
 function num(id) { return Number(val(id)); }
 function optStr(id) {
   const v = val(id).trim();
@@ -1441,6 +1460,7 @@ function addAgentRow(name, agent) {
 el('add-allowed').onclick = () => addAllowedRow('', {});
 el('add-agent').onclick = () => addAgentRow('', { enabled: true, profile: 'claude-code' });
 el('advanced-settings').onclick = () => openAdvanced();
+el('load-brain-briefing-default').onclick = () => loadBrainBriefingDefault();
 
 el('check-port').onclick = async () => {
   const host = val('f-mcp.host') || '127.0.0.1';
@@ -1605,6 +1625,7 @@ async function load() {
   const res = await fetch('/settings/api/config').then(r => r.json());
   if (res.notice) showBanner('info', res.notice);
   else clearBanner();
+  settingsDefaults = res.defaults || null;
   fillForm(res.config || {});
   if (res.source === 'template') {
     setSimpleMode(true);

@@ -149,6 +149,13 @@ async fn get_logs(State(state): State<SettingsState>) -> Json<Value> {
     }
 }
 
+/// GET 回應頂層唯讀預設；不寫入 `app_settings`。
+fn settings_defaults_payload() -> Value {
+    json!({
+        "brain_briefing": crate::brain::default_brain_briefing_template(),
+    })
+}
+
 /// GET 目前設定：讀得到且驗證通過則遮罩 secret 後回傳 `source: store`；
 /// 尚無設定列或讀不到則回傳 first-run 範本與操作者提示（`ok` 仍為 true，表單可編）。
 /// notice 文字不得含 yaml／檔名字樣。
@@ -162,6 +169,7 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
                 "source": "store",
                 "notice": Value::Null,
                 "config": config_json,
+                "defaults": settings_defaults_payload(),
             }))
         }
         Ok(LoadOutcome::Empty) => {
@@ -172,6 +180,7 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
                 "source": "template",
                 "notice": "尚未建立設定，填好後按儲存即可",
                 "config": config_json,
+                "defaults": settings_defaults_payload(),
             }))
         }
         Ok(LoadOutcome::Invalid(msg)) => {
@@ -183,6 +192,7 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
                 "source": "template",
                 "notice": "設定讀不到，填好後按儲存會建立新的設定",
                 "config": config_json,
+                "defaults": settings_defaults_payload(),
             }))
         }
         Err(err) => {
@@ -194,6 +204,7 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
                 "source": "template",
                 "notice": "設定讀不到，填好後按儲存會建立新的設定",
                 "config": config_json,
+                "defaults": settings_defaults_payload(),
             }))
         }
     }
@@ -201,12 +212,26 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
 
 /// PUT 寫回設定：遮罩 secret 對照原設定保留原值，驗證（含 port 可用性）
 /// 通過才以一個交易寫入三表；失敗回 400 與逐欄位錯誤，不動原設定。
+/// 請求體可含唯讀 `defaults`（會剝除，不持久化）。
 async fn put_config(
     State(state): State<SettingsState>,
-    body: Result<Json<Config>, axum::extract::rejection::JsonRejection>,
+    body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let Json(mut config) = match body {
+    let Json(mut raw) = match body {
         Ok(v) => v,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "errors": [{ "field": "general", "message": format!("設定內容無法解析：{err}") }] })),
+            )
+                .into_response();
+        }
+    };
+    if let Some(obj) = raw.as_object_mut() {
+        obj.remove("defaults");
+    }
+    let mut config: Config = match serde_json::from_value(raw) {
+        Ok(c) => c,
         Err(err) => {
             return (
                 StatusCode::BAD_REQUEST,

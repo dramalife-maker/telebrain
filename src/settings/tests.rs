@@ -553,6 +553,15 @@ fn page_html_欄位錯誤會切到對應分類() {
 }
 
 #[test]
+fn settings_可讀取內建_brain_briefing_預設且含_agents_佔位() {
+    let defaults = crate::brain::default_brain_briefing_template();
+    assert!(
+        defaults.contains("{{agents}}"),
+        "預設模板應含 {{{{agents}}}}：{defaults}"
+    );
+}
+
+#[test]
 fn page_html_大腦分類有_briefing_編輯器() {
     let brain_panel = PAGE_HTML
         .split("data-section-panel=\"brain\"")
@@ -580,6 +589,59 @@ fn page_html_大腦分類有_briefing_編輯器() {
         PAGE_HTML.contains("f-brain.briefing")
             && PAGE_HTML.contains("config.brain && config.brain.briefing"),
         "fillForm／collect 應接上 brain.briefing"
+    );
+}
+
+#[test]
+fn page_html_大腦分類有載入預設控制() {
+    let brain_panel = PAGE_HTML
+        .split("data-section-panel=\"brain\"")
+        .nth(1)
+        .and_then(|s| s.split("data-section-panel=\"agents\"").next())
+        .expect("應有 brain section");
+    assert!(
+        brain_panel.contains("id=\"load-brain-briefing-default\"")
+            && brain_panel.contains("載入預設"),
+        "大腦分類應有載入預設控制"
+    );
+    assert!(
+        brain_panel.contains("覆寫") || PAGE_HTML.contains("覆寫目前編輯"),
+        "應提示載入會覆寫目前編輯內容"
+    );
+}
+
+#[test]
+fn page_html_載入預設從_api_defaults_填入且不自動存檔() {
+    assert!(
+        PAGE_HTML.contains("defaults")
+            && PAGE_HTML.contains("brain_briefing")
+            && PAGE_HTML.contains("load-brain-briefing-default"),
+        "載入預設應使用 API defaults.brain_briefing"
+    );
+    assert!(
+        !PAGE_HTML.contains("你是 telebrain 的協調者"),
+        "不得在 page.html 硬編碼內建 briefing 全文"
+    );
+    let load_fn_start = PAGE_HTML
+        .find("function loadBrainBriefingDefault")
+        .or_else(|| PAGE_HTML.find("load-brain-briefing-default"))
+        .expect("應有載入預設處理");
+    let window = &PAGE_HTML[load_fn_start..load_fn_start.saturating_add(800).min(PAGE_HTML.len())];
+    assert!(
+        !window.contains("method: 'PUT'")
+            && !window.contains("method:\"PUT\"")
+            && !window.contains("/settings/api/config', {\n    method: 'PUT"),
+        "載入預設不得自行 PUT 存檔：{window}"
+    );
+    assert!(
+        PAGE_HTML.contains("setVal('f-brain.briefing'")
+            || PAGE_HTML.contains("el('f-brain.briefing').value"),
+        "載入預設應寫入 briefing textarea"
+    );
+    // defaults 缺失時不得以空字串覆寫
+    assert!(
+        PAGE_HTML.contains("typeof") && PAGE_HTML.contains("brain_briefing"),
+        "defaults 缺失時應先檢查再填入"
     );
 }
 
@@ -758,6 +820,66 @@ async fn get_config_設定損壞時回傳範本() {
     assert_no_forbidden_copy(notice);
     assert_eq!(json["config"]["chat"]["token"], "");
     assert_eq!(json["config"]["mcp"]["token"], SECRET_MASK);
+}
+
+#[tokio::test]
+async fn get_config_含_defaults_brain_briefing() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let router = router(seeded_state(&config).await);
+    let (status, body) = call(router, get("/settings/api/config")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let defaults = json["defaults"]["brain_briefing"]
+        .as_str()
+        .expect("GET 應含 defaults.brain_briefing 字串");
+    assert_eq!(
+        defaults,
+        crate::brain::default_brain_briefing_template(),
+        "defaults.brain_briefing 須與內建模板同源"
+    );
+    assert!(
+        defaults.contains("{{agents}}"),
+        "預設應含 {{{{agents}}}}：{defaults}"
+    );
+}
+
+#[tokio::test]
+async fn get_config_無設定列時仍含_defaults_brain_briefing() {
+    let router = router(empty_state().await);
+    let (status, body) = call(router, get("/settings/api/config")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        json["defaults"]["brain_briefing"].as_str(),
+        Some(crate::brain::default_brain_briefing_template())
+    );
+}
+
+#[tokio::test]
+async fn put_config_忽略_defaults_不影響_briefing_持久化() {
+    let mut config = minimal_with_free_port();
+    config.brain.briefing = Some("keep-me {{agents}}".into());
+    let state = seeded_state(&config).await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
+
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["defaults"] = serde_json::json!({
+        "brain_briefing": "should-not-persist"
+    });
+    // 明確保留既有 briefing；defaults 不得改寫 persistence。
+    assert_eq!(submitted["brain"]["briefing"], "keep-me {{agents}}");
+
+    let (status, resp) = call(router, json_req("PUT", "/settings/api/config", submitted)).await;
+    assert_eq!(status, StatusCode::OK, "含 defaults 的 PUT 應成功：{resp}");
+
+    let row: Option<Option<String>> =
+        sqlx::query_scalar("SELECT brain_briefing FROM app_settings WHERE id = 1")
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+    assert_eq!(row, Some(Some("keep-me {{agents}}".into())));
 }
 
 /// 指定一個當下空閒的 mcp port，避免與本機正在跑的服務撞 port。
