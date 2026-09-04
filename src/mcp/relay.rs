@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-pub const ALLOWED_FORMATS: [&str; 3] = ["plain", "markdown", "html"];
+pub const ALLOWED_FORMATS: [&str; 3] = ["plain", "markdown", "richMessage"];
 pub const MAX_RELAY_ENTRIES: usize = 256;
 pub const RELAY_PATH: &str = "/internal/reply-relay";
 pub const FILES_ONLY_REPLY: &str = "已傳送檔案";

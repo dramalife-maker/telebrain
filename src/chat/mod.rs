@@ -5,6 +5,7 @@
 //!   * `open_thread` 只承諾回傳一個能拿來定址的 id，不承諾底層形式
 //!   * `close_thread` 允許實作成 no-op
 
+pub mod rich_message;
 pub mod telegram;
 
 use async_trait::async_trait;
@@ -15,6 +16,8 @@ pub enum MessageFormat {
     Plain,
     Markdown,
     Html,
+    /// `text` 是 `Vec<rich_message::InputRichBlock>` 的 JSON。
+    RichMessage,
 }
 
 /// 使用者送進來的一則訊息。
@@ -83,6 +86,16 @@ pub trait ChatAdapter: Send + Sync {
         message_id: &str,
         text: &str,
         format: MessageFormat,
+    ) -> Result<(), ChatError>;
+
+    /// 刪除已送出的訊息。
+    ///
+    /// Rich message 無法用 `edit` 從純文字佔位訊息就地升級，呼叫端改走
+    /// 刪除佔位訊息＋`send` 新 rich message。
+    async fn delete_message(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
     ) -> Result<(), ChatError>;
 
     /// 送一個本機檔案（Telegram document），回傳 message_id。

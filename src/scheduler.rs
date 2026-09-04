@@ -287,6 +287,7 @@ impl Scheduler {
         let format = match relayed.format.as_str() {
             "markdown" => MessageFormat::Markdown,
             "html" => MessageFormat::Html,
+            "richMessage" => MessageFormat::RichMessage,
             _ => MessageFormat::Plain,
         };
         if !relayed.text.trim().is_empty() {
@@ -405,7 +406,9 @@ fn schedule_prompt(row: &ScheduleRow, mcp_name: &str) -> String {
         "這是排程自動觸發，沒有人在線上：不要提問、不要要求確認，問了不會有人回答。\n\
          最終產出必須呼叫 {mcp_name} 的 send_message 或 send_file，帶 chat_id={}{thread}；\
 文字用 send_message 並指定 format，檔案用 send_file（路徑須在專案內）。\n\
-         只把成品放進 send_message：過程說明不要送，也不要用 ```html 或 ```markdown 之類的\n\
+         format=richMessage 時 text 為 JSON 陣列（table 用 cells，勿用 rows；details/expandable_blockquote\n\
+可做可折疊區塊，不支援 photo/video 等媒體 block），不要包 code fence。\n\
+         只把成品放進 send_message：過程說明不要送，也不要用 ```markdown 之類的\n\
          code fence 包住內容——format 參數已經表明格式了。\n\
          權限詢問一律視為拒絕，不要等人回答。\n\n\
          ---\n\n{}",
@@ -668,6 +671,13 @@ mod tests {
             _message_id: &str,
             _text: &str,
             _format: MessageFormat,
+        ) -> Result<(), crate::chat::ChatError> {
+            Ok(())
+        }
+        async fn delete_message(
+            &self,
+            _conversation_id: &str,
+            _message_id: &str,
         ) -> Result<(), crate::chat::ChatError> {
             Ok(())
         }
@@ -2044,6 +2054,13 @@ mod tests {
                 _m: &str,
                 _t: &str,
                 _f: MessageFormat,
+            ) -> Result<(), crate::chat::ChatError> {
+                Ok(())
+            }
+            async fn delete_message(
+                &self,
+                _c: &str,
+                _m: &str,
             ) -> Result<(), crate::chat::ChatError> {
                 Ok(())
             }

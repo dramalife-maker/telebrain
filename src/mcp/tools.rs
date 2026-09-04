@@ -90,7 +90,12 @@ pub struct SendMessageRequest {
     /// 目標 topic；一般對話省略或傳 null。
     #[serde(default)]
     pub thread_id: Option<String>,
-    /// 'plain'（預設）、'markdown' 或 'html'。每輪都要重新指定。
+    /// 'plain'（預設）、'markdown' 或 'richMessage'。每輪都要重新指定。
+    /// richMessage 時 text 必須是 JSON 陣列，支援 paragraph、heading、pre、footer、divider、
+    /// mathematical_expression、anchor、list、blockquote、expandable_blockquote、pullquote、
+    /// table、details、map、buttons（不支援 photo/video 等媒體 block）。例如
+    /// `[{"type":"table","cells":[[{"text":"a"}]]}]`（table 用 cells，勿用 rows）或
+    /// `[{"type":"details","summary":"更多","blocks":[{"type":"paragraph","text":"內容"}]}]`。
     #[serde(default)]
     pub format: Option<String>,
 }
@@ -324,7 +329,7 @@ impl Tools {
 
     /// 送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。
     #[tool(
-        description = "送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。"
+        description = "送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。format=richMessage 時 text 必須是 InputRichBlock JSON 陣列，支援 table、details、expandable_blockquote 等非媒體 block（表格用 cells，勿用 rows；details/expandable_blockquote 可做可折疊內容）。"
     )]
     async fn send_message(&self, Parameters(req): Parameters<SendMessageRequest>) -> String {
         let chat_id = req.chat_id.trim();
@@ -1205,6 +1210,9 @@ mod tests {
                 _: &str,
                 _: MessageFormat,
             ) -> Result<(), ChatError> {
+                Ok(())
+            }
+            async fn delete_message(&self, _: &str, _: &str) -> Result<(), ChatError> {
                 Ok(())
             }
             async fn send_file(

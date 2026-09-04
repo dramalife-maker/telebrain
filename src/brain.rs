@@ -271,13 +271,32 @@ impl Brain {
         *slot.live_status.lock().unwrap() = None;
         *slot.stream_buf.lock().unwrap() = None;
 
-        let fitted = fit(&resolved.text, self.chat.max_message_length());
-        if let Err(err) = self
-            .chat
-            .edit(chat_id, &placeholder, &fitted, resolved.format)
-            .await
-        {
-            tracing::warn!(?err, "改寫佔位訊息失敗");
+        if resolved.format == MessageFormat::RichMessage {
+            if let Err(err) = self.chat.delete_message(chat_id, &placeholder).await {
+                tracing::warn!(?err, "刪除佔位訊息失敗");
+            }
+            if let Err(err) = self
+                .chat
+                .send(
+                    chat_id,
+                    &resolved.text,
+                    thread_id,
+                    None,
+                    MessageFormat::RichMessage,
+                )
+                .await
+            {
+                tracing::warn!(?err, "送出 rich message 失敗");
+            }
+        } else {
+            let fitted = fit(&resolved.text, self.chat.max_message_length());
+            if let Err(err) = self
+                .chat
+                .edit(chat_id, &placeholder, &fitted, resolved.format)
+                .await
+            {
+                tracing::warn!(?err, "改寫佔位訊息失敗");
+            }
         }
         for file in &resolved.files {
             if let Err(err) = self
@@ -1027,6 +1046,7 @@ impl Brain {
                 let fmt = match relayed.format.as_str() {
                     "markdown" => MessageFormat::Markdown,
                     "html" => MessageFormat::Html,
+                    "richMessage" => MessageFormat::RichMessage,
                     _ => MessageFormat::Plain,
                 };
                 let text = if !relayed.text.is_empty() {
@@ -1310,7 +1330,16 @@ fn briefing(agents: &HashMap<String, AgentConfig>) -> String {
 一般對話的 thread 為空白：請省略 thread_id 或傳 null，不要發明舊的 topic id、\
 也不要傳字串 'None' 或 '1'。"
             .to_string(),
-        "format 可選 plain（預設）、markdown、html；每輪都要重新指定。".to_string(),
+        "format 可選 plain（預設）、markdown、richMessage；每輪都要重新指定。".to_string(),
+        "表格或結構化內容用 format=richMessage：text 必須是 JSON 陣列（不要包 code fence），".to_string(),
+        "支援的 block type：paragraph、heading、pre、footer、divider、mathematical_expression、\
+anchor、list、blockquote、expandable_blockquote、pullquote、table、details、map、buttons。\
+details 與 expandable_blockquote 是可折疊區塊，適合放長內容或次要資訊。不支援 photo/video/audio 等媒體 block。"
+            .to_string(),
+        r#"table 例：[{"type":"table","cells":[[{"text":"欄","is_header":true},{"text":"值","is_header":true}],[{"text":"A"},{"text":"1"}]],"is_bordered":true,"is_striped":true}]"#.to_string(),
+        r#"details 例：[{"type":"details","summary":"更多","blocks":[{"type":"paragraph","text":"內容"}]}]"#.to_string(),
+        "表格資料放 cells（二維陣列），不要用 rows；cell 可省略 align/valign（預設 left/middle）。".to_string(),
+        "一般純文字回覆用 plain／markdown，不要為了一般回覆硬塞 richMessage。".to_string(),
         String::new(),
         "使用者要你加新專案時用 project_propose，它只是送出一則待確認訊息，".to_string(),
         "要等使用者按下允許才生效，而且一律註冊成唯讀。".to_string(),
@@ -1584,6 +1613,31 @@ mod tests {
     }
 
     #[test]
+    fn briefing_說明_rich_message_用_cells() {
+        let text = briefing(&HashMap::new());
+        assert!(
+            text.contains("richMessage") && text.contains("cells") && text.contains(r#""type":"table""#),
+            "missing richMessage schema hint: {text}"
+        );
+        assert!(
+            text.contains("不要用 rows"),
+            "should warn against rows: {text}"
+        );
+        assert!(
+            !text.contains("html"),
+            "briefing 不應再列出 html：{text}"
+        );
+        assert!(
+            text.contains("details") || text.contains("expandable_blockquote"),
+            "briefing 應列出 foldable block：{text}"
+        );
+        assert!(
+            !text.contains(r#""type":"photo""#) && !text.contains(r#""type":"video""#),
+            "briefing 不應宣稱支援媒體 block：{text}"
+        );
+    }
+
+    #[test]
     fn tag_帶上_thread_id() {
         let msg = IncomingMessage {
             conversation_id: "c1".into(),
@@ -1743,6 +1797,8 @@ mod tests {
         edits: Arc<Mutex<Vec<String>>>,
         edit_ids: Arc<Mutex<Vec<String>>>,
         files: Arc<Mutex<Vec<String>>>,
+        sent: Arc<Mutex<Vec<(String, MessageFormat)>>>,
+        deleted: Arc<Mutex<Vec<String>>>,
     }
 
     impl RecordingChat {
@@ -1753,6 +1809,8 @@ mod tests {
                 edits: Arc::new(Mutex::new(Vec::new())),
                 edit_ids: Arc::new(Mutex::new(Vec::new())),
                 files: Arc::new(Mutex::new(Vec::new())),
+                sent: Arc::new(Mutex::new(Vec::new())),
+                deleted: Arc::new(Mutex::new(Vec::new())),
             }
         }
     }
@@ -1777,11 +1835,15 @@ mod tests {
         async fn send(
             &self,
             _: &str,
-            _: &str,
+            text: &str,
             _: Option<&str>,
             _: Option<&str>,
-            _: MessageFormat,
+            format: MessageFormat,
         ) -> Result<String, crate::chat::ChatError> {
+            self.sent
+                .lock()
+                .unwrap()
+                .push((text.to_string(), format));
             Ok("ph-1".into())
         }
         async fn edit(
@@ -1793,6 +1855,14 @@ mod tests {
         ) -> Result<(), crate::chat::ChatError> {
             self.edit_ids.lock().unwrap().push(message_id.to_string());
             self.edits.lock().unwrap().push(text.to_string());
+            Ok(())
+        }
+        async fn delete_message(
+            &self,
+            _: &str,
+            message_id: &str,
+        ) -> Result<(), crate::chat::ChatError> {
+            self.deleted.lock().unwrap().push(message_id.to_string());
             Ok(())
         }
         async fn send_file(
@@ -2403,6 +2473,44 @@ mod tests {
         assert!(!edits[0].contains("沒有回應"));
         let files = chat.files.lock().unwrap().clone();
         assert_eq!(files, vec!["/proj/out.pdf".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn rich_message格式時刪除佔位訊息並另發新訊息而非editor() {
+        let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
+        let (chat, brain, _, _) = test_brain_with_mcp(relay.clone()).await;
+        brain.start().await.unwrap();
+        let table_json = r#"[{"type":"table","cells":[[{"text":"a","align":"left","valign":"middle"}]]}]"#;
+        relay.put("c1", None, table_json, "richMessage");
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "c1".into(),
+                message_id: "1".into(),
+                sender_id: "u".into(),
+                text: "表格".into(),
+                thread_id: None,
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: false,
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(
+            chat.deleted.lock().unwrap().clone(),
+            vec!["ph-1".to_string()]
+        );
+        assert!(
+            chat.edits.lock().unwrap().is_empty(),
+            "rich message 不該走 edit"
+        );
+        let sent = chat.sent.lock().unwrap().clone();
+        let rich_sent: Vec<_> = sent
+            .iter()
+            .filter(|(_, fmt)| *fmt == MessageFormat::RichMessage)
+            .collect();
+        assert_eq!(rich_sent.len(), 1);
+        assert_eq!(rich_sent[0].0, table_json);
     }
 
     #[tokio::test]

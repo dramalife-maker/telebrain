@@ -30,6 +30,7 @@ fn parse_mode_of(format: MessageFormat) -> Option<ParseMode> {
         MessageFormat::Plain => None,
         MessageFormat::Markdown => Some(ParseMode::MarkdownV2),
         MessageFormat::Html => Some(ParseMode::Html),
+        MessageFormat::RichMessage => None,
     }
 }
 
@@ -216,7 +217,7 @@ fn is_private_chat(chat: &teloxide::types::ChatFullInfo) -> bool {
 }
 
 /// Telegram bot token 含 `:`；不可用 `Url::join("bot{token}/…")`（會被當成 scheme）。
-fn telegram_method_url(api_url: reqwest::Url, token: &str, method: &str) -> reqwest::Url {
+pub(crate) fn telegram_method_url(api_url: reqwest::Url, token: &str, method: &str) -> reqwest::Url {
     let mut url = api_url;
     {
         let mut segments = url
@@ -467,6 +468,23 @@ impl ChatAdapter for TelegramAdapter {
         reply_to_message_id: Option<&str>,
         format: MessageFormat,
     ) -> Result<String, ChatError> {
+        if format == MessageFormat::RichMessage {
+            let chat_id: i64 = conversation_id.parse().map_err(|e| {
+                ChatError::Other(anyhow::anyhow!("不合法的 chat id {conversation_id:?}: {e}"))
+            })?;
+            let blocks: Vec<super::rich_message::InputRichBlock> = serde_json::from_str(text)
+                .map_err(|e| ChatError::Other(anyhow::anyhow!("rich message JSON 格式錯誤: {e}")))?;
+            return super::rich_message::send_rich_message(
+                self.bot.client(),
+                self.bot.api_url(),
+                self.bot.token(),
+                chat_id,
+                api_message_thread_id(thread_id),
+                reply_to_message_id.and_then(|s| s.parse::<i32>().ok()),
+                blocks,
+            )
+            .await;
+        }
         let recipient = recipient_of(conversation_id)?;
         let mut req = self.bot.send_message(recipient, text);
         if let Some(tid) = api_message_thread_id(thread_id) {
@@ -498,6 +516,22 @@ impl ChatAdapter for TelegramAdapter {
             req = req.parse_mode(parse_mode);
         }
         req.await.map_err(|e| ChatError::Other(e.into()))?;
+        Ok(())
+    }
+
+    async fn delete_message(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+    ) -> Result<(), ChatError> {
+        let recipient = recipient_of(conversation_id)?;
+        let mid: i32 = message_id
+            .parse()
+            .map_err(|e| ChatError::Other(anyhow::anyhow!("不合法的 message id: {e}")))?;
+        self.bot
+            .delete_message(recipient, MessageId(mid))
+            .await
+            .map_err(|e| ChatError::Other(e.into()))?;
         Ok(())
     }
 
