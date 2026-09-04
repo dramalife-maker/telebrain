@@ -291,6 +291,34 @@ pub enum InputRichBlock {
     Buttons(InputRichBlockButtons),
 }
 
+/// `sendRichMessage` 的內容：恰好一個 `blocks` 或 `markdown` 欄位。
+#[derive(Debug, Clone)]
+pub enum RichMessageContent {
+    Blocks(Vec<InputRichBlock>),
+    /// Telegram Rich Markdown（非 MarkdownV2）。
+    Markdown(String),
+}
+
+/// `format=richMessage` 偵測：`text.trim_start()` 以 `[` 開頭 → blocks；否則 → markdown。
+/// 以 `[` 開頭但反序列化失敗時回傳錯誤（不改寫成 markdown）。
+pub fn resolve_rich_message_content(text: &str) -> Result<RichMessageContent, ChatError> {
+    if text.trim_start().starts_with('[') {
+        let blocks: Vec<InputRichBlock> = serde_json::from_str(text)
+            .map_err(|e| ChatError::Other(anyhow::anyhow!("rich message JSON 格式錯誤: {e}")))?;
+        Ok(RichMessageContent::Blocks(blocks))
+    } else {
+        Ok(RichMessageContent::Markdown(text.to_string()))
+    }
+}
+
+/// `InputRichMessage` 物件：恰好含 `blocks` 或 `markdown`。
+pub fn rich_message_object(content: &RichMessageContent) -> serde_json::Value {
+    match content {
+        RichMessageContent::Blocks(blocks) => serde_json::json!({ "blocks": blocks }),
+        RichMessageContent::Markdown(markdown) => serde_json::json!({ "markdown": markdown }),
+    }
+}
+
 /// 打 `sendRichMessage`，回傳新訊息的 message_id。
 pub async fn send_rich_message(
     client: &reqwest::Client,
@@ -299,15 +327,13 @@ pub async fn send_rich_message(
     chat_id: i64,
     thread_id: Option<i32>,
     reply_to_message_id: Option<i32>,
-    blocks: Vec<InputRichBlock>,
+    content: RichMessageContent,
 ) -> Result<String, ChatError> {
     let url = telegram_method_url(api_url, token, "sendRichMessage");
 
     let mut body = serde_json::json!({
         "chat_id": chat_id,
-        "rich_message": {
-            "blocks": blocks,
-        },
+        "rich_message": rich_message_object(&content),
     });
     if let Some(tid) = thread_id {
         body["message_thread_id"] = serde_json::json!(tid);
@@ -674,5 +700,70 @@ mod tests {
         .unwrap();
         let json = serde_json::to_value(&blocks[0]).unwrap();
         assert!(json.get("is_ordered").is_none());
+    }
+
+    #[test]
+    fn rich_markdown_string_uses_markdown_field_without_blocks() {
+        // trim 後非 `[` → Rich Markdown；markdown 欄位用原始 text（含前導空白）。
+        let text = "  # Title\n\n| a | b |\n| - | - |\n| 1 | 2 |";
+        let content = resolve_rich_message_content(text).expect("markdown path");
+        match &content {
+            RichMessageContent::Markdown(s) => assert_eq!(s, text),
+            other => panic!("expected Markdown, got {other:?}"),
+        }
+        let body = serde_json::json!({
+            "chat_id": 1,
+            "rich_message": rich_message_object(&content),
+        });
+        assert_eq!(body["rich_message"]["markdown"], text);
+        assert!(body["rich_message"].get("blocks").is_none());
+    }
+
+    #[test]
+    fn invalid_json_array_hard_fails_without_markdown_body() {
+        let text = "[{not-valid-json";
+        let err = resolve_rich_message_content(text).expect_err("must hard-fail");
+        let _ = err;
+        // 不得改寫成 markdown payload。
+        assert!(
+            text.trim_start().starts_with('['),
+            "precondition: blocks path selected by prefix"
+        );
+    }
+
+    #[test]
+    fn invalid_block_on_bracket_prefix_hard_fails() {
+        let text = r#"[{"type":"photo","media":"tg://photo?id=1"}]"#;
+        assert!(resolve_rich_message_content(text).is_err());
+    }
+
+    #[test]
+    fn valid_blocks_json_uses_blocks_field_not_markdown() {
+        let text = r#"[{"type":"details","summary":"More","blocks":[{"type":"paragraph","text":"Hidden"}]}]"#;
+        let content = resolve_rich_message_content(text).expect("blocks path");
+        match &content {
+            RichMessageContent::Blocks(blocks) => {
+                assert!(matches!(blocks[0], InputRichBlock::Details(_)));
+            }
+            other => panic!("expected Blocks, got {other:?}"),
+        }
+        let body = serde_json::json!({
+            "chat_id": 1,
+            "rich_message": rich_message_object(&content),
+        });
+        assert_eq!(body["rich_message"]["blocks"][0]["type"], "details");
+        assert!(body["rich_message"].get("markdown").is_none());
+    }
+
+    #[test]
+    fn leading_whitespace_then_bracket_still_selects_blocks() {
+        let text = "\n  [{\"type\":\"table\",\"cells\":[[{\"text\":\"a\",\"is_header\":true}]]}]";
+        let content = resolve_rich_message_content(text).expect("blocks after trim");
+        match content {
+            RichMessageContent::Blocks(blocks) => {
+                assert!(matches!(blocks[0], InputRichBlock::Table(_)));
+            }
+            other => panic!("expected Blocks, got {other:?}"),
+        }
     }
 }

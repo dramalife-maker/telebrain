@@ -8,7 +8,7 @@ TBD - created by archiving change 'expand-rich-message-blocks'. Update Purpose a
 
 ### Requirement: Rich message supports non-media structure and text blocks
 
-When `format` is `richMessage`, the system SHALL accept `text` as a JSON array of `InputRichBlock` objects whose `type` is one of: `paragraph`, `heading`, `pre`, `footer`, `divider`, `mathematical_expression`, `anchor`, `list`, `blockquote`, `expandable_blockquote`, `pullquote`, `table`, `details`, `map`, `buttons`. The system SHALL serialize those blocks into a `sendRichMessage` request. The system SHALL NOT accept media block types (`photo`, `video`, `audio`, `document`, `animation`, `voice_note`), `collage`, `slideshow`, or `thinking` in this capability; such types MUST fail deserialization.
+When `format` is `richMessage`, the system SHALL choose the `sendRichMessage` content field from the `text` value after trimming leading whitespace: if the first character is `[`, the system SHALL parse `text` as a JSON array of `InputRichBlock` objects and SHALL put that array in `rich_message.blocks`; otherwise the system SHALL put the text in `rich_message.markdown` (Telegram Rich Markdown, not MarkdownV2). When the blocks path is selected, accepted `type` values are: `paragraph`, `heading`, `pre`, `footer`, `divider`, `mathematical_expression`, `anchor`, `list`, `blockquote`, `expandable_blockquote`, `pullquote`, `table`, `details`, `map`, `buttons`. The system SHALL NOT accept media block types (`photo`, `video`, `audio`, `document`, `animation`, `voice_note`), `collage`, `slideshow`, or `thinking` on the blocks path; such types MUST fail deserialization. When the first character after trim is `[` but JSON parsing or block deserialization fails, the system MUST return an error and MUST NOT send the text as `rich_message.markdown` and MUST NOT call `sendRichMessage` with a silently truncated block list.
 
 #### Scenario: Details foldable block serializes
 
@@ -25,6 +25,16 @@ When `format` is `richMessage`, the system SHALL accept `text` as a JSON array o
 - **WHEN** text contains a block with `type` equal to `photo`
 - **THEN** deserialization fails and the system does not call `sendRichMessage` with a silently truncated block list
 
+#### Scenario: Rich Markdown string uses markdown field
+
+- **WHEN** `send_message` is called with `format=richMessage` and text that does not start with `[` after trimming (for example a Markdown heading and table)
+- **THEN** the outgoing `sendRichMessage` body includes `rich_message.markdown` with that text and does not include `rich_message.blocks`
+
+#### Scenario: Invalid JSON array hard-fails without markdown fallback
+
+- **WHEN** `format` is `richMessage` and text after trim starts with `[` but is not a valid `InputRichBlock` JSON array
+- **THEN** the call fails with an error and the system does not send `rich_message.markdown` for that text
+
 ##### Example: supported type tags
 
 | type | Minimal JSON keys |
@@ -37,16 +47,15 @@ When `format` is `richMessage`, the system SHALL accept `text` as a JSON array o
 
 
 <!-- @trace
-source: expand-rich-message-blocks
+source: rich-message-markdown-input
 updated: 2026-09-04
 code:
   - src/chat/rich_message.rs
   - src/scheduler.rs
   - src/chat/mod.rs
-  - src/mcp/tools.rs
-  - src/chat/telegram.rs
   - src/brain.rs
-  - src/mcp/relay.rs
+  - src/chat/telegram.rs
+  - src/mcp/tools.rs
 -->
 
 ---

@@ -416,9 +416,8 @@ fn schedule_prompt(row: &ScheduleRow, mcp_name: &str) -> String {
         "這是排程自動觸發，沒有人在線上：不要提問、不要要求確認，問了不會有人回答。\n\
          最終產出必須呼叫 {mcp_name} 的 send_message 或 send_file，帶 chat_id={}{thread}；\
 文字用 send_message 並指定 format（plain／markdown／html／richMessage），檔案用 send_file（路徑須在專案內）。\n\
-         format=richMessage 時 text 為合法 JSON 陣列（勿用 code fence）：table 用 cells 勿用 rows；\n\
-heading 用 size（1–6）不要用 level；list item 必須 {{blocks:[{{type:paragraph,...}}]}}，\n\
-不要 {{text,bold:true}}；details/expandable_blockquote 可折疊；不支援 photo/video 等媒體 block。\n\
+         format=markdown 是 MarkdownV2；format=richMessage 用 Telegram Rich Markdown 字串\
+（標題／表格／<details>／粗斜體等）。整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。\n\
          只把成品放進 send_message：過程說明不要送，也不要用 ```markdown 之類的\n\
          code fence 包住內容——format 參數已經表明格式了。\n\
          權限詢問一律視為拒絕，不要等人回答。\n\n\
@@ -1423,6 +1422,20 @@ mod tests {
         assert!(
             text.contains("plain／markdown／html／richMessage"),
             "should list html among formats: {text}"
+        );
+        assert!(
+            text.contains("Rich Markdown"),
+            "schedule prompt 應引導 Rich Markdown：{text}"
+        );
+        assert!(
+            text.contains("<details>") || text.contains("details"),
+            "schedule prompt 應提及 foldable（details）：{text}"
+        );
+        assert!(
+            !text.contains("cells")
+                && !text.contains(r#""type":"table""#)
+                && !text.contains("expandable_blockquote"),
+            "schedule prompt 不應再放 JSON blocks schema：{text}"
         );
     }
 

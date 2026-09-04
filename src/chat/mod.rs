@@ -16,7 +16,8 @@ pub enum MessageFormat {
     Plain,
     Markdown,
     Html,
-    /// `text` 是 `Vec<rich_message::InputRichBlock>` 的 JSON。
+    /// `text` 為 Telegram Rich Markdown 字串，或 `Vec<InputRichBlock>` 的 JSON 陣列
+    ///（trim 後以 `[` 開頭時走 blocks）。與 `Markdown`（MarkdownV2／`sendMessage`）不同。
     RichMessage,
 }
 

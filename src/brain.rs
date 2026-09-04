@@ -1333,18 +1333,28 @@ pub(crate) fn default_brain_briefing_template() -> &'static str {
         "一般對話的 thread 為空白：請省略 thread_id 或傳 null，不要發明舊的 topic id、",
         "也不要傳字串 'None' 或 '1'。\n",
         "format 可選 plain（預設）、markdown、html、richMessage；每輪都要重新指定。\n",
-        "表格或結構化內容用 format=richMessage：text 必須是 JSON 陣列（不要包 code fence），\n",
-        "支援的 block type：paragraph、heading、pre、footer、divider、mathematical_expression、",
-        "anchor、list、blockquote、expandable_blockquote、pullquote、table、details、map、buttons。",
-        "details 與 expandable_blockquote 是可折疊區塊，適合放長內容或次要資訊。不支援 photo/video/audio 等媒體 block。\n",
-        r#"table 例：[{"type":"table","cells":[[{"text":"欄","is_header":true},{"text":"值","is_header":true}],[{"text":"A"},{"text":"1"}]],"is_bordered":true,"is_striped":true}]"#,
+        "format=markdown 是一般訊息的 MarkdownV2；結構化內容用 format=richMessage + Telegram Rich Markdown\n",
+        "（標題、清單、表格、<details> 折疊、粗斜體等）。\n",
+        "整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。不送媒體／collage／slideshow。\n",
+        "Rich Markdown 例：\n",
+        "**粗體** _斜體_ ~~刪除線~~ `code` ||spoiler||\n",
         "\n",
-        r#"details 例：[{"type":"details","summary":"更多","blocks":[{"type":"paragraph","text":"內容"}]}]"#,
+        "# 標題\n",
+        "- 清單項\n",
+        "1. 有序項\n",
         "\n",
-        r#"heading／list 例：[{"type":"heading","size":2,"text":"標題"},{"type":"list","items":[{"blocks":[{"type":"paragraph","text":{"type":"bold","text":"重點"}}]},{"blocks":[{"type":"paragraph","text":"一般項"}]}]}]"#,
+        "| 欄 | 值 |\n",
+        "| :--- | ---: |\n",
+        "| left | 42 |\n",
         "\n",
-        "表格資料放 cells（二維陣列），不要用 rows；cell 可省略 align/valign（預設 left/middle）。\n",
-        "heading 用 size（1–6），不要用 level；list item 必須含 blocks 陣列，不要寫 {text,bold:true}。\n",
+        "> 引用可含 **粗體**\n",
+        "\n",
+        "<details>\n",
+        "<summary>更多</summary>\n",
+        "\n",
+        "折疊內容，可含 _斜體_\n",
+        "\n",
+        "</details>\n",
         "一般純文字回覆用 plain／markdown／html，不要為了一般回覆硬塞 richMessage。\n",
         "\n",
         "使用者要你加新專案時用 project_propose，它只是送出一則待確認訊息，\n",
@@ -1639,37 +1649,34 @@ mod tests {
     }
 
     #[test]
-    fn briefing_說明_rich_message_用_cells() {
+    fn briefing_說明_rich_message_用_rich_markdown() {
         let text = briefing(None, &HashMap::new());
         assert!(
-            text.contains("richMessage") && text.contains("cells") && text.contains(r#""type":"table""#),
-            "missing richMessage schema hint: {text}"
-        );
-        assert!(
-            text.contains("不要用 rows"),
-            "should warn against rows: {text}"
+            text.contains("richMessage") && text.contains("Rich Markdown"),
+            "briefing 應引導 richMessage + Rich Markdown：{text}"
         );
         assert!(
             text.contains("html"),
             "briefing 應列出 html：{text}"
         );
         assert!(
-            text.contains("details") || text.contains("expandable_blockquote"),
-            "briefing 應列出 foldable block：{text}"
+            text.contains("<details>") || text.contains("details"),
+            "briefing 應提及 foldable（details）：{text}"
         );
         assert!(
-            text.contains(r#""type":"heading""#)
-                && text.contains(r#""size":2"#)
-                && text.contains(r#""blocks":[{"type":"paragraph""#),
-            "briefing 應含 heading／list 正確範例：{text}"
-        );
-        assert!(
-            text.contains("不要用 level") && text.contains("不要寫 {text,bold:true}"),
-            "briefing 應警告 level／扁平 list item：{text}"
+            !text.contains(r#""type":"table""#)
+                && !text.contains(r#""type":"details""#)
+                && !text.contains(r#""type":"heading""#)
+                && !text.contains("cells"),
+            "briefing 不應再放 JSON blocks 範例／schema：{text}"
         );
         assert!(
             !text.contains(r#""type":"photo""#) && !text.contains(r#""type":"video""#),
             "briefing 不應宣稱支援媒體 block：{text}"
+        );
+        assert!(
+            text.contains("MarkdownV2") || text.contains("format=markdown"),
+            "briefing 應區分 format=markdown 與 Rich Markdown：{text}"
         );
     }
 

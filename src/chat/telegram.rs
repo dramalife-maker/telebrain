@@ -472,8 +472,7 @@ impl ChatAdapter for TelegramAdapter {
             let chat_id: i64 = conversation_id.parse().map_err(|e| {
                 ChatError::Other(anyhow::anyhow!("不合法的 chat id {conversation_id:?}: {e}"))
             })?;
-            let blocks: Vec<super::rich_message::InputRichBlock> = serde_json::from_str(text)
-                .map_err(|e| ChatError::Other(anyhow::anyhow!("rich message JSON 格式錯誤: {e}")))?;
+            let content = super::rich_message::resolve_rich_message_content(text)?;
             return super::rich_message::send_rich_message(
                 self.bot.client(),
                 self.bot.api_url(),
@@ -481,7 +480,7 @@ impl ChatAdapter for TelegramAdapter {
                 chat_id,
                 api_message_thread_id(thread_id),
                 reply_to_message_id.and_then(|s| s.parse::<i32>().ok()),
-                blocks,
+                content,
             )
             .await;
         }
