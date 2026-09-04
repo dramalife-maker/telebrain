@@ -299,13 +299,17 @@ pub enum RichMessageContent {
     Markdown(String),
 }
 
-/// `format=richMessage` 偵測：`text.trim_start()` 以 `[` 開頭 → blocks；否則 → markdown。
-/// 以 `[` 開頭但反序列化失敗時回傳錯誤（不改寫成 markdown）。
+/// `format=richMessage` 偵測：`text.trim_start()` 以 `[` 開頭 → 嘗試 blocks；
+/// 反序列化失敗則改送原始 text 為 `rich_message.markdown`。
 pub fn resolve_rich_message_content(text: &str) -> Result<RichMessageContent, ChatError> {
     if text.trim_start().starts_with('[') {
-        let blocks: Vec<InputRichBlock> = serde_json::from_str(text)
-            .map_err(|e| ChatError::Other(anyhow::anyhow!("rich message JSON 格式錯誤: {e}")))?;
-        Ok(RichMessageContent::Blocks(blocks))
+        match serde_json::from_str::<Vec<InputRichBlock>>(text) {
+            Ok(blocks) => Ok(RichMessageContent::Blocks(blocks)),
+            Err(err) => {
+                tracing::warn!(%err, "richMessage blocks 解析失敗，改送 markdown");
+                Ok(RichMessageContent::Markdown(text.to_string()))
+            }
+        }
     } else {
         Ok(RichMessageContent::Markdown(text.to_string()))
     }
@@ -720,21 +724,40 @@ mod tests {
     }
 
     #[test]
-    fn invalid_json_array_hard_fails_without_markdown_body() {
+    fn invalid_json_array_falls_back_to_markdown() {
         let text = "[{not-valid-json";
-        let err = resolve_rich_message_content(text).expect_err("must hard-fail");
-        let _ = err;
-        // 不得改寫成 markdown payload。
-        assert!(
-            text.trim_start().starts_with('['),
-            "precondition: blocks path selected by prefix"
-        );
+        let content = resolve_rich_message_content(text).expect("fallback");
+        match &content {
+            RichMessageContent::Markdown(s) => assert_eq!(s, text),
+            other => panic!("expected Markdown fallback, got {other:?}"),
+        }
+        let body = serde_json::json!({
+            "chat_id": 1,
+            "rich_message": rich_message_object(&content),
+        });
+        assert_eq!(body["rich_message"]["markdown"], text);
+        assert!(body["rich_message"].get("blocks").is_none());
     }
 
     #[test]
-    fn invalid_block_on_bracket_prefix_hard_fails() {
+    fn invalid_block_on_bracket_prefix_falls_back_to_markdown() {
         let text = r#"[{"type":"photo","media":"tg://photo?id=1"}]"#;
-        assert!(resolve_rich_message_content(text).is_err());
+        let content = resolve_rich_message_content(text).expect("fallback");
+        match content {
+            RichMessageContent::Markdown(s) => assert_eq!(s, text),
+            other => panic!("expected Markdown fallback, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn missing_nested_blocks_field_falls_back_to_markdown() {
+        // list item 缺 blocks 時不得硬失敗。
+        let text = r#"[{"type":"list","items":[{"text":"壞的 item"}]}]"#;
+        let content = resolve_rich_message_content(text).expect("fallback");
+        match content {
+            RichMessageContent::Markdown(s) => assert_eq!(s, text),
+            other => panic!("expected Markdown fallback, got {other:?}"),
+        }
     }
 
     #[test]

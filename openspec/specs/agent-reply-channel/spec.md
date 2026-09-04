@@ -51,7 +51,7 @@ code:
 ---
 ### Requirement: Reply format defaults to plain and resets every turn
 
-`send_message` SHALL accept a `format` argument restricted to `"plain"`, `"markdown"`, `"html"`, or `"richMessage"`. When `format` is omitted, the system SHALL treat it as `"plain"`. A format choice made in one turn SHALL NOT carry over to any later turn of the same session.
+`send_message` SHALL accept a `format` argument restricted to `"plain"`, `"html"`, or `"richMessage"`. When `format` is omitted, the system SHALL treat it as `"plain"`. A format choice made in one turn SHALL NOT carry over to any later turn of the same session. The value `"markdown"` (MarkdownV2) SHALL be rejected by the allowlist; agents that need Markdown-style formatting SHALL use `"richMessage"` with Telegram Rich Markdown.
 
 #### Scenario: Omitted format defaults to plain
 
@@ -68,6 +68,11 @@ code:
 
 - **WHEN** an agent calls `send_message` with `format="html"` and well-formed Telegram HTML text
 - **THEN** the call is accepted by the format allowlist and the reply is delivered with HTML parse mode
+
+#### Scenario: markdown format is rejected by send_message
+
+- **WHEN** an agent calls `send_message` with `format="markdown"`
+- **THEN** the call is rejected as an invalid format and nothing is queued for delivery
 
 
 <!-- @trace

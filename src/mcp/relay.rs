@@ -6,7 +6,7 @@
 use std::collections::VecDeque;
 use std::sync::Mutex;
 
-pub const ALLOWED_FORMATS: [&str; 4] = ["plain", "markdown", "html", "richMessage"];
+pub const ALLOWED_FORMATS: [&str; 3] = ["plain", "html", "richMessage"];
 pub const MAX_RELAY_ENTRIES: usize = 256;
 pub const RELAY_PATH: &str = "/internal/reply-relay";
 pub const FILES_ONLY_REPLY: &str = "已傳送檔案";
@@ -248,10 +248,10 @@ mod tests {
     fn put_同一把_key_覆蓋舊值() {
         let relay = ReplyRelay::new();
         relay.put("c1", None, "old", "plain");
-        relay.put("c1", None, "new", "markdown");
+        relay.put("c1", None, "new", "html");
         let reply = relay.pop("c1", None).unwrap();
         assert_eq!(reply.text, "new");
-        assert_eq!(reply.format, "markdown");
+        assert_eq!(reply.format, "html");
     }
 
     #[test]
@@ -270,10 +270,10 @@ mod tests {
     fn send_file_append_後_send_message_蓋寫_text_但保留_files() {
         let relay = ReplyRelay::new();
         relay.append_file("c1", None, "/proj/a.pdf", "圖表");
-        relay.put("c1", None, "說明", "markdown");
+        relay.put("c1", None, "說明", "html");
         let reply = relay.pop("c1", None).unwrap();
         assert_eq!(reply.text, "說明");
-        assert_eq!(reply.format, "markdown");
+        assert_eq!(reply.format, "html");
         assert_eq!(reply.files.len(), 1);
         assert_eq!(reply.files[0].path, "/proj/a.pdf");
         assert_eq!(reply.files[0].caption, "圖表");

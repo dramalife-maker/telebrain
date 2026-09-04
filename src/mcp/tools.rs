@@ -90,9 +90,9 @@ pub struct SendMessageRequest {
     /// 目標 topic；一般對話省略或傳 null。
     #[serde(default)]
     pub thread_id: Option<String>,
-    /// 'plain'（預設）、'markdown'、'html' 或 'richMessage'。每輪都要重新指定。
-    /// format=markdown 是 MarkdownV2；format=richMessage 用 Telegram Rich Markdown 字串
-    ///（標題／表格／`<details>`／粗斜體等）。整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。
+    /// 'plain'（預設）、'html' 或 'richMessage'。每輪都要重新指定。
+    /// 需要粗斜體／標題／表格等格式時用 format=richMessage + Telegram Rich Markdown。
+    /// 整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。
     #[serde(default)]
     pub format: Option<String>,
 }
@@ -326,7 +326,7 @@ impl Tools {
 
     /// 送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。
     #[tool(
-        description = "送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。format=markdown 是 MarkdownV2；format=richMessage 用 Telegram Rich Markdown（標題／表格／<details>／粗斜體等）。整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。"
+        description = "送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。format 可選 plain／html／richMessage；需要粗斜體／標題／表格／<details> 等用 richMessage + Telegram Rich Markdown。整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。"
     )]
     async fn send_message(&self, Parameters(req): Parameters<SendMessageRequest>) -> String {
         let chat_id = req.chat_id.trim();
@@ -1503,6 +1503,21 @@ mod tests {
             }))
             .await;
         assert!(reply.contains("錯誤"));
+    }
+
+    #[tokio::test]
+    async fn send_message_拒絕_markdown_format() {
+        let t = tools().await;
+        let reply = t
+            .send_message(Parameters(SendMessageRequest {
+                chat_id: "c1".into(),
+                text: "*hi*".into(),
+                thread_id: None,
+                format: Some("markdown".into()),
+            }))
+            .await;
+        assert!(reply.contains("錯誤"), "{reply}");
+        assert!(t.relay.pop("c1", None).is_none());
     }
 
     #[tokio::test]

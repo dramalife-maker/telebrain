@@ -473,6 +473,11 @@ impl ChatAdapter for TelegramAdapter {
                 ChatError::Other(anyhow::anyhow!("不合法的 chat id {conversation_id:?}: {e}"))
             })?;
             let content = super::rich_message::resolve_rich_message_content(text)?;
+            let path = match &content {
+                super::rich_message::RichMessageContent::Markdown(_) => "markdown",
+                super::rich_message::RichMessageContent::Blocks(_) => "blocks",
+            };
+            tracing::info!(chat_id, path, text = %text, "sendRichMessage 送出內容");
             return super::rich_message::send_rich_message(
                 self.bot.client(),
                 self.bot.api_url(),

@@ -1332,9 +1332,9 @@ pub(crate) fn default_brain_briefing_template() -> &'static str {
         "需要送檔案時用 send_file（路徑須在已啟用專案內）。",
         "一般對話的 thread 為空白：請省略 thread_id 或傳 null，不要發明舊的 topic id、",
         "也不要傳字串 'None' 或 '1'。\n",
-        "format 可選 plain（預設）、markdown、html、richMessage；每輪都要重新指定。\n",
-        "format=markdown 是一般訊息的 MarkdownV2；結構化內容用 format=richMessage + Telegram Rich Markdown\n",
-        "（標題、清單、表格、<details> 折疊、粗斜體等）。\n",
+        "format 可選 plain（預設）、html、richMessage；每輪都要重新指定。\n",
+        "需要粗斜體／標題／清單／表格／<details> 等格式時，用 format=richMessage + Telegram Rich Markdown\n",
+        "（不要用 format=markdown）。\n",
         "整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。不送媒體／collage／slideshow。\n",
         "Rich Markdown 例：\n",
         "**粗體** _斜體_ ~~刪除線~~ `code` ||spoiler||\n",
@@ -1355,7 +1355,7 @@ pub(crate) fn default_brain_briefing_template() -> &'static str {
         "折疊內容，可含 _斜體_\n",
         "\n",
         "</details>\n",
-        "一般純文字回覆用 plain／markdown／html，不要為了一般回覆硬塞 richMessage。\n",
+        "一般純文字回覆用 plain（或 html），不要為了一般回覆硬塞 richMessage。\n",
         "\n",
         "使用者要你加新專案時用 project_propose，它只是送出一則待確認訊息，\n",
         "要等使用者按下允許才生效，而且一律註冊成唯讀。\n",
@@ -1675,8 +1675,13 @@ mod tests {
             "briefing 不應宣稱支援媒體 block：{text}"
         );
         assert!(
-            text.contains("MarkdownV2") || text.contains("format=markdown"),
-            "briefing 應區分 format=markdown 與 Rich Markdown：{text}"
+            text.contains("plain（預設）、html、richMessage")
+                && text.contains("不要用 format=markdown"),
+            "briefing 不應把 format=markdown 當可選類型：{text}"
+        );
+        assert!(
+            !text.contains("MarkdownV2") && !text.contains("、markdown、"),
+            "briefing 不應再推 MarkdownV2 format：{text}"
         );
     }
 
