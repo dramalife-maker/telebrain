@@ -90,12 +90,14 @@ pub struct SendMessageRequest {
     /// 目標 topic；一般對話省略或傳 null。
     #[serde(default)]
     pub thread_id: Option<String>,
-    /// 'plain'（預設）、'markdown' 或 'richMessage'。每輪都要重新指定。
+    /// 'plain'（預設）、'markdown'、'html' 或 'richMessage'。每輪都要重新指定。
     /// richMessage 時 text 必須是 JSON 陣列，支援 paragraph、heading、pre、footer、divider、
     /// mathematical_expression、anchor、list、blockquote、expandable_blockquote、pullquote、
     /// table、details、map、buttons（不支援 photo/video 等媒體 block）。例如
-    /// `[{"type":"table","cells":[[{"text":"a"}]]}]`（table 用 cells，勿用 rows）或
-    /// `[{"type":"details","summary":"更多","blocks":[{"type":"paragraph","text":"內容"}]}]`。
+    /// `[{"type":"table","cells":[[{"text":"a"}]]}]`（table 用 cells，勿用 rows）、
+    /// `[{"type":"details","summary":"更多","blocks":[{"type":"paragraph","text":"內容"}]}]`、
+    /// 或 `[{"type":"heading","size":2,"text":"標題"},{"type":"list","items":[{"blocks":[{"type":"paragraph","text":"項"}]}]}]`
+    /// （heading 用 size 勿用 level；list item 必須含 blocks，勿用 {text,bold:true}）。
     #[serde(default)]
     pub format: Option<String>,
 }
@@ -329,7 +331,7 @@ impl Tools {
 
     /// 送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。
     #[tool(
-        description = "送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。format=richMessage 時 text 必須是 InputRichBlock JSON 陣列，支援 table、details、expandable_blockquote 等非媒體 block（表格用 cells，勿用 rows；details/expandable_blockquote 可做可折疊內容）。"
+        description = "送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。format=richMessage 時 text 必須是 InputRichBlock JSON 陣列：table 用 cells 勿用 rows；heading 用 size（1–6）勿用 level；list item 必須 {blocks:[{type:paragraph,...}]}，勿用 {text,bold:true}；details/expandable_blockquote 可折疊。"
     )]
     async fn send_message(&self, Parameters(req): Parameters<SendMessageRequest>) -> String {
         let chat_id = req.chat_id.trim();
@@ -1506,6 +1508,46 @@ mod tests {
             }))
             .await;
         assert!(reply.contains("錯誤"));
+    }
+
+    #[tokio::test]
+    async fn send_message_接受_html_format() {
+        let t = tools().await;
+        let reply = t
+            .send_message(Parameters(SendMessageRequest {
+                chat_id: "c1".into(),
+                text: "<b>hi</b>".into(),
+                thread_id: None,
+                format: Some("html".into()),
+            }))
+            .await;
+        assert_eq!(reply, "已排入回覆。");
+        let popped = t.relay.pop("c1", None).unwrap();
+        assert_eq!(popped.format, "html");
+    }
+
+    #[tokio::test]
+    async fn send_message_省略_format_不延續前次_html() {
+        let t = tools().await;
+        t.send_message(Parameters(SendMessageRequest {
+            chat_id: "c1".into(),
+            text: "first".into(),
+            thread_id: None,
+            format: Some("html".into()),
+        }))
+        .await;
+        t.relay.pop("c1", None);
+        let reply = t
+            .send_message(Parameters(SendMessageRequest {
+                chat_id: "c1".into(),
+                text: "second".into(),
+                thread_id: None,
+                format: None,
+            }))
+            .await;
+        assert_eq!(reply, "已排入回覆。");
+        let popped = t.relay.pop("c1", None).unwrap();
+        assert_eq!(popped.format, "plain");
     }
 
     async fn tools_with_project(dir: &std::path::Path) -> (Tools, std::path::PathBuf) {

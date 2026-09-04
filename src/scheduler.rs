@@ -282,7 +282,7 @@ impl Scheduler {
         Ok(())
     }
 
-    /// 成功路徑：原樣送出 agent 指定的內容與格式；被 Telegram 拒絕就降級重送 Plain。
+    /// 成功路徑：原樣送出 agent 指定的內容與格式；送出失敗就降級重送 Plain。
     async fn report_relayed(&self, row: &ScheduleRow, relayed: &crate::mcp::relay::RelayedReply) {
         let format = match relayed.format.as_str() {
             "markdown" => MessageFormat::Markdown,
@@ -314,7 +314,7 @@ impl Scheduler {
                     tracing::warn!(id = row.id, fmt = %relayed.format, ?err, "排程輸出送出失敗，降級 Plain 重送");
                     self.report_plain(
                         row,
-                        &format!("格式 {} 被 Telegram 拒絕，以純文字重送", relayed.format),
+                        &format_send_fallback_headline(&relayed.format, &err),
                         &relayed.text,
                     )
                     .await;
@@ -397,6 +397,16 @@ fn label(row: &ScheduleRow) -> String {
 /// 排程觸發時前置到 prompt 的無人值守 briefing。
 ///
 /// 每次觸發現組，不寫進 `schedules.prompt`——既有與新增的排程都自動適用。
+/// 依送出錯誤來源組降級 headline（JSON／schema 錯 vs Telegram 拒收）。
+fn format_send_fallback_headline(format: &str, err: &crate::chat::ChatError) -> String {
+    let msg = err.to_string();
+    if msg.contains("rich message JSON 格式錯誤") {
+        format!("format={format} 的 JSON／schema 不正確，以純文字重送")
+    } else {
+        format!("格式 {format} 被 Telegram 拒絕，以純文字重送")
+    }
+}
+
 fn schedule_prompt(row: &ScheduleRow, mcp_name: &str) -> String {
     let thread = match row.message_thread_id.as_deref() {
         Some(tid) if !tid.is_empty() => format!("，thread={tid}"),
@@ -406,8 +416,9 @@ fn schedule_prompt(row: &ScheduleRow, mcp_name: &str) -> String {
         "這是排程自動觸發，沒有人在線上：不要提問、不要要求確認，問了不會有人回答。\n\
          最終產出必須呼叫 {mcp_name} 的 send_message 或 send_file，帶 chat_id={}{thread}；\
 文字用 send_message 並指定 format，檔案用 send_file（路徑須在專案內）。\n\
-         format=richMessage 時 text 為 JSON 陣列（table 用 cells，勿用 rows；details/expandable_blockquote\n\
-可做可折疊區塊，不支援 photo/video 等媒體 block），不要包 code fence。\n\
+         format=richMessage 時 text 為合法 JSON 陣列（勿用 code fence）：table 用 cells 勿用 rows；\n\
+heading 用 size（1–6）不要用 level；list item 必須 {{blocks:[{{type:paragraph,...}}]}}，\n\
+不要 {{text,bold:true}}；details/expandable_blockquote 可折疊；不支援 photo/video 等媒體 block。\n\
          只把成品放進 send_message：過程說明不要送，也不要用 ```markdown 之類的\n\
          code fence 包住內容——format 參數已經表明格式了。\n\
          權限詢問一律視為拒絕，不要等人回答。\n\n\
@@ -596,6 +607,7 @@ mod tests {
         formats: std::sync::Mutex<Vec<MessageFormat>>,
         files: std::sync::Mutex<Vec<(String, String, Option<String>)>>,
         reject_non_plain: bool,
+        reject_rich_json: bool,
     }
     impl FakeChat {
         fn new() -> Self {
@@ -604,11 +616,18 @@ mod tests {
                 formats: std::sync::Mutex::new(Vec::new()),
                 files: std::sync::Mutex::new(Vec::new()),
                 reject_non_plain: false,
+                reject_rich_json: false,
             }
         }
         fn rejecting_non_plain() -> Self {
             Self {
                 reject_non_plain: true,
+                ..Self::new()
+            }
+        }
+        fn rejecting_rich_json() -> Self {
+            Self {
+                reject_rich_json: true,
                 ..Self::new()
             }
         }
@@ -652,6 +671,11 @@ mod tests {
             _reply_to_message_id: Option<&str>,
             format: MessageFormat,
         ) -> Result<String, crate::chat::ChatError> {
+            if self.reject_rich_json && format == MessageFormat::RichMessage {
+                return Err(crate::chat::ChatError::Other(anyhow::anyhow!(
+                    "rich message JSON 格式錯誤: missing field `size`"
+                )));
+            }
             if self.reject_non_plain && format != MessageFormat::Plain {
                 return Err(crate::chat::ChatError::Other(anyhow::anyhow!(
                     "can't parse entities"
@@ -1533,6 +1557,46 @@ mod tests {
         assert_eq!(texts.len(), 1);
         assert!(texts[0].contains("被 Telegram 拒絕"));
         assert!(texts[0].contains("<div>不合法</div>"));
+        assert_eq!(chat.formats(), vec![MessageFormat::Plain]);
+    }
+
+    #[tokio::test]
+    async fn richmessage_json錯誤時降級說明區分schema() {
+        let (dir, store) = setup().await;
+        add_schedule(
+            &store,
+            "摘要",
+            "agent",
+            "x",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            Some(1),
+            Some("claude-code"),
+            None,
+        )
+        .await;
+        let row = one_row(&store).await;
+        let chat = Arc::new(FakeChat::rejecting_rich_json());
+        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir, None);
+        let relayed = crate::mcp::relay::RelayedReply {
+            text: r#"[{"type":"heading","level":1,"text":"晨報"}]"#.into(),
+            format: "richMessage".into(),
+            files: vec![],
+        };
+        s.report_relayed(&row, &relayed).await;
+
+        let texts = chat.texts();
+        assert_eq!(texts.len(), 1);
+        assert!(
+            texts[0].contains("JSON／schema 不正確"),
+            "should distinguish schema errors: {}",
+            texts[0]
+        );
+        assert!(!texts[0].contains("被 Telegram 拒絕"));
+        assert!(texts[0].contains(r#""type":"heading""#));
         assert_eq!(chat.formats(), vec![MessageFormat::Plain]);
     }
 

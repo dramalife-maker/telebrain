@@ -1330,7 +1330,7 @@ fn briefing(agents: &HashMap<String, AgentConfig>) -> String {
 一般對話的 thread 為空白：請省略 thread_id 或傳 null，不要發明舊的 topic id、\
 也不要傳字串 'None' 或 '1'。"
             .to_string(),
-        "format 可選 plain（預設）、markdown、richMessage；每輪都要重新指定。".to_string(),
+        "format 可選 plain（預設）、markdown、html、richMessage；每輪都要重新指定。".to_string(),
         "表格或結構化內容用 format=richMessage：text 必須是 JSON 陣列（不要包 code fence），".to_string(),
         "支援的 block type：paragraph、heading、pre、footer、divider、mathematical_expression、\
 anchor、list、blockquote、expandable_blockquote、pullquote、table、details、map、buttons。\
@@ -1338,8 +1338,10 @@ details 與 expandable_blockquote 是可折疊區塊，適合放長內容或次�
             .to_string(),
         r#"table 例：[{"type":"table","cells":[[{"text":"欄","is_header":true},{"text":"值","is_header":true}],[{"text":"A"},{"text":"1"}]],"is_bordered":true,"is_striped":true}]"#.to_string(),
         r#"details 例：[{"type":"details","summary":"更多","blocks":[{"type":"paragraph","text":"內容"}]}]"#.to_string(),
+        r#"heading／list 例：[{"type":"heading","size":2,"text":"標題"},{"type":"list","items":[{"blocks":[{"type":"paragraph","text":{"type":"bold","text":"重點"}}]},{"blocks":[{"type":"paragraph","text":"一般項"}]}]}]"#.to_string(),
         "表格資料放 cells（二維陣列），不要用 rows；cell 可省略 align/valign（預設 left/middle）。".to_string(),
-        "一般純文字回覆用 plain／markdown，不要為了一般回覆硬塞 richMessage。".to_string(),
+        "heading 用 size（1–6），不要用 level；list item 必須含 blocks 陣列，不要寫 {text,bold:true}。".to_string(),
+        "一般純文字回覆用 plain／markdown／html，不要為了一般回覆硬塞 richMessage。".to_string(),
         String::new(),
         "使用者要你加新專案時用 project_propose，它只是送出一則待確認訊息，".to_string(),
         "要等使用者按下允許才生效，而且一律註冊成唯讀。".to_string(),
@@ -1624,12 +1626,22 @@ mod tests {
             "should warn against rows: {text}"
         );
         assert!(
-            !text.contains("html"),
-            "briefing 不應再列出 html：{text}"
+            text.contains("html"),
+            "briefing 應列出 html：{text}"
         );
         assert!(
             text.contains("details") || text.contains("expandable_blockquote"),
             "briefing 應列出 foldable block：{text}"
+        );
+        assert!(
+            text.contains(r#""type":"heading""#)
+                && text.contains(r#""size":2"#)
+                && text.contains(r#""blocks":[{"type":"paragraph""#),
+            "briefing 應含 heading／list 正確範例：{text}"
+        );
+        assert!(
+            text.contains("不要用 level") && text.contains("不要寫 {text,bold:true}"),
+            "briefing 應警告 level／扁平 list item：{text}"
         );
         assert!(
             !text.contains(r#""type":"photo""#) && !text.contains(r#""type":"video""#),
