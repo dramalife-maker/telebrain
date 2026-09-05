@@ -562,6 +562,10 @@ fn settings_可讀取內建_brain_briefing_預設且含_agents_佔位() {
         defaults.contains("{{agents}}"),
         "預設模板應含 {{{{agents}}}}：{defaults}"
     );
+    assert!(
+        defaults.contains("{{operator}}"),
+        "預設模板應含 {{{{operator}}}}：{defaults}"
+    );
 }
 
 #[test]
@@ -585,6 +589,10 @@ fn page_html_大腦分類有_briefing_編輯器() {
         "應說明 {{{{agents}}}} 佔位"
     );
     assert!(
+        brain_panel.contains("{{operator}}"),
+        "應說明 {{{{operator}}}} 佔位"
+    );
+    assert!(
         !brain_panel.contains("立即") && !brain_panel.contains("重送"),
         "不得宣稱存檔立即重送現行 session"
     );
@@ -592,6 +600,29 @@ fn page_html_大腦分類有_briefing_編輯器() {
         PAGE_HTML.contains("f-brain.briefing")
             && PAGE_HTML.contains("config.brain && config.brain.briefing"),
         "fillForm／collect 應接上 brain.briefing"
+    );
+}
+
+#[test]
+fn page_html_大腦分類有_operator_salutation_欄位() {
+    let brain_panel = PAGE_HTML
+        .split("data-section-panel=\"brain\"")
+        .nth(1)
+        .and_then(|s| s.split("data-section-panel=\"agents\"").next())
+        .expect("應有 brain section");
+    assert!(
+        brain_panel.contains("id=\"f-brain.operator_salutation\"")
+            && brain_panel.contains("<input"),
+        "大腦分類應有單行稱呼欄位"
+    );
+    assert!(
+        brain_panel.contains("{{operator}}"),
+        "說明應提及 {{{{operator}}}}"
+    );
+    assert!(
+        PAGE_HTML.contains("f-brain.operator_salutation")
+            && PAGE_HTML.contains("config.brain && config.brain.operator_salutation"),
+        "fillForm／collect 應接上 brain.operator_salutation"
     );
 }
 
@@ -843,6 +874,10 @@ async fn get_config_含_defaults_brain_briefing() {
     assert!(
         defaults.contains("{{agents}}"),
         "預設應含 {{{{agents}}}}：{defaults}"
+    );
+    assert!(
+        defaults.contains("{{operator}}"),
+        "預設應含 {{{{operator}}}}：{defaults}"
     );
 }
 
@@ -1236,6 +1271,56 @@ async fn put_config_清空_briefing_後_db_為_null() {
 
     let row: Option<Option<String>> =
         sqlx::query_scalar("SELECT brain_briefing FROM app_settings WHERE id = 1")
+            .fetch_optional(&pool)
+            .await
+            .unwrap();
+    assert_eq!(row, Some(None), "清空後應為 NULL");
+}
+
+#[tokio::test]
+async fn put_config_operator_salutation_往返() {
+    let mut config = minimal_with_free_port();
+    config.brain.operator_salutation = Some("阿明".into());
+    let state = seeded_state(&config).await;
+    let router = router(state);
+
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let json = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+    assert_eq!(
+        json["config"]["brain"]["operator_salutation"].as_str(),
+        Some("阿明")
+    );
+
+    let mut submitted = json["config"].clone();
+    submitted["brain"]["operator_salutation"] = serde_json::json!("小美");
+    let (status, resp) = call(router.clone(), json_req("PUT", "/settings/api/config", submitted)).await;
+    assert_eq!(status, StatusCode::OK, "實際：{resp}");
+
+    let (_, body) = call(router, get("/settings/api/config")).await;
+    let json = serde_json::from_str::<serde_json::Value>(&body).unwrap();
+    assert_eq!(
+        json["config"]["brain"]["operator_salutation"].as_str(),
+        Some("小美")
+    );
+}
+
+#[tokio::test]
+async fn put_config_清空_operator_salutation_後_db_為_null() {
+    let mut config = minimal_with_free_port();
+    config.brain.operator_salutation = Some("阿明".into());
+    let state = seeded_state(&config).await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
+
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["brain"]["operator_salutation"] = serde_json::json!("");
+
+    let (status, resp) = call(router, json_req("PUT", "/settings/api/config", submitted)).await;
+    assert_eq!(status, StatusCode::OK, "實際：{resp}");
+
+    let row: Option<Option<String>> =
+        sqlx::query_scalar("SELECT operator_salutation FROM app_settings WHERE id = 1")
             .fetch_optional(&pool)
             .await
             .unwrap();

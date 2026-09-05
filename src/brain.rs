@@ -613,7 +613,7 @@ impl Brain {
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref())
             .await;
         if self.is_main_chat(chat_id, thread_id) {
-            let _ = slot.session.prompt(&briefing(self.config.briefing.as_deref(), &self.catalog)).await;
+            let _ = slot.session.prompt(&briefing(self.config.briefing.as_deref(), &self.catalog, self.config.operator_salutation.as_deref())).await;
             self.inject_memories(&slot.session, chat_id, thread_id)
                 .await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
@@ -710,7 +710,7 @@ impl Brain {
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref())
             .await;
         if self.is_main_chat(chat_id, thread_id) {
-            let _ = slot.session.prompt(&briefing(self.config.briefing.as_deref(), &self.catalog)).await;
+            let _ = slot.session.prompt(&briefing(self.config.briefing.as_deref(), &self.catalog, self.config.operator_salutation.as_deref())).await;
             self.inject_memories(&slot.session, chat_id, thread_id)
                 .await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
@@ -892,7 +892,7 @@ impl Brain {
             self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref())
                 .await;
             if self.is_main_chat(chat_id, thread_id) {
-                let _ = slot.session.prompt(&briefing(self.config.briefing.as_deref(), &self.catalog)).await;
+                let _ = slot.session.prompt(&briefing(self.config.briefing.as_deref(), &self.catalog, self.config.operator_salutation.as_deref())).await;
                 self.inject_memories(&slot.session, chat_id, thread_id)
                     .await;
                 self.inject_summary(&slot.session, recorded.as_ref()).await;
@@ -1315,12 +1315,14 @@ fn extraction_prompt(candidate_lines: &[String], description: &str) -> String {
 }
 
 const AGENTS_PLACEHOLDER: &str = "{{agents}}";
+const OPERATOR_PLACEHOLDER: &str = "{{operator}}";
 
-/// 內建預設 briefing 模板；`{{agents}}` 由組裝時替換為 enabled agent 列表行。
+/// 內建預設 briefing 模板；`{{agents}}`／`{{operator}}` 由組裝時替換。
 /// Settings GET 以唯讀 `defaults.brain_briefing` 暴露同一字串。
 pub(crate) fn default_brain_briefing_template() -> &'static str {
     concat!(
         "你是 telebrain 的協調者，透過 Telegram 跟唯一的使用者對話。\n",
+        "對使用者說話時，若有稱呼請用：{{operator}}（空白表示不必用特定暱稱）。\n",
         "\n",
         "你自己不讀檔、不改檔、不跑指令——你沒有那些工具，硬試只會被拒絕。\n",
         "真正要動到專案的工作，由使用者用 /task 指令在目前聊天開新 topic；\n",
@@ -1399,12 +1401,18 @@ fn agent_list_lines(agents: &HashMap<String, AgentConfig>) -> String {
 }
 
 /// 開場說明。每條 session 只送一次。
-/// `stored` 為 NULL／空白時用內建預設模板；含 `{{agents}}` 則替換，否則附加 agent 列表。
-fn briefing(stored: Option<&str>, agents: &HashMap<String, AgentConfig>) -> String {
+/// `stored` 為 NULL／空白時用內建預設模板；先替換 `{{operator}}`，再處理 `{{agents}}`。
+fn briefing(
+    stored: Option<&str>,
+    agents: &HashMap<String, AgentConfig>,
+    operator_salutation: Option<&str>,
+) -> String {
     let template = stored
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| default_brain_briefing_template());
+    let salutation = operator_salutation.map(str::trim).unwrap_or("");
+    let template = template.replace(OPERATOR_PLACEHOLDER, salutation);
     let agent_block = agent_list_lines(agents);
     if template.contains(AGENTS_PLACEHOLDER) {
         template.replace(AGENTS_PLACEHOLDER, &agent_block)
@@ -1637,7 +1645,7 @@ mod tests {
 
     #[test]
     fn briefing_含_fyr_語意且不加流程禁令() {
-        let text = briefing(None, &HashMap::new());
+        let text = briefing(None, &HashMap::new(), None);
         assert!(
             text.contains("[FYR | …]") && text.contains("參考") && text.contains("不是"),
             "missing FYR semantics: {text}"
@@ -1650,7 +1658,7 @@ mod tests {
 
     #[test]
     fn briefing_說明_rich_message_用_rich_markdown() {
-        let text = briefing(None, &HashMap::new());
+        let text = briefing(None, &HashMap::new(), None);
         assert!(
             text.contains("richMessage") && text.contains("Rich Markdown"),
             "briefing 應引導 richMessage + Rich Markdown：{text}"
@@ -1687,7 +1695,7 @@ mod tests {
 
     #[test]
     fn briefing_預設路徑含_memory_工具名() {
-        let text = briefing(None, &HashMap::new());
+        let text = briefing(None, &HashMap::new(), None);
         assert!(
             text.contains("memory_add")
                 && text.contains("memory_list")
@@ -1699,6 +1707,10 @@ mod tests {
             !text.contains(AGENTS_PLACEHOLDER),
             "預設組裝後不得留下 {{{{agents}}}}：{text}"
         );
+        assert!(
+            !text.contains(OPERATOR_PLACEHOLDER),
+            "預設組裝後不得留下 {{{{operator}}}}：{text}"
+        );
     }
 
     #[test]
@@ -1708,22 +1720,28 @@ mod tests {
             defaults.contains(AGENTS_PLACEHOLDER),
             "預設模板應含佔位符：{defaults}"
         );
+        assert!(
+            defaults.contains(OPERATOR_PLACEHOLDER),
+            "預設模板應含 {{{{operator}}}}：{defaults}"
+        );
         let agents = HashMap::new();
         assert_eq!(
-            briefing(None, &agents),
-            defaults.replace(AGENTS_PLACEHOLDER, &agent_list_lines(&agents)),
+            briefing(None, &agents, None),
+            defaults
+                .replace(OPERATOR_PLACEHOLDER, "")
+                .replace(AGENTS_PLACEHOLDER, &agent_list_lines(&agents)),
             "NULL 組裝路徑須與 default_brain_briefing_template 同源"
         );
         assert_eq!(
-            briefing(Some("   "), &agents),
-            briefing(None, &agents),
+            briefing(Some("   "), &agents, None),
+            briefing(None, &agents, None),
             "空白 stored 須與 NULL 走同一預設"
         );
     }
 
     #[test]
     fn briefing_空白模板走預設() {
-        let text = briefing(Some("   "), &HashMap::new());
+        let text = briefing(Some("   "), &HashMap::new(), None);
         assert!(
             text.contains("[FYR | …]") && text.contains("memory_add"),
             "空白應走預設：{text}"
@@ -1745,7 +1763,7 @@ mod tests {
                 profile: crate::config::AgentProfileName::ClaudeCode,
             },
         );
-        let text = briefing(Some("前言\n{{agents}}\n結語"), &agents);
+        let text = briefing(Some("前言\n{{agents}}\n結語"), &agents, None);
         assert!(text.contains("前言"), "應保留自訂前文：{text}");
         assert!(text.contains("結語"), "應保留自訂後文：{text}");
         assert!(
@@ -1773,12 +1791,39 @@ mod tests {
                 profile: crate::config::AgentProfileName::ClaudeCode,
             },
         );
-        let text = briefing(Some("只有自訂文案"), &agents);
+        let text = briefing(Some("只有自訂文案"), &agents, None);
         assert!(text.starts_with("只有自訂文案"), "應保留模板：{text}");
         assert!(
             text.contains("  · helper：（沒有描述）"),
             "無佔位應附加列表：{text}"
         );
+    }
+
+    #[test]
+    fn briefing_operator_placeholder_replaced_with_salutation() {
+        let text = briefing(Some("稱呼：{{operator}}。"), &HashMap::new(), Some("阿明"));
+        assert!(text.contains("阿明"), "應替換成稱呼：{text}");
+        assert!(
+            !text.contains(OPERATOR_PLACEHOLDER),
+            "不得留下佔位：{text}"
+        );
+    }
+
+    #[test]
+    fn briefing_empty_salutation_clears_operator_placeholder() {
+        let text = briefing(Some("前{{operator}}後"), &HashMap::new(), None);
+        assert!(text.starts_with("前後"), "空稱呼應清掉佔位：{text}");
+        assert!(!text.contains(OPERATOR_PLACEHOLDER));
+    }
+
+    #[test]
+    fn briefing_no_operator_placeholder_means_no_salutation_injection() {
+        let text = briefing(Some("只有自訂文案"), &HashMap::new(), Some("阿明"));
+        assert!(
+            !text.contains("阿明"),
+            "無佔位不得注入稱呼：{text}"
+        );
+        assert!(text.starts_with("只有自訂文案"), "{text}");
     }
 
     #[test]
@@ -2103,6 +2148,7 @@ mod tests {
                 model: None,
                 effort: None,
                 briefing: None,
+                operator_salutation: None,
                 session_reset_after_hours: reset_hours,
             },
             group_id,
@@ -2576,6 +2622,7 @@ mod tests {
                 model: None,
                 effort: None,
                 briefing: None,
+                operator_salutation: None,
                 session_reset_after_hours: 6,
             },
             group_id: -100,
@@ -2680,6 +2727,7 @@ mod tests {
                 model: None,
                 effort: None,
                 briefing: None,
+                operator_salutation: None,
                 session_reset_after_hours: 6,
             },
             group_id: -100,

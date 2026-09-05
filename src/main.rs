@@ -1229,8 +1229,8 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
 }
 
 fn hello(config: &Config) -> String {
-    let mut lines = vec![format!(
-        "telebrain 起來了。大腦：{}{}",
+    let agent = format!(
+        "{}{}",
         config.brain.agent,
         config
             .brain
@@ -1238,16 +1238,17 @@ fn hello(config: &Config) -> String {
             .as_deref()
             .map(|m| format!("（{m}）"))
             .unwrap_or_default()
-    )];
-    let mut names: Vec<&str> = config.enabled_agents().keys().copied().collect();
-    names.sort();
-    let available = if names.is_empty() {
-        "（沒有）".to_string()
-    } else {
-        names.join(", ")
-    };
-    lines.push(format!("可用 agent：{available}"));
-    lines.join("\n")
+    );
+    match config
+        .brain
+        .operator_salutation
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(salutation) => format!("Hi, {salutation}，I'm back。我目前使用：{agent}"),
+        None => format!("Hi, I'm back。我目前使用：{agent}"),
+    }
 }
 
 #[cfg(test)]
@@ -1260,6 +1261,44 @@ mod tests {
         let text = hello(&config);
         assert!(!text.contains("Bypass"));
         assert!(!text.contains("/bypass"));
+    }
+
+    #[test]
+    fn hello_不含_agent_清單() {
+        let config = Config::first_run_template();
+        let text = hello(&config);
+        assert!(!text.contains("可用 agent"));
+        assert!(text.contains("我目前使用："));
+        assert!(text.contains(&config.brain.agent));
+    }
+
+    #[test]
+    fn hello_without_salutation() {
+        let config = Config::first_run_template();
+        assert!(config.brain.operator_salutation.is_none());
+        let text = hello(&config);
+        assert_eq!(
+            text,
+            format!("Hi, I'm back。我目前使用：{}", config.brain.agent)
+        );
+        assert!(!text.contains("Hi, ，"));
+    }
+
+    #[test]
+    fn hello_with_salutation() {
+        let mut config = Config::first_run_template();
+        config.brain.operator_salutation = Some("阿明".into());
+        config.brain.model = Some("sonnet".into());
+        let text = hello(&config);
+        assert!(text.contains("阿明"), "應含稱呼：{text}");
+        assert!(
+            text.starts_with("Hi, 阿明，I'm back。"),
+            "應為有稱呼句式：{text}"
+        );
+        assert!(
+            text.contains("我目前使用：claude-code（sonnet）"),
+            "應含 agent／model：{text}"
+        );
     }
 
     #[tokio::test]

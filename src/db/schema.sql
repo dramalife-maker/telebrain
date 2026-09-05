@@ -130,6 +130,8 @@ CREATE TABLE IF NOT EXISTS app_settings (
     brain_model                      TEXT,
     brain_effort                     TEXT,
     brain_briefing                   TEXT,
+    -- 對運營者的稱呼；NULL／空白＝未設定。
+    operator_salutation              TEXT,
     brain_session_reset_after_hours  INTEGER NOT NULL DEFAULT 6,
     scheduler_poll_interval_seconds  INTEGER NOT NULL DEFAULT 30,
     scheduler_max_lateness_minutes   INTEGER NOT NULL DEFAULT 30,

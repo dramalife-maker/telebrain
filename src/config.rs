@@ -405,6 +405,9 @@ pub struct BrainConfig {
     /// 主場開場 briefing 模板；`None`／空白表示用內建預設。
     #[serde(default)]
     pub briefing: Option<String>,
+    /// 對運營者的稱呼；`None`／空白＝hello／briefing 不帶特定稱呼。
+    #[serde(default)]
+    pub operator_salutation: Option<String>,
     #[serde(default = "default_session_reset_after_hours")]
     pub session_reset_after_hours: u64,
 }
@@ -466,6 +469,7 @@ impl Config {
                 model: None,
                 effort: None,
                 briefing: None,
+                operator_salutation: None,
                 session_reset_after_hours: default_session_reset_after_hours(),
             },
             scheduler: SchedulerConfig::default(),

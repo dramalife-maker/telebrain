@@ -519,13 +519,18 @@
             <input id="f-brain.session_reset_after_hours" type="number" min="1">
           </div>
           <div class="row">
+            <label for="f-brain.operator_salutation">對你的稱呼</label>
+            <input id="f-brain.operator_salutation" type="text">
+          </div>
+          <p class="hint">空白＝hello／briefing 不使用特定稱呼。briefing 模板可用 <code>{{operator}}</code>。</p>
+          <div class="row">
             <label for="f-brain.briefing">開場 Briefing 模板</label>
             <div class="briefing-editor">
               <button type="button" id="load-brain-briefing-default" class="secondary small">載入預設</button>
               <textarea id="f-brain.briefing" rows="12"></textarea>
             </div>
           </div>
-          <p class="hint">空白＝使用內建預設。可用 <code>{{agents}}</code> 插入啟用中的 agent 列表。「載入預設」會覆寫目前編輯內容，不會自動存檔。存檔後只影響之後新建或重建的 session。</p>
+          <p class="hint">空白＝使用內建預設。可用 <code>{{agents}}</code> 插入啟用中的 agent 列表、<code>{{operator}}</code> 插入對你的稱呼。「載入預設」會覆寫目前編輯內容，不會自動存檔。存檔後只影響之後新建或重建的 session。</p>
         </section>
         <section data-section-panel="agents" data-advanced hidden>
           <div class="section-head">
@@ -1603,6 +1608,7 @@ function collect() {
       agent: val('f-brain.agent').trim(),
       model: optStr('f-brain.model'),
       effort: optStr('f-brain.effort'),
+      operator_salutation: optStr('f-brain.operator_salutation'),
       briefing: optStr('f-brain.briefing'),
       session_reset_after_hours: num('f-brain.session_reset_after_hours'),
     },
@@ -1647,6 +1653,7 @@ function fillForm(config) {
   populateModelSelect(el('f-brain.model'), brainProfile, (config.brain && config.brain.model) || '');
   setVal('f-brain.effort', config.brain && config.brain.effort);
   setVal('f-brain.session_reset_after_hours', config.brain && config.brain.session_reset_after_hours);
+  setVal('f-brain.operator_salutation', config.brain && config.brain.operator_salutation);
   setVal('f-brain.briefing', config.brain && config.brain.briefing);
 
   el('agent-rows').innerHTML = '';

@@ -8,13 +8,13 @@ TBD - created by archiving change 'sqlite-brain-briefing'. Update Purpose after 
 
 ### Requirement: Brain briefing template is stored and assembled from settings
 
-The system SHALL load the main-chat brain briefing body from `app_settings.brain_briefing` when that value is non-null and not blank after trimming. When the stored value is null or blank, the system SHALL use a built-in default template that includes the product-required briefing points (including FYR reference semantics, durable memory tool names, and richMessage format guidance). The system SHALL inject the current enabled-agent list into the template: when the template contains the literal placeholder `{{agents}}`, that placeholder SHALL be replaced by the agent list lines; when the placeholder is absent, the system SHALL append the agent list after the template. Saving a new template SHALL NOT resend briefing into an already-open ACP session; only subsequently created or rebuilt sessions SHALL receive the updated briefing.
+The system SHALL load the main-chat brain briefing body from `app_settings.brain_briefing` when that value is non-null and not blank after trimming. When the stored value is null or blank, the system SHALL use a built-in default template that includes the product-required briefing points (including FYR reference semantics, durable memory tool names, richMessage format guidance, and the `{{operator}}` placeholder in operator-address guidance). The system SHALL inject placeholders as follows: every literal `{{operator}}` SHALL be replaced by the trimmed `operator_salutation` or by an empty string when that value is null or blank; when the template contains the literal placeholder `{{agents}}`, that placeholder SHALL be replaced by the agent list lines; when `{{agents}}` is absent, the system SHALL append the agent list after the template. Absence of `{{operator}}` SHALL NOT cause the system to append a salutation sentence. Saving a new template SHALL NOT resend briefing into an already-open ACP session; only subsequently created or rebuilt sessions SHALL receive the updated briefing.
 
 #### Scenario: Null briefing uses built-in default
 
 - **WHEN** `app_settings.brain_briefing` is NULL
 - **AND** a new main-chat brain session is opened
-- **THEN** the session receives a briefing derived from the built-in default template with the current enabled agents injected
+- **THEN** the session receives a briefing derived from the built-in default template with the current enabled agents injected and `{{operator}}` substituted per salutation rules
 
 #### Scenario: Custom template with agents placeholder
 
@@ -24,29 +24,39 @@ The system SHALL load the main-chat brain briefing body from `app_settings.brain
 - **THEN** the briefing contains the custom text with `{{agents}}` replaced by that agent's list lines
 - **AND** the literal substring `{{agents}}` does not remain in the sent briefing
 
+#### Scenario: Custom template with operator placeholder
+
+- **WHEN** `brain_briefing` is set to text containing `{{operator}}`
+- **AND** `operator_salutation` is `阿明`
+- **AND** a new main-chat session is opened
+- **THEN** the briefing contains `阿明` where `{{operator}}` was
+- **AND** the literal substring `{{operator}}` does not remain
+
 #### Scenario: Saving briefing does not rebrief an open session
 
 - **WHEN** a main-chat session is already open
 - **AND** an operator updates `brain_briefing` via settings save
 - **THEN** the system does not send a new briefing turn to that already-open session solely because of the save
 
+
 <!-- @trace
-source: sqlite-brain-briefing
-updated: 2026-09-04
+source: operator-salutation
+updated: 2026-09-05
 code:
-  - src/db/store.rs
-  - src/settings/tests.rs
-  - src/brain.rs
   - src/db/settings.rs
   - src/config.rs
   - src/db/schema.sql
+  - src/brain.rs
   - src/settings/page.html
+  - src/settings/tests.rs
+  - src/main.rs
+  - src/db/store.rs
 -->
 
 ---
 ### Requirement: Built-in brain briefing default is readable by Settings
 
-The system SHALL expose the same built-in default brain briefing template used for session assembly as a read-only value on the settings config GET response under `defaults.brain_briefing`. That value SHALL include the `{{agents}}` placeholder. Settings save (PUT) SHALL NOT persist `defaults` as part of `app_settings`.
+The system SHALL expose the same built-in default brain briefing template used for session assembly as a read-only value on the settings config GET response under `defaults.brain_briefing`. That value SHALL include the `{{agents}}` placeholder and the `{{operator}}` placeholder. Settings save (PUT) SHALL NOT persist `defaults` as part of `app_settings`.
 
 #### Scenario: Config GET includes default briefing text
 
@@ -59,11 +69,15 @@ The system SHALL expose the same built-in default brain briefing template used f
 - **THEN** persistence of `app_settings.brain_briefing` depends only on `brain.briefing`
 
 <!-- @trace
-source: settings-load-default-briefing
-updated: 2026-09-04
+source: operator-salutation
+updated: 2026-09-05
 code:
+  - src/db/settings.rs
+  - src/config.rs
+  - src/db/schema.sql
   - src/brain.rs
   - src/settings/page.html
-  - src/settings/handlers.rs
   - src/settings/tests.rs
+  - src/main.rs
+  - src/db/store.rs
 -->

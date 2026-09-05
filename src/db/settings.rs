@@ -88,6 +88,7 @@ struct AppSettingsRow {
     brain_model: Option<String>,
     brain_effort: Option<String>,
     brain_briefing: Option<String>,
+    operator_salutation: Option<String>,
     brain_session_reset_after_hours: i64,
     scheduler_poll_interval_seconds: i64,
     scheduler_max_lateness_minutes: i64,
@@ -105,7 +106,8 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
     let row = sqlx::query(
         "SELECT chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
          mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
-         brain_briefing, brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
+         brain_briefing, operator_salutation, brain_session_reset_after_hours, \
+         scheduler_poll_interval_seconds, \
          scheduler_max_lateness_minutes, scheduler_timezone, \
          inbox_digest_times_json, inbox_raw_retention_days, inbox_summary_retention_days, \
          inbox_processed_retention_days, inbox_user_client_configured, \
@@ -126,6 +128,7 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         brain_model: row.get("brain_model"),
         brain_effort: row.get("brain_effort"),
         brain_briefing: row.get("brain_briefing"),
+        operator_salutation: row.get("operator_salutation"),
         brain_session_reset_after_hours: row.get("brain_session_reset_after_hours"),
         scheduler_poll_interval_seconds: row.get("scheduler_poll_interval_seconds"),
         scheduler_max_lateness_minutes: row.get("scheduler_max_lateness_minutes"),
@@ -275,6 +278,14 @@ fn assemble(
                     Some(s)
                 }
             }),
+            operator_salutation: settings.operator_salutation.and_then(|s| {
+                let trimmed = s.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            }),
             session_reset_after_hours: settings.brain_session_reset_after_hours as u64,
         },
         scheduler: SchedulerConfig {
@@ -348,12 +359,13 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
         "INSERT INTO app_settings \
          (id, chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
           mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
-          brain_briefing, brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
+          brain_briefing, operator_salutation, brain_session_reset_after_hours, \
+          scheduler_poll_interval_seconds, \
           scheduler_max_lateness_minutes, scheduler_timezone, \
           inbox_digest_times_json, inbox_raw_retention_days, inbox_summary_retention_days, \
           inbox_processed_retention_days, inbox_user_client_configured, \
           inbox_user_client_api_id, inbox_user_client_api_hash) \
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(id) DO UPDATE SET \
          chat_token = excluded.chat_token, \
          chat_group_id = excluded.chat_group_id, \
@@ -366,6 +378,7 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
          brain_model = excluded.brain_model, \
          brain_effort = excluded.brain_effort, \
          brain_briefing = excluded.brain_briefing, \
+         operator_salutation = excluded.operator_salutation, \
          brain_session_reset_after_hours = excluded.brain_session_reset_after_hours, \
          scheduler_poll_interval_seconds = excluded.scheduler_poll_interval_seconds, \
          scheduler_max_lateness_minutes = excluded.scheduler_max_lateness_minutes, \
@@ -392,6 +405,14 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
         config
             .brain
             .briefing
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty()),
+    )
+    .bind(
+        config
+            .brain
+            .operator_salutation
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty()),
@@ -884,6 +905,43 @@ mod tests {
             loaded.brain.briefing.as_ref().is_none_or(|s| s.is_empty()),
             "NULL 應對呼叫端呈現為 absent／空"
         );
+    }
+
+    #[tokio::test]
+    async fn operator_salutation_往返() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.brain.operator_salutation = Some("阿明".into());
+        save(store.pool(), &config, None).await.unwrap();
+
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(loaded.brain.operator_salutation.as_deref(), Some("阿明"));
+    }
+
+    #[tokio::test]
+    async fn operator_salutation_空白存成_null() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.brain.operator_salutation = Some("阿明".into());
+        save(store.pool(), &config, None).await.unwrap();
+        config.brain.operator_salutation = Some("   ".into());
+        save(store.pool(), &config, None).await.unwrap();
+
+        let row: Option<Option<String>> =
+            sqlx::query_scalar("SELECT operator_salutation FROM app_settings WHERE id = 1")
+                .fetch_optional(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(row, Some(None), "空白應存成 NULL");
+
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert!(loaded.brain.operator_salutation.is_none());
     }
 
     #[tokio::test]
