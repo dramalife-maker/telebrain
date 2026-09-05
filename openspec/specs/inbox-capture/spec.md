@@ -422,3 +422,60 @@ code:
   - src/inbox/summary.rs
   - AGENTS.md
 -->
+
+---
+### Requirement: Capture is driven by the live user-client receive loop
+
+Inbox JSONL capture for production traffic SHALL be driven by the long-lived user-client receive loop when a valid session exists. Pure capture helpers remain responsible for gating and append; the receive loop SHALL NOT bypass whitelist or group mention-or-reply rules.
+
+#### Scenario: Receive loop respects empty whitelist
+
+- **WHEN** the DM whitelist is empty
+- **AND** the receive loop observes a private message
+- **THEN** no DM JSONL row is appended
+
+#### Scenario: Receive loop uses existing append path
+
+- **WHEN** an eligible update passes session, whitelist, and group gates
+- **THEN** the row is stored via the same per-chat JSONL append contract used by unit-tested capture helpers
+
+<!-- @trace
+source: grammers-inbox-receive
+updated: 2026-09-05
+code:
+  - src/inbox/gate.rs
+  - src/telegram_user/session_store.rs
+  - src/inbox/capture.rs
+  - src/db/schema.sql
+  - src/settings/page.html
+  - src/db/settings.rs
+  - src/inbox/digest.rs
+  - src/inbox/mod.rs
+  - src/settings/tests.rs
+  - src/telegram_user/grammers_login.rs
+  - src/telegram_user/mod.rs
+  - src/inbox/schedule.rs
+  - Cargo.toml
+  - src/brain.rs
+  - src/inbox/candidates.rs
+  - src/inbox/store.rs
+  - src/mcp/tools.rs
+  - src/db/store.rs
+  - src/inbox/confirm.rs
+  - src/telegram_user/supervision.rs
+  - src/config.rs
+  - src/settings/state.rs
+  - src/inbox/record.rs
+  - src/inbox/names.rs
+  - src/inbox/runtime.rs
+  - src/settings/handlers.rs
+  - src/telegram_user/receive.rs
+  - src/inbox/summary.rs
+  - src/inbox/whitelist.rs
+  - src/main.rs
+  - src/inbox/mention.rs
+  - src/lib.rs
+  - src/telegram_user/auth.rs
+  - AGENTS.md
+  - src/settings/mod.rs
+-->

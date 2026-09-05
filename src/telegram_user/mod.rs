@@ -2,6 +2,7 @@
 
 pub mod auth;
 pub mod grammers_login;
+pub mod receive;
 pub mod session_store;
 pub mod supervision;
 
@@ -10,6 +11,10 @@ pub use auth::{
     UnimplementedLoginBackend, persist_session_file,
 };
 pub use grammers_login::{GrammersLoginBackend, ERR_INVALID_CODE, ERR_SIGN_UP_REQUIRED};
+pub use receive::{
+    DialogSnapshot, OperatorIdentity, ReceiveHub, ReceiveLoopFlags, ObservedMessage,
+    should_start_receive, spawn_receive_if_ready, try_append_observed,
+};
 pub use supervision::{
     DEFAULT_FAILURE_BUDGET, SessionSupervisor, SupervisionEvent, disable_inbox_for_relogin,
     should_alert,

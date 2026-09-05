@@ -135,6 +135,8 @@ struct App {
     mcp_router: axum::Router,
     /// 與 DB 同目錄；user-client session 與 inbox 檔案根。
     data_dir: PathBuf,
+    /// 收訊與設定頁 recent-dialogs 共用快照。
+    receive_hub: Arc<telebrain::telegram_user::ReceiveHub>,
 }
 
 /// 設定頁「套用並重啟」的請求；結果由 supervisor 在重建完成（或失敗）後回覆。
@@ -366,6 +368,7 @@ impl App {
                 .parent()
                 .unwrap_or_else(|| Path::new("."))
                 .to_path_buf(),
+            receive_hub: Arc::new(telebrain::telegram_user::ReceiveHub::new()),
         })
     }
 
@@ -423,6 +426,69 @@ impl App {
             }
         });
 
+        let (receive_shutdown_tx, receive_shutdown_rx) = tokio::sync::watch::channel(false);
+        let receive_hub = Arc::clone(&self.receive_hub);
+        let receive_flags = telebrain::telegram_user::ReceiveLoopFlags::default();
+        let session_file = telebrain::inbox::session_file_path(&self.data_dir);
+        let inbox_root = telebrain::inbox::inbox_root(&self.data_dir);
+        let inbox_cfg_snapshot = Arc::new(std::sync::Mutex::new(self.config.inbox.clone()));
+        let full_config_snapshot = Arc::new(std::sync::Mutex::new(self.config.clone()));
+        let store_for_persist = self.store.clone();
+        let chat_for_alert = self.chat.clone();
+        let (alert_chat, alert_thread) = self.config.chat.hello_destination();
+        let bound_port = self.config.mcp.port;
+        let receive_handle = telebrain::telegram_user::spawn_receive_if_ready(
+            &self.config.inbox,
+            session_file,
+            inbox_root,
+            (*receive_hub).clone(),
+            receive_flags,
+            receive_shutdown_tx.clone(),
+            receive_shutdown_rx,
+            {
+                let snap = Arc::clone(&inbox_cfg_snapshot);
+                move || snap.lock().unwrap().clone()
+            },
+            {
+                let inbox_snap = Arc::clone(&inbox_cfg_snapshot);
+                let full_snap = Arc::clone(&full_config_snapshot);
+                move |inbox| {
+                    *inbox_snap.lock().unwrap() = inbox.clone();
+                    let mut full = full_snap.lock().unwrap();
+                    full.inbox = inbox.clone();
+                    let to_save = full.clone();
+                    let store = store_for_persist.clone();
+                    tokio::spawn(async move {
+                        if let Err(err) = telebrain::db::settings::save(
+                            store.pool(),
+                            &to_save,
+                            Some((SETTINGS_BIND_HOST, bound_port)),
+                        )
+                        .await
+                        {
+                            tracing::error!(?err, "收訊耗盡後寫回設定失敗");
+                        }
+                    });
+                }
+            },
+            move || {
+                let chat = chat_for_alert.clone();
+                let alert_chat = alert_chat.clone();
+                let alert_thread = alert_thread.clone();
+                tokio::spawn(async move {
+                    let _ = chat
+                        .send(
+                            &alert_chat,
+                            "Inbox user-client session 失效，請至設定頁重新登入。",
+                            alert_thread.as_deref(),
+                            None,
+                            MessageFormat::Plain,
+                        )
+                        .await;
+                });
+            },
+        );
+
         let (hello_chat, hello_thread) = self.config.chat.hello_destination();
         self.chat
             .send(
@@ -473,6 +539,10 @@ impl App {
                     dispatcher.abort();
                     scheduler_handle.abort();
                     inbox_handle.abort();
+                    let _ = receive_shutdown_tx.send(true);
+                    if let Some(handle) = &receive_handle {
+                        handle.abort();
+                    }
                     // 先不 abort mcp：supervise 要等套用結果寫回 HTTP 回應後再拆。
                     return Ok(RunEnd::Apply { req, mcp_handle });
                 }
@@ -490,6 +560,10 @@ impl App {
         dispatcher.abort();
         scheduler_handle.abort();
         inbox_handle.abort();
+        let _ = receive_shutdown_tx.send(true);
+        if let Some(handle) = &receive_handle {
+            handle.abort();
+        }
         mcp_handle.abort();
         Ok(RunEnd::Shutdown)
     }
@@ -961,7 +1035,7 @@ async fn supervise(
             store: Some(app.store.clone()),
             login_backend_factory: telebrain::settings::default_login_backend_factory(),
             pending_user_login: Arc::new(std::sync::Mutex::new(None)),
-            recent_dialogs_provider: telebrain::settings::default_recent_dialogs_provider(),
+            recent_dialogs_provider: app.receive_hub.provider(),
         });
         let router = app.mcp_router.clone().merge(settings);
         let on_ready = |url: &str| {

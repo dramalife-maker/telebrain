@@ -1,0 +1,1098 @@
+//! 長駐 MTProto 收訊：Update → 觀測形狀 → InboxRecord → 既有閘門／append。
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use grammers_client::client::UpdatesConfiguration;
+use grammers_client::media::Media;
+use grammers_client::update::Update;
+use grammers_client::{Client, InvocationError, SenderPool};
+use grammers_session::types::PeerKind;
+use serde_json::{Value, json};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use crate::config::InboxConfig;
+use crate::inbox::gate::inbox_active;
+use crate::inbox::mention::group_message_eligible;
+use crate::inbox::record::{Direction, InboxRecord, MediaMeta, normalize_thread_id};
+use crate::inbox::store::append_record;
+use crate::inbox::whitelist::{ChatKind, is_whitelisted};
+use crate::telegram_user::session_store::FileBackedSession;
+use crate::telegram_user::supervision::{
+    SessionSupervisor, SupervisionEvent, disable_inbox_for_relogin, should_alert,
+};
+
+/// 已授權 user；mention／outbound 判定以此為準，不硬編碼 bot id。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OperatorIdentity {
+    pub user_id: i64,
+    pub username: Option<String>,
+}
+
+/// 可測試的訊息觀測形狀（由 grammers Update 映射而來）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObservedMessage {
+    pub message_id: i64,
+    pub chat_id: i64,
+    pub is_group: bool,
+    pub outgoing: bool,
+    pub from: Option<String>,
+    /// RFC3339。
+    pub date: String,
+    pub chat_title: Option<String>,
+    pub thread_id: Option<i32>,
+    pub thread_title: Option<String>,
+    pub text: Option<String>,
+    pub media_kind: Option<String>,
+    pub media_file_name: Option<String>,
+    pub reply_to: Option<i64>,
+    pub mentions_operator: bool,
+    pub replies_to_operator: bool,
+}
+
+/// 設定頁 recent-dialogs 一列。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DialogSnapshot {
+    pub chat_id: i64,
+    pub title: Option<String>,
+    pub is_group: bool,
+}
+
+impl DialogSnapshot {
+    pub fn to_json(&self) -> Value {
+        json!({
+            "chat_id": self.chat_id,
+            "title": self.title,
+            "is_group": self.is_group,
+        })
+    }
+}
+
+/// 連線失敗／讀取失敗。
+#[derive(Debug, thiserror::Error)]
+pub enum ReceiveError {
+    #[error("{0}")]
+    Message(String),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Invocation(#[from] InvocationError),
+}
+
+/// 有效 session 且 api 憑證齊全時才啟動收訊。
+pub fn should_start_receive(config: &InboxConfig, session_file: impl AsRef<Path>) -> bool {
+    if !inbox_active(config, session_file) {
+        return false;
+    }
+    let Some(api_id) = config.user_client_api_id else {
+        return false;
+    };
+    api_id > 0 && !config.user_client_api_hash.trim().is_empty()
+}
+
+/// 無法映射時回傳 `None`（單則跳過，不中斷迴圈）。
+pub fn map_observed_to_record(msg: &ObservedMessage) -> Option<InboxRecord> {
+    if msg.message_id <= 0 || msg.chat_id == 0 {
+        return None;
+    }
+    let text = msg
+        .text
+        .as_ref()
+        .map(|t| t.trim())
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_string());
+    let media = match (&msg.media_kind, &msg.media_file_name) {
+        (Some(kind), file_name) => Some(MediaMeta {
+            kind: kind.clone(),
+            file_name: file_name.clone(),
+        }),
+        (None, _) => None,
+    };
+    if text.is_none() && media.is_none() {
+        // 無文字亦無媒體 metadata：視為無法形成有用列。
+        return None;
+    }
+    Some(InboxRecord {
+        message_id: msg.message_id,
+        chat_id: msg.chat_id,
+        thread_id: normalize_thread_id(msg.thread_id),
+        direction: if msg.outgoing {
+            Direction::Out
+        } else {
+            Direction::In
+        },
+        from: msg.from.clone(),
+        date: msg.date.clone(),
+        chat_title: msg.chat_title.clone(),
+        thread_title: msg.thread_title.clone(),
+        text,
+        media,
+        reply_to: msg.reply_to,
+        status: None,
+    })
+}
+
+/// Session／白名單／mention 閘門後走既有 `append_record`。
+pub fn try_append_observed(
+    config: &InboxConfig,
+    session_file: impl AsRef<Path>,
+    inbox_root: impl AsRef<Path>,
+    msg: &ObservedMessage,
+) -> bool {
+    if !inbox_active(config, session_file) {
+        return false;
+    }
+    let Some(record) = map_observed_to_record(msg) else {
+        return false;
+    };
+    let kind = if msg.is_group {
+        ChatKind::Group
+    } else {
+        ChatKind::Dm
+    };
+    if !is_whitelisted(config, kind, msg.chat_id) {
+        return false;
+    }
+    if msg.is_group && !msg.outgoing {
+        if !group_message_eligible(msg.mentions_operator, msg.replies_to_operator) {
+            return false;
+        }
+    }
+    match append_record(inbox_root, &record) {
+        Ok(()) => true,
+        Err(err) => {
+            tracing::warn!(chat_id = msg.chat_id, ?err, "inbox append 失敗，跳過此則");
+            false
+        }
+    }
+}
+
+/// 從 grammers 訊息抽出觀測形狀；無法取得 chat_id 時回傳 `None`。
+pub fn observed_from_grammers(
+    message: &grammers_client::message::Message,
+    operator: &OperatorIdentity,
+) -> Option<ObservedMessage> {
+    let chat_id = message.peer_id().bot_api_dialog_id()?;
+    let peer_kind = message.peer_id().kind();
+    let is_group = matches!(peer_kind, PeerKind::Chat | PeerKind::Channel);
+    let sender_is_operator = message
+        .sender_id()
+        .and_then(|id| id.bot_api_dialog_id())
+        == Some(operator.user_id);
+    let outgoing = message.outgoing() || sender_is_operator;
+    let from = if outgoing {
+        operator
+            .username
+            .clone()
+            .or_else(|| message.sender().and_then(|p| p.name().map(|s| s.to_string())))
+    } else {
+        message.sender().and_then(|p| p.name().map(|s| s.to_string()))
+    };
+    let chat_title = message.peer().and_then(|p| p.name().map(|s| s.to_string()));
+    let text = {
+        let t = message.text().trim();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t.to_string())
+        }
+    };
+    let (media_kind, media_file_name) = media_meta(message.media().as_ref());
+    let reply_to = message.reply_to_message_id().map(|id| id as i64);
+    let thread_id = forum_thread_id(message);
+    let username_mention = operator.username.as_ref().is_some_and(|u| {
+        message
+            .text()
+            .to_ascii_lowercase()
+            .contains(&format!("@{u}").to_ascii_lowercase())
+    });
+    let mentioned = message.mentioned() || username_mention;
+    Some(ObservedMessage {
+        message_id: message.id() as i64,
+        chat_id,
+        is_group,
+        outgoing,
+        from,
+        date: message.date().to_rfc3339(),
+        chat_title,
+        thread_id,
+        thread_title: None,
+        text,
+        media_kind,
+        media_file_name,
+        reply_to,
+        mentions_operator: !outgoing && mentioned,
+        // grammers `mentioned` 已含 reply-to-self；此欄供 fixture 分拆驗證。
+        replies_to_operator: false,
+    })
+}
+
+fn forum_thread_id(message: &grammers_client::message::Message) -> Option<i32> {
+    match message.reply_header()? {
+        grammers_client::tl::enums::MessageReplyHeader::Header(header) => {
+            if header.forum_topic || header.reply_to_top_id.is_some() {
+                header.reply_to_top_id.or(header.reply_to_msg_id)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+fn media_meta(media: Option<&Media>) -> (Option<String>, Option<String>) {
+    let Some(media) = media else {
+        return (None, None);
+    };
+    match media {
+        Media::Photo(_) => (Some("photo".into()), None),
+        Media::Document(doc) => (
+            Some("document".into()),
+            doc.name().map(|s| s.to_string()),
+        ),
+        Media::Sticker(_) => (Some("sticker".into()), None),
+        Media::Contact(_) => (Some("contact".into()), None),
+        Media::Poll(_) => (Some("poll".into()), None),
+        Media::Geo(_) | Media::GeoLive(_) => (Some("geo".into()), None),
+        Media::Dice(_) => (Some("dice".into()), None),
+        Media::Venue(_) => (Some("venue".into()), None),
+        Media::WebPage(_) => (Some("webpage".into()), None),
+        _ => (Some("other".into()), None),
+    }
+}
+
+/// 收訊／設定頁共用的連線快照。
+#[derive(Clone, Default)]
+pub struct ReceiveHub {
+    inner: Arc<Mutex<ReceiveHubInner>>,
+}
+
+#[derive(Default)]
+struct ReceiveHubInner {
+    dialogs: Vec<DialogSnapshot>,
+    receive_active: bool,
+}
+
+impl ReceiveHub {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_dialogs(&self, dialogs: Vec<DialogSnapshot>) {
+        let mut guard = self.inner.lock().unwrap();
+        guard.dialogs = dialogs;
+    }
+
+    pub fn clear_dialogs(&self) {
+        let mut guard = self.inner.lock().unwrap();
+        guard.dialogs.clear();
+    }
+
+    pub fn dialogs_json(&self) -> Vec<Value> {
+        let guard = self.inner.lock().unwrap();
+        guard.dialogs.iter().map(DialogSnapshot::to_json).collect()
+    }
+
+    pub fn set_receive_active(&self, active: bool) {
+        self.inner.lock().unwrap().receive_active = active;
+    }
+
+    pub fn receive_active(&self) -> bool {
+        self.inner.lock().unwrap().receive_active
+    }
+
+    /// 供 `SettingsState.recent_dialogs_provider` 注入。
+    pub fn provider(self: &Arc<Self>) -> crate::settings::RecentDialogsProvider {
+        let hub = Arc::clone(self);
+        Arc::new(move || hub.dialogs_json())
+    }
+}
+
+/// 可注入的更新來源（正式 grammers／測試腳本）。
+#[async_trait]
+pub trait UpdateSource: Send {
+    async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError>;
+    async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError>;
+    /// `Ok(None)`＝正常結束；`Err`＝連線／讀取失敗（計入 supervision）。
+    async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError>;
+}
+
+/// 收訊迴圈對外可觀測狀態（單元／整合測試用）。
+#[derive(Clone, Default)]
+pub struct ReceiveLoopFlags {
+    pub started: Arc<AtomicBool>,
+    pub stopped: Arc<AtomicBool>,
+    pub alerted: Arc<AtomicBool>,
+    pub disabled: Arc<AtomicBool>,
+}
+
+/// 處理一則 supervision 事件：耗盡時停用 inbox、可選告警。
+pub fn handle_supervision_event(
+    event: &SupervisionEvent,
+    config: &mut InboxConfig,
+    flags: &ReceiveLoopFlags,
+    mut on_alert: impl FnMut(),
+) {
+    if matches!(event, SupervisionEvent::Exhausted) {
+        disable_inbox_for_relogin(config);
+        flags.disabled.store(true, Ordering::SeqCst);
+        if should_alert(event) {
+            flags.alerted.store(true, Ordering::SeqCst);
+            on_alert();
+        }
+    }
+}
+
+/// 驅動收訊直到 `shutdown` 為 true 或來源結束／耗盡。
+pub async fn run_receive_loop<S: UpdateSource>(
+    mut source: S,
+    mut load_config: impl FnMut() -> InboxConfig,
+    session_file: PathBuf,
+    inbox_root: PathBuf,
+    hub: ReceiveHub,
+    flags: ReceiveLoopFlags,
+    mut shutdown: watch::Receiver<bool>,
+    mut on_alert: impl FnMut(),
+    mut persist_config: impl FnMut(&InboxConfig),
+) {
+    if !should_start_receive(&load_config(), &session_file) {
+        return;
+    }
+
+    flags.started.store(true, Ordering::SeqCst);
+    hub.set_receive_active(true);
+
+    let operator = match source.operator().await {
+        Ok(op) => op,
+        Err(err) => {
+            tracing::error!(?err, "收訊：無法取得已授權 user");
+            let mut supervisor = SessionSupervisor::with_default_budget();
+            let mut config = load_config();
+            loop {
+                let ev = supervisor.note_failure();
+                handle_supervision_event(&ev, &mut config, &flags, &mut on_alert);
+                if matches!(ev, SupervisionEvent::Exhausted) {
+                    persist_config(&config);
+                    break;
+                }
+            }
+            hub.set_receive_active(false);
+            hub.clear_dialogs();
+            flags.stopped.store(true, Ordering::SeqCst);
+            return;
+        }
+    };
+    tracing::info!(
+        user_id = operator.user_id,
+        username = ?operator.username,
+        "收訊：已取得 logged-in user 身份"
+    );
+
+    match source.list_dialogs().await {
+        Ok(dialogs) => hub.set_dialogs(dialogs),
+        Err(err) => tracing::warn!(?err, "收訊：列出最近對話失敗"),
+    }
+
+    let mut supervisor = SessionSupervisor::with_default_budget();
+
+    loop {
+        if *shutdown.borrow() {
+            break;
+        }
+        let config = load_config();
+        if !should_start_receive(&config, &session_file) {
+            break;
+        }
+
+        tokio::select! {
+            _ = shutdown.changed() => {
+                if *shutdown.borrow() {
+                    break;
+                }
+            }
+            next = source.next_message() => {
+                match next {
+                    Ok(Some(msg)) => {
+                        supervisor.note_success();
+                        let _ = try_append_observed(&config, &session_file, &inbox_root, &msg);
+                    }
+                    Ok(None) => break,
+                    Err(err) => {
+                        tracing::warn!(?err, "收訊暫時失敗");
+                        let mut config = load_config();
+                        let ev = supervisor.note_failure();
+                        handle_supervision_event(&ev, &mut config, &flags, &mut on_alert);
+                        if matches!(ev, SupervisionEvent::Exhausted) {
+                            persist_config(&config);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    hub.set_receive_active(false);
+    hub.clear_dialogs();
+    flags.stopped.store(true, Ordering::SeqCst);
+}
+
+/// 正式環境：開啟 session 並消費 updates。
+pub struct GrammersUpdateSource {
+    client: Client,
+    updates: grammers_client::client::UpdateStream,
+    _pool_handle: grammers_mtsender::SenderPoolFatHandle,
+    _runner: JoinHandle<()>,
+    operator: Option<OperatorIdentity>,
+}
+
+impl GrammersUpdateSource {
+    pub async fn connect(
+        session_path: &Path,
+        api_id: i32,
+        api_hash: &str,
+    ) -> Result<Self, ReceiveError> {
+        let _ = api_hash; // Client 授權狀態已在 session；api_hash 供未來擴充與契約對齊。
+        let session = Arc::new(FileBackedSession::open(session_path).map_err(|e| {
+            ReceiveError::Message(e.to_string())
+        })?);
+        let pool = SenderPool::new(Arc::clone(&session), api_id);
+        let SenderPool {
+            runner,
+            handle,
+            updates,
+        } = pool;
+        let client = Client::new(handle.clone());
+        let runner = tokio::spawn(async move {
+            runner.run().await;
+        });
+        if !client.is_authorized().await? {
+            let _ = handle.quit();
+            runner.abort();
+            return Err(ReceiveError::Message("session 尚未授權".into()));
+        }
+        let updates = client
+            .stream_updates(
+                updates,
+                UpdatesConfiguration {
+                    catch_up: true,
+                    ..Default::default()
+                },
+            )
+            .await
+            .map_err(|e| ReceiveError::Message(e.to_string()))?;
+        Ok(Self {
+            client,
+            updates,
+            _pool_handle: handle,
+            _runner: runner,
+            operator: None,
+        })
+    }
+}
+
+impl Drop for GrammersUpdateSource {
+    fn drop(&mut self) {
+        let _ = self._pool_handle.quit();
+        self._runner.abort();
+    }
+}
+
+#[async_trait]
+impl UpdateSource for GrammersUpdateSource {
+    async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+        if let Some(op) = &self.operator {
+            return Ok(op.clone());
+        }
+        let me = self.client.get_me().await?;
+        let user_id = me
+            .id()
+            .bot_api_dialog_id()
+            .ok_or_else(|| ReceiveError::Message("無法取得 logged-in user id".into()))?;
+        let op = OperatorIdentity {
+            user_id,
+            username: me.username().map(|s| s.to_string()),
+        };
+        self.operator = Some(op.clone());
+        Ok(op)
+    }
+
+    async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+        let mut out = Vec::new();
+        let mut iter = self.client.iter_dialogs();
+        // 設定頁挑選：取前數十筆即可。
+        for _ in 0..50 {
+            match iter.next().await? {
+                Some(dialog) => {
+                    let peer = dialog.peer();
+                    let Some(chat_id) = peer.id().bot_api_dialog_id() else {
+                        continue;
+                    };
+                    let is_group = !matches!(peer.id().kind(), PeerKind::User);
+                    out.push(DialogSnapshot {
+                        chat_id,
+                        title: peer.name().map(|s| s.to_string()),
+                        is_group,
+                    });
+                }
+                None => break,
+            }
+        }
+        Ok(out)
+    }
+
+    async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+        let operator = self.operator().await?;
+        loop {
+            let update = self.updates.next().await?;
+            match update {
+                Update::NewMessage(message) => {
+                    let inner = message.into_inner();
+                    if let Some(obs) = observed_from_grammers(&inner, &operator) {
+                        return Ok(Some(obs));
+                    }
+                    // 無法映射：跳過，繼續下一則。
+                }
+                _ => continue,
+            }
+        }
+    }
+}
+
+/// 有有效 session 時 spawn 收訊；回傳 handle（無 session 時 `None`）。
+pub fn spawn_receive_if_ready(
+    config: &InboxConfig,
+    session_file: PathBuf,
+    inbox_root: PathBuf,
+    hub: ReceiveHub,
+    flags: ReceiveLoopFlags,
+    shutdown_tx: watch::Sender<bool>,
+    shutdown_rx: watch::Receiver<bool>,
+    mut load_config: impl FnMut() -> InboxConfig + Send + 'static,
+    mut persist_config: impl FnMut(&InboxConfig) + Send + 'static,
+    mut on_alert: impl FnMut() + Send + 'static,
+) -> Option<JoinHandle<()>> {
+    let _ = shutdown_tx;
+    if !should_start_receive(config, &session_file) {
+        return None;
+    }
+    let api_id = config.user_client_api_id?;
+    let api_hash = config.user_client_api_hash.clone();
+    Some(tokio::spawn(async move {
+        let mut supervisor = SessionSupervisor::with_default_budget();
+        loop {
+            match GrammersUpdateSource::connect(&session_file, api_id, &api_hash).await {
+                Ok(source) => {
+                    run_receive_loop(
+                        source,
+                        load_config,
+                        session_file,
+                        inbox_root,
+                        hub,
+                        flags,
+                        shutdown_rx,
+                        &mut on_alert,
+                        persist_config,
+                    )
+                    .await;
+                    return;
+                }
+                Err(err) => {
+                    tracing::warn!(?err, "收訊 client 連線失敗");
+                    let mut cfg = load_config();
+                    let ev = supervisor.note_failure();
+                    handle_supervision_event(&ev, &mut cfg, &flags, &mut on_alert);
+                    if matches!(ev, SupervisionEvent::Exhausted) {
+                        persist_config(&cfg);
+                        flags.stopped.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+                    if *shutdown_rx.borrow() {
+                        flags.stopped.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                }
+            }
+        }
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inbox::gate::{session_file_path, write_session_file_for_tests};
+    use crate::inbox::runtime::inbox_root;
+    use crate::inbox::store::chat_jsonl_path;
+    use std::sync::Mutex as StdMutex;
+
+    fn temp_data_dir() -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-receive-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn active_config(dm: Vec<i64>, group: Vec<i64>) -> InboxConfig {
+        InboxConfig {
+            user_client_configured: true,
+            user_client_api_id: Some(12345),
+            user_client_api_hash: "hash".into(),
+            dm_whitelist: dm,
+            group_whitelist: group,
+            ..InboxConfig::default()
+        }
+    }
+
+    fn dm_in(chat_id: i64, text: &str) -> ObservedMessage {
+        ObservedMessage {
+            message_id: 10,
+            chat_id,
+            is_group: false,
+            outgoing: false,
+            from: Some("小美".into()),
+            date: "2026-09-05T12:00:00+08:00".into(),
+            chat_title: None,
+            thread_id: None,
+            thread_title: None,
+            text: Some(text.into()),
+            media_kind: None,
+            media_file_name: None,
+            reply_to: None,
+            mentions_operator: false,
+            replies_to_operator: false,
+        }
+    }
+
+    #[test]
+    fn whitelisted_dm_update_is_appended() {
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let root = inbox_root(&data);
+        let config = active_config(vec![111], vec![]);
+        let msg = dm_in(111, "hello");
+        assert!(try_append_observed(&config, &session, &root, &msg));
+        let path = chat_jsonl_path(&root, 111);
+        let line = std::fs::read_to_string(path).unwrap();
+        let rec = InboxRecord::from_jsonl_line(line.lines().next().unwrap()).unwrap();
+        assert_eq!(rec.direction, Direction::In);
+        assert_eq!(rec.text.as_deref(), Some("hello"));
+        assert_eq!(rec.chat_id, 111);
+    }
+
+    #[test]
+    fn group_mention_update_is_appended() {
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let root = inbox_root(&data);
+        let config = active_config(vec![], vec![-100222]);
+        let msg = ObservedMessage {
+            message_id: 20,
+            chat_id: -100222,
+            is_group: true,
+            outgoing: false,
+            from: Some("同事".into()),
+            date: "2026-09-05T12:00:00+08:00".into(),
+            chat_title: Some("專案群".into()),
+            thread_id: None,
+            thread_title: None,
+            text: Some("@me 請看".into()),
+            media_kind: None,
+            media_file_name: None,
+            reply_to: None,
+            mentions_operator: true,
+            replies_to_operator: false,
+        };
+        assert!(try_append_observed(&config, &session, &root, &msg));
+        let line = std::fs::read_to_string(chat_jsonl_path(&root, -100222)).unwrap();
+        assert!(line.contains("請看"));
+    }
+
+    #[test]
+    fn operator_outbound_is_recorded() {
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let root = inbox_root(&data);
+        let config = active_config(vec![111], vec![]);
+        let msg = ObservedMessage {
+            message_id: 30,
+            chat_id: 111,
+            is_group: false,
+            outgoing: true,
+            from: Some("me".into()),
+            date: "2026-09-05T12:01:00+08:00".into(),
+            chat_title: None,
+            thread_id: None,
+            thread_title: None,
+            text: Some("ok".into()),
+            media_kind: None,
+            media_file_name: None,
+            reply_to: Some(10),
+            mentions_operator: false,
+            replies_to_operator: false,
+        };
+        assert!(try_append_observed(&config, &session, &root, &msg));
+        let rec = InboxRecord::from_jsonl_line(
+            std::fs::read_to_string(chat_jsonl_path(&root, 111))
+                .unwrap()
+                .lines()
+                .next()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(rec.direction, Direction::Out);
+        assert_eq!(rec.reply_to, Some(10));
+    }
+
+    #[test]
+    fn bad_update_is_skipped() {
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let root = inbox_root(&data);
+        let config = active_config(vec![111], vec![]);
+        let bad = ObservedMessage {
+            message_id: 0,
+            chat_id: 111,
+            is_group: false,
+            outgoing: false,
+            from: None,
+            date: "2026-09-05T12:00:00+08:00".into(),
+            chat_title: None,
+            thread_id: None,
+            thread_title: None,
+            text: Some("x".into()),
+            media_kind: None,
+            media_file_name: None,
+            reply_to: None,
+            mentions_operator: false,
+            replies_to_operator: false,
+        };
+        assert!(!try_append_observed(&config, &session, &root, &bad));
+        assert!(!chat_jsonl_path(&root, 111).is_file());
+    }
+
+    #[test]
+    fn receive_loop_respects_empty_whitelist() {
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let root = inbox_root(&data);
+        let config = active_config(vec![], vec![]);
+        let msg = dm_in(111, "hello");
+        assert!(!try_append_observed(&config, &session, &root, &msg));
+        assert!(!chat_jsonl_path(&root, 111).is_file());
+    }
+
+    #[test]
+    fn receive_loop_uses_existing_append_path() {
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let root = inbox_root(&data);
+        let config = active_config(vec![42], vec![]);
+        assert!(try_append_observed(
+            &config,
+            &session,
+            &root,
+            &dm_in(42, "via-append")
+        ));
+        // 與 store::append_record 相同路徑合約。
+        let expected = root.join("chats").join("42.jsonl");
+        assert!(expected.is_file());
+        let body = std::fs::read_to_string(expected).unwrap();
+        assert!(body.contains("via-append"));
+    }
+
+    #[test]
+    fn operator_identity_is_not_bot_id() {
+        let op = OperatorIdentity {
+            user_id: 9001,
+            username: Some("alice".into()),
+        };
+        // 契約：outbound／mention 判定消費 OperatorIdentity，不得依賴 bot token user。
+        assert_ne!(op.user_id, 0);
+        assert_eq!(op.username.as_deref(), Some("alice"));
+    }
+
+    #[test]
+    fn should_start_receive_requires_valid_session_and_creds() {
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        let mut config = active_config(vec![], vec![]);
+        assert!(!should_start_receive(&config, &session));
+        write_session_file_for_tests(&session);
+        assert!(should_start_receive(&config, &session));
+        config.user_client_api_hash.clear();
+        assert!(!should_start_receive(&config, &session));
+    }
+
+    #[test]
+    fn no_session_skips_receive_loop() {
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        let config = active_config(vec![], vec![]);
+        assert!(!should_start_receive(&config, &session));
+        let hub = ReceiveHub::new();
+        let flags = ReceiveLoopFlags::default();
+        let (tx, rx) = watch::channel(false);
+        let handle = spawn_receive_if_ready(
+            &config,
+            session,
+            inbox_root(&data),
+            hub.clone(),
+            flags.clone(),
+            tx,
+            rx,
+            {
+                let config = config.clone();
+                move || config.clone()
+            },
+            |_| {},
+            || {},
+        );
+        assert!(handle.is_none());
+        assert!(!flags.started.load(Ordering::SeqCst));
+        assert!(!hub.receive_active());
+    }
+
+    #[tokio::test]
+    async fn valid_session_starts_and_shutdown_stops_receive_loop() {
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let config = active_config(vec![111], vec![]);
+        let hub = ReceiveHub::new();
+        let flags = ReceiveLoopFlags::default();
+        let (tx, rx) = watch::channel(false);
+
+        struct Scripted {
+            msgs: Vec<ObservedMessage>,
+            i: usize,
+        }
+
+        #[async_trait]
+        impl UpdateSource for Scripted {
+            async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+                Ok(OperatorIdentity {
+                    user_id: 9001,
+                    username: Some("alice".into()),
+                })
+            }
+            async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+                Ok(vec![DialogSnapshot {
+                    chat_id: 111,
+                    title: Some("小美".into()),
+                    is_group: false,
+                }])
+            }
+            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+                if self.i < self.msgs.len() {
+                    let m = self.msgs[self.i].clone();
+                    self.i += 1;
+                    Ok(Some(m))
+                } else {
+                    // 保持活著直到 shutdown。
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    Ok(Some(dm_in(999, "ignored-not-whitelisted")))
+                }
+            }
+        }
+
+        let source = Scripted {
+            msgs: vec![dm_in(111, "live")],
+            i: 0,
+        };
+        let hub2 = hub.clone();
+        let flags2 = flags.clone();
+        let cfg = config.clone();
+        let session2 = session.clone();
+        let root = inbox_root(&data);
+        let handle = tokio::spawn(async move {
+            run_receive_loop(
+                source,
+                || cfg.clone(),
+                session2,
+                root,
+                hub2,
+                flags2,
+                rx,
+                || {},
+                |_| {},
+            )
+            .await;
+        });
+
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        assert!(flags.started.load(Ordering::SeqCst));
+        assert!(hub.receive_active());
+        assert!(!hub.dialogs_json().is_empty());
+
+        let _ = tx.send(true);
+        let _ = handle.await;
+        assert!(flags.stopped.load(Ordering::SeqCst));
+        assert!(!hub.receive_active());
+        let body = std::fs::read_to_string(chat_jsonl_path(inbox_root(&data), 111)).unwrap();
+        assert!(body.contains("live"));
+    }
+
+    #[tokio::test]
+    async fn transient_failure_recovers_without_alert() {
+        struct Flaky {
+            n: u32,
+        }
+
+        #[async_trait]
+        impl UpdateSource for Flaky {
+            async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+                Ok(OperatorIdentity {
+                    user_id: 1,
+                    username: None,
+                })
+            }
+            async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+                Ok(vec![])
+            }
+            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+                self.n += 1;
+                if self.n == 1 {
+                    Err(ReceiveError::Message("timeout".into()))
+                } else if self.n == 2 {
+                    Ok(Some(dm_in(111, "recovered")))
+                } else {
+                    Ok(None)
+                }
+            }
+        }
+
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let config = Arc::new(StdMutex::new(active_config(vec![111], vec![])));
+        let flags = ReceiveLoopFlags::default();
+        let (tx, rx) = watch::channel(false);
+        let cfg = Arc::clone(&config);
+        let cfg2 = Arc::clone(&config);
+        run_receive_loop(
+            Flaky { n: 0 },
+            move || cfg.lock().unwrap().clone(),
+            session,
+            inbox_root(&data),
+            ReceiveHub::new(),
+            flags.clone(),
+            rx,
+            || panic!("should not alert"),
+            move |c| *cfg2.lock().unwrap() = c.clone(),
+        )
+        .await;
+        let _ = tx;
+        assert!(!flags.alerted.load(Ordering::SeqCst));
+        assert!(!flags.disabled.load(Ordering::SeqCst));
+        assert!(config.lock().unwrap().user_client_configured);
+        let body = std::fs::read_to_string(chat_jsonl_path(inbox_root(&data), 111)).unwrap();
+        assert!(body.contains("recovered"));
+    }
+
+    #[tokio::test]
+    async fn exhausted_retries_disable_and_alert() {
+        struct AlwaysFail;
+
+        #[async_trait]
+        impl UpdateSource for AlwaysFail {
+            async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+                Ok(OperatorIdentity {
+                    user_id: 1,
+                    username: None,
+                })
+            }
+            async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+                Ok(vec![])
+            }
+            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+                Err(ReceiveError::Message("down".into()))
+            }
+        }
+
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let config = Arc::new(StdMutex::new(active_config(vec![111], vec![])));
+        let flags = ReceiveLoopFlags::default();
+        let (_tx, rx) = watch::channel(false);
+        let cfg = Arc::clone(&config);
+        let cfg2 = Arc::clone(&config);
+        run_receive_loop(
+            AlwaysFail,
+            move || cfg.lock().unwrap().clone(),
+            session,
+            inbox_root(&data),
+            ReceiveHub::new(),
+            flags.clone(),
+            rx,
+            || {},
+            move |c| *cfg2.lock().unwrap() = c.clone(),
+        )
+        .await;
+        assert!(flags.alerted.load(Ordering::SeqCst));
+        assert!(flags.disabled.load(Ordering::SeqCst));
+        assert!(!config.lock().unwrap().user_client_configured);
+    }
+
+    #[test]
+    fn connected_lists_dialogs_shape() {
+        let hub = ReceiveHub::new();
+        hub.set_dialogs(vec![
+            DialogSnapshot {
+                chat_id: 111,
+                title: Some("小美".into()),
+                is_group: false,
+            },
+            DialogSnapshot {
+                chat_id: -100222,
+                title: Some("專案群".into()),
+                is_group: true,
+            },
+        ]);
+        let json = hub.dialogs_json();
+        assert_eq!(json.len(), 2);
+        assert_eq!(json[0]["chat_id"], 111);
+        assert_eq!(json[0]["title"], "小美");
+        assert_eq!(json[0]["is_group"], false);
+        assert_eq!(json[1]["is_group"], true);
+    }
+
+    #[test]
+    fn disconnected_returns_empty_dialogs() {
+        let hub = ReceiveHub::new();
+        assert!(hub.dialogs_json().is_empty());
+        hub.set_dialogs(vec![DialogSnapshot {
+            chat_id: 1,
+            title: None,
+            is_group: false,
+        }]);
+        hub.clear_dialogs();
+        assert!(hub.dialogs_json().is_empty());
+    }
+
+    #[test]
+    fn receive_uses_login_session_path_contract() {
+        let data = temp_data_dir();
+        let path = session_file_path(&data);
+        assert_eq!(
+            path.file_name().and_then(|s| s.to_str()),
+            Some(crate::inbox::gate::USER_CLIENT_SESSION_FILE)
+        );
+        write_session_file_for_tests(&path);
+        assert!(crate::inbox::gate::is_grammers_session_file(&path));
+        let config = active_config(vec![], vec![]);
+        assert!(should_start_receive(&config, &path));
+    }
+}

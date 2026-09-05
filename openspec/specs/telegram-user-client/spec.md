@@ -251,3 +251,63 @@ code:
   - src/db/schema.sql
   - src/db/store.rs
 -->
+
+---
+### Requirement: Session failure stops the receive loop after retries
+
+When the long-lived user-client receive loop encounters repeated session or connection failures beyond the configured retry budget, the system SHALL stop receive, disable inbox according to existing session-failure policy, and alert on the bot home destination. Transient failures that recover within budget SHALL NOT disable inbox and SHALL NOT alert.
+
+#### Scenario: Transient failure recovers without alert
+
+- **WHEN** the receive loop hits a transient connection error
+- **AND** the next attempt succeeds within the retry budget
+- **THEN** inbox remains enabled
+- **THEN** no session-failure alert is sent
+
+#### Scenario: Exhausted retries disable and alert
+
+- **WHEN** receive failures exceed the retry budget
+- **THEN** inbox receive stops
+- **THEN** the operator is alerted on the bot home destination
+- **THEN** settings treat the client as needing re-login
+
+<!-- @trace
+source: grammers-inbox-receive
+updated: 2026-09-05
+code:
+  - src/inbox/gate.rs
+  - src/telegram_user/session_store.rs
+  - src/inbox/capture.rs
+  - src/db/schema.sql
+  - src/settings/page.html
+  - src/db/settings.rs
+  - src/inbox/digest.rs
+  - src/inbox/mod.rs
+  - src/settings/tests.rs
+  - src/telegram_user/grammers_login.rs
+  - src/telegram_user/mod.rs
+  - src/inbox/schedule.rs
+  - Cargo.toml
+  - src/brain.rs
+  - src/inbox/candidates.rs
+  - src/inbox/store.rs
+  - src/mcp/tools.rs
+  - src/db/store.rs
+  - src/inbox/confirm.rs
+  - src/telegram_user/supervision.rs
+  - src/config.rs
+  - src/settings/state.rs
+  - src/inbox/record.rs
+  - src/inbox/names.rs
+  - src/inbox/runtime.rs
+  - src/settings/handlers.rs
+  - src/telegram_user/receive.rs
+  - src/inbox/summary.rs
+  - src/inbox/whitelist.rs
+  - src/main.rs
+  - src/inbox/mention.rs
+  - src/lib.rs
+  - src/telegram_user/auth.rs
+  - AGENTS.md
+  - src/settings/mod.rs
+-->
