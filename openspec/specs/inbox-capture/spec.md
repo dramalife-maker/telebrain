@@ -392,3 +392,33 @@ code:
   - src/inbox/names.rs
   - src/lib.rs
 -->
+
+---
+### Requirement: Capture writes under the brain-relative inbox root
+
+Per-chat JSONL capture SHALL write under the inbox root at `<data_dir>/.brain/inbox`, using `chats/<chat_id>.jsonl` relative to that root.
+
+#### Scenario: Append path is under .brain/inbox/chats
+
+- **WHEN** capture appends a row for a chat
+- **THEN** the destination path is under `<data_dir>/.brain/inbox/chats/`
+
+<!-- @trace
+source: inbox-under-brain-dir
+updated: 2026-09-05
+code:
+  - src/settings/state.rs
+  - src/settings/tests.rs
+  - src/config.rs
+  - src/inbox/runtime.rs
+  - src/main.rs
+  - src/inbox/mod.rs
+  - src/db/settings.rs
+  - src/db/store.rs
+  - inbox/last_digest_end.utc
+  - src/settings/handlers.rs
+  - src/settings/page.html
+  - src/db/schema.sql
+  - src/inbox/summary.rs
+  - AGENTS.md
+-->

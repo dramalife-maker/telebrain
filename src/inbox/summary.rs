@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use crate::inbox::record::thread_key;
 
-/// `inbox/summaries/<chat_id>/<thread_key>/<period_id>.md`
+/// `inbox/summaries/<chat_id>/<thread_key>/<period_id>.md`（相對 inbox 根；絕對根為 `.brain/inbox`）。
 pub fn summary_path(
     inbox_root: impl AsRef<Path>,
     chat_id: i64,

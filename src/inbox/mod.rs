@@ -18,3 +18,4 @@ pub mod whitelist;
 
 pub use gate::{inbox_active, is_grammers_session_file, session_file_path};
 pub use record::{Direction, InboxRecord, MediaMeta, normalize_thread_id, thread_key};
+pub use runtime::{inbox_root, legacy_inbox_root, migrate_legacy_inbox_if_needed};

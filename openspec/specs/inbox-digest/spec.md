@@ -186,17 +186,17 @@ code:
 ---
 ### Requirement: Digest writes per-thread period summaries for later retrieval
 
-Each successful digest SHALL write one UTF-8 Markdown summary file per `(chat_id, thread_id)` pair that had relevant activity in the window. The path SHALL be `inbox/summaries/<chat_id>/<thread_key>/<period_id>.md` where `thread_key` is the `thread_id` string, or `_` when `thread_id` is null, and `period_id` is `{YYYYMMDD}-{HHmm}-{HHmm}` for the digest window in `scheduler_timezone`. Distinct topics in the same group SHALL produce distinct files under different `thread_key` directories and SHALL NOT overwrite each other. The file body SHALL contain, in order: a top heading `# Inbox summary`; metadata bullets `chat_id`, `chat_title`, `thread_id`, `thread_title`, `period_start`, `period_end`, `timezone`, `generated_at`; then `## 時段摘要`, `## 待確認請求`, and `## 其他動態`. Empty candidate or other-activity sections SHALL contain the line `（無）`. The brain SHALL retrieve a summary through an MCP tool (for example `inbox_summary_get`) that accepts chat id, thread identity, and period key, without injecting the full summary into the live brain session transcript automatically.
+Each successful digest SHALL write one UTF-8 Markdown summary file per `(chat_id, thread_id)` pair that had relevant activity in the window. The path SHALL be under the inbox root at `<data_dir>/.brain/inbox`, specifically `summaries/<chat_id>/<thread_key>/<period_id>.md` relative to that root (equivalently documented as `inbox/summaries/...` meaning relative to the inbox root), where `thread_key` is the `thread_id` string, or `_` when `thread_id` is null, and `period_id` is `{YYYYMMDD}-{HHmm}-{HHmm}` for the digest window in `scheduler_timezone`. Distinct topics in the same group SHALL produce distinct files under different `thread_key` directories and SHALL NOT overwrite each other. The file body SHALL contain, in order: a top heading `# Inbox summary`; metadata bullets `chat_id`, `chat_title`, `thread_id`, `thread_title`, `period_start`, `period_end`, `timezone`, `generated_at`; then `## 時段摘要`, `## 待確認請求`, and `## 其他動態`. Empty candidate or other-activity sections SHALL contain the line `（無）`. The brain SHALL retrieve a summary through an MCP tool (for example `inbox_summary_get`) that accepts chat id, thread identity, and period key, without injecting the full summary into the live brain session transcript automatically.
 
 #### Scenario: Summary file created for a DM or General thread
 
 - **WHEN** digest runs for chat `111` with `thread_id` null and activity in the window ending at local `20:00` after a `12:30` start on `2026-09-05` in `Asia/Taipei`
-- **THEN** a file exists at `inbox/summaries/111/_/20260905-1230-2000.md`
+- **THEN** a file exists at `<data_dir>/.brain/inbox/summaries/111/_/20260905-1230-2000.md`
 
 #### Scenario: Two forum topics get separate summary files
 
 - **WHEN** digest runs for group `-100123` with activity in topics `"42"` and `"99"` in the same period `20260905-1230-2000`
-- **THEN** files exist at `inbox/summaries/-100123/42/20260905-1230-2000.md` and `inbox/summaries/-100123/99/20260905-1230-2000.md`
+- **THEN** files exist at `<data_dir>/.brain/inbox/summaries/-100123/42/20260905-1230-2000.md` and `<data_dir>/.brain/inbox/summaries/-100123/99/20260905-1230-2000.md`
 - **THEN** writing the second file does not remove or replace the first file's content
 
 #### Scenario: Summary body has required sections
@@ -218,38 +218,23 @@ Each successful digest SHALL write one UTF-8 Markdown summary file per `(chat_id
 
 
 <!-- @trace
-source: user-client-inbox-secretary
+source: inbox-under-brain-dir
 updated: 2026-09-05
 code:
-  - src/settings/page.html
-  - src/inbox/confirm.rs
-  - src/inbox/digest.rs
-  - src/inbox/record.rs
-  - src/telegram_user/mod.rs
-  - src/db/schema.sql
-  - src/inbox/whitelist.rs
-  - src/inbox/candidates.rs
-  - src/inbox/schedule.rs
-  - src/settings/mod.rs
-  - src/telegram_user/supervision.rs
-  - src/db/store.rs
-  - src/main.rs
-  - src/config.rs
-  - src/inbox/store.rs
-  - src/mcp/tools.rs
-  - src/telegram_user/auth.rs
+  - src/settings/state.rs
   - src/settings/tests.rs
-  - src/inbox/gate.rs
-  - src/settings/handlers.rs
+  - src/config.rs
+  - src/inbox/runtime.rs
+  - src/main.rs
   - src/inbox/mod.rs
   - src/db/settings.rs
-  - src/inbox/capture.rs
-  - src/settings/state.rs
-  - src/inbox/runtime.rs
+  - src/db/store.rs
+  - inbox/last_digest_end.utc
+  - src/settings/handlers.rs
+  - src/settings/page.html
+  - src/db/schema.sql
   - src/inbox/summary.rs
-  - src/inbox/mention.rs
-  - src/inbox/names.rs
-  - src/lib.rs
+  - AGENTS.md
 -->
 
 ---
