@@ -97,6 +97,32 @@ async fn bind_mcp_listener(host: &str, port: u16) -> anyhow::Result<tokio::net::
         })
 }
 
+/// 套用預檢：saved MCP port 若等於本 process 仍佔用的正式 listen，跳過試綁。
+fn should_skip_mcp_bind_probe(
+    saved_port: u16,
+    currently_bound: Option<(&str, u16)>,
+) -> bool {
+    match currently_bound {
+        Some((host, port)) => host == SETTINGS_BIND_HOST && port == saved_port,
+        None => false,
+    }
+}
+
+/// 試綁 saved MCP port；`currently_bound` 為本 process 現役正式 listen（設定模式傳 `None`）。
+async fn probe_mcp_port_available(
+    saved_port: u16,
+    currently_bound: Option<(&str, u16)>,
+) -> Result<(), String> {
+    if should_skip_mcp_bind_probe(saved_port, currently_bound) {
+        return Ok(());
+    }
+    let listener = bind_mcp_listener(SETTINGS_BIND_HOST, saved_port)
+        .await
+        .map_err(|err| err.to_string())?;
+    drop(listener);
+    Ok(())
+}
+
 /// 等 MCP server 開始接受連線；純粹確認 port 有沒有活起來，不驗證路徑／認證
 /// （client 端跟 server 端在這裡是同一份 Config 建出來的，沒有跨行程設定
 /// 漂移的風險，不需要 Python 版 `_wait_for_mcp` 那種更重的檢查）。
@@ -230,7 +256,7 @@ async fn run_setup_mode(
             _ = shutdown_signal.as_mut() => break,
             req = apply_rx.recv() => {
                 let Some(req) = req else { break };
-                match probe_normal_start(db_path).await {
+                match probe_normal_start(db_path, None).await {
                     Ok(()) => {
                         let _ = req.result_tx.send(Ok(()));
                         // 等 HTTP 回應送出後再拆 listener，否則套用成功的回應會被連線中斷吃掉。
@@ -250,9 +276,13 @@ async fn run_setup_mode(
     Ok(applied)
 }
 
-/// 在設定模式套用前預檢：載入設定、試綁正式 port、試建 `App`（含開 DB）。
+/// 在設定模式／正常模式套用前預檢：載入設定、試綁正式 port（可豁免本 process 現役 listen）、試建 `App`。
 /// 成功後立刻 shutdown 釋放資源，真正的啟動由 `supervise` 下一輪負責。
-async fn probe_normal_start(db_path: &std::path::Path) -> Result<(), String> {
+/// `currently_bound`：本 process 仍佔用的正式 MCP listen；設定模式傳 `None`。
+async fn probe_normal_start(
+    db_path: &std::path::Path,
+    currently_bound: Option<(&str, u16)>,
+) -> Result<(), String> {
     let outcome = open_and_load_settings(db_path)
         .await
         .map_err(|err| err.to_string())?;
@@ -261,10 +291,7 @@ async fn probe_normal_start(db_path: &std::path::Path) -> Result<(), String> {
         telebrain::db::settings::LoadOutcome::Empty => return Err(FIRST_RUN_NOTICE.to_string()),
         telebrain::db::settings::LoadOutcome::Invalid(msg) => return Err(msg),
     };
-    let listener = bind_mcp_listener(SETTINGS_BIND_HOST, config.mcp.port)
-        .await
-        .map_err(|err| err.to_string())?;
-    drop(listener);
+    probe_mcp_port_available(config.mcp.port, currently_bound).await?;
     let app = App::build(config, db_path)
         .await
         .map_err(|err| format!("重建失敗：{err:?}"))?;
@@ -1060,7 +1087,12 @@ async fn supervise(
                 app.shutdown().await;
                 // 正常模式套用：預檢新設定後回覆 HTTP，再拆舊 listener，下一輪重建。
                 // 失敗不退回設定模式（狀態機單向：設定→正常；反向需重開 process）。
-                match probe_normal_start(&db_path).await {
+                match probe_normal_start(
+                    &db_path,
+                    Some((SETTINGS_BIND_HOST, app.config.mcp.port)),
+                )
+                .await
+                {
                     Ok(()) => {
                         let _ = req.result_tx.send(Ok(()));
                         tokio::time::sleep(Duration::from_millis(150)).await;
@@ -1328,6 +1360,68 @@ fn hello(config: &Config) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skip_bind_when_saved_port_matches_currently_bound() {
+        assert!(should_skip_mcp_bind_probe(
+            8765,
+            Some((SETTINGS_BIND_HOST, 8765))
+        ));
+    }
+
+    #[test]
+    fn do_not_skip_bind_when_currently_bound_is_none() {
+        assert!(!should_skip_mcp_bind_probe(8765, None));
+    }
+
+    #[test]
+    fn do_not_skip_bind_when_saved_port_differs() {
+        assert!(!should_skip_mcp_bind_probe(
+            9000,
+            Some((SETTINGS_BIND_HOST, 8765))
+        ));
+    }
+
+    #[tokio::test]
+    async fn apply_same_mcp_port_preflight_skips_self_bind() {
+        let held = tokio::net::TcpListener::bind((SETTINGS_BIND_HOST, 0))
+            .await
+            .unwrap();
+        let port = held.local_addr().unwrap().port();
+        // 同 port 仍被本 process 佔用：跳過試綁應成功。
+        probe_mcp_port_available(port, Some((SETTINGS_BIND_HOST, port)))
+            .await
+            .expect("same-port self-bind must be exempt");
+    }
+
+    #[tokio::test]
+    async fn apply_different_occupied_mcp_port_still_fails() {
+        let held = tokio::net::TcpListener::bind((SETTINGS_BIND_HOST, 0))
+            .await
+            .unwrap();
+        let occupied = held.local_addr().unwrap().port();
+        let currently_serving = occupied.wrapping_add(1).max(1024);
+        // 目前聽 P、設定要 Q（被佔）：仍應失敗。
+        let err = probe_mcp_port_available(occupied, Some((SETTINGS_BIND_HOST, currently_serving)))
+            .await
+            .expect_err("other occupied port must fail");
+        assert!(
+            err.contains(&occupied.to_string()) && err.contains("佔用"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[tokio::test]
+    async fn setup_mode_none_still_probes_and_fails_when_occupied() {
+        let held = tokio::net::TcpListener::bind((SETTINGS_BIND_HOST, 0))
+            .await
+            .unwrap();
+        let port = held.local_addr().unwrap().port();
+        let err = probe_mcp_port_available(port, None)
+            .await
+            .expect_err("setup mode must probe");
+        assert!(err.contains("佔用"), "unexpected error: {err}");
+    }
 
     #[test]
     fn hello_不含_bypass_警告() {
