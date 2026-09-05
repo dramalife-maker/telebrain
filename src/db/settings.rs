@@ -97,6 +97,8 @@ struct AppSettingsRow {
     inbox_summary_retention_days: i64,
     inbox_processed_retention_days: i64,
     inbox_user_client_configured: i64,
+    inbox_user_client_api_id: Option<i64>,
+    inbox_user_client_api_hash: String,
 }
 
 async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSettingsRow>> {
@@ -106,7 +108,8 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
          brain_briefing, brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
          scheduler_max_lateness_minutes, scheduler_timezone, \
          inbox_digest_times_json, inbox_raw_retention_days, inbox_summary_retention_days, \
-         inbox_processed_retention_days, inbox_user_client_configured \
+         inbox_processed_retention_days, inbox_user_client_configured, \
+         inbox_user_client_api_id, inbox_user_client_api_hash \
          FROM app_settings WHERE id = 1",
     )
     .fetch_optional(pool)
@@ -132,6 +135,8 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         inbox_summary_retention_days: row.get("inbox_summary_retention_days"),
         inbox_processed_retention_days: row.get("inbox_processed_retention_days"),
         inbox_user_client_configured: row.get("inbox_user_client_configured"),
+        inbox_user_client_api_id: row.get("inbox_user_client_api_id"),
+        inbox_user_client_api_hash: row.get("inbox_user_client_api_hash"),
     }))
 }
 
@@ -285,6 +290,11 @@ fn assemble(
             dm_whitelist,
             group_whitelist,
             user_client_configured: settings.inbox_user_client_configured != 0,
+            user_client_api_id: settings
+                .inbox_user_client_api_id
+                .and_then(|id| i32::try_from(id).ok())
+                .filter(|&id| id > 0),
+            user_client_api_hash: settings.inbox_user_client_api_hash,
         },
         agents,
     }
@@ -341,8 +351,9 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
           brain_briefing, brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
           scheduler_max_lateness_minutes, scheduler_timezone, \
           inbox_digest_times_json, inbox_raw_retention_days, inbox_summary_retention_days, \
-          inbox_processed_retention_days, inbox_user_client_configured) \
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+          inbox_processed_retention_days, inbox_user_client_configured, \
+          inbox_user_client_api_id, inbox_user_client_api_hash) \
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(id) DO UPDATE SET \
          chat_token = excluded.chat_token, \
          chat_group_id = excluded.chat_group_id, \
@@ -363,7 +374,9 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
          inbox_raw_retention_days = excluded.inbox_raw_retention_days, \
          inbox_summary_retention_days = excluded.inbox_summary_retention_days, \
          inbox_processed_retention_days = excluded.inbox_processed_retention_days, \
-         inbox_user_client_configured = excluded.inbox_user_client_configured",
+         inbox_user_client_configured = excluded.inbox_user_client_configured, \
+         inbox_user_client_api_id = excluded.inbox_user_client_api_id, \
+         inbox_user_client_api_hash = excluded.inbox_user_client_api_hash",
     )
     .bind(&config.chat.token)
     .bind(config.chat.group_id)
@@ -392,6 +405,8 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
     .bind(config.inbox.summary_retention_days as i64)
     .bind(config.inbox.processed_retention_days as i64)
     .bind(i64::from(config.inbox.user_client_configured))
+    .bind(config.inbox.user_client_api_id.map(i64::from))
+    .bind(&config.inbox.user_client_api_hash)
     .execute(&mut *tx)
     .await?;
 
@@ -928,5 +943,20 @@ mod tests {
             inbox.get("session").is_none() && inbox.get("session_secret").is_none(),
             "設定序列化不得含 session secret：{inbox}"
         );
+    }
+
+    #[tokio::test]
+    async fn round_trip_user_client_api_credentials() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.inbox.user_client_api_id = Some(12345);
+        config.inbox.user_client_api_hash = "secret-hash".into();
+        save(store.pool(), &config, None).await.unwrap();
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(loaded.inbox.user_client_api_id, Some(12345));
+        assert_eq!(loaded.inbox.user_client_api_hash, "secret-hash");
     }
 }

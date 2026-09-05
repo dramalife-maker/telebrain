@@ -306,12 +306,12 @@ code:
 ---
 ### Requirement: SQLite stores inbox secretary and user-client settings
 
-The application SQLite database SHALL persist inbox secretary settings required at runtime, including digest clock times, raw and summary retention days, processed-retention window when distinct, DM whitelist chat ids, and group whitelist chat ids. Opening or migrating a store SHALL ensure the schema for these settings exists. Load and save of runtime settings SHALL round-trip these fields. Absence of a user-client session path or presence flag SHALL be representable such that inbox features stay disabled until login succeeds.
+The application SQLite database SHALL persist inbox secretary settings required at runtime, including digest clock times, raw and summary retention days, processed-retention window when distinct, DM whitelist chat ids, group whitelist chat ids, and after successful user-client login the Telegram application `api_id` and `api_hash` used for that client. Opening or migrating a store SHALL ensure the schema for these settings exists. Load and save of runtime settings SHALL round-trip these fields. Absence of a user-client session path or presence flag SHALL be representable such that inbox features stay disabled until login succeeds. The `api_hash` column is a settings secret subject to mask-on-read; session auth blobs remain outside ordinary plaintext UI fields.
 
 #### Scenario: Schema present after connect
 
 - **WHEN** the application opens a database
-- **THEN** the schema required for inbox digest times, retention settings, and DM/group whitelists exists
+- **THEN** the schema required for inbox digest times, retention settings, DM/group whitelists, and user-client api_id/api_hash exists
 
 #### Scenario: Round-trip digest times and whitelists
 
@@ -324,40 +324,28 @@ The application SQLite database SHALL persist inbox secretary settings required 
 - **WHEN** a fresh database has never stored inbox digest times
 - **THEN** load surfaces default digest times `12:30` and `20:00`
 
+#### Scenario: Round-trip user-client api credentials
+
+- **WHEN** settings are saved with user-client api_id `12345` and api_hash `secret-hash`
+- **AND** settings are loaded again
+- **THEN** the loaded config contains api_id `12345` and api_hash `secret-hash`
+
 
 <!-- @trace
-source: user-client-inbox-secretary
+source: persist-user-client-api-creds
 updated: 2026-09-05
 code:
-  - src/settings/page.html
-  - src/inbox/confirm.rs
-  - src/inbox/digest.rs
-  - src/inbox/record.rs
-  - src/telegram_user/mod.rs
-  - src/db/schema.sql
-  - src/inbox/whitelist.rs
-  - src/inbox/candidates.rs
-  - src/inbox/schedule.rs
-  - src/settings/mod.rs
-  - src/telegram_user/supervision.rs
-  - src/db/store.rs
   - src/main.rs
-  - src/config.rs
-  - src/inbox/store.rs
-  - src/mcp/tools.rs
-  - src/telegram_user/auth.rs
   - src/settings/tests.rs
-  - src/inbox/gate.rs
-  - src/settings/handlers.rs
-  - src/inbox/mod.rs
+  - src/settings/page.html
   - src/db/settings.rs
-  - src/inbox/capture.rs
+  - AGENTS.md
+  - inbox/last_digest_end.utc
+  - src/config.rs
+  - src/settings/handlers.rs
   - src/settings/state.rs
-  - src/inbox/runtime.rs
-  - src/inbox/summary.rs
-  - src/inbox/mention.rs
-  - src/inbox/names.rs
-  - src/lib.rs
+  - src/db/schema.sql
+  - src/db/store.rs
 -->
 
 ---

@@ -25,6 +25,7 @@ config.yaml
 *.db-shm
 bash.exe.stackdump
 logs/
+*.session
 
 # Rust
 target/

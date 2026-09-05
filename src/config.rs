@@ -337,6 +337,12 @@ pub struct InboxConfig {
     /// 本機是否已有 user-client session（不含 secret 本身）。
     #[serde(default)]
     pub user_client_configured: bool,
+    /// Telegram application api_id；`None`／缺欄＝未設定。
+    #[serde(default)]
+    pub user_client_api_id: Option<i32>,
+    /// Telegram application api_hash；空字串＝未設定（設定 API 以 SECRET_MASK 遮罩）。
+    #[serde(default)]
+    pub user_client_api_hash: String,
 }
 
 fn default_inbox_digest_times() -> Vec<String> {
@@ -365,6 +371,8 @@ impl Default for InboxConfig {
             dm_whitelist: Vec::new(),
             group_whitelist: Vec::new(),
             user_client_configured: false,
+            user_client_api_id: None,
+            user_client_api_hash: String::new(),
         }
     }
 }
@@ -497,13 +505,16 @@ impl Config {
     }
 
     /// 回傳 secret 遮罩後的副本，供設定 API 回傳（不回傳明文 token）。
-    /// `mcp.token` 一律遮罩；`chat.token` 僅非空時遮罩。
+    /// `mcp.token` 一律遮罩；`chat.token` 僅非空時遮罩；`inbox.user_client_api_hash` 非空時遮罩。
     pub fn masked(&self) -> Config {
         let mut config = self.clone();
         if !config.chat.token.is_empty() {
             config.chat.token = SECRET_MASK.to_string();
         }
         config.mcp.token = SECRET_MASK.to_string();
+        if !config.inbox.user_client_api_hash.is_empty() {
+            config.inbox.user_client_api_hash = SECRET_MASK.to_string();
+        }
         config
     }
 
@@ -514,6 +525,9 @@ impl Config {
         }
         if self.mcp.token == SECRET_MASK {
             self.mcp.token = original.mcp.token.clone();
+        }
+        if self.inbox.user_client_api_hash == SECRET_MASK {
+            self.inbox.user_client_api_hash = original.inbox.user_client_api_hash.clone();
         }
     }
 
@@ -809,6 +823,21 @@ agents:
         edited.mcp.token = SECRET_MASK.to_string();
         edited.keep_masked_secrets(&original);
         assert_eq!(edited.mcp.token, expected);
+    }
+
+    #[test]
+    fn masked_與_keep_對_user_client_api_hash_生效() {
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.inbox.user_client_api_id = Some(12345);
+        config.inbox.user_client_api_hash = "secret-hash".into();
+        let masked = config.masked();
+        assert_eq!(masked.inbox.user_client_api_id, Some(12345));
+        assert_eq!(masked.inbox.user_client_api_hash, SECRET_MASK);
+        assert_eq!(config.inbox.user_client_api_hash, "secret-hash");
+
+        let mut edited = masked;
+        edited.keep_masked_secrets(&config);
+        assert_eq!(edited.inbox.user_client_api_hash, "secret-hash");
     }
 
     #[test]

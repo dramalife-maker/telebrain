@@ -140,7 +140,10 @@ CREATE TABLE IF NOT EXISTS app_settings (
     inbox_summary_retention_days     INTEGER NOT NULL DEFAULT 60,
     inbox_processed_retention_days   INTEGER NOT NULL DEFAULT 7,
     -- 是否已落地 user-client session（路徑／旗標）；不含 session secret 本體。
-    inbox_user_client_configured     INTEGER NOT NULL DEFAULT 0
+    inbox_user_client_configured     INTEGER NOT NULL DEFAULT 0,
+    -- Telegram user-client application 憑證（授權成功後寫入；api_hash 為設定密文欄）。
+    inbox_user_client_api_id         INTEGER,
+    inbox_user_client_api_hash       TEXT    NOT NULL DEFAULT ''
 );
 
 -- Inbox DM 白名單；空表＝不監聽任何私訊。

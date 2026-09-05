@@ -31,6 +31,10 @@ pub fn default_recent_dialogs_provider() -> RecentDialogsProvider {
 /// 進行中的 user-client 登入。
 pub struct PendingUserLogin {
     pub backend: Box<dyn LoginBackend>,
+    /// 本輪登入使用的 api_id（授權成功後寫入設定）。
+    pub api_id: i32,
+    /// 本輪登入使用的 api_hash（授權成功後寫入設定）。
+    pub api_hash: String,
 }
 
 /// supervise 目前處於設定模式或完整 runtime；狀態 API 只反映這一層。

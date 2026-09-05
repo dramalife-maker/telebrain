@@ -637,6 +637,20 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
         "INTEGER NOT NULL DEFAULT 0",
     )
     .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "inbox_user_client_api_id",
+        "INTEGER",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "inbox_user_client_api_hash",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     Ok(())
 }
@@ -1379,6 +1393,8 @@ mod tests {
             "inbox_summary_retention_days",
             "inbox_processed_retention_days",
             "inbox_user_client_configured",
+            "inbox_user_client_api_id",
+            "inbox_user_client_api_hash",
         ] {
             assert!(
                 cols.iter().any(|c| c == name),

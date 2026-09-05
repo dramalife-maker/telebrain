@@ -359,12 +359,26 @@ async fn user_client_start(
     State(state): State<SettingsState>,
     Json(req): Json<UserClientStartRequest>,
 ) -> Response {
+    let mut api_hash = req.api_hash.trim().to_string();
+    if api_hash == SECRET_MASK {
+        api_hash = match crate::db::settings::load(&state.settings_pool).await {
+            Ok(LoadOutcome::Loaded(c)) => c.inbox.user_client_api_hash.clone(),
+            _ => String::new(),
+        };
+        if api_hash.is_empty() || api_hash == SECRET_MASK {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "api_hash 必填" })),
+            )
+                .into_response();
+        }
+    }
     let session_path =
         crate::inbox::session_file_path(user_client_data_dir(state.db_path.as_ref()));
     let mut backend = (state.login_backend_factory)();
     backend.prepare_session_path(session_path);
     if let Err(err) = backend
-        .request_code(req.api_id, &req.api_hash, &req.phone)
+        .request_code(req.api_id, &api_hash, &req.phone)
         .await
     {
         return (
@@ -373,7 +387,11 @@ async fn user_client_start(
         )
             .into_response();
     }
-    *state.pending_user_login.lock().unwrap() = Some(crate::settings::PendingUserLogin { backend });
+    *state.pending_user_login.lock().unwrap() = Some(crate::settings::PendingUserLogin {
+        backend,
+        api_id: req.api_id,
+        api_hash,
+    });
     Json(json!({ "ok": true, "step": "need_code" })).into_response()
 }
 
@@ -409,6 +427,8 @@ async fn finish_user_client_authorized(state: &SettingsState) -> Result<(), Stri
         }
     };
     config.inbox.user_client_configured = true;
+    config.inbox.user_client_api_id = Some(pending.api_id);
+    config.inbox.user_client_api_hash = pending.api_hash.clone();
     let bound = state.bound_by_us.as_ref().map(|(h, p)| (h.as_str(), *p));
     // first-run 可能尚未通過完整 validate；用 write_unchecked 只更新旗標時
     // 若已有合法列則走 save。

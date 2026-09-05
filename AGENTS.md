@@ -1,6 +1,7 @@
 ## Learned User Preferences
 
 - Prefer Spectra SDD workflow (`discuss` → `propose` → `apply` ⇄ `ingest` → `archive`) for non-trivial telebrain changes; confirm scope before implement.
+- When `/spectra-apply` hits a parked change, unpark and continue automatically without asking.
 - Keep code/test comments stating what and constraints only — no design rationale, old-vs-new narration, or “why this change is good”.
 - In `config.example.yaml` (and similar config templates), comments stay one-liners that say what the field is; defaults, exception matrices, how-tos, and runtime behavior belong in README/openspec, not YAML comments.
 - Do not commit `.cursor/hooks/state/` (continual-learning and similar local hook state); that path is gitignored.

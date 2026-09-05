@@ -1619,6 +1619,8 @@ function collect() {
       dm_whitelist: val('f-inbox.dm_whitelist').split(',').map(s => s.trim()).filter(Boolean).map(Number).filter(n => Number.isFinite(n)),
       group_whitelist: val('f-inbox.group_whitelist').split(',').map(s => s.trim()).filter(Boolean).map(Number).filter(n => Number.isFinite(n)),
       user_client_configured: !!(window.__inboxUserClientConfigured),
+      user_client_api_id: optNum('f-uc.api_id'),
+      user_client_api_hash: val('f-uc.api_hash').trim(),
     },
     agents: collectAgents(),
   };
@@ -1666,6 +1668,8 @@ function fillForm(config) {
   setVal('f-inbox.processed_retention_days', inbox.processed_retention_days);
   setVal('f-inbox.dm_whitelist', (inbox.dm_whitelist || []).join(', '));
   setVal('f-inbox.group_whitelist', (inbox.group_whitelist || []).join(', '));
+  setVal('f-uc.api_id', inbox.user_client_api_id);
+  setVal('f-uc.api_hash', inbox.user_client_api_hash || '');
   refreshUserClientStatus();
   refreshInboxDialogs();
 }
@@ -1786,7 +1790,7 @@ el('uc-start') && (el('uc-start').onclick = async () => {
   const res = await fetch('/settings/api/user-client/start', {
     method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body),
   }).then(r => r.json());
-  showBanner(res.ok ? 'info' : 'error', res.message || res.step || JSON.stringify(res));
+  showBanner(res.ok ? 'info' : 'error', res.error || res.message || res.step || JSON.stringify(res));
   refreshUserClientStatus();
 });
 el('uc-code') && (el('uc-code').onclick = async () => {

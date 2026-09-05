@@ -2105,13 +2105,118 @@ async fn user_client_login_api_成功落地_session_且狀態不含_secret() {
     let session = crate::inbox::session_file_path(&data_dir);
     assert!(session.is_file(), "應寫入 session 檔");
 
-    let (status, body) = call(router, get("/settings/api/user-client/status")).await;
+    let (status, body) = call(router.clone(), get("/settings/api/user-client/status")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let status_json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(status_json["connected"], true);
     assert!(status_json.get("session").is_none());
     assert!(status_json.get("session_secret").is_none());
+    assert!(status_json.get("api_hash").is_none());
     assert!(!body.contains("mock-session"));
+    assert!(!body.contains("\"hash\""));
+
+    let (status, body) = call(router, get("/settings/api/config")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cfg: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(cfg["config"]["inbox"]["user_client_api_id"], 12345);
+    assert_eq!(cfg["config"]["inbox"]["user_client_api_hash"], SECRET_MASK);
+}
+
+#[tokio::test]
+async fn incomplete_login_does_not_persist_credentials() {
+    let config = minimal_with_free_port();
+    let state = seeded_state_with_mock_login(&config).await;
+    let router = router(state);
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/settings/api/user-client/start",
+            serde_json::json!({
+                "api_id": 999,
+                "api_hash": "temp-hash",
+                "phone": "+886900000099"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = call(router, get("/settings/api/config")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cfg: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(cfg["config"]["inbox"]["user_client_api_id"].is_null());
+    assert_eq!(cfg["config"]["inbox"]["user_client_api_hash"], "");
+}
+
+#[tokio::test]
+async fn masked_api_hash_keeps_prior_value_on_login_start() {
+    let mut config = minimal_with_free_port();
+    config.inbox.user_client_api_id = Some(42);
+    config.inbox.user_client_api_hash = "stored-hash".into();
+    let state = seeded_state_with_mock_login(&config).await;
+    let router = router(state);
+
+    let (status, body) = call(router.clone(), get("/settings/api/config")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let cfg: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(cfg["config"]["inbox"]["user_client_api_id"], 42);
+    assert_eq!(cfg["config"]["inbox"]["user_client_api_hash"], SECRET_MASK);
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/settings/api/user-client/start",
+            serde_json::json!({
+                "api_id": 42,
+                "api_hash": SECRET_MASK,
+                "phone": "+886900000042"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["step"],
+        "need_code"
+    );
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/settings/api/user-client/code",
+            serde_json::json!({ "code": "00000" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = call(router, get("/settings/api/config")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // 伺服端應仍保有原 hash（回應為遮罩）。
+    let cfg: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(cfg["config"]["inbox"]["user_client_api_hash"], SECRET_MASK);
+}
+
+#[tokio::test]
+async fn restart_reopen_reads_stored_api_credentials() {
+    let mut config = minimal_with_free_port();
+    config.inbox.user_client_configured = true;
+    config.inbox.user_client_api_id = Some(12345);
+    config.inbox.user_client_api_hash = "reopen-hash".into();
+    let (store, db_path) = connect_seeded(&config).await;
+    // 模擬重啟：新 pool 重載。
+    let crate::db::settings::LoadOutcome::Loaded(loaded) =
+        crate::db::settings::load(store.pool()).await.unwrap()
+    else {
+        panic!("應載入成功");
+    };
+    assert_eq!(loaded.inbox.user_client_api_id, Some(12345));
+    assert_eq!(loaded.inbox.user_client_api_hash, "reopen-hash");
+    assert!(db_path.exists());
 }
 
 #[tokio::test]
@@ -2181,6 +2286,14 @@ fn login_section_visible_on_settings_page() {
     assert!(
         PAGE_HTML.contains("id=\"f-inbox.digest_times\""),
         "digest times editable in UI"
+    );
+    assert!(
+        PAGE_HTML.contains("setVal('f-uc.api_id'"),
+        "settings page prefills api_id from inbox config"
+    );
+    assert!(
+        PAGE_HTML.contains("setVal('f-uc.api_hash'"),
+        "settings page prefills api_hash (masked) from inbox config"
     );
 }
 
