@@ -26,6 +26,7 @@ config.yaml
 bash.exe.stackdump
 logs/
 *.session
+.brain/
 
 # Rust
 target/

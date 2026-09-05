@@ -1246,8 +1246,8 @@ fn hello(config: &Config) -> String {
         .map(str::trim)
         .filter(|s| !s.is_empty())
     {
-        Some(salutation) => format!("Hi, {salutation}，I'm back。我目前使用：{agent}"),
-        None => format!("Hi, I'm back。我目前使用：{agent}"),
+        Some(salutation) => format!("👋 Hi, {salutation}，I'm back。我目前使用：{agent}"),
+        None => format!("👋 Hi, I'm back。我目前使用：{agent}"),
     }
 }
 
