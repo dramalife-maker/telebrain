@@ -133,7 +133,24 @@ CREATE TABLE IF NOT EXISTS app_settings (
     brain_session_reset_after_hours  INTEGER NOT NULL DEFAULT 6,
     scheduler_poll_interval_seconds  INTEGER NOT NULL DEFAULT 30,
     scheduler_max_lateness_minutes   INTEGER NOT NULL DEFAULT 30,
-    scheduler_timezone               TEXT    NOT NULL DEFAULT 'Asia/Taipei'
+    scheduler_timezone               TEXT    NOT NULL DEFAULT 'Asia/Taipei',
+    -- inbox 秘書：digest 時刻 JSON 陣列（如 ["12:30","20:00"]）；空／缺欄由應用層套預設。
+    inbox_digest_times_json          TEXT    NOT NULL DEFAULT '["12:30","20:00"]',
+    inbox_raw_retention_days         INTEGER NOT NULL DEFAULT 30,
+    inbox_summary_retention_days     INTEGER NOT NULL DEFAULT 60,
+    inbox_processed_retention_days   INTEGER NOT NULL DEFAULT 7,
+    -- 是否已落地 user-client session（路徑／旗標）；不含 session secret 本體。
+    inbox_user_client_configured     INTEGER NOT NULL DEFAULT 0
+);
+
+-- Inbox DM 白名單；空表＝不監聽任何私訊。
+CREATE TABLE IF NOT EXISTS inbox_dm_whitelist (
+    chat_id INTEGER PRIMARY KEY
+);
+
+-- Inbox 群組白名單；空表＝不監聽任何群組。
+CREATE TABLE IF NOT EXISTS inbox_group_whitelist (
+    chat_id INTEGER PRIMARY KEY
 );
 
 -- 允許互動的 chat；user_ids_json／thread_ids_json 為 JSON 陣列字串。

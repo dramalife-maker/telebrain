@@ -5,6 +5,7 @@ pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod db;
+pub mod inbox;
 pub mod logging;
 pub mod mcp;
 pub mod permissions;
@@ -14,6 +15,7 @@ pub mod scheduler;
 pub mod schedules;
 pub mod sessions;
 pub mod settings;
+pub mod telegram_user;
 
 #[cfg(windows)]
 pub mod tray;

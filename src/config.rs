@@ -317,6 +317,74 @@ impl Default for SchedulerConfig {
     }
 }
 
+/// Inbox 秘書設定：digest 時刻、保留天數、DM／群組白名單、user-client 是否已設定。
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct InboxConfig {
+    /// `HH:MM` 列表；空則載入時視為預設 `12:30`／`20:00`。
+    #[serde(default = "default_inbox_digest_times")]
+    pub digest_times: Vec<String>,
+    #[serde(default = "default_inbox_raw_retention_days")]
+    pub raw_retention_days: u32,
+    #[serde(default = "default_inbox_summary_retention_days")]
+    pub summary_retention_days: u32,
+    #[serde(default = "default_inbox_processed_retention_days")]
+    pub processed_retention_days: u32,
+    #[serde(default)]
+    pub dm_whitelist: Vec<i64>,
+    #[serde(default)]
+    pub group_whitelist: Vec<i64>,
+    /// 本機是否已有 user-client session（不含 secret 本身）。
+    #[serde(default)]
+    pub user_client_configured: bool,
+}
+
+fn default_inbox_digest_times() -> Vec<String> {
+    vec!["12:30".into(), "20:00".into()]
+}
+
+fn default_inbox_raw_retention_days() -> u32 {
+    30
+}
+
+fn default_inbox_summary_retention_days() -> u32 {
+    60
+}
+
+fn default_inbox_processed_retention_days() -> u32 {
+    7
+}
+
+impl Default for InboxConfig {
+    fn default() -> Self {
+        Self {
+            digest_times: default_inbox_digest_times(),
+            raw_retention_days: default_inbox_raw_retention_days(),
+            summary_retention_days: default_inbox_summary_retention_days(),
+            processed_retention_days: default_inbox_processed_retention_days(),
+            dm_whitelist: Vec::new(),
+            group_whitelist: Vec::new(),
+            user_client_configured: false,
+        }
+    }
+}
+
+impl InboxConfig {
+    /// DB／API 若存了空 `digest_times`，正規化成預設時刻。
+    pub fn normalize_digest_times(times: Vec<String>) -> Vec<String> {
+        let cleaned: Vec<String> = times
+            .into_iter()
+            .map(|t| t.trim().to_string())
+            .filter(|t| !t.is_empty())
+            .collect();
+        if cleaned.is_empty() {
+            default_inbox_digest_times()
+        } else {
+            cleaned
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct BrainConfig {
@@ -349,6 +417,8 @@ pub struct Config {
     pub brain: BrainConfig,
     #[serde(default)]
     pub scheduler: SchedulerConfig,
+    #[serde(default)]
+    pub inbox: InboxConfig,
     pub agents: HashMap<String, AgentConfig>,
 }
 
@@ -391,6 +461,7 @@ impl Config {
                 session_reset_after_hours: default_session_reset_after_hours(),
             },
             scheduler: SchedulerConfig::default(),
+            inbox: InboxConfig::default(),
             agents,
         }
     }

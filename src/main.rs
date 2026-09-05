@@ -16,7 +16,7 @@
 //! 只在「排程剛好指向跟 telebrain 執行目錄相同的路徑」時才會生效。
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -133,6 +133,8 @@ struct App {
     scheduler: Arc<Scheduler>,
     backends: HashMap<String, Arc<dyn AgentBackend>>,
     mcp_router: axum::Router,
+    /// 與 DB 同目錄；user-client session 與 inbox 檔案根。
+    data_dir: PathBuf,
 }
 
 /// 設定頁「套用並重啟」的請求；結果由 supervisor 在重建完成（或失敗）後回覆。
@@ -211,6 +213,9 @@ async fn run_setup_mode(
         )),
         started_at: std::time::Instant::now(),
         store: None,
+        login_backend_factory: telebrain::settings::default_login_backend_factory(),
+        pending_user_login: Arc::new(std::sync::Mutex::new(None)),
+        recent_dialogs_provider: telebrain::settings::default_recent_dialogs_provider(),
     };
     let server = tokio::spawn(telebrain::mcp::server::serve_on(
         listener,
@@ -357,6 +362,10 @@ impl App {
             scheduler,
             backends,
             mcp_router,
+            data_dir: db_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf(),
         })
     }
 
@@ -400,6 +409,18 @@ impl App {
         let scheduler_handle = tokio::spawn({
             let scheduler = self.scheduler.clone();
             async move { scheduler.run_forever().await }
+        });
+        let data_dir = self.data_dir.clone();
+        let inbox_handle = tokio::spawn({
+            let store = self.store.clone();
+            async move {
+                telebrain::inbox::runtime::run_forever(
+                    store,
+                    data_dir,
+                    std::time::Duration::from_secs(30),
+                )
+                .await
+            }
         });
 
         let (hello_chat, hello_thread) = self.config.chat.hello_destination();
@@ -451,6 +472,7 @@ impl App {
                     tracing::info!("收到套用並重啟請求，收工後以新設定重建");
                     dispatcher.abort();
                     scheduler_handle.abort();
+                    inbox_handle.abort();
                     // 先不 abort mcp：supervise 要等套用結果寫回 HTTP 回應後再拆。
                     return Ok(RunEnd::Apply { req, mcp_handle });
                 }
@@ -467,6 +489,7 @@ impl App {
 
         dispatcher.abort();
         scheduler_handle.abort();
+        inbox_handle.abort();
         mcp_handle.abort();
         Ok(RunEnd::Shutdown)
     }
@@ -936,6 +959,9 @@ async fn supervise(
             runtime: runtime.clone(),
             started_at: std::time::Instant::now(),
             store: Some(app.store.clone()),
+            login_backend_factory: telebrain::settings::default_login_backend_factory(),
+            pending_user_login: Arc::new(std::sync::Mutex::new(None)),
+            recent_dialogs_provider: telebrain::settings::default_recent_dialogs_provider(),
         });
         let router = app.mcp_router.clone().merge(settings);
         let on_ready = |url: &str| {
@@ -1289,6 +1315,9 @@ mod tests {
             )),
             started_at: std::time::Instant::now(),
             store: Some(Arc::new(store)),
+            login_backend_factory: telebrain::settings::default_login_backend_factory(),
+            pending_user_login: Arc::new(std::sync::Mutex::new(None)),
+            recent_dialogs_provider: telebrain::settings::default_recent_dialogs_provider(),
         });
         let merged = mcp_router.merge(settings);
 

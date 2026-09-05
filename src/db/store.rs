@@ -602,6 +602,41 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     .await?;
     ensure_column(pool, "chat_allowed", "label", "TEXT").await?;
     ensure_column(pool, "app_settings", "brain_briefing", "TEXT").await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "inbox_digest_times_json",
+        "TEXT NOT NULL DEFAULT '[\"12:30\",\"20:00\"]'",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "inbox_raw_retention_days",
+        "INTEGER NOT NULL DEFAULT 30",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "inbox_summary_retention_days",
+        "INTEGER NOT NULL DEFAULT 60",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "inbox_processed_retention_days",
+        "INTEGER NOT NULL DEFAULT 7",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "inbox_user_client_configured",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     Ok(())
 }
@@ -1332,6 +1367,34 @@ mod tests {
             cols.iter().any(|c| c == "brain_briefing"),
             "app_settings 應有 brain_briefing 欄位，實際：{cols:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn 空庫連線後_app_settings_有_inbox_欄位且白名單表存在() {
+        let store = temp_store().await;
+        let cols = app_settings_column_names(store.pool()).await;
+        for name in [
+            "inbox_digest_times_json",
+            "inbox_raw_retention_days",
+            "inbox_summary_retention_days",
+            "inbox_processed_retention_days",
+            "inbox_user_client_configured",
+        ] {
+            assert!(
+                cols.iter().any(|c| c == name),
+                "app_settings 應有 {name}，實際：{cols:?}"
+            );
+        }
+        for table in ["inbox_dm_whitelist", "inbox_group_whitelist"] {
+            let exists: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+            )
+            .bind(table)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+            assert_eq!(exists, 1, "應有資料表 {table}");
+        }
     }
 
     #[tokio::test]

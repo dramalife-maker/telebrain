@@ -71,6 +71,9 @@ fn state_of(
         runtime: Arc::new(Mutex::new(status)),
         started_at: std::time::Instant::now(),
         store,
+        login_backend_factory: super::default_login_backend_factory(),
+        pending_user_login: Arc::new(Mutex::new(None)),
+        recent_dialogs_provider: super::default_recent_dialogs_provider(),
     }
 }
 
@@ -1293,6 +1296,9 @@ async fn apply_回呼成功與失敗都反映於回應() {
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
         started_at: std::time::Instant::now(),
         store: None,
+        login_backend_factory: super::default_login_backend_factory(),
+        pending_user_login: Arc::new(Mutex::new(None)),
+        recent_dialogs_provider: super::default_recent_dialogs_provider(),
     };
     let (_, body) = call(
         router(ok_state),
@@ -1312,6 +1318,9 @@ async fn apply_回呼成功與失敗都反映於回應() {
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
         started_at: std::time::Instant::now(),
         store: None,
+        login_backend_factory: super::default_login_backend_factory(),
+        pending_user_login: Arc::new(Mutex::new(None)),
+        recent_dialogs_provider: super::default_recent_dialogs_provider(),
     };
     let (_, body) = call(
         router(fail_state),
@@ -2033,4 +2042,223 @@ async fn schedules_預設status篩選active() {
     assert_eq!(status, StatusCode::OK, "實際：{body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["schedules"].as_array().unwrap().len(), 2, "實際：{body}");
+}
+
+async fn seeded_state_with_mock_login(config: &crate::config::Config) -> SettingsState {
+    use crate::telegram_user::MockLoginBackend;
+    let (store, db_path) = connect_seeded(config).await;
+    let pool = store.pool().clone();
+    SettingsState {
+        db_path: Arc::new(db_path),
+        settings_pool: pool,
+        bound_by_us: None,
+        apply: unimplemented_apply(),
+        runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        started_at: std::time::Instant::now(),
+        store: None,
+        login_backend_factory: Arc::new(|| Box::new(MockLoginBackend::default())),
+        pending_user_login: Arc::new(Mutex::new(None)),
+        recent_dialogs_provider: super::default_recent_dialogs_provider(),
+    }
+}
+
+#[tokio::test]
+async fn user_client_login_api_成功落地_session_且狀態不含_secret() {
+    let config = minimal_with_free_port();
+    let state = seeded_state_with_mock_login(&config).await;
+    let data_dir = state.db_path.parent().unwrap().to_path_buf();
+    let router = router(state);
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/settings/api/user-client/start",
+            serde_json::json!({
+                "api_id": 12345,
+                "api_hash": "hash",
+                "phone": "+886900000001"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["step"],
+        "need_code"
+    );
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/settings/api/user-client/code",
+            serde_json::json!({ "code": "00000" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["step"], "authorized");
+    assert_eq!(json["connected"], true);
+
+    let session = crate::inbox::session_file_path(&data_dir);
+    assert!(session.is_file(), "應寫入 session 檔");
+
+    let (status, body) = call(router, get("/settings/api/user-client/status")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let status_json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(status_json["connected"], true);
+    assert!(status_json.get("session").is_none());
+    assert!(status_json.get("session_secret").is_none());
+    assert!(!body.contains("mock-session"));
+}
+
+#[tokio::test]
+async fn user_client_login_api_需_2fa() {
+    let config = minimal_with_free_port();
+    let state = seeded_state_with_mock_login(&config).await;
+    let router = router(state);
+
+    let (_, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/settings/api/user-client/start",
+            serde_json::json!({
+                "api_id": 1,
+                "api_hash": "h",
+                "phone": "+886900000002"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["step"],
+        "need_code"
+    );
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "POST",
+            "/settings/api/user-client/code",
+            serde_json::json!({ "code": "2fa" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["step"],
+        "need_password"
+    );
+
+    let (status, body) = call(
+        router,
+        json_req(
+            "POST",
+            "/settings/api/user-client/password",
+            serde_json::json!({ "password": "secret" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["step"], "authorized");
+    assert_eq!(json["connected"], true);
+}
+
+#[test]
+fn login_section_visible_on_settings_page() {
+    assert!(
+        PAGE_HTML.contains("id=\"user-client-status\""),
+        "settings page needs user-client status"
+    );
+    assert!(
+        PAGE_HTML.contains("data-section=\"inbox\""),
+        "settings nav needs Inbox section"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"f-inbox.digest_times\""),
+        "digest times editable in UI"
+    );
+}
+
+#[tokio::test]
+async fn digest_times_editable_in_ui_via_config_api() {
+    let config = minimal_with_free_port();
+    let state = seeded_state(&config).await;
+    let router = router(state);
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let mut submitted =
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["inbox"] = serde_json::json!({
+        "digest_times": ["09:00", "18:00"],
+        "raw_retention_days": 30,
+        "summary_retention_days": 60,
+        "processed_retention_days": 7,
+        "dm_whitelist": [111],
+        "group_whitelist": [],
+        "user_client_configured": false
+    });
+    let (status, resp) = call(router.clone(), json_req("PUT", "/settings/api/config", submitted)).await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+    let (_, body) = call(router, get("/settings/api/config")).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        json["config"]["inbox"]["digest_times"],
+        serde_json::json!(["09:00", "18:00"])
+    );
+    assert_eq!(
+        json["config"]["inbox"]["dm_whitelist"],
+        serde_json::json!([111])
+    );
+}
+
+#[tokio::test]
+async fn recent_dialog_picker_requires_connected_client() {
+    let config = minimal_with_free_port();
+    let state = seeded_state(&config).await;
+    let router = router(state);
+    let (status, body) = call(router, get("/settings/api/inbox/recent-dialogs")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["connected"], false);
+    assert_eq!(json["dialogs"], serde_json::json!([]));
+}
+
+#[tokio::test]
+async fn pick_from_recent_dialogs_when_connected() {
+    let mut config = minimal_with_free_port();
+    config.inbox.user_client_configured = true;
+    let (store, db_path) = connect_seeded(&config).await;
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let session = crate::inbox::session_file_path(&data_dir);
+    crate::inbox::gate::write_session_file_for_tests(&session);
+    let pool = store.pool().clone();
+    let state = SettingsState {
+        db_path: Arc::new(db_path),
+        settings_pool: pool,
+        bound_by_us: None,
+        apply: unimplemented_apply(),
+        runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        started_at: std::time::Instant::now(),
+        store: None,
+        login_backend_factory: super::default_login_backend_factory(),
+        pending_user_login: Arc::new(Mutex::new(None)),
+        recent_dialogs_provider: Arc::new(|| {
+            vec![serde_json::json!({
+                "chat_id": 42,
+                "title": "小美",
+                "is_group": false
+            })]
+        }),
+    };
+    let router = router(state);
+    let (status, body) = call(router, get("/settings/api/inbox/recent-dialogs")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["connected"], true);
+    assert_eq!(json["dialogs"][0]["chat_id"], 42);
+    assert!(PAGE_HTML.contains("addWhitelistId"));
 }

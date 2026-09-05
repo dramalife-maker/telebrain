@@ -12,8 +12,8 @@ use sqlx::Row;
 use sqlx::sqlite::SqlitePool;
 
 use crate::config::{
-    AgentConfig, AgentProfileName, BrainConfig, ChatAccess, ChatConfig, Config, McpConfig,
-    Platform, SaveError, SchedulerConfig,
+    AgentConfig, AgentProfileName, BrainConfig, ChatAccess, ChatConfig, Config, InboxConfig,
+    McpConfig, Platform, SaveError, SchedulerConfig,
 };
 
 /// 讀取設定時得到的三種結果；`Invalid` 的訊息不含 yaml 字樣，可直接顯示給操作者。
@@ -92,6 +92,11 @@ struct AppSettingsRow {
     scheduler_poll_interval_seconds: i64,
     scheduler_max_lateness_minutes: i64,
     scheduler_timezone: String,
+    inbox_digest_times_json: String,
+    inbox_raw_retention_days: i64,
+    inbox_summary_retention_days: i64,
+    inbox_processed_retention_days: i64,
+    inbox_user_client_configured: i64,
 }
 
 async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSettingsRow>> {
@@ -99,7 +104,9 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         "SELECT chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
          mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
          brain_briefing, brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
-         scheduler_max_lateness_minutes, scheduler_timezone \
+         scheduler_max_lateness_minutes, scheduler_timezone, \
+         inbox_digest_times_json, inbox_raw_retention_days, inbox_summary_retention_days, \
+         inbox_processed_retention_days, inbox_user_client_configured \
          FROM app_settings WHERE id = 1",
     )
     .fetch_optional(pool)
@@ -120,7 +127,29 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         scheduler_poll_interval_seconds: row.get("scheduler_poll_interval_seconds"),
         scheduler_max_lateness_minutes: row.get("scheduler_max_lateness_minutes"),
         scheduler_timezone: row.get("scheduler_timezone"),
+        inbox_digest_times_json: row.get("inbox_digest_times_json"),
+        inbox_raw_retention_days: row.get("inbox_raw_retention_days"),
+        inbox_summary_retention_days: row.get("inbox_summary_retention_days"),
+        inbox_processed_retention_days: row.get("inbox_processed_retention_days"),
+        inbox_user_client_configured: row.get("inbox_user_client_configured"),
     }))
+}
+
+async fn fetch_inbox_whitelist(pool: &SqlitePool, table: &str) -> sqlx::Result<Vec<i64>> {
+    let rows = match table {
+        "inbox_dm_whitelist" => {
+            sqlx::query("SELECT chat_id FROM inbox_dm_whitelist ORDER BY chat_id")
+                .fetch_all(pool)
+                .await?
+        }
+        "inbox_group_whitelist" => {
+            sqlx::query("SELECT chat_id FROM inbox_group_whitelist ORDER BY chat_id")
+                .fetch_all(pool)
+                .await?
+        }
+        _ => return Ok(Vec::new()),
+    };
+    Ok(rows.iter().map(|row| row.get::<i64, _>("chat_id")).collect())
 }
 
 async fn fetch_chat_allowed(pool: &SqlitePool) -> sqlx::Result<HashMap<i64, ChatAccess>> {
@@ -210,7 +239,11 @@ fn assemble(
     settings: AppSettingsRow,
     allowed: HashMap<i64, ChatAccess>,
     agents: HashMap<String, AgentConfig>,
+    dm_whitelist: Vec<i64>,
+    group_whitelist: Vec<i64>,
 ) -> Config {
+    let digest_times: Vec<String> =
+        serde_json::from_str(&settings.inbox_digest_times_json).unwrap_or_default();
     Config {
         chat: ChatConfig {
             platform: Platform::Telegram,
@@ -244,6 +277,15 @@ fn assemble(
             max_lateness_minutes: settings.scheduler_max_lateness_minutes as u64,
             timezone: settings.scheduler_timezone,
         },
+        inbox: InboxConfig {
+            digest_times: InboxConfig::normalize_digest_times(digest_times),
+            raw_retention_days: settings.inbox_raw_retention_days.max(0) as u32,
+            summary_retention_days: settings.inbox_summary_retention_days.max(0) as u32,
+            processed_retention_days: settings.inbox_processed_retention_days.max(0) as u32,
+            dm_whitelist,
+            group_whitelist,
+            user_client_configured: settings.inbox_user_client_configured != 0,
+        },
         agents,
     }
 }
@@ -255,7 +297,9 @@ pub async fn load(pool: &SqlitePool) -> sqlx::Result<LoadOutcome> {
     };
     let allowed = fetch_chat_allowed(pool).await?;
     let agents = fetch_agents(pool).await?;
-    let config = assemble(settings, allowed, agents);
+    let dm_whitelist = fetch_inbox_whitelist(pool, "inbox_dm_whitelist").await?;
+    let group_whitelist = fetch_inbox_whitelist(pool, "inbox_group_whitelist").await?;
+    let config = assemble(settings, allowed, agents, dm_whitelist, group_whitelist);
     if let Err(err) = config.validate() {
         return Ok(LoadOutcome::Invalid(err.to_string()));
     }
@@ -285,14 +329,20 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
         agent.materialize_profile_defaults();
     }
 
+    let digest_times_json =
+        serde_json::to_string(&InboxConfig::normalize_digest_times(config.inbox.digest_times.clone()))
+            .unwrap_or_else(|_| "[\"12:30\",\"20:00\"]".to_string());
+
     let mut tx = pool.begin().await?;
     sqlx::query(
         "INSERT INTO app_settings \
          (id, chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
           mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
           brain_briefing, brain_session_reset_after_hours, scheduler_poll_interval_seconds, \
-          scheduler_max_lateness_minutes, scheduler_timezone) \
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+          scheduler_max_lateness_minutes, scheduler_timezone, \
+          inbox_digest_times_json, inbox_raw_retention_days, inbox_summary_retention_days, \
+          inbox_processed_retention_days, inbox_user_client_configured) \
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(id) DO UPDATE SET \
          chat_token = excluded.chat_token, \
          chat_group_id = excluded.chat_group_id, \
@@ -308,7 +358,12 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
          brain_session_reset_after_hours = excluded.brain_session_reset_after_hours, \
          scheduler_poll_interval_seconds = excluded.scheduler_poll_interval_seconds, \
          scheduler_max_lateness_minutes = excluded.scheduler_max_lateness_minutes, \
-         scheduler_timezone = excluded.scheduler_timezone",
+         scheduler_timezone = excluded.scheduler_timezone, \
+         inbox_digest_times_json = excluded.inbox_digest_times_json, \
+         inbox_raw_retention_days = excluded.inbox_raw_retention_days, \
+         inbox_summary_retention_days = excluded.inbox_summary_retention_days, \
+         inbox_processed_retention_days = excluded.inbox_processed_retention_days, \
+         inbox_user_client_configured = excluded.inbox_user_client_configured",
     )
     .bind(&config.chat.token)
     .bind(config.chat.group_id)
@@ -332,6 +387,11 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
     .bind(config.scheduler.poll_interval_seconds as i64)
     .bind(config.scheduler.max_lateness_minutes as i64)
     .bind(&config.scheduler.timezone)
+    .bind(&digest_times_json)
+    .bind(config.inbox.raw_retention_days as i64)
+    .bind(config.inbox.summary_retention_days as i64)
+    .bind(config.inbox.processed_retention_days as i64)
+    .bind(i64::from(config.inbox.user_client_configured))
     .execute(&mut *tx)
     .await?;
 
@@ -358,6 +418,25 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
         .bind(label)
         .execute(&mut *tx)
         .await?;
+    }
+
+    sqlx::query("DELETE FROM inbox_dm_whitelist")
+        .execute(&mut *tx)
+        .await?;
+    for chat_id in &config.inbox.dm_whitelist {
+        sqlx::query("INSERT INTO inbox_dm_whitelist (chat_id) VALUES (?)")
+            .bind(chat_id)
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query("DELETE FROM inbox_group_whitelist")
+        .execute(&mut *tx)
+        .await?;
+    for chat_id in &config.inbox.group_whitelist {
+        sqlx::query("INSERT INTO inbox_group_whitelist (chat_id) VALUES (?)")
+            .bind(chat_id)
+            .execute(&mut *tx)
+            .await?;
     }
 
     sqlx::query("DELETE FROM agents").execute(&mut *tx).await?;
@@ -399,6 +478,8 @@ struct LegacyYamlConfig {
     brain: BrainConfig,
     #[serde(default)]
     scheduler: SchedulerConfig,
+    #[serde(default)]
+    inbox: InboxConfig,
     agents: HashMap<String, AgentConfig>,
     /// 舊版 yaml 可能含此區塊；匯入時略過。
     #[serde(default)]
@@ -413,6 +494,7 @@ impl From<LegacyYamlConfig> for Config {
             mcp: legacy.mcp,
             brain: legacy.brain,
             scheduler: legacy.scheduler,
+            inbox: legacy.inbox,
             agents: legacy.agents,
         }
     }
@@ -786,6 +868,65 @@ mod tests {
         assert!(
             loaded.brain.briefing.as_ref().is_none_or(|s| s.is_empty()),
             "NULL 應對呼叫端呈現為 absent／空"
+        );
+    }
+
+    #[tokio::test]
+    async fn inbox_未設定時刻時載入預設_1230_與_2000() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.inbox.digest_times.clear();
+        save(store.pool(), &config, None).await.unwrap();
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(
+            loaded.inbox.digest_times,
+            vec!["12:30".to_string(), "20:00".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn inbox_digest_時刻與白名單往返() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.inbox.digest_times = vec!["09:00".into(), "21:00".into()];
+        config.inbox.dm_whitelist = vec![111];
+        config.inbox.group_whitelist = vec![-100222];
+        config.inbox.raw_retention_days = 14;
+        save(store.pool(), &config, None).await.unwrap();
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(
+            loaded.inbox.digest_times,
+            vec!["09:00".to_string(), "21:00".to_string()]
+        );
+        assert_eq!(loaded.inbox.dm_whitelist, vec![111]);
+        assert_eq!(loaded.inbox.group_whitelist, vec![-100222]);
+        assert_eq!(loaded.inbox.raw_retention_days, 14);
+    }
+
+    #[tokio::test]
+    async fn inbox_user_client_configured_往返且設定不含_session_secret() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.inbox.user_client_configured = true;
+        save(store.pool(), &config, None).await.unwrap();
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert!(loaded.inbox.user_client_configured);
+        let masked = loaded.masked();
+        assert!(masked.inbox.user_client_configured);
+        let json = serde_json::to_value(&masked).unwrap();
+        let inbox = json.get("inbox").expect("inbox object");
+        assert!(
+            inbox.get("session").is_none() && inbox.get("session_secret").is_none(),
+            "設定序列化不得含 session secret：{inbox}"
         );
     }
 }

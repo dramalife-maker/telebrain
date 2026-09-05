@@ -46,6 +46,26 @@ pub fn router(state: SettingsState) -> Router {
         .route("/settings/api/config", get(get_config).put(put_config))
         .route("/settings/api/check-port", post(check_port))
         .route("/settings/api/apply", post(apply))
+        .route(
+            "/settings/api/user-client/status",
+            get(user_client_status),
+        )
+        .route(
+            "/settings/api/user-client/start",
+            post(user_client_start),
+        )
+        .route(
+            "/settings/api/user-client/code",
+            post(user_client_code),
+        )
+        .route(
+            "/settings/api/user-client/password",
+            post(user_client_password),
+        )
+        .route(
+            "/settings/api/inbox/recent-dialogs",
+            get(inbox_recent_dialogs),
+        )
         .layer(middleware::from_fn(same_origin_guard))
         .with_state(state)
 }
@@ -280,6 +300,220 @@ async fn put_config(
         Err(err) => {
             (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "ok": false, "errors": [{ "field": "general", "message": err.to_string() }] }))).into_response()
         }
+    }
+}
+
+fn user_client_data_dir(db_path: &Path) -> PathBuf {
+    db_path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
+}
+
+async fn user_client_status(State(state): State<SettingsState>) -> Json<Value> {
+    let session_path = crate::inbox::session_file_path(user_client_data_dir(state.db_path.as_ref()));
+    let configured = match crate::db::settings::load(&state.settings_pool).await {
+        Ok(LoadOutcome::Loaded(c)) => c.inbox.user_client_configured,
+        _ => false,
+    };
+    let connected =
+        configured && crate::inbox::gate::is_grammers_session_file(&session_path);
+    let pending_step = {
+        let guard = state.pending_user_login.lock().unwrap();
+        guard.as_ref().map(|_| "in_progress")
+    };
+    Json(json!({
+        "ok": true,
+        "connected": connected,
+        "user_client_configured": configured,
+        "pending": pending_step,
+        // 刻意不回傳 session 內容或路徑位元組。
+    }))
+}
+
+async fn inbox_recent_dialogs(State(state): State<SettingsState>) -> Json<Value> {
+    let session_path = crate::inbox::session_file_path(user_client_data_dir(state.db_path.as_ref()));
+    let configured = match crate::db::settings::load(&state.settings_pool).await {
+        Ok(LoadOutcome::Loaded(c)) => c.inbox.user_client_configured,
+        _ => false,
+    };
+    let connected =
+        configured && crate::inbox::gate::is_grammers_session_file(&session_path);
+    let dialogs = if connected {
+        (state.recent_dialogs_provider)()
+    } else {
+        Vec::new()
+    };
+    Json(json!({
+        "ok": true,
+        "connected": connected,
+        "dialogs": dialogs,
+    }))
+}
+
+#[derive(Debug, Deserialize)]
+struct UserClientStartRequest {
+    api_id: i32,
+    api_hash: String,
+    phone: String,
+}
+
+async fn user_client_start(
+    State(state): State<SettingsState>,
+    Json(req): Json<UserClientStartRequest>,
+) -> Response {
+    let session_path =
+        crate::inbox::session_file_path(user_client_data_dir(state.db_path.as_ref()));
+    let mut backend = (state.login_backend_factory)();
+    backend.prepare_session_path(session_path);
+    if let Err(err) = backend
+        .request_code(req.api_id, &req.api_hash, &req.phone)
+        .await
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response();
+    }
+    *state.pending_user_login.lock().unwrap() = Some(crate::settings::PendingUserLogin { backend });
+    Json(json!({ "ok": true, "step": "need_code" })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct UserClientCodeRequest {
+    code: String,
+}
+
+async fn finish_user_client_authorized(state: &SettingsState) -> Result<(), String> {
+    let session_path =
+        crate::inbox::session_file_path(user_client_data_dir(state.db_path.as_ref()));
+    let pending = {
+        let mut guard = state.pending_user_login.lock().unwrap();
+        guard
+            .take()
+            .ok_or_else(|| "沒有進行中的登入".to_string())?
+    };
+    if let Err(err) = pending.backend.finalize_session(&session_path).await {
+        *state.pending_user_login.lock().unwrap() = Some(pending);
+        return Err(err.to_string());
+    }
+
+    let mut config = match crate::db::settings::load(&state.settings_pool).await {
+        Ok(LoadOutcome::Loaded(c)) => *c,
+        Ok(LoadOutcome::Empty) => Config::first_run_template(),
+        Ok(LoadOutcome::Invalid(msg)) => {
+            *state.pending_user_login.lock().unwrap() = Some(pending);
+            return Err(msg);
+        }
+        Err(e) => {
+            *state.pending_user_login.lock().unwrap() = Some(pending);
+            return Err(e.to_string());
+        }
+    };
+    config.inbox.user_client_configured = true;
+    let bound = state.bound_by_us.as_ref().map(|(h, p)| (h.as_str(), *p));
+    // first-run 可能尚未通過完整 validate；用 write_unchecked 只更新旗標時
+    // 若已有合法列則走 save。
+    match crate::db::settings::save(&state.settings_pool, &config, bound).await {
+        Ok(()) => {}
+        Err(SaveError::Validation(_)) => {
+            if let Err(e) = crate::db::settings::write_unchecked(&state.settings_pool, &config).await
+            {
+                *state.pending_user_login.lock().unwrap() = Some(pending);
+                return Err(e.to_string());
+            }
+        }
+        Err(e) => {
+            *state.pending_user_login.lock().unwrap() = Some(pending);
+            return Err(e.to_string());
+        }
+    }
+    // pending drop：釋放 grammers runner。
+    Ok(())
+}
+
+async fn user_client_code(
+    State(state): State<SettingsState>,
+    Json(req): Json<UserClientCodeRequest>,
+) -> Response {
+    let mut pending = {
+        let mut guard = state.pending_user_login.lock().unwrap();
+        match guard.take() {
+            Some(p) => p,
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": "沒有進行中的登入" })),
+                )
+                    .into_response();
+            }
+        }
+    };
+    let result = pending.backend.submit_code(&req.code).await;
+    match result {
+        Ok(crate::telegram_user::SignInOutcome::PasswordRequired) => {
+            *state.pending_user_login.lock().unwrap() = Some(pending);
+            Json(json!({ "ok": true, "step": "need_password" })).into_response()
+        }
+        Ok(crate::telegram_user::SignInOutcome::Authorized) => {
+            *state.pending_user_login.lock().unwrap() = Some(pending);
+            match finish_user_client_authorized(&state).await {
+                Ok(()) => Json(json!({ "ok": true, "step": "authorized", "connected": true }))
+                    .into_response(),
+                Err(err) => (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(json!({ "ok": false, "error": err })),
+                )
+                    .into_response(),
+            }
+        }
+        Err(err) => {
+            *state.pending_user_login.lock().unwrap() = Some(pending);
+            (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct UserClientPasswordRequest {
+    password: String,
+}
+
+async fn user_client_password(
+    State(state): State<SettingsState>,
+    Json(req): Json<UserClientPasswordRequest>,
+) -> Response {
+    let mut pending = {
+        let mut guard = state.pending_user_login.lock().unwrap();
+        match guard.take() {
+            Some(p) => p,
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": "沒有進行中的登入" })),
+                )
+                    .into_response();
+            }
+        }
+    };
+    if let Err(err) = pending.backend.submit_password(&req.password).await {
+        *state.pending_user_login.lock().unwrap() = Some(pending);
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response();
+    }
+    *state.pending_user_login.lock().unwrap() = Some(pending);
+    match finish_user_client_authorized(&state).await {
+        Ok(()) => Json(json!({ "ok": true, "step": "authorized", "connected": true })).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err })),
+        )
+            .into_response(),
     }
 }
 

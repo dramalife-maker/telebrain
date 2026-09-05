@@ -7,10 +7,31 @@ use serde::Serialize;
 use sqlx::sqlite::SqlitePool;
 
 use crate::db::store::Store;
+use crate::telegram_user::{GrammersLoginBackend, LoginBackend};
 
 /// 「套用並重啟」的動作。回傳 Err 的訊息會原樣顯示在設定頁上；
 /// 成功時完整 runtime 已在同一 process 內重建（見 `main.rs`）。
 pub type ApplyCallback = Arc<dyn Fn() -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
+
+/// 建立一輪 user-client 登入後端（測試可注入 mock）。
+pub type LoginBackendFactory = Arc<dyn Fn() -> Box<dyn LoginBackend> + Send + Sync>;
+
+/// 已連線時列出最近對話（設定頁白名單挑選）；未接 MTProto 時預設空列表。
+pub type RecentDialogsProvider =
+    Arc<dyn Fn() -> Vec<serde_json::Value> + Send + Sync>;
+
+pub fn default_login_backend_factory() -> LoginBackendFactory {
+    Arc::new(|| Box::new(GrammersLoginBackend::new()) as Box<dyn LoginBackend>)
+}
+
+pub fn default_recent_dialogs_provider() -> RecentDialogsProvider {
+    Arc::new(Vec::new)
+}
+
+/// 進行中的 user-client 登入。
+pub struct PendingUserLogin {
+    pub backend: Box<dyn LoginBackend>,
+}
 
 /// supervise 目前處於設定模式或完整 runtime；狀態 API 只反映這一層。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -60,4 +81,10 @@ pub struct SettingsState {
     pub started_at: Instant,
     /// 完整 runtime 的 DB；設定模式為 None，記憶／專案／session／排程／模型 API 此時回 503。
     pub store: Option<Arc<Store>>,
+    /// user-client 登入後端工廠。
+    pub login_backend_factory: LoginBackendFactory,
+    /// 進行中的 user-client 登入（同時間一輪）。
+    pub pending_user_login: Arc<Mutex<Option<PendingUserLogin>>>,
+    /// 已連線時的最近對話列表（設定頁挑選白名單）。
+    pub recent_dialogs_provider: RecentDialogsProvider,
 }

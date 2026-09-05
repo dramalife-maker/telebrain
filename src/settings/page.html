@@ -391,6 +391,7 @@
     <div id="view-settings" data-tool-panel="settings" hidden>
   <nav class="side" aria-label="設定分類">
     <button type="button" data-section="chat" class="active">聊天</button>
+    <button type="button" data-section="inbox">Inbox</button>
     <button type="button" data-section="brain">大腦</button>
     <button type="button" data-section="agents">Agent</button>
     <button type="button" data-section="models">模型</button>
@@ -436,6 +437,68 @@
           </div>
           <p class="hint" data-advanced style="margin-left:0">使用者 ID 以逗號分隔。空白列儲存時會略過。</p>
           <div id="allowed-rows" data-advanced></div>
+        </section>
+        <section data-section-panel="inbox" hidden>
+          <h2>User client</h2>
+          <p id="user-client-status" class="hint" style="margin-left:0">狀態：載入中…</p>
+          <div class="row">
+            <label for="f-uc.api_id">api_id</label>
+            <input id="f-uc.api_id" type="number">
+          </div>
+          <div class="row">
+            <label for="f-uc.api_hash">api_hash</label>
+            <input id="f-uc.api_hash" type="text" autocomplete="off">
+          </div>
+          <div class="row">
+            <label for="f-uc.phone">手機號碼</label>
+            <input id="f-uc.phone" type="text" autocomplete="off">
+          </div>
+          <div class="row">
+            <label></label>
+            <button type="button" id="uc-start" class="secondary small">開始登入</button>
+          </div>
+          <div class="row">
+            <label for="f-uc.code">驗證碼</label>
+            <input id="f-uc.code" type="text" autocomplete="off">
+            <button type="button" id="uc-code" class="secondary small">送出驗證碼</button>
+          </div>
+          <div class="row">
+            <label for="f-uc.password">2FA 密碼</label>
+            <input id="f-uc.password" type="password" autocomplete="off">
+            <button type="button" id="uc-password" class="secondary small">送出密碼</button>
+          </div>
+          <h2>Inbox digest</h2>
+          <div class="row">
+            <label for="f-inbox.digest_times">Digest 時刻</label>
+            <input id="f-inbox.digest_times" type="text" placeholder="12:30, 20:00">
+          </div>
+          <p class="hint">以逗號分隔的 HH:MM；時區同系統 scheduler.timezone。</p>
+          <div class="row">
+            <label for="f-inbox.raw_retention_days">Raw 保留天數</label>
+            <input id="f-inbox.raw_retention_days" type="number" min="0">
+          </div>
+          <div class="row">
+            <label for="f-inbox.summary_retention_days">Summary 保留天數</label>
+            <input id="f-inbox.summary_retention_days" type="number" min="0">
+          </div>
+          <div class="row">
+            <label for="f-inbox.processed_retention_days">已處理提早清天天數</label>
+            <input id="f-inbox.processed_retention_days" type="number" min="0">
+          </div>
+          <div class="row">
+            <label for="f-inbox.dm_whitelist">DM 白名單</label>
+            <input id="f-inbox.dm_whitelist" type="text" placeholder="chat id，逗號分隔">
+          </div>
+          <div class="row">
+            <label for="f-inbox.group_whitelist">群組白名單</label>
+            <input id="f-inbox.group_whitelist" type="text" placeholder="chat id，逗號分隔">
+          </div>
+          <div class="section-head">
+            <h2>從最近對話挑選</h2>
+            <button type="button" id="inbox-refresh-dialogs" class="secondary small" disabled>重新整理</button>
+          </div>
+          <p id="inbox-dialogs-hint" class="hint" style="margin-left:0">需先連線 user client。</p>
+          <div id="inbox-recent-dialogs"></div>
         </section>
         <section data-section-panel="brain" data-advanced hidden>
           <h2>大腦</h2>
@@ -1548,6 +1611,15 @@ function collect() {
       max_lateness_minutes: num('f-scheduler.max_lateness_minutes'),
       timezone: val('f-scheduler.timezone').trim(),
     },
+    inbox: {
+      digest_times: val('f-inbox.digest_times').split(',').map(s => s.trim()).filter(Boolean),
+      raw_retention_days: num('f-inbox.raw_retention_days'),
+      summary_retention_days: num('f-inbox.summary_retention_days'),
+      processed_retention_days: num('f-inbox.processed_retention_days'),
+      dm_whitelist: val('f-inbox.dm_whitelist').split(',').map(s => s.trim()).filter(Boolean).map(Number).filter(n => Number.isFinite(n)),
+      group_whitelist: val('f-inbox.group_whitelist').split(',').map(s => s.trim()).filter(Boolean).map(Number).filter(n => Number.isFinite(n)),
+      user_client_configured: !!(window.__inboxUserClientConfigured),
+    },
     agents: collectAgents(),
   };
 }
@@ -1585,6 +1657,17 @@ function fillForm(config) {
   setVal('f-scheduler.poll_interval_seconds', config.scheduler && config.scheduler.poll_interval_seconds);
   setVal('f-scheduler.max_lateness_minutes', config.scheduler && config.scheduler.max_lateness_minutes);
   setVal('f-scheduler.timezone', config.scheduler && config.scheduler.timezone);
+
+  const inbox = config.inbox || {};
+  window.__inboxUserClientConfigured = !!inbox.user_client_configured;
+  setVal('f-inbox.digest_times', (inbox.digest_times || []).join(', '));
+  setVal('f-inbox.raw_retention_days', inbox.raw_retention_days);
+  setVal('f-inbox.summary_retention_days', inbox.summary_retention_days);
+  setVal('f-inbox.processed_retention_days', inbox.processed_retention_days);
+  setVal('f-inbox.dm_whitelist', (inbox.dm_whitelist || []).join(', '));
+  setVal('f-inbox.group_whitelist', (inbox.group_whitelist || []).join(', '));
+  refreshUserClientStatus();
+  refreshInboxDialogs();
 }
 
 function sectionFor(field) {
@@ -1593,6 +1676,7 @@ function sectionFor(field) {
     return 'system';
   }
   if (field.startsWith('chat.')) return 'chat';
+  if (field.startsWith('inbox.') || field.startsWith('user-client')) return 'inbox';
   if (field.startsWith('brain.')) return 'brain';
   if (field.startsWith('agents')) return 'agents';
   return null;
@@ -1637,6 +1721,91 @@ async function load() {
   showSection('chat');
   showTool(currentView());
 }
+
+async function refreshUserClientStatus() {
+  const elStatus = el('user-client-status');
+  if (!elStatus) return;
+  try {
+    const res = await fetch('/settings/api/user-client/status').then(r => r.json());
+    window.__inboxUserClientConfigured = !!res.user_client_configured;
+    const connected = !!res.connected;
+    elStatus.textContent = connected
+      ? '狀態：已連線'
+      : (res.user_client_configured ? '狀態：需重新登入' : '狀態：未連線');
+    const btn = el('inbox-refresh-dialogs');
+    if (btn) btn.disabled = !connected;
+    const hint = el('inbox-dialogs-hint');
+    if (hint) hint.textContent = connected ? '勾選後會加入對應白名單欄位。' : '需先連線 user client。';
+  } catch (e) {
+    elStatus.textContent = '狀態：無法讀取';
+  }
+}
+
+async function refreshInboxDialogs() {
+  const box = el('inbox-recent-dialogs');
+  if (!box) return;
+  box.innerHTML = '';
+  const res = await fetch('/settings/api/inbox/recent-dialogs').then(r => r.json()).catch(() => null);
+  if (!res || !res.ok) {
+    box.textContent = '無法載入最近對話。';
+    return;
+  }
+  if (!res.connected) {
+    box.textContent = '未連線，無法挑選。';
+    return;
+  }
+  const dialogs = res.dialogs || [];
+  if (!dialogs.length) {
+    box.textContent = '（尚無對話）';
+    return;
+  }
+  for (const d of dialogs) {
+    const row = document.createElement('div');
+    row.className = 'row';
+    const kind = d.is_group ? 'group' : 'dm';
+    row.innerHTML = '<label></label><button type="button" class="secondary small" data-chat-id="' + d.chat_id + '" data-kind="' + kind + '">加入 ' + (d.title || d.chat_id) + ' (' + d.chat_id + ')</button>';
+    row.querySelector('button').onclick = () => addWhitelistId(kind, d.chat_id);
+    box.appendChild(row);
+  }
+}
+
+function addWhitelistId(kind, chatId) {
+  const field = kind === 'group' ? 'f-inbox.group_whitelist' : 'f-inbox.dm_whitelist';
+  const cur = val(field).split(',').map(s => s.trim()).filter(Boolean);
+  const id = String(chatId);
+  if (!cur.includes(id)) cur.push(id);
+  setVal(field, cur.join(', '));
+}
+
+el('uc-start') && (el('uc-start').onclick = async () => {
+  const body = {
+    api_id: num('f-uc.api_id'),
+    api_hash: val('f-uc.api_hash').trim(),
+    phone: val('f-uc.phone').trim(),
+  };
+  const res = await fetch('/settings/api/user-client/start', {
+    method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body),
+  }).then(r => r.json());
+  showBanner(res.ok ? 'info' : 'error', res.message || res.step || JSON.stringify(res));
+  refreshUserClientStatus();
+});
+el('uc-code') && (el('uc-code').onclick = async () => {
+  const res = await fetch('/settings/api/user-client/code', {
+    method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({ code: val('f-uc.code').trim() }),
+  }).then(r => r.json());
+  showBanner(res.ok !== false && res.step !== 'error' ? 'info' : 'error', res.message || res.step || JSON.stringify(res));
+  refreshUserClientStatus();
+});
+el('uc-password') && (el('uc-password').onclick = async () => {
+  const res = await fetch('/settings/api/user-client/password', {
+    method: 'POST', headers: {'content-type': 'application/json'},
+    body: JSON.stringify({ password: val('f-uc.password') }),
+  }).then(r => r.json());
+  showBanner(res.ok !== false && res.step !== 'error' ? 'info' : 'error', res.message || res.step || JSON.stringify(res));
+  refreshUserClientStatus();
+});
+el('inbox-refresh-dialogs') && (el('inbox-refresh-dialogs').onclick = () => refreshInboxDialogs());
 
 document.getElementById('save').onclick = async () => {
   clearBanner();

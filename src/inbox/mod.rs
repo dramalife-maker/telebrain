@@ -1,0 +1,20 @@
+//! Inbox 秘書：可選 user-client 擷取、digest、狀態。
+//!
+//! 無有效 user-client session 時整包關閉；既有 bot／brain 路徑不受影響。
+
+pub mod capture;
+pub mod candidates;
+pub mod confirm;
+pub mod digest;
+pub mod gate;
+pub mod mention;
+pub mod names;
+pub mod record;
+pub mod runtime;
+pub mod schedule;
+pub mod store;
+pub mod summary;
+pub mod whitelist;
+
+pub use gate::{inbox_active, is_grammers_session_file, session_file_path};
+pub use record::{Direction, InboxRecord, MediaMeta, normalize_thread_id, thread_key};

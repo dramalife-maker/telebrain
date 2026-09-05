@@ -29,7 +29,7 @@ pub const MCP_SERVER_NAME: &str = "telebrain";
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 21] = [
+pub const TOOL_NAMES: [&str; 23] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_complete",
@@ -51,6 +51,8 @@ pub const TOOL_NAMES: [&str; 21] = [
     "datetime_now",
     "datetime_convert",
     "datetime_add",
+    "inbox_schedule_get",
+    "inbox_schedule_set",
 ];
 
 pub fn qualified_name(tool: &str) -> String {
@@ -282,6 +284,12 @@ pub struct DatetimeAddRequest {
     /// 要加減的年數，可為負數。
     #[serde(default)]
     pub years: Option<i32>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct InboxScheduleSetRequest {
+    /// Digest 觸發時刻列表，每項 `HH:MM`（scheduler_timezone）。空列表會正規化成預設 `12:30`／`20:00`。
+    pub times: Vec<String>,
 }
 
 #[derive(Clone)]
@@ -1024,6 +1032,55 @@ impl Tools {
         };
 
         result.format(DATETIME_FORMAT).to_string()
+    }
+
+    #[tool(description = "讀取 inbox digest 的觸發時刻列表（與設定頁同一 SQLite 真相）。")]
+    async fn inbox_schedule_get(&self) -> String {
+        match crate::db::settings::load(self.store.pool()).await {
+            Ok(crate::db::settings::LoadOutcome::Loaded(cfg)) => {
+                format!("digest_times: {}", cfg.inbox.digest_times.join(", "))
+            }
+            Ok(crate::db::settings::LoadOutcome::Empty) => {
+                let defaults = crate::config::InboxConfig::default().digest_times;
+                format!(
+                    "digest_times: {}（尚未存設定，為預設）",
+                    defaults.join(", ")
+                )
+            }
+            Ok(crate::db::settings::LoadOutcome::Invalid(msg)) => {
+                format!("錯誤：設定無法讀取：{msg}")
+            }
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(description = "設定 inbox digest 觸發時刻列表（HH:MM），寫入 SQLite；後續排程立即採用。")]
+    async fn inbox_schedule_set(
+        &self,
+        Parameters(req): Parameters<InboxScheduleSetRequest>,
+    ) -> String {
+        let times = crate::config::InboxConfig::normalize_digest_times(req.times);
+        for t in &times {
+            if chrono::NaiveTime::parse_from_str(t.trim(), "%H:%M").is_err() {
+                return format!("錯誤：時刻格式不對：{t:?}。必須是 HH:MM。");
+            }
+        }
+        match crate::db::settings::load(self.store.pool()).await {
+            Ok(crate::db::settings::LoadOutcome::Loaded(mut cfg)) => {
+                cfg.inbox.digest_times = times.clone();
+                match crate::db::settings::write_unchecked(self.store.pool(), &cfg).await {
+                    Ok(()) => format!("已更新 digest_times: {}", times.join(", ")),
+                    Err(err) => format!("錯誤：{err}"),
+                }
+            }
+            Ok(crate::db::settings::LoadOutcome::Empty) => {
+                "錯誤：尚無設定列；請先在設定頁完成首次儲存。".to_string()
+            }
+            Ok(crate::db::settings::LoadOutcome::Invalid(msg)) => {
+                format!("錯誤：設定無法讀取：{msg}")
+            }
+            Err(err) => format!("錯誤：{err}"),
+        }
     }
 
     // ------------------------------------------------------------------
@@ -2017,5 +2074,41 @@ mod tests {
             .await;
         assert!(reply.contains("錯誤"), "{reply}");
         assert!(reply.contains("超出範圍"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn mcp_get_returns_configured_times() {
+        use crate::config::tests::{MINIMAL_VALID, parse_and_validate};
+        let t = tools().await;
+        let mut cfg = parse_and_validate(MINIMAL_VALID).unwrap();
+        cfg.inbox.digest_times = vec!["12:30".into(), "20:00".into()];
+        crate::db::settings::write_unchecked(t.store.pool(), &cfg)
+            .await
+            .unwrap();
+        let reply = t.inbox_schedule_get().await;
+        assert!(reply.contains("12:30"), "{reply}");
+        assert!(reply.contains("20:00"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn mcp_set_updates_times() {
+        use crate::config::tests::{MINIMAL_VALID, parse_and_validate};
+        let t = tools().await;
+        let cfg = parse_and_validate(MINIMAL_VALID).unwrap();
+        crate::db::settings::write_unchecked(t.store.pool(), &cfg)
+            .await
+            .unwrap();
+        let reply = t
+            .inbox_schedule_set(Parameters(InboxScheduleSetRequest {
+                times: vec!["11:00".into()],
+            }))
+            .await;
+        assert!(reply.contains("11:00"), "{reply}");
+        let crate::db::settings::LoadOutcome::Loaded(loaded) =
+            crate::db::settings::load(t.store.pool()).await.unwrap()
+        else {
+            panic!("expected loaded");
+        };
+        assert_eq!(loaded.inbox.digest_times, vec!["11:00".to_string()]);
     }
 }

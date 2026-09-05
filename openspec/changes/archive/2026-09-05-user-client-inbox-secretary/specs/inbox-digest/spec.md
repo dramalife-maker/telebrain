@@ -1,0 +1,199 @@
+## ADDED Requirements
+
+### Requirement: Built-in digest runs at configured local times
+
+The system SHALL run an inbox digest job at the clock times stored in SQLite-backed inbox settings, interpreted in `scheduler_timezone`. Changing those times SHALL NOT require a code change. The digest job SHALL NOT be stored as an ordinary user-visible row in the `schedules` table. Default times SHALL be `12:30` and `20:00` until the operator changes them.
+
+#### Scenario: Default times fire in scheduler timezone
+
+- **WHEN** inbox settings still use the default times
+- **AND** local time in `scheduler_timezone` reaches `12:30` or `20:00`
+- **AND** a valid user-client session exists
+- **THEN** the digest job runs for the elapsed window since the previous successful digest (or a defined first-run window)
+
+#### Scenario: Updated times are used without redeploying code
+
+- **WHEN** the operator sets digest times to `09:00` and `18:00` via settings or MCP
+- **THEN** subsequent digest triggers follow `09:00` and `18:00` in `scheduler_timezone`
+
+#### Scenario: No session makes digest a no-op
+
+- **WHEN** digest clock time arrives
+- **AND** no valid user-client session exists
+- **THEN** the digest job does not create candidates or send a confirm list
+
+### Requirement: Digest resolves missing chat and topic display names
+
+At the start of each digest run, for every distinct `chat_id` (and each non-null `thread_id` that needs a topic title) present in the window's JSONL activity, if a usable `chat_title` or `thread_title` is not already known from captured rows or local name cache, the system SHALL attempt to resolve that display name once through the user client. Resolved names SHALL be used in that run's summaries, confirmation list, and mytodo source fields, and SHALL be stored in a local name cache for later capture reuse. If resolution fails, the system SHALL fall back to string forms of the ids and SHALL continue the digest.
+
+#### Scenario: Missing group title resolved once per digest
+
+- **WHEN** digest runs for chat `-100123` whose JSONL lines lack `chat_title`
+- **AND** the user client returns title `客戶群`
+- **THEN** that digest's confirmation list and summary refer to `客戶群`
+- **THEN** the user client is queried at most once for that chat id during the run
+
+#### Scenario: Title resolution failure falls back to id
+
+- **WHEN** digest needs a title for chat `-100999`
+- **AND** user-client resolution fails
+- **THEN** the digest continues using `-100999` (or an equivalent id string) as the display label
+- **THEN** candidate analysis is not aborted solely due to the missing title
+
+### Requirement: Digest selects unreplied request-like candidates
+
+For each whitelisted chat with new JSONL activity in the digest window, the system SHALL treat an inbound message as a candidate only when both are true: (1) no later outbound message from the logged-in user exists in the captured log with the same `chat_id` and `thread_id` after that inbound message, and (2) a model judgment classifies the inbound content as a request or task assignment. Messages already marked `captured` or `dismissed` under key `(chat_id, thread_id, message_id)` SHALL NOT become candidates again. An outbound in a different topic of the same group SHALL NOT suppress candidacy for the inbound topic.
+
+#### Scenario: Unreplied task becomes a candidate
+
+- **WHEN** an inbound text asks the operator to do something
+- **AND** no later outbound from the operator exists after that message in the same `chat_id` and `thread_id`
+- **AND** the model classifies it as a task or request
+- **THEN** the digest includes it as a candidate
+
+#### Scenario: Operator reply suppresses candidacy
+
+- **WHEN** an inbound request is followed later by an outbound message from the operator in the same chat and same `thread_id`
+- **THEN** that inbound message is not included as a digest candidate
+
+#### Scenario: Reply in another topic does not suppress
+
+- **WHEN** an inbound request is in topic `"42"`
+- **AND** the operator later sends outbound only in topic `"99"` of the same group
+- **THEN** the inbound in topic `"42"` remains eligible for candidacy subject to model judgment
+
+#### Scenario: Previously dismissed item is not proposed again
+
+- **WHEN** a `(chat_id, thread_id, message_id)` triple is marked `dismissed`
+- **THEN** a later digest does not include that triple as a candidate
+
+### Requirement: Digest writes per-thread period summaries for later retrieval
+
+Each successful digest SHALL write one UTF-8 Markdown summary file per `(chat_id, thread_id)` pair that had relevant activity in the window. The path SHALL be `inbox/summaries/<chat_id>/<thread_key>/<period_id>.md` where `thread_key` is the `thread_id` string, or `_` when `thread_id` is null, and `period_id` is `{YYYYMMDD}-{HHmm}-{HHmm}` for the digest window in `scheduler_timezone`. Distinct topics in the same group SHALL produce distinct files under different `thread_key` directories and SHALL NOT overwrite each other. The file body SHALL contain, in order: a top heading `# Inbox summary`; metadata bullets `chat_id`, `chat_title`, `thread_id`, `thread_title`, `period_start`, `period_end`, `timezone`, `generated_at`; then `## 時段摘要`, `## 待確認請求`, and `## 其他動態`. Empty candidate or other-activity sections SHALL contain the line `（無）`. The brain SHALL retrieve a summary through an MCP tool (for example `inbox_summary_get`) that accepts chat id, thread identity, and period key, without injecting the full summary into the live brain session transcript automatically.
+
+#### Scenario: Summary file created for a DM or General thread
+
+- **WHEN** digest runs for chat `111` with `thread_id` null and activity in the window ending at local `20:00` after a `12:30` start on `2026-09-05` in `Asia/Taipei`
+- **THEN** a file exists at `inbox/summaries/111/_/20260905-1230-2000.md`
+
+#### Scenario: Two forum topics get separate summary files
+
+- **WHEN** digest runs for group `-100123` with activity in topics `"42"` and `"99"` in the same period `20260905-1230-2000`
+- **THEN** files exist at `inbox/summaries/-100123/42/20260905-1230-2000.md` and `inbox/summaries/-100123/99/20260905-1230-2000.md`
+- **THEN** writing the second file does not remove or replace the first file's content
+
+#### Scenario: Summary body has required sections
+
+- **WHEN** a summary file is written
+- **THEN** it contains `# Inbox summary`, metadata including `thread_id` and `thread_title`, then `## 時段摘要`, `## 待確認請求`, and `## 其他動態` in that order
+
+#### Scenario: MCP can read a summary
+
+- **WHEN** a caller invokes the inbox summary MCP tool with a chat id, thread identity (`42` or null/`_`), and period key the system understands
+- **THEN** the tool returns the stored summary text for that thread or a clear not-found error
+- **THEN** the live brain session is not automatically appended with that summary
+
+##### Example: minimal summary with one candidate
+
+- **GIVEN** chat title `客戶群`, thread title `權限`, one unreplied candidate from `小美`, excerpt `請改權限`
+- **THEN** the summary metadata includes `thread_title: 權限`
+- **THEN** `## 待確認請求` includes a line containing `[客戶群] 小美: 請改權限` and `msg` with the message id
+
+### Requirement: Digest asks confirmation via bot home before mytodo
+
+After analysis, the system SHALL send a confirmation list to the operator through the existing bot to the configured home chat or home thread. The message SHALL start with `Inbox 待確認（<YYYY-MM-DD> <HHmm>–<HHmm> <timezone>）`. Each candidate SHALL be shown with a `candidate_label` of the form `[<chat_label>] <sender_label>: <excerpt>` (chat/sender fallbacks and 40-character excerpt / media token rules as in the design decision), a secondary line `話題: <thread_label>`, and inline actions to add to local personal todo or dismiss. The system SHALL NOT call `mytodo_add` for a candidate until the operator selects the add action. On add, `mytodo_add` content SHALL be exactly the multiline template:
+
+```text
+[inbox] <chat_title_or_id> (<chat_id>)
+thread: <thread_title_or_id_or_-> (<thread_id_or_null>)
+from: <sender_label>
+msg: <message_id>
+---
+<body>
+```
+
+with `thread: — (null)` when `thread_id` is null. This inbox path SHALL route confirmed items only to local personal todo and SHALL NOT call Notion `create_task` for them.
+
+#### Scenario: Confirm list is delivered on bot home
+
+- **WHEN** a digest produces one or more candidates
+- **THEN** the bot sends a confirmation message to the operator home destination whose first line matches the `Inbox 待確認（` prefix form
+- **THEN** each candidate has a `candidate_label` line, a `話題:` line, and inline actions for add and dismiss
+
+#### Scenario: Candidate label uses title and excerpt
+
+- **WHEN** a candidate is from chat title `客戶群`, sender `小美`, text `請幫我改一下正式環境的權限設定謝謝`
+- **THEN** `candidate_label` is `[客戶群] 小美: 請幫我改一下正式環境的權限設定謝謝` truncated to at most 80 characters with an ellipsis when needed
+- **AND** the excerpt portion before any final label truncation is at most 40 characters plus an ellipsis when the source text is longer
+
+#### Scenario: Add writes structured mytodo and marks captured
+
+- **WHEN** the operator presses the add action for a candidate
+- **THEN** the system creates a local personal todo whose content matches the multiline `[inbox]` template including chat title or id, thread line, `from`, `msg`, and body
+- **THEN** that `(chat_id, thread_id, message_id)` is marked `captured`
+- **THEN** Notion task creation is not invoked for that item
+
+##### Example: mytodo content for a forum topic
+
+- **GIVEN** chat `-100123` title `客戶群`, thread `42` title `權限`, sender `小美`, message id `9001`, body `請改權限`
+- **THEN** content is:
+
+```text
+[inbox] 客戶群 (-100123)
+thread: 權限 (42)
+from: 小美
+msg: 9001
+---
+請改權限
+```
+
+#### Scenario: Dismiss marks dismissed without mytodo
+
+- **WHEN** the operator presses the dismiss action for a candidate
+- **THEN** no new personal todo is created for that message id
+- **THEN** that `(chat_id, thread_id, message_id)` is marked `dismissed`
+
+#### Scenario: Duplicate callback is idempotent
+
+- **WHEN** the operator presses add or dismiss for a `(chat_id, thread_id, message_id)` already marked `captured` or `dismissed`
+- **THEN** the system does not create a duplicate personal todo
+- **THEN** the handler completes without error from the operator's perspective
+
+### Requirement: Operators can read and change digest schedule through MCP and settings
+
+The system SHALL expose MCP tools to get and set the digest clock times (and SHALL allow the same fields to be edited in the settings UI). Set operations SHALL persist to SQLite-backed settings and take effect for subsequent digest scheduling.
+
+#### Scenario: MCP get returns configured times
+
+- **WHEN** digest times are `12:30` and `20:00`
+- **AND** a caller invokes the inbox schedule get MCP tool
+- **THEN** the response lists `12:30` and `20:00`
+
+#### Scenario: MCP set updates times
+
+- **WHEN** a caller sets digest times to `11:00` via the inbox schedule set MCP tool
+- **THEN** SQLite-backed inbox settings store `11:00` among the digest times
+- **THEN** a later settings UI load shows the updated times
+
+### Requirement: Summary retention outlives or matches raw retention configuration
+
+The system SHALL retain period summary files according to a configured summary retention period that is at least as long as the raw retention days unless the operator explicitly configures otherwise in settings. Retention passes SHALL remove expired summary files.
+
+#### Scenario: Summary kept longer than raw by default
+
+- **WHEN** raw retention is 30 days and summary retention is left at its default
+- **THEN** the default summary retention is greater than or equal to 30 days
+
+### Requirement: Analysis failure does not corrupt capture logs
+
+If model analysis fails during a digest run, the system SHALL leave existing JSONL files intact, SHALL NOT mark candidates as captured, and SHALL record the failure. The system SHALL notify the operator on the bot home destination that analysis failed for that run.
+
+#### Scenario: Model error skips mytodo writes
+
+- **WHEN** digest reaches the model-judgment step and the model call fails
+- **THEN** no new mytodo entries are created from that failed analysis
+- **THEN** JSONL files for the window remain readable
+- **THEN** the bot home destination receives an analysis-failure notice
+
+
+
