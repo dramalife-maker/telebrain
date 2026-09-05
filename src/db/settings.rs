@@ -143,20 +143,13 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
     }))
 }
 
-async fn fetch_inbox_whitelist(pool: &SqlitePool, table: &str) -> sqlx::Result<Vec<i64>> {
-    let rows = match table {
-        "inbox_dm_whitelist" => {
-            sqlx::query("SELECT chat_id FROM inbox_dm_whitelist ORDER BY chat_id")
-                .fetch_all(pool)
-                .await?
-        }
-        "inbox_group_whitelist" => {
-            sqlx::query("SELECT chat_id FROM inbox_group_whitelist ORDER BY chat_id")
-                .fetch_all(pool)
-                .await?
-        }
-        _ => return Ok(Vec::new()),
-    };
+async fn fetch_inbox_whitelist(pool: &SqlitePool, kind: &str) -> sqlx::Result<Vec<i64>> {
+    let rows = sqlx::query(
+        "SELECT chat_id FROM inbox_whitelist WHERE kind = ? ORDER BY chat_id",
+    )
+    .bind(kind)
+    .fetch_all(pool)
+    .await?;
     Ok(rows.iter().map(|row| row.get::<i64, _>("chat_id")).collect())
 }
 
@@ -318,8 +311,8 @@ pub async fn load(pool: &SqlitePool) -> sqlx::Result<LoadOutcome> {
     };
     let allowed = fetch_chat_allowed(pool).await?;
     let agents = fetch_agents(pool).await?;
-    let dm_whitelist = fetch_inbox_whitelist(pool, "inbox_dm_whitelist").await?;
-    let group_whitelist = fetch_inbox_whitelist(pool, "inbox_group_whitelist").await?;
+    let dm_whitelist = fetch_inbox_whitelist(pool, "dm").await?;
+    let group_whitelist = fetch_inbox_whitelist(pool, "group").await?;
     let config = assemble(settings, allowed, agents, dm_whitelist, group_whitelist);
     if let Err(err) = config.validate() {
         return Ok(LoadOutcome::Invalid(err.to_string()));
@@ -456,20 +449,20 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
         .await?;
     }
 
-    sqlx::query("DELETE FROM inbox_dm_whitelist")
+    sqlx::query("DELETE FROM inbox_whitelist WHERE kind = 'dm'")
         .execute(&mut *tx)
         .await?;
     for chat_id in &config.inbox.dm_whitelist {
-        sqlx::query("INSERT INTO inbox_dm_whitelist (chat_id) VALUES (?)")
+        sqlx::query("INSERT INTO inbox_whitelist (chat_id, kind) VALUES (?, 'dm')")
             .bind(chat_id)
             .execute(&mut *tx)
             .await?;
     }
-    sqlx::query("DELETE FROM inbox_group_whitelist")
+    sqlx::query("DELETE FROM inbox_whitelist WHERE kind = 'group'")
         .execute(&mut *tx)
         .await?;
     for chat_id in &config.inbox.group_whitelist {
-        sqlx::query("INSERT INTO inbox_group_whitelist (chat_id) VALUES (?)")
+        sqlx::query("INSERT INTO inbox_whitelist (chat_id, kind) VALUES (?, 'group')")
             .bind(chat_id)
             .execute(&mut *tx)
             .await?;

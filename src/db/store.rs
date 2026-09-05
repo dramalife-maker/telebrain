@@ -653,6 +653,83 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     )
     .await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
+    migrate_inbox_whitelist_from_legacy(pool).await?;
+    Ok(())
+}
+
+async fn table_exists(pool: &SqlitePool, name: &str) -> sqlx::Result<bool> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+    )
+    .bind(name)
+    .fetch_one(pool)
+    .await?;
+    Ok(count > 0)
+}
+
+/// 將舊 `inbox_dm_whitelist`／`inbox_group_whitelist` 搬入 `inbox_whitelist` 後 DROP。
+/// 同一 chat_id 同時出現於兩舊表時回錯誤且不 DROP。
+async fn migrate_inbox_whitelist_from_legacy(pool: &SqlitePool) -> sqlx::Result<()> {
+    let has_dm = table_exists(pool, "inbox_dm_whitelist").await?;
+    let has_group = table_exists(pool, "inbox_group_whitelist").await?;
+    if !has_dm && !has_group {
+        return Ok(());
+    }
+
+    let dm_ids: Vec<i64> = if has_dm {
+        sqlx::query_scalar("SELECT chat_id FROM inbox_dm_whitelist ORDER BY chat_id")
+            .fetch_all(pool)
+            .await?
+    } else {
+        Vec::new()
+    };
+    let group_ids: Vec<i64> = if has_group {
+        sqlx::query_scalar("SELECT chat_id FROM inbox_group_whitelist ORDER BY chat_id")
+            .fetch_all(pool)
+            .await?
+    } else {
+        Vec::new()
+    };
+
+    for &chat_id in &dm_ids {
+        if group_ids.contains(&chat_id) {
+            return Err(sqlx::Error::Protocol(
+                format!(
+                    "inbox whitelist 遷移失敗：chat_id {chat_id} 同時出現在 inbox_dm_whitelist 與 inbox_group_whitelist"
+                )
+                .into(),
+            ));
+        }
+    }
+
+    let mut tx = pool.begin().await?;
+    for chat_id in &dm_ids {
+        sqlx::query(
+            "INSERT OR IGNORE INTO inbox_whitelist (chat_id, kind) VALUES (?, 'dm')",
+        )
+        .bind(chat_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    for chat_id in &group_ids {
+        sqlx::query(
+            "INSERT OR IGNORE INTO inbox_whitelist (chat_id, kind) VALUES (?, 'group')",
+        )
+        .bind(chat_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    if has_dm {
+        sqlx::query("DROP TABLE inbox_dm_whitelist")
+            .execute(&mut *tx)
+            .await?;
+    }
+    if has_group {
+        sqlx::query("DROP TABLE inbox_group_whitelist")
+            .execute(&mut *tx)
+            .await?;
+    }
+    tx.commit().await?;
     Ok(())
 }
 
@@ -1412,7 +1489,7 @@ mod tests {
                 "app_settings 應有 {name}，實際：{cols:?}"
             );
         }
-        for table in ["inbox_dm_whitelist", "inbox_group_whitelist"] {
+        for table in ["inbox_whitelist"] {
             let exists: i64 = sqlx::query_scalar(
                 "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
             )
@@ -1422,6 +1499,137 @@ mod tests {
             .unwrap();
             assert_eq!(exists, 1, "應有資料表 {table}");
         }
+    }
+
+    #[tokio::test]
+    async fn legacy_whitelist_tables_migrate_into_inbox_whitelist() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-inbox-wl-migrate-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+
+        let legacy_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE inbox_dm_whitelist (chat_id INTEGER PRIMARY KEY)",
+        )
+        .execute(&legacy_pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE inbox_group_whitelist (chat_id INTEGER PRIMARY KEY)",
+        )
+        .execute(&legacy_pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO inbox_dm_whitelist (chat_id) VALUES (111)")
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO inbox_group_whitelist (chat_id) VALUES (-100222)")
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        legacy_pool.close().await;
+
+        let store = Store::connect(&path).await.unwrap();
+        let rows = sqlx::query("SELECT chat_id, kind FROM inbox_whitelist ORDER BY chat_id")
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].get::<i64, _>("chat_id"), -100222);
+        assert_eq!(rows[0].get::<String, _>("kind"), "group");
+        assert_eq!(rows[1].get::<i64, _>("chat_id"), 111);
+        assert_eq!(rows[1].get::<String, _>("kind"), "dm");
+
+        for table in ["inbox_dm_whitelist", "inbox_group_whitelist"] {
+            let exists: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+            )
+            .bind(table)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+            assert_eq!(exists, 0, "舊表 {table} 應已 DROP");
+        }
+    }
+
+    #[tokio::test]
+    async fn conflicting_legacy_whitelist_chat_id_blocks_startup() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-inbox-wl-conflict-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+
+        let legacy_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE inbox_dm_whitelist (chat_id INTEGER PRIMARY KEY)",
+        )
+        .execute(&legacy_pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE inbox_group_whitelist (chat_id INTEGER PRIMARY KEY)",
+        )
+        .execute(&legacy_pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO inbox_dm_whitelist (chat_id) VALUES (42)")
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO inbox_group_whitelist (chat_id) VALUES (42)")
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        legacy_pool.close().await;
+
+        let err = match Store::connect(&path).await {
+            Ok(_) => panic!("衝突應讓 connect 失敗"),
+            Err(e) => e,
+        };
+        let message = err.to_string();
+        assert!(
+            message.contains("42"),
+            "錯誤應含衝突 chat_id，實際：{message}"
+        );
+
+        let inspect = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&path))
+            .await
+            .unwrap();
+        for table in ["inbox_dm_whitelist", "inbox_group_whitelist"] {
+            let exists: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
+            )
+            .bind(table)
+            .fetch_one(&inspect)
+            .await
+            .unwrap();
+            assert_eq!(exists, 1, "衝突時舊表 {table} 應保留");
+        }
+        inspect.close().await;
     }
 
     #[tokio::test]

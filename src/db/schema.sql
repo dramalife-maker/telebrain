@@ -148,14 +148,10 @@ CREATE TABLE IF NOT EXISTS app_settings (
     inbox_user_client_api_hash       TEXT    NOT NULL DEFAULT ''
 );
 
--- Inbox DM 白名單；空表＝不監聽任何私訊。
-CREATE TABLE IF NOT EXISTS inbox_dm_whitelist (
-    chat_id INTEGER PRIMARY KEY
-);
-
--- Inbox 群組白名單；空表＝不監聽任何群組。
-CREATE TABLE IF NOT EXISTS inbox_group_whitelist (
-    chat_id INTEGER PRIMARY KEY
+-- Inbox 白名單；kind 為 dm／group。空＝該 kind 不監聽。
+CREATE TABLE IF NOT EXISTS inbox_whitelist (
+    chat_id INTEGER PRIMARY KEY,
+    kind    TEXT    NOT NULL CHECK (kind IN ('dm', 'group'))
 );
 
 -- 允許互動的 chat；user_ids_json／thread_ids_json 為 JSON 陣列字串。
