@@ -485,19 +485,21 @@
             <label for="f-inbox.processed_retention_days">已處理提早清天天數</label>
             <input id="f-inbox.processed_retention_days" type="number" min="0">
           </div>
-          <div class="row">
-            <label for="f-inbox.dm_whitelist">DM 白名單</label>
-            <input id="f-inbox.dm_whitelist" type="text" placeholder="chat id，逗號分隔">
+          <div class="section-head">
+            <h2>DM 白名單</h2>
+            <button type="button" id="add-dm-whitelist" class="secondary small">新增一列</button>
           </div>
-          <div class="row">
-            <label for="f-inbox.group_whitelist">群組白名單</label>
-            <input id="f-inbox.group_whitelist" type="text" placeholder="chat id，逗號分隔">
+          <div id="dm-whitelist-rows"></div>
+          <div class="section-head">
+            <h2>群組白名單</h2>
+            <button type="button" id="add-group-whitelist" class="secondary small">新增一列</button>
           </div>
+          <div id="group-whitelist-rows"></div>
           <div class="section-head">
             <h2>從最近對話挑選</h2>
             <button type="button" id="inbox-refresh-dialogs" class="secondary small" disabled>重新整理</button>
           </div>
-          <p id="inbox-dialogs-hint" class="hint" style="margin-left:0">需先連線 user client。</p>
+          <p id="inbox-dialogs-hint" class="hint" style="margin-left:0">需先連線 user client。已連線時顯示最近 10 筆，並略過已在白名單者。</p>
           <div id="inbox-recent-dialogs"></div>
         </section>
         <section data-section-panel="brain" data-advanced hidden>
@@ -1622,8 +1624,8 @@ function collect() {
       raw_retention_days: num('f-inbox.raw_retention_days'),
       summary_retention_days: num('f-inbox.summary_retention_days'),
       processed_retention_days: num('f-inbox.processed_retention_days'),
-      dm_whitelist: val('f-inbox.dm_whitelist').split(',').map(s => s.trim()).filter(Boolean).map(Number).filter(n => Number.isFinite(n)),
-      group_whitelist: val('f-inbox.group_whitelist').split(',').map(s => s.trim()).filter(Boolean).map(Number).filter(n => Number.isFinite(n)),
+      dm_whitelist: collectWhitelist('dm'),
+      group_whitelist: collectWhitelist('group'),
       user_client_configured: !!(window.__inboxUserClientConfigured),
       user_client_api_id: optNum('f-uc.api_id'),
       user_client_api_hash: val('f-uc.api_hash').trim(),
@@ -1673,8 +1675,8 @@ function fillForm(config) {
   setVal('f-inbox.raw_retention_days', inbox.raw_retention_days);
   setVal('f-inbox.summary_retention_days', inbox.summary_retention_days);
   setVal('f-inbox.processed_retention_days', inbox.processed_retention_days);
-  setVal('f-inbox.dm_whitelist', (inbox.dm_whitelist || []).join(', '));
-  setVal('f-inbox.group_whitelist', (inbox.group_whitelist || []).join(', '));
+  fillWhitelist('dm', inbox.dm_whitelist || []);
+  fillWhitelist('group', inbox.group_whitelist || []);
   setVal('f-uc.api_id', inbox.user_client_api_id);
   setVal('f-uc.api_hash', inbox.user_client_api_hash || '');
   refreshUserClientStatus();
@@ -1746,10 +1748,69 @@ async function refreshUserClientStatus() {
     const btn = el('inbox-refresh-dialogs');
     if (btn) btn.disabled = !connected;
     const hint = el('inbox-dialogs-hint');
-    if (hint) hint.textContent = connected ? '勾選後會加入對應白名單欄位。' : '需先連線 user client。';
+    if (hint) {
+      hint.textContent = connected
+        ? '顯示最近 10 筆、略過已在白名單者；加入後寫入對應白名單欄位。'
+        : '需先連線 user client。已連線時顯示最近 10 筆，並略過已在白名單者。';
+    }
   } catch (e) {
     elStatus.textContent = '狀態：無法讀取';
   }
+}
+
+function whitelistRowsEl(kind) {
+  return el(kind === 'group' ? 'group-whitelist-rows' : 'dm-whitelist-rows');
+}
+
+function addWhitelistRow(kind, chatId, label) {
+  const row = document.createElement('div');
+  row.className = 'item-row';
+  row.innerHTML =
+    '<div class="item-head"><button type="button" class="secondary small remove-row">刪除</button></div>' +
+    '<div class="row"><label>Chat ID</label><input data-f="chat-id" type="text"></div>' +
+    '<div class="row"><label>名稱</label><input data-f="label" type="text"></div>';
+  row.querySelector('[data-f=chat-id]').value = chatId == null || chatId === '' ? '' : String(chatId);
+  row.querySelector('[data-f=label]').value = label || '';
+  row.querySelector('.remove-row').onclick = () => {
+    row.remove();
+    refreshInboxDialogs();
+  };
+  whitelistRowsEl(kind).appendChild(row);
+}
+
+function collectWhitelist(kind) {
+  const out = [];
+  for (const row of whitelistRowsEl(kind).querySelectorAll('.item-row')) {
+    const idRaw = row.querySelector('[data-f=chat-id]').value.trim();
+    if (!idRaw) continue;
+    const chat_id = Number(idRaw);
+    if (!Number.isFinite(chat_id)) continue;
+    const label = row.querySelector('[data-f=label]').value.trim();
+    const entry = { chat_id };
+    if (label) entry.label = label;
+    out.push(entry);
+  }
+  return out;
+}
+
+function fillWhitelist(kind, entries) {
+  const box = whitelistRowsEl(kind);
+  box.innerHTML = '';
+  if (!entries || !entries.length) {
+    addWhitelistRow(kind, '', '');
+    return;
+  }
+  for (const entry of entries) {
+    const chatId = entry && entry.chat_id != null ? entry.chat_id : entry;
+    const label = entry && typeof entry === 'object' ? (entry.label || '') : '';
+    addWhitelistRow(kind, chatId, label);
+  }
+}
+
+function whitelistIdSet(kind) {
+  return new Set(
+    collectWhitelist(kind).map(e => String(e.chat_id))
+  );
 }
 
 async function refreshInboxDialogs() {
@@ -1765,9 +1826,14 @@ async function refreshInboxDialogs() {
     box.textContent = '未連線，無法挑選。';
     return;
   }
-  const dialogs = res.dialogs || [];
+  const dm = whitelistIdSet('dm');
+  const group = whitelistIdSet('group');
+  const dialogs = (res.dialogs || []).filter(d => {
+    const id = String(d.chat_id);
+    return d.is_group ? !group.has(id) : !dm.has(id);
+  }).slice(0, 10);
   if (!dialogs.length) {
-    box.textContent = '（尚無對話）';
+    box.textContent = '（尚無可加入的對話）';
     return;
   }
   for (const d of dialogs) {
@@ -1775,18 +1841,31 @@ async function refreshInboxDialogs() {
     row.className = 'row';
     const kind = d.is_group ? 'group' : 'dm';
     row.innerHTML = '<label></label><button type="button" class="secondary small" data-chat-id="' + d.chat_id + '" data-kind="' + kind + '">加入 ' + (d.title || d.chat_id) + ' (' + d.chat_id + ')</button>';
-    row.querySelector('button').onclick = () => addWhitelistId(kind, d.chat_id);
+    row.querySelector('button').onclick = () => addWhitelistId(kind, d.chat_id, d.title);
     box.appendChild(row);
   }
 }
 
-function addWhitelistId(kind, chatId) {
-  const field = kind === 'group' ? 'f-inbox.group_whitelist' : 'f-inbox.dm_whitelist';
-  const cur = val(field).split(',').map(s => s.trim()).filter(Boolean);
+function addWhitelistId(kind, chatId, title) {
   const id = String(chatId);
-  if (!cur.includes(id)) cur.push(id);
-  setVal(field, cur.join(', '));
+  if (whitelistIdSet(kind).has(id)) {
+    refreshInboxDialogs();
+    return;
+  }
+  const box = whitelistRowsEl(kind);
+  const emptyRows = [...box.querySelectorAll('.item-row')].filter(r => !r.querySelector('[data-f=chat-id]').value.trim());
+  if (emptyRows.length) {
+    const row = emptyRows[0];
+    row.querySelector('[data-f=chat-id]').value = id;
+    row.querySelector('[data-f=label]').value = title || '';
+  } else {
+    addWhitelistRow(kind, chatId, title || '');
+  }
+  refreshInboxDialogs();
 }
+
+el('add-dm-whitelist') && (el('add-dm-whitelist').onclick = () => addWhitelistRow('dm', '', ''));
+el('add-group-whitelist') && (el('add-group-whitelist').onclick = () => addWhitelistRow('group', '', ''));
 
 el('uc-start') && (el('uc-start').onclick = async () => {
   const body = {

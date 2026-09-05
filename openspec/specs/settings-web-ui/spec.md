@@ -865,7 +865,7 @@ code:
 ---
 ### Requirement: Settings page manages inbox whitelist, digest times, and retention
 
-The settings page SHALL let the operator view and edit DM and group inbox whitelists, digest clock times, and retention day settings. When the user client is connected, the page SHALL allow adding whitelist entries by picking from recent dialogs. Saving SHALL persist through the settings API into SQLite-backed storage.
+The settings page SHALL let the operator view and edit DM and group inbox whitelist entries (chat id and optional display label), digest clock times, and retention day settings. When the user client is connected, the page SHALL allow adding whitelist entries by picking from recent dialogs, prefilling the display label from the dialog title when available. Saving SHALL persist through the settings API into SQLite-backed storage.
 
 #### Scenario: Digest times editable in UI
 
@@ -879,39 +879,30 @@ The settings page SHALL let the operator view and edit DM and group inbox whitel
 - **WHEN** the user client is connected
 - **THEN** the operator can add a whitelist entry from the recent-dialog list
 
+#### Scenario: Whitelist editor shows id and label
+
+- **WHEN** the operator opens the inbox settings section
+- **THEN** DM and group whitelist editors expose chat id and display label fields per entry
+
+#### Scenario: Pick prefills label from dialog title
+
+- **WHEN** the user client is connected
+- **AND** the operator picks a recent dialog that includes a title
+- **THEN** the new whitelist row includes that title as the display label
+
+
 <!-- @trace
-source: user-client-inbox-secretary
+source: inbox-whitelist-labels
 updated: 2026-09-05
 code:
-  - src/settings/page.html
-  - src/inbox/confirm.rs
-  - src/inbox/digest.rs
-  - src/inbox/record.rs
-  - src/telegram_user/mod.rs
   - src/db/schema.sql
   - src/inbox/whitelist.rs
-  - src/inbox/candidates.rs
-  - src/inbox/schedule.rs
-  - src/settings/mod.rs
-  - src/telegram_user/supervision.rs
   - src/db/store.rs
-  - src/main.rs
+  - src/settings/page.html
   - src/config.rs
-  - src/inbox/store.rs
-  - src/mcp/tools.rs
-  - src/telegram_user/auth.rs
+  - src/telegram_user/receive.rs
   - src/settings/tests.rs
-  - src/inbox/gate.rs
-  - src/settings/handlers.rs
-  - src/inbox/mod.rs
   - src/db/settings.rs
-  - src/inbox/capture.rs
-  - src/settings/state.rs
-  - src/inbox/runtime.rs
-  - src/inbox/summary.rs
-  - src/inbox/mention.rs
-  - src/inbox/names.rs
-  - src/lib.rs
 -->
 
 ---

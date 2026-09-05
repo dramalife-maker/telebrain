@@ -149,9 +149,11 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 
 -- Inbox 白名單；kind 為 dm／group。空＝該 kind 不監聽。
+-- label 為顯示用名稱；不參與收訊比對。
 CREATE TABLE IF NOT EXISTS inbox_whitelist (
     chat_id INTEGER PRIMARY KEY,
-    kind    TEXT    NOT NULL CHECK (kind IN ('dm', 'group'))
+    kind    TEXT    NOT NULL CHECK (kind IN ('dm', 'group')),
+    label   TEXT
 );
 
 -- 允許互動的 chat；user_ids_json／thread_ids_json 為 JSON 陣列字串。

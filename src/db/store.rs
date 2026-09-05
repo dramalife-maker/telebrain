@@ -652,6 +652,7 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
         "TEXT NOT NULL DEFAULT ''",
     )
     .await?;
+    ensure_column(pool, "inbox_whitelist", "label", "TEXT").await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     migrate_inbox_whitelist_from_legacy(pool).await?;
     Ok(())
@@ -1499,6 +1500,72 @@ mod tests {
             .unwrap();
             assert_eq!(exists, 1, "應有資料表 {table}");
         }
+        let cols = sqlx::query("PRAGMA table_info(inbox_whitelist)")
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
+        let names: Vec<String> = cols
+            .iter()
+            .map(|row| row.get::<String, _>("name"))
+            .collect();
+        assert!(
+            names.iter().any(|c| c == "label"),
+            "inbox_whitelist 應有 label，實際：{names:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn legacy_inbox_whitelist_rows_gain_nullable_label() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-inbox-wl-label-migrate-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+
+        let legacy_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TABLE inbox_whitelist (
+                chat_id INTEGER PRIMARY KEY,
+                kind TEXT NOT NULL CHECK (kind IN ('dm', 'group'))
+            )",
+        )
+        .execute(&legacy_pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO inbox_whitelist (chat_id, kind) VALUES (111, 'dm')")
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        legacy_pool.close().await;
+
+        let store = Store::connect(&path).await.unwrap();
+        let cols = sqlx::query("PRAGMA table_info(inbox_whitelist)")
+            .fetch_all(store.pool())
+            .await
+            .unwrap();
+        assert!(cols.iter().any(|row| row.get::<String, _>("name") == "label"));
+        let chat_id: i64 = sqlx::query_scalar(
+            "SELECT chat_id FROM inbox_whitelist WHERE chat_id = 111",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(chat_id, 111);
+        let label: Option<String> =
+            sqlx::query_scalar("SELECT label FROM inbox_whitelist WHERE chat_id = 111")
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        assert!(label.is_none());
     }
 
     #[tokio::test]

@@ -317,6 +317,43 @@ impl Default for SchedulerConfig {
     }
 }
 
+/// Inbox 白名單一筆：chat id + 可選顯示名稱（不參與收訊比對）。
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct InboxWhitelistEntry {
+    pub chat_id: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+impl InboxWhitelistEntry {
+    pub fn new(chat_id: i64) -> Self {
+        Self {
+            chat_id,
+            label: None,
+        }
+    }
+
+    pub fn with_label(chat_id: i64, label: impl Into<String>) -> Self {
+        Self {
+            chat_id,
+            label: normalize_whitelist_label(Some(label.into())),
+        }
+    }
+}
+
+/// 空白／純空白 label → `None`（對應 DB NULL）。
+pub fn normalize_whitelist_label(label: Option<String>) -> Option<String> {
+    label.and_then(|s| {
+        let trimmed = s.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    })
+}
+
 /// Inbox 秘書設定：digest 時刻、保留天數、DM／群組白名單、user-client 是否已設定。
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -331,9 +368,9 @@ pub struct InboxConfig {
     #[serde(default = "default_inbox_processed_retention_days")]
     pub processed_retention_days: u32,
     #[serde(default)]
-    pub dm_whitelist: Vec<i64>,
+    pub dm_whitelist: Vec<InboxWhitelistEntry>,
     #[serde(default)]
-    pub group_whitelist: Vec<i64>,
+    pub group_whitelist: Vec<InboxWhitelistEntry>,
     /// 本機是否已有 user-client session（不含 secret 本身）。
     #[serde(default)]
     pub user_client_configured: bool,

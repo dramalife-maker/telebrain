@@ -643,8 +643,14 @@ mod tests {
             user_client_configured: true,
             user_client_api_id: Some(12345),
             user_client_api_hash: "hash".into(),
-            dm_whitelist: dm,
-            group_whitelist: group,
+            dm_whitelist: dm
+                .into_iter()
+                .map(crate::config::InboxWhitelistEntry::new)
+                .collect(),
+            group_whitelist: group
+                .into_iter()
+                .map(crate::config::InboxWhitelistEntry::new)
+                .collect(),
             ..InboxConfig::default()
         }
     }

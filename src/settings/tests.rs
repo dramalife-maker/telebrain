@@ -2395,7 +2395,7 @@ async fn digest_times_editable_in_ui_via_config_api() {
         "raw_retention_days": 30,
         "summary_retention_days": 60,
         "processed_retention_days": 7,
-        "dm_whitelist": [111],
+        "dm_whitelist": [{ "chat_id": 111, "label": "小美" }],
         "group_whitelist": [],
         "user_client_configured": false
     });
@@ -2409,7 +2409,39 @@ async fn digest_times_editable_in_ui_via_config_api() {
     );
     assert_eq!(
         json["config"]["inbox"]["dm_whitelist"],
-        serde_json::json!([111])
+        serde_json::json!([{ "chat_id": 111, "label": "小美" }])
+    );
+}
+
+#[test]
+fn whitelist_editor_shows_id_and_label() {
+    assert!(
+        PAGE_HTML.contains("dm-whitelist-rows"),
+        "DM 白名單應為列編輯容器"
+    );
+    assert!(
+        PAGE_HTML.contains("group-whitelist-rows"),
+        "群組白名單應為列編輯容器"
+    );
+    assert!(
+        PAGE_HTML.contains("function addWhitelistRow"),
+        "Whitelist editor shows id and label"
+    );
+    assert!(
+        PAGE_HTML.contains("data-f=\"chat-id\""),
+        "白名單列應有 chat id 欄"
+    );
+    assert!(
+        PAGE_HTML.contains("collectWhitelist"),
+        "Manual label edit persists via collectWhitelist"
+    );
+}
+
+#[test]
+fn pick_prefills_label_from_dialog_title() {
+    assert!(
+        PAGE_HTML.contains("addWhitelistId(kind, d.chat_id, d.title)"),
+        "Pick prefills label from dialog title"
     );
 }
 
@@ -2423,6 +2455,22 @@ async fn recent_dialog_picker_requires_connected_client() {
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["connected"], false);
     assert_eq!(json["dialogs"], serde_json::json!([]));
+}
+
+#[test]
+fn page_html_最近對話挑選略過白名單且最多十筆() {
+    assert!(
+        PAGE_HTML.contains("whitelistIdSet"),
+        "挑選應依表單白名單過濾"
+    );
+    assert!(
+        PAGE_HTML.contains(".slice(0, 10)"),
+        "挑選應最多顯示 10 筆"
+    );
+    assert!(
+        PAGE_HTML.contains("d.is_group ? !group.has(id) : !dm.has(id)"),
+        "群組／DM 應對應各自白名單過濾"
+    );
 }
 
 #[tokio::test]

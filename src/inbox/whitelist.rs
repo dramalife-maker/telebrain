@@ -14,13 +14,13 @@ pub fn is_whitelisted(config: &InboxConfig, kind: ChatKind, chat_id: i64) -> boo
         ChatKind::Dm => &config.dm_whitelist,
         ChatKind::Group => &config.group_whitelist,
     };
-    list.contains(&chat_id)
+    list.iter().any(|entry| entry.chat_id == chat_id)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::InboxConfig;
+    use crate::config::{InboxConfig, InboxWhitelistEntry};
 
     #[test]
     fn empty_dm_whitelist_listens_to_nothing() {
@@ -32,7 +32,7 @@ mod tests {
     #[test]
     fn whitelisted_dm_is_captured() {
         let config = InboxConfig {
-            dm_whitelist: vec![111],
+            dm_whitelist: vec![InboxWhitelistEntry::new(111)],
             ..InboxConfig::default()
         };
         assert!(is_whitelisted(&config, ChatKind::Dm, 111));
@@ -40,10 +40,27 @@ mod tests {
     }
 
     #[test]
+    fn listen_gating_ignores_label() {
+        let with_label = InboxConfig {
+            dm_whitelist: vec![InboxWhitelistEntry::with_label(111, "小美")],
+            ..InboxConfig::default()
+        };
+        let without_label = InboxConfig {
+            dm_whitelist: vec![InboxWhitelistEntry::new(111)],
+            ..InboxConfig::default()
+        };
+        assert_eq!(
+            is_whitelisted(&with_label, ChatKind::Dm, 111),
+            is_whitelisted(&without_label, ChatKind::Dm, 111)
+        );
+        assert!(is_whitelisted(&with_label, ChatKind::Dm, 111));
+    }
+
+    #[test]
     fn group_whitelist_is_independent_of_dm_whitelist() {
         let config = InboxConfig {
             dm_whitelist: vec![],
-            group_whitelist: vec![222],
+            group_whitelist: vec![InboxWhitelistEntry::new(222)],
             ..InboxConfig::default()
         };
         assert!(!is_whitelisted(&config, ChatKind::Dm, 111));

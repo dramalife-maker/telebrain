@@ -13,7 +13,7 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::config::{
     AgentConfig, AgentProfileName, BrainConfig, ChatAccess, ChatConfig, Config, InboxConfig,
-    McpConfig, Platform, SaveError, SchedulerConfig,
+    InboxWhitelistEntry, McpConfig, Platform, SaveError, SchedulerConfig, normalize_whitelist_label,
 };
 
 /// 讀取設定時得到的三種結果；`Invalid` 的訊息不含 yaml 字樣，可直接顯示給操作者。
@@ -143,14 +143,23 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
     }))
 }
 
-async fn fetch_inbox_whitelist(pool: &SqlitePool, kind: &str) -> sqlx::Result<Vec<i64>> {
+async fn fetch_inbox_whitelist(
+    pool: &SqlitePool,
+    kind: &str,
+) -> sqlx::Result<Vec<InboxWhitelistEntry>> {
     let rows = sqlx::query(
-        "SELECT chat_id FROM inbox_whitelist WHERE kind = ? ORDER BY chat_id",
+        "SELECT chat_id, label FROM inbox_whitelist WHERE kind = ? ORDER BY chat_id",
     )
     .bind(kind)
     .fetch_all(pool)
     .await?;
-    Ok(rows.iter().map(|row| row.get::<i64, _>("chat_id")).collect())
+    Ok(rows
+        .iter()
+        .map(|row| InboxWhitelistEntry {
+            chat_id: row.get("chat_id"),
+            label: normalize_whitelist_label(row.get::<Option<String>, _>("label")),
+        })
+        .collect())
 }
 
 async fn fetch_chat_allowed(pool: &SqlitePool) -> sqlx::Result<HashMap<i64, ChatAccess>> {
@@ -240,8 +249,8 @@ fn assemble(
     settings: AppSettingsRow,
     allowed: HashMap<i64, ChatAccess>,
     agents: HashMap<String, AgentConfig>,
-    dm_whitelist: Vec<i64>,
-    group_whitelist: Vec<i64>,
+    dm_whitelist: Vec<InboxWhitelistEntry>,
+    group_whitelist: Vec<InboxWhitelistEntry>,
 ) -> Config {
     let digest_times: Vec<String> =
         serde_json::from_str(&settings.inbox_digest_times_json).unwrap_or_default();
@@ -452,18 +461,22 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
     sqlx::query("DELETE FROM inbox_whitelist WHERE kind = 'dm'")
         .execute(&mut *tx)
         .await?;
-    for chat_id in &config.inbox.dm_whitelist {
-        sqlx::query("INSERT INTO inbox_whitelist (chat_id, kind) VALUES (?, 'dm')")
-            .bind(chat_id)
+    for entry in &config.inbox.dm_whitelist {
+        let label = normalize_whitelist_label(entry.label.clone());
+        sqlx::query("INSERT INTO inbox_whitelist (chat_id, kind, label) VALUES (?, 'dm', ?)")
+            .bind(entry.chat_id)
+            .bind(label)
             .execute(&mut *tx)
             .await?;
     }
     sqlx::query("DELETE FROM inbox_whitelist WHERE kind = 'group'")
         .execute(&mut *tx)
         .await?;
-    for chat_id in &config.inbox.group_whitelist {
-        sqlx::query("INSERT INTO inbox_whitelist (chat_id, kind) VALUES (?, 'group')")
-            .bind(chat_id)
+    for entry in &config.inbox.group_whitelist {
+        let label = normalize_whitelist_label(entry.label.clone());
+        sqlx::query("INSERT INTO inbox_whitelist (chat_id, kind, label) VALUES (?, 'group', ?)")
+            .bind(entry.chat_id)
+            .bind(label)
             .execute(&mut *tx)
             .await?;
     }
@@ -959,8 +972,9 @@ mod tests {
         let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
         config.mcp.port = free_port();
         config.inbox.digest_times = vec!["09:00".into(), "21:00".into()];
-        config.inbox.dm_whitelist = vec![111];
-        config.inbox.group_whitelist = vec![-100222];
+        config.inbox.dm_whitelist =
+            vec![crate::config::InboxWhitelistEntry::with_label(111, "小美")];
+        config.inbox.group_whitelist = vec![crate::config::InboxWhitelistEntry::new(-100222)];
         config.inbox.raw_retention_days = 14;
         save(store.pool(), &config, None).await.unwrap();
         let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
@@ -970,9 +984,40 @@ mod tests {
             loaded.inbox.digest_times,
             vec!["09:00".to_string(), "21:00".to_string()]
         );
-        assert_eq!(loaded.inbox.dm_whitelist, vec![111]);
-        assert_eq!(loaded.inbox.group_whitelist, vec![-100222]);
+        assert_eq!(
+            loaded.inbox.dm_whitelist,
+            vec![crate::config::InboxWhitelistEntry::with_label(111, "小美")]
+        );
+        assert_eq!(
+            loaded.inbox.group_whitelist,
+            vec![crate::config::InboxWhitelistEntry::new(-100222)]
+        );
         assert_eq!(loaded.inbox.raw_retention_days, 14);
+    }
+
+    #[tokio::test]
+    async fn blank_whitelist_label_is_stored_as_null() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.inbox.dm_whitelist = vec![crate::config::InboxWhitelistEntry {
+            chat_id: 111,
+            label: Some("   ".into()),
+        }];
+        save(store.pool(), &config, None).await.unwrap();
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(loaded.inbox.dm_whitelist.len(), 1);
+        assert_eq!(loaded.inbox.dm_whitelist[0].chat_id, 111);
+        assert!(loaded.inbox.dm_whitelist[0].label.is_none());
+        let db_label: Option<String> = sqlx::query_scalar(
+            "SELECT label FROM inbox_whitelist WHERE chat_id = 111",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        assert!(db_label.is_none());
     }
 
     #[tokio::test]
