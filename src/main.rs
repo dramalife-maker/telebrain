@@ -927,18 +927,25 @@ fn init_tracing(
                 )
                 .init();
             let today = chrono::Local::now().date_naive();
-            match telebrain::logging::purge_old_daily_logs(
-                dir,
-                today,
-                telebrain::logging::DEFAULT_RETAIN_DAYS,
-            ) {
-                Ok(0) => {}
-                Ok(n) => tracing::info!(
-                    deleted = n,
-                    retain_days = telebrain::logging::DEFAULT_RETAIN_DAYS,
-                    "已清除過期每日紀錄"
-                ),
-                Err(err) => tracing::warn!(error = %err, "清除過期每日紀錄失敗"),
+            for prefix in [
+                telebrain::logging::TELEBRAIN_LOG_PREFIX,
+                telebrain::logging::ACP_STDERR_LOG_PREFIX,
+            ] {
+                match telebrain::logging::purge_old_daily_logs(
+                    dir,
+                    prefix,
+                    today,
+                    telebrain::logging::DEFAULT_RETAIN_DAYS,
+                ) {
+                    Ok(0) => {}
+                    Ok(n) => tracing::info!(
+                        deleted = n,
+                        prefix,
+                        retain_days = telebrain::logging::DEFAULT_RETAIN_DAYS,
+                        "已清除過期每日紀錄"
+                    ),
+                    Err(err) => tracing::warn!(error = %err, prefix, "清除過期每日紀錄失敗"),
+                }
             }
             Some(guard)
         }

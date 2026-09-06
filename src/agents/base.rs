@@ -93,6 +93,18 @@ pub enum AgentError {
 
 pub type AgentResult<T> = Result<T, AgentError>;
 
+/// ACP 協定層對「agent CLI 未登入／登入過期」只會回一句籠統的
+/// `dispatch failure`，沒有結構化錯誤碼可分辨成因。這裡先用已知字串比對，
+/// 命中就在原始錯誤前加一句提示；之後從 `acp-stderr.log`（見 `acp_shim`）
+/// 觀察到更多樣本，再擴充關鍵字。
+pub fn login_hint(err_text: &str) -> Option<&'static str> {
+    if err_text.to_lowercase().contains("dispatch failure") {
+        Some("⚠️ 可能是 agent CLI 登入過期，請重新登入後再試。")
+    } else {
+        None
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,6 +127,19 @@ mod tests {
         let s = err.to_string();
         assert!(s.contains("prompt 執行"), "{s}");
         assert!(s.contains("600"), "{s}");
+    }
+
+    #[test]
+    fn login_hint_命中_dispatch_failure不分大小寫() {
+        assert!(login_hint("Internal error: dispatch failure").is_some());
+        assert!(login_hint("DISPATCH FAILURE").is_some());
+        assert!(login_hint("...Dispatch Failure...").is_some());
+    }
+
+    #[test]
+    fn login_hint_無關錯誤回none() {
+        assert!(login_hint("執行逾時（prompt 執行，超過 600 秒無回應）").is_none());
+        assert!(login_hint("connection refused").is_none());
     }
 }
 

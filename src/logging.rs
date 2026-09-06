@@ -3,14 +3,17 @@
 use chrono::NaiveDate;
 use std::path::Path;
 
-/// 啟動時預設只留最近幾天的 `telebrain.log.YYYY-MM-DD`。
+/// 啟動時預設只留最近幾天的每日輪替 log。
 pub const DEFAULT_RETAIN_DAYS: i64 = 7;
 
-const DAILY_LOG_PREFIX: &str = "telebrain.log.";
+/// 主要 tracing 輸出的每日輪替檔名 prefix。
+pub const TELEBRAIN_LOG_PREFIX: &str = "telebrain.log.";
+/// `acp_shim` 落地 ACP agent 子行程 stderr 的每日輪替檔名 prefix。
+pub const ACP_STDERR_LOG_PREFIX: &str = "acp-stderr.log.";
 
-/// 從檔名解析每日 log 的日期；非此命名則回 `None`。
-pub fn daily_log_date(file_name: &str) -> Option<NaiveDate> {
-    let suffix = file_name.strip_prefix(DAILY_LOG_PREFIX)?;
+/// 從檔名解析每日 log 的日期；不是 `prefix` + `YYYY-MM-DD` 則回 `None`。
+pub fn daily_log_date(file_name: &str, prefix: &str) -> Option<NaiveDate> {
+    let suffix = file_name.strip_prefix(prefix)?;
     if suffix.len() != 10 {
         return None;
     }
@@ -18,8 +21,8 @@ pub fn daily_log_date(file_name: &str) -> Option<NaiveDate> {
 }
 
 /// 檔名對應日期相對 `today` 已滿 `retain_days` 天（含）則視為過期。
-pub fn is_expired_daily_log(file_name: &str, today: NaiveDate, retain_days: i64) -> bool {
-    let Some(date) = daily_log_date(file_name) else {
+pub fn is_expired_daily_log(file_name: &str, prefix: &str, today: NaiveDate, retain_days: i64) -> bool {
+    let Some(date) = daily_log_date(file_name, prefix) else {
         return false;
     };
     if retain_days <= 0 {
@@ -28,9 +31,10 @@ pub fn is_expired_daily_log(file_name: &str, today: NaiveDate, retain_days: i64)
     (today - date).num_days() >= retain_days
 }
 
-/// 刪除 `dir` 內過期的每日 log；略過無法解析日期的檔名。回傳刪除筆數。
+/// 刪除 `dir` 內符合 `prefix` 的過期每日 log；略過無法解析日期的檔名。回傳刪除筆數。
 pub fn purge_old_daily_logs(
     dir: &Path,
+    prefix: &str,
     today: NaiveDate,
     retain_days: i64,
 ) -> std::io::Result<usize> {
@@ -44,7 +48,7 @@ pub fn purge_old_daily_logs(
             Ok(s) => s,
             Err(_) => continue,
         };
-        if !is_expired_daily_log(&name, today, retain_days) {
+        if !is_expired_daily_log(&name, prefix, today, retain_days) {
             continue;
         }
         match std::fs::remove_file(entry.path()) {
@@ -68,16 +72,34 @@ mod tests {
     #[test]
     fn daily_log_date_解析標準檔名() {
         assert_eq!(
-            daily_log_date("telebrain.log.2026-09-03"),
+            daily_log_date("telebrain.log.2026-09-03", TELEBRAIN_LOG_PREFIX),
             Some(day(2026, 9, 3))
         );
     }
 
     #[test]
     fn daily_log_date_略過非每日檔() {
-        assert_eq!(daily_log_date("telebrain.log"), None);
-        assert_eq!(daily_log_date("other.log.2026-09-03"), None);
-        assert_eq!(daily_log_date("telebrain.log.2026-9-3"), None);
+        assert_eq!(daily_log_date("telebrain.log", TELEBRAIN_LOG_PREFIX), None);
+        assert_eq!(
+            daily_log_date("other.log.2026-09-03", TELEBRAIN_LOG_PREFIX),
+            None
+        );
+        assert_eq!(
+            daily_log_date("telebrain.log.2026-9-3", TELEBRAIN_LOG_PREFIX),
+            None
+        );
+    }
+
+    #[test]
+    fn daily_log_date_支援_acp_stderr_prefix() {
+        assert_eq!(
+            daily_log_date("acp-stderr.log.2026-09-06", ACP_STDERR_LOG_PREFIX),
+            Some(day(2026, 9, 6))
+        );
+        assert_eq!(
+            daily_log_date("telebrain.log.2026-09-06", ACP_STDERR_LOG_PREFIX),
+            None
+        );
     }
 
     #[test]
@@ -86,21 +108,25 @@ mod tests {
         // Sep 3 往前 6 天 = Aug 28，仍保留；Aug 27 已滿 7 天 → 刪
         assert!(!is_expired_daily_log(
             "telebrain.log.2026-09-03",
+            TELEBRAIN_LOG_PREFIX,
             today,
             7
         ));
         assert!(!is_expired_daily_log(
             "telebrain.log.2026-08-28",
+            TELEBRAIN_LOG_PREFIX,
             today,
             7
         ));
         assert!(is_expired_daily_log(
             "telebrain.log.2026-08-27",
+            TELEBRAIN_LOG_PREFIX,
             today,
             7
         ));
         assert!(is_expired_daily_log(
             "telebrain.log.2026-08-01",
+            TELEBRAIN_LOG_PREFIX,
             today,
             7
         ));
@@ -120,11 +146,30 @@ mod tests {
         std::fs::write(&drop, b"drop").unwrap();
         std::fs::write(&other, b"other").unwrap();
 
-        let n = purge_old_daily_logs(&dir, day(2026, 9, 3), 7).unwrap();
+        let n = purge_old_daily_logs(&dir, TELEBRAIN_LOG_PREFIX, day(2026, 9, 3), 7).unwrap();
         assert_eq!(n, 1);
         assert!(keep.exists());
         assert!(!drop.exists());
         assert!(other.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn purge_只清同一個_prefix_不動另一種log() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-log-purge-prefix-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old_acp = dir.join("acp-stderr.log.2026-08-20");
+        let old_main = dir.join("telebrain.log.2026-08-20");
+        std::fs::write(&old_acp, b"drop").unwrap();
+        std::fs::write(&old_main, b"keep").unwrap();
+
+        let n = purge_old_daily_logs(&dir, ACP_STDERR_LOG_PREFIX, day(2026, 9, 3), 7).unwrap();
+        assert_eq!(n, 1);
+        assert!(!old_acp.exists());
+        assert!(old_main.exists(), "不應動到 telebrain.log prefix 的檔案");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

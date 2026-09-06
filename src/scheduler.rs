@@ -353,9 +353,17 @@ impl Scheduler {
 
     async fn report_failure(&self, row: &ScheduleRow, err: &anyhow::Error) {
         tracing::error!(id = row.id, ?err, "排程執行失敗");
+        let err_text = format!("{err:?}");
+        let hint = crate::agents::base::login_hint(&err_text)
+            .map(|h| format!("{h}\n"))
+            .unwrap_or_default();
         self.report(
             row,
-            &format!("排程 #{}（{}）觸發失敗：{err:?}", row.id, label(row)),
+            &format!(
+                "排程 #{}（{}）觸發失敗：\n{hint}{err_text}",
+                row.id,
+                label(row)
+            ),
         )
         .await;
     }

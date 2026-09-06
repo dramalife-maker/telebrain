@@ -260,8 +260,12 @@ impl Brain {
             }
             Err(err) => {
                 tracing::error!(chat_id, ?thread_id, ?err, "session 這一輪出錯");
+                let err_text = err.to_string();
+                let hint = crate::agents::base::login_hint(&err_text)
+                    .map(|h| format!("{h}\n"))
+                    .unwrap_or_default();
                 ResolvedReply {
-                    text: format!("大腦出錯：{err}"),
+                    text: format!("大腦出錯：\n{hint}{err_text}"),
                     format: MessageFormat::Plain,
                     files: Vec::new(),
                 }
