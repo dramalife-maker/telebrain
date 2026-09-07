@@ -1084,6 +1084,7 @@ async fn 首次存檔產生的_mcp_token_可通過_bearer_驗證() {
         -100,
         None,
         None,
+        dir,
     );
     let mcp = build_router(tools, relay, &token);
     let ok = mcp

@@ -4,11 +4,13 @@
 
 pub mod capture;
 pub mod candidates;
+pub mod classifier;
 pub mod confirm;
 pub mod digest;
 pub mod gate;
 pub mod mention;
 pub mod names;
+pub mod pipeline;
 pub mod record;
 pub mod runtime;
 pub mod schedule;

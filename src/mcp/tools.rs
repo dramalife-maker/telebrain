@@ -32,7 +32,7 @@ pub const MCP_SERVER_NAME: &str = "telebrain";
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 27] = [
+pub const TOOL_NAMES: [&str; 28] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_complete",
@@ -60,6 +60,7 @@ pub const TOOL_NAMES: [&str; 27] = [
     "datetime_add",
     "inbox_schedule_get",
     "inbox_schedule_set",
+    "inbox_summary_get",
 ];
 
 pub fn qualified_name(tool: &str) -> String {
@@ -335,6 +336,16 @@ pub struct InboxScheduleSetRequest {
     pub times: Vec<String>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct InboxSummaryGetRequest {
+    pub chat_id: i64,
+    /// DM／forum General 傳 `null` 或省略；forum topic 傳該 thread 的 id 字串。
+    #[serde(default)]
+    pub thread_id: Option<String>,
+    /// `{YYYYMMDD}-{HHmm}-{HHmm}`，與 digest 產出的 period_id 一致。
+    pub period_id: String,
+}
+
 #[derive(Clone)]
 pub struct Tools {
     store: Arc<UserDataStore>,
@@ -347,11 +358,14 @@ pub struct Tools {
     home_thread_id: Option<i64>,
     /// 強制立即執行排程；測試可為 None。
     scheduler: Option<Arc<Scheduler>>,
+    /// `inbox_summary_get` 據此組出 `.brain/inbox` 根目錄。
+    data_dir: std::path::PathBuf,
     tool_router: ToolRouter<Self>,
 }
 
 #[tool_router]
 impl Tools {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         store: Arc<UserDataStore>,
         agents: Vec<String>,
@@ -361,6 +375,7 @@ impl Tools {
         group_id: i64,
         home_thread_id: Option<i64>,
         scheduler: Option<Arc<Scheduler>>,
+        data_dir: std::path::PathBuf,
     ) -> Self {
         Self {
             store,
@@ -371,6 +386,7 @@ impl Tools {
             group_id,
             home_thread_id,
             scheduler,
+            data_dir,
             tool_router: Self::tool_router(),
         }
     }
@@ -1271,6 +1287,25 @@ impl Tools {
         }
     }
 
+    #[tool(
+        description = "讀取指定 chat／thread／period 的 inbox digest summary（Markdown 正文）。找不到會清楚說明。不會自動加進目前對話。"
+    )]
+    async fn inbox_summary_get(
+        &self,
+        Parameters(req): Parameters<InboxSummaryGetRequest>,
+    ) -> String {
+        let inbox_root = crate::inbox::runtime::inbox_root(&self.data_dir);
+        match crate::inbox::summary::read_summary(
+            inbox_root,
+            req.chat_id,
+            req.thread_id.as_deref(),
+            &req.period_id,
+        ) {
+            Ok(body) => body,
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
     // ------------------------------------------------------------------
 
     async fn set_todo(&self, todo_id: i64, status: &str, label: &str) -> String {
@@ -1434,6 +1469,7 @@ mod tests {
             -100,
             None,
             None,
+            dir,
         )
     }
 
@@ -1566,6 +1602,7 @@ mod tests {
             -100,
             None,
             Some(scheduler),
+            dir.clone(),
         );
         let reply = t
             .schedule_execute(Parameters(ScheduleIdRequest { schedule_id: sid }))
@@ -1870,6 +1907,7 @@ mod tests {
             -100,
             None,
             None,
+            dir.to_path_buf(),
         );
         (t, file)
     }
@@ -2341,6 +2379,54 @@ mod tests {
             panic!("expected loaded");
         };
         assert_eq!(loaded.inbox.digest_times, vec!["11:00".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn mcp_get_returns_existing_summary_text() {
+        let t = tools().await;
+        let inbox_root = crate::inbox::runtime::inbox_root(&t.data_dir);
+        crate::inbox::summary::write_summary(
+            &inbox_root,
+            &crate::inbox::summary::SummaryInput {
+                chat_id: 111,
+                chat_title: "客戶群".into(),
+                thread_id: None,
+                thread_title: "—".into(),
+                period_start: "2026-09-05T12:30:00+08:00".into(),
+                period_end: "2026-09-05T20:00:00+08:00".into(),
+                timezone: "Asia/Taipei".into(),
+                generated_at: "2026-09-05T20:00:01+08:00".into(),
+                period_id: "20260905-1230-2000".into(),
+                overview: "此時段共 1 則訊息。".into(),
+                pending_lines: vec![],
+                other_lines: vec![],
+            },
+        )
+        .unwrap();
+
+        let reply = t
+            .inbox_summary_get(Parameters(InboxSummaryGetRequest {
+                chat_id: 111,
+                thread_id: None,
+                period_id: "20260905-1230-2000".into(),
+            }))
+            .await;
+        assert!(reply.contains("# Inbox summary"), "{reply}");
+        assert!(reply.contains("客戶群"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn mcp_get_reports_missing_summary() {
+        let t = tools().await;
+        let reply = t
+            .inbox_summary_get(Parameters(InboxSummaryGetRequest {
+                chat_id: 999,
+                thread_id: None,
+                period_id: "20260905-1230-2000".into(),
+            }))
+            .await;
+        assert!(reply.contains("錯誤"), "{reply}");
+        assert!(reply.contains("找不到"), "{reply}");
     }
 
     #[tokio::test]

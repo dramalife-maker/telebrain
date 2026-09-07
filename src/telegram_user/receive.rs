@@ -296,6 +296,17 @@ impl ReceiveHub {
         guard.dialogs.iter().map(DialogSnapshot::to_json).collect()
     }
 
+    /// 目前快照裡 `chat_id` 對應的標題；沒有快照或標題是空的回 `None`。
+    pub fn dialog_title(&self, chat_id: i64) -> Option<String> {
+        let guard = self.inner.lock().unwrap();
+        guard
+            .dialogs
+            .iter()
+            .find(|d| d.chat_id == chat_id)
+            .and_then(|d| d.title.clone())
+            .filter(|t| !t.trim().is_empty())
+    }
+
     pub fn set_receive_active(&self, active: bool) {
         self.inner.lock().unwrap().receive_active = active;
     }

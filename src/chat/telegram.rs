@@ -6,7 +6,7 @@
 //! `/close`：超群 `closeForumTopic`；私聊 `deleteForumTopic`（Bot API 不支援私聊 close）。
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use async_trait::async_trait;
 use futures::stream::BoxStream;
@@ -266,6 +266,69 @@ struct PendingAsk {
     tx: oneshot::Sender<String>,
 }
 
+/// Inbox 確認清單 inline 按鈕的動作：`inbox:add:<chat_id>:<thread_key>:<message_id>`
+/// 或 `inbox:dismiss:...`（`thread_key` 為 `_` 代表 DM／forum General）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InboxCallbackAction {
+    Add,
+    Dismiss,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InboxCallback {
+    pub chat_id: i64,
+    pub thread_id: Option<String>,
+    pub message_id: i64,
+    pub action: InboxCallbackAction,
+}
+
+/// 解析 inbox 確認按鈕的 `callback_data`；非 `inbox:` 前綴回 `None`（交給 `ask` oneshot 處理）。
+pub fn parse_inbox_callback_data(data: &str) -> Option<InboxCallback> {
+    let mut parts = data.splitn(5, ':');
+    if parts.next()? != "inbox" {
+        return None;
+    }
+    let action = match parts.next()? {
+        "add" => InboxCallbackAction::Add,
+        "dismiss" => InboxCallbackAction::Dismiss,
+        _ => return None,
+    };
+    let chat_id: i64 = parts.next()?.parse().ok()?;
+    let thread_key = parts.next()?;
+    let thread_id = if thread_key == "_" {
+        None
+    } else {
+        Some(thread_key.to_string())
+    };
+    let message_id: i64 = parts.next()?.parse().ok()?;
+    Some(InboxCallback {
+        chat_id,
+        thread_id,
+        message_id,
+        action,
+    })
+}
+
+/// 一則 callback 該走 inbox handler 還是 `ask` oneshot；純函式，不碰 `pending`／網路。
+enum CallbackRoute {
+    Inbox(InboxCallback),
+    Ask { ask_id: String, choice_id: String },
+    Unrecognized,
+}
+
+fn route_callback_data(data: &str) -> CallbackRoute {
+    if let Some(cb) = parse_inbox_callback_data(data) {
+        return CallbackRoute::Inbox(cb);
+    }
+    match data.split_once(':') {
+        Some((a, b)) => CallbackRoute::Ask {
+            ask_id: a.to_string(),
+            choice_id: b.to_string(),
+        },
+        None => CallbackRoute::Unrecognized,
+    }
+}
+
 pub struct TelegramAdapter {
     bot: Bot,
     allowed_users_by_chat: HashMap<i64, HashSet<i64>>,
@@ -274,6 +337,8 @@ pub struct TelegramAdapter {
     inbox_tx: mpsc::UnboundedSender<IncomingMessage>,
     inbox_rx: Mutex<Option<mpsc::UnboundedReceiver<IncomingMessage>>>,
     pending: Mutex<HashMap<String, PendingAsk>>,
+    /// 設定後接手 `inbox:` 前綴的 callback；未設定時該類 callback 直接丟棄（仍不動 `pending`）。
+    inbox_handler: OnceLock<Arc<dyn Fn(InboxCallback) + Send + Sync>>,
 }
 
 impl TelegramAdapter {
@@ -297,7 +362,13 @@ impl TelegramAdapter {
             inbox_tx,
             inbox_rx: Mutex::new(Some(inbox_rx)),
             pending: Mutex::new(HashMap::new()),
+            inbox_handler: OnceLock::new(),
         })
+    }
+
+    /// 只能設定一次（開機時）；重複呼叫忽略後來的。
+    pub fn set_inbox_handler(&self, handler: Arc<dyn Fn(InboxCallback) + Send + Sync>) {
+        let _ = self.inbox_handler.set(handler);
     }
 
     async fn handle_message(self: &Arc<Self>, msg: Message) {
@@ -360,14 +431,59 @@ impl TelegramAdapter {
             return;
         };
         let _ = self.bot.answer_callback_query(query.id.clone()).await;
-        let (ask_id, choice_id) = match data.split_once(':') {
-            Some((a, b)) => (a.to_string(), b.to_string()),
-            None => return,
-        };
-        let mut pending = self.pending.lock().await;
-        if let Some(entry) = pending.remove(&ask_id) {
-            let _ = entry.tx.send(choice_id);
+
+        match route_callback_data(data) {
+            CallbackRoute::Inbox(cb) => {
+                // 專用 handler；絕不動 `pending`（那是 `ask` oneshot 的地盤）。
+                if let Some(handler) = self.inbox_handler.get() {
+                    handler(cb);
+                }
+            }
+            CallbackRoute::Ask { ask_id, choice_id } => {
+                let mut pending = self.pending.lock().await;
+                if let Some(entry) = pending.remove(&ask_id) {
+                    let _ = entry.tx.send(choice_id);
+                }
+            }
+            CallbackRoute::Unrecognized => {}
         }
+    }
+
+    /// Fire-and-forget 送出 inbox 確認清單：訊息文字 + 每候選一組「進 todo」「略過」
+    /// inline 按鈕，`callback_data` 走 `inbox:add|dismiss:<chat_id>:<thread_key>:<message_id>`。
+    /// 不註冊到 `pending`——按鈕可以放很久沒人按，不是 `ask` 的逾時語意。
+    pub async fn send_confirm_list(
+        &self,
+        conversation_id: &str,
+        thread_id: Option<&str>,
+        list: &crate::inbox::pipeline::ConfirmList,
+    ) -> Result<(), ChatError> {
+        let mut body = list.header.clone();
+        for entry in &list.entries {
+            body.push('\n');
+            body.push('\n');
+            body.push_str(&entry.text);
+        }
+        let keyboard = InlineKeyboardMarkup::new(list.entries.iter().map(|e| {
+            let thread_key = e.thread_id.as_deref().unwrap_or("_");
+            vec![
+                InlineKeyboardButton::callback(
+                    "進 todo",
+                    format!("inbox:add:{}:{thread_key}:{}", e.chat_id, e.message_id),
+                ),
+                InlineKeyboardButton::callback(
+                    "略過",
+                    format!("inbox:dismiss:{}:{thread_key}:{}", e.chat_id, e.message_id),
+                ),
+            ]
+        }));
+        let recipient = recipient_of(conversation_id)?;
+        let mut req = self.bot.send_message(recipient, body).reply_markup(keyboard);
+        if let Some(tid) = api_message_thread_id(thread_id) {
+            req = req.message_thread_id(ThreadId(MessageId(tid)));
+        }
+        req.await.map_err(|e| ChatError::Other(e.into()))?;
+        Ok(())
     }
 }
 
@@ -672,6 +788,123 @@ pub async fn run_dispatcher(adapter: Arc<TelegramAdapter>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod inbox_callback_routing_tests {
+        use super::*;
+
+        #[test]
+        fn add_callback_data_parses_chat_thread_and_message() {
+            let cb = parse_inbox_callback_data("inbox:add:-100123:42:9001").unwrap();
+            assert_eq!(cb.action, InboxCallbackAction::Add);
+            assert_eq!(cb.chat_id, -100123);
+            assert_eq!(cb.thread_id.as_deref(), Some("42"));
+            assert_eq!(cb.message_id, 9001);
+        }
+
+        #[test]
+        fn dismiss_callback_data_uses_underscore_for_dm_or_general() {
+            let cb = parse_inbox_callback_data("inbox:dismiss:111:_:1").unwrap();
+            assert_eq!(cb.action, InboxCallbackAction::Dismiss);
+            assert_eq!(cb.chat_id, 111);
+            assert!(cb.thread_id.is_none());
+        }
+
+        #[test]
+        fn non_inbox_prefixed_data_is_not_parsed_as_inbox_callback() {
+            assert!(parse_inbox_callback_data("abc123:choice1").is_none());
+        }
+
+        #[test]
+        fn ask_and_inbox_callbacks_do_not_cross_consume() {
+            // `ask()` 產生的 callback_data 是 `{ask_id}:{choice_id}`；ask_id 是 12 hex
+            // 字元，不可能撞上固定字面值 "inbox"，但這裡直接驗證路由分流，證明兩者
+            // 走不同分支、互不干擾。
+            match route_callback_data("inbox:add:111:_:1") {
+                CallbackRoute::Inbox(_) => {}
+                _ => panic!("inbox: 前綴應該走 Inbox 分支，不是 Ask"),
+            }
+            match route_callback_data("a1b2c3d4e5f6:yes") {
+                CallbackRoute::Ask { ask_id, choice_id } => {
+                    assert_eq!(ask_id, "a1b2c3d4e5f6");
+                    assert_eq!(choice_id, "yes");
+                }
+                _ => panic!("非 inbox: 前綴應該走 Ask 分支"),
+            }
+        }
+
+        #[test]
+        fn add_callback_writes_mytodo_without_touching_ask_session() {
+            let dir = std::env::temp_dir().join(format!(
+                "tb-telegram-inbox-add-{}",
+                uuid::Uuid::new_v4()
+            ));
+            let rec = crate::inbox::InboxRecord {
+                message_id: 9001,
+                chat_id: -100123,
+                thread_id: Some("42".into()),
+                direction: crate::inbox::Direction::In,
+                from: Some("小美".into()),
+                date: "2026-09-05T12:00:00+08:00".into(),
+                chat_title: Some("客戶群".into()),
+                thread_title: Some("權限".into()),
+                text: Some("請改權限".into()),
+                media: None,
+                reply_to: None,
+                status: None,
+            };
+            let inbox_root = dir.clone();
+            crate::inbox::store::append_record(&inbox_root, &rec).unwrap();
+
+            let cb = parse_inbox_callback_data("inbox:add:-100123:42:9001").unwrap();
+            assert_eq!(cb.action, InboxCallbackAction::Add);
+
+            let mut mytodo_calls = 0usize;
+            let outcome = crate::inbox::confirm::confirm_add(
+                &inbox_root,
+                &rec,
+                "客戶群",
+                "權限",
+                |_content| {
+                    mytodo_calls += 1;
+                    Ok(())
+                },
+            )
+            .unwrap();
+            assert_eq!(outcome, crate::inbox::confirm::MarkOutcome::Updated);
+            assert_eq!(mytodo_calls, 1, "add callback 應該寫一次本地 mytodo");
+            // Ask 的 pending map 完全沒被牽扯進來：這條路徑從頭到尾沒有 ask_id／oneshot。
+        }
+
+        #[test]
+        fn dismiss_callback_marks_dismissed_without_creating_todo() {
+            let dir = std::env::temp_dir().join(format!(
+                "tb-telegram-inbox-dismiss-{}",
+                uuid::Uuid::new_v4()
+            ));
+            let rec = crate::inbox::InboxRecord {
+                message_id: 9002,
+                chat_id: 111,
+                thread_id: None,
+                direction: crate::inbox::Direction::In,
+                from: Some("小美".into()),
+                date: "2026-09-05T12:00:00+08:00".into(),
+                chat_title: Some("客戶群".into()),
+                thread_title: None,
+                text: Some("哈哈".into()),
+                media: None,
+                reply_to: None,
+                status: None,
+            };
+            crate::inbox::store::append_record(&dir, &rec).unwrap();
+
+            let cb = parse_inbox_callback_data("inbox:dismiss:111:_:9002").unwrap();
+            assert_eq!(cb.action, InboxCallbackAction::Dismiss);
+
+            let outcome =
+                crate::inbox::confirm::confirm_dismiss(&dir, 111, None, 9002).unwrap();
+            assert_eq!(outcome, crate::inbox::confirm::MarkOutcome::Updated);
+        }
+    }
 
     mod is_mentioned_tests {
         use super::*;

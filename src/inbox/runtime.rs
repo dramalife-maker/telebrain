@@ -10,10 +10,14 @@ use crate::config::{InboxConfig, SchedulerConfig};
 use crate::db::store::Store;
 use crate::inbox::digest::{DigestOutcome, run_digest};
 use crate::inbox::gate::{inbox_active, session_file_path};
-use crate::inbox::schedule::due_digest_window;
+use crate::inbox::names::{NameCache, ReceiveHubTitleResolver};
+use crate::inbox::pipeline::{ConfirmList, DigestPipelineDeps, run_digest_pipeline};
+use crate::inbox::schedule::{DigestWindow, due_digest_window};
 use crate::inbox::store::prune_jsonl_file;
 use crate::inbox::summary::prune_summaries;
+use crate::inbox::classifier::AcpRequestClassifier;
 use crate::schedules::{SQLITE_FORMAT, parse_sqlite};
+use crate::telegram_user::ReceiveHub;
 
 /// `<data_dir>/.brain/inbox`：JSONL、summary、last_digest 狀態。
 pub fn inbox_root(data_dir: impl AsRef<Path>) -> PathBuf {
@@ -132,7 +136,7 @@ pub fn tick_inbox(
     scheduler: &SchedulerConfig,
     data_dir: impl AsRef<Path>,
     now: DateTime<Utc>,
-    mut on_digest: impl FnMut(),
+    mut on_digest: impl FnMut(&DigestWindow) -> DigestOutcome,
 ) -> DigestOutcome {
     let data_dir = data_dir.as_ref();
     let session = session_file_path(data_dir);
@@ -144,7 +148,7 @@ pub fn tick_inbox(
     if let Ok(Some(window)) =
         due_digest_window(now, &scheduler.timezone, &inbox_cfg.digest_times, last)
     {
-        let outcome = run_digest(inbox_cfg, &session, &mut on_digest);
+        let outcome = run_digest(inbox_cfg, &session, || on_digest(&window));
         if outcome == DigestOutcome::Ran {
             let _ = save_last_digest_end(data_dir, window.period_end);
         }
@@ -177,27 +181,65 @@ fn run_retention(inbox_cfg: &InboxConfig, data_dir: &Path, now: DateTime<Utc>) {
     let _ = prune_summaries(root, summary_cut);
 }
 
-/// 每 `poll` 秒讀設定並 tick（供 `App::run` 掛載）。
+/// `run_forever` 執行 digest 本體所需的生產依賴；由 `main.rs` 在啟動時組出。
+pub struct DigestRuntimeDeps {
+    pub receive_hub: Arc<ReceiveHub>,
+    /// 分類用 agent 名稱（DB `agents` 表既有列）。每次判定都開全新 ephemeral
+    /// session（見 `AcpRequestClassifier`），不共用 `SessionRegistry` 的日常 session，
+    /// 即使沿用同一個 agent 設定。
+    pub classifier_agent_name: String,
+    pub classifier_cwd: String,
+    /// 有候選時送出確認清單；失敗只記 log，不中止 digest 迴圈。
+    pub send_confirm: Arc<dyn Fn(&ConfirmList) -> Result<(), String> + Send + Sync>,
+    /// 分析失敗時通知主場。
+    pub notify_failure: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
+}
+
+/// 每 `poll` 秒讀設定並 tick（供 `App::run` 掛載）。到期時執行完整 digest 管線
+/// （讀視窗→補名→分析→summary→確認），不再只是打一行 log。
 pub async fn run_forever(
     store: Arc<Store>,
     data_dir: PathBuf,
     poll: Duration,
+    deps: DigestRuntimeDeps,
 ) {
     if let Err(err) = migrate_legacy_inbox_if_needed(&data_dir) {
         tracing::error!(error = %err, "inbox 舊目錄遷移失敗，改用新根繼續");
     }
+    let mut name_cache = NameCache::default();
     loop {
         match crate::db::settings::load(store.pool()).await {
             Ok(crate::db::settings::LoadOutcome::Loaded(cfg)) => {
-                let _ = tick_inbox(
-                    &cfg.inbox,
-                    &cfg.scheduler,
-                    &data_dir,
-                    Utc::now(),
-                    || {
-                        tracing::info!("inbox digest 到期（管線 body 由後續接線填實）");
-                    },
+                let inbox_root_path = inbox_root(&data_dir);
+                let mut classifier = AcpRequestClassifier::new(
+                    store.pool().clone(),
+                    deps.classifier_agent_name.clone(),
+                    deps.classifier_cwd.clone(),
                 );
+                let mut resolver = ReceiveHubTitleResolver::new(deps.receive_hub.clone());
+                let scheduler_cfg = cfg.scheduler.clone();
+                let _ = tick_inbox(&cfg.inbox, &scheduler_cfg, &data_dir, Utc::now(), |window| {
+                    run_digest_pipeline(
+                        &inbox_root_path,
+                        window,
+                        &scheduler_cfg,
+                        DigestPipelineDeps {
+                            classifier: &mut classifier,
+                            resolver: &mut resolver,
+                            name_cache: &mut name_cache,
+                            notify_failure: &mut |msg| {
+                                if let Err(err) = (deps.notify_failure)(msg) {
+                                    tracing::error!(error = %err, "inbox digest 失敗通知送不出去");
+                                }
+                            },
+                            send_confirm: &mut |list: &ConfirmList| {
+                                if let Err(err) = (deps.send_confirm)(list) {
+                                    tracing::error!(error = %err, "inbox 確認清單送不出去");
+                                }
+                            },
+                        },
+                    )
+                });
             }
             _ => {
                 // 無設定列：不跑 inbox。
@@ -306,7 +348,10 @@ mod tests {
             &SchedulerConfig::default(),
             &dir,
             Utc::now(),
-            || ran = true,
+            |_window| {
+                ran = true;
+                DigestOutcome::Ran
+            },
         );
         assert_eq!(outcome, DigestOutcome::SkippedInactive);
         assert!(!ran);
@@ -334,7 +379,10 @@ mod tests {
             .unwrap()
             .with_timezone(&Utc);
         let mut ran = false;
-        let outcome = tick_inbox(&cfg, &sched, &dir, now, || ran = true);
+        let outcome = tick_inbox(&cfg, &sched, &dir, now, |_window| {
+            ran = true;
+            DigestOutcome::Ran
+        });
         assert_eq!(outcome, DigestOutcome::Ran);
         assert!(ran);
         assert!(load_last_digest_end(&dir).is_some());
@@ -344,9 +392,45 @@ mod tests {
         );
         // 同一 slot 再 tick 不重複跑。
         ran = false;
-        let again = tick_inbox(&cfg, &sched, &dir, now, || ran = true);
+        let again = tick_inbox(&cfg, &sched, &dir, now, |_window| {
+            ran = true;
+            DigestOutcome::Ran
+        });
         assert!(!ran);
         assert_eq!(again, DigestOutcome::SkippedInactive);
+    }
+
+    #[test]
+    fn analysis_failed_does_not_advance_last_digest_end() {
+        let dir = std::env::temp_dir().join(format!("tb-irt3-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = session_file_path(&dir);
+        crate::inbox::gate::write_session_file_for_tests(&session);
+        let cfg = InboxConfig {
+            user_client_configured: true,
+            digest_times: vec!["12:30".into(), "20:00".into()],
+            ..InboxConfig::default()
+        };
+        let sched = SchedulerConfig {
+            timezone: "Asia/Taipei".into(),
+            ..SchedulerConfig::default()
+        };
+        let now = chrono_tz::Asia::Taipei
+            .with_ymd_and_hms(2026, 9, 5, 12, 30, 0)
+            .single()
+            .unwrap()
+            .with_timezone(&Utc);
+        let outcome = tick_inbox(&cfg, &sched, &dir, now, |_window| DigestOutcome::AnalysisFailed);
+        assert_eq!(outcome, DigestOutcome::AnalysisFailed);
+        assert!(
+            load_last_digest_end(&dir).is_none(),
+            "AnalysisFailed 不應推進 last_digest_end"
+        );
+
+        // 同一視窗仍應在下次 tick 重試（last_digest_end 未推進）。
+        let retry = tick_inbox(&cfg, &sched, &dir, now, |_window| DigestOutcome::Ran);
+        assert_eq!(retry, DigestOutcome::Ran);
+        assert!(load_last_digest_end(&dir).is_some());
     }
 
     #[test]

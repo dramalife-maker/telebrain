@@ -18,17 +18,17 @@ pub enum DigestOutcome {
     AnalysisFailed,
 }
 
-/// 觸發一次 digest。無有效 session 時回傳 [`DigestOutcome::SkippedInactive`]。
+/// 觸發一次 digest。無有效 session 時回傳 [`DigestOutcome::SkippedInactive`]；
+/// 否則原樣回傳 `body` 的結果（`Ran`／`AnalysisFailed`）。
 pub fn run_digest(
     config: &InboxConfig,
     session_file: impl AsRef<Path>,
-    mut body: impl FnMut(),
+    mut body: impl FnMut() -> DigestOutcome,
 ) -> DigestOutcome {
     if !inbox_active(config, session_file) {
         return DigestOutcome::SkippedInactive;
     }
-    body();
-    DigestOutcome::Ran
+    body()
 }
 
 /// 對時段列做候選分析；模型失敗時通知主場且不呼叫 `on_candidate`。
@@ -67,6 +67,7 @@ mod tests {
         let calls = AtomicUsize::new(0);
         let outcome = run_digest(&config, "nope", || {
             calls.fetch_add(1, Ordering::SeqCst);
+            DigestOutcome::Ran
         });
         assert_eq!(outcome, DigestOutcome::SkippedInactive);
         assert_eq!(calls.load(Ordering::SeqCst), 0);
@@ -88,9 +89,27 @@ mod tests {
         let calls = AtomicUsize::new(0);
         let outcome = run_digest(&config, &path, || {
             calls.fetch_add(1, Ordering::SeqCst);
+            DigestOutcome::Ran
         });
         assert_eq!(outcome, DigestOutcome::Ran);
         assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn active_session_propagates_analysis_failed_from_body() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-digest-fail-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = session_file_path(&dir);
+        crate::inbox::gate::write_session_file_for_tests(&path);
+        let config = InboxConfig {
+            user_client_configured: true,
+            ..InboxConfig::default()
+        };
+        let outcome = run_digest(&config, &path, || DigestOutcome::AnalysisFailed);
+        assert_eq!(outcome, DigestOutcome::AnalysisFailed);
     }
 
     struct FailingClassifier;

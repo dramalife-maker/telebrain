@@ -118,6 +118,31 @@ fn usable(title: Option<&str>) -> Option<&str> {
     title.map(str::trim).filter(|s| !s.is_empty())
 }
 
+/// 生產用 `TitleResolver`：chat 標題查 `ReceiveHub` 目前的收訊快照
+/// （`telegram_user::receive::DialogSnapshot`）。Forum topic 標題目前沒有
+/// 對應的快照來源，一律回 `Err`（呼叫端 fallback 用 id 字串）。
+pub struct ReceiveHubTitleResolver {
+    hub: std::sync::Arc<crate::telegram_user::ReceiveHub>,
+}
+
+impl ReceiveHubTitleResolver {
+    pub fn new(hub: std::sync::Arc<crate::telegram_user::ReceiveHub>) -> Self {
+        Self { hub }
+    }
+}
+
+impl TitleResolver for ReceiveHubTitleResolver {
+    fn resolve_chat_title(&mut self, chat_id: i64) -> Result<String, String> {
+        self.hub
+            .dialog_title(chat_id)
+            .ok_or_else(|| format!("沒有 chat {chat_id} 的收訊快照"))
+    }
+
+    fn resolve_thread_title(&mut self, _chat_id: i64, thread_id: &str) -> Result<String, String> {
+        Err(format!("topic 標題目前沒有可查的來源：{thread_id}"))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -189,6 +214,20 @@ mod tests {
             Some("客戶群")
         );
         assert_eq!(cache.chats.get(&-100123).map(String::as_str), Some("客戶群"));
+    }
+
+    #[test]
+    fn receive_hub_resolver_uses_dialog_snapshot_title() {
+        let hub = std::sync::Arc::new(crate::telegram_user::ReceiveHub::new());
+        hub.set_dialogs(vec![crate::telegram_user::DialogSnapshot {
+            chat_id: -100123,
+            title: Some("客戶群".into()),
+            is_group: true,
+        }]);
+        let mut resolver = ReceiveHubTitleResolver::new(hub);
+        assert_eq!(resolver.resolve_chat_title(-100123).unwrap(), "客戶群");
+        assert!(resolver.resolve_chat_title(999).is_err());
+        assert!(resolver.resolve_thread_title(-100123, "42").is_err());
     }
 
     #[test]

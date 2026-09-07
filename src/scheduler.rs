@@ -885,6 +885,7 @@ mod tests {
             -100,
             None,
             None,
+            std::env::temp_dir(),
         );
         let router = build_router(tools, relay, "test-token");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

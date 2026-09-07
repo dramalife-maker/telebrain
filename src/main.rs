@@ -24,7 +24,7 @@ use telebrain::agents::acp::AcpBackend;
 use telebrain::agents::base::{AgentBackend, McpServerRef};
 use telebrain::agents::profiles::get_profile;
 use telebrain::brain::{Brain, BrainOptions};
-use telebrain::chat::telegram::{TelegramAdapter, run_dispatcher};
+use telebrain::chat::telegram::{InboxCallbackAction, TelegramAdapter, run_dispatcher};
 use telebrain::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use telebrain::commands::{self, Take, TaskCommand};
 use telebrain::config::{AgentProfileName, Config};
@@ -364,6 +364,10 @@ impl App {
             config.chat.group_id,
             config.chat.home_thread_id,
             Some(scheduler.clone()),
+            db_path
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf(),
         );
         let mcp_router = telebrain::mcp::server::build_router(tools, relay, &config.mcp.token);
 
@@ -435,6 +439,70 @@ impl App {
         self.brain.start().await?;
         tracing::info!("大腦就緒");
 
+        // Inbox 確認清單的 add／dismiss 按鈕：辨識、寫本地 mytodo／標記狀態，
+        // 完全不經過 `ChatAdapter::ask` 的 pending map。
+        {
+            let inbox_root_for_cb = telebrain::inbox::inbox_root(&self.data_dir);
+            let userdata_for_cb = Arc::new(UserDataStore::new(self.store.pool().clone()));
+            self.chat.set_inbox_handler(Arc::new(move |cb| {
+                let inbox_root = inbox_root_for_cb.clone();
+                let userdata = userdata_for_cb.clone();
+                tokio::spawn(async move {
+                    match cb.action {
+                        InboxCallbackAction::Add => {
+                            let Some(rec) = telebrain::inbox::store::find_record(
+                                &inbox_root,
+                                cb.chat_id,
+                                cb.thread_id.as_deref(),
+                                cb.message_id,
+                            ) else {
+                                tracing::warn!(
+                                    chat_id = cb.chat_id,
+                                    message_id = cb.message_id,
+                                    "inbox add callback：找不到對應列"
+                                );
+                                return;
+                            };
+                            let chat_title =
+                                rec.chat_title.clone().unwrap_or_else(|| rec.chat_id.to_string());
+                            let thread_title =
+                                rec.thread_title.clone().unwrap_or_else(|| "—".to_string());
+                            let userdata_for_add_todo = userdata.clone();
+                            let result = telebrain::inbox::confirm::confirm_add(
+                                &inbox_root,
+                                &rec,
+                                &chat_title,
+                                &thread_title,
+                                move |content| {
+                                    let userdata = userdata_for_add_todo.clone();
+                                    let content = content.to_string();
+                                    tokio::task::block_in_place(|| {
+                                        tokio::runtime::Handle::current()
+                                            .block_on(userdata.add_todo(&content, None))
+                                    })
+                                    .map(|_id| ())
+                                    .map_err(|e| e.to_string())
+                                },
+                            );
+                            if let Err(err) = result {
+                                tracing::error!(error = %err, "inbox add callback 失敗");
+                            }
+                        }
+                        InboxCallbackAction::Dismiss => {
+                            if let Err(err) = telebrain::inbox::confirm::confirm_dismiss(
+                                &inbox_root,
+                                cb.chat_id,
+                                cb.thread_id.as_deref(),
+                                cb.message_id,
+                            ) {
+                                tracing::error!(error = %err, "inbox dismiss callback 失敗");
+                            }
+                        }
+                    }
+                });
+            }));
+        }
+
         let mut dispatcher = tokio::spawn(run_dispatcher(self.chat.clone()));
         let scheduler_handle = tokio::spawn({
             let scheduler = self.scheduler.clone();
@@ -443,11 +511,80 @@ impl App {
         let data_dir = self.data_dir.clone();
         let inbox_handle = tokio::spawn({
             let store = self.store.clone();
+            let chat_for_digest = self.chat.clone();
+            let (digest_home_chat, digest_home_thread) = self.config.chat.hello_destination();
+            let receive_hub_for_digest = Arc::clone(&self.receive_hub);
+            let classifier_agent_name = self.config.brain.agent.clone();
+            let classifier_cwd = self.data_dir.to_string_lossy().to_string();
             async move {
+                let send_confirm: Arc<
+                    dyn Fn(&telebrain::inbox::pipeline::ConfirmList) -> Result<(), String>
+                        + Send
+                        + Sync,
+                > = Arc::new({
+                    let chat = chat_for_digest.clone();
+                    let home_chat = digest_home_chat.clone();
+                    let home_thread = digest_home_thread.clone();
+                    move |list| {
+                        let chat = chat.clone();
+                        let home_chat = home_chat.clone();
+                        let home_thread = home_thread.clone();
+                        // `ChatAdapter` 沒有 inline-keyboard 能力；直接用具體型別。
+                        let header = list.header.clone();
+                        let entries: Vec<_> = list
+                            .entries
+                            .iter()
+                            .map(|e| telebrain::inbox::pipeline::ConfirmEntry {
+                                chat_id: e.chat_id,
+                                thread_id: e.thread_id.clone(),
+                                message_id: e.message_id,
+                                text: e.text.clone(),
+                            })
+                            .collect();
+                        tokio::task::block_in_place(move || {
+                            tokio::runtime::Handle::current().block_on(chat.send_confirm_list(
+                                &home_chat,
+                                home_thread.as_deref(),
+                                &telebrain::inbox::pipeline::ConfirmList { header, entries },
+                            ))
+                        })
+                        .map_err(|e| e.to_string())
+                    }
+                });
+                let notify_failure: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync> =
+                    Arc::new({
+                        let chat = chat_for_digest.clone();
+                        let home_chat = digest_home_chat.clone();
+                        let home_thread = digest_home_thread.clone();
+                        move |msg: &str| {
+                            let chat = chat.clone();
+                            let home_chat = home_chat.clone();
+                            let home_thread = home_thread.clone();
+                            let msg = msg.to_string();
+                            tokio::task::block_in_place(move || {
+                                tokio::runtime::Handle::current().block_on(chat.send(
+                                    &home_chat,
+                                    &msg,
+                                    home_thread.as_deref(),
+                                    None,
+                                    MessageFormat::Plain,
+                                ))
+                            })
+                            .map(|_id| ())
+                            .map_err(|e| e.to_string())
+                        }
+                    });
                 telebrain::inbox::runtime::run_forever(
                     store,
                     data_dir,
                     std::time::Duration::from_secs(30),
+                    telebrain::inbox::runtime::DigestRuntimeDeps {
+                        receive_hub: receive_hub_for_digest,
+                        classifier_agent_name,
+                        classifier_cwd,
+                        send_confirm,
+                        notify_failure,
+                    },
                 )
                 .await
             }
@@ -1514,6 +1651,7 @@ mod tests {
             -100,
             None,
             None,
+            dir.clone(),
         );
         let mcp_router = telebrain::mcp::server::build_router(tools, relay, "tok");
 
