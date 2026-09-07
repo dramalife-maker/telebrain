@@ -1,7 +1,7 @@
 //! 長駐 MTProto 收訊：Update → 觀測形狀 → InboxRecord → 既有閘門／append。
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -11,7 +11,7 @@ use grammers_client::update::Update;
 use grammers_client::{Client, InvocationError, SenderPool};
 use grammers_session::types::PeerKind;
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::config::InboxConfig;
@@ -335,8 +335,22 @@ impl ReceiveHub {
 pub trait UpdateSource: Send {
     async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError>;
     async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError>;
+    /// 背景列出最近對話；不得阻擋 update pump。
+    fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()>;
     /// `Ok(None)`＝正常結束；`Err`＝連線／讀取失敗（計入 supervision）。
     async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError>;
+}
+
+/// 應用層 observed-message 有界佇列容量（pump → consumer 背壓點）。
+pub const OBSERVED_MESSAGE_QUEUE_CAPACITY: usize = 4096;
+
+/// catch_up 啟用時的 grammers 更新串流契約：`update_queue_limit` 為 `None`。
+pub fn catch_up_updates_configuration() -> UpdatesConfiguration {
+    UpdatesConfiguration {
+        catch_up: true,
+        update_queue_limit: None,
+        ..Default::default()
+    }
 }
 
 /// 收訊迴圈對外可觀測狀態（單元／整合測試用）。
@@ -346,6 +360,8 @@ pub struct ReceiveLoopFlags {
     pub stopped: Arc<AtomicBool>,
     pub alerted: Arc<AtomicBool>,
     pub disabled: Arc<AtomicBool>,
+    /// 應用佇列滿、pump 進入阻塞 send 的次數。
+    pub queue_pressure_warnings: Arc<AtomicUsize>,
 }
 
 /// 處理一則 supervision 事件：耗盡時停用 inbox、可選告警。
@@ -367,16 +383,49 @@ pub fn handle_supervision_event(
 
 /// 驅動收訊直到 `shutdown` 為 true 或來源結束／耗盡。
 pub async fn run_receive_loop<S: UpdateSource>(
+    source: S,
+    load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
+    session_file: PathBuf,
+    inbox_root: PathBuf,
+    hub: ReceiveHub,
+    flags: ReceiveLoopFlags,
+    shutdown: watch::Receiver<bool>,
+    on_alert: impl FnMut() + Send + 'static,
+    persist_config: impl FnMut(&InboxConfig) + Send + 'static,
+) {
+    run_receive_loop_with_append(
+        source,
+        load_config,
+        session_file,
+        inbox_root,
+        hub,
+        flags,
+        shutdown,
+        on_alert,
+        persist_config,
+        OBSERVED_MESSAGE_QUEUE_CAPACITY,
+        |cfg, session, root, msg| try_append_observed(cfg, session, root, msg),
+    )
+    .await;
+}
+
+/// 與 [`run_receive_loop`] 相同，但可注入 append 與佇列容量（測試用）。
+pub async fn run_receive_loop_with_append<S, A>(
     mut source: S,
-    mut load_config: impl FnMut() -> InboxConfig,
+    load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
     session_file: PathBuf,
     inbox_root: PathBuf,
     hub: ReceiveHub,
     flags: ReceiveLoopFlags,
     mut shutdown: watch::Receiver<bool>,
-    mut on_alert: impl FnMut(),
-    mut persist_config: impl FnMut(&InboxConfig),
-) {
+    mut on_alert: impl FnMut() + Send + 'static,
+    mut persist_config: impl FnMut(&InboxConfig) + Send + 'static,
+    queue_capacity: usize,
+    mut append: A,
+) where
+    S: UpdateSource,
+    A: FnMut(&InboxConfig, &Path, &Path, &ObservedMessage) -> bool + Send + 'static,
+{
     if !should_start_receive(&load_config(), &session_file) {
         return;
     }
@@ -410,10 +459,20 @@ pub async fn run_receive_loop<S: UpdateSource>(
         "收訊：已取得 logged-in user 身份"
     );
 
-    match source.list_dialogs().await {
-        Ok(dialogs) => hub.set_dialogs(dialogs),
-        Err(err) => tracing::warn!(?err, "收訊：列出最近對話失敗"),
-    }
+    let dialogs_task = source.start_dialog_listing(hub.clone());
+
+    let capacity = queue_capacity.max(1);
+    let (msg_tx, mut msg_rx) = mpsc::channel::<ObservedMessage>(capacity);
+    let load_config = Arc::new(load_config);
+    let load_for_consumer = Arc::clone(&load_config);
+    let session_consumer = session_file.clone();
+    let root_consumer = inbox_root.clone();
+    let consumer = tokio::spawn(async move {
+        while let Some(msg) = msg_rx.recv().await {
+            let config = load_for_consumer();
+            let _ = append(&config, &session_consumer, &root_consumer, &msg);
+        }
+    });
 
     let mut supervisor = SessionSupervisor::with_default_budget();
 
@@ -436,7 +495,22 @@ pub async fn run_receive_loop<S: UpdateSource>(
                 match next {
                     Ok(Some(msg)) => {
                         supervisor.note_success();
-                        let _ = try_append_observed(&config, &session_file, &inbox_root, &msg);
+                        match msg_tx.try_send(msg) {
+                            Ok(()) => {}
+                            Err(mpsc::error::TrySendError::Full(msg)) => {
+                                flags
+                                    .queue_pressure_warnings
+                                    .fetch_add(1, Ordering::SeqCst);
+                                tracing::warn!(
+                                    capacity,
+                                    "收訊：應用層 observed-message 佇列已滿，pump 阻塞等待 consumer"
+                                );
+                                if msg_tx.send(msg).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Err(mpsc::error::TrySendError::Closed(_)) => break,
+                        }
                     }
                     Ok(None) => break,
                     Err(err) => {
@@ -453,6 +527,10 @@ pub async fn run_receive_loop<S: UpdateSource>(
             }
         }
     }
+
+    drop(msg_tx);
+    let _ = consumer.await;
+    dialogs_task.abort();
 
     hub.set_receive_active(false);
     hub.clear_dialogs();
@@ -494,13 +572,7 @@ impl GrammersUpdateSource {
             return Err(ReceiveError::Message("session 尚未授權".into()));
         }
         let updates = client
-            .stream_updates(
-                updates,
-                UpdatesConfiguration {
-                    catch_up: true,
-                    ..Default::default()
-                },
-            )
+            .stream_updates(updates, catch_up_updates_configuration())
             .await
             .map_err(|e| ReceiveError::Message(e.to_string()))?;
         Ok(Self {
@@ -518,6 +590,30 @@ impl Drop for GrammersUpdateSource {
         let _ = self._pool_handle.quit();
         self._runner.abort();
     }
+}
+
+async fn list_dialogs_for_client(client: &Client) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+    let mut out = Vec::new();
+    let mut iter = client.iter_dialogs();
+    // 設定頁挑選：取前數十筆即可。
+    for _ in 0..50 {
+        match iter.next().await? {
+            Some(dialog) => {
+                let peer = dialog.peer();
+                let Some(chat_id) = peer.id().bot_api_dialog_id() else {
+                    continue;
+                };
+                let is_group = !matches!(peer.id().kind(), PeerKind::User);
+                out.push(DialogSnapshot {
+                    chat_id,
+                    title: peer.name().map(|s| s.to_string()),
+                    is_group,
+                });
+            }
+            None => break,
+        }
+    }
+    Ok(out)
 }
 
 #[async_trait]
@@ -540,27 +636,17 @@ impl UpdateSource for GrammersUpdateSource {
     }
 
     async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
-        let mut out = Vec::new();
-        let mut iter = self.client.iter_dialogs();
-        // 設定頁挑選：取前數十筆即可。
-        for _ in 0..50 {
-            match iter.next().await? {
-                Some(dialog) => {
-                    let peer = dialog.peer();
-                    let Some(chat_id) = peer.id().bot_api_dialog_id() else {
-                        continue;
-                    };
-                    let is_group = !matches!(peer.id().kind(), PeerKind::User);
-                    out.push(DialogSnapshot {
-                        chat_id,
-                        title: peer.name().map(|s| s.to_string()),
-                        is_group,
-                    });
-                }
-                None => break,
+        list_dialogs_for_client(&self.client).await
+    }
+
+    fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+        let client = self.client.clone();
+        tokio::spawn(async move {
+            match list_dialogs_for_client(&client).await {
+                Ok(dialogs) => hub.set_dialogs(dialogs),
+                Err(err) => tracing::warn!(?err, "收訊：列出最近對話失敗"),
             }
-        }
-        Ok(out)
+        })
     }
 
     async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
@@ -590,7 +676,7 @@ pub fn spawn_receive_if_ready(
     flags: ReceiveLoopFlags,
     shutdown_tx: watch::Sender<bool>,
     shutdown_rx: watch::Receiver<bool>,
-    mut load_config: impl FnMut() -> InboxConfig + Send + 'static,
+    load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
     mut persist_config: impl FnMut(&InboxConfig) + Send + 'static,
     mut on_alert: impl FnMut() + Send + 'static,
 ) -> Option<JoinHandle<()>> {
@@ -613,7 +699,7 @@ pub fn spawn_receive_if_ready(
                         hub,
                         flags,
                         shutdown_rx,
-                        &mut on_alert,
+                        on_alert,
                         persist_config,
                     )
                     .await;
@@ -675,8 +761,12 @@ mod tests {
     }
 
     fn dm_in(chat_id: i64, text: &str) -> ObservedMessage {
+        dm_in_id(10, chat_id, text)
+    }
+
+    fn dm_in_id(message_id: i64, chat_id: i64, text: &str) -> ObservedMessage {
         ObservedMessage {
-            message_id: 10,
+            message_id,
             chat_id,
             is_group: false,
             outgoing: false,
@@ -933,6 +1023,16 @@ mod tests {
                     is_group: false,
                 }])
             }
+            fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+                let dialogs = vec![DialogSnapshot {
+                    chat_id: 111,
+                    title: Some("小美".into()),
+                    is_group: false,
+                }];
+                tokio::spawn(async move {
+                    hub.set_dialogs(dialogs);
+                })
+            }
             async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
@@ -958,7 +1058,7 @@ mod tests {
         let handle = tokio::spawn(async move {
             run_receive_loop(
                 source,
-                || cfg.clone(),
+                move || cfg.clone(),
                 session2,
                 root,
                 hub2,
@@ -999,6 +1099,11 @@ mod tests {
             }
             async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
                 Ok(vec![])
+            }
+            fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+                tokio::spawn(async move {
+                    hub.set_dialogs(vec![]);
+                })
             }
             async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
                 self.n += 1;
@@ -1054,6 +1159,11 @@ mod tests {
             }
             async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
                 Ok(vec![])
+            }
+            fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+                tokio::spawn(async move {
+                    hub.set_dialogs(vec![]);
+                })
             }
             async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
                 Err(ReceiveError::Message("down".into()))
@@ -1119,6 +1229,284 @@ mod tests {
         }]);
         hub.clear_dialogs();
         assert!(hub.dialogs_json().is_empty());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn slow_append_does_not_stall_the_update_pump() {
+        struct CountingSource {
+            msgs: Vec<ObservedMessage>,
+            i: usize,
+            dequeued: Arc<AtomicUsize>,
+        }
+
+        #[async_trait]
+        impl UpdateSource for CountingSource {
+            async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+                Ok(OperatorIdentity {
+                    user_id: 9001,
+                    username: Some("alice".into()),
+                })
+            }
+            async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+                Ok(vec![])
+            }
+            fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+                tokio::spawn(async move {
+                    hub.set_dialogs(vec![]);
+                })
+            }
+            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+                if self.i < self.msgs.len() {
+                    let m = self.msgs[self.i].clone();
+                    self.i += 1;
+                    self.dequeued.fetch_add(1, Ordering::SeqCst);
+                    Ok(Some(m))
+                } else {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    Ok(None)
+                }
+            }
+        }
+
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let config = active_config(vec![111], vec![]);
+        let flags = ReceiveLoopFlags::default();
+        let (tx, rx) = watch::channel(false);
+        let dequeued = Arc::new(AtomicUsize::new(0));
+        let gate = Arc::new(std::sync::Mutex::new(()));
+        let held = gate.lock().unwrap();
+
+        let source = CountingSource {
+            msgs: vec![
+                dm_in_id(1, 111, "a"),
+                dm_in_id(2, 111, "b"),
+                dm_in_id(3, 111, "c"),
+            ],
+            i: 0,
+            dequeued: Arc::clone(&dequeued),
+        };
+        let gate_for_append = Arc::clone(&gate);
+        let session2 = session.clone();
+        let handle = tokio::spawn(async move {
+            run_receive_loop_with_append(
+                source,
+                {
+                    let config = config.clone();
+                    move || config.clone()
+                },
+                session2,
+                inbox_root(&data),
+                ReceiveHub::new(),
+                flags,
+                rx,
+                || {},
+                |_| {},
+                OBSERVED_MESSAGE_QUEUE_CAPACITY,
+                move |_cfg, _session, _root, _msg| {
+                    let _block = gate_for_append.lock().unwrap();
+                    true
+                },
+            )
+            .await;
+        });
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(500);
+        while dequeued.load(Ordering::SeqCst) < 3 {
+            if tokio::time::Instant::now() > deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let pumped = dequeued.load(Ordering::SeqCst);
+        drop(held);
+        let _ = tx.send(true);
+        let _ = handle.await;
+        assert!(
+            pumped >= 3,
+            "pump should dequeue into the application queue while append is delayed; dequeued={pumped}"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dialog_listing_does_not_gate_the_first_pumped_messages() {
+        struct SlowDialogs {
+            msgs: Vec<ObservedMessage>,
+            i: usize,
+            listing_started: Arc<AtomicBool>,
+            listing_finished: Arc<AtomicBool>,
+        }
+
+        #[async_trait]
+        impl UpdateSource for SlowDialogs {
+            async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+                Ok(OperatorIdentity {
+                    user_id: 9001,
+                    username: Some("alice".into()),
+                })
+            }
+            async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+                Ok(vec![])
+            }
+            fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+                let started = Arc::clone(&self.listing_started);
+                let finished = Arc::clone(&self.listing_finished);
+                tokio::spawn(async move {
+                    started.store(true, Ordering::SeqCst);
+                    tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                    hub.set_dialogs(vec![DialogSnapshot {
+                        chat_id: 111,
+                        title: Some("小美".into()),
+                        is_group: false,
+                    }]);
+                    finished.store(true, Ordering::SeqCst);
+                })
+            }
+            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+                if self.i < self.msgs.len() {
+                    let m = self.msgs[self.i].clone();
+                    self.i += 1;
+                    Ok(Some(m))
+                } else {
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                    Ok(None)
+                }
+            }
+        }
+
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let config = active_config(vec![111], vec![]);
+        let flags = ReceiveLoopFlags::default();
+        let (_tx, rx) = watch::channel(false);
+        let listing_started = Arc::new(AtomicBool::new(false));
+        let listing_finished = Arc::new(AtomicBool::new(false));
+        let source = SlowDialogs {
+            msgs: vec![dm_in_id(1, 111, "first")],
+            i: 0,
+            listing_started: Arc::clone(&listing_started),
+            listing_finished: Arc::clone(&listing_finished),
+        };
+        let root = inbox_root(&data);
+        run_receive_loop(
+            source,
+            {
+                let config = config.clone();
+                move || config.clone()
+            },
+            session,
+            root.clone(),
+            ReceiveHub::new(),
+            flags,
+            rx,
+            || {},
+            |_| {},
+        )
+        .await;
+        assert!(listing_started.load(Ordering::SeqCst));
+        assert!(!listing_finished.load(Ordering::SeqCst));
+        let body = std::fs::read_to_string(chat_jsonl_path(&root, 111)).unwrap();
+        assert!(body.contains("first"));
+    }
+
+    #[test]
+    fn catch_up_updates_configuration_disables_silent_library_queue_drops() {
+        let cfg = catch_up_updates_configuration();
+        assert!(cfg.catch_up);
+        assert_eq!(cfg.update_queue_limit, None);
+        assert_eq!(OBSERVED_MESSAGE_QUEUE_CAPACITY, 4096);
+        let connect_cfg = catch_up_updates_configuration();
+        assert_ne!(connect_cfg.update_queue_limit, Some(100));
+        assert_ne!(connect_cfg.update_queue_limit, Some(1_000));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn application_queue_pressure_is_observable() {
+        struct BurstSource {
+            msgs: Vec<ObservedMessage>,
+            i: usize,
+        }
+
+        #[async_trait]
+        impl UpdateSource for BurstSource {
+            async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+                Ok(OperatorIdentity {
+                    user_id: 9001,
+                    username: None,
+                })
+            }
+            async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+                Ok(vec![])
+            }
+            fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+                tokio::spawn(async move {
+                    hub.set_dialogs(vec![]);
+                })
+            }
+            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+                if self.i < self.msgs.len() {
+                    let m = self.msgs[self.i].clone();
+                    self.i += 1;
+                    Ok(Some(m))
+                } else {
+                    Ok(None)
+                }
+            }
+        }
+
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let config = active_config(vec![111], vec![]);
+        let flags = ReceiveLoopFlags::default();
+        let (tx, rx) = watch::channel(false);
+        let gate = Arc::new(std::sync::Mutex::new(()));
+        let held = gate.lock().unwrap();
+        let msgs = (1..=3)
+            .map(|id| dm_in_id(id, 111, &format!("m{id}")))
+            .collect();
+        let gate_for_append = Arc::clone(&gate);
+        let flags2 = flags.clone();
+        let handle = tokio::spawn(async move {
+            run_receive_loop_with_append(
+                BurstSource { msgs, i: 0 },
+                {
+                    let config = config.clone();
+                    move || config.clone()
+                },
+                session,
+                inbox_root(&data),
+                ReceiveHub::new(),
+                flags2,
+                rx,
+                || {},
+                |_| {},
+                1,
+                move |_cfg, _session, _root, _msg| {
+                    let _block = gate_for_append.lock().unwrap();
+                    true
+                },
+            )
+            .await;
+        });
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(500);
+        while flags.queue_pressure_warnings.load(Ordering::SeqCst) == 0 {
+            if tokio::time::Instant::now() > deadline {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        let warnings = flags.queue_pressure_warnings.load(Ordering::SeqCst);
+        drop(held);
+        let _ = tx.send(true);
+        let _ = handle.await;
+        assert!(
+            warnings >= 1,
+            "blocked send on a full application queue must record pressure; warnings={warnings}"
+        );
     }
 
     #[test]
