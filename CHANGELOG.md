@@ -6,6 +6,44 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-09-07
+
+### Added
+
+- Deferred MCP followups (`followup_add` / `list` / `cancel` /
+  `complete`): after a non-blocking handoff the brain can end the turn
+  while a short-lived agent polls later; progress goes to Telegram, and
+  completion silent-notifies the original brain session (including task
+  topics). Followups are stored separately from `schedules`.
+- Editable brain briefing stored in SQLite, with a Settings control to
+  reload the built-in default template.
+- Operator salutation for hello and briefing (`{{operator}}`), including
+  a greeting emoji on hello.
+- Telegram user-client login and long-lived inbox receive (MTProto), with
+  API credentials persisted after login and inbox data under `.brain`
+  (with legacy path migrate).
+- Optional display labels on inbox / chat whitelist entries.
+- Rich Markdown input for `richMessage` sends; richer foldable / text
+  blocks; prefer Markdown and fall back when blocks are invalid.
+- ACP session timeouts with Windows process-tree cleanup on expiry.
+- Startup purge of daily log files older than 7 days.
+- Agent login-expiry hints and ACP stderr logging when dispatch fails.
+
+### Changed
+
+- Inbox DM and group whitelist tables merged into one schema.
+- Default brain briefing distinguishes `schedule_add` (timed reminders)
+  from `followup_add` (post-handoff progress tracking) and tells the
+  brain to end the turn instead of polling status in-loop.
+
+### Fixed
+
+- Apply-and-restart preflight no longer treats the self-held MCP port as
+  a conflict.
+- `send_message` again accepts `html` in the format allowlist.
+- Settings model catalog loads all cards when switching to the tab.
+- Settings save and list actions stay pinned in sticky headers.
+
 ## [0.4.0] - 2026-09-02
 
 ### Added

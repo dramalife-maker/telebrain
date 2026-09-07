@@ -9,9 +9,7 @@
 use sqlx::Row;
 use sqlx::sqlite::SqlitePool;
 
-use super::store::{
-    FOLLOWUP_DEFAULT_INTERVAL_SECS, FollowupRow, ScheduleRow, followup_from_row, schedule_from_row,
-};
+use super::store::{FollowupRow, ScheduleRow, followup_from_row, schedule_from_row};
 
 /// 全域寫入時強制 thread 也為 NULL；有 chat 時保留 thread（可為 None＝該 chat 的 General）。
 fn normalize_memory_scope<'a>(
@@ -762,7 +760,7 @@ impl UserDataStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db::store::Store;
+    use crate::db::store::{FOLLOWUP_DEFAULT_INTERVAL_SECS, Store};
 
     async fn temp_userdata() -> UserDataStore {
         let dir =
