@@ -5,6 +5,7 @@ pub mod cli;
 pub mod commands;
 pub mod config;
 pub mod db;
+pub mod followup;
 pub mod inbox;
 pub mod logging;
 pub mod mcp;

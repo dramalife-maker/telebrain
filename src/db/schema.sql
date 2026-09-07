@@ -81,6 +81,32 @@ CREATE TABLE IF NOT EXISTS schedules (
 CREATE INDEX IF NOT EXISTS idx_schedules_due
     ON schedules (next_run) WHERE status = 'active';
 
+-- 非阻塞 MCP 交辦後的延遲追蹤；與 schedules 完全分離。
+CREATE TABLE IF NOT EXISTS followups (
+    id                  INTEGER PRIMARY KEY,
+    title               TEXT    NOT NULL,
+    prompt              TEXT    NOT NULL,
+    chat_id             TEXT    NOT NULL,
+    message_thread_id   TEXT,
+    agent_type          TEXT    NOT NULL,
+    agent_model         TEXT,
+    project_id          INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    next_run            TEXT    NOT NULL,
+    interval_seconds    INTEGER NOT NULL DEFAULT 300,
+    attempt_count       INTEGER NOT NULL DEFAULT 0,
+    status              TEXT    NOT NULL DEFAULT 'active'
+                        CHECK (status IN ('active', 'done', 'abandoned')),
+    result_summary      TEXT,
+    brain_notified      INTEGER NOT NULL DEFAULT 0,
+    created_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_followups_due
+    ON followups (next_run) WHERE status = 'active';
+
+CREATE INDEX IF NOT EXISTS idx_followups_pending_notify
+    ON followups (id) WHERE status = 'done' AND brain_notified = 0;
+
 PRAGMA foreign_keys = ON;
 
 -- 每個 (chat_id, thread_id) 一條持續 session；thread_id NULL = 一般對話。

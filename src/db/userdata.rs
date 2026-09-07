@@ -9,7 +9,9 @@
 use sqlx::Row;
 use sqlx::sqlite::SqlitePool;
 
-use super::store::{ScheduleRow, schedule_from_row};
+use super::store::{
+    FOLLOWUP_DEFAULT_INTERVAL_SECS, FollowupRow, ScheduleRow, followup_from_row, schedule_from_row,
+};
 
 /// 全域寫入時強制 thread 也為 NULL；有 chat 時保留 thread（可為 None＝該 chat 的 General）。
 fn normalize_memory_scope<'a>(
@@ -594,6 +596,105 @@ impl UserDataStore {
         Ok(result.rows_affected() > 0)
     }
 
+    // ---- followups ----
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn add_followup(
+        &self,
+        title: &str,
+        prompt: &str,
+        chat_id: &str,
+        message_thread_id: Option<&str>,
+        agent_type: &str,
+        agent_model: Option<&str>,
+        project_id: Option<i64>,
+        next_run: &str,
+        interval_seconds: i64,
+    ) -> sqlx::Result<i64> {
+        sqlx::query_scalar(
+            "INSERT INTO followups (title, prompt, chat_id, message_thread_id, agent_type, \
+             agent_model, project_id, next_run, interval_seconds, attempt_count, status, \
+             brain_notified) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 'active', 0) RETURNING id",
+        )
+        .bind(title)
+        .bind(prompt)
+        .bind(chat_id)
+        .bind(message_thread_id)
+        .bind(agent_type)
+        .bind(agent_model)
+        .bind(project_id)
+        .bind(next_run)
+        .bind(interval_seconds)
+        .fetch_one(&self.pool)
+        .await
+    }
+
+    pub async fn get_followup(&self, followup_id: i64) -> sqlx::Result<Option<FollowupRow>> {
+        let row = sqlx::query(
+            "SELECT id, title, prompt, chat_id, message_thread_id, agent_type, agent_model, \
+             project_id, next_run, interval_seconds, attempt_count, status, result_summary, \
+             brain_notified FROM followups WHERE id = ?",
+        )
+        .bind(followup_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(followup_from_row))
+    }
+
+    pub async fn list_followups(&self, limit: i64) -> sqlx::Result<Vec<FollowupRow>> {
+        let rows = sqlx::query(
+            "SELECT id, title, prompt, chat_id, message_thread_id, agent_type, agent_model, \
+             project_id, next_run, interval_seconds, attempt_count, status, result_summary, \
+             brain_notified FROM followups \
+             ORDER BY status = 'done', status = 'abandoned', next_run LIMIT ?",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(followup_from_row).collect())
+    }
+
+    /// 將 active followup 標為 done（取消，不再 due）。
+    pub async fn cancel_followup(&self, followup_id: i64) -> sqlx::Result<bool> {
+        let result =
+            sqlx::query("UPDATE followups SET status = 'done' WHERE id = ? AND status = 'active'")
+                .bind(followup_id)
+                .execute(&self.pool)
+                .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// 僅 active → done，寫入 `result_summary`；`brain_notified` 維持 0。
+    pub async fn complete_followup(
+        &self,
+        followup_id: i64,
+        result_summary: &str,
+    ) -> sqlx::Result<Option<FollowupRow>> {
+        let row = sqlx::query(
+            "UPDATE followups SET status = 'done', result_summary = ? \
+             WHERE id = ? AND status = 'active' \
+             RETURNING id, title, prompt, chat_id, message_thread_id, agent_type, agent_model, \
+             project_id, next_run, interval_seconds, attempt_count, status, result_summary, \
+             brain_notified",
+        )
+        .bind(result_summary)
+        .bind(followup_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(followup_from_row))
+    }
+
+    pub async fn mark_followup_brain_notified(&self, followup_id: i64) -> sqlx::Result<bool> {
+        let result = sqlx::query(
+            "UPDATE followups SET brain_notified = 1 \
+             WHERE id = ? AND status = 'done' AND brain_notified = 0",
+        )
+        .bind(followup_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
     // ---- projects（只讀；註冊由人手動用 /project 完成）----
 
     pub async fn list_projects(&self) -> sqlx::Result<Vec<ProjectListingRow>> {
@@ -1110,5 +1211,59 @@ mod tests {
             .await
             .unwrap();
         assert!(ud.has_pending_proposal("newproj").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn followup_建列後不會出現在_list_schedules() {
+        let ud = temp_userdata().await;
+        let id = ud
+            .add_followup(
+                "查 session",
+                "用 get_status 查 job-1；完成後 followup_complete",
+                "-100",
+                Some("42"),
+                "claude-code",
+                None,
+                None,
+                "2026-09-06 12:05:00",
+                FOLLOWUP_DEFAULT_INTERVAL_SECS,
+            )
+            .await
+            .unwrap();
+        let row = ud.get_followup(id).await.unwrap().unwrap();
+        assert_eq!(row.status, "active");
+        assert_eq!(row.attempt_count, 0);
+        assert_eq!(row.interval_seconds, FOLLOWUP_DEFAULT_INTERVAL_SECS);
+        assert_eq!(row.title, "查 session");
+        assert_eq!(row.message_thread_id.as_deref(), Some("42"));
+
+        let schedules = ud.list_schedules(50).await.unwrap();
+        assert!(
+            schedules.is_empty(),
+            "followup 列不得出現在 list_schedules：{schedules:?}"
+        );
+
+        ud.add_schedule(
+            "提醒",
+            "static",
+            "起床",
+            "0 9 * * *",
+            true,
+            "2026-08-02 01:00:00",
+            "-100",
+            None,
+            "personal",
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let schedules = ud.list_schedules(50).await.unwrap();
+        assert_eq!(schedules.len(), 1);
+        assert_eq!(schedules[0].title, "提醒");
+        let followups = ud.list_followups(50).await.unwrap();
+        assert_eq!(followups.len(), 1);
+        assert_eq!(followups[0].id, id);
     }
 }

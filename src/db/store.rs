@@ -501,6 +501,91 @@ impl Store {
             })
             .collect())
     }
+
+    // ---- followups ----
+
+    pub async fn get_followup(&self, followup_id: i64) -> sqlx::Result<Option<FollowupRow>> {
+        let row = sqlx::query(
+            "SELECT id, title, prompt, chat_id, message_thread_id, agent_type, agent_model, \
+             project_id, next_run, interval_seconds, attempt_count, status, result_summary, \
+             brain_notified FROM followups WHERE id = ?",
+        )
+        .bind(followup_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(followup_from_row))
+    }
+
+    /// 到期（`status = 'active'` 且 `next_run <= now_iso`）的 followup。
+    pub async fn due_followups(&self, now_iso: &str) -> sqlx::Result<Vec<FollowupRow>> {
+        let rows = sqlx::query(
+            "SELECT id, title, prompt, chat_id, message_thread_id, agent_type, agent_model, \
+             project_id, next_run, interval_seconds, attempt_count, status, result_summary, \
+             brain_notified FROM followups WHERE status = 'active' AND next_run <= ? \
+             ORDER BY id",
+        )
+        .bind(now_iso)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(followup_from_row).collect())
+    }
+
+    /// `attempt_count += 1` 並設定下次 `next_run`；僅 active 列。
+    pub async fn advance_incomplete(
+        &self,
+        followup_id: i64,
+        next_run: &str,
+    ) -> sqlx::Result<Option<FollowupRow>> {
+        let row = sqlx::query(
+            "UPDATE followups SET attempt_count = attempt_count + 1, next_run = ? \
+             WHERE id = ? AND status = 'active' \
+             RETURNING id, title, prompt, chat_id, message_thread_id, agent_type, agent_model, \
+             project_id, next_run, interval_seconds, attempt_count, status, result_summary, \
+             brain_notified",
+        )
+        .bind(next_run)
+        .bind(followup_id)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(row.map(followup_from_row))
+    }
+
+    /// `attempt_count >= FOLLOWUP_MAX_ATTEMPTS` 的 active 列轉 `abandoned`。
+    pub async fn abandon_at_limit(&self, followup_id: i64) -> sqlx::Result<bool> {
+        let result = sqlx::query(
+            "UPDATE followups SET status = 'abandoned' \
+             WHERE id = ? AND status = 'active' AND attempt_count >= ?",
+        )
+        .bind(followup_id)
+        .bind(FOLLOWUP_MAX_ATTEMPTS)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
+
+    /// 完成後待 silent notify 的列（`done` 且 `brain_notified = 0`）。
+    pub async fn pending_followup_notifies(&self) -> sqlx::Result<Vec<FollowupRow>> {
+        let rows = sqlx::query(
+            "SELECT id, title, prompt, chat_id, message_thread_id, agent_type, agent_model, \
+             project_id, next_run, interval_seconds, attempt_count, status, result_summary, \
+             brain_notified FROM followups WHERE status = 'done' AND brain_notified = 0 \
+             ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(followup_from_row).collect())
+    }
+
+    pub async fn mark_followup_brain_notified(&self, followup_id: i64) -> sqlx::Result<bool> {
+        let result = sqlx::query(
+            "UPDATE followups SET brain_notified = 1 \
+             WHERE id = ? AND status = 'done' AND brain_notified = 0",
+        )
+        .bind(followup_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(result.rows_affected() > 0)
+    }
 }
 
 /// 一筆 `agent_models` 表紀錄。
@@ -532,6 +617,32 @@ pub struct ScheduleRow {
     pub agent_model: Option<String>,
 }
 
+/// Followup 預設再查間隔（秒）。
+pub const FOLLOWUP_DEFAULT_INTERVAL_SECS: i64 = 300;
+/// Followup 間隔下限（秒）。
+pub const FOLLOWUP_MIN_INTERVAL_SECS: i64 = 60;
+/// Followup 未完成最大嘗試次數；達此值後 abandoned。
+pub const FOLLOWUP_MAX_ATTEMPTS: i64 = 24;
+
+/// 一筆 `followups` 表紀錄。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FollowupRow {
+    pub id: i64,
+    pub title: String,
+    pub prompt: String,
+    pub chat_id: String,
+    pub message_thread_id: Option<String>,
+    pub agent_type: String,
+    pub agent_model: Option<String>,
+    pub project_id: Option<i64>,
+    pub next_run: String,
+    pub interval_seconds: i64,
+    pub attempt_count: i64,
+    pub status: String,
+    pub result_summary: Option<String>,
+    pub brain_notified: bool,
+}
+
 pub(crate) fn schedule_from_row(row: sqlx::sqlite::SqliteRow) -> ScheduleRow {
     ScheduleRow {
         id: row.get("id"),
@@ -548,6 +659,25 @@ pub(crate) fn schedule_from_row(row: sqlx::sqlite::SqliteRow) -> ScheduleRow {
         project_id: row.get("project_id"),
         agent_type: row.get("agent_type"),
         agent_model: row.get("agent_model"),
+    }
+}
+
+pub(crate) fn followup_from_row(row: sqlx::sqlite::SqliteRow) -> FollowupRow {
+    FollowupRow {
+        id: row.get("id"),
+        title: row.get("title"),
+        prompt: row.get("prompt"),
+        chat_id: row.get("chat_id"),
+        message_thread_id: row.get("message_thread_id"),
+        agent_type: row.get("agent_type"),
+        agent_model: row.get("agent_model"),
+        project_id: row.get("project_id"),
+        next_run: row.get("next_run"),
+        interval_seconds: row.get("interval_seconds"),
+        attempt_count: row.get("attempt_count"),
+        status: row.get("status"),
+        result_summary: row.get("result_summary"),
+        brain_notified: row.get::<i64, _>("brain_notified") != 0,
     }
 }
 
@@ -1114,6 +1244,76 @@ mod tests {
         let rows = store.due_schedules("2026-08-02 01:00:00").await.unwrap();
         let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
         assert_eq!(titles, vec!["a"]);
+    }
+
+    async fn insert_followup(store: &Store, title: &str, next_run: &str) -> i64 {
+        sqlx::query_scalar(
+            "INSERT INTO followups (title, prompt, chat_id, agent_type, next_run, \
+             interval_seconds, attempt_count, status, brain_notified) \
+             VALUES (?, 'check', '-100', 'claude-code', ?, 300, 0, 'active', 0) RETURNING id",
+        )
+        .bind(title)
+        .bind(next_run)
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn followups_空庫可建列且_due_查詢獨立於_schedules() {
+        let store = temp_store().await;
+        let id = insert_followup(&store, "追進度", "2026-09-06 12:00:00").await;
+        let row = store.get_followup(id).await.unwrap().unwrap();
+        assert_eq!(row.title, "追進度");
+        assert_eq!(row.status, "active");
+
+        insert_schedule(&store, "排程A", "2026-09-06 12:00:00").await;
+        let due_f = store
+            .due_followups("2026-09-06 12:00:00")
+            .await
+            .unwrap();
+        assert_eq!(due_f.len(), 1);
+        assert_eq!(due_f[0].id, id);
+        let due_s = store
+            .due_schedules("2026-09-06 12:00:00")
+            .await
+            .unwrap();
+        assert_eq!(due_s.len(), 1);
+        assert_eq!(due_s[0].title, "排程A");
+    }
+
+    #[tokio::test]
+    async fn advance_incomplete_attempt_0_到_1_且_next_run_推進() {
+        let store = temp_store().await;
+        let id = insert_followup(&store, "追進度", "2026-09-06 12:00:00").await;
+        let advanced = store
+            .advance_incomplete(id, "2026-09-06 12:05:00")
+            .await
+            .unwrap()
+            .expect("應仍為 active");
+        assert_eq!(advanced.attempt_count, 1);
+        assert_eq!(advanced.next_run, "2026-09-06 12:05:00");
+        assert_eq!(advanced.status, "active");
+    }
+
+    #[tokio::test]
+    async fn abandon_at_limit_第_24_次轉_abandoned() {
+        let store = temp_store().await;
+        let id = insert_followup(&store, "追進度", "2026-09-06 12:00:00").await;
+        for i in 0..FOLLOWUP_MAX_ATTEMPTS {
+            let next = format!("2026-09-06 12:{:02}:00", (i + 1) % 60);
+            let row = store
+                .advance_incomplete(id, &next)
+                .await
+                .unwrap()
+                .expect("尚未 abandoned 前應可 advance");
+            assert_eq!(row.attempt_count, i + 1);
+        }
+        assert!(store.abandon_at_limit(id).await.unwrap());
+        let row = store.get_followup(id).await.unwrap().unwrap();
+        assert_eq!(row.status, "abandoned");
+        assert_eq!(row.attempt_count, FOLLOWUP_MAX_ATTEMPTS);
+        assert!(!store.abandon_at_limit(id).await.unwrap());
     }
 
     #[tokio::test]

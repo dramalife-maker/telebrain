@@ -13,13 +13,16 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use std::sync::Arc;
 
+use crate::db::store::{
+    FOLLOWUP_DEFAULT_INTERVAL_SECS, FOLLOWUP_MIN_INTERVAL_SECS, FollowupRow,
+};
 use crate::db::userdata::{
     MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError, ScheduleUpdate,
     UserDataStore,
 };
 use crate::projects::{resolve_path, validate_send_file_path};
 use crate::scheduler::Scheduler;
-use crate::schedules::{BadSchedule, next_after};
+use crate::schedules::{BadSchedule, SQLITE_FORMAT, next_after};
 use crate::sessions::SessionRegistry;
 
 use super::relay::{ALLOWED_FORMATS, MAX_SEND_FILE_CAPTION_CHARS, ReplyRelay};
@@ -29,7 +32,7 @@ pub const MCP_SERVER_NAME: &str = "telebrain";
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 23] = [
+pub const TOOL_NAMES: [&str; 27] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_complete",
@@ -40,6 +43,10 @@ pub const TOOL_NAMES: [&str; 23] = [
     "schedule_edit",
     "schedule_remove",
     "schedule_execute",
+    "followup_add",
+    "followup_list",
+    "followup_cancel",
+    "followup_complete",
     "project_list",
     "project_propose",
     "send_message",
@@ -166,6 +173,42 @@ pub struct ScheduleAddRequest {
 pub struct ScheduleIdRequest {
     /// schedule_list 裡看到的編號。
     pub schedule_id: i64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FollowupAddRequest {
+    pub title: String,
+    /// 自足的查詢指引（須含外部 session／job id 等）；執行時會附上 followup id。
+    pub prompt: String,
+    /// 回報目標 chat；原樣帶入前綴裡的 chat_id。
+    pub chat_id: String,
+    /// catalog 內的 agent 名稱。
+    pub agent_type: String,
+    /// 回報目標 topic；一般對話省略或傳 null。
+    #[serde(default)]
+    pub message_thread_id: Option<String>,
+    /// 再查間隔秒數；省略為 300，下限 60。
+    #[serde(default)]
+    pub interval_seconds: Option<i64>,
+    /// 可選專案名稱。
+    #[serde(default)]
+    pub project: Option<String>,
+    /// 可選，覆蓋該 agent 的預設 model。
+    #[serde(default)]
+    pub agent_model: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FollowupIdRequest {
+    /// followup_list 裡看到的編號。
+    pub followup_id: i64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct FollowupCompleteRequest {
+    pub followup_id: i64,
+    /// 最終結果摘要；會 silent 注入原 brain session。
+    pub result_summary: String,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -710,6 +753,125 @@ impl Tools {
     }
 
     #[tool(
+        description = "建立一個交辦後進度追蹤（followup）。用於非阻塞 MCP 交辦後稍後查進度；不是使用者時間提醒——那種用 schedule_add。預設約 5 分鐘後第一次查詢。"
+    )]
+    async fn followup_add(&self, Parameters(req): Parameters<FollowupAddRequest>) -> String {
+        let title = req.title.trim();
+        let prompt = req.prompt.trim();
+        let chat_id = req.chat_id.trim();
+        let agent_type = req.agent_type.trim();
+        if title.is_empty() {
+            return "錯誤：title 不能是空的。".to_string();
+        }
+        if prompt.is_empty() {
+            return "錯誤：prompt 不能是空的。".to_string();
+        }
+        if chat_id.is_empty() {
+            return "錯誤：chat_id 不能是空的。".to_string();
+        }
+        if agent_type.is_empty() {
+            return "錯誤：agent_type 不能是空的。".to_string();
+        }
+        if let Some(err) = self.check_agent(Some(agent_type)) {
+            return err;
+        }
+        let interval = req
+            .interval_seconds
+            .unwrap_or(FOLLOWUP_DEFAULT_INTERVAL_SECS);
+        if interval < FOLLOWUP_MIN_INTERVAL_SECS {
+            return format!("錯誤：interval_seconds 下限為 {FOLLOWUP_MIN_INTERVAL_SECS}。");
+        }
+        let project_id = match &req.project {
+            None => None,
+            Some(name) => match self.resolve_project(name).await {
+                Ok(p) => Some(p.id),
+                Err(msg) => return msg,
+            },
+        };
+        let next_run = (chrono::Utc::now() + chrono::Duration::seconds(interval))
+            .format(SQLITE_FORMAT)
+            .to_string();
+        let id = match self
+            .store
+            .add_followup(
+                title,
+                prompt,
+                chat_id,
+                req.message_thread_id.as_deref(),
+                agent_type,
+                req.agent_model.as_deref(),
+                project_id,
+                &next_run,
+                interval,
+            )
+            .await
+        {
+            Ok(id) => id,
+            Err(err) => return format!("錯誤：{err}"),
+        };
+        match self.store.get_followup(id).await {
+            Ok(Some(row)) => format!("已建立 followup #{id}。\n{}", followup_line(&row, false)),
+            _ => format!("已建立 followup #{id}。"),
+        }
+    }
+
+    #[tool(description = "列出 followup（交辦後進度追蹤），不含排程。")]
+    async fn followup_list(&self) -> String {
+        match self.store.list_followups(50).await {
+            Ok(rows) if rows.is_empty() => "目前沒有 followup。".to_string(),
+            Ok(rows) => rows
+                .iter()
+                .map(|r| followup_line(r, true))
+                .collect::<Vec<_>>()
+                .join("\n"),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(description = "取消一個尚在追蹤的 followup，之後不會再觸發。")]
+    async fn followup_cancel(&self, Parameters(req): Parameters<FollowupIdRequest>) -> String {
+        match self.store.cancel_followup(req.followup_id).await {
+            Ok(true) => format!("followup #{} 已取消。", req.followup_id),
+            Ok(false) => format!("錯誤：找不到可取消的 followup #{}。", req.followup_id),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(
+        description = "標記 followup 已完成並寫入最終結果摘要。僅短命 followup agent 在判定完成時呼叫；會觸發最終回報與原 brain session 通知佇列。"
+    )]
+    async fn followup_complete(
+        &self,
+        Parameters(req): Parameters<FollowupCompleteRequest>,
+    ) -> String {
+        let summary = req.result_summary.trim();
+        if summary.is_empty() {
+            return "錯誤：result_summary 不能是空的。".to_string();
+        }
+        match self.store.complete_followup(req.followup_id, summary).await {
+            Ok(Some(row)) => {
+                self.relay.put_if_absent(
+                    &row.chat_id,
+                    row.message_thread_id.as_deref(),
+                    summary,
+                    "plain",
+                );
+                self.try_notify_followup_result(&row, summary).await;
+                format!(
+                    "followup #{} 已完成。\n{}",
+                    row.id,
+                    followup_line(&row, false)
+                )
+            }
+            Ok(None) => format!(
+                "錯誤：找不到可完成的 active followup #{}。",
+                req.followup_id
+            ),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(
         description = "新增一筆長期記憶（偏好、約束、約定），綁定呼叫當下的 chat/thread。不要用來記錄普通聊天內容；要改內容用 memory_update，要刪除用 memory_remove。全域記憶只能由使用者用 /remember add --global 寫入。"
     )]
     async fn memory_add(&self, Parameters(req): Parameters<MemoryAddRequest>) -> String {
@@ -873,6 +1035,32 @@ impl Tools {
             if let Some(slot) = registry.get(&chat_id, thread_id.as_deref()).await {
                 let _ = slot.session.prompt(&text).await;
             }
+        }
+    }
+
+    /// live 且 idle 時 silent prompt 並標 `brain_notified`；否則維持 pending。
+    async fn try_notify_followup_result(
+        &self,
+        row: &FollowupRow,
+        summary: &str,
+    ) {
+        let Some(registry) = &self.registry else {
+            return;
+        };
+        let Some(slot) = registry
+            .get(&row.chat_id, row.message_thread_id.as_deref())
+            .await
+        else {
+            return;
+        };
+        let Ok(_guard) = slot.lock.try_lock() else {
+            return;
+        };
+        let text = format!(
+            "[系統通知｜交辦完成結果] 勿向使用者重複播報過程。\n\n{summary}"
+        );
+        if slot.session.prompt(&text).await.is_ok() {
+            let _ = self.store.mark_followup_brain_notified(row.id).await;
         }
     }
 
@@ -1180,6 +1368,49 @@ fn schedule_line(row: &crate::db::store::ScheduleRow, truncate: bool) -> String 
     format!(
         "#{}{state} [{}] {} {} ({recur}:{}) → 下次 {next} UTC · {dest}{agent_bits} · prompt={prompt}",
         row.id, row.sphere, row.kind, row.title, row.cron
+    )
+}
+
+fn followup_line(row: &FollowupRow, truncate: bool) -> String {
+    let state = if row.status == "active" {
+        String::new()
+    } else {
+        format!(" [{}]", row.status)
+    };
+    let dest = match &row.message_thread_id {
+        Some(t) if !t.is_empty() => format!("chat={} thread={}", row.chat_id, t),
+        _ => format!("chat={}", row.chat_id),
+    };
+    let model = row
+        .agent_model
+        .as_deref()
+        .map(|m| format!("/{m}"))
+        .unwrap_or_default();
+    let mut prompt = row.prompt.clone();
+    if truncate && prompt.chars().count() > SCHEDULE_PROMPT_LIST_LIMIT {
+        prompt = prompt
+            .chars()
+            .take(SCHEDULE_PROMPT_LIST_LIMIT)
+            .collect::<String>()
+            + "…";
+    }
+    let summary = row
+        .result_summary
+        .as_deref()
+        .map(|s| format!(" · result={s}"))
+        .unwrap_or_default();
+    format!(
+        "#{}{state} {} → 下次 {} UTC · every {}s · attempt {} · {} · agent={}{} · prompt={}{}",
+        row.id,
+        row.title,
+        row.next_run,
+        row.interval_seconds,
+        row.attempt_count,
+        dest,
+        row.agent_type,
+        model,
+        prompt,
+        summary
     )
 }
 
@@ -2110,5 +2341,130 @@ mod tests {
             panic!("expected loaded");
         };
         assert_eq!(loaded.inbox.digest_times, vec!["11:00".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn followup_add_list_cancel_流程與未知_agent() {
+        let t = tools().await;
+        let before = chrono::Utc::now();
+        let added = t
+            .followup_add(Parameters(FollowupAddRequest {
+                title: "查 job".into(),
+                prompt: "查 job-9；完成呼叫 followup_complete".into(),
+                chat_id: "-100".into(),
+                agent_type: "claude-code".into(),
+                message_thread_id: Some("7".into()),
+                interval_seconds: None,
+                project: None,
+                agent_model: None,
+            }))
+            .await;
+        assert!(added.contains("已建立 followup #"), "{added}");
+        let row = t.store.get_followup(1).await.unwrap().unwrap();
+        assert_eq!(row.interval_seconds, FOLLOWUP_DEFAULT_INTERVAL_SECS);
+        assert_eq!(row.attempt_count, 0);
+        assert_eq!(row.status, "active");
+        let next = chrono::NaiveDateTime::parse_from_str(&row.next_run, SQLITE_FORMAT).unwrap();
+        let next = next.and_utc();
+        let expected = before + chrono::Duration::seconds(FOLLOWUP_DEFAULT_INTERVAL_SECS);
+        let skew = (next - expected).num_seconds().abs();
+        assert!(skew <= 5, "next_run skew={skew}s row={} expected≈{expected}", row.next_run);
+
+        let bad = t
+            .followup_add(Parameters(FollowupAddRequest {
+                title: "x".into(),
+                prompt: "y".into(),
+                chat_id: "-100".into(),
+                agent_type: "nope".into(),
+                message_thread_id: None,
+                interval_seconds: None,
+                project: None,
+                agent_model: None,
+            }))
+            .await;
+        assert!(bad.contains("錯誤"), "{bad}");
+        assert!(bad.contains("nope"), "{bad}");
+        assert_eq!(t.store.list_followups(50).await.unwrap().len(), 1);
+
+        let listed = t.followup_list().await;
+        assert!(listed.contains("查 job"), "{listed}");
+        let schedules = t.schedule_list().await;
+        assert!(
+            schedules.contains("目前沒有排程") || !schedules.contains("查 job"),
+            "{schedules}"
+        );
+
+        let cancelled = t
+            .followup_cancel(Parameters(FollowupIdRequest { followup_id: 1 }))
+            .await;
+        assert!(cancelled.contains("已取消"), "{cancelled}");
+        let due = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM followups WHERE status = 'active' AND next_run <= ?",
+        )
+        .bind("2099-01-01 00:00:00")
+        .fetch_one(t.store.pool())
+        .await
+        .unwrap();
+        assert_eq!(due, 0, "cancel 後不得再 due");
+    }
+
+    #[tokio::test]
+    async fn followup_complete_僅_active_成功且不寫_memories() {
+        let t = tools().await;
+        t.followup_add(Parameters(FollowupAddRequest {
+            title: "查 job".into(),
+            prompt: "查".into(),
+            chat_id: "-100".into(),
+            agent_type: "claude-code".into(),
+            message_thread_id: None,
+            interval_seconds: Some(60),
+            project: None,
+            agent_model: None,
+        }))
+        .await;
+        let other = t
+            .followup_add(Parameters(FollowupAddRequest {
+                title: "另一筆".into(),
+                prompt: "查".into(),
+                chat_id: "-100".into(),
+                agent_type: "claude-code".into(),
+                message_thread_id: None,
+                interval_seconds: Some(60),
+                project: None,
+                agent_model: None,
+            }))
+            .await;
+        assert!(other.contains("#2"), "{other}");
+
+        let done = t
+            .followup_complete(Parameters(FollowupCompleteRequest {
+                followup_id: 1,
+                result_summary: "job 完成了".into(),
+            }))
+            .await;
+        assert!(done.contains("已完成"), "{done}");
+        let row = t.store.get_followup(1).await.unwrap().unwrap();
+        assert_eq!(row.status, "done");
+        assert_eq!(row.result_summary.as_deref(), Some("job 完成了"));
+        assert!(!row.brain_notified);
+        let other_row = t.store.get_followup(2).await.unwrap().unwrap();
+        assert_eq!(other_row.status, "active");
+
+        let missing = t
+            .followup_complete(Parameters(FollowupCompleteRequest {
+                followup_id: 999,
+                result_summary: "x".into(),
+            }))
+            .await;
+        assert!(missing.contains("錯誤"), "{missing}");
+        let again = t
+            .followup_complete(Parameters(FollowupCompleteRequest {
+                followup_id: 1,
+                result_summary: "再次".into(),
+            }))
+            .await;
+        assert!(again.contains("錯誤"), "{again}");
+        let memories = t.store.list_all_memories().await.unwrap();
+        assert!(memories.is_empty(), "complete 不得寫入 memories：{memories:?}");
     }
 }

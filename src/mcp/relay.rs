@@ -84,6 +84,33 @@ impl ReplyRelay {
         ));
     }
 
+    /// 該 key 尚無 entry 時才寫入；已有則不動。回傳是否寫入。
+    pub fn put_if_absent(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        text: &str,
+        format: &str,
+    ) -> bool {
+        let key: RelayKey = (chat_id.to_string(), normalize_thread_id(thread_id));
+        let mut entries = self.entries.lock().unwrap();
+        if entries.iter().any(|(k, _)| k == &key) {
+            return false;
+        }
+        if entries.len() >= self.max {
+            entries.pop_front();
+        }
+        entries.push_back((
+            key,
+            RelayedReply {
+                text: text.to_string(),
+                format: format.to_string(),
+                files: Vec::new(),
+            },
+        ));
+        true
+    }
+
     /// 在既有 entry 上 append 一個檔；尚無 entry 時建立空 text。
     pub fn append_file(
         &self,

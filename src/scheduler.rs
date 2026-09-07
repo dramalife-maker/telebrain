@@ -35,6 +35,7 @@ pub struct Scheduler {
     schedule_allowed_titles: Arc<HashSet<String>>,
     self_repo: PathBuf,
     session_backend_builder: SessionBackendBuilder,
+    followups: crate::followup::FollowupRunner,
 }
 
 pub struct SchedulerOptions {
@@ -49,6 +50,13 @@ pub struct SchedulerOptions {
 impl Scheduler {
     pub fn new(opts: SchedulerOptions) -> Self {
         let schedule_allowed_titles = Arc::new(schedule_allowed_titles(&opts.mcp.name));
+        let followups = crate::followup::FollowupRunner::new(crate::followup::FollowupRunnerOptions {
+            store: opts.store.clone(),
+            chat: opts.chat.clone(),
+            mcp: opts.mcp.clone(),
+            self_repo: opts.self_repo.clone(),
+            session_backend_builder: opts.session_backend_builder.clone(),
+        });
         Self {
             store: opts.store,
             chat: opts.chat,
@@ -57,6 +65,7 @@ impl Scheduler {
             schedule_allowed_titles,
             self_repo: opts.self_repo,
             session_backend_builder: opts.session_backend_builder,
+            followups,
         }
     }
 
@@ -125,6 +134,7 @@ impl Scheduler {
                 // 外層例外也不得中斷其餘排程。
             }
         }
+        self.followups.tick(now).await?;
         Ok(())
     }
 
