@@ -18,7 +18,7 @@ use crate::config::InboxConfig;
 use crate::inbox::gate::inbox_active;
 use crate::inbox::mention::group_message_eligible;
 use crate::inbox::record::{Direction, InboxRecord, MediaMeta, normalize_thread_id};
-use crate::inbox::store::append_record;
+use crate::inbox::store::{AppendOutcome, append_record};
 use crate::inbox::whitelist::{ChatKind, is_whitelisted};
 use crate::telegram_user::session_store::FileBackedSession;
 use crate::telegram_user::supervision::{
@@ -162,7 +162,15 @@ pub fn try_append_observed(
         }
     }
     match append_record(inbox_root, &record) {
-        Ok(()) => true,
+        Ok(AppendOutcome::Written) => true,
+        Ok(AppendOutcome::Skipped) => {
+            tracing::debug!(
+                chat_id = msg.chat_id,
+                message_id = msg.message_id,
+                "inbox append 略過：identity 已存在（重送）"
+            );
+            false
+        }
         Err(err) => {
             tracing::warn!(chat_id = msg.chat_id, ?err, "inbox append 失敗，跳過此則");
             false
@@ -767,6 +775,20 @@ mod tests {
         .unwrap();
         assert_eq!(rec.direction, Direction::Out);
         assert_eq!(rec.reply_to, Some(10));
+    }
+
+    #[test]
+    fn resending_same_message_does_not_duplicate_line() {
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let root = inbox_root(&data);
+        let config = active_config(vec![111], vec![]);
+        let msg = dm_in(111, "hello");
+        assert!(try_append_observed(&config, &session, &root, &msg));
+        assert!(!try_append_observed(&config, &session, &root, &msg));
+        let body = std::fs::read_to_string(chat_jsonl_path(&root, 111)).unwrap();
+        assert_eq!(body.lines().count(), 1);
     }
 
     #[test]
