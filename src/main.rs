@@ -163,6 +163,9 @@ struct App {
     data_dir: PathBuf,
     /// 收訊與設定頁 recent-dialogs 共用快照。
     receive_hub: Arc<telebrain::telegram_user::ReceiveHub>,
+    /// digest 執行依賴；`run()` 的排程 tick 與 MCP `inbox_digest_run` 共用同一份
+    /// （含同一把序列化 lock）。
+    digest_deps: telebrain::inbox::runtime::DigestRuntimeDeps,
 }
 
 /// 設定頁「套用並重啟」的請求；結果由 supervisor 在重建完成（或失敗）後回覆。
@@ -351,6 +354,79 @@ impl App {
             self_repo,
             session_backend_builder: telebrain::brain::default_acp_session_backend_builder(),
         }));
+        let data_dir = db_path
+            .parent()
+            .unwrap_or_else(|| Path::new("."))
+            .to_path_buf();
+        let receive_hub = Arc::new(telebrain::telegram_user::ReceiveHub::new());
+
+        let (digest_home_chat, digest_home_thread) = config.chat.hello_destination();
+        let send_confirm: Arc<
+            dyn Fn(&telebrain::inbox::pipeline::ConfirmList) -> Result<(), String> + Send + Sync,
+        > = Arc::new({
+            let chat = chat.clone();
+            let home_chat = digest_home_chat.clone();
+            let home_thread = digest_home_thread.clone();
+            move |list| {
+                let chat = chat.clone();
+                let home_chat = home_chat.clone();
+                let home_thread = home_thread.clone();
+                let header = list.header.clone();
+                let entries: Vec<_> = list
+                    .entries
+                    .iter()
+                    .map(|e| telebrain::inbox::pipeline::ConfirmEntry {
+                        chat_id: e.chat_id,
+                        thread_id: e.thread_id.clone(),
+                        message_id: e.message_id,
+                        text: e.text.clone(),
+                    })
+                    .collect();
+                tokio::task::block_in_place(move || {
+                    tokio::runtime::Handle::current().block_on(chat.send_confirm_list(
+                        &home_chat,
+                        home_thread.as_deref(),
+                        &telebrain::inbox::pipeline::ConfirmList { header, entries },
+                    ))
+                })
+                .map_err(|e| e.to_string())
+            }
+        });
+        let notify_failure: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync> = Arc::new({
+            let chat = chat.clone();
+            let home_chat = digest_home_chat.clone();
+            let home_thread = digest_home_thread.clone();
+            move |msg: &str| {
+                let chat = chat.clone();
+                let home_chat = home_chat.clone();
+                let home_thread = home_thread.clone();
+                let msg = msg.to_string();
+                tokio::task::block_in_place(move || {
+                    tokio::runtime::Handle::current().block_on(chat.send(
+                        &home_chat,
+                        &msg,
+                        home_thread.as_deref(),
+                        None,
+                        MessageFormat::Plain,
+                    ))
+                })
+                .map(|_id| ())
+                .map_err(|e| e.to_string())
+            }
+        });
+        let digest_deps = telebrain::inbox::runtime::DigestRuntimeDeps {
+            receive_hub: receive_hub.clone(),
+            classifier_agent_name: config.brain.agent.clone(),
+            classifier_cwd: data_dir.to_string_lossy().to_string(),
+            send_confirm,
+            notify_failure,
+            lock: Arc::new(tokio::sync::Mutex::new(())),
+        };
+        let digest_runner = Arc::new(telebrain::inbox::runtime::InboxDigestRunner::new(
+            store.clone(),
+            data_dir.clone(),
+            digest_deps.clone(),
+        ));
         let tools = Tools::new(
             userdata,
             config
@@ -364,10 +440,8 @@ impl App {
             config.chat.group_id,
             config.chat.home_thread_id,
             Some(scheduler.clone()),
-            db_path
-                .parent()
-                .unwrap_or_else(|| Path::new("."))
-                .to_path_buf(),
+            data_dir.clone(),
+            Some(digest_runner),
         );
         let mcp_router = telebrain::mcp::server::build_router(tools, relay, &config.mcp.token);
 
@@ -395,11 +469,9 @@ impl App {
             scheduler,
             backends,
             mcp_router,
-            data_dir: db_path
-                .parent()
-                .unwrap_or_else(|| Path::new("."))
-                .to_path_buf(),
-            receive_hub: Arc::new(telebrain::telegram_user::ReceiveHub::new()),
+            data_dir,
+            receive_hub,
+            digest_deps,
         })
     }
 
@@ -511,80 +583,15 @@ impl App {
         let data_dir = self.data_dir.clone();
         let inbox_handle = tokio::spawn({
             let store = self.store.clone();
-            let chat_for_digest = self.chat.clone();
-            let (digest_home_chat, digest_home_thread) = self.config.chat.hello_destination();
-            let receive_hub_for_digest = Arc::clone(&self.receive_hub);
-            let classifier_agent_name = self.config.brain.agent.clone();
-            let classifier_cwd = self.data_dir.to_string_lossy().to_string();
+            // 與 `Tools::inbox_digest_run` 共用同一份 deps（含同一把序列化 lock），
+            // 避免排程 tick 與 MCP 強制執行同時跑造成雙寫 summary／雙送確認。
+            let deps = self.digest_deps.clone();
             async move {
-                let send_confirm: Arc<
-                    dyn Fn(&telebrain::inbox::pipeline::ConfirmList) -> Result<(), String>
-                        + Send
-                        + Sync,
-                > = Arc::new({
-                    let chat = chat_for_digest.clone();
-                    let home_chat = digest_home_chat.clone();
-                    let home_thread = digest_home_thread.clone();
-                    move |list| {
-                        let chat = chat.clone();
-                        let home_chat = home_chat.clone();
-                        let home_thread = home_thread.clone();
-                        // `ChatAdapter` 沒有 inline-keyboard 能力；直接用具體型別。
-                        let header = list.header.clone();
-                        let entries: Vec<_> = list
-                            .entries
-                            .iter()
-                            .map(|e| telebrain::inbox::pipeline::ConfirmEntry {
-                                chat_id: e.chat_id,
-                                thread_id: e.thread_id.clone(),
-                                message_id: e.message_id,
-                                text: e.text.clone(),
-                            })
-                            .collect();
-                        tokio::task::block_in_place(move || {
-                            tokio::runtime::Handle::current().block_on(chat.send_confirm_list(
-                                &home_chat,
-                                home_thread.as_deref(),
-                                &telebrain::inbox::pipeline::ConfirmList { header, entries },
-                            ))
-                        })
-                        .map_err(|e| e.to_string())
-                    }
-                });
-                let notify_failure: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync> =
-                    Arc::new({
-                        let chat = chat_for_digest.clone();
-                        let home_chat = digest_home_chat.clone();
-                        let home_thread = digest_home_thread.clone();
-                        move |msg: &str| {
-                            let chat = chat.clone();
-                            let home_chat = home_chat.clone();
-                            let home_thread = home_thread.clone();
-                            let msg = msg.to_string();
-                            tokio::task::block_in_place(move || {
-                                tokio::runtime::Handle::current().block_on(chat.send(
-                                    &home_chat,
-                                    &msg,
-                                    home_thread.as_deref(),
-                                    None,
-                                    MessageFormat::Plain,
-                                ))
-                            })
-                            .map(|_id| ())
-                            .map_err(|e| e.to_string())
-                        }
-                    });
                 telebrain::inbox::runtime::run_forever(
                     store,
                     data_dir,
                     std::time::Duration::from_secs(30),
-                    telebrain::inbox::runtime::DigestRuntimeDeps {
-                        receive_hub: receive_hub_for_digest,
-                        classifier_agent_name,
-                        classifier_cwd,
-                        send_confirm,
-                        notify_failure,
-                    },
+                    deps,
                 )
                 .await
             }
@@ -1652,6 +1659,7 @@ mod tests {
             None,
             None,
             dir.clone(),
+            None,
         );
         let mcp_router = telebrain::mcp::server::build_router(tools, relay, "tok");
 

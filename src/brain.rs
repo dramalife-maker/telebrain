@@ -2790,6 +2790,7 @@ mod tests {
             None,
             None,
             std::env::temp_dir(),
+            None,
         );
         let router = build_router(tools, relay.clone(), "tok");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

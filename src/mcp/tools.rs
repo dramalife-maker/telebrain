@@ -32,7 +32,7 @@ pub const MCP_SERVER_NAME: &str = "telebrain";
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 28] = [
+pub const TOOL_NAMES: [&str; 29] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_complete",
@@ -61,6 +61,7 @@ pub const TOOL_NAMES: [&str; 28] = [
     "inbox_schedule_get",
     "inbox_schedule_set",
     "inbox_summary_get",
+    "inbox_digest_run",
 ];
 
 pub fn qualified_name(tool: &str) -> String {
@@ -360,6 +361,8 @@ pub struct Tools {
     scheduler: Option<Arc<Scheduler>>,
     /// `inbox_summary_get` 據此組出 `.brain/inbox` 根目錄。
     data_dir: std::path::PathBuf,
+    /// `inbox_digest_run` 強制立即執行一輪 digest；測試可為 None。
+    digest_runner: Option<Arc<crate::inbox::runtime::InboxDigestRunner>>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -376,6 +379,7 @@ impl Tools {
         home_thread_id: Option<i64>,
         scheduler: Option<Arc<Scheduler>>,
         data_dir: std::path::PathBuf,
+        digest_runner: Option<Arc<crate::inbox::runtime::InboxDigestRunner>>,
     ) -> Self {
         Self {
             store,
@@ -387,6 +391,7 @@ impl Tools {
             home_thread_id,
             scheduler,
             data_dir,
+            digest_runner,
             tool_router: Self::tool_router(),
         }
     }
@@ -1306,6 +1311,16 @@ impl Tools {
         }
     }
 
+    #[tool(
+        description = "立即執行一次 inbox digest，走與排程相同的分析／summary／確認清單管線，不受 digest_times 是否到期約束。視窗為「上次成功結束→現在」；成功才推進 last_digest_end。用於測試或不想等排程時刻。"
+    )]
+    async fn inbox_digest_run(&self) -> String {
+        match &self.digest_runner {
+            Some(runner) => runner.run_now().await,
+            None => "錯誤：inbox digest 執行器未就緒。".to_string(),
+        }
+    }
+
     // ------------------------------------------------------------------
 
     async fn set_todo(&self, todo_id: i64, status: &str, label: &str) -> String {
@@ -1470,6 +1485,7 @@ mod tests {
             None,
             None,
             dir,
+            None,
         )
     }
 
@@ -1486,6 +1502,19 @@ mod tests {
     async fn permission_titles_涵蓋_schedule_execute() {
         let titles = permission_titles("telebrain", "schedule_execute");
         assert!(titles.iter().any(|t| t.contains("schedule_execute")));
+    }
+
+    #[tokio::test]
+    async fn inbox_digest_run_未接_runner_時回錯誤() {
+        let t = tools().await;
+        let reply = t.inbox_digest_run().await;
+        assert!(reply.contains("未就緒"), "{reply}");
+    }
+
+    #[tokio::test]
+    async fn permission_titles_涵蓋_inbox_digest_run() {
+        let titles = permission_titles("telebrain", "inbox_digest_run");
+        assert!(titles.iter().any(|t| t.contains("inbox_digest_run")));
     }
 
     #[tokio::test]
@@ -1603,6 +1632,7 @@ mod tests {
             None,
             Some(scheduler),
             dir.clone(),
+            None,
         );
         let reply = t
             .schedule_execute(Parameters(ScheduleIdRequest { schedule_id: sid }))
@@ -1908,6 +1938,7 @@ mod tests {
             None,
             None,
             dir.to_path_buf(),
+            None,
         );
         (t, file)
     }

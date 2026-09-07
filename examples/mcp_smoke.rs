@@ -27,6 +27,8 @@ async fn main() -> anyhow::Result<()> {
         0,
         None,
         None,
+        dir.clone(),
+        None,
     );
     let token = "smoke-token";
     let router = build_router(tools, relay, token);

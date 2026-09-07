@@ -220,6 +220,7 @@ mod tests {
             None,
             None,
             dir.to_path_buf(),
+            None,
         );
         (tools, relay)
     }
@@ -320,6 +321,7 @@ mod tests {
             None,
             None,
             dir.clone(),
+            None,
         );
         let router = build_router(tools, relay, "tok");
         let resp = router

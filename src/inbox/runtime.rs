@@ -12,7 +12,7 @@ use crate::inbox::digest::{DigestOutcome, run_digest};
 use crate::inbox::gate::{inbox_active, session_file_path};
 use crate::inbox::names::{NameCache, ReceiveHubTitleResolver};
 use crate::inbox::pipeline::{ConfirmList, DigestPipelineDeps, run_digest_pipeline};
-use crate::inbox::schedule::{DigestWindow, due_digest_window};
+use crate::inbox::schedule::{DigestWindow, DueDigestError, due_digest_window, force_digest_window};
 use crate::inbox::store::prune_jsonl_file;
 use crate::inbox::summary::prune_summaries;
 use crate::inbox::classifier::AcpRequestClassifier;
@@ -182,6 +182,7 @@ fn run_retention(inbox_cfg: &InboxConfig, data_dir: &Path, now: DateTime<Utc>) {
 }
 
 /// `run_forever` 執行 digest 本體所需的生產依賴；由 `main.rs` 在啟動時組出。
+#[derive(Clone)]
 pub struct DigestRuntimeDeps {
     pub receive_hub: Arc<ReceiveHub>,
     /// 分類用 agent 名稱（DB `agents` 表既有列）。每次判定都開全新 ephemeral
@@ -193,6 +194,8 @@ pub struct DigestRuntimeDeps {
     pub send_confirm: Arc<dyn Fn(&ConfirmList) -> Result<(), String> + Send + Sync>,
     /// 分析失敗時通知主場。
     pub notify_failure: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
+    /// 與 MCP `inbox_digest_run` 共用，序列化排程 tick 與強制執行，避免雙寫 summary／雙送確認。
+    pub lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// 每 `poll` 秒讀設定並 tick（供 `App::run` 掛載）。到期時執行完整 digest 管線
@@ -218,6 +221,7 @@ pub async fn run_forever(
                 );
                 let mut resolver = ReceiveHubTitleResolver::new(deps.receive_hub.clone());
                 let scheduler_cfg = cfg.scheduler.clone();
+                let _guard = deps.lock.lock().await;
                 let _ = tick_inbox(&cfg.inbox, &scheduler_cfg, &data_dir, Utc::now(), |window| {
                     run_digest_pipeline(
                         &inbox_root_path,
@@ -246,6 +250,109 @@ pub async fn run_forever(
             }
         }
         tokio::time::sleep(poll).await;
+    }
+}
+
+/// 強制執行一輪 digest 的核心邏輯：無 session 回 `SkippedInactive`；否則算出強制
+/// 視窗並呼叫與 [`run_forever`] 相同的 `run_digest_pipeline`，成功才推進
+/// `last_digest_end`。抽成獨立函式讓 `deps` 可注入假分類器／resolver 測試，不必
+/// 經過生產用 `AcpRequestClassifier`（需要真實 agent／模型呼叫）。
+fn run_forced_digest(
+    inbox_cfg: &InboxConfig,
+    scheduler: &SchedulerConfig,
+    data_dir: &Path,
+    now: DateTime<Utc>,
+    deps: DigestPipelineDeps,
+) -> Result<(DigestOutcome, Option<DigestWindow>), DueDigestError> {
+    let session = session_file_path(data_dir);
+    if !inbox_active(inbox_cfg, &session) {
+        return Ok((DigestOutcome::SkippedInactive, None));
+    }
+
+    let last = load_last_digest_end(data_dir);
+    let window = force_digest_window(now, &scheduler.timezone, &inbox_cfg.digest_times, last)?;
+
+    let inbox_root_path = inbox_root(data_dir);
+    let outcome = run_digest_pipeline(&inbox_root_path, &window, scheduler, deps);
+    if outcome == DigestOutcome::Ran {
+        let _ = save_last_digest_end(data_dir, window.period_end);
+    }
+    Ok((outcome, Some(window)))
+}
+
+/// MCP `inbox_digest_run` 用：立即跑一輪 digest，走與 [`run_forever`] 相同的
+/// `run_digest_pipeline`；用 `deps.lock` 與排程 tick 序列化。
+pub struct InboxDigestRunner {
+    store: Arc<Store>,
+    data_dir: PathBuf,
+    deps: DigestRuntimeDeps,
+}
+
+impl InboxDigestRunner {
+    pub fn new(store: Arc<Store>, data_dir: PathBuf, deps: DigestRuntimeDeps) -> Self {
+        Self {
+            store,
+            data_dir,
+            deps,
+        }
+    }
+
+    /// 回傳精簡結果文字：`Ran period_id=...`／`AnalysisFailed period_id=...`／
+    /// 說明無 session、未設定或視窗建立失敗的原因。
+    pub async fn run_now(&self) -> String {
+        let _guard = self.deps.lock.lock().await;
+
+        let cfg = match crate::db::settings::load(self.store.pool()).await {
+            Ok(crate::db::settings::LoadOutcome::Loaded(cfg)) => cfg,
+            Ok(crate::db::settings::LoadOutcome::Empty) => {
+                return "Inbox digest 尚未設定：請先在設定頁完成首次儲存。".to_string();
+            }
+            Ok(crate::db::settings::LoadOutcome::Invalid(msg)) => {
+                return format!("錯誤：設定無法讀取：{msg}");
+            }
+            Err(err) => return format!("錯誤：{err}"),
+        };
+
+        let mut classifier = AcpRequestClassifier::new(
+            self.store.pool().clone(),
+            self.deps.classifier_agent_name.clone(),
+            self.deps.classifier_cwd.clone(),
+        );
+        let mut resolver = ReceiveHubTitleResolver::new(self.deps.receive_hub.clone());
+        let mut name_cache = NameCache::default();
+
+        let result = run_forced_digest(
+            &cfg.inbox,
+            &cfg.scheduler,
+            &self.data_dir,
+            Utc::now(),
+            DigestPipelineDeps {
+                classifier: &mut classifier,
+                resolver: &mut resolver,
+                name_cache: &mut name_cache,
+                notify_failure: &mut |msg| {
+                    if let Err(err) = (self.deps.notify_failure)(msg) {
+                        tracing::error!(error = %err, "inbox digest 失敗通知送不出去");
+                    }
+                },
+                send_confirm: &mut |list: &ConfirmList| {
+                    if let Err(err) = (self.deps.send_confirm)(list) {
+                        tracing::error!(error = %err, "inbox 確認清單送不出去");
+                    }
+                },
+            },
+        );
+
+        match result {
+            Ok((DigestOutcome::Ran, Some(window))) => format!("Ran period_id={}", window.period_id),
+            Ok((DigestOutcome::AnalysisFailed, Some(window))) => {
+                format!("AnalysisFailed period_id={}", window.period_id)
+            }
+            Ok((DigestOutcome::SkippedInactive, _)) | Ok((_, None)) => {
+                "Inbox digest 已跳過：無有效 user-client session 或未啟用。".to_string()
+            }
+            Err(err) => format!("錯誤：強制視窗建立失敗：{err:?}"),
+        }
     }
 }
 
@@ -463,5 +570,190 @@ mod tests {
                 .join("20260905-1230-2000.md")
         );
         assert!(path.is_file());
+    }
+
+    struct AlwaysTask;
+    impl crate::inbox::candidates::RequestClassifier for AlwaysTask {
+        fn is_request_or_task(&mut self, _record: &InboxRecord) -> Result<bool, String> {
+            Ok(true)
+        }
+    }
+
+    struct FailingClassifier;
+    impl crate::inbox::candidates::RequestClassifier for FailingClassifier {
+        fn is_request_or_task(&mut self, _record: &InboxRecord) -> Result<bool, String> {
+            Err("model down".into())
+        }
+    }
+
+    struct NoopResolver;
+    impl crate::inbox::names::TitleResolver for NoopResolver {
+        fn resolve_chat_title(&mut self, chat_id: i64) -> Result<String, String> {
+            Err(format!("no resolver:{chat_id}"))
+        }
+        fn resolve_thread_title(
+            &mut self,
+            _chat_id: i64,
+            thread_id: &str,
+        ) -> Result<String, String> {
+            Err(format!("no resolver:{thread_id}"))
+        }
+    }
+
+    fn record_at(dir: &Path, window: &DigestWindow) {
+        let rec = InboxRecord {
+            message_id: 1,
+            chat_id: 111,
+            thread_id: None,
+            direction: Direction::In,
+            from: Some("小美".into()),
+            date: (window.period_start + chrono::Duration::hours(1)).to_rfc3339(),
+            chat_title: Some("客戶群".into()),
+            thread_title: None,
+            text: Some("請改權限".into()),
+            media: None,
+            reply_to: None,
+            status: None,
+        };
+        append_record(dir, &rec).unwrap();
+    }
+
+    #[test]
+    fn forced_digest_no_session_is_skipped_and_leaves_last_end_untouched() {
+        let dir = std::env::temp_dir().join(format!("tb-force-noop-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = InboxConfig {
+            user_client_configured: true,
+            digest_times: vec!["12:30".into(), "20:00".into()],
+            ..InboxConfig::default()
+        };
+        let sched = SchedulerConfig {
+            timezone: "Asia/Taipei".into(),
+            ..SchedulerConfig::default()
+        };
+        let mut clf = AlwaysTask;
+        let mut resolver = NoopResolver;
+        let mut cache = NameCache::default();
+        let (outcome, window) = run_forced_digest(
+            &cfg,
+            &sched,
+            &dir,
+            Utc::now(),
+            DigestPipelineDeps {
+                classifier: &mut clf,
+                resolver: &mut resolver,
+                name_cache: &mut cache,
+                notify_failure: &mut |_| {},
+                send_confirm: &mut |_| {},
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome, DigestOutcome::SkippedInactive);
+        assert!(window.is_none());
+        assert!(load_last_digest_end(&dir).is_none());
+    }
+
+    #[test]
+    fn forced_digest_runs_outside_configured_clock_time_and_advances_last_end() {
+        let dir = std::env::temp_dir().join(format!("tb-force-ran-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = session_file_path(&dir);
+        crate::inbox::gate::write_session_file_for_tests(&session);
+        let cfg = InboxConfig {
+            user_client_configured: true,
+            digest_times: vec!["12:30".into(), "20:00".into()],
+            ..InboxConfig::default()
+        };
+        let sched = SchedulerConfig {
+            timezone: "Asia/Taipei".into(),
+            ..SchedulerConfig::default()
+        };
+        // 14:00 台北：不是設定的 digest_times 時刻。
+        let now = chrono_tz::Asia::Taipei
+            .with_ymd_and_hms(2026, 9, 5, 14, 0, 0)
+            .single()
+            .unwrap()
+            .with_timezone(&Utc);
+        let window_probe = DigestWindow {
+            period_start: now - chrono::Duration::hours(2),
+            period_end: now,
+            period_id: String::new(),
+        };
+        record_at(&inbox_root(&dir), &window_probe);
+
+        let mut clf = AlwaysTask;
+        let mut resolver = NoopResolver;
+        let mut cache = NameCache::default();
+        let mut confirms = 0;
+        let (outcome, window) = run_forced_digest(
+            &cfg,
+            &sched,
+            &dir,
+            now,
+            DigestPipelineDeps {
+                classifier: &mut clf,
+                resolver: &mut resolver,
+                name_cache: &mut cache,
+                notify_failure: &mut |_| {},
+                send_confirm: &mut |_| confirms += 1,
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome, DigestOutcome::Ran);
+        let window = window.expect("Ran 應附帶視窗");
+        assert_eq!(window.period_end, now);
+        assert_eq!(confirms, 1, "候選存在時應送一次確認清單，證明走同一條 pipeline");
+        assert_eq!(load_last_digest_end(&dir), Some(now));
+    }
+
+    #[test]
+    fn forced_digest_analysis_failed_does_not_advance_last_end() {
+        let dir = std::env::temp_dir().join(format!("tb-force-fail-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let session = session_file_path(&dir);
+        crate::inbox::gate::write_session_file_for_tests(&session);
+        let cfg = InboxConfig {
+            user_client_configured: true,
+            digest_times: vec!["12:30".into(), "20:00".into()],
+            ..InboxConfig::default()
+        };
+        let sched = SchedulerConfig {
+            timezone: "Asia/Taipei".into(),
+            ..SchedulerConfig::default()
+        };
+        let now = chrono_tz::Asia::Taipei
+            .with_ymd_and_hms(2026, 9, 5, 14, 0, 0)
+            .single()
+            .unwrap()
+            .with_timezone(&Utc);
+        let window_probe = DigestWindow {
+            period_start: now - chrono::Duration::hours(2),
+            period_end: now,
+            period_id: String::new(),
+        };
+        record_at(&inbox_root(&dir), &window_probe);
+
+        let mut clf = FailingClassifier;
+        let mut resolver = NoopResolver;
+        let mut cache = NameCache::default();
+        let (outcome, _) = run_forced_digest(
+            &cfg,
+            &sched,
+            &dir,
+            now,
+            DigestPipelineDeps {
+                classifier: &mut clf,
+                resolver: &mut resolver,
+                name_cache: &mut cache,
+                notify_failure: &mut |_| {},
+                send_confirm: &mut |_| {},
+            },
+        )
+        .unwrap();
+        assert_eq!(outcome, DigestOutcome::AnalysisFailed);
+        assert!(
+            load_last_digest_end(&dir).is_none(),
+            "AnalysisFailed 不應推進 last_digest_end"
+        );
     }
 }

@@ -23,6 +23,8 @@ pub struct DigestWindow {
 pub enum DueDigestError {
     BadTimezone(String),
     NoValidTimes,
+    /// `now` 未超過 `last_completed_period_end`（時鐘回撥等）。
+    NotAfterLast,
 }
 
 /// 若 `now` 已過某個尚未完成的設定時刻，回傳該次 digest 視窗。
@@ -62,6 +64,38 @@ pub fn due_digest_window(
         period_start,
         period_end,
     }))
+}
+
+/// 強制視窗：不受 `digest_times` 是否到期約束。`period_end` 恆為 `now`；
+/// `period_start` 沿用 `last_completed_period_end`（若有且早於 `now`），否則用
+/// 與 [`due_digest_window`] 相同的「前一個循環時刻」規則。
+pub fn force_digest_window(
+    now: DateTime<Utc>,
+    timezone: &str,
+    digest_times: &[String],
+    last_completed_period_end: Option<DateTime<Utc>>,
+) -> Result<DigestWindow, DueDigestError> {
+    let tz = Tz::from_str(timezone)
+        .map_err(|_| DueDigestError::BadTimezone(timezone.to_string()))?;
+    let times = parse_digest_times(digest_times)?;
+
+    if let Some(last) = last_completed_period_end {
+        if now <= last {
+            return Err(DueDigestError::NotAfterLast);
+        }
+    }
+
+    let period_end = now;
+    let period_start = match last_completed_period_end {
+        Some(last) if last < period_end => last,
+        _ => previous_slot_start(period_end, &tz, &times),
+    };
+
+    Ok(DigestWindow {
+        period_id: format_period_id(period_start, period_end, &tz),
+        period_start,
+        period_end,
+    })
 }
 
 fn earliest_slot_on_day(
@@ -236,6 +270,48 @@ mod tests {
         )
         .unwrap();
         assert!(window.is_none());
+    }
+
+    #[test]
+    fn force_window_mid_afternoon_after_morning_completion() {
+        let last = taipei("2026-09-07", "12:30");
+        let now = taipei("2026-09-07", "14:00");
+        let window = force_digest_window(
+            now,
+            "Asia/Taipei",
+            &["12:30".into(), "20:00".into()],
+            Some(last),
+        )
+        .unwrap();
+        assert_eq!(window.period_start, last);
+        assert_eq!(window.period_end, now);
+    }
+
+    #[test]
+    fn force_window_first_run_uses_previous_slot_start() {
+        let now = taipei("2026-09-05", "14:00");
+        let window = force_digest_window(
+            now,
+            "Asia/Taipei",
+            &["12:30".into(), "20:00".into()],
+            None,
+        )
+        .unwrap();
+        assert_eq!(window.period_end, now);
+        assert_eq!(window.period_start, taipei("2026-09-05", "12:30"));
+    }
+
+    #[test]
+    fn force_window_now_not_after_last_is_error() {
+        let last = taipei("2026-09-05", "14:00");
+        let err = force_digest_window(
+            last,
+            "Asia/Taipei",
+            &["12:30".into(), "20:00".into()],
+            Some(last),
+        )
+        .unwrap_err();
+        assert_eq!(err, DueDigestError::NotAfterLast);
     }
 
     #[test]
