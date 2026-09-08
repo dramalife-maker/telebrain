@@ -10,6 +10,23 @@ use crate::agents::profile::{AgentProfile, ModelEntry};
 
 pub struct ClaudeCodeProfile;
 
+impl ClaudeCodeProfile {
+    fn permission_mode_value(mode: SessionMode) -> &'static str {
+        match mode {
+            SessionMode::Auto => "acceptEdits",
+            SessionMode::Bypass => "bypassPermissions",
+        }
+    }
+
+    fn push_permission_mode(args: &mut Vec<String>, mode: SessionMode) {
+        if args.iter().any(|a| a == "--permission-mode") {
+            return;
+        }
+        args.push("--permission-mode".to_string());
+        args.push(Self::permission_mode_value(mode).to_string());
+    }
+}
+
 #[async_trait]
 impl AgentProfile for ClaudeCodeProfile {
     fn name(&self) -> &'static str {
@@ -21,20 +38,15 @@ impl AgentProfile for ClaudeCodeProfile {
         base: &[String],
         _model: Option<&str>,
         _effort: Option<&str>,
+        mode: SessionMode,
     ) -> Vec<String> {
         let mut args = base.to_vec();
-        if !args.iter().any(|a| a == "--permission-mode") {
-            args.push("--permission-mode".to_string());
-            args.push("bypassPermissions".to_string());
-        }
+        Self::push_permission_mode(&mut args, mode);
         args
     }
 
     fn mode_id(&self, mode: SessionMode) -> SessionModeId {
-        match mode {
-            SessionMode::Ask => SessionModeId::new("default"),
-            SessionMode::Plan => SessionModeId::new("plan"),
-        }
+        SessionModeId::new(Self::permission_mode_value(mode))
     }
 
     async fn resume_session(
@@ -110,8 +122,32 @@ mod tests {
     }
 
     #[test]
-    fn spawn_args_一律加_permission_mode() {
-        let args = ClaudeCodeProfile.spawn_args(&[], None, None);
+    fn mode_id_auto_為_accept_edits() {
+        assert_eq!(
+            ClaudeCodeProfile.mode_id(SessionMode::Auto),
+            SessionModeId::new("acceptEdits")
+        );
+    }
+
+    #[test]
+    fn mode_id_bypass_為_bypass_permissions() {
+        assert_eq!(
+            ClaudeCodeProfile.mode_id(SessionMode::Bypass),
+            SessionModeId::new("bypassPermissions")
+        );
+    }
+
+    #[test]
+    fn spawn_args_auto_加_accept_edits() {
+        let args = ClaudeCodeProfile.spawn_args(&[], None, None, SessionMode::Auto);
+        assert!(args.iter().any(|a| a == "--permission-mode"));
+        assert!(args.iter().any(|a| a == "acceptEdits"));
+        assert!(!args.iter().any(|a| a == "bypassPermissions"));
+    }
+
+    #[test]
+    fn spawn_args_bypass_加_bypass_permissions() {
+        let args = ClaudeCodeProfile.spawn_args(&[], None, None, SessionMode::Bypass);
         assert!(args.iter().any(|a| a == "--permission-mode"));
         assert!(args.iter().any(|a| a == "bypassPermissions"));
     }
@@ -122,7 +158,7 @@ mod tests {
             "--permission-mode".to_string(),
             "bypassPermissions".to_string(),
         ];
-        let args = ClaudeCodeProfile.spawn_args(&base, None, None);
+        let args = ClaudeCodeProfile.spawn_args(&base, None, None, SessionMode::Bypass);
         assert_eq!(args.iter().filter(|a| *a == "--permission-mode").count(), 1);
         assert_eq!(args.iter().filter(|a| *a == "bypassPermissions").count(), 1);
     }

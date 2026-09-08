@@ -68,7 +68,7 @@ async fn start_times_out_when_agent_never_initializes() {
 
     let opts = OpenSessionOptions {
         cwd: std::env::temp_dir().to_string_lossy().into_owned(),
-        mode: SessionMode::Ask,
+        mode: SessionMode::Auto,
         on_event: Arc::new(NoopSink),
         on_permission: Arc::new(AllowGate),
         model: None,

@@ -19,15 +19,18 @@ impl AgentProfile for CursorProfile {
         "cursor"
     }
 
-    /// `--force` 插在 command 後、base 前（例如 `agent --force acp`）。
+    /// `--force` 在 Bypass 時插在 command 後、base 前（例如 `agent --force acp`）。
     fn spawn_args(
         &self,
         base: &[String],
         _model: Option<&str>,
         _effort: Option<&str>,
+        mode: SessionMode,
     ) -> Vec<String> {
         let mut args = Vec::new();
-        push_unique_arg(&mut args, "--force");
+        if mode == SessionMode::Bypass {
+            push_unique_arg(&mut args, "--force");
+        }
         for token in base {
             if token == "--force" && args.iter().any(|a| a == "--force") {
                 continue;
@@ -48,8 +51,7 @@ impl AgentProfile for CursorProfile {
 
     fn mode_id(&self, mode: SessionMode) -> SessionModeId {
         match mode {
-            SessionMode::Ask => SessionModeId::new("agent"),
-            SessionMode::Plan => SessionModeId::new("plan"),
+            SessionMode::Auto | SessionMode::Bypass => SessionModeId::new("agent"),
         }
     }
 
@@ -171,16 +173,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spawn_args_一律_force_在_base_前() {
+    fn mode_id_auto_與_bypass_皆為_agent() {
+        assert_eq!(
+            CursorProfile.mode_id(SessionMode::Auto),
+            SessionModeId::new("agent")
+        );
+        assert_eq!(
+            CursorProfile.mode_id(SessionMode::Bypass),
+            SessionModeId::new("agent")
+        );
+    }
+
+    #[test]
+    fn spawn_args_bypass_force_在_base_前() {
         let base = vec!["acp".to_string()];
-        let args = CursorProfile.spawn_args(&base, None, None);
+        let args = CursorProfile.spawn_args(&base, None, None, SessionMode::Bypass);
         assert_eq!(args, vec!["--force".to_string(), "acp".to_string()]);
+    }
+
+    #[test]
+    fn spawn_args_auto_不加_force() {
+        let base = vec!["acp".to_string()];
+        let args = CursorProfile.spawn_args(&base, None, None, SessionMode::Auto);
+        assert_eq!(args, vec!["acp".to_string()]);
+        assert!(!args.iter().any(|a| a == "--force"));
     }
 
     #[test]
     fn spawn_args_base_已有_force_不重複() {
         let base = vec!["--force".to_string(), "acp".to_string()];
-        let args = CursorProfile.spawn_args(&base, None, None);
+        let args = CursorProfile.spawn_args(&base, None, None, SessionMode::Bypass);
         assert_eq!(args.iter().filter(|a| *a == "--force").count(), 1);
         assert_eq!(args, vec!["--force".to_string(), "acp".to_string()]);
     }

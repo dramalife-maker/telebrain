@@ -206,9 +206,12 @@ impl AcpBackend {
         resume: Option<String>,
         opts: OpenSessionOptions,
     ) -> AgentResult<Box<dyn AgentSession>> {
-        let spawn_args =
-            self.profile
-                .spawn_args(&self.args, opts.model.as_deref(), opts.effort.as_deref());
+        let spawn_args = self.profile.spawn_args(
+            &self.args,
+            opts.model.as_deref(),
+            opts.effort.as_deref(),
+            opts.mode,
+        );
         let full_command = full_spawn_command(&self.command, spawn_args);
         tracing::info!(command = %full_command.join(" "), "spawning ACP agent");
         let agent = AcpAgent::from_args(full_command)
@@ -537,7 +540,7 @@ mod tests {
     fn open_opts() -> OpenSessionOptions {
         OpenSessionOptions {
             cwd: std::env::temp_dir().to_string_lossy().into_owned(),
-            mode: SessionMode::Ask,
+            mode: SessionMode::Auto,
             on_event: Arc::new(NoopSink),
             on_permission: Arc::new(AllowGate),
             model: None,

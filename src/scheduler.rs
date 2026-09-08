@@ -236,7 +236,7 @@ impl Scheduler {
         let session = backend
             .open_session(OpenSessionOptions {
                 cwd,
-                mode: SessionMode::Ask,
+                mode: SessionMode::Bypass,
                 on_event: Arc::new(TranscriptSink {
                     transcript: transcript.clone(),
                 }),
@@ -1311,7 +1311,7 @@ mod tests {
         let opens = backend.opens.lock().unwrap();
         assert_eq!(opens.len(), 1);
         assert_eq!(opens[0].model.as_deref(), Some("catalog-model"));
-        assert_eq!(opens[0].mode, SessionMode::Ask);
+        assert_eq!(opens[0].mode, SessionMode::Bypass);
         let session_count: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
             .fetch_one(store.pool())
             .await

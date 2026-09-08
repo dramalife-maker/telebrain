@@ -2,18 +2,18 @@
 //!
 //! 對應 Python 版 `agents/base.py`。串流更新走 `EventSink`（單向），
 //! 權限徵詢走 `PermissionGate`（要回值）。`open_session` 的 mode 必填
-//! （ACP 預設 auto 會略過權限徵詢）。
+//! （`Auto`／`Bypass`；語意由各 agent profile 的 mode id 與 spawn 旗標實作）。
 
 use async_trait::async_trait;
 use std::sync::Arc;
 
-/// ASK | PLAN；不含 auto / bypass 等值。
+/// AUTO | BYPASS；不含 ask / plan。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionMode {
-    /// 有副作用的動作需徵詢。
-    Ask,
-    /// 不執行工具。
-    Plan,
+    /// 例行工具與編輯可 auto-allow；高風險仍可觸發權限提示。
+    Auto,
+    /// 略過權限提示；對齊各 profile 完整 skip-permission CLI。
+    Bypass,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -108,6 +108,16 @@ pub fn login_hint(err_text: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_mode_只有_auto_與_bypass() {
+        assert_ne!(SessionMode::Auto, SessionMode::Bypass);
+        let modes = [SessionMode::Auto, SessionMode::Bypass];
+        assert_eq!(modes.len(), 2);
+        match modes[0] {
+            SessionMode::Auto | SessionMode::Bypass => {}
+        }
+    }
 
     #[test]
     fn timeout_display_包含階段與秒數() {

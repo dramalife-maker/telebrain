@@ -186,7 +186,7 @@ impl Brain {
             .backend
             .open_session(OpenSessionOptions {
                 cwd: self.workdir.clone(),
-                mode: SessionMode::Ask,
+                mode: SessionMode::Auto,
                 on_event: Arc::new(NoopSink),
                 on_permission: self.global_gate(),
                 model: self.config.model.clone(),
@@ -347,7 +347,7 @@ impl Brain {
             .backend
             .open_session(OpenSessionOptions {
                 cwd: self.workdir.clone(),
-                mode: SessionMode::Plan,
+                mode: SessionMode::Auto,
                 on_event: Arc::new(BufCollector { buf: buf.clone() }),
                 on_permission: Arc::new(DenyGate),
                 model: self.config.model.clone(),
@@ -631,7 +631,7 @@ impl Brain {
         let session = match backend
             .open_session(OpenSessionOptions {
                 cwd,
-                mode: SessionMode::Ask,
+                mode: SessionMode::Auto,
                 on_event: self.event_handler_for(chat_id, thread_id),
                 on_permission,
                 model,
@@ -746,7 +746,7 @@ impl Brain {
         let session = match backend
             .open_session(OpenSessionOptions {
                 cwd,
-                mode: SessionMode::Ask,
+                mode: SessionMode::Auto,
                 on_event: self.event_handler_for(chat_id, thread_id),
                 on_permission,
                 model,
@@ -901,7 +901,7 @@ impl Brain {
                         &rec.acp_session_id,
                         OpenSessionOptions {
                             cwd: cwd.clone(),
-                            mode: SessionMode::Ask,
+                            mode: SessionMode::Auto,
                             on_event: self.event_handler_for(chat_id, thread_id),
                             on_permission: on_permission.clone(),
                             model: model.clone(),
@@ -934,7 +934,7 @@ impl Brain {
                 let s = backend
                     .open_session(OpenSessionOptions {
                         cwd,
-                        mode: SessionMode::Ask,
+                        mode: SessionMode::Auto,
                         on_event: self.event_handler_for(chat_id, thread_id),
                         on_permission,
                         model,
@@ -2010,6 +2010,7 @@ mod tests {
         relay_on_prompt: Option<Arc<crate::mcp::relay::ReplyRelay>>,
         events_on_prompt: Arc<Mutex<Vec<AgentEvent>>>,
         last_open_model: Arc<Mutex<Option<Option<String>>>>,
+        last_open_mode: Arc<Mutex<Option<SessionMode>>>,
     }
 
     impl RecordingBackend {
@@ -2024,6 +2025,7 @@ mod tests {
                 relay_on_prompt: None,
                 events_on_prompt: Arc::new(Mutex::new(Vec::new())),
                 last_open_model: Arc::new(Mutex::new(None)),
+                last_open_mode: Arc::new(Mutex::new(None)),
             }
         }
     }
@@ -2035,6 +2037,7 @@ mod tests {
             opts: OpenSessionOptions,
         ) -> AgentResult<Box<dyn AgentSession>> {
             *self.last_open_model.lock().unwrap() = Some(opts.model.clone());
+            *self.last_open_mode.lock().unwrap() = Some(opts.mode);
             let n = self.n.fetch_add(1, Ordering::SeqCst) + 1;
             Ok(Box::new(RecordingSession {
                 id: format!("sess-{n}"),
@@ -2270,6 +2273,22 @@ mod tests {
             last,
             Some(None),
             "model 應來自 DB NULL，不得用 catalog haiku"
+        );
+        assert_eq!(
+            *backend.last_open_mode.lock().unwrap(),
+            Some(SessionMode::Auto),
+            "brain open_session 應使用 Auto"
+        );
+    }
+
+    #[tokio::test]
+    async fn extract_task_開session使用_auto() {
+        let (brain, backend, _store) = test_brain(6).await;
+        let _ = brain.extract_task("幫客戶 CRM 修登入").await;
+        assert_eq!(
+            *backend.last_open_mode.lock().unwrap(),
+            Some(SessionMode::Auto),
+            "extract_task 應使用 Auto"
         );
     }
 

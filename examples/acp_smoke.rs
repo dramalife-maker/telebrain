@@ -61,7 +61,7 @@ async fn main() -> anyhow::Result<()> {
     let session = backend
         .open_session(OpenSessionOptions {
             cwd,
-            mode: SessionMode::Ask,
+            mode: SessionMode::Auto,
             on_event: Arc::new(PrintEvents),
             on_permission: Arc::new(AllowAll),
             model: None,

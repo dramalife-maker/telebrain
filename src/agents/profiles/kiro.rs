@@ -17,12 +17,13 @@ impl AgentProfile for KiroProfile {
     }
 
     /// Kiro 用 CLI 參數帶 model/effort（spawn 時就決定，不走 RPC）。
-    /// `--trust-all-tools` 一律追加。
+    /// Auto／Bypass 皆追加 `--trust-all-tools`（無獨立 Auto CLI 政策）。
     fn spawn_args(
         &self,
         base: &[String],
         model: Option<&str>,
         effort: Option<&str>,
+        _mode: SessionMode,
     ) -> Vec<String> {
         let mut args = base.to_vec();
         push_unique_arg(&mut args, "--trust-all-tools");
@@ -39,8 +40,7 @@ impl AgentProfile for KiroProfile {
 
     fn mode_id(&self, mode: SessionMode) -> SessionModeId {
         match mode {
-            SessionMode::Ask => SessionModeId::new("kiro_default"),
-            SessionMode::Plan => SessionModeId::new("kiro_planner"),
+            SessionMode::Auto | SessionMode::Bypass => SessionModeId::new("kiro_default"),
         }
     }
 
@@ -157,18 +157,32 @@ mod tests {
     }
 
     #[test]
-    fn spawn_args_一律加_trust_all_tools() {
+    fn mode_id_auto_與_bypass_皆為_kiro_default() {
+        assert_eq!(
+            KiroProfile.mode_id(SessionMode::Auto),
+            SessionModeId::new("kiro_default")
+        );
+        assert_eq!(
+            KiroProfile.mode_id(SessionMode::Bypass),
+            SessionModeId::new("kiro_default")
+        );
+    }
+
+    #[test]
+    fn spawn_args_auto_與_bypass_皆加_trust_all_tools() {
         let base = vec!["acp".to_string()];
-        let args = KiroProfile.spawn_args(&base, None, None);
-        assert!(args.iter().any(|a| a == "--trust-all-tools"));
-        assert_eq!(args[0], "acp");
-        assert_eq!(args[1], "--trust-all-tools");
+        for mode in [SessionMode::Auto, SessionMode::Bypass] {
+            let args = KiroProfile.spawn_args(&base, None, None, mode);
+            assert!(args.iter().any(|a| a == "--trust-all-tools"), "{mode:?}");
+            assert_eq!(args[0], "acp");
+            assert_eq!(args[1], "--trust-all-tools");
+        }
     }
 
     #[test]
     fn spawn_args_base_已有_trust_不重複() {
         let base = vec!["acp".to_string(), "--trust-all-tools".to_string()];
-        let args = KiroProfile.spawn_args(&base, None, None);
+        let args = KiroProfile.spawn_args(&base, None, None, SessionMode::Bypass);
         assert_eq!(args.iter().filter(|a| *a == "--trust-all-tools").count(), 1);
     }
 }

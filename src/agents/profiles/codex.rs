@@ -12,7 +12,7 @@ use crate::agents::profile::{
 
 pub struct CodexProfile;
 
-/// Codex 用 `session/set_config_option` 的 `collaboration_mode` 表達 ask/plan，
+/// Codex 用 `session/set_config_option` 的 `collaboration_mode` 表達 Auto／Bypass，
 /// 沒有 ACP 標準的 `session/set_mode`；model/effort 也走 config option
 /// （`model` / `reasoning_effort`）。
 const COLLABORATION_MODE_CONFIG_ID: &str = "collaboration_mode";
@@ -22,8 +22,7 @@ const REASONING_EFFORT_CONFIG_ID: &str = "reasoning_effort";
 impl CodexProfile {
     fn collaboration_mode(mode: SessionMode) -> &'static str {
         match mode {
-            SessionMode::Ask => "default",
-            SessionMode::Plan => "plan",
+            SessionMode::Auto | SessionMode::Bypass => "default",
         }
     }
 }
@@ -34,12 +33,13 @@ impl AgentProfile for CodexProfile {
         "codex"
     }
 
-    /// `--yolo` 一律追加。
+    /// Auto／Bypass 皆追加 `--yolo`（無獨立 Auto CLI 政策）。
     fn spawn_args(
         &self,
         base: &[String],
         _model: Option<&str>,
         _effort: Option<&str>,
+        _mode: SessionMode,
     ) -> Vec<String> {
         let mut args = base.to_vec();
         push_unique_arg(&mut args, "--yolo");
@@ -195,39 +195,45 @@ mod tests {
     #[test]
     fn mode_對應_collaboration_mode() {
         assert_eq!(
-            CodexProfile::collaboration_mode(SessionMode::Ask),
+            CodexProfile::collaboration_mode(SessionMode::Auto),
             "default"
         );
-        assert_eq!(CodexProfile::collaboration_mode(SessionMode::Plan), "plan");
+        assert_eq!(
+            CodexProfile::collaboration_mode(SessionMode::Bypass),
+            "default"
+        );
     }
 
     #[test]
     fn mode_id_是_collaboration_mode_的_value_id() {
         assert_eq!(
-            CodexProfile.mode_id(SessionMode::Ask),
+            CodexProfile.mode_id(SessionMode::Auto),
             SessionModeId::new("default")
         );
         assert_eq!(
-            CodexProfile.mode_id(SessionMode::Plan),
-            SessionModeId::new("plan")
+            CodexProfile.mode_id(SessionMode::Bypass),
+            SessionModeId::new("default")
         );
     }
 
     #[test]
-    fn spawn_args_一律加_yolo() {
+    fn spawn_args_auto_與_bypass_皆加_yolo() {
         let base = vec!["acp".to_string()];
-        assert!(
-            CodexProfile
-                .spawn_args(&base, None, None)
-                .iter()
-                .any(|a| a == "--yolo")
-        );
+        for mode in [SessionMode::Auto, SessionMode::Bypass] {
+            assert!(
+                CodexProfile
+                    .spawn_args(&base, None, None, mode)
+                    .iter()
+                    .any(|a| a == "--yolo"),
+                "{mode:?}"
+            );
+        }
     }
 
     #[test]
     fn spawn_args_base_已有_yolo_不重複() {
         let base = vec!["acp".to_string(), "--yolo".to_string()];
-        let args = CodexProfile.spawn_args(&base, None, None);
+        let args = CodexProfile.spawn_args(&base, None, None, SessionMode::Bypass);
         assert_eq!(args.iter().filter(|a| *a == "--yolo").count(), 1);
     }
 

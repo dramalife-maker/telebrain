@@ -139,7 +139,7 @@ impl FollowupRunner {
         let session = backend
             .open_session(OpenSessionOptions {
                 cwd,
-                mode: SessionMode::Ask,
+                mode: SessionMode::Bypass,
                 on_event: Arc::new(TranscriptSink {
                     transcript: transcript.clone(),
                 }),
@@ -624,7 +624,7 @@ mod tests {
 
         let opens = backend.opens.lock().unwrap();
         assert_eq!(opens.len(), 1);
-        assert_eq!(opens[0].mode, SessionMode::Ask);
+        assert_eq!(opens[0].mode, SessionMode::Bypass);
         assert_eq!(opens[0].mcp_servers.len(), 1);
         assert_eq!(opens[0].mcp_servers[0].name, "telebrain");
         assert!(

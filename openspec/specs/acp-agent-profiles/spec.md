@@ -16,18 +16,18 @@ trait 多型隔開，取代 Python 版的 if/switch 分支）、`src/agents/acp.
 
 ### Requirement: ACP backend applies a named agent profile
 
-The ACP backend SHALL accept a named agent profile when constructed, and SHALL apply that profile's protocol quirks during session open and resume. Profiles that are not Cursor-specific SHALL preserve the existing Claude Code ACP behavior for mode ids, lack of authenticate, and permission option selection.
+The ACP backend SHALL accept a named agent profile when constructed, and SHALL apply that profile's protocol quirks during session open and resume. Profiles that are not Cursor-specific SHALL preserve Claude Code ACP behavior for mode ids owned by the Claude profile, lack of authenticate, and permission option selection, except that session modes SHALL be `Auto` and `Bypass` as mapped by that profile.
 
-#### Scenario: Default or Claude profile keeps Claude mode ids
+#### Scenario: Default or Claude profile maps Auto and Bypass mode ids
 
-- **WHEN** a session is opened with the Claude Code profile (or the default profile equivalent to current behavior)
-- **THEN** the backend sets session mode using mode id `default` for ask and `plan` for plan
+- **WHEN** a session is opened with the Claude Code profile
+- **THEN** the backend sets session mode using the Claude profile's `mode_id` for the requested `SessionMode` (`Auto` or `Bypass`)
 
-##### Example: Claude ask mode mapping
+##### Example: Claude Auto mode mapping
 
 - **GIVEN** profile is Claude Code
-- **WHEN** `open_session` is called with mode ask
-- **THEN** `set_session_mode` is invoked with mode_id `default`
+- **WHEN** `open_session` is called with mode `Auto`
+- **THEN** `set_session_mode` is invoked with the Claude profile's Auto mode id
 
 #### Scenario: Unknown profile fails fast at construction or config load
 
@@ -36,26 +36,28 @@ The ACP backend SHALL accept a named agent profile when constructed, and SHALL a
 
 
 <!-- @trace
-source: add-cursor-acp-worker
-updated: 2026-08-03
+source: session-mode-auto-bypass
+updated: 2026-09-08
 code:
-  - src/telebrain/agents/profiles.py
-  - config.example.yaml
-  - src/telebrain/__main__.py
-  - README.md
-  - src/telebrain/agents/acp.py
-  - src/telebrain/config.py
-tests:
-  - tests/test_acp.py
-  - tests/test_config.py
-  - tests/test_profiles.py
-  - tests/test_main.py
+  - src/brain.rs
+  - src/agents/acp.rs
+  - examples/acp_smoke.rs
+  - src/scheduler.rs
+  - src/agents/profiles/kiro.rs
+  - tests/acp_init_timeout.rs
+  - src/agents/base.rs
+  - src/agents/profile.rs
+  - src/followup.rs
+  - src/inbox/classifier.rs
+  - src/agents/profiles/codex.rs
+  - src/agents/profiles/cursor.rs
+  - src/agents/profiles/claude_code.rs
 -->
 
 ---
 ### Requirement: Profile owns auth, resume, and mode mapping
 
-Each profile SHALL declare: whether `authenticate` runs after `initialize` (and which method id), how ask/plan map to ACP mode ids, and which resume RPC to call (`resume_session` vs Cursor/Kiro `session/load` equivalent exposed by the SDK). The backend SHALL NOT hard-code Claude-only values outside the Claude profile.
+Each profile SHALL declare: whether `authenticate` runs after `initialize` (and which method id), how `Auto` and `Bypass` map to ACP mode ids, and which resume RPC to call (`resume_session` vs Cursor/Kiro `session/load` equivalent exposed by the SDK). When a profile has no distinct Auto ACP mode id, its Auto mapping SHALL use the same mode id as Bypass. The backend SHALL NOT hard-code Claude-only values outside the Claude profile.
 
 #### Scenario: Cursor profile authenticates before new session
 
@@ -72,10 +74,10 @@ Each profile SHALL declare: whether `authenticate` runs after `initialize` (and 
 - **WHEN** a session is opened with the Kiro profile
 - **THEN** the backend does not call authenticate after initialize, because Kiro authenticates out-of-band via `kiro-cli login` and its `initialize` response advertises no auth methods when already logged in
 
-#### Scenario: Kiro profile maps ask/plan to Kiro mode ids
+#### Scenario: Kiro profile maps Auto and Bypass to Kiro mode ids
 
 - **WHEN** a session is opened with the Kiro profile
-- **THEN** the backend sets session mode using mode id `kiro_default` for ask and `kiro_planner` for plan
+- **THEN** the backend sets session mode using the Kiro profile's mode ids for `Auto` and `Bypass` (when Kiro has no distinct Auto id, Auto SHALL use the same mode id as Bypass)
 
 #### Scenario: Kiro profile resumes via load_session
 
@@ -84,17 +86,22 @@ Each profile SHALL declare: whether `authenticate` runs after `initialize` (and 
 
 
 <!-- @trace
-source: add-kiro-acp-worker
-updated: 2026-08-04
+source: session-mode-auto-bypass
+updated: 2026-09-08
 code:
-  - config.example.yaml
-  - src/telebrain/config.py
-  - README.md
-  - src/telebrain/agents/profiles.py
-tests:
-  - tests/test_config.py
-  - tests/test_main.py
-  - tests/test_profiles.py
+  - src/brain.rs
+  - src/agents/acp.rs
+  - examples/acp_smoke.rs
+  - src/scheduler.rs
+  - src/agents/profiles/kiro.rs
+  - tests/acp_init_timeout.rs
+  - src/agents/base.rs
+  - src/agents/profile.rs
+  - src/followup.rs
+  - src/inbox/classifier.rs
+  - src/agents/profiles/codex.rs
+  - src/agents/profiles/cursor.rs
+  - src/agents/profiles/claude_code.rs
 -->
 
 ---
@@ -149,44 +156,52 @@ tests:
 ---
 ### Requirement: Profile owns agent CLI skip-permission spawn args
 
-Each agent profile SHALL declare how skip-permission CLI flags are applied when building spawn argv. Claude Code and Cursor SHALL add their flags only when `skip_agent_permissions` is true. Kiro SHALL always append `--trust-all-tools`. Codex SHALL always append `--yolo`. If the configured base args already contain the same flag tokens, the profile SHALL NOT duplicate them. Antigravity is out of scope until a profile exists.
+Each agent profile SHALL build spawn argv from the configured base args and the requested `SessionMode`. For `Bypass`, Claude Code SHALL ensure `--permission-mode bypassPermissions`, Cursor SHALL ensure `--force`, Codex SHALL ensure `--yolo`, and Kiro SHALL ensure `--trust-all-tools`. For `Auto`, each profile SHALL apply its own Auto spawn policy; when the profile has no distinct Auto CLI behavior, it SHALL use the same skip-permission argv rules as `Bypass`. If the configured base args already contain the same flag tokens, the profile SHALL NOT duplicate them. Antigravity is out of scope until a profile exists.
 
-#### Scenario: Kiro always trusts tools
+#### Scenario: Bypass adds Kiro trust-all-tools
 
-- **WHEN** a Kiro profile session is spawned with any `skip_agent_permissions` value
-- **THEN** the argv includes `--trust-all-tools` after the base args (for example `kiro-cli acp --trust-all-tools`)
+- **WHEN** a Kiro profile session is spawned with `SessionMode::Bypass`
+- **THEN** the argv includes `--trust-all-tools` after the base args
 
-#### Scenario: Codex always uses yolo
+#### Scenario: Bypass adds Codex yolo
 
-- **WHEN** a Codex profile session is spawned with any `skip_agent_permissions` value
+- **WHEN** a Codex profile session is spawned with `SessionMode::Bypass`
 - **THEN** the argv includes `--yolo`
 
 #### Scenario: Duplicate flags are not appended twice
 
-- **WHEN** the configured base args already include a profile's skip-permission flag token
+- **WHEN** the configured base args already include a profile's skip-permission flag token and mode is `Bypass`
 - **THEN** spawn argv still contains that token only once
 
 ##### Example: Kiro base already trusts tools
 
 - **GIVEN** Kiro base args are `["acp", "--trust-all-tools"]`
-- **WHEN** spawn argv is built
+- **WHEN** spawn argv is built for `Bypass`
 - **THEN** `--trust-all-tools` appears exactly once in the argv
 
+#### Scenario: Profile without distinct Auto matches Bypass spawn
+
+- **WHEN** a profile has no distinct Auto CLI policy and a session is spawned with `SessionMode::Auto`
+- **THEN** the skip-permission portion of argv matches that profile's `Bypass` spawn rules
+
+
 <!-- @trace
-source: agent-cli-permission-skip
-updated: 2026-08-15
+source: session-mode-auto-bypass
+updated: 2026-09-08
 code:
   - src/brain.rs
-  - src/agents/profiles/kiro.rs
-  - src/scheduler.rs
-  - src/agents/profiles/cursor.rs
-  - examples/acp_smoke.rs
-  - src/agents/profile.rs
-  - src/agents/base.rs
-  - README.md
-  - src/agents/profiles/claude_code.rs
   - src/agents/acp.rs
+  - examples/acp_smoke.rs
+  - src/scheduler.rs
+  - src/agents/profiles/kiro.rs
+  - tests/acp_init_timeout.rs
+  - src/agents/base.rs
+  - src/agents/profile.rs
+  - src/followup.rs
+  - src/inbox/classifier.rs
   - src/agents/profiles/codex.rs
+  - src/agents/profiles/cursor.rs
+  - src/agents/profiles/claude_code.rs
 -->
 
 ---
