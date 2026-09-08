@@ -334,6 +334,7 @@
       <table id="schedule-table">
         <thead>
           <tr>
+            <th>ID</th>
             <th>標題</th>
             <th>下次執行</th>
             <th>Cron</th>
@@ -962,6 +963,7 @@ function renderScheduleList(schedules) {
     const tr = document.createElement('tr');
     const agent = row.agent_type ? row.agent_type + (row.agent_model ? ' (' + row.agent_model + ')' : '') : '';
     const cells = [
+      row.id ?? '',
       row.title || '',
       row.next_run || '',
       row.cron || '',
