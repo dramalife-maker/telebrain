@@ -160,7 +160,9 @@ fn parse_codex_models(stdout: &str) -> AgentResult<Vec<ModelEntry>> {
         .as_array()
         .cloned()
         .or_else(|| value.get("models").and_then(|m| m.as_array()).cloned())
-        .ok_or_else(|| AgentError::Other(anyhow::anyhow!("codex debug models JSON 不是模型陣列")))?;
+        .ok_or_else(|| {
+            AgentError::Other(anyhow::anyhow!("codex debug models JSON 不是模型陣列"))
+        })?;
     Ok(items
         .into_iter()
         .filter_map(|v| {

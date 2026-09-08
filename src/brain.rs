@@ -24,8 +24,8 @@ use crate::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use crate::config::{AgentConfig, BrainConfig};
 use crate::db::settings::{LoadAgentError, load_enabled_agent};
 use crate::db::store::{Project, SessionRecord, Store};
-use crate::permissions::{Action, Context, Decision, Trigger, decide};
 use crate::mcp::relay::{FILES_ONLY_REPLY, RelayedFile};
+use crate::permissions::{Action, Context, Decision, Trigger, decide};
 use crate::placeholder_status::{self, LiveStatusHandle};
 use crate::sessions::{SessionRegistry, SessionSlot};
 
@@ -61,9 +61,8 @@ pub(crate) fn action_for_kind(kind: &str) -> Action {
 ///
 /// 正式環境用 [`default_acp_session_backend_builder`]；測試可注入
 /// RecordingBackend，仍讓 model／effort 走 DB 列。
-pub type SessionBackendBuilder = Arc<
-    dyn Fn(&AgentConfig) -> Result<Arc<dyn AgentBackend>, ResolveAgentError> + Send + Sync,
->;
+pub type SessionBackendBuilder =
+    Arc<dyn Fn(&AgentConfig) -> Result<Arc<dyn AgentBackend>, ResolveAgentError> + Send + Sync>;
 
 /// 正式環境：依 agent 列組 `AcpBackend`。
 pub fn default_acp_session_backend_builder() -> SessionBackendBuilder {
@@ -242,11 +241,8 @@ impl Brain {
                 return;
             }
         };
-        let live = LiveStatusHandle::start(
-            self.chat.clone(),
-            chat_id.to_string(),
-            placeholder.clone(),
-        );
+        let live =
+            LiveStatusHandle::start(self.chat.clone(), chat_id.to_string(), placeholder.clone());
         *slot.live_status.lock().unwrap() = Some(live.clone());
         *slot.stream_buf.lock().unwrap() = Some(Vec::new());
         let resolved = match slot.session.prompt(text).await {
@@ -548,11 +544,7 @@ impl Brain {
     }
 
     /// 對指定 conversation 補送尚未 `brain_notified` 的完成結果（持有 prompt lock 期間呼叫）。
-    pub async fn drain_pending_followup_notifies(
-        &self,
-        chat_id: &str,
-        thread_id: Option<&str>,
-    ) {
+    pub async fn drain_pending_followup_notifies(&self, chat_id: &str, thread_id: Option<&str>) {
         let Ok(pending) = self.store.pending_followup_notifies().await else {
             return;
         };
@@ -678,7 +670,14 @@ impl Brain {
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref())
             .await;
         if self.is_main_chat(chat_id, thread_id) {
-            let _ = slot.session.prompt(&briefing(self.config.briefing.as_deref(), &self.catalog, self.config.operator_salutation.as_deref())).await;
+            let _ = slot
+                .session
+                .prompt(&briefing(
+                    self.config.briefing.as_deref(),
+                    &self.catalog,
+                    self.config.operator_salutation.as_deref(),
+                ))
+                .await;
             self.inject_memories(&slot.session, chat_id, thread_id)
                 .await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
@@ -727,17 +726,22 @@ impl Brain {
             .map(|p| p.path.clone())
             .unwrap_or_else(|| self.workdir.clone());
         let on_permission = self.gate_for(project.clone());
-        let (resolved_name, backend, model, effort) =
-            match self
-                .resolve_agent(None, recorded.as_ref().map(|r| r.agent.as_str()))
-                .await
-            {
-                Ok(v) => v,
-                Err(err) => {
-                    tracing::error!(chat_id, ?thread_id, project = name, ?err, "切換專案解析失敗");
-                    return format!("切換專案失敗：{err}");
-                }
-            };
+        let (resolved_name, backend, model, effort) = match self
+            .resolve_agent(None, recorded.as_ref().map(|r| r.agent.as_str()))
+            .await
+        {
+            Ok(v) => v,
+            Err(err) => {
+                tracing::error!(
+                    chat_id,
+                    ?thread_id,
+                    project = name,
+                    ?err,
+                    "切換專案解析失敗"
+                );
+                return format!("切換專案失敗：{err}");
+            }
+        };
 
         let session = match backend
             .open_session(OpenSessionOptions {
@@ -775,7 +779,14 @@ impl Brain {
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref())
             .await;
         if self.is_main_chat(chat_id, thread_id) {
-            let _ = slot.session.prompt(&briefing(self.config.briefing.as_deref(), &self.catalog, self.config.operator_salutation.as_deref())).await;
+            let _ = slot
+                .session
+                .prompt(&briefing(
+                    self.config.briefing.as_deref(),
+                    &self.catalog,
+                    self.config.operator_salutation.as_deref(),
+                ))
+                .await;
             self.inject_memories(&slot.session, chat_id, thread_id)
                 .await;
             self.inject_summary(&slot.session, recorded.as_ref()).await;
@@ -813,8 +824,8 @@ impl Brain {
 
         match load_enabled_agent(self.store.pool(), &name).await {
             Ok(cfg) => {
-                let backend = (self.session_backend_builder)(&cfg)
-                    .map_err(|e| anyhow::anyhow!("{e}"))?;
+                let backend =
+                    (self.session_backend_builder)(&cfg).map_err(|e| anyhow::anyhow!("{e}"))?;
                 Ok((name, backend, cfg.model.clone(), cfg.effort.clone()))
             }
             Err(LoadAgentError::NotFound(_)) | Err(LoadAgentError::Disabled(_))
@@ -957,7 +968,14 @@ impl Brain {
             self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref())
                 .await;
             if self.is_main_chat(chat_id, thread_id) {
-                let _ = slot.session.prompt(&briefing(self.config.briefing.as_deref(), &self.catalog, self.config.operator_salutation.as_deref())).await;
+                let _ = slot
+                    .session
+                    .prompt(&briefing(
+                        self.config.briefing.as_deref(),
+                        &self.catalog,
+                        self.config.operator_salutation.as_deref(),
+                    ))
+                    .await;
                 self.inject_memories(&slot.session, chat_id, thread_id)
                     .await;
                 self.inject_summary(&slot.session, recorded.as_ref()).await;
@@ -1452,9 +1470,7 @@ pub(crate) fn default_brain_briefing_template() -> &'static str {
 }
 
 fn followup_result_prompt(summary: &str) -> String {
-    format!(
-        "[系統通知｜交辦完成結果] 勿向使用者重複播報過程。\n\n{summary}"
-    )
+    format!("[系統通知｜交辦完成結果] 勿向使用者重複播報過程。\n\n{summary}")
 }
 
 fn agent_list_lines(agents: &HashMap<String, AgentConfig>) -> String {
@@ -1538,10 +1554,8 @@ mod tests {
 
     #[tokio::test]
     async fn global_gate_非_mcp_kind_一律放行() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-global-gate-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-global-gate-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
         let gate = GlobalGate {
@@ -1549,14 +1563,13 @@ mod tests {
             store,
         };
         assert!(
-            gate
-                .on_permission(PermissionAsk {
-                    kind: "execute".into(),
-                    title: "Bash".into(),
-                    command: Some("ls".into()),
-                    raw: Default::default(),
-                })
-                .await
+            gate.on_permission(PermissionAsk {
+                kind: "execute".into(),
+                title: "Bash".into(),
+                command: Some("ls".into()),
+                raw: Default::default(),
+            })
+            .await
         );
     }
 
@@ -1602,10 +1615,8 @@ mod tests {
 
     #[tokio::test]
     async fn project_gate_唯讀專案聊天_shell_放行() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-project-gate-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-project-gate-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
         let gate = ProjectGate {
@@ -1621,14 +1632,13 @@ mod tests {
             store,
         };
         assert!(
-            gate
-                .on_permission(PermissionAsk {
-                    kind: "execute".into(),
-                    title: "Bash".into(),
-                    command: Some("ls".into()),
-                    raw: Default::default(),
-                })
-                .await
+            gate.on_permission(PermissionAsk {
+                kind: "execute".into(),
+                title: "Bash".into(),
+                command: Some("ls".into()),
+                raw: Default::default(),
+            })
+            .await
         );
     }
 
@@ -1754,10 +1764,7 @@ mod tests {
             text.contains("richMessage") && text.contains("Rich Markdown"),
             "briefing 應引導 richMessage + Rich Markdown：{text}"
         );
-        assert!(
-            text.contains("html"),
-            "briefing 應列出 html：{text}"
-        );
+        assert!(text.contains("html"), "briefing 應列出 html：{text}");
         assert!(
             text.contains("<details>") || text.contains("details"),
             "briefing 應提及 foldable（details）：{text}"
@@ -1861,10 +1868,7 @@ mod tests {
             text.contains("  · coder：寫碼"),
             "應注入 agent 列表：{text}"
         );
-        assert!(
-            !text.contains(AGENTS_PLACEHOLDER),
-            "不得留下佔位符：{text}"
-        );
+        assert!(!text.contains(AGENTS_PLACEHOLDER), "不得留下佔位符：{text}");
     }
 
     #[test]
@@ -1894,10 +1898,7 @@ mod tests {
     fn briefing_operator_placeholder_replaced_with_salutation() {
         let text = briefing(Some("稱呼：{{operator}}。"), &HashMap::new(), Some("阿明"));
         assert!(text.contains("阿明"), "應替換成稱呼：{text}");
-        assert!(
-            !text.contains(OPERATOR_PLACEHOLDER),
-            "不得留下佔位：{text}"
-        );
+        assert!(!text.contains(OPERATOR_PLACEHOLDER), "不得留下佔位：{text}");
     }
 
     #[test]
@@ -1910,10 +1911,7 @@ mod tests {
     #[test]
     fn briefing_no_operator_placeholder_means_no_salutation_injection() {
         let text = briefing(Some("只有自訂文案"), &HashMap::new(), Some("阿明"));
-        assert!(
-            !text.contains("阿明"),
-            "無佔位不得注入稱呼：{text}"
-        );
+        assert!(!text.contains("阿明"), "無佔位不得注入稱呼：{text}");
         assert!(text.starts_with("只有自訂文案"), "{text}");
     }
 
@@ -2120,10 +2118,7 @@ mod tests {
             _: Option<&str>,
             format: MessageFormat,
         ) -> Result<String, crate::chat::ChatError> {
-            self.sent
-                .lock()
-                .unwrap()
-                .push((text.to_string(), format));
+            self.sent.lock().unwrap().push((text.to_string(), format));
             Ok("ph-1".into())
         }
         async fn edit(
@@ -2196,9 +2191,7 @@ mod tests {
         }
     }
 
-    fn recording_session_backend_builder(
-        backend: Arc<RecordingBackend>,
-    ) -> SessionBackendBuilder {
+    fn recording_session_backend_builder(backend: Arc<RecordingBackend>) -> SessionBackendBuilder {
         Arc::new(move |_cfg: &AgentConfig| Ok(backend.clone() as Arc<dyn AgentBackend>))
     }
 
@@ -2273,7 +2266,11 @@ mod tests {
             .await
             .expect("應以 DB 列開 session");
         let last = backend.last_open_model.lock().unwrap().clone();
-        assert_eq!(last, Some(None), "model 應來自 DB NULL，不得用 catalog haiku");
+        assert_eq!(
+            last,
+            Some(None),
+            "model 應來自 DB NULL，不得用 catalog haiku"
+        );
     }
 
     #[tokio::test]
@@ -2617,9 +2614,9 @@ mod tests {
         store.mark_followup_brain_notified(id).await.unwrap();
         let prompts = backend.prompts.lock().unwrap().clone();
         assert!(
-            prompts.iter().any(|p| {
-                p.contains("交辦完成結果") && p.contains("最終結果ABC")
-            }),
+            prompts
+                .iter()
+                .any(|p| { p.contains("交辦完成結果") && p.contains("最終結果ABC") }),
             "{prompts:?}"
         );
         let row = store.get_followup(id).await.unwrap().unwrap();
@@ -2654,17 +2651,11 @@ mod tests {
 
         let slot = brain.registry().get("-100", None).await.unwrap();
         let guard = slot.lock.lock().await;
-        assert!(
-            !brain
-                .notify_followup_result("-100", None, "佇列結果")
-                .await
-        );
+        assert!(!brain.notify_followup_result("-100", None, "佇列結果").await);
         drop(guard);
 
         backend.prompts.lock().unwrap().clear();
-        brain
-            .drain_pending_followup_notifies("-100", None)
-            .await;
+        brain.drain_pending_followup_notifies("-100", None).await;
         let prompts = backend.prompts.lock().unwrap().clone();
         assert!(
             prompts
@@ -2876,7 +2867,8 @@ mod tests {
         let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
         let (chat, brain, _, _) = test_brain_with_mcp(relay.clone()).await;
         brain.start().await.unwrap();
-        let table_json = r#"[{"type":"table","cells":[[{"text":"a","align":"left","valign":"middle"}]]}]"#;
+        let table_json =
+            r#"[{"type":"table","cells":[[{"text":"a","align":"left","valign":"middle"}]]}]"#;
         relay.put("c1", None, table_json, "richMessage");
         brain
             .handle(&IncomingMessage {
@@ -2912,8 +2904,10 @@ mod tests {
     #[tokio::test]
     async fn 摘要回合_含_file_的_relay_會被丟棄() {
         let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
-        let dir =
-            std::env::temp_dir().join(format!("telebrain-brain-summary-relay-{}", uuid::Uuid::new_v4()));
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-brain-summary-relay-{}",
+            uuid::Uuid::new_v4()
+        ));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
         let backend = Arc::new(RecordingBackend::new());
@@ -2967,9 +2961,13 @@ mod tests {
             .lock()
             .unwrap()
             .push(AgentEvent::ThoughtChunk);
-        backend.events_on_prompt.lock().unwrap().push(AgentEvent::TextChunk {
-            text: "最終回覆".into(),
-        });
+        backend
+            .events_on_prompt
+            .lock()
+            .unwrap()
+            .push(AgentEvent::TextChunk {
+                text: "最終回覆".into(),
+            });
         brain
             .handle(&IncomingMessage {
                 conversation_id: "c1".into(),
@@ -2987,7 +2985,9 @@ mod tests {
         let edits = chat.edits.lock().unwrap().clone();
         let ids = chat.edit_ids.lock().unwrap().clone();
         assert!(
-            edits.iter().any(|t| t == placeholder_status::LABEL_THINKING),
+            edits
+                .iter()
+                .any(|t| t == placeholder_status::LABEL_THINKING),
             "應有思考中狀態 edit，得到 {edits:?}"
         );
         assert_eq!(edits.last().map(String::as_str), Some("最終回覆"));

@@ -19,8 +19,8 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::session::SessionStore;
+use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
 use serde::Deserialize;
 use serde_json::json;
@@ -138,7 +138,8 @@ async fn relay_handler(
                 .iter()
                 .map(|f| json!({"path": f.path, "caption": f.caption}))
                 .collect();
-            Json(json!({"text": reply.text, "format": reply.format, "files": files})).into_response()
+            Json(json!({"text": reply.text, "format": reply.format, "files": files}))
+                .into_response()
         }
         None => (
             StatusCode::NOT_FOUND,
@@ -233,7 +234,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let (tools, relay) = test_tools(&dir).await;
         let (router, session_manager) = build_mcp_test_stack(tools, relay, "tok");
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
         let addr = listener.local_addr().unwrap();
         tokio::spawn(async move {
             axum::serve(listener, router).await.unwrap();

@@ -85,12 +85,7 @@ fn parse_kiro_models(stdout: &str) -> AgentResult<Vec<ModelEntry>> {
     let items = value
         .as_array()
         .cloned()
-        .or_else(|| {
-            value
-                .get("models")
-                .and_then(|m| m.as_array())
-                .cloned()
-        })
+        .or_else(|| value.get("models").and_then(|m| m.as_array()).cloned())
         .ok_or_else(|| AgentError::Other(anyhow::anyhow!("kiro list-models JSON 不是模型陣列")))?;
     Ok(items
         .into_iter()
@@ -122,17 +117,29 @@ mod tests {
         #[cfg(windows)]
         let script = {
             let p = dir.join("fake-kiro.bat");
-            std::fs::write(&p, "@echo off\necho [{\"modelId\":\"claude-haiku-4.5\"},{\"modelId\":\"auto\"}]").unwrap();
+            std::fs::write(
+                &p,
+                "@echo off\necho [{\"modelId\":\"claude-haiku-4.5\"},{\"modelId\":\"auto\"}]",
+            )
+            .unwrap();
             p
         };
         #[cfg(not(windows))]
         let script = {
             let p = dir.join("fake-kiro");
-            std::fs::write(&p, "#!/bin/sh\necho '[{\"modelId\":\"claude-haiku-4.5\"},{\"modelId\":\"auto\"}]'").unwrap();
-            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+            std::fs::write(
+                &p,
+                "#!/bin/sh\necho '[{\"modelId\":\"claude-haiku-4.5\"},{\"modelId\":\"auto\"}]'",
+            )
+            .unwrap();
+            std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+                .unwrap();
             p
         };
-        let entries = KiroProfile.list_models(script.to_str().unwrap()).await.unwrap();
+        let entries = KiroProfile
+            .list_models(script.to_str().unwrap())
+            .await
+            .unwrap();
         let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
         assert!(ids.contains(&"claude-haiku-4.5"), "實際：{ids:?}");
         assert!(ids.contains(&"auto"), "實際：{ids:?}");

@@ -100,7 +100,10 @@ mod tests {
     use super::*;
     #[tokio::test]
     async fn list_models不依賴cli且含seeder_id() {
-        let entries = ClaudeCodeProfile.list_models("nonexistent-binary").await.unwrap();
+        let entries = ClaudeCodeProfile
+            .list_models("nonexistent-binary")
+            .await
+            .unwrap();
         let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
         assert!(ids.contains(&"haiku"), "應含 haiku，實際：{ids:?}");
         assert!(ids.contains(&"opus"), "應含 opus，實際：{ids:?}");

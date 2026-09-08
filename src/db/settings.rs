@@ -13,7 +13,8 @@ use sqlx::sqlite::SqlitePool;
 
 use crate::config::{
     AgentConfig, AgentProfileName, BrainConfig, ChatAccess, ChatConfig, Config, InboxConfig,
-    InboxWhitelistEntry, McpConfig, Platform, SaveError, SchedulerConfig, normalize_whitelist_label,
+    InboxWhitelistEntry, McpConfig, Platform, SaveError, SchedulerConfig,
+    normalize_whitelist_label,
 };
 
 /// 讀取設定時得到的三種結果；`Invalid` 的訊息不含 yaml 字樣，可直接顯示給操作者。
@@ -147,12 +148,11 @@ async fn fetch_inbox_whitelist(
     pool: &SqlitePool,
     kind: &str,
 ) -> sqlx::Result<Vec<InboxWhitelistEntry>> {
-    let rows = sqlx::query(
-        "SELECT chat_id, label FROM inbox_whitelist WHERE kind = ? ORDER BY chat_id",
-    )
-    .bind(kind)
-    .fetch_all(pool)
-    .await?;
+    let rows =
+        sqlx::query("SELECT chat_id, label FROM inbox_whitelist WHERE kind = ? ORDER BY chat_id")
+            .bind(kind)
+            .fetch_all(pool)
+            .await?;
     Ok(rows
         .iter()
         .map(|row| InboxWhitelistEntry {
@@ -210,7 +210,9 @@ async fn fetch_agents(pool: &SqlitePool) -> sqlx::Result<HashMap<String, AgentCo
         let profile_str: String = row.get("profile");
         let profile = parse_profile(&profile_str);
         let args_json: Option<String> = row.get("args_json");
-        let args: Option<Vec<String>> = args_json.as_deref().and_then(|s| serde_json::from_str(s).ok());
+        let args: Option<Vec<String>> = args_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok());
         agents.insert(
             name,
             AgentConfig {
@@ -274,11 +276,7 @@ fn assemble(
             effort: settings.brain_effort,
             briefing: settings.brain_briefing.and_then(|s| {
                 let trimmed = s.trim();
-                if trimmed.is_empty() {
-                    None
-                } else {
-                    Some(s)
-                }
+                if trimmed.is_empty() { None } else { Some(s) }
             }),
             operator_salutation: settings.operator_salutation.and_then(|s| {
                 let trimmed = s.trim();
@@ -352,9 +350,10 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
         agent.materialize_profile_defaults();
     }
 
-    let digest_times_json =
-        serde_json::to_string(&InboxConfig::normalize_digest_times(config.inbox.digest_times.clone()))
-            .unwrap_or_else(|_| "[\"12:30\",\"20:00\"]".to_string());
+    let digest_times_json = serde_json::to_string(&InboxConfig::normalize_digest_times(
+        config.inbox.digest_times.clone(),
+    ))
+    .unwrap_or_else(|_| "[\"12:30\",\"20:00\"]".to_string());
 
     let mut tx = pool.begin().await?;
     sqlx::query(
@@ -433,7 +432,9 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
     .execute(&mut *tx)
     .await?;
 
-    sqlx::query("DELETE FROM chat_allowed").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM chat_allowed")
+        .execute(&mut *tx)
+        .await?;
     for (chat_id, access) in &config.chat.allowed {
         let user_ids_json = serde_json::to_string(&access.user_ids).unwrap_or_default();
         let thread_ids_json = access
@@ -630,10 +631,7 @@ mod tests {
                 assert_eq!(loaded.chat.token, "bot-token");
                 assert_eq!(loaded.chat.admin_id, 1);
                 assert_eq!(loaded.chat.group_id, -100);
-                assert_eq!(
-                    loaded.chat.allowed.get(&-100).unwrap().user_ids,
-                    vec![1]
-                );
+                assert_eq!(loaded.chat.allowed.get(&-100).unwrap().user_ids, vec![1]);
                 assert_eq!(loaded.mcp.token, "mcp-token");
                 assert_eq!(loaded.brain.agent, "claude-code");
             }
@@ -721,10 +719,8 @@ mod tests {
 
     #[tokio::test]
     async fn import_有效_sibling_yaml_寫入三表且之後只從_sqlite_讀() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-import-yaml-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-import-yaml-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("telebrain.db");
         std::fs::write(
@@ -757,10 +753,8 @@ mod tests {
 
     #[tokio::test]
     async fn import_無_sibling_yaml_維持_first_run() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-import-none-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-import-none-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("telebrain.db");
         let pool = connect_pool(&db_path).await;
@@ -775,10 +769,8 @@ mod tests {
 
     #[tokio::test]
     async fn import_無效_sibling_yaml_不寫入任何列() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-import-invalid-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-import-invalid-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let db_path = dir.join("telebrain.db");
         std::fs::write(dir.join("config.yaml"), "chat: [不是合法結構").unwrap();
@@ -817,7 +809,10 @@ mod tests {
         let options = SqliteConnectOptions::new()
             .filename(db_path)
             .create_if_missing(true);
-        let pool = SqlitePoolOptions::new().connect_with(options).await.unwrap();
+        let pool = SqlitePoolOptions::new()
+            .connect_with(options)
+            .await
+            .unwrap();
         sqlx::raw_sql(crate::db::store::SCHEMA_SQL)
             .execute(&pool)
             .await
@@ -881,10 +876,7 @@ mod tests {
         let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
             panic!("應載入成功");
         };
-        assert_eq!(
-            loaded.brain.briefing.as_deref(),
-            Some("hello {{agents}}")
-        );
+        assert_eq!(loaded.brain.briefing.as_deref(), Some("hello {{agents}}"));
     }
 
     #[tokio::test]
@@ -1011,12 +1003,11 @@ mod tests {
         assert_eq!(loaded.inbox.dm_whitelist.len(), 1);
         assert_eq!(loaded.inbox.dm_whitelist[0].chat_id, 111);
         assert!(loaded.inbox.dm_whitelist[0].label.is_none());
-        let db_label: Option<String> = sqlx::query_scalar(
-            "SELECT label FROM inbox_whitelist WHERE chat_id = 111",
-        )
-        .fetch_one(store.pool())
-        .await
-        .unwrap();
+        let db_label: Option<String> =
+            sqlx::query_scalar("SELECT label FROM inbox_whitelist WHERE chat_id = 111")
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
         assert!(db_label.is_none());
     }
 

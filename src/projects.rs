@@ -133,9 +133,9 @@ pub async fn validate_send_file_path(
         return Err(ProjectError("path 不能是空的。".to_string()));
     }
     let target = std::path::Path::new(&expanded);
-    let resolved = target.canonicalize().map_err(|_| {
-        ProjectError("無法解析路徑；請傳絕對路徑。".to_string())
-    })?;
+    let resolved = target
+        .canonicalize()
+        .map_err(|_| ProjectError("無法解析路徑；請傳絕對路徑。".to_string()))?;
     if resolved.is_dir() {
         return Err(ProjectError("路徑是目錄，不是檔案。".to_string()));
     }
@@ -143,8 +143,8 @@ pub async fn validate_send_file_path(
         return Err(ProjectError("檔案不存在。".to_string()));
     }
     let display = strip_extended_path_prefix(&resolved.to_string_lossy()).to_string();
-    let meta = std::fs::metadata(&resolved)
-        .map_err(|e| ProjectError(format!("無法讀取檔案：{e}")))?;
+    let meta =
+        std::fs::metadata(&resolved).map_err(|e| ProjectError(format!("無法讀取檔案：{e}")))?;
     if meta.len() > crate::mcp::relay::MAX_SEND_FILE_BYTES {
         return Err(ProjectError("檔案超過 50 MiB。".to_string()));
     }
@@ -205,9 +205,9 @@ pub async fn list_all(pool: &SqlitePool) -> Result<Vec<ProjectRow>, ProjectError
         "SELECT id, name, path, aliases, writable, enabled, description, system_prompt \
          FROM projects ORDER BY name",
     )
-        .fetch_all(pool)
-        .await
-        .map_err(|e| ProjectError(e.to_string()))?;
+    .fetch_all(pool)
+    .await
+    .map_err(|e| ProjectError(e.to_string()))?;
     Ok(rows.into_iter().map(project_row_from).collect())
 }
 
@@ -240,11 +240,7 @@ pub async fn create(pool: &SqlitePool, write: &ProjectWrite) -> Result<i64, Proj
     Ok(id)
 }
 
-pub async fn update(
-    pool: &SqlitePool,
-    id: i64,
-    write: &ProjectWrite,
-) -> Result<(), ProjectError> {
+pub async fn update(pool: &SqlitePool, id: i64, write: &ProjectWrite) -> Result<(), ProjectError> {
     let name = write.name.trim();
     if name.is_empty() {
         return Err(ProjectError("name 不能是空的。".to_string()));

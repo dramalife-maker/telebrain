@@ -186,18 +186,19 @@ pub fn observed_from_grammers(
     let chat_id = message.peer_id().bot_api_dialog_id()?;
     let peer_kind = message.peer_id().kind();
     let is_group = matches!(peer_kind, PeerKind::Chat | PeerKind::Channel);
-    let sender_is_operator = message
-        .sender_id()
-        .and_then(|id| id.bot_api_dialog_id())
-        == Some(operator.user_id);
+    let sender_is_operator =
+        message.sender_id().and_then(|id| id.bot_api_dialog_id()) == Some(operator.user_id);
     let outgoing = message.outgoing() || sender_is_operator;
     let from = if outgoing {
-        operator
-            .username
-            .clone()
-            .or_else(|| message.sender().and_then(|p| p.name().map(|s| s.to_string())))
+        operator.username.clone().or_else(|| {
+            message
+                .sender()
+                .and_then(|p| p.name().map(|s| s.to_string()))
+        })
     } else {
-        message.sender().and_then(|p| p.name().map(|s| s.to_string()))
+        message
+            .sender()
+            .and_then(|p| p.name().map(|s| s.to_string()))
     };
     let chat_title = message.peer().and_then(|p| p.name().map(|s| s.to_string()));
     let text = {
@@ -257,10 +258,7 @@ fn media_meta(media: Option<&Media>) -> (Option<String>, Option<String>) {
     };
     match media {
         Media::Photo(_) => (Some("photo".into()), None),
-        Media::Document(doc) => (
-            Some("document".into()),
-            doc.name().map(|s| s.to_string()),
-        ),
+        Media::Document(doc) => (Some("document".into()), doc.name().map(|s| s.to_string())),
         Media::Sticker(_) => (Some("sticker".into()), None),
         Media::Contact(_) => (Some("contact".into()), None),
         Media::Poll(_) => (Some("poll".into()), None),
@@ -553,9 +551,10 @@ impl GrammersUpdateSource {
         api_hash: &str,
     ) -> Result<Self, ReceiveError> {
         let _ = api_hash; // Client 授權狀態已在 session；api_hash 供未來擴充與契約對齊。
-        let session = Arc::new(FileBackedSession::open(session_path).map_err(|e| {
-            ReceiveError::Message(e.to_string())
-        })?);
+        let session = Arc::new(
+            FileBackedSession::open(session_path)
+                .map_err(|e| ReceiveError::Message(e.to_string()))?,
+        );
         let pool = SenderPool::new(Arc::clone(&session), api_id);
         let SenderPool {
             runner,
@@ -735,10 +734,7 @@ mod tests {
     use std::sync::Mutex as StdMutex;
 
     fn temp_data_dir() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-receive-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir = std::env::temp_dir().join(format!("telebrain-receive-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }

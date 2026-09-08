@@ -8,14 +8,16 @@ use chrono::{DateTime, Utc};
 
 use crate::config::{InboxConfig, SchedulerConfig};
 use crate::db::store::Store;
+use crate::inbox::classifier::AcpRequestClassifier;
 use crate::inbox::digest::{DigestOutcome, run_digest};
 use crate::inbox::gate::{inbox_active, session_file_path};
 use crate::inbox::names::{NameCache, ReceiveHubTitleResolver};
 use crate::inbox::pipeline::{ConfirmList, DigestPipelineDeps, run_digest_pipeline};
-use crate::inbox::schedule::{DigestWindow, DueDigestError, due_digest_window, force_digest_window};
+use crate::inbox::schedule::{
+    DigestWindow, DueDigestError, due_digest_window, force_digest_window,
+};
 use crate::inbox::store::prune_jsonl_file;
 use crate::inbox::summary::prune_summaries;
-use crate::inbox::classifier::AcpRequestClassifier;
 use crate::schedules::{SQLITE_FORMAT, parse_sqlite};
 use crate::telegram_user::ReceiveHub;
 
@@ -165,8 +167,7 @@ fn run_retention(inbox_cfg: &InboxConfig, data_dir: &Path, now: DateTime<Utc>) {
     let chats = root.join("chats");
     if chats.is_dir() {
         let raw_cut = now - chrono::Duration::days(inbox_cfg.raw_retention_days as i64);
-        let processed_cut =
-            now - chrono::Duration::days(inbox_cfg.processed_retention_days as i64);
+        let processed_cut = now - chrono::Duration::days(inbox_cfg.processed_retention_days as i64);
         if let Ok(entries) = std::fs::read_dir(&chats) {
             for ent in entries.flatten() {
                 let path = ent.path();
@@ -222,28 +223,34 @@ pub async fn run_forever(
                 let mut resolver = ReceiveHubTitleResolver::new(deps.receive_hub.clone());
                 let scheduler_cfg = cfg.scheduler.clone();
                 let _guard = deps.lock.lock().await;
-                let _ = tick_inbox(&cfg.inbox, &scheduler_cfg, &data_dir, Utc::now(), |window| {
-                    run_digest_pipeline(
-                        &inbox_root_path,
-                        window,
-                        &scheduler_cfg,
-                        DigestPipelineDeps {
-                            classifier: &mut classifier,
-                            resolver: &mut resolver,
-                            name_cache: &mut name_cache,
-                            notify_failure: &mut |msg| {
-                                if let Err(err) = (deps.notify_failure)(msg) {
-                                    tracing::error!(error = %err, "inbox digest 失敗通知送不出去");
-                                }
+                let _ = tick_inbox(
+                    &cfg.inbox,
+                    &scheduler_cfg,
+                    &data_dir,
+                    Utc::now(),
+                    |window| {
+                        run_digest_pipeline(
+                            &inbox_root_path,
+                            window,
+                            &scheduler_cfg,
+                            DigestPipelineDeps {
+                                classifier: &mut classifier,
+                                resolver: &mut resolver,
+                                name_cache: &mut name_cache,
+                                notify_failure: &mut |msg| {
+                                    if let Err(err) = (deps.notify_failure)(msg) {
+                                        tracing::error!(error = %err, "inbox digest 失敗通知送不出去");
+                                    }
+                                },
+                                send_confirm: &mut |list: &ConfirmList| {
+                                    if let Err(err) = (deps.send_confirm)(list) {
+                                        tracing::error!(error = %err, "inbox 確認清單送不出去");
+                                    }
+                                },
                             },
-                            send_confirm: &mut |list: &ConfirmList| {
-                                if let Err(err) = (deps.send_confirm)(list) {
-                                    tracing::error!(error = %err, "inbox 確認清單送不出去");
-                                }
-                            },
-                        },
-                    )
-                });
+                        )
+                    },
+                );
             }
             _ => {
                 // 無設定列：不跑 inbox。
@@ -369,10 +376,7 @@ mod tests {
     #[test]
     fn inbox_root_resolves_under_dot_brain() {
         let data_dir = PathBuf::from("/tmp/tb-data");
-        assert_eq!(
-            inbox_root(&data_dir),
-            data_dir.join(".brain").join("inbox")
-        );
+        assert_eq!(inbox_root(&data_dir), data_dir.join(".brain").join("inbox"));
     }
 
     #[test]
@@ -527,7 +531,9 @@ mod tests {
             .single()
             .unwrap()
             .with_timezone(&Utc);
-        let outcome = tick_inbox(&cfg, &sched, &dir, now, |_window| DigestOutcome::AnalysisFailed);
+        let outcome = tick_inbox(&cfg, &sched, &dir, now, |_window| {
+            DigestOutcome::AnalysisFailed
+        });
         assert_eq!(outcome, DigestOutcome::AnalysisFailed);
         assert!(
             load_last_digest_end(&dir).is_none(),
@@ -702,7 +708,10 @@ mod tests {
         assert_eq!(outcome, DigestOutcome::Ran);
         let window = window.expect("Ran 應附帶視窗");
         assert_eq!(window.period_end, now);
-        assert_eq!(confirms, 1, "候選存在時應送一次確認清單，證明走同一條 pipeline");
+        assert_eq!(
+            confirms, 1,
+            "候選存在時應送一次確認清單，證明走同一條 pipeline"
+        );
         assert_eq!(load_last_digest_end(&dir), Some(now));
     }
 

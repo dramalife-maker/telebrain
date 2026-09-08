@@ -40,24 +40,18 @@ pub fn router(state: SettingsState) -> Router {
         )
         .route("/api/sessions", get(list_sessions))
         .route("/api/schedules", get(list_schedules))
-        .route("/api/schedules/{id}", get(get_schedule).put(update_schedule))
+        .route(
+            "/api/schedules/{id}",
+            get(get_schedule).put(update_schedule),
+        )
         .route("/api/models", get(get_models))
         .route("/api/models/toggle", put(toggle_model))
         .route("/settings/api/config", get(get_config).put(put_config))
         .route("/settings/api/check-port", post(check_port))
         .route("/settings/api/apply", post(apply))
-        .route(
-            "/settings/api/user-client/status",
-            get(user_client_status),
-        )
-        .route(
-            "/settings/api/user-client/start",
-            post(user_client_start),
-        )
-        .route(
-            "/settings/api/user-client/code",
-            post(user_client_code),
-        )
+        .route("/settings/api/user-client/status", get(user_client_status))
+        .route("/settings/api/user-client/start", post(user_client_start))
+        .route("/settings/api/user-client/code", post(user_client_code))
         .route(
             "/settings/api/user-client/password",
             post(user_client_password),
@@ -110,7 +104,10 @@ async fn get_status(State(state): State<SettingsState>) -> Json<Value> {
 }
 
 fn logs_dir(db_path: &Path) -> PathBuf {
-    db_path.parent().unwrap_or_else(|| Path::new(".")).join("logs")
+    db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join("logs")
 }
 
 fn today_log_path(db_path: &Path) -> PathBuf {
@@ -304,17 +301,20 @@ async fn put_config(
 }
 
 fn user_client_data_dir(db_path: &Path) -> PathBuf {
-    db_path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
+    db_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf()
 }
 
 async fn user_client_status(State(state): State<SettingsState>) -> Json<Value> {
-    let session_path = crate::inbox::session_file_path(user_client_data_dir(state.db_path.as_ref()));
+    let session_path =
+        crate::inbox::session_file_path(user_client_data_dir(state.db_path.as_ref()));
     let configured = match crate::db::settings::load(&state.settings_pool).await {
         Ok(LoadOutcome::Loaded(c)) => c.inbox.user_client_configured,
         _ => false,
     };
-    let connected =
-        configured && crate::inbox::gate::is_grammers_session_file(&session_path);
+    let connected = configured && crate::inbox::gate::is_grammers_session_file(&session_path);
     let pending_step = {
         let guard = state.pending_user_login.lock().unwrap();
         guard.as_ref().map(|_| "in_progress")
@@ -329,13 +329,13 @@ async fn user_client_status(State(state): State<SettingsState>) -> Json<Value> {
 }
 
 async fn inbox_recent_dialogs(State(state): State<SettingsState>) -> Json<Value> {
-    let session_path = crate::inbox::session_file_path(user_client_data_dir(state.db_path.as_ref()));
+    let session_path =
+        crate::inbox::session_file_path(user_client_data_dir(state.db_path.as_ref()));
     let configured = match crate::db::settings::load(&state.settings_pool).await {
         Ok(LoadOutcome::Loaded(c)) => c.inbox.user_client_configured,
         _ => false,
     };
-    let connected =
-        configured && crate::inbox::gate::is_grammers_session_file(&session_path);
+    let connected = configured && crate::inbox::gate::is_grammers_session_file(&session_path);
     let dialogs = if connected {
         (state.recent_dialogs_provider)()
     } else {
@@ -405,9 +405,7 @@ async fn finish_user_client_authorized(state: &SettingsState) -> Result<(), Stri
         crate::inbox::session_file_path(user_client_data_dir(state.db_path.as_ref()));
     let pending = {
         let mut guard = state.pending_user_login.lock().unwrap();
-        guard
-            .take()
-            .ok_or_else(|| "沒有進行中的登入".to_string())?
+        guard.take().ok_or_else(|| "沒有進行中的登入".to_string())?
     };
     if let Err(err) = pending.backend.finalize_session(&session_path).await {
         *state.pending_user_login.lock().unwrap() = Some(pending);
@@ -435,7 +433,8 @@ async fn finish_user_client_authorized(state: &SettingsState) -> Result<(), Stri
     match crate::db::settings::save(&state.settings_pool, &config, bound).await {
         Ok(()) => {}
         Err(SaveError::Validation(_)) => {
-            if let Err(e) = crate::db::settings::write_unchecked(&state.settings_pool, &config).await
+            if let Err(e) =
+                crate::db::settings::write_unchecked(&state.settings_pool, &config).await
             {
                 *state.pending_user_login.lock().unwrap() = Some(pending);
                 return Err(e.to_string());
@@ -528,7 +527,9 @@ async fn user_client_password(
     }
     *state.pending_user_login.lock().unwrap() = Some(pending);
     match finish_user_client_authorized(&state).await {
-        Ok(()) => Json(json!({ "ok": true, "step": "authorized", "connected": true })).into_response(),
+        Ok(()) => {
+            Json(json!({ "ok": true, "step": "authorized", "connected": true })).into_response()
+        }
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "ok": false, "error": err })),
@@ -1003,7 +1004,10 @@ async fn list_schedules(
     let Some(store) = state.store.as_ref() else {
         return schedule_store_unavailable();
     };
-    let status_filter = query.status.as_deref().filter(|s| !s.is_empty() && *s != "all");
+    let status_filter = query
+        .status
+        .as_deref()
+        .filter(|s| !s.is_empty() && *s != "all");
     match store.list_all_schedules().await {
         Ok(rows) => {
             let list: Vec<Value> = rows
@@ -1202,9 +1206,7 @@ async fn update_schedule(
     match ud.update_schedule(id, &update).await {
         Ok(true) => Json(json!({ "ok": true })).into_response(),
         Ok(false) => match store.get_schedule(id).await {
-            Ok(Some(row)) if row.status != "active" => {
-                schedule_bad_request("排程已結束，無法編輯")
-            }
+            Ok(Some(row)) if row.status != "active" => schedule_bad_request("排程已結束，無法編輯"),
             Ok(Some(_)) => schedule_bad_request("沒有帶任何要改的欄位"),
             Ok(None) => (
                 StatusCode::NOT_FOUND,
@@ -1315,10 +1317,8 @@ async fn get_models(
                     });
                     match profile.list_models(&default_cmd).await {
                         Ok(entries) => {
-                            let pairs: Vec<(String, String)> = entries
-                                .into_iter()
-                                .map(|e| (e.id, e.label))
-                                .collect();
+                            let pairs: Vec<(String, String)> =
+                                entries.into_iter().map(|e| (e.id, e.label)).collect();
                             if let Err(e) = store.refresh_cli_models(profile_name, &pairs).await {
                                 tracing::warn!(%e, "寫入 cli 快取失敗");
                                 notice = Some("寫入快取失敗".to_string());

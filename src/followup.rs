@@ -18,9 +18,7 @@ use crate::agents::resolve::ResolveAgentError;
 use crate::brain::{SessionBackendBuilder, action_for_kind, fit, strip_mcp_suffix};
 use crate::chat::{ChatAdapter, MessageFormat};
 use crate::db::settings::load_enabled_agent;
-use crate::db::store::{
-    FOLLOWUP_MAX_ATTEMPTS, FollowupRow, Store,
-};
+use crate::db::store::{FOLLOWUP_MAX_ATTEMPTS, FollowupRow, Store};
 use crate::mcp::tools::{TOOL_NAMES, permission_titles};
 use crate::permissions::{Context, Decision, Trigger, decide};
 use crate::schedules::SQLITE_FORMAT;
@@ -352,9 +350,7 @@ impl PermissionGate for FollowupGate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agents::base::{
-        AgentBackend, AgentResult, AgentSession, Finished, SessionMode,
-    };
+    use crate::agents::base::{AgentBackend, AgentResult, AgentSession, Finished, SessionMode};
     use crate::config::AgentConfig;
     use crate::db::userdata::UserDataStore;
     use async_trait::async_trait;
@@ -528,10 +524,7 @@ mod tests {
     }
 
     async fn setup() -> (std::path::PathBuf, Arc<Store>) {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-followup-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir = std::env::temp_dir().join(format!("telebrain-followup-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
         (dir, store)
@@ -726,9 +719,7 @@ mod tests {
             async fn prompt(&self, text: &str) -> AgentResult<Finished> {
                 self.prompts.lock().unwrap().push(text.to_string());
                 self.sink
-                    .on_event(AgentEvent::TextChunk {
-                        text: "ok".into(),
-                    })
+                    .on_event(AgentEvent::TextChunk { text: "ok".into() })
                     .await;
                 Ok(Finished {
                     stop_reason: "end_turn".into(),
@@ -748,11 +739,7 @@ mod tests {
         assert_eq!(recorded.len(), 1);
         assert!(recorded[0].contains(&format!("id={id}")), "{}", recorded[0]);
         assert!(recorded[0].contains("UNIQUE-PROMPT-XYZ"), "{}", recorded[0]);
-        assert!(
-            recorded[0].contains("followup_complete"),
-            "{}",
-            recorded[0]
-        );
+        assert!(recorded[0].contains("followup_complete"), "{}", recorded[0]);
     }
 
     #[tokio::test]
@@ -805,7 +792,9 @@ mod tests {
         assert_eq!(row.attempt_count, FOLLOWUP_MAX_ATTEMPTS);
         let texts = chat.texts();
         assert!(
-            texts.iter().any(|t| t.contains("已放棄") && t.contains(&id.to_string())),
+            texts
+                .iter()
+                .any(|t| t.contains("已放棄") && t.contains(&id.to_string())),
             "{texts:?}"
         );
     }

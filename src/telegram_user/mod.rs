@@ -10,9 +10,9 @@ pub use auth::{
     LoginBackend, LoginBackendKind, LoginError, LoginStep, MockLoginBackend, SignInOutcome,
     UnimplementedLoginBackend, persist_session_file,
 };
-pub use grammers_login::{GrammersLoginBackend, ERR_INVALID_CODE, ERR_SIGN_UP_REQUIRED};
+pub use grammers_login::{ERR_INVALID_CODE, ERR_SIGN_UP_REQUIRED, GrammersLoginBackend};
 pub use receive::{
-    DialogSnapshot, OperatorIdentity, ReceiveHub, ReceiveLoopFlags, ObservedMessage,
+    DialogSnapshot, ObservedMessage, OperatorIdentity, ReceiveHub, ReceiveLoopFlags,
     should_start_receive, spawn_receive_if_ready, try_append_observed,
 };
 pub use supervision::{

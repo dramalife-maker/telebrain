@@ -21,7 +21,12 @@ pub fn daily_log_date(file_name: &str, prefix: &str) -> Option<NaiveDate> {
 }
 
 /// 檔名對應日期相對 `today` 已滿 `retain_days` 天（含）則視為過期。
-pub fn is_expired_daily_log(file_name: &str, prefix: &str, today: NaiveDate, retain_days: i64) -> bool {
+pub fn is_expired_daily_log(
+    file_name: &str,
+    prefix: &str,
+    today: NaiveDate,
+    retain_days: i64,
+) -> bool {
     let Some(date) = daily_log_date(file_name, prefix) else {
         return false;
     };
@@ -134,10 +139,8 @@ mod tests {
 
     #[test]
     fn purge_刪過期檔並保留近期與無關檔() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-log-purge-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-log-purge-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let keep = dir.join("telebrain.log.2026-09-01");
         let drop = dir.join("telebrain.log.2026-08-20");

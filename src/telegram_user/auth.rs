@@ -92,9 +92,7 @@ impl LoginBackend for MockLoginBackend {
         phone: &str,
     ) -> Result<(), LoginError> {
         if api_id <= 0 || api_hash.trim().is_empty() || phone.trim().is_empty() {
-            return Err(LoginError::Message(
-                "api_id、api_hash、phone 皆必填".into(),
-            ));
+            return Err(LoginError::Message("api_id、api_hash、phone 皆必填".into()));
         }
         self.api_id = api_id;
         self.phone = phone.trim().to_string();
@@ -210,10 +208,7 @@ mod tests {
             backend.submit_code("00000").await.unwrap(),
             SignInOutcome::Authorized
         );
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-login-ok-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir = std::env::temp_dir().join(format!("telebrain-login-ok-{}", uuid::Uuid::new_v4()));
         let path = session_file_path(&dir);
         backend.finalize_session(&path).await.unwrap();
         assert!(path.is_file());
@@ -223,10 +218,7 @@ mod tests {
     #[tokio::test]
     async fn two_fa_required_then_password() {
         let mut backend = MockLoginBackend::default();
-        backend
-            .request_code(1, "h", "+886911111111")
-            .await
-            .unwrap();
+        backend.request_code(1, "h", "+886911111111").await.unwrap();
         assert_eq!(
             backend.submit_code("2fa").await.unwrap(),
             SignInOutcome::PasswordRequired

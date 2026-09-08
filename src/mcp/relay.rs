@@ -112,13 +112,7 @@ impl ReplyRelay {
     }
 
     /// 在既有 entry 上 append 一個檔；尚無 entry 時建立空 text。
-    pub fn append_file(
-        &self,
-        chat_id: &str,
-        thread_id: Option<&str>,
-        path: &str,
-        caption: &str,
-    ) {
+    pub fn append_file(&self, chat_id: &str, thread_id: Option<&str>, path: &str, caption: &str) {
         let key: RelayKey = (chat_id.to_string(), normalize_thread_id(thread_id));
         let file = RelayedFile {
             path: path.to_string(),

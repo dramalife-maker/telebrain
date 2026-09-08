@@ -36,11 +36,8 @@ impl From<&SessionData> for WireSession {
 
 impl From<WireSession> for SessionData {
     fn from(wire: WireSession) -> Self {
-        let dc_options: HashMap<i32, DcOption> = wire
-            .dc_options
-            .into_iter()
-            .map(|dc| (dc.id, dc))
-            .collect();
+        let dc_options: HashMap<i32, DcOption> =
+            wire.dc_options.into_iter().map(|dc| (dc.id, dc)).collect();
         let peer_infos: HashMap<PeerId, PeerInfo> = wire
             .peer_infos
             .into_iter()

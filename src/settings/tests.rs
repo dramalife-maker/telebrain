@@ -95,7 +95,12 @@ async fn seeded_state(config: &crate::config::Config) -> SettingsState {
 async fn seeded_state_with_store(config: &crate::config::Config) -> SettingsState {
     let (store, db_path) = connect_seeded(config).await;
     let pool = store.pool().clone();
-    state_of(db_path, pool, Some(Arc::new(store)), RuntimeStatus::running())
+    state_of(
+        db_path,
+        pool,
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    )
 }
 
 /// 無設定列、`store: Some(...)` 的 running 狀態；供只需要 store（不需要
@@ -103,7 +108,12 @@ async fn seeded_state_with_store(config: &crate::config::Config) -> SettingsStat
 async fn test_state_with_store() -> SettingsState {
     let (store, db_path) = connect_empty().await;
     let pool = store.pool().clone();
-    state_of(db_path, pool, Some(Arc::new(store)), RuntimeStatus::running())
+    state_of(
+        db_path,
+        pool,
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    )
 }
 
 async fn call(router: Router, req: Request<Body>) -> (StatusCode, String) {
@@ -255,10 +265,7 @@ fn page_html_含五分類且不含禁用文案() {
 
 #[test]
 fn page_html_不顯示資料庫路徑() {
-    assert!(
-        !PAGE_HTML.contains("f-database"),
-        "不得有資料庫路徑輸入欄"
-    );
+    assert!(!PAGE_HTML.contains("f-database"), "不得有資料庫路徑輸入欄");
     assert!(
         !PAGE_HTML.contains("資料庫路徑"),
         "不得顯示「資料庫路徑」文案"
@@ -453,12 +460,30 @@ fn page_html_含專案工具() {
         PAGE_HTML.contains("服務未就緒，無法管理專案"),
         "無 store 應顯示不可用提示"
     );
-    assert!(PAGE_HTML.contains("id=\"project-new-name\""), "新增表單應有名稱");
-    assert!(PAGE_HTML.contains("id=\"project-new-path\""), "新增表單應有路徑");
-    assert!(PAGE_HTML.contains("id=\"project-new-writable\""), "新增表單應有可寫");
-    assert!(PAGE_HTML.contains("id=\"project-new-enabled\""), "新增表單應有啟用");
-    assert!(PAGE_HTML.contains("id=\"project-new-description\""), "新增表單應有說明");
-    assert!(PAGE_HTML.contains("id=\"project-new-aliases\""), "新增表單應有 aliases");
+    assert!(
+        PAGE_HTML.contains("id=\"project-new-name\""),
+        "新增表單應有名稱"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"project-new-path\""),
+        "新增表單應有路徑"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"project-new-writable\""),
+        "新增表單應有可寫"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"project-new-enabled\""),
+        "新增表單應有啟用"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"project-new-description\""),
+        "新增表單應有說明"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"project-new-aliases\""),
+        "新增表單應有 aliases"
+    );
     assert!(
         PAGE_HTML.contains("id=\"project-new-system\""),
         "新增表單應有 system prompt"
@@ -576,8 +601,7 @@ fn page_html_大腦分類有_briefing_編輯器() {
         .and_then(|s| s.split("data-section-panel=\"agents\"").next())
         .expect("應有 brain section");
     assert!(
-        brain_panel.contains("id=\"f-brain.briefing\"")
-            && brain_panel.contains("<textarea"),
+        brain_panel.contains("id=\"f-brain.briefing\"") && brain_panel.contains("<textarea"),
         "大腦分類應有多行 briefing 欄位"
     );
     assert!(
@@ -810,8 +834,14 @@ async fn get_config_遮罩token不回傳明文() {
     assert_eq!(json["config"]["chat"]["token"], SECRET_MASK);
     assert_eq!(json["config"]["mcp"]["token"], SECRET_MASK);
     assert!(!body.contains("bot-token"), "回應不得含明文 token：{body}");
-    assert!(!body.contains("mcp-token"), "回應不得含明文 mcp.token：{body}");
-    assert!(!body.contains("database"), "回應不得含 database 欄位：{body}");
+    assert!(
+        !body.contains("mcp-token"),
+        "回應不得含明文 mcp.token：{body}"
+    );
+    assert!(
+        !body.contains("database"),
+        "回應不得含 database 欄位：{body}"
+    );
     assert!(
         json["config"].get("permissions").is_none(),
         "config JSON 不得含 permissions 鍵：{body}"
@@ -1247,7 +1277,9 @@ fn put_config_路徑不重送_briefing() {
         .unwrap_or(rest.len());
     let body = &rest[..end];
     assert!(
-        !body.contains("briefing(") && !body.contains("reload_session") && !body.contains(".prompt("),
+        !body.contains("briefing(")
+            && !body.contains("reload_session")
+            && !body.contains(".prompt("),
         "put_config 不得因存檔重送 briefing 或重建 session"
     );
 }
@@ -1295,7 +1327,11 @@ async fn put_config_operator_salutation_往返() {
 
     let mut submitted = json["config"].clone();
     submitted["brain"]["operator_salutation"] = serde_json::json!("小美");
-    let (status, resp) = call(router.clone(), json_req("PUT", "/settings/api/config", submitted)).await;
+    let (status, resp) = call(
+        router.clone(),
+        json_req("PUT", "/settings/api/config", submitted),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "實際：{resp}");
 
     let (_, body) = call(router, get("/settings/api/config")).await;
@@ -1881,7 +1917,10 @@ async fn models_有store回claude_code_seed列() {
     assert_eq!(haiku["source"], "seed");
     assert_eq!(haiku["enabled"], true);
     for m in models {
-        assert!(m["enabled"].is_boolean(), "每筆模型應含 enabled 布林值：{m}");
+        assert!(
+            m["enabled"].is_boolean(),
+            "每筆模型應含 enabled 布林值：{m}"
+        );
     }
 }
 
@@ -1904,7 +1943,10 @@ async fn models_toggle_成功404與無store503() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
-    assert_eq!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["ok"], true);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["ok"],
+        true
+    );
 
     let (_, body) = call(router.clone(), get("/api/models?profile=claude-code")).await;
     let json = serde_json::from_str::<serde_json::Value>(&body).unwrap();
@@ -2128,7 +2170,11 @@ async fn schedules_預設status篩選active() {
     let (status, body) = call(router, get("/api/schedules?status=all")).await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(json["schedules"].as_array().unwrap().len(), 2, "實際：{body}");
+    assert_eq!(
+        json["schedules"].as_array().unwrap().len(),
+        2,
+        "實際：{body}"
+    );
 }
 
 async fn seeded_state_with_mock_login(config: &crate::config::Config) -> SettingsState {
@@ -2390,8 +2436,7 @@ async fn digest_times_editable_in_ui_via_config_api() {
     let state = seeded_state(&config).await;
     let router = router(state);
     let (_, body) = call(router.clone(), get("/settings/api/config")).await;
-    let mut submitted =
-        serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
     submitted["inbox"] = serde_json::json!({
         "digest_times": ["09:00", "18:00"],
         "raw_retention_days": 30,
@@ -2401,7 +2446,11 @@ async fn digest_times_editable_in_ui_via_config_api() {
         "group_whitelist": [],
         "user_client_configured": false
     });
-    let (status, resp) = call(router.clone(), json_req("PUT", "/settings/api/config", submitted)).await;
+    let (status, resp) = call(
+        router.clone(),
+        json_req("PUT", "/settings/api/config", submitted),
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{resp}");
     let (_, body) = call(router, get("/settings/api/config")).await;
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
@@ -2465,10 +2514,7 @@ fn page_html_最近對話挑選略過白名單且最多十筆() {
         PAGE_HTML.contains("whitelistIdSet"),
         "挑選應依表單白名單過濾"
     );
-    assert!(
-        PAGE_HTML.contains(".slice(0, 10)"),
-        "挑選應最多顯示 10 筆"
-    );
+    assert!(PAGE_HTML.contains(".slice(0, 10)"), "挑選應最多顯示 10 筆");
     assert!(
         PAGE_HTML.contains("d.is_group ? !group.has(id) : !dm.has(id)"),
         "群組／DM 應對應各自白名單過濾"

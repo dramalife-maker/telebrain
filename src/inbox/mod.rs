@@ -2,8 +2,8 @@
 //!
 //! 無有效 user-client session 時整包關閉；既有 bot／brain 路徑不受影響。
 
-pub mod capture;
 pub mod candidates;
+pub mod capture;
 pub mod classifier;
 pub mod confirm;
 pub mod digest;

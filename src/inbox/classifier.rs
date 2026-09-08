@@ -1,5 +1,5 @@
 //! 生產用 `RequestClassifier`：每次判定開一個獨立、短生命週期 ACP session
-//! （`SessionMode::Plan`，不掛 MCP tool、不徵詢任何權限），問完即關。
+//! （`SessionMode::Ask`，與 `scheduler::run_agent` 相同；不掛 MCP tool、不徵詢任何權限），問完即關。
 //!
 //! 刻意不經過 `SessionRegistry`／`brain.rs` 管理的日常對話 session，也不把
 //! inbox 原文 append 進那個 transcript——每次呼叫都是全新、互相獨立的
@@ -86,7 +86,7 @@ impl AcpRequestClassifier {
             .backend
             .open_session(OpenSessionOptions {
                 cwd: self.cwd.clone(),
-                mode: SessionMode::Plan,
+                mode: SessionMode::Ask,
                 on_event: Arc::new(TranscriptSink {
                     transcript: transcript.clone(),
                 }),
@@ -173,7 +173,10 @@ mod tests {
         let result = tokio::task::spawn_blocking(move || select_candidates(&records, &mut clf))
             .await
             .unwrap();
-        assert!(result.is_err(), "分類失敗應讓 select_candidates 回 Err（管線再轉成 AnalysisFailed）");
+        assert!(
+            result.is_err(),
+            "分類失敗應讓 select_candidates 回 Err（管線再轉成 AnalysisFailed）"
+        );
     }
 
     #[test]

@@ -210,12 +210,7 @@ impl LiveStatusHandle {
         }
         if let Err(err) = self
             .chat
-            .edit(
-                &self.chat_id,
-                &self.message_id,
-                text,
-                MessageFormat::Plain,
-            )
+            .edit(&self.chat_id, &self.message_id, text, MessageFormat::Plain)
             .await
         {
             tracing::warn!(?err, "live-status 佔位 edit 失敗");

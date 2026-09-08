@@ -90,12 +90,7 @@ mod tests {
         }
     }
 
-    fn outbound(
-        message_id: i64,
-        chat_id: i64,
-        thread_id: Option<&str>,
-        date: &str,
-    ) -> InboxRecord {
+    fn outbound(message_id: i64, chat_id: i64, thread_id: Option<&str>, date: &str) -> InboxRecord {
         InboxRecord {
             message_id,
             chat_id,
@@ -131,7 +126,14 @@ mod tests {
     #[test]
     fn operator_reply_suppresses_candidacy() {
         let records = vec![
-            inbound(1, -100123, Some("42"), "2026-09-05T12:00:00+08:00", "請改", None),
+            inbound(
+                1,
+                -100123,
+                Some("42"),
+                "2026-09-05T12:00:00+08:00",
+                "請改",
+                None,
+            ),
             outbound(2, -100123, Some("42"), "2026-09-05T12:05:00+08:00"),
         ];
         let mut clf = AlwaysTask;
@@ -142,7 +144,14 @@ mod tests {
     #[test]
     fn reply_in_another_topic_does_not_suppress() {
         let records = vec![
-            inbound(1, -100123, Some("42"), "2026-09-05T12:00:00+08:00", "請改", None),
+            inbound(
+                1,
+                -100123,
+                Some("42"),
+                "2026-09-05T12:00:00+08:00",
+                "請改",
+                None,
+            ),
             outbound(2, -100123, Some("99"), "2026-09-05T12:05:00+08:00"),
         ];
         let mut clf = AlwaysTask;

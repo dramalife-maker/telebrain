@@ -180,7 +180,10 @@ mod tests {
         let line = rec.to_jsonl_line().unwrap();
         let parsed = InboxRecord::from_jsonl_line(&line).unwrap();
         assert!(parsed.chat_title.is_none());
-        assert_eq!(parsed.media.as_ref().map(|m| m.kind.as_str()), Some("photo"));
+        assert_eq!(
+            parsed.media.as_ref().map(|m| m.kind.as_str()),
+            Some("photo")
+        );
     }
 
     #[test]

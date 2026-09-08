@@ -39,19 +39,15 @@ mod tests {
             user_client_configured: true,
             ..InboxConfig::default()
         };
-        let missing = std::env::temp_dir().join(format!(
-            "telebrain-no-session-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let missing =
+            std::env::temp_dir().join(format!("telebrain-no-session-{}", uuid::Uuid::new_v4()));
         assert!(!inbox_active(&config, &missing));
     }
 
     #[test]
     fn flag_off_keeps_inbox_off_even_with_file() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-inbox-flag-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-inbox-flag-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = session_file_path(&dir);
         write_session_file_for_tests(&path);
@@ -64,10 +60,7 @@ mod tests {
 
     #[test]
     fn valid_session_enables_inbox() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-inbox-on-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir = std::env::temp_dir().join(format!("telebrain-inbox-on-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = session_file_path(&dir);
         write_session_file_for_tests(&path);
@@ -80,10 +73,8 @@ mod tests {
 
     #[test]
     fn mock_blob_is_not_a_valid_production_session() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-mock-blob-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-mock-blob-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = session_file_path(&dir);
         std::fs::write(&path, b"mock-session:12345:+886900000000").unwrap();

@@ -17,8 +17,7 @@ pub type ApplyCallback = Arc<dyn Fn() -> BoxFuture<'static, Result<(), String>> 
 pub type LoginBackendFactory = Arc<dyn Fn() -> Box<dyn LoginBackend> + Send + Sync>;
 
 /// 已連線時列出最近對話（設定頁白名單挑選）；未接 MTProto 時預設空列表。
-pub type RecentDialogsProvider =
-    Arc<dyn Fn() -> Vec<serde_json::Value> + Send + Sync>;
+pub type RecentDialogsProvider = Arc<dyn Fn() -> Vec<serde_json::Value> + Send + Sync>;
 
 pub fn default_login_backend_factory() -> LoginBackendFactory {
     Arc::new(|| Box::new(GrammersLoginBackend::new()) as Box<dyn LoginBackend>)

@@ -13,9 +13,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use std::sync::Arc;
 
-use crate::db::store::{
-    FOLLOWUP_DEFAULT_INTERVAL_SECS, FOLLOWUP_MIN_INTERVAL_SECS, FollowupRow,
-};
+use crate::db::store::{FOLLOWUP_DEFAULT_INTERVAL_SECS, FOLLOWUP_MIN_INTERVAL_SECS, FollowupRow};
 use crate::db::userdata::{
     MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError, ScheduleUpdate,
     UserDataStore,
@@ -1060,11 +1058,7 @@ impl Tools {
     }
 
     /// live 且 idle 時 silent prompt 並標 `brain_notified`；否則維持 pending。
-    async fn try_notify_followup_result(
-        &self,
-        row: &FollowupRow,
-        summary: &str,
-    ) {
+    async fn try_notify_followup_result(&self, row: &FollowupRow, summary: &str) {
         let Some(registry) = &self.registry else {
             return;
         };
@@ -1077,9 +1071,7 @@ impl Tools {
         let Ok(_guard) = slot.lock.try_lock() else {
             return;
         };
-        let text = format!(
-            "[系統通知｜交辦完成結果] 勿向使用者重複播報過程。\n\n{summary}"
-        );
+        let text = format!("[系統通知｜交辦完成結果] 勿向使用者重複播報過程。\n\n{summary}");
         if slot.session.prompt(&text).await.is_ok() {
             let _ = self.store.mark_followup_brain_notified(row.id).await;
         }
@@ -1179,16 +1171,18 @@ impl Tools {
         let Ok(to_tz) = req.to_zone.parse::<Tz>() else {
             return format!("錯誤：認不得的時區 {:?}。", req.to_zone);
         };
-        let naive =
-            match chrono::NaiveDateTime::parse_from_str(req.date_time.trim(), DATETIME_FORMAT) {
-                Ok(dt) => dt,
-                Err(_) => {
-                    return format!(
-                        "錯誤：日期時間格式不對：{:?}。必須是 'YYYY-MM-DD HH:MM:SS'，例如 {EXAMPLE_DATETIME:?}。",
-                        req.date_time
-                    );
-                }
-            };
+        let naive = match chrono::NaiveDateTime::parse_from_str(
+            req.date_time.trim(),
+            DATETIME_FORMAT,
+        ) {
+            Ok(dt) => dt,
+            Err(_) => {
+                return format!(
+                    "錯誤：日期時間格式不對：{:?}。必須是 'YYYY-MM-DD HH:MM:SS'，例如 {EXAMPLE_DATETIME:?}。",
+                    req.date_time
+                );
+            }
+        };
         let zoned = match naive.and_local_timezone(from_tz) {
             chrono::LocalResult::Single(dt) => dt,
             chrono::LocalResult::Ambiguous(dt, _) => dt,
@@ -1212,16 +1206,18 @@ impl Tools {
         description = "調整一個日期時間字串：加減天／小時／分鐘／月／年（皆可為負數）。日期時間格式須為 'YYYY-MM-DD HH:MM:SS'。月／年用日曆加法，先套用再套用天／小時／分鐘。"
     )]
     async fn datetime_add(&self, Parameters(req): Parameters<DatetimeAddRequest>) -> String {
-        let naive =
-            match chrono::NaiveDateTime::parse_from_str(req.date_time.trim(), DATETIME_FORMAT) {
-                Ok(dt) => dt,
-                Err(_) => {
-                    return format!(
-                        "錯誤：日期時間格式不對：{:?}。必須是 'YYYY-MM-DD HH:MM:SS'，例如 {EXAMPLE_DATETIME:?}。",
-                        req.date_time
-                    );
-                }
-            };
+        let naive = match chrono::NaiveDateTime::parse_from_str(
+            req.date_time.trim(),
+            DATETIME_FORMAT,
+        ) {
+            Ok(dt) => dt,
+            Err(_) => {
+                return format!(
+                    "錯誤：日期時間格式不對：{:?}。必須是 'YYYY-MM-DD HH:MM:SS'，例如 {EXAMPLE_DATETIME:?}。",
+                    req.date_time
+                );
+            }
+        };
 
         let months_total = req.years.unwrap_or(0) * 12 + req.months.unwrap_or(0);
         let after_months = if months_total >= 0 {
@@ -1263,7 +1259,9 @@ impl Tools {
         }
     }
 
-    #[tool(description = "設定 inbox digest 觸發時刻列表（HH:MM），寫入 SQLite；後續排程立即採用。")]
+    #[tool(
+        description = "設定 inbox digest 觸發時刻列表（HH:MM），寫入 SQLite；後續排程立即採用。"
+    )]
     async fn inbox_schedule_set(
         &self,
         Parameters(req): Parameters<InboxScheduleSetRequest>,
@@ -1810,11 +1808,7 @@ mod tests {
             .await;
         assert!(bad_long.contains("最多"), "{bad_long}");
 
-        let still = t
-            .store
-            .list_memories(Some("c1"), Some("t1"))
-            .await
-            .unwrap();
+        let still = t.store.list_memories(Some("c1"), Some("t1")).await.unwrap();
         assert_eq!(
             still.iter().find(|r| r.id == own).unwrap().content,
             "回覆要更短"
@@ -1984,8 +1978,11 @@ mod tests {
         let outside = dir.join("outside.txt");
         std::fs::write(&outside, b"x").unwrap();
         let big = dir.join("demo").join("big.bin");
-        std::fs::write(&big, vec![0u8; (crate::mcp::relay::MAX_SEND_FILE_BYTES + 1) as usize])
-            .unwrap();
+        std::fs::write(
+            &big,
+            vec![0u8; (crate::mcp::relay::MAX_SEND_FILE_BYTES + 1) as usize],
+        )
+        .unwrap();
 
         let bad_outside = t
             .send_file(Parameters(SendFileRequest {
@@ -2001,7 +1998,11 @@ mod tests {
         let bad_missing = t
             .send_file(Parameters(SendFileRequest {
                 chat_id: "c1".into(),
-                path: dir.join("demo").join("nope.pdf").to_string_lossy().to_string(),
+                path: dir
+                    .join("demo")
+                    .join("nope.pdf")
+                    .to_string_lossy()
+                    .to_string(),
                 thread_id: None,
                 caption: None,
             }))
@@ -2485,7 +2486,11 @@ mod tests {
         let next = next.and_utc();
         let expected = before + chrono::Duration::seconds(FOLLOWUP_DEFAULT_INTERVAL_SECS);
         let skew = (next - expected).num_seconds().abs();
-        assert!(skew <= 5, "next_run skew={skew}s row={} expected≈{expected}", row.next_run);
+        assert!(
+            skew <= 5,
+            "next_run skew={skew}s row={} expected≈{expected}",
+            row.next_run
+        );
 
         let bad = t
             .followup_add(Parameters(FollowupAddRequest {
@@ -2582,6 +2587,9 @@ mod tests {
             .await;
         assert!(again.contains("錯誤"), "{again}");
         let memories = t.store.list_all_memories().await.unwrap();
-        assert!(memories.is_empty(), "complete 不得寫入 memories：{memories:?}");
+        assert!(
+            memories.is_empty(),
+            "complete 不得寫入 memories：{memories:?}"
+        );
     }
 }

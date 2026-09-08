@@ -212,10 +212,7 @@ mod tests {
     use chrono::Duration;
 
     fn temp_root() -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-jsonl-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir = std::env::temp_dir().join(format!("telebrain-jsonl-{}", uuid::Uuid::new_v4()));
         fs::create_dir_all(&dir).unwrap();
         dir
     }
@@ -229,8 +226,7 @@ mod tests {
             thread_id: None,
             direction: Direction::In,
             from: None,
-            date: (Utc::now() - Duration::days(40))
-                .to_rfc3339(),
+            date: (Utc::now() - Duration::days(40)).to_rfc3339(),
             chat_title: None,
             thread_title: None,
             text: Some("old".into()),

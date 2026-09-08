@@ -41,10 +41,7 @@ pub struct SummaryInput {
 }
 
 pub fn render_summary_markdown(input: &SummaryInput) -> String {
-    let thread_id = input
-        .thread_id
-        .as_deref()
-        .unwrap_or("null");
+    let thread_id = input.thread_id.as_deref().unwrap_or("null");
     let pending = if input.pending_lines.is_empty() {
         "（無）".to_string()
     } else {
@@ -99,7 +96,10 @@ pub fn render_summary_markdown(input: &SummaryInput) -> String {
     )
 }
 
-pub fn write_summary(inbox_root: impl AsRef<Path>, input: &SummaryInput) -> std::io::Result<PathBuf> {
+pub fn write_summary(
+    inbox_root: impl AsRef<Path>,
+    input: &SummaryInput,
+) -> std::io::Result<PathBuf> {
     let path = summary_path(
         &inbox_root,
         input.chat_id,
@@ -206,7 +206,10 @@ mod tests {
         assert_ne!(a, b);
         assert!(a.is_file());
         assert!(b.is_file());
-        assert_eq!(fs::read_to_string(&a).unwrap(), render_summary_markdown(&sample(-100123, Some("42"), "20260905-1230-2000")));
+        assert_eq!(
+            fs::read_to_string(&a).unwrap(),
+            render_summary_markdown(&sample(-100123, Some("42"), "20260905-1230-2000"))
+        );
     }
 
     #[test]

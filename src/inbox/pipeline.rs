@@ -12,7 +12,9 @@ use chrono_tz::Tz;
 
 use crate::config::SchedulerConfig;
 use crate::inbox::candidates::{DigestCandidate, RequestClassifier, select_candidates};
-use crate::inbox::confirm::{candidate_label, confirm_message_header, format_confirm_entry, thread_label};
+use crate::inbox::confirm::{
+    candidate_label, confirm_message_header, format_confirm_entry, thread_label,
+};
 use crate::inbox::digest::DigestOutcome;
 use crate::inbox::names::{NameCache, ResolvedLabels, TitleResolver, resolve_missing_titles};
 use crate::inbox::record::InboxRecord;
@@ -86,7 +88,14 @@ pub fn run_digest_pipeline(
         }
     };
 
-    write_thread_summaries(inbox_root, window, scheduler, &records, &candidates, &labels);
+    write_thread_summaries(
+        inbox_root,
+        window,
+        scheduler,
+        &records,
+        &candidates,
+        &labels,
+    );
 
     if !candidates.is_empty() {
         let list = build_confirm_list(window, scheduler, &candidates, &labels);
@@ -171,7 +180,10 @@ fn build_confirm_list(
         .map(|(i, c)| {
             let resolved = label_for(labels, c.record.chat_id, &c.record.thread_id);
             let label = candidate_label(&c.record, &resolved.chat_title);
-            let t_label = thread_label(c.record.thread_id.as_deref(), resolved.thread_title.as_deref());
+            let t_label = thread_label(
+                c.record.thread_id.as_deref(),
+                resolved.thread_title.as_deref(),
+            );
             ConfirmEntry {
                 chat_id: c.record.chat_id,
                 thread_id: c.record.thread_id.clone(),
@@ -202,7 +214,11 @@ mod tests {
         fn resolve_chat_title(&mut self, chat_id: i64) -> Result<String, String> {
             Err(format!("no resolver:{chat_id}"))
         }
-        fn resolve_thread_title(&mut self, _chat_id: i64, thread_id: &str) -> Result<String, String> {
+        fn resolve_thread_title(
+            &mut self,
+            _chat_id: i64,
+            thread_id: &str,
+        ) -> Result<String, String> {
             Err(format!("no resolver:{thread_id}"))
         }
     }
@@ -212,7 +228,11 @@ mod tests {
         fn resolve_chat_title(&mut self, _chat_id: i64) -> Result<String, String> {
             Ok("客戶群".into())
         }
-        fn resolve_thread_title(&mut self, _chat_id: i64, thread_id: &str) -> Result<String, String> {
+        fn resolve_thread_title(
+            &mut self,
+            _chat_id: i64,
+            thread_id: &str,
+        ) -> Result<String, String> {
             Ok(format!("topic-{thread_id}"))
         }
     }
@@ -392,7 +412,10 @@ mod tests {
                 .unwrap();
         assert!(summary.contains("- chat_title: 客戶群"));
         assert!(summary.contains("- thread_title: topic-42"));
-        assert!(summary.contains("[客戶群]"), "候選標籤應使用解析後的 chat title");
+        assert!(
+            summary.contains("[客戶群]"),
+            "候選標籤應使用解析後的 chat title"
+        );
     }
 
     #[test]
@@ -504,7 +527,11 @@ mod tests {
         );
 
         assert!(failures.is_empty());
-        assert_eq!(delivered.len(), 1, "有候選時應送一次確認清單到主場（由呼叫端接到 hello_destination）");
+        assert_eq!(
+            delivered.len(),
+            1,
+            "有候選時應送一次確認清單到主場（由呼叫端接到 hello_destination）"
+        );
         let list = &delivered[0];
         assert_eq!(list.entries.len(), 1);
         assert_eq!(list.entries[0].chat_id, 666);

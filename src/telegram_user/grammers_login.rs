@@ -107,9 +107,7 @@ impl LoginMtProto for RealGrammersMtProto {
         session_path: &Path,
     ) -> Result<(), LoginError> {
         if api_id <= 0 || api_hash.trim().is_empty() || phone.trim().is_empty() {
-            return Err(LoginError::Message(
-                "api_id、api_hash、phone 皆必填".into(),
-            ));
+            return Err(LoginError::Message("api_id、api_hash、phone 皆必填".into()));
         }
 
         // 新一輪登入：清掉舊 runner。
@@ -193,7 +191,10 @@ impl LoginMtProto for RealGrammersMtProto {
             .take()
             .ok_or_else(|| LoginError::Message("目前不需要 2FA 密碼".into()))?;
 
-        match client.check_password(token, password.trim().as_bytes()).await {
+        match client
+            .check_password(token, password.trim().as_bytes())
+            .await
+        {
             Ok(_) => {
                 self.authorized = true;
                 Ok(())
@@ -266,9 +267,7 @@ impl LoginMtProto for ScriptedMtProto {
         session_path: &Path,
     ) -> Result<(), LoginError> {
         if api_id <= 0 || api_hash.trim().is_empty() || phone.trim().is_empty() {
-            return Err(LoginError::Message(
-                "api_id、api_hash、phone 皆必填".into(),
-            ));
+            return Err(LoginError::Message("api_id、api_hash、phone 皆必填".into()));
         }
         if let Some(parent) = session_path.parent() {
             std::fs::create_dir_all(parent)?;
@@ -432,10 +431,7 @@ mod tests {
         let dir = temp_session_dir("2fa");
         let path = session_file_path(&dir);
         backend.prepare_session_path(path.clone());
-        backend
-            .request_code(1, "h", "+886911111111")
-            .await
-            .unwrap();
+        backend.request_code(1, "h", "+886911111111").await.unwrap();
         assert_eq!(
             backend.submit_code("12345").await.unwrap(),
             SignInOutcome::PasswordRequired
@@ -454,10 +450,7 @@ mod tests {
         let dir = temp_session_dir("signup");
         let path = session_file_path(&dir);
         backend.prepare_session_path(path.clone());
-        backend
-            .request_code(1, "h", "+886900000099")
-            .await
-            .unwrap();
+        backend.request_code(1, "h", "+886900000099").await.unwrap();
         let err = backend.submit_code("00000").await.unwrap_err();
         assert_eq!(err.to_string(), ERR_SIGN_UP_REQUIRED);
         assert!(!is_grammers_session_file(&path));

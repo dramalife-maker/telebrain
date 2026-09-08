@@ -50,13 +50,14 @@ pub struct SchedulerOptions {
 impl Scheduler {
     pub fn new(opts: SchedulerOptions) -> Self {
         let schedule_allowed_titles = Arc::new(schedule_allowed_titles(&opts.mcp.name));
-        let followups = crate::followup::FollowupRunner::new(crate::followup::FollowupRunnerOptions {
-            store: opts.store.clone(),
-            chat: opts.chat.clone(),
-            mcp: opts.mcp.clone(),
-            self_repo: opts.self_repo.clone(),
-            session_backend_builder: opts.session_backend_builder.clone(),
-        });
+        let followups =
+            crate::followup::FollowupRunner::new(crate::followup::FollowupRunnerOptions {
+                store: opts.store.clone(),
+                chat: opts.chat.clone(),
+                mcp: opts.mcp.clone(),
+                self_repo: opts.self_repo.clone(),
+                session_backend_builder: opts.session_backend_builder.clone(),
+            });
         Self {
             store: opts.store,
             chat: opts.chat,
@@ -209,10 +210,7 @@ impl Scheduler {
         let cfg = load_enabled_agent(self.store.pool(), agent_type).await?;
         let backend = (self.session_backend_builder)(&cfg)
             .map_err(|e: ResolveAgentError| anyhow::anyhow!("{e}"))?;
-        let model = row
-            .agent_model
-            .clone()
-            .or_else(|| cfg.model.clone());
+        let model = row.agent_model.clone().or_else(|| cfg.model.clone());
         let effort = cfg.effort.clone();
 
         let project =
@@ -1517,7 +1515,13 @@ mod tests {
         .await;
         let row = one_row(&store).await;
         let chat = Arc::new(FakeChat::new());
-        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir, None);
+        let s = scheduler(
+            store,
+            chat.clone(),
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
         let relayed = crate::mcp::relay::RelayedReply {
             text: String::new(),
             format: "plain".into(),
@@ -1551,7 +1555,13 @@ mod tests {
         .await;
         let row = one_row(&store).await;
         let chat = Arc::new(FakeChat::new());
-        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir, None);
+        let s = scheduler(
+            store,
+            chat.clone(),
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
         let relayed = crate::mcp::relay::RelayedReply {
             text: "<b>標題</b>".into(),
             format: "html".into(),
@@ -1583,7 +1593,13 @@ mod tests {
         .await;
         let row = one_row(&store).await;
         let chat = Arc::new(FakeChat::rejecting_non_plain());
-        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir, None);
+        let s = scheduler(
+            store,
+            chat.clone(),
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
         let relayed = crate::mcp::relay::RelayedReply {
             text: "<div>不合法</div>".into(),
             format: "html".into(),
@@ -1618,7 +1634,13 @@ mod tests {
         .await;
         let row = one_row(&store).await;
         let chat = Arc::new(FakeChat::rejecting_rich_json());
-        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir, None);
+        let s = scheduler(
+            store,
+            chat.clone(),
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
         let relayed = crate::mcp::relay::RelayedReply {
             text: r#"[{"type":"heading","level":1,"text":"晨報"}]"#.into(),
             format: "richMessage".into(),
@@ -1693,7 +1715,13 @@ mod tests {
         .await;
         let row = one_row(&store).await;
         let chat = Arc::new(FakeChat::new());
-        let s = scheduler(store, chat.clone(), Arc::new(FakeBackend::new("x")), dir, None);
+        let s = scheduler(
+            store,
+            chat.clone(),
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
         s.report_plain(&row, "failed：stop_reason=refusal", "   ")
             .await;
 

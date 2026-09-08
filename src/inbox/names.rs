@@ -33,7 +33,10 @@ pub fn resolve_missing_titles(
     // Seed cache from rows that already carry titles.
     for rec in records {
         if let Some(title) = usable(rec.chat_title.as_deref()) {
-            cache.chats.entry(rec.chat_id).or_insert_with(|| title.to_string());
+            cache
+                .chats
+                .entry(rec.chat_id)
+                .or_insert_with(|| title.to_string());
         }
         if let (Some(tid), Some(title)) = (
             rec.thread_id.as_deref(),
@@ -64,11 +67,7 @@ pub fn resolve_missing_titles(
 
     let thread_keys: HashSet<(i64, String)> = records
         .iter()
-        .filter_map(|r| {
-            r.thread_id
-                .as_ref()
-                .map(|tid| (r.chat_id, tid.clone()))
-        })
+        .filter_map(|r| r.thread_id.as_ref().map(|tid| (r.chat_id, tid.clone())))
         .collect();
     let mut queried_threads: HashSet<(i64, String)> = HashSet::new();
     for key in thread_keys {
@@ -165,7 +164,11 @@ mod tests {
             }
         }
 
-        fn resolve_thread_title(&mut self, _chat_id: i64, thread_id: &str) -> Result<String, String> {
+        fn resolve_thread_title(
+            &mut self,
+            _chat_id: i64,
+            thread_id: &str,
+        ) -> Result<String, String> {
             self.thread_calls.fetch_add(1, Ordering::SeqCst);
             Ok(format!("topic-{thread_id}"))
         }
@@ -213,7 +216,10 @@ mod tests {
                 .map(|l| l.chat_title.as_str()),
             Some("客戶群")
         );
-        assert_eq!(cache.chats.get(&-100123).map(String::as_str), Some("客戶群"));
+        assert_eq!(
+            cache.chats.get(&-100123).map(String::as_str),
+            Some("客戶群")
+        );
     }
 
     #[test]

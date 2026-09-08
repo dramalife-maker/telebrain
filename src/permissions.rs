@@ -191,12 +191,54 @@ mod tests {
     #[test]
     fn decision_table_without_bypass() {
         let cases = [
-            (false, Action::Shell, Trigger::Chat, false, true, Decision::Allow),
-            (false, Action::Write, Trigger::Chat, true, true, Decision::Allow),
-            (false, Action::Write, Trigger::Schedule, true, true, Decision::Deny),
-            (false, Action::Write, Trigger::Chat, false, true, Decision::Deny),
-            (false, Action::Shell, Trigger::Schedule, false, true, Decision::Deny),
-            (false, Action::Shell, Trigger::Chat, false, false, Decision::Deny),
+            (
+                false,
+                Action::Shell,
+                Trigger::Chat,
+                false,
+                true,
+                Decision::Allow,
+            ),
+            (
+                false,
+                Action::Write,
+                Trigger::Chat,
+                true,
+                true,
+                Decision::Allow,
+            ),
+            (
+                false,
+                Action::Write,
+                Trigger::Schedule,
+                true,
+                true,
+                Decision::Deny,
+            ),
+            (
+                false,
+                Action::Write,
+                Trigger::Chat,
+                false,
+                true,
+                Decision::Deny,
+            ),
+            (
+                false,
+                Action::Shell,
+                Trigger::Schedule,
+                false,
+                true,
+                Decision::Deny,
+            ),
+            (
+                false,
+                Action::Shell,
+                Trigger::Chat,
+                false,
+                false,
+                Decision::Deny,
+            ),
         ];
         for (writable, action, trigger, is_self, in_scope, expected) in cases {
             let mut c = ctx(action, trigger, writable);

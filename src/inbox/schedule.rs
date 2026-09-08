@@ -38,16 +38,14 @@ pub fn due_digest_window(
     digest_times: &[String],
     last_completed_period_end: Option<DateTime<Utc>>,
 ) -> Result<Option<DigestWindow>, DueDigestError> {
-    let tz = Tz::from_str(timezone)
-        .map_err(|_| DueDigestError::BadTimezone(timezone.to_string()))?;
+    let tz =
+        Tz::from_str(timezone).map_err(|_| DueDigestError::BadTimezone(timezone.to_string()))?;
     let times = parse_digest_times(digest_times)?;
     let local_now = now.with_timezone(&tz);
 
     let due_end = match last_completed_period_end {
         None => earliest_slot_on_day(local_now.date_naive(), &tz, &times, now),
-        Some(last) => slot_ends_after(last, now, &tz, &times)
-            .into_iter()
-            .next(),
+        Some(last) => slot_ends_after(last, now, &tz, &times).into_iter().next(),
     };
 
     let Some(period_end) = due_end else {
@@ -75,8 +73,8 @@ pub fn force_digest_window(
     digest_times: &[String],
     last_completed_period_end: Option<DateTime<Utc>>,
 ) -> Result<DigestWindow, DueDigestError> {
-    let tz = Tz::from_str(timezone)
-        .map_err(|_| DueDigestError::BadTimezone(timezone.to_string()))?;
+    let tz =
+        Tz::from_str(timezone).map_err(|_| DueDigestError::BadTimezone(timezone.to_string()))?;
     let times = parse_digest_times(digest_times)?;
 
     if let Some(last) = last_completed_period_end {
@@ -195,9 +193,8 @@ mod tests {
     use chrono::TimeZone;
 
     fn taipei(ymd: &str, hm: &str) -> DateTime<Utc> {
-        let naive =
-            chrono::NaiveDateTime::parse_from_str(&format!("{ymd} {hm}"), "%Y-%m-%d %H:%M")
-                .unwrap();
+        let naive = chrono::NaiveDateTime::parse_from_str(&format!("{ymd} {hm}"), "%Y-%m-%d %H:%M")
+            .unwrap();
         chrono_tz::Asia::Taipei
             .from_local_datetime(&naive)
             .single()
@@ -208,14 +205,9 @@ mod tests {
     #[test]
     fn default_times_fire_in_scheduler_timezone() {
         let now = taipei("2026-09-05", "12:30");
-        let window = due_digest_window(
-            now,
-            "Asia/Taipei",
-            &["12:30".into(), "20:00".into()],
-            None,
-        )
-        .unwrap()
-        .expect("12:30 local should be due");
+        let window = due_digest_window(now, "Asia/Taipei", &["12:30".into(), "20:00".into()], None)
+            .unwrap()
+            .expect("12:30 local should be due");
         assert_eq!(window.period_id, "20260905-2000-1230");
         assert_eq!(window.period_end, now);
         assert_eq!(window.period_start, taipei("2026-09-04", "20:00"));
@@ -290,13 +282,9 @@ mod tests {
     #[test]
     fn force_window_first_run_uses_previous_slot_start() {
         let now = taipei("2026-09-05", "14:00");
-        let window = force_digest_window(
-            now,
-            "Asia/Taipei",
-            &["12:30".into(), "20:00".into()],
-            None,
-        )
-        .unwrap();
+        let window =
+            force_digest_window(now, "Asia/Taipei", &["12:30".into(), "20:00".into()], None)
+                .unwrap();
         assert_eq!(window.period_end, now);
         assert_eq!(window.period_start, taipei("2026-09-05", "12:30"));
     }
@@ -317,14 +305,10 @@ mod tests {
     #[test]
     fn empty_times_normalize_to_defaults() {
         let now = taipei("2026-09-05", "20:00");
-        let window = due_digest_window(
-            now,
-            "Asia/Taipei",
-            &[],
-            Some(taipei("2026-09-05", "12:30")),
-        )
-        .unwrap()
-        .expect("empty list uses default 20:00");
+        let window =
+            due_digest_window(now, "Asia/Taipei", &[], Some(taipei("2026-09-05", "12:30")))
+                .unwrap()
+                .expect("empty list uses default 20:00");
         assert_eq!(window.period_id, "20260905-1230-2000");
         assert_eq!(window.period_start, taipei("2026-09-05", "12:30"));
         assert_eq!(window.period_end, now);

@@ -1,6 +1,3 @@
-<!--
-Each task description MUST state behavior/contract + verification target.
--->
 
 ## 1. 資料模型與 CRUD
 
@@ -26,4 +23,4 @@ Each task description MUST state behavior/contract + verification target.
 ## 5. 掛載與煙測
 
 - [x] 5.1 在 app wiring 掛上 followup runner（可與 scheduler 共用 poll 迴圈，但只 tick `followups`）。驗證：`cargo test` 相關模組通過；手動或範例路徑確認 process 啟動後 due 列會被撿起。
-- [ ] 5.2 手動煙測：交辦非阻塞 MCP → `followup_add` → 結束回合可繼續聊 → 約 5 分後 Telegram 進度 → `followup_complete` 後原 session 知悉最終結果。驗證：依 Implementation Contract 的手動斷言紀錄於任務完成說明。
+- [x] 5.2 手動煙測：交辦非阻塞 MCP → `followup_add` → 結束回合可繼續聊 → 約 5 分後 Telegram 進度 → `followup_complete` 後原 session 知悉最終結果。驗證：依 Implementation Contract 的手動斷言紀錄於任務完成說明。

@@ -48,16 +48,37 @@ impl From<String> for RichText {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RichTextNode {
-    Bold { text: Box<RichText> },
-    Italic { text: Box<RichText> },
-    Underline { text: Box<RichText> },
-    Strikethrough { text: Box<RichText> },
-    Spoiler { text: Box<RichText> },
-    Subscript { text: Box<RichText> },
-    Superscript { text: Box<RichText> },
-    Marked { text: Box<RichText> },
-    Code { text: Box<RichText> },
-    Url { text: Box<RichText>, url: String },
+    Bold {
+        text: Box<RichText>,
+    },
+    Italic {
+        text: Box<RichText>,
+    },
+    Underline {
+        text: Box<RichText>,
+    },
+    Strikethrough {
+        text: Box<RichText>,
+    },
+    Spoiler {
+        text: Box<RichText>,
+    },
+    Subscript {
+        text: Box<RichText>,
+    },
+    Superscript {
+        text: Box<RichText>,
+    },
+    Marked {
+        text: Box<RichText>,
+    },
+    Code {
+        text: Box<RichText>,
+    },
+    Url {
+        text: Box<RichText>,
+        url: String,
+    },
     EmailAddress {
         text: Box<RichText>,
         email_address: String,
@@ -70,9 +91,18 @@ pub enum RichTextNode {
         text: Box<RichText>,
         bank_card_number: String,
     },
-    Mention { text: Box<RichText>, username: String },
-    Hashtag { text: Box<RichText>, hashtag: String },
-    Cashtag { text: Box<RichText>, cashtag: String },
+    Mention {
+        text: Box<RichText>,
+        username: String,
+    },
+    Hashtag {
+        text: Box<RichText>,
+        hashtag: String,
+    },
+    Cashtag {
+        text: Box<RichText>,
+        cashtag: String,
+    },
     BotCommand {
         text: Box<RichText>,
         bot_command: String,
@@ -81,23 +111,32 @@ pub enum RichTextNode {
         custom_emoji_id: String,
         alternative_text: String,
     },
-    MathematicalExpression { expression: String },
+    MathematicalExpression {
+        expression: String,
+    },
     DateTime {
         text: Box<RichText>,
         unix_time: i64,
         date_time_format: String,
     },
-    Anchor { name: String },
+    Anchor {
+        name: String,
+    },
     AnchorLink {
         text: Box<RichText>,
         anchor_name: String,
     },
-    Reference { text: Box<RichText>, name: String },
+    Reference {
+        text: Box<RichText>,
+        name: String,
+    },
     ReferenceLink {
         text: Box<RichText>,
         reference_name: String,
     },
-    Button { button: RichMessageButton },
+    Button {
+        button: RichMessageButton,
+    },
 }
 
 /// 區塊 caption（`RichBlockCaption`）。
@@ -427,7 +466,10 @@ mod tests {
         });
         assert!(body.get("blocks").is_none());
         assert_eq!(body["rich_message"]["blocks"][0]["type"], "table");
-        assert_eq!(body["rich_message"]["blocks"][0]["cells"][0][0]["is_header"], true);
+        assert_eq!(
+            body["rich_message"]["blocks"][0]["cells"][0][0]["is_header"],
+            true
+        );
         assert_eq!(body["rich_message"]["blocks"][0]["is_compact"], true);
     }
 
@@ -463,7 +505,9 @@ mod tests {
             serde_json::from_value(serde_json::json!({"type": "paragraph", "text": "hello"}))
                 .unwrap();
         match back {
-            InputRichBlock::Paragraph(p) => assert_eq!(p.text, RichText::Plain("hello".to_string())),
+            InputRichBlock::Paragraph(p) => {
+                assert_eq!(p.text, RichText::Plain("hello".to_string()))
+            }
             _ => panic!("expected paragraph"),
         }
     }
@@ -588,9 +632,7 @@ mod tests {
             "mathematical_expression"
         );
 
-        let anchor = InputRichBlock::Anchor(InputRichBlockAnchor {
-            name: "top".into(),
-        });
+        let anchor = InputRichBlock::Anchor(InputRichBlockAnchor { name: "top".into() });
         assert_eq!(serde_json::to_value(&anchor).unwrap()["type"], "anchor");
 
         let bq = InputRichBlock::Blockquote(InputRichBlockBlockquote {

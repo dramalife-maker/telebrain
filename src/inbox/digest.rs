@@ -75,10 +75,7 @@ mod tests {
 
     #[test]
     fn active_session_runs_digest_body() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-digest-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir = std::env::temp_dir().join(format!("telebrain-digest-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = session_file_path(&dir);
         crate::inbox::gate::write_session_file_for_tests(&path);
@@ -97,10 +94,8 @@ mod tests {
 
     #[test]
     fn active_session_propagates_analysis_failed_from_body() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-digest-fail-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-digest-fail-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = session_file_path(&dir);
         crate::inbox::gate::write_session_file_for_tests(&path);

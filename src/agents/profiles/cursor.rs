@@ -80,7 +80,9 @@ impl AgentProfile for CursorProfile {
         if !output.status.success() {
             return Err(list_models_cli_error("cursor list-models", &output));
         }
-        Ok(parse_cursor_models(&String::from_utf8_lossy(&output.stdout)))
+        Ok(parse_cursor_models(&String::from_utf8_lossy(
+            &output.stdout,
+        )))
     }
 
     async fn apply_model_effort(
@@ -123,7 +125,11 @@ fn parse_cursor_models(stdout: &str) -> Vec<ModelEntry> {
         return items
             .into_iter()
             .filter_map(|v| {
-                let id = v.get("id").or_else(|| v.get("modelId"))?.as_str()?.to_string();
+                let id = v
+                    .get("id")
+                    .or_else(|| v.get("modelId"))?
+                    .as_str()?
+                    .to_string();
                 let label = v
                     .get("label")
                     .and_then(|l| l.as_str())

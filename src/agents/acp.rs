@@ -206,11 +206,9 @@ impl AcpBackend {
         resume: Option<String>,
         opts: OpenSessionOptions,
     ) -> AgentResult<Box<dyn AgentSession>> {
-        let spawn_args = self.profile.spawn_args(
-            &self.args,
-            opts.model.as_deref(),
-            opts.effort.as_deref(),
-        );
+        let spawn_args =
+            self.profile
+                .spawn_args(&self.args, opts.model.as_deref(), opts.effort.as_deref());
         let full_command = full_spawn_command(&self.command, spawn_args);
         tracing::info!(command = %full_command.join(" "), "spawning ACP agent");
         let agent = AcpAgent::from_args(full_command)
@@ -711,10 +709,7 @@ mod tests {
             .is_err();
         assert!(timed_out);
         abort.abort();
-        let err = timeout_err(
-            TimeoutPhase::Initialization,
-            Duration::from_millis(50),
-        );
+        let err = timeout_err(TimeoutPhase::Initialization, Duration::from_millis(50));
         assert!(matches!(
             err,
             AgentError::Timeout {

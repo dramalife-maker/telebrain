@@ -43,10 +43,7 @@ mod tests {
 
     #[test]
     fn capture_runs_append_when_active() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-capture-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir = std::env::temp_dir().join(format!("telebrain-capture-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = session_file_path(&dir);
         crate::inbox::gate::write_session_file_for_tests(&path);

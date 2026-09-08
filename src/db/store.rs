@@ -393,14 +393,13 @@ impl Store {
         model_id: &str,
         enabled: bool,
     ) -> sqlx::Result<bool> {
-        let result = sqlx::query(
-            "UPDATE agent_models SET enabled = ? WHERE profile = ? AND model_id = ?",
-        )
-        .bind(i64::from(enabled))
-        .bind(profile)
-        .bind(model_id)
-        .execute(&self.pool)
-        .await?;
+        let result =
+            sqlx::query("UPDATE agent_models SET enabled = ? WHERE profile = ? AND model_id = ?")
+                .bind(i64::from(enabled))
+                .bind(profile)
+                .bind(model_id)
+                .execute(&self.pool)
+                .await?;
         Ok(result.rows_affected() > 0)
     }
 
@@ -768,13 +767,7 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
         "INTEGER NOT NULL DEFAULT 0",
     )
     .await?;
-    ensure_column(
-        pool,
-        "app_settings",
-        "inbox_user_client_api_id",
-        "INTEGER",
-    )
-    .await?;
+    ensure_column(pool, "app_settings", "inbox_user_client_api_id", "INTEGER").await?;
     ensure_column(
         pool,
         "app_settings",
@@ -789,12 +782,11 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
 }
 
 async fn table_exists(pool: &SqlitePool, name: &str) -> sqlx::Result<bool> {
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?",
-    )
-    .bind(name)
-    .fetch_one(pool)
-    .await?;
+    let count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?")
+            .bind(name)
+            .fetch_one(pool)
+            .await?;
     Ok(count > 0)
 }
 
@@ -835,20 +827,16 @@ async fn migrate_inbox_whitelist_from_legacy(pool: &SqlitePool) -> sqlx::Result<
 
     let mut tx = pool.begin().await?;
     for chat_id in &dm_ids {
-        sqlx::query(
-            "INSERT OR IGNORE INTO inbox_whitelist (chat_id, kind) VALUES (?, 'dm')",
-        )
-        .bind(chat_id)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("INSERT OR IGNORE INTO inbox_whitelist (chat_id, kind) VALUES (?, 'dm')")
+            .bind(chat_id)
+            .execute(&mut *tx)
+            .await?;
     }
     for chat_id in &group_ids {
-        sqlx::query(
-            "INSERT OR IGNORE INTO inbox_whitelist (chat_id, kind) VALUES (?, 'group')",
-        )
-        .bind(chat_id)
-        .execute(&mut *tx)
-        .await?;
+        sqlx::query("INSERT OR IGNORE INTO inbox_whitelist (chat_id, kind) VALUES (?, 'group')")
+            .bind(chat_id)
+            .execute(&mut *tx)
+            .await?;
     }
     if has_dm {
         sqlx::query("DROP TABLE inbox_dm_whitelist")
@@ -895,13 +883,12 @@ async fn replace_models_preserving_enabled(
     new_rows: &[(String, String)],
 ) -> sqlx::Result<()> {
     let mut tx = pool.begin().await?;
-    let existing = sqlx::query(
-        "SELECT model_id, enabled FROM agent_models WHERE profile = ? AND source = ?",
-    )
-    .bind(profile)
-    .bind(source)
-    .fetch_all(&mut *tx)
-    .await?;
+    let existing =
+        sqlx::query("SELECT model_id, enabled FROM agent_models WHERE profile = ? AND source = ?")
+            .bind(profile)
+            .bind(source)
+            .fetch_all(&mut *tx)
+            .await?;
     let enabled_map: HashMap<String, bool> = existing
         .iter()
         .map(|row| {
@@ -951,12 +938,7 @@ async fn seed_models(pool: &SqlitePool) -> sqlx::Result<()> {
     replace_models_preserving_enabled(pool, "claude-code", "seed", &rows).await
 }
 
-
-async fn drop_column_if_exists(
-    pool: &SqlitePool,
-    table: &str,
-    column: &str,
-) -> sqlx::Result<()> {
+async fn drop_column_if_exists(pool: &SqlitePool, table: &str, column: &str) -> sqlx::Result<()> {
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
         .fetch_all(pool)
         .await?;
@@ -1031,20 +1013,14 @@ mod tests {
 
     #[tokio::test]
     async fn apply_schema_會_drop_舊的_permissions_bypass_default_欄位() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-drop-col-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir = std::env::temp_dir().join(format!("telebrain-drop-col-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("legacy.db");
         let opts = SqliteConnectOptions::new()
             .filename(&path)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal);
-        let pool = SqlitePoolOptions::new()
-            .connect_with(opts)
-            .await
-            .unwrap();
+        let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
         sqlx::query(
             "CREATE TABLE app_settings (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -1268,16 +1244,10 @@ mod tests {
         assert_eq!(row.status, "active");
 
         insert_schedule(&store, "排程A", "2026-09-06 12:00:00").await;
-        let due_f = store
-            .due_followups("2026-09-06 12:00:00")
-            .await
-            .unwrap();
+        let due_f = store.due_followups("2026-09-06 12:00:00").await.unwrap();
         assert_eq!(due_f.len(), 1);
         assert_eq!(due_f[0].id, id);
-        let due_s = store
-            .due_schedules("2026-09-06 12:00:00")
-            .await
-            .unwrap();
+        let due_s = store.due_schedules("2026-09-06 12:00:00").await.unwrap();
         assert_eq!(due_s.len(), 1);
         assert_eq!(due_s[0].title, "排程A");
     }
@@ -1353,12 +1323,24 @@ mod tests {
         let models = store.list_models("claude-code").await.unwrap();
         let ids: Vec<&str> = models.iter().map(|m| m.model_id.as_str()).collect();
         for expected in [
-            "haiku", "sonnet", "opus", "fable",
-            "claude-haiku-4-5", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-sonnet-5",
-            "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8", "claude-opus-5",
+            "haiku",
+            "sonnet",
+            "opus",
+            "fable",
+            "claude-haiku-4-5",
+            "claude-sonnet-4-5",
+            "claude-sonnet-4-6",
+            "claude-sonnet-5",
+            "claude-opus-4-6",
+            "claude-opus-4-7",
+            "claude-opus-4-8",
+            "claude-opus-5",
             "claude-fable-5",
         ] {
-            assert!(ids.contains(&expected), "缺少 seed id {expected}，實際：{ids:?}");
+            assert!(
+                ids.contains(&expected),
+                "缺少 seed id {expected}，實際：{ids:?}"
+            );
         }
         for m in &models {
             assert_eq!(m.source, "seed");
@@ -1368,10 +1350,8 @@ mod tests {
 
     #[tokio::test]
     async fn seeder重跑保留enabled狀態且新列預設啟用() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-seeder-enabled-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-seeder-enabled-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test.db");
 
@@ -1464,10 +1444,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("legacy.db");
 
-        let legacy_schema = SCHEMA_SQL.replace(
-            "    enabled     INTEGER NOT NULL DEFAULT 1,\n",
-            "",
-        );
+        let legacy_schema = SCHEMA_SQL.replace("    enabled     INTEGER NOT NULL DEFAULT 1,\n", "");
         let legacy_pool = SqlitePoolOptions::new()
             .max_connections(1)
             .connect_with(
@@ -1630,9 +1607,10 @@ mod tests {
             .await
             .unwrap();
         assert!(
-            columns
-                .iter()
-                .all(|row| { let name: String = row.get("name"); name != "db_path" && name != "database" }),
+            columns.iter().all(|row| {
+                let name: String = row.get("name");
+                name != "db_path" && name != "database"
+            }),
             "app_settings 不得有資料庫路徑欄位"
         );
     }
@@ -1752,13 +1730,15 @@ mod tests {
             .fetch_all(store.pool())
             .await
             .unwrap();
-        assert!(cols.iter().any(|row| row.get::<String, _>("name") == "label"));
-        let chat_id: i64 = sqlx::query_scalar(
-            "SELECT chat_id FROM inbox_whitelist WHERE chat_id = 111",
-        )
-        .fetch_one(store.pool())
-        .await
-        .unwrap();
+        assert!(
+            cols.iter()
+                .any(|row| row.get::<String, _>("name") == "label")
+        );
+        let chat_id: i64 =
+            sqlx::query_scalar("SELECT chat_id FROM inbox_whitelist WHERE chat_id = 111")
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
         assert_eq!(chat_id, 111);
         let label: Option<String> =
             sqlx::query_scalar("SELECT label FROM inbox_whitelist WHERE chat_id = 111")
@@ -1786,18 +1766,14 @@ mod tests {
             )
             .await
             .unwrap();
-        sqlx::query(
-            "CREATE TABLE inbox_dm_whitelist (chat_id INTEGER PRIMARY KEY)",
-        )
-        .execute(&legacy_pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "CREATE TABLE inbox_group_whitelist (chat_id INTEGER PRIMARY KEY)",
-        )
-        .execute(&legacy_pool)
-        .await
-        .unwrap();
+        sqlx::query("CREATE TABLE inbox_dm_whitelist (chat_id INTEGER PRIMARY KEY)")
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE inbox_group_whitelist (chat_id INTEGER PRIMARY KEY)")
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO inbox_dm_whitelist (chat_id) VALUES (111)")
             .execute(&legacy_pool)
             .await
@@ -1849,18 +1825,14 @@ mod tests {
             )
             .await
             .unwrap();
-        sqlx::query(
-            "CREATE TABLE inbox_dm_whitelist (chat_id INTEGER PRIMARY KEY)",
-        )
-        .execute(&legacy_pool)
-        .await
-        .unwrap();
-        sqlx::query(
-            "CREATE TABLE inbox_group_whitelist (chat_id INTEGER PRIMARY KEY)",
-        )
-        .execute(&legacy_pool)
-        .await
-        .unwrap();
+        sqlx::query("CREATE TABLE inbox_dm_whitelist (chat_id INTEGER PRIMARY KEY)")
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE inbox_group_whitelist (chat_id INTEGER PRIMARY KEY)")
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
         sqlx::query("INSERT INTO inbox_dm_whitelist (chat_id) VALUES (42)")
             .execute(&legacy_pool)
             .await
@@ -1911,10 +1883,7 @@ mod tests {
             .filename(&path)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal);
-        let pool = SqlitePoolOptions::new()
-            .connect_with(opts)
-            .await
-            .unwrap();
+        let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
         sqlx::query(
             "CREATE TABLE app_settings (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -1946,10 +1915,7 @@ mod tests {
             .filename(&path)
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal);
-        let pool = SqlitePoolOptions::new()
-            .connect_with(opts)
-            .await
-            .unwrap();
+        let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
         sqlx::query(
             "CREATE TABLE app_settings (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
