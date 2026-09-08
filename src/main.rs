@@ -24,7 +24,9 @@ use telebrain::agents::acp::AcpBackend;
 use telebrain::agents::base::{AgentBackend, McpServerRef};
 use telebrain::agents::profiles::get_profile;
 use telebrain::brain::{Brain, BrainOptions};
-use telebrain::chat::telegram::{InboxCallbackAction, TelegramAdapter, run_dispatcher};
+use telebrain::chat::telegram::{
+    InboxActionResult, InboxCallbackAction, TelegramAdapter, run_dispatcher,
+};
 use telebrain::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use telebrain::commands::{self, Take, TaskCommand};
 use telebrain::config::{AgentProfileName, Config};
@@ -98,10 +100,7 @@ async fn bind_mcp_listener(host: &str, port: u16) -> anyhow::Result<tokio::net::
 }
 
 /// 套用預檢：saved MCP port 若等於本 process 仍佔用的正式 listen，跳過試綁。
-fn should_skip_mcp_bind_probe(
-    saved_port: u16,
-    currently_bound: Option<(&str, u16)>,
-) -> bool {
+fn should_skip_mcp_bind_probe(saved_port: u16, currently_bound: Option<(&str, u16)>) -> bool {
     match currently_bound {
         Some((host, port)) => host == SETTINGS_BIND_HOST && port == saved_port,
         None => false,
@@ -414,10 +413,16 @@ impl App {
                 .map_err(|e| e.to_string())
             }
         });
+        // 分類用空工作目錄：`<data_dir>/.brain/inbox-classifier`（與 brain 的空 cwd 同型）。
+        let classifier_cwd = {
+            let dir = data_dir.join(".brain").join("inbox-classifier");
+            std::fs::create_dir_all(&dir)?;
+            dir.to_string_lossy().to_string()
+        };
         let digest_deps = telebrain::inbox::runtime::DigestRuntimeDeps {
             receive_hub: receive_hub.clone(),
             classifier_agent_name: config.brain.agent.clone(),
-            classifier_cwd: data_dir.to_string_lossy().to_string(),
+            classifier_cwd,
             send_confirm,
             notify_failure,
             lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -519,8 +524,9 @@ impl App {
             self.chat.set_inbox_handler(Arc::new(move |cb| {
                 let inbox_root = inbox_root_for_cb.clone();
                 let userdata = userdata_for_cb.clone();
-                tokio::spawn(async move {
+                Box::pin(async move {
                     match cb.action {
+                        InboxCallbackAction::Done => InboxActionResult::AlreadyProcessed,
                         InboxCallbackAction::Add => {
                             let Some(rec) = telebrain::inbox::store::find_record(
                                 &inbox_root,
@@ -528,19 +534,16 @@ impl App {
                                 cb.thread_id.as_deref(),
                                 cb.message_id,
                             ) else {
-                                tracing::warn!(
-                                    chat_id = cb.chat_id,
-                                    message_id = cb.message_id,
-                                    "inbox add callback：找不到對應列"
-                                );
-                                return;
+                                return InboxActionResult::NotFound;
                             };
-                            let chat_title =
-                                rec.chat_title.clone().unwrap_or_else(|| rec.chat_id.to_string());
+                            let chat_title = rec
+                                .chat_title
+                                .clone()
+                                .unwrap_or_else(|| rec.chat_id.to_string());
                             let thread_title =
                                 rec.thread_title.clone().unwrap_or_else(|| "—".to_string());
                             let userdata_for_add_todo = userdata.clone();
-                            let result = telebrain::inbox::confirm::confirm_add(
+                            match telebrain::inbox::confirm::confirm_add(
                                 &inbox_root,
                                 &rec,
                                 &chat_title,
@@ -552,26 +555,49 @@ impl App {
                                         tokio::runtime::Handle::current()
                                             .block_on(userdata.add_todo(&content, None))
                                     })
-                                    .map(|_id| ())
                                     .map_err(|e| e.to_string())
                                 },
-                            );
-                            if let Err(err) = result {
-                                tracing::error!(error = %err, "inbox add callback 失敗");
+                            ) {
+                                Ok((
+                                    telebrain::inbox::confirm::MarkOutcome::Updated,
+                                    Some(todo_id),
+                                )) => InboxActionResult::Added { todo_id },
+                                Ok((telebrain::inbox::confirm::MarkOutcome::Updated, None)) => {
+                                    InboxActionResult::Failed {
+                                        reason: "todo 未回傳編號".into(),
+                                    }
+                                }
+                                Ok((
+                                    telebrain::inbox::confirm::MarkOutcome::AlreadyProcessed,
+                                    _,
+                                )) => InboxActionResult::AlreadyProcessed,
+                                Ok((telebrain::inbox::confirm::MarkOutcome::NotFound, _)) => {
+                                    InboxActionResult::NotFound
+                                }
+                                Err(reason) => InboxActionResult::Failed { reason },
                             }
                         }
                         InboxCallbackAction::Dismiss => {
-                            if let Err(err) = telebrain::inbox::confirm::confirm_dismiss(
+                            match telebrain::inbox::confirm::confirm_dismiss(
                                 &inbox_root,
                                 cb.chat_id,
                                 cb.thread_id.as_deref(),
                                 cb.message_id,
                             ) {
-                                tracing::error!(error = %err, "inbox dismiss callback 失敗");
+                                Ok(telebrain::inbox::confirm::MarkOutcome::Updated) => {
+                                    InboxActionResult::Dismissed
+                                }
+                                Ok(telebrain::inbox::confirm::MarkOutcome::AlreadyProcessed) => {
+                                    InboxActionResult::AlreadyProcessed
+                                }
+                                Ok(telebrain::inbox::confirm::MarkOutcome::NotFound) => {
+                                    InboxActionResult::NotFound
+                                }
+                                Err(reason) => InboxActionResult::Failed { reason },
                             }
                         }
                     }
-                });
+                })
             }));
         }
 
@@ -1238,11 +1264,8 @@ async fn supervise(
                 app.shutdown().await;
                 // 正常模式套用：預檢新設定後回覆 HTTP，再拆舊 listener，下一輪重建。
                 // 失敗不退回設定模式（狀態機單向：設定→正常；反向需重開 process）。
-                match probe_normal_start(
-                    &db_path,
-                    Some((SETTINGS_BIND_HOST, app.config.mcp.port)),
-                )
-                .await
+                match probe_normal_start(&db_path, Some((SETTINGS_BIND_HOST, app.config.mcp.port)))
+                    .await
                 {
                     Ok(()) => {
                         let _ = req.result_tx.send(Ok(()));
@@ -1288,9 +1311,7 @@ async fn supervise(
 /// `TELEBRAIN_LOG_DIR` 若已設定，同時寫入該目錄下的每日輪替檔（供 PM2 等
 /// 無法轉發子行程 stdout 的監護程序讀取）。
 fn run_foreground(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
-    let log_dir = std::env::var("TELEBRAIN_LOG_DIR")
-        .ok()
-        .map(PathBuf::from);
+    let log_dir = std::env::var("TELEBRAIN_LOG_DIR").ok().map(PathBuf::from);
     let _log_guard = init_tracing(log_dir.as_deref());
     let db_path = cli.db_path.unwrap_or_else(|| PathBuf::from("telebrain.db"));
 
@@ -1452,13 +1473,7 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
                     let on_settings_ready = move |url: &str| {
                         settings_url_for_worker.set(url.to_string());
                     };
-                    supervise(
-                        worker_db_path,
-                        shutdown,
-                        &on_setup_mode,
-                        &on_settings_ready,
-                    )
-                    .await
+                    supervise(worker_db_path, shutdown, &on_setup_mode, &on_settings_ready).await
                 });
                 if let Err(err) = &result {
                     let message = format!("telebrain 啟動失敗：{err:?}");

@@ -6,12 +6,12 @@ use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 
-/// `[<chat_label>] <sender_label>: <excerpt>`；excerpt ≤40，整串 ≤80。
+/// `[<chat_label>] <sender_label>: <excerpt>`；excerpt ≤100，整串 ≤150。
 pub fn candidate_label(rec: &InboxRecord, chat_label: &str) -> String {
     let sender = sender_label(rec);
     let excerpt = excerpt_for(rec);
     let raw = format!("[{chat_label}] {sender}: {excerpt}");
-    truncate_label(&raw, 80)
+    truncate_label(&raw, 150)
 }
 
 pub fn thread_label(thread_id: Option<&str>, thread_title: Option<&str>) -> String {
@@ -26,7 +26,12 @@ pub fn thread_label(thread_id: Option<&str>, thread_title: Option<&str>) -> Stri
 }
 
 /// `Inbox 待確認（<YYYY-MM-DD> <HHmm>–<HHmm> <timezone>）` 首行。
-pub fn confirm_message_header(date: &str, start_hhmm: &str, end_hhmm: &str, timezone: &str) -> String {
+pub fn confirm_message_header(
+    date: &str,
+    start_hhmm: &str,
+    end_hhmm: &str,
+    timezone: &str,
+) -> String {
     format!("Inbox 待確認（{date} {start_hhmm}–{end_hhmm} {timezone}）")
 }
 
@@ -65,7 +70,7 @@ fn sender_label(rec: &InboxRecord) -> String {
 
 fn excerpt_for(rec: &InboxRecord) -> String {
     if let Some(text) = rec.text.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        return truncate_chars(text, 40);
+        return truncate_chars(text, 100);
     }
     media_token(rec.media.as_ref())
 }
@@ -178,8 +183,8 @@ pub fn confirm_add(
     rec: &InboxRecord,
     chat_title: &str,
     thread_title: &str,
-    mut add_todo: impl FnMut(&str) -> Result<(), String>,
-) -> Result<MarkOutcome, String> {
+    mut add_todo: impl FnMut(&str) -> Result<i64, String>,
+) -> Result<(MarkOutcome, Option<i64>), String> {
     let outcome = mark_status(
         &inbox_root,
         rec.chat_id,
@@ -190,10 +195,10 @@ pub fn confirm_add(
     .map_err(|e| e.to_string())?;
     match outcome {
         MarkOutcome::Updated => {
-            add_todo(&mytodo_content(rec, chat_title, thread_title))?;
-            Ok(MarkOutcome::Updated)
+            let todo_id = add_todo(&mytodo_content(rec, chat_title, thread_title))?;
+            Ok((MarkOutcome::Updated, Some(todo_id)))
         }
-        other => Ok(other),
+        other => Ok((other, None)),
     }
 }
 
@@ -235,9 +240,9 @@ mod tests {
         let rec = task_rec();
         let label = candidate_label(&rec, "客戶群");
         assert!(label.starts_with("[客戶群] 小美: "));
-        assert!(label.chars().count() <= 80);
+        assert!(label.chars().count() <= 150);
         let excerpt = label.split(": ").nth(1).unwrap();
-        assert!(excerpt.chars().count() <= 41);
+        assert!(excerpt.chars().count() <= 101);
     }
 
     #[test]
@@ -256,13 +261,14 @@ mod tests {
 
         let calls = AtomicUsize::new(0);
         let mut content_seen = String::new();
-        let outcome = confirm_add(&dir, &rec, "客戶群", "權限", |c| {
+        let (outcome, todo_id) = confirm_add(&dir, &rec, "客戶群", "權限", |c| {
             calls.fetch_add(1, Ordering::SeqCst);
             content_seen = c.to_string();
-            Ok(())
+            Ok(12)
         })
         .unwrap();
         assert_eq!(outcome, MarkOutcome::Updated);
+        assert_eq!(todo_id, Some(12));
         assert_eq!(calls.load(Ordering::SeqCst), 1);
         assert_eq!(
             content_seen,
@@ -298,12 +304,12 @@ mod tests {
         let calls = AtomicUsize::new(0);
         let _ = confirm_add(&dir, &rec, "客戶群", "權限", |_| {
             calls.fetch_add(1, Ordering::SeqCst);
-            Ok(())
+            Ok(1)
         })
         .unwrap();
-        let second = confirm_add(&dir, &rec, "客戶群", "權限", |_| {
+        let (second, _) = confirm_add(&dir, &rec, "客戶群", "權限", |_| {
             calls.fetch_add(1, Ordering::SeqCst);
-            Ok(())
+            Ok(2)
         })
         .unwrap();
         assert_eq!(second, MarkOutcome::AlreadyProcessed);

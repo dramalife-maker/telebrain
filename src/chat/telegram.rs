@@ -14,12 +14,16 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 use teloxide::Bot;
 use teloxide::dispatching::{Dispatcher, UpdateFilterExt};
-use teloxide::payloads::{EditMessageTextSetters, SendMessageSetters};
+use teloxide::payloads::{
+    AnswerCallbackQuerySetters, EditMessageReplyMarkupSetters, EditMessageTextSetters,
+    SendMessageSetters,
+};
 use teloxide::prelude::*;
 use teloxide::types::{
-    ChatId, ChatMemberKind, InlineKeyboardButton, InlineKeyboardMarkup, MessageId, MessageOrigin,
-    ParseMode, Recipient, ThreadId,
+    ChatId, ChatMemberKind, InlineKeyboardButton, InlineKeyboardButtonKind, InlineKeyboardMarkup,
+    MessageId, MessageOrigin, ParseMode, Recipient, ThreadId,
 };
+use teloxide::{ApiError, RequestError};
 
 use super::{ChatAdapter, ChatError, Choice, IncomingMessage, MessageFormat};
 
@@ -217,7 +221,11 @@ fn is_private_chat(chat: &teloxide::types::ChatFullInfo) -> bool {
 }
 
 /// Telegram bot token 含 `:`；不可用 `Url::join("bot{token}/…")`（會被當成 scheme）。
-pub(crate) fn telegram_method_url(api_url: reqwest::Url, token: &str, method: &str) -> reqwest::Url {
+pub(crate) fn telegram_method_url(
+    api_url: reqwest::Url,
+    token: &str,
+    method: &str,
+) -> reqwest::Url {
     let mut url = api_url;
     {
         let mut segments = url
@@ -266,12 +274,117 @@ struct PendingAsk {
     tx: oneshot::Sender<String>,
 }
 
-/// Inbox 確認清單 inline 按鈕的動作：`inbox:add:<chat_id>:<thread_key>:<message_id>`
-/// 或 `inbox:dismiss:...`（`thread_key` 為 `_` 代表 DM／forum General）。
+/// Inbox 確認清單 inline 按鈕的動作：`inbox:add|dismiss|done:<chat_id>:<thread_key>:<message_id>`
+///（`thread_key` 為 `_` 代表 DM／forum General）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InboxCallbackAction {
     Add,
     Dismiss,
+    Done,
+}
+
+/// Inbox 確認按鈕處理結局；adapter 只依此組回答文字與鍵盤狀態。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InboxActionResult {
+    Added { todo_id: i64 },
+    Dismissed,
+    AlreadyProcessed,
+    NotFound,
+    Failed { reason: String },
+}
+
+/// `set_inbox_handler` 閉包回傳、由 `handle_callback` await 的 boxed future。
+pub type InboxActionFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = InboxActionResult> + Send>>;
+
+const CALLBACK_ANSWER_CHAR_LIMIT: usize = 200;
+
+/// 回答文字與是否 `show_alert`；失敗為彈窗，其餘為 toast。超過 200 字元截斷並補 `…`。
+pub fn inbox_action_answer(result: &InboxActionResult) -> (String, bool) {
+    let (text, show_alert) = match result {
+        InboxActionResult::Added { todo_id } => (format!("已加入待辦 #{todo_id}"), false),
+        InboxActionResult::Dismissed => ("已略過".to_string(), false),
+        InboxActionResult::AlreadyProcessed => ("這則已處理過".to_string(), false),
+        InboxActionResult::NotFound => ("找不到這則訊息".to_string(), false),
+        InboxActionResult::Failed { reason } => (format!("處理失敗：{reason}"), true),
+    };
+    (truncate_callback_answer(&text), show_alert)
+}
+
+/// 狀態按鈕文字；`NotFound`／`Failed` 為 `None`（不編輯鍵盤）。
+pub fn inbox_action_status_text(result: &InboxActionResult) -> Option<String> {
+    match result {
+        InboxActionResult::Added { todo_id } => Some(format!("✅ 已加入待辦 #{todo_id}")),
+        InboxActionResult::Dismissed => Some("⏭ 已略過".to_string()),
+        InboxActionResult::AlreadyProcessed => Some("✔ 已處理過".to_string()),
+        InboxActionResult::NotFound | InboxActionResult::Failed { .. } => None,
+    }
+}
+
+/// `Done` 不編輯鍵盤；其餘結局沿用 `inbox_action_status_text`。
+fn inbox_keyboard_edit_label(
+    action: InboxCallbackAction,
+    result: &InboxActionResult,
+) -> Option<String> {
+    if action == InboxCallbackAction::Done {
+        return None;
+    }
+    inbox_action_status_text(result)
+}
+
+fn truncate_callback_answer(text: &str) -> String {
+    if text.chars().count() <= CALLBACK_ANSWER_CHAR_LIMIT {
+        return text.to_string();
+    }
+    let mut out: String = text.chars().take(CALLBACK_ANSWER_CHAR_LIMIT - 1).collect();
+    out.push('…');
+    out
+}
+
+fn inbox_done_callback_data(pressed: &str) -> Option<String> {
+    let cb = parse_inbox_callback_data(pressed)?;
+    let thread_key = cb.thread_id.as_deref().unwrap_or("_");
+    Some(format!(
+        "inbox:done:{}:{thread_key}:{}",
+        cb.chat_id, cb.message_id
+    ))
+}
+
+fn button_callback_data(button: &InlineKeyboardButton) -> Option<&str> {
+    match &button.kind {
+        InlineKeyboardButtonKind::CallbackData(data) => Some(data.as_str()),
+        _ => None,
+    }
+}
+
+/// 把 `callback_data` 相符的那一列換成單顆 `inbox:done:…` 狀態按鈕；無相符列則 `None`。
+pub fn replace_matching_inbox_keyboard_row(
+    markup: &InlineKeyboardMarkup,
+    pressed_data: &str,
+    status_text: &str,
+) -> Option<InlineKeyboardMarkup> {
+    let done_data = inbox_done_callback_data(pressed_data)?;
+    let mut found = false;
+    let mut rows = Vec::with_capacity(markup.inline_keyboard.len());
+    for row in &markup.inline_keyboard {
+        let matches = row
+            .iter()
+            .any(|button| button_callback_data(button) == Some(pressed_data));
+        if matches {
+            found = true;
+            rows.push(vec![InlineKeyboardButton::callback(
+                status_text,
+                done_data.clone(),
+            )]);
+        } else {
+            rows.push(row.clone());
+        }
+    }
+    if found {
+        Some(InlineKeyboardMarkup::new(rows))
+    } else {
+        None
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -291,6 +404,7 @@ pub fn parse_inbox_callback_data(data: &str) -> Option<InboxCallback> {
     let action = match parts.next()? {
         "add" => InboxCallbackAction::Add,
         "dismiss" => InboxCallbackAction::Dismiss,
+        "done" => InboxCallbackAction::Done,
         _ => return None,
     };
     let chat_id: i64 = parts.next()?.parse().ok()?;
@@ -338,7 +452,7 @@ pub struct TelegramAdapter {
     inbox_rx: Mutex<Option<mpsc::UnboundedReceiver<IncomingMessage>>>,
     pending: Mutex<HashMap<String, PendingAsk>>,
     /// 設定後接手 `inbox:` 前綴的 callback；未設定時該類 callback 直接丟棄（仍不動 `pending`）。
-    inbox_handler: OnceLock<Arc<dyn Fn(InboxCallback) + Send + Sync>>,
+    inbox_handler: OnceLock<Arc<dyn Fn(InboxCallback) -> InboxActionFuture + Send + Sync>>,
 }
 
 impl TelegramAdapter {
@@ -367,7 +481,10 @@ impl TelegramAdapter {
     }
 
     /// 只能設定一次（開機時）；重複呼叫忽略後來的。
-    pub fn set_inbox_handler(&self, handler: Arc<dyn Fn(InboxCallback) + Send + Sync>) {
+    pub fn set_inbox_handler(
+        &self,
+        handler: Arc<dyn Fn(InboxCallback) -> InboxActionFuture + Send + Sync>,
+    ) {
         let _ = self.inbox_handler.set(handler);
     }
 
@@ -427,25 +544,68 @@ impl TelegramAdapter {
     }
 
     async fn handle_callback(self: &Arc<Self>, query: CallbackQuery) {
-        let Some(data) = query.data.as_ref() else {
+        let Some(data) = query.data.clone() else {
             return;
         };
-        let _ = self.bot.answer_callback_query(query.id.clone()).await;
 
-        match route_callback_data(data) {
+        match route_callback_data(&data) {
             CallbackRoute::Inbox(cb) => {
                 // 專用 handler；絕不動 `pending`（那是 `ask` oneshot 的地盤）。
-                if let Some(handler) = self.inbox_handler.get() {
-                    handler(cb);
+                let Some(handler) = self.inbox_handler.get() else {
+                    let _ = self.bot.answer_callback_query(query.id.clone()).await;
+                    return;
+                };
+                let result = handler(cb.clone()).await;
+                let (text, show_alert) = inbox_action_answer(&result);
+                let mut answer = self.bot.answer_callback_query(query.id.clone()).text(text);
+                if show_alert {
+                    answer = answer.show_alert(true);
+                }
+                let _ = answer.await;
+
+                let Some(status_text) = inbox_keyboard_edit_label(cb.action, &result) else {
+                    return;
+                };
+                let Some(msg) = query.message.as_ref().and_then(|m| m.regular_message()) else {
+                    return;
+                };
+                let Some(markup) = msg.reply_markup() else {
+                    return;
+                };
+                let Some(new_markup) =
+                    replace_matching_inbox_keyboard_row(markup, &data, &status_text)
+                else {
+                    return;
+                };
+                match self
+                    .bot
+                    .edit_message_reply_markup(msg.chat.id, msg.id)
+                    .reply_markup(new_markup)
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(RequestError::Api(ApiError::MessageNotModified)) => {
+                        tracing::debug!(
+                            chat_id = msg.chat.id.0,
+                            message_id = msg.id.0,
+                            "inbox 鍵盤編輯：內容未變"
+                        );
+                    }
+                    Err(err) => {
+                        tracing::warn!(error = %err, "inbox 鍵盤編輯失敗");
+                    }
                 }
             }
             CallbackRoute::Ask { ask_id, choice_id } => {
+                let _ = self.bot.answer_callback_query(query.id.clone()).await;
                 let mut pending = self.pending.lock().await;
                 if let Some(entry) = pending.remove(&ask_id) {
                     let _ = entry.tx.send(choice_id);
                 }
             }
-            CallbackRoute::Unrecognized => {}
+            CallbackRoute::Unrecognized => {
+                let _ = self.bot.answer_callback_query(query.id.clone()).await;
+            }
         }
     }
 
@@ -478,7 +638,10 @@ impl TelegramAdapter {
             ]
         }));
         let recipient = recipient_of(conversation_id)?;
-        let mut req = self.bot.send_message(recipient, body).reply_markup(keyboard);
+        let mut req = self
+            .bot
+            .send_message(recipient, body)
+            .reply_markup(keyboard);
         if let Some(tid) = api_message_thread_id(thread_id) {
             req = req.message_thread_id(ThreadId(MessageId(tid)));
         }
@@ -793,6 +956,136 @@ mod tests {
         use super::*;
 
         #[test]
+        fn done_callback_data_parses_and_routes_to_inbox() {
+            let cb = parse_inbox_callback_data("inbox:done:-100123:42:9001").unwrap();
+            assert_eq!(cb.action, InboxCallbackAction::Done);
+            assert_eq!(cb.chat_id, -100123);
+            assert_eq!(cb.thread_id.as_deref(), Some("42"));
+            assert_eq!(cb.message_id, 9001);
+            match route_callback_data("inbox:done:-100123:42:9001") {
+                CallbackRoute::Inbox(parsed) => {
+                    assert_eq!(parsed.action, InboxCallbackAction::Done);
+                }
+                _ => panic!("inbox:done: 應該走 Inbox 分支，不是 Ask"),
+            }
+        }
+
+        #[test]
+        fn inbox_action_answer_maps_each_outcome() {
+            let cases = [
+                (
+                    InboxActionResult::Added { todo_id: 12 },
+                    "已加入待辦 #12",
+                    false,
+                ),
+                (InboxActionResult::Dismissed, "已略過", false),
+                (InboxActionResult::AlreadyProcessed, "這則已處理過", false),
+                (InboxActionResult::NotFound, "找不到這則訊息", false),
+                (
+                    InboxActionResult::Failed {
+                        reason: "disk full".into(),
+                    },
+                    "處理失敗：disk full",
+                    true,
+                ),
+            ];
+            for (result, expected_text, expected_alert) in cases {
+                let (text, show_alert) = inbox_action_answer(&result);
+                assert_eq!(text, expected_text);
+                assert_eq!(show_alert, expected_alert);
+            }
+        }
+
+        #[test]
+        fn inbox_action_answer_truncates_long_failure_to_200_chars() {
+            let reason = "x".repeat(250);
+            let (text, show_alert) = inbox_action_answer(&InboxActionResult::Failed { reason });
+            assert!(show_alert);
+            assert_eq!(text.chars().count(), 200);
+            assert!(text.ends_with('…'));
+        }
+
+        #[test]
+        fn inbox_action_status_text_maps_each_outcome() {
+            assert_eq!(
+                inbox_action_status_text(&InboxActionResult::Added { todo_id: 12 }).as_deref(),
+                Some("✅ 已加入待辦 #12")
+            );
+            assert_eq!(
+                inbox_action_status_text(&InboxActionResult::Dismissed).as_deref(),
+                Some("⏭ 已略過")
+            );
+            assert_eq!(
+                inbox_action_status_text(&InboxActionResult::AlreadyProcessed).as_deref(),
+                Some("✔ 已處理過")
+            );
+            assert_eq!(inbox_action_status_text(&InboxActionResult::NotFound), None);
+            assert_eq!(
+                inbox_action_status_text(&InboxActionResult::Failed {
+                    reason: "disk full".into()
+                }),
+                None
+            );
+        }
+
+        #[test]
+        fn done_action_does_not_request_keyboard_edit() {
+            assert_eq!(
+                inbox_keyboard_edit_label(
+                    InboxCallbackAction::Done,
+                    &InboxActionResult::AlreadyProcessed
+                ),
+                None
+            );
+        }
+
+        fn two_candidate_keyboard() -> InlineKeyboardMarkup {
+            InlineKeyboardMarkup::new([
+                vec![
+                    InlineKeyboardButton::callback("進 todo", "inbox:add:-100123:42:9001"),
+                    InlineKeyboardButton::callback("略過", "inbox:dismiss:-100123:42:9001"),
+                ],
+                vec![
+                    InlineKeyboardButton::callback("進 todo", "inbox:add:-100123:42:9002"),
+                    InlineKeyboardButton::callback("略過", "inbox:dismiss:-100123:42:9002"),
+                ],
+            ])
+        }
+
+        #[test]
+        fn replace_matching_inbox_keyboard_row_replaces_only_pressed_row() {
+            let markup = two_candidate_keyboard();
+            let updated = replace_matching_inbox_keyboard_row(
+                &markup,
+                "inbox:dismiss:-100123:42:9001",
+                "⏭ 已略過",
+            )
+            .unwrap();
+            assert_eq!(updated.inline_keyboard.len(), 2);
+            assert_eq!(updated.inline_keyboard[0].len(), 1);
+            let done = &updated.inline_keyboard[0][0];
+            assert_eq!(done.text, "⏭ 已略過");
+            assert_eq!(
+                button_callback_data(done),
+                Some("inbox:done:-100123:42:9001")
+            );
+            assert_eq!(updated.inline_keyboard[1], markup.inline_keyboard[1]);
+        }
+
+        #[test]
+        fn replace_matching_inbox_keyboard_row_returns_none_when_unmatched() {
+            let markup = two_candidate_keyboard();
+            assert!(
+                replace_matching_inbox_keyboard_row(
+                    &markup,
+                    "inbox:dismiss:-100123:42:9999",
+                    "⏭ 已略過"
+                )
+                .is_none()
+            );
+        }
+
+        #[test]
         fn add_callback_data_parses_chat_thread_and_message() {
             let cb = parse_inbox_callback_data("inbox:add:-100123:42:9001").unwrap();
             assert_eq!(cb.action, InboxCallbackAction::Add);
@@ -834,10 +1127,8 @@ mod tests {
 
         #[test]
         fn add_callback_writes_mytodo_without_touching_ask_session() {
-            let dir = std::env::temp_dir().join(format!(
-                "tb-telegram-inbox-add-{}",
-                uuid::Uuid::new_v4()
-            ));
+            let dir = std::env::temp_dir()
+                .join(format!("tb-telegram-inbox-add-{}", uuid::Uuid::new_v4()));
             let rec = crate::inbox::InboxRecord {
                 message_id: 9001,
                 chat_id: -100123,
@@ -859,18 +1150,19 @@ mod tests {
             assert_eq!(cb.action, InboxCallbackAction::Add);
 
             let mut mytodo_calls = 0usize;
-            let outcome = crate::inbox::confirm::confirm_add(
+            let (outcome, todo_id) = crate::inbox::confirm::confirm_add(
                 &inbox_root,
                 &rec,
                 "客戶群",
                 "權限",
                 |_content| {
                     mytodo_calls += 1;
-                    Ok(())
+                    Ok(12)
                 },
             )
             .unwrap();
             assert_eq!(outcome, crate::inbox::confirm::MarkOutcome::Updated);
+            assert_eq!(todo_id, Some(12));
             assert_eq!(mytodo_calls, 1, "add callback 應該寫一次本地 mytodo");
             // Ask 的 pending map 完全沒被牽扯進來：這條路徑從頭到尾沒有 ask_id／oneshot。
         }
@@ -900,8 +1192,7 @@ mod tests {
             let cb = parse_inbox_callback_data("inbox:dismiss:111:_:9002").unwrap();
             assert_eq!(cb.action, InboxCallbackAction::Dismiss);
 
-            let outcome =
-                crate::inbox::confirm::confirm_dismiss(&dir, 111, None, 9002).unwrap();
+            let outcome = crate::inbox::confirm::confirm_dismiss(&dir, 111, None, 9002).unwrap();
             assert_eq!(outcome, crate::inbox::confirm::MarkOutcome::Updated);
         }
     }
@@ -1074,10 +1365,7 @@ mod tests {
 
         #[test]
         fn 來源_user_無顯示名稱時用_username() {
-            assert_eq!(
-                fyr_source(&origin_user("", None, Some("alice"))),
-                "@alice"
-            );
+            assert_eq!(fyr_source(&origin_user("", None, Some("alice"))), "@alice");
         }
 
         #[test]
