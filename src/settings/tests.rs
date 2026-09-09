@@ -2413,6 +2413,14 @@ fn login_section_visible_on_settings_page() {
         "settings page needs user-client status"
     );
     assert!(
+        PAGE_HTML.contains("已登入。要開始收訊請按「套用並重啟」。"),
+        "login success reminds the operator to apply and restart"
+    );
+    assert!(
+        PAGE_HTML.contains("登入成功後請按「套用並重啟」，收訊才會開始。"),
+        "inbox login section states that apply-and-restart starts receive"
+    );
+    assert!(
         PAGE_HTML.contains("data-section=\"inbox\""),
         "settings nav needs Inbox section"
     );

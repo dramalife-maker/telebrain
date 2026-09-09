@@ -442,6 +442,7 @@
         <section data-section-panel="inbox" hidden>
           <h2>User client</h2>
           <p id="user-client-status" class="hint" style="margin-left:0">狀態：載入中…</p>
+          <p class="hint" style="margin-left:0">登入成功後請按「套用並重啟」，收訊才會開始。</p>
           <div class="row">
             <label for="f-uc.api_id">api_id</label>
             <input id="f-uc.api_id" type="number">
@@ -1242,6 +1243,19 @@ function showBanner(kind, text) {
 }
 function clearBanner() { banner.className = ''; banner.textContent = ''; }
 
+function showUserClientLoginBanner(res) {
+  if (res.ok === false || res.step === 'error') {
+    showBanner('error', res.error || res.message || res.step || JSON.stringify(res));
+    return;
+  }
+  if (res.step === 'authorized') {
+    showBanner('info', '已登入。要開始收訊請按「套用並重啟」。');
+    el('apply').focus();
+    return;
+  }
+  showBanner('info', res.error || res.message || res.step || JSON.stringify(res));
+}
+
 function setSimpleMode(on) {
   simpleMode = on;
   document.getElementById('view-settings').classList.toggle('simple-setup', on);
@@ -1878,7 +1892,7 @@ el('uc-start') && (el('uc-start').onclick = async () => {
   const res = await fetch('/settings/api/user-client/start', {
     method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body),
   }).then(r => r.json());
-  showBanner(res.ok ? 'info' : 'error', res.error || res.message || res.step || JSON.stringify(res));
+  showUserClientLoginBanner(res);
   refreshUserClientStatus();
 });
 el('uc-code') && (el('uc-code').onclick = async () => {
@@ -1886,7 +1900,7 @@ el('uc-code') && (el('uc-code').onclick = async () => {
     method: 'POST', headers: {'content-type': 'application/json'},
     body: JSON.stringify({ code: val('f-uc.code').trim() }),
   }).then(r => r.json());
-  showBanner(res.ok !== false && res.step !== 'error' ? 'info' : 'error', res.message || res.step || JSON.stringify(res));
+  showUserClientLoginBanner(res);
   refreshUserClientStatus();
 });
 el('uc-password') && (el('uc-password').onclick = async () => {
@@ -1894,7 +1908,7 @@ el('uc-password') && (el('uc-password').onclick = async () => {
     method: 'POST', headers: {'content-type': 'application/json'},
     body: JSON.stringify({ password: val('f-uc.password') }),
   }).then(r => r.json());
-  showBanner(res.ok !== false && res.step !== 'error' ? 'info' : 'error', res.message || res.step || JSON.stringify(res));
+  showUserClientLoginBanner(res);
   refreshUserClientStatus();
 });
 el('inbox-refresh-dialogs') && (el('inbox-refresh-dialogs').onclick = () => refreshInboxDialogs());
