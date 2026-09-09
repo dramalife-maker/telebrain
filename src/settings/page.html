@@ -1758,9 +1758,16 @@ async function refreshUserClientStatus() {
     const res = await fetch('/settings/api/user-client/status').then(r => r.json());
     window.__inboxUserClientConfigured = !!res.user_client_configured;
     const connected = !!res.connected;
-    elStatus.textContent = connected
-      ? '狀態：已連線'
-      : (res.user_client_configured ? '狀態：需重新登入' : '狀態：未連線');
+    if (!connected) {
+      elStatus.textContent = res.user_client_configured ? '狀態：需重新登入' : '狀態：未連線';
+    } else {
+      const active = !!res.receive_active;
+      const last = res.last_update_at ? String(res.last_update_at) : '尚無';
+      const stalls = Number(res.stall_reconnect_count) || 0;
+      elStatus.textContent = active
+        ? `狀態：已連線 · 收訊中 · 最近 update ${last} · stall 重連 ${stalls}`
+        : `狀態：已連線 · 收訊未啟動 · stall 重連 ${stalls}`;
+    }
     const btn = el('inbox-refresh-dialogs');
     if (btn) btn.disabled = !connected;
     const hint = el('inbox-dialogs-hint');

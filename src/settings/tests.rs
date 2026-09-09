@@ -74,6 +74,7 @@ fn state_of(
         login_backend_factory: super::default_login_backend_factory(),
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
+        receive_health_provider: super::default_receive_health_provider(),
     }
 }
 
@@ -1422,6 +1423,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         login_backend_factory: super::default_login_backend_factory(),
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
+        receive_health_provider: super::default_receive_health_provider(),
     };
     let (_, body) = call(
         router(ok_state),
@@ -1444,6 +1446,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         login_backend_factory: super::default_login_backend_factory(),
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
+        receive_health_provider: super::default_receive_health_provider(),
     };
     let (_, body) = call(
         router(fail_state),
@@ -2192,6 +2195,7 @@ async fn seeded_state_with_mock_login(config: &crate::config::Config) -> Setting
         login_backend_factory: Arc::new(|| Box::new(MockLoginBackend::default())),
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
+        receive_health_provider: super::default_receive_health_provider(),
     }
 }
 
@@ -2242,6 +2246,9 @@ async fn user_client_login_api_成功落地_session_且狀態不含_secret() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let status_json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(status_json["connected"], true);
+    assert_eq!(status_json["receive_active"], false);
+    assert!(status_json["last_update_at"].is_null());
+    assert_eq!(status_json["stall_reconnect_count"], 0);
     assert!(status_json.get("session").is_none());
     assert!(status_json.get("session_secret").is_none());
     assert!(status_json.get("api_hash").is_none());
@@ -2555,6 +2562,7 @@ async fn pick_from_recent_dialogs_when_connected() {
                 "is_group": false
             })]
         }),
+        receive_health_provider: super::default_receive_health_provider(),
     };
     let router = router(state);
     let (status, body) = call(router, get("/settings/api/inbox/recent-dialogs")).await;

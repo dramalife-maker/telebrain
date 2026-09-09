@@ -246,6 +246,7 @@ async fn run_setup_mode(
         login_backend_factory: telebrain::settings::default_login_backend_factory(),
         pending_user_login: Arc::new(std::sync::Mutex::new(None)),
         recent_dialogs_provider: telebrain::settings::default_recent_dialogs_provider(),
+        receive_health_provider: telebrain::settings::default_receive_health_provider(),
     };
     let server = tokio::spawn(telebrain::mcp::server::serve_on(
         listener,
@@ -1240,6 +1241,7 @@ async fn supervise(
             login_backend_factory: telebrain::settings::default_login_backend_factory(),
             pending_user_login: Arc::new(std::sync::Mutex::new(None)),
             recent_dialogs_provider: app.receive_hub.provider(),
+            receive_health_provider: app.receive_hub.health_provider(),
         });
         let router = app.mcp_router.clone().merge(settings);
         let on_ready = |url: &str| {
@@ -1693,6 +1695,7 @@ mod tests {
             login_backend_factory: telebrain::settings::default_login_backend_factory(),
             pending_user_login: Arc::new(std::sync::Mutex::new(None)),
             recent_dialogs_provider: telebrain::settings::default_recent_dialogs_provider(),
+            receive_health_provider: telebrain::settings::default_receive_health_provider(),
         });
         let merged = mcp_router.merge(settings);
 

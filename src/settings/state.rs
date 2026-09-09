@@ -19,12 +19,25 @@ pub type LoginBackendFactory = Arc<dyn Fn() -> Box<dyn LoginBackend> + Send + Sy
 /// 已連線時列出最近對話（設定頁白名單挑選）；未接 MTProto 時預設空列表。
 pub type RecentDialogsProvider = Arc<dyn Fn() -> Vec<serde_json::Value> + Send + Sync>;
 
+/// 收訊健康快照（settings status）；未接收訊時回預設空值。
+pub type ReceiveHealthProvider = Arc<dyn Fn() -> serde_json::Value + Send + Sync>;
+
 pub fn default_login_backend_factory() -> LoginBackendFactory {
     Arc::new(|| Box::new(GrammersLoginBackend::new()) as Box<dyn LoginBackend>)
 }
 
 pub fn default_recent_dialogs_provider() -> RecentDialogsProvider {
     Arc::new(Vec::new)
+}
+
+pub fn default_receive_health_provider() -> ReceiveHealthProvider {
+    Arc::new(|| {
+        serde_json::json!({
+            "receive_active": false,
+            "last_update_at": null,
+            "stall_reconnect_count": 0
+        })
+    })
 }
 
 /// 進行中的 user-client 登入。
@@ -90,4 +103,6 @@ pub struct SettingsState {
     pub pending_user_login: Arc<Mutex<Option<PendingUserLogin>>>,
     /// 已連線時的最近對話列表（設定頁挑選白名單）。
     pub recent_dialogs_provider: RecentDialogsProvider,
+    /// 收訊 loop 健康（active／last_update／stall 重連次數）。
+    pub receive_health_provider: ReceiveHealthProvider,
 }

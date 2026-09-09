@@ -319,11 +319,15 @@ async fn user_client_status(State(state): State<SettingsState>) -> Json<Value> {
         let guard = state.pending_user_login.lock().unwrap();
         guard.as_ref().map(|_| "in_progress")
     };
+    let health = (state.receive_health_provider)();
     Json(json!({
         "ok": true,
         "connected": connected,
         "user_client_configured": configured,
         "pending": pending_step,
+        "receive_active": health["receive_active"],
+        "last_update_at": health["last_update_at"],
+        "stall_reconnect_count": health["stall_reconnect_count"],
         // 刻意不回傳 session 內容或路徑位元組。
     }))
 }

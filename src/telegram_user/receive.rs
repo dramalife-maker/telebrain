@@ -3,8 +3,10 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use grammers_client::client::UpdatesConfiguration;
 use grammers_client::media::Media;
 use grammers_client::update::Update;
@@ -71,16 +73,42 @@ impl DialogSnapshot {
     }
 }
 
-/// 連線失敗／讀取失敗。
+/// 連線失敗／讀取失敗／串流 idle stall。
 #[derive(Debug, thiserror::Error)]
 pub enum ReceiveError {
     #[error("{0}")]
     Message(String),
+    /// update 串流超過 idle 上限仍無任何進度。
+    #[error("update stream idle stall ({idle_secs}s)")]
+    Stall { idle_secs: u64 },
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]
     Invocation(#[from] InvocationError),
 }
+
+/// `next_message` 的一筆進度：可映射訊息，或僅表示串流仍活著。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum NextOutcome {
+    Message(ObservedMessage),
+    Heartbeat,
+}
+
+/// 單輪 `run_receive_loop` 結束原因。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReceiveLoopEnd {
+    ShutdownOrInactive,
+    StreamEnded,
+    Stall,
+    AuthFailed,
+    Exhausted,
+}
+
+/// update 串流允許的最長無進度時間（預設）。
+pub const RECEIVE_UPDATE_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
+
+/// 重連前短暫等待。
+pub const RECEIVE_RECONNECT_BACKOFF: Duration = Duration::from_secs(1);
 
 /// 有效 session 且 api 憑證齊全時才啟動收訊。
 pub fn should_start_receive(config: &InboxConfig, session_file: impl AsRef<Path>) -> bool {
@@ -280,6 +308,8 @@ pub struct ReceiveHub {
 struct ReceiveHubInner {
     dialogs: Vec<DialogSnapshot>,
     receive_active: bool,
+    last_update_at: Option<DateTime<Utc>>,
+    stall_reconnect_count: u64,
 }
 
 impl ReceiveHub {
@@ -321,10 +351,41 @@ impl ReceiveHub {
         self.inner.lock().unwrap().receive_active
     }
 
+    pub fn note_stream_progress(&self) {
+        self.inner.lock().unwrap().last_update_at = Some(Utc::now());
+    }
+
+    pub fn last_update_at(&self) -> Option<DateTime<Utc>> {
+        self.inner.lock().unwrap().last_update_at
+    }
+
+    pub fn note_stall_reconnect(&self) {
+        self.inner.lock().unwrap().stall_reconnect_count += 1;
+    }
+
+    pub fn stall_reconnect_count(&self) -> u64 {
+        self.inner.lock().unwrap().stall_reconnect_count
+    }
+
+    pub fn health_json(&self) -> Value {
+        let guard = self.inner.lock().unwrap();
+        json!({
+            "receive_active": guard.receive_active,
+            "last_update_at": guard.last_update_at.map(|t| t.to_rfc3339()),
+            "stall_reconnect_count": guard.stall_reconnect_count,
+        })
+    }
+
     /// 供 `SettingsState.recent_dialogs_provider` 注入。
     pub fn provider(self: &Arc<Self>) -> crate::settings::RecentDialogsProvider {
         let hub = Arc::clone(self);
         Arc::new(move || hub.dialogs_json())
+    }
+
+    /// 供 `SettingsState.receive_health_provider` 注入。
+    pub fn health_provider(self: &Arc<Self>) -> crate::settings::ReceiveHealthProvider {
+        let hub = Arc::clone(self);
+        Arc::new(move || hub.health_json())
     }
 }
 
@@ -335,8 +396,12 @@ pub trait UpdateSource: Send {
     async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError>;
     /// 背景列出最近對話；不得阻擋 update pump。
     fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()>;
-    /// `Ok(None)`＝正常結束；`Err`＝連線／讀取失敗（計入 supervision）。
-    async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError>;
+    /// `idle`：單次等待串流進度的上限。`Ok(None)`＝正常結束；`Err(Stall)`＝idle 逾時；
+    /// 其他 `Err`＝連線／讀取失敗（計入 supervision）。
+    async fn next_message(
+        &mut self,
+        idle: Duration,
+    ) -> Result<Option<NextOutcome>, ReceiveError>;
 }
 
 /// 應用層 observed-message 有界佇列容量（pump → consumer 背壓點）。
@@ -379,7 +444,7 @@ pub fn handle_supervision_event(
     }
 }
 
-/// 驅動收訊直到 `shutdown` 為 true 或來源結束／耗盡。
+/// 驅動收訊直到 `shutdown` 為 true 或來源結束／耗盡／stall。
 pub async fn run_receive_loop<S: UpdateSource>(
     source: S,
     load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
@@ -390,7 +455,7 @@ pub async fn run_receive_loop<S: UpdateSource>(
     shutdown: watch::Receiver<bool>,
     on_alert: impl FnMut() + Send + 'static,
     persist_config: impl FnMut(&InboxConfig) + Send + 'static,
-) {
+) -> ReceiveLoopEnd {
     run_receive_loop_with_append(
         source,
         load_config,
@@ -402,12 +467,13 @@ pub async fn run_receive_loop<S: UpdateSource>(
         on_alert,
         persist_config,
         OBSERVED_MESSAGE_QUEUE_CAPACITY,
+        RECEIVE_UPDATE_IDLE_TIMEOUT,
         |cfg, session, root, msg| try_append_observed(cfg, session, root, msg),
     )
-    .await;
+    .await
 }
 
-/// 與 [`run_receive_loop`] 相同，但可注入 append 與佇列容量（測試用）。
+/// 與 [`run_receive_loop`] 相同，但可注入 append、佇列容量與 idle timeout（測試用）。
 pub async fn run_receive_loop_with_append<S, A>(
     mut source: S,
     load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
@@ -419,13 +485,15 @@ pub async fn run_receive_loop_with_append<S, A>(
     mut on_alert: impl FnMut() + Send + 'static,
     mut persist_config: impl FnMut(&InboxConfig) + Send + 'static,
     queue_capacity: usize,
+    idle_timeout: Duration,
     mut append: A,
-) where
+) -> ReceiveLoopEnd
+where
     S: UpdateSource,
     A: FnMut(&InboxConfig, &Path, &Path, &ObservedMessage) -> bool + Send + 'static,
 {
     if !should_start_receive(&load_config(), &session_file) {
-        return;
+        return ReceiveLoopEnd::ShutdownOrInactive;
     }
 
     flags.started.store(true, Ordering::SeqCst);
@@ -448,7 +516,7 @@ pub async fn run_receive_loop_with_append<S, A>(
             hub.set_receive_active(false);
             hub.clear_dialogs();
             flags.stopped.store(true, Ordering::SeqCst);
-            return;
+            return ReceiveLoopEnd::AuthFailed;
         }
     };
     tracing::info!(
@@ -473,25 +541,30 @@ pub async fn run_receive_loop_with_append<S, A>(
     });
 
     let mut supervisor = SessionSupervisor::with_default_budget();
+    let end;
 
     loop {
         if *shutdown.borrow() {
+            end = ReceiveLoopEnd::ShutdownOrInactive;
             break;
         }
         let config = load_config();
         if !should_start_receive(&config, &session_file) {
+            end = ReceiveLoopEnd::ShutdownOrInactive;
             break;
         }
 
         tokio::select! {
             _ = shutdown.changed() => {
                 if *shutdown.borrow() {
+                    end = ReceiveLoopEnd::ShutdownOrInactive;
                     break;
                 }
             }
-            next = source.next_message() => {
+            next = source.next_message(idle_timeout) => {
                 match next {
-                    Ok(Some(msg)) => {
+                    Ok(Some(NextOutcome::Message(msg))) => {
+                        hub.note_stream_progress();
                         supervisor.note_success();
                         match msg_tx.try_send(msg) {
                             Ok(()) => {}
@@ -504,13 +577,31 @@ pub async fn run_receive_loop_with_append<S, A>(
                                     "收訊：應用層 observed-message 佇列已滿，pump 阻塞等待 consumer"
                                 );
                                 if msg_tx.send(msg).await.is_err() {
+                                    end = ReceiveLoopEnd::StreamEnded;
                                     break;
                                 }
                             }
-                            Err(mpsc::error::TrySendError::Closed(_)) => break,
+                            Err(mpsc::error::TrySendError::Closed(_)) => {
+                                end = ReceiveLoopEnd::StreamEnded;
+                                break;
+                            }
                         }
                     }
-                    Ok(None) => break,
+                    Ok(Some(NextOutcome::Heartbeat)) => {
+                        hub.note_stream_progress();
+                    }
+                    Ok(None) => {
+                        end = ReceiveLoopEnd::StreamEnded;
+                        break;
+                    }
+                    Err(ReceiveError::Stall { idle_secs }) => {
+                        tracing::warn!(
+                            idle_secs,
+                            "收訊：update 串流 idle stall，準備重連"
+                        );
+                        end = ReceiveLoopEnd::Stall;
+                        break;
+                    }
                     Err(err) => {
                         tracing::warn!(?err, "收訊暫時失敗");
                         let mut config = load_config();
@@ -518,6 +609,7 @@ pub async fn run_receive_loop_with_append<S, A>(
                         handle_supervision_event(&ev, &mut config, &flags, &mut on_alert);
                         if matches!(ev, SupervisionEvent::Exhausted) {
                             persist_config(&config);
+                            end = ReceiveLoopEnd::Exhausted;
                             break;
                         }
                     }
@@ -532,7 +624,10 @@ pub async fn run_receive_loop_with_append<S, A>(
 
     hub.set_receive_active(false);
     hub.clear_dialogs();
-    flags.stopped.store(true, Ordering::SeqCst);
+    if !matches!(end, ReceiveLoopEnd::Stall | ReceiveLoopEnd::StreamEnded) {
+        flags.stopped.store(true, Ordering::SeqCst);
+    }
+    end
 }
 
 /// 正式環境：開啟 session 並消費 updates。
@@ -648,19 +743,121 @@ impl UpdateSource for GrammersUpdateSource {
         })
     }
 
-    async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+    async fn next_message(
+        &mut self,
+        idle: Duration,
+    ) -> Result<Option<NextOutcome>, ReceiveError> {
         let operator = self.operator().await?;
         loop {
-            let update = self.updates.next().await?;
+            let update = match tokio::time::timeout(idle, self.updates.next()).await {
+                Ok(Ok(update)) => update,
+                Ok(Err(err)) => return Err(ReceiveError::from(err)),
+                Err(_) => {
+                    return Err(ReceiveError::Stall {
+                        idle_secs: idle.as_secs(),
+                    });
+                }
+            };
             match update {
                 Update::NewMessage(message) => {
                     let inner = message.into_inner();
                     if let Some(obs) = observed_from_grammers(&inner, &operator) {
-                        return Ok(Some(obs));
+                        return Ok(Some(NextOutcome::Message(obs)));
                     }
-                    // 無法映射：跳過，繼續下一則。
+                    // 無法映射：仍算串流進度。
+                    return Ok(Some(NextOutcome::Heartbeat));
                 }
-                _ => continue,
+                _ => return Ok(Some(NextOutcome::Heartbeat)),
+            }
+        }
+    }
+}
+
+/// 外層：connect → 一輪 loop → Stall／串流結束則 backoff 再連；shutdown／耗盡則停。
+pub async fn run_receive_outer_loop<S, Conn, Fut>(
+    mut connect: Conn,
+    session_file: PathBuf,
+    inbox_root: PathBuf,
+    hub: ReceiveHub,
+    flags: ReceiveLoopFlags,
+    shutdown_rx: watch::Receiver<bool>,
+    load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
+    persist_config: impl FnMut(&InboxConfig) + Send + 'static,
+    on_alert: impl FnMut() + Send + 'static,
+    reconnect_backoff: Duration,
+) where
+    S: UpdateSource,
+    Conn: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<S, ReceiveError>>,
+{
+    let load_config = Arc::new(load_config);
+    let persist_config = Arc::new(Mutex::new(persist_config));
+    let on_alert = Arc::new(Mutex::new(on_alert));
+    let mut supervisor = SessionSupervisor::with_default_budget();
+    loop {
+        if *shutdown_rx.borrow() {
+            flags.stopped.store(true, Ordering::SeqCst);
+            return;
+        }
+        match connect().await {
+            Ok(source) => {
+                let load = {
+                    let c = Arc::clone(&load_config);
+                    move || c()
+                };
+                let persist = {
+                    let p = Arc::clone(&persist_config);
+                    move |cfg: &InboxConfig| (p.lock().unwrap())(cfg)
+                };
+                let alert = {
+                    let a = Arc::clone(&on_alert);
+                    move || (a.lock().unwrap())()
+                };
+                let end = run_receive_loop(
+                    source,
+                    load,
+                    session_file.clone(),
+                    inbox_root.clone(),
+                    hub.clone(),
+                    flags.clone(),
+                    shutdown_rx.clone(),
+                    alert,
+                    persist,
+                )
+                .await;
+                match end {
+                    ReceiveLoopEnd::Stall => {
+                        hub.note_stall_reconnect();
+                    }
+                    ReceiveLoopEnd::StreamEnded => {}
+                    ReceiveLoopEnd::ShutdownOrInactive
+                    | ReceiveLoopEnd::AuthFailed
+                    | ReceiveLoopEnd::Exhausted => {
+                        flags.stopped.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                }
+                if *shutdown_rx.borrow() {
+                    flags.stopped.store(true, Ordering::SeqCst);
+                    return;
+                }
+                tokio::time::sleep(reconnect_backoff).await;
+            }
+            Err(err) => {
+                tracing::warn!(?err, "收訊 client 連線失敗");
+                let mut cfg = load_config();
+                let ev = supervisor.note_failure();
+                handle_supervision_event(&ev, &mut cfg, &flags, &mut *on_alert.lock().unwrap());
+                if matches!(ev, SupervisionEvent::Exhausted) {
+                    (persist_config.lock().unwrap())(&cfg);
+                    flags.stopped.store(true, Ordering::SeqCst);
+                    return;
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                if *shutdown_rx.borrow() {
+                    flags.stopped.store(true, Ordering::SeqCst);
+                    return;
+                }
             }
         }
     }
@@ -676,8 +873,8 @@ pub fn spawn_receive_if_ready(
     shutdown_tx: watch::Sender<bool>,
     shutdown_rx: watch::Receiver<bool>,
     load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
-    mut persist_config: impl FnMut(&InboxConfig) + Send + 'static,
-    mut on_alert: impl FnMut() + Send + 'static,
+    persist_config: impl FnMut(&InboxConfig) + Send + 'static,
+    on_alert: impl FnMut() + Send + 'static,
 ) -> Option<JoinHandle<()>> {
     let _ = shutdown_tx;
     if !should_start_receive(config, &session_file) {
@@ -686,42 +883,24 @@ pub fn spawn_receive_if_ready(
     let api_id = config.user_client_api_id?;
     let api_hash = config.user_client_api_hash.clone();
     Some(tokio::spawn(async move {
-        let mut supervisor = SessionSupervisor::with_default_budget();
-        loop {
-            match GrammersUpdateSource::connect(&session_file, api_id, &api_hash).await {
-                Ok(source) => {
-                    run_receive_loop(
-                        source,
-                        load_config,
-                        session_file,
-                        inbox_root,
-                        hub,
-                        flags,
-                        shutdown_rx,
-                        on_alert,
-                        persist_config,
-                    )
-                    .await;
-                    return;
-                }
-                Err(err) => {
-                    tracing::warn!(?err, "收訊 client 連線失敗");
-                    let mut cfg = load_config();
-                    let ev = supervisor.note_failure();
-                    handle_supervision_event(&ev, &mut cfg, &flags, &mut on_alert);
-                    if matches!(ev, SupervisionEvent::Exhausted) {
-                        persist_config(&cfg);
-                        flags.stopped.store(true, Ordering::SeqCst);
-                        return;
-                    }
-                    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-                    if *shutdown_rx.borrow() {
-                        flags.stopped.store(true, Ordering::SeqCst);
-                        return;
-                    }
-                }
-            }
-        }
+        let session_for_connect = session_file.clone();
+        run_receive_outer_loop(
+            move || {
+                let session = session_for_connect.clone();
+                let api_hash = api_hash.clone();
+                async move { GrammersUpdateSource::connect(&session, api_id, &api_hash).await }
+            },
+            session_file,
+            inbox_root,
+            hub,
+            flags,
+            shutdown_rx,
+            load_config,
+            persist_config,
+            on_alert,
+            RECEIVE_RECONNECT_BACKOFF,
+        )
+        .await;
     }))
 }
 
@@ -1029,15 +1208,15 @@ mod tests {
                     hub.set_dialogs(dialogs);
                 })
             }
-            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
-                    Ok(Some(m))
+                    Ok(Some(NextOutcome::Message(m)))
                 } else {
                     // 保持活著直到 shutdown。
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                    Ok(Some(dm_in(999, "ignored-not-whitelisted")))
+                    Ok(Some(NextOutcome::Message(dm_in(999, "ignored-not-whitelisted"))))
                 }
             }
         }
@@ -1101,12 +1280,12 @@ mod tests {
                     hub.set_dialogs(vec![]);
                 })
             }
-            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
                 self.n += 1;
                 if self.n == 1 {
                     Err(ReceiveError::Message("timeout".into()))
                 } else if self.n == 2 {
-                    Ok(Some(dm_in(111, "recovered")))
+                    Ok(Some(NextOutcome::Message(dm_in(111, "recovered"))))
                 } else {
                     Ok(None)
                 }
@@ -1161,7 +1340,7 @@ mod tests {
                     hub.set_dialogs(vec![]);
                 })
             }
-            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
                 Err(ReceiveError::Message("down".into()))
             }
         }
@@ -1251,12 +1430,12 @@ mod tests {
                     hub.set_dialogs(vec![]);
                 })
             }
-            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
                     self.dequeued.fetch_add(1, Ordering::SeqCst);
-                    Ok(Some(m))
+                    Ok(Some(NextOutcome::Message(m)))
                 } else {
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                     Ok(None)
@@ -1300,6 +1479,7 @@ mod tests {
                 || {},
                 |_| {},
                 OBSERVED_MESSAGE_QUEUE_CAPACITY,
+                RECEIVE_UPDATE_IDLE_TIMEOUT,
                 move |_cfg, _session, _root, _msg| {
                     let _block = gate_for_append.lock().unwrap();
                     true
@@ -1359,11 +1539,11 @@ mod tests {
                     finished.store(true, Ordering::SeqCst);
                 })
             }
-            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
-                    Ok(Some(m))
+                    Ok(Some(NextOutcome::Message(m)))
                 } else {
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                     Ok(None)
@@ -1441,11 +1621,11 @@ mod tests {
                     hub.set_dialogs(vec![]);
                 })
             }
-            async fn next_message(&mut self) -> Result<Option<ObservedMessage>, ReceiveError> {
+            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
-                    Ok(Some(m))
+                    Ok(Some(NextOutcome::Message(m)))
                 } else {
                     Ok(None)
                 }
@@ -1480,6 +1660,7 @@ mod tests {
                 || {},
                 |_| {},
                 1,
+                RECEIVE_UPDATE_IDLE_TIMEOUT,
                 move |_cfg, _session, _root, _msg| {
                     let _block = gate_for_append.lock().unwrap();
                     true
@@ -1517,5 +1698,302 @@ mod tests {
         assert!(crate::inbox::gate::is_grammers_session_file(&path));
         let config = active_config(vec![], vec![]);
         assert!(should_start_receive(&config, &path));
+    }
+
+    fn empty_dialogs_listing(hub: ReceiveHub) -> JoinHandle<()> {
+        tokio::spawn(async move {
+            hub.set_dialogs(vec![]);
+        })
+    }
+
+    fn op_ok() -> OperatorIdentity {
+        OperatorIdentity {
+            user_id: 1,
+            username: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn idle_timeout_ends_loop_as_stall_without_exhausting() {
+        struct HangForever;
+
+        #[async_trait]
+        impl UpdateSource for HangForever {
+            async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+                Ok(op_ok())
+            }
+            async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+                Ok(vec![])
+            }
+            fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+                empty_dialogs_listing(hub)
+            }
+            async fn next_message(
+                &mut self,
+                idle: Duration,
+            ) -> Result<Option<NextOutcome>, ReceiveError> {
+                match tokio::time::timeout(idle, std::future::pending::<()>()).await {
+                    Ok(()) => unreachable!(),
+                    Err(_) => Err(ReceiveError::Stall {
+                        idle_secs: idle.as_secs(),
+                    }),
+                }
+            }
+        }
+
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let config = Arc::new(StdMutex::new(active_config(vec![111], vec![])));
+        let flags = ReceiveLoopFlags::default();
+        let (_tx, rx) = watch::channel(false);
+        let hub = ReceiveHub::new();
+        let cfg = Arc::clone(&config);
+        let cfg2 = Arc::clone(&config);
+        let end = run_receive_loop_with_append(
+            HangForever,
+            move || cfg.lock().unwrap().clone(),
+            session,
+            inbox_root(&data),
+            hub.clone(),
+            flags.clone(),
+            rx,
+            || panic!("stall must not alert"),
+            move |c| *cfg2.lock().unwrap() = c.clone(),
+            OBSERVED_MESSAGE_QUEUE_CAPACITY,
+            Duration::from_millis(40),
+            |cfg, session, root, msg| try_append_observed(cfg, session, root, msg),
+        )
+        .await;
+        assert_eq!(end, ReceiveLoopEnd::Stall);
+        assert!(!flags.stopped.load(Ordering::SeqCst));
+        assert!(!flags.alerted.load(Ordering::SeqCst));
+        assert!(!flags.disabled.load(Ordering::SeqCst));
+        assert!(config.lock().unwrap().user_client_configured);
+        assert!(!hub.receive_active());
+    }
+
+    #[tokio::test]
+    async fn stream_progress_resets_idle_and_records_last_update() {
+        struct ProgressThenEnd {
+            n: u32,
+        }
+
+        #[async_trait]
+        impl UpdateSource for ProgressThenEnd {
+            async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+                Ok(op_ok())
+            }
+            async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+                Ok(vec![])
+            }
+            fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+                empty_dialogs_listing(hub)
+            }
+            async fn next_message(
+                &mut self,
+                _idle: Duration,
+            ) -> Result<Option<NextOutcome>, ReceiveError> {
+                self.n += 1;
+                match self.n {
+                    1 => Ok(Some(NextOutcome::Heartbeat)),
+                    2 => Ok(Some(NextOutcome::Message(dm_in(111, "after-beat")))),
+                    _ => Ok(None),
+                }
+            }
+        }
+
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let config = active_config(vec![111], vec![]);
+        let flags = ReceiveLoopFlags::default();
+        let (_tx, rx) = watch::channel(false);
+        let hub = ReceiveHub::new();
+        let end = run_receive_loop_with_append(
+            ProgressThenEnd { n: 0 },
+            {
+                let config = config.clone();
+                move || config.clone()
+            },
+            session,
+            inbox_root(&data),
+            hub.clone(),
+            flags.clone(),
+            rx,
+            || {},
+            |_| {},
+            OBSERVED_MESSAGE_QUEUE_CAPACITY,
+            Duration::from_millis(200),
+            |cfg, session, root, msg| try_append_observed(cfg, session, root, msg),
+        )
+        .await;
+        assert_eq!(end, ReceiveLoopEnd::StreamEnded);
+        assert!(hub.last_update_at().is_some());
+        assert!(!flags.disabled.load(Ordering::SeqCst));
+        let body = std::fs::read_to_string(chat_jsonl_path(inbox_root(&data), 111)).unwrap();
+        assert!(body.contains("after-beat"));
+    }
+
+    #[tokio::test]
+    async fn outer_loop_reconnects_after_stall_until_shutdown() {
+        struct StallSource;
+        struct HoldSource;
+
+        #[async_trait]
+        impl UpdateSource for StallSource {
+            async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+                Ok(op_ok())
+            }
+            async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+                Ok(vec![])
+            }
+            fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+                empty_dialogs_listing(hub)
+            }
+            async fn next_message(
+                &mut self,
+                idle: Duration,
+            ) -> Result<Option<NextOutcome>, ReceiveError> {
+                Err(ReceiveError::Stall {
+                    idle_secs: idle.as_secs(),
+                })
+            }
+        }
+
+        #[async_trait]
+        impl UpdateSource for HoldSource {
+            async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+                Ok(op_ok())
+            }
+            async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+                Ok(vec![])
+            }
+            fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+                empty_dialogs_listing(hub)
+            }
+            async fn next_message(
+                &mut self,
+                _idle: Duration,
+            ) -> Result<Option<NextOutcome>, ReceiveError> {
+                std::future::pending().await
+            }
+        }
+
+        enum Source {
+            Stall(StallSource),
+            Hold(HoldSource),
+        }
+
+        #[async_trait]
+        impl UpdateSource for Source {
+            async fn operator(&mut self) -> Result<OperatorIdentity, ReceiveError> {
+                match self {
+                    Source::Stall(s) => s.operator().await,
+                    Source::Hold(s) => s.operator().await,
+                }
+            }
+            async fn list_dialogs(&mut self) -> Result<Vec<DialogSnapshot>, ReceiveError> {
+                match self {
+                    Source::Stall(s) => s.list_dialogs().await,
+                    Source::Hold(s) => s.list_dialogs().await,
+                }
+            }
+            fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()> {
+                match self {
+                    Source::Stall(s) => s.start_dialog_listing(hub),
+                    Source::Hold(s) => s.start_dialog_listing(hub),
+                }
+            }
+            async fn next_message(
+                &mut self,
+                idle: Duration,
+            ) -> Result<Option<NextOutcome>, ReceiveError> {
+                match self {
+                    Source::Stall(s) => s.next_message(idle).await,
+                    Source::Hold(s) => s.next_message(idle).await,
+                }
+            }
+        }
+
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        write_session_file_for_tests(&session);
+        let config = active_config(vec![111], vec![]);
+        let hub = ReceiveHub::new();
+        let flags = ReceiveLoopFlags::default();
+        let (tx, rx) = watch::channel(false);
+        let connects = Arc::new(AtomicUsize::new(0));
+        let connects2 = Arc::clone(&connects);
+        let hub2 = hub.clone();
+        let flags2 = flags.clone();
+        let session2 = session.clone();
+        let root = inbox_root(&data);
+        let cfg = config.clone();
+        let handle = tokio::spawn(async move {
+            run_receive_outer_loop(
+                move || {
+                    let n = connects2.fetch_add(1, Ordering::SeqCst);
+                    let source = if n == 0 {
+                        Source::Stall(StallSource)
+                    } else {
+                        Source::Hold(HoldSource)
+                    };
+                    async move { Ok(source) }
+                },
+                session2,
+                root,
+                hub2,
+                flags2,
+                rx,
+                move || cfg.clone(),
+                |_| {},
+                || {},
+                Duration::from_millis(10),
+            )
+            .await;
+        });
+
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while connects.load(Ordering::SeqCst) < 2 {
+            if tokio::time::Instant::now() > deadline {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(
+            connects.load(Ordering::SeqCst) >= 2,
+            "stall must reconnect; connects={}",
+            connects.load(Ordering::SeqCst)
+        );
+        assert_eq!(hub.stall_reconnect_count(), 1);
+        assert!(!flags.disabled.load(Ordering::SeqCst));
+
+        let after_stall = connects.load(Ordering::SeqCst);
+        let _ = tx.send(true);
+        let _ = handle.await;
+        assert!(flags.stopped.load(Ordering::SeqCst));
+        assert_eq!(
+            connects.load(Ordering::SeqCst),
+            after_stall,
+            "shutdown must not connect again"
+        );
+    }
+
+    #[test]
+    fn hub_health_json_exposes_receive_fields() {
+        let hub = ReceiveHub::new();
+        let before = hub.health_json();
+        assert_eq!(before["receive_active"], false);
+        assert!(before["last_update_at"].is_null());
+        assert_eq!(before["stall_reconnect_count"], 0);
+
+        hub.set_receive_active(true);
+        hub.note_stream_progress();
+        hub.note_stall_reconnect();
+        let after = hub.health_json();
+        assert_eq!(after["receive_active"], true);
+        assert!(after["last_update_at"].as_str().is_some());
+        assert_eq!(after["stall_reconnect_count"], 1);
     }
 }
