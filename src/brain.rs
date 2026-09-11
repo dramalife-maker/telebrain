@@ -234,7 +234,29 @@ impl Brain {
         }
         let dest = temp_dir.join(&dest_name);
         match attachment.downloader.download_to(&dest).await {
-            Ok(()) => format!("[使用者上傳了檔案：.brain\\temp\\{dest_name}]\n"),
+            Ok(()) => {
+                let absolute_path = dest.to_string_lossy().into_owned();
+                if let Err(err) = self
+                    .store
+                    .record_doc_download(
+                        &msg.conversation_id,
+                        msg.thread_id.as_deref(),
+                        &msg.message_id,
+                        &dest_name,
+                        &absolute_path,
+                        &attachment.source_id,
+                    )
+                    .await
+                {
+                    tracing::warn!(
+                        chat_id = %msg.conversation_id,
+                        thread_id = ?msg.thread_id,
+                        error = %err,
+                        "doc_downloads 寫入失敗"
+                    );
+                }
+                format!("[使用者上傳了檔案：.brain\\temp\\{dest_name}]\n")
+            }
             Err(err) => {
                 tracing::warn!(
                     chat_id = %msg.conversation_id,
@@ -1458,9 +1480,8 @@ pub(crate) fn default_brain_briefing_template() -> &'static str {
         "需要送檔案時用 send_file（路徑須在已啟用專案內）。",
         "一般對話的 thread 為空白：請省略 thread_id 或傳 null，不要發明舊的 topic id、",
         "也不要傳字串 'None' 或 '1'。\n",
-        "format 可選 plain（預設）、html、richMessage；每輪都要重新指定。\n",
-        "需要粗斜體／標題／清單／表格／<details> 等格式時，用 format=richMessage + Telegram Rich Markdown\n",
-        "（不要用 format=markdown）。\n",
+        "send_message 的 format 一律用 richMessage，text 用 Telegram Rich Markdown；每輪都要重新指定。\n",
+        "不要用 format=markdown；plain／html 僅在使用者明確要求或 richMessage 失敗降級時才用。\n",
         "整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。不送媒體／collage／slideshow。\n",
         "Rich Markdown 例：\n",
         "**粗體** _斜體_ ~~刪除線~~ `code` ||spoiler||\n",
@@ -1481,7 +1502,6 @@ pub(crate) fn default_brain_briefing_template() -> &'static str {
         "折疊內容，可含 _斜體_\n",
         "\n",
         "</details>\n",
-        "一般純文字回覆用 plain（或 html），不要為了一般回覆硬塞 richMessage。\n",
         "\n",
         "使用者要你加新專案時用 project_propose，它只是送出一則待確認訊息，\n",
         "要等使用者按下允許才生效，而且一律註冊成唯讀。\n",
@@ -1579,6 +1599,7 @@ fn tag(msg: &IncomingMessage) -> String {
 mod tests {
     use super::*;
     use crate::chat::{AttachmentDownloader, PendingAttachment};
+    use sqlx::Row;
 
     #[test]
     fn action_for_kind_對應表() {
@@ -1807,7 +1828,10 @@ mod tests {
             text.contains("richMessage") && text.contains("Rich Markdown"),
             "briefing 應引導 richMessage + Rich Markdown：{text}"
         );
-        assert!(text.contains("html"), "briefing 應列出 html：{text}");
+        assert!(
+            text.contains("format 一律用 richMessage"),
+            "briefing 應預設一律 richMessage：{text}"
+        );
         assert!(
             text.contains("<details>") || text.contains("details"),
             "briefing 應提及 foldable（details）：{text}"
@@ -1824,9 +1848,13 @@ mod tests {
             "briefing 不應宣稱支援媒體 block：{text}"
         );
         assert!(
-            text.contains("plain（預設）、html、richMessage")
-                && text.contains("不要用 format=markdown"),
+            text.contains("不要用 format=markdown"),
             "briefing 不應把 format=markdown 當可選類型：{text}"
+        );
+        assert!(
+            !text.contains("plain（預設）")
+                && !text.contains("不要為了一般回覆硬塞 richMessage"),
+            "briefing 不應再把 plain 當預設或勸阻一般回覆用 richMessage：{text}"
         );
         assert!(
             !text.contains("MarkdownV2") && !text.contains("、markdown、"),
@@ -2281,6 +2309,7 @@ mod tests {
                 briefing: None,
                 operator_salutation: None,
                 session_reset_after_hours: reset_hours,
+                doc_download_retention_hours: 168,
             },
             group_id,
             home_thread_id,
@@ -2322,6 +2351,7 @@ mod tests {
                 briefing: None,
                 operator_salutation: None,
                 session_reset_after_hours: 6,
+                doc_download_retention_hours: 168,
             },
             group_id: -100,
             home_thread_id: None,
@@ -2944,6 +2974,7 @@ mod tests {
                 briefing: None,
                 operator_salutation: None,
                 session_reset_after_hours: 6,
+                doc_download_retention_hours: 168,
             },
             group_id: -100,
             home_thread_id: None,
@@ -3054,6 +3085,7 @@ mod tests {
                 briefing: None,
                 operator_salutation: None,
                 session_reset_after_hours: 6,
+                doc_download_retention_hours: 168,
             },
             group_id: -100,
             home_thread_id: None,
@@ -3162,6 +3194,7 @@ mod tests {
                 is_group: false,
                 attachment: Some(PendingAttachment {
                     file_name: "report.pdf".into(),
+                    source_id: "tg-file-ok".into(),
                     downloader: Arc::new(OkAttachmentDownloader),
                 }),
             })
@@ -3204,6 +3237,7 @@ mod tests {
                 is_group: false,
                 attachment: Some(PendingAttachment {
                     file_name: "x.pdf".into(),
+                    source_id: "tg-file-fail".into(),
                     downloader: Arc::new(FailAttachmentDownloader),
                 }),
             })
@@ -3228,5 +3262,84 @@ mod tests {
             !prompts.iter().any(|p| p.contains(".brain\\temp\\")),
             "失敗時不得注入成功路徑提示"
         );
+    }
+
+    #[tokio::test]
+    async fn handle_附件下載成功後寫入_doc_downloads() {
+        let (_chat, brain, _backend, store) = test_brain_full(6, -100, None).await;
+        brain.start().await.unwrap();
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "100".into(),
+                message_id: "12345".into(),
+                sender_id: "u".into(),
+                text: "請讀".into(),
+                thread_id: None,
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: false,
+                attachment: Some(PendingAttachment {
+                    file_name: "report.pdf".into(),
+                    source_id: "BQACAgQAAxkBAAI".into(),
+                    downloader: Arc::new(OkAttachmentDownloader),
+                }),
+            })
+            .await
+            .unwrap();
+        let row = sqlx::query(
+            "SELECT chat_id, message_id, file_name, tg_file_id, deleted, absolute_path \
+             FROM doc_downloads",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(row.get::<String, _>("chat_id"), "100");
+        assert_eq!(row.get::<String, _>("message_id"), "12345");
+        assert_eq!(row.get::<String, _>("file_name"), "12345_report.pdf");
+        assert_eq!(row.get::<String, _>("tg_file_id"), "BQACAgQAAxkBAAI");
+        assert_eq!(row.get::<i64, _>("deleted"), 0);
+        let abs = row.get::<String, _>("absolute_path");
+        assert!(
+            abs.ends_with("12345_report.pdf") || abs.contains("12345_report.pdf"),
+            "absolute_path={abs}"
+        );
+    }
+
+    #[tokio::test]
+    async fn handle_doc_downloads_寫入失敗仍回成功提示() {
+        let (_chat, brain, backend, store) = test_brain_full(6, -100, None).await;
+        brain.start().await.unwrap();
+        sqlx::query("DROP TABLE doc_downloads")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "c1".into(),
+                message_id: "55".into(),
+                sender_id: "u".into(),
+                text: "仍要成功".into(),
+                thread_id: None,
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: false,
+                attachment: Some(PendingAttachment {
+                    file_name: "ok.pdf".into(),
+                    source_id: "fid".into(),
+                    downloader: Arc::new(OkAttachmentDownloader),
+                }),
+            })
+            .await
+            .unwrap();
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let prompt = prompts
+            .iter()
+            .find(|p| p.contains("55_ok.pdf"))
+            .expect(&format!("expected success notice: {prompts:?}"));
+        assert!(
+            prompt.contains("[使用者上傳了檔案：.brain\\temp\\55_ok.pdf]\n"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("附件下載失敗"));
     }
 }

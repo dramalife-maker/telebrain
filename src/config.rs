@@ -447,6 +447,9 @@ pub struct BrainConfig {
     pub operator_salutation: Option<String>,
     #[serde(default = "default_session_reset_after_hours")]
     pub session_reset_after_hours: u64,
+    /// `.brain/temp` document 下載保留時數；逾時由背景迴圈清檔。
+    #[serde(default = "default_doc_download_retention_hours")]
+    pub doc_download_retention_hours: u64,
 }
 
 fn default_brain_agent() -> String {
@@ -455,6 +458,10 @@ fn default_brain_agent() -> String {
 
 fn default_session_reset_after_hours() -> u64 {
     6
+}
+
+fn default_doc_download_retention_hours() -> u64 {
+    168
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -508,6 +515,7 @@ impl Config {
                 briefing: None,
                 operator_salutation: None,
                 session_reset_after_hours: default_session_reset_after_hours(),
+                doc_download_retention_hours: default_doc_download_retention_hours(),
             },
             scheduler: SchedulerConfig::default(),
             inbox: InboxConfig::default(),

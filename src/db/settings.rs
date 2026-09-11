@@ -91,6 +91,7 @@ struct AppSettingsRow {
     brain_briefing: Option<String>,
     operator_salutation: Option<String>,
     brain_session_reset_after_hours: i64,
+    brain_doc_download_retention_hours: i64,
     scheduler_poll_interval_seconds: i64,
     scheduler_max_lateness_minutes: i64,
     scheduler_timezone: String,
@@ -108,6 +109,7 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         "SELECT chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
          mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
          brain_briefing, operator_salutation, brain_session_reset_after_hours, \
+         brain_doc_download_retention_hours, \
          scheduler_poll_interval_seconds, \
          scheduler_max_lateness_minutes, scheduler_timezone, \
          inbox_digest_times_json, inbox_raw_retention_days, inbox_summary_retention_days, \
@@ -131,6 +133,7 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         brain_briefing: row.get("brain_briefing"),
         operator_salutation: row.get("operator_salutation"),
         brain_session_reset_after_hours: row.get("brain_session_reset_after_hours"),
+        brain_doc_download_retention_hours: row.get("brain_doc_download_retention_hours"),
         scheduler_poll_interval_seconds: row.get("scheduler_poll_interval_seconds"),
         scheduler_max_lateness_minutes: row.get("scheduler_max_lateness_minutes"),
         scheduler_timezone: row.get("scheduler_timezone"),
@@ -287,6 +290,7 @@ fn assemble(
                 }
             }),
             session_reset_after_hours: settings.brain_session_reset_after_hours as u64,
+            doc_download_retention_hours: settings.brain_doc_download_retention_hours as u64,
         },
         scheduler: SchedulerConfig {
             poll_interval_seconds: settings.scheduler_poll_interval_seconds as u64,
@@ -361,12 +365,13 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
          (id, chat_token, chat_group_id, chat_admin_id, chat_home_thread_id, \
           mcp_host, mcp_port, mcp_token, brain_agent, brain_model, brain_effort, \
           brain_briefing, operator_salutation, brain_session_reset_after_hours, \
+          brain_doc_download_retention_hours, \
           scheduler_poll_interval_seconds, \
           scheduler_max_lateness_minutes, scheduler_timezone, \
           inbox_digest_times_json, inbox_raw_retention_days, inbox_summary_retention_days, \
           inbox_processed_retention_days, inbox_user_client_configured, \
           inbox_user_client_api_id, inbox_user_client_api_hash) \
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(id) DO UPDATE SET \
          chat_token = excluded.chat_token, \
          chat_group_id = excluded.chat_group_id, \
@@ -381,6 +386,7 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
          brain_briefing = excluded.brain_briefing, \
          operator_salutation = excluded.operator_salutation, \
          brain_session_reset_after_hours = excluded.brain_session_reset_after_hours, \
+         brain_doc_download_retention_hours = excluded.brain_doc_download_retention_hours, \
          scheduler_poll_interval_seconds = excluded.scheduler_poll_interval_seconds, \
          scheduler_max_lateness_minutes = excluded.scheduler_max_lateness_minutes, \
          scheduler_timezone = excluded.scheduler_timezone, \
@@ -419,6 +425,7 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
             .filter(|s| !s.is_empty()),
     )
     .bind(config.brain.session_reset_after_hours as i64)
+    .bind(config.brain.doc_download_retention_hours as i64)
     .bind(config.scheduler.poll_interval_seconds as i64)
     .bind(config.scheduler.max_lateness_minutes as i64)
     .bind(&config.scheduler.timezone)
@@ -1045,5 +1052,22 @@ mod tests {
         };
         assert_eq!(loaded.inbox.user_client_api_id, Some(12345));
         assert_eq!(loaded.inbox.user_client_api_hash, "secret-hash");
+    }
+
+    #[tokio::test]
+    async fn round_trip_doc_download_retention_hours() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        assert_eq!(
+            config.brain.doc_download_retention_hours, 168,
+            "未設定時預設 168 小時"
+        );
+        config.brain.doc_download_retention_hours = 24;
+        save(store.pool(), &config, None).await.unwrap();
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(loaded.brain.doc_download_retention_hours, 24);
     }
 }

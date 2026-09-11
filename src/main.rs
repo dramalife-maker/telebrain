@@ -623,6 +623,16 @@ impl App {
                 .await
             }
         });
+        let doc_downloads_handle = tokio::spawn({
+            let store = self.store.clone();
+            async move {
+                telebrain::doc_downloads::run_forever(
+                    store,
+                    std::time::Duration::from_secs(86_400),
+                )
+                .await
+            }
+        });
 
         let (receive_shutdown_tx, receive_shutdown_rx) = tokio::sync::watch::channel(false);
         let receive_hub = Arc::clone(&self.receive_hub);
@@ -737,6 +747,7 @@ impl App {
                     dispatcher.abort();
                     scheduler_handle.abort();
                     inbox_handle.abort();
+                    doc_downloads_handle.abort();
                     let _ = receive_shutdown_tx.send(true);
                     if let Some(handle) = &receive_handle {
                         handle.abort();
@@ -758,6 +769,7 @@ impl App {
         dispatcher.abort();
         scheduler_handle.abort();
         inbox_handle.abort();
+        doc_downloads_handle.abort();
         let _ = receive_shutdown_tx.send(true);
         if let Some(handle) = &receive_handle {
             handle.abort();

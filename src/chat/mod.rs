@@ -34,6 +34,8 @@ pub trait AttachmentDownloader: Send + Sync {
 #[derive(Clone)]
 pub struct PendingAttachment {
     pub file_name: String,
+    /// 平台來源識別（Telegram 為 `file_id`）。
+    pub source_id: String,
     pub downloader: Arc<dyn AttachmentDownloader>,
 }
 
@@ -41,6 +43,7 @@ impl std::fmt::Debug for PendingAttachment {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PendingAttachment")
             .field("file_name", &self.file_name)
+            .field("source_id", &self.source_id)
             .finish_non_exhaustive()
     }
 }

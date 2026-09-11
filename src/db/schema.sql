@@ -81,6 +81,23 @@ CREATE TABLE IF NOT EXISTS schedules (
 CREATE INDEX IF NOT EXISTS idx_schedules_due
     ON schedules (next_run) WHERE status = 'active';
 
+-- Telegram document 下載歷程；清理只標記 deleted，不刪 row。
+CREATE TABLE IF NOT EXISTS doc_downloads (
+    id             INTEGER PRIMARY KEY,
+    chat_id        TEXT    NOT NULL,
+    thread_id      TEXT,
+    message_id     TEXT    NOT NULL,
+    file_name      TEXT    NOT NULL,
+    absolute_path  TEXT    NOT NULL,
+    tg_file_id     TEXT    NOT NULL,
+    downloaded_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+    deleted        INTEGER NOT NULL DEFAULT 0,
+    deleted_at     TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_doc_downloads_pending
+    ON doc_downloads (downloaded_at) WHERE deleted = 0;
+
 -- 非阻塞 MCP 交辦後的延遲追蹤；與 schedules 完全分離。
 CREATE TABLE IF NOT EXISTS followups (
     id                  INTEGER PRIMARY KEY,
@@ -159,6 +176,7 @@ CREATE TABLE IF NOT EXISTS app_settings (
     -- 對運營者的稱呼；NULL／空白＝未設定。
     operator_salutation              TEXT,
     brain_session_reset_after_hours  INTEGER NOT NULL DEFAULT 6,
+    brain_doc_download_retention_hours INTEGER NOT NULL DEFAULT 168,
     scheduler_poll_interval_seconds  INTEGER NOT NULL DEFAULT 30,
     scheduler_max_lateness_minutes   INTEGER NOT NULL DEFAULT 30,
     scheduler_timezone               TEXT    NOT NULL DEFAULT 'Asia/Taipei',

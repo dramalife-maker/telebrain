@@ -553,6 +553,7 @@ impl TelegramAdapter {
                 .unwrap_or_else(|| doc.file.unique_id.to_string());
             PendingAttachment {
                 file_name,
+                source_id: doc.file.id.0.clone(),
                 downloader: Arc::new(TelegramAttachmentDownloader {
                     bot: self.bot.clone(),
                     file_id: doc.file.id.clone(),
@@ -1763,6 +1764,7 @@ mod tests {
             assert_eq!(incoming.text, "");
             let attachment = incoming.attachment.expect("應帶 PendingAttachment");
             assert_eq!(attachment.file_name, "report.pdf");
+            assert_eq!(attachment.source_id, "BQACAgQAAxkBAAI");
         }
 
         #[tokio::test]

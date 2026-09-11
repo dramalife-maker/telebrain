@@ -585,6 +585,94 @@ impl Store {
         .await?;
         Ok(result.rows_affected() > 0)
     }
+
+    /// 記錄一筆成功的 Telegram document 下載。
+    pub async fn record_doc_download(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        message_id: &str,
+        file_name: &str,
+        absolute_path: &str,
+        tg_file_id: &str,
+    ) -> sqlx::Result<()> {
+        sqlx::query(
+            "INSERT INTO doc_downloads \
+             (chat_id, thread_id, message_id, file_name, absolute_path, tg_file_id) \
+             VALUES (?, ?, ?, ?, ?, ?)",
+        )
+        .bind(chat_id)
+        .bind(thread_id)
+        .bind(message_id)
+        .bind(file_name)
+        .bind(absolute_path)
+        .bind(tg_file_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// `deleted=0` 且 `downloaded_at` 早於 cutoff 的下載記錄。
+    pub async fn list_expired_doc_downloads(
+        &self,
+        cutoff: chrono::DateTime<chrono::Utc>,
+    ) -> sqlx::Result<Vec<DocDownloadRecord>> {
+        let cutoff_text = cutoff.format(crate::schedules::SQLITE_FORMAT).to_string();
+        let rows = sqlx::query(
+            "SELECT id, chat_id, thread_id, message_id, file_name, absolute_path, \
+             tg_file_id, downloaded_at, deleted, deleted_at \
+             FROM doc_downloads \
+             WHERE deleted = 0 AND downloaded_at < ? \
+             ORDER BY id",
+        )
+        .bind(cutoff_text)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(doc_download_from_row).collect())
+    }
+
+    /// 標記下載記錄已清檔。
+    pub async fn mark_doc_download_deleted(&self, id: i64) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE doc_downloads \
+             SET deleted = 1, deleted_at = datetime('now') \
+             WHERE id = ?",
+        )
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+}
+
+/// 一筆 `doc_downloads` 表紀錄。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DocDownloadRecord {
+    pub id: i64,
+    pub chat_id: String,
+    pub thread_id: Option<String>,
+    pub message_id: String,
+    pub file_name: String,
+    pub absolute_path: String,
+    pub tg_file_id: String,
+    pub downloaded_at: String,
+    pub deleted: bool,
+    pub deleted_at: Option<String>,
+}
+
+fn doc_download_from_row(row: sqlx::sqlite::SqliteRow) -> DocDownloadRecord {
+    DocDownloadRecord {
+        id: row.get("id"),
+        chat_id: row.get("chat_id"),
+        thread_id: row.get("thread_id"),
+        message_id: row.get("message_id"),
+        file_name: row.get("file_name"),
+        absolute_path: row.get("absolute_path"),
+        tg_file_id: row.get("tg_file_id"),
+        downloaded_at: row.get("downloaded_at"),
+        deleted: row.get::<i64, _>("deleted") != 0,
+        deleted_at: row.get("deleted_at"),
+    }
 }
 
 /// 一筆 `agent_models` 表紀錄。
@@ -773,6 +861,13 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
         "app_settings",
         "inbox_user_client_api_hash",
         "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "brain_doc_download_retention_hours",
+        "INTEGER NOT NULL DEFAULT 168",
     )
     .await?;
     ensure_column(pool, "inbox_whitelist", "label", "TEXT").await?;
@@ -982,6 +1077,8 @@ async fn ensure_column(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::TimeZone;
+    use sqlx::Row;
 
     async fn temp_store() -> Store {
         let dir =
@@ -1938,5 +2035,71 @@ mod tests {
             after.iter().any(|c| c == "brain_briefing"),
             "既有欄位應保留：{after:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn record_doc_download_寫入可查回() {
+        let store = temp_store().await;
+        store
+            .record_doc_download(
+                "100",
+                None,
+                "12345",
+                "12345_report.pdf",
+                r"E:\proj\.brain\temp\12345_report.pdf",
+                "BQACAgQAAxkBAAI",
+            )
+            .await
+            .unwrap();
+        let row = sqlx::query(
+            "SELECT chat_id, thread_id, message_id, file_name, absolute_path, \
+             tg_file_id, deleted FROM doc_downloads",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(row.get::<String, _>("chat_id"), "100");
+        assert!(row.get::<Option<String>, _>("thread_id").is_none());
+        assert_eq!(row.get::<String, _>("message_id"), "12345");
+        assert_eq!(row.get::<String, _>("file_name"), "12345_report.pdf");
+        assert_eq!(
+            row.get::<String, _>("absolute_path"),
+            r"E:\proj\.brain\temp\12345_report.pdf"
+        );
+        assert_eq!(row.get::<String, _>("tg_file_id"), "BQACAgQAAxkBAAI");
+        assert_eq!(row.get::<i64, _>("deleted"), 0);
+    }
+
+    #[tokio::test]
+    async fn list_expired_doc_downloads_只回到期未刪() {
+        let store = temp_store().await;
+        store
+            .record_doc_download("c", None, "1", "a.pdf", "/tmp/a.pdf", "f1")
+            .await
+            .unwrap();
+        store
+            .record_doc_download("c", None, "2", "b.pdf", "/tmp/b.pdf", "f2")
+            .await
+            .unwrap();
+        sqlx::query("UPDATE doc_downloads SET downloaded_at = '2020-01-01 00:00:00' WHERE message_id = '1'")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE doc_downloads SET downloaded_at = '2099-01-01 00:00:00' WHERE message_id = '2'")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let cutoff = chrono::Utc
+            .with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
+            .unwrap();
+        let expired = store.list_expired_doc_downloads(cutoff).await.unwrap();
+        assert_eq!(expired.len(), 1);
+        assert_eq!(expired[0].message_id, "1");
+        store
+            .mark_doc_download_deleted(expired[0].id)
+            .await
+            .unwrap();
+        let again = store.list_expired_doc_downloads(cutoff).await.unwrap();
+        assert!(again.is_empty());
     }
 }
