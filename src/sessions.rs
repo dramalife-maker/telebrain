@@ -18,6 +18,8 @@ pub type SessionKey = (String, Option<String>);
 /// 登記表中一筆存活 session。
 pub struct SessionSlot {
     pub session: Box<dyn AgentSession>,
+    /// 開 session 時的工作目錄（專案 path 或 brain workdir）。
+    pub cwd: String,
     pub opened_at: Instant,
     /// 一輪 handle() 進行期間持有；`is_busy` 靠 `try_lock` 判斷。
     pub lock: AsyncMutex<()>,
@@ -28,9 +30,10 @@ pub struct SessionSlot {
 }
 
 impl SessionSlot {
-    fn new(session: Box<dyn AgentSession>) -> Self {
+    fn new(session: Box<dyn AgentSession>, cwd: String) -> Self {
         Self {
             session,
+            cwd,
             opened_at: Instant::now(),
             lock: AsyncMutex::new(()),
             stream_buf: StdMutex::new(None),
@@ -72,8 +75,9 @@ impl SessionRegistry {
         chat_id: &str,
         thread_id: Option<&str>,
         session: Box<dyn AgentSession>,
+        cwd: String,
     ) -> std::sync::Arc<SessionSlot> {
-        let slot = std::sync::Arc::new(SessionSlot::new(session));
+        let slot = std::sync::Arc::new(SessionSlot::new(session, cwd));
         self.slots
             .lock()
             .await
@@ -149,20 +153,26 @@ mod tests {
     async fn put_後可以用同一把_key_取回() {
         let registry = SessionRegistry::new();
         registry
-            .put("chat1", Some("t1"), Box::new(FakeSession("s1")))
+            .put("chat1", Some("t1"), Box::new(FakeSession("s1")), "/tmp".into())
             .await;
         let slot = registry.get("chat1", Some("t1")).await.unwrap();
         assert_eq!(slot.session.session_id(), "s1");
+        assert_eq!(slot.cwd, "/tmp");
     }
 
     #[tokio::test]
     async fn thread_id_為_none_與_some_是不同_key() {
         let registry = SessionRegistry::new();
         registry
-            .put("chat1", None, Box::new(FakeSession("general")))
+            .put("chat1", None, Box::new(FakeSession("general")), "/a".into())
             .await;
         registry
-            .put("chat1", Some("t1"), Box::new(FakeSession("thread")))
+            .put(
+                "chat1",
+                Some("t1"),
+                Box::new(FakeSession("thread")),
+                "/b".into(),
+            )
             .await;
         assert_eq!(
             registry
@@ -188,7 +198,7 @@ mod tests {
     async fn remove_後查不到且回傳被移除的_slot() {
         let registry = SessionRegistry::new();
         registry
-            .put("chat1", None, Box::new(FakeSession("s1")))
+            .put("chat1", None, Box::new(FakeSession("s1")), "/tmp".into())
             .await;
         let removed = registry.remove("chat1", None).await;
         assert!(removed.is_some());
@@ -207,7 +217,7 @@ mod tests {
         let registry = SessionRegistry::new();
         assert!(registry.is_empty().await);
         registry
-            .put("chat1", None, Box::new(FakeSession("s1")))
+            .put("chat1", None, Box::new(FakeSession("s1")), "/tmp".into())
             .await;
         assert!(registry.contains("chat1", None).await);
         assert_eq!(registry.len().await, 1);
@@ -219,7 +229,7 @@ mod tests {
     async fn stream_buf_可以在_lock_期間累積再清空() {
         let registry = SessionRegistry::new();
         let slot = registry
-            .put("chat1", None, Box::new(FakeSession("s1")))
+            .put("chat1", None, Box::new(FakeSession("s1")), "/tmp".into())
             .await;
         let _guard = slot.lock.lock().await;
         *slot.stream_buf.lock().unwrap() = Some(Vec::new());

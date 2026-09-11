@@ -19,15 +19,34 @@ use teloxide::payloads::{
     SendMessageSetters,
 };
 use teloxide::prelude::*;
+use teloxide::net::Download;
 use teloxide::types::{
-    ChatId, ChatMemberKind, InlineKeyboardButton, InlineKeyboardButtonKind, InlineKeyboardMarkup,
-    MessageId, MessageOrigin, ParseMode, Recipient, ThreadId,
+    ChatId, ChatMemberKind, FileId, InlineKeyboardButton, InlineKeyboardButtonKind,
+    InlineKeyboardMarkup, MessageId, MessageOrigin, ParseMode, Recipient, ThreadId,
 };
 use teloxide::{ApiError, RequestError};
 
-use super::{ChatAdapter, ChatError, Choice, IncomingMessage, MessageFormat};
+use super::{
+    AttachmentDownloader, ChatAdapter, ChatError, Choice, IncomingMessage, MessageFormat,
+    PendingAttachment,
+};
 
 pub const TELEGRAM_MESSAGE_LIMIT: usize = 4096;
+
+struct TelegramAttachmentDownloader {
+    bot: Bot,
+    file_id: FileId,
+}
+
+#[async_trait]
+impl AttachmentDownloader for TelegramAttachmentDownloader {
+    async fn download_to(&self, dest: &std::path::Path) -> anyhow::Result<()> {
+        let file = self.bot.get_file(self.file_id.clone()).await?;
+        let mut out = tokio::fs::File::create(dest).await?;
+        self.bot.download_file(&file.path, &mut out).await?;
+        Ok(())
+    }
+}
 
 fn parse_mode_of(format: MessageFormat) -> Option<ParseMode> {
     match format {
@@ -489,7 +508,7 @@ impl TelegramAdapter {
     }
 
     async fn handle_message(self: &Arc<Self>, msg: Message) {
-        if msg.text().is_none() {
+        if msg.text().is_none() && msg.document().is_none() {
             tracing::debug!(
                 chat_id = msg.chat.id.0,
                 "丟棄訊息：非文字訊息（service message，如改 thread 名、貼圖、置頂）"
@@ -523,8 +542,23 @@ impl TelegramAdapter {
             .filter(|e| matches!(e.kind(), teloxide::types::MessageEntityKind::Mention))
             .map(|e| e.text().to_string())
             .collect();
-        let text = strip_leading_mention(msg.text().unwrap_or(""), bot_username.as_deref());
+        let raw_text = msg.text().or(msg.caption()).unwrap_or("");
+        let text = strip_leading_mention(raw_text, bot_username.as_deref());
         let text = apply_fyr_prefix(&text, msg.forward_origin());
+
+        let attachment = msg.document().map(|doc| {
+            let file_name = doc
+                .file_name
+                .clone()
+                .unwrap_or_else(|| doc.file.unique_id.to_string());
+            PendingAttachment {
+                file_name,
+                downloader: Arc::new(TelegramAttachmentDownloader {
+                    bot: self.bot.clone(),
+                    file_id: doc.file.id.clone(),
+                }),
+            }
+        });
 
         let incoming = IncomingMessage {
             conversation_id: chat_id.to_string(),
@@ -539,6 +573,7 @@ impl TelegramAdapter {
             reply_to_message_id: msg.reply_to_message().map(|m| m.id.0.to_string()),
             mentioned: is_mentioned(&mentions, bot_username.as_deref()),
             is_group: !matches!(msg.chat.kind, teloxide::types::ChatKind::Private(_)),
+            attachment,
         };
         let _ = self.inbox_tx.send(incoming);
     }
@@ -1621,6 +1656,58 @@ mod tests {
             .unwrap()
         }
 
+        fn document_message(
+            chat_id: i64,
+            user_id: i64,
+            file_name: Option<&str>,
+            caption: Option<&str>,
+            message_thread_id: Option<i32>,
+        ) -> Message {
+            let mut msg = json!({
+                "message_id": 12345,
+                "date": 1_700_000_000,
+                "chat": {"id": chat_id, "type": "private"},
+                "from": {"id": user_id, "is_bot": false, "first_name": "Test"},
+                "document": {
+                    "file_id": "BQACAgQAAxkBAAI",
+                    "file_unique_id": "AgADunique123",
+                    "file_name": file_name,
+                    "mime_type": "application/pdf",
+                    "file_size": 1024
+                }
+            });
+            if let Some(caption) = caption {
+                msg["caption"] = json!(caption);
+            }
+            if let Some(tid) = message_thread_id {
+                msg["message_thread_id"] = json!(tid);
+            }
+            if file_name.is_none() {
+                msg["document"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("file_name");
+            }
+            serde_json::from_value(msg).unwrap()
+        }
+
+        fn photo_message(chat_id: i64, user_id: i64) -> Message {
+            serde_json::from_value(json!({
+                "message_id": 9,
+                "date": 1_700_000_000,
+                "chat": {"id": chat_id, "type": "private"},
+                "from": {"id": user_id, "is_bot": false, "first_name": "Test"},
+                "photo": [{
+                    "file_id": "AgACAgQAAxkBAAI",
+                    "file_unique_id": "AQADphoto",
+                    "width": 100,
+                    "height": 100,
+                    "file_size": 50
+                }]
+            }))
+            .unwrap()
+        }
+
         #[tokio::test]
         async fn 非文字的_service_message_不進_inbox() {
             let adapter = TelegramAdapter::new("dummy:token", HashMap::new(), HashMap::new());
@@ -1641,6 +1728,7 @@ mod tests {
                 .try_recv()
                 .expect("應該收到一則訊息");
             assert_eq!(incoming.text, "hi");
+            assert!(incoming.attachment.is_none());
         }
 
         #[tokio::test]
@@ -1657,6 +1745,85 @@ mod tests {
                 .try_recv()
                 .expect("應該收到一則訊息");
             assert_eq!(incoming.text, "[FYR | 來自 小美]\n請幫我改設定");
+        }
+
+        #[tokio::test]
+        async fn 帶_document_無_text_的訊息會進_inbox() {
+            let allowed_users = HashMap::from([(111i64, vec![42i64])]);
+            let adapter = TelegramAdapter::new("dummy:token", allowed_users, HashMap::new());
+            adapter
+                .handle_message(document_message(111, 42, Some("report.pdf"), None, None))
+                .await;
+            let mut guard = adapter.inbox_rx.lock().await;
+            let incoming = guard
+                .as_mut()
+                .unwrap()
+                .try_recv()
+                .expect("document 訊息不應被早期丟棄");
+            assert_eq!(incoming.text, "");
+            let attachment = incoming.attachment.expect("應帶 PendingAttachment");
+            assert_eq!(attachment.file_name, "report.pdf");
+        }
+
+        #[tokio::test]
+        async fn document_無檔名時用_file_unique_id() {
+            let allowed_users = HashMap::from([(111i64, vec![42i64])]);
+            let adapter = TelegramAdapter::new("dummy:token", allowed_users, HashMap::new());
+            adapter
+                .handle_message(document_message(111, 42, None, Some("說明"), None))
+                .await;
+            let mut guard = adapter.inbox_rx.lock().await;
+            let incoming = guard.as_mut().unwrap().try_recv().unwrap();
+            assert_eq!(incoming.text, "說明");
+            assert_eq!(
+                incoming.attachment.unwrap().file_name,
+                "AgADunique123"
+            );
+        }
+
+        #[tokio::test]
+        async fn photo_訊息仍被丟棄() {
+            let allowed_users = HashMap::from([(111i64, vec![42i64])]);
+            let adapter = TelegramAdapter::new("dummy:token", allowed_users, HashMap::new());
+            adapter.handle_message(photo_message(111, 42)).await;
+            let mut guard = adapter.inbox_rx.lock().await;
+            assert!(guard.as_mut().unwrap().try_recv().is_err());
+        }
+
+        #[tokio::test]
+        async fn chat_不在白名單時_document_不進_inbox() {
+            let adapter = TelegramAdapter::new("dummy:token", HashMap::new(), HashMap::new());
+            adapter
+                .handle_message(document_message(111, 42, Some("a.pdf"), None, None))
+                .await;
+            let mut guard = adapter.inbox_rx.lock().await;
+            assert!(
+                guard.as_mut().unwrap().try_recv().is_err(),
+                "白名單外不得建構 IncomingMessage／PendingAttachment"
+            );
+        }
+
+        #[tokio::test]
+        async fn sender_不在白名單時_document_不進_inbox() {
+            let allowed_users = HashMap::from([(111i64, vec![42i64])]);
+            let adapter = TelegramAdapter::new("dummy:token", allowed_users, HashMap::new());
+            adapter
+                .handle_message(document_message(111, 99, Some("a.pdf"), None, None))
+                .await;
+            let mut guard = adapter.inbox_rx.lock().await;
+            assert!(guard.as_mut().unwrap().try_recv().is_err());
+        }
+
+        #[tokio::test]
+        async fn thread_不在允許清單時_document_不進_inbox() {
+            let allowed_users = HashMap::from([(111i64, vec![42i64])]);
+            let allowed_threads = HashMap::from([(111i64, vec![Some(7i32)])]);
+            let adapter = TelegramAdapter::new("dummy:token", allowed_users, allowed_threads);
+            adapter
+                .handle_message(document_message(111, 42, Some("a.pdf"), None, Some(99)))
+                .await;
+            let mut guard = adapter.inbox_rx.lock().await;
+            assert!(guard.as_mut().unwrap().try_recv().is_err());
         }
     }
 }

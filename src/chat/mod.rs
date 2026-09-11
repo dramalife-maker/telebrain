@@ -8,6 +8,9 @@
 pub mod rich_message;
 pub mod telegram;
 
+use std::path::Path;
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use futures::stream::BoxStream;
 
@@ -21,8 +24,29 @@ pub enum MessageFormat {
     RichMessage,
 }
 
+/// 把附件寫到指定路徑；平台細節留在 adapter 實作。
+#[async_trait]
+pub trait AttachmentDownloader: Send + Sync {
+    async fn download_to(&self, dest: &Path) -> anyhow::Result<()>;
+}
+
+/// 白名單通過後、尚未寫入磁碟的附件。
+#[derive(Clone)]
+pub struct PendingAttachment {
+    pub file_name: String,
+    pub downloader: Arc<dyn AttachmentDownloader>,
+}
+
+impl std::fmt::Debug for PendingAttachment {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PendingAttachment")
+            .field("file_name", &self.file_name)
+            .finish_non_exhaustive()
+    }
+}
+
 /// 使用者送進來的一則訊息。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct IncomingMessage {
     /// 對話所在的容器（Telegram 的 chat_id / Slack 的 channel）。
     pub conversation_id: String,
@@ -36,6 +60,8 @@ pub struct IncomingMessage {
     pub mentioned: bool,
     /// 對話容器是不是群組（相對私聊）。平台不支援判斷則固定 false。
     pub is_group: bool,
+    /// 待下載的 document；`None` 表示純文字訊息。
+    pub attachment: Option<PendingAttachment>,
 }
 
 /// 給使用者按的選項。權限確認就是靠這個。

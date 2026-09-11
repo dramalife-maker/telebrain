@@ -205,9 +205,46 @@ impl Brain {
         let slot = self
             .ensure_slot(chat_id, thread_id, None, None, false)
             .await?;
-        let text = format!("{}{}", tag(msg), msg.text);
+        let attachment_note = self.resolve_attachment_note(&slot, msg).await;
+        let text = format!("{}{}{}", tag(msg), attachment_note, msg.text);
         self.run_prompt(&slot, chat_id, thread_id, &text).await;
         Ok(())
+    }
+
+    /// 下載 `msg.attachment` 到 `<slot.cwd>/.brain/temp/`，回傳注入 prompt 的提示行。
+    async fn resolve_attachment_note(&self, slot: &SessionSlot, msg: &IncomingMessage) -> String {
+        let Some(attachment) = &msg.attachment else {
+            return String::new();
+        };
+        let safe_name = std::path::Path::new(&attachment.file_name)
+            .file_name()
+            .and_then(|s| s.to_str())
+            .filter(|s| !s.is_empty() && *s != "." && *s != "..")
+            .unwrap_or("attachment");
+        let dest_name = format!("{}_{}", msg.message_id, safe_name);
+        let temp_dir = std::path::Path::new(&slot.cwd).join(".brain").join("temp");
+        if let Err(err) = tokio::fs::create_dir_all(&temp_dir).await {
+            tracing::warn!(
+                chat_id = %msg.conversation_id,
+                thread_id = ?msg.thread_id,
+                error = %err,
+                "附件目錄建立失敗"
+            );
+            return "[附件下載失敗，agent 看不到這份檔案]\n".into();
+        }
+        let dest = temp_dir.join(&dest_name);
+        match attachment.downloader.download_to(&dest).await {
+            Ok(()) => format!("[使用者上傳了檔案：.brain\\temp\\{dest_name}]\n"),
+            Err(err) => {
+                tracing::warn!(
+                    chat_id = %msg.conversation_id,
+                    thread_id = ?msg.thread_id,
+                    error = %err,
+                    "附件下載失敗"
+                );
+                "[附件下載失敗，agent 看不到這份檔案]\n".into()
+            }
+        }
     }
 
     /// 對已登記的 thread slot 執行一輪 prompt(text)，流程比照 handle()。
@@ -630,7 +667,7 @@ impl Brain {
 
         let session = match backend
             .open_session(OpenSessionOptions {
-                cwd,
+                cwd: cwd.clone(),
                 mode: SessionMode::Auto,
                 on_event: self.event_handler_for(chat_id, thread_id),
                 on_permission,
@@ -665,7 +702,9 @@ impl Brain {
                 system_prompt.as_deref(),
             )
             .await;
-        self.registry.put(chat_id, thread_id, boxed(session)).await;
+        self.registry
+            .put(chat_id, thread_id, boxed(session), cwd)
+            .await;
         let slot = self.registry.get(chat_id, thread_id).await.unwrap();
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref())
             .await;
@@ -745,7 +784,7 @@ impl Brain {
 
         let session = match backend
             .open_session(OpenSessionOptions {
-                cwd,
+                cwd: cwd.clone(),
                 mode: SessionMode::Auto,
                 on_event: self.event_handler_for(chat_id, thread_id),
                 on_permission,
@@ -774,7 +813,9 @@ impl Brain {
                 system_prompt.as_deref(),
             )
             .await;
-        self.registry.put(chat_id, thread_id, boxed(session)).await;
+        self.registry
+            .put(chat_id, thread_id, boxed(session), cwd)
+            .await;
         let slot = self.registry.get(chat_id, thread_id).await.unwrap();
         self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref())
             .await;
@@ -933,7 +974,7 @@ impl Brain {
             None => {
                 let s = backend
                     .open_session(OpenSessionOptions {
-                        cwd,
+                        cwd: cwd.clone(),
                         mode: SessionMode::Auto,
                         on_event: self.event_handler_for(chat_id, thread_id),
                         on_permission,
@@ -962,7 +1003,7 @@ impl Brain {
                 system_prompt.as_deref(),
             )
             .await?;
-        let slot = self.registry.put(chat_id, thread_id, session).await;
+        let slot = self.registry.put(chat_id, thread_id, session, cwd).await;
         // 新建底層 session：先送專案／thread system prompt，再送一般對話 briefing，最後摘要。
         if is_new {
             self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref())
@@ -1537,6 +1578,7 @@ fn tag(msg: &IncomingMessage) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::chat::{AttachmentDownloader, PendingAttachment};
 
     #[test]
     fn action_for_kind_對應表() {
@@ -1724,6 +1766,7 @@ mod tests {
             reply_to_message_id: None,
             mentioned: false,
             is_group: false,
+            attachment: None,
         };
         assert_eq!(tag(&msg), "[chat_id=c1 thread=]\n");
     }
@@ -1926,6 +1969,7 @@ mod tests {
             reply_to_message_id: None,
             mentioned: false,
             is_group: false,
+            attachment: None,
         };
         assert_eq!(tag(&msg), "[chat_id=c1 thread=42]\n");
     }
@@ -2249,6 +2293,69 @@ mod tests {
             session_backend_builder: recording_session_backend_builder(backend.clone()),
         });
         (chat, brain, backend, store)
+    }
+
+    #[tokio::test]
+    async fn ensure_slot_cwd_綁定專案等於專案路徑_未綁定等於_workdir() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-ensure-slot-cwd-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let workdir = dir.join("empty").to_string_lossy().into_owned();
+        let project_path = dir.join("proj").to_string_lossy().into_owned();
+        std::fs::create_dir_all(&project_path).unwrap();
+
+        let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
+        let backend = Arc::new(RecordingBackend::new());
+        let chat = Arc::new(RecordingChat::new());
+        let mut catalog = HashMap::new();
+        catalog.insert("claude-code".into(), test_agent());
+        let brain = Brain::new(BrainOptions {
+            backend: backend.clone(),
+            chat: chat.clone(),
+            store: store.clone(),
+            config: BrainConfig {
+                agent: "claude-code".into(),
+                model: None,
+                effort: None,
+                briefing: None,
+                operator_salutation: None,
+                session_reset_after_hours: 6,
+            },
+            group_id: -100,
+            home_thread_id: None,
+            mcp: None,
+            workdir: workdir.clone(),
+            agent_catalog: catalog,
+            registry: Arc::new(SessionRegistry::new()),
+            agent_name: "claude-code".into(),
+            backends: HashMap::new(),
+            session_backend_builder: recording_session_backend_builder(backend.clone()),
+        });
+
+        brain
+            .open_thread_session("c1", "t-unbound", None, None)
+            .await
+            .unwrap();
+        let unbound = brain.registry().get("c1", Some("t-unbound")).await.unwrap();
+        assert_eq!(unbound.cwd, workdir);
+
+        let project_id: i64 = sqlx::query_scalar(
+            "INSERT INTO projects (name, path, writable, description) \
+             VALUES ('p', ?, 1, '') RETURNING id",
+        )
+        .bind(&project_path)
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        let project = store.get_project(project_id).await.unwrap().unwrap();
+        brain
+            .open_thread_session("c1", "t-bound", Some(project), None)
+            .await
+            .unwrap();
+        let bound = brain.registry().get("c1", Some("t-bound")).await.unwrap();
+        assert_eq!(bound.cwd, project_path);
     }
 
     #[tokio::test]
@@ -2870,6 +2977,7 @@ mod tests {
                 reply_to_message_id: None,
                 mentioned: false,
                 is_group: false,
+                attachment: None,
             })
             .await
             .unwrap();
@@ -2899,6 +3007,7 @@ mod tests {
                 reply_to_message_id: None,
                 mentioned: false,
                 is_group: false,
+                attachment: None,
             })
             .await
             .unwrap();
@@ -2997,6 +3106,7 @@ mod tests {
                 reply_to_message_id: None,
                 mentioned: false,
                 is_group: false,
+                attachment: None,
             })
             .await
             .unwrap();
@@ -3015,5 +3125,108 @@ mod tests {
             "狀態 edit 與最終 edit 須用同一 message id，得到 {ids:?}"
         );
         assert_eq!(backend.cancels.load(Ordering::SeqCst), 0);
+    }
+
+    struct OkAttachmentDownloader;
+
+    #[async_trait]
+    impl AttachmentDownloader for OkAttachmentDownloader {
+        async fn download_to(&self, dest: &std::path::Path) -> anyhow::Result<()> {
+            tokio::fs::write(dest, b"pdf-bytes").await?;
+            Ok(())
+        }
+    }
+
+    struct FailAttachmentDownloader;
+
+    #[async_trait]
+    impl AttachmentDownloader for FailAttachmentDownloader {
+        async fn download_to(&self, _dest: &std::path::Path) -> anyhow::Result<()> {
+            Err(anyhow::anyhow!("download failed"))
+        }
+    }
+
+    #[tokio::test]
+    async fn handle_附件下載成功時_prompt_含路徑提示且檔案落地() {
+        let (chat, brain, backend, _) = test_brain_full(6, -100, None).await;
+        brain.start().await.unwrap();
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "c1".into(),
+                message_id: "12345".into(),
+                sender_id: "u".into(),
+                text: "請讀這份".into(),
+                thread_id: None,
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: false,
+                attachment: Some(PendingAttachment {
+                    file_name: "report.pdf".into(),
+                    downloader: Arc::new(OkAttachmentDownloader),
+                }),
+            })
+            .await
+            .unwrap();
+
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let prompt = prompts
+            .iter()
+            .find(|p| p.contains("12345_report.pdf"))
+            .expect(&format!("expected path notice in prompts: {prompts:?}"));
+        assert!(
+            prompt.contains("[使用者上傳了檔案：.brain\\temp\\12345_report.pdf]\n"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("請讀這份"), "{prompt}");
+
+        let slot = brain.registry().get("c1", None).await.unwrap();
+        let path = std::path::Path::new(&slot.cwd)
+            .join(".brain")
+            .join("temp")
+            .join("12345_report.pdf");
+        assert!(path.is_file(), "expected file at {}", path.display());
+        assert!(!chat.edits.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn handle_附件下載失敗時_prompt_含失敗提示且仍跑完() {
+        let (chat, brain, backend, _) = test_brain_full(6, -100, None).await;
+        brain.start().await.unwrap();
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "c1".into(),
+                message_id: "99".into(),
+                sender_id: "u".into(),
+                text: "還是問一下".into(),
+                thread_id: None,
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: false,
+                attachment: Some(PendingAttachment {
+                    file_name: "x.pdf".into(),
+                    downloader: Arc::new(FailAttachmentDownloader),
+                }),
+            })
+            .await
+            .unwrap();
+
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let prompt = prompts
+            .iter()
+            .find(|p| p.contains("附件下載失敗"))
+            .expect(&format!("expected failure notice in prompts: {prompts:?}"));
+        assert!(
+            prompt.contains("[附件下載失敗，agent 看不到這份檔案]\n"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("還是問一下"), "{prompt}");
+        assert!(
+            !chat.edits.lock().unwrap().is_empty(),
+            "run_prompt 應仍送出/編輯佔位訊息"
+        );
+        assert!(
+            !prompts.iter().any(|p| p.contains(".brain\\temp\\")),
+            "失敗時不得注入成功路徑提示"
+        );
     }
 }
