@@ -557,6 +557,18 @@ impl Tools {
             return format!("錯誤：{cron:?} 已經過去了，排這個時間永遠不會觸發。");
         };
 
+        // 呼叫端漏帶 thread（None）時，該 chat 若當下只有唯一一筆 active session，以它補上；
+        // 呼叫端有明確傳值（例如使用者指定送到別的地方）就不動。
+        let message_thread_id = match req.message_thread_id.clone() {
+            Some(v) => Some(v),
+            None => self
+                .store
+                .sole_active_thread(chat_id)
+                .await
+                .ok()
+                .flatten()
+                .flatten(),
+        };
         let id = match self
             .store
             .add_schedule(
@@ -567,7 +579,7 @@ impl Tools {
                 req.is_recurring,
                 &first,
                 chat_id,
-                req.message_thread_id.as_deref(),
+                message_thread_id.as_deref(),
                 &req.sphere,
                 project_id,
                 agent_type.as_deref(),
@@ -810,13 +822,25 @@ impl Tools {
         let next_run = (chrono::Utc::now() + chrono::Duration::seconds(interval))
             .format(SQLITE_FORMAT)
             .to_string();
+        // 呼叫端漏帶 thread（None）時，該 chat 若當下只有唯一一筆 active session，以它補上；
+        // 呼叫端有明確傳值就不動。
+        let message_thread_id = match req.message_thread_id.clone() {
+            Some(v) => Some(v),
+            None => self
+                .store
+                .sole_active_thread(chat_id)
+                .await
+                .ok()
+                .flatten()
+                .flatten(),
+        };
         let id = match self
             .store
             .add_followup(
                 title,
                 prompt,
                 chat_id,
-                req.message_thread_id.as_deref(),
+                message_thread_id.as_deref(),
                 agent_type,
                 req.agent_model.as_deref(),
                 project_id,
@@ -2134,6 +2158,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn schedule_add_漏帶_thread_時用唯一_active_session_補上() {
+        let t = tools().await;
+        sqlx::query(
+            "INSERT INTO sessions (chat_id, thread_id, acp_session_id, agent) \
+             VALUES (?, ?, 'acp-1', 'claude-code')",
+        )
+        .bind("-100")
+        .bind("689")
+        .execute(t.store.pool())
+        .await
+        .unwrap();
+
+        let added = t
+            .schedule_add(Parameters(ScheduleAddRequest {
+                title: "提醒".into(),
+                kind: "static".into(),
+                prompt: "起床".into(),
+                cron: "0 9 * * *".into(),
+                is_recurring: true,
+                sphere: "personal".into(),
+                chat_id: "-100".into(),
+                project: None,
+                agent_type: None,
+                agent_model: None,
+                message_thread_id: None,
+            }))
+            .await;
+        assert!(added.contains("已建立排程 #1"), "{added}");
+        let row = t.store.get_schedule(1).await.unwrap().unwrap();
+        assert_eq!(row.message_thread_id.as_deref(), Some("689"));
+    }
+
+    #[tokio::test]
+    async fn schedule_add_明確傳_thread_時不被_session_覆蓋() {
+        let t = tools().await;
+        sqlx::query(
+            "INSERT INTO sessions (chat_id, thread_id, acp_session_id, agent) \
+             VALUES (?, ?, 'acp-1', 'claude-code')",
+        )
+        .bind("-100")
+        .bind("689")
+        .execute(t.store.pool())
+        .await
+        .unwrap();
+
+        let added = t
+            .schedule_add(Parameters(ScheduleAddRequest {
+                title: "提醒".into(),
+                kind: "static".into(),
+                prompt: "起床".into(),
+                cron: "0 9 * * *".into(),
+                is_recurring: true,
+                sphere: "personal".into(),
+                chat_id: "-100".into(),
+                project: None,
+                agent_type: None,
+                agent_model: None,
+                message_thread_id: Some("999".into()),
+            }))
+            .await;
+        assert!(added.contains("已建立排程 #1"), "{added}");
+        let row = t.store.get_schedule(1).await.unwrap().unwrap();
+        assert_eq!(row.message_thread_id.as_deref(), Some("999"));
+    }
+
+    #[tokio::test]
     async fn schedule_add_agent_需要合法_agent_type() {
         let t = tools().await;
         let bad = t
@@ -2528,6 +2618,68 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(due, 0, "cancel 後不得再 due");
+    }
+
+    #[tokio::test]
+    async fn followup_add_唯一_active_session_覆蓋呼叫端漏帶的_thread() {
+        let t = tools().await;
+        sqlx::query(
+            "INSERT INTO sessions (chat_id, thread_id, acp_session_id, agent) \
+             VALUES (?, ?, 'acp-1', 'claude-code')",
+        )
+        .bind("-100")
+        .bind("689")
+        .execute(t.store.pool())
+        .await
+        .unwrap();
+
+        let added = t
+            .followup_add(Parameters(FollowupAddRequest {
+                title: "查 job".into(),
+                prompt: "查 job-9".into(),
+                chat_id: "-100".into(),
+                agent_type: "claude-code".into(),
+                message_thread_id: None,
+                interval_seconds: None,
+                project: None,
+                agent_model: None,
+            }))
+            .await;
+        assert!(added.contains("已建立 followup #"), "{added}");
+        let row = t.store.get_followup(1).await.unwrap().unwrap();
+        assert_eq!(row.message_thread_id.as_deref(), Some("689"));
+    }
+
+    #[tokio::test]
+    async fn followup_add_同_chat_多_thread_並存時信任呼叫端傳入值() {
+        let t = tools().await;
+        for thread in ["689", "42"] {
+            sqlx::query(
+                "INSERT INTO sessions (chat_id, thread_id, acp_session_id, agent) \
+                 VALUES (?, ?, 'acp-1', 'claude-code')",
+            )
+            .bind("-100")
+            .bind(thread)
+            .execute(t.store.pool())
+            .await
+            .unwrap();
+        }
+
+        let added = t
+            .followup_add(Parameters(FollowupAddRequest {
+                title: "查 job".into(),
+                prompt: "查 job-9".into(),
+                chat_id: "-100".into(),
+                agent_type: "claude-code".into(),
+                message_thread_id: Some("42".into()),
+                interval_seconds: None,
+                project: None,
+                agent_model: None,
+            }))
+            .await;
+        assert!(added.contains("已建立 followup #"), "{added}");
+        let row = t.store.get_followup(1).await.unwrap().unwrap();
+        assert_eq!(row.message_thread_id.as_deref(), Some("42"));
     }
 
     #[tokio::test]

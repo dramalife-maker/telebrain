@@ -596,6 +596,20 @@ impl UserDataStore {
 
     // ---- followups ----
 
+    /// `sessions` 表裡該 chat_id 若剛好只有一筆 active session，回傳它的 thread_id；
+    /// 沒有或有多筆（同 chat 多 thread 並存）一律回傳 `None`。只用來補漏帶的參數，
+    /// 不應覆蓋呼叫端明確傳入的值。
+    pub async fn sole_active_thread(&self, chat_id: &str) -> sqlx::Result<Option<Option<String>>> {
+        let rows = sqlx::query("SELECT DISTINCT thread_id FROM sessions WHERE chat_id = ?")
+            .bind(chat_id)
+            .fetch_all(&self.pool)
+            .await?;
+        Ok(match rows.as_slice() {
+            [row] => Some(row.get("thread_id")),
+            _ => None,
+        })
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub async fn add_followup(
         &self,
