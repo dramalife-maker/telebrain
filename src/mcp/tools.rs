@@ -27,6 +27,42 @@ use super::relay::{ALLOWED_FORMATS, MAX_SEND_FILE_CAPTION_CHARS, ReplyRelay};
 
 pub const MCP_SERVER_NAME: &str = "telebrain";
 
+/// Telegram chat/thread id 長得像數字，agent 常把它們當 JSON number 傳而不加引號；
+/// 這裡兩型都收，一律正規化成 String。
+fn de_id_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum IdValue {
+        String(String),
+        Number(serde_json::Number),
+    }
+    Ok(match IdValue::deserialize(deserializer)? {
+        IdValue::String(s) => s,
+        IdValue::Number(n) => n.to_string(),
+    })
+}
+
+/// `de_id_string` 的 `Option<String>` 版本；欄位另需 `#[serde(default)]`。
+fn de_opt_id_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum IdValue {
+        String(String),
+        Number(serde_json::Number),
+    }
+    let opt: Option<IdValue> = Option::deserialize(deserializer)?;
+    Ok(opt.map(|v| match v {
+        IdValue::String(s) => s,
+        IdValue::Number(n) => n.to_string(),
+    }))
+}
+
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
@@ -93,11 +129,12 @@ const EXAMPLE_DATETIME: &str = "2026-08-25 14:30:00";
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SendMessageRequest {
     /// 目標 chat；原樣帶入使用者訊息前綴裡的 chat_id。
+    #[serde(deserialize_with = "de_id_string")]
     pub chat_id: String,
     /// 回覆內容。
     pub text: String,
     /// 目標 topic；一般對話省略或傳 null。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_id_string")]
     pub thread_id: Option<String>,
     /// 'plain'（預設）、'html' 或 'richMessage'。每輪都要重新指定。
     /// 需要粗斜體／標題／表格等格式時用 format=richMessage + Telegram Rich Markdown。
@@ -109,11 +146,12 @@ pub struct SendMessageRequest {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct SendFileRequest {
     /// 目標 chat；原樣帶入使用者訊息前綴裡的 chat_id。
+    #[serde(deserialize_with = "de_id_string")]
     pub chat_id: String,
     /// 本機檔案的絕對路徑；必須在已啟用專案目錄內。
     pub path: String,
     /// 目標 topic；一般對話省略或傳 null。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_id_string")]
     pub thread_id: Option<String>,
     /// 可選；Telegram document caption，超過 1024 字元會截斷。
     #[serde(default)]
@@ -154,6 +192,7 @@ pub struct ScheduleAddRequest {
     /// 'personal' 或 'work'。
     pub sphere: String,
     /// 排程觸發時要回報到哪個 chat；原樣帶入前綴裡的 chat_id，不要自己編。
+    #[serde(deserialize_with = "de_id_string")]
     pub chat_id: String,
     /// kind='agent' 時可選；static 時不可填。
     #[serde(default)]
@@ -165,7 +204,7 @@ pub struct ScheduleAddRequest {
     #[serde(default)]
     pub agent_model: Option<String>,
     /// 結果送到哪個 topic；預設原樣帶入前綴裡的 thread。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_id_string")]
     pub message_thread_id: Option<String>,
 }
 
@@ -181,11 +220,12 @@ pub struct FollowupAddRequest {
     /// 自足的查詢指引（須含外部 session／job id 等）；執行時會附上 followup id。
     pub prompt: String,
     /// 回報目標 chat；原樣帶入前綴裡的 chat_id。
+    #[serde(deserialize_with = "de_id_string")]
     pub chat_id: String,
     /// catalog 內的 agent 名稱。
     pub agent_type: String,
     /// 回報目標 topic；一般對話省略或傳 null。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_id_string")]
     pub message_thread_id: Option<String>,
     /// 再查間隔秒數；省略為 300，下限 60。
     #[serde(default)]
@@ -228,7 +268,7 @@ pub struct ScheduleEditRequest {
     /// 'personal' 或 'work'；省略代表不變。
     #[serde(default)]
     pub sphere: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_id_string")]
     pub chat_id: Option<String>,
     /// 傳空字串清掉目前綁定的專案；省略代表不變。static 時不可填非空值。
     #[serde(default)]
@@ -240,7 +280,7 @@ pub struct ScheduleEditRequest {
     #[serde(default)]
     pub agent_model: Option<String>,
     /// 傳空字串清掉（改送主對話）；省略代表不變。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_id_string")]
     pub message_thread_id: Option<String>,
 }
 
@@ -261,18 +301,20 @@ pub struct MemoryAddRequest {
     /// 要長期記住的偏好、約束或約定（不是聊天逐則紀錄）。
     pub content: String,
     /// 呼叫當下的 chat_id；原樣帶入使用者訊息前綴裡的 chat_id。一律寫入該 scope，不能寫全域。
+    #[serde(deserialize_with = "de_id_string")]
     pub chat_id: String,
     /// 呼叫當下的 topic；一般對話省略或傳 null。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_id_string")]
     pub thread_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MemoryListRequest {
     /// 呼叫當下的 chat_id；原樣帶入使用者訊息前綴裡的 chat_id。
+    #[serde(deserialize_with = "de_id_string")]
     pub chat_id: String,
     /// 呼叫當下的 topic；一般對話省略或傳 null。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_id_string")]
     pub thread_id: Option<String>,
 }
 
@@ -280,9 +322,10 @@ pub struct MemoryListRequest {
 pub struct MemoryRemoveRequest {
     pub memory_id: i64,
     /// 呼叫當下的 chat_id；只能刪與此 scope 完全相符的列。
+    #[serde(deserialize_with = "de_id_string")]
     pub chat_id: String,
     /// 呼叫當下的 topic；一般對話省略或傳 null。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_id_string")]
     pub thread_id: Option<String>,
 }
 
@@ -292,9 +335,10 @@ pub struct MemoryUpdateRequest {
     /// 覆寫後的內容；不改 scope。
     pub content: String,
     /// 呼叫當下的 chat_id；只能改與此 scope 完全相符的列。
+    #[serde(deserialize_with = "de_id_string")]
     pub chat_id: String,
     /// 呼叫當下的 topic；一般對話省略或傳 null。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_id_string")]
     pub thread_id: Option<String>,
 }
 
@@ -339,7 +383,7 @@ pub struct InboxScheduleSetRequest {
 pub struct InboxSummaryGetRequest {
     pub chat_id: i64,
     /// DM／forum General 傳 `null` 或省略；forum topic 傳該 thread 的 id 字串。
-    #[serde(default)]
+    #[serde(default, deserialize_with = "de_opt_id_string")]
     pub thread_id: Option<String>,
     /// `{YYYYMMDD}-{HHmm}-{HHmm}`，與 digest 產出的 period_id 一致。
     pub period_id: String,
@@ -1490,6 +1534,34 @@ fn followup_line(row: &FollowupRow, truncate: bool) -> String {
 mod tests {
     use super::*;
     use crate::db::store::Store;
+
+    #[test]
+    fn 數字型_chat_id_與_thread_id_可正常反序列化() {
+        let req: SendMessageRequest = serde_json::from_value(serde_json::json!({
+            "chat_id": -1002809753968i64,
+            "thread_id": 20,
+            "text": "done"
+        }))
+        .unwrap();
+        assert_eq!(req.chat_id, "-1002809753968");
+        assert_eq!(req.thread_id.as_deref(), Some("20"));
+
+        let req: SendMessageRequest = serde_json::from_value(serde_json::json!({
+            "chat_id": "-1002809753968",
+            "thread_id": "20",
+            "text": "done"
+        }))
+        .unwrap();
+        assert_eq!(req.chat_id, "-1002809753968");
+        assert_eq!(req.thread_id.as_deref(), Some("20"));
+
+        let req: SendMessageRequest = serde_json::from_value(serde_json::json!({
+            "chat_id": -100,
+            "text": "done"
+        }))
+        .unwrap();
+        assert_eq!(req.thread_id, None);
+    }
 
     async fn tools() -> Tools {
         let dir =
