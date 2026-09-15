@@ -467,6 +467,8 @@ pub struct TelegramAdapter {
     allowed_users_by_chat: HashMap<i64, HashSet<i64>>,
     allowed_thread_ids_by_chat: HashMap<i64, HashSet<Option<i32>>>,
     bot_username: Mutex<Option<String>>,
+    /// `start()` 快取；MTProto 私聊 fallback 用（Bot API `conversation_id` 是對方，不是 bot）。
+    bot_user_id: std::sync::Mutex<Option<i64>>,
     inbox_tx: mpsc::UnboundedSender<IncomingMessage>,
     inbox_rx: Mutex<Option<mpsc::UnboundedReceiver<IncomingMessage>>>,
     pending: Mutex<HashMap<String, PendingAsk>>,
@@ -492,11 +494,17 @@ impl TelegramAdapter {
                 .map(|(k, v)| (k, v.into_iter().collect()))
                 .collect(),
             bot_username: Mutex::new(None),
+            bot_user_id: std::sync::Mutex::new(None),
             inbox_tx,
             inbox_rx: Mutex::new(Some(inbox_rx)),
             pending: Mutex::new(HashMap::new()),
             inbox_handler: OnceLock::new(),
         })
+    }
+
+    /// `start()` 快取的 bot user id；MTProto 私聊 fallback 用。啟動前呼叫回 `None`。
+    pub fn bot_user_id(&self) -> Option<i64> {
+        *self.bot_user_id.lock().unwrap()
     }
 
     /// 只能設定一次（開機時）；重複呼叫忽略後來的。
@@ -699,6 +707,7 @@ impl ChatAdapter for TelegramAdapter {
             .await
             .map_err(|e| ChatError::Other(e.into()))?;
         *self.bot_username.lock().await = Some(me.username().to_string());
+        *self.bot_user_id.lock().unwrap() = Some(me.id.0 as i64);
         tracing::info!(
             chats = ?self.allowed_users_by_chat.keys().collect::<Vec<_>>(),
             "Telegram 開始輪詢"

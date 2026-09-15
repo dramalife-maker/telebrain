@@ -63,22 +63,81 @@ code:
 
 ---
 ### Requirement: Attachment Notice in Agent Prompt
-The bot SHALL prepend a one-line notice to the agent prompt text identifying the uploaded file by its path relative to the session working directory when the download succeeds, and SHALL prepend a failure notice instead when the download fails, without aborting the prompt turn.
+
+The bot SHALL prepend a one-line notice to the agent prompt text identifying the uploaded file by its path relative to the session working directory when the download succeeds (including a successful user-client fallback after file-too-big), and SHALL prepend a failure notice instead when the download fails, without aborting the prompt turn.
 
 #### Scenario: Successful download notice
+
 - **WHEN** a document is successfully downloaded to `.brain\temp\12345_report.pdf` relative to the session working directory
 - **THEN** the agent prompt text SHALL begin with the line `[使用者上傳了檔案：.brain\temp\12345_report.pdf]`, followed by any caption text from the same message
 
 #### Scenario: Failed download notice
-- **WHEN** the download of an accepted document fails
+
+- **WHEN** the download of an accepted document fails (Bot API failure that is not file-too-big, or file-too-big with fallback unavailable or also failed)
 - **THEN** the agent prompt text SHALL begin with the line `[附件下載失敗，agent 看不到這份檔案]` and the bot SHALL still send the prompt to the agent session for this turn
 
+
 <!-- @trace
-source: telegram-document-upload
-updated: 2026-09-11
+source: mtproto-document-fallback
+updated: 2026-09-15
 code:
-  - src/chat/mod.rs
-  - src/chat/telegram.rs
-  - src/sessions.rs
   - src/brain.rs
+  - src/main.rs
+  - src/telegram_user/mod.rs
+  - src/chat/telegram.rs
+  - src/telegram_user/receive.rs
+-->
+
+---
+### Requirement: Oversized Bot API downloads fall back to the user-client document fetch
+
+When Bot API download of an accepted document fails because the file is too big, and a live user-client receive `Client` is published, the system SHALL fetch that same message via MTProto and write the document to the destination path already chosen for `telegram-document-upload`. For a group or supergroup message the fetch peer SHALL be `PeerId::from_bot_api_dialog_id(chat_id)`. For a private chat the fetch peer SHALL be `PeerId::from_bot_api_dialog_id(bot_user_id)`, not the Bot API `conversation_id`. The system SHALL NOT open a second grammers session file for this fetch. Bot API failures other than file-too-big SHALL NOT trigger this fallback. When no live `Client` is published, or the MTProto fetch fails, the system SHALL treat the download as failed under Attachment Notice in Agent Prompt.
+
+#### Scenario: Group topic oversized file is saved via user client
+
+- **WHEN** an allow-listed sender uploads a document in a group topic
+- **AND** Bot API `getFile` fails with file-too-big
+- **AND** a live user-client receive `Client` is published
+- **THEN** telebrain writes the file to the session cwd `.brain/temp/<message_id>_<file_name>` path
+- **AND** the agent prompt receives the successful-upload notice
+
+#### Scenario: Private topic oversized file uses the bot peer
+
+- **WHEN** an allow-listed sender uploads a document in a private-chat topic
+- **AND** Bot API `getFile` fails with file-too-big
+- **AND** a live user-client receive `Client` is published
+- **THEN** the MTProto fetch uses the bot user peer, not the Bot API user `conversation_id`
+- **AND** a successful fetch produces the same on-disk path and success notice as a Bot API download
+
+#### Scenario: File-too-big without live user client stays failed
+
+- **WHEN** Bot API `getFile` fails with file-too-big
+- **AND** no live user-client receive `Client` is published
+- **THEN** the agent prompt receives the existing failure notice
+- **AND** the prompt turn still runs
+
+#### Scenario: Non-size Bot API errors do not fall back
+
+- **WHEN** Bot API download fails for a reason other than file-too-big
+- **THEN** the system does not perform an MTProto document fetch
+- **AND** the agent prompt receives the existing failure notice
+
+##### Example: fallback trigger
+
+| Bot API error | live Client | MTProto fetch |
+| --- | --- | --- |
+| `file is too big` | yes | yes |
+| `file is too big` | no | no |
+| other download error | yes | no |
+| success | yes | no |
+
+<!-- @trace
+source: mtproto-document-fallback
+updated: 2026-09-15
+code:
+  - src/brain.rs
+  - src/main.rs
+  - src/telegram_user/mod.rs
+  - src/chat/telegram.rs
+  - src/telegram_user/receive.rs
 -->

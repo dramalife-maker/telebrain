@@ -35,6 +35,25 @@ struct ResolvedReply {
     files: Vec<RelayedFile>,
 }
 
+/// Bot API 因檔案過大失敗時的 user-client (MTProto) fallback。實作方不認識
+/// Brain；`chat_id`／`message_id` 為 Bot API 數值形式，`is_group` 決定 fallback
+/// 抓檔用的 peer（群組用 `chat_id` 本身，私聊改用 bot 帳號）。
+#[async_trait]
+pub trait OversizedDocumentFetch: Send + Sync {
+    async fn fetch_to(
+        &self,
+        chat_id: i64,
+        is_group: bool,
+        message_id: i32,
+        dest: &std::path::Path,
+    ) -> anyhow::Result<()>;
+}
+
+/// Bot API `getFile`／`download_file` 因檔案過大失敗時的錯誤訊息特徵（不分大小寫）。
+fn is_file_too_big_error(err: &anyhow::Error) -> bool {
+    err.to_string().to_lowercase().contains("file is too big")
+}
+
 const NO_REPLY_FALLBACK: &str = "（沒有回應）";
 
 /// 關閉前摘要指示；模型應只回純文字、不呼叫工具。
@@ -89,6 +108,8 @@ pub struct Brain {
     agent_name: String,
     backends: HashMap<String, Arc<dyn AgentBackend>>,
     session_backend_builder: SessionBackendBuilder,
+    /// Bot API 檔案過大時的 user-client fallback；`None` 時過大直接視為失敗。
+    fetch: Option<Arc<dyn OversizedDocumentFetch>>,
 }
 
 pub struct BrainOptions {
@@ -105,6 +126,7 @@ pub struct BrainOptions {
     pub agent_name: String,
     pub backends: HashMap<String, Arc<dyn AgentBackend>>,
     pub session_backend_builder: SessionBackendBuilder,
+    pub fetch: Option<Arc<dyn OversizedDocumentFetch>>,
 }
 
 impl Brain {
@@ -144,6 +166,7 @@ impl Brain {
             agent_name: opts.agent_name,
             backends,
             session_backend_builder: opts.session_backend_builder,
+            fetch: opts.fetch,
         }
     }
 
@@ -233,7 +256,33 @@ impl Brain {
             return "[附件下載失敗，agent 看不到這份檔案]\n".into();
         }
         let dest = temp_dir.join(&dest_name);
-        match attachment.downloader.download_to(&dest).await {
+        let download_result = match attachment.downloader.download_to(&dest).await {
+            Ok(()) => Ok(()),
+            Err(err) if is_file_too_big_error(&err) => match &self.fetch {
+                Some(fetch) => {
+                    let chat_id: i64 = msg.conversation_id.parse().unwrap_or_default();
+                    let message_id: i32 = msg.message_id.parse().unwrap_or_default();
+                    match fetch
+                        .fetch_to(chat_id, msg.is_group, message_id, &dest)
+                        .await
+                    {
+                        Ok(()) => Ok(()),
+                        Err(fetch_err) => {
+                            tracing::warn!(
+                                chat_id = %msg.conversation_id,
+                                thread_id = ?msg.thread_id,
+                                error = %fetch_err,
+                                "MTProto fallback 下載失敗"
+                            );
+                            Err(err)
+                        }
+                    }
+                }
+                None => Err(err),
+            },
+            Err(err) => Err(err),
+        };
+        match download_result {
             Ok(()) => {
                 let absolute_path = dest.to_string_lossy().into_owned();
                 if let Err(err) = self
@@ -483,7 +532,9 @@ impl Brain {
                 let _guard = slot.lock.lock().await;
             }
         }
-        self.summarize_before_close(chat_id, thread_id).await;
+        if self.is_main_chat(chat_id, thread_id) {
+            self.summarize_before_close(chat_id, thread_id).await;
+        }
         self.close_slot(chat_id, thread_id).await;
         match self.ensure_slot(chat_id, thread_id, None, None, true).await {
             Ok(_) => "大腦 session 已重載。".to_string(),
@@ -655,6 +706,7 @@ impl Brain {
                 let _guard = slot.lock.lock().await;
             }
         }
+        self.summarize_before_close(chat_id, thread_id).await;
         self.close_slot(chat_id, thread_id).await;
 
         let recorded = self
@@ -741,8 +793,8 @@ impl Brain {
                 .await;
             self.inject_memories(&slot.session, chat_id, thread_id)
                 .await;
-            self.inject_summary(&slot.session, recorded.as_ref()).await;
         }
+        self.inject_summary(&slot.session, recorded.as_ref()).await;
         tracing::info!(agent = %resolved_name, chat_id, ?thread_id, "切換 agent");
         format!("已切換到 agent {resolved_name} 並重建 session。")
     }
@@ -932,8 +984,10 @@ impl Brain {
                 return Ok(existing);
             }
             if !force_new {
-                // TTL 到期：關閉前先摘要（/reset 已在 reload_session 摘要過）。
-                self.summarize_before_close(chat_id, thread_id).await;
+                // TTL 到期：關閉前先摘要（僅主對話；/reset 已在 reload_session 摘要過）。
+                if self.is_main_chat(chat_id, thread_id) {
+                    self.summarize_before_close(chat_id, thread_id).await;
+                }
             }
             self.close_slot(chat_id, thread_id).await;
         }
@@ -1047,11 +1101,9 @@ impl Brain {
         Ok(slot)
     }
 
-    /// 一般對話關閉前：向活著的 session 索取可覆寫摘要；失敗不擋關閉。
+    /// 關閉前向活著的 session 索取可覆寫摘要；失敗不擋關閉。
+    /// 呼叫端決定是否執行（主對話 TTL／`/reset` 自行閘門；`/agent` 不限主對話）。
     async fn summarize_before_close(&self, chat_id: &str, thread_id: Option<&str>) {
-        if !self.is_main_chat(chat_id, thread_id) {
-            return;
-        }
         let Some(slot) = self.registry.get(chat_id, thread_id).await else {
             return;
         };
@@ -2322,6 +2374,46 @@ mod tests {
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
             session_backend_builder: recording_session_backend_builder(backend.clone()),
+            fetch: None,
+        });
+        (chat, brain, backend, store)
+    }
+
+    /// `test_brain_full` 的變體：注入 `OversizedDocumentFetch` mock，供過大附件 fallback 測試用。
+    async fn test_brain_with_fetch(
+        fetch: Arc<dyn OversizedDocumentFetch>,
+    ) -> (Arc<RecordingChat>, Brain, Arc<RecordingBackend>, Arc<Store>) {
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-brain-fetch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
+        let backend = Arc::new(RecordingBackend::new());
+        let chat = Arc::new(RecordingChat::new());
+        let mut catalog = HashMap::new();
+        catalog.insert("claude-code".into(), test_agent());
+        let brain = Brain::new(BrainOptions {
+            backend: backend.clone(),
+            chat: chat.clone(),
+            store: store.clone(),
+            config: BrainConfig {
+                agent: "claude-code".into(),
+                model: None,
+                effort: None,
+                briefing: None,
+                operator_salutation: None,
+                session_reset_after_hours: 6,
+                doc_download_retention_hours: 168,
+            },
+            group_id: -100,
+            home_thread_id: None,
+            mcp: None,
+            workdir: dir.join("empty").to_string_lossy().into(),
+            agent_catalog: catalog,
+            registry: Arc::new(SessionRegistry::new()),
+            agent_name: "claude-code".into(),
+            backends: HashMap::new(),
+            session_backend_builder: recording_session_backend_builder(backend.clone()),
+            fetch: Some(fetch),
         });
         (chat, brain, backend, store)
     }
@@ -2364,6 +2456,7 @@ mod tests {
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
             session_backend_builder: recording_session_backend_builder(backend.clone()),
+            fetch: None,
         });
 
         brain
@@ -2707,6 +2800,232 @@ mod tests {
         assert_eq!(record.summary.as_deref(), Some("should-stay"));
     }
 
+    async fn insert_enabled_agent(store: &Store, name: &str) {
+        sqlx::query(
+            "INSERT INTO agents (name, profile, command, args_json, model, effort, good_at, enabled) \
+             VALUES (?, 'claude-code', 'fake', '[]', NULL, NULL, 'test', 1)",
+        )
+        .bind(name)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn topic_switch_agent_先摘要再注入且無_briefing_記憶() {
+        let (brain, backend, store) = test_brain(6).await;
+        insert_enabled_agent(&store, "cursor").await;
+        brain
+            .open_thread_session("c1", "t1", None, None)
+            .await
+            .unwrap();
+        backend.prompts.lock().unwrap().clear();
+        let msg = brain.switch_agent("c1", Some("t1"), "cursor").await;
+        assert!(
+            msg.contains("已切換到 agent cursor"),
+            "success reply: {msg}"
+        );
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let summary_pos = prompts
+            .iter()
+            .position(|p| p.contains("[telebrain-session-summary]"));
+        let inject_pos = prompts
+            .iter()
+            .position(|p| p.contains(SUMMARY_INJECT_PREFIX));
+        assert!(
+            summary_pos.is_some(),
+            "topic /agent must summarize before close: {prompts:?}"
+        );
+        assert!(
+            inject_pos.is_some(),
+            "topic /agent must inject summary: {prompts:?}"
+        );
+        assert!(
+            summary_pos.unwrap() < inject_pos.unwrap(),
+            "summarize before inject: {prompts:?}"
+        );
+        assert!(
+            prompts
+                .iter()
+                .all(|p| !p.contains("你是 telebrain 的協調者")),
+            "topic must not get briefing: {prompts:?}"
+        );
+        assert!(
+            prompts
+                .iter()
+                .all(|p| !p.contains("以下是使用者的長期記憶")),
+            "topic must not get memory inject: {prompts:?}"
+        );
+        let record = store.get_session("c1", Some("t1")).await.unwrap().unwrap();
+        assert_eq!(record.summary.as_deref(), Some("延續：改 auth"));
+        assert_eq!(record.agent, "cursor");
+    }
+
+    #[tokio::test]
+    async fn main_switch_agent_摘要在_close_前_注入在_briefing_記憶之後() {
+        let (brain, backend, store) = test_brain(6).await;
+        insert_enabled_agent(&store, "cursor").await;
+        let ud = crate::db::userdata::UserDataStore::new(store.pool().clone());
+        ud.add_memory("回覆要短", None, None).await.unwrap();
+        store
+            .upsert_session("c1", None, "old", "claude-code", None, None)
+            .await
+            .unwrap();
+        store
+            .set_session_summary("c1", None, Some("切換前舊摘要"))
+            .await
+            .unwrap();
+        brain.set_system_prompt("c1", None, "").await;
+        backend.prompts.lock().unwrap().clear();
+        let msg = brain.switch_agent("c1", None, "cursor").await;
+        assert!(msg.contains("已切換到 agent cursor"), "{msg}");
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let summary_turn = prompts
+            .iter()
+            .position(|p| p.contains("[telebrain-session-summary]"));
+        let briefing_pos = prompts
+            .iter()
+            .position(|p| p.contains("你是 telebrain 的協調者"));
+        let mem_pos = prompts
+            .iter()
+            .position(|p| p.contains("長期記憶") && p.contains("回覆要短"));
+        let inject_pos = prompts
+            .iter()
+            .position(|p| p.contains(SUMMARY_INJECT_PREFIX) && p.contains("延續：改 auth"));
+        assert!(
+            summary_turn.is_some()
+                && briefing_pos.is_some()
+                && mem_pos.is_some()
+                && inject_pos.is_some(),
+            "{prompts:?}"
+        );
+        assert!(
+            summary_turn.unwrap() < briefing_pos.unwrap(),
+            "summary turn before rebuild briefing: {prompts:?}"
+        );
+        assert!(briefing_pos.unwrap() < mem_pos.unwrap());
+        assert!(mem_pos.unwrap() < inject_pos.unwrap());
+        let record = store.get_session("c1", None).await.unwrap().unwrap();
+        assert_eq!(
+            record.summary.as_deref(),
+            Some("延續：改 auth"),
+            "injected/stored summary is the newly written one"
+        );
+    }
+
+    #[tokio::test]
+    async fn switch_agent_摘要失敗仍切換且保留舊_summary() {
+        let (brain, backend, store) = test_brain(6).await;
+        insert_enabled_agent(&store, "cursor").await;
+        brain.set_system_prompt("c1", None, "").await;
+        store
+            .set_session_summary("c1", None, Some("old-summary"))
+            .await
+            .unwrap();
+        backend.fail_summary.store(true, Ordering::SeqCst);
+        *backend.summary_reply.lock().unwrap() = None;
+        backend.prompts.lock().unwrap().clear();
+        let msg = brain.switch_agent("c1", None, "cursor").await;
+        assert!(msg.contains("已切換到 agent cursor"), "{msg}");
+        let record = store.get_session("c1", None).await.unwrap().unwrap();
+        assert_eq!(record.summary.as_deref(), Some("old-summary"));
+    }
+
+    #[tokio::test]
+    async fn switch_agent_非法名稱不摘要且不關_session() {
+        let (brain, backend, _store) = test_brain(6).await;
+        brain.set_system_prompt("c1", None, "").await;
+        let before_id = brain
+            .registry()
+            .get("c1", None)
+            .await
+            .unwrap()
+            .session
+            .session_id()
+            .to_string();
+        backend.prompts.lock().unwrap().clear();
+        let msg = brain.switch_agent("c1", None, "not-a-real-agent").await;
+        assert!(
+            msg.contains("找不到 agent"),
+            "reject unknown agent: {msg}"
+        );
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts
+                .iter()
+                .all(|p| !p.contains("[telebrain-session-summary]")),
+            "invalid /agent must not summarize: {prompts:?}"
+        );
+        let after_id = brain
+            .registry()
+            .get("c1", None)
+            .await
+            .unwrap()
+            .session
+            .session_id()
+            .to_string();
+        assert_eq!(before_id, after_id, "live session must stay open");
+    }
+
+    #[tokio::test]
+    async fn switch_agent_無活_slot_不摘要但注入既有_summary() {
+        let (brain, backend, store) = test_brain(6).await;
+        insert_enabled_agent(&store, "cursor").await;
+        store
+            .upsert_session("c1", None, "old", "claude-code", None, None)
+            .await
+            .unwrap();
+        store
+            .set_session_summary("c1", None, Some("既有摘要"))
+            .await
+            .unwrap();
+        brain.registry().remove("c1", None).await;
+        backend.prompts.lock().unwrap().clear();
+        let msg = brain.switch_agent("c1", None, "cursor").await;
+        assert!(msg.contains("已切換到 agent cursor"), "{msg}");
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts
+                .iter()
+                .all(|p| !p.contains("[telebrain-session-summary]")),
+            "no live slot → no summary turn: {prompts:?}"
+        );
+        assert!(
+            prompts
+                .iter()
+                .any(|p| p.contains(SUMMARY_INJECT_PREFIX) && p.contains("既有摘要")),
+            "stored summary still injected: {prompts:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn topic_ttl_仍不摘要() {
+        let (brain, backend, store) = test_brain(0).await;
+        brain
+            .open_thread_session("c1", "t1", None, None)
+            .await
+            .unwrap();
+        store
+            .set_session_summary("c1", Some("t1"), Some("should-stay"))
+            .await
+            .unwrap();
+        backend.prompts.lock().unwrap().clear();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        brain
+            .ensure_slot("c1", Some("t1"), None, None, false)
+            .await
+            .unwrap();
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts
+                .iter()
+                .all(|p| !p.contains("[telebrain-session-summary]")),
+            "topic TTL must not summarize: {prompts:?}"
+        );
+        let record = store.get_session("c1", Some("t1")).await.unwrap().unwrap();
+        assert_eq!(record.summary.as_deref(), Some("should-stay"));
+    }
+
     #[tokio::test]
     async fn home_thread_記憶通知只打_home() {
         let (brain, backend, _) = test_brain_with_home(6, -100, Some(42)).await;
@@ -2991,6 +3310,7 @@ mod tests {
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
             session_backend_builder: recording_session_backend_builder(backend.clone()),
+            fetch: None,
         });
         (chat, brain, backend, store)
     }
@@ -3102,6 +3422,7 @@ mod tests {
             agent_name: "claude-code".into(),
             backends: HashMap::new(),
             session_backend_builder: recording_session_backend_builder(backend.clone()),
+            fetch: None,
         });
         brain.start().await.unwrap();
         brain.set_system_prompt("c1", None, "").await;
@@ -3178,6 +3499,187 @@ mod tests {
         async fn download_to(&self, _dest: &std::path::Path) -> anyhow::Result<()> {
             Err(anyhow::anyhow!("download failed"))
         }
+    }
+
+    /// Bot API 因檔案過大失敗（`is_file_too_big_error` 應命中）。
+    struct OversizedAttachmentDownloader;
+
+    #[async_trait]
+    impl AttachmentDownloader for OversizedAttachmentDownloader {
+        async fn download_to(&self, _dest: &std::path::Path) -> anyhow::Result<()> {
+            Err(anyhow::anyhow!("Bad Request: file is too big"))
+        }
+    }
+
+    /// `OversizedDocumentFetch` mock：記錄呼叫次數，成功時真的寫檔驗證 dest 落地。
+    struct MockFetch {
+        calls: Arc<AtomicUsize>,
+        succeed: bool,
+    }
+
+    #[async_trait]
+    impl OversizedDocumentFetch for MockFetch {
+        async fn fetch_to(
+            &self,
+            _chat_id: i64,
+            _is_group: bool,
+            _message_id: i32,
+            dest: &std::path::Path,
+        ) -> anyhow::Result<()> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if self.succeed {
+                tokio::fs::write(dest, b"mtproto-bytes").await?;
+                Ok(())
+            } else {
+                Err(anyhow::anyhow!("mtproto fetch failed"))
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn handle_附件過大且fetch成功時走成功提示並呼叫fetch一次() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fetch = Arc::new(MockFetch {
+            calls: calls.clone(),
+            succeed: true,
+        });
+        let (_chat, brain, backend, _store) = test_brain_with_fetch(fetch).await;
+        brain.start().await.unwrap();
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "100".into(),
+                message_id: "777".into(),
+                sender_id: "u".into(),
+                text: "大檔".into(),
+                thread_id: None,
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: true,
+                attachment: Some(PendingAttachment {
+                    file_name: "big.zip".into(),
+                    source_id: "fid-big".into(),
+                    downloader: Arc::new(OversizedAttachmentDownloader),
+                }),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let prompt = prompts
+            .iter()
+            .find(|p| p.contains("777_big.zip"))
+            .expect(&format!("expected success notice: {prompts:?}"));
+        assert!(
+            prompt.contains("[使用者上傳了檔案：.brain\\temp\\777_big.zip]\n"),
+            "{prompt}"
+        );
+        assert!(!prompt.contains("附件下載失敗"));
+    }
+
+    #[tokio::test]
+    async fn handle_附件過大且無fetch時走失敗提示但該輪仍送出() {
+        let (chat, brain, backend, _store) = test_brain_full(6, -100, None).await;
+        brain.start().await.unwrap();
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "c1".into(),
+                message_id: "42".into(),
+                sender_id: "u".into(),
+                text: "沒有 fetch".into(),
+                thread_id: None,
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: false,
+                attachment: Some(PendingAttachment {
+                    file_name: "big.zip".into(),
+                    source_id: "fid-big".into(),
+                    downloader: Arc::new(OversizedAttachmentDownloader),
+                }),
+            })
+            .await
+            .unwrap();
+
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let prompt = prompts
+            .iter()
+            .find(|p| p.contains("附件下載失敗"))
+            .expect(&format!("expected failure notice: {prompts:?}"));
+        assert!(prompt.contains("[附件下載失敗，agent 看不到這份檔案]\n"));
+        assert!(
+            !chat.edits.lock().unwrap().is_empty(),
+            "run_prompt 應仍送出/編輯佔位訊息"
+        );
+    }
+
+    #[tokio::test]
+    async fn handle_附件過大且fetch也失敗時走失敗提示() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fetch = Arc::new(MockFetch {
+            calls: calls.clone(),
+            succeed: false,
+        });
+        let (_chat, brain, backend, _store) = test_brain_with_fetch(fetch).await;
+        brain.start().await.unwrap();
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "c1".into(),
+                message_id: "43".into(),
+                sender_id: "u".into(),
+                text: "fetch 也失敗".into(),
+                thread_id: None,
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: false,
+                attachment: Some(PendingAttachment {
+                    file_name: "big.zip".into(),
+                    source_id: "fid-big".into(),
+                    downloader: Arc::new(OversizedAttachmentDownloader),
+                }),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        let prompts = backend.prompts.lock().unwrap().clone();
+        let prompt = prompts
+            .iter()
+            .find(|p| p.contains("附件下載失敗"))
+            .expect(&format!("expected failure notice: {prompts:?}"));
+        assert!(prompt.contains("[附件下載失敗，agent 看不到這份檔案]\n"));
+    }
+
+    #[tokio::test]
+    async fn handle_附件下載非過大錯誤時不呼叫fetch() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let fetch = Arc::new(MockFetch {
+            calls: calls.clone(),
+            succeed: true,
+        });
+        let (_chat, brain, backend, _store) = test_brain_with_fetch(fetch).await;
+        brain.start().await.unwrap();
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "c1".into(),
+                message_id: "44".into(),
+                sender_id: "u".into(),
+                text: "普通錯誤".into(),
+                thread_id: None,
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: false,
+                attachment: Some(PendingAttachment {
+                    file_name: "x.pdf".into(),
+                    source_id: "fid".into(),
+                    downloader: Arc::new(FailAttachmentDownloader),
+                }),
+            })
+            .await
+            .unwrap();
+
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "非過大錯誤不該呼叫 fetch");
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(prompts.iter().any(|p| p.contains("附件下載失敗")));
     }
 
     #[tokio::test]

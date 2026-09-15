@@ -333,7 +333,8 @@ Bot API 不支援對私聊 `closeForumTopic`）。
 
 改完 `/project writable` 之後權限本身已即時生效；若當下 chat/thread 的對話還記著舊的
 唯讀／拒絕脈絡，打 `/reset` 強制重載**目前 chat/thread 對應的 session**（含新
-briefing），不必重啟程序。
+briefing），不必重啟程序。成功的 `/agent` 會先向舊 session 要延續摘要再重建（主對話與
+topic 皆然）；摘要失敗仍切換。`/project switch`、以及 topic 的 TTL／`/reset` 不會走這套摘要。
 
 ### 或者叫大腦提議
 

@@ -11,7 +11,8 @@ use grammers_client::client::UpdatesConfiguration;
 use grammers_client::media::Media;
 use grammers_client::update::Update;
 use grammers_client::{Client, InvocationError, SenderPool};
-use grammers_session::types::PeerKind;
+use grammers_session::Session;
+use grammers_session::types::{PeerId, PeerKind};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
@@ -298,6 +299,27 @@ fn media_meta(media: Option<&Media>) -> (Option<String>, Option<String>) {
     }
 }
 
+/// Bot API `chat_id`／`is_group` 對應大檔 MTProto fallback 要抓的 peer。
+///
+/// 群組／超群對 bot 與 user client 是同一個 dialog id，直接轉換；私聊的 Bot API
+/// `chat_id`（=對方 user id）不是 user client 看到的對話 peer，改用 `bot_user_id`
+/// （操作者的 user client 看到的對話對象是 bot 帳號本身）。無 `bot_user_id` 時回 `None`。
+pub fn oversized_fetch_peer_id(chat_id: i64, is_group: bool, bot_user_id: Option<i64>) -> Option<PeerId> {
+    if is_group {
+        PeerId::from_bot_api_dialog_id(chat_id)
+    } else {
+        PeerId::from_bot_api_dialog_id(bot_user_id?)
+    }
+}
+
+/// 收訊迴圈公開給大檔 MTProto fallback 的活連線；`session` 供 peer_ref 查快取。
+/// 同一 session 檔不得另開第二個 `Client`——這顆是收訊迴圈既有連線的 clone。
+#[derive(Clone)]
+pub struct LiveMtprotoClient {
+    pub client: Client,
+    pub session: Arc<FileBackedSession>,
+}
+
 /// 收訊／設定頁共用的連線快照。
 #[derive(Clone, Default)]
 pub struct ReceiveHub {
@@ -310,6 +332,7 @@ struct ReceiveHubInner {
     receive_active: bool,
     last_update_at: Option<DateTime<Utc>>,
     stall_reconnect_count: u64,
+    client: Option<LiveMtprotoClient>,
 }
 
 impl ReceiveHub {
@@ -367,6 +390,16 @@ impl ReceiveHub {
         self.inner.lock().unwrap().stall_reconnect_count
     }
 
+    /// 收訊迴圈 connect 成功後發布；迴圈結束或 source drop 時傳 `None` 收回。
+    pub fn set_client(&self, client: Option<LiveMtprotoClient>) {
+        self.inner.lock().unwrap().client = client;
+    }
+
+    /// 大檔 fallback 用；無收訊中的 Client 時回 `None`。
+    pub fn live_client(&self) -> Option<LiveMtprotoClient> {
+        self.inner.lock().unwrap().client.clone()
+    }
+
     pub fn health_json(&self) -> Value {
         let guard = self.inner.lock().unwrap();
         json!({
@@ -389,6 +422,56 @@ impl ReceiveHub {
     }
 }
 
+/// 讀目前 bot user id；私聊 fallback 抓 peer 用，啟動前或尚未取得時回 `None`。
+pub type BotUserIdProvider = Arc<dyn Fn() -> Option<i64> + Send + Sync>;
+
+/// `Brain::OversizedDocumentFetch` 的 user-client 實作：用 [`ReceiveHub`] 發布的
+/// 活 `Client` 抓 Bot API 因過大失敗的同一則 document。
+pub struct MtprotoDocumentFetch {
+    hub: ReceiveHub,
+    bot_user_id: BotUserIdProvider,
+}
+
+impl MtprotoDocumentFetch {
+    pub fn new(hub: ReceiveHub, bot_user_id: BotUserIdProvider) -> Self {
+        Self { hub, bot_user_id }
+    }
+}
+
+#[async_trait]
+impl crate::brain::OversizedDocumentFetch for MtprotoDocumentFetch {
+    async fn fetch_to(
+        &self,
+        chat_id: i64,
+        is_group: bool,
+        message_id: i32,
+        dest: &Path,
+    ) -> anyhow::Result<()> {
+        let live = self
+            .hub
+            .live_client()
+            .ok_or_else(|| anyhow::anyhow!("收訊未就緒：無可用的 user-client Client"))?;
+        let peer_id = oversized_fetch_peer_id(chat_id, is_group, (self.bot_user_id)())
+            .ok_or_else(|| anyhow::anyhow!("chat_id {chat_id} 無法對應到 MTProto peer"))?;
+        let peer_ref = match live.session.peer_ref(peer_id).await {
+            Ok(Some(peer_ref)) => peer_ref,
+            _ => peer_id.to_ambient_ref(),
+        };
+        let media = live
+            .client
+            .get_messages_by_id(peer_ref, &[message_id])
+            .await?
+            .into_iter()
+            .next()
+            .flatten()
+            .and_then(|m| m.media())
+            .filter(|m| matches!(m, Media::Document(_)))
+            .ok_or_else(|| anyhow::anyhow!("訊息 {message_id} 不存在或不是 document"))?;
+        live.client.download_media(&media, dest).await?;
+        Ok(())
+    }
+}
+
 /// 可注入的更新來源（正式 grammers／測試腳本）。
 #[async_trait]
 pub trait UpdateSource: Send {
@@ -402,6 +485,10 @@ pub trait UpdateSource: Send {
         &mut self,
         idle: Duration,
     ) -> Result<Option<NextOutcome>, ReceiveError>;
+    /// 已連線的 `Client`／session；供大檔 fallback 發布到 [`ReceiveHub`]。測試來源預設無。
+    fn live_client(&self) -> Option<LiveMtprotoClient> {
+        None
+    }
 }
 
 /// 應用層 observed-message 有界佇列容量（pump → consumer 背壓點）。
@@ -633,6 +720,7 @@ where
 /// 正式環境：開啟 session 並消費 updates。
 pub struct GrammersUpdateSource {
     client: Client,
+    session: Arc<FileBackedSession>,
     updates: grammers_client::client::UpdateStream,
     _pool_handle: grammers_mtsender::SenderPoolFatHandle,
     _runner: JoinHandle<()>,
@@ -671,6 +759,7 @@ impl GrammersUpdateSource {
             .map_err(|e| ReceiveError::Message(e.to_string()))?;
         Ok(Self {
             client,
+            session,
             updates,
             _pool_handle: handle,
             _runner: runner,
@@ -743,6 +832,13 @@ impl UpdateSource for GrammersUpdateSource {
         })
     }
 
+    fn live_client(&self) -> Option<LiveMtprotoClient> {
+        Some(LiveMtprotoClient {
+            client: self.client.clone(),
+            session: Arc::clone(&self.session),
+        })
+    }
+
     async fn next_message(
         &mut self,
         idle: Duration,
@@ -801,6 +897,7 @@ pub async fn run_receive_outer_loop<S, Conn, Fut>(
         }
         match connect().await {
             Ok(source) => {
+                hub.set_client(source.live_client());
                 let load = {
                     let c = Arc::clone(&load_config);
                     move || c()
@@ -825,6 +922,7 @@ pub async fn run_receive_outer_loop<S, Conn, Fut>(
                     persist,
                 )
                 .await;
+                hub.set_client(None);
                 match end {
                     ReceiveLoopEnd::Stall => {
                         hub.note_stall_reconnect();
@@ -918,6 +1016,17 @@ mod tests {
         dir
     }
 
+    /// 不連真網路：`SenderPool::new`／`Client::new` 只組結構，未 spawn runner 就不會發任何請求。
+    fn dummy_live_client() -> LiveMtprotoClient {
+        let dir = temp_data_dir();
+        let session_path = dir.join("session.bin");
+        write_session_file_for_tests(&session_path);
+        let session = Arc::new(FileBackedSession::open(&session_path).unwrap());
+        let pool = SenderPool::new(Arc::clone(&session), 1);
+        let client = Client::new(pool.handle.clone());
+        LiveMtprotoClient { client, session }
+    }
+
     fn active_config(dm: Vec<i64>, group: Vec<i64>) -> InboxConfig {
         InboxConfig {
             user_client_configured: true,
@@ -957,6 +1066,36 @@ mod tests {
             mentions_operator: false,
             replies_to_operator: false,
         }
+    }
+
+    #[test]
+    fn oversized_fetch_peer_id_群組用_chat_id_本身() {
+        let peer = oversized_fetch_peer_id(-100, true, Some(999)).unwrap();
+        assert_eq!(peer, PeerId::from_bot_api_dialog_id(-100).unwrap());
+    }
+
+    #[test]
+    fn oversized_fetch_peer_id_私聊用_bot_user_id_而非_chat_id() {
+        let peer = oversized_fetch_peer_id(555, false, Some(42)).unwrap();
+        assert_eq!(peer, PeerId::from_bot_api_dialog_id(42).unwrap());
+        assert_ne!(peer, PeerId::from_bot_api_dialog_id(555).unwrap());
+    }
+
+    #[test]
+    fn oversized_fetch_peer_id_私聊無_bot_user_id_時回_none() {
+        assert!(oversized_fetch_peer_id(555, false, None).is_none());
+    }
+
+    #[test]
+    fn receive_hub_set_client後fetch看得到_clear後看不到() {
+        let hub = ReceiveHub::new();
+        assert!(hub.live_client().is_none(), "初始無 Client");
+
+        hub.set_client(Some(dummy_live_client()));
+        assert!(hub.live_client().is_some(), "set 後應看得到 Client");
+
+        hub.set_client(None);
+        assert!(hub.live_client().is_none(), "clear 後不應再看到 Client");
     }
 
     #[test]

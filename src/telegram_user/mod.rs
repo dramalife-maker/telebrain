@@ -12,8 +12,9 @@ pub use auth::{
 };
 pub use grammers_login::{ERR_INVALID_CODE, ERR_SIGN_UP_REQUIRED, GrammersLoginBackend};
 pub use receive::{
-    DialogSnapshot, ObservedMessage, OperatorIdentity, ReceiveHub, ReceiveLoopFlags,
-    should_start_receive, spawn_receive_if_ready, try_append_observed,
+    BotUserIdProvider, DialogSnapshot, LiveMtprotoClient, MtprotoDocumentFetch, ObservedMessage,
+    OperatorIdentity, ReceiveHub, ReceiveLoopFlags, should_start_receive, spawn_receive_if_ready,
+    try_append_observed,
 };
 pub use supervision::{
     DEFAULT_FAILURE_BUDGET, SessionSupervisor, SupervisionEvent, disable_inbox_for_relogin,
