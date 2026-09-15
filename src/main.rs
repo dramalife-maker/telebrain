@@ -302,6 +302,115 @@ async fn probe_normal_start(
     Ok(())
 }
 
+/// Shutdown／Apply 收工前等待 in-flight session task 的上限。
+const SESSION_TASK_DRAIN_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// 一般訊息（非 admin slash 指令）的 mention 閘門、`route_in_thread`、`brain.handle`
+/// 與錯誤回覆；簽名不依賴 `&App`，可供 `JoinSet::spawn` 使用。
+/// `chat` 在正式路徑為 `TelegramAdapter`，測試注入 `dyn ChatAdapter` mock。
+async fn handle_routed_message(
+    brain: Arc<Brain>,
+    chat: Arc<dyn ChatAdapter>,
+    config: Config,
+    msg: IncomingMessage,
+) {
+    if let Err(err) = handle_routed_message_inner(&brain, chat.as_ref(), &config, &msg).await {
+        tracing::error!(chat_id = %msg.conversation_id, ?err, "處理訊息失敗");
+        let _ = chat
+            .send(
+                &msg.conversation_id,
+                &format!("處理這則訊息時出錯：{err:?}"),
+                msg.thread_id.as_deref(),
+                None,
+                MessageFormat::Plain,
+            )
+            .await;
+    }
+}
+
+async fn handle_routed_message_inner(
+    brain: &Brain,
+    chat: &dyn ChatAdapter,
+    config: &Config,
+    msg: &IncomingMessage,
+) -> anyhow::Result<()> {
+    let chat_id: i64 = msg.conversation_id.parse().unwrap_or_default();
+    if msg.is_group && !msg.mentioned && config.chat.require_mention_for(chat_id) {
+        tracing::debug!(chat_id = %msg.conversation_id, "靜默丟棄未 @ 機器人的群組訊息");
+        return Ok(());
+    }
+
+    if msg.thread_id.is_some() && route_in_thread(brain, chat, msg).await? {
+        return Ok(());
+    }
+
+    brain.handle(msg).await
+}
+
+/// 任務 topic 裡的訊息：餵給既有 session，不建 run。
+async fn route_in_thread(
+    brain: &Brain,
+    chat: &dyn ChatAdapter,
+    msg: &IncomingMessage,
+) -> anyhow::Result<bool> {
+    let thread_id = msg
+        .thread_id
+        .as_deref()
+        .expect("route_in_thread 只在 thread_id 存在時呼叫");
+    if !brain
+        .knows_session(&msg.conversation_id, Some(thread_id))
+        .await
+    {
+        return Ok(false);
+    }
+    if brain
+        .is_busy(&msg.conversation_id, Some(thread_id))
+        .await
+    {
+        chat.send(
+            &msg.conversation_id,
+            "還在跑，等它回報完再說。",
+            Some(thread_id),
+            None,
+            MessageFormat::Plain,
+        )
+        .await?;
+        return Ok(true);
+    }
+    brain.handle(msg).await?;
+    Ok(true)
+}
+
+/// 在 `timeout` 內反覆 `join_next` 直到 JoinSet 清空；逾時則記錄並返回，不 abort 剩餘 task。
+async fn drain_session_tasks(session_tasks: &mut tokio::task::JoinSet<()>, timeout: Duration) {
+    let pending = session_tasks.len();
+    if pending == 0 {
+        return;
+    }
+    tracing::info!(pending, "等待 session task 完成…");
+    match tokio::time::timeout(timeout, async {
+        while let Some(res) = session_tasks.join_next().await {
+            if let Err(err) = res {
+                tracing::error!(?err, "session task 異常結束（panic）");
+            }
+        }
+    })
+    .await
+    {
+        Ok(()) => {}
+        Err(_) => {
+            let remaining = session_tasks.len();
+            tracing::warn!(
+                remaining,
+                timeout_secs = timeout.as_secs(),
+                "session task 未在逾時內完成，收工繼續進行"
+            );
+            // JoinSet::Drop 會 abort；detach 後剩餘 task 隨 runtime 收工結束。
+            session_tasks.detach_all();
+        }
+    }
+}
+
 impl App {
     async fn build(config: Config, db_path: &std::path::Path) -> anyhow::Result<Self> {
         let store = Arc::new(Store::connect(db_path).await?);
@@ -451,6 +560,17 @@ impl App {
         );
         let mcp_router = telebrain::mcp::server::build_router(tools, relay, &config.mcp.token);
 
+        let oversized_fetch: Arc<dyn telebrain::brain::OversizedDocumentFetch> = {
+            let bot_user_id_provider: telebrain::telegram_user::BotUserIdProvider = {
+                let chat = chat.clone();
+                Arc::new(move || chat.bot_user_id())
+            };
+            Arc::new(telebrain::telegram_user::MtprotoDocumentFetch::new(
+                (*receive_hub).clone(),
+                bot_user_id_provider,
+            ))
+        };
+
         let brain = Arc::new(Brain::new(BrainOptions {
             backend: brain_backend,
             chat: chat.clone(),
@@ -465,6 +585,7 @@ impl App {
             agent_name: brain_agent,
             backends: backends.clone(),
             session_backend_builder: telebrain::brain::default_acp_session_backend_builder(),
+            fetch: Some(oversized_fetch),
         }));
 
         Ok(Self {
@@ -709,6 +830,7 @@ impl App {
             .await?;
 
         let mut stream = self.chat.listen();
+        let mut session_tasks: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
         use futures::StreamExt;
         // shutdown_signal 由呼叫端 pin 好傳進來，這裡每輪 select! 用
         // `as_mut()` 借用——不能重新建立 future：贏家分支執行完那一刻，其餘
@@ -727,23 +849,38 @@ impl App {
                 }
                 maybe_msg = stream.next() => {
                     let Some(msg) = maybe_msg else { break };
-                    if let Err(err) = self.route(&msg).await {
-                        tracing::error!(chat_id = %msg.conversation_id, ?err, "處理訊息失敗");
-                        let _ = self
-                            .chat
-                            .send(
-                                &msg.conversation_id,
-                                &format!("處理這則訊息時出錯：{err:?}"),
-                                msg.thread_id.as_deref(),
-                                None,
-                                MessageFormat::Plain,
-                            )
-                            .await;
+                    if commands::looks_like_command(&msg.text) {
+                        if let Err(err) = self.route(&msg).await {
+                            tracing::error!(chat_id = %msg.conversation_id, ?err, "處理指令失敗");
+                            let _ = self
+                                .chat
+                                .send(
+                                    &msg.conversation_id,
+                                    &format!("處理這則訊息時出錯：{err:?}"),
+                                    msg.thread_id.as_deref(),
+                                    None,
+                                    MessageFormat::Plain,
+                                )
+                                .await;
+                        }
+                    } else {
+                        let brain = self.brain.clone();
+                        let chat: Arc<dyn ChatAdapter> = self.chat.clone();
+                        let config = self.config.clone();
+                        session_tasks.spawn(async move {
+                            handle_routed_message(brain, chat, config, msg).await;
+                        });
+                    }
+                }
+                Some(res) = session_tasks.join_next() => {
+                    if let Err(err) = res {
+                        tracing::error!(?err, "session task 異常結束（panic）");
                     }
                 }
                 req = apply_rx.recv() => {
                     let Some(req) = req else { continue };
                     tracing::info!("收到套用並重啟請求，收工後以新設定重建");
+                    drain_session_tasks(&mut session_tasks, SESSION_TASK_DRAIN_TIMEOUT).await;
                     dispatcher.abort();
                     scheduler_handle.abort();
                     inbox_handle.abort();
@@ -766,6 +903,7 @@ impl App {
             }
         }
 
+        drain_session_tasks(&mut session_tasks, SESSION_TASK_DRAIN_TIMEOUT).await;
         dispatcher.abort();
         scheduler_handle.abort();
         inbox_handle.abort();
@@ -778,40 +916,31 @@ impl App {
         Ok(RunEnd::Shutdown)
     }
 
+    /// Admin-only slash 指令；一般訊息由主迴圈 spawn `handle_routed_message`。
     async fn route(&self, msg: &IncomingMessage) -> anyhow::Result<()> {
-        if commands::looks_like_command(&msg.text) {
-            if msg.sender_id != self.config.chat.admin_id.to_string() {
-                tracing::warn!(
-                    sender = %msg.sender_id, admin = self.config.chat.admin_id,
-                    "丟棄指令：僅 admin 可下 slash 指令"
-                );
-                return Ok(());
-            }
-            tracing::info!(text = %msg.text, "指令");
-            let reply = self.dispatch_command(msg).await;
-            self.chat
-                .send(
-                    &msg.conversation_id,
-                    &reply,
-                    msg.thread_id.as_deref(),
-                    None,
-                    MessageFormat::Plain,
-                )
-                .await?;
+        debug_assert!(
+            commands::looks_like_command(&msg.text),
+            "route() 只處理 slash 指令"
+        );
+        if msg.sender_id != self.config.chat.admin_id.to_string() {
+            tracing::warn!(
+                sender = %msg.sender_id, admin = self.config.chat.admin_id,
+                "丟棄指令：僅 admin 可下 slash 指令"
+            );
             return Ok(());
         }
-
-        let chat_id: i64 = msg.conversation_id.parse().unwrap_or_default();
-        if msg.is_group && !msg.mentioned && self.config.chat.require_mention_for(chat_id) {
-            tracing::debug!(chat_id = %msg.conversation_id, "靜默丟棄未 @ 機器人的群組訊息");
-            return Ok(());
-        }
-
-        if msg.thread_id.is_some() && self.route_in_thread(msg).await? {
-            return Ok(());
-        }
-
-        self.brain.handle(msg).await
+        tracing::info!(text = %msg.text, "指令");
+        let reply = self.dispatch_command(msg).await;
+        self.chat
+            .send(
+                &msg.conversation_id,
+                &reply,
+                msg.thread_id.as_deref(),
+                None,
+                MessageFormat::Plain,
+            )
+            .await?;
+        Ok(())
     }
 
     async fn dispatch_command(&self, msg: &IncomingMessage) -> String {
@@ -1025,39 +1154,6 @@ impl App {
         format!(
             "已在目前聊天開了新 topic（thread={thread_id}，agent={agent_shown}）。後續請在那個 topic 裡繼續說。"
         )
-    }
-
-    /// 任務 topic 裡的訊息：餵給既有 session，不建 run。
-    async fn route_in_thread(&self, msg: &IncomingMessage) -> anyhow::Result<bool> {
-        let thread_id = msg
-            .thread_id
-            .as_deref()
-            .expect("route_in_thread 只在 thread_id 存在時呼叫");
-        if !self
-            .brain
-            .knows_session(&msg.conversation_id, Some(thread_id))
-            .await
-        {
-            return Ok(false);
-        }
-        if self
-            .brain
-            .is_busy(&msg.conversation_id, Some(thread_id))
-            .await
-        {
-            self.chat
-                .send(
-                    &msg.conversation_id,
-                    "還在跑，等它回報完再說。",
-                    Some(thread_id),
-                    None,
-                    MessageFormat::Plain,
-                )
-                .await?;
-            return Ok(true);
-        }
-        self.brain.handle(msg).await?;
-        Ok(true)
     }
 
     async fn shutdown(&self) {
@@ -1627,7 +1723,7 @@ mod tests {
         let text = hello(&config);
         assert_eq!(
             text,
-            format!("Hi, I'm back。我目前使用：{}", config.brain.agent)
+            format!("👋 Hi, I'm back。我目前使用：{}", config.brain.agent)
         );
         assert!(!text.contains("Hi, ，"));
     }
@@ -1640,7 +1736,7 @@ mod tests {
         let text = hello(&config);
         assert!(text.contains("阿明"), "應含稱呼：{text}");
         assert!(
-            text.starts_with("Hi, 阿明，I'm back。"),
+            text.starts_with("👋 Hi, 阿明，I'm back。"),
             "應為有稱呼句式：{text}"
         );
         assert!(
@@ -1795,5 +1891,379 @@ mod tests {
             src.contains(&format!("{}.exit(0)", "app_handle")),
             "tray 結束仍應 exit(0)"
         );
+    }
+
+    use std::sync::Mutex;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::time::Instant;
+
+    use async_trait::async_trait;
+    use futures::stream::BoxStream;
+    use telebrain::agents::base::{
+        AgentError, AgentResult, AgentSession, Finished, OpenSessionOptions,
+    };
+    use telebrain::brain::BrainOptions;
+    use telebrain::chat::{ChatError, Choice};
+    use telebrain::config::{AgentConfig, AgentProfileName, BrainConfig};
+    use telebrain::sessions::SessionRegistry;
+
+    struct TestChat {
+        /// (conversation_id, thread_id, text)
+        sent: Mutex<Vec<(String, Option<String>, String)>>,
+    }
+
+    impl TestChat {
+        fn new() -> Self {
+            Self {
+                sent: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl ChatAdapter for TestChat {
+        fn max_message_length(&self) -> usize {
+            4096
+        }
+        async fn start(&self) -> Result<(), ChatError> {
+            Ok(())
+        }
+        async fn stop(&self) -> Result<(), ChatError> {
+            Ok(())
+        }
+        async fn preflight(&self, _: &str) -> Result<(), ChatError> {
+            Ok(())
+        }
+        fn listen(&self) -> BoxStream<'static, IncomingMessage> {
+            Box::pin(futures::stream::empty())
+        }
+        async fn send(
+            &self,
+            conversation_id: &str,
+            text: &str,
+            thread_id: Option<&str>,
+            _: Option<&str>,
+            _: MessageFormat,
+        ) -> Result<String, ChatError> {
+            self.sent.lock().unwrap().push((
+                conversation_id.to_string(),
+                thread_id.map(str::to_string),
+                text.to_string(),
+            ));
+            Ok("ph-1".into())
+        }
+        async fn edit(
+            &self,
+            _: &str,
+            _: &str,
+            _: &str,
+            _: MessageFormat,
+        ) -> Result<(), ChatError> {
+            Ok(())
+        }
+        async fn delete_message(&self, _: &str, _: &str) -> Result<(), ChatError> {
+            Ok(())
+        }
+        async fn send_file(
+            &self,
+            _: &str,
+            _: &str,
+            _: Option<&str>,
+            _: Option<&str>,
+        ) -> Result<String, ChatError> {
+            Ok("2".into())
+        }
+        async fn open_thread(&self, _: &str, _: &str) -> Result<String, ChatError> {
+            Ok("t1".into())
+        }
+        async fn close_thread(&self, _: &str, _: &str) -> Result<(), ChatError> {
+            Ok(())
+        }
+        async fn ask(
+            &self,
+            _: &str,
+            _: &str,
+            _: &[Choice],
+            _: Option<&str>,
+            _: f64,
+        ) -> Result<Option<String>, ChatError> {
+            Ok(None)
+        }
+    }
+
+    struct TestSession {
+        id: String,
+        prompts: Arc<Mutex<Vec<String>>>,
+        delay_on_slow: bool,
+    }
+
+    #[async_trait]
+    impl AgentSession for TestSession {
+        fn session_id(&self) -> &str {
+            &self.id
+        }
+        async fn prompt(&self, text: &str) -> AgentResult<Finished> {
+            if self.delay_on_slow && text.contains("SLOW") {
+                tokio::time::sleep(Duration::from_millis(300)).await;
+            }
+            self.prompts.lock().unwrap().push(text.to_string());
+            Ok(Finished {
+                stop_reason: "end_turn".into(),
+                total_tokens: None,
+            })
+        }
+        async fn cancel(&self) -> AgentResult<()> {
+            Ok(())
+        }
+        async fn close(&self) -> AgentResult<()> {
+            Ok(())
+        }
+    }
+
+    struct TestBackend {
+        n: AtomicUsize,
+        prompts: Arc<Mutex<Vec<String>>>,
+        fail_open: AtomicBool,
+        delay_on_slow: bool,
+    }
+
+    impl TestBackend {
+        fn new() -> Self {
+            Self {
+                n: AtomicUsize::new(0),
+                prompts: Arc::new(Mutex::new(Vec::new())),
+                fail_open: AtomicBool::new(false),
+                delay_on_slow: false,
+            }
+        }
+    }
+
+    #[async_trait]
+    impl AgentBackend for TestBackend {
+        async fn open_session(
+            &self,
+            _opts: OpenSessionOptions,
+        ) -> AgentResult<Box<dyn AgentSession>> {
+            if self.fail_open.load(Ordering::SeqCst) {
+                return Err(AgentError::Other(anyhow::anyhow!("open boom")));
+            }
+            let n = self.n.fetch_add(1, Ordering::SeqCst) + 1;
+            Ok(Box::new(TestSession {
+                id: format!("sess-{n}"),
+                prompts: self.prompts.clone(),
+                delay_on_slow: self.delay_on_slow,
+            }))
+        }
+        async fn resume_session(
+            &self,
+            session_id: &str,
+            _opts: OpenSessionOptions,
+        ) -> AgentResult<Box<dyn AgentSession>> {
+            Ok(Box::new(TestSession {
+                id: session_id.to_string(),
+                prompts: self.prompts.clone(),
+                delay_on_slow: self.delay_on_slow,
+            }))
+        }
+        async fn aclose(&self) {}
+    }
+
+    fn test_agent_cfg() -> AgentConfig {
+        AgentConfig {
+            command: "fake".into(),
+            args: Some(vec![]),
+            model: None,
+            effort: None,
+            good_at: "test".into(),
+            enabled: true,
+            profile: AgentProfileName::ClaudeCode,
+        }
+    }
+
+    async fn test_brain_and_chat(
+        backend: Arc<TestBackend>,
+        chat: Arc<TestChat>,
+    ) -> (Arc<Brain>, Config) {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-concurrent-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
+        let mut catalog = HashMap::new();
+        catalog.insert("claude-code".into(), test_agent_cfg());
+        let backend_for_builder = backend.clone();
+        let brain = Arc::new(Brain::new(BrainOptions {
+            backend: backend.clone(),
+            chat: chat.clone(),
+            store,
+            config: BrainConfig {
+                agent: "claude-code".into(),
+                model: None,
+                effort: None,
+                briefing: None,
+                operator_salutation: None,
+                session_reset_after_hours: 6,
+                doc_download_retention_hours: 168,
+            },
+            group_id: -100,
+            home_thread_id: None,
+            mcp: None,
+            workdir: dir.join("empty").to_string_lossy().into(),
+            agent_catalog: catalog,
+            registry: Arc::new(SessionRegistry::new()),
+            agent_name: "claude-code".into(),
+            backends: HashMap::new(),
+            session_backend_builder: Arc::new(move |_cfg: &AgentConfig| {
+                Ok(backend_for_builder.clone() as Arc<dyn AgentBackend>)
+            }),
+            fetch: None,
+        }));
+        (brain, Config::first_run_template())
+    }
+
+    fn sample_msg(chat_id: &str, text: &str, thread_id: Option<&str>) -> IncomingMessage {
+        IncomingMessage {
+            conversation_id: chat_id.into(),
+            message_id: "1".into(),
+            sender_id: "1".into(),
+            text: text.into(),
+            thread_id: thread_id.map(str::to_string),
+            reply_to_message_id: None,
+            mentioned: false,
+            is_group: false,
+            attachment: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn handle_routed_message_ok_calls_brain_handle() {
+        let backend = Arc::new(TestBackend::new());
+        let chat = Arc::new(TestChat::new());
+        let (brain, config) = test_brain_and_chat(backend.clone(), chat.clone()).await;
+        let msg = sample_msg("42", "hello concurrent", None);
+        handle_routed_message(brain, chat.clone(), config, msg).await;
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts.iter().any(|p| p.contains("hello concurrent")),
+            "brain.handle 應把訊息餵進 session：{prompts:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn handle_routed_message_error_replies_to_chat_and_thread() {
+        let backend = Arc::new(TestBackend::new());
+        backend.fail_open.store(true, Ordering::SeqCst);
+        let chat = Arc::new(TestChat::new());
+        let (brain, config) = test_brain_and_chat(backend, chat.clone()).await;
+        let msg = sample_msg("99", "will fail", Some("topic-7"));
+        handle_routed_message(brain, chat.clone(), config, msg).await;
+        let sent = chat.sent.lock().unwrap().clone();
+        assert!(
+            sent.iter().any(|(cid, tid, text)| {
+                cid == "99"
+                    && tid.as_deref() == Some("topic-7")
+                    && text.contains("處理這則訊息時出錯")
+            }),
+            "錯誤應回覆到正確 chat/thread：{sent:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn handle_routed_message_parallel_slow_does_not_block_fast() {
+        let backend = Arc::new(TestBackend {
+            n: AtomicUsize::new(0),
+            prompts: Arc::new(Mutex::new(Vec::new())),
+            fail_open: AtomicBool::new(false),
+            delay_on_slow: true,
+        });
+        let chat = Arc::new(TestChat::new());
+        let (brain, config) = test_brain_and_chat(backend.clone(), chat.clone()).await;
+
+        let start = Instant::now();
+        let slow = {
+            let brain = brain.clone();
+            let chat: Arc<dyn ChatAdapter> = chat.clone();
+            let config = config.clone();
+            tokio::spawn(async move {
+                handle_routed_message(brain, chat, config, sample_msg("1", "SLOW", None)).await;
+            })
+        };
+        let fast = {
+            let brain = brain.clone();
+            let chat: Arc<dyn ChatAdapter> = chat.clone();
+            let config = config.clone();
+            tokio::spawn(async move {
+                handle_routed_message(brain, chat, config, sample_msg("2", "FAST", None)).await;
+            })
+        };
+        fast.await.unwrap();
+        let fast_elapsed = start.elapsed();
+        assert!(
+            fast_elapsed < Duration::from_millis(200),
+            "FAST 不應被 SLOW 的 300ms delay 擋住，實際 {fast_elapsed:?}"
+        );
+        slow.await.unwrap();
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(prompts.iter().any(|p| p.contains("FAST")));
+        assert!(prompts.iter().any(|p| p.contains("SLOW")));
+    }
+
+    #[tokio::test]
+    async fn join_set_panic_returns_err_without_dropping_other_tasks() {
+        let mut set = tokio::task::JoinSet::new();
+        set.spawn(async {
+            panic!("intentional session task panic");
+        });
+        set.spawn(async {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        });
+        let mut saw_err = false;
+        let mut saw_ok = false;
+        while let Some(res) = set.join_next().await {
+            match res {
+                Ok(()) => saw_ok = true,
+                Err(_) => saw_err = true,
+            }
+        }
+        assert!(saw_err, "panic task 應讓 join_next 回 Err");
+        assert!(saw_ok, "其餘 task 仍應被 JoinSet 追蹤並完成");
+        assert!(set.is_empty());
+    }
+
+    #[tokio::test]
+    async fn drain_session_tasks_returns_when_tasks_finish_early() {
+        let mut set = tokio::task::JoinSet::new();
+        set.spawn(async {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+        });
+        let start = Instant::now();
+        drain_session_tasks(&mut set, Duration::from_secs(5)).await;
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "應在 task 完成後立刻返回，不多等滿逾時：{elapsed:?}"
+        );
+        assert!(set.is_empty());
+    }
+
+    #[tokio::test]
+    async fn drain_session_tasks_times_out_without_waiting_forever() {
+        let mut set = tokio::task::JoinSet::new();
+        set.spawn(async {
+            std::future::pending::<()>().await;
+        });
+        let start = Instant::now();
+        drain_session_tasks(&mut set, Duration::from_millis(80)).await;
+        let elapsed = start.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(80),
+            "應等到逾時：{elapsed:?}"
+        );
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "逾時後應準時返回：{elapsed:?}"
+        );
+        assert!(set.is_empty(), "逾時後 detach_all，JoinSet 應清空");
     }
 }
