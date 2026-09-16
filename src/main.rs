@@ -16,7 +16,7 @@
 //! 只在「排程剛好指向跟 telebrain 執行目錄相同的路徑」時才會生效。
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -138,16 +138,40 @@ async fn wait_for_mcp_port(host: &str, port: u16) -> anyhow::Result<()> {
     }
 }
 
-/// 大腦的 cwd：空目錄，不得指向任何 repo。
-fn brain_workdir(db_path: &std::path::Path) -> anyhow::Result<String> {
-    let dir = db_path
+/// DB 檔所在目錄：canonicalize 後的 parent。
+/// bare filename（parent 為空）時為 process cwd。
+fn resolve_data_dir(db_path: &std::path::Path) -> PathBuf {
+    db_path
         .canonicalize()
         .unwrap_or_else(|_| db_path.to_path_buf())
         .parent()
-        .map(|p| p.join(".brain"))
-        .ok_or_else(|| anyhow::anyhow!("資料庫路徑沒有上層目錄：{}", db_path.display()))?;
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+/// 大腦的 cwd：空目錄，不得指向任何 repo。
+fn brain_workdir(db_path: &std::path::Path) -> anyhow::Result<String> {
+    let dir = resolve_data_dir(db_path).join(".brain");
     std::fs::create_dir_all(&dir)?;
     Ok(dir.to_string_lossy().to_string())
+}
+
+/// 分類用空工作目錄：`<data_dir>/.brain/inbox-classifier`（與 brain 的空 cwd 同型）。
+/// ACP `session/new` 的 `cwd` 必須是絕對路徑。
+fn classifier_workdir(data_dir: &std::path::Path) -> anyhow::Result<String> {
+    let dir = data_dir.join(".brain").join("inbox-classifier");
+    std::fs::create_dir_all(&dir)?;
+    let abs = dir.canonicalize().unwrap_or_else(|_| {
+        if dir.is_absolute() {
+            dir
+        } else {
+            std::env::current_dir()
+                .unwrap_or_else(|_| PathBuf::from("."))
+                .join(dir)
+        }
+    });
+    Ok(abs.to_string_lossy().to_string())
 }
 
 struct App {
@@ -363,10 +387,7 @@ async fn route_in_thread(
     {
         return Ok(false);
     }
-    if brain
-        .is_busy(&msg.conversation_id, Some(thread_id))
-        .await
-    {
+    if brain.is_busy(&msg.conversation_id, Some(thread_id)).await {
         chat.send(
             &msg.conversation_id,
             "還在跑，等它回報完再說。",
@@ -463,10 +484,7 @@ impl App {
             self_repo,
             session_backend_builder: telebrain::brain::default_acp_session_backend_builder(),
         }));
-        let data_dir = db_path
-            .parent()
-            .unwrap_or_else(|| Path::new("."))
-            .to_path_buf();
+        let data_dir = resolve_data_dir(db_path);
         let receive_hub = Arc::new(telebrain::telegram_user::ReceiveHub::new());
 
         let (digest_home_chat, digest_home_thread) = config.chat.hello_destination();
@@ -523,12 +541,7 @@ impl App {
                 .map_err(|e| e.to_string())
             }
         });
-        // 分類用空工作目錄：`<data_dir>/.brain/inbox-classifier`（與 brain 的空 cwd 同型）。
-        let classifier_cwd = {
-            let dir = data_dir.join(".brain").join("inbox-classifier");
-            std::fs::create_dir_all(&dir)?;
-            dir.to_string_lossy().to_string()
-        };
+        let classifier_cwd = classifier_workdir(&data_dir)?;
         let digest_deps = telebrain::inbox::runtime::DigestRuntimeDeps {
             receive_hub: receive_hub.clone(),
             classifier_agent_name: config.brain.agent.clone(),
@@ -747,11 +760,8 @@ impl App {
         let doc_downloads_handle = tokio::spawn({
             let store = self.store.clone();
             async move {
-                telebrain::doc_downloads::run_forever(
-                    store,
-                    std::time::Duration::from_secs(86_400),
-                )
-                .await
+                telebrain::doc_downloads::run_forever(store, std::time::Duration::from_secs(86_400))
+                    .await
             }
         });
 
@@ -1636,6 +1646,7 @@ fn hello(config: &Config) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     #[test]
     fn skip_bind_when_saved_port_matches_currently_bound() {
@@ -1872,6 +1883,55 @@ mod tests {
         );
     }
 
+    struct CwdTestCleanup(PathBuf);
+    impl Drop for CwdTestCleanup {
+        fn drop(&mut self) {
+            if self.0.is_dir() {
+                let _ = std::fs::remove_dir_all(&self.0);
+            } else {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+    }
+
+    #[test]
+    fn resolve_data_dir_is_absolute_for_bare_db_filename() {
+        let name = format!("tb-rel-db-{}.db", uuid::Uuid::new_v4());
+        std::fs::write(&name, b"").unwrap();
+        let _guard = CwdTestCleanup(PathBuf::from(&name));
+        let data_dir = resolve_data_dir(Path::new(&name));
+        assert!(
+            data_dir.is_absolute(),
+            "bare db filename must resolve to an absolute data_dir, got {}",
+            data_dir.display()
+        );
+    }
+
+    #[test]
+    fn classifier_workdir_is_absolute_when_data_dir_is_relative() {
+        let folder = format!("tb-clf-cwd-{}", uuid::Uuid::new_v4());
+        std::fs::create_dir_all(&folder).unwrap();
+        let _guard = CwdTestCleanup(PathBuf::from(&folder));
+        let cwd = classifier_workdir(Path::new(&folder)).unwrap();
+        assert!(
+            Path::new(&cwd).is_absolute(),
+            "classifier cwd must be absolute, got {cwd}"
+        );
+        assert!(Path::new(&cwd).ends_with("inbox-classifier"), "got {cwd}");
+    }
+
+    #[test]
+    fn brain_workdir_is_absolute_for_bare_db_filename() {
+        let name = format!("tb-rel-db-{}.db", uuid::Uuid::new_v4());
+        std::fs::write(&name, b"").unwrap();
+        let _guard = CwdTestCleanup(PathBuf::from(&name));
+        let workdir = brain_workdir(Path::new(&name)).unwrap();
+        assert!(
+            Path::new(&workdir).is_absolute(),
+            "brain cwd must be absolute, got {workdir}"
+        );
+    }
+
     #[test]
     fn tray模式無exit_code時仍prevent_exit且結束走exit() {
         let src = include_str!("main.rs");
@@ -1952,13 +2012,7 @@ mod tests {
             ));
             Ok("ph-1".into())
         }
-        async fn edit(
-            &self,
-            _: &str,
-            _: &str,
-            _: &str,
-            _: MessageFormat,
-        ) -> Result<(), ChatError> {
+        async fn edit(&self, _: &str, _: &str, _: &str, _: MessageFormat) -> Result<(), ChatError> {
             Ok(())
         }
         async fn delete_message(&self, _: &str, _: &str) -> Result<(), ChatError> {
@@ -2084,10 +2138,8 @@ mod tests {
         backend: Arc<TestBackend>,
         chat: Arc<TestChat>,
     ) -> (Arc<Brain>, Config) {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-concurrent-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-concurrent-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Arc::new(Store::connect(dir.join("t.db")).await.unwrap());
         let mut catalog = HashMap::new();
