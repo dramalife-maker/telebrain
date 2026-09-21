@@ -71,6 +71,7 @@ pub struct ScheduleSummary {
     pub project_name: Option<String>,
     pub agent_type: Option<String>,
     pub agent_model: Option<String>,
+    pub template_id: Option<i64>,
 }
 
 pub struct Store {
@@ -430,7 +431,8 @@ impl Store {
     pub async fn due_schedules(&self, now_iso: &str) -> sqlx::Result<Vec<ScheduleRow>> {
         let rows = sqlx::query(
             "SELECT id, title, kind, prompt, cron, is_recurring, next_run, status, \
-             chat_id, message_thread_id, sphere, project_id, agent_type, agent_model \
+             chat_id, message_thread_id, sphere, project_id, agent_type, agent_model, \
+             template_id \
              FROM schedules WHERE status = 'active' AND next_run IS NOT NULL \
              AND next_run <= ? ORDER BY id",
         )
@@ -443,7 +445,7 @@ impl Store {
     pub async fn get_schedule(&self, schedule_id: i64) -> sqlx::Result<Option<ScheduleRow>> {
         let row = sqlx::query(
             "SELECT id, title, kind, prompt, cron, is_recurring, next_run, status, chat_id, \
-             message_thread_id, sphere, project_id, agent_type, agent_model \
+             message_thread_id, sphere, project_id, agent_type, agent_model, template_id \
              FROM schedules WHERE id = ?",
         )
         .bind(schedule_id)
@@ -475,7 +477,7 @@ impl Store {
         let rows = sqlx::query(
             "SELECT s.id, s.title, s.kind, s.cron, s.is_recurring, s.next_run, s.status, \
              s.chat_id, s.message_thread_id, s.sphere, p.name AS project_name, \
-             s.agent_type, s.agent_model \
+             s.agent_type, s.agent_model, s.template_id \
              FROM schedules s LEFT JOIN projects p ON p.id = s.project_id \
              ORDER BY s.status = 'done', s.next_run IS NULL, s.next_run",
         )
@@ -497,6 +499,7 @@ impl Store {
                 project_name: row.get("project_name"),
                 agent_type: row.get("agent_type"),
                 agent_model: row.get("agent_model"),
+                template_id: row.get("template_id"),
             })
             .collect())
     }
@@ -702,6 +705,7 @@ pub struct ScheduleRow {
     pub project_id: Option<i64>,
     pub agent_type: Option<String>,
     pub agent_model: Option<String>,
+    pub template_id: Option<i64>,
 }
 
 /// Followup 預設再查間隔（秒）。
@@ -746,6 +750,7 @@ pub(crate) fn schedule_from_row(row: sqlx::sqlite::SqliteRow) -> ScheduleRow {
         project_id: row.get("project_id"),
         agent_type: row.get("agent_type"),
         agent_model: row.get("agent_model"),
+        template_id: row.get("template_id"),
     }
 }
 
@@ -871,6 +876,7 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     )
     .await?;
     ensure_column(pool, "inbox_whitelist", "label", "TEXT").await?;
+    ensure_column(pool, "schedules", "template_id", "INTEGER").await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     migrate_inbox_whitelist_from_legacy(pool).await?;
     Ok(())
@@ -1998,6 +2004,64 @@ mod tests {
             after.iter().any(|c| c == "brain_briefing"),
             "實際欄位：{after:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn apply_schema_對舊庫補上_template_id_欄位() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-template-id-col-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+        let opts = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal);
+        let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+        sqlx::query(
+            "CREATE TABLE schedules (
+                id INTEGER PRIMARY KEY,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                prompt TEXT NOT NULL,
+                cron TEXT NOT NULL,
+                is_recurring INTEGER NOT NULL,
+                next_run TEXT,
+                status TEXT NOT NULL DEFAULT 'active',
+                chat_id TEXT NOT NULL,
+                message_thread_id TEXT,
+                sphere TEXT NOT NULL,
+                project_id INTEGER,
+                agent_type TEXT,
+                agent_model TEXT,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let before = sqlx::query("PRAGMA table_info(schedules)")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        let before_names: Vec<String> = before
+            .iter()
+            .map(|row| row.get::<String, _>("name"))
+            .collect();
+        assert!(!before_names.iter().any(|c| c == "template_id"));
+        apply_schema(&pool).await.unwrap();
+        let after = sqlx::query("PRAGMA table_info(schedules)")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        let template_col = after
+            .iter()
+            .find(|row| row.get::<String, _>("name") == "template_id")
+            .expect("schedules 應有 template_id 欄位");
+        assert_eq!(template_col.get::<String, _>("type"), "INTEGER");
+        // SQLite PRAGMA dflt_value：未設 DEFAULT 時為 NULL
+        assert!(template_col.get::<Option<String>, _>("dflt_value").is_none());
     }
 
     #[tokio::test]

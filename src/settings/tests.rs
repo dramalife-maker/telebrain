@@ -496,6 +496,37 @@ fn page_html_含專案工具() {
 }
 
 #[test]
+fn page_html_含範本工具() {
+    assert!(
+        PAGE_HTML.contains("data-tool=\"template\""),
+        "範本工具應有 data-tool"
+    );
+    assert!(
+        PAGE_HTML.contains("data-tool-panel=\"template\""),
+        "應有範本分頁區塊"
+    );
+    assert!(
+        PAGE_HTML.contains("view === 'template'"),
+        "/?view=template 應切到範本工具"
+    );
+    assert!(
+        PAGE_HTML.contains("/api/schedule-templates"),
+        "範本工具應呼叫 /api/schedule-templates"
+    );
+    assert!(
+        PAGE_HTML.contains("目前沒有可用的範本"),
+        "空清單應顯示空狀態文字"
+    );
+    let schedule_pos = PAGE_HTML.find("data-tool=\"schedule\"").unwrap();
+    let template_pos = PAGE_HTML.find("data-tool=\"template\"").unwrap();
+    let settings_pos = PAGE_HTML.find("data-tool=\"settings\"").unwrap();
+    assert!(
+        schedule_pos < template_pos && template_pos < settings_pos,
+        "工具順序應為…排程／範本／設定"
+    );
+}
+
+#[test]
 fn page_html_模型欄用api_models做selector() {
     assert!(
         PAGE_HTML.contains("/api/models"),
@@ -2178,6 +2209,208 @@ async fn schedules_預設status篩選active() {
         2,
         "實際：{body}"
     );
+}
+
+#[tokio::test]
+async fn schedules_列表含_template_id_鍵() {
+    let state = test_state_with_store().await;
+    let store = state.store.clone().unwrap();
+    insert_schedule(store.pool(), "manual", "active").await;
+    let router = router(state);
+    let (status, body) = call(router, get("/api/schedules?status=all")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let first = &json["schedules"].as_array().unwrap()[0];
+    assert!(
+        first.as_object().unwrap().contains_key("template_id"),
+        "回傳 JSON 應含 template_id 鍵：{body}"
+    );
+    assert!(first["template_id"].is_null(), "手動建立應為 null：{body}");
+}
+
+#[tokio::test]
+async fn apply_schedule_template_有效範本成功建立排程() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let store = state.store.clone().unwrap();
+    let router = router(state);
+
+    let (status, body) = call(
+        router,
+        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    let schedule_id = json["schedule_id"].as_i64().expect("應回 schedule_id");
+    let row = store.get_schedule(schedule_id).await.unwrap().unwrap();
+    assert_eq!(row.template_id, Some(1));
+    assert_eq!(row.kind, "agent");
+    assert_eq!(row.chat_id, "-100");
+    assert_eq!(row.message_thread_id, None);
+    assert!(row.agent_type.is_none());
+    assert!(row.agent_model.is_none());
+}
+
+#[tokio::test]
+async fn apply_schedule_template_home_thread_unset_時_message_thread_id_為_null() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    assert_eq!(config.chat.home_thread_id, None);
+    let state = seeded_state_with_store(&config).await;
+    let store = state.store.clone().unwrap();
+    let router = router(state);
+
+    let (status, body) = call(
+        router,
+        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let schedule_id = json["schedule_id"].as_i64().unwrap();
+    let row = store.get_schedule(schedule_id).await.unwrap().unwrap();
+    assert_eq!(row.message_thread_id, None);
+}
+
+#[tokio::test]
+async fn apply_schedule_template_找不到範本回_404() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let router = router(state);
+    let (status, body) = call(
+        router,
+        json_req(
+            "POST",
+            "/api/schedule-templates/999/apply",
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(
+        json["error"].as_str().unwrap().contains("找不到範本"),
+        "實際：{body}"
+    );
+}
+
+#[tokio::test]
+async fn apply_schedule_template_已套用過回_409() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let router = router(state);
+
+    let (status, body) = call(
+        router.clone(),
+        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+
+    let (status, body) = call(
+        router,
+        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(
+        json["error"].as_str().unwrap().contains("已經套用過了"),
+        "實際：{body}"
+    );
+}
+
+#[tokio::test]
+async fn apply_schedule_template_過期_cron_回_400() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let router = router(state);
+    let (status, body) = call(
+        router,
+        json_req("POST", "/api/schedule-templates/2/apply", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(
+        json["error"].as_str().unwrap().contains("過期"),
+        "實際：{body}"
+    );
+}
+
+#[tokio::test]
+async fn schedule_templates_已套用狀態可查詢且刪除後恢復() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let store = state.store.clone().unwrap();
+    let router = router(state);
+
+    let (status, body) = call(router.clone(), get("/api/schedule-templates")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let t1 = json["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == 1)
+        .expect("應含 id=1");
+    assert_eq!(t1["applied"], false, "實際：{body}");
+
+    let (status, body) = call(
+        router.clone(),
+        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let schedule_id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["schedule_id"]
+        .as_i64()
+        .unwrap();
+
+    let (status, body) = call(router.clone(), get("/api/schedule-templates")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let t1 = json["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == 1)
+        .unwrap();
+    assert_eq!(t1["applied"], true, "實際：{body}");
+
+    sqlx::query("DELETE FROM schedules WHERE id = ?")
+        .bind(schedule_id)
+        .execute(store.pool())
+        .await
+        .unwrap();
+
+    let (status, body) = call(router, get("/api/schedule-templates")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let t1 = json["templates"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == 1)
+        .unwrap();
+    assert_eq!(t1["applied"], false, "實際：{body}");
+}
+
+#[tokio::test]
+async fn schedule_templates_無store回_503() {
+    let router = router(empty_state().await);
+    let (status, body) = call(router.clone(), get("/api/schedule-templates")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let (status, body2) = call(
+        router,
+        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "實際：{body2}");
+    let _ = body;
 }
 
 async fn seeded_state_with_mock_login(config: &crate::config::Config) -> SettingsState {

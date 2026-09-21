@@ -1390,6 +1390,7 @@ mod tests {
             project_id: None,
             agent_type: Some("claude-code".into()),
             agent_model: None,
+            template_id: None,
         }
     }
 

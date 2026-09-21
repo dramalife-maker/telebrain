@@ -16,8 +16,10 @@ use super::PAGE_HTML;
 use super::state::SettingsState;
 use crate::config::{AgentProfileName, Config, SECRET_MASK, SaveError, port_available};
 use crate::db::settings::LoadOutcome;
+use crate::db::store::Store;
 use crate::db::userdata::{MemoryAddError, MemoryUpdateError, ScheduleUpdate, UserDataStore};
 use crate::projects::{self, ProjectWrite};
+use crate::schedule_templates::{self, ScheduleTemplate, TEMPLATES};
 
 /// 紀錄 API 回傳的檔尾上限；截斷可能落在非 UTF-8 邊界，以 lossy 解碼。
 const LOG_TAIL_MAX_BYTES: u64 = 64 * 1024;
@@ -43,6 +45,11 @@ pub fn router(state: SettingsState) -> Router {
         .route(
             "/api/schedules/{id}",
             get(get_schedule).put(update_schedule),
+        )
+        .route("/api/schedule-templates", get(list_schedule_templates))
+        .route(
+            "/api/schedule-templates/{id}/apply",
+            post(apply_schedule_template_handler),
         )
         .route("/api/models", get(get_models))
         .route("/api/models/toggle", put(toggle_model))
@@ -995,6 +1002,151 @@ fn schedule_store_unavailable() -> Response {
         .into_response()
 }
 
+/// 套用一筆範本：寫入 `kind='agent'` 排程並記錄 `template_id`。
+async fn apply_schedule_template(
+    store: &Store,
+    template: &ScheduleTemplate,
+) -> Result<i64, (StatusCode, String)> {
+    let config = match crate::db::settings::load(store.pool()).await {
+        Ok(LoadOutcome::Loaded(config)) => config,
+        Ok(LoadOutcome::Empty) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "尚未完成設定，無法套用範本".into(),
+            ));
+        }
+        Ok(LoadOutcome::Invalid(msg)) => {
+            return Err((StatusCode::BAD_REQUEST, format!("設定無效：{msg}")));
+        }
+        Err(err) => {
+            tracing::error!(%err, "讀取設定失敗");
+            return Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "讀取設定失敗".into(),
+            ));
+        }
+    };
+
+    let existing: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM schedules WHERE template_id = ?",
+    )
+    .bind(template.id)
+    .fetch_one(store.pool())
+    .await
+    .map_err(|err| {
+        tracing::error!(%err, "查詢已套用範本失敗");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "查詢已套用範本失敗".into(),
+        )
+    })?;
+    if existing > 0 {
+        return Err((
+            StatusCode::CONFLICT,
+            "這個範本已經套用過了".into(),
+        ));
+    }
+
+    let next_run = match crate::schedules::next_after(
+        template.is_recurring,
+        template.cron,
+        &config.scheduler.timezone,
+        chrono::Utc::now(),
+    ) {
+        Ok(Some(next)) => next,
+        Ok(None) => {
+            return Err((
+                StatusCode::BAD_REQUEST,
+                "排程時間已經過期，無法套用".into(),
+            ));
+        }
+        Err(err) => {
+            return Err((StatusCode::BAD_REQUEST, err.to_string()));
+        }
+    };
+
+    let chat_id = config.chat.group_id.to_string();
+    let thread_owned = config.chat.home_thread_id.map(|id| id.to_string());
+    let ud = UserDataStore::new(store.pool().clone());
+    ud.add_schedule(
+        template.title,
+        "agent",
+        template.prompt,
+        template.cron,
+        template.is_recurring,
+        &next_run,
+        &chat_id,
+        thread_owned.as_deref(),
+        template.sphere,
+        None,
+        None,
+        None,
+        Some(template.id),
+    )
+    .await
+    .map_err(|err| {
+        tracing::error!(%err, "套用範本寫入排程失敗");
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "套用範本失敗".into(),
+        )
+    })
+}
+
+async fn list_schedule_templates(State(state): State<SettingsState>) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let applied: std::collections::HashSet<i64> = match store.list_all_schedules().await {
+        Ok(rows) => rows.into_iter().filter_map(|r| r.template_id).collect(),
+        Err(err) => {
+            tracing::error!(%err, "列出排程以推導已套用狀態失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出範本失敗" })),
+            )
+                .into_response();
+        }
+    };
+    let templates: Vec<Value> = TEMPLATES
+        .iter()
+        .map(|t| {
+            json!({
+                "id": t.id,
+                "title": t.title,
+                "description": t.description,
+                "schedule_summary": t.schedule_summary,
+                "prompt": t.prompt,
+                "sphere": t.sphere,
+                "applied": applied.contains(&t.id),
+            })
+        })
+        .collect();
+    Json(json!({ "ok": true, "templates": templates })).into_response()
+}
+
+async fn apply_schedule_template_handler(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let Some(template) = schedule_templates::find_template(id) else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到範本" })),
+        )
+            .into_response();
+    };
+    match apply_schedule_template(store, template).await {
+        Ok(schedule_id) => {
+            Json(json!({ "ok": true, "schedule_id": schedule_id })).into_response()
+        }
+        Err((status, error)) => (status, Json(json!({ "ok": false, "error": error }))).into_response(),
+    }
+}
+
 #[derive(Debug, Deserialize)]
 struct SchedulesQuery {
     #[serde(default)]
@@ -1032,6 +1184,7 @@ async fn list_schedules(
                         "project_name": r.project_name,
                         "agent_type": r.agent_type,
                         "agent_model": r.agent_model,
+                        "template_id": r.template_id,
                     })
                 })
                 .collect();

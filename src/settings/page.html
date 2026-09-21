@@ -24,7 +24,7 @@
   nav.tools button:hover { filter: none; color: #d7dae0; }
   .workspace { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
   .workspace > [data-tool-panel][hidden] { display: none; }
-  #view-status, #view-logs, #view-memory, #view-project, #view-session, #view-schedule { flex: 1; padding: 24px 28px; overflow: auto; min-width: 0; min-height: 0; }
+  #view-status, #view-logs, #view-memory, #view-project, #view-session, #view-schedule, #view-template { flex: 1; padding: 24px 28px; overflow: auto; min-width: 0; min-height: 0; }
   #view-settings { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
   #view-settings[hidden] { display: none; }
   #memory-notice { color: #9aa1b2; font-size: 13px; }
@@ -188,6 +188,28 @@
   #schedule-table th { color: #9aa1b2; font-weight: 400; font-size: 12px; }
   #schedule-notice { color: #9aa1b2; font-size: 13px; }
   #schedule-notice[hidden] { display: none; }
+  #view-template { min-width: 0; }
+  #template-notice { color: #9aa1b2; font-size: 13px; }
+  #template-notice[hidden] { display: none; }
+  #template-empty { color: #9aa1b2; font-size: 14px; margin: 24px 0; }
+  #template-empty[hidden] { display: none; }
+  #template-list { display: flex; flex-direction: column; gap: 12px; }
+  .template-card {
+    background: #1c1f27; border: 1px solid #2c313c; border-radius: 8px; padding: 16px 18px;
+  }
+  .template-card h2 { margin: 0 0 6px; font-size: 15px; }
+  .template-card .template-desc { margin: 0 0 8px; font-size: 13px; color: #9aa1b2; }
+  .template-card .template-summary { margin: 0 0 10px; font-size: 13px; color: #8ab4f8; }
+  .template-card .template-prompt-wrap { margin: 0 0 12px; }
+  .template-card .template-prompt-wrap summary {
+    cursor: pointer; font-size: 13px; color: #9aa1b2; user-select: none;
+  }
+  .template-card .template-prompt {
+    margin: 8px 0 0; padding: 10px; background: #0f1115; border: 1px solid #2c313c;
+    border-radius: 6px; font-size: 12px; font-family: Consolas, monospace;
+    white-space: pre-wrap; overflow-wrap: anywhere; color: #d7dae0;
+  }
+  .template-card .template-actions { display: flex; gap: 8px; align-items: center; }
   #schedule-drawer-overlay {
     position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 100;
   }
@@ -227,6 +249,7 @@
     <button type="button" data-tool="project">專案</button>
     <button type="button" data-tool="session">Session</button>
     <button type="button" data-tool="schedule">排程</button>
+    <button type="button" data-tool="template">範本</button>
     <button type="button" data-tool="settings">設定</button>
   </nav>
   <div class="workspace">
@@ -346,6 +369,12 @@
         </thead>
         <tbody id="schedule-list"></tbody>
       </table>
+    </section>
+    <section id="view-template" data-tool-panel="template" hidden>
+      <h1>範本</h1>
+      <p id="template-notice" hidden></p>
+      <p id="template-empty" hidden>目前沒有可用的範本</p>
+      <div id="template-list"></div>
     </section>
     <div id="schedule-drawer-overlay" hidden></div>
     <div id="schedule-drawer" hidden>
@@ -621,7 +650,7 @@ const POLL_MS = 3000;
 function currentView() {
   const params = new URLSearchParams(location.search);
   const view = params.get('view');
-  if (view === 'status' || view === 'logs' || view === 'memory' || view === 'project' || view === 'session' || view === 'schedule' || view === 'settings') return view;
+  if (view === 'status' || view === 'logs' || view === 'memory' || view === 'project' || view === 'session' || view === 'schedule' || view === 'template' || view === 'settings') return view;
   if (location.pathname === '/settings' || location.pathname.endsWith('/settings')) return 'settings';
   return 'status';
 }
@@ -691,6 +720,8 @@ function showTool(name) {
     refreshSessions();
   } else if (name === 'schedule') {
     refreshSchedules();
+  } else if (name === 'template') {
+    refreshTemplates();
   } else if (name === 'settings') {
     showSection('chat');
   }
@@ -1177,6 +1208,89 @@ async function refreshSchedules() {
   notice.hidden = true;
   el('schedule-table').hidden = false;
   renderScheduleList(body.schedules || []);
+}
+
+async function refreshTemplates() {
+  const notice = el('template-notice');
+  const empty = el('template-empty');
+  const list = el('template-list');
+  const res = await fetch('/api/schedule-templates');
+  let body = {};
+  try { body = await res.json(); } catch (_) {}
+  if (res.status === 503) {
+    notice.hidden = false;
+    notice.textContent = body.error || '服務未就緒，無法瀏覽排程';
+    empty.hidden = true;
+    list.innerHTML = '';
+    return;
+  }
+  if (!res.ok || !body.ok) {
+    notice.hidden = false;
+    notice.textContent = body.error || '無法載入範本';
+    empty.hidden = true;
+    list.innerHTML = '';
+    return;
+  }
+  notice.hidden = true;
+  const templates = body.templates || [];
+  if (templates.length === 0) {
+    empty.hidden = false;
+    list.innerHTML = '';
+    return;
+  }
+  empty.hidden = true;
+  list.innerHTML = '';
+  for (const t of templates) {
+    const card = document.createElement('div');
+    card.className = 'template-card';
+    const title = document.createElement('h2');
+    title.textContent = t.title || '';
+    const desc = document.createElement('p');
+    desc.className = 'template-desc';
+    desc.textContent = t.description || '';
+    const summary = document.createElement('p');
+    summary.className = 'template-summary';
+    summary.textContent = t.schedule_summary || '';
+    const promptWrap = document.createElement('details');
+    promptWrap.className = 'template-prompt-wrap';
+    const promptSummary = document.createElement('summary');
+    promptSummary.textContent = '顯示 prompt';
+    const promptPre = document.createElement('pre');
+    promptPre.className = 'template-prompt';
+    promptPre.textContent = t.prompt || '';
+    promptWrap.appendChild(promptSummary);
+    promptWrap.appendChild(promptPre);
+    const actions = document.createElement('div');
+    actions.className = 'template-actions';
+    const applyBtn = document.createElement('button');
+    applyBtn.type = 'button';
+    applyBtn.className = 'small';
+    if (t.applied) {
+      applyBtn.textContent = '已套用';
+      applyBtn.disabled=true;
+    } else {
+      applyBtn.textContent = '套用';
+      applyBtn.addEventListener('click', () => applyTemplate(t.id));
+    }
+    actions.appendChild(applyBtn);
+    card.appendChild(title);
+    card.appendChild(desc);
+    card.appendChild(summary);
+    card.appendChild(promptWrap);
+    card.appendChild(actions);
+    list.appendChild(card);
+  }
+}
+
+async function applyTemplate(id) {
+  const res = await fetch('/api/schedule-templates/' + id + '/apply', { method: 'POST' });
+  let body = {};
+  try { body = await res.json(); } catch (_) {}
+  if (!res.ok || !body.ok) {
+    alert(body.error || '套用失敗');
+    return;
+  }
+  await refreshTemplates();
 }
 
 async function addProject() {

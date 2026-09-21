@@ -8,7 +8,7 @@ TBD - created by archiving change 'desktop-app-status-logs'. Update Purpose afte
 
 ### Requirement: App-level tools
 
-The desktop UI SHALL present exactly five top-level tools in a left navigation: Status, Logs, Memory, Project, and Settings. The Settings tool SHALL contain the existing settings sections (including Chat, Brain, Agent, Models, and System, and any first-run simple form). Save and Apply SHALL appear only while the Settings tool is active and SHALL still submit the whole configuration. The Status, Logs, Memory, and Project tools SHALL NOT show Save or Apply.
+The desktop UI SHALL present exactly eight top-level tools in a left navigation: Status, Logs, Memory, Project, Session, Schedule, Template, and Settings. The Settings tool SHALL contain the existing settings sections (including Chat, Brain, Agent, Models, and System, and any first-run simple form). Save and Apply SHALL appear only while the Settings tool is active and SHALL still submit the whole configuration. The Status, Logs, Memory, Project, Session, Schedule, and Template tools SHALL NOT show Save or Apply.
 
 #### Scenario: Default tool from query
 
@@ -25,6 +25,11 @@ The desktop UI SHALL present exactly five top-level tools in a left navigation: 
 - **WHEN** the operator opens `/?view=project`
 - **THEN** the Project tool is the active view
 
+#### Scenario: Template tool from query
+
+- **WHEN** the operator opens `/?view=template`
+- **THEN** the Template tool is the active view
+
 #### Scenario: Settings tool keeps inner sections
 
 - **GIVEN** the Settings tool is active
@@ -39,19 +44,23 @@ The desktop UI SHALL present exactly five top-level tools in a left navigation: 
 - **THEN** the Status tool is visible
 - **AND** the unsaved settings edit remains until Save or a full reload
 
-#### Scenario: Settings inner nav includes Models
-
-- **GIVEN** the Settings tool is active
-- **WHEN** the operator selects the Models section
-- **THEN** the Models settings section is visible
-- **AND** the top-level tool remains Settings
-
 
 <!-- @trace
-source: model-catalog-own-tab
-updated: 2026-08-23
+source: schedule-templates
+updated: 2026-09-21
 code:
   - src/settings/page.html
+  - src/lib.rs
+  - src/schedule_templates.rs
+  - init_headers.txt
+  - src/db/store.rs
+  - src/settings/handlers.rs
+  - src/mcp/tools.rs
+  - .tmp_mcp_init.json
+  - src/scheduler.rs
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - init_body.txt
   - src/settings/tests.rs
 -->
 

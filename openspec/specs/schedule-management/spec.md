@@ -16,7 +16,7 @@ TBD - created by archiving change 'redesign-schedules-table'. Update Purpose aft
 
 ### Requirement: Schedule record fields and validation
 
-A schedule SHALL be stored with the fields `id, title, kind, prompt, cron, is_recurring, next_run, status, chat_id, message_thread_id, sphere, project_id, agent_type, agent_model, created_at`. `kind` SHALL be either `static` or `agent`. `sphere` SHALL be either `personal` or `work`. When `kind` is `static`, `agent_type`, `agent_model`, and `project_id` SHALL be `NULL`. When `kind` is `agent`, `agent_type` SHALL be non-`NULL` and SHALL match an entry key in the currently loaded agent catalog (`config.agents`).
+A schedule SHALL be stored with the fields `id, title, kind, prompt, cron, is_recurring, next_run, status, chat_id, message_thread_id, sphere, project_id, agent_type, agent_model, template_id, created_at`. `kind` SHALL be either `static` or `agent`. `sphere` SHALL be either `personal` or `work`. When `kind` is `static`, `agent_type`, `agent_model`, and `project_id` SHALL be `NULL`. When `kind` is `agent`, `agent_type` SHALL be non-`NULL` and SHALL match an entry key in the currently loaded agent catalog (`config.agents`). `template_id` SHALL be `NULL` unless the schedule was created by applying a schedule template, in which case it SHALL hold that template's `id`. `template_id` SHALL NOT be constrained by a foreign key, since the template catalog is compile-time data rather than a database table.
 
 #### Scenario: Creating a static schedule with an agent-only field set
 
@@ -33,30 +33,29 @@ A schedule SHALL be stored with the fields `id, title, kind, prompt, cron, is_re
 - **WHEN** a caller creates a schedule with `kind=agent` and an `agent_type` matching a catalog entry
 - **THEN** the system SHALL accept the creation
 
+#### Scenario: Schedule created without a template has a null template_id
+
+- **WHEN** a caller creates a schedule through the existing manual creation path (not via applying a template)
+- **THEN** the created schedule's `template_id` SHALL be `NULL`
+
 
 <!-- @trace
-source: redesign-schedules-table
-updated: 2026-08-04
+source: schedule-templates
+updated: 2026-09-21
 code:
-  - src/telebrain/db/store.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/schedules.py
-  - src/telebrain/config.py
-  - src/telebrain/executor.py
-  - src/telebrain/__main__.py
-  - src/telebrain/scheduler.py
-  - README.md
-  - config.example.yaml
-  - src/telebrain/db/userdata.py
-  - src/telebrain/mcp/server.py
-  - docs/architecture.html
-  - src/telebrain/db/schema.sql
-tests:
-  - tests/test_executor.py
-  - tests/test_scheduler.py
-  - tests/test_mcp_tools.py
-  - tests/test_schedules.py
-  - tests/test_schema_schedules.py
+  - src/settings/page.html
+  - src/lib.rs
+  - src/schedule_templates.rs
+  - init_headers.txt
+  - src/db/store.rs
+  - src/settings/handlers.rs
+  - src/mcp/tools.rs
+  - .tmp_mcp_init.json
+  - src/scheduler.rs
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - init_body.txt
+  - src/settings/tests.rs
 -->
 
 ---

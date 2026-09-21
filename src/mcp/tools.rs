@@ -628,6 +628,7 @@ impl Tools {
                 project_id,
                 agent_type.as_deref(),
                 agent_model.as_deref(),
+                None,
             )
             .await
         {

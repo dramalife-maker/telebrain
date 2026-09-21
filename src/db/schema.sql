@@ -75,6 +75,7 @@ CREATE TABLE IF NOT EXISTS schedules (
     project_id        INTEGER REFERENCES projects(id) ON DELETE SET NULL,
     agent_type        TEXT,
     agent_model       TEXT,
+    template_id       INTEGER,
     created_at        TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 

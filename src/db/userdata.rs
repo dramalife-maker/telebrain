@@ -474,11 +474,12 @@ impl UserDataStore {
         project_id: Option<i64>,
         agent_type: Option<&str>,
         agent_model: Option<&str>,
+        template_id: Option<i64>,
     ) -> sqlx::Result<i64> {
         sqlx::query_scalar(
             "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, chat_id, \
-             message_thread_id, sphere, project_id, agent_type, agent_model) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+             message_thread_id, sphere, project_id, agent_type, agent_model, template_id) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
         .bind(title)
         .bind(kind)
@@ -492,6 +493,7 @@ impl UserDataStore {
         .bind(project_id)
         .bind(agent_type)
         .bind(agent_model)
+        .bind(template_id)
         .fetch_one(&self.pool)
         .await
     }
@@ -499,7 +501,7 @@ impl UserDataStore {
     pub async fn get_schedule(&self, schedule_id: i64) -> sqlx::Result<Option<ScheduleRow>> {
         let row = sqlx::query(
             "SELECT id, title, kind, prompt, cron, is_recurring, next_run, status, chat_id, \
-             message_thread_id, sphere, project_id, agent_type, agent_model \
+             message_thread_id, sphere, project_id, agent_type, agent_model, template_id \
              FROM schedules WHERE id = ?",
         )
         .bind(schedule_id)
@@ -575,7 +577,7 @@ impl UserDataStore {
     pub async fn list_schedules(&self, limit: i64) -> sqlx::Result<Vec<ScheduleRow>> {
         let rows = sqlx::query(
             "SELECT id, title, kind, prompt, cron, is_recurring, next_run, status, chat_id, \
-             message_thread_id, sphere, project_id, agent_type, agent_model \
+             message_thread_id, sphere, project_id, agent_type, agent_model, template_id \
              FROM schedules ORDER BY status = 'done', next_run IS NULL, next_run LIMIT ?",
         )
         .bind(limit)
@@ -1132,17 +1134,44 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .await
             .unwrap();
         let row = ud.get_schedule(id).await.unwrap().unwrap();
         assert_eq!(row.title, "提醒");
+        assert_eq!(row.template_id, None);
 
         let mut update = ScheduleUpdate::default();
         update.title = Some("新標題".to_string());
         assert!(ud.update_schedule(id, &update).await.unwrap());
         let row = ud.get_schedule(id).await.unwrap().unwrap();
         assert_eq!(row.title, "新標題");
+    }
+
+    #[tokio::test]
+    async fn schedule_帶_template_id_寫入後可讀回() {
+        let ud = temp_userdata().await;
+        let id = ud
+            .add_schedule(
+                "範本排程",
+                "agent",
+                "跑任務",
+                "0 8 * * *",
+                true,
+                "2026-08-02 00:00:00",
+                "-100",
+                None,
+                "work",
+                None,
+                None,
+                None,
+                Some(7),
+            )
+            .await
+            .unwrap();
+        let row = ud.get_schedule(id).await.unwrap().unwrap();
+        assert_eq!(row.template_id, Some(7));
     }
 
     #[tokio::test]
@@ -1159,6 +1188,7 @@ mod tests {
                 "-100",
                 None,
                 "personal",
+                None,
                 None,
                 None,
                 None,
@@ -1194,6 +1224,7 @@ mod tests {
                 "personal",
                 Some(pid),
                 Some("claude-code"),
+                None,
                 None,
             )
             .await
@@ -1265,6 +1296,7 @@ mod tests {
             "-100",
             None,
             "personal",
+            None,
             None,
             None,
             None,
