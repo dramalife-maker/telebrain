@@ -17,11 +17,28 @@ use futures::stream::BoxStream;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageFormat {
     Plain,
+    /// 歷史別名；送訊時與 `RichMessage` 相同（走 `sendRichMessage`）。
     Markdown,
     Html,
     /// `text` 為 Telegram Rich Markdown 字串，或 `Vec<InputRichBlock>` 的 JSON 陣列
-    ///（trim 後以 `[` 開頭時走 blocks）。與 `Markdown`（MarkdownV2／`sendMessage`）不同。
+    ///（trim 後以 `[` 開頭時走 blocks）。
     RichMessage,
+}
+
+impl MessageFormat {
+    /// relay／排程等字串標籤 → 送訊格式；`"markdown"` 視為 `RichMessage`。
+    pub fn from_label(label: &str) -> Self {
+        match label {
+            "html" => Self::Html,
+            "richMessage" | "markdown" => Self::RichMessage,
+            _ => Self::Plain,
+        }
+    }
+
+    /// 是否走 `sendRichMessage`（含歷史 `Markdown` 別名）。
+    pub fn uses_rich_message(self) -> bool {
+        matches!(self, Self::RichMessage | Self::Markdown)
+    }
 }
 
 /// 把附件寫到指定路徑；平台細節留在 adapter 實作。

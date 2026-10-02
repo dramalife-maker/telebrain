@@ -292,12 +292,7 @@ impl Scheduler {
 
     /// 成功路徑：原樣送出 agent 指定的內容與格式；送出失敗就降級重送 Plain。
     async fn report_relayed(&self, row: &ScheduleRow, relayed: &crate::mcp::relay::RelayedReply) {
-        let format = match relayed.format.as_str() {
-            "markdown" => MessageFormat::Markdown,
-            "html" => MessageFormat::Html,
-            "richMessage" => MessageFormat::RichMessage,
-            _ => MessageFormat::Plain,
-        };
+        let format = MessageFormat::from_label(&relayed.format);
         if !relayed.text.trim().is_empty() {
             let text = fit(&relayed.text, self.chat.max_message_length());
             tracing::info!(

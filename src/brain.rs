@@ -390,7 +390,7 @@ impl Brain {
             *slot.live_status.lock().unwrap() = None;
             *slot.stream_buf.lock().unwrap() = None;
 
-            if resolved.format == MessageFormat::RichMessage {
+            if resolved.format.uses_rich_message() {
                 if let Err(err) = self.chat.delete_message(chat_id, &placeholder).await {
                     tracing::warn!(?err, "刪除佔位訊息失敗");
                 }
@@ -1271,12 +1271,7 @@ impl Brain {
             if let Ok(Some(relayed)) =
                 crate::mcp::relay::fetch_relayed_reply(base, token, chat_id, thread_id).await
             {
-                let fmt = match relayed.format.as_str() {
-                    "markdown" => MessageFormat::Markdown,
-                    "html" => MessageFormat::Html,
-                    "richMessage" => MessageFormat::RichMessage,
-                    _ => MessageFormat::Plain,
-                };
+                let fmt = MessageFormat::from_label(&relayed.format);
                 let text = if !relayed.text.is_empty() {
                     relayed.text
                 } else if !relayed.files.is_empty() {

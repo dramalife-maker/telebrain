@@ -51,7 +51,7 @@ code:
 ---
 ### Requirement: Reply format defaults to plain and resets every turn
 
-`send_message` SHALL accept a `format` argument restricted to `"plain"`, `"html"`, or `"richMessage"`. When `format` is omitted, the system SHALL treat it as `"plain"`. A format choice made in one turn SHALL NOT carry over to any later turn of the same session. The value `"markdown"` (MarkdownV2) SHALL be rejected by the allowlist; agents that need Markdown-style formatting SHALL use `"richMessage"` with Telegram Rich Markdown.
+`send_message` SHALL accept a `format` argument restricted to `"plain"`, `"html"`, or `"richMessage"`. When `format` is omitted, the system SHALL treat it as `"plain"`. A format choice made in one turn SHALL NOT carry over to any later turn of the same session. The value `"markdown"` SHALL be accepted as an alias for `"richMessage"` (stored and delivered as `"richMessage"` / Telegram Rich Markdown via `sendRichMessage`); it SHALL NOT use MarkdownV2 parse mode.
 
 #### Scenario: Omitted format defaults to plain
 
@@ -69,10 +69,12 @@ code:
 - **WHEN** an agent calls `send_message` with `format="html"` and well-formed Telegram HTML text
 - **THEN** the call is accepted by the format allowlist and the reply is delivered with HTML parse mode
 
-#### Scenario: markdown format is rejected by send_message
+#### Scenario: markdown format aliases to richMessage
 
 - **WHEN** an agent calls `send_message` with `format="markdown"`
-- **THEN** the call is rejected as an invalid format and nothing is queued for delivery
+- **THEN** the call is accepted
+- **AND** the queued reply format is `"richMessage"`
+- **AND** delivery uses the rich-message path (not MarkdownV2 parse mode)
 
 
 <!-- @trace
@@ -88,12 +90,12 @@ code:
 ---
 ### Requirement: ChatAdapter delivers replies using the requested format
 
-`ChatAdapter.send()` and `ChatAdapter.edit()` SHALL accept a `format` parameter of `"plain"`, `"markdown"`, `"html"`, or `"richMessage"`, defaulting to `"plain"`. The Telegram implementation SHALL translate `"markdown"` into MarkdownV2 parse mode and `"html"` into HTML parse mode, SHALL omit parse mode for `"plain"`, and SHALL use the `sendRichMessage` path for `"richMessage"`. For `"richMessage"`, the Telegram implementation SHALL set exactly one of `rich_message.blocks` or `rich_message.markdown` according to the rich-message-blocks detection rules (trimmed text starting with `[` selects blocks; otherwise markdown). This rich-message markdown field is Telegram Rich Markdown and MUST NOT be confused with the MarkdownV2 parse mode used for `"markdown"`.
+`ChatAdapter.send()` and `ChatAdapter.edit()` SHALL accept a `format` parameter of `"plain"`, `"markdown"`, `"html"`, or `"richMessage"`, defaulting to `"plain"`. The Telegram implementation SHALL translate `"html"` into HTML parse mode, SHALL omit parse mode for `"plain"`, and SHALL use the `sendRichMessage` path for both `"richMessage"` and `"markdown"`. For that rich-message path, the Telegram implementation SHALL set exactly one of `rich_message.blocks` or `rich_message.markdown` according to the rich-message-blocks detection rules (trimmed text starting with `[` selects blocks; otherwise markdown). The value `"markdown"` SHALL NOT use MarkdownV2 parse mode.
 
-#### Scenario: Markdown format maps to MarkdownV2
+#### Scenario: Markdown format aliases to sendRichMessage
 
 - **WHEN** `ChatAdapter.send()` is called with `format="markdown"`
-- **THEN** the underlying Telegram call is made with `parse_mode` set to MarkdownV2
+- **THEN** the underlying Telegram call is `sendRichMessage` (not `sendMessage` with MarkdownV2)
 
 #### Scenario: HTML format maps to HTML parse mode
 

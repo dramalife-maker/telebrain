@@ -7,6 +7,16 @@ use std::collections::VecDeque;
 use std::sync::Mutex;
 
 pub const ALLOWED_FORMATS: [&str; 3] = ["plain", "html", "richMessage"];
+
+/// 正規化 `send_message` format；`"markdown"` 別名存成 `"richMessage"`。
+pub fn normalize_send_format(format: &str) -> Option<&'static str> {
+    match format {
+        "plain" => Some("plain"),
+        "html" => Some("html"),
+        "richMessage" | "markdown" => Some("richMessage"),
+        _ => None,
+    }
+}
 pub const MAX_RELAY_ENTRIES: usize = 256;
 pub const RELAY_PATH: &str = "/internal/reply-relay";
 pub const FILES_ONLY_REPLY: &str = "已傳送檔案";
@@ -238,6 +248,15 @@ mod tests {
         assert_eq!(normalize_thread_id(Some("NULL")), None);
         assert_eq!(normalize_thread_id(Some("1")), None);
         assert_eq!(normalize_thread_id(Some("42")), Some("42".to_string()));
+    }
+
+    #[test]
+    fn normalize_send_format_markdown_別名成_richMessage() {
+        assert_eq!(normalize_send_format("markdown"), Some("richMessage"));
+        assert_eq!(normalize_send_format("richMessage"), Some("richMessage"));
+        assert_eq!(normalize_send_format("plain"), Some("plain"));
+        assert_eq!(normalize_send_format("html"), Some("html"));
+        assert_eq!(normalize_send_format("xml"), None);
     }
 
     #[test]

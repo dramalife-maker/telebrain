@@ -50,10 +50,8 @@ impl AttachmentDownloader for TelegramAttachmentDownloader {
 
 fn parse_mode_of(format: MessageFormat) -> Option<ParseMode> {
     match format {
-        MessageFormat::Plain => None,
-        MessageFormat::Markdown => Some(ParseMode::MarkdownV2),
+        MessageFormat::Plain | MessageFormat::Markdown | MessageFormat::RichMessage => None,
         MessageFormat::Html => Some(ParseMode::Html),
-        MessageFormat::RichMessage => None,
     }
 }
 
@@ -792,7 +790,7 @@ impl ChatAdapter for TelegramAdapter {
         reply_to_message_id: Option<&str>,
         format: MessageFormat,
     ) -> Result<String, ChatError> {
-        if format == MessageFormat::RichMessage {
+        if format.uses_rich_message() {
             let chat_id: i64 = conversation_id.parse().map_err(|e| {
                 ChatError::Other(anyhow::anyhow!("不合法的 chat id {conversation_id:?}: {e}"))
             })?;

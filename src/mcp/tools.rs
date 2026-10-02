@@ -23,7 +23,9 @@ use crate::scheduler::Scheduler;
 use crate::schedules::{BadSchedule, SQLITE_FORMAT, next_after};
 use crate::sessions::SessionRegistry;
 
-use super::relay::{ALLOWED_FORMATS, MAX_SEND_FILE_CAPTION_CHARS, ReplyRelay};
+use super::relay::{
+    ALLOWED_FORMATS, MAX_SEND_FILE_CAPTION_CHARS, ReplyRelay, normalize_send_format,
+};
 
 pub const MCP_SERVER_NAME: &str = "telebrain";
 
@@ -136,7 +138,7 @@ pub struct SendMessageRequest {
     /// 目標 topic；一般對話省略或傳 null。
     #[serde(default, deserialize_with = "de_opt_id_string")]
     pub thread_id: Option<String>,
-    /// 'plain'（預設）、'html' 或 'richMessage'。每輪都要重新指定。
+    /// 'plain'（預設）、'html' 或 'richMessage'（'markdown' 會當成 richMessage）。每輪都要重新指定。
     /// 需要粗斜體／標題／表格等格式時用 format=richMessage + Telegram Rich Markdown。
     /// 整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。
     #[serde(default)]
@@ -448,9 +450,9 @@ impl Tools {
             return "錯誤：chat_id 不能是空的。".to_string();
         }
         let format = req.format.as_deref().unwrap_or("plain");
-        if !ALLOWED_FORMATS.contains(&format) {
-            return format!("錯誤：format 只能是 {ALLOWED_FORMATS:?}，收到 {format:?}。");
-        }
+        let Some(format) = normalize_send_format(format) else {
+            return format!("錯誤：format 只能是 {ALLOWED_FORMATS:?}（markdown 會當成 richMessage），收到 {format:?}。");
+        };
         self.relay
             .put(chat_id, req.thread_id.as_deref(), &req.text, format);
         "已排入回覆。".to_string()
@@ -1952,7 +1954,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn send_message_拒絕_markdown_format() {
+    async fn send_message_markdown_format_別名成_richMessage() {
         let t = tools().await;
         let reply = t
             .send_message(Parameters(SendMessageRequest {
@@ -1962,8 +1964,10 @@ mod tests {
                 format: Some("markdown".into()),
             }))
             .await;
-        assert!(reply.contains("錯誤"), "{reply}");
-        assert!(t.relay.pop("c1", None).is_none());
+        assert_eq!(reply, "已排入回覆。", "{reply}");
+        let popped = t.relay.pop("c1", None).unwrap();
+        assert_eq!(popped.format, "richMessage");
+        assert_eq!(popped.text, "*hi*");
     }
 
     #[tokio::test]

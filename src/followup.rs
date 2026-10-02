@@ -237,12 +237,7 @@ impl FollowupRunner {
     }
 
     async fn report_relayed(&self, row: &FollowupRow, relayed: &crate::mcp::relay::RelayedReply) {
-        let format = match relayed.format.as_str() {
-            "markdown" => MessageFormat::Markdown,
-            "html" => MessageFormat::Html,
-            "richMessage" => MessageFormat::RichMessage,
-            _ => MessageFormat::Plain,
-        };
+        let format = MessageFormat::from_label(&relayed.format);
         if !relayed.text.trim().is_empty() {
             let text = fit(&relayed.text, self.chat.max_message_length());
             match self
