@@ -114,7 +114,7 @@ impl Scheduler {
                 err.downcast_ref::<crate::agents::base::AgentError>()
             {
                 return Err(format!(
-                    "錯誤：排程 #{} 執行逾時（{phase}，超過 {secs} 秒無回應），已終止並清理底層 process。",
+                    "錯誤：排程 #{} 執行逾時（{phase}，超過 {secs} 秒無活動），已終止並清理底層 process。",
                     row.id
                 ));
             }

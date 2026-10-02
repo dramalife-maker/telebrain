@@ -204,7 +204,7 @@ impl FollowupRunner {
             err.downcast_ref::<crate::agents::base::AgentError>()
         {
             format!(
-                "followup #{}（{}）執行逾時（{phase}，超過 {secs} 秒無回應）。",
+                "followup #{}（{}）執行逾時（{phase}，超過 {secs} 秒無活動）。",
                 row.id, row.title
             )
         } else {

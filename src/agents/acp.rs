@@ -12,8 +12,8 @@
 //! → 關閉，全部正常運作。
 
 use std::path::Path;
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::schema::v1::{
@@ -33,7 +33,7 @@ use super::profile::{AgentProfile, resolve_command};
 
 /// 初始化握手（ready_rx）上限。
 const DEFAULT_INIT_TIMEOUT: Duration = Duration::from_secs(60);
-/// 單次 prompt 等待回應上限。
+/// 單次 prompt idle 上限：距上次 ACP 活動超過此時長才 Timeout。
 const DEFAULT_PROMPT_TIMEOUT: Duration = Duration::from_secs(600);
 
 enum Command {
@@ -54,6 +54,49 @@ pub struct AcpSession {
     tx: mpsc::UnboundedSender<Command>,
     abort: AbortHandle,
     prompt_timeout: Duration,
+    /// 上次可觀測 ACP 活動（session 通知或 permission 請求）。
+    last_activity: Arc<Mutex<Instant>>,
+}
+
+fn touch_activity(last_activity: &Arc<Mutex<Instant>>) {
+    *last_activity.lock().unwrap() = Instant::now();
+}
+
+enum IdleWaitError {
+    TimedOut,
+    ReplyLost,
+}
+
+/// 等到 prompt 完成，或距上次活動超過 `idle`。
+async fn await_prompt_idle(
+    rx: oneshot::Receiver<AgentResult<Finished>>,
+    idle: Duration,
+    last_activity: &Arc<Mutex<Instant>>,
+) -> Result<AgentResult<Finished>, IdleWaitError> {
+    tokio::pin!(rx);
+    loop {
+        let remaining = {
+            let last = *last_activity.lock().unwrap();
+            idle.saturating_sub(last.elapsed())
+        };
+        if remaining.is_zero() {
+            return Err(IdleWaitError::TimedOut);
+        }
+        tokio::select! {
+            result = &mut rx => {
+                return match result {
+                    Ok(inner) => Ok(inner),
+                    Err(_) => Err(IdleWaitError::ReplyLost),
+                };
+            }
+            _ = tokio::time::sleep(remaining) => {
+                let last = *last_activity.lock().unwrap();
+                if last.elapsed() >= idle {
+                    return Err(IdleWaitError::TimedOut);
+                }
+            }
+        }
+    }
 }
 
 fn send_failed() -> AgentError {
@@ -123,10 +166,11 @@ impl AgentSession for AcpSession {
                 reply,
             })
             .map_err(|_| send_failed())?;
-        match tokio::time::timeout(self.prompt_timeout, rx).await {
-            Ok(Ok(result)) => result,
-            Ok(Err(_)) => Err(reply_lost()),
-            Err(_) => {
+        touch_activity(&self.last_activity);
+        match await_prompt_idle(rx, self.prompt_timeout, &self.last_activity).await {
+            Ok(result) => result,
+            Err(IdleWaitError::ReplyLost) => Err(reply_lost()),
+            Err(IdleWaitError::TimedOut) => {
                 self.abort.abort();
                 Err(timeout_err(TimeoutPhase::Prompt, self.prompt_timeout))
             }
@@ -230,6 +274,8 @@ impl AcpBackend {
 
         let (cmd_tx, mut cmd_rx) = mpsc::unbounded_channel::<Command>();
         let (ready_tx, ready_rx) = oneshot::channel::<AgentResult<String>>();
+        let last_activity = Arc::new(Mutex::new(Instant::now()));
+        let last_activity_bg = last_activity.clone();
 
         let join = tokio::spawn(async move {
             let mut ready_tx = Some(ready_tx);
@@ -238,9 +284,12 @@ impl AcpBackend {
                 .on_receive_notification(
                     {
                         let on_event = on_event.clone();
+                        let last_activity = last_activity_bg.clone();
                         move |notification: agent_client_protocol::schema::v1::SessionNotification, _cx| {
                             let on_event = on_event.clone();
+                            let last_activity = last_activity.clone();
                             async move {
+                                touch_activity(&last_activity);
                                 if let Some(event) = translate_update(notification.update) {
                                     on_event.on_event(event).await;
                                 }
@@ -253,13 +302,16 @@ impl AcpBackend {
                 .on_receive_request(
                     {
                         let on_permission = on_permission.clone();
+                        let last_activity = last_activity_bg.clone();
                         move |request: agent_client_protocol::schema::v1::RequestPermissionRequest,
                               responder: agent_client_protocol::Responder<
                             agent_client_protocol::schema::v1::RequestPermissionResponse,
                         >,
                               _connection| {
                             let on_permission = on_permission.clone();
+                            let last_activity = last_activity.clone();
                             async move {
+                                touch_activity(&last_activity);
                                 let ask = translate_permission_ask(&request);
                                 let allowed = on_permission.on_permission(ask).await;
                                 let outcome = pick_outcome(&request.options, allowed);
@@ -366,6 +418,7 @@ impl AcpBackend {
             tx: cmd_tx,
             abort,
             prompt_timeout,
+            last_activity,
         }))
     }
 }
@@ -792,6 +845,7 @@ mod tests {
             tx,
             abort: join.abort_handle(),
             prompt_timeout: Duration::from_millis(80),
+            last_activity: Arc::new(Mutex::new(Instant::now())),
         };
         let err = session.prompt("hi").await.expect_err("應逾時");
         match err {
@@ -805,6 +859,47 @@ mod tests {
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
         assert!(join.is_finished(), "逾時後背景 task 應被 abort");
+    }
+
+    #[tokio::test]
+    async fn prompt_succeeds_when_activity_keeps_idle_alive() {
+        let last_activity = Arc::new(Mutex::new(Instant::now()));
+        let activity = last_activity.clone();
+        let (tx, mut rx) = mpsc::unbounded_channel::<Command>();
+        let join = tokio::spawn(async move {
+            while let Some(cmd) = rx.recv().await {
+                match cmd {
+                    Command::Prompt { reply, .. } => {
+                        // 牆鐘超過 idle，但週期 touch 活動；最後才回 Finished。
+                        for _ in 0..5 {
+                            tokio::time::sleep(Duration::from_millis(50)).await;
+                            touch_activity(&activity);
+                        }
+                        let _ = reply.send(Ok(Finished {
+                            stop_reason: "end_turn".into(),
+                            total_tokens: None,
+                        }));
+                    }
+                    Command::Cancel { reply } | Command::Close { reply } => {
+                        let _ = reply.send(Ok(()));
+                        break;
+                    }
+                }
+            }
+        });
+        let session = AcpSession {
+            session_id: "s1".into(),
+            tx,
+            abort: join.abort_handle(),
+            prompt_timeout: Duration::from_millis(100),
+            last_activity,
+        };
+        let finished = session
+            .prompt("hi")
+            .await
+            .expect("有活動時牆鐘超過 idle 仍應成功");
+        assert_eq!(finished.stop_reason, "end_turn");
+        let _ = session.close().await;
     }
 
     #[tokio::test]
@@ -831,6 +926,7 @@ mod tests {
             tx,
             abort: join.abort_handle(),
             prompt_timeout: Duration::from_secs(2),
+            last_activity: Arc::new(Mutex::new(Instant::now())),
         };
         let finished = session.prompt("hi").await.expect("應成功");
         assert_eq!(finished.stop_reason, "end_turn");

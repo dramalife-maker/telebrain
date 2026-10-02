@@ -16,8 +16,8 @@ use async_trait::async_trait;
 use regex::Regex;
 
 use crate::agents::base::{
-    AgentBackend, AgentEvent, AgentSession, EventSink, McpServerRef, OpenSessionOptions,
-    PermissionAsk, PermissionGate, SessionMode,
+    AgentBackend, AgentError, AgentEvent, AgentSession, EventSink, McpServerRef, OpenSessionOptions,
+    PermissionAsk, PermissionGate, SessionMode, TimeoutPhase,
 };
 use crate::agents::resolve::{ResolveAgentError, backend_from_config};
 use crate::chat::{ChatAdapter, IncomingMessage, MessageFormat};
@@ -334,93 +334,123 @@ impl Brain {
         thread_id: Option<&str>,
         text: &str,
     ) {
-        let _guard = slot.lock.lock().await;
-        self.drain_pending_followup_notifies(chat_id, thread_id)
-            .await;
-        let initial = placeholder_status::initial_placeholder_text();
-        let placeholder = match self
-            .chat
-            .send(chat_id, &initial, thread_id, None, MessageFormat::Plain)
-            .await
-        {
-            Ok(id) => id,
-            Err(err) => {
-                tracing::warn!(?err, "送出佔位訊息失敗");
-                return;
-            }
-        };
-        let live =
-            LiveStatusHandle::start(self.chat.clone(), chat_id.to_string(), placeholder.clone());
-        *slot.live_status.lock().unwrap() = Some(live.clone());
-        *slot.stream_buf.lock().unwrap() = Some(Vec::new());
-        let resolved = match slot.session.prompt(text).await {
-            Ok(_) => {
-                let streamed = slot
-                    .stream_buf
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .map(|v| v.concat())
-                    .unwrap_or_default();
-                self.take_reply(chat_id, thread_id, &streamed).await
-            }
-            Err(err) => {
-                tracing::error!(chat_id, ?thread_id, ?err, "session 這一輪出錯");
-                let err_text = err.to_string();
-                let hint = crate::agents::base::login_hint(&err_text)
-                    .map(|h| format!("{h}\n"))
-                    .unwrap_or_default();
-                ResolvedReply {
-                    text: format!("大腦出錯：\n{hint}{err_text}"),
-                    format: MessageFormat::Plain,
-                    files: Vec::new(),
+        let timed_out = {
+            let _guard = slot.lock.lock().await;
+            self.drain_pending_followup_notifies(chat_id, thread_id)
+                .await;
+            let initial = placeholder_status::initial_placeholder_text();
+            let placeholder = match self
+                .chat
+                .send(chat_id, &initial, thread_id, None, MessageFormat::Plain)
+                .await
+            {
+                Ok(id) => id,
+                Err(err) => {
+                    tracing::warn!(?err, "送出佔位訊息失敗");
+                    return;
+                }
+            };
+            let live =
+                LiveStatusHandle::start(self.chat.clone(), chat_id.to_string(), placeholder.clone());
+            *slot.live_status.lock().unwrap() = Some(live.clone());
+            *slot.stream_buf.lock().unwrap() = Some(Vec::new());
+            let mut timed_out = false;
+            let resolved = match slot.session.prompt(text).await {
+                Ok(_) => {
+                    let streamed = slot
+                        .stream_buf
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .map(|v| v.concat())
+                        .unwrap_or_default();
+                    self.take_reply(chat_id, thread_id, &streamed).await
+                }
+                Err(err) => {
+                    tracing::error!(chat_id, ?thread_id, ?err, "session 這一輪出錯");
+                    timed_out = matches!(
+                        &err,
+                        AgentError::Timeout {
+                            phase: TimeoutPhase::Prompt,
+                            ..
+                        }
+                    );
+                    let err_text = err.to_string();
+                    let hint = crate::agents::base::login_hint(&err_text)
+                        .map(|h| format!("{h}\n"))
+                        .unwrap_or_default();
+                    ResolvedReply {
+                        text: format!("大腦出錯：\n{hint}{err_text}"),
+                        format: MessageFormat::Plain,
+                        files: Vec::new(),
+                    }
+                }
+            };
+            live.stop();
+            *slot.live_status.lock().unwrap() = None;
+            *slot.stream_buf.lock().unwrap() = None;
+
+            if resolved.format == MessageFormat::RichMessage {
+                if let Err(err) = self.chat.delete_message(chat_id, &placeholder).await {
+                    tracing::warn!(?err, "刪除佔位訊息失敗");
+                }
+                if let Err(err) = self
+                    .chat
+                    .send(
+                        chat_id,
+                        &resolved.text,
+                        thread_id,
+                        None,
+                        MessageFormat::RichMessage,
+                    )
+                    .await
+                {
+                    tracing::warn!(?err, "送出 rich message 失敗");
+                }
+            } else {
+                let fitted = fit(&resolved.text, self.chat.max_message_length());
+                if let Err(err) = self
+                    .chat
+                    .edit(chat_id, &placeholder, &fitted, resolved.format)
+                    .await
+                {
+                    tracing::warn!(?err, "改寫佔位訊息失敗");
                 }
             }
+            for file in &resolved.files {
+                if let Err(err) = self
+                    .chat
+                    .send_file(
+                        chat_id,
+                        &file.path,
+                        thread_id,
+                        Some(file.caption.as_str()).filter(|s| !s.is_empty()),
+                    )
+                    .await
+                {
+                    tracing::warn!(?err, path = %file.path, "送檔失敗");
+                }
+            }
+            timed_out
         };
-        live.stop();
-        *slot.live_status.lock().unwrap() = None;
-        *slot.stream_buf.lock().unwrap() = None;
-
-        if resolved.format == MessageFormat::RichMessage {
-            if let Err(err) = self.chat.delete_message(chat_id, &placeholder).await {
-                tracing::warn!(?err, "刪除佔位訊息失敗");
-            }
-            if let Err(err) = self
-                .chat
-                .send(
-                    chat_id,
-                    &resolved.text,
-                    thread_id,
-                    None,
-                    MessageFormat::RichMessage,
-                )
-                .await
-            {
-                tracing::warn!(?err, "送出 rich message 失敗");
-            }
-        } else {
-            let fitted = fit(&resolved.text, self.chat.max_message_length());
-            if let Err(err) = self
-                .chat
-                .edit(chat_id, &placeholder, &fitted, resolved.format)
-                .await
-            {
-                tracing::warn!(?err, "改寫佔位訊息失敗");
-            }
+        if timed_out {
+            self.recover_after_prompt_timeout(chat_id, thread_id).await;
         }
-        for file in &resolved.files {
-            if let Err(err) = self
-                .chat
-                .send_file(
-                    chat_id,
-                    &file.path,
-                    thread_id,
-                    Some(file.caption.as_str()).filter(|s| !s.is_empty()),
-                )
-                .await
-            {
-                tracing::warn!(?err, path = %file.path, "送檔失敗");
-            }
+    }
+
+    /// prompt Timeout 後關閉死 session 並開新的；略過關閉前摘要。
+    async fn recover_after_prompt_timeout(&self, chat_id: &str, thread_id: Option<&str>) {
+        self.close_slot(chat_id, thread_id).await;
+        if let Err(err) = self
+            .ensure_slot(chat_id, thread_id, None, None, true)
+            .await
+        {
+            tracing::error!(
+                chat_id,
+                ?thread_id,
+                ?err,
+                "prompt 逾時後重開 session 失敗"
+            );
         }
     }
 
@@ -2068,7 +2098,7 @@ mod tests {
         );
     }
 
-    use crate::agents::base::{AgentError, AgentResult, Finished};
+    use crate::agents::base::{AgentError, AgentResult, Finished, TimeoutPhase};
     use crate::config::{AgentConfig, AgentProfileName};
     use futures::stream::BoxStream;
     use std::sync::Mutex;
@@ -2080,6 +2110,7 @@ mod tests {
         sink: Arc<dyn EventSink>,
         summary_reply: Arc<Mutex<Option<String>>>,
         fail_summary: Arc<AtomicBool>,
+        timeout_next_prompt: Arc<AtomicBool>,
         cancels: Arc<AtomicUsize>,
         relay_on_prompt: Option<Arc<crate::mcp::relay::ReplyRelay>>,
         events_on_prompt: Arc<Mutex<Vec<AgentEvent>>>,
@@ -2102,6 +2133,14 @@ mod tests {
                         .on_event(AgentEvent::TextChunk { text: reply })
                         .await;
                 }
+            } else if self
+                .timeout_next_prompt
+                .swap(false, Ordering::SeqCst)
+            {
+                return Err(AgentError::Timeout {
+                    phase: TimeoutPhase::Prompt,
+                    secs: 600,
+                });
             } else if let Some(relay) = &self.relay_on_prompt {
                 if text.starts_with("[chat_id=") {
                     relay.append_file("c1", None, "/proj/out.pdf", "");
@@ -2132,6 +2171,7 @@ mod tests {
         resume_ok: AtomicBool,
         summary_reply: Arc<Mutex<Option<String>>>,
         fail_summary: Arc<AtomicBool>,
+        timeout_next_prompt: Arc<AtomicBool>,
         cancels: Arc<AtomicUsize>,
         relay_on_prompt: Option<Arc<crate::mcp::relay::ReplyRelay>>,
         events_on_prompt: Arc<Mutex<Vec<AgentEvent>>>,
@@ -2147,6 +2187,7 @@ mod tests {
                 resume_ok: AtomicBool::new(false),
                 summary_reply: Arc::new(Mutex::new(Some("延續：改 auth".into()))),
                 fail_summary: Arc::new(AtomicBool::new(false)),
+                timeout_next_prompt: Arc::new(AtomicBool::new(false)),
                 cancels: Arc::new(AtomicUsize::new(0)),
                 relay_on_prompt: None,
                 events_on_prompt: Arc::new(Mutex::new(Vec::new())),
@@ -2171,6 +2212,7 @@ mod tests {
                 sink: opts.on_event.clone(),
                 summary_reply: self.summary_reply.clone(),
                 fail_summary: self.fail_summary.clone(),
+                timeout_next_prompt: self.timeout_next_prompt.clone(),
                 cancels: self.cancels.clone(),
                 relay_on_prompt: self.relay_on_prompt.clone(),
                 events_on_prompt: self.events_on_prompt.clone(),
@@ -2190,6 +2232,7 @@ mod tests {
                 sink: opts.on_event.clone(),
                 summary_reply: self.summary_reply.clone(),
                 fail_summary: self.fail_summary.clone(),
+                timeout_next_prompt: self.timeout_next_prompt.clone(),
                 cancels: self.cancels.clone(),
                 relay_on_prompt: self.relay_on_prompt.clone(),
                 events_on_prompt: self.events_on_prompt.clone(),
@@ -3845,5 +3888,70 @@ mod tests {
             "{prompt}"
         );
         assert!(!prompt.contains("附件下載失敗"));
+    }
+
+    #[tokio::test]
+    async fn prompt_timeout_後重開session且不做摘要() {
+        let (chat, brain, backend, _store) = test_brain_full(6, -100, None).await;
+        brain
+            .open_thread_session("c1", "t-timeout", None, None)
+            .await
+            .unwrap();
+        let before = brain
+            .registry()
+            .get("c1", Some("t-timeout"))
+            .await
+            .unwrap()
+            .session
+            .session_id()
+            .to_string();
+        assert_eq!(before, "sess-1");
+        backend
+            .timeout_next_prompt
+            .store(true, Ordering::SeqCst);
+        backend.prompts.lock().unwrap().clear();
+
+        brain
+            .handle(&IncomingMessage {
+                conversation_id: "c1".into(),
+                message_id: "to1".into(),
+                sender_id: "u".into(),
+                text: "會長任務".into(),
+                thread_id: Some("t-timeout".into()),
+                reply_to_message_id: None,
+                mentioned: false,
+                is_group: false,
+                attachment: None,
+            })
+            .await
+            .unwrap();
+
+        let edits = chat.edits.lock().unwrap().clone();
+        assert!(
+            edits.iter().any(|e| e.contains("執行逾時") && e.contains("無活動")),
+            "expected timeout error edit, got {edits:?}"
+        );
+        let prompts = backend.prompts.lock().unwrap().clone();
+        assert!(
+            prompts
+                .iter()
+                .all(|p| !p.contains("[telebrain-session-summary]")),
+            "timeout recovery must skip summary, got {prompts:?}"
+        );
+        let after = brain
+            .registry()
+            .get("c1", Some("t-timeout"))
+            .await
+            .expect("session should be reopened")
+            .session
+            .session_id()
+            .to_string();
+        assert_eq!(
+            backend.n.load(Ordering::SeqCst),
+            2,
+            "expected a second open_session after timeout recovery; edits={edits:?} prompts={prompts:?}"
+        );
+        assert_ne!(after, before, "timed-out session must be replaced");
+        assert_eq!(after, "sess-2");
     }
 }

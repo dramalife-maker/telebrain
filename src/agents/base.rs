@@ -85,7 +85,7 @@ impl std::fmt::Display for TimeoutPhase {
 
 #[derive(Debug, thiserror::Error)]
 pub enum AgentError {
-    #[error("執行逾時（{phase}，超過 {secs} 秒無回應）")]
+    #[error("執行逾時（{phase}，超過 {secs} 秒無活動）")]
     Timeout { phase: TimeoutPhase, secs: u64 },
     #[error("{0}")]
     Other(#[from] anyhow::Error),
@@ -129,6 +129,8 @@ mod tests {
         assert!(s.contains("初始化握手"), "{s}");
         assert!(s.contains("60"), "{s}");
         assert!(s.contains("逾時"), "{s}");
+        assert!(s.contains("無活動"), "{s}");
+        assert!(!s.contains("無回應"), "{s}");
 
         let err = AgentError::Timeout {
             phase: TimeoutPhase::Prompt,
@@ -137,6 +139,8 @@ mod tests {
         let s = err.to_string();
         assert!(s.contains("prompt 執行"), "{s}");
         assert!(s.contains("600"), "{s}");
+        assert!(s.contains("無活動"), "{s}");
+        assert!(!s.contains("無回應"), "{s}");
     }
 
     #[test]
@@ -148,7 +152,7 @@ mod tests {
 
     #[test]
     fn login_hint_無關錯誤回none() {
-        assert!(login_hint("執行逾時（prompt 執行，超過 600 秒無回應）").is_none());
+        assert!(login_hint("執行逾時（prompt 執行，超過 600 秒無活動）").is_none());
         assert!(login_hint("connection refused").is_none());
     }
 }
