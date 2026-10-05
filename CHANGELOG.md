@@ -6,6 +6,32 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-10-05
+
+### Added
+
+- Telegram 文件上傳：文件存入 agent session cwd，並記錄下載、清除過期暫存檔。
+- MTProto 超大文件 fallback；update stream 閒置停滯時自動重連 receive loop。
+- `/agent` 切換前先產生摘要。
+- 同一 session 內，非指令訊息改為並行派送。
+- 桌面排程範本目錄與套用流程。
+- ACP prompt 閒置逾時，並可重開已失效的 brain session。
+- Session 模式由 Ask/Plan 改為 Auto/Bypass。
+- Inbox：確認動作後顯示 toast/alert 與狀態按鈕；排程 digest 走完整 secretary pipeline。
+- Settings：排程 agent model 下拉選單、桌面列表顯示 schedule id、user-client 登入後提醒套用。
+- Brain briefing 加入「回覆保持簡潔」。
+
+### Changed
+
+- `format=markdown` 改以 richMessage 送出，不再用 MarkdownV2。
+- Inbox update pump 與持久化分離（backpressure）；JSONL 依訊息身分去重。
+
+### Fixed
+
+- MCP 工具接受數字型 `chat_id` / `thread_id`。
+- MCP followup / schedule 在僅有一個 active session 時回退使用其 thread。
+- Inbox digest classifier 改用絕對 ACP cwd。
+
 ## [0.5.0] - 2026-09-07
 
 ### Added
