@@ -103,7 +103,11 @@ impl DestinationOnlyPermissions {
 #[async_trait]
 impl PermissionGate for DestinationOnlyPermissions {
     async fn on_permission(&self, ask: PermissionAsk) -> bool {
-        self.allows(&ask)
+        let allowed = self.allows(&ask);
+        if !allowed {
+            tracing::warn!(kind = %ask.kind, title = %ask.title, server = %self.server, "inbox sink 拒絕權限請求");
+        }
+        allowed
     }
 }
 
