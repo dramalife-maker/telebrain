@@ -398,7 +398,7 @@ telebrain **重啟後** session 登記表清空，下則訊息會開新 session�
 設定頁 Inbox →「待辦目的地」可選：
 
 - **mytodo**（預設）：寫入內建待辦，行為與升級前相同。
-- **mcp_agent**：每次確認開一次性 Bypass session，只掛你設定的 HTTP MCP（Bearer token），由 agent 建立項目並回傳 `REF:`。僅支援 HTTP + Bearer（不含 stdio／OAuth）。Bypass 前提是 inbox 只收白名單 chat；放寬白名單前請重新評估。
+- **mcp_agent**：每次確認開一次性 Auto session，只掛你設定的 HTTP MCP（Bearer token），由 agent 建立項目並回傳 `REF:`。僅支援 HTTP + Bearer（不含 stdio／OAuth）。權限只放行該 MCP server 的工具呼叫，shell、檔案、網路等其他權限請求一律拒絕；inbox 內容以不可信資料標記包住。目的地 MCP 內的工具（含修改、刪除類）不另限制，且 Auto 模式下 agent 的例行讀寫工具是否被攔截取決於各 agent；放寬白名單前請重新評估。
 
 改目的地後需按「套用並重啟」才生效。
 

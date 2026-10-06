@@ -844,27 +844,25 @@ impl UpdateSource for GrammersUpdateSource {
         idle: Duration,
     ) -> Result<Option<NextOutcome>, ReceiveError> {
         let operator = self.operator().await?;
-        loop {
-            let update = match tokio::time::timeout(idle, self.updates.next()).await {
-                Ok(Ok(update)) => update,
-                Ok(Err(err)) => return Err(ReceiveError::from(err)),
-                Err(_) => {
-                    return Err(ReceiveError::Stall {
-                        idle_secs: idle.as_secs(),
-                    });
-                }
-            };
-            match update {
-                Update::NewMessage(message) => {
-                    let inner = message.into_inner();
-                    if let Some(obs) = observed_from_grammers(&inner, &operator) {
-                        return Ok(Some(NextOutcome::Message(obs)));
-                    }
-                    // 無法映射：仍算串流進度。
-                    return Ok(Some(NextOutcome::Heartbeat));
-                }
-                _ => return Ok(Some(NextOutcome::Heartbeat)),
+        let update = match tokio::time::timeout(idle, self.updates.next()).await {
+            Ok(Ok(update)) => update,
+            Ok(Err(err)) => return Err(ReceiveError::from(err)),
+            Err(_) => {
+                return Err(ReceiveError::Stall {
+                    idle_secs: idle.as_secs(),
+                });
             }
+        };
+        match update {
+            Update::NewMessage(message) => {
+                let inner = message.into_inner();
+                if let Some(obs) = observed_from_grammers(&inner, &operator) {
+                    return Ok(Some(NextOutcome::Message(obs)));
+                }
+                // 無法映射：仍算串流進度。
+                Ok(Some(NextOutcome::Heartbeat))
+            }
+            _ => Ok(Some(NextOutcome::Heartbeat)),
         }
     }
 }
