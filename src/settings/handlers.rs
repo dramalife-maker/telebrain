@@ -551,10 +551,10 @@ async fn user_client_password(
 
 #[derive(Debug, Deserialize)]
 struct CheckPortRequest {
-    host: String,
     port: u16,
 }
 
+/// MCP／設定 listener 固定綁 127.0.0.1，可用性一律以 loopback 為準。
 async fn check_port(
     State(state): State<SettingsState>,
     Json(req): Json<CheckPortRequest>,
@@ -562,8 +562,8 @@ async fn check_port(
     let exempt = state
         .bound_by_us
         .as_ref()
-        .is_some_and(|(h, p)| h == &req.host && *p == req.port);
-    Json(json!({ "available": exempt || port_available(&req.host, req.port) }))
+        .is_some_and(|(_, p)| *p == req.port);
+    Json(json!({ "available": exempt || port_available("127.0.0.1", req.port) }))
 }
 
 async fn apply(State(state): State<SettingsState>) -> Json<Value> {

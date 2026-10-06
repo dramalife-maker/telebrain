@@ -1704,11 +1704,10 @@ el('advanced-settings').onclick = () => openAdvanced();
 el('load-brain-briefing-default').onclick = () => loadBrainBriefingDefault();
 
 el('check-port').onclick = async () => {
-  const host = val('f-mcp.host') || '127.0.0.1';
   const port = Number(val('f-mcp.port'));
   const res = await fetch('/settings/api/check-port', {
     method: 'POST', headers: {'content-type': 'application/json'},
-    body: JSON.stringify({host, port}),
+    body: JSON.stringify({port}),
   }).then(r => r.json());
   const result = el('check-port-result');
   result.textContent = res.available ? '✓ 可用' : '✗ 被佔用';

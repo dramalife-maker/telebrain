@@ -1440,6 +1440,30 @@ async fn check_port_已佔用與空閒() {
 }
 
 #[tokio::test]
+async fn check_port_以loopback為準_忽略請求中的host() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let router = router(seeded_state(&config).await);
+    let free = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let (_, body) = call(
+        router,
+        json_req(
+            "POST",
+            "/settings/api/check-port",
+            serde_json::json!({"host": "203.0.113.1", "port": free}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["available"],
+        true
+    );
+}
+
+#[tokio::test]
 async fn apply_回呼成功與失敗都反映於回應() {
     let (store, db_path) = connect_seeded(&parse_and_validate(MINIMAL_VALID).unwrap()).await;
     let pool = store.pool().clone();
