@@ -61,6 +61,7 @@ pub trait LoginBackend: Send + Sync {
 }
 
 /// 測試用後端：`code=00000` → 直接授權；`code=2fa` → 需密碼 `secret`。
+#[derive(Default)]
 pub struct MockLoginBackend {
     phone: String,
     api_id: i32,
@@ -68,16 +69,6 @@ pub struct MockLoginBackend {
     authorized: bool,
 }
 
-impl Default for MockLoginBackend {
-    fn default() -> Self {
-        Self {
-            phone: String::new(),
-            api_id: 0,
-            awaiting_password: false,
-            authorized: false,
-        }
-    }
-}
 
 #[async_trait]
 impl LoginBackend for MockLoginBackend {

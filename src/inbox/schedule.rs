@@ -77,11 +77,10 @@ pub fn force_digest_window(
         Tz::from_str(timezone).map_err(|_| DueDigestError::BadTimezone(timezone.to_string()))?;
     let times = parse_digest_times(digest_times)?;
 
-    if let Some(last) = last_completed_period_end {
-        if now <= last {
+    if let Some(last) = last_completed_period_end
+        && now <= last {
             return Err(DueDigestError::NotAfterLast);
         }
-    }
 
     let period_end = now;
     let period_start = match last_completed_period_end {

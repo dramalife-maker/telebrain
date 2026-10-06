@@ -185,11 +185,10 @@ pub fn try_append_observed(
     if !is_whitelisted(config, kind, msg.chat_id) {
         return false;
     }
-    if msg.is_group && !msg.outgoing {
-        if !group_message_eligible(msg.mentions_operator, msg.replies_to_operator) {
+    if msg.is_group && !msg.outgoing
+        && !group_message_eligible(msg.mentions_operator, msg.replies_to_operator) {
             return false;
         }
-    }
     match append_record(inbox_root, &record) {
         Ok(AppendOutcome::Written) => true,
         Ok(AppendOutcome::Skipped) => {

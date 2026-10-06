@@ -1461,11 +1461,10 @@ fn schedule_line(row: &crate::db::store::ScheduleRow, truncate: bool) -> String 
     let next = row.next_run.as_deref().unwrap_or("未排定");
     let recur = if row.is_recurring { "cron" } else { "once" };
     let mut dest = format!("chat={}", row.chat_id);
-    if let Some(mtid) = &row.message_thread_id {
-        if !mtid.is_empty() {
+    if let Some(mtid) = &row.message_thread_id
+        && !mtid.is_empty() {
             dest.push_str(&format!(" thread={mtid}"));
         }
-    }
     let mut agent_bits = String::new();
     if row.kind == "agent" {
         agent_bits = format!(" agent={}", row.agent_type.as_deref().unwrap_or(""));

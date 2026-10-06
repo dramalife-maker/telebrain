@@ -119,8 +119,8 @@ fn timeout_err(phase: TimeoutPhase, timeout: Duration) -> AgentError {
 /// Windows：在同目錄（或 `deps/` 的上一層）找 `acp_shim.exe`。
 #[cfg(windows)]
 fn acp_shim_path() -> std::path::PathBuf {
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent() {
             let same_dir = dir.join("acp_shim.exe");
             if same_dir.is_file() {
                 return same_dir;
@@ -132,7 +132,6 @@ fn acp_shim_path() -> std::path::PathBuf {
                 }
             }
         }
-    }
     std::path::PathBuf::from("acp_shim.exe")
 }
 

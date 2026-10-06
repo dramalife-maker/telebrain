@@ -63,7 +63,7 @@ impl ChatAccess {
                     "thread_ids 不得為空清單；省略該欄表示不限制 topic".to_string(),
                 ));
             }
-            if thread_ids.iter().any(|tid| *tid == Some(1)) {
+            if thread_ids.contains(&Some(1)) {
                 return Err(ConfigError::Validation(
                     "thread_ids 不得含字面 1；允許 General（主話題）請寫 null".to_string(),
                 ));
@@ -759,7 +759,7 @@ agents:
     fn 最小合法設定載入成功() {
         let config = parse_and_validate(MINIMAL_VALID).unwrap();
         assert_eq!(config.chat.admin_id, 1);
-        assert!(config.chat.require_mention_for(-100) == false);
+        assert!(!config.chat.require_mention_for(-100));
     }
 
     #[test]

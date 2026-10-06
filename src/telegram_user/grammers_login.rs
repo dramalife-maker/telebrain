@@ -43,6 +43,7 @@ pub trait LoginMtProto: Send + Sync {
 }
 
 /// 正式 grammers MTProto 驅動。
+#[derive(Default)]
 pub struct RealGrammersMtProto {
     client: Option<Client>,
     pool_handle: Option<SenderPoolFatHandle>,
@@ -55,20 +56,6 @@ pub struct RealGrammersMtProto {
     session_path: Option<PathBuf>,
 }
 
-impl Default for RealGrammersMtProto {
-    fn default() -> Self {
-        Self {
-            client: None,
-            pool_handle: None,
-            runner_task: None,
-            _updates: None,
-            login_token: None,
-            password_token: None,
-            authorized: false,
-            session_path: None,
-        }
-    }
-}
 
 impl Drop for RealGrammersMtProto {
     fn drop(&mut self) {

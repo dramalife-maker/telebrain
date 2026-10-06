@@ -1665,13 +1665,12 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
         .build(tauri::generate_context!())?;
 
     tauri_app.run(|_app_handle, event| {
-        if let tauri::RunEvent::ExitRequested { code, api, .. } = event {
-            if code.is_none() {
+        if let tauri::RunEvent::ExitRequested { code, api, .. } = event
+            && code.is_none() {
                 // 標題列關閉應先 hide；若視窗仍被銷毀而觸發 ExitRequested，
                 // tray 模式不該因此收工，只有明確呼叫 `AppHandle::exit()` 才算數。
                 api.prevent_exit();
             }
-        }
     });
 
     Ok(())

@@ -95,8 +95,8 @@ impl FollowupRunner {
             .advance_incomplete(row.id, &next_run)
             .await?
             .ok_or_else(|| anyhow::anyhow!("followup #{} 無法 advance", row.id))?;
-        if advanced.attempt_count >= FOLLOWUP_MAX_ATTEMPTS {
-            if self.store.abandon_at_limit(row.id).await? {
+        if advanced.attempt_count >= FOLLOWUP_MAX_ATTEMPTS
+            && self.store.abandon_at_limit(row.id).await? {
                 self.report(
                     row,
                     &format!(
@@ -106,7 +106,6 @@ impl FollowupRunner {
                 )
                 .await;
             }
-        }
         Ok(())
     }
 
@@ -190,11 +189,10 @@ impl FollowupRunner {
 
         if let Some(relayed) = relayed {
             self.report_relayed(row, &relayed).await;
-        } else if completed {
-            if let Some(summary) = current.and_then(|r| r.result_summary) {
+        } else if completed
+            && let Some(summary) = current.and_then(|r| r.result_summary) {
                 self.report(row, &summary).await;
             }
-        }
         // 未 complete 且無 relay：過程可選失敗摘要；不標 done
         Ok(())
     }

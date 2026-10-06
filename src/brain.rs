@@ -537,12 +537,11 @@ impl Brain {
 
     /// 關閉 topic：cancel（若忙）→ Telegram `close_thread` → `close_slot` → `delete_session`。
     pub async fn close_topic(&self, chat_id: &str, thread_id: &str) -> String {
-        if let Some(slot) = self.registry.get(chat_id, Some(thread_id)).await {
-            if slot.lock.try_lock().is_err() {
+        if let Some(slot) = self.registry.get(chat_id, Some(thread_id)).await
+            && slot.lock.try_lock().is_err() {
                 let _ = slot.session.cancel().await;
                 let _guard = slot.lock.lock().await;
             }
-        }
         if let Err(err) = self.chat.close_thread(chat_id, thread_id).await {
             return format!("關閉 topic 失敗：{err}");
         }
@@ -556,12 +555,11 @@ impl Brain {
 
     /// 關閉並重開指定 (chat_id, thread_id) 的 session。
     pub async fn reload_session(&self, chat_id: &str, thread_id: Option<&str>) -> String {
-        if let Some(slot) = self.registry.get(chat_id, thread_id).await {
-            if slot.lock.try_lock().is_err() {
+        if let Some(slot) = self.registry.get(chat_id, thread_id).await
+            && slot.lock.try_lock().is_err() {
                 let _ = slot.session.cancel().await;
                 let _guard = slot.lock.lock().await;
             }
-        }
         if self.is_main_chat(chat_id, thread_id) {
             self.summarize_before_close(chat_id, thread_id).await;
         }
@@ -730,12 +728,11 @@ impl Brain {
             };
         }
 
-        if let Some(slot) = self.registry.get(chat_id, thread_id).await {
-            if slot.lock.try_lock().is_err() {
+        if let Some(slot) = self.registry.get(chat_id, thread_id).await
+            && slot.lock.try_lock().is_err() {
                 let _ = slot.session.cancel().await;
                 let _guard = slot.lock.lock().await;
             }
-        }
         self.summarize_before_close(chat_id, thread_id).await;
         self.close_slot(chat_id, thread_id).await;
 
@@ -851,12 +848,11 @@ impl Brain {
             }
         };
 
-        if let Some(slot) = self.registry.get(chat_id, thread_id).await {
-            if slot.lock.try_lock().is_err() {
+        if let Some(slot) = self.registry.get(chat_id, thread_id).await
+            && slot.lock.try_lock().is_err() {
                 let _ = slot.session.cancel().await;
                 let _guard = slot.lock.lock().await;
             }
-        }
         self.close_slot(chat_id, thread_id).await;
 
         let recorded = self
@@ -1041,8 +1037,8 @@ impl Brain {
 
         let mut session: Option<Box<dyn AgentSession>> = None;
         let mut is_new = true;
-        if let Some(rec) = &recorded {
-            if !force_new {
+        if let Some(rec) = &recorded
+            && !force_new {
                 match backend
                     .resume_session(
                         &rec.acp_session_id,
@@ -1073,7 +1069,6 @@ impl Brain {
                     }
                 }
             }
-        }
 
         let session = match session {
             Some(s) => s,
@@ -1234,20 +1229,16 @@ impl Brain {
         recorded: Option<&SessionRecord>,
     ) {
         let mut layers = Vec::new();
-        if let Some(p) = project {
-            if let Some(sp) = &p.system_prompt {
-                if !sp.is_empty() {
+        if let Some(p) = project
+            && let Some(sp) = &p.system_prompt
+                && !sp.is_empty() {
                     layers.push(sp.clone());
                 }
-            }
-        }
-        if let Some(r) = recorded {
-            if let Some(sp) = &r.system_prompt {
-                if !sp.is_empty() {
+        if let Some(r) = recorded
+            && let Some(sp) = &r.system_prompt
+                && !sp.is_empty() {
                     layers.push(sp.clone());
                 }
-            }
-        }
         for text in layers {
             let _ = session.prompt(&text).await;
         }
@@ -1267,8 +1258,8 @@ impl Brain {
         thread_id: Option<&str>,
         streamed: &str,
     ) -> ResolvedReply {
-        if let (Some(base), Some(token)) = (&self.mcp_base, &self.mcp_token) {
-            if let Ok(Some(relayed)) =
+        if let (Some(base), Some(token)) = (&self.mcp_base, &self.mcp_token)
+            && let Ok(Some(relayed)) =
                 crate::mcp::relay::fetch_relayed_reply(base, token, chat_id, thread_id).await
             {
                 let fmt = MessageFormat::from_label(&relayed.format);
@@ -1285,7 +1276,6 @@ impl Brain {
                     files: relayed.files,
                 };
             }
-        }
         let text = streamed.trim();
         if !text.is_empty() {
             ResolvedReply {
@@ -1390,11 +1380,10 @@ struct BufCollector {
 #[async_trait]
 impl EventSink for BufCollector {
     async fn on_event(&self, event: AgentEvent) {
-        if let AgentEvent::TextChunk { text } = event {
-            if !text.is_empty() {
+        if let AgentEvent::TextChunk { text } = event
+            && !text.is_empty() {
                 self.buf.lock().unwrap().push(text);
             }
-        }
     }
 }
 
@@ -1414,13 +1403,11 @@ impl EventSink for StreamCollector {
             return;
         };
         let live = slot.live_status.lock().unwrap().clone();
-        if let AgentEvent::TextChunk { text } = &event {
-            if !text.is_empty() {
-                if let Some(v) = slot.stream_buf.lock().unwrap().as_mut() {
+        if let AgentEvent::TextChunk { text } = &event
+            && !text.is_empty()
+                && let Some(v) = slot.stream_buf.lock().unwrap().as_mut() {
                     v.push(text.clone());
                 }
-            }
-        }
         if let Some(live) = live {
             live.on_agent_event(&event).await;
         }
@@ -2751,7 +2738,7 @@ mod tests {
             .iter()
             .find(|p| p.contains("以下是使用者的長期記憶"))
             .cloned();
-        let mem = mem.expect(&format!("missing memory inject: {prompts:?}"));
+        let mem = mem.unwrap_or_else(|| panic!("missing memory inject: {prompts:?}"));
         assert!(mem.contains("全域偏好"), "{mem}");
         assert!(mem.contains("c1約定"), "{mem}");
         assert!(!mem.contains("c2約定"), "{mem}");
@@ -3607,7 +3594,7 @@ mod tests {
         let prompt = prompts
             .iter()
             .find(|p| p.contains("777_big.zip"))
-            .expect(&format!("expected success notice: {prompts:?}"));
+            .unwrap_or_else(|| panic!("expected success notice: {prompts:?}"));
         assert!(
             prompt.contains("[使用者上傳了檔案：.brain\\temp\\777_big.zip]\n"),
             "{prompt}"
@@ -3642,7 +3629,7 @@ mod tests {
         let prompt = prompts
             .iter()
             .find(|p| p.contains("附件下載失敗"))
-            .expect(&format!("expected failure notice: {prompts:?}"));
+            .unwrap_or_else(|| panic!("expected failure notice: {prompts:?}"));
         assert!(prompt.contains("[附件下載失敗，agent 看不到這份檔案]\n"));
         assert!(
             !chat.edits.lock().unwrap().is_empty(),
@@ -3683,7 +3670,7 @@ mod tests {
         let prompt = prompts
             .iter()
             .find(|p| p.contains("附件下載失敗"))
-            .expect(&format!("expected failure notice: {prompts:?}"));
+            .unwrap_or_else(|| panic!("expected failure notice: {prompts:?}"));
         assert!(prompt.contains("[附件下載失敗，agent 看不到這份檔案]\n"));
     }
 
@@ -3747,7 +3734,7 @@ mod tests {
         let prompt = prompts
             .iter()
             .find(|p| p.contains("12345_report.pdf"))
-            .expect(&format!("expected path notice in prompts: {prompts:?}"));
+            .unwrap_or_else(|| panic!("expected path notice in prompts: {prompts:?}"));
         assert!(
             prompt.contains("[使用者上傳了檔案：.brain\\temp\\12345_report.pdf]\n"),
             "{prompt}"
@@ -3790,7 +3777,7 @@ mod tests {
         let prompt = prompts
             .iter()
             .find(|p| p.contains("附件下載失敗"))
-            .expect(&format!("expected failure notice in prompts: {prompts:?}"));
+            .unwrap_or_else(|| panic!("expected failure notice in prompts: {prompts:?}"));
         assert!(
             prompt.contains("[附件下載失敗，agent 看不到這份檔案]\n"),
             "{prompt}"
@@ -3877,7 +3864,7 @@ mod tests {
         let prompt = prompts
             .iter()
             .find(|p| p.contains("55_ok.pdf"))
-            .expect(&format!("expected success notice: {prompts:?}"));
+            .unwrap_or_else(|| panic!("expected success notice: {prompts:?}"));
         assert!(
             prompt.contains("[使用者上傳了檔案：.brain\\temp\\55_ok.pdf]\n"),
             "{prompt}"

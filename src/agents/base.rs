@@ -105,6 +105,46 @@ pub fn login_hint(err_text: &str) -> Option<&'static str> {
     }
 }
 
+/// 開新／resume session 用的選項；欄位太多，集中成一個結構比一長串參數清楚。
+pub struct OpenSessionOptions {
+    pub cwd: String,
+    pub mode: SessionMode,
+    pub on_event: Arc<dyn EventSink>,
+    pub on_permission: Arc<dyn PermissionGate>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub mcp_servers: Vec<McpServerRef>,
+}
+
+#[async_trait]
+pub trait AgentSession: Send + Sync {
+    fn session_id(&self) -> &str;
+
+    /// 送一輪對話並等它跑完。
+    async fn prompt(&self, text: &str) -> AgentResult<Finished>;
+
+    async fn cancel(&self) -> AgentResult<()>;
+
+    /// 關閉 session 並收掉底下的 agent 行程。
+    async fn close(&self) -> AgentResult<()>;
+}
+
+#[async_trait]
+pub trait AgentBackend: Send + Sync {
+    async fn open_session(&self, opts: OpenSessionOptions) -> AgentResult<Box<dyn AgentSession>>;
+
+    /// 接回一條先前的 session。
+    ///
+    /// 實作端必須重新套用 mode / model / effort（resume 後會回到 agent 預設）。
+    async fn resume_session(
+        &self,
+        session_id: &str,
+        opts: OpenSessionOptions,
+    ) -> AgentResult<Box<dyn AgentSession>>;
+
+    async fn aclose(&self);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -155,44 +195,4 @@ mod tests {
         assert!(login_hint("執行逾時（prompt 執行，超過 600 秒無活動）").is_none());
         assert!(login_hint("connection refused").is_none());
     }
-}
-
-/// 開新／resume session 用的選項；欄位太多，集中成一個結構比一長串參數清楚。
-pub struct OpenSessionOptions {
-    pub cwd: String,
-    pub mode: SessionMode,
-    pub on_event: Arc<dyn EventSink>,
-    pub on_permission: Arc<dyn PermissionGate>,
-    pub model: Option<String>,
-    pub effort: Option<String>,
-    pub mcp_servers: Vec<McpServerRef>,
-}
-
-#[async_trait]
-pub trait AgentSession: Send + Sync {
-    fn session_id(&self) -> &str;
-
-    /// 送一輪對話並等它跑完。
-    async fn prompt(&self, text: &str) -> AgentResult<Finished>;
-
-    async fn cancel(&self) -> AgentResult<()>;
-
-    /// 關閉 session 並收掉底下的 agent 行程。
-    async fn close(&self) -> AgentResult<()>;
-}
-
-#[async_trait]
-pub trait AgentBackend: Send + Sync {
-    async fn open_session(&self, opts: OpenSessionOptions) -> AgentResult<Box<dyn AgentSession>>;
-
-    /// 接回一條先前的 session。
-    ///
-    /// 實作端必須重新套用 mode / model / effort（resume 後會回到 agent 預設）。
-    async fn resume_session(
-        &self,
-        session_id: &str,
-        opts: OpenSessionOptions,
-    ) -> AgentResult<Box<dyn AgentSession>>;
-
-    async fn aclose(&self);
 }

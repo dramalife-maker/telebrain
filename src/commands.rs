@@ -205,8 +205,8 @@ pub fn take_task(text: &str, agent_names: &[&str]) -> Take<TaskCommand> {
     }
     let mut rest = &parts[1..];
     let mut agent: Option<String> = None;
-    if let Some(head) = rest.first() {
-        if is_agent_flag(head) {
+    if let Some(head) = rest.first()
+        && is_agent_flag(head) {
             if rest.len() < 2 {
                 return Take::Usage;
             }
@@ -217,7 +217,6 @@ pub fn take_task(text: &str, agent_names: &[&str]) -> Take<TaskCommand> {
             agent = Some(candidate.clone());
             rest = &rest[2..];
         }
-    }
     Take::Ok(TaskCommand {
         agent,
         description: rest.join(" ").trim().to_string(),
@@ -658,7 +657,7 @@ mod tests {
     fn parts_處理引號與未收尾引號() {
         assert_eq!(
             parts("/project add \"My Project\" C:\\path").unwrap(),
-            vec!["/project", "add", "My Project", "C:\\path"]
+            ["/project", "add", "My Project", "C:\\path"]
                 .iter()
                 .map(|s| s.to_string())
                 .collect::<Vec<_>>()

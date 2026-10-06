@@ -955,8 +955,7 @@ async fn migrate_inbox_whitelist_from_legacy(pool: &SqlitePool) -> sqlx::Result<
             return Err(sqlx::Error::Protocol(
                 format!(
                     "inbox whitelist 遷移失敗：chat_id {chat_id} 同時出現在 inbox_dm_whitelist 與 inbox_group_whitelist"
-                )
-                .into(),
+                ),
             ));
         }
     }

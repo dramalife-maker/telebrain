@@ -1695,7 +1695,7 @@ async fn memories_list與crud() {
         router.clone(),
         Request::builder()
             .method("DELETE")
-            .uri(&format!("/api/memories/{global_id}"))
+            .uri(format!("/api/memories/{global_id}"))
             .body(Body::empty())
             .unwrap(),
     )

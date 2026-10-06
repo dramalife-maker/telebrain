@@ -187,7 +187,7 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
     match crate::db::settings::load(&state.settings_pool).await {
         Ok(LoadOutcome::Loaded(config)) => {
             let config_json =
-                serde_json::to_value(&config.masked()).expect("Config 可序列化為 JSON");
+                serde_json::to_value(config.masked()).expect("Config 可序列化為 JSON");
             Json(json!({
                 "ok": true,
                 "source": "store",
@@ -197,7 +197,7 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
             }))
         }
         Ok(LoadOutcome::Empty) => {
-            let config_json = serde_json::to_value(&Config::first_run_template().masked())
+            let config_json = serde_json::to_value(Config::first_run_template().masked())
                 .expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
@@ -209,7 +209,7 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
         }
         Ok(LoadOutcome::Invalid(msg)) => {
             tracing::warn!(error = %msg, "設定讀取失敗，回傳 first-run 範本");
-            let config_json = serde_json::to_value(&Config::first_run_template().masked())
+            let config_json = serde_json::to_value(Config::first_run_template().masked())
                 .expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
@@ -221,7 +221,7 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
         }
         Err(err) => {
             tracing::error!(%err, "讀取設定資料庫失敗，回傳 first-run 範本");
-            let config_json = serde_json::to_value(&Config::first_run_template().masked())
+            let config_json = serde_json::to_value(Config::first_run_template().masked())
                 .expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,

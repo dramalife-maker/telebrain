@@ -552,12 +552,11 @@ impl TelegramAdapter {
         }
 
         let thread_id = incoming_thread_id(msg.thread_id.map(|t| t.0.0));
-        if let Some(allowed_threads) = self.allowed_thread_ids_by_chat.get(&chat_id) {
-            if !is_thread_allowed(thread_id.as_deref(), Some(allowed_threads)) {
+        if let Some(allowed_threads) = self.allowed_thread_ids_by_chat.get(&chat_id)
+            && !is_thread_allowed(thread_id.as_deref(), Some(allowed_threads)) {
                 tracing::warn!(chat_id, ?thread_id, "丟棄訊息：不在允許 thread 清單裡");
                 return;
             }
-        }
 
         let bot_username = self.bot_username.lock().await.clone();
         let mentions: Vec<String> = msg
