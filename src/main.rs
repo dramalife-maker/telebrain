@@ -651,14 +651,33 @@ impl App {
         self.brain.start().await?;
         tracing::info!("大腦就緒");
 
-        // Inbox 確認清單的 add／dismiss 按鈕：辨識、寫本地 mytodo／標記狀態，
+        // Inbox 確認清單的 add／dismiss 按鈕：依設定寫入目的地／標記狀態，
         // 完全不經過 `ChatAdapter::ask` 的 pending map。
         {
             let inbox_root_for_cb = telebrain::inbox::inbox_root(&self.data_dir);
             let userdata_for_cb = Arc::new(UserDataStore::new(self.store.pool().clone()));
+            let pool_for_cb = self.store.pool().clone();
+            let agent_name_for_cb = self.config.brain.agent.clone();
+            let todo_cwd = {
+                let dir = self.data_dir.join(".brain").join("inbox-todo-sink");
+                std::fs::create_dir_all(&dir)?;
+                dir.to_string_lossy().into_owned()
+            };
+            let todo_destination = self.config.inbox.todo_destination;
+            let todo_mcp_name = self.config.inbox.todo_mcp_name.clone();
+            let todo_mcp_url = self.config.inbox.todo_mcp_url.clone();
+            let todo_mcp_token = self.config.inbox.todo_mcp_token.clone();
+            let todo_instruction = self.config.inbox.todo_instruction.clone();
             self.chat.set_inbox_handler(Arc::new(move |cb| {
                 let inbox_root = inbox_root_for_cb.clone();
                 let userdata = userdata_for_cb.clone();
+                let pool = pool_for_cb.clone();
+                let agent_name = agent_name_for_cb.clone();
+                let todo_cwd = todo_cwd.clone();
+                let todo_mcp_name = todo_mcp_name.clone();
+                let todo_mcp_url = todo_mcp_url.clone();
+                let todo_mcp_token = todo_mcp_token.clone();
+                let todo_instruction = todo_instruction.clone();
                 Box::pin(async move {
                     match cb.action {
                         InboxCallbackAction::Done => InboxActionResult::AlreadyProcessed,
@@ -677,35 +696,68 @@ impl App {
                                 .unwrap_or_else(|| rec.chat_id.to_string());
                             let thread_title =
                                 rec.thread_title.clone().unwrap_or_else(|| "—".to_string());
-                            let userdata_for_add_todo = userdata.clone();
-                            match telebrain::inbox::confirm::confirm_add(
-                                &inbox_root,
-                                &rec,
-                                &chat_title,
-                                &thread_title,
-                                move |content| {
-                                    let userdata = userdata_for_add_todo.clone();
-                                    let content = content.to_string();
-                                    tokio::task::block_in_place(|| {
-                                        tokio::runtime::Handle::current()
-                                            .block_on(userdata.add_todo(&content, None))
-                                    })
-                                    .map_err(|e| e.to_string())
-                                },
-                            ) {
+
+                            let outcome = match todo_destination {
+                                telebrain::config::TodoDestination::Mytodo => {
+                                    let sink =
+                                        telebrain::inbox::sink::MytodoSink::new(userdata.clone());
+                                    telebrain::inbox::confirm::confirm_add(
+                                        &inbox_root,
+                                        &rec,
+                                        &chat_title,
+                                        &thread_title,
+                                        &sink,
+                                    )
+                                    .await
+                                }
+                                telebrain::config::TodoDestination::McpAgent => {
+                                    match telebrain::inbox::sink::McpAgentSink::from_agent(
+                                        &pool,
+                                        &agent_name,
+                                        todo_cwd,
+                                        McpServerRef {
+                                            name: todo_mcp_name,
+                                            url: todo_mcp_url,
+                                            token: todo_mcp_token,
+                                        },
+                                        todo_instruction,
+                                    )
+                                    .await
+                                    {
+                                        Ok(sink) => {
+                                            telebrain::inbox::confirm::confirm_add(
+                                                &inbox_root,
+                                                &rec,
+                                                &chat_title,
+                                                &thread_title,
+                                                &sink,
+                                            )
+                                            .await
+                                        }
+                                        Err(reason) => {
+                                            return InboxActionResult::Failed { reason };
+                                        }
+                                    }
+                                }
+                            };
+
+                            match outcome {
                                 Ok((
                                     telebrain::inbox::confirm::MarkOutcome::Updated,
-                                    Some(todo_id),
-                                )) => InboxActionResult::Added { todo_id },
+                                    Some(todo_ref),
+                                )) => InboxActionResult::Added { r#ref: todo_ref },
                                 Ok((telebrain::inbox::confirm::MarkOutcome::Updated, None)) => {
                                     InboxActionResult::Failed {
-                                        reason: "todo 未回傳編號".into(),
+                                        reason: "todo 未回傳 ref".into(),
                                     }
                                 }
                                 Ok((
                                     telebrain::inbox::confirm::MarkOutcome::AlreadyProcessed,
                                     _,
                                 )) => InboxActionResult::AlreadyProcessed,
+                                Ok((telebrain::inbox::confirm::MarkOutcome::InFlight, _)) => {
+                                    InboxActionResult::Processing
+                                }
                                 Ok((telebrain::inbox::confirm::MarkOutcome::NotFound, _)) => {
                                     InboxActionResult::NotFound
                                 }
@@ -727,6 +779,9 @@ impl App {
                                 }
                                 Ok(telebrain::inbox::confirm::MarkOutcome::NotFound) => {
                                     InboxActionResult::NotFound
+                                }
+                                Ok(telebrain::inbox::confirm::MarkOutcome::InFlight) => {
+                                    InboxActionResult::Processing
                                 }
                                 Err(reason) => InboxActionResult::Failed { reason },
                             }

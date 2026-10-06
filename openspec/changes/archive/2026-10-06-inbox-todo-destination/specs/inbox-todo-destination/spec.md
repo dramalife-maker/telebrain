@@ -1,0 +1,132 @@
+## Purpose
+
+Lets the operator choose where confirmed inbox items are written as personal todos: the built-in mytodo store or an external todo tool reached through an operator-configured HTTP MCP server. Defines the sink contract, failure semantics, and destination settings.
+
+## ADDED Requirements
+
+### Requirement: Todo destination is a single global setting defaulting to mytodo
+
+The system SHALL store exactly one todo destination for confirmed inbox items, with value `mytodo` or `mcp_agent`. The default SHALL be `mytodo`. A destination of `mcp_agent` SHALL additionally store an MCP server name, an HTTP MCP server URL, a Bearer token, and a free-text operator instruction. Saving a destination of `mcp_agent` with an empty URL or an empty token SHALL be rejected. Stdio command servers and OAuth-based servers SHALL NOT be accepted as destination configuration.
+
+#### Scenario: Fresh settings use mytodo
+
+- **WHEN** settings are loaded and no destination has ever been saved
+- **THEN** the destination is `mytodo`
+
+#### Scenario: mcp_agent without URL is rejected
+
+- **WHEN** the operator saves destination `mcp_agent` with an empty MCP URL
+- **THEN** the save is rejected with an error naming the missing field
+- **THEN** the previously stored destination is unchanged
+
+#### Scenario: mcp_agent without token is rejected
+
+- **WHEN** the operator saves destination `mcp_agent` with an empty Bearer token and no previously stored token
+- **THEN** the save is rejected with an error naming the missing field
+
+### Requirement: Destination Bearer token is masked in settings
+
+The settings API SHALL return the destination Bearer token as the `SECRET_MASK` value and SHALL NOT return the stored token. When a save request carries `SECRET_MASK` as the token, the system SHALL keep the previously stored token.
+
+#### Scenario: Token is masked on read
+
+- **WHEN** a destination token `secret-abc` is stored and the settings API is read
+- **THEN** the returned token equals `SECRET_MASK`
+
+#### Scenario: Masked token keeps stored value on save
+
+- **WHEN** the operator saves destination settings with the token field equal to `SECRET_MASK`
+- **THEN** the stored token remains `secret-abc`
+
+### Requirement: Sinks return an opaque ref and failures leave the record unprocessed
+
+A todo sink SHALL return an opaque string `ref` on success and a failure reason on error. The system SHALL mark an inbox record `captured` only after its sink returned a `ref`. When the sink fails, the record status SHALL remain unchanged and the confirmation keyboard row SHALL keep its add and dismiss buttons.
+
+#### Scenario: Sink failure keeps record unprocessed
+
+- **WHEN** the operator presses add and the sink returns a failure
+- **THEN** the record status is not `captured`
+- **THEN** the callback query is answered with an alert containing the failure reason
+- **THEN** the keyboard row keeps its add and dismiss buttons
+
+#### Scenario: Sink success marks captured
+
+- **WHEN** the operator presses add and the sink returns ref `R1`
+- **THEN** the record is marked `captured`
+- **THEN** the callback query is answered with a toast containing `R1`
+
+#### Scenario: In-flight press is not run twice
+
+- **WHEN** the operator presses add for a record whose sink call is still running
+- **THEN** no second sink call starts for that record
+- **THEN** the callback query is answered with a toast reporting that the item is being processed
+
+### Requirement: Todo content carries a record id marker
+
+The content passed to every sink SHALL contain a line `id: <chat_id>:<thread_key>:<message_id>` immediately after the `msg:` line, where `thread_key` is the `thread_id` string or `_` when `thread_id` is null.
+
+#### Scenario: Marker line for a forum topic
+
+- **WHEN** content is built for chat `-100123`, thread `42`, message `9001`
+- **THEN** the content contains the line `id: -100123:42:9001`
+
+#### Scenario: Marker line for a null thread
+
+- **WHEN** content is built for chat `111`, null thread, message `5`
+- **THEN** the content contains the line `id: 111:_:5`
+
+### Requirement: mcp_agent sink runs an isolated one-shot session mounting only the destination MCP
+
+The `mcp_agent` sink SHALL open a new agent session for each add action, in bypass mode, with the destination MCP server as the only mounted MCP server, and SHALL close the session after the prompt finishes or fails. The session SHALL NOT share transcript or state with the brain conversation session. The prompt SHALL instruct the agent to search the destination for an existing item containing the `id:` marker line and return its ref when found, to create an item only when none exists, to apply the operator instruction, and to finish with a single line `REF: <value>`.
+
+#### Scenario: Session mounts only the destination MCP
+
+- **WHEN** the sink opens a session for an add action
+- **THEN** the mounted MCP server list contains exactly the configured destination server
+- **THEN** telebrain's own MCP server is not mounted
+
+#### Scenario: Session is closed after use
+
+- **WHEN** the prompt completes with success or failure
+- **THEN** the session is closed
+
+#### Scenario: Prompt carries marker and instruction
+
+- **WHEN** the sink builds the prompt for a record with marker `id: -100123:42:9001` and operator instruction `寫進收件匣資料庫`
+- **THEN** the prompt contains the marker line and the instruction text
+- **THEN** the prompt requires a final line of the form `REF: <value>`
+
+### Requirement: mcp_agent sink failure conditions
+
+The `mcp_agent` sink SHALL treat the add as failed when any of the following holds: the agent output contains no non-empty `REF:` line, the whole sink call including session start exceeds 60 seconds, or the agent session reports an error. On success the sink SHALL use the last `REF:` line of the agent output as the ref. Every failure message SHALL end with a note that the item may already have been created and the operator needs to check the destination first.
+
+#### Scenario: Last REF line wins
+
+- **WHEN** agent output contains `REF: a` followed later by `REF: https://notion.example/p1`
+- **THEN** the sink returns ref `https://notion.example/p1`
+
+#### Scenario: Missing REF line fails
+
+- **WHEN** agent output contains no `REF:` line
+- **THEN** the sink fails
+- **THEN** the failure message includes the check-destination note
+
+#### Scenario: Empty REF value fails
+
+- **WHEN** agent output ends with the line `REF:` and no value
+- **THEN** the sink fails
+
+#### Scenario: Timeout fails and closes the session
+
+- **WHEN** the sink call has run for 60 seconds without finishing
+- **THEN** the sink fails with a timeout reason
+- **THEN** the session is closed
+
+##### Example: outcomes of agent output
+
+| Agent output ends with | Result |
+| ---------------------- | ------ |
+| `REF: 12` | success, ref `12` |
+| `REF: https://example.com/x` | success, ref `https://example.com/x` |
+| `done` | failure, no REF line |
+| `REF:` | failure, empty value |

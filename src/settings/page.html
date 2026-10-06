@@ -516,6 +516,33 @@
             <label for="f-inbox.processed_retention_days">已處理提早清天天數</label>
             <input id="f-inbox.processed_retention_days" type="number" min="0">
           </div>
+          <h2>待辦目的地</h2>
+          <p class="hint" style="margin-left:0">確認清單按「加入」時寫入此目的地。mcp_agent 僅支援 HTTP + Bearer。</p>
+          <div class="row">
+            <label for="f-inbox.todo_destination">類型</label>
+            <select id="f-inbox.todo_destination">
+              <option value="mytodo">mytodo（內建）</option>
+              <option value="mcp_agent">mcp_agent（HTTP MCP）</option>
+            </select>
+          </div>
+          <div id="todo-mcp-fields">
+            <div class="row">
+              <label for="f-inbox.todo_mcp_name">MCP 名稱</label>
+              <input id="f-inbox.todo_mcp_name" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="f-inbox.todo_mcp_url">MCP URL</label>
+              <input id="f-inbox.todo_mcp_url" type="text" autocomplete="off" placeholder="https://…">
+            </div>
+            <div class="row">
+              <label for="f-inbox.todo_mcp_token">Bearer token</label>
+              <input id="f-inbox.todo_mcp_token" type="password" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="f-inbox.todo_instruction">自訂指示</label>
+              <textarea id="f-inbox.todo_instruction" rows="3"></textarea>
+            </div>
+          </div>
           <div class="section-head">
             <h2>DM 白名單</h2>
             <button type="button" id="add-dm-whitelist" class="secondary small">新增一列</button>
@@ -1773,6 +1800,11 @@ function collect() {
       user_client_configured: !!(window.__inboxUserClientConfigured),
       user_client_api_id: optNum('f-uc.api_id'),
       user_client_api_hash: val('f-uc.api_hash').trim(),
+      todo_destination: val('f-inbox.todo_destination') || 'mytodo',
+      todo_mcp_name: val('f-inbox.todo_mcp_name').trim(),
+      todo_mcp_url: val('f-inbox.todo_mcp_url').trim(),
+      todo_mcp_token: val('f-inbox.todo_mcp_token'),
+      todo_instruction: val('f-inbox.todo_instruction'),
     },
     agents: collectAgents(),
   };
@@ -1819,6 +1851,12 @@ function fillForm(config) {
   setVal('f-inbox.raw_retention_days', inbox.raw_retention_days);
   setVal('f-inbox.summary_retention_days', inbox.summary_retention_days);
   setVal('f-inbox.processed_retention_days', inbox.processed_retention_days);
+  setVal('f-inbox.todo_destination', inbox.todo_destination || 'mytodo');
+  setVal('f-inbox.todo_mcp_name', inbox.todo_mcp_name || '');
+  setVal('f-inbox.todo_mcp_url', inbox.todo_mcp_url || '');
+  setVal('f-inbox.todo_mcp_token', inbox.todo_mcp_token || '');
+  setVal('f-inbox.todo_instruction', inbox.todo_instruction || '');
+  syncTodoDestinationFields();
   fillWhitelist('dm', inbox.dm_whitelist || []);
   fillWhitelist('group', inbox.group_whitelist || []);
   setVal('f-uc.api_id', inbox.user_client_api_id);
@@ -2047,6 +2085,14 @@ el('uc-password') && (el('uc-password').onclick = async () => {
   refreshUserClientStatus();
 });
 el('inbox-refresh-dialogs') && (el('inbox-refresh-dialogs').onclick = () => refreshInboxDialogs());
+
+function syncTodoDestinationFields() {
+  const dest = val('f-inbox.todo_destination') || 'mytodo';
+  const box = el('todo-mcp-fields');
+  if (box) box.hidden = dest !== 'mcp_agent';
+}
+el('f-inbox.todo_destination') && (el('f-inbox.todo_destination').onchange = syncTodoDestinationFields);
+syncTodoDestinationFields();
 
 document.getElementById('save').onclick = async () => {
   clearBanner();

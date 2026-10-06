@@ -354,6 +354,32 @@ pub fn normalize_whitelist_label(label: Option<String>) -> Option<String> {
     })
 }
 
+/// 確認「加入待辦」寫入目的地：內建 mytodo 或 HTTP MCP agent。
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum TodoDestination {
+    #[default]
+    Mytodo,
+    McpAgent,
+}
+
+impl TodoDestination {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mytodo => "mytodo",
+            Self::McpAgent => "mcp_agent",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "mytodo" | "" => Some(Self::Mytodo),
+            "mcp_agent" => Some(Self::McpAgent),
+            _ => None,
+        }
+    }
+}
+
 /// Inbox 秘書設定：digest 時刻、保留天數、DM／群組白名單、user-client 是否已設定。
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -380,6 +406,21 @@ pub struct InboxConfig {
     /// Telegram application api_hash；空字串＝未設定（設定 API 以 SECRET_MASK 遮罩）。
     #[serde(default)]
     pub user_client_api_hash: String,
+    /// 確認加入待辦時的寫入目的地；缺欄／預設為 `mytodo`。
+    #[serde(default)]
+    pub todo_destination: TodoDestination,
+    /// 目的地 MCP server 名稱（`mcp_agent` 時使用）。
+    #[serde(default)]
+    pub todo_mcp_name: String,
+    /// 目的地 HTTP MCP URL（僅支援 HTTP + Bearer）。
+    #[serde(default)]
+    pub todo_mcp_url: String,
+    /// 目的地 MCP Bearer token；設定 API 以 SECRET_MASK 遮罩。
+    #[serde(default)]
+    pub todo_mcp_token: String,
+    /// 寫入目的地時給 agent 的自訂指示。
+    #[serde(default)]
+    pub todo_instruction: String,
 }
 
 fn default_inbox_digest_times() -> Vec<String> {
@@ -410,6 +451,11 @@ impl Default for InboxConfig {
             user_client_configured: false,
             user_client_api_id: None,
             user_client_api_hash: String::new(),
+            todo_destination: TodoDestination::Mytodo,
+            todo_mcp_name: String::new(),
+            todo_mcp_url: String::new(),
+            todo_mcp_token: String::new(),
+            todo_instruction: String::new(),
         }
     }
 }
@@ -554,7 +600,8 @@ impl Config {
     }
 
     /// 回傳 secret 遮罩後的副本，供設定 API 回傳（不回傳明文 token）。
-    /// `mcp.token` 一律遮罩；`chat.token` 僅非空時遮罩；`inbox.user_client_api_hash` 非空時遮罩。
+    /// `mcp.token` 一律遮罩；`chat.token` 僅非空時遮罩；
+    /// `inbox.user_client_api_hash`／`inbox.todo_mcp_token` 非空時遮罩。
     pub fn masked(&self) -> Config {
         let mut config = self.clone();
         if !config.chat.token.is_empty() {
@@ -563,6 +610,9 @@ impl Config {
         config.mcp.token = SECRET_MASK.to_string();
         if !config.inbox.user_client_api_hash.is_empty() {
             config.inbox.user_client_api_hash = SECRET_MASK.to_string();
+        }
+        if !config.inbox.todo_mcp_token.is_empty() {
+            config.inbox.todo_mcp_token = SECRET_MASK.to_string();
         }
         config
     }
@@ -577,6 +627,9 @@ impl Config {
         }
         if self.inbox.user_client_api_hash == SECRET_MASK {
             self.inbox.user_client_api_hash = original.inbox.user_client_api_hash.clone();
+        }
+        if self.inbox.todo_mcp_token == SECRET_MASK {
+            self.inbox.todo_mcp_token = original.inbox.todo_mcp_token.clone();
         }
     }
 
@@ -628,6 +681,30 @@ impl Config {
             self.brain.session_reset_after_hours == 0,
             "session_reset_after_hours 不得為 0",
         );
+        if self.inbox.todo_destination == TodoDestination::McpAgent {
+            let url = self.inbox.todo_mcp_url.trim();
+            check(
+                "inbox.todo_mcp_url",
+                url.is_empty(),
+                "mcp_agent 目的地需要 MCP URL",
+            );
+            check(
+                "inbox.todo_mcp_url",
+                !url.is_empty()
+                    && !(url.starts_with("http://") || url.starts_with("https://")),
+                "mcp_agent 目的地 URL 必須以 http:// 或 https:// 開頭",
+            );
+            check(
+                "inbox.todo_mcp_token",
+                self.inbox.todo_mcp_token.trim().is_empty(),
+                "mcp_agent 目的地需要 Bearer token",
+            );
+            check(
+                "inbox.todo_mcp_name",
+                self.inbox.todo_mcp_name.trim().is_empty(),
+                "mcp_agent 目的地需要 MCP 名稱",
+            );
+        }
         if let Err(err) = self.validate() {
             errors.push(FieldError {
                 field: "general".to_string(),

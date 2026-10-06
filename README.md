@@ -393,6 +393,15 @@ telebrain **重啟後** session 登記表清空，下則訊息會開新 session�
 
 任務**進行中**不要插話，目前還不支援，它只會回你「還在跑」。
 
+### Inbox 確認待辦目的地
+
+設定頁 Inbox →「待辦目的地」可選：
+
+- **mytodo**（預設）：寫入內建待辦，行為與升級前相同。
+- **mcp_agent**：每次確認開一次性 Bypass session，只掛你設定的 HTTP MCP（Bearer token），由 agent 建立項目並回傳 `REF:`。僅支援 HTTP + Bearer（不含 stdio／OAuth）。Bypass 前提是 inbox 只收白名單 chat；放寬白名單前請重新評估。
+
+改目的地後需按「套用並重啟」才生效。
+
 ## 權限模型
 
 只有一個授權旗標：`projects.writable`。能跑 shell 就能改檔（`sed -i` 就夠了），

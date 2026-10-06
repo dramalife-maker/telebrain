@@ -871,6 +871,41 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     ensure_column(
         pool,
         "app_settings",
+        "inbox_todo_destination",
+        "TEXT NOT NULL DEFAULT 'mytodo'",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "inbox_todo_mcp_name",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "inbox_todo_mcp_url",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "inbox_todo_mcp_token",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "inbox_todo_instruction",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
         "brain_doc_download_retention_hours",
         "INTEGER NOT NULL DEFAULT 168",
     )
@@ -1765,6 +1800,11 @@ mod tests {
             "inbox_user_client_configured",
             "inbox_user_client_api_id",
             "inbox_user_client_api_hash",
+            "inbox_todo_destination",
+            "inbox_todo_mcp_name",
+            "inbox_todo_mcp_url",
+            "inbox_todo_mcp_token",
+            "inbox_todo_instruction",
         ] {
             assert!(
                 cols.iter().any(|c| c == name),
@@ -2099,6 +2139,99 @@ mod tests {
             after.iter().any(|c| c == "brain_briefing"),
             "既有欄位應保留：{after:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn apply_schema_對舊庫補上_todo_destination_欄位且預設_mytodo() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-todo-dest-col-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+        let opts = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal);
+        let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+        // 模擬升級前完整 schema，但尚未有 todo destination 五欄。
+        let legacy_schema: String = SCHEMA_SQL
+            .lines()
+            .filter(|line| {
+                !line.contains("inbox_todo_destination")
+                    && !line.contains("inbox_todo_mcp_name")
+                    && !line.contains("inbox_todo_mcp_url")
+                    && !line.contains("inbox_todo_mcp_token")
+                    && !line.contains("inbox_todo_instruction")
+                    && !line.contains("確認加入待辦的目的地")
+            })
+            .map(|line| {
+                // 去掉五欄後，api_hash 列需改為表結尾（無尾隨逗號）。
+                if line.contains("inbox_user_client_api_hash") {
+                    "    inbox_user_client_api_hash       TEXT    NOT NULL DEFAULT ''"
+                } else {
+                    line
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(
+            !legacy_schema.contains("inbox_todo_destination"),
+            "legacy_schema 不應含 todo destination 欄位"
+        );
+        sqlx::raw_sql(sqlx::AssertSqlSafe(legacy_schema.clone()))
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("legacy schema 失敗：{e}\n---\n{legacy_schema}"));
+        let before = app_settings_column_names(&pool).await;
+        assert!(
+            !before.iter().any(|c| c == "inbox_todo_destination"),
+            "升級前不應有 inbox_todo_destination，實際：{before:?}"
+        );
+        sqlx::query(
+            "INSERT INTO app_settings (id, chat_token, mcp_token) VALUES (1, 'tok', 'mcp')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        apply_schema(&pool).await.unwrap();
+        let after = app_settings_column_names(&pool).await;
+        for name in [
+            "inbox_todo_destination",
+            "inbox_todo_mcp_name",
+            "inbox_todo_mcp_url",
+            "inbox_todo_mcp_token",
+            "inbox_todo_instruction",
+        ] {
+            assert!(
+                after.iter().any(|c| c == name),
+                "升級後應有 {name}，實際：{after:?}"
+            );
+        }
+        let dest: String =
+            sqlx::query_scalar("SELECT inbox_todo_destination FROM app_settings WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(dest, "mytodo");
+        let token: String =
+            sqlx::query_scalar("SELECT inbox_todo_mcp_token FROM app_settings WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(token, "");
+        assert_eq!(
+            crate::config::TodoDestination::parse(&dest),
+            Some(crate::config::TodoDestination::Mytodo)
+        );
+        pool.close().await;
+        let store = Store::connect(&path).await.unwrap();
+        let dest_after: String =
+            sqlx::query_scalar("SELECT inbox_todo_destination FROM app_settings WHERE id = 1")
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(dest_after, "mytodo");
     }
 
     #[tokio::test]

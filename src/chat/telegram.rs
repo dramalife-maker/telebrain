@@ -303,9 +303,12 @@ pub enum InboxCallbackAction {
 /// Inbox 確認按鈕處理結局；adapter 只依此組回答文字與鍵盤狀態。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboxActionResult {
-    Added { todo_id: i64 },
+    /// 目的地回傳的不透明 ref；純數字時 toast／狀態列加 `#` 前綴。
+    Added { r#ref: String },
     Dismissed,
     AlreadyProcessed,
+    /// sink 仍在執行中；保留鍵盤、不重跑。
+    Processing,
     NotFound,
     Failed { reason: String },
 }
@@ -316,25 +319,41 @@ pub type InboxActionFuture =
 
 const CALLBACK_ANSWER_CHAR_LIMIT: usize = 200;
 
+/// 純數字 ref 顯示為 `#N`；其餘原樣（例如 URL）。
+fn format_todo_ref(todo_ref: &str) -> String {
+    if !todo_ref.is_empty() && todo_ref.chars().all(|c| c.is_ascii_digit()) {
+        format!("#{todo_ref}")
+    } else {
+        todo_ref.to_string()
+    }
+}
+
 /// 回答文字與是否 `show_alert`；失敗為彈窗，其餘為 toast。超過 200 字元截斷並補 `…`。
 pub fn inbox_action_answer(result: &InboxActionResult) -> (String, bool) {
     let (text, show_alert) = match result {
-        InboxActionResult::Added { todo_id } => (format!("已加入待辦 #{todo_id}"), false),
+        InboxActionResult::Added { r#ref } => {
+            (format!("已加入待辦 {}", format_todo_ref(r#ref)), false)
+        }
         InboxActionResult::Dismissed => ("已略過".to_string(), false),
         InboxActionResult::AlreadyProcessed => ("這則已處理過".to_string(), false),
+        InboxActionResult::Processing => ("處理中".to_string(), false),
         InboxActionResult::NotFound => ("找不到這則訊息".to_string(), false),
         InboxActionResult::Failed { reason } => (format!("處理失敗：{reason}"), true),
     };
     (truncate_callback_answer(&text), show_alert)
 }
 
-/// 狀態按鈕文字；`NotFound`／`Failed` 為 `None`（不編輯鍵盤）。
+/// 狀態按鈕文字；`Processing`／`NotFound`／`Failed` 為 `None`（不編輯鍵盤）。
 pub fn inbox_action_status_text(result: &InboxActionResult) -> Option<String> {
     match result {
-        InboxActionResult::Added { todo_id } => Some(format!("✅ 已加入待辦 #{todo_id}")),
+        InboxActionResult::Added { r#ref } => {
+            Some(format!("✅ 已加入待辦 {}", format_todo_ref(r#ref)))
+        }
         InboxActionResult::Dismissed => Some("⏭ 已略過".to_string()),
         InboxActionResult::AlreadyProcessed => Some("✔ 已處理過".to_string()),
-        InboxActionResult::NotFound | InboxActionResult::Failed { .. } => None,
+        InboxActionResult::Processing
+        | InboxActionResult::NotFound
+        | InboxActionResult::Failed { .. } => None,
     }
 }
 
@@ -1017,12 +1036,22 @@ mod tests {
         fn inbox_action_answer_maps_each_outcome() {
             let cases = [
                 (
-                    InboxActionResult::Added { todo_id: 12 },
+                    InboxActionResult::Added {
+                        r#ref: "12".into(),
+                    },
                     "已加入待辦 #12",
+                    false,
+                ),
+                (
+                    InboxActionResult::Added {
+                        r#ref: "https://notion.example/p1".into(),
+                    },
+                    "已加入待辦 https://notion.example/p1",
                     false,
                 ),
                 (InboxActionResult::Dismissed, "已略過", false),
                 (InboxActionResult::AlreadyProcessed, "這則已處理過", false),
+                (InboxActionResult::Processing, "處理中", false),
                 (InboxActionResult::NotFound, "找不到這則訊息", false),
                 (
                     InboxActionResult::Failed {
@@ -1051,8 +1080,18 @@ mod tests {
         #[test]
         fn inbox_action_status_text_maps_each_outcome() {
             assert_eq!(
-                inbox_action_status_text(&InboxActionResult::Added { todo_id: 12 }).as_deref(),
+                inbox_action_status_text(&InboxActionResult::Added {
+                    r#ref: "12".into()
+                })
+                .as_deref(),
                 Some("✅ 已加入待辦 #12")
+            );
+            assert_eq!(
+                inbox_action_status_text(&InboxActionResult::Added {
+                    r#ref: "https://notion.example/p1".into()
+                })
+                .as_deref(),
+                Some("✅ 已加入待辦 https://notion.example/p1")
             );
             assert_eq!(
                 inbox_action_status_text(&InboxActionResult::Dismissed).as_deref(),
@@ -1062,6 +1101,7 @@ mod tests {
                 inbox_action_status_text(&InboxActionResult::AlreadyProcessed).as_deref(),
                 Some("✔ 已處理過")
             );
+            assert_eq!(inbox_action_status_text(&InboxActionResult::Processing), None);
             assert_eq!(inbox_action_status_text(&InboxActionResult::NotFound), None);
             assert_eq!(
                 inbox_action_status_text(&InboxActionResult::Failed {
@@ -1077,6 +1117,43 @@ mod tests {
                 inbox_keyboard_edit_label(
                     InboxCallbackAction::Done,
                     &InboxActionResult::AlreadyProcessed
+                ),
+                None
+            );
+        }
+
+        #[test]
+        fn processing_and_failed_keep_keyboard_unchanged() {
+            // handler 僅在 `inbox_keyboard_edit_label` 有文字時才 replace 鍵盤列。
+            assert_eq!(
+                inbox_keyboard_edit_label(
+                    InboxCallbackAction::Add,
+                    &InboxActionResult::Processing
+                ),
+                None
+            );
+            assert_eq!(
+                inbox_keyboard_edit_label(
+                    InboxCallbackAction::Add,
+                    &InboxActionResult::Failed {
+                        reason: "disk full".into()
+                    }
+                ),
+                None
+            );
+            assert_eq!(
+                inbox_keyboard_edit_label(
+                    InboxCallbackAction::Dismiss,
+                    &InboxActionResult::Processing
+                ),
+                None
+            );
+            assert_eq!(
+                inbox_keyboard_edit_label(
+                    InboxCallbackAction::Dismiss,
+                    &InboxActionResult::Failed {
+                        reason: "sink boom".into()
+                    }
                 ),
                 None
             );
@@ -1168,12 +1245,20 @@ mod tests {
             }
         }
 
-        #[test]
-        fn add_callback_writes_mytodo_without_touching_ask_session() {
+        #[tokio::test]
+        async fn add_callback_writes_mytodo_without_touching_ask_session() {
+            use async_trait::async_trait;
+            use crate::inbox::sink::TodoSink;
+            use std::sync::atomic::{AtomicUsize, Ordering};
+
             let dir = std::env::temp_dir()
                 .join(format!("tb-telegram-inbox-add-{}", uuid::Uuid::new_v4()));
             let rec = crate::inbox::InboxRecord {
-                message_id: 9001,
+                message_id: 91_001 + (std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .subsec_nanos() as i64
+                    % 1_000_000),
                 chat_id: -100123,
                 thread_id: Some("42".into()),
                 direction: crate::inbox::Direction::In,
@@ -1189,24 +1274,42 @@ mod tests {
             let inbox_root = dir.clone();
             crate::inbox::store::append_record(&inbox_root, &rec).unwrap();
 
-            let cb = parse_inbox_callback_data("inbox:add:-100123:42:9001").unwrap();
+            let cb = parse_inbox_callback_data(&format!(
+                "inbox:add:-100123:42:{}",
+                rec.message_id
+            ))
+            .unwrap();
             assert_eq!(cb.action, InboxCallbackAction::Add);
 
-            let mut mytodo_calls = 0usize;
-            let (outcome, todo_id) = crate::inbox::confirm::confirm_add(
+            struct CountingSink {
+                calls: AtomicUsize,
+            }
+            #[async_trait]
+            impl TodoSink for CountingSink {
+                async fn add(
+                    &self,
+                    _rec: &crate::inbox::InboxRecord,
+                    _content: &str,
+                ) -> Result<String, String> {
+                    self.calls.fetch_add(1, Ordering::SeqCst);
+                    Ok("12".into())
+                }
+            }
+            let sink = CountingSink {
+                calls: AtomicUsize::new(0),
+            };
+            let (outcome, todo_ref) = crate::inbox::confirm::confirm_add(
                 &inbox_root,
                 &rec,
                 "客戶群",
                 "權限",
-                |_content| {
-                    mytodo_calls += 1;
-                    Ok(12)
-                },
+                &sink,
             )
+            .await
             .unwrap();
             assert_eq!(outcome, crate::inbox::confirm::MarkOutcome::Updated);
-            assert_eq!(todo_id, Some(12));
-            assert_eq!(mytodo_calls, 1, "add callback 應該寫一次本地 mytodo");
+            assert_eq!(todo_ref.as_deref(), Some("12"));
+            assert_eq!(sink.calls.load(Ordering::SeqCst), 1, "add callback 應該寫一次本地 mytodo");
             // Ask 的 pending map 完全沒被牽扯進來：這條路徑從頭到尾沒有 ask_id／oneshot。
         }
 

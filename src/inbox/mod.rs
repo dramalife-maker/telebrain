@@ -14,6 +14,7 @@ pub mod pipeline;
 pub mod record;
 pub mod runtime;
 pub mod schedule;
+pub mod sink;
 pub mod store;
 pub mod summary;
 pub mod whitelist;

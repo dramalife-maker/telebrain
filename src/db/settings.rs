@@ -102,6 +102,11 @@ struct AppSettingsRow {
     inbox_user_client_configured: i64,
     inbox_user_client_api_id: Option<i64>,
     inbox_user_client_api_hash: String,
+    inbox_todo_destination: String,
+    inbox_todo_mcp_name: String,
+    inbox_todo_mcp_url: String,
+    inbox_todo_mcp_token: String,
+    inbox_todo_instruction: String,
 }
 
 async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSettingsRow>> {
@@ -114,7 +119,9 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
          scheduler_max_lateness_minutes, scheduler_timezone, \
          inbox_digest_times_json, inbox_raw_retention_days, inbox_summary_retention_days, \
          inbox_processed_retention_days, inbox_user_client_configured, \
-         inbox_user_client_api_id, inbox_user_client_api_hash \
+         inbox_user_client_api_id, inbox_user_client_api_hash, \
+         inbox_todo_destination, inbox_todo_mcp_name, inbox_todo_mcp_url, \
+         inbox_todo_mcp_token, inbox_todo_instruction \
          FROM app_settings WHERE id = 1",
     )
     .fetch_optional(pool)
@@ -144,6 +151,11 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         inbox_user_client_configured: row.get("inbox_user_client_configured"),
         inbox_user_client_api_id: row.get("inbox_user_client_api_id"),
         inbox_user_client_api_hash: row.get("inbox_user_client_api_hash"),
+        inbox_todo_destination: row.get("inbox_todo_destination"),
+        inbox_todo_mcp_name: row.get("inbox_todo_mcp_name"),
+        inbox_todo_mcp_url: row.get("inbox_todo_mcp_url"),
+        inbox_todo_mcp_token: row.get("inbox_todo_mcp_token"),
+        inbox_todo_instruction: row.get("inbox_todo_instruction"),
     }))
 }
 
@@ -310,6 +322,14 @@ fn assemble(
                 .and_then(|id| i32::try_from(id).ok())
                 .filter(|&id| id > 0),
             user_client_api_hash: settings.inbox_user_client_api_hash,
+            todo_destination: crate::config::TodoDestination::parse(
+                &settings.inbox_todo_destination,
+            )
+            .unwrap_or_default(),
+            todo_mcp_name: settings.inbox_todo_mcp_name,
+            todo_mcp_url: settings.inbox_todo_mcp_url,
+            todo_mcp_token: settings.inbox_todo_mcp_token,
+            todo_instruction: settings.inbox_todo_instruction,
         },
         agents,
     }
@@ -370,8 +390,10 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
           scheduler_max_lateness_minutes, scheduler_timezone, \
           inbox_digest_times_json, inbox_raw_retention_days, inbox_summary_retention_days, \
           inbox_processed_retention_days, inbox_user_client_configured, \
-          inbox_user_client_api_id, inbox_user_client_api_hash) \
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+          inbox_user_client_api_id, inbox_user_client_api_hash, \
+          inbox_todo_destination, inbox_todo_mcp_name, inbox_todo_mcp_url, \
+          inbox_todo_mcp_token, inbox_todo_instruction) \
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(id) DO UPDATE SET \
          chat_token = excluded.chat_token, \
          chat_group_id = excluded.chat_group_id, \
@@ -396,7 +418,12 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
          inbox_processed_retention_days = excluded.inbox_processed_retention_days, \
          inbox_user_client_configured = excluded.inbox_user_client_configured, \
          inbox_user_client_api_id = excluded.inbox_user_client_api_id, \
-         inbox_user_client_api_hash = excluded.inbox_user_client_api_hash",
+         inbox_user_client_api_hash = excluded.inbox_user_client_api_hash, \
+         inbox_todo_destination = excluded.inbox_todo_destination, \
+         inbox_todo_mcp_name = excluded.inbox_todo_mcp_name, \
+         inbox_todo_mcp_url = excluded.inbox_todo_mcp_url, \
+         inbox_todo_mcp_token = excluded.inbox_todo_mcp_token, \
+         inbox_todo_instruction = excluded.inbox_todo_instruction",
     )
     .bind(&config.chat.token)
     .bind(config.chat.group_id)
@@ -436,6 +463,11 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
     .bind(i64::from(config.inbox.user_client_configured))
     .bind(config.inbox.user_client_api_id.map(i64::from))
     .bind(&config.inbox.user_client_api_hash)
+    .bind(config.inbox.todo_destination.as_str())
+    .bind(&config.inbox.todo_mcp_name)
+    .bind(&config.inbox.todo_mcp_url)
+    .bind(&config.inbox.todo_mcp_token)
+    .bind(&config.inbox.todo_instruction)
     .execute(&mut *tx)
     .await?;
 

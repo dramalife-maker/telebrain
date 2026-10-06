@@ -2805,3 +2805,160 @@ async fn pick_from_recent_dialogs_when_connected() {
     assert_eq!(json["dialogs"][0]["chat_id"], 42);
     assert!(PAGE_HTML.contains("addWhitelistId"));
 }
+
+#[tokio::test]
+async fn todo_destination_defaults_to_mytodo_on_fresh_settings() {
+    let config = minimal_with_free_port();
+    let state = seeded_state(&config).await;
+    let router = router(state);
+    let (_, body) = call(router, get("/settings/api/config")).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["config"]["inbox"]["todo_destination"], "mytodo");
+    assert_eq!(json["config"]["inbox"]["todo_mcp_url"], "");
+    assert_eq!(json["config"]["inbox"]["todo_mcp_token"], "");
+}
+
+#[tokio::test]
+async fn mcp_agent_without_url_is_rejected_and_previous_destination_unchanged() {
+    let mut config = minimal_with_free_port();
+    config.inbox.todo_destination = crate::config::TodoDestination::Mytodo;
+    let state = seeded_state(&config).await;
+    let router = router(state);
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["inbox"]["todo_destination"] = serde_json::json!("mcp_agent");
+    submitted["inbox"]["todo_mcp_name"] = serde_json::json!("notion");
+    submitted["inbox"]["todo_mcp_url"] = serde_json::json!("");
+    submitted["inbox"]["todo_mcp_token"] = serde_json::json!("secret-abc");
+    let (status, resp) = call(
+        router.clone(),
+        json_req("PUT", "/settings/api/config", submitted),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{resp}");
+    assert!(resp.contains("todo_mcp_url") || resp.contains("URL"), "{resp}");
+    let (_, body) = call(router, get("/settings/api/config")).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["config"]["inbox"]["todo_destination"], "mytodo");
+}
+
+#[tokio::test]
+async fn mcp_agent_without_token_is_rejected_when_no_stored_token() {
+    let config = minimal_with_free_port();
+    let state = seeded_state(&config).await;
+    let router = router(state);
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["inbox"]["todo_destination"] = serde_json::json!("mcp_agent");
+    submitted["inbox"]["todo_mcp_name"] = serde_json::json!("notion");
+    submitted["inbox"]["todo_mcp_url"] = serde_json::json!("https://mcp.example/notion");
+    submitted["inbox"]["todo_mcp_token"] = serde_json::json!("");
+    let (status, resp) = call(
+        router,
+        json_req("PUT", "/settings/api/config", submitted),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{resp}");
+    assert!(resp.contains("todo_mcp_token") || resp.contains("token"), "{resp}");
+}
+
+#[tokio::test]
+async fn mcp_agent_url_must_be_http_or_https() {
+    let config = minimal_with_free_port();
+    let state = seeded_state(&config).await;
+    let router = router(state);
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let base = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    for bad_url in ["notion.so/mcp", "stdio://x"] {
+        let mut submitted = base.clone();
+        submitted["inbox"]["todo_destination"] = serde_json::json!("mcp_agent");
+        submitted["inbox"]["todo_mcp_name"] = serde_json::json!("notion");
+        submitted["inbox"]["todo_mcp_url"] = serde_json::json!(bad_url);
+        submitted["inbox"]["todo_mcp_token"] = serde_json::json!("secret-abc");
+        let (status, resp) = call(
+            router.clone(),
+            json_req("PUT", "/settings/api/config", submitted),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "url={bad_url} resp={resp}");
+        assert!(
+            resp.contains("todo_mcp_url") || resp.contains("http"),
+            "url={bad_url} resp={resp}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn todo_mcp_token_is_masked_on_read_and_kept_on_masked_save() {
+    let mut config = minimal_with_free_port();
+    config.inbox.todo_destination = crate::config::TodoDestination::McpAgent;
+    config.inbox.todo_mcp_name = "notion".into();
+    config.inbox.todo_mcp_url = "https://mcp.example/notion".into();
+    config.inbox.todo_mcp_token = "secret-abc".into();
+    config.inbox.todo_instruction = "寫進收件匣資料庫".into();
+    let state = seeded_state(&config).await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["config"]["inbox"]["todo_mcp_token"], SECRET_MASK);
+    assert_eq!(json["config"]["inbox"]["todo_destination"], "mcp_agent");
+
+    let mut submitted = json["config"].clone();
+    submitted["inbox"]["todo_mcp_token"] = serde_json::json!(SECRET_MASK);
+    submitted["inbox"]["todo_instruction"] = serde_json::json!("更新指示");
+    let (status, resp) = call(
+        router.clone(),
+        json_req("PUT", "/settings/api/config", submitted),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+
+    let (_, body) = call(router, get("/settings/api/config")).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["config"]["inbox"]["todo_mcp_token"], SECRET_MASK);
+    assert_eq!(json["config"]["inbox"]["todo_instruction"], "更新指示");
+
+    let crate::db::settings::LoadOutcome::Loaded(reloaded) =
+        crate::db::settings::load(&pool).await.unwrap()
+    else {
+        panic!("PUT 成功後應可載入設定");
+    };
+    assert_eq!(reloaded.inbox.todo_mcp_token, "secret-abc");
+}
+
+#[test]
+fn settings_page_has_todo_destination_fields_with_masked_token_prefill() {
+    assert!(
+        PAGE_HTML.contains("id=\"f-inbox.todo_destination\""),
+        "destination type select"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"f-inbox.todo_mcp_name\""),
+        "MCP name field"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"f-inbox.todo_mcp_url\""),
+        "MCP URL field"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"f-inbox.todo_mcp_token\""),
+        "MCP token field"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"f-inbox.todo_instruction\""),
+        "instruction field"
+    );
+    assert!(
+        PAGE_HTML.contains("id=\"todo-mcp-fields\""),
+        "mcp fields container for mytodo hide"
+    );
+    assert!(
+        PAGE_HTML.contains("setVal('f-inbox.todo_mcp_token'"),
+        "token prefilled (masked) from inbox config"
+    );
+    assert!(
+        PAGE_HTML.contains("syncTodoDestinationFields"),
+        "mytodo hides mcp fields"
+    );
+}

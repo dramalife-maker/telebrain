@@ -1,10 +1,13 @@
-//! Digest 確認清單：候選短標、主場訊息骨架、mytodo 模板、captured／dismissed 標記。
+//! Digest 確認清單：候選短標、主場訊息骨架、待辦內容模板、captured／dismissed 標記。
 
 use crate::inbox::record::{InboxRecord, MediaMeta};
-use crate::inbox::store::chat_jsonl_path;
+use crate::inbox::sink::TodoSink;
+use crate::inbox::store::{chat_jsonl_path, find_record};
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
+use std::sync::Mutex;
 
 /// `[<chat_label>] <sender_label>: <excerpt>`；excerpt ≤100，整串 ≤150。
 pub fn candidate_label(rec: &InboxRecord, chat_label: &str) -> String {
@@ -39,21 +42,25 @@ pub fn format_confirm_entry(index: usize, label: &str, thread_label: &str) -> St
     format!("{index}. {label}\n   話題: {thread_label}")
 }
 
-/// 寫入 mytodo 的固定多行 content。
+/// 寫入待辦目的地的固定多行 content（含 record id 標記）。
 pub fn mytodo_content(rec: &InboxRecord, chat_title: &str, thread_title: &str) -> String {
     let thread_line = match rec.thread_id.as_deref() {
         None => "thread: — (null)".to_string(),
         Some(tid) => format!("thread: {thread_title} ({tid})"),
     };
+    let thread_key = rec.thread_id.as_deref().unwrap_or("_");
     format!(
         "[inbox] {chat_title} ({})\n\
          {thread_line}\n\
          from: {}\n\
          msg: {}\n\
+         id: {}:{thread_key}:{}\n\
          ---\n\
          {}",
         rec.chat_id,
         sender_label(rec),
+        rec.message_id,
+        rec.chat_id,
         rec.message_id,
         body_for(rec),
     )
@@ -175,16 +182,71 @@ pub enum MarkOutcome {
     Updated,
     AlreadyProcessed,
     NotFound,
+    /// sink 仍在執行中（同筆重複點擊）。
+    InFlight,
 }
 
-/// 進 todo：標記 captured；若已 processed 則不重複建立。
-pub fn confirm_add(
+type InflightKey = (i64, Option<String>, i64);
+
+static INFLIGHT: Mutex<Option<HashSet<InflightKey>>> = Mutex::new(None);
+
+fn inflight_set() -> std::sync::MutexGuard<'static, Option<HashSet<InflightKey>>> {
+    INFLIGHT.lock().unwrap()
+}
+
+fn inflight_key(rec: &InboxRecord) -> InflightKey {
+    (rec.chat_id, rec.thread_id.clone(), rec.message_id)
+}
+
+/// 佔住 in-flight key；`Drop` 時自動釋放（含 future 取消／panic）。
+struct InflightGuard {
+    key: InflightKey,
+}
+
+impl Drop for InflightGuard {
+    fn drop(&mut self) {
+        if let Some(set) = inflight_set().as_mut() {
+            set.remove(&self.key);
+        }
+    }
+}
+
+fn try_begin_inflight(key: InflightKey) -> Option<InflightGuard> {
+    let mut guard = inflight_set();
+    let set = guard.get_or_insert_with(HashSet::new);
+    if set.insert(key.clone()) {
+        Some(InflightGuard { key })
+    } else {
+        None
+    }
+}
+
+/// 已佔住 in-flight 後：重讀 status，再呼叫 sink。
+async fn confirm_add_holding_inflight(
     inbox_root: impl AsRef<Path>,
     rec: &InboxRecord,
     chat_title: &str,
     thread_title: &str,
-    mut add_todo: impl FnMut(&str) -> Result<i64, String>,
-) -> Result<(MarkOutcome, Option<i64>), String> {
+    sink: &dyn TodoSink,
+    _inflight: InflightGuard,
+) -> Result<(MarkOutcome, Option<String>), String> {
+    let Some(existing) = find_record(
+        &inbox_root,
+        rec.chat_id,
+        rec.thread_id.as_deref(),
+        rec.message_id,
+    ) else {
+        return Ok((MarkOutcome::NotFound, None));
+    };
+    if matches!(
+        existing.status.as_deref(),
+        Some("captured" | "dismissed")
+    ) {
+        return Ok((MarkOutcome::AlreadyProcessed, None));
+    }
+
+    let content = mytodo_content(rec, chat_title, thread_title);
+    let todo_ref = sink.add(rec, &content).await?;
     let outcome = mark_status(
         &inbox_root,
         rec.chat_id,
@@ -194,12 +256,38 @@ pub fn confirm_add(
     )
     .map_err(|e| e.to_string())?;
     match outcome {
-        MarkOutcome::Updated => {
-            let todo_id = add_todo(&mytodo_content(rec, chat_title, thread_title))?;
-            Ok((MarkOutcome::Updated, Some(todo_id)))
-        }
-        other => Ok((other, None)),
+        MarkOutcome::Updated => Ok((MarkOutcome::Updated, Some(todo_ref))),
+        other => Ok((other, Some(todo_ref))),
     }
+}
+
+/// 先呼叫 sink；成功取得 `ref` 後才標記 `captured`。
+pub async fn confirm_add(
+    inbox_root: impl AsRef<Path>,
+    rec: &InboxRecord,
+    chat_title: &str,
+    thread_title: &str,
+    sink: &dyn TodoSink,
+) -> Result<(MarkOutcome, Option<String>), String> {
+    let Some(existing) = find_record(
+        &inbox_root,
+        rec.chat_id,
+        rec.thread_id.as_deref(),
+        rec.message_id,
+    ) else {
+        return Ok((MarkOutcome::NotFound, None));
+    };
+    if matches!(
+        existing.status.as_deref(),
+        Some("captured" | "dismissed")
+    ) {
+        return Ok((MarkOutcome::AlreadyProcessed, None));
+    }
+
+    let Some(inflight) = try_begin_inflight(inflight_key(rec)) else {
+        return Ok((MarkOutcome::InFlight, None));
+    };
+    confirm_add_holding_inflight(inbox_root, rec, chat_title, thread_title, sink, inflight).await
 }
 
 pub fn confirm_dismiss(
@@ -216,7 +304,10 @@ mod tests {
     use super::*;
     use crate::inbox::record::{Direction, InboxRecord};
     use crate::inbox::store::append_record;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use async_trait::async_trait;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+    use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
     fn task_rec() -> InboxRecord {
         InboxRecord {
@@ -232,6 +323,58 @@ mod tests {
             media: None,
             reply_to: None,
             status: None,
+        }
+    }
+
+    /// 各測試獨有的 in-flight key，避免並行互撞。
+    fn unique_rec() -> InboxRecord {
+        static NEXT_MSG: AtomicI64 = AtomicI64::new(50_000);
+        let mut rec = task_rec();
+        rec.message_id = NEXT_MSG.fetch_add(1, Ordering::SeqCst);
+        rec
+    }
+
+    struct OkSink {
+        calls: AtomicUsize,
+        content: Arc<AsyncMutex<String>>,
+        r#ref: String,
+    }
+
+    #[async_trait]
+    impl TodoSink for OkSink {
+        async fn add(&self, _rec: &InboxRecord, content: &str) -> Result<String, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            *self.content.lock().await = content.to_string();
+            Ok(self.r#ref.clone())
+        }
+    }
+
+    struct FailSink {
+        calls: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl TodoSink for FailSink {
+        async fn add(&self, _rec: &InboxRecord, _content: &str) -> Result<String, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err("sink boom".into())
+        }
+    }
+
+    struct BlockingSink {
+        calls: AtomicUsize,
+        release: AsyncMutex<Option<oneshot::Receiver<()>>>,
+    }
+
+    #[async_trait]
+    impl TodoSink for BlockingSink {
+        async fn add(&self, _rec: &InboxRecord, _content: &str) -> Result<String, String> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            let rx = self.release.lock().await.take();
+            if let Some(rx) = rx {
+                let _ = rx.await;
+            }
+            Ok("blocked-ref".into())
         }
     }
 
@@ -253,66 +396,208 @@ mod tests {
     }
 
     #[test]
-    fn add_writes_structured_mytodo_and_marks_captured() {
-        let dir = std::env::temp_dir().join(format!("tb-cfm-{}", uuid::Uuid::new_v4()));
+    fn mytodo_content_含_forum_topic_的_id_標記() {
+        let rec = task_rec();
+        let content = mytodo_content(&rec, "客戶群", "權限");
+        assert!(
+            content.contains("msg: 9001\nid: -100123:42:9001\n---\n"),
+            "{content}"
+        );
+    }
+
+    #[test]
+    fn mytodo_content_null_thread_的_id_標記用底線() {
         let mut rec = task_rec();
+        rec.chat_id = 111;
+        rec.thread_id = None;
+        rec.message_id = 5;
+        let content = mytodo_content(&rec, "私聊", "—");
+        assert!(
+            content.contains("msg: 5\nid: 111:_:5\n---\n"),
+            "{content}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_writes_structured_mytodo_and_marks_captured() {
+        let dir = std::env::temp_dir().join(format!("tb-cfm-{}", uuid::Uuid::new_v4()));
+        let mut rec = unique_rec();
         rec.text = Some("請改權限".into());
         append_record(&dir, &rec).unwrap();
 
-        let calls = AtomicUsize::new(0);
-        let mut content_seen = String::new();
-        let (outcome, todo_id) = confirm_add(&dir, &rec, "客戶群", "權限", |c| {
-            calls.fetch_add(1, Ordering::SeqCst);
-            content_seen = c.to_string();
-            Ok(12)
-        })
-        .unwrap();
+        let content = Arc::new(AsyncMutex::new(String::new()));
+        let sink = OkSink {
+            calls: AtomicUsize::new(0),
+            content: content.clone(),
+            r#ref: "12".into(),
+        };
+        let (outcome, todo_ref) = confirm_add(&dir, &rec, "客戶群", "權限", &sink)
+            .await
+            .unwrap();
         assert_eq!(outcome, MarkOutcome::Updated);
-        assert_eq!(todo_id, Some(12));
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
-        assert_eq!(
-            content_seen,
+        assert_eq!(todo_ref.as_deref(), Some("12"));
+        assert_eq!(sink.calls.load(Ordering::SeqCst), 1);
+        let expected = format!(
             "[inbox] 客戶群 (-100123)\n\
              thread: 權限 (42)\n\
              from: 小美\n\
-             msg: 9001\n\
+             msg: {}\n\
+             id: -100123:42:{}\n\
              ---\n\
-             請改權限"
+             請改權限",
+            rec.message_id, rec.message_id
         );
+        assert_eq!(content.lock().await.as_str(), expected);
         let line = fs::read_to_string(chat_jsonl_path(&dir, -100123)).unwrap();
         let parsed = InboxRecord::from_jsonl_line(line.trim()).unwrap();
         assert_eq!(parsed.status.as_deref(), Some("captured"));
     }
 
+    #[tokio::test]
+    async fn sink_失敗時不標記_captured() {
+        let dir = std::env::temp_dir().join(format!("tb-cfm-fail-{}", uuid::Uuid::new_v4()));
+        let rec = unique_rec();
+        append_record(&dir, &rec).unwrap();
+        let sink = FailSink {
+            calls: AtomicUsize::new(0),
+        };
+        let err = confirm_add(&dir, &rec, "客戶群", "權限", &sink)
+            .await
+            .expect_err("sink fail");
+        assert!(err.contains("sink boom"), "{err}");
+        assert_eq!(sink.calls.load(Ordering::SeqCst), 1);
+        let line = fs::read_to_string(chat_jsonl_path(&dir, -100123)).unwrap();
+        let parsed = InboxRecord::from_jsonl_line(line.trim()).unwrap();
+        assert_eq!(parsed.status, None);
+    }
+
+    #[tokio::test]
+    async fn duplicate_callback_is_idempotent() {
+        let dir = std::env::temp_dir().join(format!("tb-idemp-{}", uuid::Uuid::new_v4()));
+        let rec = unique_rec();
+        append_record(&dir, &rec).unwrap();
+        let sink = OkSink {
+            calls: AtomicUsize::new(0),
+            content: Arc::new(AsyncMutex::new(String::new())),
+            r#ref: "1".into(),
+        };
+        let _ = confirm_add(&dir, &rec, "客戶群", "權限", &sink)
+            .await
+            .unwrap();
+        let (second, _) = confirm_add(&dir, &rec, "客戶群", "權限", &sink)
+            .await
+            .unwrap();
+        assert_eq!(second, MarkOutcome::AlreadyProcessed);
+        assert_eq!(sink.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn inflight_第二次呼叫回報處理中且不重跑_sink() {
+        let dir = std::env::temp_dir().join(format!("tb-inflight-{}", uuid::Uuid::new_v4()));
+        let rec = unique_rec();
+        append_record(&dir, &rec).unwrap();
+        let (tx, rx) = oneshot::channel();
+        let sink = Arc::new(BlockingSink {
+            calls: AtomicUsize::new(0),
+            release: AsyncMutex::new(Some(rx)),
+        });
+        let first = {
+            let dir = dir.clone();
+            let rec = rec.clone();
+            let sink = sink.clone();
+            tokio::spawn(async move {
+                confirm_add(&dir, &rec, "客戶群", "權限", sink.as_ref()).await
+            })
+        };
+        while sink.calls.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        let (second, _) = confirm_add(&dir, &rec, "客戶群", "權限", sink.as_ref())
+            .await
+            .unwrap();
+        assert_eq!(second, MarkOutcome::InFlight);
+        assert_eq!(sink.calls.load(Ordering::SeqCst), 1);
+        let _ = tx.send(());
+        let (first_outcome, first_ref) = first.await.unwrap().unwrap();
+        assert_eq!(first_outcome, MarkOutcome::Updated);
+        assert_eq!(first_ref.as_deref(), Some("blocked-ref"));
+        assert_eq!(sink.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn abort_inflight_future_後同筆可再次_add() {
+        let dir = std::env::temp_dir().join(format!("tb-abort-{}", uuid::Uuid::new_v4()));
+        let rec = unique_rec();
+        append_record(&dir, &rec).unwrap();
+        let (_tx, rx) = oneshot::channel();
+        let sink = Arc::new(BlockingSink {
+            calls: AtomicUsize::new(0),
+            release: AsyncMutex::new(Some(rx)),
+        });
+        let handle = {
+            let dir = dir.clone();
+            let rec = rec.clone();
+            let sink = sink.clone();
+            tokio::spawn(async move {
+                confirm_add(&dir, &rec, "客戶群", "權限", sink.as_ref()).await
+            })
+        };
+        while sink.calls.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        handle.abort();
+        let _ = handle.await;
+        let ok = OkSink {
+            calls: AtomicUsize::new(0),
+            content: Arc::new(AsyncMutex::new(String::new())),
+            r#ref: "after-abort".into(),
+        };
+        let (outcome, todo_ref) = confirm_add(&dir, &rec, "客戶群", "權限", &ok)
+            .await
+            .unwrap();
+        assert_eq!(outcome, MarkOutcome::Updated);
+        assert_eq!(todo_ref.as_deref(), Some("after-abort"));
+        assert_eq!(ok.calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn begin_inflight_後若已處理則不呼叫_sink() {
+        let dir = std::env::temp_dir().join(format!("tb-recheck-{}", uuid::Uuid::new_v4()));
+        let rec = unique_rec();
+        append_record(&dir, &rec).unwrap();
+        let guard = try_begin_inflight(inflight_key(&rec)).expect("begin");
+        mark_status(
+            &dir,
+            rec.chat_id,
+            rec.thread_id.as_deref(),
+            rec.message_id,
+            "captured",
+        )
+        .unwrap();
+        let sink = OkSink {
+            calls: AtomicUsize::new(0),
+            content: Arc::new(AsyncMutex::new(String::new())),
+            r#ref: "should-not".into(),
+        };
+        let (outcome, todo_ref) =
+            confirm_add_holding_inflight(&dir, &rec, "客戶群", "權限", &sink, guard)
+                .await
+                .unwrap();
+        assert_eq!(outcome, MarkOutcome::AlreadyProcessed);
+        assert_eq!(todo_ref, None);
+        assert_eq!(sink.calls.load(Ordering::SeqCst), 0);
+    }
+
     #[test]
     fn dismiss_marks_dismissed_without_mytodo() {
         let dir = std::env::temp_dir().join(format!("tb-dis-{}", uuid::Uuid::new_v4()));
-        let rec = task_rec();
+        let rec = unique_rec();
         append_record(&dir, &rec).unwrap();
-        let outcome = confirm_dismiss(&dir, -100123, Some("42"), 9001).unwrap();
+        let outcome =
+            confirm_dismiss(&dir, rec.chat_id, rec.thread_id.as_deref(), rec.message_id).unwrap();
         assert_eq!(outcome, MarkOutcome::Updated);
         let line = fs::read_to_string(chat_jsonl_path(&dir, -100123)).unwrap();
         let parsed = InboxRecord::from_jsonl_line(line.trim()).unwrap();
         assert_eq!(parsed.status.as_deref(), Some("dismissed"));
-    }
-
-    #[test]
-    fn duplicate_callback_is_idempotent() {
-        let dir = std::env::temp_dir().join(format!("tb-idemp-{}", uuid::Uuid::new_v4()));
-        let rec = task_rec();
-        append_record(&dir, &rec).unwrap();
-        let calls = AtomicUsize::new(0);
-        let _ = confirm_add(&dir, &rec, "客戶群", "權限", |_| {
-            calls.fetch_add(1, Ordering::SeqCst);
-            Ok(1)
-        })
-        .unwrap();
-        let (second, _) = confirm_add(&dir, &rec, "客戶群", "權限", |_| {
-            calls.fetch_add(1, Ordering::SeqCst);
-            Ok(2)
-        })
-        .unwrap();
-        assert_eq!(second, MarkOutcome::AlreadyProcessed);
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }
