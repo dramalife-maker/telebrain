@@ -1446,6 +1446,8 @@ async fn supervise(
                         let _ = req.result_tx.send(Ok(()));
                         tokio::time::sleep(Duration::from_millis(150)).await;
                         mcp_handle.abort();
+                        // 等 task 結束、listener 釋放後才進下一輪重綁同一個 port。
+                        let _ = mcp_handle.await;
                         continue;
                     }
                     Err(message) => {
