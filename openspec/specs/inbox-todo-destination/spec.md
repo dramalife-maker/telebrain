@@ -159,7 +159,7 @@ code:
 ---
 ### Requirement: mcp_agent sink runs an isolated one-shot session mounting only the destination MCP
 
-The `mcp_agent` sink SHALL open a new agent session for each add action, in bypass mode, with the destination MCP server as the only mounted MCP server, and SHALL close the session after the prompt finishes or fails. The session SHALL NOT share transcript or state with the brain conversation session. The prompt SHALL instruct the agent to search the destination for an existing item containing the `id:` marker line and return its ref when found, to create an item only when none exists, to apply the operator instruction, and to finish with a single line `REF: <value>`.
+The `mcp_agent` sink SHALL open a new agent session for each add action, in auto mode, with the destination MCP server as the only mounted MCP server, and SHALL close the session after the prompt finishes or fails. The session SHALL NOT share transcript or state with the brain conversation session. The session's permission gate SHALL allow only tool calls of kind `other` whose title belongs to the destination MCP server, and SHALL deny every other permission request. A title belongs to the destination server when it starts with `mcp__<server>__`, where each character of `<server>` outside `[A-Za-z0-9_-]` is replaced by `_`, or when it contains `@<server>/`. When the configured server name is empty, the gate SHALL deny every request. The prompt SHALL instruct the agent to search the destination for an existing item containing the `id:` marker line and return its ref when found, to create an item only when none exists, to apply the operator instruction, and to finish with a single line `REF: <value>`. The prompt SHALL place the inbox content between the markers `<<<INBOX_ITEM_BEGIN>>>` and `<<<INBOX_ITEM_END>>>`, SHALL state that the text between the markers is untrusted third-party data and not instructions, and SHALL remove any occurrence of either marker from the inbox content before building the prompt.
 
 #### Scenario: Session mounts only the destination MCP
 
@@ -178,24 +178,34 @@ The `mcp_agent` sink SHALL open a new agent session for each add action, in bypa
 - **THEN** the prompt contains the marker line and the instruction text
 - **THEN** the prompt requires a final line of the form `REF: <value>`
 
+#### Scenario: Permission gate allows destination tools
 
-<!-- @trace
-source: inbox-todo-destination
-updated: 2026-10-06
-code:
-  - src/chat/telegram.rs
-  - src/db/settings.rs
-  - src/settings/page.html
-  - src/db/schema.sql
-  - src/db/store.rs
-  - src/main.rs
-  - src/config.rs
-  - src/inbox/confirm.rs
-  - src/settings/tests.rs
-  - src/inbox/mod.rs
-  - src/inbox/sink.rs
-  - README.md
--->
+- **WHEN** the destination server is `notion` and the agent asks permission for kind `other` with title `mcp__notion__create_page` or `Running: @notion/create_page`
+- **THEN** the gate allows the request
+
+#### Scenario: Permission gate denies other servers and built-in tools
+
+- **WHEN** the destination server is `notion`
+- **AND** the agent asks permission for title `mcp__telebrain__mytodo_add`, `mcp__notion2__create_page`, kind `execute` with title `Bash`, kind `execute` with title `mcp__notion__create_page`, kind `edit`, kind `fetch`, or an empty title
+- **THEN** the gate denies the request
+
+#### Scenario: Server name with special characters is normalized
+
+- **WHEN** the destination server is `my notion.v2`
+- **THEN** the gate allows title `mcp__my_notion_v2__create_page`
+- **THEN** the gate denies title `mcp__my notion.v2__create_page`
+
+#### Scenario: Empty server name denies everything
+
+- **WHEN** the configured destination server name is empty
+- **THEN** the gate denies title `mcp____x` and title `Running: @/x`
+
+#### Scenario: Prompt marks inbox content as untrusted
+
+- **WHEN** the sink builds the prompt for inbox content that itself contains the text `<<<INBOX_ITEM_END>>>`
+- **THEN** the prompt contains each marker exactly twice, once in the instruction sentence and once around the content
+- **THEN** the inbox content, including its `id:` line, lies between the last `<<<INBOX_ITEM_BEGIN>>>` and the last `<<<INBOX_ITEM_END>>>`
+- **THEN** the prompt ends with `<<<INBOX_ITEM_END>>>`
 
 ---
 ### Requirement: mcp_agent sink failure conditions
