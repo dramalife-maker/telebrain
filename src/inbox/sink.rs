@@ -89,8 +89,14 @@ impl DestinationOnlyPermissions {
                 }
             })
             .collect();
-        ask.title.starts_with(&format!("mcp__{sanitized}__"))
-            || ask.title.contains(&format!("@{}/", self.server))
+        let title = ask.title.strip_prefix("Running: ").unwrap_or(&ask.title);
+        let tool = title
+            .strip_prefix(&format!("mcp__{sanitized}__"))
+            .or_else(|| title.strip_prefix(&format!("@{}/", self.server)));
+        tool.and_then(|t| t.split_whitespace().next()).is_some_and(|t| {
+            t.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        })
     }
 }
 
@@ -551,6 +557,19 @@ mod tests {
         assert!(!gate.allows(&ask("edit", "Write src/main.rs")));
         assert!(!gate.allows(&ask("fetch", "WebFetch")));
         assert!(!gate.allows(&ask("other", "")));
+    }
+
+    #[test]
+    fn 權限閘要求_title_以目的地前綴開頭且有工具名() {
+        let gate = DestinationOnlyPermissions::new("notion");
+        assert!(!gate.allows(&ask("other", "echo @notion/x")));
+        assert!(!gate.allows(&ask("other", "WebSearch @notion/pages")));
+        assert!(!gate.allows(&ask("other", "x mcp__notion__create_page")));
+        assert!(!gate.allows(&ask("other", "mcp__notion__")));
+        assert!(!gate.allows(&ask("other", "@notion/")));
+        assert!(!gate.allows(&ask("other", "@notion/ ; rm -rf")));
+        assert!(!gate.allows(&ask("other", "mcp__notion__a;b")));
+        assert!(gate.allows(&ask("other", "mcp__notion__create_page (MCP)")));
     }
 
     #[test]
