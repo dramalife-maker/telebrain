@@ -807,7 +807,7 @@ impl Brain {
             .put(chat_id, thread_id, boxed(session), cwd)
             .await;
         let slot = self.registry.get(chat_id, thread_id).await.unwrap();
-        self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref())
+        self.send_system_prompts(slot.session.as_ref(), project.as_ref(), recorded.as_ref())
             .await;
         if self.is_main_chat(chat_id, thread_id) {
             let _ = slot
@@ -818,10 +818,10 @@ impl Brain {
                     self.config.operator_salutation.as_deref(),
                 ))
                 .await;
-            self.inject_memories(&slot.session, chat_id, thread_id)
+            self.inject_memories(slot.session.as_ref(), chat_id, thread_id)
                 .await;
         }
-        self.inject_summary(&slot.session, recorded.as_ref()).await;
+        self.inject_summary(slot.session.as_ref(), recorded.as_ref()).await;
         tracing::info!(agent = %resolved_name, chat_id, ?thread_id, "切換 agent");
         format!("已切換到 agent {resolved_name} 並重建 session。")
     }
@@ -917,7 +917,7 @@ impl Brain {
             .put(chat_id, thread_id, boxed(session), cwd)
             .await;
         let slot = self.registry.get(chat_id, thread_id).await.unwrap();
-        self.send_system_prompts(&slot.session, project.as_ref(), recorded.as_ref())
+        self.send_system_prompts(slot.session.as_ref(), project.as_ref(), recorded.as_ref())
             .await;
         if self.is_main_chat(chat_id, thread_id) {
             let _ = slot
@@ -928,9 +928,9 @@ impl Brain {
                     self.config.operator_salutation.as_deref(),
                 ))
                 .await;
-            self.inject_memories(&slot.session, chat_id, thread_id)
+            self.inject_memories(slot.session.as_ref(), chat_id, thread_id)
                 .await;
-            self.inject_summary(&slot.session, recorded.as_ref()).await;
+            self.inject_summary(slot.session.as_ref(), recorded.as_ref()).await;
         }
         tracing::info!(project = %label, chat_id, ?thread_id, agent = %resolved_name, "切換專案");
         format!("已切換到專案 {label} 並重建 session。")
@@ -1107,7 +1107,7 @@ impl Brain {
         let slot = self.registry.put(chat_id, thread_id, session, cwd).await;
         // 新建底層 session：先送專案／thread system prompt，再送一般對話 briefing，最後摘要。
         if is_new {
-            self.send_system_prompts(&slot.session, effective.as_ref(), recorded.as_ref())
+            self.send_system_prompts(slot.session.as_ref(), effective.as_ref(), recorded.as_ref())
                 .await;
             if self.is_main_chat(chat_id, thread_id) {
                 let _ = slot
@@ -1118,9 +1118,9 @@ impl Brain {
                         self.config.operator_salutation.as_deref(),
                     ))
                     .await;
-                self.inject_memories(&slot.session, chat_id, thread_id)
+                self.inject_memories(slot.session.as_ref(), chat_id, thread_id)
                     .await;
-                self.inject_summary(&slot.session, recorded.as_ref()).await;
+                self.inject_summary(slot.session.as_ref(), recorded.as_ref()).await;
             }
         }
         Ok(slot)
@@ -1176,7 +1176,7 @@ impl Brain {
 
     async fn inject_summary(
         &self,
-        session: &Box<dyn AgentSession>,
+        session: &dyn AgentSession,
         recorded: Option<&SessionRecord>,
     ) {
         let Some(summary) = recorded
@@ -1191,7 +1191,7 @@ impl Brain {
 
     async fn inject_memories(
         &self,
-        session: &Box<dyn AgentSession>,
+        session: &dyn AgentSession,
         chat_id: &str,
         thread_id: Option<&str>,
     ) {
@@ -1224,7 +1224,7 @@ impl Brain {
     /// 對新建底層 session 依序送出專案預設與 thread 自己的 system prompt。
     async fn send_system_prompts(
         &self,
-        session: &Box<dyn AgentSession>,
+        session: &dyn AgentSession,
         project: Option<&Project>,
         recorded: Option<&SessionRecord>,
     ) {

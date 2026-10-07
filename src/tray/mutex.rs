@@ -13,11 +13,15 @@ pub struct SingleInstanceGuard {
     _handle: HANDLE,
 }
 
+/// 已有其他實例持有單一實例 mutex。
+#[derive(Debug)]
+pub struct AlreadyRunning;
+
 /// 嘗試取得單一實例 mutex。
 ///
-/// 回傳 `Ok(guard)` 表示這是唯一實例；回傳 `Err(())` 表示已有其他實例在跑
+/// 回傳 `Ok(guard)` 表示這是唯一實例；回傳 `Err(AlreadyRunning)` 表示已有其他實例在跑
 /// （`ERROR_ALREADY_EXISTS`），呼叫端應顯示提示後結束，不持有這個 handle。
-pub fn acquire() -> Result<SingleInstanceGuard, ()> {
+pub fn acquire() -> Result<SingleInstanceGuard, AlreadyRunning> {
     let name = to_wide(MUTEX_NAME);
     // SAFETY：name 是本函式持有的、NUL 結尾的 `Vec<u16>`，呼叫期間存活；
     // 其餘參數（bInitialOwner=0, lpSecurityAttributes=null）為合法用法。
@@ -25,13 +29,13 @@ pub fn acquire() -> Result<SingleInstanceGuard, ()> {
     if handle.is_null() {
         // 建立本身失敗（非「已存在」）；當作「無法確認單一實例」，一律
         // 視為已有實例在跑，避免在無法判斷的情況下允許並存兩個 telebrain。
-        return Err(());
+        return Err(AlreadyRunning);
     }
     // SAFETY：GetLastError 緊接在上一個 Win32 呼叫之後呼叫，遵守其
     // 「呼叫後立即查詢」的慣例。
     let already_exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
     if already_exists {
-        return Err(());
+        return Err(AlreadyRunning);
     }
     Ok(SingleInstanceGuard { _handle: handle })
 }

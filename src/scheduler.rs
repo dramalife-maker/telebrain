@@ -777,6 +777,7 @@ mod tests {
         (dir, store)
     }
 
+    #[allow(clippy::too_many_arguments)]
     async fn add_schedule(
         store: &Store,
         title: &str,

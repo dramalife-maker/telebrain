@@ -1953,7 +1953,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn send_message_markdown_format_別名成_richMessage() {
+    async fn send_message_markdown_format_別名成_rich_message() {
         let t = tools().await;
         let reply = t
             .send_message(Parameters(SendMessageRequest {

@@ -1515,7 +1515,7 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
 
     let _instance_guard = match tray::acquire_single_instance() {
         Ok(guard) => guard,
-        Err(()) => {
+        Err(_) => {
             tray::show_message_box("telebrain", tray::ALREADY_RUNNING_MESSAGE, false);
             std::process::exit(1);
         }

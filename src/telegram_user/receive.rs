@@ -90,6 +90,7 @@ pub enum ReceiveError {
 
 /// `next_message` 的一筆進度：可映射訊息，或僅表示串流仍活著。
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)]
 pub enum NextOutcome {
     Message(ObservedMessage),
     Heartbeat,
@@ -498,7 +499,6 @@ pub fn catch_up_updates_configuration() -> UpdatesConfiguration {
     UpdatesConfiguration {
         catch_up: true,
         update_queue_limit: None,
-        ..Default::default()
     }
 }
 
@@ -531,6 +531,7 @@ pub fn handle_supervision_event(
 }
 
 /// 驅動收訊直到 `shutdown` 為 true 或來源結束／耗盡／stall。
+#[allow(clippy::too_many_arguments)]
 pub async fn run_receive_loop<S: UpdateSource>(
     source: S,
     load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
@@ -560,6 +561,7 @@ pub async fn run_receive_loop<S: UpdateSource>(
 }
 
 /// 與 [`run_receive_loop`] 相同，但可注入 append、佇列容量與 idle timeout（測試用）。
+#[allow(clippy::too_many_arguments)]
 pub async fn run_receive_loop_with_append<S, A>(
     mut source: S,
     load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
@@ -867,6 +869,7 @@ impl UpdateSource for GrammersUpdateSource {
 }
 
 /// 外層：connect → 一輪 loop → Stall／串流結束則 backoff 再連；shutdown／耗盡則停。
+#[allow(clippy::too_many_arguments)]
 pub async fn run_receive_outer_loop<S, Conn, Fut>(
     mut connect: Conn,
     session_file: PathBuf,
@@ -959,6 +962,7 @@ pub async fn run_receive_outer_loop<S, Conn, Fut>(
 }
 
 /// 有有效 session 時 spawn 收訊；回傳 handle（無 session 時 `None`）。
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_receive_if_ready(
     config: &InboxConfig,
     session_file: PathBuf,

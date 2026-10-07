@@ -251,7 +251,7 @@ mod tests {
     }
 
     #[test]
-    fn normalize_send_format_markdown_別名成_richMessage() {
+    fn normalize_send_format_markdown_別名成_rich_message() {
         assert_eq!(normalize_send_format("markdown"), Some("richMessage"));
         assert_eq!(normalize_send_format("richMessage"), Some("richMessage"));
         assert_eq!(normalize_send_format("plain"), Some("plain"));

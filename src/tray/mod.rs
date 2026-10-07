@@ -23,7 +23,7 @@ mod mutex;
 mod window;
 
 pub use autostart::{is_enabled as autostart_is_enabled, set_enabled as autostart_set_enabled};
-pub use mutex::{SingleInstanceGuard, acquire as acquire_single_instance};
+pub use mutex::{AlreadyRunning, SingleInstanceGuard, acquire as acquire_single_instance};
 pub use window::show_settings_window_or_report;
 
 /// 決定 tray 模式下要開啟的 SQLite 資料庫路徑。
