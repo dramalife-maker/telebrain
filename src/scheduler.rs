@@ -336,6 +336,16 @@ impl Scheduler {
                 .await
             {
                 tracing::warn!(id = row.id, path = %file.path, ?err, "排程送檔失敗");
+                self.report(
+                    row,
+                    &format!(
+                        "⏰ 排程 #{}（{}）檔案送出失敗：{}",
+                        row.id,
+                        label(row),
+                        crate::brain::file_display_name(&file.path)
+                    ),
+                )
+                .await;
             }
         }
     }

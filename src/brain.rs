@@ -429,6 +429,14 @@ impl Brain {
                     .await
                 {
                     tracing::warn!(?err, path = %file.path, "送檔失敗");
+                    let notice = format!("⚠️ 檔案送出失敗：{}", file_display_name(&file.path));
+                    if let Err(err) = self
+                        .chat
+                        .send(chat_id, &notice, thread_id, None, MessageFormat::Plain)
+                        .await
+                    {
+                        tracing::warn!(?err, "送檔失敗通知送出失敗");
+                    }
                 }
             }
             timed_out
@@ -1643,6 +1651,11 @@ fn briefing(
 /// `take_reply` 問 relay 用。對應 Python 版 `brain.mcp_base_url()`。
 pub(crate) fn strip_mcp_suffix(url: &str) -> String {
     url.strip_suffix("/mcp").unwrap_or(url).to_string()
+}
+
+/// 路徑的檔名部分；失敗通知只露檔名，不露完整路徑。
+pub(crate) fn file_display_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
 }
 
 pub(crate) fn fit(text: &str, limit: usize) -> String {
