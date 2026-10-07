@@ -488,9 +488,7 @@ impl App {
         let receive_hub = Arc::new(telebrain::telegram_user::ReceiveHub::new());
 
         let (digest_home_chat, digest_home_thread) = config.chat.hello_destination();
-        let send_confirm: Arc<
-            dyn Fn(&telebrain::inbox::pipeline::ConfirmList) -> Result<(), String> + Send + Sync,
-        > = Arc::new({
+        let send_confirm: telebrain::inbox::runtime::SendConfirmFn = Arc::new({
             let chat = chat.clone();
             let home_chat = digest_home_chat.clone();
             let home_thread = digest_home_thread.clone();
@@ -519,7 +517,7 @@ impl App {
                 .map_err(|e| e.to_string())
             }
         });
-        let notify_failure: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync> = Arc::new({
+        let notify_failure: telebrain::inbox::runtime::NotifyFailureFn = Arc::new({
             let chat = chat.clone();
             let home_chat = digest_home_chat.clone();
             let home_thread = digest_home_thread.clone();

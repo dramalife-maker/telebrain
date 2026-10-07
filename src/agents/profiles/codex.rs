@@ -46,9 +46,9 @@ impl AgentProfile for CodexProfile {
         args
     }
 
-    /// Codex 已登入時 `initialize` 回 `authMethods: []`；認證走 `codex login`
-    /// 的 out-of-band 流程，不呼叫 ACP `authenticate`（比照 Claude Code / Kiro）。
-    /// authenticate 用 trait 預設的 no-op。
+    // Codex 已登入時 `initialize` 回 `authMethods: []`；認證走 `codex login`
+    // 的 out-of-band 流程，不呼叫 ACP `authenticate`（比照 Claude Code / Kiro）。
+    // authenticate 用 trait 預設的 no-op。
 
     /// `mode_id` 回傳的是 `collaboration_mode` 的 value id；Codex 沒有
     /// `session/set_mode`，`apply_mode` 覆寫成用 config option 送出。

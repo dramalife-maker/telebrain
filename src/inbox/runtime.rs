@@ -182,6 +182,12 @@ fn run_retention(inbox_cfg: &InboxConfig, data_dir: &Path, now: DateTime<Utc>) {
     let _ = prune_summaries(root, summary_cut);
 }
 
+/// 送出確認清單的回呼。
+pub type SendConfirmFn = Arc<dyn Fn(&ConfirmList) -> Result<(), String> + Send + Sync>;
+
+/// 分析失敗通知回呼。
+pub type NotifyFailureFn = Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
 /// `run_forever` 執行 digest 本體所需的生產依賴；由 `main.rs` 在啟動時組出。
 #[derive(Clone)]
 pub struct DigestRuntimeDeps {
@@ -192,9 +198,9 @@ pub struct DigestRuntimeDeps {
     pub classifier_agent_name: String,
     pub classifier_cwd: String,
     /// 有候選時送出確認清單；失敗只記 log，不中止 digest 迴圈。
-    pub send_confirm: Arc<dyn Fn(&ConfirmList) -> Result<(), String> + Send + Sync>,
+    pub send_confirm: SendConfirmFn,
     /// 分析失敗時通知主場。
-    pub notify_failure: Arc<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
+    pub notify_failure: NotifyFailureFn,
     /// 與 MCP `inbox_digest_run` 共用，序列化排程 tick 與強制執行，避免雙寫 summary／雙送確認。
     pub lock: Arc<tokio::sync::Mutex<()>>,
 }

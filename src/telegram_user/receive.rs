@@ -1543,6 +1543,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[allow(clippy::await_holding_lock)]
     async fn slow_append_does_not_stall_the_update_pump() {
         struct CountingSource {
             msgs: Vec<ObservedMessage>,
@@ -1735,6 +1736,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[allow(clippy::await_holding_lock)]
     async fn application_queue_pressure_is_observable() {
         struct BurstSource {
             msgs: Vec<ObservedMessage>,

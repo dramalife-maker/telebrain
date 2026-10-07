@@ -690,8 +690,7 @@ impl Config {
             );
             check(
                 "inbox.todo_mcp_url",
-                !url.is_empty()
-                    && !(url.starts_with("http://") || url.starts_with("https://")),
+                !(url.is_empty() || url.starts_with("http://") || url.starts_with("https://")),
                 "mcp_agent 目的地 URL 必須以 http:// 或 https:// 開頭",
             );
             check(

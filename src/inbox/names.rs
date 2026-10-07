@@ -248,6 +248,6 @@ mod tests {
             labels.get(&(-100999, None)).map(|l| l.chat_title.as_str()),
             Some("-100999")
         );
-        assert!(cache.chats.get(&-100999).is_none());
+        assert!(!cache.chats.contains_key(&-100999));
     }
 }

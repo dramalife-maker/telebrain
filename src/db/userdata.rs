@@ -272,6 +272,7 @@ impl UserDataStore {
     ///
     /// - `exact_scope_only = true`：僅可更新與 viewer scope 完全相符的非全域列（MCP）。
     /// - `exact_scope_only = false`：可更新 `memory_visible_to` 可見的列（slash `/remember update`）。
+    ///
     /// 找不到或不在允許範圍時回 `NotFound`。
     pub async fn update_memory_scoped(
         &self,
@@ -1142,8 +1143,10 @@ mod tests {
         assert_eq!(row.title, "提醒");
         assert_eq!(row.template_id, None);
 
-        let mut update = ScheduleUpdate::default();
-        update.title = Some("新標題".to_string());
+        let update = ScheduleUpdate {
+            title: Some("新標題".to_string()),
+            ..Default::default()
+        };
         assert!(ud.update_schedule(id, &update).await.unwrap());
         let row = ud.get_schedule(id).await.unwrap().unwrap();
         assert_eq!(row.title, "新標題");
@@ -1197,8 +1200,10 @@ mod tests {
             .unwrap();
         assert!(ud.cancel_schedule(id).await.unwrap());
         assert!(!ud.cancel_schedule(id).await.unwrap());
-        let mut update = ScheduleUpdate::default();
-        update.title = Some("改不了".to_string());
+        let update = ScheduleUpdate {
+            title: Some("改不了".to_string()),
+            ..Default::default()
+        };
         assert!(!ud.update_schedule(id, &update).await.unwrap());
     }
 
@@ -1229,8 +1234,10 @@ mod tests {
             )
             .await
             .unwrap();
-        let mut update = ScheduleUpdate::default();
-        update.project_id = Some(None);
+        let update = ScheduleUpdate {
+            project_id: Some(None),
+            ..Default::default()
+        };
         ud.update_schedule(id, &update).await.unwrap();
         let row = ud.get_schedule(id).await.unwrap().unwrap();
         assert_eq!(row.project_id, None);

@@ -84,9 +84,7 @@ impl PlaceholderStatusMachine {
     }
 
     fn flush_pending(&mut self, now: Instant) -> Option<String> {
-        let Some(desired) = self.pending.clone() else {
-            return None;
-        };
+        let desired = self.pending.clone()?;
         self.try_emit(desired, now)
     }
 

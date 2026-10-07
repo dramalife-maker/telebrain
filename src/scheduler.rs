@@ -1303,10 +1303,12 @@ mod tests {
         let s = scheduler(store.clone(), chat.clone(), backend.clone(), dir, None);
         s.tick(at("2026-08-02 01:00")).await.unwrap();
 
-        let opens = backend.opens.lock().unwrap();
-        assert_eq!(opens.len(), 1);
-        assert_eq!(opens[0].model.as_deref(), Some("catalog-model"));
-        assert_eq!(opens[0].mode, SessionMode::Bypass);
+        {
+            let opens = backend.opens.lock().unwrap();
+            assert_eq!(opens.len(), 1);
+            assert_eq!(opens[0].model.as_deref(), Some("catalog-model"));
+            assert_eq!(opens[0].mode, SessionMode::Bypass);
+        }
         let session_count: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
             .fetch_one(store.pool())
             .await
