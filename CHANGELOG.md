@@ -6,6 +6,22 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-10-07
+
+### Added
+
+- Inbox 確認後的待辦可送往可設定的 todo destination（`mcp_agent` 目的地）。
+
+### Security
+
+- `mcp_agent` 目的地改以 Auto 模式搭配權限閘，只放行目的地 MCP 的工具（以工具前綴比對）；被拒的請求會記錄 log（title 截斷並跳脫控制字元）。
+- Inbox 文字以不可信標記包住後再交給 agent。
+
+### Fixed
+
+- 正常模式套用設定時，等舊的 MCP listener 釋放後才重綁同一個 port，不再誤報「port 已被其他程式佔用」而退回設定模式。
+- 設定頁「檢查連接埠」一律以 `127.0.0.1` 判斷，與實際綁定和儲存驗證一致。
+
 ## [0.6.0] - 2026-10-05
 
 ### Added
