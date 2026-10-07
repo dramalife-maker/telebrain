@@ -952,11 +952,9 @@ async fn migrate_inbox_whitelist_from_legacy(pool: &SqlitePool) -> sqlx::Result<
 
     for &chat_id in &dm_ids {
         if group_ids.contains(&chat_id) {
-            return Err(sqlx::Error::Protocol(
-                format!(
-                    "inbox whitelist 遷移失敗：chat_id {chat_id} 同時出現在 inbox_dm_whitelist 與 inbox_group_whitelist"
-                ),
-            ));
+            return Err(sqlx::Error::Protocol(format!(
+                "inbox whitelist 遷移失敗：chat_id {chat_id} 同時出現在 inbox_dm_whitelist 與 inbox_group_whitelist"
+            )));
         }
     }
 
@@ -2100,7 +2098,11 @@ mod tests {
             .expect("schedules 應有 template_id 欄位");
         assert_eq!(template_col.get::<String, _>("type"), "INTEGER");
         // SQLite PRAGMA dflt_value：未設 DEFAULT 時為 NULL
-        assert!(template_col.get::<Option<String>, _>("dflt_value").is_none());
+        assert!(
+            template_col
+                .get::<Option<String>, _>("dflt_value")
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -2142,10 +2144,8 @@ mod tests {
 
     #[tokio::test]
     async fn apply_schema_對舊庫補上_todo_destination_欄位且預設_mytodo() {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-todo-dest-col-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-todo-dest-col-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("legacy.db");
         let opts = SqliteConnectOptions::new()
@@ -2277,17 +2277,19 @@ mod tests {
             .record_doc_download("c", None, "2", "b.pdf", "/tmp/b.pdf", "f2")
             .await
             .unwrap();
-        sqlx::query("UPDATE doc_downloads SET downloaded_at = '2020-01-01 00:00:00' WHERE message_id = '1'")
-            .execute(store.pool())
-            .await
-            .unwrap();
-        sqlx::query("UPDATE doc_downloads SET downloaded_at = '2099-01-01 00:00:00' WHERE message_id = '2'")
-            .execute(store.pool())
-            .await
-            .unwrap();
-        let cutoff = chrono::Utc
-            .with_ymd_and_hms(2026, 1, 1, 0, 0, 0)
-            .unwrap();
+        sqlx::query(
+            "UPDATE doc_downloads SET downloaded_at = '2020-01-01 00:00:00' WHERE message_id = '1'",
+        )
+        .execute(store.pool())
+        .await
+        .unwrap();
+        sqlx::query(
+            "UPDATE doc_downloads SET downloaded_at = '2099-01-01 00:00:00' WHERE message_id = '2'",
+        )
+        .execute(store.pool())
+        .await
+        .unwrap();
+        let cutoff = chrono::Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
         let expired = store.list_expired_doc_downloads(cutoff).await.unwrap();
         assert_eq!(expired.len(), 1);
         assert_eq!(expired[0].message_id, "1");

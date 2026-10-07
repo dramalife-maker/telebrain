@@ -185,10 +185,12 @@ pub fn try_append_observed(
     if !is_whitelisted(config, kind, msg.chat_id) {
         return false;
     }
-    if msg.is_group && !msg.outgoing
-        && !group_message_eligible(msg.mentions_operator, msg.replies_to_operator) {
-            return false;
-        }
+    if msg.is_group
+        && !msg.outgoing
+        && !group_message_eligible(msg.mentions_operator, msg.replies_to_operator)
+    {
+        return false;
+    }
     match append_record(inbox_root, &record) {
         Ok(AppendOutcome::Written) => true,
         Ok(AppendOutcome::Skipped) => {
@@ -303,7 +305,11 @@ fn media_meta(media: Option<&Media>) -> (Option<String>, Option<String>) {
 /// 群組／超群對 bot 與 user client 是同一個 dialog id，直接轉換；私聊的 Bot API
 /// `chat_id`（=對方 user id）不是 user client 看到的對話 peer，改用 `bot_user_id`
 /// （操作者的 user client 看到的對話對象是 bot 帳號本身）。無 `bot_user_id` 時回 `None`。
-pub fn oversized_fetch_peer_id(chat_id: i64, is_group: bool, bot_user_id: Option<i64>) -> Option<PeerId> {
+pub fn oversized_fetch_peer_id(
+    chat_id: i64,
+    is_group: bool,
+    bot_user_id: Option<i64>,
+) -> Option<PeerId> {
     if is_group {
         PeerId::from_bot_api_dialog_id(chat_id)
     } else {
@@ -480,10 +486,7 @@ pub trait UpdateSource: Send {
     fn start_dialog_listing(&mut self, hub: ReceiveHub) -> JoinHandle<()>;
     /// `idle`：單次等待串流進度的上限。`Ok(None)`＝正常結束；`Err(Stall)`＝idle 逾時；
     /// 其他 `Err`＝連線／讀取失敗（計入 supervision）。
-    async fn next_message(
-        &mut self,
-        idle: Duration,
-    ) -> Result<Option<NextOutcome>, ReceiveError>;
+    async fn next_message(&mut self, idle: Duration) -> Result<Option<NextOutcome>, ReceiveError>;
     /// 已連線的 `Client`／session；供大檔 fallback 發布到 [`ReceiveHub`]。測試來源預設無。
     fn live_client(&self) -> Option<LiveMtprotoClient> {
         None
@@ -571,9 +574,12 @@ where
     P: FnMut(&InboxConfig) + Send + 'static,
     K: FnMut() + Send + 'static,
 {
-    run_receive_loop_with_append(source, deps, LoopTuning::default(), |cfg, session, root, msg| {
-        try_append_observed(cfg, session, root, msg)
-    })
+    run_receive_loop_with_append(
+        source,
+        deps,
+        LoopTuning::default(),
+        |cfg, session, root, msg| try_append_observed(cfg, session, root, msg),
+    )
     .await
 }
 
@@ -865,10 +871,7 @@ impl UpdateSource for GrammersUpdateSource {
         })
     }
 
-    async fn next_message(
-        &mut self,
-        idle: Duration,
-    ) -> Result<Option<NextOutcome>, ReceiveError> {
+    async fn next_message(&mut self, idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
         let operator = self.operator().await?;
         let update = match tokio::time::timeout(idle, self.updates.next()).await {
             Ok(Ok(update)) => update,
@@ -1369,7 +1372,10 @@ mod tests {
                     hub.set_dialogs(dialogs);
                 })
             }
-            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
+            async fn next_message(
+                &mut self,
+                _idle: Duration,
+            ) -> Result<Option<NextOutcome>, ReceiveError> {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
@@ -1377,7 +1383,10 @@ mod tests {
                 } else {
                     // 保持活著直到 shutdown。
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                    Ok(Some(NextOutcome::Message(Box::new(dm_in(999, "ignored-not-whitelisted")))))
+                    Ok(Some(NextOutcome::Message(Box::new(dm_in(
+                        999,
+                        "ignored-not-whitelisted",
+                    )))))
                 }
             }
         }
@@ -1443,12 +1452,18 @@ mod tests {
                     hub.set_dialogs(vec![]);
                 })
             }
-            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
+            async fn next_message(
+                &mut self,
+                _idle: Duration,
+            ) -> Result<Option<NextOutcome>, ReceiveError> {
                 self.n += 1;
                 if self.n == 1 {
                     Err(ReceiveError::Message("timeout".into()))
                 } else if self.n == 2 {
-                    Ok(Some(NextOutcome::Message(Box::new(dm_in(111, "recovered")))))
+                    Ok(Some(NextOutcome::Message(Box::new(dm_in(
+                        111,
+                        "recovered",
+                    )))))
                 } else {
                     Ok(None)
                 }
@@ -1505,7 +1520,10 @@ mod tests {
                     hub.set_dialogs(vec![]);
                 })
             }
-            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
+            async fn next_message(
+                &mut self,
+                _idle: Duration,
+            ) -> Result<Option<NextOutcome>, ReceiveError> {
                 Err(ReceiveError::Message("down".into()))
             }
         }
@@ -1598,7 +1616,10 @@ mod tests {
                     hub.set_dialogs(vec![]);
                 })
             }
-            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
+            async fn next_message(
+                &mut self,
+                _idle: Duration,
+            ) -> Result<Option<NextOutcome>, ReceiveError> {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
@@ -1711,7 +1732,10 @@ mod tests {
                     finished.store(true, Ordering::SeqCst);
                 })
             }
-            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
+            async fn next_message(
+                &mut self,
+                _idle: Duration,
+            ) -> Result<Option<NextOutcome>, ReceiveError> {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
@@ -1796,7 +1820,10 @@ mod tests {
                     hub.set_dialogs(vec![]);
                 })
             }
-            async fn next_message(&mut self, _idle: Duration) -> Result<Option<NextOutcome>, ReceiveError> {
+            async fn next_message(
+                &mut self,
+                _idle: Duration,
+            ) -> Result<Option<NextOutcome>, ReceiveError> {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
@@ -1980,7 +2007,10 @@ mod tests {
                 self.n += 1;
                 match self.n {
                     1 => Ok(Some(NextOutcome::Heartbeat)),
-                    2 => Ok(Some(NextOutcome::Message(Box::new(dm_in(111, "after-beat"))))),
+                    2 => Ok(Some(NextOutcome::Message(Box::new(dm_in(
+                        111,
+                        "after-beat",
+                    ))))),
                     _ => Ok(None),
                 }
             }

@@ -14,12 +14,12 @@ use tokio::sync::{Mutex, mpsc, oneshot};
 
 use teloxide::Bot;
 use teloxide::dispatching::{Dispatcher, UpdateFilterExt};
+use teloxide::net::Download;
 use teloxide::payloads::{
     AnswerCallbackQuerySetters, EditMessageReplyMarkupSetters, EditMessageTextSetters,
     SendMessageSetters,
 };
 use teloxide::prelude::*;
-use teloxide::net::Download;
 use teloxide::types::{
     ChatId, ChatMemberKind, FileId, InlineKeyboardButton, InlineKeyboardButtonKind,
     InlineKeyboardMarkup, MessageId, MessageOrigin, ParseMode, Recipient, ThreadId,
@@ -304,13 +304,17 @@ pub enum InboxCallbackAction {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InboxActionResult {
     /// 目的地回傳的不透明 ref；純數字時 toast／狀態列加 `#` 前綴。
-    Added { r#ref: String },
+    Added {
+        r#ref: String,
+    },
     Dismissed,
     AlreadyProcessed,
     /// sink 仍在執行中；保留鍵盤、不重跑。
     Processing,
     NotFound,
-    Failed { reason: String },
+    Failed {
+        reason: String,
+    },
 }
 
 /// `set_inbox_handler` 閉包回傳、由 `handle_callback` await 的 boxed future。
@@ -566,10 +570,11 @@ impl TelegramAdapter {
 
         let thread_id = incoming_thread_id(msg.thread_id.map(|t| t.0.0));
         if let Some(allowed_threads) = self.allowed_thread_ids_by_chat.get(&chat_id)
-            && !is_thread_allowed(thread_id.as_deref(), Some(allowed_threads)) {
-                tracing::warn!(chat_id, ?thread_id, "丟棄訊息：不在允許 thread 清單裡");
-                return;
-            }
+            && !is_thread_allowed(thread_id.as_deref(), Some(allowed_threads))
+        {
+            tracing::warn!(chat_id, ?thread_id, "丟棄訊息：不在允許 thread 清單裡");
+            return;
+        }
 
         let bot_username = self.bot_username.lock().await.clone();
         let mentions: Vec<String> = msg
@@ -1048,9 +1053,7 @@ mod tests {
         fn inbox_action_answer_maps_each_outcome() {
             let cases = [
                 (
-                    InboxActionResult::Added {
-                        r#ref: "12".into(),
-                    },
+                    InboxActionResult::Added { r#ref: "12".into() },
                     "已加入待辦 #12",
                     false,
                 ),
@@ -1092,10 +1095,8 @@ mod tests {
         #[test]
         fn inbox_action_status_text_maps_each_outcome() {
             assert_eq!(
-                inbox_action_status_text(&InboxActionResult::Added {
-                    r#ref: "12".into()
-                })
-                .as_deref(),
+                inbox_action_status_text(&InboxActionResult::Added { r#ref: "12".into() })
+                    .as_deref(),
                 Some("✅ 已加入待辦 #12")
             );
             assert_eq!(
@@ -1113,7 +1114,10 @@ mod tests {
                 inbox_action_status_text(&InboxActionResult::AlreadyProcessed).as_deref(),
                 Some("✔ 已處理過")
             );
-            assert_eq!(inbox_action_status_text(&InboxActionResult::Processing), None);
+            assert_eq!(
+                inbox_action_status_text(&InboxActionResult::Processing),
+                None
+            );
             assert_eq!(inbox_action_status_text(&InboxActionResult::NotFound), None);
             assert_eq!(
                 inbox_action_status_text(&InboxActionResult::Failed {
@@ -1138,10 +1142,7 @@ mod tests {
         fn processing_and_failed_keep_keyboard_unchanged() {
             // handler 僅在 `inbox_keyboard_edit_label` 有文字時才 replace 鍵盤列。
             assert_eq!(
-                inbox_keyboard_edit_label(
-                    InboxCallbackAction::Add,
-                    &InboxActionResult::Processing
-                ),
+                inbox_keyboard_edit_label(InboxCallbackAction::Add, &InboxActionResult::Processing),
                 None
             );
             assert_eq!(
@@ -1259,18 +1260,19 @@ mod tests {
 
         #[tokio::test]
         async fn add_callback_writes_mytodo_without_touching_ask_session() {
-            use async_trait::async_trait;
             use crate::inbox::sink::TodoSink;
+            use async_trait::async_trait;
             use std::sync::atomic::{AtomicUsize, Ordering};
 
             let dir = std::env::temp_dir()
                 .join(format!("tb-telegram-inbox-add-{}", uuid::Uuid::new_v4()));
             let rec = crate::inbox::InboxRecord {
-                message_id: 91_001 + (std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .subsec_nanos() as i64
-                    % 1_000_000),
+                message_id: 91_001
+                    + (std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap()
+                        .subsec_nanos() as i64
+                        % 1_000_000),
                 chat_id: -100123,
                 thread_id: Some("42".into()),
                 direction: crate::inbox::Direction::In,
@@ -1286,11 +1288,8 @@ mod tests {
             let inbox_root = dir.clone();
             crate::inbox::store::append_record(&inbox_root, &rec).unwrap();
 
-            let cb = parse_inbox_callback_data(&format!(
-                "inbox:add:-100123:42:{}",
-                rec.message_id
-            ))
-            .unwrap();
+            let cb = parse_inbox_callback_data(&format!("inbox:add:-100123:42:{}", rec.message_id))
+                .unwrap();
             assert_eq!(cb.action, InboxCallbackAction::Add);
 
             struct CountingSink {
@@ -1310,18 +1309,17 @@ mod tests {
             let sink = CountingSink {
                 calls: AtomicUsize::new(0),
             };
-            let (outcome, todo_ref) = crate::inbox::confirm::confirm_add(
-                &inbox_root,
-                &rec,
-                "客戶群",
-                "權限",
-                &sink,
-            )
-            .await
-            .unwrap();
+            let (outcome, todo_ref) =
+                crate::inbox::confirm::confirm_add(&inbox_root, &rec, "客戶群", "權限", &sink)
+                    .await
+                    .unwrap();
             assert_eq!(outcome, crate::inbox::confirm::MarkOutcome::Updated);
             assert_eq!(todo_ref.as_deref(), Some("12"));
-            assert_eq!(sink.calls.load(Ordering::SeqCst), 1, "add callback 應該寫一次本地 mytodo");
+            assert_eq!(
+                sink.calls.load(Ordering::SeqCst),
+                1,
+                "add callback 應該寫一次本地 mytodo"
+            );
             // Ask 的 pending map 完全沒被牽扯進來：這條路徑從頭到尾沒有 ask_id／oneshot。
         }
 
@@ -1806,10 +1804,7 @@ mod tests {
                 msg["message_thread_id"] = json!(tid);
             }
             if file_name.is_none() {
-                msg["document"]
-                    .as_object_mut()
-                    .unwrap()
-                    .remove("file_name");
+                msg["document"].as_object_mut().unwrap().remove("file_name");
             }
             serde_json::from_value(msg).unwrap()
         }
@@ -1899,10 +1894,7 @@ mod tests {
             let mut guard = adapter.inbox_rx.lock().await;
             let incoming = guard.as_mut().unwrap().try_recv().unwrap();
             assert_eq!(incoming.text, "說明");
-            assert_eq!(
-                incoming.attachment.unwrap().file_name,
-                "AgADunique123"
-            );
+            assert_eq!(incoming.attachment.unwrap().file_name, "AgADunique123");
         }
 
         #[tokio::test]

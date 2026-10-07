@@ -56,7 +56,6 @@ pub struct RealGrammersMtProto {
     session_path: Option<PathBuf>,
 }
 
-
 impl Drop for RealGrammersMtProto {
     fn drop(&mut self) {
         if let Some(handle) = self.pool_handle.take() {

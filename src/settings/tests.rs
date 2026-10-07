@@ -2261,7 +2261,11 @@ async fn apply_schedule_template_有效範本成功建立排程() {
 
     let (status, body) = call(
         router,
-        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+        json_req(
+            "POST",
+            "/api/schedule-templates/1/apply",
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
@@ -2287,7 +2291,11 @@ async fn apply_schedule_template_home_thread_unset_時_message_thread_id_為_nul
 
     let (status, body) = call(
         router,
-        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+        json_req(
+            "POST",
+            "/api/schedule-templates/1/apply",
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
@@ -2328,14 +2336,22 @@ async fn apply_schedule_template_已套用過回_409() {
 
     let (status, body) = call(
         router.clone(),
-        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+        json_req(
+            "POST",
+            "/api/schedule-templates/1/apply",
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
 
     let (status, body) = call(
         router,
-        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+        json_req(
+            "POST",
+            "/api/schedule-templates/1/apply",
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::CONFLICT, "實際：{body}");
@@ -2354,7 +2370,11 @@ async fn apply_schedule_template_過期_cron_回_400() {
     let router = router(state);
     let (status, body) = call(
         router,
-        json_req("POST", "/api/schedule-templates/2/apply", serde_json::json!({})),
+        json_req(
+            "POST",
+            "/api/schedule-templates/2/apply",
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "實際：{body}");
@@ -2386,7 +2406,11 @@ async fn schedule_templates_已套用狀態可查詢且刪除後恢復() {
 
     let (status, body) = call(
         router.clone(),
-        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+        json_req(
+            "POST",
+            "/api/schedule-templates/1/apply",
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "實際：{body}");
@@ -2430,7 +2454,11 @@ async fn schedule_templates_無store回_503() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     let (status, body2) = call(
         router,
-        json_req("POST", "/api/schedule-templates/1/apply", serde_json::json!({})),
+        json_req(
+            "POST",
+            "/api/schedule-templates/1/apply",
+            serde_json::json!({}),
+        ),
     )
     .await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "實際：{body2}");
@@ -2860,7 +2888,10 @@ async fn mcp_agent_without_url_is_rejected_and_previous_destination_unchanged() 
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{resp}");
-    assert!(resp.contains("todo_mcp_url") || resp.contains("URL"), "{resp}");
+    assert!(
+        resp.contains("todo_mcp_url") || resp.contains("URL"),
+        "{resp}"
+    );
     let (_, body) = call(router, get("/settings/api/config")).await;
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["config"]["inbox"]["todo_destination"], "mytodo");
@@ -2877,13 +2908,12 @@ async fn mcp_agent_without_token_is_rejected_when_no_stored_token() {
     submitted["inbox"]["todo_mcp_name"] = serde_json::json!("notion");
     submitted["inbox"]["todo_mcp_url"] = serde_json::json!("https://mcp.example/notion");
     submitted["inbox"]["todo_mcp_token"] = serde_json::json!("");
-    let (status, resp) = call(
-        router,
-        json_req("PUT", "/settings/api/config", submitted),
-    )
-    .await;
+    let (status, resp) = call(router, json_req("PUT", "/settings/api/config", submitted)).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{resp}");
-    assert!(resp.contains("todo_mcp_token") || resp.contains("token"), "{resp}");
+    assert!(
+        resp.contains("todo_mcp_token") || resp.contains("token"),
+        "{resp}"
+    );
 }
 
 #[tokio::test]

@@ -206,17 +206,18 @@ pub fn take_task(text: &str, agent_names: &[&str]) -> Take<TaskCommand> {
     let mut rest = &parts[1..];
     let mut agent: Option<String> = None;
     if let Some(head) = rest.first()
-        && is_agent_flag(head) {
-            if rest.len() < 2 {
-                return Take::Usage;
-            }
-            let candidate = &rest[1];
-            if !agent_names.contains(&candidate.as_str()) {
-                return Take::Usage;
-            }
-            agent = Some(candidate.clone());
-            rest = &rest[2..];
+        && is_agent_flag(head)
+    {
+        if rest.len() < 2 {
+            return Take::Usage;
         }
+        let candidate = &rest[1];
+        if !agent_names.contains(&candidate.as_str()) {
+            return Take::Usage;
+        }
+        agent = Some(candidate.clone());
+        rest = &rest[2..];
+    }
     Take::Ok(TaskCommand {
         agent,
         description: rest.join(" ").trim().to_string(),

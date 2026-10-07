@@ -1010,41 +1010,30 @@ async fn apply_schedule_template(
     let config = match crate::db::settings::load(store.pool()).await {
         Ok(LoadOutcome::Loaded(config)) => config,
         Ok(LoadOutcome::Empty) => {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "尚未完成設定，無法套用範本".into(),
-            ));
+            return Err((StatusCode::BAD_REQUEST, "尚未完成設定，無法套用範本".into()));
         }
         Ok(LoadOutcome::Invalid(msg)) => {
             return Err((StatusCode::BAD_REQUEST, format!("設定無效：{msg}")));
         }
         Err(err) => {
             tracing::error!(%err, "讀取設定失敗");
-            return Err((
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "讀取設定失敗".into(),
-            ));
+            return Err((StatusCode::INTERNAL_SERVER_ERROR, "讀取設定失敗".into()));
         }
     };
 
-    let existing: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM schedules WHERE template_id = ?",
-    )
-    .bind(template.id)
-    .fetch_one(store.pool())
-    .await
-    .map_err(|err| {
-        tracing::error!(%err, "查詢已套用範本失敗");
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "查詢已套用範本失敗".into(),
-        )
-    })?;
+    let existing: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM schedules WHERE template_id = ?")
+        .bind(template.id)
+        .fetch_one(store.pool())
+        .await
+        .map_err(|err| {
+            tracing::error!(%err, "查詢已套用範本失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "查詢已套用範本失敗".into(),
+            )
+        })?;
     if existing > 0 {
-        return Err((
-            StatusCode::CONFLICT,
-            "這個範本已經套用過了".into(),
-        ));
+        return Err((StatusCode::CONFLICT, "這個範本已經套用過了".into()));
     }
 
     let next_run = match crate::schedules::next_after(
@@ -1055,10 +1044,7 @@ async fn apply_schedule_template(
     ) {
         Ok(Some(next)) => next,
         Ok(None) => {
-            return Err((
-                StatusCode::BAD_REQUEST,
-                "排程時間已經過期，無法套用".into(),
-            ));
+            return Err((StatusCode::BAD_REQUEST, "排程時間已經過期，無法套用".into()));
         }
         Err(err) => {
             return Err((StatusCode::BAD_REQUEST, err.to_string()));
@@ -1086,10 +1072,7 @@ async fn apply_schedule_template(
     .await
     .map_err(|err| {
         tracing::error!(%err, "套用範本寫入排程失敗");
-        (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "套用範本失敗".into(),
-        )
+        (StatusCode::INTERNAL_SERVER_ERROR, "套用範本失敗".into())
     })
 }
 
@@ -1140,10 +1123,10 @@ async fn apply_schedule_template_handler(
             .into_response();
     };
     match apply_schedule_template(store, template).await {
-        Ok(schedule_id) => {
-            Json(json!({ "ok": true, "schedule_id": schedule_id })).into_response()
+        Ok(schedule_id) => Json(json!({ "ok": true, "schedule_id": schedule_id })).into_response(),
+        Err((status, error)) => {
+            (status, Json(json!({ "ok": false, "error": error }))).into_response()
         }
-        Err((status, error)) => (status, Json(json!({ "ok": false, "error": error }))).into_response(),
     }
 }
 

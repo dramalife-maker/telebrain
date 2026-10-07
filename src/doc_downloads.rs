@@ -57,19 +57,13 @@ mod tests {
     use sqlx::Row;
 
     async fn temp_store() -> Store {
-        let dir = std::env::temp_dir().join(format!(
-            "telebrain-doc-downloads-{}",
-            uuid::Uuid::new_v4()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-doc-downloads-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         Store::connect(dir.join("t.db")).await.unwrap()
     }
 
-    async fn insert_with_downloaded_at(
-        store: &Store,
-        path: &str,
-        downloaded_at: &str,
-    ) -> i64 {
+    async fn insert_with_downloaded_at(store: &Store, path: &str, downloaded_at: &str) -> i64 {
         sqlx::query_scalar(
             "INSERT INTO doc_downloads \
              (chat_id, thread_id, message_id, file_name, absolute_path, tg_file_id, downloaded_at) \
@@ -90,21 +84,16 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("old.pdf");
         std::fs::write(&path, b"x").unwrap();
-        let id = insert_with_downloaded_at(
-            &store,
-            &path.to_string_lossy(),
-            "2020-01-01 00:00:00",
-        )
-        .await;
+        let id =
+            insert_with_downloaded_at(&store, &path.to_string_lossy(), "2020-01-01 00:00:00").await;
         let cutoff = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
         cleanup_expired(&store, cutoff).await.unwrap();
         assert!(!path.exists());
-        let deleted: i64 =
-            sqlx::query_scalar("SELECT deleted FROM doc_downloads WHERE id = ?")
-                .bind(id)
-                .fetch_one(store.pool())
-                .await
-                .unwrap();
+        let deleted: i64 = sqlx::query_scalar("SELECT deleted FROM doc_downloads WHERE id = ?")
+            .bind(id)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
         assert_eq!(deleted, 1);
         let deleted_at: Option<String> =
             sqlx::query_scalar("SELECT deleted_at FROM doc_downloads WHERE id = ?")
@@ -124,24 +113,18 @@ mod tests {
     #[tokio::test]
     async fn missing_file_still_marks_deleted() {
         let store = temp_store().await;
-        let missing = std::env::temp_dir().join(format!(
-            "doc-missing-{}.pdf",
-            uuid::Uuid::new_v4()
-        ));
-        let id = insert_with_downloaded_at(
-            &store,
-            &missing.to_string_lossy(),
-            "2020-01-01 00:00:00",
-        )
-        .await;
+        let missing =
+            std::env::temp_dir().join(format!("doc-missing-{}.pdf", uuid::Uuid::new_v4()));
+        let id =
+            insert_with_downloaded_at(&store, &missing.to_string_lossy(), "2020-01-01 00:00:00")
+                .await;
         let cutoff = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
         cleanup_expired(&store, cutoff).await.unwrap();
-        let deleted: i64 =
-            sqlx::query_scalar("SELECT deleted FROM doc_downloads WHERE id = ?")
-                .bind(id)
-                .fetch_one(store.pool())
-                .await
-                .unwrap();
+        let deleted: i64 = sqlx::query_scalar("SELECT deleted FROM doc_downloads WHERE id = ?")
+            .bind(id)
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
         assert_eq!(deleted, 1);
     }
 
@@ -152,12 +135,8 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("fresh.pdf");
         std::fs::write(&path, b"y").unwrap();
-        let id = insert_with_downloaded_at(
-            &store,
-            &path.to_string_lossy(),
-            "2026-06-01 12:00:00",
-        )
-        .await;
+        let id =
+            insert_with_downloaded_at(&store, &path.to_string_lossy(), "2026-06-01 12:00:00").await;
         let cutoff = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
         cleanup_expired(&store, cutoff).await.unwrap();
         assert!(path.exists());

@@ -97,9 +97,10 @@ pub fn resolve_path(path: &str) -> Result<String, ProjectError> {
 fn expand_tilde(path: &str) -> String {
     if let Some(rest) = path.strip_prefix('~')
         && (rest.is_empty() || rest.starts_with('/') || rest.starts_with('\\'))
-            && let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
-                return format!("{home}{rest}");
-            }
+        && let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE"))
+    {
+        return format!("{home}{rest}");
+    }
     path.to_string()
 }
 

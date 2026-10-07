@@ -153,7 +153,12 @@ mod tests {
     async fn put_後可以用同一把_key_取回() {
         let registry = SessionRegistry::new();
         registry
-            .put("chat1", Some("t1"), Box::new(FakeSession("s1")), "/tmp".into())
+            .put(
+                "chat1",
+                Some("t1"),
+                Box::new(FakeSession("s1")),
+                "/tmp".into(),
+            )
             .await;
         let slot = registry.get("chat1", Some("t1")).await.unwrap();
         assert_eq!(slot.session.session_id(), "s1");

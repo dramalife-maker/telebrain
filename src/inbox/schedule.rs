@@ -78,9 +78,10 @@ pub fn force_digest_window(
     let times = parse_digest_times(digest_times)?;
 
     if let Some(last) = last_completed_period_end
-        && now <= last {
-            return Err(DueDigestError::NotAfterLast);
-        }
+        && now <= last
+    {
+        return Err(DueDigestError::NotAfterLast);
+    }
 
     let period_end = now;
     let period_start = match last_completed_period_end {

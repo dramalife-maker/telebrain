@@ -16,8 +16,8 @@ use async_trait::async_trait;
 use regex::Regex;
 
 use crate::agents::base::{
-    AgentBackend, AgentError, AgentEvent, AgentSession, EventSink, McpServerRef, OpenSessionOptions,
-    PermissionAsk, PermissionGate, SessionMode, TimeoutPhase,
+    AgentBackend, AgentError, AgentEvent, AgentSession, EventSink, McpServerRef,
+    OpenSessionOptions, PermissionAsk, PermissionGate, SessionMode, TimeoutPhase,
 };
 use crate::agents::resolve::{ResolveAgentError, backend_from_config};
 use crate::chat::{ChatAdapter, IncomingMessage, MessageFormat};
@@ -350,8 +350,11 @@ impl Brain {
                     return;
                 }
             };
-            let live =
-                LiveStatusHandle::start(self.chat.clone(), chat_id.to_string(), placeholder.clone());
+            let live = LiveStatusHandle::start(
+                self.chat.clone(),
+                chat_id.to_string(),
+                placeholder.clone(),
+            );
             *slot.live_status.lock().unwrap() = Some(live.clone());
             *slot.stream_buf.lock().unwrap() = Some(Vec::new());
             let mut timed_out = false;
@@ -449,16 +452,8 @@ impl Brain {
     /// prompt Timeout 後關閉死 session 並開新的；略過關閉前摘要。
     async fn recover_after_prompt_timeout(&self, chat_id: &str, thread_id: Option<&str>) {
         self.close_slot(chat_id, thread_id).await;
-        if let Err(err) = self
-            .ensure_slot(chat_id, thread_id, None, None, true)
-            .await
-        {
-            tracing::error!(
-                chat_id,
-                ?thread_id,
-                ?err,
-                "prompt 逾時後重開 session 失敗"
-            );
+        if let Err(err) = self.ensure_slot(chat_id, thread_id, None, None, true).await {
+            tracing::error!(chat_id, ?thread_id, ?err, "prompt 逾時後重開 session 失敗");
         }
     }
 
@@ -546,10 +541,11 @@ impl Brain {
     /// 關閉 topic：cancel（若忙）→ Telegram `close_thread` → `close_slot` → `delete_session`。
     pub async fn close_topic(&self, chat_id: &str, thread_id: &str) -> String {
         if let Some(slot) = self.registry.get(chat_id, Some(thread_id)).await
-            && slot.lock.try_lock().is_err() {
-                let _ = slot.session.cancel().await;
-                let _guard = slot.lock.lock().await;
-            }
+            && slot.lock.try_lock().is_err()
+        {
+            let _ = slot.session.cancel().await;
+            let _guard = slot.lock.lock().await;
+        }
         if let Err(err) = self.chat.close_thread(chat_id, thread_id).await {
             return format!("關閉 topic 失敗：{err}");
         }
@@ -564,10 +560,11 @@ impl Brain {
     /// 關閉並重開指定 (chat_id, thread_id) 的 session。
     pub async fn reload_session(&self, chat_id: &str, thread_id: Option<&str>) -> String {
         if let Some(slot) = self.registry.get(chat_id, thread_id).await
-            && slot.lock.try_lock().is_err() {
-                let _ = slot.session.cancel().await;
-                let _guard = slot.lock.lock().await;
-            }
+            && slot.lock.try_lock().is_err()
+        {
+            let _ = slot.session.cancel().await;
+            let _guard = slot.lock.lock().await;
+        }
         if self.is_main_chat(chat_id, thread_id) {
             self.summarize_before_close(chat_id, thread_id).await;
         }
@@ -737,10 +734,11 @@ impl Brain {
         }
 
         if let Some(slot) = self.registry.get(chat_id, thread_id).await
-            && slot.lock.try_lock().is_err() {
-                let _ = slot.session.cancel().await;
-                let _guard = slot.lock.lock().await;
-            }
+            && slot.lock.try_lock().is_err()
+        {
+            let _ = slot.session.cancel().await;
+            let _guard = slot.lock.lock().await;
+        }
         self.summarize_before_close(chat_id, thread_id).await;
         self.close_slot(chat_id, thread_id).await;
 
@@ -829,7 +827,8 @@ impl Brain {
             self.inject_memories(slot.session.as_ref(), chat_id, thread_id)
                 .await;
         }
-        self.inject_summary(slot.session.as_ref(), recorded.as_ref()).await;
+        self.inject_summary(slot.session.as_ref(), recorded.as_ref())
+            .await;
         tracing::info!(agent = %resolved_name, chat_id, ?thread_id, "切換 agent");
         format!("已切換到 agent {resolved_name} 並重建 session。")
     }
@@ -857,10 +856,11 @@ impl Brain {
         };
 
         if let Some(slot) = self.registry.get(chat_id, thread_id).await
-            && slot.lock.try_lock().is_err() {
-                let _ = slot.session.cancel().await;
-                let _guard = slot.lock.lock().await;
-            }
+            && slot.lock.try_lock().is_err()
+        {
+            let _ = slot.session.cancel().await;
+            let _guard = slot.lock.lock().await;
+        }
         self.close_slot(chat_id, thread_id).await;
 
         let recorded = self
@@ -938,7 +938,8 @@ impl Brain {
                 .await;
             self.inject_memories(slot.session.as_ref(), chat_id, thread_id)
                 .await;
-            self.inject_summary(slot.session.as_ref(), recorded.as_ref()).await;
+            self.inject_summary(slot.session.as_ref(), recorded.as_ref())
+                .await;
         }
         tracing::info!(project = %label, chat_id, ?thread_id, agent = %resolved_name, "切換專案");
         format!("已切換到專案 {label} 並重建 session。")
@@ -1046,37 +1047,38 @@ impl Brain {
         let mut session: Option<Box<dyn AgentSession>> = None;
         let mut is_new = true;
         if let Some(rec) = &recorded
-            && !force_new {
-                match backend
-                    .resume_session(
-                        &rec.acp_session_id,
-                        OpenSessionOptions {
-                            cwd: cwd.clone(),
-                            mode: SessionMode::Auto,
-                            on_event: self.event_handler_for(chat_id, thread_id),
-                            on_permission: on_permission.clone(),
-                            model: model.clone(),
-                            effort: effort.clone(),
-                            mcp_servers: self.mcp_servers(),
-                        },
-                    )
-                    .await
-                {
-                    Ok(s) => {
-                        is_new = false;
-                        tracing::info!(
-                            from = %rec.acp_session_id,
-                            to = %s.session_id(),
-                            chat_id, ?thread_id, agent = %resolved_name,
-                            "resume session"
-                        );
-                        session = Some(s);
-                    }
-                    Err(err) => {
-                        tracing::warn!(chat_id, ?thread_id, ?err, "resume 失敗，改開新 session");
-                    }
+            && !force_new
+        {
+            match backend
+                .resume_session(
+                    &rec.acp_session_id,
+                    OpenSessionOptions {
+                        cwd: cwd.clone(),
+                        mode: SessionMode::Auto,
+                        on_event: self.event_handler_for(chat_id, thread_id),
+                        on_permission: on_permission.clone(),
+                        model: model.clone(),
+                        effort: effort.clone(),
+                        mcp_servers: self.mcp_servers(),
+                    },
+                )
+                .await
+            {
+                Ok(s) => {
+                    is_new = false;
+                    tracing::info!(
+                        from = %rec.acp_session_id,
+                        to = %s.session_id(),
+                        chat_id, ?thread_id, agent = %resolved_name,
+                        "resume session"
+                    );
+                    session = Some(s);
+                }
+                Err(err) => {
+                    tracing::warn!(chat_id, ?thread_id, ?err, "resume 失敗，改開新 session");
                 }
             }
+        }
 
         let session = match session {
             Some(s) => s,
@@ -1128,7 +1130,8 @@ impl Brain {
                     .await;
                 self.inject_memories(slot.session.as_ref(), chat_id, thread_id)
                     .await;
-                self.inject_summary(slot.session.as_ref(), recorded.as_ref()).await;
+                self.inject_summary(slot.session.as_ref(), recorded.as_ref())
+                    .await;
             }
         }
         Ok(slot)
@@ -1182,11 +1185,7 @@ impl Brain {
         }
     }
 
-    async fn inject_summary(
-        &self,
-        session: &dyn AgentSession,
-        recorded: Option<&SessionRecord>,
-    ) {
+    async fn inject_summary(&self, session: &dyn AgentSession, recorded: Option<&SessionRecord>) {
         let Some(summary) = recorded
             .and_then(|r| r.summary.as_ref())
             .filter(|s| !s.is_empty())
@@ -1239,14 +1238,16 @@ impl Brain {
         let mut layers = Vec::new();
         if let Some(p) = project
             && let Some(sp) = &p.system_prompt
-                && !sp.is_empty() {
-                    layers.push(sp.clone());
-                }
+            && !sp.is_empty()
+        {
+            layers.push(sp.clone());
+        }
         if let Some(r) = recorded
             && let Some(sp) = &r.system_prompt
-                && !sp.is_empty() {
-                    layers.push(sp.clone());
-                }
+            && !sp.is_empty()
+        {
+            layers.push(sp.clone());
+        }
         for text in layers {
             let _ = session.prompt(&text).await;
         }
@@ -1269,21 +1270,21 @@ impl Brain {
         if let (Some(base), Some(token)) = (&self.mcp_base, &self.mcp_token)
             && let Ok(Some(relayed)) =
                 crate::mcp::relay::fetch_relayed_reply(base, token, chat_id, thread_id).await
-            {
-                let fmt = MessageFormat::from_label(&relayed.format);
-                let text = if !relayed.text.is_empty() {
-                    relayed.text
-                } else if !relayed.files.is_empty() {
-                    FILES_ONLY_REPLY.to_string()
-                } else {
-                    NO_REPLY_FALLBACK.to_string()
-                };
-                return ResolvedReply {
-                    text,
-                    format: fmt,
-                    files: relayed.files,
-                };
-            }
+        {
+            let fmt = MessageFormat::from_label(&relayed.format);
+            let text = if !relayed.text.is_empty() {
+                relayed.text
+            } else if !relayed.files.is_empty() {
+                FILES_ONLY_REPLY.to_string()
+            } else {
+                NO_REPLY_FALLBACK.to_string()
+            };
+            return ResolvedReply {
+                text,
+                format: fmt,
+                files: relayed.files,
+            };
+        }
         let text = streamed.trim();
         if !text.is_empty() {
             ResolvedReply {
@@ -1389,9 +1390,10 @@ struct BufCollector {
 impl EventSink for BufCollector {
     async fn on_event(&self, event: AgentEvent) {
         if let AgentEvent::TextChunk { text } = event
-            && !text.is_empty() {
-                self.buf.lock().unwrap().push(text);
-            }
+            && !text.is_empty()
+        {
+            self.buf.lock().unwrap().push(text);
+        }
     }
 }
 
@@ -1413,9 +1415,10 @@ impl EventSink for StreamCollector {
         let live = slot.live_status.lock().unwrap().clone();
         if let AgentEvent::TextChunk { text } = &event
             && !text.is_empty()
-                && let Some(v) = slot.stream_buf.lock().unwrap().as_mut() {
-                    v.push(text.clone());
-                }
+            && let Some(v) = slot.stream_buf.lock().unwrap().as_mut()
+        {
+            v.push(text.clone());
+        }
         if let Some(live) = live {
             live.on_agent_event(&event).await;
         }
@@ -1931,8 +1934,7 @@ mod tests {
             "briefing 不應把 format=markdown 當可選類型：{text}"
         );
         assert!(
-            !text.contains("plain（預設）")
-                && !text.contains("不要為了一般回覆硬塞 richMessage"),
+            !text.contains("plain（預設）") && !text.contains("不要為了一般回覆硬塞 richMessage"),
             "briefing 不應再把 plain 當預設或勸阻一般回覆用 richMessage：{text}"
         );
         assert!(
@@ -2128,10 +2130,7 @@ mod tests {
                         .on_event(AgentEvent::TextChunk { text: reply })
                         .await;
                 }
-            } else if self
-                .timeout_next_prompt
-                .swap(false, Ordering::SeqCst)
-            {
+            } else if self.timeout_next_prompt.swap(false, Ordering::SeqCst) {
                 return Err(AgentError::Timeout {
                     phase: TimeoutPhase::Prompt,
                     secs: 600,
@@ -2983,10 +2982,7 @@ mod tests {
             .to_string();
         backend.prompts.lock().unwrap().clear();
         let msg = brain.switch_agent("c1", None, "not-a-real-agent").await;
-        assert!(
-            msg.contains("找不到 agent"),
-            "reject unknown agent: {msg}"
-        );
+        assert!(msg.contains("找不到 agent"), "reject unknown agent: {msg}");
         let prompts = backend.prompts.lock().unwrap().clone();
         assert!(
             prompts
@@ -3901,9 +3897,7 @@ mod tests {
             .session_id()
             .to_string();
         assert_eq!(before, "sess-1");
-        backend
-            .timeout_next_prompt
-            .store(true, Ordering::SeqCst);
+        backend.timeout_next_prompt.store(true, Ordering::SeqCst);
         backend.prompts.lock().unwrap().clear();
 
         brain
@@ -3923,7 +3917,9 @@ mod tests {
 
         let edits = chat.edits.lock().unwrap().clone();
         assert!(
-            edits.iter().any(|e| e.contains("執行逾時") && e.contains("無活動")),
+            edits
+                .iter()
+                .any(|e| e.contains("執行逾時") && e.contains("無活動")),
             "expected timeout error edit, got {edits:?}"
         );
         let prompts = backend.prompts.lock().unwrap().clone();

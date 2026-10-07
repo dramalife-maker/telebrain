@@ -238,10 +238,7 @@ async fn confirm_add_holding_inflight(
     ) else {
         return Ok((MarkOutcome::NotFound, None));
     };
-    if matches!(
-        existing.status.as_deref(),
-        Some("captured" | "dismissed")
-    ) {
+    if matches!(existing.status.as_deref(), Some("captured" | "dismissed")) {
         return Ok((MarkOutcome::AlreadyProcessed, None));
     }
 
@@ -277,10 +274,7 @@ pub async fn confirm_add(
     ) else {
         return Ok((MarkOutcome::NotFound, None));
     };
-    if matches!(
-        existing.status.as_deref(),
-        Some("captured" | "dismissed")
-    ) {
+    if matches!(existing.status.as_deref(), Some("captured" | "dismissed")) {
         return Ok((MarkOutcome::AlreadyProcessed, None));
     }
 
@@ -412,10 +406,7 @@ mod tests {
         rec.thread_id = None;
         rec.message_id = 5;
         let content = mytodo_content(&rec, "私聊", "—");
-        assert!(
-            content.contains("msg: 5\nid: 111:_:5\n---\n"),
-            "{content}"
-        );
+        assert!(content.contains("msg: 5\nid: 111:_:5\n---\n"), "{content}");
     }
 
     #[tokio::test]

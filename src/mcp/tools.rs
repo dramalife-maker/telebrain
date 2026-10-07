@@ -451,7 +451,9 @@ impl Tools {
         }
         let format = req.format.as_deref().unwrap_or("plain");
         let Some(format) = normalize_send_format(format) else {
-            return format!("錯誤：format 只能是 {ALLOWED_FORMATS:?}（markdown 會當成 richMessage），收到 {format:?}。");
+            return format!(
+                "錯誤：format 只能是 {ALLOWED_FORMATS:?}（markdown 會當成 richMessage），收到 {format:?}。"
+            );
         };
         self.relay
             .put(chat_id, req.thread_id.as_deref(), &req.text, format);
@@ -1462,9 +1464,10 @@ fn schedule_line(row: &crate::db::store::ScheduleRow, truncate: bool) -> String 
     let recur = if row.is_recurring { "cron" } else { "once" };
     let mut dest = format!("chat={}", row.chat_id);
     if let Some(mtid) = &row.message_thread_id
-        && !mtid.is_empty() {
-            dest.push_str(&format!(" thread={mtid}"));
-        }
+        && !mtid.is_empty()
+    {
+        dest.push_str(&format!(" thread={mtid}"));
+    }
     let mut agent_bits = String::new();
     if row.kind == "agent" {
         agent_bits = format!(" agent={}", row.agent_type.as_deref().unwrap_or(""));

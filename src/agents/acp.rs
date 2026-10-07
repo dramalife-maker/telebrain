@@ -120,18 +120,19 @@ fn timeout_err(phase: TimeoutPhase, timeout: Duration) -> AgentError {
 #[cfg(windows)]
 fn acp_shim_path() -> std::path::PathBuf {
     if let Ok(exe) = std::env::current_exe()
-        && let Some(dir) = exe.parent() {
-            let same_dir = dir.join("acp_shim.exe");
-            if same_dir.is_file() {
-                return same_dir;
-            }
-            if let Some(parent) = dir.parent() {
-                let sibling = parent.join("acp_shim.exe");
-                if sibling.is_file() {
-                    return sibling;
-                }
+        && let Some(dir) = exe.parent()
+    {
+        let same_dir = dir.join("acp_shim.exe");
+        if same_dir.is_file() {
+            return same_dir;
+        }
+        if let Some(parent) = dir.parent() {
+            let sibling = parent.join("acp_shim.exe");
+            if sibling.is_file() {
+                return sibling;
             }
         }
+    }
     std::path::PathBuf::from("acp_shim.exe")
 }
 

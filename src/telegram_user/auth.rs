@@ -69,7 +69,6 @@ pub struct MockLoginBackend {
     authorized: bool,
 }
 
-
 #[async_trait]
 impl LoginBackend for MockLoginBackend {
     fn backend_kind(&self) -> LoginBackendKind {

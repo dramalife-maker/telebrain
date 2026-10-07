@@ -59,9 +59,10 @@ pub fn resolve_missing_titles(
             continue;
         }
         if let Ok(title) = resolver.resolve_chat_title(chat_id)
-            && let Some(t) = usable(Some(title.as_str())) {
-                cache.chats.insert(chat_id, t.to_string());
-            }
+            && let Some(t) = usable(Some(title.as_str()))
+        {
+            cache.chats.insert(chat_id, t.to_string());
+        }
     }
 
     let thread_keys: HashSet<(i64, String)> = records
@@ -77,9 +78,10 @@ pub fn resolve_missing_titles(
             continue;
         }
         if let Ok(title) = resolver.resolve_thread_title(key.0, &key.1)
-            && let Some(t) = usable(Some(title.as_str())) {
-                cache.threads.insert(key, t.to_string());
-            }
+            && let Some(t) = usable(Some(title.as_str()))
+        {
+            cache.threads.insert(key, t.to_string());
+        }
     }
 
     let mut out = HashMap::new();
