@@ -777,21 +777,36 @@ mod tests {
         (dir, store)
     }
 
-    #[allow(clippy::too_many_arguments)]
-    async fn add_schedule(
-        store: &Store,
-        title: &str,
-        kind: &str,
-        prompt: &str,
-        cron: &str,
+    /// `add_schedule` 的欄位；未指定的選填欄位為 `None`。
+    #[derive(Default)]
+    struct NewSchedule<'a> {
+        title: &'a str,
+        kind: &'a str,
+        prompt: &'a str,
+        cron: &'a str,
         is_recurring: bool,
-        next_run: &str,
-        chat_id: &str,
-        thread_id: Option<&str>,
+        next_run: &'a str,
+        chat_id: &'a str,
+        thread_id: Option<&'a str>,
         project_id: Option<i64>,
-        agent_type: Option<&str>,
-        agent_model: Option<&str>,
-    ) -> i64 {
+        agent_type: Option<&'a str>,
+        agent_model: Option<&'a str>,
+    }
+
+    async fn add_schedule(store: &Store, new: NewSchedule<'_>) -> i64 {
+        let NewSchedule {
+            title,
+            kind,
+            prompt,
+            cron,
+            is_recurring,
+            next_run,
+            chat_id,
+            thread_id,
+            project_id,
+            agent_type,
+            agent_model,
+        } = new;
         let id: i64 = sqlx::query_scalar(
             "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, status, \
              chat_id, message_thread_id, sphere, project_id, agent_type, agent_model) \
@@ -901,47 +916,44 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "due",
-            "static",
-            "起床",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "due",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         add_schedule(
             &store,
-            "future",
-            "static",
-            "未來",
-            "0 9 * * *",
-            true,
-            "2026-08-03 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "future",
+                kind: "static",
+                prompt: "未來",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-03 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         let done_id = add_schedule(
             &store,
-            "done",
-            "static",
-            "完成",
-            "0 9 * * *",
-            true,
-            "2026-08-01 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "done",
+                kind: "static",
+                prompt: "完成",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-01 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         store.cancel_schedule(done_id).await.unwrap();
@@ -962,17 +974,17 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "提醒",
-            "static",
-            "原文内容",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-42",
-            Some("7"),
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "原文内容",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-42",
+                thread_id: Some("7"),
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -996,17 +1008,16 @@ mod tests {
         let (dir, store) = setup().await;
         let sid = add_schedule(
             &store,
-            "提醒",
-            "static",
-            "立刻跑",
-            "0 9 * * *",
-            true,
-            "2026-08-10 01:00:00",
-            "-42",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "立刻跑",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-10 01:00:00",
+                chat_id: "-42",
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1031,17 +1042,17 @@ mod tests {
         let (dir, store) = setup().await;
         let sid = add_schedule(
             &store,
-            "agent跑",
-            "agent",
-            "去做",
-            "0 9 * * *",
-            true,
-            "2026-08-10 01:00:00",
-            "-100",
-            None,
-            None,
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "agent跑",
+                kind: "agent",
+                prompt: "去做",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-10 01:00:00",
+                chat_id: "-100",
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1062,17 +1073,16 @@ mod tests {
         let (dir, store) = setup().await;
         let done_id = add_schedule(
             &store,
-            "done",
-            "static",
-            "x",
-            "0 9 * * *",
-            false,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "done",
+                kind: "static",
+                prompt: "x",
+                cron: "0 9 * * *",
+                is_recurring: false,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         store.cancel_schedule(done_id).await.unwrap();
@@ -1092,17 +1102,16 @@ mod tests {
         let (dir, store) = setup().await;
         let sid = add_schedule(
             &store,
-            "提醒",
-            "static",
-            "起床",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1120,17 +1129,16 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "提醒",
-            "static",
-            "起床",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1146,17 +1154,16 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "提醒",
-            "static",
-            "起床",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1171,17 +1178,16 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "提醒",
-            "static",
-            "起床",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1203,17 +1209,16 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "提醒",
-            "static",
-            "起床",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1228,17 +1233,16 @@ mod tests {
         let (dir, store) = setup().await;
         let sid = add_schedule(
             &store,
-            "提醒",
-            "static",
-            "起床",
-            "2026-08-02 09:00",
-            false,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "2026-08-02 09:00",
+                is_recurring: false,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1260,17 +1264,16 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "提醒",
-            "static",
-            "起床",
-            "2026-08-02 09:00",
-            false,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "2026-08-02 09:00",
+                is_recurring: false,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1286,17 +1289,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "提醒",
-            "agent",
-            "跑測試",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "agent",
+                prompt: "跑測試",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1323,17 +1327,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "提醒",
-            "agent",
-            "跑測試",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "agent",
+                prompt: "跑測試",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         seed_agent(&store, "claude-code", None).await;
@@ -1349,17 +1354,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "提醒",
-            "agent",
-            "跑測試",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "agent",
+                prompt: "跑測試",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1465,17 +1471,18 @@ mod tests {
         std::fs::write(&proj_file, b"%PDF").unwrap();
         add_schedule(
             &store,
-            "送檔",
-            "agent",
-            "產出報表",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "送檔",
+                kind: "agent",
+                prompt: "產出報表",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
@@ -1499,17 +1506,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "送檔",
-            "agent",
-            "x",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "送檔",
+                kind: "agent",
+                prompt: "x",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let row = one_row(&store).await;
@@ -1539,17 +1547,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "摘要",
-            "agent",
-            "x",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "摘要",
+                kind: "agent",
+                prompt: "x",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let row = one_row(&store).await;
@@ -1577,17 +1586,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "摘要",
-            "agent",
-            "x",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "摘要",
+                kind: "agent",
+                prompt: "x",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let row = one_row(&store).await;
@@ -1618,17 +1628,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "摘要",
-            "agent",
-            "x",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "摘要",
+                kind: "agent",
+                prompt: "x",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let row = one_row(&store).await;
@@ -1664,17 +1675,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "摘要",
-            "agent",
-            "x",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "摘要",
+                kind: "agent",
+                prompt: "x",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1699,17 +1711,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "摘要",
-            "agent",
-            "x",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "摘要",
+                kind: "agent",
+                prompt: "x",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let row = one_row(&store).await;
@@ -1817,17 +1830,19 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "提醒",
-            "agent",
-            "跑測試",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            Some("override-model"),
+            NewSchedule {
+                title: "提醒",
+                kind: "agent",
+                prompt: "跑測試",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                agent_model: Some("override-model"),
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1845,17 +1860,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "提醒",
-            "agent",
-            "跑測試",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "agent",
+                prompt: "跑測試",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1881,17 +1897,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "每日測試",
-            "agent",
-            "x",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "每日測試",
+                kind: "agent",
+                prompt: "x",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -1912,17 +1929,18 @@ mod tests {
         let (dir, store) = setup().await;
         let sid = add_schedule(
             &store,
-            "逾時排程",
-            "agent",
-            "x",
-            "0 9 * * *",
-            true,
-            "2026-08-10 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "逾時排程",
+                kind: "agent",
+                prompt: "x",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-10 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let before_next: Option<String> =
@@ -1970,17 +1988,18 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "逾時觸發",
-            "agent",
-            "x",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "逾時觸發",
+                kind: "agent",
+                prompt: "x",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -2003,17 +2022,18 @@ mod tests {
         let (dir, store) = setup().await;
         let sid = add_schedule(
             &store,
-            "提醒",
-            "agent",
-            "x",
-            "2026-08-02 09:00",
-            false,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "agent",
+                prompt: "x",
+                cron: "2026-08-02 09:00",
+                is_recurring: false,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -2035,17 +2055,18 @@ mod tests {
         let (dir, store) = setup().await;
         let sid = add_schedule(
             &store,
-            "提醒",
-            "agent",
-            "x",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            Some(1),
-            Some("claude-code"),
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "agent",
+                prompt: "x",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                project_id: Some(1),
+                agent_type: Some("claude-code"),
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -2067,32 +2088,30 @@ mod tests {
         let (dir, store) = setup().await;
         add_schedule(
             &store,
-            "壞的",
-            "static",
-            "壞的",
-            "這不是 cron",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "壞的",
+                kind: "static",
+                prompt: "壞的",
+                cron: "這不是 cron",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         add_schedule(
             &store,
-            "提醒",
-            "static",
-            "第二筆",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "第二筆",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         let chat = Arc::new(FakeChat::new());
@@ -2107,17 +2126,16 @@ mod tests {
         let (dir, store) = setup().await;
         let sid = add_schedule(
             &store,
-            "提醒",
-            "static",
-            "起床",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
         store.cancel_schedule(sid).await.unwrap();
@@ -2133,17 +2151,16 @@ mod tests {
         let (dir, store) = setup().await;
         let sid = add_schedule(
             &store,
-            "提醒",
-            "static",
-            "起床",
-            "0 9 * * *",
-            true,
-            "2026-08-02 01:00:00",
-            "-100",
-            None,
-            None,
-            None,
-            None,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
         )
         .await;
 

@@ -90,9 +90,8 @@ pub enum ReceiveError {
 
 /// `next_message` 的一筆進度：可映射訊息，或僅表示串流仍活著。
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(clippy::large_enum_variant)]
 pub enum NextOutcome {
-    Message(ObservedMessage),
+    Message(Box<ObservedMessage>),
     Heartbeat,
 }
 
@@ -530,56 +529,82 @@ pub fn handle_supervision_event(
     }
 }
 
+/// 收訊迴圈的相依：路徑、共享狀態與三個回呼。
+/// `load_config` 讀當下設定；`persist_config` 寫回設定；`on_alert` 在耗盡時告警。
+pub struct ReceiveDeps<L, P, K>
+where
+    L: Fn() -> InboxConfig,
+    P: FnMut(&InboxConfig),
+    K: FnMut(),
+{
+    pub load_config: L,
+    pub persist_config: P,
+    pub on_alert: K,
+    pub session_file: PathBuf,
+    pub inbox_root: PathBuf,
+    pub hub: ReceiveHub,
+    pub flags: ReceiveLoopFlags,
+    pub shutdown: watch::Receiver<bool>,
+}
+
+/// 單輪收訊的佇列容量與 update 串流 idle timeout。
+#[derive(Debug, Clone, Copy)]
+pub struct LoopTuning {
+    pub queue_capacity: usize,
+    pub idle_timeout: Duration,
+}
+
+impl Default for LoopTuning {
+    fn default() -> Self {
+        Self {
+            queue_capacity: OBSERVED_MESSAGE_QUEUE_CAPACITY,
+            idle_timeout: RECEIVE_UPDATE_IDLE_TIMEOUT,
+        }
+    }
+}
+
 /// 驅動收訊直到 `shutdown` 為 true 或來源結束／耗盡／stall。
-#[allow(clippy::too_many_arguments)]
-pub async fn run_receive_loop<S: UpdateSource>(
-    source: S,
-    load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
-    session_file: PathBuf,
-    inbox_root: PathBuf,
-    hub: ReceiveHub,
-    flags: ReceiveLoopFlags,
-    shutdown: watch::Receiver<bool>,
-    on_alert: impl FnMut() + Send + 'static,
-    persist_config: impl FnMut(&InboxConfig) + Send + 'static,
-) -> ReceiveLoopEnd {
-    run_receive_loop_with_append(
-        source,
-        load_config,
-        session_file,
-        inbox_root,
-        hub,
-        flags,
-        shutdown,
-        on_alert,
-        persist_config,
-        OBSERVED_MESSAGE_QUEUE_CAPACITY,
-        RECEIVE_UPDATE_IDLE_TIMEOUT,
-        |cfg, session, root, msg| try_append_observed(cfg, session, root, msg),
-    )
+pub async fn run_receive_loop<S, L, P, K>(source: S, deps: ReceiveDeps<L, P, K>) -> ReceiveLoopEnd
+where
+    S: UpdateSource,
+    L: Fn() -> InboxConfig + Send + Sync + 'static,
+    P: FnMut(&InboxConfig) + Send + 'static,
+    K: FnMut() + Send + 'static,
+{
+    run_receive_loop_with_append(source, deps, LoopTuning::default(), |cfg, session, root, msg| {
+        try_append_observed(cfg, session, root, msg)
+    })
     .await
 }
 
 /// 與 [`run_receive_loop`] 相同，但可注入 append、佇列容量與 idle timeout（測試用）。
-#[allow(clippy::too_many_arguments)]
-pub async fn run_receive_loop_with_append<S, A>(
+pub async fn run_receive_loop_with_append<S, L, P, K, A>(
     mut source: S,
-    load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
-    session_file: PathBuf,
-    inbox_root: PathBuf,
-    hub: ReceiveHub,
-    flags: ReceiveLoopFlags,
-    mut shutdown: watch::Receiver<bool>,
-    mut on_alert: impl FnMut() + Send + 'static,
-    mut persist_config: impl FnMut(&InboxConfig) + Send + 'static,
-    queue_capacity: usize,
-    idle_timeout: Duration,
+    deps: ReceiveDeps<L, P, K>,
+    tuning: LoopTuning,
     mut append: A,
 ) -> ReceiveLoopEnd
 where
     S: UpdateSource,
+    L: Fn() -> InboxConfig + Send + Sync + 'static,
+    P: FnMut(&InboxConfig) + Send + 'static,
+    K: FnMut() + Send + 'static,
     A: FnMut(&InboxConfig, &Path, &Path, &ObservedMessage) -> bool + Send + 'static,
 {
+    let ReceiveDeps {
+        load_config,
+        mut persist_config,
+        mut on_alert,
+        session_file,
+        inbox_root,
+        hub,
+        flags,
+        mut shutdown,
+    } = deps;
+    let LoopTuning {
+        queue_capacity,
+        idle_timeout,
+    } = tuning;
     if !should_start_receive(&load_config(), &session_file) {
         return ReceiveLoopEnd::ShutdownOrInactive;
     }
@@ -654,7 +679,7 @@ where
                     Ok(Some(NextOutcome::Message(msg))) => {
                         hub.note_stream_progress();
                         supervisor.note_success();
-                        match msg_tx.try_send(msg) {
+                        match msg_tx.try_send(*msg) {
                             Ok(()) => {}
                             Err(mpsc::error::TrySendError::Full(msg)) => {
                                 flags
@@ -858,7 +883,7 @@ impl UpdateSource for GrammersUpdateSource {
             Update::NewMessage(message) => {
                 let inner = message.into_inner();
                 if let Some(obs) = observed_from_grammers(&inner, &operator) {
-                    return Ok(Some(NextOutcome::Message(obs)));
+                    return Ok(Some(NextOutcome::Message(Box::new(obs))));
                 }
                 // 無法映射：仍算串流進度。
                 Ok(Some(NextOutcome::Heartbeat))
@@ -869,23 +894,28 @@ impl UpdateSource for GrammersUpdateSource {
 }
 
 /// 外層：connect → 一輪 loop → Stall／串流結束則 backoff 再連；shutdown／耗盡則停。
-#[allow(clippy::too_many_arguments)]
-pub async fn run_receive_outer_loop<S, Conn, Fut>(
+pub async fn run_receive_outer_loop<S, Conn, Fut, L, P, K>(
     mut connect: Conn,
-    session_file: PathBuf,
-    inbox_root: PathBuf,
-    hub: ReceiveHub,
-    flags: ReceiveLoopFlags,
-    shutdown_rx: watch::Receiver<bool>,
-    load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
-    persist_config: impl FnMut(&InboxConfig) + Send + 'static,
-    on_alert: impl FnMut() + Send + 'static,
+    deps: ReceiveDeps<L, P, K>,
     reconnect_backoff: Duration,
 ) where
     S: UpdateSource,
     Conn: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<S, ReceiveError>>,
+    L: Fn() -> InboxConfig + Send + Sync + 'static,
+    P: FnMut(&InboxConfig) + Send + 'static,
+    K: FnMut() + Send + 'static,
 {
+    let ReceiveDeps {
+        load_config,
+        persist_config,
+        on_alert,
+        session_file,
+        inbox_root,
+        hub,
+        flags,
+        shutdown: shutdown_rx,
+    } = deps;
     let load_config = Arc::new(load_config);
     let persist_config = Arc::new(Mutex::new(persist_config));
     let on_alert = Arc::new(Mutex::new(on_alert));
@@ -912,14 +942,16 @@ pub async fn run_receive_outer_loop<S, Conn, Fut>(
                 };
                 let end = run_receive_loop(
                     source,
-                    load,
-                    session_file.clone(),
-                    inbox_root.clone(),
-                    hub.clone(),
-                    flags.clone(),
-                    shutdown_rx.clone(),
-                    alert,
-                    persist,
+                    ReceiveDeps {
+                        load_config: load,
+                        persist_config: persist,
+                        on_alert: alert,
+                        session_file: session_file.clone(),
+                        inbox_root: inbox_root.clone(),
+                        hub: hub.clone(),
+                        flags: flags.clone(),
+                        shutdown: shutdown_rx.clone(),
+                    },
                 )
                 .await;
                 hub.set_client(None);
@@ -962,41 +994,29 @@ pub async fn run_receive_outer_loop<S, Conn, Fut>(
 }
 
 /// 有有效 session 時 spawn 收訊；回傳 handle（無 session 時 `None`）。
-#[allow(clippy::too_many_arguments)]
-pub fn spawn_receive_if_ready(
+pub fn spawn_receive_if_ready<L, P, K>(
     config: &InboxConfig,
-    session_file: PathBuf,
-    inbox_root: PathBuf,
-    hub: ReceiveHub,
-    flags: ReceiveLoopFlags,
-    shutdown_tx: watch::Sender<bool>,
-    shutdown_rx: watch::Receiver<bool>,
-    load_config: impl Fn() -> InboxConfig + Send + Sync + 'static,
-    persist_config: impl FnMut(&InboxConfig) + Send + 'static,
-    on_alert: impl FnMut() + Send + 'static,
-) -> Option<JoinHandle<()>> {
-    let _ = shutdown_tx;
-    if !should_start_receive(config, &session_file) {
+    deps: ReceiveDeps<L, P, K>,
+) -> Option<JoinHandle<()>>
+where
+    L: Fn() -> InboxConfig + Send + Sync + 'static,
+    P: FnMut(&InboxConfig) + Send + 'static,
+    K: FnMut() + Send + 'static,
+{
+    if !should_start_receive(config, &deps.session_file) {
         return None;
     }
     let api_id = config.user_client_api_id?;
     let api_hash = config.user_client_api_hash.clone();
     Some(tokio::spawn(async move {
-        let session_for_connect = session_file.clone();
+        let session_for_connect = deps.session_file.clone();
         run_receive_outer_loop(
             move || {
                 let session = session_for_connect.clone();
                 let api_hash = api_hash.clone();
                 async move { GrammersUpdateSource::connect(&session, api_id, &api_hash).await }
             },
-            session_file,
-            inbox_root,
-            hub,
-            flags,
-            shutdown_rx,
-            load_config,
-            persist_config,
-            on_alert,
+            deps,
             RECEIVE_RECONNECT_BACKOFF,
         )
         .await;
@@ -1287,21 +1307,22 @@ mod tests {
         assert!(!should_start_receive(&config, &session));
         let hub = ReceiveHub::new();
         let flags = ReceiveLoopFlags::default();
-        let (tx, rx) = watch::channel(false);
+        let (_tx, rx) = watch::channel(false);
         let handle = spawn_receive_if_ready(
             &config,
-            session,
-            inbox_root(&data),
-            hub.clone(),
-            flags.clone(),
-            tx,
-            rx,
-            {
-                let config = config.clone();
-                move || config.clone()
+            ReceiveDeps {
+                load_config: {
+                    let config = config.clone();
+                    move || config.clone()
+                },
+                persist_config: |_| {},
+                on_alert: || {},
+                session_file: session,
+                inbox_root: inbox_root(&data),
+                hub: hub.clone(),
+                flags: flags.clone(),
+                shutdown: rx,
             },
-            |_| {},
-            || {},
         );
         assert!(handle.is_none());
         assert!(!flags.started.load(Ordering::SeqCst));
@@ -1352,11 +1373,11 @@ mod tests {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
-                    Ok(Some(NextOutcome::Message(m)))
+                    Ok(Some(NextOutcome::Message(Box::new(m))))
                 } else {
                     // 保持活著直到 shutdown。
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-                    Ok(Some(NextOutcome::Message(dm_in(999, "ignored-not-whitelisted"))))
+                    Ok(Some(NextOutcome::Message(Box::new(dm_in(999, "ignored-not-whitelisted")))))
                 }
             }
         }
@@ -1373,14 +1394,16 @@ mod tests {
         let handle = tokio::spawn(async move {
             run_receive_loop(
                 source,
-                move || cfg.clone(),
-                session2,
-                root,
-                hub2,
-                flags2,
-                rx,
-                || {},
-                |_| {},
+                ReceiveDeps {
+                    load_config: move || cfg.clone(),
+                    persist_config: |_| {},
+                    on_alert: || {},
+                    session_file: session2,
+                    inbox_root: root,
+                    hub: hub2,
+                    flags: flags2,
+                    shutdown: rx,
+                },
             )
             .await;
         });
@@ -1425,7 +1448,7 @@ mod tests {
                 if self.n == 1 {
                     Err(ReceiveError::Message("timeout".into()))
                 } else if self.n == 2 {
-                    Ok(Some(NextOutcome::Message(dm_in(111, "recovered"))))
+                    Ok(Some(NextOutcome::Message(Box::new(dm_in(111, "recovered")))))
                 } else {
                     Ok(None)
                 }
@@ -1442,14 +1465,16 @@ mod tests {
         let cfg2 = Arc::clone(&config);
         run_receive_loop(
             Flaky { n: 0 },
-            move || cfg.lock().unwrap().clone(),
-            session,
-            inbox_root(&data),
-            ReceiveHub::new(),
-            flags.clone(),
-            rx,
-            || panic!("should not alert"),
-            move |c| *cfg2.lock().unwrap() = c.clone(),
+            ReceiveDeps {
+                load_config: move || cfg.lock().unwrap().clone(),
+                persist_config: move |c| *cfg2.lock().unwrap() = c.clone(),
+                on_alert: || panic!("should not alert"),
+                session_file: session,
+                inbox_root: inbox_root(&data),
+                hub: ReceiveHub::new(),
+                flags: flags.clone(),
+                shutdown: rx,
+            },
         )
         .await;
         let _ = tx;
@@ -1495,14 +1520,16 @@ mod tests {
         let cfg2 = Arc::clone(&config);
         run_receive_loop(
             AlwaysFail,
-            move || cfg.lock().unwrap().clone(),
-            session,
-            inbox_root(&data),
-            ReceiveHub::new(),
-            flags.clone(),
-            rx,
-            || {},
-            move |c| *cfg2.lock().unwrap() = c.clone(),
+            ReceiveDeps {
+                load_config: move || cfg.lock().unwrap().clone(),
+                persist_config: move |c| *cfg2.lock().unwrap() = c.clone(),
+                on_alert: || {},
+                session_file: session,
+                inbox_root: inbox_root(&data),
+                hub: ReceiveHub::new(),
+                flags: flags.clone(),
+                shutdown: rx,
+            },
         )
         .await;
         assert!(flags.alerted.load(Ordering::SeqCst));
@@ -1576,7 +1603,7 @@ mod tests {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
                     self.dequeued.fetch_add(1, Ordering::SeqCst);
-                    Ok(Some(NextOutcome::Message(m)))
+                    Ok(Some(NextOutcome::Message(Box::new(m))))
                 } else {
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                     Ok(None)
@@ -1608,19 +1635,23 @@ mod tests {
         let handle = tokio::spawn(async move {
             run_receive_loop_with_append(
                 source,
-                {
-                    let config = config.clone();
-                    move || config.clone()
+                ReceiveDeps {
+                    load_config: {
+                        let config = config.clone();
+                        move || config.clone()
+                    },
+                    persist_config: |_| {},
+                    on_alert: || {},
+                    session_file: session2,
+                    inbox_root: inbox_root(&data),
+                    hub: ReceiveHub::new(),
+                    flags,
+                    shutdown: rx,
                 },
-                session2,
-                inbox_root(&data),
-                ReceiveHub::new(),
-                flags,
-                rx,
-                || {},
-                |_| {},
-                OBSERVED_MESSAGE_QUEUE_CAPACITY,
-                RECEIVE_UPDATE_IDLE_TIMEOUT,
+                LoopTuning {
+                    queue_capacity: OBSERVED_MESSAGE_QUEUE_CAPACITY,
+                    idle_timeout: RECEIVE_UPDATE_IDLE_TIMEOUT,
+                },
                 move |_cfg, _session, _root, _msg| {
                     let _block = gate_for_append.lock().unwrap();
                     true
@@ -1684,7 +1715,7 @@ mod tests {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
-                    Ok(Some(NextOutcome::Message(m)))
+                    Ok(Some(NextOutcome::Message(Box::new(m))))
                 } else {
                     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
                     Ok(None)
@@ -1709,17 +1740,19 @@ mod tests {
         let root = inbox_root(&data);
         run_receive_loop(
             source,
-            {
-                let config = config.clone();
-                move || config.clone()
+            ReceiveDeps {
+                load_config: {
+                    let config = config.clone();
+                    move || config.clone()
+                },
+                persist_config: |_| {},
+                on_alert: || {},
+                session_file: session,
+                inbox_root: root.clone(),
+                hub: ReceiveHub::new(),
+                flags,
+                shutdown: rx,
             },
-            session,
-            root.clone(),
-            ReceiveHub::new(),
-            flags,
-            rx,
-            || {},
-            |_| {},
         )
         .await;
         assert!(listing_started.load(Ordering::SeqCst));
@@ -1767,7 +1800,7 @@ mod tests {
                 if self.i < self.msgs.len() {
                     let m = self.msgs[self.i].clone();
                     self.i += 1;
-                    Ok(Some(NextOutcome::Message(m)))
+                    Ok(Some(NextOutcome::Message(Box::new(m))))
                 } else {
                     Ok(None)
                 }
@@ -1790,19 +1823,23 @@ mod tests {
         let handle = tokio::spawn(async move {
             run_receive_loop_with_append(
                 BurstSource { msgs, i: 0 },
-                {
-                    let config = config.clone();
-                    move || config.clone()
+                ReceiveDeps {
+                    load_config: {
+                        let config = config.clone();
+                        move || config.clone()
+                    },
+                    persist_config: |_| {},
+                    on_alert: || {},
+                    session_file: session,
+                    inbox_root: inbox_root(&data),
+                    hub: ReceiveHub::new(),
+                    flags: flags2,
+                    shutdown: rx,
                 },
-                session,
-                inbox_root(&data),
-                ReceiveHub::new(),
-                flags2,
-                rx,
-                || {},
-                |_| {},
-                1,
-                RECEIVE_UPDATE_IDLE_TIMEOUT,
+                LoopTuning {
+                    queue_capacity: 1,
+                    idle_timeout: RECEIVE_UPDATE_IDLE_TIMEOUT,
+                },
                 move |_cfg, _session, _root, _msg| {
                     let _block = gate_for_append.lock().unwrap();
                     true
@@ -1894,16 +1931,20 @@ mod tests {
         let cfg2 = Arc::clone(&config);
         let end = run_receive_loop_with_append(
             HangForever,
-            move || cfg.lock().unwrap().clone(),
-            session,
-            inbox_root(&data),
-            hub.clone(),
-            flags.clone(),
-            rx,
-            || panic!("stall must not alert"),
-            move |c| *cfg2.lock().unwrap() = c.clone(),
-            OBSERVED_MESSAGE_QUEUE_CAPACITY,
-            Duration::from_millis(40),
+            ReceiveDeps {
+                load_config: move || cfg.lock().unwrap().clone(),
+                persist_config: move |c| *cfg2.lock().unwrap() = c.clone(),
+                on_alert: || panic!("stall must not alert"),
+                session_file: session,
+                inbox_root: inbox_root(&data),
+                hub: hub.clone(),
+                flags: flags.clone(),
+                shutdown: rx,
+            },
+            LoopTuning {
+                queue_capacity: OBSERVED_MESSAGE_QUEUE_CAPACITY,
+                idle_timeout: Duration::from_millis(40),
+            },
             |cfg, session, root, msg| try_append_observed(cfg, session, root, msg),
         )
         .await;
@@ -1939,7 +1980,7 @@ mod tests {
                 self.n += 1;
                 match self.n {
                     1 => Ok(Some(NextOutcome::Heartbeat)),
-                    2 => Ok(Some(NextOutcome::Message(dm_in(111, "after-beat")))),
+                    2 => Ok(Some(NextOutcome::Message(Box::new(dm_in(111, "after-beat"))))),
                     _ => Ok(None),
                 }
             }
@@ -1954,19 +1995,23 @@ mod tests {
         let hub = ReceiveHub::new();
         let end = run_receive_loop_with_append(
             ProgressThenEnd { n: 0 },
-            {
-                let config = config.clone();
-                move || config.clone()
+            ReceiveDeps {
+                load_config: {
+                    let config = config.clone();
+                    move || config.clone()
+                },
+                persist_config: |_| {},
+                on_alert: || {},
+                session_file: session,
+                inbox_root: inbox_root(&data),
+                hub: hub.clone(),
+                flags: flags.clone(),
+                shutdown: rx,
             },
-            session,
-            inbox_root(&data),
-            hub.clone(),
-            flags.clone(),
-            rx,
-            || {},
-            |_| {},
-            OBSERVED_MESSAGE_QUEUE_CAPACITY,
-            Duration::from_millis(200),
+            LoopTuning {
+                queue_capacity: OBSERVED_MESSAGE_QUEUE_CAPACITY,
+                idle_timeout: Duration::from_millis(200),
+            },
             |cfg, session, root, msg| try_append_observed(cfg, session, root, msg),
         )
         .await;
@@ -2083,14 +2128,16 @@ mod tests {
                     };
                     async move { Ok(source) }
                 },
-                session2,
-                root,
-                hub2,
-                flags2,
-                rx,
-                move || cfg.clone(),
-                |_| {},
-                || {},
+                ReceiveDeps {
+                    load_config: move || cfg.clone(),
+                    persist_config: |_| {},
+                    on_alert: || {},
+                    session_file: session2,
+                    inbox_root: root,
+                    hub: hub2,
+                    flags: flags2,
+                    shutdown: rx,
+                },
                 Duration::from_millis(10),
             )
             .await;

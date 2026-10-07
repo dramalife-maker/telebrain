@@ -36,6 +36,7 @@ use telebrain::mcp::relay::ReplyRelay;
 use telebrain::mcp::tools::{MCP_SERVER_NAME, Tools};
 use telebrain::scheduler::{Scheduler, SchedulerOptions};
 use telebrain::sessions::SessionRegistry;
+use telebrain::telegram_user::ReceiveDeps;
 
 /// 設定頁（與正常模式掛載它的 MCP listener）一律只綁 loopback，
 /// 無視 `McpConfig.host` 的外部位址（見 settings-web-ui spec）。
@@ -831,53 +832,54 @@ impl App {
         let bound_port = self.config.mcp.port;
         let receive_handle = telebrain::telegram_user::spawn_receive_if_ready(
             &self.config.inbox,
-            session_file,
-            inbox_root,
-            (*receive_hub).clone(),
-            receive_flags,
-            receive_shutdown_tx.clone(),
-            receive_shutdown_rx,
-            {
-                let snap = Arc::clone(&inbox_cfg_snapshot);
-                move || snap.lock().unwrap().clone()
-            },
-            {
-                let inbox_snap = Arc::clone(&inbox_cfg_snapshot);
-                let full_snap = Arc::clone(&full_config_snapshot);
-                move |inbox| {
-                    *inbox_snap.lock().unwrap() = inbox.clone();
-                    let mut full = full_snap.lock().unwrap();
-                    full.inbox = inbox.clone();
-                    let to_save = full.clone();
-                    let store = store_for_persist.clone();
+            ReceiveDeps {
+                load_config: {
+                    let snap = Arc::clone(&inbox_cfg_snapshot);
+                    move || snap.lock().unwrap().clone()
+                },
+                persist_config: {
+                    let inbox_snap = Arc::clone(&inbox_cfg_snapshot);
+                    let full_snap = Arc::clone(&full_config_snapshot);
+                    move |inbox| {
+                        *inbox_snap.lock().unwrap() = inbox.clone();
+                        let mut full = full_snap.lock().unwrap();
+                        full.inbox = inbox.clone();
+                        let to_save = full.clone();
+                        let store = store_for_persist.clone();
+                        tokio::spawn(async move {
+                            if let Err(err) = telebrain::db::settings::save(
+                                store.pool(),
+                                &to_save,
+                                Some((SETTINGS_BIND_HOST, bound_port)),
+                            )
+                            .await
+                            {
+                                tracing::error!(?err, "收訊耗盡後寫回設定失敗");
+                            }
+                        });
+                    }
+                },
+                on_alert: move || {
+                    let chat = chat_for_alert.clone();
+                    let alert_chat = alert_chat.clone();
+                    let alert_thread = alert_thread.clone();
                     tokio::spawn(async move {
-                        if let Err(err) = telebrain::db::settings::save(
-                            store.pool(),
-                            &to_save,
-                            Some((SETTINGS_BIND_HOST, bound_port)),
-                        )
-                        .await
-                        {
-                            tracing::error!(?err, "收訊耗盡後寫回設定失敗");
-                        }
+                        let _ = chat
+                            .send(
+                                &alert_chat,
+                                "Inbox user-client session 失效，請至設定頁重新登入。",
+                                alert_thread.as_deref(),
+                                None,
+                                MessageFormat::Plain,
+                            )
+                            .await;
                     });
-                }
-            },
-            move || {
-                let chat = chat_for_alert.clone();
-                let alert_chat = alert_chat.clone();
-                let alert_thread = alert_thread.clone();
-                tokio::spawn(async move {
-                    let _ = chat
-                        .send(
-                            &alert_chat,
-                            "Inbox user-client session 失效，請至設定頁重新登入。",
-                            alert_thread.as_deref(),
-                            None,
-                            MessageFormat::Plain,
-                        )
-                        .await;
-                });
+                },
+                session_file,
+                inbox_root,
+                hub: (*receive_hub).clone(),
+                flags: receive_flags,
+                shutdown: receive_shutdown_rx,
             },
         );
 
