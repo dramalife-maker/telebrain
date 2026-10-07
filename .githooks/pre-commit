@@ -1,0 +1,2 @@
+#!/bin/sh
+cargo fmt --check >/dev/null 2>&1 || { echo "cargo fmt --check 失敗：請先執行 cargo fmt" >&2; exit 1; }
