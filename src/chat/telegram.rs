@@ -493,6 +493,19 @@ pub struct TelegramAdapter {
     inbox_handler: OnceLock<Arc<dyn Fn(InboxCallback) -> InboxActionFuture + Send + Sync>>,
 }
 
+/// Bot API 請求總逾時；涵蓋大檔 `sendDocument` 上傳與 `download_file` 下載。
+const BOT_HTTP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+const BOT_HTTP_CONNECT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn bot_http_client() -> reqwest::Client {
+    reqwest::Client::builder()
+        .connect_timeout(BOT_HTTP_CONNECT_TIMEOUT)
+        .timeout(BOT_HTTP_TIMEOUT)
+        .tcp_nodelay(true)
+        .build()
+        .expect("Bot API HTTP client 建構失敗")
+}
+
 impl TelegramAdapter {
     pub fn new(
         token: &str,
@@ -501,7 +514,7 @@ impl TelegramAdapter {
     ) -> Arc<Self> {
         let (inbox_tx, inbox_rx) = mpsc::unbounded_channel();
         Arc::new(Self {
-            bot: Bot::new(token),
+            bot: Bot::with_client(token, bot_http_client()),
             allowed_users_by_chat: allowed_users_by_chat
                 .into_iter()
                 .map(|(k, v)| (k, v.into_iter().collect()))
