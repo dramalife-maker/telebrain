@@ -25,6 +25,14 @@ impl ClaudeCodeProfile {
         args.push("--permission-mode".to_string());
         args.push(Self::permission_mode_value(mode).to_string());
     }
+
+    fn push_allowed_mcp_tools(args: &mut Vec<String>) {
+        if args.iter().any(|a| a == "--allowedTools") {
+            return;
+        }
+        args.push("--allowedTools".to_string());
+        args.push("mcp__*".to_string());
+    }
 }
 
 #[async_trait]
@@ -41,6 +49,7 @@ impl AgentProfile for ClaudeCodeProfile {
         mode: SessionMode,
     ) -> Vec<String> {
         let mut args = base.to_vec();
+        Self::push_allowed_mcp_tools(&mut args);
         Self::push_permission_mode(&mut args, mode);
         args
     }
@@ -143,6 +152,22 @@ mod tests {
         assert!(args.iter().any(|a| a == "--permission-mode"));
         assert!(args.iter().any(|a| a == "acceptEdits"));
         assert!(!args.iter().any(|a| a == "bypassPermissions"));
+        assert_eq!(
+            args.iter()
+                .skip_while(|a| *a != "--allowedTools")
+                .take(2)
+                .collect::<Vec<_>>(),
+            vec!["--allowedTools", "mcp__*"]
+        );
+    }
+
+    #[test]
+    fn spawn_args_base_已有_allowed_tools_不重複() {
+        let base = vec!["--allowedTools".to_string(), "Read".to_string()];
+        let args = ClaudeCodeProfile.spawn_args(&base, None, None, SessionMode::Auto);
+        assert_eq!(args.iter().filter(|a| *a == "--allowedTools").count(), 1);
+        assert!(args.iter().any(|a| a == "Read"));
+        assert!(!args.iter().any(|a| a == "mcp__*"));
     }
 
     #[test]

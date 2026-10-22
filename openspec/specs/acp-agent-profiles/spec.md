@@ -218,7 +218,7 @@ Each known agent profile SHALL declare a default spawn command and default base 
 
 | profile | default command | default args |
 | --- | --- | --- |
-| claude-code | claude-agent-acp | [] |
+| claude-code | claude-agent-acp | ["--allowedTools", "mcp__*"] |
 | cursor | agent | ["acp"] |
 | kiro | kiro-cli | ["acp"] |
 | codex | codex | [] |
