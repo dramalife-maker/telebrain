@@ -254,6 +254,7 @@ async fn put_config(
     if let Some(obj) = raw.as_object_mut() {
         obj.remove("defaults");
     }
+    let payload_has_heartbeat = raw.get("heartbeat").is_some();
     let mut config: Config = match serde_json::from_value(raw) {
         Ok(c) => c,
         Err(err) => {
@@ -267,6 +268,9 @@ async fn put_config(
     match crate::db::settings::load(&state.settings_pool).await {
         Ok(LoadOutcome::Loaded(original)) => {
             config.keep_masked_secrets(&original);
+            if !payload_has_heartbeat {
+                config.heartbeat = original.heartbeat.clone();
+            }
             // mcp.token 不由設定頁管理：有既有列時一律沿用原值。
             config.mcp.token = original.mcp.token.clone();
         }

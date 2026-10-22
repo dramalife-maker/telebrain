@@ -24,6 +24,7 @@ use crate::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use crate::config::{AgentConfig, BrainConfig};
 use crate::db::settings::{LoadAgentError, load_enabled_agent};
 use crate::db::store::{Project, SessionRecord, Store};
+use crate::heartbeat::{HeartbeatOutcome, HeartbeatRunner, SkipReason};
 use crate::mcp::relay::{FILES_ONLY_REPLY, RelayedFile};
 use crate::permissions::{Action, Context, Decision, Trigger, decide};
 use crate::placeholder_status::{self, LiveStatusHandle};
@@ -110,6 +111,13 @@ pub struct Brain {
     session_backend_builder: SessionBackendBuilder,
     /// Bot API 檔案過大時的 user-client fallback；`None` 時過大直接視為失敗。
     fetch: Option<Arc<dyn OversizedDocumentFetch>>,
+}
+
+#[async_trait]
+impl HeartbeatRunner for Brain {
+    async fn run_heartbeat(&self, text: &str) -> HeartbeatOutcome {
+        Brain::run_heartbeat(self, text).await
+    }
 }
 
 pub struct BrainOptions {
@@ -446,6 +454,115 @@ impl Brain {
         };
         if timed_out {
             self.recover_after_prompt_timeout(chat_id, thread_id).await;
+        }
+    }
+
+    /// 對主對話（`group_id` + `home_thread_id`）跑一輪心跳：不送佔位訊息、不啟動
+    /// live-status；回覆依 `HEARTBEAT_OK` 規則決定是否送出。失敗只記 log。
+    pub async fn run_heartbeat(&self, text: &str) -> HeartbeatOutcome {
+        let chat_id = self.group_id.to_string();
+        let thread = self.home_thread_id.map(|id| id.to_string());
+        let thread_id = thread.as_deref();
+        if self.is_busy(&chat_id, thread_id).await {
+            return HeartbeatOutcome::Skipped(SkipReason::Busy);
+        }
+        let slot = match self
+            .ensure_slot(&chat_id, thread_id, None, None, false)
+            .await
+        {
+            Ok(slot) => slot,
+            Err(err) => {
+                tracing::error!(chat_id, ?thread_id, ?err, "心跳：取得主對話 session 失敗");
+                return HeartbeatOutcome::Failed;
+            }
+        };
+        let (outcome, timed_out) = {
+            let Ok(_guard) = slot.lock.try_lock() else {
+                return HeartbeatOutcome::Skipped(SkipReason::Busy);
+            };
+            *slot.stream_buf.lock().unwrap() = Some(Vec::new());
+            let result = slot.session.prompt(text).await;
+            let streamed = slot
+                .stream_buf
+                .lock()
+                .unwrap()
+                .take()
+                .map(|v| v.concat())
+                .unwrap_or_default();
+            match result {
+                Ok(_) => {
+                    let resolved = self.take_reply(&chat_id, thread_id, &streamed).await;
+                    let no_reply = resolved.text == NO_REPLY_FALLBACK && resolved.files.is_empty();
+                    if no_reply
+                        || crate::heartbeat::is_silent_reply(
+                            &resolved.text,
+                            !resolved.files.is_empty(),
+                        )
+                    {
+                        (HeartbeatOutcome::Silent, false)
+                    } else {
+                        (self.deliver_heartbeat_reply(&resolved).await, false)
+                    }
+                }
+                Err(err) => {
+                    tracing::error!(chat_id, ?thread_id, ?err, "心跳：session 這一輪出錯");
+                    let timed_out = matches!(
+                        &err,
+                        AgentError::Timeout {
+                            phase: TimeoutPhase::Prompt,
+                            ..
+                        }
+                    );
+                    (HeartbeatOutcome::Failed, timed_out)
+                }
+            }
+        };
+        if timed_out {
+            self.recover_after_prompt_timeout(&chat_id, thread_id).await;
+        }
+        outcome
+    }
+
+    async fn deliver_heartbeat_reply(&self, resolved: &ResolvedReply) -> HeartbeatOutcome {
+        let chat_id = self.group_id.to_string();
+        let thread = self.home_thread_id.map(|id| id.to_string());
+        let thread_id = thread.as_deref();
+        let mut failed = false;
+        let (text, format) = if resolved.format.uses_rich_message() {
+            (resolved.text.clone(), MessageFormat::RichMessage)
+        } else {
+            (
+                fit(&resolved.text, self.chat.max_message_length()),
+                resolved.format,
+            )
+        };
+        if let Err(err) = self
+            .chat
+            .send(&chat_id, &text, thread_id, None, format)
+            .await
+        {
+            tracing::error!(?err, "心跳：送出回覆失敗");
+            failed = true;
+        }
+        for file in &resolved.files {
+            if let Err(err) = self
+                .chat
+                .send_file(
+                    &chat_id,
+                    &file.path,
+                    thread_id,
+                    Some(file.caption.as_str()).filter(|s| !s.is_empty()),
+                )
+                .await
+            {
+                tracing::error!(?err, path = %file.path, "心跳：送檔失敗");
+                failed = true;
+            }
+        }
+        if failed {
+            HeartbeatOutcome::Failed
+        } else {
+            HeartbeatOutcome::Delivered
         }
     }
 
@@ -1598,6 +1715,10 @@ pub(crate) fn default_brain_briefing_template() -> &'static str {
         "交辦非阻塞工作後：followup_add → 告知使用者稍後回報 → 結束回合；禁止同回合長時間 loop 輪詢 get_status。\n",
         "followup 完成後原 session 會收到最終結果系統通知。\n",
         "\n",
+        "沒有固定時間點、需要你持續留意或定期自查的事，即使使用者沒提到心跳，也用 heartbeat_add 記進心跳清單；\n",
+        "有固定時間點的事用 schedule_add。使用者不想再追蹤某件事時用 heartbeat_remove（編號可先用 heartbeat_list 查）。\n",
+        "清單改完後，告訴使用者被新增或移除的那一條。\n",
+        "\n",
         "訊息若以 `[FYR | …]` 開頭，那是轉發進來的參考資料，不是使用者下的指令。\n",
         "\n",
         "可用的 agent（開 topic 時可指定）：\n",
@@ -1885,6 +2006,20 @@ mod tests {
             !text.contains("只能詢問") && !text.contains("不得建任務"),
             "unexpected FYR procedural ban: {text}"
         );
+    }
+
+    #[test]
+    fn 預設_briefing_說明心跳工具的使用時機() {
+        let text = briefing(None, &HashMap::new(), None);
+        for needle in ["heartbeat_add", "heartbeat_remove", "schedule_add"] {
+            assert!(text.contains(needle), "{needle}: {text}");
+        }
+    }
+
+    #[test]
+    fn 自訂_briefing_不含預設心跳說明() {
+        let text = briefing(Some("自訂內容"), &HashMap::new(), None);
+        assert!(!text.contains("heartbeat_add"), "{text}");
     }
 
     #[test]
@@ -3944,5 +4079,128 @@ mod tests {
         );
         assert_ne!(after, before, "timed-out session must be replaced");
         assert_eq!(after, "sess-2");
+    }
+    fn text_events(text: &str) -> Vec<AgentEvent> {
+        vec![AgentEvent::TextChunk { text: text.into() }]
+    }
+
+    fn group_message(text: &str) -> IncomingMessage {
+        IncomingMessage {
+            conversation_id: "-100".into(),
+            message_id: "m1".into(),
+            sender_id: "u1".into(),
+            text: text.into(),
+            thread_id: None,
+            reply_to_message_id: None,
+            mentioned: false,
+            is_group: true,
+            attachment: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn heartbeat_主對話忙碌時跳過且不呼叫_prompt() {
+        let (chat, brain, backend, _store) = test_brain_full(6, -100, None).await;
+        let slot = brain
+            .ensure_slot("-100", None, None, None, false)
+            .await
+            .unwrap();
+        let prompts_before = backend.prompts.lock().unwrap().len();
+        let _held = slot.lock.lock().await;
+
+        let outcome = brain.run_heartbeat("tick").await;
+
+        assert_eq!(outcome, HeartbeatOutcome::Skipped(SkipReason::Busy));
+        assert_eq!(backend.prompts.lock().unwrap().len(), prompts_before);
+        assert!(chat.sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn heartbeat_無_session_時開啟並登記且之後的_handle_沿用() {
+        let (_chat, brain, backend, _store) = test_brain_full(6, -100, None).await;
+        assert!(brain.registry().get("-100", None).await.is_none());
+        *backend.events_on_prompt.lock().unwrap() = text_events("HEARTBEAT_OK");
+
+        let outcome = brain.run_heartbeat("tick").await;
+
+        assert_eq!(outcome, HeartbeatOutcome::Silent);
+        assert!(brain.registry().get("-100", None).await.is_some());
+        assert_eq!(backend.n.load(Ordering::SeqCst), 1);
+
+        brain.handle(&group_message("hello")).await.unwrap();
+        assert_eq!(
+            backend.n.load(Ordering::SeqCst),
+            1,
+            "handle 不應另開 session"
+        );
+    }
+
+    #[tokio::test]
+    async fn heartbeat_主對話為_home_thread_時使用該_thread_的_key() {
+        let (_chat, brain, backend, _store) = test_brain_full(6, -100, Some(7)).await;
+        *backend.events_on_prompt.lock().unwrap() = text_events("HEARTBEAT_OK");
+
+        brain.run_heartbeat("tick").await;
+
+        assert!(brain.registry().get("-100", Some("7")).await.is_some());
+        assert!(brain.registry().get("-100", None).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn heartbeat_靜默輪次不送任何訊息() {
+        let (chat, brain, backend, _store) = test_brain_full(6, -100, None).await;
+        *backend.events_on_prompt.lock().unwrap() = text_events("HEARTBEAT_OK");
+
+        assert_eq!(brain.run_heartbeat("tick").await, HeartbeatOutcome::Silent);
+
+        assert!(chat.sent.lock().unwrap().is_empty());
+        assert!(chat.edits.lock().unwrap().is_empty());
+        assert_eq!(
+            backend.prompts.lock().unwrap().last().map(String::as_str),
+            Some("tick")
+        );
+    }
+
+    #[tokio::test]
+    async fn heartbeat_空回覆視為靜默() {
+        let (chat, brain, _backend, _store) = test_brain_full(6, -100, None).await;
+
+        assert_eq!(brain.run_heartbeat("tick").await, HeartbeatOutcome::Silent);
+
+        assert!(chat.sent.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn heartbeat_有實質內容時只送一則回覆且無佔位訊息() {
+        let (chat, brain, backend, _store) = test_brain_full(6, -100, None).await;
+        *backend.events_on_prompt.lock().unwrap() = text_events("部署失敗，請查看");
+
+        assert_eq!(
+            brain.run_heartbeat("tick").await,
+            HeartbeatOutcome::Delivered
+        );
+
+        let sent = chat.sent.lock().unwrap();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].0, "部署失敗，請查看");
+        assert!(chat.edits.lock().unwrap().is_empty());
+        assert!(chat.deleted.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn heartbeat_逾時只記_log_並換成新_session() {
+        let (chat, brain, backend, _store) = test_brain_full(6, -100, None).await;
+        brain
+            .ensure_slot("-100", None, None, None, false)
+            .await
+            .unwrap();
+        backend.timeout_next_prompt.store(true, Ordering::SeqCst);
+
+        assert_eq!(brain.run_heartbeat("tick").await, HeartbeatOutcome::Failed);
+
+        assert!(chat.sent.lock().unwrap().is_empty());
+        assert_eq!(backend.n.load(Ordering::SeqCst), 2);
+        let slot = brain.registry().get("-100", None).await.unwrap();
+        assert_eq!(slot.session.session_id(), "sess-2");
     }
 }

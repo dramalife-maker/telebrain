@@ -6,6 +6,11 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+### Added
+
+- 心跳：定時喚醒主對話的 agent，依 brain 工作目錄根目錄的 `HEARTBEAT.md` 清單行動；回覆 `HEARTBEAT_OK` 時不發訊息。設定頁「大腦」分頁可設定啟用、間隔（分鐘）與活動時段。
+- 心跳清單 MCP 工具 `heartbeat_list`／`heartbeat_add`／`heartbeat_remove`：在聊天裡增刪 `HEARTBEAT.md` 項目（只動 `- ` 項目、寫暫存檔再 rename）；預設 briefing 補上使用時機說明。
+
 ## [0.7.0] - 2026-10-07
 
 ### Added

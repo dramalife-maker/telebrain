@@ -107,6 +107,9 @@ struct AppSettingsRow {
     inbox_todo_mcp_url: String,
     inbox_todo_mcp_token: String,
     inbox_todo_instruction: String,
+    heartbeat_enabled: i64,
+    heartbeat_interval_minutes: i64,
+    heartbeat_active_hours: Option<String>,
 }
 
 async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSettingsRow>> {
@@ -121,7 +124,8 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
          inbox_processed_retention_days, inbox_user_client_configured, \
          inbox_user_client_api_id, inbox_user_client_api_hash, \
          inbox_todo_destination, inbox_todo_mcp_name, inbox_todo_mcp_url, \
-         inbox_todo_mcp_token, inbox_todo_instruction \
+         inbox_todo_mcp_token, inbox_todo_instruction, \
+         heartbeat_enabled, heartbeat_interval_minutes, heartbeat_active_hours \
          FROM app_settings WHERE id = 1",
     )
     .fetch_optional(pool)
@@ -156,6 +160,9 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         inbox_todo_mcp_url: row.get("inbox_todo_mcp_url"),
         inbox_todo_mcp_token: row.get("inbox_todo_mcp_token"),
         inbox_todo_instruction: row.get("inbox_todo_instruction"),
+        heartbeat_enabled: row.get("heartbeat_enabled"),
+        heartbeat_interval_minutes: row.get("heartbeat_interval_minutes"),
+        heartbeat_active_hours: row.get("heartbeat_active_hours"),
     }))
 }
 
@@ -331,6 +338,14 @@ fn assemble(
             todo_mcp_token: settings.inbox_todo_mcp_token,
             todo_instruction: settings.inbox_todo_instruction,
         },
+        heartbeat: crate::config::HeartbeatConfig {
+            enabled: settings.heartbeat_enabled != 0,
+            interval_minutes: settings.heartbeat_interval_minutes.max(0) as u64,
+            active_hours: settings
+                .heartbeat_active_hours
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty()),
+        },
         agents,
     }
 }
@@ -392,8 +407,9 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
           inbox_processed_retention_days, inbox_user_client_configured, \
           inbox_user_client_api_id, inbox_user_client_api_hash, \
           inbox_todo_destination, inbox_todo_mcp_name, inbox_todo_mcp_url, \
-          inbox_todo_mcp_token, inbox_todo_instruction) \
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+          inbox_todo_mcp_token, inbox_todo_instruction, \
+          heartbeat_enabled, heartbeat_interval_minutes, heartbeat_active_hours) \
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(id) DO UPDATE SET \
          chat_token = excluded.chat_token, \
          chat_group_id = excluded.chat_group_id, \
@@ -423,7 +439,10 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
          inbox_todo_mcp_name = excluded.inbox_todo_mcp_name, \
          inbox_todo_mcp_url = excluded.inbox_todo_mcp_url, \
          inbox_todo_mcp_token = excluded.inbox_todo_mcp_token, \
-         inbox_todo_instruction = excluded.inbox_todo_instruction",
+         inbox_todo_instruction = excluded.inbox_todo_instruction, \
+         heartbeat_enabled = excluded.heartbeat_enabled, \
+         heartbeat_interval_minutes = excluded.heartbeat_interval_minutes, \
+         heartbeat_active_hours = excluded.heartbeat_active_hours",
     )
     .bind(&config.chat.token)
     .bind(config.chat.group_id)
@@ -468,6 +487,9 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
     .bind(&config.inbox.todo_mcp_url)
     .bind(&config.inbox.todo_mcp_token)
     .bind(&config.inbox.todo_instruction)
+    .bind(i64::from(config.heartbeat.enabled))
+    .bind(config.heartbeat.interval_minutes as i64)
+    .bind(config.heartbeat.normalized_active_hours())
     .execute(&mut *tx)
     .await?;
 
@@ -577,6 +599,7 @@ impl From<LegacyYamlConfig> for Config {
             brain: legacy.brain,
             scheduler: legacy.scheduler,
             inbox: legacy.inbox,
+            heartbeat: Default::default(),
             agents: legacy.agents,
         }
     }
@@ -739,6 +762,56 @@ mod tests {
         let cursor = loaded.agents.get("cursor").unwrap();
         assert_eq!(cursor.effective_command(), "agent");
         assert!(cursor.effective_args().is_empty());
+    }
+
+    #[tokio::test]
+    async fn heartbeat_設定往返且空白時段存_null() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.heartbeat = crate::config::HeartbeatConfig {
+            enabled: true,
+            interval_minutes: 15,
+            active_hours: Some("08:00-23:00".into()),
+        };
+        save(store.pool(), &config, Some(("127.0.0.1", 8765)))
+            .await
+            .unwrap();
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(loaded.heartbeat, config.heartbeat);
+
+        config.heartbeat.active_hours = Some("  ".into());
+        save(store.pool(), &config, Some(("127.0.0.1", 8765)))
+            .await
+            .unwrap();
+        let raw: Option<String> =
+            sqlx::query_scalar("SELECT heartbeat_active_hours FROM app_settings WHERE id = 1")
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(raw, None);
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert_eq!(loaded.heartbeat.active_hours, None);
+    }
+
+    #[tokio::test]
+    async fn heartbeat_間隔為_0_或時段不合法時存檔被拒() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.heartbeat.interval_minutes = 0;
+        assert!(matches!(
+            save(store.pool(), &config, Some(("127.0.0.1", 8765))).await,
+            Err(SaveError::Validation(_))
+        ));
+        config.heartbeat.interval_minutes = 30;
+        config.heartbeat.active_hours = Some("09:00-09:00".into());
+        assert!(matches!(
+            save(store.pool(), &config, Some(("127.0.0.1", 8765))).await,
+            Err(SaveError::Validation(_))
+        ));
     }
 
     #[tokio::test]

@@ -591,6 +591,20 @@
             </div>
           </div>
           <p class="hint">空白＝使用內建預設。可用 <code>{{agents}}</code> 插入啟用中的 agent 列表、<code>{{operator}}</code> 插入對你的稱呼。「載入預設」會覆寫目前編輯內容，不會自動存檔。存檔後只影響之後新建或重建的 session。</p>
+          <h2>心跳</h2>
+          <div class="row">
+            <label for="f-heartbeat.enabled">啟用</label>
+            <input id="f-heartbeat.enabled" type="checkbox">
+          </div>
+          <div class="row">
+            <label for="f-heartbeat.interval_minutes">間隔（分鐘）</label>
+            <input id="f-heartbeat.interval_minutes" type="number" min="1">
+          </div>
+          <div class="row">
+            <label for="f-heartbeat.active_hours">活動時段（可選）</label>
+            <input id="f-heartbeat.active_hours" type="text" placeholder="08:00-23:00">
+          </div>
+          <p class="hint">定時喚醒主對話的 agent，依 brain 工作目錄的 <code>HEARTBEAT.md</code> 清單行動；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。時段含起點不含終點，可跨夜，時區同 scheduler.timezone；空白＝全天。</p>
         </section>
         <section data-section-panel="agents" data-advanced hidden>
           <div class="section-head">
@@ -1784,6 +1798,11 @@ function collect() {
       briefing: optStr('f-brain.briefing'),
       session_reset_after_hours: num('f-brain.session_reset_after_hours'),
     },
+    heartbeat: {
+      enabled: el('f-heartbeat.enabled').checked,
+      interval_minutes: num('f-heartbeat.interval_minutes'),
+      active_hours: optStr('f-heartbeat.active_hours'),
+    },
     scheduler: {
       poll_interval_seconds: num('f-scheduler.poll_interval_seconds'),
       max_lateness_minutes: num('f-scheduler.max_lateness_minutes'),
@@ -1840,6 +1859,10 @@ function fillForm(config) {
   setVal('f-mcp.host', config.mcp && config.mcp.host);
   setVal('f-mcp.port', config.mcp && config.mcp.port);
   setVal('f-mcp.token', config.mcp && config.mcp.token);
+  const heartbeat = config.heartbeat || {};
+  el('f-heartbeat.enabled').checked = !!heartbeat.enabled;
+  setVal('f-heartbeat.interval_minutes', heartbeat.interval_minutes);
+  setVal('f-heartbeat.active_hours', heartbeat.active_hours || '');
   setVal('f-scheduler.poll_interval_seconds', config.scheduler && config.scheduler.poll_interval_seconds);
   setVal('f-scheduler.max_lateness_minutes', config.scheduler && config.scheduler.max_lateness_minutes);
   setVal('f-scheduler.timezone', config.scheduler && config.scheduler.timezone);
@@ -1871,7 +1894,7 @@ function sectionFor(field) {
   }
   if (field.startsWith('chat.')) return 'chat';
   if (field.startsWith('inbox.') || field.startsWith('user-client')) return 'inbox';
-  if (field.startsWith('brain.')) return 'brain';
+  if (field.startsWith('brain.') || field.startsWith('heartbeat.')) return 'brain';
   if (field.startsWith('agents')) return 'agents';
   return null;
 }

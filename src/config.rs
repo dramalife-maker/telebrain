@@ -205,7 +205,8 @@ impl AgentProfileName {
 
     pub fn default_args(self) -> &'static [&'static str] {
         match self {
-            Self::ClaudeCode | Self::Codex => &[],
+            Self::ClaudeCode => &["--allowedTools", "mcp__*"],
+            Self::Codex => &[],
             Self::Cursor | Self::Kiro => &["acp"],
         }
     }
@@ -313,6 +314,92 @@ impl Default for SchedulerConfig {
             poll_interval_seconds: default_poll_interval(),
             max_lateness_minutes: default_max_lateness(),
             timezone: default_timezone(),
+        }
+    }
+}
+
+/// 心跳設定；`active_hours` 為 `HH:MM-HH:MM` 字串，省略＝全天。
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HeartbeatConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_heartbeat_interval_minutes")]
+    pub interval_minutes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_hours: Option<String>,
+}
+
+fn default_heartbeat_interval_minutes() -> u64 {
+    30
+}
+
+impl Default for HeartbeatConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            interval_minutes: default_heartbeat_interval_minutes(),
+            active_hours: None,
+        }
+    }
+}
+
+impl HeartbeatConfig {
+    /// 空白時段視為未設定。
+    pub fn normalized_active_hours(&self) -> Option<&str> {
+        self.active_hours
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    }
+
+    /// 已解析的時段；字串不合法時回 `None`（驗證階段會先擋下）。
+    pub fn parsed_active_hours(&self) -> Option<ActiveHours> {
+        self.normalized_active_hours()
+            .and_then(|s| ActiveHours::parse(s).ok())
+    }
+
+    pub(crate) fn validate(&self) -> Result<(), String> {
+        if self.interval_minutes < 1 {
+            return Err("heartbeat.interval_minutes 不得小於 1".to_string());
+        }
+        if let Some(s) = self.normalized_active_hours() {
+            ActiveHours::parse(s).map_err(|e| format!("heartbeat.active_hours：{e}"))?;
+        }
+        Ok(())
+    }
+}
+
+/// 一日內的時段 `[start, end)`；`start > end` 表示跨夜。起訖相同無效。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActiveHours {
+    pub start: chrono::NaiveTime,
+    pub end: chrono::NaiveTime,
+}
+
+impl ActiveHours {
+    /// 解析 `HH:MM-HH:MM`。
+    pub fn parse(s: &str) -> Result<Self, String> {
+        let (a, b) = s
+            .trim()
+            .split_once('-')
+            .ok_or_else(|| format!("{s:?} 不是 HH:MM-HH:MM 格式"))?;
+        let time = |t: &str| {
+            chrono::NaiveTime::parse_from_str(t.trim(), "%H:%M")
+                .map_err(|_| format!("{s:?} 不是 HH:MM-HH:MM 格式"))
+        };
+        let (start, end) = (time(a)?, time(b)?);
+        if start == end {
+            return Err(format!("{s:?} 的起訖時間不得相同"));
+        }
+        Ok(Self { start, end })
+    }
+
+    pub fn contains(&self, t: chrono::NaiveTime) -> bool {
+        if self.start < self.end {
+            self.start <= t && t < self.end
+        } else {
+            t >= self.start || t < self.end
         }
     }
 }
@@ -520,6 +607,8 @@ pub struct Config {
     pub scheduler: SchedulerConfig,
     #[serde(default)]
     pub inbox: InboxConfig,
+    #[serde(default)]
+    pub heartbeat: HeartbeatConfig,
     pub agents: HashMap<String, AgentConfig>,
 }
 
@@ -532,7 +621,7 @@ impl Config {
             "claude-code".to_string(),
             AgentConfig {
                 command: "claude-agent-acp".to_string(),
-                args: Some(Vec::new()),
+                args: None,
                 model: None,
                 effort: None,
                 good_at: String::new(),
@@ -565,6 +654,7 @@ impl Config {
             },
             scheduler: SchedulerConfig::default(),
             inbox: InboxConfig::default(),
+            heartbeat: HeartbeatConfig::default(),
             agents,
         }
     }
@@ -588,6 +678,7 @@ impl Config {
             }
             Some(_) => {}
         }
+        self.heartbeat.validate().map_err(ConfigError::Validation)?;
         Ok(())
     }
 
@@ -681,6 +772,20 @@ impl Config {
             self.brain.session_reset_after_hours == 0,
             "session_reset_after_hours 不得為 0",
         );
+        check(
+            "heartbeat.interval_minutes",
+            self.heartbeat.interval_minutes < 1,
+            "interval_minutes 不得小於 1",
+        );
+        let active_hours_error = self
+            .heartbeat
+            .normalized_active_hours()
+            .and_then(|s| ActiveHours::parse(s).err());
+        check(
+            "heartbeat.active_hours",
+            active_hours_error.is_some(),
+            active_hours_error.as_deref().unwrap_or_default(),
+        );
         if self.inbox.todo_destination == TodoDestination::McpAgent {
             let url = self.inbox.todo_mcp_url.trim();
             check(
@@ -727,6 +832,44 @@ impl Config {
 
 #[cfg(test)]
 pub(crate) mod tests {
+
+    #[test]
+    fn active_hours_邊界時刻() {
+        let t = |s: &str| chrono::NaiveTime::parse_from_str(s, "%H:%M").unwrap();
+        let day = ActiveHours::parse("08:00-23:00").unwrap();
+        assert!(day.contains(t("08:00")));
+        assert!(!day.contains(t("23:00")));
+        assert!(!day.contains(t("03:00")));
+        let night = ActiveHours::parse("22:00-06:00").unwrap();
+        assert!(night.contains(t("22:00")));
+        assert!(night.contains(t("23:30")));
+        assert!(night.contains(t("05:59")));
+        assert!(!night.contains(t("06:00")));
+        assert!(!night.contains(t("12:00")));
+    }
+
+    #[test]
+    fn active_hours_起訖相同或格式錯誤被拒() {
+        assert!(ActiveHours::parse("09:00-09:00").is_err());
+        assert!(ActiveHours::parse("25:00-26:00").is_err());
+        assert!(ActiveHours::parse("0800-2300").is_err());
+        assert!(ActiveHours::parse("08:00").is_err());
+    }
+
+    #[test]
+    fn heartbeat_預設停用且省略時段() {
+        let config = parse_and_validate(MINIMAL_VALID).unwrap();
+        assert_eq!(config.heartbeat, HeartbeatConfig::default());
+        assert!(!config.heartbeat.enabled);
+        assert_eq!(config.heartbeat.interval_minutes, 30);
+    }
+
+    #[test]
+    fn heartbeat_間隔為_0_驗證失敗() {
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.heartbeat.interval_minutes = 0;
+        assert!(config.validate().is_err());
+    }
     use super::*;
 
     /// 解析並驗證一段 YAML（無 `database:` 欄位——那是舊版 YAML 專用，見
@@ -1055,7 +1198,10 @@ agents:
             AgentProfileName::ClaudeCode.default_command(),
             "claude-agent-acp"
         );
-        assert!(AgentProfileName::ClaudeCode.default_args().is_empty());
+        assert_eq!(
+            AgentProfileName::ClaudeCode.default_args(),
+            &["--allowedTools", "mcp__*"]
+        );
         assert_eq!(AgentProfileName::Cursor.default_command(), "agent");
         assert_eq!(AgentProfileName::Cursor.default_args(), &["acp"]);
         assert_eq!(AgentProfileName::Kiro.default_command(), "kiro-cli");
@@ -1071,6 +1217,11 @@ agents:
             "  claude-code:\n    command: claude\n  kiro:\n    profile: kiro\n",
         );
         let config = parse_and_validate(&contents).unwrap();
+        let claude = config.agents.get("claude-code").unwrap();
+        assert_eq!(
+            claude.effective_args(),
+            vec!["--allowedTools".to_string(), "mcp__*".to_string()]
+        );
         let kiro = config.agents.get("kiro").unwrap();
         assert_eq!(kiro.effective_command(), "kiro-cli");
         assert_eq!(kiro.effective_args(), vec!["acp".to_string()]);

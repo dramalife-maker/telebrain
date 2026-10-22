@@ -910,6 +910,21 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
         "INTEGER NOT NULL DEFAULT 168",
     )
     .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "heartbeat_enabled",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
+        "heartbeat_interval_minutes",
+        "INTEGER NOT NULL DEFAULT 30",
+    )
+    .await?;
+    ensure_column(pool, "app_settings", "heartbeat_active_hours", "TEXT").await?;
     ensure_column(pool, "inbox_whitelist", "label", "TEXT").await?;
     ensure_column(pool, "schedules", "template_id", "INTEGER").await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
@@ -1611,6 +1626,55 @@ mod tests {
             .find(|m| m.model_id == "haiku")
             .unwrap();
         assert!(haiku.enabled);
+    }
+
+    #[tokio::test]
+    async fn 舊庫開啟後補上_heartbeat_欄位且其他設定不變() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-heartbeat-columns-migrate-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+
+        let legacy_schema: String = SCHEMA_SQL
+            .lines()
+            .filter(|line| !line.contains("heartbeat_") && !line.contains("-- 心跳"))
+            .collect::<Vec<_>>()
+            .join(
+                "
+",
+            );
+        let legacy_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(legacy_schema))
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO app_settings (id, mcp_port) VALUES (1, 4321)")
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        legacy_pool.close().await;
+
+        let store = Store::connect(&path).await.unwrap();
+        let row = sqlx::query(
+            "SELECT mcp_port, heartbeat_enabled, heartbeat_interval_minutes,              heartbeat_active_hours FROM app_settings WHERE id = 1",
+        )
+        .fetch_one(store.pool())
+        .await
+        .unwrap();
+        assert_eq!(row.get::<i64, _>("mcp_port"), 4321);
+        assert_eq!(row.get::<i64, _>("heartbeat_enabled"), 0);
+        assert_eq!(row.get::<i64, _>("heartbeat_interval_minutes"), 30);
+        assert_eq!(row.get::<Option<String>, _>("heartbeat_active_hours"), None);
     }
 
     #[tokio::test]

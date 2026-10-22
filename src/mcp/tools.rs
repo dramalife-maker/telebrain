@@ -68,7 +68,7 @@ where
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 29] = [
+pub const TOOL_NAMES: [&str; 32] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_complete",
@@ -98,6 +98,9 @@ pub const TOOL_NAMES: [&str; 29] = [
     "inbox_schedule_set",
     "inbox_summary_get",
     "inbox_digest_run",
+    "heartbeat_list",
+    "heartbeat_add",
+    "heartbeat_remove",
 ];
 
 pub fn qualified_name(tool: &str) -> String {
@@ -391,6 +394,19 @@ pub struct InboxSummaryGetRequest {
     pub period_id: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct HeartbeatAddRequest {
+    /// 要持續留意或定期自查的一件事（一句話）。
+    pub text: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct HeartbeatRemoveRequest {
+    /// `heartbeat_list` 顯示的編號（從 1 起算），或與某項目完全相同的文字。
+    #[serde(deserialize_with = "de_id_string")]
+    pub item: String,
+}
+
 #[derive(Clone)]
 pub struct Tools {
     store: Arc<UserDataStore>,
@@ -407,6 +423,8 @@ pub struct Tools {
     data_dir: std::path::PathBuf,
     /// `inbox_digest_run` 強制立即執行一輪 digest；測試可為 None。
     digest_runner: Option<Arc<crate::inbox::runtime::InboxDigestRunner>>,
+    /// `heartbeat_*` 工具讀寫的 `HEARTBEAT.md` 路徑；None 時三個工具回錯誤。
+    heartbeat_file: Option<std::path::PathBuf>,
     tool_router: ToolRouter<Self>,
 }
 
@@ -436,7 +454,96 @@ impl Tools {
             scheduler,
             data_dir,
             digest_runner,
+            heartbeat_file: None,
             tool_router: Self::tool_router(),
+        }
+    }
+
+    pub fn with_heartbeat_file(mut self, path: std::path::PathBuf) -> Self {
+        self.heartbeat_file = Some(path);
+        self
+    }
+
+    fn heartbeat_path(&self) -> Result<&std::path::Path, String> {
+        self.heartbeat_file
+            .as_deref()
+            .ok_or_else(|| "錯誤：心跳清單檔案路徑未設定。".to_string())
+    }
+
+    #[tool(
+        description = "列出心跳清單（HEARTBEAT.md）的項目，附編號。心跳會定時喚醒你逐項檢查這些事。"
+    )]
+    async fn heartbeat_list(&self) -> String {
+        let path = match self.heartbeat_path() {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        match crate::heartbeat::read_checklist(path) {
+            Ok(content) => {
+                let items = crate::heartbeat::list_items(content.as_deref().unwrap_or(""));
+                if items.is_empty() {
+                    return "目前沒有心跳清單項目（清單是空的）。".to_string();
+                }
+                items
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| format!("{}. {t}", i + 1))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(
+        description = "把一件沒有固定時間點、需要持續留意或定期自查的事加進心跳清單。有固定時間點的事用 schedule_add。重複的項目不會再加。"
+    )]
+    async fn heartbeat_add(&self, Parameters(req): Parameters<HeartbeatAddRequest>) -> String {
+        let path = match self.heartbeat_path() {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let content = match crate::heartbeat::read_checklist(path) {
+            Ok(c) => c,
+            Err(err) => return format!("錯誤：{err}"),
+        };
+        match crate::heartbeat::add_item(content.as_deref(), &req.text) {
+            Err(err) => format!("錯誤：{err}"),
+            Ok((_, crate::heartbeat::AddOutcome::Exists(item))) => {
+                format!("心跳清單已有這一項：{item}")
+            }
+            Ok((new_content, crate::heartbeat::AddOutcome::Added(item))) => {
+                match crate::heartbeat::write_checklist(path, &new_content) {
+                    Ok(()) => format!("已加入心跳清單：{item}"),
+                    Err(err) => format!("錯誤：{err}"),
+                }
+            }
+        }
+    }
+
+    #[tool(
+        description = "從心跳清單移除一項（不再持續留意）。item 傳 heartbeat_list 的編號，或與項目完全相同的文字。"
+    )]
+    async fn heartbeat_remove(
+        &self,
+        Parameters(req): Parameters<HeartbeatRemoveRequest>,
+    ) -> String {
+        let path = match self.heartbeat_path() {
+            Ok(p) => p,
+            Err(e) => return e,
+        };
+        let content = match crate::heartbeat::read_checklist(path) {
+            Ok(c) => c.unwrap_or_default(),
+            Err(err) => return format!("錯誤：{err}"),
+        };
+        match crate::heartbeat::remove_item(&content, &req.item) {
+            Err(err) => format!("錯誤：{err}"),
+            Ok((new_content, removed)) => {
+                match crate::heartbeat::write_checklist(path, &new_content) {
+                    Ok(()) => format!("已從心跳清單移除：{removed}"),
+                    Err(err) => format!("錯誤：{err}"),
+                }
+            }
         }
     }
 
@@ -1586,6 +1693,71 @@ mod tests {
             dir,
             None,
         )
+    }
+
+    #[tokio::test]
+    async fn heartbeat_工具端到端_add_list_remove() {
+        let file = std::env::temp_dir()
+            .join(format!("hb-tools-{}", uuid::Uuid::new_v4()))
+            .join("HEARTBEAT.md");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let t = tools().await.with_heartbeat_file(file.clone());
+
+        assert!(t.heartbeat_list().await.contains("空"));
+        assert!(!file.exists());
+
+        let r = t
+            .heartbeat_add(Parameters(HeartbeatAddRequest {
+                text: " watch deploys ".into(),
+            }))
+            .await;
+        assert!(r.contains("已加入"), "{r}");
+        let r = t
+            .heartbeat_add(Parameters(HeartbeatAddRequest {
+                text: "watch deploys".into(),
+            }))
+            .await;
+        assert!(r.contains("已有"), "{r}");
+        assert_eq!(
+            std::fs::read_to_string(&file).unwrap(),
+            "# Heartbeat\n- watch deploys\n"
+        );
+        assert_eq!(t.heartbeat_list().await, "1. watch deploys");
+
+        let r = t
+            .heartbeat_remove(Parameters(HeartbeatRemoveRequest { item: "9".into() }))
+            .await;
+        assert!(r.starts_with("錯誤"), "{r}");
+        let r = t
+            .heartbeat_remove(Parameters(HeartbeatRemoveRequest { item: "1".into() }))
+            .await;
+        assert!(r.contains("watch deploys"), "{r}");
+        assert!(t.heartbeat_list().await.contains("空"));
+    }
+
+    #[tokio::test]
+    async fn heartbeat_工具未設定路徑時回錯誤() {
+        let t = tools().await;
+        assert!(t.heartbeat_list().await.starts_with("錯誤"));
+        let r = t
+            .heartbeat_add(Parameters(HeartbeatAddRequest { text: "x".into() }))
+            .await;
+        assert!(r.starts_with("錯誤"), "{r}");
+        let r = t
+            .heartbeat_remove(Parameters(HeartbeatRemoveRequest { item: "1".into() }))
+            .await;
+        assert!(r.starts_with("錯誤"), "{r}");
+    }
+
+    #[test]
+    fn permission_titles_涵蓋_heartbeat_工具() {
+        assert!(
+            permission_titles("telebrain", "heartbeat_add")
+                .contains(&"mcp__telebrain__heartbeat_add".to_string())
+        );
+        for name in ["heartbeat_list", "heartbeat_add", "heartbeat_remove"] {
+            assert!(TOOL_NAMES.contains(&name));
+        }
     }
 
     #[tokio::test]

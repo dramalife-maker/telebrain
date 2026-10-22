@@ -186,6 +186,10 @@ CREATE TABLE IF NOT EXISTS app_settings (
     inbox_raw_retention_days         INTEGER NOT NULL DEFAULT 30,
     inbox_summary_retention_days     INTEGER NOT NULL DEFAULT 60,
     inbox_processed_retention_days   INTEGER NOT NULL DEFAULT 7,
+    -- 心跳：開關、間隔（分鐘）、時段 HH:MM-HH:MM（NULL＝全天）。
+    heartbeat_enabled                INTEGER NOT NULL DEFAULT 0,
+    heartbeat_interval_minutes       INTEGER NOT NULL DEFAULT 30,
+    heartbeat_active_hours           TEXT,
     -- 是否已落地 user-client session（路徑／旗標）；不含 session secret 本體。
     inbox_user_client_configured     INTEGER NOT NULL DEFAULT 0,
     -- Telegram user-client application 憑證（授權成功後寫入；api_hash 為設定密文欄）。

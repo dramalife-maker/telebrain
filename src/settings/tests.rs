@@ -982,6 +982,86 @@ async fn put_config_忽略_defaults_不影響_briefing_持久化() {
     assert_eq!(row, Some(Some("keep-me {{agents}}".into())));
 }
 
+async fn stored_heartbeat(pool: &sqlx::SqlitePool) -> crate::config::HeartbeatConfig {
+    let crate::db::settings::LoadOutcome::Loaded(config) =
+        crate::db::settings::load(pool).await.unwrap()
+    else {
+        panic!("應可載入設定");
+    };
+    config.heartbeat
+}
+
+#[tokio::test]
+async fn put_config_payload_無_heartbeat_鍵時保留既有值() {
+    let mut config = minimal_with_free_port();
+    config.heartbeat.enabled = true;
+    config.heartbeat.interval_minutes = 15;
+    let state = seeded_state(&config).await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
+
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted.as_object_mut().unwrap().remove("heartbeat");
+
+    let (status, resp) = call(router, json_req("PUT", "/settings/api/config", submitted)).await;
+    assert_eq!(status, StatusCode::OK, "實際：{resp}");
+    let heartbeat = stored_heartbeat(&pool).await;
+    assert!(heartbeat.enabled);
+    assert_eq!(heartbeat.interval_minutes, 15);
+}
+
+#[tokio::test]
+async fn put_config_heartbeat_啟用後寫入() {
+    let config = minimal_with_free_port();
+    let state = seeded_state(&config).await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
+
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["heartbeat"] = serde_json::json!({ "enabled": true, "interval_minutes": 15, "active_hours": "08:00-23:00" });
+
+    let (status, resp) = call(router, json_req("PUT", "/settings/api/config", submitted)).await;
+    assert_eq!(status, StatusCode::OK, "實際：{resp}");
+    let heartbeat = stored_heartbeat(&pool).await;
+    assert!(heartbeat.enabled);
+    assert_eq!(heartbeat.interval_minutes, 15);
+    assert_eq!(heartbeat.active_hours.as_deref(), Some("08:00-23:00"));
+}
+
+#[tokio::test]
+async fn put_config_heartbeat_時段不合法回欄位錯誤且不寫入() {
+    let config = minimal_with_free_port();
+    let state = seeded_state(&config).await;
+    let pool = state.settings_pool.clone();
+    let router = router(state);
+
+    let (_, body) = call(router.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["heartbeat"] = serde_json::json!({ "enabled": true, "interval_minutes": 15, "active_hours": "25:00-26:00" });
+
+    let (status, resp) = call(router, json_req("PUT", "/settings/api/config", submitted)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "實際：{resp}");
+    assert!(resp.contains("heartbeat.active_hours"), "實際：{resp}");
+    assert_eq!(
+        stored_heartbeat(&pool).await,
+        crate::config::HeartbeatConfig::default()
+    );
+}
+
+#[test]
+fn 設定頁含心跳欄位並隨存檔送出() {
+    for needle in [
+        "f-heartbeat.enabled",
+        "f-heartbeat.interval_minutes",
+        "f-heartbeat.active_hours",
+        "heartbeat: {",
+    ] {
+        assert!(PAGE_HTML.contains(needle), "設定頁缺少 {needle}");
+    }
+}
+
 /// 指定一個當下空閒的 mcp port，避免與本機正在跑的服務撞 port。
 fn minimal_with_free_port() -> crate::config::Config {
     let free = std::net::TcpListener::bind(("127.0.0.1", 0))

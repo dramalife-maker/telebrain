@@ -181,6 +181,7 @@ struct App {
     store: Arc<Store>,
     brain: Arc<Brain>,
     scheduler: Arc<Scheduler>,
+    heartbeat: Arc<telebrain::heartbeat::Heartbeat>,
     backends: HashMap<String, Arc<dyn AgentBackend>>,
     mcp_router: axum::Router,
     /// 與 DB 同目錄；user-client session 與 inbox 檔案根。
@@ -569,6 +570,9 @@ impl App {
             Some(scheduler.clone()),
             data_dir.clone(),
             Some(digest_runner),
+        )
+        .with_heartbeat_file(
+            std::path::Path::new(&workdir).join(telebrain::heartbeat::HEARTBEAT_FILE),
         );
         let mcp_router = telebrain::mcp::server::build_router(tools, relay, &config.mcp.token);
 
@@ -591,7 +595,7 @@ impl App {
             group_id: config.chat.group_id,
             home_thread_id: config.chat.home_thread_id,
             mcp: Some(mcp_ref),
-            workdir,
+            workdir: workdir.clone(),
             agent_catalog: config.agents.clone(),
             registry,
             agent_name: brain_agent,
@@ -600,12 +604,19 @@ impl App {
             fetch: Some(oversized_fetch),
         }));
 
+        let heartbeat = Arc::new(telebrain::heartbeat::Heartbeat::new(
+            brain.clone(),
+            store.pool().clone(),
+            PathBuf::from(workdir),
+        ));
+
         Ok(Self {
             config,
             chat,
             store,
             brain,
             scheduler,
+            heartbeat,
             backends,
             mcp_router,
             data_dir,
@@ -795,6 +806,10 @@ impl App {
             let scheduler = self.scheduler.clone();
             async move { scheduler.run_forever().await }
         });
+        let heartbeat_handle = tokio::spawn({
+            let heartbeat = self.heartbeat.clone();
+            async move { heartbeat.run_forever().await }
+        });
         let data_dir = self.data_dir.clone();
         let inbox_handle = tokio::spawn({
             let store = self.store.clone();
@@ -948,6 +963,7 @@ impl App {
                     drain_session_tasks(&mut session_tasks, SESSION_TASK_DRAIN_TIMEOUT).await;
                     dispatcher.abort();
                     scheduler_handle.abort();
+                    heartbeat_handle.abort();
                     inbox_handle.abort();
                     doc_downloads_handle.abort();
                     let _ = receive_shutdown_tx.send(true);
@@ -971,6 +987,7 @@ impl App {
         drain_session_tasks(&mut session_tasks, SESSION_TASK_DRAIN_TIMEOUT).await;
         dispatcher.abort();
         scheduler_handle.abort();
+        heartbeat_handle.abort();
         inbox_handle.abort();
         doc_downloads_handle.abort();
         let _ = receive_shutdown_tx.send(true);

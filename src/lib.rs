@@ -7,6 +7,7 @@ pub mod config;
 pub mod db;
 pub mod doc_downloads;
 pub mod followup;
+pub mod heartbeat;
 pub mod inbox;
 pub mod logging;
 pub mod mcp;
