@@ -1608,6 +1608,12 @@ fn run_tray(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
                                 });
                             }
                         }
+                        tray::TrayAction::OpenBrowser => {
+                            let url = settings_url_for_menu.get();
+                            std::thread::spawn(move || {
+                                tray::open_browser_or_report(url.as_deref());
+                            });
+                        }
                         tray::TrayAction::ToggleAutoStart => {
                             let currently_enabled = tray::autostart_is_enabled();
                             if let Some(exe) = exe_path.as_ref() {

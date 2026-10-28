@@ -89,6 +89,36 @@ cargo run -- --console telebrain.db
 
 `--console` 與 `telebrain.db` 順序可互換。
 
+### 桌面視窗與瀏覽器
+
+同一支 telebrain 同時提供桌面視窗與本機網頁，兩者共用設定、資料庫與 API，
+不需要另外啟動網頁服務。Windows 系統匣右鍵選單提供：
+
+- **開啟視窗**：開啟或還原原生應用程式視窗；左鍵點系統匣圖示也會開啟。
+- **在瀏覽器開啟**：用預設瀏覽器開啟目前服務的實際網址，首次設定模式也適用。
+
+服務正常運行、使用預設 MCP port 時，可直接在瀏覽器輸入
+`http://127.0.0.1:8765/`；設定頁為 `/settings`。變更 port 後需使用新 port。
+首次設定或設定無效時會使用臨時 port，請從系統匣開啟，或查看日誌記錄的網址。
+網頁僅供同一台電腦使用，listener 固定綁定 `127.0.0.1`。
+
+關閉桌面視窗只會隱藏視窗，關閉瀏覽器分頁也不會停止服務；要停止 telebrain，
+請使用系統匣的「結束」，前景模式則按 Ctrl+C。
+
+設定頁會標示未儲存與待套用狀態。「儲存」只寫入設定；「套用並重啟」會先儲存
+尚未儲存的編輯，再重建服務。套用後可按「重新連線查看狀態」確認結果。
+同時開啟多個介面時，更新前請先重新載入；相同來源的分頁會收到其他分頁儲存的提醒，
+不同來源或不支援 BroadcastChannel 的環境仍需自行重新整理。
+
+介面回歸測試使用隔離的模擬 API，不會連線 Telegram 或寫入實際設定：
+
+```bash
+node scripts/test-control-panel.cjs
+```
+
+需可解析的 Playwright 套件及其 Chromium；`PLAYWRIGHT_MODULE` 可指定套件路徑，
+`CHROMIUM_EXECUTABLE` 可指定 Chromium 執行檔，`UI_REVIEW_DIR` 可指定截圖目錄。
+
 要看細節日誌就加 `RUST_LOG`（`tracing-subscriber` 的 `EnvFilter` 語法）：
 
 ```bash

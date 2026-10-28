@@ -78,17 +78,19 @@ fn to_wide(s: &str) -> Vec<u16> {
 /// tray 選單／左鍵點擊後對應的動作；由呼叫端（main）決定實際行為。
 pub enum TrayAction {
     OpenSettings,
+    OpenBrowser,
     ToggleAutoStart,
     Exit,
 }
 
 struct TrayMenuIds {
     open_settings: MenuId,
+    open_browser: MenuId,
     auto_start: MenuId,
     exit: MenuId,
 }
 
-/// 建立 tray icon 與選單（開啟視窗／自動啟動勾選／結束）。左鍵點圖示
+/// 建立 tray icon 與選單（視窗／瀏覽器／自動啟動勾選／結束）。左鍵點圖示
 /// 等同「開啟視窗」；右鍵才出選單。點擊時把事件轉譯成 [`TrayAction`]
 /// 交給 `on_action`。
 /// `on_action` 在 Tauri 的主執行緒（event loop 執行緒）上被呼叫；`Exit`
@@ -104,6 +106,7 @@ pub fn build_tray(
     on_action: impl Fn(&AppHandle, TrayAction) + Send + Sync + 'static,
 ) -> tauri::Result<TrayIcon> {
     let open_settings = MenuItem::new(app, "開啟視窗", true, None::<&str>)?;
+    let open_browser = MenuItem::new(app, "在瀏覽器開啟", true, None::<&str>)?;
     let auto_start = CheckMenuItem::new(
         app,
         "登入時自動啟動",
@@ -115,6 +118,7 @@ pub fn build_tray(
 
     let menu = Menu::new(app)?;
     menu.append(&open_settings)?;
+    menu.append(&open_browser)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&auto_start)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
@@ -122,6 +126,7 @@ pub fn build_tray(
 
     let ids = TrayMenuIds {
         open_settings: open_settings.id().clone(),
+        open_browser: open_browser.id().clone(),
         auto_start: auto_start.id().clone(),
         exit: exit.id().clone(),
     };
@@ -144,6 +149,8 @@ pub fn build_tray(
             let id = event.id();
             let action = if *id == ids.open_settings {
                 Some(TrayAction::OpenSettings)
+            } else if *id == ids.open_browser {
+                Some(TrayAction::OpenBrowser)
             } else if *id == ids.auto_start {
                 Some(TrayAction::ToggleAutoStart)
             } else if *id == ids.exit {
@@ -171,9 +178,49 @@ pub fn build_tray(
 /// 已在執行中的提示對話框文案，Duplicate launch 情境用。
 pub const ALREADY_RUNNING_MESSAGE: &str = "telebrain 已在執行中。";
 
+fn open_browser_with(
+    url: Option<&str>,
+    launch: impl FnOnce(&str) -> Result<(), String>,
+) -> Result<(), String> {
+    let url = url.ok_or_else(|| "介面尚未就緒，請稍後再試。".to_string())?;
+    launch(url).map_err(|error| format!("無法開啟瀏覽器：{error}"))
+}
+
+/// 在預設瀏覽器開啟當下服務網址，失敗時顯示訊息。
+pub fn open_browser_or_report(url: Option<&str>) {
+    if let Err(message) = open_browser_with(url, |url| {
+        open::that(url).map_err(|error| error.to_string())
+    }) {
+        tracing::error!(%message, "開啟瀏覽器失敗");
+        show_message_box("telebrain", &message, true);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser入口使用目前網址且未就緒時不啟動() {
+        let mut opened = String::new();
+        open_browser_with(Some("http://127.0.0.1:49152/?view=settings"), |url| {
+            opened = url.to_string();
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(opened, "http://127.0.0.1:49152/?view=settings");
+        let error = open_browser_with(None, |_| panic!("網址未就緒不可啟動瀏覽器")).unwrap_err();
+        assert!(error.contains("尚未就緒"));
+    }
+
+    #[test]
+    fn browser入口回報啟動失敗() {
+        let error = open_browser_with(Some("http://127.0.0.1:8765/?view=status"), |_| {
+            Err("找不到瀏覽器".to_string())
+        })
+        .unwrap_err();
+        assert!(error.contains("找不到瀏覽器"));
+    }
 
     #[test]
     fn 有positional路徑時優先採用() {

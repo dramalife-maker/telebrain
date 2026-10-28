@@ -5,47 +5,52 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>telebrain</title>
 <style>
-  :root { color-scheme: dark; }
+  :root {
+    color-scheme: dark;
+    --bg: #16181d; --surface: #12141a; --input: #0f1115; --nav: #0e1016;
+    --text: #d7dae0; --muted: #a3aabd; --subtle: #939bae; --border: #343b49;
+    --accent: #8ab4f8; --primary: #2b6cb0; --danger: #e06c75; --success: #a9d9b6;
+  }
   * { box-sizing: border-box; }
   body {
     font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
-    background: #16181d; color: #d7dae0; margin: 0; min-height: 100vh;
+    background: var(--bg); color: var(--text); margin: 0; min-height: 100vh;
   }
   .shell { display: flex; height: 100vh; min-height: 100vh; overflow: hidden; }
   nav.tools {
-    flex: 0 0 88px; background: #0e1016; border-right: 1px solid #2c313c;
-    padding: 16px 0; display: flex; flex-direction: column; gap: 4px;
+    flex: 0 0 176px; background: var(--nav); border-right: 1px solid var(--border);
+    padding: 28px 12px 16px; display: flex; flex-direction: column; gap: 6px;
   }
   nav.tools button {
-    background: transparent; border: none; border-radius: 0; color: #9aa1b2;
-    text-align: center; padding: 12px 8px; font-size: 13px; cursor: pointer;
+    background: transparent; border: none; border-radius: 6px; color: var(--muted);
+    text-align: left; padding: 12px 16px; font-size: 14px; cursor: pointer;
   }
-  nav.tools button.active { background: #1e2430; color: #8ab4f8; }
-  nav.tools button:hover { filter: none; color: #d7dae0; }
+  nav.tools button.active { background: #1e2430; color: var(--accent); }
+  nav.tools button:hover { filter: none; color: var(--text); }
   .workspace { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
   .workspace > [data-tool-panel][hidden] { display: none; }
   #view-status, #view-logs, #view-memory, #view-project, #view-session, #view-schedule, #view-template { flex: 1; padding: 24px 28px; overflow: auto; min-width: 0; min-height: 0; }
-  #view-settings { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+  #view-settings { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
   #view-settings[hidden] { display: none; }
-  #memory-notice { color: #9aa1b2; font-size: 13px; }
+  #memory-notice { color: var(--muted); font-size: 13px; }
   #memory-notice[hidden] { display: none; }
   #memory-form { margin: 0 0 20px; }
   #memory-form textarea {
-    width: 100%; min-height: 72px; background: #0f1115; border: 1px solid #2c313c;
-    border-radius: 6px; color: #d7dae0; padding: 8px 10px; font-size: 13px;
+    width: 100%; min-height: 72px; background: var(--input); border: 1px solid var(--border);
+    border-radius: 6px; color: var(--text); padding: 8px 10px; font-size: 13px;
     font-family: Consolas, monospace; resize: vertical;
   }
   #memory-form .scope-row { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 8px 0; font-size: 13px; }
   #memory-form .scope-row input[type=text] {
-    width: 140px; background: #0f1115; border: 1px solid #2c313c; border-radius: 6px;
-    color: #d7dae0; padding: 6px 10px; font-size: 13px; font-family: Consolas, monospace;
+    width: 140px; background: var(--input); border: 1px solid var(--border); border-radius: 6px;
+    color: var(--text); padding: 6px 10px; font-size: 13px; font-family: Consolas, monospace;
   }
   .memory-row textarea {
-    width: 100%; min-height: 56px; background: #0f1115; border: 1px solid #2c313c;
-    border-radius: 6px; color: #d7dae0; padding: 8px 10px; font-size: 13px;
+    width: 100%; min-height: 56px; background: var(--input); border: 1px solid var(--border);
+    border-radius: 6px; color: var(--text); padding: 8px 10px; font-size: 13px;
     font-family: Consolas, monospace; resize: vertical; margin: 8px 0;
   }
-  .memory-meta { font-size: 12px; color: #7a8194; }
+  .memory-meta { font-size: 12px; color: var(--subtle); }
   .memory-row .item-head,
   .memory-form-head,
   .project-form-head,
@@ -63,75 +68,76 @@
   .project-form-head .item-actions,
   .project-detail-head .item-actions { display: flex; gap: 8px; }
   #log-text {
-    background: #0f1115; border: 1px solid #2c313c; border-radius: 8px;
+    background: var(--input); border: 1px solid var(--border); border-radius: 8px;
     padding: 12px; font-size: 12px; white-space: pre-wrap; word-break: break-all;
     max-height: calc(100vh - 120px); overflow: auto; margin: 0;
   }
   .status-mode { font-size: 18px; margin: 0; }
-  .status-reason { color: #9aa1b2; font-size: 13px; white-space: pre-wrap; }
+  .status-reason { color: var(--muted); font-size: 13px; white-space: pre-wrap; }
   .status-dl { margin: 0; }
   .status-dl > div {
     display: grid; grid-template-columns: 72px 1fr; gap: 4px 16px;
     margin: 0 0 12px; align-items: baseline;
   }
-  .status-dl dt { margin: 0; font-size: 13px; color: #9aa1b2; font-weight: 400; }
+  .status-dl dt { margin: 0; font-size: 13px; color: var(--muted); font-weight: 400; }
   .status-dl dd { margin: 0; }
   .status-dl #status-reason-row[hidden] { display: none; }
   nav.side {
-    flex: 0 0 160px; background: #12141a; border-right: 1px solid #2c313c;
-    padding: 20px 0; display: flex; flex-direction: column; gap: 4px;
+    flex: 0 0 auto; display: flex; gap: 6px; padding: 14px 32px;
+    background: var(--surface); border-bottom: 1px solid var(--border);
+    overflow-x: auto;
   }
   nav.side button {
-    background: transparent; border: none; border-radius: 0; color: #9aa1b2;
-    text-align: left; padding: 10px 20px; font-size: 14px; cursor: pointer;
+    background: transparent; color: var(--muted); padding: 9px 16px;
+    flex: 0 0 auto; font-size: 14px;
   }
-  nav.side button.active { background: #1e2430; color: #8ab4f8; }
-  nav.side button:hover { filter: none; color: #d7dae0; }
+  nav.side button.active { background: #263246; color: var(--accent); }
+  nav.side button:hover { color: var(--text); filter: none; }
   .main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .main-header {
     flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between;
-    gap: 12px; padding: 16px 28px; border-bottom: 1px solid #2c313c; background: #12141a;
+    gap: 12px; padding: 16px 28px; border-bottom: 1px solid var(--border); background: var(--surface);
   }
   .main-header h1 { margin: 0; }
   .main-body { flex: 1; padding: 24px 28px; overflow: auto; min-height: 0; }
   h1 { font-size: 20px; margin: 0 0 16px; }
   section[data-section-panel][hidden] { display: none; }
-  h2 { font-size: 15px; color: #8ab4f8; font-weight: 600; margin: 0 0 12px; }
+  h2 { font-size: 15px; color: var(--accent); font-weight: 600; margin: 0 0 12px; }
   .section-head {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 12px;
   }
   .section-head h2 { margin: 0; }
   .row { display: flex; align-items: baseline; gap: 12px; margin: 8px 0; }
-  .row > label { flex: 0 0 180px; font-size: 13px; color: #9aa1b2; }
-  .row input[type=text], .row input[type=number], .row select, .row textarea {
-    flex: 1; background: #0f1115; border: 1px solid #2c313c; border-radius: 6px;
-    color: #d7dae0; padding: 6px 10px; font-size: 13px; font-family: Consolas, monospace; min-width: 0;
+  .row > label { flex: 0 0 168px; font-size: 13px; color: var(--muted); }
+  .row input:not([type=checkbox]), .row select, .row textarea {
+    flex: 1; background: var(--input); border: 1px solid var(--border); border-radius: 6px;
+    color: var(--text); padding: 10px 12px; font-size: 14px; font-family: inherit; min-width: 0;
   }
   .briefing-editor {
     flex: 1; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; min-width: 0;
   }
   .briefing-editor textarea { width: 100%; flex: none; }
-  .row input:focus, .row select:focus, .row textarea:focus { outline: none; border-color: #8ab4f8; }
-  .row input.invalid, .row select.invalid { border-color: #e06c75; }
-  .hint { font-size: 12px; color: #7a8194; margin: 0 0 8px 192px; }
-  .field-error { font-size: 12px; color: #e06c75; margin: 0 0 8px 192px; }
-  .token-note { font-size: 12px; color: #7a8194; white-space: nowrap; }
-  button { background: #2b6cb0; border: none; border-radius: 6px; color: #fff; padding: 8px 18px; font-size: 14px; cursor: pointer; }
-  button.secondary { background: #2c313c; }
+  .row input:focus, .row select:focus, .row textarea:focus { outline: none; border-color: var(--accent); }
+  .row input.invalid, .row select.invalid { border-color: var(--danger); }
+  .hint { font-size: 12px; color: var(--subtle); margin: 0 0 12px 180px; }
+  .field-error { font-size: 12px; color: var(--danger); margin: 0 0 12px 180px; }
+  .token-note { font-size: 12px; color: var(--subtle); white-space: nowrap; }
+  button { background: var(--primary); border: none; border-radius: 6px; color: #fff; padding: 8px 18px; font-size: 14px; cursor: pointer; }
+  button.secondary { background: var(--border); }
   button:hover { filter: brightness(1.15); }
   button.small { padding: 4px 10px; font-size: 12px; }
   .actions { display: flex; gap: 12px; flex: 0 0 auto; }
   #banner { display: none; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; white-space: pre-wrap; }
-  #banner.error { display: block; background: #3a2226; border: 1px solid #e06c75; color: #f0b5bc; }
-  #banner.info { display: block; background: #1d2b1f; border: 1px solid #61af7a; color: #a9d9b6; }
+  #banner.error { display: block; background: #3a2226; border: 1px solid var(--danger); color: #f0b5bc; }
+  #banner.info { display: block; background: #1d2b1f; border: 1px solid #61af7a; color: var(--success); }
   .check-result { font-size: 12px; margin-left: 8px; }
   .item-row {
-    border: 1px solid #2c313c; border-radius: 8px; padding: 12px 14px; margin: 0 0 12px; background: #12141a;
+    border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin: 0 0 12px; background: var(--surface);
   }
   .item-row .item-head { display: flex; justify-content: flex-end; margin-bottom: 4px; }
   .list-actions { margin: 8px 0 16px; }
   .project-item {
-    border: 1px solid #2c313c; border-radius: 8px; margin: 0 0 8px; background: #12141a; overflow: hidden;
+    border: 1px solid var(--border); border-radius: 8px; margin: 0 0 8px; background: var(--surface); overflow: hidden;
   }
   .project-summary {
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -139,75 +145,75 @@
   }
   .project-summary-main { display: flex; align-items: baseline; gap: 12px; min-width: 0; flex: 1 1 auto; }
   .project-name {
-    font-size: 14px; color: #d7dae0; white-space: nowrap;
+    font-size: 14px; color: var(--text); white-space: nowrap;
     overflow: hidden; text-overflow: ellipsis; max-width: 40%;
   }
   .project-path {
-    font-size: 12px; color: #7a8194; font-family: Consolas, monospace;
+    font-size: 12px; color: var(--subtle); font-family: Consolas, monospace;
     overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;
   }
   .project-summary-side { display: flex; align-items: center; gap: 10px; flex: 0 0 auto; flex-wrap: wrap; }
   .badge {
-    font-size: 11px; color: #9aa1b2; border: 1px solid #2c313c; border-radius: 10px; padding: 2px 8px;
+    font-size: 11px; color: var(--muted); border: 1px solid var(--border); border-radius: 10px; padding: 2px 8px;
   }
-  .badge-off { color: #e06c75; border-color: #e06c75; }
-  .project-detail { border-top: 1px solid #2c313c; border-radius: 0; margin: 0; }
+  .badge-off { color: var(--danger); border-color: var(--danger); }
+  .project-detail { border-top: 1px solid var(--border); border-radius: 0; margin: 0; }
   #session-table { width: 100%; border-collapse: collapse; font-size: 13px; }
   #session-table th, #session-table td {
-    text-align: left; padding: 8px 10px; border-bottom: 1px solid #2c313c; vertical-align: top;
+    text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top;
   }
   #model-catalog { margin-bottom: 20px; }
   .model-catalog-grid {
     display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; margin-bottom: 16px;
   }
   .model-catalog-card {
-    border: 1px solid #2c313c; border-radius: 8px; padding: 12px 14px; background: #12141a;
+    border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; background: var(--surface);
   }
-  .model-catalog-card h3 { font-size: 14px; margin: 0 0 8px; color: #d7dae0; }
-  .model-catalog-empty { font-size: 12px; color: #7a8194; margin: 8px 0; }
-  .model-catalog-error { font-size: 12px; color: #e06c75; margin: 8px 0; white-space: pre-wrap; }
+  .model-catalog-card h3 { font-size: 14px; margin: 0 0 8px; color: var(--text); }
+  .model-catalog-empty { font-size: 12px; color: var(--subtle); margin: 8px 0; }
+  .model-catalog-error { font-size: 12px; color: var(--danger); margin: 8px 0; white-space: pre-wrap; }
   .model-catalog-table { width: 100%; border-collapse: collapse; font-size: 12px; }
   .model-catalog-table th, .model-catalog-table td {
-    text-align: left; padding: 4px 6px; border-bottom: 1px solid #2c313c; vertical-align: middle;
+    text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--border); vertical-align: middle;
   }
   .model-row-disabled { opacity: 0.55; }
   .model-row-disabled td:first-child { text-decoration: line-through; }
   .source-badge {
-    font-size: 10px; border: 1px solid #2c313c; border-radius: 8px; padding: 1px 6px; color: #9aa1b2;
+    font-size: 10px; border: 1px solid var(--border); border-radius: 8px; padding: 1px 6px; color: var(--muted);
   }
-  #session-table th { color: #9aa1b2; font-weight: 400; font-size: 12px; }
-  #session-table td.session-summary { color: #9aa1b2; max-width: 320px; overflow-wrap: anywhere; }
-  #session-notice { color: #9aa1b2; font-size: 13px; }
+  #session-table th { color: var(--muted); font-weight: 400; font-size: 12px; }
+  #session-table td.session-summary { color: var(--muted); max-width: 320px; overflow-wrap: anywhere; }
+  #session-notice { color: var(--muted); font-size: 13px; }
   #session-notice[hidden] { display: none; }
   #view-schedule { min-width: 0; }
   #schedule-table { width: 100%; border-collapse: collapse; font-size: 13px; }
   #schedule-table th, #schedule-table td {
-    text-align: left; padding: 8px 10px; border-bottom: 1px solid #2c313c; vertical-align: top;
+    text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); vertical-align: top;
     overflow-wrap: anywhere;
   }
-  #schedule-table th { color: #9aa1b2; font-weight: 400; font-size: 12px; }
-  #schedule-notice { color: #9aa1b2; font-size: 13px; }
+  #schedule-table th { color: var(--muted); font-weight: 400; font-size: 12px; }
+  #schedule-notice { color: var(--muted); font-size: 13px; }
   #schedule-notice[hidden] { display: none; }
   #view-template { min-width: 0; }
-  #template-notice { color: #9aa1b2; font-size: 13px; }
+  #template-notice { color: var(--muted); font-size: 13px; }
   #template-notice[hidden] { display: none; }
-  #template-empty { color: #9aa1b2; font-size: 14px; margin: 24px 0; }
+  #template-empty { color: var(--muted); font-size: 14px; margin: 24px 0; }
   #template-empty[hidden] { display: none; }
   #template-list { display: flex; flex-direction: column; gap: 12px; }
   .template-card {
-    background: #1c1f27; border: 1px solid #2c313c; border-radius: 8px; padding: 16px 18px;
+    background: #1c1f27; border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px;
   }
   .template-card h2 { margin: 0 0 6px; font-size: 15px; }
-  .template-card .template-desc { margin: 0 0 8px; font-size: 13px; color: #9aa1b2; }
-  .template-card .template-summary { margin: 0 0 10px; font-size: 13px; color: #8ab4f8; }
+  .template-card .template-desc { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
+  .template-card .template-summary { margin: 0 0 10px; font-size: 13px; color: var(--accent); }
   .template-card .template-prompt-wrap { margin: 0 0 12px; }
   .template-card .template-prompt-wrap summary {
-    cursor: pointer; font-size: 13px; color: #9aa1b2; user-select: none;
+    cursor: pointer; font-size: 13px; color: var(--muted); user-select: none;
   }
   .template-card .template-prompt {
-    margin: 8px 0 0; padding: 10px; background: #0f1115; border: 1px solid #2c313c;
+    margin: 8px 0 0; padding: 10px; background: var(--input); border: 1px solid var(--border);
     border-radius: 6px; font-size: 12px; font-family: Consolas, monospace;
-    white-space: pre-wrap; overflow-wrap: anywhere; color: #d7dae0;
+    white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text);
   }
   .template-card .template-actions { display: flex; gap: 8px; align-items: center; }
   #schedule-drawer-overlay {
@@ -216,7 +222,7 @@
   #schedule-drawer-overlay[hidden] { display: none; }
   #schedule-drawer {
     position: fixed; top: 0; right: 0; bottom: 0; width: 60vw; z-index: 101;
-    background: #1c1f27; border-left: 1px solid #2c313c; padding: 20px 24px;
+    background: #1c1f27; border-left: 1px solid var(--border); padding: 20px 24px;
     display: flex; flex-direction: column; overflow: hidden;
   }
   #schedule-drawer[hidden] { display: none; }
@@ -229,25 +235,102 @@
   #schedule-drawer-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
   #schedule-drawer dl.schedule-drawer-meta {
     display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px;
-    font-size: 13px; color: #9aa1b2; margin: 0 0 16px;
+    font-size: 13px; color: var(--muted); margin: 0 0 16px;
   }
-  #schedule-drawer dl.schedule-drawer-meta dt { color: #7a8194; }
+  #schedule-drawer dl.schedule-drawer-meta dt { color: var(--subtle); }
   #schedule-drawer-prompt { flex: 1; min-height: 320px; resize: vertical; }
   #schedule-drawer-error { flex: 0 0 auto; margin: 0 0 12px; }
   #view-settings.simple-setup nav.side { display: none; }
   #view-settings.simple-setup [data-advanced] { display: none; }
   #simple-setup { margin-bottom: 16px; }
   #simple-setup[hidden] { display: none; }
+
+  html { scrollbar-color: var(--border) var(--surface); }
+  ::selection { background: #314b6d; color: #fff; }
+  input, textarea { caret-color: var(--accent); }
+  button, input, select, textarea { font-family: inherit; }
+  button { min-height: 40px; transition: background-color 120ms ease-out; }
+  button:disabled { opacity: .55; cursor: wait; filter: none; }
+  button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 3px;
+  }
+  a { color: var(--accent); text-underline-offset: 3px; }
+  .app-brand { color: var(--text); font-size: 22px; font-weight: 650; padding: 0 16px 28px; }
+  .app-brand span { display: block; color: var(--subtle); font-size: 11px; font-weight: 400; margin-top: 8px; }
+  nav.tools [data-tool=settings] { margin-top: auto; }
+  nav.tools button.active { background: #263246; }
+  .main-header { padding: 24px 32px 20px; gap: 16px; }
+  .main-header h1 { font-size: 24px; font-weight: 600; }
+  .main-body { padding: 28px 32px 48px; }
+  #form { max-width: 960px; }
+  .settings-notice { font-size: 13px; color: var(--muted); line-height: 1.8; margin: 0 0 20px; }
+  .settings-notice button { margin-left: 12px; }
+  #settings-state { font-size: 13px; margin: 6px 0 0; color: var(--muted); }
+  #settings-state[data-state=dirty] { color: #f0c78d; }
+  .page-description, .group-description { color: var(--muted); font-size: 14px; line-height: 1.7; margin: 0 0 24px; }
+  .settings-group + .settings-group { margin-top: 32px; padding-top: 28px; border-top: 1px solid var(--border); }
+  .settings-group h2 { font-size: 17px; margin-bottom: 16px; }
+  .group-description { margin-top: -6px; margin-bottom: 20px; }
+  .row { margin: 12px 0; align-items: center; }
+  .row > label { line-height: 1.6; }
+  .row[hidden] { display: none; }
+  .row textarea { min-height: 96px; line-height: 1.6; }
+  .row input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+  .hint { line-height: 1.65; }
+  button.small { min-height: 32px; }
+  .empty-state { color: var(--muted); font-size: 14px; padding: 24px 0; line-height: 1.8; }
+  .table-scroll { max-width: 100%; overflow: auto; }
+  table { font-variant-numeric: tabular-nums; }
+  .status-links { display: flex; gap: 12px; margin-top: 28px; }
+  .status-dl { max-width: 680px; padding: 24px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+  .status-dl > div { margin-bottom: 16px; }
+  #schedule-drawer { width: min(720px, 100vw); }
+  @media (max-width: 900px) {
+    nav.tools { flex-basis: 140px; padding-inline: 8px; }
+    .app-brand { font-size: 19px; padding-inline: 12px; }
+    nav.tools button { padding-inline: 12px; }
+    .main-header, .main-body { padding-inline: 24px; }
+    nav.side { padding-inline: 24px; }
+    .row > label { flex-basis: 140px; }
+    .hint, .field-error { margin-left: 152px; }
+  }
+  @media (max-width: 640px) {
+    .shell { flex-direction: column; height: 100dvh; min-height: 0; }
+    nav.tools { flex: 0 0 auto; flex-direction: row; overflow-x: auto; padding: 8px 12px; gap: 4px; border-right: 0; border-bottom: 1px solid var(--border); }
+    nav.tools button { flex: 0 0 auto; white-space: nowrap; min-height: 44px; }
+    nav.tools [data-tool=settings] { margin-top: 0; }
+    .app-brand { display: none; }
+    .workspace { flex: 1; }
+    .main-header { flex-wrap: wrap; padding: 20px; }
+    .settings-heading { flex: 1 0 100%; }
+    .main-header .actions { width: 100%; }
+    .main-header .actions button { flex: 1; min-height: 44px; }
+    nav.side { padding: 8px 16px; }
+    nav.side button { min-height: 44px; }
+    .main-body, #view-status, #view-logs, #view-memory, #view-project, #view-session, #view-schedule, #view-template { padding: 24px 20px; }
+    .row { flex-direction: column; align-items: stretch; gap: 6px; margin: 16px 0; }
+    .row > label { flex: 0 0 auto; }
+    .row input:not([type=checkbox]), .row select, .row textarea { flex: 0 0 auto; width: 100%; min-height: 44px; }
+    .hint, .field-error { margin-left: 0; }
+    .model-catalog-grid { grid-template-columns: minmax(0, 1fr); }
+    button.small { min-height: 40px; }
+    #schedule-drawer { padding: 20px; }
+    #schedule-drawer-prompt { min-height: 180px; }
+    #schedule-drawer-header { flex-wrap: wrap; }
+    .section-head { flex-wrap: wrap; }
+  }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } }
 </style>
 </head>
 <body>
 <div class="shell">
   <nav class="tools" aria-label="工具">
+    <div class="app-brand">telebrain<span>個人 Agent 控制台</span></div>
     <button type="button" data-tool="status">狀態</button>
     <button type="button" data-tool="logs">日誌</button>
     <button type="button" data-tool="memory">記憶</button>
     <button type="button" data-tool="project">專案</button>
-    <button type="button" data-tool="session">Session</button>
+    <button type="button" data-tool="session">對話紀錄</button>
     <button type="button" data-tool="schedule">排程</button>
     <button type="button" data-tool="template">範本</button>
     <button type="button" data-tool="settings">設定</button>
@@ -255,6 +338,7 @@
   <div class="workspace">
     <section id="view-status" data-tool-panel="status" hidden>
       <h1>狀態</h1>
+      <p class="page-description">查看 telebrain 的運行狀態，需要調整時前往設定。</p>
       <dl class="status-dl">
         <div>
           <dt>狀態</dt>
@@ -273,6 +357,7 @@
           <dd id="status-reason" class="status-reason"></dd>
         </div>
       </dl>
+      <div class="status-links"><button type="button" class="secondary" data-go="settings">調整設定</button><button type="button" class="secondary" data-go="logs">查看日誌</button></div>
     </section>
     <section id="view-logs" data-tool-panel="logs" hidden>
       <h1>日誌</h1>
@@ -281,6 +366,7 @@
     </section>
     <section id="view-memory" data-tool-panel="memory" hidden>
       <h1>記憶</h1>
+      <p class="page-description">管理全域或指定聊天的長期記憶。</p>
       <p id="memory-notice" hidden></p>
       <div id="memory-editor">
         <div id="memory-form" class="item-row">
@@ -290,7 +376,7 @@
               <button type="button" id="memory-add" class="small">新增</button>
             </span>
           </div>
-          <textarea id="memory-new-content" placeholder="記憶內容"></textarea>
+          <textarea id="memory-new-content" aria-label="新增記憶內容" placeholder="記憶內容"></textarea>
           <div class="scope-row">
             <label><input type="checkbox" id="memory-new-global" checked> 全域</label>
             <label>chat_id <input type="text" id="memory-new-chat" disabled></label>
@@ -298,11 +384,12 @@
           </div>
           <p id="memory-form-error" class="field-error" style="margin-left:0" hidden></p>
         </div>
-        <div id="memory-list"></div>
+        <p id="memory-list-empty" class="empty-state" hidden>尚無記憶。新增一則需要長期保留的資訊。</p><div id="memory-list"></div>
       </div>
     </section>
     <section id="view-project" data-tool-panel="project" hidden>
       <h1>專案</h1>
+      <p class="page-description">管理 Agent 可以使用的工作目錄與專案指示。</p>
       <p id="project-notice" hidden></p>
       <div id="project-editor">
         <div id="project-form" class="item-row">
@@ -323,13 +410,14 @@
           </div>
           <p id="project-form-error" class="field-error" style="margin-left:0" hidden></p>
         </div>
-        <div id="project-list"></div>
+        <p id="project-list-empty" class="empty-state" hidden>還沒有專案。填寫上方名稱與路徑，新增第一個工作目錄。</p><div id="project-list"></div>
       </div>
     </section>
     <section id="view-session" data-tool-panel="session" hidden>
-      <h1>Session</h1>
+      <h1>對話紀錄</h1>
+      <p class="page-description">查看各聊天與話題的對話摘要。</p>
       <p id="session-notice" hidden></p>
-      <table id="session-table">
+      <p id="session-empty" class="empty-state" hidden>尚無對話紀錄。從 Telegram 開始對話後，摘要會出現在這裡。</p><div class="table-scroll" role="region" aria-label="session 清單" tabindex="0"><table id="session-table">
         <thead>
           <tr>
             <th>Chat</th>
@@ -341,10 +429,11 @@
           </tr>
         </thead>
         <tbody id="session-list"></tbody>
-      </table>
+      </table></div>
     </section>
     <section id="view-schedule" data-tool-panel="schedule" hidden>
       <h1>排程</h1>
+      <p class="page-description">查看及調整提醒與 Agent 任務；新增排程可從範本開始。</p>
       <p id="schedule-notice" hidden></p>
       <div class="row" style="margin: 0 0 12px">
         <label for="schedule-status-filter">狀態</label>
@@ -354,7 +443,7 @@
           <option value="all">全部</option>
         </select>
       </div>
-      <table id="schedule-table">
+      <p id="schedule-empty" class="empty-state" hidden>目前沒有符合條件的排程。可以到範本建立第一個排程。</p><div class="table-scroll" role="region" aria-label="schedule 清單" tabindex="0"><table id="schedule-table">
         <thead>
           <tr>
             <th>ID</th>
@@ -368,18 +457,19 @@
           </tr>
         </thead>
         <tbody id="schedule-list"></tbody>
-      </table>
+      </table></div>
     </section>
     <section id="view-template" data-tool-panel="template" hidden>
       <h1>範本</h1>
+      <p class="page-description">選擇範本建立排程，再調整內容與執行時間。</p>
       <p id="template-notice" hidden></p>
       <p id="template-empty" hidden>目前沒有可用的範本</p>
       <div id="template-list"></div>
     </section>
     <div id="schedule-drawer-overlay" hidden></div>
-    <div id="schedule-drawer" hidden>
+    <div id="schedule-drawer" role="dialog" aria-modal="true" aria-labelledby="schedule-drawer-heading" hidden>
       <div id="schedule-drawer-header">
-        <h2>排程詳情</h2>
+        <h2 id="schedule-drawer-heading">排程詳情</h2>
         <div id="schedule-drawer-actions">
           <button type="button" id="schedule-drawer-save" class="small">儲存</button>
           <button type="button" id="schedule-drawer-close" class="secondary small">關閉</button>
@@ -419,24 +509,26 @@
       </div>
     </div>
     <div id="view-settings" data-tool-panel="settings" hidden>
-  <nav class="side" aria-label="設定分類">
-    <button type="button" data-section="chat" class="active">聊天</button>
-    <button type="button" data-section="inbox">Inbox</button>
-    <button type="button" data-section="brain">大腦</button>
-    <button type="button" data-section="agents">Agent</button>
-    <button type="button" data-section="models">模型</button>
-    <button type="button" data-section="system">系統</button>
-  </nav>
   <div class="main">
     <div class="main-header">
-      <h1>telebrain 設定</h1>
+      <div class="settings-heading"><h1>設定</h1><p id="settings-state" role="status" aria-live="polite">載入設定中…</p></div>
       <div class="actions">
         <button id="save">儲存</button>
         <button id="apply" class="secondary">套用並重啟</button>
       </div>
     </div>
+  <nav class="side" aria-label="設定分類">
+    <button type="button" data-section="chat" class="active">聊天</button>
+    <button type="button" data-section="inbox">收件匣</button>
+    <button type="button" data-section="brain">大腦</button>
+    <button type="button" data-section="agents">Agent</button>
+    <button type="button" data-section="models">模型</button>
+    <button type="button" data-section="system">系統</button>
+  </nav>
     <div class="main-body">
-      <div id="banner"></div>
+      <div id="settings-conflict" class="settings-notice" role="status" hidden>其他分頁已更新設定，本頁內容仍保留。<button type="button" id="reload-settings" class="secondary small">重新載入設定</button></div>
+      <div id="banner" role="status" aria-live="polite"></div>
+      <p id="reconnect-notice" class="settings-notice" hidden><a id="reconnect-link">重新連線查看狀態</a>，確認服務是否已恢復。</p>
       <div id="simple-setup" hidden>
         <p class="hint" style="margin-left:0">先填這三項即可開始。之後可在設定裡加其他聊天。</p>
         <button type="button" id="advanced-settings" class="secondary small">進階設定</button>
@@ -469,7 +561,7 @@
           <div id="allowed-rows" data-advanced></div>
         </section>
         <section data-section-panel="inbox" hidden>
-          <h2>User client</h2>
+          <div class="settings-group"><h2>Telegram 帳號連線</h2><p class="group-description">連線個人帳號，讓 telebrain 接收收件匣訊息。</p>
           <p id="user-client-status" class="hint" style="margin-left:0">狀態：載入中…</p>
           <p class="hint" style="margin-left:0">登入成功後請按「套用並重啟」，收訊才會開始。</p>
           <div class="row">
@@ -488,35 +580,35 @@
             <label></label>
             <button type="button" id="uc-start" class="secondary small">開始登入</button>
           </div>
-          <div class="row">
+          <div class="row" id="uc-code-step" hidden>
             <label for="f-uc.code">驗證碼</label>
             <input id="f-uc.code" type="text" autocomplete="off">
             <button type="button" id="uc-code" class="secondary small">送出驗證碼</button>
           </div>
-          <div class="row">
+          <div class="row" id="uc-password-step" hidden>
             <label for="f-uc.password">2FA 密碼</label>
             <input id="f-uc.password" type="password" autocomplete="off">
             <button type="button" id="uc-password" class="secondary small">送出密碼</button>
           </div>
-          <h2>Inbox digest</h2>
+          </div><div class="settings-group"><h2>摘要與資料保留</h2>
           <div class="row">
-            <label for="f-inbox.digest_times">Digest 時刻</label>
+            <label for="f-inbox.digest_times">摘要時間</label>
             <input id="f-inbox.digest_times" type="text" placeholder="12:30, 20:00">
           </div>
           <p class="hint">以逗號分隔的 HH:MM；時區同系統 scheduler.timezone。</p>
           <div class="row">
-            <label for="f-inbox.raw_retention_days">Raw 保留天數</label>
+            <label for="f-inbox.raw_retention_days">原始訊息保留天數</label>
             <input id="f-inbox.raw_retention_days" type="number" min="0">
           </div>
           <div class="row">
-            <label for="f-inbox.summary_retention_days">Summary 保留天數</label>
+            <label for="f-inbox.summary_retention_days">摘要保留天數</label>
             <input id="f-inbox.summary_retention_days" type="number" min="0">
           </div>
           <div class="row">
-            <label for="f-inbox.processed_retention_days">已處理提早清天天數</label>
+            <label for="f-inbox.processed_retention_days">已處理訊息保留天數</label>
             <input id="f-inbox.processed_retention_days" type="number" min="0">
           </div>
-          <h2>待辦目的地</h2>
+          </div><div class="settings-group"><h2>待辦目的地</h2>
           <p class="hint" style="margin-left:0">確認清單按「加入」時寫入此目的地。mcp_agent 僅支援 HTTP + Bearer。</p>
           <div class="row">
             <label for="f-inbox.todo_destination">類型</label>
@@ -543,8 +635,8 @@
               <textarea id="f-inbox.todo_instruction" rows="3"></textarea>
             </div>
           </div>
-          <div class="section-head">
-            <h2>DM 白名單</h2>
+          </div><div class="settings-group"><div class="section-head">
+            <h2>私訊白名單</h2>
             <button type="button" id="add-dm-whitelist" class="secondary small">新增一列</button>
           </div>
           <div id="dm-whitelist-rows"></div>
@@ -557,8 +649,8 @@
             <h2>從最近對話挑選</h2>
             <button type="button" id="inbox-refresh-dialogs" class="secondary small" disabled>重新整理</button>
           </div>
-          <p id="inbox-dialogs-hint" class="hint" style="margin-left:0">需先連線 user client。已連線時顯示最近 10 筆，並略過已在白名單者。</p>
-          <div id="inbox-recent-dialogs"></div>
+          <p id="inbox-dialogs-hint" class="hint" style="margin-left:0">需先連線 Telegram 個人帳號。已連線時顯示最近 10 筆，並略過已在白名單者。</p>
+          <div id="inbox-recent-dialogs"></div></div>
         </section>
         <section data-section-panel="brain" data-advanced hidden>
           <h2>大腦</h2>
@@ -687,6 +779,66 @@ let simpleMode = false;
 let statusTimer = null;
 let logsTimer = null;
 const POLL_MS = 3000;
+let savedBaseline = null;
+let savedConfig = null;
+let pendingApply = false;
+let settingsBusy = '';
+let settingsSection = 'chat';
+const settingsChannel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('telebrain-settings') : null;
+
+function configSnapshot(config) {
+  const copy = JSON.parse(JSON.stringify(config));
+  if (copy.inbox) delete copy.inbox.user_client_configured;
+  return JSON.stringify(copy);
+}
+function settingsDirty() {
+  return savedBaseline !== null && configSnapshot(collect()) !== savedBaseline;
+}
+function updateSettingsState() {
+  const dirty = settingsDirty();
+  const state = el('settings-state');
+  state.dataset.state = dirty ? 'dirty' : pendingApply ? 'pending' : 'saved';
+  const message = settingsBusy || (savedBaseline === null ? '尚未載入設定' : dirty ? '有未儲存的變更' : pendingApply ? '已儲存 · 待套用' : '沒有未儲存的變更');
+  if (state.textContent !== message) state.textContent = message;
+  el('save').disabled = !!settingsBusy || savedBaseline === null;
+  el('apply').disabled = !!settingsBusy || savedBaseline === null;
+  el('save').textContent = settingsBusy === '儲存中…' ? '儲存中…' : '儲存';
+  el('apply').textContent = settingsBusy === '套用中…' ? '套用中…' : '套用並重啟';
+}
+form.addEventListener('input', updateSettingsState);
+form.addEventListener('change', updateSettingsState);
+window.addEventListener('beforeunload', event => {
+  if (settingsDirty()) { event.preventDefault(); event.returnValue = ''; }
+});
+if (settingsChannel) settingsChannel.onmessage = () => { el('settings-conflict').hidden = false; };
+el('reload-settings').onclick = () => {
+  if (settingsBusy || (settingsDirty() && !confirm('有未儲存的變更，確定重新載入？'))) return;
+  load().catch(showLoadFailure);
+};
+
+let controlSequence = 0;
+function labelControls(root) {
+  for (const row of root.querySelectorAll('.row')) {
+    const label = row.querySelector('label');
+    const control = row.querySelector('input, select, textarea');
+    if (!label || !label.textContent.trim() || !control || label.contains(control)) continue;
+    if (!control.id) control.id = 'control-' + (++controlSequence);
+    label.htmlFor = control.id;
+  }
+}
+labelControls(document);
+new MutationObserver(records => {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (node.nodeType === 1) labelControls(node.parentElement || node);
+    }
+  }
+}).observe(document.body, { childList: true, subtree: true });
+new MutationObserver(() => { if (savedBaseline !== null) updateSettingsState(); }).observe(form, { childList: true, subtree: true });
+for (const button of document.querySelectorAll('[data-go]')) {
+  button.addEventListener('click', () => showTool(button.dataset.go));
+}
+
 
 function currentView() {
   const params = new URLSearchParams(location.search);
@@ -739,32 +891,41 @@ async function refreshLogs() {
   if (nearBottom) pre.scrollTop = pre.scrollHeight;
 }
 
+function toolLoadFailure(name) {
+  const notice = el(name === 'status' ? 'status-mode' : name === 'logs' ? 'log-notice' : name + '-notice');
+  if (notice) { notice.hidden = false; notice.textContent = '無法載入，請確認服務仍在運行，再切換頁面重試。'; }
+}
+
 function showTool(name) {
   for (const panel of document.querySelectorAll('[data-tool-panel]')) {
     panel.hidden = panel.getAttribute('data-tool-panel') !== name;
   }
   for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
-    btn.classList.toggle('active', btn.getAttribute('data-tool') === name);
+    const selected = btn.getAttribute('data-tool') === name;
+    btn.classList.toggle('active', selected);
+    if (selected) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+    if (selected) btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   stopPolls();
   if (name === 'status') {
-    refreshStatus();
-    statusTimer = setInterval(refreshStatus, POLL_MS);
+    refreshStatus().catch(() => toolLoadFailure('status'));
+    statusTimer = setInterval(() => refreshStatus().catch(() => toolLoadFailure('status')), POLL_MS);
   } else if (name === 'logs') {
-    refreshLogs();
-    logsTimer = setInterval(refreshLogs, POLL_MS);
+    refreshLogs().catch(() => toolLoadFailure('logs'));
+    logsTimer = setInterval(() => refreshLogs().catch(() => toolLoadFailure('logs')), POLL_MS);
   } else if (name === 'memory') {
-    refreshMemories();
+    refreshMemories().catch(() => toolLoadFailure('memory'));
   } else if (name === 'project') {
-    refreshProjects();
+    refreshProjects().catch(() => toolLoadFailure('project'));
   } else if (name === 'session') {
-    refreshSessions();
+    refreshSessions().catch(() => toolLoadFailure('session'));
   } else if (name === 'schedule') {
-    refreshSchedules();
+    refreshSchedules().catch(() => toolLoadFailure('schedule'));
   } else if (name === 'template') {
-    refreshTemplates();
+    refreshTemplates().catch(() => toolLoadFailure('template'));
   } else if (name === 'settings') {
-    showSection('chat');
+    showSection(settingsSection);
   }
   const url = new URL(location.href);
   url.searchParams.set('view', name);
@@ -797,6 +958,7 @@ function setMemoryAvailable() {
 }
 
 function renderMemoryList(memories) {
+  el('memory-list-empty').hidden = memories.length !== 0;
   const list = el('memory-list');
   list.innerHTML = '';
   for (const row of memories) {
@@ -811,7 +973,7 @@ function renderMemoryList(memories) {
           '<button type="button" class="secondary small" data-act="delete">刪除</button>' +
         '</span>' +
       '</div>' +
-      '<textarea data-act="content"></textarea>';
+      '<textarea data-act="content" aria-label="記憶內容"></textarea>';
     wrap.querySelector('textarea').value = row.content || '';
     list.appendChild(wrap);
   }
@@ -912,6 +1074,7 @@ function setProjectAvailable() {
 }
 
 function renderProjectList(projects) {
+  el('project-list-empty').hidden = projects.length !== 0;
   const list = el('project-list');
   list.innerHTML = '';
   for (const row of projects) {
@@ -985,6 +1148,7 @@ async function refreshProjects() {
 }
 
 function renderSessionList(sessions) {
+  el('session-empty').hidden = sessions.length !== 0;
   const list = el('session-list');
   list.innerHTML = '';
   for (const row of sessions) {
@@ -1030,6 +1194,7 @@ async function refreshSessions() {
 }
 
 function renderScheduleList(schedules) {
+  el('schedule-empty').hidden = schedules.length !== 0;
   const list = el('schedule-list');
   list.innerHTML = '';
   for (const row of schedules) {
@@ -1053,6 +1218,7 @@ function renderScheduleList(schedules) {
     const detailBtn = document.createElement('button');
     detailBtn.type = 'button';
     detailBtn.className = 'secondary small';
+    detailBtn.dataset.scheduleId = String(row.id);
     detailBtn.textContent = '詳情';
     detailBtn.onclick = () => openScheduleDrawer(row.id);
     actionsTd.appendChild(detailBtn);
@@ -1065,6 +1231,7 @@ let scheduleDrawerId = null;
 let scheduleDrawerKind = null;
 let scheduleDrawerOriginalSnapshot = '';
 let scheduleDrawerAgentsMap = {};
+let scheduleDrawerReturnFocus = null;
 
 function scheduleDrawerAgentProfile(agentName) {
   return (scheduleDrawerAgentsMap[agentName] || {}).profile || 'claude-code';
@@ -1090,9 +1257,16 @@ function scheduleDrawerDirty() {
 
 function closeScheduleDrawer() {
   if (scheduleDrawerDirty() && !confirm('有未儲存的變更，確定放棄？')) return;
+  hideScheduleDrawer();
+}
+
+function hideScheduleDrawer() {
   el('schedule-drawer').hidden = true;
   el('schedule-drawer-overlay').hidden = true;
   scheduleDrawerId = null;
+  for (const panel of document.querySelectorAll('[data-tool-panel], nav.tools')) panel.inert = false;
+  if (scheduleDrawerReturnFocus?.isConnected) scheduleDrawerReturnFocus.focus();
+  scheduleDrawerReturnFocus = null;
 }
 
 function populateScheduleSelect(select, items, selectedValue, placeholder) {
@@ -1113,6 +1287,7 @@ function populateScheduleSelect(select, items, selectedValue, placeholder) {
 }
 
 async function openScheduleDrawer(id) {
+  const trigger = document.activeElement;
   const res = await fetch('/api/schedules/' + encodeURIComponent(id));
   let body = {};
   try { body = await res.json(); } catch (_) {}
@@ -1167,6 +1342,9 @@ async function openScheduleDrawer(id) {
   scheduleDrawerOriginalSnapshot = scheduleDrawerSnapshot();
   el('schedule-drawer-overlay').hidden = false;
   el('schedule-drawer').hidden = false;
+  scheduleDrawerReturnFocus = trigger;
+  for (const panel of document.querySelectorAll('[data-tool-panel], nav.tools')) panel.inert = true;
+  el('schedule-drawer-title').focus();
 }
 
 async function saveScheduleDrawer() {
@@ -1211,10 +1389,13 @@ async function saveScheduleDrawer() {
     err.textContent = body.error || '儲存失敗';
     return;
   }
-  el('schedule-drawer').hidden = true;
-  el('schedule-drawer-overlay').hidden = true;
-  scheduleDrawerId = null;
-  refreshSchedules();
+  const savedId = String(scheduleDrawerId);
+  hideScheduleDrawer();
+  try { await refreshSchedules(); }
+  catch (_) { toolLoadFailure('schedule'); }
+  const replacement = [...el('schedule-list').querySelectorAll('[data-schedule-id]')]
+    .find(button => button.dataset.scheduleId === savedId);
+  (replacement || el('schedule-status-filter')).focus();
 }
 
 el('schedule-drawer-close').addEventListener('click', closeScheduleDrawer);
@@ -1225,7 +1406,15 @@ el('schedule-drawer-agent-type').addEventListener('change', () => {
 });
 el('schedule-drawer-overlay').addEventListener('click', closeScheduleDrawer);
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !el('schedule-drawer').hidden) closeScheduleDrawer();
+  if (el('schedule-drawer').hidden) return;
+  if (e.key === 'Escape') { e.preventDefault(); closeScheduleDrawer(); }
+  if (e.key === 'Tab') {
+    const controls = [...el('schedule-drawer').querySelectorAll('button, input, select, textarea, a[href]')]
+      .filter(control => !control.disabled && control.getClientRects().length);
+    const first = controls[0], last = controls[controls.length - 1];
+    if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+    if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  }
 });
 
 async function refreshSchedules() {
@@ -1413,6 +1602,9 @@ function showBanner(kind, text) {
 function clearBanner() { banner.className = ''; banner.textContent = ''; }
 
 function showUserClientLoginBanner(res) {
+  if (res.step === 'need_code') { el('uc-code-step').hidden = false; el('uc-password-step').hidden = true; el('f-uc.code').focus(); }
+  if (res.step === 'need_password') { el('uc-code-step').hidden = true; el('uc-password-step').hidden = false; el('f-uc.password').focus(); }
+  if (res.step === 'authorized') { el('uc-code-step').hidden = true; el('uc-password-step').hidden = true; }
   if (res.ok === false || res.step === 'error') {
     showBanner('error', res.error || res.message || res.step || JSON.stringify(res));
     return;
@@ -1452,11 +1644,15 @@ function openAdvanced() {
 }
 
 function showSection(name) {
+  settingsSection = name;
   for (const panel of document.querySelectorAll('[data-section-panel]')) {
     panel.hidden = panel.getAttribute('data-section-panel') !== name;
   }
   for (const btn of document.querySelectorAll('nav.side [data-section]')) {
-    btn.classList.toggle('active', btn.getAttribute('data-section') === name);
+    const selected = btn.getAttribute('data-section') === name;
+    btn.classList.toggle('active', selected);
+    if (selected) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
   }
   if (name === 'models') {
     for (const p of ['claude-code', 'cursor', 'kiro', 'codex']) loadModelCatalogCard(p);
@@ -1481,6 +1677,7 @@ function loadBrainBriefingDefault() {
     return;
   }
   setVal('f-brain.briefing', text);
+  updateSettingsState();
 }
 function num(id) { return Number(val(id)); }
 function optStr(id) {
@@ -1558,6 +1755,7 @@ function renderModelCatalogTable(card, models) {
   html += '</tbody></table>';
   listEl.innerHTML = html;
   for (const cb of listEl.querySelectorAll('input[data-toggle-model]')) {
+    cb.setAttribute('aria-label', '啟用 ' + profile + ' 模型 ' + cb.getAttribute('data-toggle-model'));
     cb.addEventListener('change', () => toggleModelCatalogModel(profile, cb));
   }
 }
@@ -1643,7 +1841,13 @@ for (const btn of document.querySelectorAll('[data-refresh-profile]')) {
   btn.addEventListener('click', () => refreshModelCatalog(btn.getAttribute('data-refresh-profile'), btn));
 }
 function populateModelSelect(sel, profile, currentValue) {
+  sel.replaceChildren(new Option('（預設）', ''));
+  if (currentValue) sel.appendChild(new Option(currentValue, currentValue, true, true));
+  const request = String((Number(sel.dataset.request) || 0) + 1);
+  sel.dataset.request = request;
   fetchModels(profile).then(models => {
+    if (sel.dataset.request !== request) return;
+    const selected = sel.value;
     sel.innerHTML = '<option value="">（預設）</option>';
     if (models) {
       for (const m of models.filter(m => m.enabled)) {
@@ -1652,10 +1856,10 @@ function populateModelSelect(sel, profile, currentValue) {
         sel.appendChild(opt);
       }
     }
-    if (currentValue) {
-      const exists = Array.from(sel.options).some(o => o.value === currentValue);
-      if (!exists) { const opt = document.createElement('option'); opt.value = currentValue; opt.textContent = currentValue; sel.appendChild(opt); }
-      sel.value = currentValue;
+    if (selected) {
+      const exists = Array.from(sel.options).some(o => o.value === selected);
+      if (!exists) { const opt = document.createElement('option'); opt.value = selected; opt.textContent = selected; sel.appendChild(opt); }
+      sel.value = selected;
     }
   });
 }
@@ -1725,7 +1929,7 @@ el('check-port').onclick = async () => {
   }).then(r => r.json());
   const result = el('check-port-result');
   result.textContent = res.available ? '✓ 可用' : '✗ 被佔用';
-  result.style.color = res.available ? '#61af7a' : '#e06c75';
+  result.style.color = res.available ? '#61af7a' : 'var(--danger)';
 };
 
 function collectAllowed() {
@@ -1900,8 +2104,7 @@ function sectionFor(field) {
 }
 
 function showFieldErrors(errors) {
-  for (const node of form.querySelectorAll('.field-error')) node.remove();
-  for (const input of form.querySelectorAll('.invalid')) input.classList.remove('invalid');
+  clearFieldErrors();
   const general = [];
   let firstSection = null;
   for (const err of errors) {
@@ -1911,32 +2114,58 @@ function showFieldErrors(errors) {
     if (input) {
       input.classList.add('invalid');
       const div = document.createElement('div');
-      div.className = 'field-error';
+      div.className = 'field-error validation-error';
+      div.id = 'error-' + input.id;
+      div.setAttribute('role', 'alert');
+      input.setAttribute('aria-invalid', 'true');
+      input.setAttribute('aria-describedby', div.id);
       div.textContent = err.message;
       input.closest('.row').after(div);
     } else {
       general.push(err.field === 'general' ? err.message : err.field + '：' + err.message);
     }
   }
-  if (firstSection) showSection(firstSection);
+  if (firstSection) {
+    showSection(firstSection);
+    form.querySelector('.invalid')?.focus();
+  }
   if (general.length) showBanner('error', general.join('\n'));
 }
 
 async function load() {
-  const res = await fetch('/settings/api/config').then(r => r.json());
-  if (res.notice) showBanner('info', res.notice);
-  else clearBanner();
-  settingsDefaults = res.defaults || null;
-  fillForm(res.config || {});
-  if (res.source === 'template') {
-    setSimpleMode(true);
-  } else if (res.source === 'store') {
-    setSimpleMode(false);
-  } else {
-    setSimpleMode(false);
+  settingsBusy = '載入中…';
+  form.inert = true;
+  form.setAttribute('aria-busy', 'true');
+  updateSettingsState();
+  try {
+    const res = await fetch('/settings/api/config').then(r => {
+      if (!r.ok) throw new Error('無法讀取設定');
+      return r.json();
+    });
+    if (res.notice) showBanner('info', res.notice);
+    else clearBanner();
+    settingsDefaults = res.defaults || null;
+    fillForm(res.config || {});
+    if (res.source === 'template') {
+      setSimpleMode(true);
+    } else if (res.source === 'store') {
+      setSimpleMode(false);
+    } else {
+      setSimpleMode(false);
+    }
+    showSection('chat');
+    savedConfig = collect();
+    savedBaseline = configSnapshot(savedConfig);
+    pendingApply = false;
+    el('settings-conflict').hidden = true;
+    updateSettingsState();
+    showTool(currentView());
+  } finally {
+    settingsBusy = '';
+    form.inert = false;
+    form.removeAttribute('aria-busy');
+    updateSettingsState();
   }
-  showSection('chat');
-  showTool(currentView());
 }
 
 async function refreshUserClientStatus() {
@@ -1947,7 +2176,7 @@ async function refreshUserClientStatus() {
     window.__inboxUserClientConfigured = !!res.user_client_configured;
     const connected = !!res.connected;
     if (!connected) {
-      elStatus.textContent = res.user_client_configured ? '狀態：需重新登入' : '狀態：未連線';
+      elStatus.textContent = res.user_client_configured ? '狀態：需重新登入' : '狀態：尚未連線';
     } else {
       const active = !!res.receive_active;
       const last = res.last_update_at ? String(res.last_update_at) : '尚無';
@@ -1962,7 +2191,7 @@ async function refreshUserClientStatus() {
     if (hint) {
       hint.textContent = connected
         ? '顯示最近 10 筆、略過已在白名單者；加入後寫入對應白名單欄位。'
-        : '需先連線 user client。已連線時顯示最近 10 筆，並略過已在白名單者。';
+        : '需先連線 Telegram 個人帳號。已連線時顯示最近 10 筆，並略過已在白名單者。';
     }
   } catch (e) {
     elStatus.textContent = '狀態：無法讀取';
@@ -2116,29 +2345,85 @@ function syncTodoDestinationFields() {
 el('f-inbox.todo_destination') && (el('f-inbox.todo_destination').onchange = syncTodoDestinationFields);
 syncTodoDestinationFields();
 
-document.getElementById('save').onclick = async () => {
-  clearBanner();
+function clearFieldErrors() {
+  for (const node of form.querySelectorAll('.validation-error')) node.remove();
+  for (const input of form.querySelectorAll('.invalid')) {
+    input.classList.remove('invalid');
+    input.removeAttribute('aria-invalid');
+    input.removeAttribute('aria-describedby');
+  }
+}
+
+async function persistSettings() {
+  const submitted = collect();
   const res = await fetch('/settings/api/config', {
     method: 'PUT', headers: {'content-type': 'application/json'},
-    body: JSON.stringify(collect()),
+    body: JSON.stringify(submitted),
   });
   const json = await res.json();
-  if (json.ok) {
-    showBanner('info', '已儲存。要讓新設定生效請按「套用並重啟」。');
-  } else {
-    showFieldErrors(json.errors || [{field: 'general', message: '儲存失敗'}]);
+  if (!res.ok || !json.ok) {
+    showFieldErrors(json.errors || [{field: 'general', message: json.error || '儲存失敗'}]);
+    return false;
   }
-};
+  savedConfig = submitted;
+  savedBaseline = configSnapshot(submitted);
+  pendingApply = true;
+  settingsChannel?.postMessage('saved');
+  showBanner('info', '已儲存，尚未生效。按「套用並重啟」使用新設定。');
+  return true;
+}
 
-document.getElementById('apply').onclick = async () => {
+function showReconnect() {
+  const target = new URL(location.href);
+  const port = Number(savedConfig?.mcp?.port);
+  if (Number.isInteger(port) && port > 0 && port <= 65535) target.port = String(port);
+  target.pathname = '/';
+  target.search = '?view=status';
+  target.hash = '';
+  el('reconnect-link').href = target.href;
+  el('reconnect-notice').hidden = false;
+}
+
+async function runSettingsAction(apply) {
+  if (settingsBusy || savedBaseline === null) return;
   clearBanner();
-  const json = await fetch('/settings/api/apply', {method: 'POST'}).then(r => r.json());
-  if (json.ok) {
-    showBanner('info', '已套用新設定，完整服務已在背景重建。');
-  } else {
-    showBanner('error', '套用失敗：' + (json.error || '未知錯誤'));
+  clearFieldErrors();
+  el('reconnect-notice').hidden = true;
+  settingsBusy = apply ? '套用中…' : '儲存中…';
+  updateSettingsState();
+  let applicationSent = false;
+  try {
+    if (!apply || settingsDirty()) {
+      if (!await persistSettings()) return;
+    }
+    if (apply) {
+      applicationSent = true;
+      const response = await fetch('/settings/api/apply', {method: 'POST'});
+      const json = await response.json();
+      if (!response.ok || !json.ok) {
+        showBanner('error', '套用失敗：' + (json.error || '請查看日誌後再試一次。'));
+        return;
+      }
+      pendingApply = false;
+      showBanner('info', '設定已交付套用，服務正在重新連線。請查看狀態確認結果。');
+      showReconnect();
+    }
+  } catch (error) {
+    showBanner('error', applicationSent ? '連線中斷，無法確認套用結果。請重新連線查看狀態。' : '儲存失敗，請檢查連線後重試。輸入內容仍保留。');
+    if (applicationSent) showReconnect();
+  } finally {
+    settingsBusy = '';
+    updateSettingsState();
   }
-};
+}
+document.getElementById('save').onclick = () => runSettingsAction(false);
+document.getElementById('apply').onclick = () => runSettingsAction(true);
+
+function showLoadFailure() {
+  showTool('settings');
+  showBanner('error', '無法載入設定。請確認 telebrain 仍在運行，然後重新整理頁面。');
+  updateSettingsState();
+}
 
 el('memory-new-global').addEventListener('change', syncMemoryScopeInputs);
 el('memory-add').addEventListener('click', () => addMemory());
@@ -2158,7 +2443,8 @@ el('memory-list').addEventListener('click', (ev) => {
 });
 syncMemoryScopeInputs();
 
-load();
+updateSettingsState();
+load().catch(showLoadFailure);
 </script>
 </body>
 </html>
