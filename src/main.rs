@@ -1508,6 +1508,8 @@ fn run_foreground(cli: telebrain::cli::CliArgs) -> anyhow::Result<()> {
     let log_dir = std::env::var("TELEBRAIN_LOG_DIR").ok().map(PathBuf::from);
     let _log_guard = init_tracing(log_dir.as_deref());
     let db_path = cli.db_path.unwrap_or_else(|| PathBuf::from("telebrain.db"));
+    #[cfg(windows)]
+    telebrain::tray::enable_ctrl_c();
 
     let runtime = tokio::runtime::Runtime::new()?;
     runtime.block_on(async move {

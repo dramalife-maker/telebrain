@@ -13,7 +13,7 @@ use tauri::tray::TrayIcon;
 use tauri::tray::TrayIconBuilder;
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::System::Console::FreeConsole;
+use windows_sys::Win32::System::Console::{FreeConsole, SetConsoleCtrlHandler};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     MB_ICONERROR, MB_ICONINFORMATION, MB_OK, MessageBoxW,
 };
@@ -45,6 +45,17 @@ pub fn free_console() {
     // 失敗（例如本來就沒 console）不影響後續流程，故意忽略回傳值。
     unsafe {
         let _ = FreeConsole();
+    }
+}
+
+/// 清除本 process 的「忽略 Ctrl+C」旗標。以 `CREATE_NEW_PROCESS_GROUP`
+/// 建立的父行程（例如 psmux 的 pane）底下的子行程會繼承該旗標，
+/// `tokio::signal::ctrl_c` 收不到事件；前景 console 模式啟動時呼叫。
+pub fn enable_ctrl_c() {
+    // SAFETY：`SetConsoleCtrlHandler(None, 0)` 只改本 process 的旗標，
+    // 沒有指標前置條件；失敗時維持原狀，不影響後續流程。
+    unsafe {
+        let _ = SetConsoleCtrlHandler(None, 0);
     }
 }
 
