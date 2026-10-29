@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cream-palette",
+        "value": "*",
+        "files": [
+          "src/settings/page.html"
+        ],
+        "createdAt": "2026-10-28T15:04:28.427Z",
+        "reason": "user confirmed: picked 無印目錄 warm-grey direction in the decision round"
+      }
+    ]
+  }
+}

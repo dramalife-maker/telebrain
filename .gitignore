@@ -41,4 +41,6 @@ dist/
 gen/
 
 # Impeccable design tool state
-.impeccable/
+.impeccable/*
+!.impeccable/config.json
+!.impeccable/surfaces/
