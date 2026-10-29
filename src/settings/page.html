@@ -6,10 +6,11 @@
 <title>telebrain</title>
 <style>
   :root {
-    color-scheme: dark;
-    --bg: #16181d; --surface: #12141a; --input: #0f1115; --nav: #0e1016;
-    --text: #d7dae0; --muted: #a3aabd; --subtle: #939bae; --border: #343b49;
-    --accent: #8ab4f8; --primary: #2b6cb0; --danger: #e06c75; --success: #a9d9b6;
+    color-scheme: light;
+    --bg: #f2f0ec; --surface: #f2f0ec; --input: #ffffff; --nav: #f2f0ec;
+    --text: #2b2926; --muted: #6f6a62; --subtle: #6f6a62; --border: #d9d5ce;
+    --accent: #7d1d1d; --primary: #7d1d1d; --danger: #c62d1f; --success: #2a7a4b;
+    --ink: #2b2926; --raised: #e9e6e0; --warn: #8a5a00;
   }
   * { box-sizing: border-box; }
   body {
@@ -25,7 +26,7 @@
     background: transparent; border: none; border-radius: 6px; color: var(--muted);
     text-align: left; padding: 12px 16px; font-size: 14px; cursor: pointer;
   }
-  nav.tools button.active { background: #1e2430; color: var(--accent); }
+  nav.tools button.active { background: transparent; color: var(--ink); }
   nav.tools button:hover { filter: none; color: var(--text); }
   .workspace { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
   .workspace > [data-tool-panel][hidden] { display: none; }
@@ -91,7 +92,7 @@
     background: transparent; color: var(--muted); padding: 9px 16px;
     flex: 0 0 auto; font-size: 14px;
   }
-  nav.side button.active { background: #263246; color: var(--accent); }
+  nav.side button.active { background: transparent; color: var(--ink); }
   nav.side button:hover { color: var(--text); filter: none; }
   .main { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
   .main-header {
@@ -128,8 +129,8 @@
   button.small { padding: 4px 10px; font-size: 12px; }
   .actions { display: flex; gap: 12px; flex: 0 0 auto; }
   #banner { display: none; border-radius: 8px; padding: 12px 16px; margin-bottom: 16px; font-size: 13px; white-space: pre-wrap; }
-  #banner.error { display: block; background: #3a2226; border: 1px solid var(--danger); color: #f0b5bc; }
-  #banner.info { display: block; background: #1d2b1f; border: 1px solid #61af7a; color: var(--success); }
+  #banner.error { display: block; background: #fbeae7; border: 1px solid var(--danger); color: #7a1f16; }
+  #banner.info { display: block; background: #e9f2ea; border: 1px solid var(--success); color: #1f5a38; }
   .check-result { font-size: 12px; margin-left: 8px; }
   .item-row {
     border: 1px solid var(--border); border-radius: 8px; padding: 12px 14px; margin: 0 0 12px; background: var(--surface);
@@ -201,7 +202,7 @@
   #template-empty[hidden] { display: none; }
   #template-list { display: flex; flex-direction: column; gap: 12px; }
   .template-card {
-    background: #1c1f27; border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px;
+    background: var(--input); border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px;
   }
   .template-card h2 { margin: 0 0 6px; font-size: 15px; }
   .template-card .template-desc { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
@@ -222,7 +223,7 @@
   #schedule-drawer-overlay[hidden] { display: none; }
   #schedule-drawer {
     position: fixed; top: 0; right: 0; bottom: 0; width: 60vw; z-index: 101;
-    background: #1c1f27; border-left: 1px solid var(--border); padding: 20px 24px;
+    background: var(--bg); border-left: 1px solid var(--border); padding: 20px 24px;
     display: flex; flex-direction: column; overflow: hidden;
   }
   #schedule-drawer[hidden] { display: none; }
@@ -246,7 +247,7 @@
   #simple-setup[hidden] { display: none; }
 
   html { scrollbar-color: var(--border) var(--surface); }
-  ::selection { background: #314b6d; color: #fff; }
+  ::selection { background: #e3c9c4; color: var(--ink); }
   input, textarea { caret-color: var(--accent); }
   button, input, select, textarea { font-family: inherit; }
   button { min-height: 40px; transition: background-color 120ms ease-out; }
@@ -258,7 +259,7 @@
   .app-brand { color: var(--text); font-size: 22px; font-weight: 650; padding: 0 16px 28px; }
   .app-brand span { display: block; color: var(--subtle); font-size: 11px; font-weight: 400; margin-top: 8px; }
   nav.tools [data-tool=settings] { margin-top: auto; }
-  nav.tools button.active { background: #263246; }
+  nav.tools button.active { background: transparent; }
   .main-header { padding: 24px 32px 20px; gap: 16px; }
   .main-header h1 { font-size: 24px; font-weight: 600; }
   .main-body { padding: 28px 32px 48px; }
@@ -266,7 +267,7 @@
   .settings-notice { font-size: 13px; color: var(--muted); line-height: 1.8; margin: 0 0 20px; }
   .settings-notice button { margin-left: 12px; }
   #settings-state { font-size: 13px; margin: 6px 0 0; color: var(--muted); }
-  #settings-state[data-state=dirty] { color: #f0c78d; }
+  #settings-state[data-state=dirty] { color: var(--warn); }
   .page-description, .group-description { color: var(--muted); font-size: 14px; line-height: 1.7; margin: 0 0 24px; }
   .settings-group + .settings-group { margin-top: 32px; padding-top: 28px; border-top: 1px solid var(--border); }
   .settings-group h2 { font-size: 17px; margin-bottom: 16px; }
@@ -285,6 +286,47 @@
   .status-dl { max-width: 680px; padding: 24px 0; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border); }
   .status-dl > div { margin-bottom: 16px; }
   #schedule-drawer { width: min(720px, 100vw); }
+  /* catalogue theme */
+  body { font-family: "Microsoft JhengHei", "Noto Sans TC", "PingFang TC", "Segoe UI", sans-serif; }
+  nav.tools { flex-basis: 240px; padding: 48px 28px 24px; gap: 0; }
+  .app-brand { font-size: 18px; font-weight: 500; letter-spacing: .24em; text-transform: uppercase; padding: 0 0 36px; }
+  .app-brand span { font-size: 12px; letter-spacing: .04em; text-transform: none; margin-top: 6px; }
+  nav.tools button {
+    border-radius: 0; border-bottom: 1px solid var(--border); padding: 12px 0; min-height: 0; font-size: 15px;
+  }
+  nav.tools button.active { font-weight: 700; border-bottom: 2px solid var(--accent); padding-bottom: 11px; }
+  nav.tools [data-tool=settings] { margin-top: auto; border-top: 1px solid var(--border); }
+  .main-header { background: transparent; border-bottom: 0; padding: 40px 48px 8px; }
+  .main-header h1 { font-size: 13px; font-weight: 500; letter-spacing: .16em; color: var(--muted); margin: 0; }
+  nav.side { padding: 0 48px; gap: 28px; background: transparent; border-bottom: 1px solid var(--border); }
+  nav.side button { border-radius: 0; padding: 14px 0; min-height: 0; border-bottom: 2px solid transparent; }
+  nav.side button.active { font-weight: 700; border-bottom-color: var(--accent); }
+  .main-body { padding: 40px 48px 64px; }
+  #form { max-width: 880px; }
+  h1 { color: var(--text); }
+  h2 { color: var(--text); font-weight: 700; letter-spacing: .04em; }
+  section[data-section-panel] > h2:first-child { font-size: 30px; font-weight: 500; letter-spacing: .08em; margin: 0 0 32px; }
+  .settings-group h2 { font-size: 16px; }
+  .settings-group + .settings-group { border-top: 0; padding-top: 0; margin-top: 48px; }
+  .group-description { margin-top: 0; margin-bottom: 8px; }
+  button { border-radius: 2px; font-weight: 500; padding: 9px 26px; }
+  button:hover { filter: none; background: #5f1515; }
+  button.secondary { background: transparent; color: var(--ink); border: 1px solid var(--ink); }
+  button.secondary:hover { background: var(--raised); color: var(--ink); }
+  button.small { padding: 4px 14px; }
+  .row { margin: 0; padding: 14px 0; border-top: 1px solid var(--border); }
+  .row > label { flex-basis: 200px; font-size: 14px; color: var(--text); }
+  .row input:not([type=checkbox]), .row select, .row textarea { border-radius: 2px; }
+  .row input:focus, .row select:focus, .row textarea:focus { border-color: var(--ink); }
+  .row input.invalid, .row select.invalid { border-style: dashed; }
+  .hint, .field-error { margin-left: 212px; }
+  .token-note { color: var(--success); }
+  .item-row, .project-item, .model-catalog-card, .template-card { border-radius: 2px; background: var(--input); }
+  .badge, .source-badge { border-radius: 2px; }
+  #schedule-drawer-overlay { background: rgba(43, 41, 38, .35); }
+  nav.side button:hover, nav.tools button:hover { background: transparent; color: var(--text); }
+  #banner { border-radius: 2px; }
+  .section-head { margin: 40px 0 12px; padding-top: 12px; border-top: 2px solid var(--ink); }
   @media (max-width: 900px) {
     nav.tools { flex-basis: 140px; padding-inline: 8px; }
     .app-brand { font-size: 19px; padding-inline: 12px; }
@@ -1929,7 +1971,7 @@ el('check-port').onclick = async () => {
   }).then(r => r.json());
   const result = el('check-port-result');
   result.textContent = res.available ? '✓ 可用' : '✗ 被佔用';
-  result.style.color = res.available ? '#61af7a' : 'var(--danger)';
+  result.style.color = res.available ? 'var(--success)' : 'var(--danger)';
 };
 
 function collectAllowed() {
