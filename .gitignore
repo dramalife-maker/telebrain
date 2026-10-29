@@ -39,3 +39,6 @@ dist/
 
 # Tauri-generated capability/ACL schema cache (tauri-build, regenerated per build)
 gen/
+
+# Impeccable design tool state
+.impeccable/
