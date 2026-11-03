@@ -1404,9 +1404,11 @@ impl Brain {
         }
         let text = streamed.trim();
         if !text.is_empty() {
+            let format = MessageFormat::detect(text);
+            tracing::debug!(source = "streamed_fallback", ?format, "回覆格式選擇");
             ResolvedReply {
                 text: text.to_string(),
-                format: MessageFormat::Plain,
+                format,
                 files: Vec::new(),
             }
         } else {
@@ -3509,6 +3511,33 @@ mod tests {
         assert!(!edits[0].contains("沒有回應"));
         let files = chat.files.lock().unwrap().clone();
         assert_eq!(files, vec!["/proj/out.pdf".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn streamed_reply_detects_markdown_without_relay() {
+        let (brain, _, _) = test_brain(6).await;
+        for (text, expected) in [
+            ("**主要翻譯：**", MessageFormat::RichMessage),
+            ("hello", MessageFormat::Plain),
+            (r"\*\*原始文字\*\*", MessageFormat::Plain),
+        ] {
+            let reply = brain.take_reply("c1", None, text).await;
+            assert_eq!(reply.format, expected, "{text}");
+            assert_eq!(reply.text, text);
+        }
+        let empty = brain.take_reply("c1", None, " \n ").await;
+        assert_eq!(empty.text, NO_REPLY_FALLBACK);
+        assert_eq!(empty.format, MessageFormat::Plain);
+    }
+
+    #[tokio::test]
+    async fn explicit_plain_relay_overrides_streamed_markdown() {
+        let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
+        let (_, brain, _, _) = test_brain_with_mcp(relay.clone()).await;
+        relay.put("c1", None, "**原始文字**", "plain");
+        let reply = brain.take_reply("c1", None, "# streamed").await;
+        assert_eq!(reply.text, "**原始文字**");
+        assert_eq!(reply.format, MessageFormat::Plain);
     }
 
     #[tokio::test]

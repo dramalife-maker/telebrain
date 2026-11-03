@@ -4,7 +4,7 @@
 
 在 Telegram 上跟它說話，它幫你記待辦、排時間，需要動到程式碼時用 `/task` 開
 topic 交給 agent CLI。每個 `(chat, topic)` 各有一條 session；回覆靠 agent 呼叫
-`send_message`（可指定 plain/markdown/html）。時間到了它也會自己動。
+`send_message`（可指定 plain/richMessage/html；markdown 為 richMessage 別名）。時間到了它也會自己動。
 
 一個人用的東西，不是多租戶服務。用 Rust 寫，編出一支單一執行檔，丟到機器上
 就能跑，不用另外裝 Python/uv/venv 或任何 runtime。
@@ -417,7 +417,13 @@ BotFather → `/mybots` → 選 bot → Bot Settings → Group Privacy → **Tur
   `next_run`／status）
 
 新任務用 `/task` 在群組裡開 topic；agent 透過 `send_message` 送出回覆（可選
-markdown/html）。同一 topic 裡繼續說話會重用該 topic 的 session。
+plain/richMessage/html；markdown 為 richMessage 別名）。同一 topic 裡繼續說話會重用該 topic 的 session。
+
+`send_message` 未指定 `format` 時，會依 Markdown 結構自動選擇：粗斜體、標題、連結、
+圖片、列表、引用、程式碼、表格或刪除線走 `richMessage`，一般文字走 `plain`。
+明確指定 `plain` 時保留原始標記；明確指定其他格式也維持原意。每次呼叫獨立判斷，
+不沿用前次格式。未取得 MCP relay 回覆而使用 Agent 文字輸出時，也套用這項偵測。
+偵測僅決定傳送格式，不轉換 Markdown 方言；Telegram 的支援範圍及傳送失敗處理維持原樣。
 
 telebrain **重啟後** session 登記表清空，下則訊息會開新 session（已知限制）。
 

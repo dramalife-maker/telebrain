@@ -5,6 +5,7 @@
 //!   * `open_thread` 只承諾回傳一個能拿來定址的 id，不承諾底層形式
 //!   * `close_thread` 允許實作成 no-op
 
+mod format;
 pub mod rich_message;
 pub mod telegram;
 

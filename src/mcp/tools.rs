@@ -141,7 +141,7 @@ pub struct SendMessageRequest {
     /// 目標 topic；一般對話省略或傳 null。
     #[serde(default, deserialize_with = "de_opt_id_string")]
     pub thread_id: Option<String>,
-    /// 'plain'（預設）、'html' 或 'richMessage'（'markdown' 會當成 richMessage）。每輪都要重新指定。
+    /// 'plain'、'html' 或 'richMessage'（'markdown' 為別名）；省略時自動偵測 Markdown，每次獨立判斷。
     /// 需要粗斜體／標題／表格等格式時用 format=richMessage + Telegram Rich Markdown。
     /// 整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。
     #[serde(default)]
@@ -556,12 +556,23 @@ impl Tools {
         if chat_id.is_empty() {
             return "錯誤：chat_id 不能是空的。".to_string();
         }
-        let format = req.format.as_deref().unwrap_or("plain");
+        let format = req.format.as_deref().unwrap_or_else(|| {
+            match crate::chat::MessageFormat::detect(&req.text) {
+                crate::chat::MessageFormat::RichMessage => "richMessage",
+                _ => "plain",
+            }
+        });
         let Some(format) = normalize_send_format(format) else {
             return format!(
                 "錯誤：format 只能是 {ALLOWED_FORMATS:?}（markdown 會當成 richMessage），收到 {format:?}。"
             );
         };
+        tracing::debug!(
+            source = "send_message",
+            explicit = req.format.is_some(),
+            format,
+            "回覆格式選擇"
+        );
         self.relay
             .put(chat_id, req.thread_id.as_deref(), &req.text, format);
         "已排入回覆。".to_string()
@@ -2094,6 +2105,54 @@ mod tests {
         assert!(titles.iter().any(|t| t.contains("memory_add")));
         let update = permission_titles("telebrain", "memory_update");
         assert!(update.iter().any(|t| t.contains("memory_update")));
+    }
+
+    #[tokio::test]
+    async fn send_message_auto_detects_markdown_without_format() {
+        let t = tools().await;
+        for (text, expected) in [
+            ("**主要翻譯：**", "richMessage"),
+            ("# 晨報", "richMessage"),
+            ("- 第一項\n- 第二項", "richMessage"),
+            ("hello", "plain"),
+            ("wallet_url and 2 * 3", "plain"),
+        ] {
+            t.send_message(Parameters(SendMessageRequest {
+                chat_id: "c1".into(),
+                text: text.into(),
+                thread_id: None,
+                format: None,
+            }))
+            .await;
+            let reply = t.relay.pop("c1", None).unwrap();
+            assert_eq!(reply.format, expected, "{text}");
+            assert_eq!(reply.text, text);
+        }
+    }
+
+    #[tokio::test]
+    async fn send_message_explicit_format_overrides_detection() {
+        let t = tools().await;
+        for format in ["plain", "html", "richMessage"] {
+            t.send_message(Parameters(SendMessageRequest {
+                chat_id: "c1".into(),
+                text: "**主要翻譯：**".into(),
+                thread_id: None,
+                format: Some(format.into()),
+            }))
+            .await;
+            let reply = t.relay.pop("c1", None).unwrap();
+            assert_eq!(reply.format, format);
+            assert_eq!(reply.text, "**主要翻譯：**");
+        }
+        t.send_message(Parameters(SendMessageRequest {
+            chat_id: "c1".into(),
+            text: "hello".into(),
+            thread_id: None,
+            format: None,
+        }))
+        .await;
+        assert_eq!(t.relay.pop("c1", None).unwrap().format, "plain");
     }
 
     #[tokio::test]
