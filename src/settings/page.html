@@ -778,6 +778,13 @@
                 <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
                 <div class="model-catalog-error" hidden></div>
               </div>
+              <div class="model-catalog-card" data-model-profile="agy">
+                <h3>agy</h3>
+                <button type="button" class="secondary small" data-refresh-profile="agy">刷新</button>
+                <div class="model-catalog-list"></div>
+                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+                <div class="model-catalog-error" hidden></div>
+              </div>
             </div>
           </div>
         </section>
@@ -1697,7 +1704,7 @@ function showSection(name) {
     else btn.removeAttribute('aria-current');
   }
   if (name === 'models') {
-    for (const p of ['claude-code', 'cursor', 'kiro', 'codex']) loadModelCatalogCard(p);
+    for (const p of ['claude-code', 'cursor', 'kiro', 'codex', 'agy']) loadModelCatalogCard(p);
   }
 }
 
@@ -1938,6 +1945,7 @@ function addAgentRow(name, agent) {
       '<option value="cursor">cursor</option>' +
       '<option value="kiro">kiro</option>' +
       '<option value="codex">codex</option>' +
+      '<option value="agy">agy</option>' +
     '</select></div>' +
     '<div class="row"><label>模型</label><select data-f="model"><option value="">（預設）</option></select></div>' +
     '<div class="row"><label>Effort</label><input data-f="effort" type="text"></div>' +

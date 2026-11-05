@@ -88,7 +88,7 @@ code:
 ---
 ### Requirement: Model list API is loopback REST
 
-The system SHALL expose `GET /api/models?profile=<name>` on the same loopback listener as the settings API, guarded by the same same-origin check. The response SHALL include `ok`, `profile`, `models` as `{ id, label, source, enabled }` objects, and `notice` (null when there is no operator-facing warning). An unknown profile name SHALL fail as a client error. Missing store SHALL return 503. When the cache for a CLI-backed profile is empty, the handler SHALL attempt one refresh before responding. `refresh=1` SHALL force a CLI refresh for CLI-backed profiles and SHALL NOT require a Claude Code CLI list.
+The system SHALL expose `GET /api/models?profile=<name>` on the same loopback listener as the settings API, guarded by the same same-origin check. Known profiles SHALL include `claude-code`, `cursor`, `kiro`, `codex`, and `agy`. The response SHALL include `ok`, `profile`, `models` as `{ id, label, source, enabled }` objects, and `notice` (null when there is no operator-facing warning). An unknown profile name SHALL fail as a client error. Missing store SHALL return 503. When the cache for a CLI-backed profile (`cursor`, `kiro`, `codex`, `agy`) is empty, the handler SHALL attempt one refresh before responding. `refresh=1` SHALL force a CLI refresh for CLI-backed profiles and SHALL NOT require a Claude Code CLI list.
 
 #### Scenario: Get Claude models from cache
 
@@ -98,6 +98,11 @@ The system SHALL expose `GET /api/models?profile=<name>` on the same loopback li
 - **AND** those rows have `source` `seed`
 - **AND** those rows have `enabled` true
 
+#### Scenario: Refresh agy models via CLI
+
+- **WHEN** a client requests `GET /api/models?profile=agy&refresh=1`
+- **THEN** the handler invokes the agy profile model listing and updates cached models for profile `agy`
+
 #### Scenario: Unavailable without store
 
 - **WHEN** `GET /api/models?profile=claude-code` runs with no store on the settings state
@@ -105,25 +110,19 @@ The system SHALL expose `GET /api/models?profile=<name>` on the same loopback li
 
 
 <!-- @trace
-source: model-catalog-enable-toggle
-updated: 2026-08-23
+source: add-agy-acp-worker
+updated: 2026-11-05
 code:
-  - src/settings/page.html
-  - src/agents/profiles/cursor.rs
-  - src/mcp/session_store.rs
-  - src/brain.rs
-  - src/agents/acp.rs
   - src/settings/handlers.rs
-  - src/mcp/server.rs
-  - src/db/store.rs
-  - src/agents/profiles/kiro.rs
-  - src/mcp/mod.rs
-  - src/mcp/tools.rs
-  - src/chat/telegram.rs
-  - src/agents/profiles/codex.rs
+  - src/settings/page.html
+  - src/agents/profiles/agy.rs
+  - src/db/settings.rs
   - src/settings/tests.rs
-  - src/db/schema.sql
-  - src/agents/profile.rs
+  - backups/telebrain-before-schedule-repair-20261103-210141.sqlite3
+  - src/config.rs
+  - README.md
+  - src/agents/resolve.rs
+  - src/agents/profiles/mod.rs
 -->
 
 ---

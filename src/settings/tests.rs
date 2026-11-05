@@ -559,7 +559,7 @@ fn page_html_模型分類含模型清單區塊() {
         !agents_panel.contains("id=\"model-catalog\""),
         "Agent 分類不得含模型清單"
     );
-    for profile in ["claude-code", "cursor", "kiro", "codex"] {
+    for profile in ["claude-code", "cursor", "kiro", "codex", "agy"] {
         assert!(
             models_panel.contains(&format!("data-model-profile=\"{profile}\"")),
             "應有 {profile} 卡片"
@@ -569,7 +569,7 @@ fn page_html_模型分類含模型清單區塊() {
         !models_panel.contains("data-refresh-profile=\"claude-code\""),
         "claude-code 不應有刷新控制"
     );
-    for profile in ["cursor", "kiro", "codex"] {
+    for profile in ["cursor", "kiro", "codex", "agy"] {
         assert!(
             PAGE_HTML.contains("refresh=1"),
             "{profile} 刷新應帶 refresh=1"
@@ -2194,6 +2194,55 @@ async fn models_kiro刷新時用設定裡的自訂command() {
     let ids: Vec<&str> = models.iter().filter_map(|m| m["id"].as_str()).collect();
     assert!(
         ids.contains(&"custom-model"),
+        "應呼叫設定裡的自訂 command 並取回結果，實際：{body}"
+    );
+}
+
+#[tokio::test]
+async fn models_agy刷新時用設定裡的自訂command() {
+    let dir = temp_dir();
+    std::fs::create_dir_all(&dir).unwrap();
+    #[cfg(windows)]
+    let script = {
+        let p = dir.join("fake-agy.bat");
+        std::fs::write(&p, "@echo off\r\necho custom-agy-model\tCustom Agy Model").unwrap();
+        p
+    };
+    #[cfg(not(windows))]
+    let script = {
+        let p = dir.join("fake-agy");
+        std::fs::write(
+            &p,
+            "#!/bin/sh\nprintf 'custom-agy-model\tCustom Agy Model\\n'",
+        )
+        .unwrap();
+        std::fs::set_permissions(&p, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        p
+    };
+    let command = script.to_str().unwrap().to_string();
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.agents.insert(
+        "agy".to_string(),
+        crate::config::AgentConfig {
+            command,
+            args: None,
+            model: None,
+            effort: None,
+            good_at: String::new(),
+            enabled: true,
+            profile: crate::config::AgentProfileName::Agy,
+        },
+    );
+    let state = seeded_state_with_store(&config).await;
+    let router = router(state);
+
+    let (status, body) = call(router, get("/api/models?profile=agy")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let models = json["models"].as_array().expect("models 應為陣列");
+    let ids: Vec<&str> = models.iter().filter_map(|m| m["id"].as_str()).collect();
+    assert!(
+        ids.contains(&"custom-agy-model"),
         "應呼叫設定裡的自訂 command 並取回結果，實際：{body}"
     );
 }

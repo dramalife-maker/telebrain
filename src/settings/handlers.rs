@@ -1385,7 +1385,7 @@ fn schedule_bad_request(error: &str) -> Response {
         .into_response()
 }
 
-const KNOWN_PROFILES: &[&str] = &["claude-code", "cursor", "kiro", "codex"];
+const KNOWN_PROFILES: &[&str] = &["claude-code", "cursor", "kiro", "codex", "agy"];
 
 fn agent_profile_str(profile: AgentProfileName) -> &'static str {
     match profile {
@@ -1393,6 +1393,7 @@ fn agent_profile_str(profile: AgentProfileName) -> &'static str {
         AgentProfileName::Cursor => "cursor",
         AgentProfileName::Kiro => "kiro",
         AgentProfileName::Codex => "codex",
+        AgentProfileName::Agy => "agy",
     }
 }
 
@@ -1455,6 +1456,7 @@ async fn get_models(
                             "kiro" => AgentProfileName::Kiro.default_command(),
                             "cursor" => AgentProfileName::Cursor.default_command(),
                             "codex" => AgentProfileName::Codex.default_command(),
+                            "agy" => AgentProfileName::Agy.default_command(),
                             _ => profile_name,
                         }
                         .to_string()

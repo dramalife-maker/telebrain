@@ -283,6 +283,20 @@ brain:
   agent: cursor
 ```
 
+### 加 Antigravity (agy) CLI 當 worker
+
+前置：本機裝好 `agy` CLI，並安裝 ACP 適配器 `npm i -g antigravity-acp`（提供 `agy-acp`）。
+在設定中選 `profile: agy` 會套用預設 command `agy-acp` 與空 args（可省略這兩欄）。
+Windows 上自動解析 `agy-acp.cmd` 或 `agy-acp.exe`；亦可在設定覆寫 `command` 指定絕對路徑。
+
+```yaml
+agents:
+  agy:
+    profile: agy
+    good_at: "Google Antigravity 涵蓋的程式碼開發、重構與分析"
+    enabled: true
+```
+
 ### 加 Kiro CLI 當 worker／大腦
 
 前置：本機裝好 `kiro-cli` 並跑過一次 `kiro-cli login`。

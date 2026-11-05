@@ -256,6 +256,7 @@ fn parse_profile(s: &str) -> AgentProfileName {
         "cursor" => AgentProfileName::Cursor,
         "kiro" => AgentProfileName::Kiro,
         "codex" => AgentProfileName::Codex,
+        "agy" => AgentProfileName::Agy,
         _ => AgentProfileName::ClaudeCode,
     }
 }
@@ -266,6 +267,7 @@ fn profile_str(profile: AgentProfileName) -> &'static str {
         AgentProfileName::Cursor => "cursor",
         AgentProfileName::Kiro => "kiro",
         AgentProfileName::Codex => "codex",
+        AgentProfileName::Agy => "agy",
     }
 }
 
@@ -740,6 +742,18 @@ mod tests {
             },
         );
         config.agents.insert(
+            "agy".to_string(),
+            AgentConfig {
+                command: String::new(),
+                args: None,
+                model: None,
+                effort: None,
+                good_at: String::new(),
+                enabled: true,
+                profile: AgentProfileName::Agy,
+            },
+        );
+        config.agents.insert(
             "cursor".to_string(),
             AgentConfig {
                 command: "agent".to_string(),
@@ -762,6 +776,10 @@ mod tests {
         let cursor = loaded.agents.get("cursor").unwrap();
         assert_eq!(cursor.effective_command(), "agent");
         assert!(cursor.effective_args().is_empty());
+        let agy = loaded.agents.get("agy").unwrap();
+        assert_eq!(agy.effective_command(), "agy-acp");
+        assert!(agy.effective_args().is_empty());
+        assert_eq!(agy.profile, AgentProfileName::Agy);
     }
 
     #[tokio::test]

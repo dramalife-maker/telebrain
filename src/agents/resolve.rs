@@ -57,6 +57,7 @@ fn profile_name(profile: AgentProfileName) -> &'static str {
         AgentProfileName::Cursor => "cursor",
         AgentProfileName::Kiro => "kiro",
         AgentProfileName::Codex => "codex",
+        AgentProfileName::Agy => "agy",
     }
 }
 
@@ -192,5 +193,32 @@ mod tests {
             matches!(err, ResolveAgentError::NotFound(ref n) if n == "nope"),
             "{err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn 解析啟用中的agy_agent() {
+        let store = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        config.agents.insert(
+            "agy-worker".to_string(),
+            AgentConfig {
+                command: String::new(),
+                args: None,
+                model: None,
+                effort: None,
+                good_at: "testing".to_string(),
+                enabled: true,
+                profile: AgentProfileName::Agy,
+            },
+        );
+        save(store.pool(), &config, None).await.unwrap();
+
+        let resolved = resolve_enabled_agent(store.pool(), "agy-worker")
+            .await
+            .expect("應解析成功");
+        assert_eq!(resolved.config.profile, AgentProfileName::Agy);
+        assert_eq!(resolved.config.effective_command(), "agy-acp");
+        assert!(resolved.config.effective_args().is_empty());
     }
 }

@@ -191,6 +191,7 @@ pub enum AgentProfileName {
     Cursor,
     Kiro,
     Codex,
+    Agy,
 }
 
 impl AgentProfileName {
@@ -200,13 +201,14 @@ impl AgentProfileName {
             Self::Cursor => "agent",
             Self::Kiro => "kiro-cli",
             Self::Codex => "codex",
+            Self::Agy => "agy-acp",
         }
     }
 
     pub fn default_args(self) -> &'static [&'static str] {
         match self {
             Self::ClaudeCode => &["--allowedTools", "mcp__*"],
-            Self::Codex => &[],
+            Self::Codex | Self::Agy => &[],
             Self::Cursor | Self::Kiro => &["acp"],
         }
     }
@@ -1208,6 +1210,8 @@ agents:
         assert_eq!(AgentProfileName::Kiro.default_args(), &["acp"]);
         assert_eq!(AgentProfileName::Codex.default_command(), "codex");
         assert!(AgentProfileName::Codex.default_args().is_empty());
+        assert_eq!(AgentProfileName::Agy.default_command(), "agy-acp");
+        assert!(AgentProfileName::Agy.default_args().is_empty());
     }
 
     #[test]
