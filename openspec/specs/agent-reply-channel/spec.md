@@ -15,76 +15,77 @@ endpoint）、`src/brain.rs`（`take_reply` 先問 relay 再退回串流文字�
 
 ### Requirement: send_message is the only path for an agent reply to reach Telegram
 
-The system SHALL expose MCP tools `send_message(chat_id, thread_id, text, format)` and `send_file(chat_id, thread_id, path, caption)`. Text an agent emits as ordinary streamed output SHALL NOT be treated as a reply to the user. A text reply SHALL only be delivered to Telegram when the agent calls `send_message`. A file SHALL only be delivered when the agent calls `send_file`. Calling `send_file` without `send_message` SHALL still count as a produced reply (no empty-reply fallback text).
+The system SHALL expose MCP tools send_message(chat_id, thread_id, text, format) and send_file(chat_id, thread_id, path, caption) as the primary reply channel. When a relay reply exists, it SHALL take precedence over streamed output. Calling send_file alone SHALL count as a produced reply without the empty-reply fallback. As a compatibility fallback, when no relay reply exists, nonempty streamed text SHALL be delivered using the same Markdown detection as an omitted send_message format. Empty streamed output SHALL retain the plain empty-reply notice.
 
-#### Scenario: Streamed text alone produces no reply
+#### Scenario: Streamed Markdown fallback
 
-- **WHEN** an agent session emits text chunks during a turn and never calls `send_message` or `send_file`
-- **THEN** no reply derived from those text chunks is sent to Telegram
+- **WHEN** no relay reply exists and the agent streams "**主要翻譯：**"
+- **THEN** the reply uses richMessage
+
+#### Scenario: Streamed plain fallback
+
+- **WHEN** no relay reply exists and the agent streams "hello"
+- **THEN** the reply uses plain
 
 #### Scenario: Calling send_message delivers the reply
 
-- **WHEN** an agent calls `send_message` with `chat_id`, `thread_id`, and `text`
-- **THEN** the system delivers `text` to that chat/thread on Telegram
+- **WHEN** an agent calls send_message with chat_id, thread_id and text
+- **THEN** the system delivers the relay text using its resolved format instead of streamed text
 
 #### Scenario: Calling send_file delivers a document
 
-- **WHEN** an agent calls `send_file` with `chat_id`, `thread_id`, and a path under a registered enabled project
-- **THEN** the system delivers that file to that chat/thread as a Telegram document
+- **WHEN** an agent calls send_file with a path under a registered enabled project
+- **THEN** the system delivers that file without an empty-reply fallback
+
+#### Scenario: Empty streamed fallback
+
+- **WHEN** no relay reply exists and streamed text is blank
+- **THEN** the plain empty-reply notice is preserved
 
 
 <!-- @trace
-source: mcp-send-file
-updated: 2026-08-18
+source: auto-detect-reply-markdown
+updated: 2026-11-05
 code:
-  - src/scheduler.rs
-  - src/projects.rs
-  - src/chat/telegram.rs
-  - src/mcp/relay.rs
-  - src/mcp/server.rs
-  - src/brain.rs
-  - src/mcp/tools.rs
-  - src/chat/mod.rs
-  - src/db/userdata.rs
+  - backups/telebrain-before-schedule-repair-20261103-210141.sqlite3
 -->
 
 ---
 ### Requirement: Reply format defaults to plain and resets every turn
 
-`send_message` SHALL accept a `format` argument restricted to `"plain"`, `"html"`, or `"richMessage"`. When `format` is omitted, the system SHALL treat it as `"plain"`. A format choice made in one turn SHALL NOT carry over to any later turn of the same session. The value `"markdown"` SHALL be accepted as an alias for `"richMessage"` (stored and delivered as `"richMessage"` / Telegram Rich Markdown via `sendRichMessage`); it SHALL NOT use MarkdownV2 parse mode.
+`send_message` SHALL accept explicit `format` values "plain", "html", and "richMessage", plus "markdown" as an alias for "richMessage". When format is omitted, the system SHALL select richMessage if parsing identifies emphasis, strong emphasis, heading, link, image, list, block quote, code, table, or strikethrough; otherwise it SHALL select plain. Plain paragraphs, raw HTML, thematic breaks, escaped markers and isolated punctuation alone SHALL NOT trigger richMessage. Explicit formats SHALL override detection. Each call SHALL determine its own format independently. Markdown aliases SHALL NOT use MarkdownV2.
 
-#### Scenario: Omitted format defaults to plain
+#### Scenario: Omitted format detects Markdown
 
-- **WHEN** `send_message` is called without a `format` argument
-- **THEN** the reply is sent as plain text
+- **WHEN** send_message is called with text "**主要翻譯：**" and no format
+- **THEN** the queued format is richMessage and text is unchanged
+
+#### Scenario: Ordinary text remains plain
+
+- **WHEN** send_message is called with "hello" and no format
+- **THEN** the queued format is plain
+
+#### Scenario: Explicit plain preserves Markdown source
+
+- **WHEN** send_message is called with "**主要翻譯：**" and format="plain"
+- **THEN** the queued format is plain and text is unchanged
+
+#### Scenario: Explicit formats and alias retain their semantics
+
+- **WHEN** send_message receives an explicit format
+- **THEN** html and richMessage are preserved, markdown aliases to richMessage, and xml is rejected
 
 #### Scenario: Format does not persist across turns
 
-- **WHEN** an agent calls `send_message` with `format="html"` in one turn
-- **AND** calls `send_message` again in the next turn without specifying `format`
-- **THEN** the second reply is sent as plain text
-
-#### Scenario: HTML format is accepted by send_message
-
-- **WHEN** an agent calls `send_message` with `format="html"` and well-formed Telegram HTML text
-- **THEN** the call is accepted by the format allowlist and the reply is delivered with HTML parse mode
-
-#### Scenario: markdown format aliases to richMessage
-
-- **WHEN** an agent calls `send_message` with `format="markdown"`
-- **THEN** the call is accepted
-- **AND** the queued reply format is `"richMessage"`
-- **AND** delivery uses the rich-message path (not MarkdownV2 parse mode)
+- **WHEN** send_message with format="html" is followed by a call with "hello" and no format
+- **THEN** the second queued format is plain
 
 
 <!-- @trace
-source: restore-html-message-format
-updated: 2026-09-04
+source: auto-detect-reply-markdown
+updated: 2026-11-05
 code:
-  - src/mcp/tools.rs
-  - src/scheduler.rs
-  - src/brain.rs
-  - src/mcp/relay.rs
+  - backups/telebrain-before-schedule-repair-20261103-210141.sqlite3
 -->
 
 ---
