@@ -24,11 +24,13 @@ async function fixture(browser, options = {}) {
   const page = await context.newPage();
   const calls = [];
   const errors = [];
+  const reads = [];
   page.on('pageerror', e => errors.push(e.message));
+  page.on('dialog', dialog => dialog.accept());
   await context.route('http://telebrain.test/**', async route => {
     const request = route.request();
     const url = new URL(request.url());
-    if (url.pathname === '/settings') {
+    if (url.pathname === '/settings' || url.pathname === '/') {
       return route.fulfill({ contentType: 'text/html', body: source });
     }
     if (request.method() !== 'GET') {
@@ -36,9 +38,11 @@ async function fixture(browser, options = {}) {
       if (options.write) return options.write(route, calls);
       return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
     }
+    reads.push(url.pathname);
     let body = { ok: true };
     if (url.pathname === '/settings/api/config') body = { config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' } };
     if (url.pathname === '/api/status') body = { ok: true, mode: 'running', version: 'review fixture', uptime_seconds: 3600 };
+    if (url.pathname === '/api/brain') body = { ok: true, agent: 'cursor', model: 'cursor-model', source: 'session' };
     if (url.pathname === '/api/projects') body.projects = [];
     if (url.pathname === '/api/memories') body.memories = [];
     if (url.pathname === '/api/sessions') body.sessions = [];
@@ -51,7 +55,7 @@ async function fixture(browser, options = {}) {
   await page.goto('http://telebrain.test/settings');
   await page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
   await page.waitForTimeout(100);
-  return { context, page, calls, errors };
+  return { context, page, calls, errors, reads };
 }
 
 async function check(name, body) {
@@ -62,20 +66,135 @@ async function check(name, body) {
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
   try {
+    await check('shell restores URL sections, legacy views and first-run routing', async () => {
+      const { context, page, errors } = await fixture(browser);
+      const rows = [
+        ['/', 'overview', null], ['/settings', 'settings', 'chat'],
+        ['/?view=status', 'overview', null], ['/?view=logs', 'settings', 'logs'],
+        ['/?view=memory', 'data', 'memory'], ['/?view=project', 'data', 'project'],
+        ['/?view=session', 'data', 'session'], ['/?view=template', 'schedule', null],
+        ['/?view=data&section=nope', 'data', 'memory'], ['/?view=nope', 'overview', null],
+        ['/settings?view=nope', 'settings', 'chat'],
+      ];
+      for (const [url, tool, section] of rows) {
+        await page.goto('http://telebrain.test' + url);
+        await page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
+        assert(await page.locator(`[data-tool-panel="${tool}"]`).isVisible(), url);
+        assert.equal(new URL(page.url()).searchParams.get('view'), tool);
+        assert.equal(new URL(page.url()).searchParams.get('section'), section);
+        if (section) assert(await page.locator(`[data-${tool === 'data' ? 'data' : 'section'}-panel="${section}"]`).isVisible());
+      }
+      await page.locator('#brain-indicator').click();
+      assert(await page.locator('[data-section-panel="brain"]').isVisible());
+      await page.reload();
+      await page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
+      assert(await page.locator('[data-section-panel="brain"]').isVisible());
+      const historyLength = await page.evaluate(() => history.length);
+      await page.locator('[data-tool="data"]').click();
+      await page.locator('[data-data-section="project"]').click();
+      assert.equal(await page.evaluate(() => history.length), historyLength);
+      assert.deepEqual(errors, []);
+      await context.close();
+      const first = await fixture(browser, { firstRun: true });
+      await first.page.goto('http://telebrain.test/');
+      await first.page.waitForSelector('#view-settings.simple-setup');
+      assert(await first.page.locator('#simple-setup').isVisible());
+      await first.page.goto('http://telebrain.test/?view=schedule');
+      await first.page.waitForSelector('#view-schedule:visible');
+      await first.context.close();
+    });
+
+    await check('brain settings distinguish current session from editable defaults', async () => {
+      const { context, page, calls, errors } = await fixture(browser);
+      await page.locator('#brain-indicator').click();
+      assert.equal(await page.locator('#brain-current').count(), 1);
+      assert.equal(await page.locator('label[for="f-brain.agent"]').innerText(), '預設 Agent');
+      await page.waitForFunction(() => document.getElementById('brain-current').textContent === 'cursor / cursor-model');
+      assert.equal(await page.locator('[id="f-brain.agent"]').inputValue(), 'claude-code');
+      assert.equal(await page.evaluate(() => settingsDirty()), false);
+      let snapshot = { ok: true, agent: 'kiro', model: null, source: 'session' };
+      let fail = false;
+      await context.route('**/api/brain', route => fail ? route.abort() : route.fulfill({
+        contentType: 'application/json', body: JSON.stringify(snapshot),
+      }));
+      await page.waitForFunction(() => document.getElementById('brain-current').textContent === 'kiro / 預設模型');
+      assert.equal(await page.evaluate(() => settingsDirty()), false);
+      await page.locator('[id="f-brain.agent"]').fill('local-choice');
+      snapshot = { ok: true, agent: 'cursor', model: 'next-model', source: 'session' };
+      await page.waitForFunction(() => document.getElementById('brain-current').textContent === 'cursor / next-model');
+      assert.equal(await page.locator('[id="f-brain.agent"]').inputValue(), 'local-choice');
+      assert.equal(await page.evaluate(() => settingsDirty()), true);
+      fail = true;
+      await page.evaluate(() => refreshBrain());
+      assert.equal(await page.locator('#brain-current').innerText(), '大腦未就緒');
+      fail = false;
+      snapshot = { ok: true, agent: null, model: null, source: null };
+      await page.evaluate(() => refreshBrain());
+      assert.equal(await page.locator('#brain-current').innerText(), '大腦未就緒');
+      snapshot = { ok: true, agent: 'kiro', model: 'claude-haiku-5.5', source: 'session' };
+      await page.evaluate(() => refreshBrain());
+      assert.equal(await page.locator('#brain-current').innerText(), 'kiro / claude-haiku-5.5');
+      await page.locator('#save').click();
+      await page.waitForFunction(() => !document.getElementById('save').disabled);
+      assert.equal(calls[0].body.brain.agent, 'local-choice');
+      assert.equal(Object.hasOwn(calls[0].body.brain, 'current'), false);
+      await page.setViewportSize({ width: 390, height: 844 });
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: path.join(output, 'brain-current-390.png'), fullPage: true });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('shell polling recovers and logs stop on leaving their section', async () => {
+      const { context, page, reads } = await fixture(browser);
+      await page.locator('[data-tool="schedule"]').click();
+      await page.waitForFunction(() => document.getElementById('brain-indicator').textContent.includes('cursor-model'));
+      assert.match(await page.locator('#shell-status').innerText(), /服務運行中/);
+      assert.equal(await page.locator('#save').isVisible(), false);
+      await page.evaluate(() => {
+        window.runtimeAnnouncements = 0;
+        new MutationObserver(() => window.runtimeAnnouncements++)
+          .observe(document.getElementById('shell-runtime'), { childList: true });
+      });
+      await page.waitForTimeout(3200);
+      assert.equal(await page.evaluate(() => window.runtimeAnnouncements), 0);
+      await context.route('**/api/status', route => route.fulfill({ status: 500, body: '{}' }));
+      await context.route('**/api/brain', route => route.abort());
+      await page.waitForFunction(() => document.getElementById('shell-runtime').textContent === '無法連線');
+      assert.match(await page.locator('#brain-indicator').innerText(), /大腦未就緒/);
+      assert(await page.locator('#view-schedule').isVisible());
+      await context.unroute('**/api/status');
+      await context.unroute('**/api/brain');
+      await page.waitForFunction(() => document.getElementById('brain-indicator').textContent.includes('cursor-model'));
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="logs"]').click();
+      await page.waitForFunction(() => document.getElementById('log-text').textContent === '');
+      await page.waitForTimeout(100);
+      assert(reads.includes('/api/logs'));
+      await page.locator('[data-section="chat"]').click();
+      const count = reads.filter(p => p === '/api/logs').length;
+      await page.waitForTimeout(3200);
+      assert.equal(reads.filter(p => p === '/api/logs').length, count);
+      await context.close();
+    });
+
     await check('settings remain usable at desktop, tablet and narrow widths', async () => {
       const { context, page, errors } = await fixture(browser);
-      assert.equal(await page.locator('nav.tools [data-tool]').count(), 8);
-      for (const width of [1280, 800, 390]) {
+      assert.equal(await page.locator('nav.tools [data-tool]').count(), 4);
+      for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 800 });
-        for (const selector of ['#save', '#apply', '[id="f-chat.token"]']) {
+        for (const selector of ['#save', '#apply', '#brain-indicator', '#shell-status', '[id="f-chat.token"]']) {
           const box = await page.locator(selector).boundingBox();
           assert(box.x >= 0 && box.x + box.width <= width + 1, `${selector} clipped at ${width}px`);
           assert(box.width >= 44, `${selector} unusably narrow at ${width}px`);
         }
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `horizontal overflow at ${width}`);
         await page.screenshot({ path: path.join(output, `settings-${width}.png`), fullPage: true });
       }
       await page.setViewportSize({ width: 1280, height: 800 });
-      for (const section of ['chat', 'inbox', 'brain', 'agents', 'models', 'system']) {
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'schedule', 'data', 'settings']);
+      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'brain', 'agents', 'models', 'system', 'logs']);
+      for (const section of ['chat', 'inbox', 'brain', 'agents', 'models', 'system', 'logs']) {
         await page.locator(`[data-section="${section}"]`).click();
         await page.waitForTimeout(100);
         const missing = await page.locator('input:visible,textarea:visible,select:visible').evaluateAll(nodes => nodes.filter(e => !e.labels?.length && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e => e.id));
@@ -83,11 +202,17 @@ async function check(name, body) {
         await page.screenshot({ path: path.join(output, `${section}-1280.png`), fullPage: true });
       }
       for (const tool of ['project', 'memory', 'session', 'schedule']) {
-        await page.locator(`[data-tool="${tool}"]`).click();
+        await page.locator(`[data-tool="${tool === 'schedule' ? 'schedule' : 'data'}"]`).click();
+        if (tool !== 'schedule') await page.locator(`[data-data-section="${tool}"]`).click();
         await page.waitForTimeout(100);
-        assert.match(await page.locator(`[data-tool-panel="${tool}"]`).innerText(), /尚無|還沒有|目前沒有/);
-        assert.equal(await page.locator(`[data-tool="${tool}"]`).getAttribute('aria-current'), 'page');
+        assert.match(await page.locator(`#view-${tool}`).innerText(), /尚無|還沒有|目前沒有/);
+        assert.equal(await page.locator(`[data-tool="${tool === 'schedule' ? 'schedule' : 'data'}"]`).getAttribute('aria-current'), 'page');
       }
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="system"]').click();
+      const before = await page.locator('.top-bar').boundingBox();
+      await page.locator('#view-settings .main-body').evaluate(e => { e.scrollTop = e.scrollHeight; });
+      assert.deepEqual(await page.locator('.top-bar').boundingBox(), before);
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -96,9 +221,22 @@ async function check(name, body) {
     await check('first-run setup retains its simple form', async () => {
       const { context, page } = await fixture(browser, { firstRun: true });
       assert(await page.locator('#simple-setup').isVisible());
-      assert.equal(await page.locator('nav.side').isVisible(), false);
+      assert.equal(await page.locator('#view-settings nav.side').isVisible(), false);
       await page.locator('#advanced-settings').click();
-      assert(await page.locator('nav.side').isVisible());
+      assert(await page.locator('#view-settings nav.side').isVisible());
+      await context.close();
+    });
+
+    await check('brain shortcut preserves first-run home allowlist', async () => {
+      const { context, page } = await fixture(browser, { firstRun: true });
+      await page.locator('#brain-indicator').click();
+      assert(await page.locator('[data-section-panel="brain"]').isVisible());
+      assert.deepEqual(await page.evaluate(() => collect().chat.allowed), {
+        '-456': { user_ids: [123], require_mention: false },
+      });
+      await page.locator('#save').click();
+      await page.waitForFunction(() => !document.getElementById('save').disabled);
+      assert.match(await page.locator('#settings-state').innerText(), /待套用/);
       await context.close();
     });
 
@@ -111,14 +249,17 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('programmatic defaults mark settings dirty and navigation preserves section', async () => {
+    await check('programmatic defaults mark settings dirty and navigation preserves edits', async () => {
       const { context, page } = await fixture(browser);
       await page.locator('[data-section="brain"]').click();
       await page.locator('#load-brain-briefing-default').click();
       assert.match(await page.locator('#settings-state').innerText(), /未儲存/);
-      await page.locator('[data-tool="status"]').click();
+      await page.locator('[data-tool="overview"]').click();
       await page.locator('[data-tool="settings"]').click();
+      assert(await page.locator('[data-section-panel="chat"]').isVisible());
+      await page.locator('[data-section="brain"]').click();
       assert(await page.locator('[data-section-panel="brain"]').isVisible());
+      assert.equal(await page.locator('[id="f-brain.briefing"]').inputValue(), '預設工作指示');
       await context.close();
     });
 
@@ -205,7 +346,10 @@ async function check(name, body) {
       await page.waitForFunction(() => !document.getElementById('apply').disabled);
       assert.match(await page.locator('#banner').innerText(), /套用測試失敗/);
       assert.match(await page.locator('#settings-state').innerText(), /待套用/);
-      await page.locator('[data-tool="status"]').click();
+      await page.locator('[data-tool="overview"]').click();
+      assert.match(await page.locator('#shell-settings').innerText(), /待套用/);
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-tool="overview"]').click();
       await page.locator('[data-tool="settings"]').click();
       assert.equal(await page.locator('[id="f-chat.admin_id"]').inputValue(), '124');
       assert.deepEqual(errors, []);
@@ -219,6 +363,7 @@ async function check(name, body) {
       await trigger.click();
       await page.waitForFunction(() => !document.getElementById('schedule-drawer').hidden);
       assert(await page.evaluate(() => document.getElementById('schedule-drawer').contains(document.activeElement)));
+      for (const selector of ['nav.tools', '.top-bar', '#shell-status']) assert(await page.locator(selector).evaluate(e => e.inert));
       for (let i = 0; i < 15; i++) {
         await page.keyboard.press('Tab');
         assert(await page.evaluate(() => document.getElementById('schedule-drawer').contains(document.activeElement)));

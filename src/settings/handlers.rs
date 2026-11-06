@@ -29,6 +29,7 @@ pub fn router(state: SettingsState) -> Router {
         .route("/", get(settings_page))
         .route("/settings", get(settings_page))
         .route("/api/status", get(get_status))
+        .route("/api/brain", get(get_brain))
         .route("/api/logs", get(get_logs))
         .route("/api/memories", get(list_memories).post(create_memory))
         .route(
@@ -108,6 +109,46 @@ async fn get_status(State(state): State<SettingsState>) -> Json<Value> {
         "version": env!("CARGO_PKG_VERSION"),
         "uptime_seconds": state.started_at.elapsed().as_secs(),
     }))
+}
+
+async fn get_brain(State(state): State<SettingsState>) -> Response {
+    use crate::db::settings::{LoadAgentError, load_enabled_agent};
+
+    let Some(store) = state.store.as_ref() else {
+        return Json(json!({"ok": true, "agent": null, "model": null, "source": null}))
+            .into_response();
+    };
+    let result: anyhow::Result<Value> = async {
+        let settings = sqlx::query(
+            "SELECT chat_group_id, chat_home_thread_id, brain_agent, brain_model FROM app_settings WHERE id = 1",
+        ).fetch_optional(&state.settings_pool).await?
+            .ok_or_else(|| anyhow::anyhow!("尚未建立設定"))?;
+        let chat_id = settings.try_get::<i64, _>("chat_group_id")?.to_string();
+        let thread_id = settings.try_get::<Option<i64>, _>("chat_home_thread_id")?.map(|id| id.to_string());
+        let configured_agent: String = settings.try_get("brain_agent")?;
+        let configured_model: Option<String> = settings.try_get("brain_model")?;
+        let session = store.get_session(&chat_id, thread_id.as_deref()).await?;
+        let (agent, source) = match session {
+            Some(record) => (record.agent, "session"),
+            None => (configured_agent.clone(), "config"),
+        };
+        let model = match load_enabled_agent(store.pool(), &agent).await {
+            Ok(row) => row.model,
+            Err(LoadAgentError::NotFound(_) | LoadAgentError::Disabled(_)) => {
+                if agent == configured_agent { configured_model } else { None }
+            }
+            Err(error) => return Err(error.into()),
+        };
+        Ok(json!({"ok": true, "agent": agent, "model": model, "source": source}))
+    }.await;
+    match result {
+        Ok(body) => Json(body).into_response(),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"ok": false, "error": error.to_string()})),
+        )
+            .into_response(),
+    }
 }
 
 fn logs_dir(db_path: &Path) -> PathBuf {

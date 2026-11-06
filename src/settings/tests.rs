@@ -130,6 +130,143 @@ fn get(uri: &str) -> Request<Body> {
     Request::builder().uri(uri).body(Body::empty()).unwrap()
 }
 
+#[tokio::test]
+async fn api_brain_setup_returns_null() {
+    let (status, body) = call(router(empty_state().await), get("/api/brain")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({"ok": true, "agent": null, "model": null, "source": null})
+    );
+}
+
+#[tokio::test]
+async fn api_brain_resolves_home_session_and_enabled_model() {
+    for (session_agent, enabled, expected_agent, expected_model, source) in [
+        (None, true, "claude-code", Some("agent-model"), "config"),
+        (None, false, "claude-code", Some("opus"), "config"),
+        (
+            Some("cursor"),
+            true,
+            "cursor",
+            Some("cursor-model"),
+            "session",
+        ),
+        (Some("cursor"), false, "cursor", None, "session"),
+        (
+            Some("claude-code"),
+            false,
+            "claude-code",
+            Some("opus"),
+            "session",
+        ),
+        (Some("missing"), true, "missing", None, "session"),
+    ] {
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.brain.agent = "claude-code".into();
+        config.brain.model = Some("opus".into());
+        config.chat.home_thread_id = Some(42);
+        let state = seeded_state_with_store(&config).await;
+        sqlx::query(
+            "UPDATE agents SET model = 'agent-model', enabled = ? WHERE name = 'claude-code'",
+        )
+        .bind(enabled)
+        .execute(&state.settings_pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO agents (name, profile, command, model, enabled) VALUES ('cursor', 'cursor', 'agent', 'cursor-model', ?)")
+            .bind(enabled).execute(&state.settings_pool).await.unwrap();
+        let store = state.store.as_ref().unwrap();
+        let (chat, thread) = config.chat.hello_destination();
+        store
+            .upsert_session(&chat, None, "other-session", "other", None, None)
+            .await
+            .unwrap();
+        if let Some(agent) = session_agent {
+            store
+                .upsert_session(&chat, thread.as_deref(), "home-session", agent, None, None)
+                .await
+                .unwrap();
+        }
+        let (status, body) = call(router(state), get("/api/brain")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"ok": true, "agent": expected_agent, "model": expected_model, "source": source})
+        );
+    }
+}
+
+#[tokio::test]
+async fn api_brain_read_failure_and_origin_guard() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let app = router(state.clone());
+    let request = Request::builder()
+        .uri("/api/brain")
+        .header("host", "localhost:3000")
+        .header("origin", "https://other.example")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(call(app, request).await.0, StatusCode::FORBIDDEN);
+    state.settings_pool.close().await;
+    let (status, body) = call(router(state), get("/api/brain")).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["ok"], false);
+    assert!(body["error"].is_string());
+}
+
+#[tokio::test]
+async fn api_brain_store_read_failure_returns_500() {
+    for statement in ["DROP TABLE sessions", "DROP TABLE agents"] {
+        let config = parse_and_validate(MINIMAL_VALID).unwrap();
+        let state = seeded_state_with_store(&config).await;
+        sqlx::query(statement)
+            .execute(state.store.as_ref().unwrap().pool())
+            .await
+            .unwrap();
+        let (status, body) = call(router(state), get("/api/brain")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["ok"], false);
+        assert!(body["error"].is_string());
+    }
+}
+
+#[tokio::test]
+async fn api_brain_reflects_runtime_session_switch() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let app = router(state.clone());
+    let (_, body) = call(app.clone(), get("/api/brain")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["source"],
+        "config"
+    );
+    let (chat, thread) = config.chat.hello_destination();
+    state
+        .store
+        .as_ref()
+        .unwrap()
+        .upsert_session(
+            &chat,
+            thread.as_deref(),
+            "runtime-session",
+            "cursor",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let (status, body) = call(app, get("/api/brain")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({"ok": true, "agent": "cursor", "model": null, "source": "session"})
+    );
+}
+
 fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
     Request::builder()
         .method(method)
@@ -165,38 +302,13 @@ fn page_html_外部標題不經_inner_html_寫入() {
 
 #[test]
 fn page_html_含五分類且不含禁用文案() {
-    assert!(PAGE_HTML.contains("狀態"), "應有外層工具「狀態」");
-    assert!(PAGE_HTML.contains("日誌"), "應有外層工具「日誌」");
-    assert!(PAGE_HTML.contains("記憶"), "應有外層工具「記憶」");
-    assert!(PAGE_HTML.contains("設定"), "應有外層工具「設定」");
-    assert!(
-        PAGE_HTML.contains("data-tool=\"status\""),
-        "狀態工具應有 data-tool"
-    );
-    assert!(
-        PAGE_HTML.contains("data-tool=\"logs\""),
-        "日誌工具應有 data-tool"
-    );
-    assert!(
-        PAGE_HTML.contains("data-tool=\"memory\""),
-        "記憶工具應有 data-tool"
-    );
-    assert!(
-        PAGE_HTML.contains("data-tool=\"settings\""),
-        "設定工具應有 data-tool"
-    );
-    let status_pos = PAGE_HTML.find("data-tool=\"status\"").unwrap();
-    let logs_pos = PAGE_HTML.find("data-tool=\"logs\"").unwrap();
-    let memory_pos = PAGE_HTML.find("data-tool=\"memory\"").unwrap();
-    let settings_pos = PAGE_HTML.find("data-tool=\"settings\"").unwrap();
-    assert!(
-        status_pos < logs_pos && logs_pos < memory_pos && memory_pos < settings_pos,
-        "工具順序應為狀態／日誌／記憶／設定"
-    );
-    assert!(
-        PAGE_HTML.contains("view === 'memory'"),
-        "應支援 ?view=memory"
-    );
+    let tools: Vec<_> = ["overview", "schedule", "data", "settings"]
+        .iter()
+        .map(|name| PAGE_HTML.find(&format!("data-tool=\"{name}\"")).unwrap())
+        .collect();
+    assert!(tools.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(PAGE_HTML.matches("data-tool=\"").count(), 4);
+    assert!(PAGE_HTML.contains("data-data-section=\"memory\""));
     assert!(
         PAGE_HTML.contains("/api/memories"),
         "記憶工具應呼叫 /api/memories"
@@ -443,44 +555,9 @@ fn page_html_agent列含profile不含命令參數() {
 
 #[test]
 fn page_html_含專案工具() {
-    assert!(PAGE_HTML.contains(">專案<") || PAGE_HTML.contains("data-tool=\"project\""));
-    assert!(
-        PAGE_HTML.contains("data-tool=\"project\""),
-        "專案工具應有 data-tool"
-    );
-    assert!(
-        PAGE_HTML.contains("view === 'project'"),
-        "應支援 ?view=project"
-    );
-    assert!(
-        PAGE_HTML.contains("/api/projects"),
-        "專案工具應呼叫 /api/projects"
-    );
-    let status_pos = PAGE_HTML.find("data-tool=\"status\"").unwrap();
-    let logs_pos = PAGE_HTML.find("data-tool=\"logs\"").unwrap();
-    let memory_pos = PAGE_HTML.find("data-tool=\"memory\"").unwrap();
-    let project_pos = PAGE_HTML.find("data-tool=\"project\"").unwrap();
-    let settings_pos = PAGE_HTML.find("data-tool=\"settings\"").unwrap();
-    assert!(
-        status_pos < logs_pos
-            && logs_pos < memory_pos
-            && memory_pos < project_pos
-            && project_pos < settings_pos,
-        "工具順序應為狀態／日誌／記憶／專案／設定"
-    );
-    let project_panel = PAGE_HTML
-        .split("data-tool-panel=\"project\"")
-        .nth(1)
-        .and_then(|s| s.split("data-tool-panel=\"settings\"").next())
-        .unwrap_or("");
-    assert!(
-        !project_panel.contains("套用並重啟"),
-        "專案面板不得含設定的套用"
-    );
-    assert!(
-        !project_panel.contains("id=\"save\""),
-        "專案面板不得含設定的儲存列"
-    );
+    assert!(PAGE_HTML.contains("data-data-section=\"project\""));
+    assert!(PAGE_HTML.contains("data-data-panel=\"project\""));
+    assert!(PAGE_HTML.contains("/api/projects"));
     assert!(
         PAGE_HTML.contains("服務未就緒，無法管理專案"),
         "無 store 應顯示不可用提示"
@@ -520,34 +597,11 @@ fn page_html_含專案工具() {
 }
 
 #[test]
-fn page_html_含範本工具() {
-    assert!(
-        PAGE_HTML.contains("data-tool=\"template\""),
-        "範本工具應有 data-tool"
-    );
-    assert!(
-        PAGE_HTML.contains("data-tool-panel=\"template\""),
-        "應有範本分頁區塊"
-    );
-    assert!(
-        PAGE_HTML.contains("view === 'template'"),
-        "/?view=template 應切到範本工具"
-    );
-    assert!(
-        PAGE_HTML.contains("/api/schedule-templates"),
-        "範本工具應呼叫 /api/schedule-templates"
-    );
-    assert!(
-        PAGE_HTML.contains("目前沒有可用的範本"),
-        "空清單應顯示空狀態文字"
-    );
-    let schedule_pos = PAGE_HTML.find("data-tool=\"schedule\"").unwrap();
-    let template_pos = PAGE_HTML.find("data-tool=\"template\"").unwrap();
-    let settings_pos = PAGE_HTML.find("data-tool=\"settings\"").unwrap();
-    assert!(
-        schedule_pos < template_pos && template_pos < settings_pos,
-        "工具順序應為…排程／範本／設定"
-    );
+fn page_html_不含範本工具() {
+    assert!(!PAGE_HTML.contains("data-tool=\"template\""));
+    assert!(!PAGE_HTML.contains("template-card"));
+    assert!(!PAGE_HTML.contains("/api/schedule-templates"));
+    assert!(PAGE_HTML.contains("新增排程請在 Telegram 告訴大腦"));
 }
 
 #[test]

@@ -17,7 +17,7 @@
     font-family: "Segoe UI", "Microsoft JhengHei", sans-serif;
     background: var(--bg); color: var(--text); margin: 0; min-height: 100vh;
   }
-  .shell { display: flex; height: 100vh; min-height: 100vh; overflow: hidden; }
+  .shell { display: grid; grid-template-columns: 240px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 100dvh; overflow: hidden; }
   nav.tools {
     flex: 0 0 176px; background: var(--nav); border-right: 1px solid var(--border);
     padding: 28px 12px 16px; display: flex; flex-direction: column; gap: 6px;
@@ -28,11 +28,11 @@
   }
   nav.tools button.active { background: transparent; color: var(--ink); }
   nav.tools button:hover { filter: none; color: var(--text); }
-  .workspace { flex: 1; display: flex; min-width: 0; min-height: 0; overflow: hidden; }
+  .workspace { grid-column: 2; grid-row: 1 / 3; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
   .workspace > [data-tool-panel][hidden] { display: none; }
-  #view-status, #view-logs, #view-memory, #view-project, #view-session, #view-schedule, #view-template { flex: 1; padding: 24px 28px; overflow: auto; min-width: 0; min-height: 0; }
-  #view-settings { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
-  #view-settings[hidden] { display: none; }
+  #view-overview, #view-schedule { flex: 1; padding: 24px 28px; overflow: auto; min-width: 0; min-height: 0; }
+  #view-data, #view-settings { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+  #view-data[hidden], #view-settings[hidden] { display: none; }
   #memory-notice { color: var(--muted); font-size: 13px; }
   #memory-notice[hidden] { display: none; }
   #memory-form { margin: 0 0 20px; }
@@ -82,6 +82,8 @@
   }
   .status-dl dt { margin: 0; font-size: 13px; color: var(--muted); font-weight: 400; }
   .status-dl dd { margin: 0; }
+  .brain-current-status { margin-bottom: 16px; }
+  #brain-current { min-width: 0; overflow-wrap: anywhere; }
   .status-dl #status-reason-row[hidden] { display: none; }
   nav.side {
     flex: 0 0 auto; display: flex; gap: 6px; padding: 14px 32px;
@@ -195,28 +197,6 @@
   #schedule-table th { color: var(--muted); font-weight: 400; font-size: 12px; }
   #schedule-notice { color: var(--muted); font-size: 13px; }
   #schedule-notice[hidden] { display: none; }
-  #view-template { min-width: 0; }
-  #template-notice { color: var(--muted); font-size: 13px; }
-  #template-notice[hidden] { display: none; }
-  #template-empty { color: var(--muted); font-size: 14px; margin: 24px 0; }
-  #template-empty[hidden] { display: none; }
-  #template-list { display: flex; flex-direction: column; gap: 12px; }
-  .template-card {
-    background: var(--input); border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px;
-  }
-  .template-card h2 { margin: 0 0 6px; font-size: 15px; }
-  .template-card .template-desc { margin: 0 0 8px; font-size: 13px; color: var(--muted); }
-  .template-card .template-summary { margin: 0 0 10px; font-size: 13px; color: var(--accent); }
-  .template-card .template-prompt-wrap { margin: 0 0 12px; }
-  .template-card .template-prompt-wrap summary {
-    cursor: pointer; font-size: 13px; color: var(--muted); user-select: none;
-  }
-  .template-card .template-prompt {
-    margin: 8px 0 0; padding: 10px; background: var(--input); border: 1px solid var(--border);
-    border-radius: 6px; font-size: 12px; font-family: Consolas, monospace;
-    white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text);
-  }
-  .template-card .template-actions { display: flex; gap: 8px; align-items: center; }
   #schedule-drawer-overlay {
     position: fixed; inset: 0; background: rgba(0, 0, 0, 0.5); z-index: 100;
   }
@@ -323,13 +303,25 @@
   .row input.invalid, .row select.invalid { border-style: dashed; }
   .hint, .field-error { margin-left: 212px; }
   .token-note { color: var(--success); }
-  .item-row, .project-item, .model-catalog-card, .template-card { border-radius: 2px; background: var(--input); }
+  .item-row, .project-item, .model-catalog-card { border-radius: 2px; background: var(--input); }
   .badge, .source-badge { border-radius: 2px; }
   #schedule-drawer-overlay { background: rgba(43, 41, 38, .35); }
   nav.side button:hover, nav.tools button:hover { background: transparent; color: var(--text); }
   #banner { border-radius: 2px; }
   .section-head { margin: 40px 0 12px; padding-top: 12px; border-top: 2px solid var(--ink); }
+  #view-data .main-body { flex: 1; min-height: 0; overflow: auto; }
+  [data-data-panel][hidden], .page-actions[hidden] { display: none; }
+  .top-bar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 20px 28px; border-bottom: 1px solid var(--border); }
+  #brain-indicator { text-align: left; overflow-wrap: anywhere; max-width: 100%; }
+  .page-actions { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
+  .page-actions h1 { margin: 0; font-size: 16px; }
+  .page-actions .actions { display: flex; gap: 8px; }
+  #shell-status { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; gap: 6px; padding: 20px 28px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+  #shell-runtime { color: var(--ink); }
+  #shell-settings[data-state=dirty] { color: var(--warn); }
   @media (max-width: 900px) {
+    .shell { grid-template-columns: 160px minmax(0, 1fr); }
+    #shell-status { padding-inline: 20px; }
     nav.tools { flex-basis: 140px; padding-inline: 8px; }
     .app-brand { font-size: 19px; padding-inline: 12px; }
     nav.tools button { padding-inline: 12px; }
@@ -339,11 +331,16 @@
     .hint, .field-error { margin-left: 152px; }
   }
   @media (max-width: 640px) {
-    .shell { flex-direction: column; height: 100dvh; min-height: 0; }
+    .shell { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
     nav.tools { flex: 0 0 auto; flex-direction: row; overflow-x: auto; padding: 8px 12px; gap: 4px; border-right: 0; border-bottom: 1px solid var(--border); }
     nav.tools button { flex: 0 0 auto; white-space: nowrap; min-height: 44px; }
     nav.tools [data-tool=settings] { margin-top: 0; }
     .app-brand { display: none; }
+    #shell-status { flex: 0 0 auto; flex-direction: row; flex-wrap: wrap; gap: 4px 16px; padding: 8px 20px; border-top: 0; border-bottom: 1px solid var(--border); }
+    .top-bar { padding: 12px 20px; gap: 12px; }
+    .page-actions { gap: 8px; width: 100%; }
+    .page-actions .actions { width: 100%; }
+    .page-actions .actions button { flex: 1; min-height: 44px; padding-inline: 12px; }
     .workspace { flex: 1; }
     .main-header { flex-wrap: wrap; padding: 20px; }
     .settings-heading { flex: 1 0 100%; }
@@ -351,7 +348,7 @@
     .main-header .actions button { flex: 1; min-height: 44px; }
     nav.side { padding: 8px 16px; }
     nav.side button { min-height: 44px; }
-    .main-body, #view-status, #view-logs, #view-memory, #view-project, #view-session, #view-schedule, #view-template { padding: 24px 20px; }
+    .main-body, #view-overview, #view-schedule { padding: 24px 20px; }
     .row { flex-direction: column; align-items: stretch; gap: 6px; margin: 16px 0; }
     .row > label { flex: 0 0 auto; }
     .row input:not([type=checkbox]), .row select, .row textarea { flex: 0 0 auto; width: 100%; min-height: 44px; }
@@ -370,18 +367,28 @@
 <div class="shell">
   <nav class="tools" aria-label="工具">
     <div class="app-brand">telebrain<span>個人 Agent 控制台</span></div>
-    <button type="button" data-tool="status">狀態</button>
-    <button type="button" data-tool="logs">日誌</button>
-    <button type="button" data-tool="memory">記憶</button>
-    <button type="button" data-tool="project">專案</button>
-    <button type="button" data-tool="session">對話紀錄</button>
+    <button type="button" data-tool="overview">總覽</button>
     <button type="button" data-tool="schedule">排程</button>
-    <button type="button" data-tool="template">範本</button>
+    <button type="button" data-tool="data">資料</button>
     <button type="button" data-tool="settings">設定</button>
   </nav>
+  <div id="shell-status" role="status" aria-live="polite">
+    <span id="shell-runtime">連線中…</span>
+    <span id="shell-settings">載入設定中…</span>
+  </div>
   <div class="workspace">
-    <section id="view-status" data-tool-panel="status" hidden>
-      <h1>狀態</h1>
+    <header class="top-bar">
+      <button type="button" id="brain-indicator" class="secondary">大腦未就緒</button>
+    <div id="page-actions" class="page-actions" hidden>
+      <div class="settings-heading"><h1>設定</h1><p id="settings-state" role="status" aria-live="polite">載入設定中…</p></div>
+      <div class="actions">
+        <button id="save">儲存</button>
+        <button id="apply" class="secondary">套用並重啟</button>
+      </div>
+    </div>
+    </header>
+    <section id="view-overview" data-tool-panel="overview" hidden>
+      <h1>總覽</h1>
       <p class="page-description">查看 telebrain 的運行狀態，需要調整時前往設定。</p>
       <dl class="status-dl">
         <div>
@@ -403,12 +410,14 @@
       </dl>
       <div class="status-links"><button type="button" class="secondary" data-go="settings">調整設定</button><button type="button" class="secondary" data-go="logs">查看日誌</button></div>
     </section>
-    <section id="view-logs" data-tool-panel="logs" hidden>
-      <h1>日誌</h1>
-      <p id="log-notice" class="status-reason"></p>
-      <pre id="log-text"></pre>
-    </section>
-    <section id="view-memory" data-tool-panel="memory" hidden>
+    <section id="view-data" data-tool-panel="data" hidden>
+      <nav class="side" aria-label="資料分類">
+        <button type="button" data-data-section="memory">記憶</button>
+        <button type="button" data-data-section="project">專案</button>
+        <button type="button" data-data-section="session">對話紀錄</button>
+      </nav>
+      <div class="main-body">
+    <section id="view-memory" data-data-panel="memory" hidden>
       <h1>記憶</h1>
       <p class="page-description">管理全域或指定聊天的長期記憶。</p>
       <p id="memory-notice" hidden></p>
@@ -431,7 +440,7 @@
         <p id="memory-list-empty" class="empty-state" hidden>尚無記憶。新增一則需要長期保留的資訊。</p><div id="memory-list"></div>
       </div>
     </section>
-    <section id="view-project" data-tool-panel="project" hidden>
+    <section id="view-project" data-data-panel="project" hidden>
       <h1>專案</h1>
       <p class="page-description">管理 Agent 可以使用的工作目錄與專案指示。</p>
       <p id="project-notice" hidden></p>
@@ -457,7 +466,7 @@
         <p id="project-list-empty" class="empty-state" hidden>還沒有專案。填寫上方名稱與路徑，新增第一個工作目錄。</p><div id="project-list"></div>
       </div>
     </section>
-    <section id="view-session" data-tool-panel="session" hidden>
+    <section id="view-session" data-data-panel="session" hidden>
       <h1>對話紀錄</h1>
       <p class="page-description">查看各聊天與話題的對話摘要。</p>
       <p id="session-notice" hidden></p>
@@ -475,9 +484,11 @@
         <tbody id="session-list"></tbody>
       </table></div>
     </section>
+      </div>
+    </section>
     <section id="view-schedule" data-tool-panel="schedule" hidden>
       <h1>排程</h1>
-      <p class="page-description">查看及調整提醒與 Agent 任務；新增排程可從範本開始。</p>
+      <p class="page-description">查看及調整提醒與 Agent 任務。新增排程請在 Telegram 告訴大腦。</p>
       <p id="schedule-notice" hidden></p>
       <div class="row" style="margin: 0 0 12px">
         <label for="schedule-status-filter">狀態</label>
@@ -487,7 +498,7 @@
           <option value="all">全部</option>
         </select>
       </div>
-      <p id="schedule-empty" class="empty-state" hidden>目前沒有符合條件的排程。可以到範本建立第一個排程。</p><div class="table-scroll" role="region" aria-label="schedule 清單" tabindex="0"><table id="schedule-table">
+      <p id="schedule-empty" class="empty-state" hidden>目前沒有符合條件的排程。新增排程請在 Telegram 告訴大腦。</p><div class="table-scroll" role="region" aria-label="schedule 清單" tabindex="0"><table id="schedule-table">
         <thead>
           <tr>
             <th>ID</th>
@@ -502,13 +513,6 @@
         </thead>
         <tbody id="schedule-list"></tbody>
       </table></div>
-    </section>
-    <section id="view-template" data-tool-panel="template" hidden>
-      <h1>範本</h1>
-      <p class="page-description">選擇範本建立排程，再調整內容與執行時間。</p>
-      <p id="template-notice" hidden></p>
-      <p id="template-empty" hidden>目前沒有可用的範本</p>
-      <div id="template-list"></div>
     </section>
     <div id="schedule-drawer-overlay" hidden></div>
     <div id="schedule-drawer" role="dialog" aria-modal="true" aria-labelledby="schedule-drawer-heading" hidden>
@@ -554,20 +558,14 @@
     </div>
     <div id="view-settings" data-tool-panel="settings" hidden>
   <div class="main">
-    <div class="main-header">
-      <div class="settings-heading"><h1>設定</h1><p id="settings-state" role="status" aria-live="polite">載入設定中…</p></div>
-      <div class="actions">
-        <button id="save">儲存</button>
-        <button id="apply" class="secondary">套用並重啟</button>
-      </div>
-    </div>
   <nav class="side" aria-label="設定分類">
     <button type="button" data-section="chat" class="active">聊天</button>
-    <button type="button" data-section="inbox">收件匣</button>
+    <button type="button" data-section="inbox">收件匣規則</button>
     <button type="button" data-section="brain">大腦</button>
     <button type="button" data-section="agents">Agent</button>
     <button type="button" data-section="models">模型</button>
     <button type="button" data-section="system">系統</button>
+    <button type="button" data-section="logs" data-advanced>日誌</button>
   </nav>
     <div class="main-body">
       <div id="settings-conflict" class="settings-notice" role="status" hidden>其他分頁已更新設定，本頁內容仍保留。<button type="button" id="reload-settings" class="secondary small">重新載入設定</button></div>
@@ -704,8 +702,12 @@
         </section>
         <section data-section-panel="brain" data-advanced hidden>
           <h2>大腦</h2>
+          <dl class="status-dl brain-current-status" aria-label="目前大腦">
+            <div><dt>目前使用</dt><dd id="brain-current" role="status" aria-live="polite">大腦未就緒</dd></div>
+          </dl>
+          <p class="page-description">主場大腦會隨 Telegram /agent 切換。預設 Agent 在尚無工作階段紀錄時使用。</p>
           <div class="row">
-            <label for="f-brain.agent">大腦 Agent</label>
+            <label for="f-brain.agent">預設 Agent</label>
             <input id="f-brain.agent" type="text">
           </div>
           <div class="row">
@@ -823,6 +825,12 @@
           </div>
         </section>
       </form>
+    <section id="view-logs" data-section-panel="logs" data-advanced hidden>
+      <h1>日誌</h1>
+      <p id="log-notice" class="status-reason"></p>
+      <pre id="log-text"></pre>
+    </section>
+
     </div>
   </div>
     </div>
@@ -833,7 +841,8 @@ const form = document.getElementById('form');
 const banner = document.getElementById('banner');
 let chatPlatform = 'telegram';
 let simpleMode = false;
-let statusTimer = null;
+let activeTool = 'overview';
+let dataSection = 'memory';
 let logsTimer = null;
 const POLL_MS = 3000;
 let savedBaseline = null;
@@ -857,6 +866,8 @@ function updateSettingsState() {
   state.dataset.state = dirty ? 'dirty' : pendingApply ? 'pending' : 'saved';
   const message = settingsBusy || (savedBaseline === null ? '尚未載入設定' : dirty ? '有未儲存的變更' : pendingApply ? '已儲存 · 待套用' : '沒有未儲存的變更');
   if (state.textContent !== message) state.textContent = message;
+  setText('shell-settings', message);
+  el('shell-settings').dataset.state = state.dataset.state;
   el('save').disabled = !!settingsBusy || savedBaseline === null;
   el('apply').disabled = !!settingsBusy || savedBaseline === null;
   el('save').textContent = settingsBusy === '儲存中…' ? '儲存中…' : '儲存';
@@ -897,21 +908,63 @@ for (const button of document.querySelectorAll('[data-go]')) {
 }
 
 
+function resolveView(name, section) {
+  const legacy = {
+    status: ['overview', null], logs: ['settings', 'logs'],
+    memory: ['data', 'memory'], project: ['data', 'project'],
+    session: ['data', 'session'], template: ['schedule', null],
+  };
+  if (Object.hasOwn(legacy, name)) [name, section] = legacy[name];
+  if (!['overview', 'schedule', 'data', 'settings'].includes(name)) {
+    name = location.pathname.endsWith('/settings') ? 'settings' : 'overview';
+  }
+  const sections = name === 'data' ? ['memory', 'project', 'session'] :
+    name === 'settings' ? ['chat', 'inbox', 'brain', 'agents', 'models', 'system', 'logs'] : [];
+  if (!sections.includes(section)) section = sections[0] || null;
+  return { tool: name, section };
+}
 function currentView() {
   const params = new URLSearchParams(location.search);
-  const view = params.get('view');
-  if (view === 'status' || view === 'logs' || view === 'memory' || view === 'project' || view === 'session' || view === 'schedule' || view === 'template' || view === 'settings') return view;
-  if (location.pathname === '/settings' || location.pathname.endsWith('/settings')) return 'settings';
-  return 'status';
+  return resolveView(params.get('view'), params.get('section'));
 }
-
+function writeView() {
+  const url = new URL(location.href);
+  url.searchParams.set('view', activeTool);
+  const section = activeTool === 'data' ? dataSection : activeTool === 'settings' ? settingsSection : null;
+  if (section) url.searchParams.set('section', section);
+  else url.searchParams.delete('section');
+  history.replaceState(null, '', url.pathname + url.search + url.hash);
+}
 function stopPolls() {
-  if (statusTimer) { clearInterval(statusTimer); statusTimer = null; }
   if (logsTimer) { clearInterval(logsTimer); logsTimer = null; }
+}
+async function shellJson(path) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error('無法連線');
+  const body = await response.json();
+  if (!body.ok) throw new Error('無法讀取');
+  return body;
+}
+async function refreshBrain() {
+  try {
+    const body = await shellJson('/api/brain');
+    const current = body.agent ? body.agent + ' / ' + (body.model || '預設模型') : '大腦未就緒';
+    setText('brain-indicator', body.agent ? '大腦 · ' + current : current);
+    setText('brain-current', current);
+  } catch (_) {
+    setText('brain-indicator', '大腦未就緒');
+    setText('brain-current', '大腦未就緒');
+  }
+}
+async function refreshShell() {
+  await Promise.allSettled([refreshStatus(), refreshBrain()]);
 }
 
 async function refreshStatus() {
-  const res = await fetch('/api/status').then(r => r.json());
+  let res;
+  try { res = await shellJson('/api/status'); }
+  catch (_) { setText('shell-runtime', '無法連線'); return; }
+  setText('shell-runtime', res.mode === 'running' ? '服務運行中' : '設定模式');
   const modeEl = el('status-mode');
   const reasonEl = el('status-reason');
   const reasonRow = el('status-reason-row');
@@ -949,11 +1002,14 @@ async function refreshLogs() {
 }
 
 function toolLoadFailure(name) {
-  const notice = el(name === 'status' ? 'status-mode' : name === 'logs' ? 'log-notice' : name + '-notice');
+  const notice = el(name === 'overview' ? 'status-mode' : name === 'logs' ? 'log-notice' : name + '-notice');
   if (notice) { notice.hidden = false; notice.textContent = '無法載入，請確認服務仍在運行，再切換頁面重試。'; }
 }
 
-function showTool(name) {
+function showTool(name, section) {
+  const resolved = resolveView(name, section);
+  name = resolved.tool;
+  activeTool = name;
   for (const panel of document.querySelectorAll('[data-tool-panel]')) {
     panel.hidden = panel.getAttribute('data-tool-panel') !== name;
   }
@@ -964,30 +1020,33 @@ function showTool(name) {
     else btn.removeAttribute('aria-current');
     if (selected) btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
+  el('page-actions').hidden = name !== 'settings';
   stopPolls();
-  if (name === 'status') {
-    refreshStatus().catch(() => toolLoadFailure('status'));
-    statusTimer = setInterval(() => refreshStatus().catch(() => toolLoadFailure('status')), POLL_MS);
-  } else if (name === 'logs') {
-    refreshLogs().catch(() => toolLoadFailure('logs'));
-    logsTimer = setInterval(() => refreshLogs().catch(() => toolLoadFailure('logs')), POLL_MS);
-  } else if (name === 'memory') {
-    refreshMemories().catch(() => toolLoadFailure('memory'));
-  } else if (name === 'project') {
-    refreshProjects().catch(() => toolLoadFailure('project'));
-  } else if (name === 'session') {
-    refreshSessions().catch(() => toolLoadFailure('session'));
-  } else if (name === 'schedule') {
-    refreshSchedules().catch(() => toolLoadFailure('schedule'));
-  } else if (name === 'template') {
-    refreshTemplates().catch(() => toolLoadFailure('template'));
-  } else if (name === 'settings') {
-    showSection(settingsSection);
-  }
-  const url = new URL(location.href);
-  url.searchParams.set('view', name);
-  history.replaceState(null, '', url.pathname + url.search);
+  if (name === 'schedule') refreshSchedules().catch(() => toolLoadFailure('schedule'));
+  else if (name === 'data') showDataSection(resolved.section);
+  else if (name === 'settings') showSection(simpleMode ? 'chat' : resolved.section);
+  writeView();
 }
+function showDataSection(name) {
+  dataSection = resolveView('data', name).section;
+  for (const panel of document.querySelectorAll('[data-data-panel]')) panel.hidden = panel.dataset.dataPanel !== dataSection;
+  for (const button of document.querySelectorAll('[data-data-section]')) {
+    const selected = button.dataset.dataSection === dataSection;
+    button.classList.toggle('active', selected);
+    if (selected) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+  const loaders = { memory: refreshMemories, project: refreshProjects, session: refreshSessions };
+  loaders[dataSection]().catch(() => toolLoadFailure(dataSection));
+  writeView();
+}
+for (const button of document.querySelectorAll('[data-data-section]')) {
+  button.addEventListener('click', () => showDataSection(button.dataset.dataSection));
+}
+el('brain-indicator').addEventListener('click', () => {
+  if (simpleMode) openAdvanced();
+  showTool('settings', 'brain');
+});
 
 function memoryScopeLabel(row) {
   if (row.is_global) return '全域';
@@ -1323,7 +1382,7 @@ function hideScheduleDrawer() {
   el('schedule-drawer').hidden = true;
   el('schedule-drawer-overlay').hidden = true;
   scheduleDrawerId = null;
-  for (const panel of document.querySelectorAll('[data-tool-panel], nav.tools')) panel.inert = false;
+  for (const panel of document.querySelectorAll('[data-tool-panel], nav.tools, .top-bar, #shell-status')) panel.inert = false;
   if (scheduleDrawerReturnFocus?.isConnected) scheduleDrawerReturnFocus.focus();
   scheduleDrawerReturnFocus = null;
 }
@@ -1402,7 +1461,7 @@ async function openScheduleDrawer(id) {
   el('schedule-drawer-overlay').hidden = false;
   el('schedule-drawer').hidden = false;
   scheduleDrawerReturnFocus = trigger;
-  for (const panel of document.querySelectorAll('[data-tool-panel], nav.tools')) panel.inert = true;
+  for (const panel of document.querySelectorAll('[data-tool-panel], nav.tools, .top-bar, #shell-status')) panel.inert = true;
   el('schedule-drawer-title').focus();
 }
 
@@ -1497,89 +1556,6 @@ async function refreshSchedules() {
   notice.hidden = true;
   el('schedule-table').hidden = false;
   renderScheduleList(body.schedules || []);
-}
-
-async function refreshTemplates() {
-  const notice = el('template-notice');
-  const empty = el('template-empty');
-  const list = el('template-list');
-  const res = await fetch('/api/schedule-templates');
-  let body = {};
-  try { body = await res.json(); } catch (_) {}
-  if (res.status === 503) {
-    notice.hidden = false;
-    notice.textContent = body.error || '服務未就緒，無法瀏覽排程';
-    empty.hidden = true;
-    list.innerHTML = '';
-    return;
-  }
-  if (!res.ok || !body.ok) {
-    notice.hidden = false;
-    notice.textContent = body.error || '無法載入範本';
-    empty.hidden = true;
-    list.innerHTML = '';
-    return;
-  }
-  notice.hidden = true;
-  const templates = body.templates || [];
-  if (templates.length === 0) {
-    empty.hidden = false;
-    list.innerHTML = '';
-    return;
-  }
-  empty.hidden = true;
-  list.innerHTML = '';
-  for (const t of templates) {
-    const card = document.createElement('div');
-    card.className = 'template-card';
-    const title = document.createElement('h2');
-    title.textContent = t.title || '';
-    const desc = document.createElement('p');
-    desc.className = 'template-desc';
-    desc.textContent = t.description || '';
-    const summary = document.createElement('p');
-    summary.className = 'template-summary';
-    summary.textContent = t.schedule_summary || '';
-    const promptWrap = document.createElement('details');
-    promptWrap.className = 'template-prompt-wrap';
-    const promptSummary = document.createElement('summary');
-    promptSummary.textContent = '顯示 prompt';
-    const promptPre = document.createElement('pre');
-    promptPre.className = 'template-prompt';
-    promptPre.textContent = t.prompt || '';
-    promptWrap.appendChild(promptSummary);
-    promptWrap.appendChild(promptPre);
-    const actions = document.createElement('div');
-    actions.className = 'template-actions';
-    const applyBtn = document.createElement('button');
-    applyBtn.type = 'button';
-    applyBtn.className = 'small';
-    if (t.applied) {
-      applyBtn.textContent = '已套用';
-      applyBtn.disabled=true;
-    } else {
-      applyBtn.textContent = '套用';
-      applyBtn.addEventListener('click', () => applyTemplate(t.id));
-    }
-    actions.appendChild(applyBtn);
-    card.appendChild(title);
-    card.appendChild(desc);
-    card.appendChild(summary);
-    card.appendChild(promptWrap);
-    card.appendChild(actions);
-    list.appendChild(card);
-  }
-}
-
-async function applyTemplate(id) {
-  const res = await fetch('/api/schedule-templates/' + id + '/apply', { method: 'POST' });
-  let body = {};
-  try { body = await res.json(); } catch (_) {}
-  if (!res.ok || !body.ok) {
-    alert(body.error || '套用失敗');
-    return;
-  }
-  await refreshTemplates();
 }
 
 async function addProject() {
@@ -1703,7 +1679,10 @@ function openAdvanced() {
 }
 
 function showSection(name) {
+  name = resolveView('settings', name).section;
+  if (simpleMode) name = 'chat';
   settingsSection = name;
+  stopPolls();
   for (const panel of document.querySelectorAll('[data-section-panel]')) {
     panel.hidden = panel.getAttribute('data-section-panel') !== name;
   }
@@ -1713,6 +1692,11 @@ function showSection(name) {
     if (selected) btn.setAttribute('aria-current', 'page');
     else btn.removeAttribute('aria-current');
   }
+  if (activeTool === 'settings' && name === 'logs' && !simpleMode) {
+    refreshLogs().catch(() => toolLoadFailure('logs'));
+    logsTimer = setInterval(() => refreshLogs().catch(() => toolLoadFailure('logs')), POLL_MS);
+  }
+  if (activeTool === 'settings') writeView();
   if (name === 'models') {
     for (const p of ['claude-code', 'cursor', 'kiro', 'codex', 'agy']) loadModelCatalogCard(p);
   }
@@ -1723,6 +1707,10 @@ for (const btn of document.querySelectorAll('nav.side [data-section]')) {
 }
 
 function el(id) { return document.getElementById(id); }
+function setText(id, text) {
+  const node = el(id);
+  if (node.textContent !== text) node.textContent = text;
+}
 function val(id) { return el(id).value; }
 function setVal(id, value) { el(id).value = value == null ? '' : String(value); }
 
@@ -2215,13 +2203,14 @@ async function load() {
     } else {
       setSimpleMode(false);
     }
-    showSection('chat');
     savedConfig = collect();
     savedBaseline = configSnapshot(savedConfig);
     pendingApply = false;
     el('settings-conflict').hidden = true;
     updateSettingsState();
-    showTool(currentView());
+    const initial = currentView();
+    if (res.source === 'template' && initial.tool === 'overview') { initial.tool = 'settings'; initial.section = 'chat'; }
+    showTool(initial.tool, initial.section);
   } finally {
     settingsBusy = '';
     form.inert = false;
@@ -2514,6 +2503,8 @@ el('memory-list').addEventListener('click', (ev) => {
 syncMemoryScopeInputs();
 
 updateSettingsState();
+refreshShell();
+setInterval(refreshShell, POLL_MS);
 load().catch(showLoadFailure);
 </script>
 </body>
