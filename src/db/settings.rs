@@ -18,6 +18,7 @@ use crate::config::{
 };
 
 /// 讀取設定時得到的三種結果；`Invalid` 的訊息不含 yaml 字樣，可直接顯示給操作者。
+#[derive(Debug)]
 pub enum LoadOutcome {
     /// `app_settings` 尚無列：first-run。
     Empty,
@@ -110,6 +111,7 @@ struct AppSettingsRow {
     heartbeat_enabled: i64,
     heartbeat_interval_minutes: i64,
     heartbeat_active_hours: Option<String>,
+    inbox_advice_enabled: i64,
 }
 
 async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSettingsRow>> {
@@ -125,7 +127,8 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
          inbox_user_client_api_id, inbox_user_client_api_hash, \
          inbox_todo_destination, inbox_todo_mcp_name, inbox_todo_mcp_url, \
          inbox_todo_mcp_token, inbox_todo_instruction, \
-         heartbeat_enabled, heartbeat_interval_minutes, heartbeat_active_hours \
+         heartbeat_enabled, heartbeat_interval_minutes, heartbeat_active_hours, \
+         inbox_advice_enabled \
          FROM app_settings WHERE id = 1",
     )
     .fetch_optional(pool)
@@ -163,6 +166,7 @@ async fn fetch_app_settings(pool: &SqlitePool) -> sqlx::Result<Option<AppSetting
         heartbeat_enabled: row.get("heartbeat_enabled"),
         heartbeat_interval_minutes: row.get("heartbeat_interval_minutes"),
         heartbeat_active_hours: row.get("heartbeat_active_hours"),
+        inbox_advice_enabled: row.get("inbox_advice_enabled"),
     }))
 }
 
@@ -339,6 +343,7 @@ fn assemble(
             todo_mcp_url: settings.inbox_todo_mcp_url,
             todo_mcp_token: settings.inbox_todo_mcp_token,
             todo_instruction: settings.inbox_todo_instruction,
+            advice_enabled: settings.inbox_advice_enabled != 0,
         },
         heartbeat: crate::config::HeartbeatConfig {
             enabled: settings.heartbeat_enabled != 0,
@@ -410,8 +415,9 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
           inbox_user_client_api_id, inbox_user_client_api_hash, \
           inbox_todo_destination, inbox_todo_mcp_name, inbox_todo_mcp_url, \
           inbox_todo_mcp_token, inbox_todo_instruction, \
-          heartbeat_enabled, heartbeat_interval_minutes, heartbeat_active_hours) \
-         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+          heartbeat_enabled, heartbeat_interval_minutes, heartbeat_active_hours, \
+          inbox_advice_enabled) \
+         VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
          ON CONFLICT(id) DO UPDATE SET \
          chat_token = excluded.chat_token, \
          chat_group_id = excluded.chat_group_id, \
@@ -444,7 +450,8 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
          inbox_todo_instruction = excluded.inbox_todo_instruction, \
          heartbeat_enabled = excluded.heartbeat_enabled, \
          heartbeat_interval_minutes = excluded.heartbeat_interval_minutes, \
-         heartbeat_active_hours = excluded.heartbeat_active_hours",
+         heartbeat_active_hours = excluded.heartbeat_active_hours, \
+         inbox_advice_enabled = excluded.inbox_advice_enabled",
     )
     .bind(&config.chat.token)
     .bind(config.chat.group_id)
@@ -492,6 +499,7 @@ pub(crate) async fn write_unchecked(pool: &SqlitePool, config: &Config) -> Resul
     .bind(i64::from(config.heartbeat.enabled))
     .bind(config.heartbeat.interval_minutes as i64)
     .bind(config.heartbeat.normalized_active_hours())
+    .bind(i64::from(config.inbox.advice_enabled))
     .execute(&mut *tx)
     .await?;
 
@@ -1192,5 +1200,20 @@ mod tests {
             panic!("應載入成功");
         };
         assert_eq!(loaded.brain.doc_download_retention_hours, 24);
+    }
+
+    #[tokio::test]
+    async fn advice_settings_round_trip() {
+        let (store, _) = temp_store().await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.mcp.port = free_port();
+        assert!(!config.inbox.advice_enabled);
+        config.inbox.advice_enabled = true;
+        save(store.pool(), &config, None).await.unwrap();
+
+        let LoadOutcome::Loaded(loaded) = load(store.pool()).await.unwrap() else {
+            panic!("應載入成功");
+        };
+        assert!(loaded.inbox.advice_enabled);
     }
 }

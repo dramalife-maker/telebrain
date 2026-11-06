@@ -906,6 +906,13 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     ensure_column(
         pool,
         "app_settings",
+        "inbox_advice_enabled",
+        "INTEGER NOT NULL DEFAULT 0",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "app_settings",
         "brain_doc_download_retention_hours",
         "INTEGER NOT NULL DEFAULT 168",
     )
@@ -1198,6 +1205,15 @@ mod tests {
         apply_schema(store.pool()).await.unwrap();
         let cols = app_settings_column_names(store.pool()).await;
         assert!(!cols.iter().any(|c| c == "permissions_bypass_default"));
+    }
+
+    #[tokio::test]
+    async fn advice_schema_migration_is_idempotent() {
+        let store = temp_store().await;
+        apply_schema(store.pool()).await.unwrap();
+        apply_schema(store.pool()).await.unwrap();
+        let cols = app_settings_column_names(store.pool()).await;
+        assert!(cols.iter().any(|c| c == "inbox_advice_enabled"));
     }
 
     #[tokio::test]
@@ -2227,6 +2243,7 @@ mod tests {
                     && !line.contains("inbox_todo_mcp_token")
                     && !line.contains("inbox_todo_instruction")
                     && !line.contains("確認加入待辦的目的地")
+                    && !line.contains("inbox_advice_enabled")
             })
             .map(|line| {
                 // 去掉五欄後，api_hash 列需改為表結尾（無尾隨逗號）。

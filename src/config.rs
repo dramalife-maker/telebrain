@@ -510,6 +510,9 @@ pub struct InboxConfig {
     /// 寫入目的地時給 agent 的自訂指示。
     #[serde(default)]
     pub todo_instruction: String,
+    /// 是否啟用主動討論建議；預設 false。
+    #[serde(default)]
+    pub advice_enabled: bool,
 }
 
 fn default_inbox_digest_times() -> Vec<String> {
@@ -545,6 +548,7 @@ impl Default for InboxConfig {
             todo_mcp_url: String::new(),
             todo_mcp_token: String::new(),
             todo_instruction: String::new(),
+            advice_enabled: false,
         }
     }
 }

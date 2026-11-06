@@ -255,6 +255,10 @@ async fn put_config(
         obj.remove("defaults");
     }
     let payload_has_heartbeat = raw.get("heartbeat").is_some();
+    let payload_has_advice_enabled = raw
+        .get("inbox")
+        .and_then(|i| i.get("advice_enabled"))
+        .is_some();
     let mut config: Config = match serde_json::from_value(raw) {
         Ok(c) => c,
         Err(err) => {
@@ -270,6 +274,9 @@ async fn put_config(
             config.keep_masked_secrets(&original);
             if !payload_has_heartbeat {
                 config.heartbeat = original.heartbeat.clone();
+            }
+            if !payload_has_advice_enabled {
+                config.inbox.advice_enabled = original.inbox.advice_enabled;
             }
             // mcp.token 不由設定頁管理：有既有列時一律沿用原值。
             config.mcp.token = original.mcp.token.clone();

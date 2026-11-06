@@ -677,6 +677,12 @@
               <textarea id="f-inbox.todo_instruction" rows="3"></textarea>
             </div>
           </div>
+          </div><div class="settings-group"><h2>主動討論建議</h2>
+          <div class="row">
+            <label for="f-inbox.advice_enabled">主動討論建議</label>
+            <input id="f-inbox.advice_enabled" type="checkbox">
+          </div>
+          <p class="hint">每 10 分鐘分析最近 24 小時值得釐清或決策的訊息，主動將建議與回覆草稿送至主場，直接回覆即可接續討論。</p>
           </div><div class="settings-group"><div class="section-head">
             <h2>私訊白名單</h2>
             <button type="button" id="add-dm-whitelist" class="secondary small">新增一列</button>
@@ -2077,6 +2083,7 @@ function collect() {
       todo_mcp_url: val('f-inbox.todo_mcp_url').trim(),
       todo_mcp_token: val('f-inbox.todo_mcp_token'),
       todo_instruction: val('f-inbox.todo_instruction'),
+      advice_enabled: !!(el('f-inbox.advice_enabled') && el('f-inbox.advice_enabled').checked),
     },
     agents: collectAgents(),
   };
@@ -2132,6 +2139,7 @@ function fillForm(config) {
   setVal('f-inbox.todo_mcp_url', inbox.todo_mcp_url || '');
   setVal('f-inbox.todo_mcp_token', inbox.todo_mcp_token || '');
   setVal('f-inbox.todo_instruction', inbox.todo_instruction || '');
+  if (el('f-inbox.advice_enabled')) el('f-inbox.advice_enabled').checked = !!inbox.advice_enabled;
   syncTodoDestinationFields();
   fillWhitelist('dm', inbox.dm_whitelist || []);
   fillWhitelist('group', inbox.group_whitelist || []);

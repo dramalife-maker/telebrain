@@ -200,7 +200,8 @@ CREATE TABLE IF NOT EXISTS app_settings (
     inbox_todo_mcp_name              TEXT    NOT NULL DEFAULT '',
     inbox_todo_mcp_url               TEXT    NOT NULL DEFAULT '',
     inbox_todo_mcp_token             TEXT    NOT NULL DEFAULT '',
-    inbox_todo_instruction           TEXT    NOT NULL DEFAULT ''
+    inbox_todo_instruction           TEXT    NOT NULL DEFAULT '',
+    inbox_advice_enabled             INTEGER NOT NULL DEFAULT 0
 );
 
 -- Inbox 白名單；kind 為 dm／group。空＝該 kind 不監聽。
@@ -233,3 +234,42 @@ CREATE TABLE IF NOT EXISTS agents (
     good_at    TEXT    NOT NULL DEFAULT '',
     enabled    INTEGER NOT NULL DEFAULT 1
 );
+
+-- Inbox 主動建議批次與送達狀態。
+CREATE TABLE IF NOT EXISTS inbox_advice_batches (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    source_chat_id     INTEGER NOT NULL,
+    source_thread_key  TEXT    NOT NULL DEFAULT '',
+    input_snapshot     TEXT    NOT NULL,
+    result_json        TEXT,
+    status             TEXT    NOT NULL DEFAULT 'pending_analysis'
+                       CHECK (status IN ('pending_analysis', 'ignored', 'ready', 'sent', 'failed', 'expired')),
+    analysis_attempts  INTEGER NOT NULL DEFAULT 0,
+    delivery_attempts  INTEGER NOT NULL DEFAULT 0,
+    next_attempt_at    TEXT    NOT NULL DEFAULT (datetime('now')),
+    last_error         TEXT,
+    home_chat_id       INTEGER NOT NULL,
+    home_thread_id     INTEGER,
+    sent_message_id    INTEGER,
+    created_at         TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at         TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_inbox_advice_batches_status
+    ON inbox_advice_batches (status);
+
+CREATE INDEX IF NOT EXISTS idx_inbox_advice_batches_delivery
+    ON inbox_advice_batches (home_chat_id, home_thread_id, sent_message_id);
+
+-- 批次選入的來源訊息；thread_key 為空字串代表無話題。
+CREATE TABLE IF NOT EXISTS inbox_advice_inputs (
+    batch_id           INTEGER NOT NULL REFERENCES inbox_advice_batches(id) ON DELETE CASCADE,
+    source_chat_id     INTEGER NOT NULL,
+    source_thread_key  TEXT    NOT NULL DEFAULT '',
+    source_message_id  INTEGER NOT NULL,
+    created_at         TEXT    NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (source_chat_id, source_thread_key, source_message_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_inbox_advice_inputs_batch
+    ON inbox_advice_inputs (batch_id);

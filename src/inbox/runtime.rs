@@ -203,6 +203,86 @@ pub struct DigestRuntimeDeps {
     pub notify_failure: NotifyFailureFn,
     /// 與 MCP `inbox_digest_run` 共用，序列化排程 tick 與強制執行，避免雙寫 summary／雙送確認。
     pub lock: Arc<tokio::sync::Mutex<()>>,
+    /// 主動建議執行器；在 Digest lock 釋放後獨立執行，固定每 10 分鐘 tick。
+    pub advice_runner: Option<Arc<crate::inbox::advice::AdviceRunner>>,
+}
+
+/// Advice 固定背景 tick 間隔（10 分鐘）。
+pub const ADVICE_TICK_INTERVAL_SECS: i64 = 600;
+
+/// 檢查並執行單輪 runtime tick（含 digest 與 advice）。
+///
+/// Digest 執行時持有 `deps.lock`；完成後釋放鎖。
+/// Advice 在 digest lock 釋放後執行，固定每 10 分鐘 tick 一次，
+/// 其執行完全獨立於 Digest 的啟用、跳過、失敗或視窗推進。
+pub async fn tick_runtime_once(
+    store: &Store,
+    data_dir: &Path,
+    deps: &DigestRuntimeDeps,
+    name_cache: &mut NameCache,
+    last_advice_tick: &mut Option<DateTime<Utc>>,
+    now: DateTime<Utc>,
+) -> Result<(), String> {
+    let cfg = match crate::db::settings::load(store.pool()).await {
+        Ok(crate::db::settings::LoadOutcome::Loaded(cfg)) => cfg,
+        Ok(crate::db::settings::LoadOutcome::Empty) => return Ok(()),
+        Ok(crate::db::settings::LoadOutcome::Invalid(err)) => {
+            return Err(format!("設定無效：{err}"));
+        }
+        Err(e) => return Err(format!("載入設定失敗：{e}")),
+    };
+
+    let inbox_root_path = inbox_root(data_dir);
+    let mut classifier = AcpRequestClassifier::new(
+        store.pool().clone(),
+        deps.classifier_agent_name.clone(),
+        deps.classifier_cwd.clone(),
+    );
+    let mut resolver = ReceiveHubTitleResolver::new(deps.receive_hub.clone());
+    let scheduler_cfg = cfg.scheduler.clone();
+
+    // 1. Digest tick (持有 lock)
+    {
+        let _guard = deps.lock.lock().await;
+        let _ = tick_inbox(&cfg.inbox, &scheduler_cfg, data_dir, now, |window| {
+            run_digest_pipeline(
+                &inbox_root_path,
+                window,
+                &scheduler_cfg,
+                DigestPipelineDeps {
+                    classifier: &mut classifier,
+                    resolver: &mut resolver,
+                    name_cache,
+                    notify_failure: &mut |msg| {
+                        if let Err(err) = (deps.notify_failure)(msg) {
+                            tracing::error!(error = %err, "inbox digest 失敗通知送不出去");
+                        }
+                    },
+                    send_confirm: &mut |list: &ConfirmList| {
+                        if let Err(err) = (deps.send_confirm)(list) {
+                            tracing::error!(error = %err, "inbox 確認清單送不出去");
+                        }
+                    },
+                },
+            )
+        });
+    }
+
+    // 2. Advice tick：在 digest lock 釋放後執行，固定每 10 分鐘 tick
+    if let Some(advice_runner) = deps.advice_runner.as_ref() {
+        let should_tick = match last_advice_tick {
+            None => true,
+            Some(last) => (now - *last).num_seconds() >= ADVICE_TICK_INTERVAL_SECS,
+        };
+        if should_tick {
+            *last_advice_tick = Some(now);
+            if let Err(err) = advice_runner.tick(now, &cfg).await {
+                tracing::error!(error = %err, "inbox advice tick 執行失敗");
+            }
+        }
+    }
+
+    Ok(())
 }
 
 /// 每 `poll` 秒讀設定並 tick（供 `App::run` 掛載）。到期時執行完整 digest 管線
@@ -217,50 +297,19 @@ pub async fn run_forever(
         tracing::error!(error = %err, "inbox 舊目錄遷移失敗，改用新根繼續");
     }
     let mut name_cache = NameCache::default();
+    let mut last_advice_tick: Option<DateTime<Utc>> = None;
     loop {
-        match crate::db::settings::load(store.pool()).await {
-            Ok(crate::db::settings::LoadOutcome::Loaded(cfg)) => {
-                let inbox_root_path = inbox_root(&data_dir);
-                let mut classifier = AcpRequestClassifier::new(
-                    store.pool().clone(),
-                    deps.classifier_agent_name.clone(),
-                    deps.classifier_cwd.clone(),
-                );
-                let mut resolver = ReceiveHubTitleResolver::new(deps.receive_hub.clone());
-                let scheduler_cfg = cfg.scheduler.clone();
-                let _guard = deps.lock.lock().await;
-                let _ = tick_inbox(
-                    &cfg.inbox,
-                    &scheduler_cfg,
-                    &data_dir,
-                    Utc::now(),
-                    |window| {
-                        run_digest_pipeline(
-                            &inbox_root_path,
-                            window,
-                            &scheduler_cfg,
-                            DigestPipelineDeps {
-                                classifier: &mut classifier,
-                                resolver: &mut resolver,
-                                name_cache: &mut name_cache,
-                                notify_failure: &mut |msg| {
-                                    if let Err(err) = (deps.notify_failure)(msg) {
-                                        tracing::error!(error = %err, "inbox digest 失敗通知送不出去");
-                                    }
-                                },
-                                send_confirm: &mut |list: &ConfirmList| {
-                                    if let Err(err) = (deps.send_confirm)(list) {
-                                        tracing::error!(error = %err, "inbox 確認清單送不出去");
-                                    }
-                                },
-                            },
-                        )
-                    },
-                );
-            }
-            _ => {
-                // 無設定列：不跑 inbox。
-            }
+        if let Err(err) = tick_runtime_once(
+            &store,
+            &data_dir,
+            &deps,
+            &mut name_cache,
+            &mut last_advice_tick,
+            Utc::now(),
+        )
+        .await
+        {
+            tracing::error!(error = %err, "inbox runtime tick 失敗");
         }
         tokio::time::sleep(poll).await;
     }
@@ -770,5 +819,241 @@ mod tests {
             load_last_digest_end(&dir).is_none(),
             "AnalysisFailed 不應推進 last_digest_end"
         );
+    }
+
+    struct RuntimeTestAnalyzer {
+        response: String,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::inbox::advice::AdviceAnalyzer for RuntimeTestAnalyzer {
+        async fn analyze(&self, _snapshot: &str) -> Result<String, String> {
+            Ok(self.response.clone())
+        }
+    }
+
+    struct RuntimeTestDeliverer {
+        delivered_msg_id: i64,
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::inbox::advice::AdviceDeliverer for RuntimeTestDeliverer {
+        async fn deliver_advice(
+            &self,
+            _batch: &crate::inbox::advice_store::AdviceBatchRecord,
+            _suggestion: &crate::inbox::advice::AdviceAnalysisResult,
+        ) -> crate::inbox::advice::DeliveryOutcome {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            crate::inbox::advice::DeliveryOutcome::Delivered(self.delivered_msg_id)
+        }
+    }
+
+    #[tokio::test]
+    async fn advice_runtime_independent_of_digest() {
+        use crate::config::tests::{MINIMAL_VALID, parse_and_validate};
+        let dir = std::env::temp_dir().join(format!("tb-rt-indep-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::inbox::gate::write_session_file_for_tests(crate::inbox::gate::session_file_path(
+            &dir,
+        ));
+        let db_path = dir.join("test.db");
+        let store = Arc::new(Store::connect(&db_path).await.unwrap());
+
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.chat.home_thread_id = Some(888);
+        config.inbox.advice_enabled = true;
+        config.inbox.user_client_configured = true;
+        config.inbox.digest_times = vec!["12:30".into()];
+        config.inbox.dm_whitelist = vec![crate::config::InboxWhitelistEntry {
+            chat_id: 1001,
+            label: Some("User".into()),
+        }];
+        crate::db::settings::save(store.pool(), &config, Some(("127.0.0.1", config.mcp.port)))
+            .await
+            .unwrap();
+
+        let now = DateTime::parse_from_rfc3339("2026-11-05T02:00:00Z")
+            .unwrap()
+            .with_timezone(&Utc);
+
+        let root = inbox_root(&dir);
+        let rec = InboxRecord {
+            message_id: 10,
+            chat_id: 1001,
+            thread_id: None,
+            direction: Direction::In,
+            from: None,
+            date: (now - chrono::Duration::minutes(5)).to_rfc3339(),
+            chat_title: None,
+            thread_title: None,
+            text: Some("Can you help clarify project scope?".into()),
+            media: None,
+            reply_to: None,
+            status: None,
+        };
+        append_record(&root, &rec).unwrap();
+
+        let deliver_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let analyzer = Arc::new(RuntimeTestAnalyzer {
+            response: serde_json::json!({
+                "decision": "suggest",
+                "summary": "Project scope clarification",
+                "facts": ["Client asked about scope"],
+                "questions": ["Which milestone?"],
+                "next_step": "Reply to client",
+                "reply_draft": "We can cover milestone 1 first."
+            })
+            .to_string(),
+        });
+        let deliverer = Arc::new(RuntimeTestDeliverer {
+            delivered_msg_id: 777111,
+            calls: deliver_calls.clone(),
+        });
+        let runner = Arc::new(crate::inbox::advice::AdviceRunner::new(
+            root.clone(),
+            store.pool().clone(),
+            analyzer,
+            deliverer,
+        ));
+
+        let lock = Arc::new(tokio::sync::Mutex::new(()));
+        let deps = DigestRuntimeDeps {
+            receive_hub: Arc::new(crate::telegram_user::ReceiveHub::new()),
+            classifier_agent_name: "test".into(),
+            classifier_cwd: ".".into(),
+            send_confirm: Arc::new(|_| Ok(())),
+            notify_failure: Arc::new(|_| Ok(())),
+            lock: lock.clone(),
+            advice_runner: Some(runner),
+        };
+
+        let mut name_cache = NameCache::default();
+        let mut last_advice_tick: Option<DateTime<Utc>> = None;
+
+        tick_runtime_once(
+            &store,
+            &dir,
+            &deps,
+            &mut name_cache,
+            &mut last_advice_tick,
+            now,
+        )
+        .await
+        .unwrap();
+
+        assert!(
+            load_last_digest_end(&dir).is_none(),
+            "Digest last_digest_end 不應被推進"
+        );
+        assert!(
+            lock.try_lock().is_ok(),
+            "Digest lock 應在 advice 執行後維持已釋放狀態"
+        );
+        assert_eq!(
+            deliver_calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "Advice 應獨立送達一則建議"
+        );
+
+        tick_runtime_once(
+            &store,
+            &dir,
+            &deps,
+            &mut name_cache,
+            &mut last_advice_tick,
+            now + chrono::Duration::minutes(5),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            deliver_calls.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "10 分鐘內不重複執行 Advice"
+        );
+    }
+
+    #[tokio::test]
+    async fn advice_sent_state_tracks_message_id() {
+        use crate::config::tests::{MINIMAL_VALID, parse_and_validate};
+        let dir = std::env::temp_dir().join(format!("tb-rt-sent-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::inbox::gate::write_session_file_for_tests(crate::inbox::gate::session_file_path(
+            &dir,
+        ));
+        let db_path = dir.join("test.db");
+        let store = Arc::new(Store::connect(&db_path).await.unwrap());
+
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.chat.home_thread_id = Some(888);
+        config.inbox.advice_enabled = true;
+        config.inbox.user_client_configured = true;
+        config.inbox.dm_whitelist = vec![crate::config::InboxWhitelistEntry {
+            chat_id: 1002,
+            label: Some("Client".into()),
+        }];
+        crate::db::settings::save(store.pool(), &config, Some(("127.0.0.1", config.mcp.port)))
+            .await
+            .unwrap();
+
+        let root = inbox_root(&dir);
+        let rec = InboxRecord {
+            message_id: 25,
+            chat_id: 1002,
+            thread_id: None,
+            direction: Direction::In,
+            from: None,
+            date: Utc::now().to_rfc3339(),
+            chat_title: None,
+            thread_title: None,
+            text: Some("Need feedback on proposal".into()),
+            media: None,
+            reply_to: None,
+            status: None,
+        };
+        append_record(&root, &rec).unwrap();
+
+        let analyzer = Arc::new(RuntimeTestAnalyzer {
+            response: serde_json::json!({
+                "decision": "suggest",
+                "summary": "Proposal feedback",
+                "facts": ["Client requested feedback"],
+                "questions": ["Is budget finalized?"],
+                "next_step": "Send proposal notes",
+                "reply_draft": "Reviewing now."
+            })
+            .to_string(),
+        });
+        let deliverer = Arc::new(RuntimeTestDeliverer {
+            delivered_msg_id: 888999,
+            calls: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
+        });
+        let runner = Arc::new(crate::inbox::advice::AdviceRunner::new(
+            root.clone(),
+            store.pool().clone(),
+            analyzer,
+            deliverer,
+        ));
+
+        let now = Utc::now();
+        let count = runner.tick(now, &config).await.unwrap();
+        assert_eq!(count, 1);
+
+        let delivered = crate::inbox::advice_store::find_advice_by_delivery(
+            store.pool(),
+            -100,
+            Some(888),
+            888999,
+        )
+        .await
+        .unwrap()
+        .expect("應能依 delivered_message_id 查到已送達批次");
+
+        assert_eq!(delivered.sent_message_id, Some(888999));
+        assert_eq!(
+            delivered.status,
+            crate::inbox::advice_store::AdviceBatchStatus::Sent
+        );
+        assert!(delivered.last_error.is_none());
     }
 }

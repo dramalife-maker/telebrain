@@ -69,6 +69,7 @@ fn profile_name(profile: AgentProfileName) -> &'static str {
         AgentProfileName::Cursor => "cursor",
         AgentProfileName::Kiro => "kiro",
         AgentProfileName::Codex => "codex",
+        AgentProfileName::Agy => "agy",
     }
 }
 
@@ -542,13 +543,14 @@ impl App {
             }
         });
         let classifier_cwd = classifier_workdir(&data_dir)?;
-        let digest_deps = telebrain::inbox::runtime::DigestRuntimeDeps {
+        let mut digest_deps = telebrain::inbox::runtime::DigestRuntimeDeps {
             receive_hub: receive_hub.clone(),
             classifier_agent_name: config.brain.agent.clone(),
             classifier_cwd,
             send_confirm,
             notify_failure,
             lock: Arc::new(tokio::sync::Mutex::new(())),
+            advice_runner: None,
         };
         let digest_runner = Arc::new(telebrain::inbox::runtime::InboxDigestRunner::new(
             store.clone(),
@@ -603,6 +605,17 @@ impl App {
             session_backend_builder: telebrain::brain::default_acp_session_backend_builder(),
             fetch: Some(oversized_fetch),
         }));
+
+        let advice_analyzer = Arc::new(telebrain::inbox::advice::AcpAdviceAnalyzer::new(
+            config.clone(),
+        ));
+        let advice_runner = Arc::new(telebrain::inbox::advice::AdviceRunner::new(
+            telebrain::inbox::inbox_root(&data_dir),
+            store.pool().clone(),
+            advice_analyzer,
+            brain.clone(),
+        ));
+        digest_deps.advice_runner = Some(advice_runner);
 
         let heartbeat = Arc::new(telebrain::heartbeat::Heartbeat::new(
             brain.clone(),

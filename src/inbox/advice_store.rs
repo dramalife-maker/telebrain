@@ -1,0 +1,920 @@
+//! Inbox 主動建議資料庫存取與去重狀態。
+//!
+//! 管理 `inbox_advice_batches` 與 `inbox_advice_inputs` 兩張表。
+
+use std::collections::HashSet;
+
+use chrono::{DateTime, Duration, Utc};
+use serde::{Deserialize, Serialize};
+use sqlx::Row;
+use sqlx::sqlite::SqlitePool;
+
+/// 批次狀態轉換：
+/// pending_analysis -> ignored (無建議)
+/// pending_analysis -> ready -> sent
+/// pending_analysis / ready -> failed (重試耗盡)
+/// pending_analysis / ready -> expired (逾期或設定變更)
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AdviceBatchStatus {
+    PendingAnalysis,
+    Ignored,
+    Ready,
+    Sent,
+    Failed,
+    Expired,
+}
+
+impl AdviceBatchStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::PendingAnalysis => "pending_analysis",
+            Self::Ignored => "ignored",
+            Self::Ready => "ready",
+            Self::Sent => "sent",
+            Self::Failed => "failed",
+            Self::Expired => "expired",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Self> {
+        match s {
+            "pending_analysis" => Some(Self::PendingAnalysis),
+            "ignored" => Some(Self::Ignored),
+            "ready" => Some(Self::Ready),
+            "sent" => Some(Self::Sent),
+            "failed" => Some(Self::Failed),
+            "expired" => Some(Self::Expired),
+            _ => None,
+        }
+    }
+}
+
+/// 來源訊息的識別三元組。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct SourceRef {
+    pub chat_id: i64,
+    pub thread_key: String,
+    pub message_id: i64,
+}
+
+impl SourceRef {
+    pub fn new(chat_id: i64, thread_id: Option<&str>, message_id: i64) -> Self {
+        Self {
+            chat_id,
+            thread_key: thread_id.unwrap_or("").to_string(),
+            message_id,
+        }
+    }
+}
+
+/// 批次資料庫列。
+#[derive(Debug, Clone)]
+pub struct AdviceBatchRecord {
+    pub id: i64,
+    pub source_chat_id: i64,
+    pub source_thread_key: String,
+    pub input_snapshot: String,
+    pub result_json: Option<String>,
+    pub status: AdviceBatchStatus,
+    pub analysis_attempts: u32,
+    pub delivery_attempts: u32,
+    pub next_attempt_at: String,
+    pub last_error: Option<String>,
+    pub home_chat_id: i64,
+    pub home_thread_id: Option<i64>,
+    pub sent_message_id: Option<i64>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+fn row_to_batch(row: sqlx::sqlite::SqliteRow) -> Option<AdviceBatchRecord> {
+    let status_str: String = row.get("status");
+    let status = AdviceBatchStatus::from_str(&status_str)?;
+    let analysis_attempts: i64 = row.get("analysis_attempts");
+    let delivery_attempts: i64 = row.get("delivery_attempts");
+    Some(AdviceBatchRecord {
+        id: row.get("id"),
+        source_chat_id: row.get("source_chat_id"),
+        source_thread_key: row.get("source_thread_key"),
+        input_snapshot: row.get("input_snapshot"),
+        result_json: row.get("result_json"),
+        status,
+        analysis_attempts: analysis_attempts.max(0) as u32,
+        delivery_attempts: delivery_attempts.max(0) as u32,
+        next_attempt_at: row.get("next_attempt_at"),
+        last_error: row.get("last_error"),
+        home_chat_id: row.get("home_chat_id"),
+        home_thread_id: row.get("home_thread_id"),
+        sent_message_id: row.get("sent_message_id"),
+        created_at: row.get("created_at"),
+        updated_at: row.get("updated_at"),
+    })
+}
+
+/// 在單一交易中建立待分析批次並鎖定來源訊息所有權。
+/// 若有任何來源已存在於 `inbox_advice_inputs`，回傳 None（表示已被其他批次持有）。
+pub async fn create_batch(
+    pool: &SqlitePool,
+    source_chat_id: i64,
+    source_thread_key: &str,
+    input_snapshot: &str,
+    home_chat_id: i64,
+    home_thread_id: Option<i64>,
+    sources: &[SourceRef],
+) -> sqlx::Result<Option<i64>> {
+    let mut tx = pool.begin().await?;
+
+    for src in sources {
+        let exists: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1 FROM inbox_advice_inputs \
+             WHERE source_chat_id = ? AND source_thread_key = ? AND source_message_id = ?",
+        )
+        .bind(src.chat_id)
+        .bind(&src.thread_key)
+        .bind(src.message_id)
+        .fetch_optional(&mut *tx)
+        .await?;
+
+        if exists.is_some() {
+            tx.rollback().await?;
+            return Ok(None);
+        }
+    }
+
+    let batch_id = sqlx::query(
+        "INSERT INTO inbox_advice_batches \
+         (source_chat_id, source_thread_key, input_snapshot, home_chat_id, home_thread_id, \
+          status, analysis_attempts, delivery_attempts, next_attempt_at, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, 'pending_analysis', 0, 0, '1970-01-01 00:00:00', datetime('now'), datetime('now'))",
+    )
+    .bind(source_chat_id)
+    .bind(source_thread_key)
+    .bind(input_snapshot)
+    .bind(home_chat_id)
+    .bind(home_thread_id)
+    .execute(&mut *tx)
+    .await?
+    .last_insert_rowid();
+
+    for src in sources {
+        sqlx::query(
+            "INSERT INTO inbox_advice_inputs \
+             (batch_id, source_chat_id, source_thread_key, source_message_id, created_at) \
+             VALUES (?, ?, ?, ?, datetime('now'))",
+        )
+        .bind(batch_id)
+        .bind(src.chat_id)
+        .bind(&src.thread_key)
+        .bind(src.message_id)
+        .execute(&mut *tx)
+        .await?;
+    }
+
+    tx.commit().await?;
+    Ok(Some(batch_id))
+}
+
+/// 檢查特定來源訊息是否已納入 Advice 批次。
+pub async fn is_source_assigned(pool: &SqlitePool, source: &SourceRef) -> sqlx::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM inbox_advice_inputs \
+         WHERE source_chat_id = ? AND source_thread_key = ? AND source_message_id = ?",
+    )
+    .bind(source.chat_id)
+    .bind(&source.thread_key)
+    .bind(source.message_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
+}
+
+/// 批次查詢某 chat/thread_key 下所有已被 Advice 指派的 message_id。
+pub async fn list_assigned_source_message_ids(
+    pool: &SqlitePool,
+    chat_id: i64,
+    thread_key: &str,
+) -> sqlx::Result<HashSet<i64>> {
+    let rows = sqlx::query(
+        "SELECT source_message_id FROM inbox_advice_inputs \
+         WHERE source_chat_id = ? AND source_thread_key = ?",
+    )
+    .bind(chat_id)
+    .bind(thread_key)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| r.get("source_message_id"))
+        .collect())
+}
+
+/// 取得單一批次資料。
+pub async fn get_batch(
+    pool: &SqlitePool,
+    batch_id: i64,
+) -> sqlx::Result<Option<AdviceBatchRecord>> {
+    let row = sqlx::query("SELECT * FROM inbox_advice_batches WHERE id = ?")
+        .bind(batch_id)
+        .fetch_optional(pool)
+        .await?;
+    Ok(row.and_then(row_to_batch))
+}
+
+/// 分析判定為 skip（無需建議），批次轉為 ignored。
+pub async fn record_analysis_skip(pool: &SqlitePool, batch_id: i64) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET status = 'ignored', last_error = NULL, updated_at = datetime('now') \
+         WHERE id = ?",
+    )
+    .bind(batch_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 分析成功產出 suggest，結果原子存入並轉為 ready。
+pub async fn record_analysis_success(
+    pool: &SqlitePool,
+    batch_id: i64,
+    result_json: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET status = 'ready', result_json = ?, next_attempt_at = '1970-01-01 00:00:00', last_error = NULL, updated_at = datetime('now') \
+         WHERE id = ?",
+    )
+    .bind(result_json)
+    .bind(batch_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 記錄已預約分析的失敗結果；重試時間沿用預約值。
+pub async fn record_analysis_failure(
+    pool: &SqlitePool,
+    batch_id: i64,
+    error_message: &str,
+    max_attempts: u32,
+    _retry_delay_seconds: i64,
+) -> sqlx::Result<AdviceBatchStatus> {
+    let mut tx = pool.begin().await?;
+    let (attempts,): (i64,) =
+        sqlx::query_as("SELECT analysis_attempts FROM inbox_advice_batches WHERE id = ?")
+            .bind(batch_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    let status = if attempts >= max_attempts as i64 {
+        AdviceBatchStatus::Failed
+    } else {
+        AdviceBatchStatus::PendingAnalysis
+    };
+    sqlx::query("UPDATE inbox_advice_batches SET status = ?, last_error = ?, updated_at = datetime('now') WHERE id = ?")
+        .bind(status.as_str()).bind(error_message).bind(batch_id).execute(&mut *tx).await?;
+    tx.commit().await?;
+    if status == AdviceBatchStatus::Failed {
+        tracing::warn!(
+            batch_id,
+            error = error_message,
+            "Inbox Advice 分析失敗次數耗盡"
+        );
+    }
+    Ok(status)
+}
+
+/// 送達成功，記錄 sent_message_id 並轉為 sent。
+pub async fn record_delivery_success(
+    pool: &SqlitePool,
+    batch_id: i64,
+    sent_message_id: i64,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET status = 'sent', sent_message_id = ?, last_error = NULL, updated_at = datetime('now') \
+         WHERE id = ?",
+    )
+    .bind(sent_message_id)
+    .bind(batch_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+enum AttemptKind {
+    Analysis,
+    Delivery,
+}
+
+/// 分析前持久保存一次嘗試；已耗盡的批次轉為 failed。
+pub async fn reserve_analysis_attempt(
+    pool: &SqlitePool,
+    batch_id: i64,
+    now: DateTime<Utc>,
+    max_attempts: u32,
+    retry_delay_seconds: i64,
+) -> sqlx::Result<bool> {
+    reserve_attempt(
+        pool,
+        batch_id,
+        now,
+        max_attempts,
+        retry_delay_seconds,
+        AttemptKind::Analysis,
+    )
+    .await
+}
+
+/// 外部送達前持久保存一次嘗試；已耗盡的批次轉為 failed。
+pub async fn reserve_delivery_attempt(
+    pool: &SqlitePool,
+    batch_id: i64,
+    now: DateTime<Utc>,
+    max_attempts: u32,
+    retry_delay_seconds: i64,
+) -> sqlx::Result<bool> {
+    reserve_attempt(
+        pool,
+        batch_id,
+        now,
+        max_attempts,
+        retry_delay_seconds,
+        AttemptKind::Delivery,
+    )
+    .await
+}
+
+async fn reserve_attempt(
+    pool: &SqlitePool,
+    batch_id: i64,
+    now: DateTime<Utc>,
+    max_attempts: u32,
+    retry_delay_seconds: i64,
+    kind: AttemptKind,
+) -> sqlx::Result<bool> {
+    let (reserve_sql, exhausted_sql, pending_status) = match kind {
+        AttemptKind::Analysis => (
+            "UPDATE inbox_advice_batches SET analysis_attempts = analysis_attempts + 1, next_attempt_at = ?, last_error = 'attempt reserved; outcome unconfirmed', updated_at = datetime('now') WHERE id = ? AND status = ? AND analysis_attempts < ? AND datetime(next_attempt_at) <= datetime(?)",
+            "UPDATE inbox_advice_batches SET status = 'failed', last_error = 'attempt budget exhausted; prior result could not be confirmed', updated_at = datetime('now') WHERE id = ? AND status = ? AND analysis_attempts >= ? AND datetime(next_attempt_at) <= datetime(?)",
+            "pending_analysis",
+        ),
+        AttemptKind::Delivery => (
+            "UPDATE inbox_advice_batches SET delivery_attempts = delivery_attempts + 1, next_attempt_at = ?, last_error = 'attempt reserved; outcome unconfirmed', updated_at = datetime('now') WHERE id = ? AND status = ? AND delivery_attempts < ? AND datetime(next_attempt_at) <= datetime(?)",
+            "UPDATE inbox_advice_batches SET status = 'failed', last_error = 'attempt budget exhausted; prior result could not be confirmed', updated_at = datetime('now') WHERE id = ? AND status = ? AND delivery_attempts >= ? AND datetime(next_attempt_at) <= datetime(?)",
+            "ready",
+        ),
+    };
+    let now_text = now.format("%Y-%m-%d %H:%M:%S").to_string();
+    let retry_at = (now + Duration::seconds(retry_delay_seconds))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let updated = sqlx::query(reserve_sql)
+        .bind(retry_at)
+        .bind(batch_id)
+        .bind(pending_status)
+        .bind(max_attempts as i64)
+        .bind(&now_text)
+        .execute(pool)
+        .await?;
+    if updated.rows_affected() == 1 {
+        return Ok(true);
+    }
+    let exhausted = sqlx::query(exhausted_sql)
+        .bind(batch_id)
+        .bind(pending_status)
+        .bind(max_attempts as i64)
+        .bind(now_text)
+        .execute(pool)
+        .await?;
+    if exhausted.rows_affected() != 0 {
+        tracing::warn!(
+            batch_id,
+            stage = pending_status,
+            "Inbox Advice 嘗試次數耗盡，先前結果未能確認"
+        );
+    }
+    Ok(false)
+}
+
+/// 記錄已預約送達的失敗結果；重試時間沿用預約值。
+pub async fn record_delivery_failure(
+    pool: &SqlitePool,
+    batch_id: i64,
+    error_message: &str,
+    max_attempts: u32,
+    _retry_delay_seconds: i64,
+) -> sqlx::Result<AdviceBatchStatus> {
+    let mut tx = pool.begin().await?;
+
+    let row = sqlx::query("SELECT delivery_attempts FROM inbox_advice_batches WHERE id = ?")
+        .bind(batch_id)
+        .fetch_one(&mut *tx)
+        .await?;
+    let attempts: i64 = row.get("delivery_attempts");
+    let new_status = if attempts >= max_attempts as i64 {
+        "failed"
+    } else {
+        "ready"
+    };
+
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET status = ?, last_error = ?, updated_at = datetime('now') \
+         WHERE id = ?",
+    )
+    .bind(new_status)
+    .bind(error_message)
+    .bind(batch_id)
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    if new_status == "failed" {
+        tracing::warn!(
+            batch_id,
+            error = error_message,
+            "Inbox Advice 送達失敗次數耗盡"
+        );
+    }
+    Ok(AdviceBatchStatus::from_str(new_status).unwrap())
+}
+
+/// 送達遇到 busy，不計失敗次數，保留 ready 狀態。
+pub async fn record_delivery_busy(pool: &SqlitePool, batch_id: i64) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET delivery_attempts = MAX(delivery_attempts - 1, 0), \
+         next_attempt_at = '1970-01-01 00:00:00', updated_at = datetime('now') \
+         WHERE id = ? AND status = 'ready'",
+    )
+    .bind(batch_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 根據三元組 (home_chat_id, home_thread_id, sent_message_id) 查詢已送出的建議。
+pub async fn find_advice_by_delivery(
+    pool: &SqlitePool,
+    home_chat_id: i64,
+    home_thread_id: Option<i64>,
+    sent_message_id: i64,
+) -> sqlx::Result<Option<AdviceBatchRecord>> {
+    let row = if let Some(thread_id) = home_thread_id {
+        sqlx::query(
+            "SELECT * FROM inbox_advice_batches \
+             WHERE home_chat_id = ? AND home_thread_id = ? AND sent_message_id = ? AND status = 'sent'",
+        )
+        .bind(home_chat_id)
+        .bind(thread_id)
+        .bind(sent_message_id)
+        .fetch_optional(pool)
+        .await?
+    } else {
+        sqlx::query(
+            "SELECT * FROM inbox_advice_batches \
+             WHERE home_chat_id = ? AND home_thread_id IS NULL AND sent_message_id = ? AND status = 'sent'",
+        )
+        .bind(home_chat_id)
+        .bind(sent_message_id)
+        .fetch_optional(pool)
+        .await?
+    };
+
+    Ok(row.and_then(row_to_batch))
+}
+
+/// 載入已到期的待分析批次（依建立時間升冪，新批次後於舊批次）。
+pub async fn load_due_analysis_batches(
+    pool: &SqlitePool,
+    now: DateTime<Utc>,
+    limit: usize,
+) -> sqlx::Result<Vec<AdviceBatchRecord>> {
+    let now_str = now.format("%Y-%m-%d %H:%M:%S").to_string();
+    let rows = sqlx::query(
+        "SELECT * FROM inbox_advice_batches \
+         WHERE status = 'pending_analysis' AND datetime(next_attempt_at) <= datetime(?) \
+         ORDER BY created_at ASC LIMIT ?",
+    )
+    .bind(&now_str)
+    .bind(limit as i64)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows.into_iter().filter_map(row_to_batch).collect())
+}
+
+/// 載入已到期的待送達批次（依建立時間升冪）。
+pub async fn load_due_delivery_batches(
+    pool: &SqlitePool,
+    now: DateTime<Utc>,
+    limit: usize,
+) -> sqlx::Result<Vec<AdviceBatchRecord>> {
+    let now_str = now.format("%Y-%m-%d %H:%M:%S").to_string();
+    let rows = sqlx::query(
+        "SELECT * FROM inbox_advice_batches \
+         WHERE status = 'ready' AND datetime(next_attempt_at) <= datetime(?) \
+         ORDER BY created_at ASC LIMIT ?",
+    )
+    .bind(&now_str)
+    .bind(limit as i64)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows.into_iter().filter_map(row_to_batch).collect())
+}
+
+/// 將指定批次標記為 expired。
+pub async fn mark_batch_expired(
+    pool: &SqlitePool,
+    batch_id: i64,
+    reason: &str,
+) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET status = 'expired', last_error = ?, updated_at = datetime('now') \
+         WHERE id = ?",
+    )
+    .bind(reason)
+    .bind(batch_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 檢查並標記逾期（>24小時）或設定不匹配（home 或白名單變更）的未送出批次。
+pub async fn check_and_expire_batches(
+    pool: &SqlitePool,
+    now: DateTime<Utc>,
+    current_home_chat_id: i64,
+    current_home_thread_id: Option<i64>,
+    whitelisted_chat_ids: &[i64],
+) -> sqlx::Result<usize> {
+    let cutoff = (now - Duration::hours(24))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let rows = sqlx::query(
+        "SELECT id, source_chat_id, home_chat_id, home_thread_id, created_at \
+         FROM inbox_advice_batches \
+         WHERE status IN ('pending_analysis', 'ready')",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    let whitelist_set: HashSet<i64> = whitelisted_chat_ids.iter().copied().collect();
+    let mut expired_count = 0;
+
+    for row in rows {
+        let id: i64 = row.get("id");
+        let source_chat_id: i64 = row.get("source_chat_id");
+        let home_chat_id: i64 = row.get("home_chat_id");
+        let home_thread_id: Option<i64> = row.get("home_thread_id");
+        let created_at: String = row.get("created_at");
+
+        let mut expire_reason = None;
+        if created_at < cutoff {
+            expire_reason = Some("created over 24 hours ago without delivery");
+        } else if home_chat_id != current_home_chat_id || home_thread_id != current_home_thread_id {
+            expire_reason = Some("home destination changed");
+        } else if !whitelist_set.contains(&source_chat_id) {
+            expire_reason = Some("source chat removed from whitelist");
+        }
+
+        if let Some(reason) = expire_reason {
+            mark_batch_expired(pool, id, reason).await?;
+            expired_count += 1;
+        }
+    }
+
+    Ok(expired_count)
+}
+
+/// 清理超過 30 天的終止狀態批次及關聯 inputs。
+pub async fn prune_terminal_batches(
+    pool: &SqlitePool,
+    cutoff: DateTime<Utc>,
+) -> sqlx::Result<usize> {
+    let cutoff_str = cutoff.format("%Y-%m-%d %H:%M:%S").to_string();
+    let mut tx = pool.begin().await?;
+
+    // 刪除終止狀態（ignored, sent, failed, expired）且早於 cutoff 的批次
+    let res = sqlx::query(
+        "DELETE FROM inbox_advice_batches \
+         WHERE status IN ('ignored', 'sent', 'failed', 'expired') \
+           AND datetime(created_at) <= datetime(?)",
+    )
+    .bind(&cutoff_str)
+    .execute(&mut *tx)
+    .await?;
+
+    // 清理孤立的 inputs（以防 foreign key cascade 關閉）
+    sqlx::query(
+        "DELETE FROM inbox_advice_inputs \
+         WHERE batch_id NOT IN (SELECT id FROM inbox_advice_batches)",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    tx.commit().await?;
+    Ok(res.rows_affected() as usize)
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+    use crate::db::store::Store;
+
+    async fn temp_store() -> Store {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-advice-store-test-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("t.db");
+        Store::connect(&path).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn advice_duplicate_source_rejected_and_batch_resumed() {
+        let store = temp_store().await;
+        let pool = store.pool();
+
+        let s1 = SourceRef::new(100, None, 1);
+        let s2 = SourceRef::new(100, None, 2);
+        let sources = vec![s1.clone(), s2.clone()];
+
+        let b1 = create_batch(pool, 100, "", "snapshot 1", -10, None, &sources)
+            .await
+            .unwrap();
+        assert!(b1.is_some());
+        let batch_id = b1.unwrap();
+
+        // 重複選入相同 source -> 交易回滾回傳 None
+        let b2 = create_batch(pool, 100, "", "snapshot 2", -10, None, &[s1.clone()])
+            .await
+            .unwrap();
+        assert!(b2.is_none());
+
+        // 來源已被指派
+        assert!(is_source_assigned(pool, &s1).await.unwrap());
+        assert!(is_source_assigned(pool, &s2).await.unwrap());
+        let unassigned = SourceRef::new(100, None, 3);
+        assert!(!is_source_assigned(pool, &unassigned).await.unwrap());
+
+        // 重啟載入批次狀態正常
+        let loaded = get_batch(pool, batch_id)
+            .await
+            .unwrap()
+            .expect("batch exists");
+        assert_eq!(loaded.status, AdviceBatchStatus::PendingAnalysis);
+        assert_eq!(loaded.input_snapshot, "snapshot 1");
+    }
+
+    #[tokio::test]
+    async fn advice_skip_consumes_source_and_leaves_digest_untouched() {
+        let store = temp_store().await;
+        let pool = store.pool();
+
+        let s1 = SourceRef::new(200, Some("topic1"), 10);
+        let b = create_batch(pool, 200, "topic1", "snap", -10, Some(5), &[s1.clone()])
+            .await
+            .unwrap()
+            .unwrap();
+
+        record_analysis_skip(pool, b).await.unwrap();
+
+        let loaded = get_batch(pool, b).await.unwrap().unwrap();
+        assert_eq!(loaded.status, AdviceBatchStatus::Ignored);
+
+        // 雖然 ignored，但來源仍被持有，不會再次被選入
+        assert!(is_source_assigned(pool, &s1).await.unwrap());
+        let dup = create_batch(pool, 200, "topic1", "snap2", -10, Some(5), &[s1])
+            .await
+            .unwrap();
+        assert!(dup.is_none());
+    }
+
+    #[tokio::test]
+    async fn advice_retry_limits() {
+        let store = temp_store().await;
+        let pool = store.pool();
+
+        let s1 = SourceRef::new(300, None, 1);
+        let b = create_batch(pool, 300, "", "snap", -10, None, &[s1])
+            .await
+            .unwrap()
+            .unwrap();
+
+        let analysis_now = Utc::now();
+        assert!(
+            reserve_analysis_attempt(pool, b, analysis_now, 3, 600)
+                .await
+                .unwrap()
+        );
+        let s_a1 = record_analysis_failure(pool, b, "err 1", 3, 600)
+            .await
+            .unwrap();
+        assert_eq!(s_a1, AdviceBatchStatus::PendingAnalysis);
+        assert!(
+            reserve_analysis_attempt(pool, b, analysis_now + Duration::minutes(10), 3, 600)
+                .await
+                .unwrap()
+        );
+        let s_a2 = record_analysis_failure(pool, b, "err 2", 3, 600)
+            .await
+            .unwrap();
+        assert_eq!(s_a2, AdviceBatchStatus::PendingAnalysis);
+        // 第 3 次轉 failed
+        assert!(
+            reserve_analysis_attempt(pool, b, analysis_now + Duration::minutes(20), 3, 600)
+                .await
+                .unwrap()
+        );
+        let s_a3 = record_analysis_failure(pool, b, "err 3", 3, 600)
+            .await
+            .unwrap();
+        assert_eq!(s_a3, AdviceBatchStatus::Failed);
+
+        let rec = get_batch(pool, b).await.unwrap().unwrap();
+        assert_eq!(rec.analysis_attempts, 3);
+        assert_eq!(rec.status, AdviceBatchStatus::Failed);
+
+        // 測試送達失敗重試次數
+        let s2 = SourceRef::new(300, None, 2);
+        let b2 = create_batch(pool, 300, "", "snap2", -10, None, &[s2])
+            .await
+            .unwrap()
+            .unwrap();
+        record_analysis_success(pool, b2, r#"{"decision":"suggest"}"#)
+            .await
+            .unwrap();
+        let ready_rec = get_batch(pool, b2).await.unwrap().unwrap();
+        assert_eq!(ready_rec.status, AdviceBatchStatus::Ready);
+
+        let now = Utc::now();
+        assert!(
+            reserve_delivery_attempt(pool, b2, now, 3, 600)
+                .await
+                .unwrap()
+        );
+        let s_d1 = record_delivery_failure(pool, b2, "send err 1", 3, 600)
+            .await
+            .unwrap();
+        assert_eq!(s_d1, AdviceBatchStatus::Ready);
+        assert!(
+            reserve_delivery_attempt(pool, b2, now + Duration::minutes(10), 3, 600)
+                .await
+                .unwrap()
+        );
+        let s_d2 = record_delivery_failure(pool, b2, "send err 2", 3, 600)
+            .await
+            .unwrap();
+        assert_eq!(s_d2, AdviceBatchStatus::Ready);
+        assert!(
+            reserve_delivery_attempt(pool, b2, now + Duration::minutes(20), 3, 600)
+                .await
+                .unwrap()
+        );
+        let s_d3 = record_delivery_failure(pool, b2, "send err 3", 3, 600)
+            .await
+            .unwrap();
+        assert_eq!(s_d3, AdviceBatchStatus::Failed);
+
+        let rec2 = get_batch(pool, b2).await.unwrap().unwrap();
+        assert_eq!(rec2.delivery_attempts, 3);
+    }
+
+    #[tokio::test]
+    async fn advice_busy_preserves_attempts() {
+        let store = temp_store().await;
+        let pool = store.pool();
+
+        let s1 = SourceRef::new(400, None, 1);
+        let b = create_batch(pool, 400, "", "snap", -10, None, &[s1])
+            .await
+            .unwrap()
+            .unwrap();
+        record_analysis_success(pool, b, "{}").await.unwrap();
+
+        // 3 次 busy 不增加 delivery_attempts
+        for _ in 0..3 {
+            assert!(
+                reserve_delivery_attempt(pool, b, Utc::now(), 3, 600)
+                    .await
+                    .unwrap()
+            );
+            record_delivery_busy(pool, b).await.unwrap();
+        }
+
+        let rec = get_batch(pool, b).await.unwrap().unwrap();
+        assert_eq!(rec.delivery_attempts, 0);
+        assert_eq!(rec.status, AdviceBatchStatus::Ready);
+    }
+
+    #[tokio::test]
+    async fn advice_destination_change_expires() {
+        let store = temp_store().await;
+        let pool = store.pool();
+
+        let s1 = SourceRef::new(500, None, 1);
+        let b = create_batch(pool, 500, "", "snap", -10, None, &[s1])
+            .await
+            .unwrap()
+            .unwrap();
+
+        let now = Utc::now();
+        // home_chat_id 變為 -20 -> expired
+        let expired = check_and_expire_batches(pool, now, -20, None, &[500])
+            .await
+            .unwrap();
+        assert_eq!(expired, 1);
+
+        let rec = get_batch(pool, b).await.unwrap().unwrap();
+        assert_eq!(rec.status, AdviceBatchStatus::Expired);
+    }
+
+    #[tokio::test]
+    async fn advice_expiry_and_retention() {
+        let store = temp_store().await;
+        let pool = store.pool();
+
+        let s1 = SourceRef::new(600, None, 1);
+        let b = create_batch(pool, 600, "", "snap", -10, None, &[s1.clone()])
+            .await
+            .unwrap()
+            .unwrap();
+
+        // 手動將 created_at 改為 25 小時前
+        let past = (Utc::now() - Duration::hours(25))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        sqlx::query("UPDATE inbox_advice_batches SET created_at = ? WHERE id = ?")
+            .bind(&past)
+            .bind(b)
+            .execute(pool)
+            .await
+            .unwrap();
+
+        let expired = check_and_expire_batches(pool, Utc::now(), -10, None, &[600])
+            .await
+            .unwrap();
+        assert_eq!(expired, 1);
+
+        let rec = get_batch(pool, b).await.unwrap().unwrap();
+        assert_eq!(rec.status, AdviceBatchStatus::Expired);
+
+        // 30 天清理
+        let past_31d = Utc::now() - Duration::days(31);
+        sqlx::query("UPDATE inbox_advice_batches SET created_at = ? WHERE id = ?")
+            .bind(past_31d.format("%Y-%m-%d %H:%M:%S").to_string())
+            .bind(b)
+            .execute(pool)
+            .await
+            .unwrap();
+
+        let pruned = prune_terminal_batches(pool, Utc::now() - Duration::days(30))
+            .await
+            .unwrap();
+        assert_eq!(pruned, 1);
+        assert!(get_batch(pool, b).await.unwrap().is_none());
+        assert!(!is_source_assigned(pool, &s1).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn advice_delivery_round_trip() {
+        let store = temp_store().await;
+        let pool = store.pool();
+
+        let s1 = SourceRef::new(700, Some("topic7"), 77);
+        let b = create_batch(pool, 700, "topic7", "snap", -100, Some(42), &[s1])
+            .await
+            .unwrap()
+            .unwrap();
+        record_analysis_success(pool, b, r#"{"decision":"suggest","summary":"test"}"#)
+            .await
+            .unwrap();
+        record_delivery_success(pool, b, 8888).await.unwrap();
+
+        // Exact match
+        let found = find_advice_by_delivery(pool, -100, Some(42), 8888)
+            .await
+            .unwrap();
+        assert!(found.is_some());
+        assert_eq!(found.unwrap().id, b);
+
+        // Wrong thread id
+        let not_found = find_advice_by_delivery(pool, -100, Some(99), 8888)
+            .await
+            .unwrap();
+        assert!(not_found.is_none());
+
+        // Wrong chat id
+        let not_found_chat = find_advice_by_delivery(pool, -999, Some(42), 8888)
+            .await
+            .unwrap();
+        assert!(not_found_chat.is_none());
+    }
+}

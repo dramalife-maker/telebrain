@@ -3145,3 +3145,102 @@ fn settings_page_has_todo_destination_fields_with_masked_token_prefill() {
         "mytodo hides mcp fields"
     );
 }
+
+#[tokio::test]
+async fn advice_settings_omission_preserves_value() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.inbox.advice_enabled = true;
+    let mut state = seeded_state(&config).await;
+    state.bound_by_us = Some(("127.0.0.1".into(), config.mcp.port));
+    let router_instance = router(state.clone());
+
+    let (_, body) = call(router_instance.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted
+        .get_mut("inbox")
+        .unwrap()
+        .as_object_mut()
+        .unwrap()
+        .remove("advice_enabled");
+
+    let (status, resp) = call(
+        router_instance,
+        json_req("PUT", "/settings/api/config", submitted),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{resp}");
+
+    let loaded = match crate::db::settings::load(&state.settings_pool)
+        .await
+        .unwrap()
+    {
+        crate::db::settings::LoadOutcome::Loaded(c) => c,
+        other => panic!("expected Loaded, got {other:?}"),
+    };
+    assert!(loaded.inbox.advice_enabled);
+}
+
+#[tokio::test]
+async fn advice_settings_page_toggle() {
+    assert!(
+        PAGE_HTML.contains("id=\"f-inbox.advice_enabled\""),
+        "HTML 應包含主動建議開關"
+    );
+    assert!(
+        PAGE_HTML.contains("主動討論建議"),
+        "HTML 應包含開關標籤或說明"
+    );
+    assert!(
+        PAGE_HTML.contains("collect()") && PAGE_HTML.contains("f-inbox.advice_enabled"),
+        "表單讀取應包含 advice_enabled"
+    );
+
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.inbox.advice_enabled = false;
+    let mut state = seeded_state(&config).await;
+    state.bound_by_us = Some(("127.0.0.1".into(), config.mcp.port));
+    let router_instance = router(state.clone());
+
+    let (_, body) = call(router_instance.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["inbox"]["advice_enabled"] = serde_json::json!(true);
+    let (status, _) = call(
+        router_instance.clone(),
+        json_req("PUT", "/settings/api/config", submitted),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let loaded = match crate::db::settings::load(&state.settings_pool)
+        .await
+        .unwrap()
+    {
+        crate::db::settings::LoadOutcome::Loaded(c) => c,
+        other => panic!("expected Loaded, got {other:?}"),
+    };
+    assert!(loaded.inbox.advice_enabled);
+
+    let (_, body) = call(router_instance.clone(), get("/settings/api/config")).await;
+    let mut submitted = serde_json::from_str::<serde_json::Value>(&body).unwrap()["config"].clone();
+    submitted["inbox"]["advice_enabled"] = serde_json::json!(false);
+    let (status, _) = call(
+        router_instance,
+        json_req("PUT", "/settings/api/config", submitted),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let loaded = match crate::db::settings::load(&state.settings_pool)
+        .await
+        .unwrap()
+    {
+        crate::db::settings::LoadOutcome::Loaded(c) => c,
+        other => panic!("expected Loaded, got {other:?}"),
+    };
+    assert!(!loaded.inbox.advice_enabled);
+}
+
+#[test]
+fn advice_settings_api_omission_preserves_value() {
+    advice_settings_omission_preserves_value();
+}
