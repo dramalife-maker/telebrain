@@ -74,6 +74,8 @@ pub struct AdviceBatchRecord {
     pub id: i64,
     pub source_chat_id: i64,
     pub source_thread_key: String,
+    pub source_chat_title: Option<String>,
+    pub source_thread_title: Option<String>,
     pub input_snapshot: String,
     pub result_json: Option<String>,
     pub status: AdviceBatchStatus,
@@ -97,6 +99,8 @@ fn row_to_batch(row: sqlx::sqlite::SqliteRow) -> Option<AdviceBatchRecord> {
         id: row.get("id"),
         source_chat_id: row.get("source_chat_id"),
         source_thread_key: row.get("source_thread_key"),
+        source_chat_title: row.get("source_chat_title"),
+        source_thread_title: row.get("source_thread_title"),
         input_snapshot: row.get("input_snapshot"),
         result_json: row.get("result_json"),
         status,
@@ -620,6 +624,20 @@ pub async fn prune_terminal_batches(
 
     tx.commit().await?;
     Ok(res.rows_affected() as usize)
+}
+
+/// 補齊來源名稱；空白與缺值不覆寫已保存的名稱。
+pub async fn set_source_titles(
+    pool: &SqlitePool,
+    id: i64,
+    chat: Option<&str>,
+    topic: Option<&str>,
+) -> sqlx::Result<()> {
+    sqlx::query("UPDATE inbox_advice_batches SET source_chat_title = COALESCE(NULLIF(trim(source_chat_title), ''), ?), source_thread_title = COALESCE(NULLIF(trim(source_thread_title), ''), ?) WHERE id = ?")
+        .bind(chat.map(str::trim).filter(|s| !s.is_empty()))
+        .bind(topic.map(str::trim).filter(|s| !s.is_empty()))
+        .bind(id).execute(pool).await?;
+    Ok(())
 }
 
 #[cfg(test)]

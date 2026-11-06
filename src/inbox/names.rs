@@ -137,8 +137,12 @@ impl TitleResolver for ReceiveHubTitleResolver {
             .ok_or_else(|| format!("沒有 chat {chat_id} 的收訊快照"))
     }
 
-    fn resolve_thread_title(&mut self, _chat_id: i64, thread_id: &str) -> Result<String, String> {
-        Err(format!("topic 標題目前沒有可查的來源：{thread_id}"))
+    fn resolve_thread_title(&mut self, chat_id: i64, thread_id: &str) -> Result<String, String> {
+        thread_id
+            .parse()
+            .ok()
+            .and_then(|id| self.hub.topic_title(chat_id, id))
+            .ok_or_else(|| format!("topic 標題暫時無法取得：{thread_id}"))
     }
 }
 

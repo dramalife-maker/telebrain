@@ -903,6 +903,8 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
         "TEXT NOT NULL DEFAULT ''",
     )
     .await?;
+    ensure_column(pool, "inbox_advice_batches", "source_chat_title", "TEXT").await?;
+    ensure_column(pool, "inbox_advice_batches", "source_thread_title", "TEXT").await?;
     ensure_column(
         pool,
         "app_settings",
@@ -1146,6 +1148,36 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("test.db");
         Store::connect(&path).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn advice_title_migration_preserves_legacy_batch() {
+        let store = temp_store().await;
+        let pool = store.pool();
+        sqlx::query("ALTER TABLE inbox_advice_batches DROP COLUMN source_chat_title")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("ALTER TABLE inbox_advice_batches DROP COLUMN source_thread_title")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO inbox_advice_batches (source_chat_id, source_thread_key, input_snapshot, home_chat_id, status, analysis_attempts, delivery_attempts) VALUES (111, '6', 'snapshot', -100, 'ready', 2, 1)")
+            .execute(pool).await.unwrap();
+        apply_schema(pool).await.unwrap();
+        apply_schema(pool).await.unwrap();
+        let batch = crate::inbox::advice_store::get_batch(pool, 1)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(batch.input_snapshot, "snapshot");
+        assert_eq!(
+            batch.status,
+            crate::inbox::advice_store::AdviceBatchStatus::Ready
+        );
+        assert_eq!((batch.analysis_attempts, batch.delivery_attempts), (2, 1));
+        assert!(batch.source_chat_title.is_none());
+        assert!(batch.source_thread_title.is_none());
     }
 
     async fn app_settings_column_names(pool: &SqlitePool) -> Vec<String> {

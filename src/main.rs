@@ -609,12 +609,15 @@ impl App {
         let advice_analyzer = Arc::new(telebrain::inbox::advice::AcpAdviceAnalyzer::new(
             config.clone(),
         ));
-        let advice_runner = Arc::new(telebrain::inbox::advice::AdviceRunner::new(
-            telebrain::inbox::inbox_root(&data_dir),
-            store.pool().clone(),
-            advice_analyzer,
-            brain.clone(),
-        ));
+        let advice_runner = Arc::new(
+            telebrain::inbox::advice::AdviceRunner::new(
+                telebrain::inbox::inbox_root(&data_dir),
+                store.pool().clone(),
+                advice_analyzer,
+                brain.clone(),
+            )
+            .with_source_hub(receive_hub.clone()),
+        );
         digest_deps.advice_runner = Some(advice_runner);
 
         let heartbeat = Arc::new(telebrain::heartbeat::Heartbeat::new(

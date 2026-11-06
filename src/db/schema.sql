@@ -240,6 +240,8 @@ CREATE TABLE IF NOT EXISTS inbox_advice_batches (
     id                 INTEGER PRIMARY KEY AUTOINCREMENT,
     source_chat_id     INTEGER NOT NULL,
     source_thread_key  TEXT    NOT NULL DEFAULT '',
+    source_chat_title   TEXT,
+    source_thread_title TEXT,
     input_snapshot     TEXT    NOT NULL,
     result_json        TEXT,
     status             TEXT    NOT NULL DEFAULT 'pending_analysis'

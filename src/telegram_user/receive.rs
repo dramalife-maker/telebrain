@@ -1,5 +1,6 @@
 //! 長駐 MTProto 收訊：Update → 觀測形狀 → InboxRecord → 既有閘門／append。
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -325,6 +326,30 @@ pub struct LiveMtprotoClient {
     pub session: Arc<FileBackedSession>,
 }
 
+fn topic_title_request(
+    peer: grammers_client::tl::enums::InputPeer,
+    topic_id: i32,
+) -> grammers_client::tl::functions::messages::GetForumTopicsById {
+    grammers_client::tl::functions::messages::GetForumTopicsById {
+        peer,
+        topics: vec![topic_id],
+    }
+}
+
+fn matching_topic_title(
+    topics: Vec<grammers_client::tl::enums::ForumTopic>,
+    topic_id: i32,
+) -> Option<String> {
+    topics.into_iter().find_map(|topic| match topic {
+        grammers_client::tl::enums::ForumTopic::Topic(topic)
+            if topic.id == topic_id && !topic.title_missing && !topic.title.trim().is_empty() =>
+        {
+            Some(topic.title.trim().to_string())
+        }
+        _ => None,
+    })
+}
+
 /// 收訊／設定頁共用的連線快照。
 #[derive(Clone, Default)]
 pub struct ReceiveHub {
@@ -334,6 +359,7 @@ pub struct ReceiveHub {
 #[derive(Default)]
 struct ReceiveHubInner {
     dialogs: Vec<DialogSnapshot>,
+    topic_titles: HashMap<(i64, i32), String>,
     receive_active: bool,
     last_update_at: Option<DateTime<Utc>>,
     stall_reconnect_count: u64,
@@ -353,6 +379,7 @@ impl ReceiveHub {
     pub fn clear_dialogs(&self) {
         let mut guard = self.inner.lock().unwrap();
         guard.dialogs.clear();
+        guard.topic_titles.clear();
     }
 
     pub fn dialogs_json(&self) -> Vec<Value> {
@@ -369,6 +396,50 @@ impl ReceiveHub {
             .find(|d| d.chat_id == chat_id)
             .and_then(|d| d.title.clone())
             .filter(|t| !t.trim().is_empty())
+    }
+
+    pub fn topic_title(&self, chat_id: i64, topic_id: i32) -> Option<String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .topic_titles
+            .get(&(chat_id, topic_id))
+            .cloned()
+    }
+
+    /// 使用收訊連線查詢指定話題，僅快取有效名稱。
+    pub async fn resolve_topic_title(&self, chat_id: i64, topic_id: i32) -> Option<String> {
+        if topic_id <= 0 {
+            return None;
+        }
+        if let Some(title) = self.topic_title(chat_id, topic_id) {
+            return Some(title);
+        }
+        let live = self.live_client()?;
+        let peer_id = PeerId::from_bot_api_dialog_id(chat_id)?;
+        let lookup = async {
+            let peer_ref = live
+                .session
+                .peer_ref(peer_id)
+                .await
+                .ok()
+                .flatten()
+                .unwrap_or_else(|| peer_id.to_ambient_ref());
+            let request = topic_title_request((&peer_ref).into(), topic_id);
+            let response = live.client.invoke(&request).await.ok()?;
+            let grammers_client::tl::enums::messages::ForumTopics::Topics(data) = response;
+            matching_topic_title(data.topics, topic_id)
+        };
+        let title = tokio::time::timeout(Duration::from_secs(5), lookup)
+            .await
+            .ok()
+            .flatten()?;
+        self.inner
+            .lock()
+            .unwrap()
+            .topic_titles
+            .insert((chat_id, topic_id), title.clone());
+        Some(title)
     }
 
     pub fn set_receive_active(&self, active: bool) {
@@ -1029,6 +1100,103 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn topic_fixture(
+        id: i32,
+        title: &str,
+        missing: bool,
+    ) -> grammers_client::tl::enums::ForumTopic {
+        use grammers_client::tl::{enums, types};
+        let peer = enums::Peer::Channel(types::PeerChannel { channel_id: 123 });
+        types::ForumTopic {
+            my: false,
+            closed: false,
+            pinned: false,
+            short: false,
+            hidden: false,
+            title_missing: missing,
+            id,
+            date: 0,
+            peer: peer.clone(),
+            title: title.into(),
+            icon_color: 0,
+            icon_emoji_id: None,
+            top_message: 0,
+            read_inbox_max_id: 0,
+            read_outbox_max_id: 0,
+            unread_count: 0,
+            unread_mentions_count: 0,
+            unread_reactions_count: 0,
+            unread_poll_votes_count: 0,
+            from_id: peer,
+            draft: None,
+            notify_settings: types::PeerNotifySettings {
+                show_previews: None,
+                silent: None,
+                mute_until: None,
+                ios_sound: None,
+                android_sound: None,
+                other_sound: None,
+                stories_muted: None,
+                stories_hide_sender: None,
+                stories_ios_sound: None,
+                stories_android_sound: None,
+                stories_other_sound: None,
+            }
+            .into(),
+        }
+        .into()
+    }
+
+    #[test]
+    fn advice_topic_request_and_response_filter() {
+        use grammers_client::tl::{enums, types};
+        let peer = enums::InputPeer::Channel(types::InputPeerChannel {
+            channel_id: 123,
+            access_hash: 456,
+        });
+        let request = topic_title_request(peer.clone(), 6);
+        assert_eq!(request.peer, peer);
+        assert_eq!(request.topics, vec![6]);
+        let rejected = vec![
+            topic_fixture(7, "wrong topic", false),
+            topic_fixture(6, "partial", true),
+            topic_fixture(6, " ", false),
+            types::ForumTopicDeleted { id: 6 }.into(),
+        ];
+        assert!(matching_topic_title(rejected.clone(), 6).is_none());
+        let mut topics = rejected;
+        topics.push(topic_fixture(6, " 活動名單 ", false));
+        assert_eq!(matching_topic_title(topics, 6).as_deref(), Some("活動名單"));
+    }
+
+    #[tokio::test]
+    async fn advice_topic_cache_and_offline_lookup() {
+        let hub = ReceiveHub::new();
+        assert!(hub.resolve_topic_title(-100123, 6).await.is_none());
+        hub.inner
+            .lock()
+            .unwrap()
+            .topic_titles
+            .insert((-100123, 6), "活動名單".into());
+        assert_eq!(
+            hub.resolve_topic_title(-100123, 6).await.as_deref(),
+            Some("活動名單")
+        );
+        let mut resolver = crate::inbox::names::ReceiveHubTitleResolver::new(Arc::new(hub.clone()));
+        assert_eq!(
+            crate::inbox::names::TitleResolver::resolve_thread_title(&mut resolver, -100123, "6")
+                .unwrap(),
+            "活動名單"
+        );
+
+        assert!(hub.resolve_topic_title(-100124, 6).await.is_none());
+        assert!(hub.resolve_topic_title(-100123, 7).await.is_none());
+        assert!(hub.resolve_topic_title(-100123, 0).await.is_none());
+        hub.clear_dialogs();
+        assert!(hub.topic_title(-100123, 6).is_none());
+    }
+
     use crate::inbox::gate::{session_file_path, write_session_file_for_tests};
     use crate::inbox::runtime::inbox_root;
     use crate::inbox::store::chat_jsonl_path;
