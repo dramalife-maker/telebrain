@@ -43,6 +43,9 @@ async function fixture(browser, options = {}) {
     if (url.pathname === '/settings/api/config') body = { config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' } };
     if (url.pathname === '/api/status') body = { ok: true, mode: 'running', version: 'review fixture', uptime_seconds: 3600 };
     if (url.pathname === '/api/brain') body = { ok: true, agent: 'cursor', model: 'cursor-model', source: 'session' };
+    if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? Array.from({ length: 24 }, (_, i) => ({ id: i + 1, content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' })) : [] };
+    if (url.pathname === '/api/calendar') body = { ok: true, items: [], skipped_schedules: 0 };
+    if (url.pathname === '/api/followups') body = { ok: true, followups: [] };
     if (url.pathname === '/api/projects') body.projects = [];
     if (url.pathname === '/api/memories') body.memories = [];
     if (url.pathname === '/api/sessions') body.sessions = [];
@@ -66,6 +69,88 @@ async function check(name, body) {
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
   try {
+    await check('planning keeps a large calendar beside independently scrolling day items', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      for (const [width, height] of [[1440, 900], [1024, 768], [1440, 600], [390, 844], [780, 600]]) {
+        await page.setViewportSize({ width, height });
+        for (const tool of ['overview', 'calendar']) {
+          await page.locator(`[data-tool="${tool}"]`).click();
+          const grid = page.locator(tool === 'overview' ? '#overview-mini-cal' : '#calendar-grid');
+          const list = page.locator(tool === 'overview' ? '#overview-todo-groups' : '#calendar-day-detail');
+          await page.waitForFunction(id => document.getElementById(id).querySelectorAll('.cal-cell').length === 42, tool === 'overview' ? 'overview-mini-cal' : 'calendar-grid');
+          const calendar = await grid.boundingBox();
+          const items = await list.boundingBox();
+          assert(calendar.height >= 6 * 44, 'date cells must remain usable');
+          if (width >= 960) {
+            assert(items.x >= calendar.x + calendar.width, 'day items must be right of calendar');
+            if (height >= 768) assert(calendar.y + calendar.height <= height, 'all weeks must fit in viewport: ' + JSON.stringify({ tool, width, height, calendar }));
+            const pane = list.locator('xpath=..');
+            assert(await pane.evaluate(e => e.scrollHeight > e.clientHeight), 'long day list must scroll independently');
+            await pane.evaluate(e => { e.scrollTop = e.scrollHeight; });
+            assert.equal((await grid.boundingBox()).y, calendar.y, 'scrolling items must leave calendar in place');
+            await pane.evaluate(e => { e.scrollTop = 0; });
+          } else assert(items.y >= calendar.y + calendar.height, 'narrow layout must put items below calendar');
+          assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no document overflow');
+          await page.screenshot({ path: path.join(output, `planning-${tool}-${width}x${height}.png`) });
+        }
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('planning add form opens on demand, preserves drafts and failed input', async () => {
+      const { context, page, calls } = await fixture(browser, { planning: true, write: route => route.fulfill({ status: 400, contentType: 'application/json', body: '{"ok":false,"error":"測試寫入失敗"}' }) });
+      for (const tool of ['overview', 'calendar']) {
+        await page.locator(`[data-tool="${tool}"]`).click();
+        const form = page.locator(`#${tool}-add-todo`);
+        assert(!await form.isVisible(), 'form is initially hidden');
+        await page.locator(`#${tool === 'overview' ? 'overview-mini-cal' : 'calendar-grid'} [aria-label="2026-11-10"]`).click();
+        await page.locator('#add-todo-action').click();
+        assert(await page.locator(`#${tool}-todo-content`).evaluate(e => e === document.activeElement));
+        assert.equal(await page.locator(`#${tool}-todo-due`).inputValue(), '2026-11-10');
+        await page.locator(`#${tool}-todo-content`).fill('保留草稿');
+        await form.getByRole('button', { name: '關閉', exact: true }).click();
+        assert(!await form.isVisible());
+        await page.locator(`#${tool === 'overview' ? 'overview-mini-cal' : 'calendar-grid'} [aria-label="2026-11-12"]`).click();
+        await page.locator('#add-todo-action').click();
+        assert.equal(await page.locator(`#${tool}-todo-due`).inputValue(), '2026-11-10');
+        await form.getByRole('button', { name: '新增', exact: true }).click();
+        await page.locator(`#${tool}-todo-form-error`).waitFor({ state: 'visible' });
+        assert.equal(await page.locator(`#${tool}-todo-content`).inputValue(), '保留草稿');
+        assert.equal(calls.at(-1).body.due_at, '2026-11-10');
+      }
+      assert.equal(await page.locator('#calendar-undated-group').evaluate(e => e.open), false);
+      assert.match(await page.locator('#calendar-undated-group summary').textContent(), /1/);
+      await context.close();
+    });
+
+    await check('planning submits the selected date and keeps keyboard access to undated items', async () => {
+      const { context, page, calls, errors } = await fixture(browser, { planning: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      for (const tool of ['overview', 'calendar']) {
+        await page.locator(`[data-tool="${tool}"]`).click();
+        const gridId = tool === 'overview' ? 'overview-mini-cal' : 'calendar-grid';
+        await page.locator(`#${gridId} [aria-label="2026-11-10"]`).click();
+        await page.locator('#add-todo-action').click();
+        await page.locator(`#${tool}-todo-content`).fill('新增日期測試');
+        await page.locator(`#${tool}-add-todo button[type="submit"]`).click();
+        await page.waitForFunction(id => document.getElementById(id).value === '', `${tool}-todo-content`);
+        assert.deepEqual(calls.at(-1).body, { content: '新增日期測試', due_at: '2026-11-10' });
+        assert(await page.locator(`#${tool}-todo-content`).evaluate(e => e === document.activeElement));
+        await page.locator(`#${tool}-add-todo [data-close-todo]`).click();
+        assert(await page.locator('#add-todo-action').evaluate(e => e === document.activeElement));
+      }
+      const undated = page.locator('#calendar-undated-group summary');
+      await undated.focus();
+      await page.keyboard.press('Enter');
+      assert(await page.locator('#calendar-undated .todo-row').isVisible());
+      await page.locator('#calendar-undated .todo-row').scrollIntoViewIfNeeded();
+      assert(await page.locator('#calendar-undated .todo-row').evaluate(e => e.getBoundingClientRect().bottom <= innerHeight + 1), 'undated item must fit after scrolling: ' + JSON.stringify(await page.locator('#calendar-undated .todo-row').boundingBox()));
+      await page.screenshot({ path: path.join(output, 'planning-calendar-mobile-details.png') });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('shell restores URL sections, legacy views and first-run routing', async () => {
       const { context, page, errors } = await fixture(browser);
       const rows = [
@@ -180,7 +265,7 @@ async function check(name, body) {
 
     await check('settings remain usable at desktop, tablet and narrow widths', async () => {
       const { context, page, errors } = await fixture(browser);
-      assert.equal(await page.locator('nav.tools [data-tool]').count(), 4);
+      assert.equal(await page.locator('nav.tools [data-tool]').count(), 5);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 800 });
         for (const selector of ['#save', '#apply', '#brain-indicator', '#shell-status', '[id="f-chat.token"]']) {
@@ -192,7 +277,7 @@ async function check(name, body) {
         await page.screenshot({ path: path.join(output, `settings-${width}.png`), fullPage: true });
       }
       await page.setViewportSize({ width: 1280, height: 800 });
-      assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'schedule', 'data', 'settings']);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'schedule', 'data', 'settings']);
       assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'brain', 'agents', 'models', 'system', 'logs']);
       for (const section of ['chat', 'inbox', 'brain', 'agents', 'models', 'system', 'logs']) {
         await page.locator(`[data-section="${section}"]`).click();

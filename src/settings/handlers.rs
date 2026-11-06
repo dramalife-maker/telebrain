@@ -1,12 +1,13 @@
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 
 use axum::extract::{Path as PathParam, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -30,6 +31,10 @@ pub fn router(state: SettingsState) -> Router {
         .route("/settings", get(settings_page))
         .route("/api/status", get(get_status))
         .route("/api/brain", get(get_brain))
+        .route("/api/todos", get(list_todos).post(create_todo))
+        .route("/api/todos/{id}", patch(update_todo_status))
+        .route("/api/calendar", get(get_calendar))
+        .route("/api/followups", get(list_followups))
         .route("/api/logs", get(get_logs))
         .route("/api/memories", get(list_memories).post(create_memory))
         .route(
@@ -1052,6 +1057,462 @@ fn schedule_store_unavailable() -> Response {
         })),
     )
         .into_response()
+}
+
+fn todo_store_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "ok": false,
+            "error": "服務未就緒，無法管理待辦",
+        })),
+    )
+        .into_response()
+}
+
+fn followup_store_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "ok": false,
+            "error": "服務未就緒，無法讀取進行中工作",
+        })),
+    )
+        .into_response()
+}
+
+const TODO_LIST_LIMIT: i64 = 500;
+
+async fn load_scheduler_timezone(store: &Store) -> Result<String, Response> {
+    match crate::db::settings::load(store.pool()).await {
+        Ok(LoadOutcome::Loaded(config)) => Ok(config.scheduler.timezone),
+        Ok(LoadOutcome::Empty) => Ok("UTC".into()),
+        Ok(LoadOutcome::Invalid(msg)) => Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": format!("設定無效：{msg}") })),
+        )
+            .into_response()),
+        Err(err) => {
+            tracing::error!(%err, "讀取設定失敗");
+            Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "讀取設定失敗" })),
+            )
+                .into_response())
+        }
+    }
+}
+
+async fn load_inbox_external_destination(store: &Store) -> Result<Option<String>, Response> {
+    match crate::db::settings::load(store.pool()).await {
+        Ok(LoadOutcome::Loaded(config)) => Ok(
+            if config.inbox.todo_destination == crate::config::TodoDestination::McpAgent {
+                let name = config.inbox.todo_mcp_name.trim();
+                if name.is_empty() {
+                    None
+                } else {
+                    Some(name.to_string())
+                }
+            } else {
+                None
+            },
+        ),
+        Ok(LoadOutcome::Empty | LoadOutcome::Invalid(_)) => Ok(None),
+        Err(err) => {
+            tracing::error!(%err, "讀取設定失敗");
+            Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "讀取設定失敗" })),
+            )
+                .into_response())
+        }
+    }
+}
+
+async fn list_todos(State(state): State<SettingsState>) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return todo_store_unavailable();
+    };
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(tz) => tz,
+        Err(resp) => return resp,
+    };
+    let external_destination = match load_inbox_external_destination(store).await {
+        Ok(dest) => dest,
+        Err(resp) => return resp,
+    };
+    let today = match crate::schedules::local_today(&timezone, chrono::Utc::now()) {
+        Ok(day) => day,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.list_todos(Some("open"), TODO_LIST_LIMIT + 1).await {
+        Ok(rows) => {
+            let truncated = rows.len() as i64 > TODO_LIST_LIMIT;
+            let todos: Vec<Value> = rows
+                .into_iter()
+                .take(TODO_LIST_LIMIT as usize)
+                .map(|row| {
+                    let (due_date, due_time) = row
+                        .due_at
+                        .as_deref()
+                        .map(crate::schedules::parse_todo_due_at)
+                        .unwrap_or((None, None));
+                    json!({
+                        "id": row.id,
+                        "content": row.content,
+                        "status": row.status,
+                        "due_at": row.due_at,
+                        "due_date": due_date,
+                        "due_time": due_time,
+                    })
+                })
+                .collect();
+            Json(json!({
+                "ok": true,
+                "today": today,
+                "timezone": timezone,
+                "external_destination": external_destination,
+                "truncated": truncated,
+                "todos": todos,
+            }))
+            .into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "列出待辦失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出待辦失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateTodoBody {
+    content: String,
+    #[serde(default)]
+    due_at: Option<String>,
+}
+
+async fn create_todo(
+    State(state): State<SettingsState>,
+    Json(body): Json<CreateTodoBody>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return todo_store_unavailable();
+    };
+    let content = body.content.trim();
+    if content.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "內容不能空白" })),
+        )
+            .into_response();
+    }
+    let due_at = body
+        .due_at
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(due) = due_at
+        && !crate::schedules::is_valid_todo_due_at(due)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "日期格式須為 YYYY-MM-DD 或 YYYY-MM-DD HH:MM" })),
+        )
+            .into_response();
+    }
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.add_todo(content, due_at).await {
+        Ok(id) => (StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response(),
+        Err(err) => {
+            tracing::error!(%err, "新增待辦失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "新增待辦失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateTodoBody {
+    status: String,
+}
+
+async fn update_todo_status(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+    Json(body): Json<UpdateTodoBody>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return todo_store_unavailable();
+    };
+    let status = body.status.trim();
+    if !matches!(status, "open" | "done" | "cancelled") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "status 須為 open、done 或 cancelled" })),
+        )
+            .into_response();
+    }
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.todo_exists(id).await {
+        Ok(false) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到待辦" })),
+            )
+                .into_response();
+        }
+        Ok(true) => {}
+        Err(err) => {
+            tracing::error!(%err, "查詢待辦失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "查詢待辦失敗" })),
+            )
+                .into_response();
+        }
+    }
+    match ud.set_todo_status(id, status).await {
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(err) => {
+            tracing::error!(%err, "更新待辦失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "更新待辦失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct CalendarQuery {
+    from: String,
+    to: String,
+}
+
+async fn get_calendar(
+    State(state): State<SettingsState>,
+    Query(query): Query<CalendarQuery>,
+) -> Response {
+    use chrono::NaiveDate;
+
+    let Some(store) = state.store.as_ref() else {
+        return todo_store_unavailable();
+    };
+    let from = match NaiveDate::parse_from_str(query.from.trim(), "%Y-%m-%d") {
+        Ok(d) => d,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "from 須為 YYYY-MM-DD" })),
+            )
+                .into_response();
+        }
+    };
+    let to = match NaiveDate::parse_from_str(query.to.trim(), "%Y-%m-%d") {
+        Ok(d) => d,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "to 須為 YYYY-MM-DD" })),
+            )
+                .into_response();
+        }
+    };
+    if from > to {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "from 不可晚於 to" })),
+        )
+            .into_response();
+    }
+    let span_days = (to - from).num_days() + 1;
+    if span_days > 42 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "日期範圍不可超過 42 天" })),
+        )
+            .into_response();
+    }
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(tz) => tz,
+        Err(resp) => return resp,
+    };
+    let today = match crate::schedules::local_today(&timezone, chrono::Utc::now()) {
+        Ok(day) => day,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    let mut items: Vec<Value> = Vec::new();
+    match ud.list_todos(Some("open"), TODO_LIST_LIMIT).await {
+        Ok(rows) => {
+            for row in rows {
+                let Some(due_at) = row.due_at.as_deref() else {
+                    continue;
+                };
+                let (Some(due_date), due_time) = crate::schedules::parse_todo_due_at(due_at) else {
+                    continue;
+                };
+                let Ok(date) = NaiveDate::parse_from_str(&due_date, "%Y-%m-%d") else {
+                    continue;
+                };
+                if date < from || date > to {
+                    continue;
+                }
+                items.push(json!({
+                    "kind": "todo",
+                    "id": row.id,
+                    "title": row.content,
+                    "date": due_date,
+                    "time": due_time,
+                }));
+            }
+        }
+        Err(err) => {
+            tracing::error!(%err, "列出待辦失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出待辦失敗" })),
+            )
+                .into_response();
+        }
+    }
+
+    let mut skipped_schedules = 0u32;
+    match store.list_all_schedules().await {
+        Ok(rows) => {
+            let now = chrono::Utc::now();
+            for row in rows.into_iter().filter(|r| r.status == "active") {
+                match crate::schedules::expand_schedule_occurrences(
+                    row.is_recurring,
+                    &row.cron,
+                    &timezone,
+                    from,
+                    to,
+                    now,
+                ) {
+                    Ok(occurrences) => {
+                        for (date, time) in occurrences {
+                            items.push(json!({
+                                "kind": "schedule",
+                                "id": row.id,
+                                "title": row.title,
+                                "date": date.format("%Y-%m-%d").to_string(),
+                                "time": time,
+                            }));
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            schedule_id = row.id,
+                            %err,
+                            "月曆略過無法計算的排程"
+                        );
+                        skipped_schedules += 1;
+                    }
+                }
+            }
+        }
+        Err(err) => {
+            tracing::error!(%err, "列出排程失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出排程失敗" })),
+            )
+                .into_response();
+        }
+    }
+
+    items.sort_by(|a, b| {
+        let da = a["date"].as_str().unwrap_or("");
+        let db = b["date"].as_str().unwrap_or("");
+        da.cmp(db)
+            .then_with(|| {
+                a["time"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["time"].as_str().unwrap_or(""))
+            })
+            .then_with(|| a["id"].as_i64().cmp(&b["id"].as_i64()))
+    });
+
+    Json(json!({
+        "ok": true,
+        "today": today,
+        "skipped_schedules": skipped_schedules,
+        "items": items,
+    }))
+    .into_response()
+}
+
+async fn list_followups(State(state): State<SettingsState>) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return followup_store_unavailable();
+    };
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(tz) => tz,
+        Err(resp) => return resp,
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    let tz = match chrono_tz::Tz::from_str(&timezone) {
+        Ok(tz) => tz,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("認不得的時區 {timezone:?}") })),
+            )
+                .into_response();
+        }
+    };
+    match ud.list_followups(200).await {
+        Ok(rows) => {
+            let followups: Vec<Value> = rows
+                .into_iter()
+                .filter(|r| r.status == "active")
+                .map(|r| {
+                    let local = match crate::schedules::parse_sqlite(&r.next_run) {
+                        Ok(utc) => utc.with_timezone(&tz).format("%Y-%m-%d %H:%M").to_string(),
+                        Err(_) => r.next_run.clone(),
+                    };
+                    json!({
+                        "id": r.id,
+                        "title": r.title,
+                        "next_run": local,
+                        "attempt_count": r.attempt_count,
+                    })
+                })
+                .collect();
+            Json(json!({ "ok": true, "followups": followups })).into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "列出 followups 失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出進行中工作失敗" })),
+            )
+                .into_response()
+        }
+    }
 }
 
 /// 套用一筆範本：寫入 `kind='agent'` 排程並記錄 `template_id`。

@@ -8,12 +8,17 @@ TBD - created by archiving change 'desktop-app-status-logs'. Update Purpose afte
 
 ### Requirement: App-level tools
 
-The desktop UI SHALL present exactly four top-level tools in a left navigation, in this order: Overview, Schedule, Data, and Settings. The Data tool SHALL contain the Memory, Project and Session sections; references to the Memory, Project or Session tool in other requirements refer to those sections. The Settings tool SHALL contain the existing settings sections (including Chat, Inbox Rules, Brain, Agent, Models, System, and Logs, and any first-run simple form). Save and Apply SHALL appear only while the Settings tool is active and SHALL still submit the whole configuration. The Overview, Schedule, and Data tools SHALL NOT show Save or Apply.
+The desktop UI SHALL present exactly five top-level tools in a left navigation, in this order: Overview, Calendar, Schedule, Data, and Settings. The Data tool SHALL contain the Memory, Project and Session sections; references to the Memory, Project or Session tool in other requirements refer to those sections. The Settings tool SHALL contain the existing settings sections (including Chat, Inbox Rules, Brain, Agent, Models, System, and Logs, and any first-run simple form). Save and Apply SHALL appear only while the Settings tool is active and SHALL still submit the whole configuration. The Overview, Calendar, Schedule, and Data tools SHALL NOT show Save or Apply.
 
 #### Scenario: Default tool from query
 
 - **WHEN** the operator opens `/?view=overview`
 - **THEN** the Overview tool is the active view
+
+#### Scenario: Calendar tool from query
+
+- **WHEN** the operator opens `/?view=calendar`
+- **THEN** the Calendar tool is the active view
 
 #### Scenario: Data tool from query
 
@@ -37,13 +42,14 @@ The desktop UI SHALL present exactly four top-level tools in a left navigation, 
 
 
 <!-- @trace
-source: control-console-shell
+source: daily-planning
 updated: 2026-11-06
 code:
-  - src/settings/tests.rs
-  - src/settings/handlers.rs
   - src/settings/page.html
+  - src/settings/handlers.rs
+  - src/settings/tests.rs
   - scripts/test-control-panel.cjs
+  - src/schedules.rs
 -->
 
 ---

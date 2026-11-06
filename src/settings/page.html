@@ -30,7 +30,44 @@
   nav.tools button:hover { filter: none; color: var(--text); }
   .workspace { grid-column: 2; grid-row: 1 / 3; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
   .workspace > [data-tool-panel][hidden] { display: none; }
-  #view-overview, #view-schedule { flex: 1; padding: 24px 28px; overflow: auto; min-width: 0; min-height: 0; }
+  #view-overview, #view-schedule, #view-calendar { flex: 1; padding: 24px 28px; overflow: auto; min-width: 0; min-height: 0; }
+  .planning-block { margin: 28px 0 0; }
+  .planning-block h2 { margin: 0 0 12px; }
+  .todo-group { margin: 0 0 16px; }
+  .todo-group > summary, .todo-group-title {
+    font-size: 13px; color: var(--muted); margin: 0 0 8px; cursor: pointer; list-style: none;
+  }
+  .todo-group > summary::-webkit-details-marker { display: none; }
+  .todo-row {
+    display: flex; align-items: flex-start; justify-content: space-between; gap: 12px;
+    padding: 10px 12px; margin: 0 0 8px; background: var(--input); border: 1px solid var(--border); border-radius: 2px;
+  }
+  .todo-row .todo-main { min-width: 0; flex: 1; }
+  .todo-row .todo-content { margin: 0; overflow-wrap: anywhere; }
+  .todo-row .todo-meta { margin: 4px 0 0; font-size: 12px; color: var(--subtle); }
+  .todo-row .item-actions { flex: 0 0 auto; display: flex; gap: 8px; flex-wrap: wrap; }
+  .todo-row.is-done .todo-content, .todo-row.is-cancelled .todo-content { text-decoration: line-through; color: var(--muted); }
+  .month-cal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin: 12px 0; }
+  .month-cal .cal-dow { text-align: center; font-size: 12px; color: var(--muted); padding: 4px 0; }
+  .month-cal .cal-cell {
+    min-height: 44px; border: 1px solid var(--border); background: var(--input); border-radius: 2px;
+    padding: 6px; text-align: left; cursor: pointer; color: var(--text); font-size: 13px;
+  }
+  .month-cal .cal-cell.muted { color: var(--muted); }
+  .month-cal .cal-cell.today { border-color: var(--ink); }
+  .month-cal .cal-cell.selected { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .month-cal .cal-cell .cal-marks { display: flex; gap: 3px; margin-top: 4px; flex-wrap: wrap; }
+  .month-cal .cal-cell .cal-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .month-cal .cal-cell .cal-dot.schedule { background: var(--warn); }
+  .month-cal-compact .cal-cell { min-height: 44px; padding: 4px; font-size: 12px; }
+  .cal-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 0 12px; }
+  .cal-toolbar h2 { margin: 0; flex: 1 1 auto; }
+  .add-todo-form { margin: 20px 0 0; padding: 16px; border: 1px solid var(--border); background: var(--raised); border-radius: 2px; }
+  .add-todo-form .row { margin: 8px 0; }
+  .followup-row { padding: 10px 12px; margin: 0 0 8px; border: 1px solid var(--border); background: var(--input); border-radius: 2px; }
+  .followup-row p { margin: 0; }
+  .followup-row .todo-meta { margin-top: 4px; font-size: 12px; color: var(--subtle); }
+  .planning-error { color: var(--danger); font-size: 13px; margin: 8px 0; }
   #view-data, #view-settings { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
   #view-data[hidden], #view-settings[hidden] { display: none; }
   #memory-notice { color: var(--muted); font-size: 13px; }
@@ -310,7 +347,8 @@
   #banner { border-radius: 2px; }
   .section-head { margin: 40px 0 12px; padding-top: 12px; border-top: 2px solid var(--ink); }
   #view-data .main-body { flex: 1; min-height: 0; overflow: auto; }
-  [data-data-panel][hidden], .page-actions[hidden] { display: none; }
+  [data-data-panel][hidden], .page-actions[hidden],
+  .page-actions .actions[hidden], .page-actions .settings-heading[hidden] { display: none !important; }
   .top-bar { flex: 0 0 auto; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 16px; padding: 20px 28px; border-bottom: 1px solid var(--border); }
   #brain-indicator { text-align: left; overflow-wrap: anywhere; max-width: 100%; }
   .page-actions { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
@@ -319,6 +357,58 @@
   #shell-status { grid-column: 1; grid-row: 2; display: flex; flex-direction: column; gap: 6px; padding: 20px 28px; border-top: 1px solid var(--border); font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
   #shell-runtime { color: var(--ink); }
   #shell-settings[data-state=dirty] { color: var(--warn); }
+  #view-overview, #view-calendar { display: flex; flex-direction: column; }
+  #view-overview[hidden], #view-calendar[hidden] { display: none; }
+  #view-overview > h1, #view-calendar > h1 { margin: 0 0 8px; font-size: 24px; }
+  #view-overview > .page-description, #view-calendar > .page-description { margin-bottom: 16px; }
+  .overview-status { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 24px; padding: 12px 0; border-block: 1px solid var(--border); }
+  .overview-status .status-dl { display: flex; flex: 1; flex-wrap: wrap; gap: 8px 24px; max-width: none; border: 0; padding: 0; }
+  .overview-status .status-dl > div { display: flex; gap: 8px; margin: 0; align-items: baseline; }
+  .overview-status .status-dl dd { font-size: 13px; overflow-wrap: anywhere; }
+  .overview-status .status-links { margin: 0; gap: 12px; }
+  .overview-status .status-links button { font-size: 12px; padding: 4px 0; background: transparent; color: var(--muted); }
+  .planning-layout { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); flex: 1; min-height: 400px; gap: 28px; margin-top: 20px; }
+  .planning-calendar { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  .planning-calendar .cal-toolbar { flex: 0 0 auto; margin: 0 0 12px; gap: 6px; }
+  .planning-calendar .cal-toolbar h2 { font-size: 18px; }
+  .planning-calendar .month-cal { flex: 1; grid-template-rows: 24px repeat(6, minmax(44px, 1fr)); gap: 1px; margin: 0; border: 1px solid var(--border); background: var(--border); }
+  .planning-calendar .cal-dow { background: var(--bg); padding: 4px 0; }
+  .planning-calendar .cal-cell { display: flex; flex-direction: column; align-items: flex-start; justify-content: space-between; min-height: 44px; border: 0; padding: 10px; font-size: 15px; border-radius: 0; font-variant-numeric: tabular-nums; }
+  .planning-calendar .cal-cell:hover { background: var(--raised); filter: none; }
+  .planning-calendar .cal-cell.muted { background: var(--bg); }
+  .planning-calendar .cal-cell.today > span:first-child { color: var(--accent); font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
+  .planning-calendar .cal-cell.selected { background: var(--raised); outline: 2px solid var(--accent); outline-offset: -2px; }
+  .planning-calendar .cal-cell:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+  .calendar-legend { display: flex; gap: 16px; color: var(--muted); font-size: 12px; margin: 10px 0 0; }
+  .calendar-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .calendar-legend i { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+  .calendar-legend .schedule { background: var(--warn); }
+  .planning-agenda { min-width: 0; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; scrollbar-color: var(--border) transparent; padding-left: 24px; border-left: 1px solid var(--border); }
+  .planning-agenda .section-head { margin: 24px 0 12px; padding-top: 16px; border-top: 1px solid var(--border); }
+  .planning-agenda > .section-head:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  .planning-agenda > .add-todo-form + .section-head { margin-top: 0; padding-top: 0; border-top: 0; }
+  .planning-agenda h2 { font-size: 17px; }
+  .planning-agenda .todo-row, .planning-agenda .followup-row { background: transparent; padding: 12px 0; margin: 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
+  .planning-agenda .todo-row { flex-direction: column; gap: 8px; }
+  .planning-agenda .todo-content { font-size: 14px; line-height: 1.65; }
+  .planning-agenda .todo-group > summary, .planning-agenda .todo-group-title { padding: 8px 0; }
+  .planning-agenda details > summary { cursor: pointer; font-size: 13px; color: var(--muted); padding: 12px 0; }
+  .planning-agenda .add-todo-form { margin: 0 0 20px; padding: 0 0 16px; background: transparent; border: 0; border-bottom: 1px solid var(--border); }
+  .add-todo-form[hidden] { display: none; }
+  .add-todo-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .add-todo-head h2 { margin: 0; }
+  .planning-agenda .row { flex-direction: column; align-items: stretch; gap: 6px; }
+  .planning-agenda .row > label { flex: 0 0 auto; }
+  .planning-agenda .row input { width: 100%; min-width: 0; flex: 0 0 auto; }
+  @media (min-width: 960px) and (min-height: 701px) {
+    .planning-layout { min-height: 0; }
+    .planning-calendar { min-height: 360px; }
+  }
+  @media (max-width: 959px) {
+    .planning-layout { grid-template-columns: minmax(0, 1fr); flex: 0 0 auto; min-height: 0; gap: 24px; }
+    .planning-calendar .month-cal { flex: none; grid-template-rows: 24px repeat(6, minmax(44px, 8vh)); }
+    .planning-agenda { overflow: visible; padding-left: 0; border-left: 0; border-top: 1px solid var(--border); padding-top: 20px; }
+  }
   @media (max-width: 900px) {
     .shell { grid-template-columns: 160px minmax(0, 1fr); }
     #shell-status { padding-inline: 20px; }
@@ -348,7 +438,10 @@
     .main-header .actions button { flex: 1; min-height: 44px; }
     nav.side { padding: 8px 16px; }
     nav.side button { min-height: 44px; }
-    .main-body, #view-overview, #view-schedule { padding: 24px 20px; }
+    .main-body, #view-overview, #view-schedule, #view-calendar { padding: 24px 20px; }
+    .month-cal { gap: 2px; }
+    .todo-row { flex-direction: column; align-items: stretch; }
+    .todo-row .item-actions button { min-height: 44px; }
     .row { flex-direction: column; align-items: stretch; gap: 6px; margin: 16px 0; }
     .row > label { flex: 0 0 auto; }
     .row input:not([type=checkbox]), .row select, .row textarea { flex: 0 0 auto; width: 100%; min-height: 44px; }
@@ -368,6 +461,7 @@
   <nav class="tools" aria-label="工具">
     <div class="app-brand">telebrain<span>個人 Agent 控制台</span></div>
     <button type="button" data-tool="overview">總覽</button>
+    <button type="button" data-tool="calendar">行事曆</button>
     <button type="button" data-tool="schedule">排程</button>
     <button type="button" data-tool="data">資料</button>
     <button type="button" data-tool="settings">設定</button>
@@ -380,16 +474,20 @@
     <header class="top-bar">
       <button type="button" id="brain-indicator" class="secondary">大腦未就緒</button>
     <div id="page-actions" class="page-actions" hidden>
-      <div class="settings-heading"><h1>設定</h1><p id="settings-state" role="status" aria-live="polite">載入設定中…</p></div>
-      <div class="actions">
+      <div class="settings-heading" id="settings-page-heading"><h1>設定</h1><p id="settings-state" role="status" aria-live="polite">載入設定中…</p></div>
+      <div class="actions" id="settings-page-actions">
         <button id="save">儲存</button>
         <button id="apply" class="secondary">套用並重啟</button>
+      </div>
+      <div class="actions" id="planning-page-actions" hidden>
+        <button type="button" id="add-todo-action">新增待辦</button>
       </div>
     </div>
     </header>
     <section id="view-overview" data-tool-panel="overview" hidden>
       <h1>總覽</h1>
-      <p class="page-description">查看 telebrain 的運行狀態，需要調整時前往設定。</p>
+      <p class="page-description">今天要做什麼，以及 telebrain 的運行狀態。</p>
+      <div class="overview-status">
       <dl class="status-dl">
         <div>
           <dt>狀態</dt>
@@ -409,6 +507,71 @@
         </div>
       </dl>
       <div class="status-links"><button type="button" class="secondary" data-go="settings">調整設定</button><button type="button" class="secondary" data-go="logs">查看日誌</button></div>
+      </div>
+      <p id="overview-todos-error" class="planning-error" hidden></p>
+      <p id="overview-external-dest" class="hint" style="margin-left:0" hidden></p>
+      <div class="planning-layout" id="overview-planning">
+        <div class="planning-calendar">
+          <div class="cal-toolbar">
+            <h2 id="overview-cal-heading">月曆</h2>
+            <button type="button" class="secondary small" id="overview-cal-prev" aria-label="上個月">上月</button>
+            <button type="button" class="secondary small" id="overview-cal-today">今天</button>
+            <button type="button" class="secondary small" id="overview-cal-next" aria-label="下個月">下月</button>
+          </div>
+          <div id="overview-mini-cal" class="month-cal" role="grid" aria-labelledby="overview-cal-heading"></div>
+          <p class="calendar-legend"><span><i aria-hidden="true"></i>待辦</span><span><i class="schedule" aria-hidden="true"></i>排程</span></p>
+        </div>
+        <div class="planning-agenda" role="region" aria-labelledby="overview-list-heading" tabindex="0">
+        <form id="overview-add-todo" class="add-todo-form" autocomplete="off" hidden>
+          <div class="add-todo-head"><h2>新增待辦</h2><button type="button" class="secondary small" data-close-todo="overview">關閉</button></div>
+          <div class="row"><label for="overview-todo-content">內容</label><input id="overview-todo-content" type="text" required></div>
+          <div class="row"><label for="overview-todo-due">日期</label><input id="overview-todo-due" type="date"></div>
+          <p id="overview-todo-form-error" class="field-error" style="margin-left:0" hidden></p>
+          <button type="submit" class="small">新增</button>
+        </form>
+          <div class="section-head">
+            <h2 id="overview-list-heading">今日清單</h2>
+            <button type="button" id="overview-back-today" class="secondary small" hidden>回到今天</button>
+          </div>
+          <div id="overview-todo-groups"></div>
+          <div class="section-head"><h2>Agent 進行中</h2></div>
+          <p id="overview-followups-error" class="planning-error" hidden></p>
+          <div id="overview-followup-list"></div>
+        </div>
+      </div>
+    </section>
+    <section id="view-calendar" data-tool-panel="calendar" hidden>
+      <h1>行事曆</h1>
+      <p class="page-description">查看待辦與排程的安排。</p>
+      <p id="calendar-error" class="planning-error" hidden></p>
+      <p id="calendar-skipped" class="hint" style="margin-left:0" hidden></p>
+      <div class="planning-layout">
+        <div class="planning-calendar">
+          <div class="cal-toolbar">
+            <h2 id="calendar-month-label">月曆</h2>
+            <button type="button" class="secondary small" id="calendar-prev" aria-label="上個月">上月</button>
+            <button type="button" class="secondary small" id="calendar-today">今天</button>
+            <button type="button" class="secondary small" id="calendar-next" aria-label="下個月">下月</button>
+          </div>
+          <div id="calendar-grid" class="month-cal" role="grid" aria-labelledby="calendar-month-label"></div>
+          <p class="calendar-legend"><span><i aria-hidden="true"></i>待辦</span><span><i class="schedule" aria-hidden="true"></i>排程</span></p>
+        </div>
+        <div class="planning-agenda" role="region" aria-labelledby="calendar-day-heading" tabindex="0">
+          <form id="calendar-add-todo" class="add-todo-form" autocomplete="off" hidden>
+            <div class="add-todo-head"><h2>新增待辦</h2><button type="button" class="secondary small" data-close-todo="calendar">關閉</button></div>
+            <div class="row"><label for="calendar-todo-content">內容</label><input id="calendar-todo-content" type="text" required></div>
+            <div class="row"><label for="calendar-todo-due">日期</label><input id="calendar-todo-due" type="date"></div>
+            <p id="calendar-todo-form-error" class="field-error" style="margin-left:0" hidden></p>
+            <button type="submit" class="small">新增</button>
+          </form>
+          <div class="section-head"><h2 id="calendar-day-heading">選定日</h2></div>
+          <div id="calendar-day-detail"></div>
+          <details id="calendar-undated-group">
+            <summary>未排日期（<span id="calendar-undated-count">0</span>）</summary>
+            <div id="calendar-undated"></div>
+          </details>
+        </div>
+      </div>
     </section>
     <section id="view-data" data-tool-panel="data" hidden>
       <nav class="side" aria-label="資料分類">
@@ -915,7 +1078,7 @@ function resolveView(name, section) {
     session: ['data', 'session'], template: ['schedule', null],
   };
   if (Object.hasOwn(legacy, name)) [name, section] = legacy[name];
-  if (!['overview', 'schedule', 'data', 'settings'].includes(name)) {
+  if (!['overview', 'calendar', 'schedule', 'data', 'settings'].includes(name)) {
     name = location.pathname.endsWith('/settings') ? 'settings' : 'overview';
   }
   const sections = name === 'data' ? ['memory', 'project', 'session'] :
@@ -1002,7 +1165,12 @@ async function refreshLogs() {
 }
 
 function toolLoadFailure(name) {
-  const notice = el(name === 'overview' ? 'status-mode' : name === 'logs' ? 'log-notice' : name + '-notice');
+  const notice = el(
+    name === 'overview' ? 'overview-todos-error'
+      : name === 'calendar' ? 'calendar-error'
+      : name === 'logs' ? 'log-notice'
+      : name + '-notice'
+  );
   if (notice) { notice.hidden = false; notice.textContent = '無法載入，請確認服務仍在運行，再切換頁面重試。'; }
 }
 
@@ -1020,9 +1188,19 @@ function showTool(name, section) {
     else btn.removeAttribute('aria-current');
     if (selected) btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
-  el('page-actions').hidden = name !== 'settings';
+  const settingsActions = name === 'settings';
+  const planningActions = name === 'overview' || name === 'calendar';
+  el('page-actions').hidden = !(settingsActions || planningActions);
+  el('settings-page-heading').hidden = !settingsActions;
+  el('settings-page-actions').hidden = !settingsActions;
+  el('planning-page-actions').hidden = !planningActions;
   stopPolls();
-  if (name === 'schedule') refreshSchedules().catch(() => toolLoadFailure('schedule'));
+  if (name === 'overview') {
+    planningSelectedDate = null;
+    refreshStatus().catch(() => toolLoadFailure('overview'));
+    refreshOverviewPlanning().catch(() => toolLoadFailure('overview'));
+  } else if (name === 'calendar') refreshCalendarTool().catch(() => toolLoadFailure('calendar'));
+  else if (name === 'schedule') refreshSchedules().catch(() => toolLoadFailure('schedule'));
   else if (name === 'data') showDataSection(resolved.section);
   else if (name === 'settings') showSection(simpleMode ? 'chat' : resolved.section);
   writeView();
@@ -1624,6 +1802,550 @@ async function deleteProject(id, name) {
     return;
   }
   await refreshProjects();
+}
+
+let planningToday = null;
+let planningSelectedDate = null;
+let planningMonth = null;
+let planningTodos = [];
+let planningCalendarItems = [];
+let planningExternalDestination = null;
+let planningSkipped = 0;
+const undoneTodoIds = new Set();
+
+function ymd(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return y + '-' + m + '-' + d;
+}
+function parseYmd(text) {
+  const [y, m, d] = String(text || '').split('-').map(Number);
+  if (!y || !m || !d) return null;
+  return new Date(y, m - 1, d);
+}
+function shiftMonth(base, delta) {
+  return new Date(base.getFullYear(), base.getMonth() + delta, 1);
+}
+function monthGridStart(monthDate) {
+  const first = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
+  return new Date(first.getFullYear(), first.getMonth(), first.getDate() - first.getDay());
+}
+function monthRange(monthDate) {
+  const start = monthGridStart(monthDate);
+  const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 41);
+  return { from: ymd(start), to: ymd(end) };
+}
+
+async function patchTodoStatus(id, status) {
+  const res = await fetch('/api/todos/' + encodeURIComponent(id), {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+  });
+  let body = {};
+  try { body = await res.json(); } catch (_) {}
+  if (!res.ok || !body.ok) throw new Error(body.error || '更新失敗');
+}
+
+function renderTodoRow(todo, opts) {
+  const wrap = document.createElement('div');
+  wrap.className = 'todo-row';
+  wrap.dataset.id = String(todo.id);
+  if (todo._localStatus === 'done') wrap.classList.add('is-done');
+  if (todo._localStatus === 'cancelled') wrap.classList.add('is-cancelled');
+  const main = document.createElement('div');
+  main.className = 'todo-main';
+  const content = document.createElement('p');
+  content.className = 'todo-content';
+  content.textContent = todo.content || '';
+  main.appendChild(content);
+  const metaBits = [];
+  if (todo.due_time) metaBits.push(todo.due_time);
+  if (!todo.due_date && todo.due_at) metaBits.push(String(todo.due_at));
+  if (metaBits.length) {
+    const meta = document.createElement('p');
+    meta.className = 'todo-meta';
+    meta.textContent = metaBits.join(' · ');
+    main.appendChild(meta);
+  }
+  wrap.appendChild(main);
+  const actions = document.createElement('span');
+  actions.className = 'item-actions';
+  if (todo._localStatus && todo._localStatus !== 'open') {
+    const undo = document.createElement('button');
+    undo.type = 'button';
+    undo.className = 'secondary small';
+    undo.textContent = '復原';
+    undo.addEventListener('click', async () => {
+      try {
+        await patchTodoStatus(todo.id, 'open');
+        todo._localStatus = 'open';
+        undoneTodoIds.delete(todo.id);
+        renderOverviewTodos();
+        renderCalendarDetails();
+      } catch (err) {
+        showPlanningError(opts.errorEl, err.message || '復原失敗');
+      }
+    });
+    actions.appendChild(undo);
+  } else {
+    for (const [label, status] of [['完成', 'done'], ['取消', 'cancelled']]) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'secondary small' + (status === 'cancelled' ? ' danger' : '');
+      btn.textContent = label;
+      btn.addEventListener('click', async () => {
+        try {
+          await patchTodoStatus(todo.id, status);
+          todo._localStatus = status;
+          undoneTodoIds.add(todo.id);
+          clearPlanningError(opts.errorEl);
+          renderOverviewTodos();
+          renderCalendarDetails();
+        } catch (err) {
+          showPlanningError(opts.errorEl, err.message || '操作失敗');
+        }
+      });
+      actions.appendChild(btn);
+    }
+  }
+  wrap.appendChild(actions);
+  return wrap;
+}
+
+function showPlanningError(node, message) {
+  if (!node) return;
+  node.hidden = false;
+  node.textContent = message || '操作失敗';
+}
+function clearPlanningError(node) {
+  if (!node) return;
+  node.hidden = true;
+  node.textContent = '';
+}
+
+function renderOverviewTodos() {
+  const root = el('overview-todo-groups');
+  root.innerHTML = '';
+  const heading = el('overview-list-heading');
+  const back = el('overview-back-today');
+  const viewingToday = !planningSelectedDate || planningSelectedDate === planningToday;
+  back.hidden = viewingToday;
+  if (viewingToday) {
+    heading.textContent = '今日清單';
+    const overdue = [];
+    const today = [];
+    const undated = [];
+    for (const todo of planningTodos) {
+      if (todo._localStatus && todo._localStatus !== 'open') {
+        if (todo.due_date && planningToday && todo.due_date < planningToday) overdue.push(todo);
+        else if (todo.due_date === planningToday) today.push(todo);
+        else if (!todo.due_date) undated.push(todo);
+        else continue;
+      } else if (!todo.due_date) undated.push(todo);
+      else if (planningToday && todo.due_date < planningToday) overdue.push(todo);
+      else if (todo.due_date === planningToday) today.push(todo);
+    }
+    if (!overdue.length && !today.length) {
+      const empty = document.createElement('p');
+      empty.className = 'empty-state';
+      empty.textContent = '今天沒有到期的待辦。';
+      root.appendChild(empty);
+    }
+    for (const [title, rows, collapsible] of [
+      ['逾期', overdue, false],
+      ['今天', today, false],
+      ['未排日期（' + undated.length + '）', undated, true],
+    ]) {
+      if (!rows.length && collapsible) {
+        const details = document.createElement('details');
+        details.className = 'todo-group';
+        const summary = document.createElement('summary');
+        summary.textContent = title;
+        details.appendChild(summary);
+        root.appendChild(details);
+        continue;
+      }
+      if (!rows.length) continue;
+      if (collapsible) {
+        const details = document.createElement('details');
+        details.className = 'todo-group';
+        const summary = document.createElement('summary');
+        summary.textContent = title;
+        details.appendChild(summary);
+        for (const todo of rows) details.appendChild(renderTodoRow(todo, { errorEl: el('overview-todos-error') }));
+        root.appendChild(details);
+      } else {
+        const group = document.createElement('div');
+        group.className = 'todo-group';
+        const label = document.createElement('p');
+        label.className = 'todo-group-title';
+        label.textContent = title;
+        group.appendChild(label);
+        for (const todo of rows) group.appendChild(renderTodoRow(todo, { errorEl: el('overview-todos-error') }));
+        root.appendChild(group);
+      }
+    }
+  } else {
+    heading.textContent = planningSelectedDate + ' 的項目';
+    const dayTodos = planningTodos.filter(t => t.due_date === planningSelectedDate);
+    const daySchedules = planningCalendarItems.filter(i => i.kind === 'schedule' && i.date === planningSelectedDate);
+    if (!dayTodos.length && !daySchedules.length) {
+      const empty = document.createElement('p');
+      empty.className = 'empty-state';
+      empty.textContent = '這天沒有項目。';
+      root.appendChild(empty);
+    }
+    for (const todo of dayTodos) root.appendChild(renderTodoRow(todo, { errorEl: el('overview-todos-error') }));
+    for (const item of daySchedules) {
+      const row = document.createElement('div');
+      row.className = 'todo-row';
+      const main = document.createElement('div');
+      main.className = 'todo-main';
+      const content = document.createElement('p');
+      content.className = 'todo-content';
+      content.textContent = item.title || '';
+      main.appendChild(content);
+      const meta = document.createElement('p');
+      meta.className = 'todo-meta';
+      meta.textContent = (item.time ? item.time + ' · ' : '') + '排程';
+      main.appendChild(meta);
+      row.appendChild(main);
+      const actions = document.createElement('span');
+      actions.className = 'item-actions';
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'secondary small';
+      openBtn.textContent = '開啟';
+      openBtn.addEventListener('click', () => openScheduleDrawer(item.id));
+      actions.appendChild(openBtn);
+      row.appendChild(actions);
+      root.appendChild(row);
+    }
+  }
+  syncAddTodoDefaults();
+}
+
+function renderFollowups(followups) {
+  const root = el('overview-followup-list');
+  root.innerHTML = '';
+  if (!followups.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-state';
+    empty.textContent = '目前沒有進行中的 agent 工作。';
+    root.appendChild(empty);
+    return;
+  }
+  for (const row of followups) {
+    const wrap = document.createElement('div');
+    wrap.className = 'followup-row';
+    const title = document.createElement('p');
+    title.textContent = row.title || '';
+    wrap.appendChild(title);
+    const meta = document.createElement('p');
+    meta.className = 'todo-meta';
+    meta.textContent = '下次 ' + (row.next_run || '—') + ' · 已嘗試 ' + (row.attempt_count || 0) + ' 次';
+    wrap.appendChild(meta);
+    root.appendChild(wrap);
+  }
+}
+
+function marksForDate(dateText) {
+  const marks = { todo: false, schedule: false };
+  for (const todo of planningTodos) {
+    if (todo.due_date === dateText && (!todo._localStatus || todo._localStatus === 'open')) marks.todo = true;
+  }
+  for (const item of planningCalendarItems) {
+    if (item.date === dateText && item.kind === 'schedule') marks.schedule = true;
+  }
+  return marks;
+}
+
+function renderMonthCal(target, monthDate, selectedDate, onSelect) {
+  target.innerHTML = '';
+  const dows = ['日', '一', '二', '三', '四', '五', '六'];
+  for (const label of dows) {
+    const cell = document.createElement('div');
+    cell.className = 'cal-dow';
+    cell.textContent = label;
+    target.appendChild(cell);
+  }
+  let cursor = monthGridStart(monthDate);
+  for (let i = 0; i < 42; i++) {
+    const dateText = ymd(cursor);
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cal-cell';
+    if (cursor.getMonth() !== monthDate.getMonth()) btn.classList.add('muted');
+    if (dateText === planningToday) btn.classList.add('today');
+    if (dateText === selectedDate) btn.classList.add('selected');
+    btn.setAttribute('aria-label', dateText);
+    const day = document.createElement('span');
+    day.textContent = String(cursor.getDate());
+    btn.appendChild(day);
+    const marks = marksForDate(dateText);
+    if (marks.todo || marks.schedule) {
+      const wrap = document.createElement('span');
+      wrap.className = 'cal-marks';
+      if (marks.todo) {
+        const dot = document.createElement('span');
+        dot.className = 'cal-dot';
+        wrap.appendChild(dot);
+      }
+      if (marks.schedule) {
+        const dot = document.createElement('span');
+        dot.className = 'cal-dot schedule';
+        wrap.appendChild(dot);
+      }
+      btn.appendChild(wrap);
+    }
+    const captured = dateText;
+    btn.addEventListener('click', () => onSelect(captured));
+    target.appendChild(btn);
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1);
+  }
+}
+
+function syncAddTodoDefaults() {
+  const due = planningSelectedDate || planningToday || '';
+  if (el('overview-todo-due') && !el('overview-todo-content').value) el('overview-todo-due').value = due;
+  if (el('calendar-todo-due') && !el('calendar-todo-content').value) el('calendar-todo-due').value = due;
+  const monthLabel = planningMonth
+    ? planningMonth.getFullYear() + ' 年 ' + (planningMonth.getMonth() + 1) + ' 月'
+    : '';
+  if (el('overview-cal-heading') && monthLabel) el('overview-cal-heading').textContent = monthLabel;
+  if (el('calendar-month-label')) el('calendar-month-label').textContent = monthLabel;
+  if (el('calendar-day-heading')) {
+    el('calendar-day-heading').textContent = (planningSelectedDate || planningToday || '選定日') + ' 明細';
+  }
+}
+
+function renderCalendarDetails() {
+  const detail = el('calendar-day-detail');
+  const undatedRoot = el('calendar-undated');
+  detail.innerHTML = '';
+  undatedRoot.innerHTML = '';
+  const day = planningSelectedDate || planningToday;
+  const dayTodos = planningTodos.filter(t => t.due_date === day);
+  const daySchedules = planningCalendarItems.filter(i => i.kind === 'schedule' && i.date === day);
+  if (!dayTodos.length && !daySchedules.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-state';
+    empty.textContent = '這天沒有項目。';
+    detail.appendChild(empty);
+  }
+  for (const todo of dayTodos) detail.appendChild(renderTodoRow(todo, { errorEl: el('calendar-error') }));
+  for (const item of daySchedules) {
+    const row = document.createElement('div');
+    row.className = 'todo-row';
+    const main = document.createElement('div');
+    main.className = 'todo-main';
+    const content = document.createElement('p');
+    content.className = 'todo-content';
+    content.textContent = item.title || '';
+    main.appendChild(content);
+    const meta = document.createElement('p');
+    meta.className = 'todo-meta';
+    meta.textContent = (item.time ? item.time + ' · ' : '') + '排程';
+    main.appendChild(meta);
+    row.appendChild(main);
+    const actions = document.createElement('span');
+    actions.className = 'item-actions';
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'secondary small';
+    openBtn.textContent = '開啟';
+    openBtn.addEventListener('click', () => openScheduleDrawer(item.id));
+    actions.appendChild(openBtn);
+    row.appendChild(actions);
+    detail.appendChild(row);
+  }
+  const undated = planningTodos.filter(t => !t.due_date);
+  el('calendar-undated-count').textContent = String(undated.length);
+  if (!undated.length) {
+    const empty = document.createElement('p');
+    empty.className = 'empty-state';
+    empty.textContent = '沒有未排日期的待辦。';
+    undatedRoot.appendChild(empty);
+  } else {
+    for (const todo of undated) undatedRoot.appendChild(renderTodoRow(todo, { errorEl: el('calendar-error') }));
+  }
+  const skipped = el('calendar-skipped');
+  if (planningSkipped > 0) {
+    skipped.hidden = false;
+    skipped.textContent = '有 ' + planningSkipped + ' 個排程無法顯示';
+  } else {
+    skipped.hidden = true;
+    skipped.textContent = '';
+  }
+}
+
+async function loadPlanningData(monthDate) {
+  const todosRes = await fetch('/api/todos');
+  let todosBody = {};
+  try { todosBody = await todosRes.json(); } catch (_) {}
+  if (todosRes.status === 503) throw new Error(todosBody.error || '服務未就緒，無法管理待辦');
+  if (!todosRes.ok || !todosBody.ok) throw new Error(todosBody.error || '無法載入待辦');
+  planningToday = todosBody.today;
+  planningExternalDestination = todosBody.external_destination || null;
+  planningTodos = (todosBody.todos || []).map(t => Object.assign({}, t, { _localStatus: 'open' }));
+  if (!planningSelectedDate) planningSelectedDate = planningToday;
+  if (!planningMonth) {
+    const base = parseYmd(planningSelectedDate || planningToday) || new Date();
+    planningMonth = new Date(base.getFullYear(), base.getMonth(), 1);
+  } else if (monthDate) {
+    planningMonth = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
+  }
+  const range = monthRange(planningMonth);
+  const calRes = await fetch('/api/calendar?from=' + encodeURIComponent(range.from) + '&to=' + encodeURIComponent(range.to));
+  let calBody = {};
+  try { calBody = await calRes.json(); } catch (_) {}
+  if (!calRes.ok || !calBody.ok) throw new Error(calBody.error || '無法載入月曆');
+  planningCalendarItems = calBody.items || [];
+  planningSkipped = Number(calBody.skipped_schedules || 0);
+}
+
+function selectOverviewDate(dateText) {
+  planningSelectedDate = dateText;
+  renderOverviewTodos();
+  renderMonthCal(el('overview-mini-cal'), planningMonth, planningSelectedDate, selectOverviewDate);
+}
+
+async function refreshOverviewPlanning() {
+  clearPlanningError(el('overview-todos-error'));
+  clearPlanningError(el('overview-followups-error'));
+  try {
+    await loadPlanningData(planningMonth);
+    const dest = el('overview-external-dest');
+    if (planningExternalDestination) {
+      dest.hidden = false;
+      dest.textContent = '收件匣待辦會送到 ' + planningExternalDestination;
+    } else {
+      dest.hidden = true;
+      dest.textContent = '';
+    }
+    renderMonthCal(el('overview-mini-cal'), planningMonth, planningSelectedDate, selectOverviewDate);
+    renderOverviewTodos();
+  } catch (err) {
+    showPlanningError(el('overview-todos-error'), err.message || '無法載入待辦');
+  }
+  try {
+    const res = await fetch('/api/followups');
+    let body = {};
+    try { body = await res.json(); } catch (_) {}
+    if (res.status === 503) throw new Error(body.error || '服務未就緒，無法讀取進行中工作');
+    if (!res.ok || !body.ok) throw new Error(body.error || '無法載入進行中工作');
+    renderFollowups(body.followups || []);
+  } catch (err) {
+    showPlanningError(el('overview-followups-error'), err.message || '無法載入進行中工作');
+  }
+}
+
+function selectCalendarDate(dateText) {
+  planningSelectedDate = dateText;
+  syncAddTodoDefaults();
+  renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
+  renderCalendarDetails();
+}
+
+async function refreshCalendarTool() {
+  clearPlanningError(el('calendar-error'));
+  try {
+    await loadPlanningData(planningMonth);
+    syncAddTodoDefaults();
+    renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
+    renderCalendarDetails();
+  } catch (err) {
+    showPlanningError(el('calendar-error'), err.message || '無法載入行事曆');
+  }
+}
+
+async function submitTodoForm(formId, contentId, dueId, errorId) {
+  const contentInput = el(contentId);
+  const dueInput = el(dueId);
+  const errorEl = el(errorId);
+  clearPlanningError(errorEl);
+  const content = (contentInput.value || '').trim();
+  const due_at = (dueInput.value || '').trim() || null;
+  if (!content) {
+    showPlanningError(errorEl, '內容不能空白');
+    contentInput.focus();
+    return;
+  }
+  const res = await fetch('/api/todos', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ content, due_at }),
+  });
+  let body = {};
+  try { body = await res.json(); } catch (_) {}
+  if (!res.ok || !body.ok) {
+    showPlanningError(errorEl, body.error || '新增失敗');
+    return;
+  }
+  contentInput.value = '';
+  if (activeTool === 'overview') await refreshOverviewPlanning();
+  else await refreshCalendarTool();
+  contentInput.focus();
+}
+
+el('overview-back-today').addEventListener('click', () => {
+  selectOverviewDate(planningToday);
+});
+el('overview-cal-prev').addEventListener('click', async () => {
+  planningMonth = shiftMonth(planningMonth || new Date(), -1);
+  await refreshOverviewPlanning();
+});
+el('overview-cal-next').addEventListener('click', async () => {
+  planningMonth = shiftMonth(planningMonth || new Date(), 1);
+  await refreshOverviewPlanning();
+});
+el('overview-cal-today').addEventListener('click', async () => {
+  const base = parseYmd(planningToday) || new Date();
+  planningMonth = new Date(base.getFullYear(), base.getMonth(), 1);
+  planningSelectedDate = planningToday;
+  await refreshOverviewPlanning();
+});
+el('calendar-prev').addEventListener('click', async () => {
+  planningMonth = shiftMonth(planningMonth || new Date(), -1);
+  await refreshCalendarTool();
+});
+el('calendar-next').addEventListener('click', async () => {
+  planningMonth = shiftMonth(planningMonth || new Date(), 1);
+  await refreshCalendarTool();
+});
+el('calendar-today').addEventListener('click', async () => {
+  const base = parseYmd(planningToday) || new Date();
+  planningMonth = new Date(base.getFullYear(), base.getMonth(), 1);
+  planningSelectedDate = planningToday;
+  await refreshCalendarTool();
+});
+el('overview-add-todo').addEventListener('submit', (e) => {
+  e.preventDefault();
+  submitTodoForm('overview-add-todo', 'overview-todo-content', 'overview-todo-due', 'overview-todo-form-error');
+});
+el('calendar-add-todo').addEventListener('submit', (e) => {
+  e.preventDefault();
+  submitTodoForm('calendar-add-todo', 'calendar-todo-content', 'calendar-todo-due', 'calendar-todo-form-error');
+});
+el('add-todo-action').addEventListener('click', () => {
+  const input = activeTool === 'calendar' ? el('calendar-todo-content') : el('overview-todo-content');
+  const due = activeTool === 'calendar' ? el('calendar-todo-due') : el('overview-todo-due');
+  const form = activeTool === 'calendar' ? el('calendar-add-todo') : el('overview-add-todo');
+  if (due && input && !input.value) due.value = planningSelectedDate || planningToday || '';
+  form.hidden = false;
+  if (input) {
+    input.focus();
+    input.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
+});
+
+for (const button of document.querySelectorAll('[data-close-todo]')) {
+  button.addEventListener('click', () => {
+    el(button.dataset.closeTodo + '-add-todo').hidden = true;
+    el('add-todo-action').focus();
+  });
 }
 
 for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
