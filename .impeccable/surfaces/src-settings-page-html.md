@@ -9,7 +9,7 @@ related_targets: []
 
 Mode: Operate. Scope: whole settings page (all tool tabs share the shell); 聊天 is the reference section.
 Audience: open-source users setting telebrain up for the first time; occasional returns. 繁體中文.
-Constraints: single page.html; CDN/font files allowed; element ids and JS untouched; simple-setup mode (`.simple-setup`, `[data-advanced]`) keeps behavior.
+Constraints: single page.html; CDN/font files allowed; simple-setup mode (`.simple-setup`, `[data-advanced]`) keeps behavior.
 
 ## Direction contract
 
