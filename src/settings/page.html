@@ -313,6 +313,8 @@
   button:hover { filter: none; background: #5f1515; }
   button.secondary { background: transparent; color: var(--ink); border: 1px solid var(--ink); }
   button.secondary:hover { background: var(--raised); color: var(--ink); }
+  button.secondary.danger { color: var(--danger); border-color: var(--danger); }
+  button.secondary.danger:hover { background: var(--danger); color: #fff; }
   button.small { padding: 4px 14px; }
   .row { margin: 0; padding: 14px 0; border-top: 1px solid var(--border); }
   .row > label { flex-basis: 200px; font-size: 14px; color: var(--text); }
@@ -580,7 +582,7 @@
           <h2>聊天</h2>
           <div class="row">
             <label for="f-chat.token">Bot token</label>
-            <input id="f-chat.token" type="text" autocomplete="off">
+            <input id="f-chat.token" type="password" autocomplete="off">
             <span id="token-set-note" class="token-note" hidden>已設定</span>
           </div>
           <div class="row">
@@ -612,7 +614,7 @@
           </div>
           <div class="row">
             <label for="f-uc.api_hash">api_hash</label>
-            <input id="f-uc.api_hash" type="text" autocomplete="off">
+            <input id="f-uc.api_hash" type="password" autocomplete="off">
           </div>
           <div class="row">
             <label for="f-uc.phone">手機號碼</label>
@@ -1022,13 +1024,14 @@ function renderMemoryList(memories) {
     wrap.dataset.id = String(row.id);
     wrap.innerHTML =
       '<div class="item-head">' +
-        '<span class="memory-meta">#' + row.id + ' · ' + memoryScopeLabel(row) + '</span>' +
+        '<span class="memory-meta"></span>' +
         '<span class="item-actions">' +
           '<button type="button" class="secondary small" data-act="save">儲存</button>' +
-          '<button type="button" class="secondary small" data-act="delete">刪除</button>' +
+          '<button type="button" class="secondary small danger" data-act="delete">刪除</button>' +
         '</span>' +
       '</div>' +
       '<textarea data-act="content" aria-label="記憶內容"></textarea>';
+    wrap.querySelector('.memory-meta').textContent = '#' + row.id + ' · ' + memoryScopeLabel(row);
     wrap.querySelector('textarea').value = row.content || '';
     list.appendChild(wrap);
   }
@@ -1101,8 +1104,9 @@ async function saveMemory(id, content) {
   await refreshMemories();
 }
 
-async function deleteMemory(id) {
-  if (!confirm('確定刪除記憶 #' + id + '？')) return;
+async function deleteMemory(id, content) {
+  const preview = content.trim().slice(0, 40);
+  if (!confirm('確定刪除記憶 #' + id + (preview ? '「' + preview + '」' : '') + '？')) return;
   const res = await fetch('/api/memories/' + id, { method: 'DELETE' });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.ok) {
@@ -1147,7 +1151,7 @@ function renderProjectList(projects) {
           '<span class="badge" data-f="writable-badge" hidden>可寫</span>' +
           '<span class="item-actions">' +
             '<button type="button" class="secondary small" data-act="toggle">編輯</button>' +
-            '<button type="button" class="secondary small" data-act="delete">刪除</button>' +
+            '<button type="button" class="secondary small danger" data-act="delete">刪除</button>' +
           '</span>' +
         '</div>' +
       '</div>' +
@@ -1181,7 +1185,7 @@ function renderProjectList(projects) {
     const detail = wrap.querySelector('.project-detail');
     wrap.querySelector('[data-act=toggle]').onclick = () => { detail.hidden = !detail.hidden; };
     wrap.querySelector('[data-act=save]').onclick = () => saveProject(row.id, wrap);
-    wrap.querySelector('[data-act=delete]').onclick = () => deleteProject(row.id);
+    wrap.querySelector('[data-act=delete]').onclick = () => deleteProject(row.id, row.name);
     list.appendChild(wrap);
   }
 }
@@ -1635,8 +1639,8 @@ async function saveProject(id, wrap) {
   await refreshProjects();
 }
 
-async function deleteProject(id) {
-  if (!confirm('確定刪除專案 #' + id + '？')) return;
+async function deleteProject(id, name) {
+  if (!confirm('確定刪除專案「' + (name || '#' + id) + '」？')) return;
   const res = await fetch('/api/projects/' + id, { method: 'DELETE' });
   const json = await res.json().catch(() => ({}));
   if (!res.ok || !json.ok) {
@@ -1924,7 +1928,7 @@ function addAllowedRow(chatId, access) {
   const row = document.createElement('div');
   row.className = 'item-row';
   row.innerHTML =
-    '<div class="item-head"><button type="button" class="secondary small remove-row">刪除</button></div>' +
+    '<div class="item-head"><button type="button" class="secondary small danger remove-row">刪除</button></div>' +
     '<div class="row"><label>Chat ID</label><input data-f="chat-id" type="text"></div>' +
     '<div class="row"><label>名稱</label><input data-f="label" type="text"></div>' +
     '<div class="row"><label>使用者 ID</label><input data-f="user-ids" type="text"></div>' +
@@ -1944,7 +1948,7 @@ function addAgentRow(name, agent) {
   const row = document.createElement('div');
   row.className = 'item-row';
   row.innerHTML =
-    '<div class="item-head"><button type="button" class="secondary small remove-row">刪除</button></div>' +
+    '<div class="item-head"><button type="button" class="secondary small danger remove-row">刪除</button></div>' +
     '<div class="row"><label>名稱</label><input data-f="name" type="text"></div>' +
     '<div class="row"><label>Profile</label><select data-f="profile">' +
       '<option value="claude-code">claude-code</option>' +
@@ -2264,7 +2268,7 @@ function addWhitelistRow(kind, chatId, label) {
   const row = document.createElement('div');
   row.className = 'item-row';
   row.innerHTML =
-    '<div class="item-head"><button type="button" class="secondary small remove-row">刪除</button></div>' +
+    '<div class="item-head"><button type="button" class="secondary small danger remove-row">刪除</button></div>' +
     '<div class="row"><label>Chat ID</label><input data-f="chat-id" type="text"></div>' +
     '<div class="row"><label>名稱</label><input data-f="label" type="text"></div>';
   row.querySelector('[data-f=chat-id]').value = chatId == null || chatId === '' ? '' : String(chatId);
@@ -2338,8 +2342,12 @@ async function refreshInboxDialogs() {
     const row = document.createElement('div');
     row.className = 'row';
     const kind = d.is_group ? 'group' : 'dm';
-    row.innerHTML = '<label></label><button type="button" class="secondary small" data-chat-id="' + d.chat_id + '" data-kind="' + kind + '">加入 ' + (d.title || d.chat_id) + ' (' + d.chat_id + ')</button>';
-    row.querySelector('button').onclick = () => addWhitelistId(kind, d.chat_id, d.title);
+    row.innerHTML = '<label></label><button type="button" class="secondary small"></button>';
+    const addBtn = row.querySelector('button');
+    addBtn.dataset.chatId = d.chat_id;
+    addBtn.dataset.kind = kind;
+    addBtn.textContent = '加入 ' + (d.title || d.chat_id) + ' (' + d.chat_id + ')';
+    addBtn.onclick = () => addWhitelistId(kind, d.chat_id, d.title);
     box.appendChild(row);
   }
 }
@@ -2475,7 +2483,11 @@ async function runSettingsAction(apply) {
   }
 }
 document.getElementById('save').onclick = () => runSettingsAction(false);
-document.getElementById('apply').onclick = () => runSettingsAction(true);
+document.getElementById('apply').onclick = () => {
+  if (settingsBusy || savedBaseline === null) return;
+  if (!confirm('套用後服務會重新啟動，排程與收件匣會重新載入，進行中的工作最多等待 60 秒後中斷。確定繼續？')) return;
+  runSettingsAction(true);
+};
 
 function showLoadFailure() {
   showTool('settings');
@@ -2496,7 +2508,7 @@ el('memory-list').addEventListener('click', (ev) => {
   if (btn.getAttribute('data-act') === 'save') {
     saveMemory(id, row.querySelector('textarea').value);
   } else if (btn.getAttribute('data-act') === 'delete') {
-    deleteMemory(id);
+    deleteMemory(id, row.querySelector('textarea').value);
   }
 });
 syncMemoryScopeInputs();

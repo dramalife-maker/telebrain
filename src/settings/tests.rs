@@ -140,6 +140,30 @@ fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
 }
 
 #[test]
+fn page_html_秘密欄位皆為密碼輸入框() {
+    for id in ["f-chat.token", "f-uc.api_hash", "f-inbox.todo_mcp_token"] {
+        assert!(
+            PAGE_HTML.contains(&format!("id=\"{id}\" type=\"password\"")),
+            "{id} 必須是 password 輸入框"
+        );
+    }
+}
+
+#[test]
+fn page_html_外部標題不經_inner_html_寫入() {
+    for line in PAGE_HTML.lines() {
+        assert!(
+            !(line.contains("innerHTML") && line.contains("d.title")),
+            "對話標題必須用 textContent 寫入：{line}"
+        );
+        assert!(
+            !(line.contains("class=\"memory-meta\"") && line.contains("memoryScopeLabel")),
+            "記憶範圍標籤必須用 textContent 寫入：{line}"
+        );
+    }
+}
+
+#[test]
 fn page_html_含五分類且不含禁用文案() {
     assert!(PAGE_HTML.contains("狀態"), "應有外層工具「狀態」");
     assert!(PAGE_HTML.contains("日誌"), "應有外層工具「日誌」");
