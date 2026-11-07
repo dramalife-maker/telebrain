@@ -57,7 +57,7 @@ code:
 
 The system SHALL expose `GET /api/status` on the same loopback listener as the settings API, guarded by the same same-origin check. The response SHALL be `ok` true, `mode` of `setup` or `running`, `reason` null when running or a non-empty setup-mode reason when in setup mode, `version` equal to the binary's Cargo package version, `uptime_seconds` equal to the elapsed whole seconds since the settings state's start instant for this process listener, and `settings_pending_apply` as a boolean. The Overview tool SHALL display the mode, the version, a human-readable form of the uptime, and the setup reason when present. The Overview tool SHALL NOT present separate Telegram, brain, or scheduler liveness indicators. The Overview tool SHALL NOT display the config file path.
 
-`settings_pending_apply` SHALL become true when `PUT /settings/api/config` succeeds and SHALL become false when the full runtime becomes ready. It SHALL be false when the process starts. A rejected or failed save SHALL NOT change it. A failed apply SHALL NOT change it, including when the process stays in or enters setup mode. Settings writes through any other path SHALL NOT change it.
+`settings_pending_apply` SHALL become true when `PUT /settings/api/config` succeeds. It SHALL be false when the process starts. While a runtime start is in progress the flag SHALL read false from the moment the listener is ready, unless a save succeeds during that start. When that start fails after the listener is ready, the flag SHALL return to its value from before the start, and SHALL stay true if a save succeeded during the start. A rejected or failed save SHALL NOT change it. A failed apply SHALL NOT change it, including when the process stays in or enters setup mode. Settings writes through any other path SHALL NOT change it.
 
 #### Scenario: Status is setup during setup mode
 
@@ -108,6 +108,21 @@ The system SHALL expose `GET /api/status` on the same loopback listener as the s
 - **WHEN** apply fails and the process enters setup mode
 - **THEN** `GET /api/status` in setup mode returns `settings_pending_apply` of true
 
+#### Scenario: Startup failure after the listener is ready keeps the flag
+
+- **GIVEN** `settings_pending_apply` is true
+- **AND** the saved bot token is invalid
+- **WHEN** apply passes preflight and the Telegram client fails to start
+- **THEN** the process enters setup mode
+- **AND** `GET /api/status` returns `settings_pending_apply` of true
+
+#### Scenario: Save during startup stays pending
+
+- **GIVEN** a runtime start is in progress and the listener is ready
+- **WHEN** `PUT /settings/api/config` succeeds
+- **AND** the runtime start then succeeds
+- **THEN** `GET /api/status` returns `settings_pending_apply` of true
+
 ##### Example: running snapshot
 
 - **GIVEN** MCP is serving and Telegram polling has started and the package version is `0.2.0`
@@ -116,30 +131,13 @@ The system SHALL expose `GET /api/status` on the same loopback listener as the s
 
 
 <!-- @trace
-source: console-shell
+source: console-shell-fixes
 updated: 2026-11-07
 code:
-  - docs/design/mockups/ComboSettings.dc.html
-  - docs/design/mockups/MobileSetup.dc.html
-  - src/settings/handlers.rs
-  - docs/design/mockups/ComboSetup.dc.html
-  - src/settings/tests.rs
-  - docs/design/mockups/ComboData.dc.html
-  - scripts/test-control-panel.cjs
-  - docs/design/mockups/MobileOverview.dc.html
-  - docs/design/mockups/ComboInbox.dc.html
-  - docs/design/implementation-gap.md
-  - src/main.rs
   - src/settings/page.html
-  - docs/design/mockups/MobileInbox.dc.html
   - PRODUCT.md
-  - docs/design/mockups/README.md
-  - docs/design/console.md
-  - docs/design/mockups/ComboOverview.dc.html
-  - docs/design/mockups/MobileSettings.dc.html
-  - docs/design/mockups/ComboSchedules.dc.html
-  - src/settings/state.rs
-  - docs/design/mockups/ComboCalendar.dc.html
+  - src/main.rs
+  - scripts/test-control-panel.cjs
 -->
 
 ---
