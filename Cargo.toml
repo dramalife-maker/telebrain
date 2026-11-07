@@ -54,6 +54,7 @@ grammers-session = { version = "0.10.0", default-features = false, features = ["
 grammers-mtsender = "0.10.0"
 # grammers-crypto 0.10 與 glass_pumpkin 2.0.0-rc1（num-bigint 0.5）不相容；鎖在 rc0。
 glass_pumpkin = "=2.0.0-rc0"
+rust-embed = { version = "8.13.0", features = ["mime-guess"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }

@@ -1,6 +1,6 @@
 # 控制台改版：實作差距盤點
 
-依 `docs/design/console.md` 與 `docs/design/mockups/`，對照目前 `src/settings/page.html`、`src/settings/handlers.rs`、`src/db/schema.sql`（2026-11-07 盤點）。
+依 `docs/design/console.md` 與 `docs/design/mockups/`，對照目前 `src/static/`、`src/settings/handlers.rs`、`src/db/schema.sql`（2026-11-07 盤點）。
 標記：✅ 已有，只需換前端 ｜ 🟡 部分有，要補欄位或接口 ｜ 🔴 沒有，需新增後端 ｜ ❓ 需作者決定
 
 ## 1. 全站

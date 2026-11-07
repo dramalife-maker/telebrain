@@ -2,16 +2,59 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{Request, StatusCode, header};
 use tower::ServiceExt;
 
-use super::PAGE_HTML;
 use super::handlers::unimplemented_apply;
 use super::state::{RuntimeStatus, SettingsState};
 use super::*;
 use crate::config::SECRET_MASK;
 use crate::config::tests::{MINIMAL_VALID, parse_and_validate};
 use crate::db::store::Store;
+
+fn asset(path: &str) -> String {
+    let file = handlers::Assets::get(path).unwrap_or_else(|| panic!("asset '{path}' not found"));
+    String::from_utf8(file.data.into_owned())
+        .unwrap_or_else(|e| panic!("asset '{path}' not utf-8: {e}"))
+}
+
+fn assert_no_asset_contains(needle: &str, msg: &str) {
+    for path in handlers::Assets::iter() {
+        let file = handlers::Assets::get(path.as_ref())
+            .unwrap_or_else(|| panic!("asset '{path}' not found"));
+        let content = std::str::from_utf8(&file.data)
+            .unwrap_or_else(|e| panic!("asset '{path}' not utf-8: {e}"));
+        assert!(!content.contains(needle), "{path} 不得含 {needle}：{msg}");
+    }
+}
+
+fn assert_no_asset_contains_case_insensitive(needle: &str, msg: &str) {
+    let lower_needle = needle.to_lowercase();
+    for path in handlers::Assets::iter() {
+        let file = handlers::Assets::get(path.as_ref())
+            .unwrap_or_else(|| panic!("asset '{path}' not found"));
+        let content = std::str::from_utf8(&file.data)
+            .unwrap_or_else(|e| panic!("asset '{path}' not utf-8: {e}"));
+        let lower = content.to_lowercase();
+        assert!(
+            !lower.contains(&lower_needle),
+            "{path} 不得含 {needle}：{msg}"
+        );
+    }
+}
+
+fn assert_no_forbidden_copy_in_assets() {
+    for needle in [
+        "yaml",
+        "YAML",
+        "config.yaml",
+        "config.example.yaml",
+        "文字編輯器",
+        "__KEEP__",
+    ] {
+        assert_no_asset_contains(needle, "操作者文案");
+    }
+}
 
 fn temp_dir() -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -190,6 +233,19 @@ async fn call(router: Router, req: Request<Body>) -> (StatusCode, String) {
     (status, String::from_utf8(bytes.to_vec()).unwrap())
 }
 
+async fn call_full(
+    router: Router,
+    req: Request<Body>,
+) -> (StatusCode, axum::http::HeaderMap, String) {
+    let response = router.oneshot(req).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, headers, String::from_utf8_lossy(&bytes).to_string())
+}
+
 fn get(uri: &str) -> Request<Body> {
     Request::builder().uri(uri).body(Body::empty()).unwrap()
 }
@@ -342,6 +398,7 @@ fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
 
 #[test]
 fn console_design_tokens_match_shared_control_contract() {
+    let tokens = asset("css/tokens.css");
     for token in [
         "--bg: #F7F7F5",
         "--surface: #FFFFFF",
@@ -370,15 +427,22 @@ fn console_design_tokens_match_shared_control_contract() {
         "--font-small: 12px",
         "Inter, \"Noto Sans TC\", \"Microsoft JhengHei\", sans-serif",
         "\"JetBrains Mono\", Consolas, monospace",
+    ] {
+        assert!(
+            tokens.contains(token),
+            "missing shared token or control rule: {token}"
+        );
+    }
+    let shell_css = asset("css/shell.css");
+    for rule in [
         "outline: 2px solid var(--accent); outline-offset: 2px",
         "@media (prefers-reduced-motion: no-preference)",
     ] {
         assert!(
-            PAGE_HTML.contains(token),
-            "missing shared token or control rule: {token}"
+            shell_css.contains(rule),
+            "missing shared control rule in shell.css: {rule}"
         );
     }
-    let lower = PAGE_HTML.to_lowercase();
     for old in [
         "#5f1515",
         "#fbeae7",
@@ -389,18 +453,16 @@ fn console_design_tokens_match_shared_control_contract() {
         "font-size: 11px",
         "https://fonts",
     ] {
-        assert!(
-            !lower.contains(old),
-            "obsolete style or external resource: {old}"
-        );
+        assert_no_asset_contains_case_insensitive(old, "obsolete style or external resource");
     }
 }
 
 #[test]
 fn page_html_秘密欄位皆為密碼輸入框() {
+    let index = asset("index.html");
     for id in ["f-chat.token", "f-uc.api_hash", "f-inbox.todo_mcp_token"] {
         assert!(
-            PAGE_HTML.contains(&format!("id=\"{id}\" type=\"password\"")),
+            index.contains(&format!("id=\"{id}\" type=\"password\"")),
             "{id} 必須是 password 輸入框"
         );
     }
@@ -408,11 +470,15 @@ fn page_html_秘密欄位皆為密碼輸入框() {
 
 #[test]
 fn page_html_外部標題不經_inner_html_寫入() {
-    for line in PAGE_HTML.lines() {
+    let inbox_js = asset("js/settings/inbox.js");
+    for line in inbox_js.lines() {
         assert!(
             !(line.contains("innerHTML") && line.contains("d.title")),
             "對話標題必須用 textContent 寫入：{line}"
         );
+    }
+    let memory_js = asset("js/data/memory.js");
+    for line in memory_js.lines() {
         assert!(
             !(line.contains("class=\"memory-meta\"") && line.contains("memoryScopeLabel")),
             "記憶範圍標籤必須用 textContent 寫入：{line}"
@@ -422,60 +488,65 @@ fn page_html_外部標題不經_inner_html_寫入() {
 
 #[test]
 fn page_html_含五分類且不含禁用文案() {
+    let index = asset("index.html");
     let tools: Vec<_> = ["overview", "calendar", "schedule", "data", "settings"]
         .iter()
-        .map(|name| PAGE_HTML.find(&format!("data-tool=\"{name}\"")).unwrap())
+        .map(|name| index.find(&format!("data-tool=\"{name}\"")).unwrap())
         .collect();
     assert!(tools.windows(2).all(|pair| pair[0] < pair[1]));
-    assert_eq!(PAGE_HTML.matches("data-tool=\"").count(), 5);
-    assert!(PAGE_HTML.contains("/?view=calendar") || PAGE_HTML.contains("'calendar'"));
-    assert!(PAGE_HTML.contains("/api/todos"));
-    assert!(PAGE_HTML.contains("/api/calendar"));
-    assert!(PAGE_HTML.contains("/api/followups"));
-    assert!(PAGE_HTML.contains("id=\"add-todo-action\""));
-    assert!(PAGE_HTML.contains("data-data-section=\"memory\""));
+    assert_eq!(index.matches("data-tool=\"").count(), 5);
+    let shell_url = asset("js/shell/url.js");
+    assert!(shell_url.contains("/?view=calendar") || shell_url.contains("'calendar'"));
+    let planning_todos = asset("js/planning/todos.js");
+    assert!(planning_todos.contains("/api/todos"));
+    let planning_calendar = asset("js/planning/calendar.js");
+    assert!(planning_calendar.contains("/api/calendar"));
+    assert!(planning_calendar.contains("/api/followups"));
+    assert!(index.contains("id=\"add-todo-action\""));
+    assert!(index.contains("data-data-section=\"memory\""));
+    let data_memory = asset("js/data/memory.js");
     assert!(
-        PAGE_HTML.contains("/api/memories"),
+        data_memory.contains("/api/memories"),
         "記憶工具應呼叫 /api/memories"
     );
     assert!(
-        PAGE_HTML.contains("服務未就緒，無法管理記憶"),
+        data_memory.contains("服務未就緒，無法管理記憶"),
         "無 store 應顯示不可用提示"
     );
-    assert!(PAGE_HTML.contains("聊天"), "應有左邊分類「聊天」");
-    assert!(PAGE_HTML.contains("大腦"), "應有左邊分類「大腦」");
-    assert!(PAGE_HTML.contains("Agent"), "應有左邊分類「Agent」");
-    assert!(PAGE_HTML.contains("模型"), "應有左邊分類「模型」");
-    assert!(PAGE_HTML.contains("系統"), "應有左邊分類「系統」");
+    assert!(index.contains("聊天"), "應有左邊分類「聊天」");
+    assert!(index.contains("大腦"), "應有左邊分類「大腦」");
+    assert!(index.contains("Agent"), "應有左邊分類「Agent」");
+    assert!(index.contains("模型"), "應有左邊分類「模型」");
+    assert!(index.contains("系統"), "應有左邊分類「系統」");
     assert!(
-        PAGE_HTML.contains("data-section=\"chat\""),
+        index.contains("data-section=\"chat\""),
         "聊天分類應有 data-section"
     );
     assert!(
-        PAGE_HTML.contains("data-section=\"brain\""),
+        index.contains("data-section=\"brain\""),
         "大腦分類應有 data-section"
     );
     assert!(
-        PAGE_HTML.contains("data-section=\"agents\""),
+        index.contains("data-section=\"agents\""),
         "Agent 分類應有 data-section"
     );
     assert!(
-        PAGE_HTML.contains("data-section=\"models\""),
+        index.contains("data-section=\"models\""),
         "模型分類應有 data-section"
     );
     assert!(
-        PAGE_HTML.contains("data-section=\"system\""),
+        index.contains("data-section=\"system\""),
         "系統分類應有 data-section"
     );
     assert!(
-        PAGE_HTML.contains("data-section-panel=\"models\""),
+        index.contains("data-section-panel=\"models\""),
         "應有模型分類 panel"
     );
-    let chat_pos = PAGE_HTML.find("data-section=\"chat\"").unwrap();
-    let brain_pos = PAGE_HTML.find("data-section=\"brain\"").unwrap();
-    let agents_pos = PAGE_HTML.find("data-section=\"agents\"").unwrap();
-    let models_pos = PAGE_HTML.find("data-section=\"models\"").unwrap();
-    let system_pos = PAGE_HTML.find("data-section=\"system\"").unwrap();
+    let chat_pos = index.find("data-section=\"chat\"").unwrap();
+    let brain_pos = index.find("data-section=\"brain\"").unwrap();
+    let agents_pos = index.find("data-section=\"agents\"").unwrap();
+    let models_pos = index.find("data-section=\"models\"").unwrap();
+    let system_pos = index.find("data-section=\"system\"").unwrap();
     assert!(
         chat_pos < brain_pos
             && brain_pos < agents_pos
@@ -483,276 +554,263 @@ fn page_html_含五分類且不含禁用文案() {
             && models_pos < system_pos,
         "內部分類順序應為聊天／大腦／Agent／模型／系統"
     );
-    assert_no_forbidden_copy(PAGE_HTML);
+    assert_no_forbidden_copy_in_assets();
+    assert_no_asset_contains("disabled = true", "缺檔時不得 disable 儲存");
+    assert_no_asset_contains("config-path", "不得顯示設定檔路徑");
+    assert!(index.contains("已設定"), "已有 token 應顯示「已設定」");
+    assert_no_asset_contains("f-permissions.bypass_default", "設定頁不得含 bypass 勾選");
+    assert_no_asset_contains("開機時略過權限確認", "設定頁不得含 bypass 文案");
+    assert_no_asset_contains(">MCP token<", "設定頁不得顯示 MCP token 標籤");
+    assert_no_asset_contains("label for=\"f-mcp.token\"", "設定頁不得顯示 MCP token 標籤");
     assert!(
-        !PAGE_HTML.contains("disabled = true"),
-        "缺檔時不得 disable 儲存"
-    );
-    assert!(!PAGE_HTML.contains("config-path"), "不得顯示設定檔路徑");
-    assert!(PAGE_HTML.contains("已設定"), "已有 token 應顯示「已設定」");
-    assert!(
-        !PAGE_HTML.contains("f-permissions.bypass_default"),
-        "設定頁不得含 bypass 勾選"
-    );
-    assert!(
-        !PAGE_HTML.contains("開機時略過權限確認"),
-        "設定頁不得含 bypass 文案"
-    );
-    assert!(
-        !PAGE_HTML.contains(">MCP token<") && !PAGE_HTML.contains("label for=\"f-mcp.token\""),
-        "設定頁不得顯示 MCP token 標籤"
-    );
-    assert!(
-        PAGE_HTML.contains("id=\"f-mcp.token\" type=\"hidden\""),
+        index.contains("id=\"f-mcp.token\" type=\"hidden\""),
         "MCP token 應以隱藏欄位承接遮罩值"
     );
-    assert!(
-        !PAGE_HTML.contains("id=\"f-mcp.token\" type=\"text\""),
-        "MCP token 不得為可見文字輸入框"
+    assert_no_asset_contains(
+        "id=\"f-mcp.token\" type=\"text\"",
+        "MCP token 不得為可見文字輸入框",
     );
+    let settings_chat = asset("js/settings/chat.js");
     assert!(
-        PAGE_HTML.contains("showSection('chat')"),
+        settings_chat.contains("showSection('chat')"),
         "載入後應顯示聊天分類"
     );
+    let shell_status = asset("js/shell/status.js");
     assert!(
-        PAGE_HTML.contains("/api/status"),
+        shell_status.contains("/api/status"),
         "狀態工具應輪詢 /api/status"
     );
-    assert!(PAGE_HTML.contains("/api/logs"), "日誌工具應輪詢 /api/logs");
     assert!(
-        PAGE_HTML.contains("POLL_MS = 3000"),
+        shell_status.contains("/api/logs"),
+        "日誌工具應輪詢 /api/logs"
+    );
+    let core_state = asset("js/core/state.js");
+    assert!(
+        core_state.contains("POLL_MS = 3000"),
         "日誌輪詢間隔不得小於 3 秒"
     );
 }
 
 #[test]
 fn page_html_不顯示資料庫路徑() {
-    assert!(!PAGE_HTML.contains("f-database"), "不得有資料庫路徑輸入欄");
-    assert!(
-        !PAGE_HTML.contains("資料庫路徑"),
-        "不得顯示「資料庫路徑」文案"
-    );
+    assert_no_asset_contains("f-database", "不得有資料庫路徑輸入欄");
+    assert_no_asset_contains("資料庫路徑", "不得顯示「資料庫路徑」文案");
 }
 
 #[test]
 fn page_html_狀態頁含版本已運行與原因() {
-    assert!(PAGE_HTML.contains(">版本<"), "應有版本標籤");
+    let index = asset("index.html");
+    assert!(index.contains(">版本<"), "應有版本標籤");
+    assert!(index.contains("id=\"status-version\""), "應顯示 API 版本");
+    assert!(index.contains(">已運行<"), "應有已運行標籤");
     assert!(
-        PAGE_HTML.contains("id=\"status-version\""),
-        "應顯示 API 版本"
-    );
-    assert!(PAGE_HTML.contains(">已運行<"), "應有已運行標籤");
-    assert!(
-        PAGE_HTML.contains("id=\"status-uptime\""),
+        index.contains("id=\"status-uptime\""),
         "應顯示可讀已運行時間"
     );
-    assert!(PAGE_HTML.contains(">原因<"), "設定模式應有原因標籤");
+    assert!(index.contains(">原因<"), "設定模式應有原因標籤");
+    assert!(index.contains("id=\"status-reason\""), "應顯示設定模式原因");
+    let shell_status = asset("js/shell/status.js");
     assert!(
-        PAGE_HTML.contains("id=\"status-reason\""),
-        "應顯示設定模式原因"
-    );
-    assert!(
-        PAGE_HTML.contains("function formatUptime"),
+        shell_status.contains("function formatUptime"),
         "uptime_seconds 應轉成可讀時間"
     );
-    assert!(
-        !PAGE_HTML.contains("config-path"),
-        "狀態頁不得顯示設定檔路徑"
-    );
-    assert!(
-        !PAGE_HTML.contains("data-subsystem"),
-        "不得畫 Telegram／大腦／排程分燈"
-    );
+    assert_no_asset_contains("config-path", "狀態頁不得顯示設定檔路徑");
+    assert_no_asset_contains("data-subsystem", "不得畫 Telegram／大腦／排程分燈");
 }
 
 #[test]
 fn page_html_含簡易first_run() {
+    let index = asset("index.html");
     assert!(
-        PAGE_HTML.contains("id=\"simple-setup\""),
+        index.contains("id=\"simple-setup\""),
         "應有簡易模式標記 simple-setup"
     );
-    assert!(PAGE_HTML.contains("進階設定"), "應能切到進階設定");
+    assert!(index.contains("進階設定"), "應能切到進階設定");
     assert!(
-        PAGE_HTML.contains("id=\"advanced-settings\""),
+        index.contains("id=\"advanced-settings\""),
         "應有進階設定控制"
     );
-    assert!(PAGE_HTML.contains("Bot token"), "簡易表單應含 Bot token");
-    assert!(PAGE_HTML.contains("管理員 ID"), "簡易表單應含管理員 ID");
-    assert!(PAGE_HTML.contains("家用群組 ID"), "簡易表單應含家用群組 ID");
+    assert!(index.contains("Bot token"), "簡易表單應含 Bot token");
+    assert!(index.contains("管理員 ID"), "簡易表單應含管理員 ID");
+    assert!(index.contains("家用群組 ID"), "簡易表單應含家用群組 ID");
+    let settings_actions = asset("js/settings/actions.js");
     assert!(
-        PAGE_HTML.contains("source === 'template'"),
+        settings_actions.contains("source === 'template'"),
         "僅 template 來源進入簡易模式"
     );
     assert!(
-        PAGE_HTML.contains("source === 'store'"),
+        settings_actions.contains("source === 'store'"),
         "store 來源維持完整四分類"
     );
 }
 
 #[test]
 fn page_html_簡易儲存合成allowed() {
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("if (simpleMode)"),
+        settings_form.contains("if (simpleMode)"),
         "簡易模式 collect 應走合成 allowed"
     );
     assert!(
-        PAGE_HTML.contains("require_mention: false"),
+        settings_form.contains("require_mention: false"),
         "合成 allowed 的 require_mention 為 false"
     );
     assert!(
-        PAGE_HTML.contains("user_ids: [admin_id]"),
+        settings_form.contains("user_ids: [admin_id]"),
         "合成 allowed 的 user_ids 含 admin_id"
     );
 }
 
 #[test]
 fn page_html_allowed_列含名稱輸入() {
+    let chat_js = asset("js/settings/chat.js");
     assert!(
-        PAGE_HTML.contains("data-f=\"label\""),
+        chat_js.contains("data-f=\"label\""),
         "允許的 Chat 列應有名稱輸入框"
     );
     assert!(
-        PAGE_HTML.contains("access.label"),
+        chat_js.contains("access.label"),
         "應以 access.label 帶入既有名稱"
     );
     assert!(
-        PAGE_HTML.contains("if (label) access.label = label"),
+        chat_js.contains("if (label) access.label = label"),
         "空白名稱不得寫入 label 欄位"
     );
 }
 
 #[test]
 fn page_html_記憶列表優先顯示_chat_label() {
+    let memory_js = asset("js/data/memory.js");
     assert!(
-        PAGE_HTML.contains("row.chat_label"),
+        memory_js.contains("row.chat_label"),
         "memoryScopeLabel 應讀取 chat_label"
     );
 }
 
 #[test]
 fn page_html_進階設定帶入三欄並預填allowlist() {
+    let chat_js = asset("js/settings/chat.js");
     assert!(
-        PAGE_HTML.contains("function openAdvanced"),
+        chat_js.contains("function openAdvanced"),
         "進階設定應切完整表單"
     );
     assert!(
-        PAGE_HTML.contains("addAllowedRow(groupId"),
+        chat_js.contains("addAllowedRow(groupId"),
         "空 allowlist 應預填家用群組 ID"
     );
+    let agents_js = asset("js/settings/agents.js");
     assert!(
-        PAGE_HTML.contains("el('advanced-settings').onclick"),
+        agents_js.contains("el('advanced-settings').onclick"),
         "進階設定按鈕應切換"
     );
 }
 
 #[test]
 fn page_html_含新增列控制() {
+    let index = asset("index.html");
+    assert!(index.contains("id=\"add-allowed\""), "應能新增允許的聊天列");
+    assert!(index.contains("id=\"add-agent\""), "應能新增 Agent 列");
+    let chat_js = asset("js/settings/chat.js");
     assert!(
-        PAGE_HTML.contains("id=\"add-allowed\""),
-        "應能新增允許的聊天列"
-    );
-    assert!(PAGE_HTML.contains("id=\"add-agent\""), "應能新增 Agent 列");
-    assert!(
-        PAGE_HTML.contains("if (!chatId && !userIdsText) continue"),
+        chat_js.contains("if (!chatId && !userIdsText) continue"),
         "收集時應略過 chat id 與 user ids 都空的列"
     );
 }
 
 #[test]
 fn page_html_agent列含profile不含命令參數() {
+    let agents_js = asset("js/settings/agents.js");
     assert!(
-        PAGE_HTML.contains("<select data-f=\"profile\">"),
+        agents_js.contains("<select data-f=\"profile\">"),
         "Agent 列應有 profile 下拉"
     );
-    assert!(PAGE_HTML.contains("value=\"claude-code\""));
-    assert!(PAGE_HTML.contains("value=\"cursor\""));
-    assert!(PAGE_HTML.contains("value=\"kiro\""));
-    assert!(PAGE_HTML.contains("value=\"codex\""));
-    assert!(
-        !PAGE_HTML.contains("<label>命令</label>"),
-        "Agent 列不得有命令欄"
-    );
-    assert!(
-        !PAGE_HTML.contains("<label>參數</label>"),
-        "Agent 列不得有參數欄"
-    );
+    assert!(agents_js.contains("value=\"claude-code\""));
+    assert!(agents_js.contains("value=\"cursor\""));
+    assert!(agents_js.contains("value=\"kiro\""));
+    assert!(agents_js.contains("value=\"codex\""));
+    assert_no_asset_contains("<label>命令</label>", "Agent 列不得有命令欄");
+    assert_no_asset_contains("<label>參數</label>", "Agent 列不得有參數欄");
 }
 
 #[test]
 fn page_html_含專案工具() {
-    assert!(PAGE_HTML.contains("data-data-section=\"project\""));
-    assert!(PAGE_HTML.contains("data-data-panel=\"project\""));
-    assert!(PAGE_HTML.contains("/api/projects"));
+    let index = asset("index.html");
+    assert!(index.contains("data-data-section=\"project\""));
+    assert!(index.contains("data-data-panel=\"project\""));
+    let projects_js = asset("js/data/projects.js");
+    assert!(projects_js.contains("/api/projects"));
     assert!(
-        PAGE_HTML.contains("服務未就緒，無法管理專案"),
+        projects_js.contains("服務未就緒，無法管理專案"),
         "無 store 應顯示不可用提示"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-name\""),
+        index.contains("id=\"project-new-name\""),
         "新增表單應有名稱"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-path\""),
+        index.contains("id=\"project-new-path\""),
         "新增表單應有路徑"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-writable\""),
+        index.contains("id=\"project-new-writable\""),
         "新增表單應有可寫"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-enabled\""),
+        index.contains("id=\"project-new-enabled\""),
         "新增表單應有啟用"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-description\""),
+        index.contains("id=\"project-new-description\""),
         "新增表單應有說明"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-aliases\""),
+        index.contains("id=\"project-new-aliases\""),
         "新增表單應有 aliases"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-system\""),
+        index.contains("id=\"project-new-system\""),
         "新增表單應有 system prompt"
     );
-    assert!(
-        !PAGE_HTML.contains("project_propose") && !PAGE_HTML.contains("project-switch"),
-        "不得提供提議列表或 session switch"
-    );
+    assert_no_asset_contains("project_propose", "不得提供提議列表");
+    assert_no_asset_contains("project-switch", "不得提供 session switch");
 }
 
 #[test]
 fn page_html_不含範本工具() {
-    assert!(!PAGE_HTML.contains("data-tool=\"template\""));
-    assert!(!PAGE_HTML.contains("template-card"));
-    assert!(!PAGE_HTML.contains("/api/schedule-templates"));
-    assert!(PAGE_HTML.contains("新增排程請在 Telegram 告訴大腦"));
+    let index = asset("index.html");
+    assert_no_asset_contains("data-tool=\"template\"", "不含範本工具標籤");
+    assert_no_asset_contains("template-card", "不含範本卡片");
+    assert_no_asset_contains("/api/schedule-templates", "不呼叫排程範本 API");
+    assert!(index.contains("新增排程請在 Telegram 告訴大腦"));
 }
 
 #[test]
 fn page_html_模型欄用api_models做selector() {
+    let settings_models = asset("js/settings/models.js");
     assert!(
-        PAGE_HTML.contains("/api/models"),
+        settings_models.contains("/api/models"),
         "模型欄應呼叫 /api/models"
     );
+    let settings_agents = asset("js/settings/agents.js");
     assert!(
-        PAGE_HTML.contains("data-f=\"model\""),
+        settings_agents.contains("data-f=\"model\""),
         "Agent 列應有 model 下拉欄"
     );
     assert!(
-        PAGE_HTML.contains("models.filter(m => m.enabled)"),
+        settings_models.contains("models.filter(m => m.enabled)"),
         "下拉選單應只列出 enabled 模型"
     );
 }
 
 #[test]
 fn page_html_模型分類含模型清單區塊() {
-    let models_panel = PAGE_HTML
+    let index = asset("index.html");
+    let models_panel = index
         .split("data-section-panel=\"models\"")
         .nth(1)
         .and_then(|s| s.split("data-section-panel=\"system\"").next())
         .expect("應有 models section");
-    let agents_panel = PAGE_HTML
+    let agents_panel = index
         .split("data-section-panel=\"agents\"")
         .nth(1)
         .and_then(|s| s.split("data-section-panel=\"models\"").next())
@@ -772,9 +830,10 @@ fn page_html_模型分類含模型清單區塊() {
         !models_panel.contains("data-refresh-profile=\"claude-code\""),
         "claude-code 不應有刷新控制"
     );
+    let settings_models = asset("js/settings/models.js");
     for profile in ["cursor", "kiro", "codex", "agy"] {
         assert!(
-            PAGE_HTML.contains("refresh=1"),
+            settings_models.contains("refresh=1"),
             "{profile} 刷新應帶 refresh=1"
         );
         assert!(
@@ -782,35 +841,37 @@ fn page_html_模型分類含模型清單區塊() {
             "應有 {profile} 刷新按鈕"
         );
     }
-    assert!(PAGE_HTML.contains("/api/models/toggle"));
-    assert!(PAGE_HTML.contains("model-row-disabled"));
-    assert!(PAGE_HTML.contains("loadModelCatalogCard"));
+    assert!(settings_models.contains("/api/models/toggle"));
+    assert!(settings_models.contains("model-row-disabled"));
+    assert!(settings_models.contains("loadModelCatalogCard"));
+    let settings_chat = asset("js/settings/chat.js");
     assert!(
-        PAGE_HTML.contains("if (name === 'models')"),
+        settings_chat.contains("if (name === 'models')"),
         "進入模型分類應載入 claude-code"
     );
-    assert!(
-        !PAGE_HTML.contains("if (name === 'agents') {\n    loadModelCatalogCard('claude-code');"),
-        "進入 Agent 分類不得載入模型清單"
+    assert_no_asset_contains(
+        "if (name === 'agents') {\n    loadModelCatalogCard('claude-code');",
+        "進入 Agent 分類不得載入模型清單",
     );
 }
 
 #[test]
 fn page_html_欄位錯誤會切到對應分類() {
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("function showFieldErrors"),
+        settings_form.contains("function showFieldErrors"),
         "PUT 逐欄位錯誤應標紅"
     );
     assert!(
-        PAGE_HTML.contains("function sectionFor"),
+        settings_form.contains("function sectionFor"),
         "應把欄位對應到分類"
     );
     assert!(
-        PAGE_HTML.contains("if (field.startsWith('chat.')) return 'chat'"),
+        settings_form.contains("if (field.startsWith('chat.')) return 'chat'"),
         "chat.token 錯誤應對應聊天分類"
     );
     assert!(
-        PAGE_HTML.contains("showSection(firstSection)"),
+        settings_form.contains("showSection(firstSection)"),
         "有欄位錯誤時應切到該分類"
     );
 }
@@ -830,7 +891,8 @@ fn settings_可讀取內建_brain_briefing_預設且含_agents_佔位() {
 
 #[test]
 fn page_html_大腦分類有_briefing_編輯器() {
-    let brain_panel = PAGE_HTML
+    let index = asset("index.html");
+    let brain_panel = index
         .split("data-section-panel=\"brain\"")
         .nth(1)
         .and_then(|s| s.split("data-section-panel=\"agents\"").next())
@@ -855,16 +917,18 @@ fn page_html_大腦分類有_briefing_編輯器() {
         !brain_panel.contains("立即") && !brain_panel.contains("重送"),
         "不得宣稱存檔立即重送現行 session"
     );
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("f-brain.briefing")
-            && PAGE_HTML.contains("config.brain && config.brain.briefing"),
+        settings_form.contains("f-brain.briefing")
+            && settings_form.contains("config.brain && config.brain.briefing"),
         "fillForm／collect 應接上 brain.briefing"
     );
 }
 
 #[test]
 fn page_html_大腦分類有_operator_salutation_欄位() {
-    let brain_panel = PAGE_HTML
+    let index = asset("index.html");
+    let brain_panel = index
         .split("data-section-panel=\"brain\"")
         .nth(1)
         .and_then(|s| s.split("data-section-panel=\"agents\"").next())
@@ -878,16 +942,18 @@ fn page_html_大腦分類有_operator_salutation_欄位() {
         brain_panel.contains("{{operator}}"),
         "說明應提及 {{{{operator}}}}"
     );
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("f-brain.operator_salutation")
-            && PAGE_HTML.contains("config.brain && config.brain.operator_salutation"),
+        settings_form.contains("f-brain.operator_salutation")
+            && settings_form.contains("config.brain && config.brain.operator_salutation"),
         "fillForm／collect 應接上 brain.operator_salutation"
     );
 }
 
 #[test]
 fn page_html_大腦分類有載入預設控制() {
-    let brain_panel = PAGE_HTML
+    let index = asset("index.html");
+    let brain_panel = index
         .split("data-section-panel=\"brain\"")
         .nth(1)
         .and_then(|s| s.split("data-section-panel=\"agents\"").next())
@@ -898,28 +964,32 @@ fn page_html_大腦分類有載入預設控制() {
         "大腦分類應有載入預設控制"
     );
     assert!(
-        brain_panel.contains("覆寫") || PAGE_HTML.contains("覆寫目前編輯"),
+        brain_panel.contains("覆寫") || index.contains("覆寫目前編輯"),
         "應提示載入會覆寫目前編輯內容"
     );
 }
 
 #[test]
 fn page_html_載入預設從_api_defaults_填入且不自動存檔() {
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("defaults")
-            && PAGE_HTML.contains("brain_briefing")
-            && PAGE_HTML.contains("load-brain-briefing-default"),
+        settings_form.contains("settingsDefaults") && settings_form.contains("brain_briefing"),
         "載入預設應使用 API defaults.brain_briefing"
     );
+    let agents_js = asset("js/settings/agents.js");
     assert!(
-        !PAGE_HTML.contains("你是 telebrain 的協調者"),
-        "不得在 page.html 硬編碼內建 briefing 全文"
+        agents_js.contains("load-brain-briefing-default"),
+        "應有載入預設按鈕監聽器"
     );
-    let load_fn_start = PAGE_HTML
+    assert_no_asset_contains(
+        "你是 telebrain 的協調者",
+        "不得在前端資源硬編碼內建 briefing 全文",
+    );
+    let load_fn_start = settings_form
         .find("function loadBrainBriefingDefault")
-        .or_else(|| PAGE_HTML.find("load-brain-briefing-default"))
         .expect("應有載入預設處理");
-    let window = &PAGE_HTML[load_fn_start..load_fn_start.saturating_add(800).min(PAGE_HTML.len())];
+    let window =
+        &settings_form[load_fn_start..load_fn_start.saturating_add(800).min(settings_form.len())];
     assert!(
         !window.contains("method: 'PUT'")
             && !window.contains("method:\"PUT\"")
@@ -927,13 +997,13 @@ fn page_html_載入預設從_api_defaults_填入且不自動存檔() {
         "載入預設不得自行 PUT 存檔：{window}"
     );
     assert!(
-        PAGE_HTML.contains("setVal('f-brain.briefing'")
-            || PAGE_HTML.contains("el('f-brain.briefing').value"),
+        settings_form.contains("setVal('f-brain.briefing'")
+            || settings_form.contains("el('f-brain.briefing').value"),
         "載入預設應寫入 briefing textarea"
     );
     // defaults 缺失時不得以空字串覆寫
     assert!(
-        PAGE_HTML.contains("typeof") && PAGE_HTML.contains("brain_briefing"),
+        settings_form.contains("typeof") && settings_form.contains("brain_briefing"),
         "defaults 缺失時應先檢查再填入"
     );
 }
@@ -941,8 +1011,16 @@ fn page_html_載入預設從_api_defaults_填入且不自動存檔() {
 #[tokio::test]
 async fn get_settings_回傳內嵌html() {
     let router = router(empty_state().await);
-    let (status, body) = call(router, get("/settings")).await;
+    let (status, headers, body) = call_full(router, get("/settings")).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get(header::CACHE_CONTROL)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "no-cache"
+    );
     assert!(
         body.contains("<html"),
         "應為 HTML 頁面，實際開頭：{:.80}",
@@ -953,13 +1031,158 @@ async fn get_settings_回傳內嵌html() {
 #[tokio::test]
 async fn get_root_回傳內嵌html() {
     let router = router(empty_state().await);
-    let (status, body) = call(router, get("/")).await;
+    let (status, headers, body) = call_full(router, get("/")).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get(header::CACHE_CONTROL)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "no-cache"
+    );
     assert!(
         body.contains("<html"),
         "應為 HTML 頁面，實際開頭：{:.80}",
         body
     );
+}
+
+#[tokio::test]
+async fn static_assets_interface_contract() {
+    let r = || async { router(empty_state().await) };
+
+    // 1. GET /static/js/app.js: 200, Content-Type is JavaScript, Cache-Control: no-cache
+    let (status, headers, _) = call_full(r().await, get("/static/js/app.js")).await;
+    assert_eq!(status, StatusCode::OK);
+    let content_type = headers.get(header::CONTENT_TYPE).unwrap().to_str().unwrap();
+    assert!(
+        content_type.contains("javascript"),
+        "expected javascript content-type, got {content_type}"
+    );
+    assert_eq!(
+        headers
+            .get(header::CACHE_CONTROL)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "no-cache"
+    );
+
+    // 2. GET /static/css/tokens.css: 200, Content-Type is text/css, Cache-Control: no-cache
+    let (status, headers, _) = call_full(r().await, get("/static/css/tokens.css")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get(header::CONTENT_TYPE).unwrap().to_str().unwrap(),
+        "text/css"
+    );
+    assert_eq!(
+        headers
+            .get(header::CACHE_CONTROL)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "no-cache"
+    );
+
+    // 3. GET /static/nope.js: 404
+    let (status, _, _) = call_full(r().await, get("/static/nope.js")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 4. GET /static/../Cargo.toml & GET /static/%2e%2e/Cargo.toml: 404
+    let (status1, _, body1) = call_full(r().await, get("/static/../Cargo.toml")).await;
+    assert_eq!(status1, StatusCode::NOT_FOUND);
+    assert!(!body1.contains("[package]"));
+
+    let (status2, _, body2) = call_full(r().await, get("/static/%2e%2e/Cargo.toml")).await;
+    assert_eq!(status2, StatusCode::NOT_FOUND);
+    assert!(!body2.contains("[package]"));
+
+    // 5. Cross-origin GET /static/js/app.js: 403
+    let req = Request::builder()
+        .uri("/static/js/app.js")
+        .header(header::HOST, "127.0.0.1:8765")
+        .header(header::ORIGIN, "http://evil.com")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, _) = call_full(r().await, req).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[test]
+fn frontend_script_loading_conforms_to_rules() {
+    let index = asset("index.html");
+
+    let mut script_srcs = Vec::new();
+    for line in index.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("<script") {
+            assert!(
+                !trimmed.contains("async"),
+                "script 不得有 async 屬性: {trimmed}"
+            );
+            assert!(
+                !trimmed.contains("defer"),
+                "script 不得有 defer 屬性: {trimmed}"
+            );
+            assert!(
+                !trimmed.contains("type=\"module\""),
+                "script 不得為 module: {trimmed}"
+            );
+            if let Some(src_start) = trimmed.find("src=\"") {
+                let rest = &trimmed[src_start + 5..];
+                if let Some(end) = rest.find('\"') {
+                    let src = &rest[..end];
+                    script_srcs.push(src.to_string());
+                }
+            } else {
+                panic!("index.html 不得有 inline script: {trimmed}");
+            }
+        }
+    }
+
+    assert!(!script_srcs.is_empty(), "index.html 應引用 script");
+    assert!(
+        script_srcs[0].starts_with("/static/js/core/"),
+        "第一個 script 必須位於 /static/js/core/: {}",
+        script_srcs[0]
+    );
+    assert_eq!(
+        script_srcs.last().unwrap(),
+        "/static/js/app.js",
+        "最後一個 script 必須為 /static/js/app.js"
+    );
+
+    for src in &script_srcs {
+        assert!(
+            src.starts_with("/static/"),
+            "script 路徑必須以 /static/ 開頭: {src}"
+        );
+        let rel_path = src.trim_start_matches("/static/");
+        assert!(
+            handlers::Assets::get(rel_path).is_some(),
+            "index.html 引用的 script 不存在: {rel_path}"
+        );
+    }
+
+    for file in handlers::Assets::iter() {
+        let path = file.as_ref();
+        if path.starts_with("js/") && path.ends_with(".js") {
+            let expected_src = format!("/static/{path}");
+            assert!(
+                script_srcs.contains(&expected_src),
+                "js 檔案未被 index.html 引用: {path}"
+            );
+            let content = asset(path);
+            for line in content.lines() {
+                let trimmed = line.trim();
+                assert!(
+                    !trimmed.starts_with("import ") && !trimmed.starts_with("export "),
+                    "{path} 不得含 import / export 陳述式: {trimmed}"
+                );
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -1255,14 +1478,19 @@ async fn put_config_heartbeat_時段不合法回欄位錯誤且不寫入() {
 
 #[test]
 fn 設定頁含心跳欄位並隨存檔送出() {
+    let index = asset("index.html");
     for needle in [
         "f-heartbeat.enabled",
         "f-heartbeat.interval_minutes",
         "f-heartbeat.active_hours",
-        "heartbeat: {",
     ] {
-        assert!(PAGE_HTML.contains(needle), "設定頁缺少 {needle}");
+        assert!(index.contains(needle), "設定頁缺少 {needle}");
     }
+    let settings_form = asset("js/settings/form.js");
+    assert!(
+        settings_form.contains("heartbeat: {"),
+        "設定頁缺少 heartbeat 存檔欄位"
+    );
 }
 
 /// 指定一個當下空閒的 mcp port，避免與本機正在跑的服務撞 port。
@@ -3035,32 +3263,35 @@ async fn user_client_login_api_需_2fa() {
 
 #[test]
 fn login_section_visible_on_settings_page() {
+    let index = asset("index.html");
     assert!(
-        PAGE_HTML.contains("id=\"user-client-status\""),
+        index.contains("id=\"user-client-status\""),
         "settings page needs user-client status"
     );
+    let settings_inbox = asset("js/settings/inbox.js");
     assert!(
-        PAGE_HTML.contains("已登入。要開始收訊請按「套用並重啟」。"),
+        settings_inbox.contains("已登入。要開始收訊請按「套用並重啟」。"),
         "login success reminds the operator to apply and restart"
     );
     assert!(
-        PAGE_HTML.contains("登入成功後請按「套用並重啟」，收訊才會開始。"),
+        index.contains("登入成功後請按「套用並重啟」，收訊才會開始。"),
         "inbox login section states that apply-and-restart starts receive"
     );
     assert!(
-        PAGE_HTML.contains("data-section=\"inbox\""),
+        index.contains("data-section=\"inbox\""),
         "settings nav needs Inbox section"
     );
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.digest_times\""),
+        index.contains("id=\"f-inbox.digest_times\""),
         "digest times editable in UI"
     );
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("setVal('f-uc.api_id'"),
+        settings_form.contains("setVal('f-uc.api_id'"),
         "settings page prefills api_id from inbox config"
     );
     assert!(
-        PAGE_HTML.contains("setVal('f-uc.api_hash'"),
+        settings_form.contains("setVal('f-uc.api_hash'"),
         "settings page prefills api_hash (masked) from inbox config"
     );
 }
@@ -3101,32 +3332,35 @@ async fn digest_times_editable_in_ui_via_config_api() {
 
 #[test]
 fn whitelist_editor_shows_id_and_label() {
+    let index = asset("index.html");
     assert!(
-        PAGE_HTML.contains("dm-whitelist-rows"),
+        index.contains("dm-whitelist-rows"),
         "DM 白名單應為列編輯容器"
     );
     assert!(
-        PAGE_HTML.contains("group-whitelist-rows"),
+        index.contains("group-whitelist-rows"),
         "群組白名單應為列編輯容器"
     );
+    let settings_inbox = asset("js/settings/inbox.js");
     assert!(
-        PAGE_HTML.contains("function addWhitelistRow"),
+        settings_inbox.contains("function addWhitelistRow"),
         "Whitelist editor shows id and label"
     );
     assert!(
-        PAGE_HTML.contains("data-f=\"chat-id\""),
+        settings_inbox.contains("data-f=\"chat-id\""),
         "白名單列應有 chat id 欄"
     );
     assert!(
-        PAGE_HTML.contains("collectWhitelist"),
+        settings_inbox.contains("collectWhitelist"),
         "Manual label edit persists via collectWhitelist"
     );
 }
 
 #[test]
 fn pick_prefills_label_from_dialog_title() {
+    let settings_inbox = asset("js/settings/inbox.js");
     assert!(
-        PAGE_HTML.contains("addWhitelistId(kind, d.chat_id, d.title)"),
+        settings_inbox.contains("addWhitelistId(kind, d.chat_id, d.title)"),
         "Pick prefills label from dialog title"
     );
 }
@@ -3145,13 +3379,17 @@ async fn recent_dialog_picker_requires_connected_client() {
 
 #[test]
 fn page_html_最近對話挑選略過白名單且最多十筆() {
+    let settings_inbox = asset("js/settings/inbox.js");
     assert!(
-        PAGE_HTML.contains("whitelistIdSet"),
+        settings_inbox.contains("whitelistIdSet"),
         "挑選應依表單白名單過濾"
     );
-    assert!(PAGE_HTML.contains(".slice(0, 10)"), "挑選應最多顯示 10 筆");
     assert!(
-        PAGE_HTML.contains("d.is_group ? !group.has(id) : !dm.has(id)"),
+        settings_inbox.contains(".slice(0, 10)"),
+        "挑選應最多顯示 10 筆"
+    );
+    assert!(
+        settings_inbox.contains("d.is_group ? !group.has(id) : !dm.has(id)"),
         "群組／DM 應對應各自白名單過濾"
     );
 }
@@ -3191,7 +3429,8 @@ async fn pick_from_recent_dialogs_when_connected() {
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["connected"], true);
     assert_eq!(json["dialogs"][0]["chat_id"], 42);
-    assert!(PAGE_HTML.contains("addWhitelistId"));
+    let settings_inbox = asset("js/settings/inbox.js");
+    assert!(settings_inbox.contains("addWhitelistId"));
 }
 
 #[tokio::test]
@@ -3319,36 +3558,38 @@ async fn todo_mcp_token_is_masked_on_read_and_kept_on_masked_save() {
 
 #[test]
 fn settings_page_has_todo_destination_fields_with_masked_token_prefill() {
+    let index = asset("index.html");
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.todo_destination\""),
+        index.contains("id=\"f-inbox.todo_destination\""),
         "destination type select"
     );
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.todo_mcp_name\""),
+        index.contains("id=\"f-inbox.todo_mcp_name\""),
         "MCP name field"
     );
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.todo_mcp_url\""),
+        index.contains("id=\"f-inbox.todo_mcp_url\""),
         "MCP URL field"
     );
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.todo_mcp_token\""),
+        index.contains("id=\"f-inbox.todo_mcp_token\""),
         "MCP token field"
     );
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.todo_instruction\""),
+        index.contains("id=\"f-inbox.todo_instruction\""),
         "instruction field"
     );
     assert!(
-        PAGE_HTML.contains("id=\"todo-mcp-fields\""),
+        index.contains("id=\"todo-mcp-fields\""),
         "mcp fields container for mytodo hide"
     );
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("setVal('f-inbox.todo_mcp_token'"),
+        settings_form.contains("setVal('f-inbox.todo_mcp_token'"),
         "token prefilled (masked) from inbox config"
     );
     assert!(
-        PAGE_HTML.contains("syncTodoDestinationFields"),
+        settings_form.contains("syncTodoDestinationFields"),
         "mytodo hides mcp fields"
     );
 }
@@ -3389,16 +3630,15 @@ async fn advice_settings_omission_preserves_value() {
 
 #[tokio::test]
 async fn advice_settings_page_toggle() {
+    let index = asset("index.html");
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.advice_enabled\""),
+        index.contains("id=\"f-inbox.advice_enabled\""),
         "HTML 應包含主動建議開關"
     );
+    assert!(index.contains("主動討論建議"), "HTML 應包含開關標籤或說明");
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("主動討論建議"),
-        "HTML 應包含開關標籤或說明"
-    );
-    assert!(
-        PAGE_HTML.contains("collect()") && PAGE_HTML.contains("f-inbox.advice_enabled"),
+        settings_form.contains("collect()") && settings_form.contains("f-inbox.advice_enabled"),
         "表單讀取應包含 advice_enabled"
     );
 

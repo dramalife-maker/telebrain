@@ -1,9 +1,8 @@
 //! 內建設定頁與設定 API。
 //!
-//! 對應 openspec change `add-settings-web-ui`：單檔 HTML 以 `include_str!`
-//! 內嵌，API 為同 origin 的 REST 端點。設定路由一律不掛 MCP 的 bearer
-//! middleware（瀏覽器沒有 token）；防 DNS rebinding 改用 same-origin
-//! 檢查（Origin 的 authority 必須等於 Host），listener 一律只綁 127.0.0.1。
+//! 前端靜態檔位於 `src/static/`，以 `rust-embed` 提供。API 為同 origin 的 REST 端點。
+//! 設定路由一律不掛 MCP 的 bearer middleware（瀏覽器沒有 token）；防 DNS rebinding
+//! 改用 same-origin 檢查（Origin 的 authority 必須等於 Host），listener 一律只綁 127.0.0.1。
 
 use axum::Router;
 
@@ -22,8 +21,6 @@ pub use state::{
 pub fn router(state: SettingsState) -> Router {
     handlers::router(state)
 }
-
-const PAGE_HTML: &str = include_str!("page.html");
 
 #[cfg(test)]
 mod tests;

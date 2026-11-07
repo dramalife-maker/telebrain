@@ -4,7 +4,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
-const source = fs.readFileSync(path.join(__dirname, '../src/settings/page.html'), 'utf8');
+const staticDir = path.join(__dirname, '../src/static');
+const source = fs.readFileSync(path.join(staticDir, 'index.html'), 'utf8');
 const output = process.env.UI_REVIEW_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'telebrain-ui-'));
 fs.mkdirSync(output, { recursive: true });
 const config = {
@@ -38,6 +39,21 @@ async function fixture(browser, options = {}) {
     if (url.pathname === '/settings' || url.pathname === '/') {
       return route.fulfill({ contentType: 'text/html', body: source });
     }
+    if (url.pathname.startsWith('/static/')) {
+      const relPath = url.pathname.slice('/static/'.length);
+      const filePath = path.join(staticDir, relPath);
+      if (!filePath.startsWith(staticDir) || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+        return route.fulfill({ status: 404, body: 'Not Found' });
+      }
+      const ext = path.extname(filePath);
+      const contentType = ext === '.css' ? 'text/css' : ext === '.js' ? 'application/javascript' : ext === '.html' ? 'text/html' : 'application/octet-stream';
+      return route.fulfill({
+        status: 200,
+        contentType,
+        headers: { 'Cache-Control': 'no-cache' },
+        body: fs.readFileSync(filePath),
+      });
+    }
     if (request.method() !== 'GET') {
       calls.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() });
       if (options.write) {
@@ -58,7 +74,7 @@ async function fixture(browser, options = {}) {
     }
     reads.push(url.pathname);
     let body = { ok: true };
-    if (url.pathname === '/settings/api/config') body = { config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' } };
+    if (url.pathname === '/settings/api/config') body = { config: options.config || config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' } };
     if (url.pathname === '/api/status') body = { ok: true, mode: 'running', version: 'review fixture', uptime_seconds: 3600, settings_pending_apply: serverPending };
     if (url.pathname === '/api/brain') body = { ok: true, agent: 'cursor', model: 'cursor-model', source: 'session' };
     if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? Array.from({ length: 24 }, (_, i) => ({ id: i + 1, content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' })) : [] };
@@ -649,6 +665,51 @@ async function check(name, body) {
       assert.equal(defaultCalls.length, 1);
       assert.equal(defaultCalls[0].behavior, 'smooth', 'no-preference scroll behavior is smooth');
       await defaultContext.close();
+    });
+
+    await check('thread_ids [null] survives save unchanged and displays null', async () => {
+      const allowedConfig = {
+        ...config,
+        chat: {
+          ...config.chat,
+          allowed: {
+            '-456': { label: '工作群', user_ids: [123], thread_ids: [null] },
+          },
+        },
+      };
+      const { context, page, calls } = await fixture(browser, { config: allowedConfig });
+      await page.locator('[data-tool="settings"]').click();
+      const threadsInput = page.locator('#allowed-rows [data-f="threads"]').first();
+      assert.equal(await threadsInput.inputValue(), 'null', 'thread_ids [null] displays as null');
+
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
+      const lastSave = calls.find(c => c.path === '/settings/api/config');
+      assert.deepEqual(lastSave?.body?.chat?.allowed?.['-456']?.thread_ids, [null], 'thread_ids [null] preserved on save');
+      await context.close();
+    });
+
+    await check('removing allowlist row immediately marks settings dirty', async () => {
+      const allowedConfig = {
+        ...config,
+        chat: {
+          ...config.chat,
+          allowed: {
+            '-456': { label: '工作群', user_ids: [123], thread_ids: [null] },
+          },
+        },
+      };
+      const { context, page } = await fixture(browser, { config: allowedConfig });
+      await page.locator('[data-tool="settings"]').click();
+      assert.equal(await page.locator('#settings-state').innerText(), '沒有未儲存的變更');
+      assert(await page.locator('#shell-settings').isHidden());
+
+      await page.locator('#allowed-rows .remove-row').first().click();
+      await page.waitForTimeout(100);
+      assert.equal(await page.locator('#settings-state').innerText(), '有未儲存的變更');
+      assert.equal(await page.locator('#shell-settings').innerText(), '有未儲存變更');
+      assert(await page.locator('#shell-settings').isVisible());
+      await context.close();
     });
   } finally {
     await browser.close();

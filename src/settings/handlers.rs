@@ -7,15 +7,20 @@ use std::sync::atomic::Ordering;
 use axum::extract::{Path as PathParam, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Response};
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Row, SqlitePool};
 
-use super::PAGE_HTML;
+use rust_embed::Embed;
+
 use super::state::SettingsState;
+
+#[derive(Embed)]
+#[folder = "src/static/"]
+pub(crate) struct Assets;
 use crate::config::{AgentProfileName, Config, SECRET_MASK, SaveError, port_available};
 use crate::db::settings::LoadOutcome;
 use crate::db::store::Store;
@@ -30,6 +35,7 @@ pub fn router(state: SettingsState) -> Router {
     Router::new()
         .route("/", get(settings_page))
         .route("/settings", get(settings_page))
+        .route("/static/{*path}", get(static_asset))
         .route("/api/status", get(get_status))
         .route("/api/brain", get(get_brain))
         .route("/api/todos", get(list_todos).post(create_todo))
@@ -102,8 +108,58 @@ async fn same_origin_guard(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-async fn settings_page() -> Html<&'static str> {
-    Html(PAGE_HTML)
+async fn settings_page() -> Response {
+    match Assets::get("index.html") {
+        Some(file) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            file.data,
+        )
+            .into_response(),
+        None => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [
+                (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            "index.html not found",
+        )
+            .into_response(),
+    }
+}
+
+async fn static_asset(PathParam(path): PathParam<String>) -> Response {
+    if path.contains("..") || path.contains('\\') || path.starts_with('/') {
+        return (
+            StatusCode::NOT_FOUND,
+            [(header::CACHE_CONTROL, "no-cache")],
+            "not found",
+        )
+            .into_response();
+    }
+    match Assets::get(&path) {
+        Some(file) => {
+            let mime = file.metadata.mimetype();
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, mime),
+                    (header::CACHE_CONTROL, "no-cache"),
+                ],
+                file.data,
+            )
+                .into_response()
+        }
+        None => (
+            StatusCode::NOT_FOUND,
+            [(header::CACHE_CONTROL, "no-cache")],
+            "not found",
+        )
+            .into_response(),
+    }
 }
 
 async fn get_status(State(state): State<SettingsState>) -> Json<Value> {

@@ -1,0 +1,79 @@
+# 控制台前端架構（Frontend Architecture）
+
+控制台前端靜態資源位於 `src/static/`，以 `rust-embed` 提供給內建 axum 伺服器，路徑為 `/static/*`，根路徑 `/` 與 `/settings` 回傳 `index.html`。
+
+## 1. 檔案結構
+
+```text
+src/static/
+├── index.html          # 控制台單頁應用 HTML 結構與 script/style 載入表
+├── css/
+│   ├── tokens.css      # 色彩、狀態色票、圓角、字級、等寬字型等 CSS 自訂屬性與全域 body 基礎設定
+│   ├── shell.css       # 外層 shell 版面、頂部導覽列、頁面操作標題列、狀態膠囊、焦點樣式、按鈕動態偏好過渡
+│   └── pages.css       # 各工具面板專屬樣式（overview, calendar, schedule, data, settings）、工具側欄導覽（nav.side）、排程抽屜（#schedule-drawer）
+└── js/
+    ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner
+    │   ├── dom.js      # el, setText, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
+    │   ├── state.js    # 頂層跨工具全域狀態（form, banner, simpleMode, activeTool, POLL_MS, settingsDefaults 等）
+    │   └── banner.js   # showBanner, clearBanner 全域橫幅通知控制
+    ├── shell/          # 控制台外層控制、導覽與狀態
+    │   ├── url.js      # 視圖解析與 URL 狀態同步（resolveView, currentView, writeView）
+    │   ├── status.js   # 系統狀態輪詢、Uptime 格式化、日誌更新、大腦指示器更新
+    │   └── nav.js      # 頂部五大工具切換導覽與快捷跳轉（showTool, data-tool, data-go）
+    ├── planning/       # 規劃工具
+    │   ├── date.js     # 日期計算、月份範圍、本地日期與週起始計算
+    │   ├── todos.js    # 待辦狀態、待辦列渲染、待辦新增表單與動態捲動
+    │   ├── overview.js # 總覽面板、迷你行事曆、待辦群組、進行中工作渲染
+    │   └── calendar.js # 行事曆網格、日曆事件標記、規劃資料載入
+    ├── schedule/       # 排程工具
+    │   ├── list.js     # 排程清單渲染、排程狀態過濾與輪詢
+    │   └── drawer.js   # 排程詳情抽屜、排程欄位編輯與儲存、抽屜焦點捕捉
+    ├── data/           # 資料工具
+    │   ├── nav.js      # 資料側欄分類（記憶、專案、對話紀錄）導覽切換（showDataSection）
+    │   ├── memory.js   # 記憶列表渲染、新增、儲存、刪除與記憶範圍連動
+    │   ├── projects.js # 專案列表渲染、編輯、建立、可寫切換與刪除
+    │   └── sessions.js # 對話紀錄列表渲染與更新
+    ├── settings/       # 設定工具
+    │   ├── state.js    # 設定工具狀態（dirty 檢查、快照比較、表單變更監聽與未儲存提示）
+    │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單列、進階設定切換
+    │   ├── agents.js   # Agent 列渲染、新增、模型選擇連動
+    │   ├── models.js   # 模型型錄卡片渲染、模型列表載入、模型啟用切換
+    │   ├── inbox.js    # 收件匣白名單列、最近對話挑選、收件匣狀態與 user-client 登入表單
+    │   ├── form.js     # 表單資料收集（collect）、填入（fillForm）、欄位驗證錯誤處理（showFieldErrors）
+    │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、套用重啟（runSettingsAction）
+    └── app.js          # 入口腳本，最後載入；啟動初始輪詢與頁面載入（load）
+```
+
+## 2. 載入順序規則
+
+前端維持原生 JavaScript 與 Classic Scripts，不使用 JSX、打包工具或 npm 相依，亦不使用 ES Modules。
+
+- **CSS 載入與覆寫順序**：
+  CSS 依 `tokens.css`、`shell.css`、`pages.css` 順序載入。當選擇器具有相同特異度（specificity）時，後者覆蓋前者。
+- **不使用模組語法**：所有腳本不得使用 `import`、`export` 陳述式。
+- **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
+- **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。
+  1. `js/core/` 必須最先載入：包含基礎工具（`el()`）與頂層狀態宣告。
+  2. 各功能工具腳本：頂層程式碼僅能存取 `core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。
+  3. `js/app.js` 必須最後載入：觸發初次狀態更新、狀態輪詢以及初始資料載入。
+- **無行內程式**：`index.html` 不得包含行內 `<style>` 或不含 `src` 的 `<script>` 區塊。
+
+## 3. Debug 與 Release 建置差異
+
+靜態檔案透過 `rust-embed` crate 提供（`#[folder = "src/static/"]`）：
+
+- **Debug 建置（`cargo build` / `cargo run`）**：
+  `rust-embed` 預設直接從原始碼磁碟路徑（`src/static/`）讀取檔案。修改 HTML、CSS 或 JS 後，重新整理瀏覽器即可直接生效，無需重新編譯 Rust 執行檔。
+- **Release 建置（`cargo build --release`）**：
+  編譯期由 `rust-embed` 將 `src/static/` 下所有檔案內嵌至二進位執行檔內。執行時完全不存取磁碟檔案，對前端檔案的修改不會影響執行中的二進位檔。
+- **檔案變更觸發重編**：
+  `build.rs` 包含 `println!("cargo:rerun-if-changed=src/static");`，當 `src/static/` 有檔案新增、刪除或修改時，release 建置會自動重新編譯內嵌資源。
+
+## 4. Debug 執行檔限制
+
+- **磁碟路徑依賴**：
+  Debug 模式下編譯出的執行檔（`target/debug/telebrain.exe`）依賴建置時原始碼目錄 `src/static/` 的絕對路徑。
+- **搬移限制**：
+  若將 debug 執行檔複製或移動至其他機器，或移動至原始碼路徑不存在的環境，要求靜態資源時會因找不到磁碟檔案失敗：根路徑 `/` 與 `/settings` 會回傳 HTTP 500，而靜態資源路由 `/static/*` 會回傳 HTTP 404。
+- **正式發布要求**：
+  獨立分發、部署或安裝為系統服務時，必須使用 `cargo build --release` 產生的二進位檔。

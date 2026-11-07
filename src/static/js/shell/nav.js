@@ -1,0 +1,63 @@
+function labelControls(root) {
+  for (const row of root.querySelectorAll('.row')) {
+    const label = row.querySelector('label');
+    const control = row.querySelector('input, select, textarea');
+    if (!label || !label.textContent.trim() || !control || label.contains(control)) continue;
+    if (!control.id) control.id = 'control-' + (++controlSequence);
+    label.htmlFor = control.id;
+  }
+}
+labelControls(document);
+new MutationObserver(records => {
+  for (const record of records) {
+    for (const node of record.addedNodes) {
+      if (node.nodeType === 1) labelControls(node.parentElement || node);
+    }
+  }
+}).observe(document.body, { childList: true, subtree: true });
+
+for (const button of document.querySelectorAll('[data-go]')) {
+  button.addEventListener('click', () => showTool(button.dataset.go));
+}
+
+for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
+  btn.addEventListener('click', () => showTool(btn.getAttribute('data-tool')));
+}
+
+el('shell-settings').addEventListener('click', () => showTool('settings', settingsSection));
+el('brain-indicator').addEventListener('click', () => {
+  if (simpleMode) openAdvanced();
+  showTool('settings', 'brain');
+});
+
+function showTool(name, section) {
+  const resolved = resolveView(name, section);
+  name = resolved.tool;
+  activeTool = name;
+  for (const panel of document.querySelectorAll('[data-tool-panel]')) {
+    panel.hidden = panel.getAttribute('data-tool-panel') !== name;
+  }
+  for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
+    const selected = btn.getAttribute('data-tool') === name;
+    btn.classList.toggle('active', selected);
+    if (selected) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+    if (selected) btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }
+  const settingsActions = name === 'settings';
+  const planningActions = name === 'overview' || name === 'calendar';
+  el('page-actions').hidden = !(settingsActions || planningActions);
+  el('settings-page-heading').hidden = !settingsActions;
+  el('settings-page-actions').hidden = !settingsActions;
+  el('planning-page-actions').hidden = !planningActions;
+  stopPolls();
+  if (name === 'overview') {
+    planningSelectedDate = null;
+    refreshStatus().catch(() => toolLoadFailure('overview'));
+    refreshOverviewPlanning().catch(() => toolLoadFailure('overview'));
+  } else if (name === 'calendar') refreshCalendarTool().catch(() => toolLoadFailure('calendar'));
+  else if (name === 'schedule') refreshSchedules().catch(() => toolLoadFailure('schedule'));
+  else if (name === 'data') showDataSection(resolved.section);
+  else if (name === 'settings') showSection(simpleMode ? 'chat' : resolved.section);
+  writeView();
+}

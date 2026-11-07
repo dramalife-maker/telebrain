@@ -1,0 +1,110 @@
+async function load() {
+  settingsBusy = '載入中…';
+  form.inert = true;
+  form.setAttribute('aria-busy', 'true');
+  updateSettingsState();
+  try {
+    const res = await fetch('/settings/api/config').then(r => {
+      if (!r.ok) throw new Error('無法讀取設定');
+      return r.json();
+    });
+    if (res.notice) showBanner('info', res.notice);
+    else clearBanner();
+    settingsDefaults = res.defaults || null;
+    fillForm(res.config || {});
+    if (res.source === 'template') {
+      setSimpleMode(true);
+    } else if (res.source === 'store') {
+      setSimpleMode(false);
+    } else {
+      setSimpleMode(false);
+    }
+    savedConfig = collect();
+    savedBaseline = configSnapshot(savedConfig);
+    el('settings-conflict').hidden = true;
+    updateSettingsState();
+    const initial = currentView();
+    if (res.source === 'template' && initial.tool === 'overview') { initial.tool = 'settings'; initial.section = 'chat'; }
+    showTool(initial.tool, initial.section);
+  } finally {
+    settingsBusy = '';
+    form.inert = false;
+    form.removeAttribute('aria-busy');
+    updateSettingsState();
+  }
+}
+
+async function persistSettings() {
+  const submitted = collect();
+  const res = await fetch('/settings/api/config', {
+    method: 'PUT', headers: {'content-type': 'application/json'},
+    body: JSON.stringify(submitted),
+  });
+  const json = await res.json();
+  if (!res.ok || !json.ok) {
+    showFieldErrors(json.errors || [{field: 'general', message: json.error || '儲存失敗'}]);
+    return false;
+  }
+  savedConfig = submitted;
+  savedBaseline = configSnapshot(submitted);
+  pendingApply = true;
+  settingsChannel?.postMessage('saved');
+  showBanner('info', '已儲存，尚未生效。按「套用並重啟」使用新設定。');
+  return true;
+}
+
+function showReconnect() {
+  const target = new URL(location.href);
+  const port = Number(savedConfig?.mcp?.port);
+  if (Number.isInteger(port) && port > 0 && port <= 65535) target.port = String(port);
+  target.pathname = '/';
+  target.search = '?view=status';
+  target.hash = '';
+  el('reconnect-link').href = target.href;
+  el('reconnect-notice').hidden = false;
+}
+
+async function runSettingsAction(apply) {
+  if (settingsBusy || savedBaseline === null) return;
+  clearBanner();
+  clearFieldErrors();
+  el('reconnect-notice').hidden = true;
+  settingsBusy = apply ? '套用中…' : '儲存中…';
+  updateSettingsState();
+  let applicationSent = false;
+  try {
+    if (!apply || settingsDirty()) {
+      if (!await persistSettings()) return;
+    }
+    if (apply) {
+      applicationSent = true;
+      const response = await fetch('/settings/api/apply', {method: 'POST'});
+      const json = await response.json();
+      if (!response.ok || !json.ok) {
+        showBanner('error', '套用失敗：' + (json.error || '請查看日誌後再試一次。'));
+        return;
+      }
+      pendingApply = false;
+      showBanner('info', '設定已交付套用，服務正在重新連線。請查看狀態確認結果。');
+      showReconnect();
+    }
+  } catch (error) {
+    showBanner('error', applicationSent ? '連線中斷，無法確認套用結果。請重新連線查看狀態。' : '儲存失敗，請檢查連線後重試。輸入內容仍保留。');
+    if (applicationSent) showReconnect();
+  } finally {
+    settingsBusy = '';
+    updateSettingsState();
+  }
+}
+document.getElementById('save').onclick = () => runSettingsAction(false);
+document.getElementById('apply').onclick = () => {
+  if (settingsBusy || savedBaseline === null) return;
+  if (!confirm('套用後服務會重新啟動，排程與收件匣會重新載入，進行中的工作最多等待 60 秒後中斷。確定繼續？')) return;
+  runSettingsAction(true);
+};
+
+function showLoadFailure() {
+  showTool('settings');
+  showBanner('error', '無法載入設定。請確認 telebrain 仍在運行，然後重新整理頁面。');
+  updateSettingsState();
+}

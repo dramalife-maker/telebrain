@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>telebrain</title>
+  <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/shell.css">
+  <link rel="stylesheet" href="/static/css/pages.css">
+</head>
+<body>
+<div class="shell">
+  <header class="top-bar">
+    <b class="app-brand">telebrain</b>
+    <nav class="tools" aria-label="工具">
+    <button type="button" data-tool="overview">總覽</button>
+    <button type="button" data-tool="calendar">行事曆</button>
+    <button type="button" data-tool="schedule">排程</button>
+    <button type="button" data-tool="data">資料</button>
+    <button type="button" data-tool="settings">設定</button>
+    </nav>
+    <div class="shell-indicators">
+      <div id="shell-status" role="status" aria-live="polite">
+        <span id="shell-runtime" data-mode="connecting">連線中…</span>
+        <button type="button" id="shell-settings" hidden></button>
+      </div>
+      <button type="button" id="brain-indicator" class="secondary">大腦未就緒</button>
+    </div>
+  </header>
+  <div class="workspace">
+    <div id="page-actions" class="page-actions" hidden>
+      <div class="settings-heading" id="settings-page-heading"><h1>設定</h1><p id="settings-state" role="status" aria-live="polite">載入設定中…</p></div>
+      <div class="actions" id="settings-page-actions">
+        <button id="save">儲存</button>
+        <button id="apply" class="secondary">套用並重啟</button>
+      </div>
+      <div class="actions" id="planning-page-actions" hidden>
+        <button type="button" id="add-todo-action">新增待辦</button>
+      </div>
+    </div>
+    <section id="view-overview" data-tool-panel="overview" hidden>
+      <h1>總覽</h1>
+      <p class="page-description">今天要做什麼，以及 telebrain 的運行狀態。</p>
+      <div class="overview-status">
+      <dl class="status-dl">
+        <div>
+          <dt>狀態</dt>
+          <dd id="status-mode" class="status-mode"></dd>
+        </div>
+        <div>
+          <dt>版本</dt>
+          <dd id="status-version"></dd>
+        </div>
+        <div>
+          <dt>已運行</dt>
+          <dd id="status-uptime"></dd>
+        </div>
+        <div id="status-reason-row" hidden>
+          <dt>原因</dt>
+          <dd id="status-reason" class="status-reason"></dd>
+        </div>
+      </dl>
+      <div class="status-links"><button type="button" class="secondary" data-go="settings">調整設定</button><button type="button" class="secondary" data-go="logs">查看日誌</button></div>
+      </div>
+      <p id="overview-todos-error" class="planning-error" hidden></p>
+      <p id="overview-external-dest" class="hint" style="margin-left:0" hidden></p>
+      <div class="planning-layout" id="overview-planning">
+        <div class="planning-calendar">
+          <div class="cal-toolbar">
+            <h2 id="overview-cal-heading">月曆</h2>
+            <button type="button" class="secondary small" id="overview-cal-prev" aria-label="上個月">上月</button>
+            <button type="button" class="secondary small" id="overview-cal-today">今天</button>
+            <button type="button" class="secondary small" id="overview-cal-next" aria-label="下個月">下月</button>
+          </div>
+          <div id="overview-mini-cal" class="month-cal" role="grid" aria-labelledby="overview-cal-heading"></div>
+          <p class="calendar-legend"><span><i aria-hidden="true"></i>待辦</span><span><i class="schedule" aria-hidden="true"></i>排程</span></p>
+        </div>
+        <div class="planning-agenda" role="region" aria-labelledby="overview-list-heading" tabindex="0">
+        <form id="overview-add-todo" class="add-todo-form" autocomplete="off" hidden>
+          <div class="add-todo-head"><h2>新增待辦</h2><button type="button" class="secondary small" data-close-todo="overview">關閉</button></div>
+          <div class="row"><label for="overview-todo-content">內容</label><input id="overview-todo-content" type="text" required></div>
+          <div class="row"><label for="overview-todo-due">日期</label><input id="overview-todo-due" type="date"></div>
+          <p id="overview-todo-form-error" class="field-error" style="margin-left:0" hidden></p>
+          <button type="submit" class="small">新增</button>
+        </form>
+          <div class="section-head">
+            <h2 id="overview-list-heading">今日清單</h2>
+            <button type="button" id="overview-back-today" class="secondary small" hidden>回到今天</button>
+          </div>
+          <div id="overview-todo-groups"></div>
+          <div class="section-head"><h2>Agent 進行中</h2></div>
+          <p id="overview-followups-error" class="planning-error" hidden></p>
+          <div id="overview-followup-list"></div>
+        </div>
+      </div>
+    </section>
+    <section id="view-calendar" data-tool-panel="calendar" hidden>
+      <h1>行事曆</h1>
+      <p class="page-description">查看待辦與排程的安排。</p>
+      <p id="calendar-error" class="planning-error" hidden></p>
+      <p id="calendar-skipped" class="hint" style="margin-left:0" hidden></p>
+      <div class="planning-layout">
+        <div class="planning-calendar">
+          <div class="cal-toolbar">
+            <h2 id="calendar-month-label">月曆</h2>
+            <button type="button" class="secondary small" id="calendar-prev" aria-label="上個月">上月</button>
+            <button type="button" class="secondary small" id="calendar-today">今天</button>
+            <button type="button" class="secondary small" id="calendar-next" aria-label="下個月">下月</button>
+          </div>
+          <div id="calendar-grid" class="month-cal" role="grid" aria-labelledby="calendar-month-label"></div>
+          <p class="calendar-legend"><span><i aria-hidden="true"></i>待辦</span><span><i class="schedule" aria-hidden="true"></i>排程</span></p>
+        </div>
+        <div class="planning-agenda" role="region" aria-labelledby="calendar-day-heading" tabindex="0">
+          <form id="calendar-add-todo" class="add-todo-form" autocomplete="off" hidden>
+            <div class="add-todo-head"><h2>新增待辦</h2><button type="button" class="secondary small" data-close-todo="calendar">關閉</button></div>
+            <div class="row"><label for="calendar-todo-content">內容</label><input id="calendar-todo-content" type="text" required></div>
+            <div class="row"><label for="calendar-todo-due">日期</label><input id="calendar-todo-due" type="date"></div>
+            <p id="calendar-todo-form-error" class="field-error" style="margin-left:0" hidden></p>
+            <button type="submit" class="small">新增</button>
+          </form>
+          <div class="section-head"><h2 id="calendar-day-heading">選定日</h2></div>
+          <div id="calendar-day-detail"></div>
+          <details id="calendar-undated-group">
+            <summary>未排日期（<span id="calendar-undated-count">0</span>）</summary>
+            <div id="calendar-undated"></div>
+          </details>
+        </div>
+      </div>
+    </section>
+    <section id="view-data" class="list-detail" data-tool-panel="data" hidden>
+      <nav class="side list-detail-list" aria-label="資料分類">
+        <button type="button" data-data-section="memory">記憶</button>
+        <button type="button" data-data-section="project">專案</button>
+        <button type="button" data-data-section="session">對話紀錄</button>
+      </nav>
+      <div class="main-body list-detail-body">
+    <section id="view-memory" data-data-panel="memory" hidden>
+      <h1>記憶</h1>
+      <p class="page-description">管理全域或指定聊天的長期記憶。</p>
+      <p id="memory-notice" hidden></p>
+      <div id="memory-editor">
+        <div id="memory-form" class="item-row">
+          <div class="memory-form-head">
+            <h2>新增</h2>
+            <span class="item-actions">
+              <button type="button" id="memory-add" class="small">新增</button>
+            </span>
+          </div>
+          <textarea id="memory-new-content" aria-label="新增記憶內容" placeholder="記憶內容"></textarea>
+          <div class="scope-row">
+            <label><input type="checkbox" id="memory-new-global" checked> 全域</label>
+            <label>chat_id <input type="text" id="memory-new-chat" disabled></label>
+            <label>thread_id <input type="text" id="memory-new-thread" disabled></label>
+          </div>
+          <p id="memory-form-error" class="field-error" style="margin-left:0" hidden></p>
+        </div>
+        <p id="memory-list-empty" class="empty-state" hidden>尚無記憶。新增一則需要長期保留的資訊。</p><div id="memory-list"></div>
+      </div>
+    </section>
+    <section id="view-project" data-data-panel="project" hidden>
+      <h1>專案</h1>
+      <p class="page-description">管理 Agent 可以使用的工作目錄與專案指示。</p>
+      <p id="project-notice" hidden></p>
+      <div id="project-editor">
+        <div id="project-form" class="item-row">
+          <div class="project-form-head">
+            <h2>新增</h2>
+            <span class="item-actions">
+              <button type="button" id="project-add" class="small">新增</button>
+            </span>
+          </div>
+          <div class="row"><label>名稱</label><input id="project-new-name" type="text"></div>
+          <div class="row"><label>路徑</label><input id="project-new-path" type="text"></div>
+          <div class="row"><label>說明</label><input id="project-new-description" type="text"></div>
+          <div class="row"><label>Aliases</label><input id="project-new-aliases" type="text" placeholder="逗號分隔"></div>
+          <div class="row"><label>System prompt</label><textarea id="project-new-system"></textarea></div>
+          <div class="scope-row">
+            <label><input type="checkbox" id="project-new-writable"> 可寫</label>
+            <label><input type="checkbox" id="project-new-enabled" checked> 啟用</label>
+          </div>
+          <p id="project-form-error" class="field-error" style="margin-left:0" hidden></p>
+        </div>
+        <p id="project-list-empty" class="empty-state" hidden>還沒有專案。填寫上方名稱與路徑，新增第一個工作目錄。</p><div id="project-list"></div>
+      </div>
+    </section>
+    <section id="view-session" data-data-panel="session" hidden>
+      <h1>對話紀錄</h1>
+      <p class="page-description">查看各聊天與話題的對話摘要。</p>
+      <p id="session-notice" hidden></p>
+      <p id="session-empty" class="empty-state" hidden>尚無對話紀錄。從 Telegram 開始對話後，摘要會出現在這裡。</p><div class="table-scroll" role="region" aria-label="session 清單" tabindex="0"><table id="session-table">
+        <thead>
+          <tr>
+            <th>Chat</th>
+            <th>Thread</th>
+            <th>Agent</th>
+            <th>專案</th>
+            <th>摘要</th>
+            <th>更新時間</th>
+          </tr>
+        </thead>
+        <tbody id="session-list"></tbody>
+      </table></div>
+    </section>
+      </div>
+    </section>
+    <section id="view-schedule" data-tool-panel="schedule" hidden>
+      <h1>排程</h1>
+      <p class="page-description">查看及調整提醒與 Agent 任務。新增排程請在 Telegram 告訴大腦。</p>
+      <p id="schedule-notice" hidden></p>
+      <div class="row" style="margin: 0 0 12px">
+        <label for="schedule-status-filter">狀態</label>
+        <select id="schedule-status-filter">
+          <option value="active" selected>active</option>
+          <option value="done">done</option>
+          <option value="all">全部</option>
+        </select>
+      </div>
+      <p id="schedule-empty" class="empty-state" hidden>目前沒有符合條件的排程。新增排程請在 Telegram 告訴大腦。</p><div class="table-scroll" role="region" aria-label="schedule 清單" tabindex="0"><table id="schedule-table">
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>標題</th>
+            <th>下次執行</th>
+            <th>Cron</th>
+            <th>狀態</th>
+            <th>Agent</th>
+            <th>專案</th>
+            <th>操作</th>
+          </tr>
+        </thead>
+        <tbody id="schedule-list"></tbody>
+      </table></div>
+    </section>
+    <div id="schedule-drawer-overlay" hidden></div>
+    <div id="schedule-drawer" role="dialog" aria-modal="true" aria-labelledby="schedule-drawer-heading" hidden>
+      <div id="schedule-drawer-header">
+        <h2 id="schedule-drawer-heading">排程詳情</h2>
+        <div id="schedule-drawer-actions">
+          <button type="button" id="schedule-drawer-save" class="small">儲存</button>
+          <button type="button" id="schedule-drawer-close" class="secondary small">關閉</button>
+        </div>
+      </div>
+      <p id="schedule-drawer-error" class="field-error" style="margin-left:0" hidden></p>
+      <div id="schedule-drawer-body">
+        <dl class="schedule-drawer-meta">
+          <dt>kind</dt><dd id="schedule-drawer-kind"></dd>
+          <dt>下次執行</dt><dd id="schedule-drawer-next-run"></dd>
+          <dt>Cron</dt><dd id="schedule-drawer-cron"></dd>
+          <dt>狀態</dt><dd id="schedule-drawer-status"></dd>
+        </dl>
+        <div class="row"><label for="schedule-drawer-title">標題</label><input id="schedule-drawer-title" type="text"></div>
+        <div class="row">
+          <label for="schedule-drawer-sphere">Sphere</label>
+          <select id="schedule-drawer-sphere">
+            <option value="personal">personal</option>
+            <option value="work">work</option>
+          </select>
+        </div>
+        <div class="row"><label for="schedule-drawer-chat-id">Chat ID</label><input id="schedule-drawer-chat-id" type="text"></div>
+        <div class="row"><label for="schedule-drawer-thread-id">Thread ID</label><input id="schedule-drawer-thread-id" type="text"></div>
+        <div id="schedule-drawer-agent-fields" hidden>
+          <div class="row">
+            <label for="schedule-drawer-agent-type">Agent</label>
+            <select id="schedule-drawer-agent-type"></select>
+          </div>
+          <div class="row"><label for="schedule-drawer-agent-model">Model</label><select id="schedule-drawer-agent-model"><option value="">（預設）</option></select></div>
+          <div class="row">
+            <label for="schedule-drawer-project">專案</label>
+            <select id="schedule-drawer-project"><option value="">（無）</option></select>
+          </div>
+        </div>
+        <label for="schedule-drawer-prompt">Prompt</label>
+        <textarea id="schedule-drawer-prompt"></textarea>
+      </div>
+    </div>
+    <div id="view-settings" data-tool-panel="settings" hidden>
+  <div class="main list-detail">
+  <nav class="side list-detail-list" aria-label="設定分類">
+    <button type="button" data-section="chat" class="active">聊天</button>
+    <button type="button" data-section="inbox">收件匣規則</button>
+    <button type="button" data-section="brain">大腦</button>
+    <button type="button" data-section="agents">Agent</button>
+    <button type="button" data-section="models">模型</button>
+    <button type="button" data-section="system">系統</button>
+    <button type="button" data-section="logs" data-advanced>日誌</button>
+  </nav>
+    <div class="main-body list-detail-body">
+      <div id="settings-conflict" class="settings-notice" role="status" hidden>其他分頁已更新設定，本頁內容仍保留。<button type="button" id="reload-settings" class="secondary small">重新載入設定</button></div>
+      <div id="banner" role="status" aria-live="polite"></div>
+      <p id="reconnect-notice" class="settings-notice" hidden><a id="reconnect-link">重新連線查看狀態</a>，確認服務是否已恢復。</p>
+      <div id="simple-setup" hidden>
+        <p class="hint" style="margin-left:0">先填這三項即可開始。之後可在設定裡加其他聊天。</p>
+        <button type="button" id="advanced-settings" class="secondary small">進階設定</button>
+      </div>
+      <form id="form" onsubmit="return false">
+        <section data-section-panel="chat">
+          <h2>聊天</h2>
+          <div class="row">
+            <label for="f-chat.token">Bot token</label>
+            <input id="f-chat.token" type="password" autocomplete="off">
+            <span id="token-set-note" class="token-note" hidden>已設定</span>
+          </div>
+          <div class="row">
+            <label for="f-chat.admin_id">管理員 ID</label>
+            <input id="f-chat.admin_id" type="number">
+          </div>
+          <div class="row">
+            <label for="f-chat.group_id">家用群組 ID</label>
+            <input id="f-chat.group_id" type="number">
+          </div>
+          <div class="row" data-advanced>
+            <label for="f-chat.home_thread_id">主場話題 ID（可選）</label>
+            <input id="f-chat.home_thread_id" type="number">
+          </div>
+          <div class="section-head" data-advanced>
+            <h2>允許的聊天</h2>
+            <button type="button" id="add-allowed" class="secondary small">新增一列</button>
+          </div>
+          <p class="hint" data-advanced style="margin-left:0">使用者 ID 以逗號分隔。空白列儲存時會略過。</p>
+          <div id="allowed-rows" data-advanced></div>
+        </section>
+        <section data-section-panel="inbox" hidden>
+          <div class="settings-group"><h2>Telegram 帳號連線</h2><p class="group-description">連線個人帳號，讓 telebrain 接收收件匣訊息。</p>
+          <p id="user-client-status" class="hint" style="margin-left:0">狀態：載入中…</p>
+          <p class="hint" style="margin-left:0">登入成功後請按「套用並重啟」，收訊才會開始。</p>
+          <div class="row">
+            <label for="f-uc.api_id">api_id</label>
+            <input id="f-uc.api_id" type="number">
+          </div>
+          <div class="row">
+            <label for="f-uc.api_hash">api_hash</label>
+            <input id="f-uc.api_hash" type="password" autocomplete="off">
+          </div>
+          <div class="row">
+            <label for="f-uc.phone">手機號碼</label>
+            <input id="f-uc.phone" type="text" autocomplete="off">
+          </div>
+          <div class="row">
+            <label></label>
+            <button type="button" id="uc-start" class="secondary small">開始登入</button>
+          </div>
+          <div class="row" id="uc-code-step" hidden>
+            <label for="f-uc.code">驗證碼</label>
+            <input id="f-uc.code" type="text" autocomplete="off">
+            <button type="button" id="uc-code" class="secondary small">送出驗證碼</button>
+          </div>
+          <div class="row" id="uc-password-step" hidden>
+            <label for="f-uc.password">2FA 密碼</label>
+            <input id="f-uc.password" type="password" autocomplete="off">
+            <button type="button" id="uc-password" class="secondary small">送出密碼</button>
+          </div>
+          </div><div class="settings-group"><h2>摘要與資料保留</h2>
+          <div class="row">
+            <label for="f-inbox.digest_times">摘要時間</label>
+            <input id="f-inbox.digest_times" type="text" placeholder="12:30, 20:00">
+          </div>
+          <p class="hint">以逗號分隔的 HH:MM；時區同系統 scheduler.timezone。</p>
+          <div class="row">
+            <label for="f-inbox.raw_retention_days">原始訊息保留天數</label>
+            <input id="f-inbox.raw_retention_days" type="number" min="0">
+          </div>
+          <div class="row">
+            <label for="f-inbox.summary_retention_days">摘要保留天數</label>
+            <input id="f-inbox.summary_retention_days" type="number" min="0">
+          </div>
+          <div class="row">
+            <label for="f-inbox.processed_retention_days">已處理訊息保留天數</label>
+            <input id="f-inbox.processed_retention_days" type="number" min="0">
+          </div>
+          </div><div class="settings-group"><h2>待辦目的地</h2>
+          <p class="hint" style="margin-left:0">確認清單按「加入」時寫入此目的地。mcp_agent 僅支援 HTTP + Bearer。</p>
+          <div class="row">
+            <label for="f-inbox.todo_destination">類型</label>
+            <select id="f-inbox.todo_destination">
+              <option value="mytodo">mytodo（內建）</option>
+              <option value="mcp_agent">mcp_agent（HTTP MCP）</option>
+            </select>
+          </div>
+          <div id="todo-mcp-fields">
+            <div class="row">
+              <label for="f-inbox.todo_mcp_name">MCP 名稱</label>
+              <input id="f-inbox.todo_mcp_name" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="f-inbox.todo_mcp_url">MCP URL</label>
+              <input id="f-inbox.todo_mcp_url" type="text" autocomplete="off" placeholder="https://…">
+            </div>
+            <div class="row">
+              <label for="f-inbox.todo_mcp_token">Bearer token</label>
+              <input id="f-inbox.todo_mcp_token" type="password" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="f-inbox.todo_instruction">自訂指示</label>
+              <textarea id="f-inbox.todo_instruction" rows="3"></textarea>
+            </div>
+          </div>
+          </div><div class="settings-group"><h2>主動討論建議</h2>
+          <div class="row">
+            <label for="f-inbox.advice_enabled">主動討論建議</label>
+            <input id="f-inbox.advice_enabled" type="checkbox">
+          </div>
+          <p class="hint">每 10 分鐘分析最近 24 小時值得釐清或決策的訊息，主動將建議與回覆草稿送至主場，直接回覆即可接續討論。</p>
+          </div><div class="settings-group"><div class="section-head">
+            <h2>私訊白名單</h2>
+            <button type="button" id="add-dm-whitelist" class="secondary small">新增一列</button>
+          </div>
+          <div id="dm-whitelist-rows"></div>
+          <div class="section-head">
+            <h2>群組白名單</h2>
+            <button type="button" id="add-group-whitelist" class="secondary small">新增一列</button>
+          </div>
+          <div id="group-whitelist-rows"></div>
+          <div class="section-head">
+            <h2>從最近對話挑選</h2>
+            <button type="button" id="inbox-refresh-dialogs" class="secondary small" disabled>重新整理</button>
+          </div>
+          <p id="inbox-dialogs-hint" class="hint" style="margin-left:0">需先連線 Telegram 個人帳號。已連線時顯示最近 10 筆，並略過已在白名單者。</p>
+          <div id="inbox-recent-dialogs"></div></div>
+        </section>
+        <section data-section-panel="brain" data-advanced hidden>
+          <h2>大腦</h2>
+          <dl class="status-dl brain-current-status" aria-label="目前大腦">
+            <div><dt>目前使用</dt><dd id="brain-current" role="status" aria-live="polite">大腦未就緒</dd></div>
+          </dl>
+          <p class="page-description">主場大腦會隨 Telegram /agent 切換。預設 Agent 在尚無工作階段紀錄時使用。</p>
+          <div class="row">
+            <label for="f-brain.agent">預設 Agent</label>
+            <input id="f-brain.agent" type="text">
+          </div>
+          <div class="row">
+            <label for="f-brain.model">模型（可選）</label>
+            <select id="f-brain.model"><option value="">（預設）</option></select>
+          </div>
+          <div class="row">
+            <label for="f-brain.effort">Effort（可選）</label>
+            <input id="f-brain.effort" type="text">
+          </div>
+          <div class="row">
+            <label for="f-brain.session_reset_after_hours">工作階段重設（小時）</label>
+            <input id="f-brain.session_reset_after_hours" type="number" min="1">
+          </div>
+          <div class="row">
+            <label for="f-brain.operator_salutation">對你的稱呼</label>
+            <input id="f-brain.operator_salutation" type="text">
+          </div>
+          <p class="hint">空白＝hello／briefing 不使用特定稱呼。briefing 模板可用 <code>{{operator}}</code>。</p>
+          <div class="row">
+            <label for="f-brain.briefing">開場 Briefing 模板</label>
+            <div class="briefing-editor">
+              <button type="button" id="load-brain-briefing-default" class="secondary small">載入預設</button>
+              <textarea id="f-brain.briefing" rows="12"></textarea>
+            </div>
+          </div>
+          <p class="hint">空白＝使用內建預設。可用 <code>{{agents}}</code> 插入啟用中的 agent 列表、<code>{{operator}}</code> 插入對你的稱呼。「載入預設」會覆寫目前編輯內容，不會自動存檔。存檔後只影響之後新建或重建的 session。</p>
+          <h2>心跳</h2>
+          <div class="row">
+            <label for="f-heartbeat.enabled">啟用</label>
+            <input id="f-heartbeat.enabled" type="checkbox">
+          </div>
+          <div class="row">
+            <label for="f-heartbeat.interval_minutes">間隔（分鐘）</label>
+            <input id="f-heartbeat.interval_minutes" type="number" min="1">
+          </div>
+          <div class="row">
+            <label for="f-heartbeat.active_hours">活動時段（可選）</label>
+            <input id="f-heartbeat.active_hours" type="text" placeholder="08:00-23:00">
+          </div>
+          <p class="hint">定時喚醒主對話的 agent，依 brain 工作目錄的 <code>HEARTBEAT.md</code> 清單行動；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。時段含起點不含終點，可跨夜，時區同 scheduler.timezone；空白＝全天。</p>
+        </section>
+        <section data-section-panel="agents" data-advanced hidden>
+          <div class="section-head">
+            <h2>Agent</h2>
+            <button type="button" id="add-agent" class="secondary small">新增 Agent</button>
+          </div>
+          <div id="agent-rows"></div>
+        </section>
+        <section data-section-panel="models" data-advanced hidden>
+          <div id="model-catalog">
+            <h2>模型清單</h2>
+            <div class="model-catalog-grid">
+              <div class="model-catalog-card" data-model-profile="claude-code">
+                <h3>claude-code</h3>
+                <div class="model-catalog-list"></div>
+                <div class="model-catalog-empty">載入中…</div>
+                <div class="model-catalog-error" hidden></div>
+              </div>
+              <div class="model-catalog-card" data-model-profile="cursor">
+                <h3>cursor</h3>
+                <button type="button" class="secondary small" data-refresh-profile="cursor">刷新</button>
+                <div class="model-catalog-list"></div>
+                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+                <div class="model-catalog-error" hidden></div>
+              </div>
+              <div class="model-catalog-card" data-model-profile="kiro">
+                <h3>kiro</h3>
+                <button type="button" class="secondary small" data-refresh-profile="kiro">刷新</button>
+                <div class="model-catalog-list"></div>
+                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+                <div class="model-catalog-error" hidden></div>
+              </div>
+              <div class="model-catalog-card" data-model-profile="codex">
+                <h3>codex</h3>
+                <button type="button" class="secondary small" data-refresh-profile="codex">刷新</button>
+                <div class="model-catalog-list"></div>
+                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+                <div class="model-catalog-error" hidden></div>
+              </div>
+              <div class="model-catalog-card" data-model-profile="agy">
+                <h3>agy</h3>
+                <button type="button" class="secondary small" data-refresh-profile="agy">刷新</button>
+                <div class="model-catalog-list"></div>
+                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+                <div class="model-catalog-error" hidden></div>
+              </div>
+            </div>
+          </div>
+        </section>
+        <section data-section-panel="system" data-advanced hidden>
+          <h2>系統</h2>
+          <div class="row">
+            <label for="f-mcp.host">MCP 主機</label>
+            <input id="f-mcp.host" type="text">
+          </div>
+          <div class="row">
+            <label for="f-mcp.port">MCP 連接埠</label>
+            <input id="f-mcp.port" type="number" min="1">
+            <button type="button" id="check-port" class="secondary small">檢查連接埠</button>
+            <span id="check-port-result" class="check-result"></span>
+          </div>
+          <input id="f-mcp.token" type="hidden" autocomplete="off">
+          <div class="row">
+            <label for="f-scheduler.poll_interval_seconds">輪詢間隔（秒）</label>
+            <input id="f-scheduler.poll_interval_seconds" type="number" min="1">
+          </div>
+          <div class="row">
+            <label for="f-scheduler.max_lateness_minutes">最大延遲（分鐘）</label>
+            <input id="f-scheduler.max_lateness_minutes" type="number" min="1">
+          </div>
+          <div class="row">
+            <label for="f-scheduler.timezone">時區</label>
+            <input id="f-scheduler.timezone" type="text">
+          </div>
+        </section>
+      </form>
+    <section id="view-logs" data-section-panel="logs" data-advanced hidden>
+      <h1>日誌</h1>
+      <p id="log-notice" class="status-reason"></p>
+      <pre id="log-text"></pre>
+    </section>
+
+    </div>
+  </div>
+    </div>
+  </div>
+</div>
+<footer id="runtime-info" aria-label="運行資訊" hidden></footer>
+<script src="/static/js/core/dom.js"></script>
+<script src="/static/js/core/state.js"></script>
+<script src="/static/js/core/banner.js"></script>
+<script src="/static/js/shell/url.js"></script>
+<script src="/static/js/shell/status.js"></script>
+<script src="/static/js/shell/nav.js"></script>
+<script src="/static/js/planning/date.js"></script>
+<script src="/static/js/planning/todos.js"></script>
+<script src="/static/js/planning/overview.js"></script>
+<script src="/static/js/planning/calendar.js"></script>
+<script src="/static/js/schedule/list.js"></script>
+<script src="/static/js/schedule/drawer.js"></script>
+<script src="/static/js/data/nav.js"></script>
+<script src="/static/js/data/memory.js"></script>
+<script src="/static/js/data/projects.js"></script>
+<script src="/static/js/data/sessions.js"></script>
+<script src="/static/js/settings/state.js"></script>
+<script src="/static/js/settings/chat.js"></script>
+<script src="/static/js/settings/agents.js"></script>
+<script src="/static/js/settings/models.js"></script>
+<script src="/static/js/settings/inbox.js"></script>
+<script src="/static/js/settings/form.js"></script>
+<script src="/static/js/settings/actions.js"></script>
+<script src="/static/js/app.js"></script>
+</body>
+</html>
