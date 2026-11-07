@@ -40,6 +40,7 @@ src/static/
     │   ├── models.js   # 模型型錄卡片渲染、模型列表載入、模型啟用切換
     │   ├── inbox.js    # 收件匣白名單列、最近對話挑選、收件匣狀態與 user-client 登入表單
     │   ├── form.js     # 表單資料收集（collect）、填入（fillForm）、欄位驗證錯誤處理（showFieldErrors）
+    │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、套用確認框
     │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、套用重啟（runSettingsAction）
     └── app.js          # 入口腳本，最後載入；啟動初始輪詢與頁面載入（load）
 ```

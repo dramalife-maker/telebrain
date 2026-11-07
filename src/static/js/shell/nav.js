@@ -49,7 +49,7 @@ function showTool(name, section) {
   }
   const settingsActions = name === 'settings';
   const isPlanning = name === 'overview' || name === 'calendar';
-  el('page-actions').hidden = !settingsActions;
+  el('page-actions').hidden = !settingsActions || !simpleMode;
   el('settings-page-heading').hidden = !settingsActions;
   el('settings-page-actions').hidden = !settingsActions;
   if (el('quick-add-container')) el('quick-add-container').hidden = !isPlanning;

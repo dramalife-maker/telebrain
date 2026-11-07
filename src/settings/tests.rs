@@ -1331,6 +1331,77 @@ async fn get_config_無設定列時回傳範本() {
 }
 
 #[tokio::test]
+async fn get_config_secret_hints_只回傳三個秘密欄位末四碼() {
+    for (value, expected) in [
+        ("", serde_json::Value::Null),
+        ("abc1234", serde_json::Value::Null),
+        ("abcd1234", serde_json::json!("1234")),
+        ("秘密字元甲乙丙丁", serde_json::json!("甲乙丙丁")),
+    ] {
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.chat.token = "123456:ABCDEFa1B2".into();
+        config.inbox.user_client_api_hash = value.into();
+        config.inbox.todo_mcp_token = value.into();
+        let app = router(seeded_state(&config).await);
+        let (status, body) = call(app, get("/settings/api/config")).await;
+        assert_eq!(status, StatusCode::OK);
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["source"], "store");
+        assert_eq!(
+            json["secret_hints"],
+            serde_json::json!({
+                "chat.token": "a1B2",
+                "inbox.user_client_api_hash": expected,
+                "inbox.todo_mcp_token": expected,
+            })
+        );
+        for secret in [config.chat.token.as_str(), config.mcp.token.as_str(), value] {
+            if !secret.is_empty() {
+                assert!(!body.contains(secret), "回應不得含完整秘密值");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn get_config_secret_hints_範本來源三者皆為null() {
+    for mode in ["empty", "invalid", "unavailable"] {
+        let state = if mode == "invalid" {
+            let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+            config.chat.admin_id = 999;
+            config.chat.token = "123456:ABCDEFa1B2".into();
+            config.inbox.user_client_api_hash = "stored-api-hash-1234".into();
+            config.inbox.todo_mcp_token = "stored-todo-token-5678".into();
+            seeded_state(&config).await
+        } else {
+            empty_state().await
+        };
+        if mode == "unavailable" {
+            state.settings_pool.close().await;
+        }
+        let (status, body) = call(router(state), get("/settings/api/config")).await;
+        assert_eq!(status, StatusCode::OK);
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["source"], "template");
+        assert_eq!(
+            json["secret_hints"],
+            serde_json::json!({
+                "chat.token": null,
+                "inbox.user_client_api_hash": null,
+                "inbox.todo_mcp_token": null,
+            })
+        );
+        for secret in [
+            "123456:ABCDEFa1B2",
+            "stored-api-hash-1234",
+            "stored-todo-token-5678",
+        ] {
+            assert!(!body.contains(secret), "範本回應不得含完整秘密值");
+        }
+    }
+}
+
+#[tokio::test]
 async fn get_config_設定損壞時回傳範本() {
     // 模擬「設定列存在但組不出合法 Config」：admin_id 不在任何 user_ids 裡。
     let mut config = parse_and_validate(MINIMAL_VALID).unwrap();

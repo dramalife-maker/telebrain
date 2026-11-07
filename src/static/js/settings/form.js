@@ -145,6 +145,7 @@ function sectionFor(field) {
 }
 
 function markFieldError(input, errorId, message) {
+  if (typeof openSettingsRow === 'function') openSettingsRow(input);
   input.classList.add('invalid');
   const div = document.createElement('div');
   div.className = 'field-error validation-error';

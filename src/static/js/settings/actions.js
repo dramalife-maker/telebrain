@@ -11,6 +11,7 @@ async function load() {
     if (res.notice) showBanner('info', res.notice);
     else clearBanner();
     settingsDefaults = res.defaults || null;
+    settingsSecretHints = res.secret_hints || {};
     fillForm(res.config || {});
     if (res.source === 'template') {
       setSimpleMode(true);
@@ -21,6 +22,7 @@ async function load() {
     }
     savedConfig = collect();
     savedBaseline = configSnapshot(savedConfig);
+    closeSettingsEdits();
     el('settings-conflict').hidden = true;
     updateSettingsState();
     const initial = currentView();
@@ -36,7 +38,9 @@ async function load() {
 
 async function persistSettings() {
   if (!validateThreadInputs()) return false;
+  const changes = settingsChanges();
   const submitted = collect();
+  const changedGroups = changes.map(settingsGroupForPath);
   const res = await fetch('/settings/api/config', {
     method: 'PUT', headers: {'content-type': 'application/json'},
     body: JSON.stringify(submitted),
@@ -46,9 +50,11 @@ async function persistSettings() {
     showFieldErrors(json.errors || [{field: 'general', message: json.error || '儲存失敗'}]);
     return false;
   }
+  if (typeof updateSecretHintsAfterSave === 'function') updateSecretHintsAfterSave(changes);
   savedConfig = submitted;
   savedBaseline = configSnapshot(submitted);
   pendingApply = true;
+  changedGroups.forEach(name => settingsPendingGroups.add(name));
   settingsChannel?.postMessage('saved');
   showBanner('info', '已儲存，尚未生效。按「套用並重啟」使用新設定。');
   return true;
@@ -73,6 +79,7 @@ async function runSettingsAction(apply) {
   settingsBusy = apply ? '套用中…' : '儲存中…';
   updateSettingsState();
   let applicationSent = false;
+  let actionSuccess = false;
   try {
     if (!apply || settingsDirty()) {
       if (!await persistSettings()) return;
@@ -86,22 +93,29 @@ async function runSettingsAction(apply) {
         return;
       }
       pendingApply = false;
+      settingsPendingGroups.clear();
       showBanner('info', '設定已交付套用，服務正在重新連線。請查看狀態確認結果。');
       showReconnect();
     }
+    actionSuccess = true;
   } catch (error) {
     showBanner('error', applicationSent ? '連線中斷，無法確認套用結果。請重新連線查看狀態。' : '儲存失敗，請檢查連線後重試。輸入內容仍保留。');
     if (applicationSent) showReconnect();
   } finally {
     settingsBusy = '';
     updateSettingsState();
+    if (actionSuccess && typeof focusSettingsAfterAction === 'function') focusSettingsAfterAction();
   }
 }
 document.getElementById('save').onclick = () => runSettingsAction(false);
 document.getElementById('apply').onclick = () => {
   if (settingsBusy || savedBaseline === null) return;
-  if (!confirm('套用後服務會重新啟動，排程與收件匣會重新載入，進行中的工作最多等待 60 秒後中斷。確定繼續？')) return;
-  runSettingsAction(true);
+  if (!validateThreadInputs()) return;
+  if (simpleMode) {
+    runSettingsAction(true);
+    return;
+  }
+  openSettingsApplyDialog();
 };
 
 function showLoadFailure() {

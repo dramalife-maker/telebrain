@@ -298,41 +298,45 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
                 "notice": Value::Null,
                 "config": config_json,
                 "defaults": settings_defaults_payload(),
+                "secret_hints": config.secret_hints(),
             }))
         }
         Ok(LoadOutcome::Empty) => {
-            let config_json = serde_json::to_value(Config::first_run_template().masked())
-                .expect("範本可序列化為 JSON");
+            let config = Config::first_run_template();
+            let config_json = serde_json::to_value(config.masked()).expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
                 "source": "template",
                 "notice": "尚未建立設定，填好後按儲存即可",
                 "config": config_json,
                 "defaults": settings_defaults_payload(),
+                "secret_hints": config.secret_hints(),
             }))
         }
         Ok(LoadOutcome::Invalid(msg)) => {
             tracing::warn!(error = %msg, "設定讀取失敗，回傳 first-run 範本");
-            let config_json = serde_json::to_value(Config::first_run_template().masked())
-                .expect("範本可序列化為 JSON");
+            let config = Config::first_run_template();
+            let config_json = serde_json::to_value(config.masked()).expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
                 "source": "template",
                 "notice": "設定讀不到，填好後按儲存會建立新的設定",
                 "config": config_json,
                 "defaults": settings_defaults_payload(),
+                "secret_hints": config.secret_hints(),
             }))
         }
         Err(err) => {
             tracing::error!(%err, "讀取設定資料庫失敗，回傳 first-run 範本");
-            let config_json = serde_json::to_value(Config::first_run_template().masked())
-                .expect("範本可序列化為 JSON");
+            let config = Config::first_run_template();
+            let config_json = serde_json::to_value(config.masked()).expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
                 "source": "template",
                 "notice": "設定讀不到，填好後按儲存會建立新的設定",
                 "config": config_json,
                 "defaults": settings_defaults_payload(),
+                "secret_hints": config.secret_hints(),
             }))
         }
     }

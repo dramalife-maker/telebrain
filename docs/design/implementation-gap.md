@@ -9,7 +9,7 @@
 |---|---|---|---|
 | bot 狀態、版本、已運行時間 | `GET /api/status`（mode、reason、version、uptime_seconds） | ✅ | 「無法連線」由前端在 fetch 失敗時判斷 |
 | 大腦 agent／模型 | `GET /api/brain` | ✅ | |
-| 設定變更狀態（未儲存／已儲存待套用） | `GET/PUT /settings/api/config`、`POST /settings/api/apply` | 🟡 | 「已儲存待套用」需要知道「已存但尚未套用」；確認後端是否有 dirty／pending 旗標，沒有就要加（例如 config 版本號 vs 執行中版本號） |
+| 設定變更狀態（未儲存／已儲存待套用） | `GET/PUT /settings/api/config`、`POST /settings/api/apply` | ✅ | `settings_pending_apply` 旗標由後端提供，前端追蹤待套用分組與未儲存欄位數 |
 | 收件匣待處理數 | 無 | 🔴 | 依賴第 4 節的收件匣接口 |
 
 ## 2. 總覽＋行事曆
@@ -28,7 +28,7 @@
 | 需求 | 現況 | 標記 | 備註 |
 |---|---|---|---|
 | 各組設定讀寫、套用並重啟 | config GET/PUT、apply | ✅ | 純前端改版（先讀後改、分組雙欄） |
-| 秘密欄位「更換」 | config | 🟡 | 確認 GET 是否回傳遮罩值與「已設定」旗標，避免把 token 明文送到前端 |
+| 秘密欄位「更換」 | config | ✅ | `GET /settings/api/config` 回傳末四碼提示與遮罩值，前端鎖定並提供更換輸入 |
 | 個人帳號登入 | `user-client/status、start、code、password` | ✅ | |
 | 白名單、從最近對話挑選 | `GET /settings/api/inbox/recent-dialogs`；白名單在 config | ✅ | |
 | 模型（每 profile、搜尋、刷新、即時勾選） | `GET /api/models?profile=`、`PUT /api/models/toggle` | ✅ | 「刷新目錄」確認 GET 是否支援強制重抓 |
@@ -80,7 +80,7 @@
 
 1. **console-shell**：外觀 tokens、頂部導覽、全站狀態、右下版本標籤、雙欄版型元件（✅ 為主，含「已儲存待套用」旗標 🟡）
 2. **console-overview-calendar**：總覽＋行事曆＋快速新增（✅）
-3. **console-settings-readfirst**：設定改為先讀後改、分組雙欄、秘密欄位遮罩（✅／🟡）
+3. **console-settings-readfirst**：設定改為先讀後改、分組雙欄、秘密欄位遮罩（✅）
 4. **console-context-page**：情境頁（先決定專案記憶 ❓ 與網頁可寫權限）
 5. **console-setup-detect**：首次設定＋偵測接口（🔴）
 6. **inbox-http-api**＋**console-inbox**：收件匣接口與頁面（🔴）

@@ -31,7 +31,8 @@ async function fixture(browser, options = {}) {
     if (new URL(request.url()).origin !== 'http://telebrain.test') externalRequests.push(request.url());
   });
   let serverPending = !!options.pendingApply;
-  page.on('pageerror', e => errors.push(e.message));
+  page.on('pageerror', e => { console.error('PAGE ERROR:', e); errors.push(e.message); });
+  if (process.env.DEBUG_PAGE_CONSOLE) page.on('console', m => console.log('PAGE CONSOLE:', m.type(), m.text()));
   page.on('dialog', dialog => dialog.accept());
   await context.route('http://telebrain.test/**', async route => {
     const request = route.request();
@@ -74,7 +75,7 @@ async function fixture(browser, options = {}) {
     }
     reads.push(url.pathname);
     let body = { ok: true };
-    if (url.pathname === '/settings/api/config') body = { config: options.config || config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' } };
+    if (url.pathname === '/settings/api/config') body = { config: options.config || config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' }, secret_hints: { 'chat.token': 'a1B2', 'inbox.user_client_api_hash': 'h1H2', 'inbox.todo_mcp_token': 't1T2' } };
     if (url.pathname === '/api/status') body = { ok: true, mode: 'running', version: 'review fixture', uptime_seconds: 3600, settings_pending_apply: serverPending };
     if (url.pathname === '/api/brain') body = { ok: true, agent: 'cursor', model: 'cursor-model', source: 'session' };
     if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? Array.from({ length: 24 }, (_, i) => ({ id: i + 1, content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' })) : [] };
@@ -95,6 +96,29 @@ async function fixture(browser, options = {}) {
   return { context, page, calls, errors, reads, externalRequests };
 }
 
+async function modifyField(page, selector, value) {
+  const input = page.locator(selector);
+  const row = page.locator('.readfirst-row').filter({ has: input });
+  if (await row.count() > 0) {
+    const editBtn = row.locator('.readfirst-edit');
+    if (await editBtn.isVisible()) {
+      await editBtn.click();
+    }
+    if (typeof value === 'boolean') {
+      await input.setChecked(value);
+    } else {
+      await input.fill(String(value));
+    }
+    await row.locator('.readfirst-confirm').click();
+  } else {
+    if (typeof value === 'boolean') {
+      await input.setChecked(value);
+    } else {
+      await input.fill(String(value));
+    }
+  }
+}
+
 async function check(name, body) {
   if (process.env.UI_TEST_FILTER && !name.includes(process.env.UI_TEST_FILTER)) return;
   await body();
@@ -104,6 +128,245 @@ async function check(name, body) {
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
   try {
+    await check('readfirst chat rows confirm cancel replace and open validation errors', async () => {
+      const { context, page, calls } = await fixture(browser);
+      const admin = page.locator('[id="f-chat.admin_id"]');
+      const row = admin.locator('xpath=..').locator('xpath=..');
+      assert(!await admin.isVisible(), 'admin id input starts hidden');
+      const adminRow = page.locator('.readfirst-row').filter({ has: admin });
+      await adminRow.locator('.readfirst-edit').click();
+      await admin.fill('456');
+      await adminRow.locator('.readfirst-cancel').click();
+      assert.equal(await admin.inputValue(), '123');
+      assert(!await page.locator('#settings-save-bar').isVisible());
+      await adminRow.locator('.readfirst-edit').click();
+      await admin.fill('456');
+      await adminRow.locator('.readfirst-confirm').click();
+      assert(!await admin.isVisible());
+      assert.match(await adminRow.locator('.readfirst-value').textContent(), /456/);
+      const tokenRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-chat.token"]') });
+      assert.match(await tokenRow.locator('.readfirst-value').textContent(), /••••a1B2 · 已鎖定/);
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
+      assert.equal(calls.at(-1).body.chat.token, 'fixture-token', 'unchanged secret keeps its received placeholder');
+      await tokenRow.locator('.readfirst-edit').click();
+      assert.equal(await page.locator('[id="f-chat.token"]').getAttribute('type'), 'password');
+      await page.locator('[id="f-chat.token"]').fill('new-token-1234');
+      await tokenRow.locator('.readfirst-confirm').click();
+      assert.match(await tokenRow.locator('.readfirst-value').textContent(), /新值（待儲存）/);
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
+      assert.equal(calls.at(-1).body.chat.token, 'new-token-1234');
+      assert.match(await tokenRow.locator('.readfirst-value').textContent(), /••••1234 · 已鎖定/);
+      assert.notEqual(await page.evaluate(() => document.activeElement?.tagName.toLowerCase()), 'body', 'focus not on body after save');
+      await adminRow.locator('.readfirst-edit').click();
+      await admin.fill('789');
+      await adminRow.locator('.readfirst-confirm').click();
+      await context.route('**/settings/api/config', route => route.fulfill({ status: 400, json: { ok: false, errors: [{ field: 'chat.admin_id', message: '管理員錯誤' }] } }));
+      await page.locator('#save').click();
+      await page.locator('.validation-error').waitFor();
+      assert(await admin.isVisible(), 'validation reopens field');
+      assert.equal(await admin.inputValue(), '789');
+      await context.close();
+    });
+
+    await check('readfirst pending notice tracks this tab and apply dialog guards requests and focus', async () => {
+      const { context, page, calls } = await fixture(browser);
+      assert.equal(await page.locator('#settings-pending-notice').count(), 1, 'sidebar contains pending notice');
+      await modifyField(page, '[id="f-chat.admin_id"]', '456');
+      await page.locator('#save').click();
+      await page.locator('#settings-pending-notice').waitFor();
+      assert.match(await page.locator('#settings-pending-text').textContent(), /聊天/);
+      await page.locator('#apply').click();
+      const dialog = page.locator('#settings-apply-dialog');
+      assert(await dialog.isVisible());
+      assert.equal(await dialog.getAttribute('role'), 'alertdialog');
+      assert.match(await dialog.textContent(), /Telegram 的新訊息會在啟動後處理.*最多等待 60 秒後中斷/);
+      assert(await dialog.evaluate(e => e.contains(document.activeElement)));
+      await page.keyboard.press('Shift+Tab');
+      assert(await dialog.evaluate(e => e.contains(document.activeElement)));
+      await page.keyboard.press('Escape');
+      assert(!await dialog.isVisible());
+      assert(await page.locator('#apply').evaluate(e => e === document.activeElement));
+      assert(!calls.some(c => c.path === '/settings/api/apply'));
+      await page.reload();
+      await page.locator('#settings-pending-notice').waitFor();
+      assert.equal(await page.locator('#settings-pending-text').textContent(), '已儲存的變更要重啟才會生效');
+      await modifyField(page, '[id="f-chat.admin_id"]', '789');
+      await page.locator('#apply').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => !document.getElementById('reconnect-notice').hidden);
+      assert.deepEqual(calls.slice(-2).map(c => c.path), ['/settings/api/config', '/settings/api/apply']);
+      assert.equal(calls.at(-2).body.chat.admin_id, 789);
+      await context.close();
+    });
+
+    await check('readfirst save bar counts fields across groups and discards or saves all', async () => {
+      const { context, page, calls } = await fixture(browser);
+      assert.equal(await page.locator('#settings-save-bar').count(), 1, 'detail column includes a conditional save bar');
+      assert(!await page.locator('#settings-save-bar').isVisible());
+      await modifyField(page, '[id="f-chat.admin_id"]', '456');
+      await page.locator('[data-section="system"]').click();
+      await modifyField(page, '[id="f-mcp.port"]', '9876');
+      assert.match(await page.locator('#settings-change-count').textContent(), /^2 項未儲存/);
+      assert.equal(await page.locator('[data-section="chat"] .settings-badge').textContent(), '未儲存');
+      assert.equal(await page.locator('[data-section="system"] .settings-badge').textContent(), '未儲存');
+      await page.locator('#discard-settings').click();
+      assert.equal(await page.locator('[id="f-chat.admin_id"]').inputValue(), '123');
+      assert.equal(await page.locator('[id="f-mcp.port"]').inputValue(), '8765');
+      assert(!await page.locator('#settings-save-bar').isVisible());
+      await modifyField(page, '[id="f-mcp.port"]', '9876');
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
+      assert.equal(calls.at(-1).body.mcp.port, 9876);
+      assert.equal(calls.at(-1).body.chat.admin_id, 123);
+      await context.close();
+    });
+
+    await check('readfirst groups have summaries, ordered headings, search, and effects', async () => {
+      const { context, page, errors } = await fixture(browser);
+      assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['Telegram', '大腦與 Agent', '系統']);
+      assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
+      assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127.0.0.1:8765.*Asia\/Taipei/);
+      await page.locator('#settings-search').fill('摘要時間');
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['inbox']);
+      await page.locator('[data-section="inbox"]').click();
+      assert(await page.locator('[id="f-inbox.digest_times"]').evaluate(e => e.closest('.row').classList.contains('search-match')));
+      await page.locator('#settings-search').fill('');
+      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 7);
+      await page.locator('[data-section="models"]').click();
+      assert.equal(await page.locator('#settings-effect').textContent(), '● 勾選即時生效，不用儲存');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('readfirst inbox rules rows cover select, checkbox, secret hints and edits', async () => {
+      const { context, page, calls } = await fixture(browser);
+      await page.locator('[data-section="inbox"]').click();
+
+      // 1. Secret field: api_hash shows hint and replacement
+      const hashRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-uc.api_hash"]') });
+      assert.match(await hashRow.locator('.readfirst-value').textContent(), /••••h1H2 · 已鎖定/);
+      await hashRow.locator('.readfirst-edit').click();
+      await page.locator('[id="f-uc.api_hash"]').fill('new-api-hash');
+      await hashRow.locator('.readfirst-confirm').click();
+      assert.match(await hashRow.locator('.readfirst-value').textContent(), /新值（待儲存）/);
+
+      // 2. Single text field: digest_times
+      const digestRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-inbox.digest_times"]') });
+      await digestRow.locator('.readfirst-edit').click();
+      await page.locator('[id="f-inbox.digest_times"]').fill('09:00, 18:00');
+      await digestRow.locator('.readfirst-confirm').click();
+      assert.equal(await digestRow.locator('.readfirst-value').textContent(), '09:00, 18:00');
+
+      // 3. Select field: todo_destination
+      const destRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-inbox.todo_destination"]') });
+      assert.match(await destRow.locator('.readfirst-value').textContent(), /mytodo/);
+      await destRow.locator('.readfirst-edit').click();
+      await page.locator('[id="f-inbox.todo_destination"]').selectOption('mcp_agent');
+      await destRow.locator('.readfirst-confirm').click();
+      assert.match(await destRow.locator('.readfirst-value').textContent(), /mcp_agent/);
+      assert(!await page.locator('#todo-mcp-fields').isHidden(), 'mcp fields become visible');
+
+      // 4. Secret field inside mcp fields: todo_mcp_token
+      const mcpTokenRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-inbox.todo_mcp_token"]') });
+      assert.match(await mcpTokenRow.locator('.readfirst-value').textContent(), /••••t1T2 · 已鎖定/);
+
+      // 5. Checkbox field: advice_enabled
+      const adviceRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-inbox.advice_enabled"]') });
+      assert.equal(await adviceRow.locator('.readfirst-value').textContent(), '關閉');
+      await adviceRow.locator('.readfirst-edit').click();
+      await page.locator('[id="f-inbox.advice_enabled"]').check();
+      await adviceRow.locator('.readfirst-confirm').click();
+      assert.equal(await adviceRow.locator('.readfirst-value').textContent(), '開啟');
+
+      // Cancel check: edit advice_enabled, uncheck and cancel
+      await adviceRow.locator('.readfirst-edit').click();
+      await page.locator('[id="f-inbox.advice_enabled"]').uncheck();
+      await adviceRow.locator('.readfirst-cancel').click();
+      assert.equal(await adviceRow.locator('.readfirst-value').textContent(), '開啟');
+
+      // Verify user-client login and whitelist are not readfirst rows
+      assert.equal(await page.locator('.readfirst-row').filter({ has: page.locator('[id="f-uc.api_id"]') }).count(), 0);
+      assert.equal(await page.locator('.readfirst-row').filter({ has: page.locator('#dm-whitelist-rows') }).count(), 0);
+
+      // Save and verify calls
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
+      const lastCall = calls.at(-1).body;
+      assert.equal(lastCall.inbox.user_client_api_hash, 'new-api-hash');
+      assert.deepEqual(lastCall.inbox.digest_times, ['09:00', '18:00']);
+      assert.equal(lastCall.inbox.todo_destination, 'mcp_agent');
+      assert.equal(lastCall.inbox.advice_enabled, true);
+
+      await context.close();
+    });
+
+    await check('readfirst brain and system rows cover briefing expand, load defaults, heartbeat and system fields', async () => {
+      const { context, page, calls } = await fixture(browser, {
+        config: {
+          ...config,
+          brain: { ...config.brain, briefing: '第一行\n第二行\n第三行\n第四行\n第五行' },
+          heartbeat: { enabled: true, interval_minutes: 15, active_hours: '09:00-22:00' },
+        }
+      });
+
+      // 1. Brain section
+      await page.locator('[data-section="brain"]').click();
+      const briefingRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-brain.briefing"]') });
+
+      // Briefing shows first 3 lines when collapsed
+      const expandBtn = briefingRow.locator('.readfirst-expand');
+      assert(await expandBtn.isVisible(), 'expand button visible for >3 lines');
+      assert.equal(await expandBtn.textContent(), '展開');
+      assert.equal(await briefingRow.locator('.readfirst-value').textContent(), '第一行\n第二行\n第三行');
+
+      // Click 展開 -> shows full briefing, button becomes 收起
+      await expandBtn.click();
+      assert.equal(await expandBtn.textContent(), '收起');
+      assert.equal(await briefingRow.locator('.readfirst-value').textContent(), '第一行\n第二行\n第三行\n第四行\n第五行');
+
+      // Click 收起 -> collapses back
+      await expandBtn.click();
+      assert.equal(await expandBtn.textContent(), '展開');
+      assert.equal(await briefingRow.locator('.readfirst-value').textContent(), '第一行\n第二行\n第三行');
+
+      // Click 修改 -> 載入預設
+      await briefingRow.locator('.readfirst-edit').click();
+      await page.locator('#load-brain-briefing-default').click();
+      assert.equal(await page.locator('[id="f-brain.briefing"]').inputValue(), '預設工作指示');
+      // Confirm briefing edit -> marked as unsaved
+      await briefingRow.locator('.readfirst-confirm').click();
+      assert.equal(await briefingRow.locator('.readfirst-value').textContent(), '預設工作指示');
+      assert(!await briefingRow.locator('.settings-badge').isHidden(), 'marked as unsaved after loading defaults');
+
+      // Heartbeat settings
+      const heartbeatRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-heartbeat.enabled"]') });
+      assert.equal(await heartbeatRow.locator('.readfirst-value').textContent(), '開啟');
+
+      // Verify brain current is distinct and dl is intact
+      assert.equal(await page.locator('#brain-current').innerText(), 'cursor / cursor-model');
+
+      // 2. System section
+      await page.locator('[data-section="system"]').click();
+      const portRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-mcp.port"]') });
+      assert.equal(await portRow.locator('.readfirst-value').textContent(), '8765');
+      await portRow.locator('.readfirst-edit').click();
+      await page.locator('[id="f-mcp.port"]').fill('9999');
+      await portRow.locator('.readfirst-confirm').click();
+      assert.equal(await portRow.locator('.readfirst-value').textContent(), '9999');
+
+      // Save all and check payload
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
+      const lastCall = calls.at(-1).body;
+      assert.equal(lastCall.brain.briefing, '預設工作指示');
+      assert.equal(lastCall.mcp.port, 9999);
+
+      await context.close();
+    });
+
+
     await check('review snapshots preserve overview and calendar layout', async () => {
       const { context, page } = await fixture(browser, { planning: true, reducedMotion: 'reduce' });
       await context.route('**/api/status', route => route.fulfill({ json: { ok: true, mode: 'setup', reason: '設定尚未完成', version: 'fixture', uptime_seconds: 3600 } }));
@@ -359,18 +622,86 @@ async function check(name, body) {
       const { context, page, errors } = await fixture(browser);
       assert(await page.locator('.shell > .top-bar > nav.tools').count(), 'navigation belongs to top bar');
       assert.equal(await page.locator('#brain-indicator').innerText(), '大腦 cursor · cursor-model');
+
+      // Clean state: #save and #apply are hidden
+      assert.equal(await page.locator('#save').isVisible(), false);
+      assert.equal(await page.locator('#apply').isVisible(), false);
+
+      // Trigger unsaved edits and pending apply so both controls appear
+      await modifyField(page, '[id="f-chat.admin_id"]', '456');
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
+      await modifyField(page, '[id="f-chat.admin_id"]', '789');
+
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         await page.locator('[data-section="system"]').click();
         const header = await page.locator('.top-bar').boundingBox();
         const left = await page.locator('#view-settings nav.side').boundingBox();
-        await page.locator('#view-settings .main-body').evaluate(e => { e.scrollTop = e.scrollHeight; });
+
+        if (width >= 800) {
+          // Condition 2: save bar is sticky and visible at multiple scroll positions (top, middle, bottom)
+          for (const scrollTarget of [0, 0.5, 1]) {
+            await page.locator('#view-settings .main-body').evaluate((e, target) => {
+              e.scrollTop = e.scrollHeight * target;
+            }, scrollTarget);
+            const saveBar = await page.locator('#settings-save-bar').boundingBox();
+            assert(saveBar, `save bar visible at scroll position ${scrollTarget}`);
+            assert(saveBar.y >= header.y + header.height && saveBar.y + saveBar.height <= 900 + 1, `save bar stays visible in right column viewport at ${width}px, scroll ${scrollTarget}`);
+          }
+        } else {
+          // Originally "scrolled to System bottom still sees save"
+          await page.evaluate(() => {
+            const scroller = document.querySelector('#view-settings .main.list-detail');
+            scroller.scrollTop = scroller.scrollHeight;
+          });
+          const saveBar = await page.locator('#settings-save-bar').boundingBox();
+          assert(saveBar, `save bar visible at scroll position bottom for ${width}px`);
+          assert(saveBar.y >= header.y + header.height && saveBar.y + saveBar.height <= 900 + 1, `save bar stays visible at ${width}px when scrolled to bottom`);
+        }
+
         assert.equal((await page.locator('.top-bar').boundingBox()).y, header.y);
         if (width >= 800) assert.equal((await page.locator('#view-settings nav.side').boundingBox()).y, left.y);
-        for (const id of ['save', 'apply']) {
-          const box = await page.locator('#' + id).boundingBox();
-          assert(box.y >= header.y + header.height && box.y + box.height <= 900, `${id} stays below top bar`);
+
+        // Condition 1: Accessibility for #save and #apply in 1440/1024/390: in viewport, not clipped, width >= 44
+        if (width >= 800) {
+          for (const id of ['save', 'apply']) {
+            const btn = page.locator('#' + id);
+            const box = await btn.boundingBox();
+            assert(box, `${id} is visible`);
+            assert(box.x >= 0 && box.x + box.width <= width + 1, `${id} clipped horizontally at ${width}px: x=${box.x}, w=${box.width}`);
+            assert(box.y >= 0 && box.y + box.height <= 901, `${id} clipped vertically at ${width}px: y=${box.y}, h=${box.height}`);
+            assert(box.width >= 44, `${id} width ${box.width}px < 44px at ${width}px`);
+          }
+        } else {
+          // At 390, check #save when scrolled to bottom, and #apply when scrolled to top
+          const saveBox = await page.locator('#save').boundingBox();
+          assert(saveBox, 'save button is visible at 390px scrolled to bottom');
+          assert(saveBox.x >= 0 && saveBox.x + saveBox.width <= width + 1, `save clipped at 390px`);
+          assert(saveBox.width >= 44, `save width ${saveBox.width}px < 44px at 390px`);
+
+          await page.locator('#settings-pending-notice').scrollIntoViewIfNeeded();
+          const applyBox = await page.locator('#apply').boundingBox();
+          assert(applyBox, 'apply button is visible at 390px');
+          assert(applyBox.x >= 0 && applyBox.x + applyBox.width <= width + 1, `apply clipped at 390px`);
+          assert(applyBox.y >= 0 && applyBox.y + applyBox.height <= 901, `apply clipped vertically at 390px: y=${applyBox.y}, h=${applyBox.height}`);
+          assert(applyBox.width >= 44, `apply width ${applyBox.width}px < 44px at 390px`);
         }
+
+        // Condition 3: Pending notice at 390 width must not be occluded by bottom-right floating element (#runtime-info)
+        if (width === 390) {
+          await page.locator('#settings-pending-notice').scrollIntoViewIfNeeded();
+          const noticeBox = await page.locator('#settings-pending-notice').boundingBox();
+          const runtimeBox = await page.locator('#runtime-info').boundingBox();
+          if (noticeBox && runtimeBox) {
+            const overlap = !(noticeBox.x + noticeBox.width <= runtimeBox.x ||
+                              runtimeBox.x + runtimeBox.width <= noticeBox.x ||
+                              noticeBox.y + noticeBox.height <= runtimeBox.y ||
+                              runtimeBox.y + runtimeBox.height <= noticeBox.y);
+            assert(!overlap, 'pending notice occluded by #runtime-info at 390px');
+          }
+        }
+
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       }
       await page.setViewportSize({ width: 390, height: 900 });
@@ -386,13 +717,18 @@ async function check(name, body) {
       const { context, page } = await fixture(browser, { pendingApply: true });
       await page.reload();
       await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
+      const tokenRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-chat.token"]') });
+      await tokenRow.locator('.readfirst-edit').click();
       await page.locator('[id="f-chat.token"]').fill('edited-token');
+      await tokenRow.locator('.readfirst-confirm').click();
       assert.equal(await page.locator('#shell-settings').innerText(), '有未儲存變更');
       await page.locator('[data-tool="overview"]').click();
       await page.locator('#shell-settings').click();
       assert(await page.locator('#view-settings').isVisible());
       assert.equal(await page.locator('[id="f-chat.token"]').inputValue(), 'edited-token');
+      await tokenRow.locator('.readfirst-edit').click();
       await page.locator('[id="f-chat.token"]').fill('fixture-token');
+      await tokenRow.locator('.readfirst-confirm').click();
       await context.route('**/api/status', route => route.abort());
       await page.evaluate(() => refreshStatus());
       assert.equal(await page.locator('#shell-runtime').innerText(), '無法連線');
@@ -442,6 +778,7 @@ async function check(name, body) {
       const other = await context.newPage();
       await other.goto('http://telebrain.test/?view=schedule');
       await other.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
+      await modifyField(page, '[id="f-chat.admin_id"]', '456');
       await page.locator('#save').click();
       await other.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用', { timeout: 6000 });
       assert.deepEqual(externalRequests, [], 'requests must stay on the panel origin');
@@ -1115,7 +1452,7 @@ async function check(name, body) {
       }));
       await page.waitForFunction(() => document.getElementById('brain-current').textContent === 'kiro / 預設模型');
       assert.equal(await page.evaluate(() => settingsDirty()), false);
-      await page.locator('[id="f-brain.agent"]').fill('local-choice');
+      await modifyField(page, '[id="f-brain.agent"]', 'local-choice');
       snapshot = { ok: true, agent: 'cursor', model: 'next-model', source: 'session' };
       await page.waitForFunction(() => document.getElementById('brain-current').textContent === 'cursor / next-model');
       assert.equal(await page.locator('[id="f-brain.agent"]').inputValue(), 'local-choice');
@@ -1177,9 +1514,11 @@ async function check(name, body) {
     await check('settings remain usable at desktop, tablet and narrow widths', async () => {
       const { context, page, errors } = await fixture(browser);
       assert.equal(await page.locator('nav.tools [data-tool]').count(), 5);
+      assert.equal(await page.locator('#save').isVisible(), false);
+      assert.equal(await page.locator('#apply').isVisible(), false);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 800 });
-        for (const selector of ['#save', '#apply', '#brain-indicator', '#shell-status', '[id="f-chat.token"]']) {
+        for (const selector of ['#brain-indicator', '#shell-status']) {
           const box = await page.locator(selector).boundingBox();
           assert(box.x >= 0 && box.x + box.width <= width + 1, `${selector} clipped at ${width}px`);
           assert(box.width >= 44, `${selector} unusably narrow at ${width}px`);
@@ -1218,8 +1557,24 @@ async function check(name, body) {
       const { context, page } = await fixture(browser, { firstRun: true });
       assert(await page.locator('#simple-setup').isVisible());
       assert.equal(await page.locator('#view-settings nav.side').isVisible(), false);
+      assert(await page.locator('label[for="f-chat.token"]').isVisible(), 'chat.token label visible in first-run');
+      assert(await page.locator('label[for="f-chat.admin_id"]').isVisible(), 'chat.admin_id label visible in first-run');
+      assert(await page.locator('label[for="f-chat.group_id"]').isVisible(), 'chat.group_id label visible in first-run');
       await page.locator('#advanced-settings').click();
       assert(await page.locator('#view-settings nav.side').isVisible());
+
+      // Test Item 2: first run -> advanced -> brain -> edit agent -> cancel retains original value without dirty changes
+      await page.locator('[data-section="brain"]').click();
+      const agentInput = page.locator('[id="f-brain.agent"]');
+      const agentRow = page.locator('.readfirst-row').filter({ has: agentInput });
+      const origVal = await agentRow.locator('.readfirst-value').innerText();
+      await agentRow.locator('.readfirst-edit').click();
+      await agentInput.fill('temporary-agent');
+      await agentRow.locator('.readfirst-cancel').click();
+      assert.equal(await agentRow.locator('.readfirst-value').innerText(), origVal);
+      assert(await page.locator('#settings-save-bar').isHidden(), 'save bar hidden after cancel');
+      assert.equal(await page.locator('[data-section="brain"] .settings-badge').isHidden(), true);
+
       await context.close();
     });
 
@@ -1230,9 +1585,11 @@ async function check(name, body) {
       assert.deepEqual(await page.evaluate(() => collect().chat.allowed), {
         '-456': { user_ids: [123], require_mention: false },
       });
+      await modifyField(page, '[id="f-brain.agent"]', 'custom-agent');
       await page.locator('#save').click();
       await page.waitForFunction(() => !document.getElementById('save').disabled);
-      assert.match(await page.locator('#settings-state').innerText(), /待套用/);
+      assert.equal(await page.locator('[data-section="brain"] .settings-badge').innerText(), '待套用');
+      assert.match(await page.locator('#settings-pending-text').innerText(), /重啟才會生效/);
       await context.close();
     });
 
@@ -1248,8 +1605,10 @@ async function check(name, body) {
     await check('programmatic defaults mark settings dirty and navigation preserves edits', async () => {
       const { context, page } = await fixture(browser);
       await page.locator('[data-section="brain"]').click();
+      await page.locator('.readfirst-row').filter({ has: page.locator('[id="f-brain.briefing"]') }).locator('.readfirst-edit').click();
       await page.locator('#load-brain-briefing-default').click();
-      assert.match(await page.locator('#settings-state').innerText(), /未儲存/);
+      assert.match(await page.locator('#settings-change-count').innerText(), /未儲存/);
+      assert.equal(await page.locator('[data-section="brain"] .settings-badge').innerText(), '未儲存');
       await page.locator('[data-tool="overview"]').click();
       await page.locator('[data-tool="settings"]').click();
       assert(await page.locator('[data-section-panel="chat"]').isVisible());
@@ -1264,8 +1623,8 @@ async function check(name, body) {
       const second = await context.newPage();
       await second.goto('http://telebrain.test/settings');
       await second.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
-      await second.locator('[id="f-chat.admin_id"]').fill('999');
-      await page.locator('[id="f-chat.admin_id"]').fill('124');
+      await modifyField(second, '[id="f-chat.admin_id"]', '999');
+      await modifyField(page, '[id="f-chat.admin_id"]', '124');
       await page.locator('#save').click();
       await second.waitForFunction(() => !document.getElementById('settings-conflict').hidden);
       assert.equal(await second.locator('[id="f-chat.admin_id"]').inputValue(), '999');
@@ -1297,19 +1656,22 @@ async function check(name, body) {
         if (requests.length === 1) await gate;
         return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
       } });
-      await page.locator('[id="f-chat.admin_id"]').fill('124');
-      assert.match(await page.locator('#settings-state').innerText(), /未儲存/);
+      await modifyField(page, '[id="f-chat.admin_id"]', '124');
+      assert.match(await page.locator('#settings-change-count').innerText(), /未儲存/);
+      assert.equal(await page.locator('[data-section="chat"] .settings-badge').innerText(), '未儲存');
       assert(await page.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; }));
       await page.locator('#save').click();
       await page.waitForFunction(() => document.getElementById('save').disabled);
       assert(await page.locator('#apply').isDisabled());
-      await page.locator('[id="f-chat.admin_id"]').fill('125');
+      await modifyField(page, '[id="f-chat.admin_id"]', '125');
       release();
       await page.waitForFunction(() => !document.getElementById('save').disabled);
-      assert.match(await page.locator('#settings-state').innerText(), /未儲存/);
+      assert.match(await page.locator('#settings-change-count').innerText(), /未儲存/);
+      assert.equal(await page.locator('[data-section="chat"] .settings-badge').innerText(), '未儲存');
       assert.equal(calls.length, 1);
       assert.equal(calls[0].body.chat.admin_id, 124);
       await page.locator('#apply').click();
+      await page.locator('#confirm-settings-apply').click();
       await page.waitForFunction(() => !document.getElementById('apply').disabled);
       assert.deepEqual(calls.map(c => c.method), ['PUT', 'PUT', 'POST']);
       assert.equal(calls[1].body.chat.admin_id, 125);
@@ -1321,14 +1683,15 @@ async function check(name, body) {
 
     await check('validation, network and apply errors preserve edits and recover controls', async () => {
       let failure = 'validation';
-      const { context, page, calls, errors } = await fixture(browser, { write: route => {
+      const { context, page, calls, errors } = await fixture(browser, { pendingApply: true, write: route => {
         if (failure === 'network') return route.abort();
         if (failure === 'validation') return route.fulfill({ status: 422, contentType: 'application/json', body: '{"ok":false,"errors":[{"field":"chat.admin_id","message":"管理員 ID 無效"}]}' });
         if (route.request().url().endsWith('/apply')) return route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"套用測試失敗"}' });
         return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
       } });
-      await page.locator('[id="f-chat.admin_id"]').fill('124');
+      await modifyField(page, '[id="f-chat.admin_id"]', '124');
       await page.locator('#apply').click();
+      await page.locator('#confirm-settings-apply').click();
       await page.waitForFunction(() => !document.getElementById('apply').disabled);
       assert.equal(calls.length, 1);
       assert.equal(await page.locator('[id="f-chat.admin_id"]').getAttribute('aria-invalid'), 'true');
@@ -1339,9 +1702,11 @@ async function check(name, body) {
       assert.equal(await page.locator('[id="f-chat.admin_id"]').inputValue(), '124');
       failure = 'apply';
       await page.locator('#apply').click();
+      await page.locator('#confirm-settings-apply').click();
       await page.waitForFunction(() => !document.getElementById('apply').disabled);
       assert.match(await page.locator('#banner').innerText(), /套用測試失敗/);
-      assert.match(await page.locator('#settings-state').innerText(), /待套用/);
+      assert.equal(await page.locator('[data-section="brain"] .settings-badge').innerText(), '待套用');
+      assert.match(await page.locator('#settings-pending-text').innerText(), /重啟才會生效/);
       await page.locator('[data-tool="overview"]').click();
       assert.match(await page.locator('#shell-settings').innerText(), /待套用/);
       await page.locator('[data-tool="settings"]').click();
@@ -1378,9 +1743,9 @@ async function check(name, body) {
     await check('console status text contrast and status pills follow tokens', async () => {
       const { context, page } = await fixture(browser);
       await page.locator('[data-tool="settings"]').click();
-      await page.locator('[id="f-chat.admin_id"]').fill('9999');
-      const stateColor = await page.locator('#settings-state').evaluate(e => getComputedStyle(e).color);
-      assert.equal(stateColor, 'rgb(124, 45, 18)', 'unsaved edits text resolves to rgb(124, 45, 18)');
+      await modifyField(page, '[id="f-chat.admin_id"]', '9999');
+      const badgeColor = await page.locator('[data-section="chat"] .settings-badge').evaluate(e => getComputedStyle(e).color);
+      assert.equal(badgeColor, 'rgb(124, 45, 18)', 'unsaved badge text resolves to rgb(124, 45, 18)');
 
       await page.locator('#save').click();
       await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
@@ -1463,6 +1828,8 @@ async function check(name, body) {
       const threadsInput = page.locator('#allowed-rows [data-f="threads"]').first();
       assert.equal(await threadsInput.inputValue(), 'null', 'thread_ids [null] displays as null');
 
+      const labelInput = page.locator('#allowed-rows [data-f="label"]').first();
+      await labelInput.fill('工作群-編輯');
       await page.locator('#save').click();
       await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
       const lastSave = calls.find(c => c.path === '/settings/api/config');
@@ -1482,12 +1849,14 @@ async function check(name, body) {
       };
       const { context, page } = await fixture(browser, { config: allowedConfig });
       await page.locator('[data-tool="settings"]').click();
-      assert.equal(await page.locator('#settings-state').innerText(), '沒有未儲存的變更');
+      assert(await page.locator('#settings-save-bar').isHidden());
+      assert(await page.locator('[data-section="chat"] .settings-badge').isHidden());
       assert(await page.locator('#shell-settings').isHidden());
 
       await page.locator('#allowed-rows .remove-row').first().click();
       await page.waitForTimeout(100);
-      assert.equal(await page.locator('#settings-state').innerText(), '有未儲存的變更');
+      assert.match(await page.locator('#settings-change-count').innerText(), /未儲存/);
+      assert.equal(await page.locator('[data-section="chat"] .settings-badge').innerText(), '未儲存');
       assert.equal(await page.locator('#shell-settings').innerText(), '有未儲存變更');
       assert(await page.locator('#shell-settings').isVisible());
       await context.close();
@@ -1503,7 +1872,7 @@ async function check(name, body) {
           },
         },
       };
-      const { context, page } = await fixture(browser, { config: allowedConfig });
+      const { context, page } = await fixture(browser, { config: allowedConfig, pendingApply: true });
       await page.locator('[data-tool="settings"]').click();
 
       const results = await page.evaluate(() => {
@@ -1548,7 +1917,7 @@ async function check(name, body) {
           },
         },
       };
-      const { context, page, calls } = await fixture(browser, { config: allowedConfig });
+      const { context, page, calls } = await fixture(browser, { config: allowedConfig, pendingApply: true });
       await page.locator('[data-tool="settings"]').click();
       const threadsInput = page.locator('#allowed-rows [data-f="threads"]').first();
 

@@ -10,6 +10,8 @@
     --danger-bg: #FEF2F2; --danger-text: #991B1B;
     --pending-bg: #FEF3C7; --pending-text: #713F12;
     --dirty-bg: #FFEDD5; --dirty-text: #7C2D12;
+    --dirty-border: #D6B49A;
+    --dialog-backdrop: rgba(24, 24, 27, .45);
     --todo-open-bg: #F4F4F5; --todo-open-bar: #71717A; --todo-open-fg: #18181B;
     --todo-doing-bg: #DBEAFE; --todo-doing-bar: #2449D8; --todo-doing-fg: #1E3A8A;
     --todo-done-bg: #DCFCE7; --todo-done-bar: #15803D; --todo-done-fg: #166534;

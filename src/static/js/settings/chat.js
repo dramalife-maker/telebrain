@@ -2,6 +2,12 @@ function setSimpleMode(on) {
   simpleMode = on;
   document.getElementById('view-settings').classList.toggle('simple-setup', on);
   el('simple-setup').hidden = !on;
+  const actions = el('settings-page-actions');
+  const saveActions = el('settings-save-bar').querySelector('.actions');
+  (on ? actions : saveActions).appendChild(el('save'));
+  (on ? actions : el('settings-pending-notice')).appendChild(el('apply'));
+  if (typeof initializeReadfirstRows === 'function') initializeReadfirstRows();
+  if (!on && typeof closeSettingsEdits === 'function') closeSettingsEdits();
 }
 
 function allowlistRowsEmpty() {
@@ -46,6 +52,8 @@ function showSection(name) {
   if (name === 'models') {
     for (const p of ['claude-code', 'cursor', 'kiro', 'codex', 'agy']) loadModelCatalogCard(p);
   }
+  if (typeof renderSettingsGroups === 'function') renderSettingsGroups();
+  if (typeof filterSettingsGroups === 'function') filterSettingsGroups();
 }
 
 for (const btn of document.querySelectorAll('nav.side [data-section]')) {
