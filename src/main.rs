@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use telebrain::agents::acp::AcpBackend;
@@ -251,6 +252,7 @@ async fn run_setup_mode(
     shutdown_signal: &mut std::pin::Pin<&mut impl std::future::Future<Output = ()>>,
     on_setup_mode: &dyn Fn(&str, &str),
     reason: String,
+    settings_pending_apply: &Arc<AtomicBool>,
 ) -> anyhow::Result<bool> {
     let listener = tokio::net::TcpListener::bind((SETTINGS_BIND_HOST, 0)).await?;
     let url = format!("http://{}/?view=settings", listener.local_addr()?);
@@ -268,6 +270,7 @@ async fn run_setup_mode(
         runtime: Arc::new(std::sync::Mutex::new(
             telebrain::settings::RuntimeStatus::setup(reason.clone()),
         )),
+        settings_pending_apply: settings_pending_apply.clone(),
         started_at: std::time::Instant::now(),
         store: None,
         login_backend_factory: telebrain::settings::default_login_backend_factory(),
@@ -1354,6 +1357,7 @@ async fn supervise(
     on_settings_ready: &dyn Fn(&str),
 ) -> anyhow::Result<()> {
     let (apply_tx, mut apply_rx) = tokio::sync::mpsc::channel::<ApplyRequest>(4);
+    let settings_pending_apply = Arc::new(AtomicBool::new(false));
     loop {
         let outcome = open_and_load_settings(&db_path).await?;
         let config = match outcome {
@@ -1366,6 +1370,7 @@ async fn supervise(
                     &mut shutdown_signal,
                     on_setup_mode,
                     FIRST_RUN_NOTICE.to_string(),
+                    &settings_pending_apply,
                 )
                 .await?;
                 if !entered {
@@ -1381,6 +1386,7 @@ async fn supervise(
                     &mut shutdown_signal,
                     on_setup_mode,
                     msg,
+                    &settings_pending_apply,
                 )
                 .await?;
                 if !entered {
@@ -1404,6 +1410,7 @@ async fn supervise(
                     &mut shutdown_signal,
                     on_setup_mode,
                     format!("{err:?}"),
+                    &settings_pending_apply,
                 )
                 .await?;
                 if !entered {
@@ -1424,6 +1431,7 @@ async fn supervise(
                     &mut shutdown_signal,
                     on_setup_mode,
                     format!("{err:?}"),
+                    &settings_pending_apply,
                 )
                 .await?;
                 if !entered {
@@ -1442,6 +1450,7 @@ async fn supervise(
             bound_by_us: Some((SETTINGS_BIND_HOST.to_string(), app.config.mcp.port)),
             apply: apply_callback(apply_tx.clone()),
             runtime: runtime.clone(),
+            settings_pending_apply: settings_pending_apply.clone(),
             started_at: std::time::Instant::now(),
             store: Some(app.store.clone()),
             login_backend_factory: telebrain::settings::default_login_backend_factory(),
@@ -1451,6 +1460,7 @@ async fn supervise(
         });
         let router = app.mcp_router.clone().merge(settings);
         let on_ready = |url: &str| {
+            settings_pending_apply.store(false, Ordering::SeqCst);
             *runtime.lock().unwrap() = telebrain::settings::RuntimeStatus::running();
             on_settings_ready(url);
         };
@@ -1505,6 +1515,7 @@ async fn supervise(
                     &mut shutdown_signal,
                     on_setup_mode,
                     format!("{err:?}"),
+                    &settings_pending_apply,
                 )
                 .await?;
                 if !entered {
@@ -1907,6 +1918,7 @@ mod tests {
             runtime: Arc::new(std::sync::Mutex::new(
                 telebrain::settings::RuntimeStatus::running(),
             )),
+            settings_pending_apply: Arc::new(AtomicBool::new(false)),
             started_at: std::time::Instant::now(),
             store: Some(Arc::new(store)),
             login_backend_factory: telebrain::settings::default_login_backend_factory(),

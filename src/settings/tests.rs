@@ -69,6 +69,7 @@ fn state_of(
         bound_by_us: None,
         apply: unimplemented_apply(),
         runtime: Arc::new(Mutex::new(status)),
+        settings_pending_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
         store,
         login_backend_factory: super::default_login_backend_factory(),
@@ -115,6 +116,69 @@ async fn test_state_with_store() -> SettingsState {
         Some(Arc::new(store)),
         RuntimeStatus::running(),
     )
+}
+
+#[tokio::test]
+async fn pending_apply_tracks_successful_saves_and_rejected_saves() {
+    let app = router(empty_state().await);
+    let (_, body) = call(app.clone(), get("/api/status")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["settings_pending_apply"],
+        false
+    );
+    let mut invalid = valid_put_body();
+    invalid["chat"]["token"] = serde_json::json!("");
+    let (status, _) = call(
+        app.clone(),
+        json_req("PUT", "/settings/api/config", invalid.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, body) = call(app.clone(), get("/api/status")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["settings_pending_apply"],
+        false
+    );
+    let (status, _) = call(
+        app.clone(),
+        json_req("PUT", "/settings/api/config", valid_put_body()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = call(app.clone(), get("/api/status")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["settings_pending_apply"],
+        true
+    );
+    let (status, _) = call(
+        app.clone(),
+        json_req("PUT", "/settings/api/config", invalid),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, body) = call(app, get("/api/status")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["settings_pending_apply"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn pending_apply_unchanged_when_save_cannot_write() {
+    let state = empty_state().await;
+    state.settings_pool.close().await;
+    let app = router(state);
+    let (status, _) = call(
+        app.clone(),
+        json_req("PUT", "/settings/api/config", valid_put_body()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let (_, body) = call(app, get("/api/status")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["settings_pending_apply"],
+        false
+    );
 }
 
 async fn call(router: Router, req: Request<Body>) -> (StatusCode, String) {
@@ -274,6 +338,62 @@ fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
         .header("content-type", "application/json")
         .body(Body::from(serde_json::to_string(&body).unwrap()))
         .unwrap()
+}
+
+#[test]
+fn console_design_tokens_match_shared_control_contract() {
+    for token in [
+        "--bg: #F7F7F5",
+        "--surface: #FFFFFF",
+        "--nav: #EFEFEC",
+        "--text: #18181B",
+        "--muted: #3F3F46",
+        "--subtle: #52525B",
+        "--border: #E4E4E7",
+        "--divider: #F4F4F5",
+        "--input-border: #D4D4D8",
+        "--accent: #2449D8",
+        "--accent-hover: #1A36A6",
+        "--selected: #EEF2FF",
+        "--primary: #18181B",
+        "--success: #15803D",
+        "--danger: #B42318",
+        "--radius-button: 6px",
+        "--radius-input: 8px",
+        "--radius-panel: 10px",
+        "--radius-dialog: 12px",
+        "--radius-pill: 999px",
+        "--font-title: 22px",
+        "--font-column: 18px",
+        "--font-body: 14px",
+        "--font-secondary: 13px",
+        "--font-small: 12px",
+        "Inter, \"Noto Sans TC\", \"Microsoft JhengHei\", sans-serif",
+        "\"JetBrains Mono\", Consolas, monospace",
+        "outline: 2px solid var(--accent); outline-offset: 2px",
+        "@media (prefers-reduced-motion: no-preference)",
+    ] {
+        assert!(
+            PAGE_HTML.contains(token),
+            "missing shared token or control rule: {token}"
+        );
+    }
+    let lower = PAGE_HTML.to_lowercase();
+    for old in [
+        "#5f1515",
+        "#fbeae7",
+        "#e9f2ea",
+        "#e3c9c4",
+        "#7d1d1d",
+        "font-size: 10px",
+        "font-size: 11px",
+        "https://fonts",
+    ] {
+        assert!(
+            !lower.contains(old),
+            "obsolete style or external resource: {old}"
+        );
+    }
 }
 
 #[test]
@@ -1636,6 +1756,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         bound_by_us: None,
         apply: Arc::new(|| Box::pin(async { Ok(()) })),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        settings_pending_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
         store: None,
         login_backend_factory: super::default_login_backend_factory(),
@@ -1659,6 +1780,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         bound_by_us: None,
         apply: Arc::new(|| Box::pin(async { Err("重建失敗：port 被佔用".to_string()) })),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        settings_pending_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
         store: None,
         login_backend_factory: super::default_login_backend_factory(),
@@ -2687,6 +2809,7 @@ async fn seeded_state_with_mock_login(config: &crate::config::Config) -> Setting
         bound_by_us: None,
         apply: unimplemented_apply(),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        settings_pending_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
         store: None,
         login_backend_factory: Arc::new(|| Box::new(MockLoginBackend::default())),
@@ -3048,6 +3171,7 @@ async fn pick_from_recent_dialogs_when_connected() {
         bound_by_us: None,
         apply: unimplemented_apply(),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        settings_pending_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
         store: None,
         login_backend_factory: super::default_login_backend_factory(),

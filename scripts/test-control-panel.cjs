@@ -25,6 +25,11 @@ async function fixture(browser, options = {}) {
   const calls = [];
   const errors = [];
   const reads = [];
+  const externalRequests = [];
+  context.on('request', request => {
+    if (new URL(request.url()).origin !== 'http://telebrain.test') externalRequests.push(request.url());
+  });
+  let serverPending = !!options.pendingApply;
   page.on('pageerror', e => errors.push(e.message));
   page.on('dialog', dialog => dialog.accept());
   await context.route('http://telebrain.test/**', async route => {
@@ -36,12 +41,14 @@ async function fixture(browser, options = {}) {
     if (request.method() !== 'GET') {
       calls.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() });
       if (options.write) return options.write(route, calls);
+      if (url.pathname === '/settings/api/config') serverPending = true;
+      if (url.pathname === '/settings/api/apply') serverPending = false;
       return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
     }
     reads.push(url.pathname);
     let body = { ok: true };
     if (url.pathname === '/settings/api/config') body = { config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' } };
-    if (url.pathname === '/api/status') body = { ok: true, mode: 'running', version: 'review fixture', uptime_seconds: 3600 };
+    if (url.pathname === '/api/status') body = { ok: true, mode: 'running', version: 'review fixture', uptime_seconds: 3600, settings_pending_apply: serverPending };
     if (url.pathname === '/api/brain') body = { ok: true, agent: 'cursor', model: 'cursor-model', source: 'session' };
     if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? Array.from({ length: 24 }, (_, i) => ({ id: i + 1, content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' })) : [] };
     if (url.pathname === '/api/calendar') body = { ok: true, items: [], skipped_schedules: 0 };
@@ -58,10 +65,11 @@ async function fixture(browser, options = {}) {
   await page.goto('http://telebrain.test/settings');
   await page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
   await page.waitForTimeout(100);
-  return { context, page, calls, errors, reads };
+  return { context, page, calls, errors, reads, externalRequests };
 }
 
 async function check(name, body) {
+  if (process.env.UI_TEST_FILTER && !name.includes(process.env.UI_TEST_FILTER)) return;
   await body();
   console.log(`PASS ${name}`);
 }
@@ -69,6 +77,101 @@ async function check(name, body) {
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
   try {
+    await check('console top navigation and page actions stay visible while detail scrolls', async () => {
+      const { context, page, errors } = await fixture(browser);
+      assert(await page.locator('.shell > .top-bar > nav.tools').count(), 'navigation belongs to top bar');
+      assert.equal(await page.locator('#brain-indicator').innerText(), '大腦 cursor · cursor-model');
+      for (const width of [1440, 1024, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.locator('[data-section="system"]').click();
+        const header = await page.locator('.top-bar').boundingBox();
+        const left = await page.locator('#view-settings nav.side').boundingBox();
+        await page.locator('#view-settings .main-body').evaluate(e => { e.scrollTop = e.scrollHeight; });
+        assert.equal((await page.locator('.top-bar').boundingBox()).y, header.y);
+        if (width >= 800) assert.equal((await page.locator('#view-settings nav.side').boundingBox()).y, left.y);
+        for (const id of ['save', 'apply']) {
+          const box = await page.locator('#' + id).boundingBox();
+          assert(box.y >= header.y + header.height && box.y + box.height <= 900, `${id} stays below top bar`);
+        }
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      }
+      await page.setViewportSize({ width: 390, height: 900 });
+      await page.locator('[data-tool="data"]').click();
+      const list = await page.locator('#view-data .list-detail-list').boundingBox();
+      const body = await page.locator('#view-data .list-detail-body').boundingBox();
+      assert(list.y + list.height <= body.y + 1, 'narrow list is above detail');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('console pending status survives reload, respects edits and recovers from failures', async () => {
+      const { context, page } = await fixture(browser, { pendingApply: true });
+      await page.reload();
+      await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
+      await page.locator('[id="f-chat.token"]').fill('edited-token');
+      assert.equal(await page.locator('#shell-settings').innerText(), '有未儲存變更');
+      await page.locator('[data-tool="overview"]').click();
+      await page.locator('#shell-settings').click();
+      assert(await page.locator('#view-settings').isVisible());
+      assert.equal(await page.locator('[id="f-chat.token"]').inputValue(), 'edited-token');
+      await page.locator('[id="f-chat.token"]').fill('fixture-token');
+      await context.route('**/api/status', route => route.abort());
+      await page.evaluate(() => refreshStatus());
+      assert.equal(await page.locator('#shell-runtime').innerText(), '無法連線');
+      assert.equal(await page.locator('#shell-settings').innerText(), '已儲存待套用');
+      await context.unroute('**/api/status');
+      await context.route('**/api/status', route => route.fulfill({ json: { ok: true, mode: 'setup', version: '0.9.3', uptime_seconds: 60, settings_pending_apply: false } }));
+      await page.evaluate(() => refreshStatus());
+      assert.equal(await page.locator('#shell-runtime').innerText(), '設定模式');
+      assert(!await page.locator('#shell-settings').isVisible());
+      await context.close();
+    });
+
+    await check('console runtime label follows uptime examples and stays below drawer', async () => {
+      const { context, page } = await fixture(browser, { schedules: true });
+      const cases = [[0, '不到 1 分鐘'], [59, '不到 1 分鐘'], [60, '1 分'], [720, '12 分'], [3600, '1 小時 0 分'], [15120, '4 小時 12 分'], [86400, '1 天 0 小時'], [273600, '3 天 4 小時']];
+      for (const [seconds, text] of cases) {
+        await context.route('**/api/status', route => route.fulfill({ json: { ok: true, mode: 'running', version: '0.9.3', uptime_seconds: seconds, settings_pending_apply: false } }));
+        await page.evaluate(() => refreshStatus());
+        assert.equal(await page.locator('footer[aria-label="運行資訊"]').innerText(), 'v0.9.3 · 已運行 ' + text);
+        await context.unroute('**/api/status');
+      }
+      assert.equal(await page.locator('[role="status"] footer').count(), 0);
+      await context.route('**/api/status', route => route.abort());
+      await page.evaluate(() => refreshStatus());
+      assert.match(await page.locator('footer[aria-label="運行資訊"]').innerText(), /v0.9.3/);
+      await page.locator('[data-tool="schedule"]').click();
+      await page.getByRole('button', { name: '詳情', exact: true }).click();
+      await page.locator('#schedule-drawer').waitFor({ state: 'visible' });
+      assert(await page.locator('footer[aria-label="運行資訊"]').evaluate(e => { const b = e.getBoundingClientRect(); return !e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }));
+      assert(await page.locator('#page-actions').evaluate(e => e.inert));
+      await context.close();
+    });
+
+    await check('console initial failure, brain examples and cross-tab pending state', async () => {
+      const { context, page, externalRequests } = await fixture(browser);
+      await context.route('**/api/status', route => route.abort());
+      await page.reload();
+      await page.waitForFunction(() => document.getElementById('shell-runtime').textContent === '無法連線');
+      assert(!await page.locator('#runtime-info').isVisible());
+      await context.unroute('**/api/status');
+      for (const [agent, model, expected] of [['claude-code', 'sonnet-4.5', '大腦 claude-code · sonnet-4.5'], ['cursor', null, '大腦 cursor · 預設模型'], [null, null, '大腦未就緒']]) {
+        await context.route('**/api/brain', route => route.fulfill({ json: { ok: true, agent, model } }));
+        await page.evaluate(() => refreshBrain());
+        assert.equal(await page.locator('#brain-indicator').innerText(), expected);
+        await context.unroute('**/api/brain');
+      }
+      const other = await context.newPage();
+      await other.goto('http://telebrain.test/?view=schedule');
+      await other.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
+      await page.locator('#save').click();
+      await other.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用', { timeout: 6000 });
+      assert.deepEqual(externalRequests, [], 'requests must stay on the panel origin');
+      await other.emulateMedia({ reducedMotion: 'reduce' });
+      assert.equal(await other.locator('nav.tools button').first().evaluate(e => getComputedStyle(e).transitionDuration), '0s');
+      await context.close();
+    });
+
     await check('planning keeps a large calendar beside independently scrolling day items', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       for (const [width, height] of [[1440, 900], [1024, 768], [1440, 600], [390, 844], [780, 600]]) {
@@ -234,7 +337,7 @@ async function check(name, body) {
       const { context, page, reads } = await fixture(browser);
       await page.locator('[data-tool="schedule"]').click();
       await page.waitForFunction(() => document.getElementById('brain-indicator').textContent.includes('cursor-model'));
-      assert.match(await page.locator('#shell-status').innerText(), /服務運行中/);
+      assert.match(await page.locator('#shell-status').innerText(), /運行中/);
       assert.equal(await page.locator('#save').isVisible(), false);
       await page.evaluate(() => {
         window.runtimeAnnouncements = 0;

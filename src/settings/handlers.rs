@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::atomic::Ordering;
 
 use axum::extract::{Path as PathParam, Query, Request, State};
 use axum::http::{StatusCode, header};
@@ -113,6 +114,7 @@ async fn get_status(State(state): State<SettingsState>) -> Json<Value> {
         "reason": snap.reason,
         "version": env!("CARGO_PKG_VERSION"),
         "uptime_seconds": state.started_at.elapsed().as_secs(),
+        "settings_pending_apply": state.settings_pending_apply.load(Ordering::SeqCst),
     }))
 }
 
@@ -354,7 +356,10 @@ async fn put_config(
     }
     let bound = state.bound_by_us.as_ref().map(|(h, p)| (h.as_str(), *p));
     match crate::db::settings::save(&state.settings_pool, &config, bound).await {
-        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Ok(()) => {
+            state.settings_pending_apply.store(true, Ordering::SeqCst);
+            Json(json!({ "ok": true })).into_response()
+        }
         Err(SaveError::Validation(errors)) => {
             (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "errors": errors }))).into_response()
         }

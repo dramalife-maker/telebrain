@@ -1,4 +1,5 @@
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -93,6 +94,8 @@ pub struct SettingsState {
     pub apply: ApplyCallback,
     /// supervise 寫入、狀態 API 讀取。
     pub runtime: Arc<Mutex<RuntimeStatus>>,
+    /// 已儲存但尚未由完整 runtime 載入；跨 listener 重建共用。
+    pub settings_pending_apply: Arc<AtomicBool>,
     /// 本 listener／state 建立時刻；`uptime_seconds` 由此起算，setup→running 不重置。
     pub started_at: Instant,
     /// 完整 runtime 的 DB；設定模式為 None，記憶／專案／session／排程／模型 API 此時回 503。
