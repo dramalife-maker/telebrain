@@ -386,24 +386,13 @@ Advice SHALL use captured or resolved chat and topic titles for display and SHAL
 source: improve-inbox-advice-presentation
 updated: 2026-11-07
 code:
-  - src/static/js/shell/nav.js
-  - src/db/userdata.rs
-  - src/db/store.rs
-  - src/settings/handlers.rs
-  - src/settings/tests.rs
-  - scripts/test-control-panel.cjs
   - src/db/schema.sql
-  - src/static/index.html
-  - src/static/css/pages.css
-  - src/static/js/planning/date.js
-  - docs/design/frontend.md
-  - src/static/css/tokens.css
-  - docs/design/implementation-gap.md
-  - src/mcp/tools.rs
-  - src/static/js/planning/overview.js
-  - src/static/js/shell/status.js
-  - src/static/js/planning/todos.js
-  - src/static/js/planning/calendar.js
+  - src/db/store.rs
+  - src/inbox/advice.rs
+  - src/inbox/advice_store.rs
+  - src/inbox/names.rs
+  - src/main.rs
+  - src/telegram_user/receive.rs
 -->
 
 ---
@@ -427,24 +416,13 @@ Missing topic titles SHALL be queried through the existing ReceiveHub live clien
 source: improve-inbox-advice-presentation
 updated: 2026-11-07
 code:
-  - src/static/js/shell/nav.js
-  - src/db/userdata.rs
-  - src/db/store.rs
-  - src/settings/handlers.rs
-  - src/settings/tests.rs
-  - scripts/test-control-panel.cjs
   - src/db/schema.sql
-  - src/static/index.html
-  - src/static/css/pages.css
-  - src/static/js/planning/date.js
-  - docs/design/frontend.md
-  - src/static/css/tokens.css
-  - docs/design/implementation-gap.md
-  - src/mcp/tools.rs
-  - src/static/js/planning/overview.js
-  - src/static/js/shell/status.js
-  - src/static/js/planning/todos.js
-  - src/static/js/planning/calendar.js
+  - src/db/store.rs
+  - src/inbox/advice.rs
+  - src/inbox/advice_store.rs
+  - src/inbox/names.rs
+  - src/main.rs
+  - src/telegram_user/receive.rs
 -->
 
 ---
@@ -462,22 +440,11 @@ The Advice prompt SHALL explicitly request Traditional Chinese for summary, fact
 source: improve-inbox-advice-presentation
 updated: 2026-11-07
 code:
-  - src/static/js/shell/nav.js
-  - src/db/userdata.rs
-  - src/db/store.rs
-  - src/settings/handlers.rs
-  - src/settings/tests.rs
-  - scripts/test-control-panel.cjs
   - src/db/schema.sql
-  - src/static/index.html
-  - src/static/css/pages.css
-  - src/static/js/planning/date.js
-  - docs/design/frontend.md
-  - src/static/css/tokens.css
-  - docs/design/implementation-gap.md
-  - src/mcp/tools.rs
-  - src/static/js/planning/overview.js
-  - src/static/js/shell/status.js
-  - src/static/js/planning/todos.js
-  - src/static/js/planning/calendar.js
+  - src/db/store.rs
+  - src/inbox/advice.rs
+  - src/inbox/advice_store.rs
+  - src/inbox/names.rs
+  - src/main.rs
+  - src/telegram_user/receive.rs
 -->
