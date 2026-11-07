@@ -8,7 +8,7 @@ TBD - created by archiving change 'add-settings-web-ui'. Update Purpose after ar
 
 ### Requirement: Built-in settings page
 
-The system SHALL serve a single-page desktop UI from the built-in HTTP server, embedded in the binary without any frontend build step. When the full runtime is healthy, the UI and its APIs SHALL be mounted on the same axum instance as the MCP server. `GET /` and `GET /settings` SHALL return that page. Settings JSON APIs SHALL remain under `/settings/api/*`. All listeners for this UI SHALL bind to 127.0.0.1 only. Opening `/settings` SHALL show the Settings tool.
+The system SHALL serve a single-page desktop UI from the built-in HTTP server, embedded in the binary without any frontend build step. When the full runtime is healthy, the UI and its APIs SHALL be mounted on the same axum instance as the MCP server. `GET /` and `GET /settings` SHALL return that page. The page SHALL consist of `index.html` plus stylesheets and scripts stored under `src/static/`; a debug build SHALL read them from disk and a release build SHALL embed them in the binary. Settings JSON APIs SHALL remain under `/settings/api/*`. All listeners for this UI SHALL bind to 127.0.0.1 only. Opening `/settings` SHALL show the Settings tool.
 
 #### Scenario: Settings page available in normal mode
 
@@ -29,18 +29,49 @@ The system SHALL serve a single-page desktop UI from the built-in HTTP server, e
 
 
 <!-- @trace
-source: desktop-app-status-logs
-updated: 2026-08-13
+source: console-static-split
+updated: 2026-11-07
 code:
-  - src/settings/page.html
-  - src/main.rs
+  - CLAUDE.md
+  - src/static/js/planning/date.js
+  - src/static/js/core/banner.js
+  - build.rs
+  - src/static/js/data/memory.js
+  - src/static/js/schedule/drawer.js
   - src/settings/tests.rs
-  - src/config.rs
-  - src/settings/mod.rs
-  - src/tray/mod.rs
-  - src/tray/window.rs
+  - src/static/js/core/dom.js
   - src/settings/handlers.rs
-  - src/settings/state.rs
+  - src/static/css/shell.css
+  - src/settings/mod.rs
+  - src/static/js/settings/models.js
+  - src/static/js/shell/status.js
+  - docs/design/frontend.md
+  - scripts/test-control-panel.cjs
+  - src/static/js/core/state.js
+  - src/static/css/pages.css
+  - src/static/js/settings/form.js
+  - src/static/index.html
+  - docs/design/implementation-gap.md
+  - src/settings/page.html
+  - src/static/js/settings/inbox.js
+  - src/static/js/settings/chat.js
+  - src/static/js/shell/nav.js
+  - src/static/js/data/projects.js
+  - src/static/js/settings/agents.js
+  - src/static/js/planning/overview.js
+  - PRODUCT.md
+  - Cargo.toml
+  - src/static/js/data/sessions.js
+  - docs/design/console.md
+  - src/static/js/planning/todos.js
+  - src/static/css/tokens.css
+  - src/static/js/planning/calendar.js
+  - src/static/js/settings/actions.js
+  - src/static/js/data/nav.js
+  - src/static/js/settings/state.js
+  - src/static/js/app.js
+  - src/static/js/schedule/list.js
+  - src/static/js/shell/url.js
 -->
 
 ---
@@ -1039,4 +1070,138 @@ code:
   - src/settings/tests.rs
   - src/brain.rs
   - CHANGELOG.md
+-->
+
+---
+### Requirement: Static frontend assets
+
+The system SHALL expose `GET /static/{*path}` on the settings router, guarded by the same same-origin check as the settings API. An existing asset SHALL return HTTP 200 with a `Content-Type` matching its file extension. An unknown path SHALL return HTTP 404 and SHALL NOT expose any file outside `src/static/`. Every asset response and the `GET /` and `GET /settings` responses SHALL include `Cache-Control: no-cache`.
+
+#### Scenario: Existing asset
+
+- **WHEN** the browser requests `GET /static/css/tokens.css`
+- **THEN** the status is 200
+- **AND** `Content-Type` is `text/css`
+- **AND** `Cache-Control` is `no-cache`
+
+#### Scenario: Cross-origin request
+
+- **WHEN** a request for `GET /static/js/app.js` carries an `Origin` that differs from `Host`
+- **THEN** the status is 403
+
+##### Example: unknown paths
+
+| Path | Status |
+| ---- | ------ |
+| `/static/nope.js` | 404 |
+| `/static/../Cargo.toml` | 404 |
+| `/static/%2e%2e/Cargo.toml` | 404 |
+
+
+<!-- @trace
+source: console-static-split
+updated: 2026-11-07
+code:
+  - CLAUDE.md
+  - src/static/js/planning/date.js
+  - src/static/js/core/banner.js
+  - build.rs
+  - src/static/js/data/memory.js
+  - src/static/js/schedule/drawer.js
+  - src/settings/tests.rs
+  - src/static/js/core/dom.js
+  - src/settings/handlers.rs
+  - src/static/css/shell.css
+  - src/settings/mod.rs
+  - src/static/js/settings/models.js
+  - src/static/js/shell/status.js
+  - docs/design/frontend.md
+  - scripts/test-control-panel.cjs
+  - src/static/js/core/state.js
+  - src/static/css/pages.css
+  - src/static/js/settings/form.js
+  - src/static/index.html
+  - docs/design/implementation-gap.md
+  - src/settings/page.html
+  - src/static/js/settings/inbox.js
+  - src/static/js/settings/chat.js
+  - src/static/js/shell/nav.js
+  - src/static/js/data/projects.js
+  - src/static/js/settings/agents.js
+  - src/static/js/planning/overview.js
+  - PRODUCT.md
+  - Cargo.toml
+  - src/static/js/data/sessions.js
+  - docs/design/console.md
+  - src/static/js/planning/todos.js
+  - src/static/css/tokens.css
+  - src/static/js/planning/calendar.js
+  - src/static/js/settings/actions.js
+  - src/static/js/data/nav.js
+  - src/static/js/settings/state.js
+  - src/static/js/app.js
+  - src/static/js/schedule/list.js
+  - src/static/js/shell/url.js
+-->
+
+---
+### Requirement: Frontend script loading
+
+`index.html` SHALL load every script as a classic script from an absolute `/static/js/` path, in dependency order, with scripts under `js/core/` first and `js/app.js` last. No script tag SHALL use `async`, `defer` or `type="module"`. Script files SHALL NOT contain `import` or `export` statements. Every file under `src/static/js/` SHALL be referenced by `index.html`.
+
+#### Scenario: Page loads without script errors
+
+- **WHEN** the page loads on any tool
+- **THEN** no uncaught error is raised
+
+#### Scenario: Load order
+
+- **WHEN** `index.html` is parsed
+- **THEN** the first script is under `/static/js/core/`
+- **AND** the last script is `/static/js/app.js`
+
+<!-- @trace
+source: console-static-split
+updated: 2026-11-07
+code:
+  - CLAUDE.md
+  - src/static/js/planning/date.js
+  - src/static/js/core/banner.js
+  - build.rs
+  - src/static/js/data/memory.js
+  - src/static/js/schedule/drawer.js
+  - src/settings/tests.rs
+  - src/static/js/core/dom.js
+  - src/settings/handlers.rs
+  - src/static/css/shell.css
+  - src/settings/mod.rs
+  - src/static/js/settings/models.js
+  - src/static/js/shell/status.js
+  - docs/design/frontend.md
+  - scripts/test-control-panel.cjs
+  - src/static/js/core/state.js
+  - src/static/css/pages.css
+  - src/static/js/settings/form.js
+  - src/static/index.html
+  - docs/design/implementation-gap.md
+  - src/settings/page.html
+  - src/static/js/settings/inbox.js
+  - src/static/js/settings/chat.js
+  - src/static/js/shell/nav.js
+  - src/static/js/data/projects.js
+  - src/static/js/settings/agents.js
+  - src/static/js/planning/overview.js
+  - PRODUCT.md
+  - Cargo.toml
+  - src/static/js/data/sessions.js
+  - docs/design/console.md
+  - src/static/js/planning/todos.js
+  - src/static/css/tokens.css
+  - src/static/js/planning/calendar.js
+  - src/static/js/settings/actions.js
+  - src/static/js/data/nav.js
+  - src/static/js/settings/state.js
+  - src/static/js/app.js
+  - src/static/js/schedule/list.js
+  - src/static/js/shell/url.js
 -->
