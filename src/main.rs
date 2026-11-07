@@ -1346,6 +1346,16 @@ fn main() -> anyhow::Result<()> {
     run_foreground(cli)
 }
 
+fn take_pending_apply(flag: &AtomicBool) -> bool {
+    flag.swap(false, Ordering::SeqCst)
+}
+
+fn restore_pending_apply(flag: &AtomicBool, previous: bool) {
+    if previous {
+        flag.store(true, Ordering::SeqCst);
+    }
+}
+
 /// 兩段式啟動的監督迴圈：設定缺失／無效或 MCP port 被佔用時進設定模式
 /// （只跑 127.0.0.1 ephemeral port 的設定 listener）；正常路徑起完整
 /// runtime，設定路由 merge 進 MCP server 同一 listener。收到 apply 時
@@ -1459,8 +1469,10 @@ async fn supervise(
             receive_health_provider: app.receive_hub.health_provider(),
         });
         let router = app.mcp_router.clone().merge(settings);
+        let previous_pending_apply = AtomicBool::new(false);
         let on_ready = |url: &str| {
-            settings_pending_apply.store(false, Ordering::SeqCst);
+            let previous = take_pending_apply(&settings_pending_apply);
+            previous_pending_apply.store(previous, Ordering::SeqCst);
             *runtime.lock().unwrap() = telebrain::settings::RuntimeStatus::running();
             on_settings_ready(url);
         };
@@ -1508,6 +1520,10 @@ async fn supervise(
                 // 同樣視為設定問題，回設定模式讓使用者修，而不是直接關閉整個
                 // process。main loop 本身只回 Ok 分支，不會走到這裡。
                 app.shutdown().await;
+                restore_pending_apply(
+                    &settings_pending_apply,
+                    previous_pending_apply.load(Ordering::SeqCst),
+                );
                 let entered = run_setup_mode(
                     &db_path,
                     &apply_tx,
@@ -1863,6 +1879,35 @@ mod tests {
             text.contains("我目前使用：claude-code（sonnet）"),
             "應含 agent／model：{text}"
         );
+    }
+
+    #[test]
+    fn take_pending_apply_clears_flag_and_returns_previous_value() {
+        let flag = AtomicBool::new(true);
+        assert!(take_pending_apply(&flag));
+        assert!(!flag.load(Ordering::SeqCst));
+
+        let flag_false = AtomicBool::new(false);
+        assert!(!take_pending_apply(&flag_false));
+        assert!(!flag_false.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn restore_pending_apply_restores_true_when_previous_was_true() {
+        let flag = AtomicBool::new(false);
+        restore_pending_apply(&flag, true);
+        assert!(flag.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn restore_pending_apply_does_not_overwrite_newly_saved_true_when_previous_was_false() {
+        let flag = AtomicBool::new(true);
+        restore_pending_apply(&flag, false);
+        assert!(flag.load(Ordering::SeqCst));
+
+        let flag_false = AtomicBool::new(false);
+        restore_pending_apply(&flag_false, false);
+        assert!(!flag_false.load(Ordering::SeqCst));
     }
 
     #[tokio::test]

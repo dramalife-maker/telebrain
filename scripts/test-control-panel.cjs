@@ -20,7 +20,7 @@ const schedule = {
 };
 
 async function fixture(browser, options = {}) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(options.reducedMotion ? { reducedMotion: options.reducedMotion } : {}) });
   const page = await context.newPage();
   const calls = [];
   const errors = [];
@@ -40,7 +40,18 @@ async function fixture(browser, options = {}) {
     }
     if (request.method() !== 'GET') {
       calls.push({ path: url.pathname, method: request.method(), body: request.postDataJSON() });
-      if (options.write) return options.write(route, calls);
+      if (options.write) {
+        const origFulfill = route.fulfill.bind(route);
+        route.fulfill = async response => {
+          const status = (response && response.status) || 200;
+          if (status >= 200 && status < 300) {
+            if (url.pathname === '/settings/api/config') serverPending = true;
+            if (url.pathname === '/settings/api/apply') serverPending = false;
+          }
+          return origFulfill(response);
+        };
+        return options.write(route, calls);
+      }
       if (url.pathname === '/settings/api/config') serverPending = true;
       if (url.pathname === '/settings/api/apply') serverPending = false;
       return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
@@ -565,6 +576,79 @@ async function check(name, body) {
       await page.waitForTimeout(100);
       assert(await trigger.evaluate(e => e === document.activeElement), 'Save must focus the refreshed detail control');
       await context.close();
+    });
+
+    await check('console status text contrast and status pills follow tokens', async () => {
+      const { context, page } = await fixture(browser);
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[id="f-chat.admin_id"]').fill('9999');
+      const stateColor = await page.locator('#settings-state').evaluate(e => getComputedStyle(e).color);
+      assert.equal(stateColor, 'rgb(124, 45, 18)', 'unsaved edits text resolves to rgb(124, 45, 18)');
+
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
+      await page.waitForTimeout(150);
+      await page.evaluate(() => {
+        document.documentElement.style.setProperty('--pending-bg', 'rgb(240, 240, 240)');
+      });
+      await page.waitForTimeout(150);
+      const pillBg = await page.locator('#shell-settings').evaluate(e => getComputedStyle(e).backgroundColor);
+      assert.equal(pillBg, 'rgb(240, 240, 240)', 'status pill background follows --pending-bg override');
+      await context.close();
+    });
+
+    await check('model selects in brain, agent rows and schedule drawer use monospace font', async () => {
+      const { context, page } = await fixture(browser, { schedules: true });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="brain"]').click();
+      const brainFont = await page.locator('[id="f-brain.model"]').evaluate(e => getComputedStyle(e).fontFamily);
+      assert.match(brainFont, /JetBrains Mono/, 'Brain model select resolves to monospace font');
+
+      await page.locator('[data-section="agents"]').click();
+      await page.locator('#add-agent').click();
+      const agentFont = await page.locator('#agent-rows [data-f="model"]').first().evaluate(e => getComputedStyle(e).fontFamily);
+      assert.match(agentFont, /JetBrains Mono/, 'Agent row model select resolves to monospace font');
+
+      await page.locator('[data-tool="schedule"]').click();
+      await page.getByRole('button', { name: '詳情', exact: true }).click();
+      await page.waitForFunction(() => !document.getElementById('schedule-drawer').hidden);
+      const scheduleFont = await page.locator('#schedule-drawer-agent-model').evaluate(e => getComputedStyle(e).fontFamily);
+      assert.match(scheduleFont, /JetBrains Mono/, 'Schedule drawer model select resolves to monospace font');
+      await context.close();
+    });
+
+    await check('scrolling respects reduced motion when adding todo', async () => {
+      const { context: reduceContext, page: reducePage } = await fixture(browser, { reducedMotion: 'reduce' });
+      await reducePage.locator('[data-tool="overview"]').click();
+      await reducePage.evaluate(() => {
+        window.scrollCalls = [];
+        const orig = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function(opts) {
+          window.scrollCalls.push(opts);
+          return orig.apply(this, arguments);
+        };
+      });
+      await reducePage.locator('#add-todo-action').click();
+      const reduceCalls = await reducePage.evaluate(() => window.scrollCalls);
+      assert.equal(reduceCalls.length, 1);
+      assert.equal(reduceCalls[0].behavior, 'auto', 'reduced motion scroll behavior is auto');
+      await reduceContext.close();
+
+      const { context: defaultContext, page: defaultPage } = await fixture(browser, { reducedMotion: 'no-preference' });
+      await defaultPage.locator('[data-tool="overview"]').click();
+      await defaultPage.evaluate(() => {
+        window.scrollCalls = [];
+        const orig = Element.prototype.scrollIntoView;
+        Element.prototype.scrollIntoView = function(opts) {
+          window.scrollCalls.push(opts);
+          return orig.apply(this, arguments);
+        };
+      });
+      await defaultPage.locator('#add-todo-action').click();
+      const defaultCalls = await defaultPage.evaluate(() => window.scrollCalls);
+      assert.equal(defaultCalls.length, 1);
+      assert.equal(defaultCalls[0].behavior, 'smooth', 'no-preference scroll behavior is smooth');
+      await defaultContext.close();
     });
   } finally {
     await browser.close();
