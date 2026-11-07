@@ -502,7 +502,7 @@ fn page_html_含五分類且不含禁用文案() {
     let planning_calendar = asset("js/planning/calendar.js");
     assert!(planning_calendar.contains("/api/calendar"));
     assert!(planning_calendar.contains("/api/followups"));
-    assert!(index.contains("id=\"add-todo-action\""));
+    assert!(index.contains("id=\"quick-add-btn\""));
     assert!(index.contains("data-data-section=\"memory\""));
     let data_memory = asset("js/data/memory.js");
     assert!(
@@ -555,7 +555,14 @@ fn page_html_含五分類且不含禁用文案() {
         "內部分類順序應為聊天／大腦／Agent／模型／系統"
     );
     assert_no_forbidden_copy_in_assets();
-    assert_no_asset_contains("disabled = true", "缺檔時不得 disable 儲存");
+    for path in handlers::Assets::iter()
+        .filter(|path| path.as_ref() == "index.html" || path.starts_with("js/settings/"))
+    {
+        assert!(
+            !asset(path.as_ref()).contains("disabled = true"),
+            "{path} 不得含 disabled = true：缺檔時不得 disable 儲存"
+        );
+    }
     assert_no_asset_contains("config-path", "不得顯示設定檔路徑");
     assert!(index.contains("已設定"), "已有 token 應顯示「已設定」");
     assert_no_asset_contains("f-permissions.bypass_default", "設定頁不得含 bypass 勾選");
@@ -600,14 +607,11 @@ fn page_html_不顯示資料庫路徑() {
 #[test]
 fn page_html_狀態頁含版本已運行與原因() {
     let index = asset("index.html");
-    assert!(index.contains(">版本<"), "應有版本標籤");
-    assert!(index.contains("id=\"status-version\""), "應顯示 API 版本");
-    assert!(index.contains(">已運行<"), "應有已運行標籤");
     assert!(
-        index.contains("id=\"status-uptime\""),
-        "應顯示可讀已運行時間"
+        index.contains("aria-label=\"運行資訊\""),
+        "應有運行資訊標籤"
     );
-    assert!(index.contains(">原因<"), "設定模式應有原因標籤");
+    assert!(index.contains("id=\"runtime-info\""), "應有運行資訊元素");
     assert!(index.contains("id=\"status-reason\""), "應顯示設定模式原因");
     let shell_status = asset("js/shell/status.js");
     assert!(
@@ -3831,6 +3835,68 @@ async fn api_todos_write_create_patch_and_errors() {
 }
 
 #[tokio::test]
+async fn api_todos_includes_doing_and_patch_accepts_doing() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool.clone());
+    let id_open = ud.add_todo("未開始", Some("2026-11-06")).await.unwrap();
+    let id_doing = ud.add_todo("進行中", Some("2026-11-06")).await.unwrap();
+    ud.set_todo_status(id_doing, "doing").await.unwrap();
+    let id_done = ud.add_todo("已完成", Some("2026-11-06")).await.unwrap();
+    ud.set_todo_status(id_done, "done").await.unwrap();
+
+    let app = router(state);
+    let (status, body) = call(app.clone(), get("/api/todos")).await;
+    assert_eq!(status, StatusCode::OK);
+    let val: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let todos = val["todos"].as_array().unwrap();
+    let ids: Vec<i64> = todos.iter().map(|t| t["id"].as_i64().unwrap()).collect();
+    assert!(ids.contains(&id_open));
+    assert!(ids.contains(&id_doing));
+    assert!(!ids.contains(&id_done));
+
+    let (status, _) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id_open}"),
+            serde_json::json!({ "status": "doing" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = call(app.clone(), get("/api/todos")).await;
+    assert_eq!(status, StatusCode::OK);
+    let val: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let updated = val["todos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|todo| todo["id"] == id_open)
+        .expect("patched todo remains in the active list");
+    assert_eq!(updated["status"], "doing");
+
+    let (status, err_body) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id_open}"),
+            serde_json::json!({ "status": "invalid" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let err_val: serde_json::Value = serde_json::from_str(&err_body).unwrap();
+    assert_eq!(
+        err_val["error"],
+        "status 須為 open、doing、done 或 cancelled"
+    );
+}
+
+#[tokio::test]
 async fn api_calendar_range_and_broken_schedule() {
     let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
     config.scheduler.timezone = "Asia/Taipei".into();
@@ -3876,9 +3942,13 @@ async fn api_calendar_range_and_broken_schedule() {
     assert!(
         items
             .iter()
-            .any(|i| i["kind"] == "todo" && i["title"] == "可見")
+            .any(|i| i["kind"] == "todo" && i["title"] == "可見" && i["status"] == "open")
     );
-    assert!(!items.iter().any(|i| i["title"] == "完成"));
+    assert!(
+        items
+            .iter()
+            .any(|i| i["kind"] == "todo" && i["title"] == "完成" && i["status"] == "done")
+    );
     assert!(
         items
             .iter()
@@ -3893,6 +3963,62 @@ async fn api_calendar_range_and_broken_schedule() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = call(app, get("/api/calendar?from=2026-12-01&to=2026-11-01")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn api_calendar_four_todo_statuses() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool.clone());
+
+    let id_open = ud.add_todo("待辦 open", Some("2026-11-06")).await.unwrap();
+    let id_doing = ud
+        .add_todo("待辦 doing", Some("2026-11-07 10:00"))
+        .await
+        .unwrap();
+    ud.set_todo_status(id_doing, "doing").await.unwrap();
+    let id_done = ud.add_todo("待辦 done", Some("2026-11-08")).await.unwrap();
+    ud.set_todo_status(id_done, "done").await.unwrap();
+    let id_cancelled = ud
+        .add_todo("待辦 cancelled", Some("2026-11-09"))
+        .await
+        .unwrap();
+    ud.set_todo_status(id_cancelled, "cancelled").await.unwrap();
+
+    let app = router(state);
+    let (status, body) = call(app, get("/api/calendar?from=2026-11-01&to=2026-11-15")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let items = json["items"].as_array().unwrap();
+
+    let open_item = items
+        .iter()
+        .find(|i| i["id"] == id_open && i["kind"] == "todo")
+        .expect("open item should be present");
+    assert_eq!(open_item["status"], "open");
+    assert_eq!(open_item["date"], "2026-11-06");
+
+    let doing_item = items
+        .iter()
+        .find(|i| i["id"] == id_doing && i["kind"] == "todo")
+        .expect("doing item should be present");
+    assert_eq!(doing_item["status"], "doing");
+    assert_eq!(doing_item["date"], "2026-11-07");
+    assert_eq!(doing_item["time"], "10:00");
+
+    let done_item = items
+        .iter()
+        .find(|i| i["id"] == id_done && i["kind"] == "todo")
+        .expect("done item should be present");
+    assert_eq!(done_item["status"], "done");
+    assert_eq!(done_item["date"], "2026-11-08");
+
+    assert!(
+        !items.iter().any(|i| i["id"] == id_cancelled),
+        "cancelled todo must be excluded"
+    );
 }
 
 #[tokio::test]

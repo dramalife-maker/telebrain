@@ -190,6 +190,53 @@ impl UserDataStore {
             .collect())
     }
 
+    /// 列出 status 為 open 或 doing 的待辦。
+    pub async fn list_active_todos(&self, limit: i64) -> sqlx::Result<Vec<TodoRow>> {
+        let rows = sqlx::query(
+            "SELECT id, content, status, due_at FROM todos WHERE status IN ('open', 'doing') \
+             ORDER BY due_at IS NULL, due_at, id LIMIT ?",
+        )
+        .bind(limit)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| TodoRow {
+                id: r.get("id"),
+                content: r.get("content"),
+                status: r.get("status"),
+                due_at: r.get("due_at"),
+            })
+            .collect())
+    }
+
+    /// 依 due_at 範圍查詢已完成（done）的待辦。
+    pub async fn list_done_todos_in_range(
+        &self,
+        from_date: &str,
+        to_date: &str,
+    ) -> sqlx::Result<Vec<TodoRow>> {
+        let rows = sqlx::query(
+            "SELECT id, content, status, due_at FROM todos \
+             WHERE status = 'done' AND due_at IS NOT NULL \
+               AND substr(due_at, 1, 10) >= ? AND substr(due_at, 1, 10) <= ? \
+             ORDER BY due_at, id",
+        )
+        .bind(from_date)
+        .bind(to_date)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| TodoRow {
+                id: r.get("id"),
+                content: r.get("content"),
+                status: r.get("status"),
+                due_at: r.get("due_at"),
+            })
+            .collect())
+    }
+
     pub async fn set_todo_status(&self, todo_id: i64, status: &str) -> sqlx::Result<bool> {
         let result = sqlx::query(
             "UPDATE todos SET status = ?, updated_at = datetime('now') WHERE id = ? AND status != ?",
@@ -811,6 +858,24 @@ mod tests {
         let id = ud.add_todo("x", None).await.unwrap();
         assert!(ud.todo_exists(id).await.unwrap());
         assert!(!ud.todo_exists(id + 1000).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn list_active_todos_只回傳_open_與_doing() {
+        let ud = temp_userdata().await;
+        let id_open = ud.add_todo("未開始", None).await.unwrap();
+        let id_doing = ud.add_todo("進行中", None).await.unwrap();
+        ud.set_todo_status(id_doing, "doing").await.unwrap();
+        let id_done = ud.add_todo("已完成", None).await.unwrap();
+        ud.set_todo_status(id_done, "done").await.unwrap();
+        let id_cancelled = ud.add_todo("已取消", None).await.unwrap();
+        ud.set_todo_status(id_cancelled, "cancelled").await.unwrap();
+
+        let active = ud.list_active_todos(50).await.unwrap();
+        let ids: Vec<i64> = active.iter().map(|t| t.id).collect();
+        assert_eq!(ids, vec![id_open, id_doing]);
+        assert_eq!(active[0].status, "open");
+        assert_eq!(active[1].status, "doing");
     }
 
     #[tokio::test]

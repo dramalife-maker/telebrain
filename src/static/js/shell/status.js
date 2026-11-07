@@ -38,21 +38,17 @@ async function refreshStatus() {
   }
   setText('runtime-info', 'v' + res.version + ' · 已運行 ' + formatUptime(res.uptime_seconds));
   el('runtime-info').hidden = false;
-  const modeEl = el('status-mode');
+  const banner = el('status-reason-banner');
   const reasonEl = el('status-reason');
-  const reasonRow = el('status-reason-row');
-  if (res.mode === 'running') {
-    modeEl.textContent = '服務運行中';
-    reasonEl.textContent = '';
-    reasonRow.hidden = true;
-  } else {
-    modeEl.textContent = '設定模式';
-    const reason = res.reason || '';
-    reasonEl.textContent = reason;
-    reasonRow.hidden = !reason;
+  if (banner && reasonEl) {
+    if (res.mode === 'setup' && res.reason) {
+      banner.hidden = false;
+      reasonEl.textContent = res.reason;
+    } else {
+      banner.hidden = true;
+      reasonEl.textContent = '';
+    }
   }
-  el('status-version').textContent = res.version || '';
-  el('status-uptime').textContent = formatUptime(res.uptime_seconds);
 }
 
 function formatUptime(seconds) {

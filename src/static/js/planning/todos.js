@@ -3,9 +3,9 @@ let planningSelectedDate = null;
 let planningMonth = null;
 let planningTodos = [];
 let planningCalendarItems = [];
+let overviewCalendarItems = [];
 let planningExternalDestination = null;
 let planningSkipped = 0;
-const undoneTodoIds = new Set();
 
 async function patchTodoStatus(id, status) {
   const res = await fetch('/api/todos/' + encodeURIComponent(id), {
@@ -16,72 +16,6 @@ async function patchTodoStatus(id, status) {
   let body = {};
   try { body = await res.json(); } catch (_) {}
   if (!res.ok || !body.ok) throw new Error(body.error || '更新失敗');
-}
-
-function renderTodoRow(todo, opts) {
-  const wrap = document.createElement('div');
-  wrap.className = 'todo-row';
-  wrap.dataset.id = String(todo.id);
-  if (todo._localStatus === 'done') wrap.classList.add('is-done');
-  if (todo._localStatus === 'cancelled') wrap.classList.add('is-cancelled');
-  const main = document.createElement('div');
-  main.className = 'todo-main';
-  const content = document.createElement('p');
-  content.className = 'todo-content';
-  content.textContent = todo.content || '';
-  main.appendChild(content);
-  const metaBits = [];
-  if (todo.due_time) metaBits.push(todo.due_time);
-  if (!todo.due_date && todo.due_at) metaBits.push(String(todo.due_at));
-  if (metaBits.length) {
-    const meta = document.createElement('p');
-    meta.className = 'todo-meta';
-    meta.textContent = metaBits.join(' · ');
-    main.appendChild(meta);
-  }
-  wrap.appendChild(main);
-  const actions = document.createElement('span');
-  actions.className = 'item-actions';
-  if (todo._localStatus && todo._localStatus !== 'open') {
-    const undo = document.createElement('button');
-    undo.type = 'button';
-    undo.className = 'secondary small';
-    undo.textContent = '復原';
-    undo.addEventListener('click', async () => {
-      try {
-        await patchTodoStatus(todo.id, 'open');
-        todo._localStatus = 'open';
-        undoneTodoIds.delete(todo.id);
-        renderOverviewTodos();
-        renderCalendarDetails();
-      } catch (err) {
-        showPlanningError(opts.errorEl, err.message || '復原失敗');
-      }
-    });
-    actions.appendChild(undo);
-  } else {
-    for (const [label, status] of [['完成', 'done'], ['取消', 'cancelled']]) {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'secondary small' + (status === 'cancelled' ? ' danger' : '');
-      btn.textContent = label;
-      btn.addEventListener('click', async () => {
-        try {
-          await patchTodoStatus(todo.id, status);
-          todo._localStatus = status;
-          undoneTodoIds.add(todo.id);
-          clearPlanningError(opts.errorEl);
-          renderOverviewTodos();
-          renderCalendarDetails();
-        } catch (err) {
-          showPlanningError(opts.errorEl, err.message || '操作失敗');
-        }
-      });
-      actions.appendChild(btn);
-    }
-  }
-  wrap.appendChild(actions);
-  return wrap;
 }
 
 function showPlanningError(node, message) {
@@ -95,52 +29,11 @@ function clearPlanningError(node) {
   node.textContent = '';
 }
 
-async function submitTodoForm(formId, contentId, dueId, errorId) {
-  const contentInput = el(contentId);
-  const dueInput = el(dueId);
-  const errorEl = el(errorId);
-  clearPlanningError(errorEl);
-  const content = (contentInput.value || '').trim();
-  const due_at = (dueInput.value || '').trim() || null;
-  if (!content) {
-    showPlanningError(errorEl, '內容不能空白');
-    contentInput.focus();
-    return;
-  }
-  const res = await fetch('/api/todos', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content, due_at }),
+if (el('overview-back-today')) {
+  el('overview-back-today').addEventListener('click', () => {
+    selectOverviewDate(planningToday);
   });
-  let body = {};
-  try { body = await res.json(); } catch (_) {}
-  if (!res.ok || !body.ok) {
-    showPlanningError(errorEl, body.error || '新增失敗');
-    return;
-  }
-  contentInput.value = '';
-  if (activeTool === 'overview') await refreshOverviewPlanning();
-  else await refreshCalendarTool();
-  contentInput.focus();
 }
-
-el('overview-back-today').addEventListener('click', () => {
-  selectOverviewDate(planningToday);
-});
-el('overview-cal-prev').addEventListener('click', async () => {
-  planningMonth = shiftMonth(planningMonth || new Date(), -1);
-  await refreshOverviewPlanning();
-});
-el('overview-cal-next').addEventListener('click', async () => {
-  planningMonth = shiftMonth(planningMonth || new Date(), 1);
-  await refreshOverviewPlanning();
-});
-el('overview-cal-today').addEventListener('click', async () => {
-  const base = parseYmd(planningToday) || new Date();
-  planningMonth = new Date(base.getFullYear(), base.getMonth(), 1);
-  planningSelectedDate = planningToday;
-  await refreshOverviewPlanning();
-});
 el('calendar-prev').addEventListener('click', async () => {
   planningMonth = shiftMonth(planningMonth || new Date(), -1);
   await refreshCalendarTool();
@@ -155,31 +48,255 @@ el('calendar-today').addEventListener('click', async () => {
   planningSelectedDate = planningToday;
   await refreshCalendarTool();
 });
-el('overview-add-todo').addEventListener('submit', (e) => {
-  e.preventDefault();
-  submitTodoForm('overview-add-todo', 'overview-todo-content', 'overview-todo-due', 'overview-todo-form-error');
-});
-el('calendar-add-todo').addEventListener('submit', (e) => {
-  e.preventDefault();
-  submitTodoForm('calendar-add-todo', 'calendar-todo-content', 'calendar-todo-due', 'calendar-todo-form-error');
-});
-el('add-todo-action').addEventListener('click', () => {
-  const input = activeTool === 'calendar' ? el('calendar-todo-content') : el('overview-todo-content');
-  const due = activeTool === 'calendar' ? el('calendar-todo-due') : el('overview-todo-due');
-  const form = activeTool === 'calendar' ? el('calendar-add-todo') : el('overview-add-todo');
-  if (due && input && !input.value) due.value = planningSelectedDate || planningToday || '';
-  form.hidden = false;
-  if (input) {
-    input.focus();
-    const smooth = window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
-    input.scrollIntoView({ block: 'center', behavior: smooth ? 'smooth' : 'auto' });
-  }
-});
 
-for (const button of document.querySelectorAll('[data-close-todo]')) {
-  button.addEventListener('click', () => {
-    el(button.dataset.closeTodo + '-add-todo').hidden = true;
-    el('add-todo-action').focus();
+// ---- 快速新增 (Quick Add) ----
+let qaChosenDate = undefined;
+let qaSubmitting = false;
+
+function getTomorrowDateString() {
+  const base = parseYmd(planningToday) || new Date();
+  const d = new Date(base.getFullYear(), base.getMonth(), base.getDate() + 1);
+  return ymd(d);
+}
+
+function updateQuickAddDates() {
+  const container = el('qa-dates');
+  if (!container) return;
+  container.innerHTML = '';
+
+  const todayStr = planningToday || ymd(new Date());
+  const tomorrowStr = getTomorrowDateString();
+  const selectedStr = planningSelectedDate;
+
+  const opts = [
+    [todayStr, '今天'],
+    [tomorrowStr, '明天'],
+  ];
+
+  if (selectedStr && selectedStr !== todayStr && selectedStr !== tomorrowStr) {
+    const parts = selectedStr.split('-');
+    const label = (parts.length === 3 ? parseInt(parts[1], 10) + '/' + parseInt(parts[2], 10) : selectedStr);
+    opts.push([selectedStr, label]);
+  }
+  opts.push(['', '沒有日期']);
+
+  if (qaChosenDate === undefined) {
+    if (selectedStr) {
+      qaChosenDate = selectedStr;
+    } else {
+      qaChosenDate = todayStr;
+    }
+  }
+
+  const hasChoice = opts.some(([val]) => val === qaChosenDate);
+  if (!hasChoice) {
+    qaChosenDate = selectedStr || todayStr;
+  }
+
+  for (const [val, label] of opts) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    const checked = qaChosenDate === val;
+    btn.className = 'qa-date-btn' + (checked ? ' selected' : '');
+    btn.dataset.date = val;
+    btn.setAttribute('role', 'radio');
+    btn.setAttribute('aria-checked', checked ? 'true' : 'false');
+    btn.textContent = label;
+    btn.addEventListener('click', () => {
+      qaChosenDate = val;
+      updateQuickAddDates();
+    });
+    container.appendChild(btn);
+  }
+}
+
+function openQuickAdd() {
+  const card = el('quick-add-card');
+  const btn = el('quick-add-btn');
+  const textarea = el('qa-content');
+  if (!card || !btn) return;
+  card.hidden = false;
+  btn.setAttribute('aria-expanded', 'true');
+  updateQuickAddDates();
+  if (textarea) {
+    textarea.focus();
+    updateQaSubmitState();
+  }
+  const smooth = window.matchMedia('(prefers-reduced-motion: no-preference)').matches;
+  card.scrollIntoView({ block: 'nearest', behavior: smooth ? 'smooth' : 'auto' });
+}
+
+function closeQuickAdd() {
+  const card = el('quick-add-card');
+  const btn = el('quick-add-btn');
+  if (!card || !btn) return;
+  card.hidden = true;
+  btn.setAttribute('aria-expanded', 'false');
+  btn.focus();
+}
+
+function toggleQuickAdd() {
+  const card = el('quick-add-card');
+  if (!card) return;
+  if (card.hidden) openQuickAdd();
+  else closeQuickAdd();
+}
+
+function updateQaSubmitState() {
+  const textarea = el('qa-content');
+  const submit = el('qa-submit');
+  if (textarea && submit) {
+    submit.disabled = qaSubmitting || !textarea.value.trim();
+  }
+}
+
+async function submitQuickAdd() {
+  const textarea = el('qa-content');
+  const errEl = el('qa-error');
+  if (!textarea || qaSubmitting) return;
+  const content = textarea.value.trim();
+  if (!content) return;
+
+  const due_at = qaChosenDate || undefined;
+  const payload = due_at ? { content, due_at } : { content };
+
+  qaSubmitting = true;
+  updateQaSubmitState();
+  try {
+    const res = await fetch('/api/todos', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !body.ok) {
+      if (errEl) {
+        errEl.textContent = body.error || '新增待辦失敗';
+        errEl.hidden = false;
+      }
+      return;
+    }
+
+    textarea.value = '';
+    qaChosenDate = undefined;
+    if (errEl) errEl.hidden = true;
+    closeQuickAdd();
+
+    if (activeTool === 'overview') {
+      await refreshOverviewPlanning();
+    } else if (activeTool === 'calendar') {
+      await refreshCalendarTool();
+    }
+
+    const newId = body.id;
+    showTodoToast(`已新增「${content}」`, async () => {
+      if (newId) {
+        await patchTodoStatus(newId, 'cancelled');
+        if (activeTool === 'overview') await refreshOverviewPlanning();
+        else if (activeTool === 'calendar') await refreshCalendarTool();
+      }
+    });
+  } catch (err) {
+    if (errEl) {
+      errEl.textContent = err.message || '新增待辦失敗';
+      errEl.hidden = false;
+    }
+  } finally {
+    qaSubmitting = false;
+    updateQaSubmitState();
+  }
+}
+
+// ---- 底部提示 (Toast) 與復原 (Undo) ----
+let toastTimer = null;
+let toastUndoAction = null;
+let toastSequence = 0;
+
+function showTodoToast(text, onUndo) {
+  const toast = el('todo-toast');
+  const toastText = el('todo-toast-text');
+  const undoBtn = el('todo-toast-undo');
+  if (!toast || !toastText) return;
+  const sequence = ++toastSequence;
+
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  toast.classList.remove('is-error');
+  toastText.textContent = text;
+  toastUndoAction = onUndo;
+
+  if (undoBtn) {
+    undoBtn.hidden = !onUndo;
+    undoBtn.disabled = false;
+  }
+  toast.hidden = false;
+
+  toastTimer = setTimeout(() => {
+    hideTodoToast(sequence);
+  }, 6000);
+}
+
+function hideTodoToast(sequence = toastSequence) {
+  if (sequence !== toastSequence) return;
+  const toast = el('todo-toast');
+  if (toast) toast.hidden = true;
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  toastUndoAction = null;
+}
+
+if (el('todo-toast-undo')) {
+  el('todo-toast-undo').addEventListener('click', async () => {
+    if (typeof toastUndoAction === 'function') {
+      const action = toastUndoAction;
+      const sequence = toastSequence;
+      toastUndoAction = null;
+      if (toastTimer) {
+        clearTimeout(toastTimer);
+        toastTimer = null;
+      }
+      el('todo-toast-undo').disabled = true;
+      try {
+        await action();
+        hideTodoToast(sequence);
+      } catch (err) {
+        if (sequence !== toastSequence) return;
+        const toast = el('todo-toast');
+        const toastText = el('todo-toast-text');
+        const undoBtn = el('todo-toast-undo');
+        if (toast) toast.classList.add('is-error');
+        if (toastText) toastText.textContent = err.message || '復原失敗';
+        if (undoBtn) undoBtn.hidden = true;
+        toastTimer = setTimeout(() => hideTodoToast(sequence), 6000);
+      }
+    }
+  });
+}
+
+if (el('quick-add-btn')) {
+  el('quick-add-btn').addEventListener('click', toggleQuickAdd);
+}
+if (el('qa-cancel')) {
+  el('qa-cancel').addEventListener('click', closeQuickAdd);
+}
+if (el('qa-submit')) {
+  el('qa-submit').addEventListener('click', submitQuickAdd);
+}
+if (el('qa-content')) {
+  el('qa-content').addEventListener('input', updateQaSubmitState);
+  el('qa-content').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (!el('qa-submit').disabled) {
+        submitQuickAdd();
+      }
+    } else if (e.key === 'Escape') {
+      closeQuickAdd();
+    }
   });
 }
 

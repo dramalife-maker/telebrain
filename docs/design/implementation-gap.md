@@ -16,9 +16,10 @@
 
 | 需求 | 現況 | 標記 | 備註 |
 |---|---|---|---|
-| 待辦列表、新增、完成、取消 | `GET/POST /api/todos`、`PATCH /api/todos/{id}`（status: open／done／cancelled） | ✅ | 復原 = 再 PATCH 回 `open` |
-| 待辦「進行中」狀態 | `todos.status` CHECK 只允許 open／done／cancelled | 🔴 | 要加 `doing`：schema migration、PATCH 驗證、Telegram 端顯示 |
-| 月曆（待辦＋排程，一天多次只列第一次） | `GET /api/calendar?from=…` | ✅ | 確認回傳是否已展開 cron；「只列第一次」可在前端處理 |
+| 待辦列表、新增、完成、取消 | `GET/POST /api/todos`、`PATCH /api/todos/{id}`（status: open／doing／done／cancelled） | ✅ | 快速新增卡片與頁內新增，Undo 提示可復原 |
+| 待辦「進行中」狀態 | `todos.status` CHECK 放寬含 `doing`，`ensure_todos_allow_doing` migration | ✅ | `mytodo_start`、`mytodo_list` 支援，總覽 ◐ 標記，行事曆色條與循環切換 |
+| 總覽週列與狀態分欄 | 本週週一至週日週列、逾期／選定日／未排日期分欄 | ✅ | 點選日期切換下方清單，未排日期可摺疊 |
+| 月曆（色條狀態＋排程，一天多次只列第一次） | `GET /api/calendar?from=…` 回傳 active + done 待辦與排程 | ✅ | 依狀態色條與圖例，超過上限顯示「還有 N 項」，點排程開抽屜 |
 | agent 進行中（標題、下次檢查、嘗試次數） | `GET /api/followups` | ✅ | |
 | 收件匣送往外部工具時註明去處 | 設定裡有待辦目的地 | ✅ | 前端讀 config 即可 |
 
@@ -84,6 +85,6 @@
 5. **console-setup-detect**：首次設定＋偵測接口（🔴）
 6. **inbox-http-api**＋**console-inbox**：收件匣接口與頁面（🔴）
 7. **schedule-lifecycle**：暫停、刪除、上次執行／失敗（🔴），再做 **console-schedules**
-8. 之後：**todo-doing-status**、**schedule-nl-create**、**inbox-advice-thread**（🔴）
+8. 之後：**schedule-nl-create**、**inbox-advice-thread**（🔴）
 
 每個變更：`spectra-propose`（引用 `console.md` 與對應 mockup）→ `spectra-apply` → `restart-telebrain` → 1440／1024／390 檢查 → `spectra-verify` → `spectra-archive`。

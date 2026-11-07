@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS todos (
     id          INTEGER PRIMARY KEY,
     content     TEXT    NOT NULL,
     status      TEXT    NOT NULL DEFAULT 'open'
-                CHECK (status IN ('open', 'done', 'cancelled')),
+                CHECK (status IN ('open', 'doing', 'done', 'cancelled')),
     due_at      TEXT,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))

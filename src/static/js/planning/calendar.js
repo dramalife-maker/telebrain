@@ -1,16 +1,31 @@
-function marksForDate(dateText) {
-  const marks = { todo: false, schedule: false };
-  for (const todo of planningTodos) {
-    if (todo.due_date === dateText && (!todo._localStatus || todo._localStatus === 'open')) marks.todo = true;
-  }
+function itemsForDate(dateText) {
+  const items = [];
   for (const item of planningCalendarItems) {
-    if (item.date === dateText && item.kind === 'schedule') marks.schedule = true;
+    if (item.date !== dateText) continue;
+    if (item.kind === 'todo') {
+      const local = planningTodos.find(t => t.id === item.id);
+      const status = local ? (local._localStatus || local.status) : item.status;
+      if (status !== 'cancelled') {
+        items.push({
+          kind: 'todo',
+          id: item.id,
+          title: item.title || item.content || '',
+          date: item.date,
+          time: item.time,
+          status: status
+        });
+      }
+    } else if (item.kind === 'schedule') {
+      items.push(item);
+    }
   }
-  return marks;
+  return items;
 }
 
 function renderMonthCal(target, monthDate, selectedDate, onSelect) {
+  if (target.calendarResizeObserver) target.calendarResizeObserver.disconnect();
   target.innerHTML = '';
+  const fitCells = [];
   const dows = ['日', '一', '二', '三', '四', '五', '六'];
   for (const label of dows) {
     const cell = document.createElement('div');
@@ -28,44 +43,213 @@ function renderMonthCal(target, monthDate, selectedDate, onSelect) {
     if (dateText === planningToday) btn.classList.add('today');
     if (dateText === selectedDate) btn.classList.add('selected');
     btn.setAttribute('aria-label', dateText);
+
+    const header = document.createElement('div');
+    header.className = 'cell-header';
     const day = document.createElement('span');
+    day.className = 'cell-day-num';
     day.textContent = String(cursor.getDate());
-    btn.appendChild(day);
-    const marks = marksForDate(dateText);
-    if (marks.todo || marks.schedule) {
-      const wrap = document.createElement('span');
-      wrap.className = 'cal-marks';
-      if (marks.todo) {
-        const dot = document.createElement('span');
-        dot.className = 'cal-dot';
-        wrap.appendChild(dot);
+    header.appendChild(day);
+    btn.appendChild(header);
+
+    const items = itemsForDate(dateText);
+    const displayItems = items.slice(0, 3);
+    for (const item of displayItems) {
+      const bar = document.createElement('span');
+      bar.className = 'cal-bar';
+      if (item.kind === 'schedule') {
+        bar.classList.add('schedule');
+        bar.dataset.status = 'schedule';
+        bar.textContent = '◷ ' + (item.time ? item.time + ' ' : '') + (item.title || '');
+      } else {
+        const isOverdue = item.status !== 'done' && dateText < planningToday;
+        if (isOverdue) {
+          bar.classList.add('overdue');
+          bar.dataset.status = 'overdue';
+        } else {
+          bar.classList.add(item.status);
+          bar.dataset.status = item.status;
+        }
+        let mark = '○';
+        if (item.status === 'doing') mark = '◐';
+        else if (item.status === 'done') mark = '✓';
+        bar.textContent = mark + ' ' + (item.title || item.content || '');
       }
-      if (marks.schedule) {
-        const dot = document.createElement('span');
-        dot.className = 'cal-dot schedule';
-        wrap.appendChild(dot);
-      }
-      btn.appendChild(wrap);
+      btn.appendChild(bar);
     }
+    if (items.length) {
+      const more = document.createElement('span');
+      more.className = 'cal-more';
+      btn.appendChild(more);
+      fitCells.push(() => {
+        const style = getComputedStyle(btn);
+        const headerStyle = getComputedStyle(header);
+        const gap = parseFloat(style.rowGap) || 0;
+        const available = btn.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+          - header.getBoundingClientRect().height - parseFloat(headerStyle.marginBottom);
+        const bars = [...btn.querySelectorAll('.cal-bar')];
+        const allFit = items.length <= bars.length && items.length * (18 + gap) <= available;
+        const count = allFit ? items.length : Math.max(0, Math.min(bars.length, Math.floor((available - 18 - gap - 2) / (18 + gap))));
+        bars.forEach((bar, index) => { bar.hidden = index >= count; });
+        more.hidden = count === items.length;
+        more.textContent = '還有 ' + (items.length - count) + ' 項';
+        more.title = more.textContent;
+      });
+    }
+
     const captured = dateText;
     btn.addEventListener('click', () => onSelect(captured));
     target.appendChild(btn);
     cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1);
   }
+  const fitItems = () => fitCells.forEach(fit => fit());
+  target.calendarResizeObserver = new ResizeObserver(fitItems);
+  target.calendarResizeObserver.observe(target);
+  fitItems();
 }
 
 function syncAddTodoDefaults() {
-  const due = planningSelectedDate || planningToday || '';
-  if (el('overview-todo-due') && !el('overview-todo-content').value) el('overview-todo-due').value = due;
-  if (el('calendar-todo-due') && !el('calendar-todo-content').value) el('calendar-todo-due').value = due;
   const monthLabel = planningMonth
     ? planningMonth.getFullYear() + ' 年 ' + (planningMonth.getMonth() + 1) + ' 月'
     : '';
-  if (el('overview-cal-heading') && monthLabel) el('overview-cal-heading').textContent = monthLabel;
   if (el('calendar-month-label')) el('calendar-month-label').textContent = monthLabel;
   if (el('calendar-day-heading')) {
     el('calendar-day-heading').textContent = (planningSelectedDate || planningToday || '選定日') + ' 明細';
   }
+}
+
+function renderCalendarTodoRow(todo) {
+  const row = document.createElement('div');
+  row.className = 'todo-row';
+  row.dataset.id = String(todo.id);
+  const curStatus = todo._localStatus || todo.status || 'open';
+  if (curStatus === 'done') row.classList.add('is-done');
+  if (curStatus === 'cancelled') row.classList.add('is-cancelled');
+  const isOverdue = curStatus !== 'done' && todo.due_date && todo.due_date < planningToday;
+  if (isOverdue) row.classList.add('is-overdue');
+
+  const cycleBtn = document.createElement('button');
+  cycleBtn.type = 'button';
+  cycleBtn.className = 'status-cycle-btn ' + curStatus + (isOverdue ? ' overdue' : '');
+
+  let mark = '○';
+  let label = '未開始';
+  if (curStatus === 'doing') { mark = '◐'; label = '進行中'; }
+  else if (curStatus === 'done') { mark = '✓'; label = '已完成'; }
+
+  const statusLabel = (isOverdue ? '逾期・' : '') + label;
+  cycleBtn.setAttribute('aria-label', (todo.content || '') + '：' + statusLabel + '，點一下切換狀態');
+  cycleBtn.textContent = mark + ' ' + statusLabel;
+
+  cycleBtn.addEventListener('click', async () => {
+    const prevStatus = todo._localStatus || todo.status || 'open';
+    let nextStatus = 'doing';
+    if (prevStatus === 'open') nextStatus = 'doing';
+    else if (prevStatus === 'doing') nextStatus = 'done';
+    else if (prevStatus === 'done') nextStatus = 'open';
+
+    try {
+      await patchTodoStatus(todo.id, nextStatus);
+      todo._localStatus = nextStatus;
+      const calItem = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
+      if (calItem) calItem.status = nextStatus;
+      clearPlanningError(el('calendar-error'));
+      renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
+      renderCalendarDetails();
+      if (nextStatus === 'done') {
+        showTodoToast(`已完成「${todo.content}」`, async () => {
+          await patchTodoStatus(todo.id, prevStatus);
+          todo._localStatus = prevStatus;
+          if (calItem) calItem.status = prevStatus;
+          renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
+          renderCalendarDetails();
+        });
+      }
+    } catch (err) {
+      showPlanningError(el('calendar-error'), err.message || '更新待辦狀態失敗');
+    }
+  });
+  row.appendChild(cycleBtn);
+
+  const main = document.createElement('div');
+  main.className = 'todo-main';
+  const content = document.createElement('p');
+  content.className = 'todo-content';
+  content.textContent = todo.content || '';
+  main.appendChild(content);
+
+  const metaBits = [];
+  if (todo.due_time) metaBits.push(todo.due_time);
+  if (!todo.due_date && todo.due_at) metaBits.push(String(todo.due_at));
+  if (metaBits.length) {
+    const meta = document.createElement('p');
+    meta.className = 'todo-meta';
+    meta.textContent = metaBits.join(' · ');
+    main.appendChild(meta);
+  }
+  row.appendChild(main);
+
+  const actions = document.createElement('span');
+  actions.className = 'item-actions';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'secondary small todo-cancel-btn';
+  cancelBtn.textContent = '取消';
+  cancelBtn.addEventListener('click', async () => {
+    const prevStatus = todo._localStatus || todo.status || 'open';
+    try {
+      await patchTodoStatus(todo.id, 'cancelled');
+      todo._localStatus = 'cancelled';
+      const calItem = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
+      if (calItem) calItem.status = 'cancelled';
+      clearPlanningError(el('calendar-error'));
+      renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
+      renderCalendarDetails();
+      showTodoToast(`已取消「${todo.content}」`, async () => {
+        await patchTodoStatus(todo.id, prevStatus);
+        todo._localStatus = prevStatus;
+        if (calItem) calItem.status = prevStatus;
+        renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
+        renderCalendarDetails();
+      });
+    } catch (err) {
+      showPlanningError(el('calendar-error'), err.message || '取消待辦失敗');
+    }
+  });
+  actions.appendChild(cancelBtn);
+  row.appendChild(actions);
+
+  return row;
+}
+
+function getDayTodos(day) {
+  const seenIds = new Set();
+  const result = [];
+  for (const t of planningTodos) {
+    if (t.due_date === day) {
+      const status = t._localStatus || t.status;
+      if (status !== 'cancelled') {
+        seenIds.add(t.id);
+        result.push(t);
+      }
+    }
+  }
+  for (const item of planningCalendarItems) {
+    if (item.kind === 'todo' && item.date === day && !seenIds.has(item.id)) {
+      if (item.status !== 'cancelled') {
+        seenIds.add(item.id);
+        result.push({
+          id: item.id,
+          content: item.title || item.content || '',
+          due_date: item.date,
+          due_time: item.time,
+          status: item.status,
+          _localStatus: item.status
+        });
+      }
+    }
+  }
+  return result;
 }
 
 function renderCalendarDetails() {
@@ -74,7 +258,7 @@ function renderCalendarDetails() {
   detail.innerHTML = '';
   undatedRoot.innerHTML = '';
   const day = planningSelectedDate || planningToday;
-  const dayTodos = planningTodos.filter(t => t.due_date === day);
+  const dayTodos = getDayTodos(day);
   const daySchedules = planningCalendarItems.filter(i => i.kind === 'schedule' && i.date === day);
   if (!dayTodos.length && !daySchedules.length) {
     const empty = document.createElement('p');
@@ -82,19 +266,19 @@ function renderCalendarDetails() {
     empty.textContent = '這天沒有項目。';
     detail.appendChild(empty);
   }
-  for (const todo of dayTodos) detail.appendChild(renderTodoRow(todo, { errorEl: el('calendar-error') }));
+  for (const todo of dayTodos) detail.appendChild(renderCalendarTodoRow(todo));
   for (const item of daySchedules) {
     const row = document.createElement('div');
-    row.className = 'todo-row';
+    row.className = 'todo-row schedule-row';
     const main = document.createElement('div');
     main.className = 'todo-main';
     const content = document.createElement('p');
     content.className = 'todo-content';
-    content.textContent = item.title || '';
+    content.textContent = (item.time ? item.time + ' ' : '') + (item.title || '');
     main.appendChild(content);
     const meta = document.createElement('p');
     meta.className = 'todo-meta';
-    meta.textContent = (item.time ? item.time + ' · ' : '') + '排程';
+    meta.textContent = '排程';
     main.appendChild(meta);
     row.appendChild(main);
     const actions = document.createElement('span');
@@ -103,12 +287,16 @@ function renderCalendarDetails() {
     openBtn.type = 'button';
     openBtn.className = 'secondary small';
     openBtn.textContent = '開啟';
-    openBtn.addEventListener('click', () => openScheduleDrawer(item.id));
+    openBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openScheduleDrawer(item.id);
+    });
     actions.appendChild(openBtn);
     row.appendChild(actions);
+    row.addEventListener('click', () => openScheduleDrawer(item.id));
     detail.appendChild(row);
   }
-  const undated = planningTodos.filter(t => !t.due_date);
+  const undated = planningTodos.filter(t => !t.due_date && (!t._localStatus || t._localStatus !== 'cancelled'));
   el('calendar-undated-count').textContent = String(undated.length);
   if (!undated.length) {
     const empty = document.createElement('p');
@@ -116,7 +304,7 @@ function renderCalendarDetails() {
     empty.textContent = '沒有未排日期的待辦。';
     undatedRoot.appendChild(empty);
   } else {
-    for (const todo of undated) undatedRoot.appendChild(renderTodoRow(todo, { errorEl: el('calendar-error') }));
+    for (const todo of undated) undatedRoot.appendChild(renderCalendarTodoRow(todo));
   }
   const skipped = el('calendar-skipped');
   if (planningSkipped > 0) {
@@ -128,7 +316,7 @@ function renderCalendarDetails() {
   }
 }
 
-async function loadPlanningData(monthDate) {
+async function loadPlanningData(monthDate, scope = 'calendar') {
   const todosRes = await fetch('/api/todos');
   let todosBody = {};
   try { todosBody = await todosRes.json(); } catch (_) {}
@@ -136,34 +324,47 @@ async function loadPlanningData(monthDate) {
   if (!todosRes.ok || !todosBody.ok) throw new Error(todosBody.error || '無法載入待辦');
   planningToday = todosBody.today;
   planningExternalDestination = todosBody.external_destination || null;
-  planningTodos = (todosBody.todos || []).map(t => Object.assign({}, t, { _localStatus: 'open' }));
+  planningTodos = (todosBody.todos || []).map(t => Object.assign({}, t, { _localStatus: t.status || 'open' }));
   if (!planningSelectedDate) planningSelectedDate = planningToday;
-  if (!planningMonth) {
+  if (scope === 'calendar' && !planningMonth) {
     const base = parseYmd(planningSelectedDate || planningToday) || new Date();
     planningMonth = new Date(base.getFullYear(), base.getMonth(), 1);
-  } else if (monthDate) {
+  } else if (scope === 'calendar' && monthDate) {
     planningMonth = new Date(monthDate.getFullYear(), monthDate.getMonth(), 1);
   }
-  const range = monthRange(planningMonth);
+  let range;
+  if (scope === 'overview') {
+    const monday = weekMonday(parseYmd(planningToday) || new Date());
+    const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+    range = { from: ymd(monday), to: ymd(sunday) };
+  } else {
+    range = monthRange(planningMonth);
+  }
   const calRes = await fetch('/api/calendar?from=' + encodeURIComponent(range.from) + '&to=' + encodeURIComponent(range.to));
   let calBody = {};
   try { calBody = await calRes.json(); } catch (_) {}
   if (!calRes.ok || !calBody.ok) throw new Error(calBody.error || '無法載入月曆');
-  planningCalendarItems = calBody.items || [];
-  planningSkipped = Number(calBody.skipped_schedules || 0);
+  if (scope === 'overview') {
+    overviewCalendarItems = calBody.items || [];
+  } else {
+    planningCalendarItems = calBody.items || [];
+    planningSkipped = Number(calBody.skipped_schedules || 0);
+  }
 }
 
 function selectOverviewDate(dateText) {
   planningSelectedDate = dateText;
+  qaChosenDate = undefined;
+  if (typeof updateQuickAddDates === 'function') updateQuickAddDates();
+  if (typeof renderOverviewWeekStrip === 'function') renderOverviewWeekStrip();
   renderOverviewTodos();
-  renderMonthCal(el('overview-mini-cal'), planningMonth, planningSelectedDate, selectOverviewDate);
 }
 
 async function refreshOverviewPlanning() {
   clearPlanningError(el('overview-todos-error'));
   clearPlanningError(el('overview-followups-error'));
   try {
-    await loadPlanningData(planningMonth);
+    await loadPlanningData(null, 'overview');
     const dest = el('overview-external-dest');
     if (planningExternalDestination) {
       dest.hidden = false;
@@ -172,7 +373,7 @@ async function refreshOverviewPlanning() {
       dest.hidden = true;
       dest.textContent = '';
     }
-    renderMonthCal(el('overview-mini-cal'), planningMonth, planningSelectedDate, selectOverviewDate);
+    if (typeof renderOverviewWeekStrip === 'function') renderOverviewWeekStrip();
     renderOverviewTodos();
   } catch (err) {
     showPlanningError(el('overview-todos-error'), err.message || '無法載入待辦');
@@ -191,6 +392,8 @@ async function refreshOverviewPlanning() {
 
 function selectCalendarDate(dateText) {
   planningSelectedDate = dateText;
+  qaChosenDate = undefined;
+  if (typeof updateQuickAddDates === 'function') updateQuickAddDates();
   syncAddTodoDefaults();
   renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
   renderCalendarDetails();
@@ -206,5 +409,40 @@ async function refreshCalendarTool() {
   } catch (err) {
     showPlanningError(el('calendar-error'), err.message || '無法載入行事曆');
   }
+}
+
+if (el('calendar-inline-add')) {
+  el('calendar-inline-add').addEventListener('keydown', async (e) => {
+    if (e.key === 'Enter') {
+      const input = e.target;
+      const content = input.value.trim();
+      if (!content || input.disabled) return;
+      const due_at = planningSelectedDate || planningToday;
+      input.disabled = true;
+      try {
+        const res = await fetch('/api/todos', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content, due_at: due_at || undefined })
+        });
+        const body = await res.json().catch(() => ({}));
+        if (!res.ok || !body.ok) throw new Error(body.error || '新增失敗');
+        input.value = '';
+        clearPlanningError(el('calendar-error'));
+        await refreshCalendarTool();
+        const newId = body.id;
+        showTodoToast(`已新增「${content}」`, async () => {
+          if (newId) {
+            await patchTodoStatus(newId, 'cancelled');
+            await refreshCalendarTool();
+          }
+        });
+      } catch (err) {
+        showPlanningError(el('calendar-error'), err.message || '新增待辦失敗');
+      } finally {
+        input.disabled = false;
+      }
+    }
+  });
 }
 

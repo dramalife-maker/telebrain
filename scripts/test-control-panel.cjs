@@ -104,6 +104,257 @@ async function check(name, body) {
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
   try {
+    await check('review snapshots preserve overview and calendar layout', async () => {
+      const { context, page } = await fixture(browser, { planning: true, reducedMotion: 'reduce' });
+      await context.route('**/api/status', route => route.fulfill({ json: { ok: true, mode: 'setup', reason: '設定尚未完成', version: 'fixture', uptime_seconds: 3600 } }));
+      await context.route('**/api/calendar**', route => route.fulfill({ json: { ok: true, items: [
+        { kind: 'schedule', id: 1, title: '本週排程', date: '2026-11-06', time: '09:00' },
+      ], skipped_schedules: 0 } }));
+      for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        for (const view of ['overview', 'calendar']) {
+          await page.goto(`http://telebrain.test/?view=${view}`);
+          await page.waitForFunction(view => view === 'overview'
+            ? document.getElementById('overview-week-days').children.length === 7
+            : document.querySelectorAll('#calendar-grid .cal-cell').length === 42, view);
+          if (view === 'overview') await page.locator('.overview-schedule-item').waitFor();
+          await page.screenshot({ path: path.join(output, `review-${view}-${width}x${height}.png`), animations: 'disabled', caret: 'hide' });
+        }
+      }
+      await context.close();
+    });
+
+    await check('review 1: selected past day retains open and doing overdue todos', async () => {
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-06', todos: [
+        { id: 901, content: '週一未開始', status: 'open', due_date: '2026-11-02' },
+        { id: 902, content: '週一進行中', status: 'doing', due_date: '2026-11-02' },
+      ] } }));
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-overdue-list .todo-row[data-id="901"]').waitFor();
+      await page.locator('#overview-week-days [aria-label="2026-11-02"]').click();
+      assert.equal(await page.locator('#overview-day-list .todo-row[data-id="901"]').count(), 1, 'Monday open todo remains in selected day');
+      const doing = page.locator('#overview-day-list .todo-row[data-id="902"]');
+      assert(await doing.evaluate(e => e.classList.contains('is-overdue')));
+      assert.match(await doing.textContent(), /◐/);
+      assert(!await page.locator('#overview-day-empty').isVisible());
+      assert(!await page.locator('#overview-col-overdue').isVisible());
+      await context.close();
+    });
+
+    for (const today of ['2026-11-06', '2026-11-01']) {
+      await check(`review 2: overview requests its own week after calendar month change (${today})`, async () => {
+        const { context, page } = await fixture(browser);
+        const monday = today === '2026-11-06' ? '2026-11-02' : '2026-10-26';
+        const sunday = today === '2026-11-06' ? '2026-11-08' : '2026-11-01';
+        const requests = [];
+        const start = new Date(monday + 'T00:00:00');
+        const items = Array.from({ length: 7 }, (_, i) => ({ kind: 'schedule', id: i + 1, title: '本週排程 ' + i, time: '09:00', date: new Date(start.getFullYear(), start.getMonth(), start.getDate() + i).toLocaleDateString('sv-SE') }));
+        await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today, todos: [] } }));
+        await context.route('**/api/calendar**', route => {
+          const url = new URL(route.request().url());
+          const from = url.searchParams.get('from');
+          const to = url.searchParams.get('to');
+          requests.push({ from, to });
+          return route.fulfill({ json: { ok: true, items: items.filter(i => i.date >= from && i.date <= to) } });
+        });
+        await page.goto('http://telebrain.test/?view=calendar');
+        await page.locator('#calendar-grid .cal-cell').first().waitFor();
+        await page.locator('#calendar-next').click();
+        await page.waitForFunction(() => document.getElementById('calendar-month-label').textContent.includes('12 月'));
+        await page.locator('[data-tool="overview"]').click();
+        await page.waitForFunction(() => document.getElementById('overview-week-days').children.length === 7);
+        assert.deepEqual(requests.at(-1), { from: monday, to: sunday }, 'overview must fetch exactly Monday through Sunday');
+        for (const item of items) {
+          assert.match(await page.locator(`#overview-week-days [aria-label="${item.date}"]`).textContent(), /本週排程/);
+        }
+        assert.match(await page.locator('#overview-day-schedules').textContent(), /本週排程/);
+        const calendarResponse = page.waitForResponse(response => response.url().includes('/api/calendar?'));
+        await page.locator('[data-tool="calendar"]').click();
+        await calendarResponse;
+        await page.waitForFunction(() => document.getElementById('calendar-month-label').textContent.includes('12 月'));
+        assert.equal(requests.at(-1).from, '2026-11-29', 'calendar keeps its own month');
+        await context.close();
+      });
+    }
+
+    await check('review 3: late failed undo gets its own error lifetime', async () => {
+      const { context, page } = await fixture(browser, { planning: true });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-day-list .todo-row').first().waitFor();
+      await page.clock.install();
+      await page.clock.pauseAt(new Date());
+      let failUndo;
+      const gate = new Promise(resolve => { failUndo = resolve; });
+      await context.route('**/api/todos/1', async route => {
+        if (route.request().postDataJSON().status === 'open') {
+          await gate;
+          return route.fulfill({ status: 500, json: { ok: false, error: '復原伺服器錯誤' } });
+        }
+        return route.fulfill({ json: { ok: true } });
+      });
+      await page.locator('#overview-day-list [data-id="1"] .todo-checkbox').check();
+      await page.locator('#todo-toast').waitFor();
+      await page.clock.runFor(5000);
+      assert(await page.locator('#todo-toast').isVisible(), 'notice remains visible at 5 seconds');
+      await page.locator('#todo-toast-undo').click();
+      assert(await page.locator('#todo-toast-undo').isDisabled(), 'undo is disabled while pending');
+      await page.clock.runFor(2000);
+      failUndo();
+      await page.waitForFunction(() => document.getElementById('todo-toast-text').textContent === '復原伺服器錯誤');
+      assert(await page.locator('#todo-toast').isVisible(), 'error remains visible past original 6-second deadline');
+      await page.clock.runFor(5000);
+      assert(await page.locator('#todo-toast').isVisible(), 'error gets at least 5 seconds');
+      await page.clock.runFor(1100);
+      assert(!await page.locator('#todo-toast').isVisible());
+      await context.close();
+    });
+
+    for (const fails of [false, true]) {
+      await check(`review 3: older undo ${fails ? 'failure' : 'completion'} preserves newer notice`, async () => {
+        const { context, page } = await fixture(browser, { planning: true });
+        await page.goto('http://telebrain.test/?view=overview');
+        await page.locator('#overview-day-list .todo-row').first().waitFor();
+        let release;
+        const gate = new Promise(resolve => { release = resolve; });
+        await context.route('**/api/todos/1', async route => {
+          if (route.request().postDataJSON().status === 'open') await gate;
+          return route.fulfill({ status: fails && route.request().postDataJSON().status === 'open' ? 500 : 200, json: { ok: !fails || route.request().postDataJSON().status !== 'open', error: 'A 復原失敗' } });
+        });
+        await page.locator('#overview-day-list [data-id="1"] .todo-checkbox').check();
+        await page.locator('#todo-toast').waitFor();
+        await page.locator('#todo-toast-undo').click();
+        await page.locator('#overview-day-list [data-id="2"] .todo-checkbox').check();
+        await page.waitForFunction(() => document.getElementById('todo-toast-text').textContent.includes('待辦 2：'));
+        const newerText = await page.locator('#todo-toast-text').textContent();
+        release();
+        await page.waitForTimeout(100);
+        assert(await page.locator('#todo-toast').isVisible(), 'B remains visible after A settles');
+        assert.equal(await page.locator('#todo-toast-text').textContent(), newerText, 'A cannot overwrite B');
+        await context.close();
+      });
+    }
+
+    for (const entry of ['quick', 'overview', 'calendar']) {
+      await check(`review 4: ${entry} add ignores duplicate Enter during slow POST`, async () => {
+        const { context, page } = await fixture(browser);
+        await page.goto(`http://telebrain.test/?view=${entry === 'calendar' ? 'calendar' : 'overview'}`);
+        await page.locator(entry === 'calendar' ? '#calendar-inline-add' : '#overview-inline-add').waitFor();
+        let release;
+        const gate = new Promise(resolve => { release = resolve; });
+        let posts = 0;
+        await context.route('**/api/todos', async route => {
+          if (route.request().method() !== 'POST') return route.fallback();
+          posts++;
+          await gate;
+          return route.fulfill({ json: { ok: true, id: 999 } });
+        });
+        if (entry === 'quick') await page.locator('#quick-add-btn').click();
+        const selector = entry === 'quick' ? '#qa-content' : `#${entry}-inline-add`;
+        await page.locator(selector).fill('只新增一次');
+        await page.locator(selector).evaluate(input => {
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+          input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+        });
+        await page.waitForTimeout(100);
+        assert.equal(posts, 1, 'two Enter presses must produce only one POST');
+        release();
+        await page.waitForFunction(selector => document.querySelector(selector).value === '', selector);
+        await page.locator('#todo-toast').waitFor();
+        await context.close();
+      });
+    }
+
+    await check('review 6: setup banner and schedule use established palette', async () => {
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/status', route => route.fulfill({ json: { ok: true, mode: 'setup', reason: '設定尚未完成' } }));
+      await context.route('**/api/calendar**', route => route.fulfill({ json: { ok: true, items: [ { kind: 'schedule', id: 1, title: '排程', date: '2026-11-06' } ] } }));
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('.overview-schedule-item').waitFor();
+      const banner = page.locator('#status-reason-banner');
+      const colors = await banner.evaluate(e => {
+        const s = getComputedStyle(e);
+        return { background: s.backgroundColor, color: s.color, border: s.borderTopColor };
+      });
+      assert.deepEqual(colors, { background: 'rgb(254, 242, 242)', color: 'rgb(153, 27, 27)', border: 'rgb(180, 35, 24)' });
+      const item = page.locator('.overview-schedule-item');
+      assert.equal(await item.evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(255, 255, 255)');
+      await item.hover();
+      assert.equal(await item.evaluate(e => getComputedStyle(e).backgroundColor), 'rgb(244, 244, 245)');
+      await context.close();
+    });
+
+    await check('regression: calendar items fit actual cell height without shrinking', async () => {
+      const { context, page, errors } = await fixture(browser);
+      const items = Array.from({ length: 42 }, (_, day) => {
+        const date = new Date(2026, 10, 1 + day).toLocaleDateString('sv-SE');
+        return Array.from({ length: 5 }, (_, i) => ({ kind: 'todo', id: day * 5 + i + 1, title: '行事曆項目 ' + (i + 1), date, status: 'open' }));
+      }).flat();
+      await context.route('**/api/calendar**', route => route.fulfill({ json: { ok: true, items, skipped_schedules: 0 } }));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.waitForFunction(() => document.querySelectorAll('#calendar-grid .cal-bar').length > 0);
+      for (const [width, height] of [[1440, 900], [1024, 768], [390, 844], [1440, 900]]) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(100);
+        const cells = await page.locator('#calendar-grid .cal-cell').evaluateAll(nodes => nodes.map(cell => {
+          const rect = cell.getBoundingClientRect();
+          return {
+            date: cell.getAttribute('aria-label'), top: rect.top, bottom: rect.bottom, left: rect.left, right: rect.right,
+            rows: [...cell.querySelectorAll('.cal-bar:not([hidden]), .cal-more:not([hidden])')].map(row => {
+              const r = row.getBoundingClientRect();
+              return { height: r.height, top: r.top, bottom: r.bottom, left: r.left, right: r.right, text: row.textContent };
+            }),
+            bars: cell.querySelectorAll('.cal-bar:not([hidden])').length,
+            more: cell.querySelector('.cal-more:not([hidden])')?.textContent,
+          };
+        }));
+        assert.equal(cells.length, 42);
+        for (const cell of cells) {
+          if (width >= 960) assert(cell.top >= 0 && cell.bottom <= height, 'all six weeks fit: ' + JSON.stringify(cell));
+          for (const row of cell.rows) {
+            assert(row.height >= 18, `${width}x${height}: item height >= 18px: ${JSON.stringify(row)}`);
+            assert(row.top >= cell.top && row.bottom <= cell.bottom, 'item stays inside date cell: ' + JSON.stringify({ cell, row }));
+            assert(row.left >= cell.left && row.right <= cell.right, 'item stays within date cell width: ' + JSON.stringify({ cell, row }));
+          }
+          const total = items.filter(item => item.date === cell.date).length;
+          if (total > cell.bars) assert.equal(cell.more, `還有 ${total - cell.bars} 項`);
+        }
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'no document overflow');
+        await page.screenshot({ path: path.join(output, `regression-calendar-${width}x${height}.png`) });
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('regression: brain status labels retain HEAD font size and color', async () => {
+      const { context, page, errors } = await fixture(browser);
+      await page.locator('[data-section="brain"]').click();
+      const labels = page.locator('.brain-current-status dt');
+      const actual = await labels.evaluateAll(nodes => nodes.map(node => {
+        const style = getComputedStyle(node);
+        return { fontSize: style.fontSize, color: style.color };
+      }));
+      const { execFileSync } = require('node:child_process');
+      const headCss = execFileSync('git', ['show', 'HEAD:src/static/css/pages.css'], { cwd: path.join(__dirname, '..'), encoding: 'utf8' });
+      await page.route('**/static/css/pages.css', route => route.fulfill({ contentType: 'text/css', body: headCss }));
+      await page.reload();
+      await page.locator('[data-section="brain"]').click();
+      const expected = await labels.evaluateAll(nodes => nodes.map(node => {
+        const style = getComputedStyle(node);
+        return { fontSize: style.fontSize, color: style.color };
+      }));
+      assert(expected.length > 0);
+      console.log('Brain status styles:', JSON.stringify({ actual, expected }));
+      assert.deepEqual(actual, expected, 'brain dt font size and color must match HEAD');
+      await page.unroute('**/static/css/pages.css');
+      await page.reload();
+      await page.locator('[data-section="brain"]').click();
+      await page.screenshot({ path: path.join(output, 'regression-settings-brain.png') });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('console top navigation and page actions stay visible while detail scrolls', async () => {
       const { context, page, errors } = await fixture(browser);
       assert(await page.locator('.shell > .top-bar > nav.tools').count(), 'navigation belongs to top bar');
@@ -199,15 +450,296 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('overview week strip starts on Monday, shows counts and previews, switches selected day, and links to calendar', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await page.goto('http://telebrain.test/?view=overview');
+
+      const weekDays = page.locator('#overview-week-days button.week-day');
+      await weekDays.first().waitFor({ state: 'visible' });
+      assert.equal(await weekDays.count(), 7, 'must show 7 days');
+
+      const firstDay = weekDays.first();
+      assert.equal(await firstDay.getAttribute('data-date'), '2026-11-02');
+      assert.match(await firstDay.textContent(), /週一/);
+
+      const lastDay = weekDays.last();
+      assert.equal(await lastDay.getAttribute('data-date'), '2026-11-08');
+      assert.match(await lastDay.textContent(), /週日/);
+
+      const todayBtn = page.locator('#overview-week-days button[data-date="2026-11-06"]');
+      assert.match(await todayBtn.textContent(), /今天/);
+      assert.equal(await todayBtn.getAttribute('aria-pressed'), 'true');
+
+      const backToday = page.locator('#overview-back-today');
+      assert(!await backToday.isVisible(), 'back to today hidden when viewing today');
+
+      const wedBtn = page.locator('#overview-week-days button[data-date="2026-11-04"]');
+      await wedBtn.click();
+      assert.equal(await wedBtn.getAttribute('aria-pressed'), 'true');
+      assert.equal(await todayBtn.getAttribute('aria-pressed'), 'false');
+      assert(await backToday.isVisible(), 'back to today visible when another day is selected');
+
+      await backToday.click();
+      assert.equal(await todayBtn.getAttribute('aria-pressed'), 'true');
+      assert(!await backToday.isVisible(), 'back to today hidden after returning');
+
+      const calLink = page.locator('#overview-goto-calendar');
+      assert(await calLink.isVisible());
+      await calLink.click();
+      assert.equal(await page.locator('#view-calendar').isVisible(), true, 'clicking link navigates to calendar');
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview columns group overdue, selected day, and undated with inline add and status controls', async () => {
+      const { context, page, calls, errors } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos', async route => {
+        if (route.request().method() === 'GET') {
+          return route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              today: '2026-11-06',
+              timezone: 'Asia/Taipei',
+              todos: [
+                { id: 201, content: '逾期進行中待辦', status: 'doing', due_at: '2026-11-05', due_date: '2026-11-05' },
+                { id: 202, content: '今日進行中待辦', status: 'doing', due_at: '2026-11-06', due_date: '2026-11-06' },
+                { id: 203, content: '今日待辦', status: 'open', due_at: '2026-11-06', due_date: '2026-11-06' },
+                { id: 204, content: '奇怪日期的待辦', status: 'open', due_at: '下週二下午', due_date: null }
+              ]
+            })
+          });
+        }
+        calls.push({ path: '/api/todos', method: route.request().method(), body: route.request().postDataJSON() });
+        return route.fulfill({ contentType: 'application/json', body: '{"ok":true,"id":301}' });
+      });
+
+      await page.goto('http://telebrain.test/?view=overview');
+
+      const overdueCol = page.locator('#overview-col-overdue');
+      await overdueCol.waitFor({ state: 'visible' });
+      assert(await overdueCol.isVisible(), 'overdue column is visible on today');
+      const overdueRow = overdueCol.locator('.todo-row[data-id="201"]');
+      assert(await overdueRow.isVisible());
+      assert.match(await overdueRow.textContent(), /◐/);
+      assert.match(await overdueRow.textContent(), /逾期進行中待辦/);
+
+      const dayCol = page.locator('#overview-col-day');
+      const row202 = dayCol.locator('.todo-row[data-id="202"]');
+      assert.match(await row202.textContent(), /◐/);
+      assert.match(await row202.textContent(), /今日進行中待辦/);
+
+      const undatedCol = page.locator('#overview-col-undated');
+      const undatedToggle = page.locator('#overview-undated-toggle');
+      assert.equal(await undatedToggle.getAttribute('aria-expanded'), 'false');
+      await undatedToggle.click();
+      assert.equal(await undatedToggle.getAttribute('aria-expanded'), 'true');
+      const row204 = undatedCol.locator('.todo-row[data-id="204"]');
+      assert(await row204.isVisible());
+      assert.match(await row204.textContent(), /下週二下午/);
+
+      const inlineInput = page.locator('#overview-inline-add');
+      await inlineInput.fill('測試頁內 Enter 新增');
+      await inlineInput.press('Enter');
+      await page.waitForFunction(() => document.getElementById('overview-inline-add').value === '');
+      assert.deepEqual(calls.at(-1), {
+        path: '/api/todos',
+        method: 'POST',
+        body: { content: '測試頁內 Enter 新增', due_at: '2026-11-06' }
+      });
+
+      const wedBtn = page.locator('#overview-week-days button[data-date="2026-11-04"]');
+      await wedBtn.click();
+      assert(!await overdueCol.isVisible(), 'overdue column is hidden when not viewing today');
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview displays setup reason banner at top when mode is setup with reason', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await context.route('**/api/status', route => {
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            mode: 'setup',
+            reason: '資料庫升級中需要設定',
+            version: '0.9.3',
+            uptime_seconds: 120,
+            settings_pending_apply: false
+          })
+        });
+      });
+
+      await page.goto('http://telebrain.test/?view=overview');
+      const banner = page.locator('#status-reason-banner');
+      await banner.waitFor({ state: 'visible' });
+      assert.match(await banner.textContent(), /資料庫升級中需要設定/);
+      assert.equal(await page.locator('.overview-status').count(), 0, 'overview-status is removed');
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('calendar displays status bars for open, doing, done, overdue, schedules, and legend', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await context.route('**/api/calendar**', async route => {
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            today: '2026-11-06',
+            skipped_schedules: 0,
+            items: [
+              { kind: 'todo', id: 11, title: '未開始任務', content: '未開始任務', status: 'open', date: '2026-11-06' },
+              { kind: 'todo', id: 12, title: '進行中任務', content: '進行中任務', status: 'doing', date: '2026-11-06' },
+              { kind: 'todo', id: 13, title: '已完成任務', content: '已完成任務', status: 'done', date: '2026-11-06' },
+              { kind: 'todo', id: 14, title: '第四項待辦', content: '第四項待辦', status: 'open', date: '2026-11-06' },
+              { kind: 'todo', id: 15, title: '逾期待辦', content: '逾期待辦', status: 'open', date: '2026-11-05' },
+              { kind: 'schedule', id: 1, title: '每日提醒', time: '09:00', date: '2026-11-06' }
+            ]
+          })
+        });
+      });
+
+      await page.goto('http://telebrain.test/?view=calendar');
+
+      const legend = page.locator('#calendar-legend');
+      await legend.waitFor({ state: 'visible' });
+      assert.match(await legend.textContent(), /○.*未開始/);
+      assert.match(await legend.textContent(), /◐.*進行中/);
+      assert.match(await legend.textContent(), /✓.*已完成/);
+      assert.match(await legend.textContent(), /逾期/);
+      assert.match(await legend.textContent(), /◷.*排程/);
+
+      const cellToday = page.locator('#calendar-grid button[aria-label="2026-11-06"]');
+      await cellToday.waitFor({ state: 'visible' });
+
+      const bars = cellToday.locator('.cal-bar');
+      assert.equal(await bars.count(), 3, 'displays max 3 bars');
+      assert(await cellToday.locator('.cal-more').isVisible(), 'shows 還有 N 項');
+      const visibleBars = await cellToday.locator('.cal-bar:not([hidden])').count();
+      assert.equal(await cellToday.locator('.cal-more').textContent(), `還有 ${5 - visibleBars} 項`);
+
+      const cellOverdue = page.locator('#calendar-grid button[aria-label="2026-11-05"]');
+      const overdueBar = cellOverdue.locator('.cal-bar.overdue, .cal-bar[data-status="overdue"]');
+      assert.equal(await overdueBar.count(), 1);
+      assert.match(await cellOverdue.textContent(), /逾期待辦/);
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('calendar status control cycles open doing done open, inline add posts, and schedule opens drawer', async () => {
+      const { context, page, calls, errors } = await fixture(browser, { planning: true, schedules: true });
+      await context.route('**/api/calendar**', async route => {
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            today: '2026-11-06',
+            skipped_schedules: 0,
+            items: [
+              { kind: 'todo', id: 501, title: '可切換狀態待辦', content: '可切換狀態待辦', status: 'open', date: '2026-11-06' },
+              { kind: 'schedule', id: 1, title: '每日晨會', time: '09:00', date: '2026-11-06' }
+            ]
+          })
+        });
+      });
+      await context.route('**/api/todos', async route => {
+        if (route.request().method() === 'GET') {
+          return route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              today: '2026-11-06',
+              timezone: 'Asia/Taipei',
+              todos: [
+                { id: 501, content: '可切換狀態待辦', status: 'open', due_at: '2026-11-06', due_date: '2026-11-06' },
+                { id: 502, content: '未排日期項目', status: 'open', due_at: null, due_date: null }
+              ]
+            })
+          });
+        }
+        calls.push({ path: route.request().url().replace('http://telebrain.test', ''), method: route.request().method(), body: route.request().postDataJSON() });
+        return route.fulfill({ contentType: 'application/json', body: '{"ok":true,"id":503}' });
+      });
+
+      await page.goto('http://telebrain.test/?view=calendar');
+
+      const statusBtn = page.locator('#calendar-day-detail .todo-row[data-id="501"] .status-cycle-btn');
+      await statusBtn.waitFor({ state: 'visible' });
+      assert.match(await statusBtn.textContent(), /○.*未開始/);
+
+      // Cycle 1: open -> doing
+      await statusBtn.click();
+      await page.waitForFunction(() => document.querySelector('#calendar-day-detail .todo-row[data-id="501"] .status-cycle-btn').textContent.includes('◐'));
+      assert.deepEqual(calls.at(-1), {
+        path: '/api/todos/501',
+        method: 'PATCH',
+        body: { status: 'doing' }
+      });
+
+      // Cycle 2: doing -> done
+      await statusBtn.click();
+      await page.waitForFunction(() => document.querySelector('#calendar-day-detail .todo-row[data-id="501"] .status-cycle-btn').textContent.includes('✓'));
+      assert.deepEqual(calls.at(-1), {
+        path: '/api/todos/501',
+        method: 'PATCH',
+        body: { status: 'done' }
+      });
+
+      // Cycle 3: done -> open
+      await statusBtn.click();
+      await page.waitForFunction(() => document.querySelector('#calendar-day-detail .todo-row[data-id="501"] .status-cycle-btn').textContent.includes('○'));
+      assert.deepEqual(calls.at(-1), {
+        path: '/api/todos/501',
+        method: 'PATCH',
+        body: { status: 'open' }
+      });
+
+      // Test failure preserves status
+      await context.route('**/api/todos/501', route => {
+        return route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"狀態變更失敗"}' });
+      });
+      await statusBtn.click();
+      const err = page.locator('#calendar-error');
+      await err.waitFor({ state: 'visible' });
+      assert.match(await err.textContent(), /狀態變更失敗/);
+      assert.match(await statusBtn.textContent(), /○.*未開始/);
+      await context.unroute('**/api/todos/501');
+
+      // Test inline add on calendar
+      const inlineAdd = page.locator('#calendar-inline-add');
+      await inlineAdd.fill('行事曆頁內待辦');
+      await inlineAdd.press('Enter');
+      await page.waitForFunction(() => document.getElementById('calendar-inline-add').value === '');
+      assert.deepEqual(calls.at(-1), {
+        path: '/api/todos',
+        method: 'POST',
+        body: { content: '行事曆頁內待辦', due_at: '2026-11-06' }
+      });
+
+      // Test clicking schedule opens drawer
+      const schBtn = page.locator('#calendar-day-detail .schedule-row, #calendar-day-detail button:has-text("開啟"), #calendar-day-detail button:has-text("詳情")').first();
+      await schBtn.click();
+      await page.waitForFunction(() => !document.getElementById('schedule-drawer').hidden);
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('planning keeps a large calendar beside independently scrolling day items', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       for (const [width, height] of [[1440, 900], [1024, 768], [1440, 600], [390, 844], [780, 600]]) {
         await page.setViewportSize({ width, height });
-        for (const tool of ['overview', 'calendar']) {
+        for (const tool of ['calendar']) {
           await page.locator(`[data-tool="${tool}"]`).click();
-          const grid = page.locator(tool === 'overview' ? '#overview-mini-cal' : '#calendar-grid');
-          const list = page.locator(tool === 'overview' ? '#overview-todo-groups' : '#calendar-day-detail');
-          await page.waitForFunction(id => document.getElementById(id).querySelectorAll('.cal-cell').length === 42, tool === 'overview' ? 'overview-mini-cal' : 'calendar-grid');
+          const grid = page.locator('#calendar-grid');
+          const list = page.locator('#calendar-day-detail');
+          await page.waitForFunction(() => document.getElementById('calendar-grid').querySelectorAll('.cal-cell').length === 42);
           const calendar = await grid.boundingBox();
           const items = await list.boundingBox();
           assert(calendar.height >= 6 * 44, 'date cells must remain usable');
@@ -228,26 +760,22 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('planning add form opens on demand, preserves drafts and failed input', async () => {
-      const { context, page, calls } = await fixture(browser, { planning: true, write: route => route.fulfill({ status: 400, contentType: 'application/json', body: '{"ok":false,"error":"測試寫入失敗"}' }) });
+    await check('page actions do not show add todo control and quick add defaults to selected date', async () => {
+      const { context, page, calls } = await fixture(browser, { planning: true });
       for (const tool of ['overview', 'calendar']) {
-        await page.locator(`[data-tool="${tool}"]`).click();
-        const form = page.locator(`#${tool}-add-todo`);
-        assert(!await form.isVisible(), 'form is initially hidden');
-        await page.locator(`#${tool === 'overview' ? 'overview-mini-cal' : 'calendar-grid'} [aria-label="2026-11-10"]`).click();
-        await page.locator('#add-todo-action').click();
-        assert(await page.locator(`#${tool}-todo-content`).evaluate(e => e === document.activeElement));
-        assert.equal(await page.locator(`#${tool}-todo-due`).inputValue(), '2026-11-10');
-        await page.locator(`#${tool}-todo-content`).fill('保留草稿');
-        await form.getByRole('button', { name: '關閉', exact: true }).click();
-        assert(!await form.isVisible());
-        await page.locator(`#${tool === 'overview' ? 'overview-mini-cal' : 'calendar-grid'} [aria-label="2026-11-12"]`).click();
-        await page.locator('#add-todo-action').click();
-        assert.equal(await page.locator(`#${tool}-todo-due`).inputValue(), '2026-11-10');
-        await form.getByRole('button', { name: '新增', exact: true }).click();
-        await page.locator(`#${tool}-todo-form-error`).waitFor({ state: 'visible' });
-        assert.equal(await page.locator(`#${tool}-todo-content`).inputValue(), '保留草稿');
-        assert.equal(calls.at(-1).body.due_at, '2026-11-10');
+        await page.goto(`http://telebrain.test/?view=${tool}`);
+        assert.equal(await page.locator('#add-todo-action').count(), 0, 'add-todo-action is not in document');
+        assert.equal(await page.locator(`#${tool}-add-todo`).count(), 0, `${tool}-add-todo form is not in document`);
+        assert(!await page.locator('#page-actions').isVisible(), 'page actions hidden on overview and calendar');
+
+        const testDate = tool === 'overview' ? '2026-11-04' : '2026-11-10';
+        const dateRoot = tool === 'overview' ? '#overview-week-days' : '#calendar-grid';
+        await page.locator(`${dateRoot} [aria-label="${testDate}"]`).click();
+        await page.locator('#quick-add-btn').click();
+        assert(await page.locator('#quick-add-card').isVisible());
+        const selectedDateOption = page.locator('#qa-dates button.selected');
+        assert.equal(await selectedDateOption.getAttribute('data-date'), testDate);
+        await page.locator('#qa-cancel').click();
       }
       assert.equal(await page.locator('#calendar-undated-group').evaluate(e => e.open), false);
       assert.match(await page.locator('#calendar-undated-group summary').textContent(), /1/);
@@ -258,17 +786,15 @@ async function check(name, body) {
       const { context, page, calls, errors } = await fixture(browser, { planning: true });
       await page.setViewportSize({ width: 390, height: 844 });
       for (const tool of ['overview', 'calendar']) {
-        await page.locator(`[data-tool="${tool}"]`).click();
-        const gridId = tool === 'overview' ? 'overview-mini-cal' : 'calendar-grid';
-        await page.locator(`#${gridId} [aria-label="2026-11-10"]`).click();
-        await page.locator('#add-todo-action').click();
-        await page.locator(`#${tool}-todo-content`).fill('新增日期測試');
-        await page.locator(`#${tool}-add-todo button[type="submit"]`).click();
-        await page.waitForFunction(id => document.getElementById(id).value === '', `${tool}-todo-content`);
-        assert.deepEqual(calls.at(-1).body, { content: '新增日期測試', due_at: '2026-11-10' });
-        assert(await page.locator(`#${tool}-todo-content`).evaluate(e => e === document.activeElement));
-        await page.locator(`#${tool}-add-todo [data-close-todo]`).click();
-        assert(await page.locator('#add-todo-action').evaluate(e => e === document.activeElement));
+        await page.goto(`http://telebrain.test/?view=${tool}`);
+        const testDate = tool === 'overview' ? '2026-11-04' : '2026-11-10';
+        const gridSel = tool === 'overview' ? '#overview-week-days' : '#calendar-grid';
+        await page.locator(`${gridSel} [aria-label="${testDate}"]`).click();
+        await page.locator('#quick-add-btn').click();
+        await page.locator('#qa-content').fill('新增日期測試');
+        await page.locator('#qa-submit').click();
+        await page.waitForFunction(() => !document.getElementById('quick-add-card') || document.getElementById('quick-add-card').hidden);
+        assert.deepEqual(calls.at(-1).body, { content: '新增日期測試', due_at: testDate });
       }
       const undated = page.locator('#calendar-undated-group summary');
       await undated.focus();
@@ -277,6 +803,261 @@ async function check(name, body) {
       await page.locator('#calendar-undated .todo-row').scrollIntoViewIfNeeded();
       assert(await page.locator('#calendar-undated .todo-row').evaluate(e => e.getBoundingClientRect().bottom <= innerHeight + 1), 'undated item must fit after scrolling: ' + JSON.stringify(await page.locator('#calendar-undated .todo-row').boundingBox()));
       await page.screenshot({ path: path.join(output, 'planning-calendar-mobile-details.png') });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('quick add todo supports keyboard navigation, four date options, and preserves input on failure', async () => {
+      const { context, page, calls, errors } = await fixture(browser, { planning: true });
+      for (const tool of ['overview', 'calendar']) {
+        await page.goto(`http://telebrain.test/?view=${tool}`);
+        const btn = page.locator('#quick-add-btn');
+        const card = page.locator('#quick-add-card');
+        const textarea = page.locator('#qa-content');
+        const submitBtn = page.locator('#qa-submit');
+
+        assert(await btn.isVisible(), `quick add button is visible in ${tool}`);
+        assert(!await card.isVisible(), `quick add card initially hidden in ${tool}`);
+
+        await btn.click();
+        assert(await card.isVisible(), `card opens on click in ${tool}`);
+        assert(await textarea.evaluate(e => e === document.activeElement), 'content textarea focused');
+
+        await textarea.fill('買貓砂');
+        await page.keyboard.down('Shift');
+        await page.keyboard.press('Enter');
+        await page.keyboard.up('Shift');
+        assert.equal(await textarea.inputValue(), '買貓砂\n');
+        assert(!calls.some(c => c.url === '/api/todos' && c.method === 'POST'), 'shift+enter does not submit');
+
+        await page.keyboard.press('Escape');
+        assert(!await card.isVisible(), 'escape closes card');
+        await btn.click();
+        assert.equal(await textarea.inputValue(), '買貓砂\n', 'draft is preserved across close');
+
+        const dateRadios = page.locator('#qa-dates button');
+        const radioTexts = await dateRadios.allTextContents();
+        assert(radioTexts.includes('今天'), 'has today option');
+        assert(radioTexts.includes('明天'), 'has tomorrow option');
+        const selectedRadio = page.locator('#qa-dates button[aria-checked="true"]');
+        assert((await selectedRadio.textContent()).includes('11/06') || (await selectedRadio.textContent()).includes('2026-11-06') || (await selectedRadio.textContent()).includes('今天'), 'today or selected day is chosen');
+
+        await context.route('**/api/todos', route => {
+          if (route.request().method() === 'POST') {
+            return route.fulfill({ status: 400, contentType: 'application/json', body: '{"ok":false,"error":"新增待辦失敗測試"}' });
+          }
+          return route.continue();
+        });
+        await textarea.fill('這筆會失敗');
+        await submitBtn.click();
+        await page.locator('#qa-error').waitFor({ state: 'visible' });
+        assert.equal(await page.locator('#qa-error').textContent(), '新增待辦失敗測試');
+        assert(await card.isVisible(), 'card stays open on failure');
+
+        await context.unroute('**/api/todos');
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('undoable todo actions show toast for 6 seconds, restore doing on undo, and report failure', async () => {
+      const { context, page, calls, errors } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos', async route => {
+        if (route.request().method() === 'GET') {
+          return route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              today: '2026-11-06',
+              timezone: 'Asia/Taipei',
+              todos: [
+                { id: 101, content: '進行中任務', status: 'doing', due_at: '2026-11-06', due_date: '2026-11-06' },
+                { id: 102, content: '第二筆待辦', status: 'open', due_at: '2026-11-06', due_date: '2026-11-06' }
+              ]
+            })
+          });
+        }
+        calls.push({ path: '/api/todos', method: route.request().method(), body: route.request().postDataJSON() });
+        return route.fulfill({ contentType: 'application/json', body: '{"ok":true,"id":301}' });
+      });
+
+      await page.goto('http://telebrain.test/?view=overview');
+      const toast = page.locator('#todo-toast');
+      const toastText = page.locator('#todo-toast-text');
+      const undoBtn = page.locator('#todo-toast-undo');
+
+      assert(!await toast.isVisible(), 'toast initially hidden');
+
+      const completeBtn = page.locator('#view-overview .todo-row[data-id="101"] input[type="checkbox"]');
+      await completeBtn.click();
+      await toast.waitFor({ state: 'visible' });
+
+      assert(await toast.isVisible(), 'toast appears after completing');
+      assert.equal(await toastText.textContent(), '已完成「進行中任務」');
+      assert(await undoBtn.isVisible(), 'undo button is visible');
+
+      await undoBtn.click();
+      await toast.waitFor({ state: 'hidden' });
+      assert.deepEqual(calls.at(-1), {
+        path: '/api/todos/101',
+        method: 'PATCH',
+        body: { status: 'doing' }
+      });
+      assert(!await toast.isVisible(), 'toast closes after successful undo');
+
+      await completeBtn.click();
+      await toast.waitFor({ state: 'visible' });
+      assert(await toast.isVisible());
+
+      await context.route('**/api/todos/101', route => {
+        return route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"伺服器錯誤"}' });
+      });
+
+      await undoBtn.click();
+      await page.waitForFunction(() => document.getElementById('todo-toast').classList.contains('is-error'));
+      assert(await toast.isVisible(), 'toast remains visible on undo error');
+      assert(await toast.evaluate(e => e.classList.contains('is-error') || e.textContent.includes('伺服器錯誤')), 'shows error on failure');
+
+      await context.unroute('**/api/todos/101');
+      const cancelRowBtn = page.locator('#view-overview .todo-row[data-id="102"] button', { hasText: '取消' });
+      await page.clock.install();
+      await page.clock.pauseAt(new Date());
+      await cancelRowBtn.click();
+      await toast.waitFor({ state: 'visible' });
+      await page.waitForFunction(() => document.getElementById('todo-toast-text').textContent === '已取消「第二筆待辦」');
+      assert(await toast.isVisible(), 'toast shows on cancel');
+      await page.clock.runFor(5000);
+      assert(await toast.isVisible(), 'toast remains visible at ~5s');
+      await page.clock.runFor(2000);
+      assert(!await toast.isVisible(), 'toast auto-hides after ~6s');
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview todo row at 390 width keeps checkbox and title on the same line with checkbox on left', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos', route => {
+        if (route.request().method() === 'GET') {
+          return route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              today: '2026-11-06',
+              timezone: 'Asia/Taipei',
+              todos: [
+                { id: 201, content: '逾期待辦任務測試標題', status: 'open', due_at: '2026-11-05', due_date: '2026-11-05' },
+                { id: 202, content: '今天待辦任務測試標題', status: 'open', due_at: '2026-11-06', due_date: '2026-11-06' }
+              ]
+            })
+          });
+        }
+        return route.continue();
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('http://telebrain.test/?view=overview');
+
+      const row = page.locator('#overview-col-day .todo-row[data-id="202"]');
+      await row.waitFor({ state: 'visible' });
+      const cb = row.locator('.todo-checkbox');
+      const title = row.locator('.todo-content');
+
+      const cbBox = await cb.boundingBox();
+      const titleBox = await title.boundingBox();
+      assert(cbBox && titleBox, 'checkbox and title bounding boxes must exist');
+      assert(cbBox.x < titleBox.x, `checkbox (x=${cbBox.x}) must be to the left of title (x=${titleBox.x})`);
+      assert(Math.abs(cbBox.y - titleBox.y) < 12, `checkbox (y=${cbBox.y}) and title (y=${titleBox.y}) top must be close (diff=${Math.abs(cbBox.y - titleBox.y)})`);
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('cancel button transition is disabled under prefers-reduced-motion: reduce', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-col-day .todo-row').first().waitFor({ state: 'visible' });
+      const cancelBtn = page.locator('.todo-cancel-btn').first();
+      const duration = await cancelBtn.evaluate(el => window.getComputedStyle(el).transitionDuration);
+      assert(duration === '0s', `cancel button transition duration should be 0s with reduced motion, got ${duration}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview page description states what to do today without mentioning runtime status', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await page.goto('http://telebrain.test/?view=overview');
+      const desc = await page.locator('#view-overview .page-description').textContent();
+      assert.equal(desc.trim(), '今天要做什麼。');
+      assert(!desc.includes('運行狀態'), 'must not mention runtime status');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview undated column shows undated with arrow and count, and undatedPeek when collapsed', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos', route => {
+        if (route.request().method() === 'GET') {
+          return route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({
+              ok: true,
+              today: '2026-11-06',
+              timezone: 'Asia/Taipei',
+              todos: [
+                { id: 201, content: '未排待辦一', status: 'open', due_at: null, due_date: null },
+                { id: 202, content: '未排待辦二', status: 'open', due_at: null, due_date: null },
+                { id: 203, content: '未排待辦三', status: 'open', due_at: null, due_date: null },
+                { id: 204, content: '未排待辦四', status: 'open', due_at: null, due_date: null }
+              ]
+            })
+          });
+        }
+        return route.continue();
+      });
+      await page.goto('http://telebrain.test/?view=overview');
+      const toggle = page.locator('#overview-undated-toggle');
+      await toggle.waitFor({ state: 'visible' });
+      const toggleText = await toggle.textContent();
+      assert(!toggleText.includes('·'), `toggle should not format as '0 · ▸', got ${toggleText}`);
+      assert.match(toggleText, /未排日期\s*▸/);
+      const count = page.locator('#overview-undated-count');
+      assert.equal((await count.textContent()).trim(), '4');
+
+      const peek = page.locator('#overview-undated-preview');
+      assert(await peek.isVisible(), 'undatedPeek must be visible when collapsed');
+      assert.equal(await peek.textContent(), '未排待辦一、未排待辦二、未排待辦三…');
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview and calendar have scroll padding at 390 width so content scrolls clear of quick add button', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      for (const view of ['overview', 'calendar']) {
+        await page.goto(`http://telebrain.test/?view=${view}`);
+        const container = page.locator(`#view-${view}`);
+        await container.waitFor({ state: 'visible' });
+        const paddingBottom = await container.evaluate(el => parseInt(window.getComputedStyle(el).paddingBottom, 10));
+        assert(paddingBottom >= 80, `view-${view} padding-bottom at 390px should be >= 80px, got ${paddingBottom}px`);
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('calendar grid 6th week fits within 1440x900 viewport without cut off', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.locator('#calendar-grid .cal-cell').first().waitFor({ state: 'visible' });
+
+      const lastCell = page.locator('#calendar-grid .cal-cell').last();
+      const lastCellBox = await lastCell.boundingBox();
+      assert(lastCellBox, 'last calendar cell bounding box must exist');
+      const cellBottom = lastCellBox.y + lastCellBox.height;
+      assert(cellBottom <= 900, `calendar 6th week cell bottom (${cellBottom}) must be inside 1440x900 viewport (<= 900)`);
+
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -644,7 +1425,7 @@ async function check(name, body) {
           return orig.apply(this, arguments);
         };
       });
-      await reducePage.locator('#add-todo-action').click();
+      await reducePage.locator('#quick-add-btn').click();
       const reduceCalls = await reducePage.evaluate(() => window.scrollCalls);
       assert.equal(reduceCalls.length, 1);
       assert.equal(reduceCalls[0].behavior, 'auto', 'reduced motion scroll behavior is auto');
@@ -660,7 +1441,7 @@ async function check(name, body) {
           return orig.apply(this, arguments);
         };
       });
-      await defaultPage.locator('#add-todo-action').click();
+      await defaultPage.locator('#quick-add-btn').click();
       const defaultCalls = await defaultPage.evaluate(() => window.scrollCalls);
       assert.equal(defaultCalls.length, 1);
       assert.equal(defaultCalls[0].behavior, 'smooth', 'no-preference scroll behavior is smooth');

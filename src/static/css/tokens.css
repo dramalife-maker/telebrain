@@ -10,6 +10,10 @@
     --danger-bg: #FEF2F2; --danger-text: #991B1B;
     --pending-bg: #FEF3C7; --pending-text: #713F12;
     --dirty-bg: #FFEDD5; --dirty-text: #7C2D12;
+    --todo-open-bg: #F4F4F5; --todo-open-bar: #71717A; --todo-open-fg: #18181B;
+    --todo-doing-bg: #DBEAFE; --todo-doing-bar: #2449D8; --todo-doing-fg: #1E3A8A;
+    --todo-done-bg: #DCFCE7; --todo-done-bar: #15803D; --todo-done-fg: #166534;
+    --todo-overdue-bg: #FEE2E2; --todo-overdue-bar: #B42318; --todo-overdue-fg: #991B1B;
     --radius-button: 6px; --radius-input: 8px; --radius-panel: 10px;
     --radius-dialog: 12px; --radius-pill: 999px;
     --font-title: 22px; --font-column: 18px; --font-body: 14px;

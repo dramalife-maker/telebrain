@@ -938,6 +938,53 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     ensure_column(pool, "schedules", "template_id", "INTEGER").await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     migrate_inbox_whitelist_from_legacy(pool).await?;
+    ensure_todos_allow_doing(pool).await?;
+    Ok(())
+}
+
+/// 放寬 todos.status CHECK 約束至包含 doing；單一交易內完成重建，已包含則略過。
+async fn ensure_todos_allow_doing(pool: &SqlitePool) -> sqlx::Result<()> {
+    let sql: Option<String> =
+        sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'todos'")
+            .fetch_optional(pool)
+            .await?;
+
+    let Some(create_sql) = sql else {
+        return Ok(());
+    };
+
+    if create_sql.contains("'doing'") {
+        return Ok(());
+    }
+
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "CREATE TABLE todos_new (
+            id          INTEGER PRIMARY KEY,
+            content     TEXT    NOT NULL,
+            status      TEXT    NOT NULL DEFAULT 'open'
+                        CHECK (status IN ('open', 'doing', 'done', 'cancelled')),
+            due_at      TEXT,
+            created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+            updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+        )",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO todos_new (id, content, status, due_at, created_at, updated_at) \
+         SELECT id, content, status, due_at, created_at, updated_at FROM todos",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("DROP TABLE todos").execute(&mut *tx).await?;
+    sqlx::query("ALTER TABLE todos_new RENAME TO todos")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
     Ok(())
 }
 
@@ -2412,5 +2459,141 @@ mod tests {
             .unwrap();
         let again = store.list_expired_doc_downloads(cutoff).await.unwrap();
         assert!(again.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ensure_todos_allow_doing_放寬check且保留既有資料與時間() {
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-todos-check-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy_todos.db");
+        let opts = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal);
+        let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+
+        // 建立舊 schema 的 todos 資料表（未含 doing）
+        sqlx::query(
+            "CREATE TABLE todos (
+                id          INTEGER PRIMARY KEY,
+                content     TEXT    NOT NULL,
+                status      TEXT    NOT NULL DEFAULT 'open'
+                            CHECK (status IN ('open', 'done', 'cancelled')),
+                due_at      TEXT,
+                created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+                updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO todos (id, content, status, due_at, created_at, updated_at) \
+             VALUES (1, '買菜', 'open', '2026-11-06 10:00', '2026-11-01 08:00:00', '2026-11-01 08:30:00')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO todos (id, content, status, due_at, created_at, updated_at) \
+             VALUES (2, '交報告', 'done', '2026-11-05', '2026-11-02 09:00:00', '2026-11-05 12:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO todos (id, content, status, due_at, created_at, updated_at) \
+             VALUES (3, '去健身', 'cancelled', NULL, '2026-11-03 10:00:00', '2026-11-03 11:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 舊 CHECK 下寫入 doing 應失敗
+        let insert_doing =
+            sqlx::query("INSERT INTO todos (content, status) VALUES ('寫測試', 'doing')")
+                .execute(&pool)
+                .await;
+        assert!(insert_doing.is_err());
+
+        // 套用 apply_schema 重建 todos 放寬 CHECK
+        apply_schema(&pool).await.unwrap();
+
+        // 既有 3 筆的 id、content、status、due_at、created_at、updated_at 原樣保留
+        let rows = sqlx::query(
+            "SELECT id, content, status, due_at, created_at, updated_at FROM todos ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 3);
+
+        assert_eq!(rows[0].get::<i64, _>("id"), 1);
+        assert_eq!(rows[0].get::<String, _>("content"), "買菜");
+        assert_eq!(rows[0].get::<String, _>("status"), "open");
+        assert_eq!(
+            rows[0].get::<Option<String>, _>("due_at"),
+            Some("2026-11-06 10:00".to_string())
+        );
+        assert_eq!(
+            rows[0].get::<String, _>("created_at"),
+            "2026-11-01 08:00:00"
+        );
+        assert_eq!(
+            rows[0].get::<String, _>("updated_at"),
+            "2026-11-01 08:30:00"
+        );
+
+        assert_eq!(rows[1].get::<i64, _>("id"), 2);
+        assert_eq!(rows[1].get::<String, _>("content"), "交報告");
+        assert_eq!(rows[1].get::<String, _>("status"), "done");
+        assert_eq!(
+            rows[1].get::<Option<String>, _>("due_at"),
+            Some("2026-11-05".to_string())
+        );
+        assert_eq!(
+            rows[1].get::<String, _>("created_at"),
+            "2026-11-02 09:00:00"
+        );
+        assert_eq!(
+            rows[1].get::<String, _>("updated_at"),
+            "2026-11-05 12:00:00"
+        );
+
+        assert_eq!(rows[2].get::<i64, _>("id"), 3);
+        assert_eq!(rows[2].get::<String, _>("content"), "去健身");
+        assert_eq!(rows[2].get::<String, _>("status"), "cancelled");
+        assert_eq!(rows[2].get::<Option<String>, _>("due_at"), None);
+        assert_eq!(
+            rows[2].get::<String, _>("created_at"),
+            "2026-11-03 10:00:00"
+        );
+        assert_eq!(
+            rows[2].get::<String, _>("updated_at"),
+            "2026-11-03 11:00:00"
+        );
+
+        // 可寫入 doing
+        sqlx::query("INSERT INTO todos (id, content, status) VALUES (4, '寫測試', 'doing')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let doing_row = sqlx::query("SELECT status FROM todos WHERE id = 4")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(doing_row.get::<String, _>("status"), "doing");
+
+        // 重跑 apply_schema 冪等，不再重建
+        apply_schema(&pool).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 4);
     }
 }

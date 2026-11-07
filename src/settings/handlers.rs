@@ -1213,7 +1213,7 @@ async fn list_todos(State(state): State<SettingsState>) -> Response {
         }
     };
     let ud = UserDataStore::new(store.pool().clone());
-    match ud.list_todos(Some("open"), TODO_LIST_LIMIT + 1).await {
+    match ud.list_active_todos(TODO_LIST_LIMIT + 1).await {
         Ok(rows) => {
             let truncated = rows.len() as i64 > TODO_LIST_LIMIT;
             let todos: Vec<Value> = rows
@@ -1320,10 +1320,10 @@ async fn update_todo_status(
         return todo_store_unavailable();
     };
     let status = body.status.trim();
-    if !matches!(status, "open" | "done" | "cancelled") {
+    if !matches!(status, "open" | "doing" | "done" | "cancelled") {
         return (
             StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "status 須為 open、done 或 cancelled" })),
+            Json(json!({ "ok": false, "error": "status 須為 open、doing、done 或 cancelled" })),
         )
             .into_response();
     }
@@ -1425,38 +1425,53 @@ async fn get_calendar(
     };
     let ud = UserDataStore::new(store.pool().clone());
     let mut items: Vec<Value> = Vec::new();
-    match ud.list_todos(Some("open"), TODO_LIST_LIMIT).await {
-        Ok(rows) => {
-            for row in rows {
-                let Some(due_at) = row.due_at.as_deref() else {
-                    continue;
-                };
-                let (Some(due_date), due_time) = crate::schedules::parse_todo_due_at(due_at) else {
-                    continue;
-                };
-                let Ok(date) = NaiveDate::parse_from_str(&due_date, "%Y-%m-%d") else {
-                    continue;
-                };
-                if date < from || date > to {
-                    continue;
-                }
-                items.push(json!({
-                    "kind": "todo",
-                    "id": row.id,
-                    "title": row.content,
-                    "date": due_date,
-                    "time": due_time,
-                }));
-            }
-        }
+    let from_str = from.format("%Y-%m-%d").to_string();
+    let to_str = to.format("%Y-%m-%d").to_string();
+
+    let active_todos = match ud.list_active_todos(TODO_LIST_LIMIT).await {
+        Ok(rows) => rows,
         Err(err) => {
-            tracing::error!(%err, "列出待辦失敗");
+            tracing::error!(%err, "列出未完成待辦失敗");
             return (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 Json(json!({ "ok": false, "error": "列出待辦失敗" })),
             )
                 .into_response();
         }
+    };
+    let done_todos = match ud.list_done_todos_in_range(&from_str, &to_str).await {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::error!(%err, "列出已完成待辦失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出待辦失敗" })),
+            )
+                .into_response();
+        }
+    };
+
+    for row in active_todos.into_iter().chain(done_todos) {
+        let Some(due_at) = row.due_at.as_deref() else {
+            continue;
+        };
+        let (Some(due_date), due_time) = crate::schedules::parse_todo_due_at(due_at) else {
+            continue;
+        };
+        let Ok(date) = NaiveDate::parse_from_str(&due_date, "%Y-%m-%d") else {
+            continue;
+        };
+        if date < from || date > to {
+            continue;
+        }
+        items.push(json!({
+            "kind": "todo",
+            "id": row.id,
+            "title": row.content,
+            "date": due_date,
+            "time": due_time,
+            "status": row.status,
+        }));
     }
 
     let mut skipped_schedules = 0u32;

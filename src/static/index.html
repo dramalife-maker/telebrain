@@ -34,64 +34,59 @@
         <button id="save">儲存</button>
         <button id="apply" class="secondary">套用並重啟</button>
       </div>
-      <div class="actions" id="planning-page-actions" hidden>
-        <button type="button" id="add-todo-action">新增待辦</button>
-      </div>
     </div>
     <section id="view-overview" data-tool-panel="overview" hidden>
       <h1>總覽</h1>
-      <p class="page-description">今天要做什麼，以及 telebrain 的運行狀態。</p>
-      <div class="overview-status">
-      <dl class="status-dl">
-        <div>
-          <dt>狀態</dt>
-          <dd id="status-mode" class="status-mode"></dd>
-        </div>
-        <div>
-          <dt>版本</dt>
-          <dd id="status-version"></dd>
-        </div>
-        <div>
-          <dt>已運行</dt>
-          <dd id="status-uptime"></dd>
-        </div>
-        <div id="status-reason-row" hidden>
-          <dt>原因</dt>
-          <dd id="status-reason" class="status-reason"></dd>
-        </div>
-      </dl>
-      <div class="status-links"><button type="button" class="secondary" data-go="settings">調整設定</button><button type="button" class="secondary" data-go="logs">查看日誌</button></div>
-      </div>
+      <p class="page-description">今天要做什麼。</p>
+      <aside id="status-reason-banner" class="status-reason-banner" role="alert" aria-label="設定模式原因" hidden>
+        <span class="reason-label">設定模式原因：</span><span id="status-reason"></span>
+      </aside>
       <p id="overview-todos-error" class="planning-error" hidden></p>
       <p id="overview-external-dest" class="hint" style="margin-left:0" hidden></p>
-      <div class="planning-layout" id="overview-planning">
-        <div class="planning-calendar">
-          <div class="cal-toolbar">
-            <h2 id="overview-cal-heading">月曆</h2>
-            <button type="button" class="secondary small" id="overview-cal-prev" aria-label="上個月">上月</button>
-            <button type="button" class="secondary small" id="overview-cal-today">今天</button>
-            <button type="button" class="secondary small" id="overview-cal-next" aria-label="下個月">下月</button>
-          </div>
-          <div id="overview-mini-cal" class="month-cal" role="grid" aria-labelledby="overview-cal-heading"></div>
-          <p class="calendar-legend"><span><i aria-hidden="true"></i>待辦</span><span><i class="schedule" aria-hidden="true"></i>排程</span></p>
-        </div>
-        <div class="planning-agenda" role="region" aria-labelledby="overview-list-heading" tabindex="0">
-        <form id="overview-add-todo" class="add-todo-form" autocomplete="off" hidden>
-          <div class="add-todo-head"><h2>新增待辦</h2><button type="button" class="secondary small" data-close-todo="overview">關閉</button></div>
-          <div class="row"><label for="overview-todo-content">內容</label><input id="overview-todo-content" type="text" required></div>
-          <div class="row"><label for="overview-todo-due">日期</label><input id="overview-todo-due" type="date"></div>
-          <p id="overview-todo-form-error" class="field-error" style="margin-left:0" hidden></p>
-          <button type="submit" class="small">新增</button>
-        </form>
-          <div class="section-head">
-            <h2 id="overview-list-heading">今日清單</h2>
+      <section class="overview-week-strip" id="overview-week-strip" aria-label="本週">
+        <div class="week-strip-head">
+          <h2 id="overview-heading" class="week-heading"></h2>
+          <div class="week-strip-actions">
             <button type="button" id="overview-back-today" class="secondary small" hidden>回到今天</button>
+            <a id="overview-goto-calendar" href="#calendar" class="view-link" data-go="calendar">完整月曆 →</a>
           </div>
-          <div id="overview-todo-groups"></div>
-          <div class="section-head"><h2>Agent 進行中</h2></div>
-          <p id="overview-followups-error" class="planning-error" hidden></p>
-          <div id="overview-followup-list"></div>
         </div>
+        <div id="overview-week-days" class="week-days-grid" role="region" aria-label="本週日期"></div>
+      </section>
+      <div class="overview-main" id="overview-planning">
+        <div class="overview-columns" id="overview-columns">
+          <section id="overview-col-overdue" class="overview-col overview-col-overdue" aria-label="逾期" hidden>
+            <h2 class="col-title overdue">逾期<span id="overview-overdue-count">0</span></h2>
+            <div id="overview-overdue-list" class="todo-list"></div>
+          </section>
+          <section id="overview-col-day" class="overview-col overview-col-day" aria-label="選定日">
+            <h2 class="col-title" id="overview-day-title">今天<span id="overview-day-count">0</span></h2>
+            <div id="overview-day-schedules" class="schedule-list"></div>
+            <div id="overview-day-list" class="todo-list"></div>
+            <p id="overview-day-empty" class="day-empty" hidden>這天沒有待辦，也沒有排程。</p>
+            <div class="inline-add-wrap">
+              <label for="overview-inline-add" class="sr-only">新增待辦</label>
+              <input id="overview-inline-add" type="text" class="inline-add-input" placeholder="＋ 新增到今天，按 Enter">
+            </div>
+          </section>
+          <section id="overview-col-undated" class="overview-col overview-col-undated" aria-label="未排日期">
+            <h2 class="col-title">
+              <button id="overview-undated-toggle" type="button" class="undated-toggle" aria-expanded="false">
+                <span>未排日期 <span id="overview-undated-arrow">▸</span></span>
+                <span id="overview-undated-count">0</span>
+              </button>
+            </h2>
+            <p id="overview-undated-preview" class="undated-peek"></p>
+            <div id="overview-undated-list" class="todo-list" hidden></div>
+          </section>
+        </div>
+        <aside class="overview-aside" id="overview-aside">
+          <section aria-label="agent 進行中" class="overview-agent-section">
+            <h2 class="agent-section-title">agent 進行中<span class="readonly-badge">唯讀</span></h2>
+            <p id="overview-followups-error" class="planning-error" hidden></p>
+            <div id="overview-followup-list"></div>
+          </section>
+        </aside>
       </div>
     </section>
     <section id="view-calendar" data-tool-panel="calendar" hidden>
@@ -108,18 +103,21 @@
             <button type="button" class="secondary small" id="calendar-next" aria-label="下個月">下月</button>
           </div>
           <div id="calendar-grid" class="month-cal" role="grid" aria-labelledby="calendar-month-label"></div>
-          <p class="calendar-legend"><span><i aria-hidden="true"></i>待辦</span><span><i class="schedule" aria-hidden="true"></i>排程</span></p>
+          <p id="calendar-legend" class="calendar-legend">
+            <span class="legend-item legend-open">○ 未開始</span>
+            <span class="legend-item legend-doing">◐ 進行中</span>
+            <span class="legend-item legend-done">✓ 已完成</span>
+            <span class="legend-item legend-overdue">逾期</span>
+            <span class="legend-item legend-schedule">◷ 排程（一天多次只列第一次）</span>
+          </p>
         </div>
         <div class="planning-agenda" role="region" aria-labelledby="calendar-day-heading" tabindex="0">
-          <form id="calendar-add-todo" class="add-todo-form" autocomplete="off" hidden>
-            <div class="add-todo-head"><h2>新增待辦</h2><button type="button" class="secondary small" data-close-todo="calendar">關閉</button></div>
-            <div class="row"><label for="calendar-todo-content">內容</label><input id="calendar-todo-content" type="text" required></div>
-            <div class="row"><label for="calendar-todo-due">日期</label><input id="calendar-todo-due" type="date"></div>
-            <p id="calendar-todo-form-error" class="field-error" style="margin-left:0" hidden></p>
-            <button type="submit" class="small">新增</button>
-          </form>
           <div class="section-head"><h2 id="calendar-day-heading">選定日</h2></div>
           <div id="calendar-day-detail"></div>
+          <div class="inline-add-wrap">
+            <label for="calendar-inline-add" class="sr-only">新增待辦</label>
+            <input id="calendar-inline-add" type="text" class="inline-add-input" placeholder="＋ 在這天新增待辦，按 Enter">
+          </div>
           <details id="calendar-undated-group">
             <summary>未排日期（<span id="calendar-undated-count">0</span>）</summary>
             <div id="calendar-undated"></div>
@@ -553,6 +551,28 @@
     </div>
   </div>
 </div>
+  <div id="quick-add-container" class="quick-add-container" hidden>
+    <div role="dialog" aria-label="新增待辦" id="quick-add-card" class="quick-add-card" hidden>
+      <label for="qa-content" class="quick-add-title">新增待辦</label>
+      <textarea id="qa-content" placeholder="例如：週六前還投影機" rows="2"></textarea>
+      <p id="qa-error" class="planning-error" hidden></p>
+      <div role="radiogroup" aria-label="日期" id="qa-dates" class="quick-add-dates"></div>
+      <div class="quick-add-footer">
+        <span class="quick-add-hint">Enter 新增 · Esc 關閉</span>
+        <div class="quick-add-actions">
+          <button type="button" id="qa-cancel" class="quick-add-cancel">取消</button>
+          <button type="button" id="qa-submit" class="quick-add-submit" disabled>新增</button>
+        </div>
+      </div>
+    </div>
+    <button type="button" id="quick-add-btn" aria-expanded="false" class="quick-add-btn">
+      <span aria-hidden="true">＋</span>新增待辦
+    </button>
+  </div>
+  <div role="status" id="todo-toast" class="todo-toast" hidden>
+    <span id="todo-toast-text"></span>
+    <button type="button" id="todo-toast-undo" class="todo-toast-undo">復原</button>
+  </div>
 <footer id="runtime-info" aria-label="運行資訊" hidden></footer>
 <script src="/static/js/core/dom.js"></script>
 <script src="/static/js/core/state.js"></script>

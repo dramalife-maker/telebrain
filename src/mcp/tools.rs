@@ -68,9 +68,10 @@ where
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 32] = [
+pub const TOOL_NAMES: [&str; 33] = [
     "mytodo_add",
     "mytodo_list",
+    "mytodo_start",
     "mytodo_complete",
     "mytodo_cancel",
     "schedule_add",
@@ -123,7 +124,7 @@ pub fn permission_titles(server: &str, tool: &str) -> Vec<String> {
     ]
 }
 
-const TODO_STATUSES: [&str; 3] = ["open", "done", "cancelled"];
+const TODO_STATUSES: [&str; 4] = ["open", "doing", "done", "cancelled"];
 const SCHEDULE_KINDS: [&str; 2] = ["static", "agent"];
 const SCHEDULE_SPHERES: [&str; 2] = ["personal", "work"];
 
@@ -174,7 +175,7 @@ pub struct MytodoAddRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MytodoListRequest {
-    /// 'open'（預設）、'done'、'cancelled'，或 'all' 列全部。
+    /// 'active'（預設，含 open 與 doing）、'open'、'doing'、'done'、'cancelled'，或 'all' 列全部。
     #[serde(default)]
     pub status: Option<String>,
 }
@@ -628,12 +629,17 @@ impl Tools {
 
     #[tool(description = "列出待辦。")]
     async fn mytodo_list(&self, Parameters(req): Parameters<MytodoListRequest>) -> String {
-        let status = req.status.as_deref().unwrap_or("open");
-        if status != "all" && !TODO_STATUSES.contains(&status) {
-            return format!("錯誤：status 只能是 {TODO_STATUSES:?} 或 'all'。");
+        let status = req.status.as_deref().unwrap_or("active");
+        if status != "all" && status != "active" && !TODO_STATUSES.contains(&status) {
+            return format!("錯誤：status 只能是 'active'、{TODO_STATUSES:?} 或 'all'。");
         }
-        let filter = if status == "all" { None } else { Some(status) };
-        match self.store.list_todos(filter, 50).await {
+        let rows = if status == "active" {
+            self.store.list_active_todos(50).await
+        } else {
+            let filter = if status == "all" { None } else { Some(status) };
+            self.store.list_todos(filter, 50).await
+        };
+        match rows {
             Ok(rows) if rows.is_empty() => "沒有符合的待辦。".to_string(),
             Ok(rows) => rows
                 .iter()
@@ -649,6 +655,11 @@ impl Tools {
                 .join("\n"),
             Err(err) => format!("錯誤：{err}"),
         }
+    }
+
+    #[tool(description = "把待辦標記成進行中。")]
+    async fn mytodo_start(&self, Parameters(req): Parameters<MytodoIdRequest>) -> String {
+        self.set_todo(req.todo_id, "doing", "開始").await
     }
 
     #[tool(description = "把待辦標記成完成。")]
@@ -2409,6 +2420,51 @@ mod tests {
             .mytodo_complete(Parameters(MytodoIdRequest { todo_id: 999 }))
             .await;
         assert!(missing.contains("找不到"));
+    }
+
+    #[tokio::test]
+    async fn mytodo_start_流程與工具名稱() {
+        assert!(TOOL_NAMES.contains(&"mytodo_start"));
+
+        let t = tools().await;
+        t.mytodo_add(Parameters(MytodoAddRequest {
+            content: "買貓砂".into(),
+            due_at: None,
+        }))
+        .await;
+
+        let started = t
+            .mytodo_start(Parameters(MytodoIdRequest { todo_id: 1 }))
+            .await;
+        assert!(started.contains("已開始"), "實際回傳：{started}");
+
+        let default_list = t
+            .mytodo_list(Parameters(MytodoListRequest { status: None }))
+            .await;
+        assert!(
+            default_list.contains("#1 [doing] 買貓砂"),
+            "實際清單：{default_list}"
+        );
+
+        let active_list = t
+            .mytodo_list(Parameters(MytodoListRequest {
+                status: Some("active".into()),
+            }))
+            .await;
+        assert!(
+            active_list.contains("#1 [doing] 買貓砂"),
+            "實際 active 清單：{active_list}"
+        );
+
+        let doing_list = t
+            .mytodo_list(Parameters(MytodoListRequest {
+                status: Some("doing".into()),
+            }))
+            .await;
+        assert!(
+            doing_list.contains("#1 [doing] 買貓砂"),
+            "實際 doing 清單：{doing_list}"
+        );
     }
 
     #[tokio::test]

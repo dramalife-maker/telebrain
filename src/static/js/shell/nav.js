@@ -17,7 +17,10 @@ new MutationObserver(records => {
 }).observe(document.body, { childList: true, subtree: true });
 
 for (const button of document.querySelectorAll('[data-go]')) {
-  button.addEventListener('click', () => showTool(button.dataset.go));
+  button.addEventListener('click', (e) => {
+    e.preventDefault();
+    showTool(button.dataset.go);
+  });
 }
 
 for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
@@ -45,11 +48,11 @@ function showTool(name, section) {
     if (selected) btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
   const settingsActions = name === 'settings';
-  const planningActions = name === 'overview' || name === 'calendar';
-  el('page-actions').hidden = !(settingsActions || planningActions);
+  const isPlanning = name === 'overview' || name === 'calendar';
+  el('page-actions').hidden = !settingsActions;
   el('settings-page-heading').hidden = !settingsActions;
   el('settings-page-actions').hidden = !settingsActions;
-  el('planning-page-actions').hidden = !planningActions;
+  if (el('quick-add-container')) el('quick-add-container').hidden = !isPlanning;
   stopPolls();
   if (name === 'overview') {
     planningSelectedDate = null;

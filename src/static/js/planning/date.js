@@ -21,3 +21,18 @@ function monthRange(monthDate) {
   const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 41);
   return { from: ymd(start), to: ymd(end) };
 }
+function weekMonday(baseDate) {
+  const d = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+  const day = d.getDay();
+  const diff = day === 0 ? 6 : day - 1;
+  d.setDate(d.getDate() - diff);
+  return d;
+}
+function weekDays(baseDate) {
+  const mon = weekMonday(baseDate);
+  const days = [];
+  for (let i = 0; i < 7; i++) {
+    days.push(new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + i));
+  }
+  return days;
+}
