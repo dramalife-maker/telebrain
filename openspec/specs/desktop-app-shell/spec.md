@@ -55,7 +55,7 @@ code:
 ---
 ### Requirement: Coarse runtime status
 
-The system SHALL expose `GET /api/status` on the same loopback listener as the settings API, guarded by the same same-origin check. The response SHALL be `ok` true, `mode` of `setup` or `running`, `reason` null when running or a non-empty setup-mode reason when in setup mode, `version` equal to the binary's Cargo package version, `uptime_seconds` equal to the elapsed whole seconds since the settings state's start instant for this process listener, and `settings_pending_apply` as a boolean. The Overview tool SHALL display the mode, the version, a human-readable form of the uptime, and the setup reason when present. The Overview tool SHALL NOT present separate Telegram, brain, or scheduler liveness indicators. The Overview tool SHALL NOT display the config file path.
+The system SHALL expose `GET /api/status` on the same loopback listener as the settings API, guarded by the same same-origin check. The response SHALL be `ok` true, `mode` of `setup` or `running`, `reason` null when running or a non-empty setup-mode reason when in setup mode, `version` equal to the binary's Cargo package version, `uptime_seconds` equal to the elapsed whole seconds since the settings state's start instant for this process listener, and `settings_pending_apply` as a boolean. The control panel SHALL display the mode in the status region, the version and a human-readable form of the uptime in the runtime info label, and the setup reason on the Overview tool when present. The Overview tool SHALL NOT present separate Telegram, brain, or scheduler liveness indicators. The Overview tool SHALL NOT display the config file path.
 
 `settings_pending_apply` SHALL become true when `PUT /settings/api/config` succeeds. It SHALL be false when the process starts. While a runtime start is in progress the flag SHALL read false from the moment the listener is ready, unless a save succeeds during that start. When that start fails after the listener is ready, the flag SHALL return to its value from before the start, and SHALL stay true if a save succeeded during the start. A rejected or failed save SHALL NOT change it. A failed apply SHALL NOT change it, including when the process stays in or enters setup mode. Settings writes through any other path SHALL NOT change it.
 
@@ -77,12 +77,11 @@ The system SHALL expose `GET /api/status` on the same loopback listener as the s
 - **AND** `version` is the Cargo package version
 - **AND** `uptime_seconds` is a non-negative integer
 
-#### Scenario: Overview shows version and uptime
+#### Scenario: Version and uptime on the runtime label
 
 - **WHEN** the Overview tool is visible
-- **THEN** the page shows the version string from the API
-- **AND** the page shows a human-readable uptime derived from `uptime_seconds`
-- **AND** when `mode` is `setup` and `reason` is non-empty, the page shows that reason under a cause label
+- **THEN** the runtime info label shows the version string from the API and a human-readable uptime derived from `uptime_seconds`
+- **AND** when `mode` is `setup` and `reason` is non-empty, the Overview tool shows that reason
 
 #### Scenario: Saving marks settings as pending apply
 
@@ -131,13 +130,27 @@ The system SHALL expose `GET /api/status` on the same loopback listener as the s
 
 
 <!-- @trace
-source: console-shell-fixes
+source: console-overview-calendar
 updated: 2026-11-07
 code:
-  - src/settings/page.html
-  - PRODUCT.md
-  - src/main.rs
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
+  - src/settings/handlers.rs
+  - src/static/css/tokens.css
+  - src/settings/tests.rs
+  - docs/design/implementation-gap.md
   - scripts/test-control-panel.cjs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
 -->
 
 ---

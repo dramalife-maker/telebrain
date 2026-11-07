@@ -8,7 +8,7 @@ Defines the shared shell of the telebrain control panel: the daily overview land
 
 ### Requirement: Overview is the default landing tool
 
-The control panel SHALL open the Overview tool when the root path is requested without a `view` query. The Overview tool SHALL show the runtime mode, version and human-readable uptime from `GET /api/status`, and SHALL show the reason when the mode is `setup` and the reason is non-empty. When no saved settings exist and the resolved tool is Overview, the panel SHALL open the Settings tool in simple setup mode instead.
+The control panel SHALL open the Overview tool when the root path is requested without a `view` query. The Overview tool SHALL show the reason when the mode from `GET /api/status` is `setup` and the reason is non-empty. When no saved settings exist and the resolved tool is Overview, the panel SHALL open the Settings tool in simple setup mode instead.
 
 #### Scenario: Root path opens Overview
 
@@ -29,13 +29,27 @@ The control panel SHALL open the Overview tool when the root path is requested w
 
 
 <!-- @trace
-source: control-console-shell
-updated: 2026-11-06
+source: console-overview-calendar
+updated: 2026-11-07
 code:
-  - src/settings/tests.rs
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
   - src/settings/handlers.rs
-  - src/settings/page.html
+  - src/static/css/tokens.css
+  - src/settings/tests.rs
+  - docs/design/implementation-gap.md
   - scripts/test-control-panel.cjs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
 -->
 
 ---

@@ -8,7 +8,7 @@ Defines the daily planning surfaces of the telebrain control panel: the today li
 
 ### Requirement: Todo list API
 
-The system SHALL expose `GET /api/todos` on the loopback listener under the same same-origin check as the settings API. The response SHALL contain `today` and `timezone` derived from `scheduler.timezone`, the open todos limited to 500 rows with `truncated` true when more exist, and `external_destination`. Each todo SHALL contain `id`, `content`, `status`, the raw `due_at`, and parsed `due_date` and `due_time`. A `due_at` that matches neither `YYYY-MM-DD` nor `YYYY-MM-DD HH:MM` SHALL produce null `due_date` and `due_time`. `external_destination` SHALL be the configured destination name when the inbox todo destination is external, and null otherwise. When the store is unavailable the response SHALL be HTTP 503 with `ok` false.
+The system SHALL expose `GET /api/todos` on the loopback listener under the same same-origin check as the settings API. The response SHALL contain `today` and `timezone` derived from `scheduler.timezone`, the todos with status `open` or `doing` limited to 500 rows with `truncated` true when more exist, and `external_destination`. Each todo SHALL contain `id`, `content`, `status`, the raw `due_at`, and parsed `due_date` and `due_time`. A `due_at` that matches neither `YYYY-MM-DD` nor `YYYY-MM-DD HH:MM` SHALL produce null `due_date` and `due_time`. `external_destination` SHALL be the configured destination name when the inbox todo destination is external, and null otherwise. When the store is unavailable the response SHALL be HTTP 503 with `ok` false.
 
 #### Scenario: Open todos with parsed dates
 
@@ -36,22 +36,41 @@ The system SHALL expose `GET /api/todos` on the loopback listener under the same
 - **WHEN** the panel requests `GET /api/todos`
 - **THEN** `external_destination` is `notion`
 
+#### Scenario: Doing todos stay in the list
+
+- **GIVEN** a todo with status `doing`
+- **WHEN** the panel requests `GET /api/todos`
+- **THEN** the todo is included with `status` of `doing`
+
 
 <!-- @trace
-source: daily-planning
-updated: 2026-11-06
+source: console-overview-calendar
+updated: 2026-11-07
 code:
-  - src/settings/page.html
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
   - src/settings/handlers.rs
+  - src/static/css/tokens.css
   - src/settings/tests.rs
+  - docs/design/implementation-gap.md
   - scripts/test-control-panel.cjs
-  - src/schedules.rs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
 -->
 
 ---
 ### Requirement: Todo write API
 
-The system SHALL expose `POST /api/todos` accepting `content` and an optional `due_at`, and `PATCH /api/todos/{id}` accepting `status` of `open`, `done` or `cancelled`, under the same same-origin check. POST SHALL trim `content`, SHALL return HTTP 201 with the new `id`, and SHALL return HTTP 400 when `content` is blank or `due_at` is present and is neither `YYYY-MM-DD` nor `YYYY-MM-DD HH:MM` of a real date. PATCH SHALL return HTTP 200 when the todo already has the requested status, HTTP 400 for an invalid status, and HTTP 404 when the todo does not exist. When the store is unavailable both SHALL return HTTP 503.
+The system SHALL expose `POST /api/todos` accepting `content` and an optional `due_at`, and `PATCH /api/todos/{id}` accepting `status` of `open`, `doing`, `done` or `cancelled`, under the same same-origin check. POST SHALL trim `content`, SHALL return HTTP 201 with the new `id`, and SHALL return HTTP 400 when `content` is blank or `due_at` is present and is neither `YYYY-MM-DD` nor `YYYY-MM-DD HH:MM` of a real date. PATCH SHALL return HTTP 200 when the todo already has the requested status, HTTP 400 for an invalid status, and HTTP 404 when the todo does not exist. When the store is unavailable both SHALL return HTTP 503.
 
 #### Scenario: Add a dated todo
 
@@ -78,20 +97,33 @@ The system SHALL expose `POST /api/todos` accepting `content` and an optional `d
 
 
 <!-- @trace
-source: daily-planning
-updated: 2026-11-06
+source: console-overview-calendar
+updated: 2026-11-07
 code:
-  - src/settings/page.html
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
   - src/settings/handlers.rs
+  - src/static/css/tokens.css
   - src/settings/tests.rs
+  - docs/design/implementation-gap.md
   - scripts/test-control-panel.cjs
-  - src/schedules.rs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
 -->
 
 ---
 ### Requirement: Calendar API
 
-The system SHALL expose `GET /api/calendar` with inclusive `from` and `to` dates of at most 42 days under the same same-origin check. The response SHALL contain `today`, `skipped_schedules`, and `items`. Items SHALL include open todos whose parsed date is in range, and active schedules with one item per local date on which they fire at or after the current instant, carrying the local time of the first firing that date. Dates before today SHALL NOT contain schedule items. A schedule whose next firing cannot be computed SHALL be omitted, logged at warning level, and counted in `skipped_schedules`. Invalid dates, `from` later than `to`, or a range above 42 days SHALL return HTTP 400. When the store is unavailable the response SHALL be HTTP 503.
+The system SHALL expose `GET /api/calendar` with inclusive `from` and `to` dates of at most 42 days under the same same-origin check. The response SHALL contain `today`, `skipped_schedules`, and `items`. Items SHALL include todos with status `open`, `doing` or `done` whose parsed date is in range, each carrying its `status`, and SHALL NOT include cancelled todos. Items SHALL also include active schedules with one item per local date on which they fire at or after the current instant, carrying the local time of the first firing that date. Dates before today SHALL NOT contain schedule items. A schedule whose next firing cannot be computed SHALL be omitted, logged at warning level, and counted in `skipped_schedules`. Invalid dates, `from` later than `to`, or a range above 42 days SHALL return HTTP 400. When the store is unavailable the response SHALL be HTTP 503.
 
 #### Scenario: Recurring schedule expands to firing dates
 
@@ -118,16 +150,36 @@ The system SHALL expose `GET /api/calendar` with inclusive `from` and `to` dates
 - **THEN** the response is HTTP 200 with the valid schedule's items
 - **AND** `skipped_schedules` is 1
 
+#### Scenario: Todo statuses in range
+
+- **GIVEN** todos dated in range with statuses `open`, `doing`, `done` and `cancelled`
+- **WHEN** the panel requests the calendar
+- **THEN** items contain the first three with their `status`
+- **AND** items do not contain the cancelled todo
+
 
 <!-- @trace
-source: daily-planning
-updated: 2026-11-06
+source: console-overview-calendar
+updated: 2026-11-07
 code:
-  - src/settings/page.html
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
   - src/settings/handlers.rs
+  - src/static/css/tokens.css
   - src/settings/tests.rs
+  - docs/design/implementation-gap.md
   - scripts/test-control-panel.cjs
-  - src/schedules.rs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
 -->
 
 ---
@@ -156,88 +208,94 @@ code:
 ---
 ### Requirement: Today list on Overview
 
-The Overview tool SHALL show open todos grouped as Overdue, Today, and Undated. The Undated group SHALL be collapsed by default and SHALL show its count. Todos with an unparseable `due_at` SHALL appear in Undated with the raw text visible. Each row SHALL offer Done and Cancel. After either action the row SHALL stay visible with an Undo control until the list next reloads. When `external_destination` is non-null the list SHALL state where inbox items are sent. An empty Overdue and Today SHALL show a message that nothing is due today.
+The Overview tool SHALL show todos with status `open` or `doing` in columns for Overdue, the selected day, and Undated, with Active agent work in a side column. The Undated column SHALL be collapsed by default and SHALL show its count and a short preview. Todos with an unparseable `due_at` SHALL appear in Undated with the raw text visible. The day column SHALL include that day's schedules. When `external_destination` is non-null the page SHALL state where inbox items are sent. A day with no todos and no schedules SHALL show a message that the day is empty. When the mode is `setup` and the reason is non-empty, the Overview tool SHALL show that reason at the top of the page.
 
 #### Scenario: Grouping
 
 - **GIVEN** today is `2026-11-06`
 - **AND** open todos are due `2026-11-05`, due `2026-11-06`, and undated
 - **WHEN** the Overview tool loads
-- **THEN** they appear under Overdue, Today and Undated respectively
-- **AND** the Undated group is collapsed
+- **THEN** they appear under Overdue, today and Undated respectively
+- **AND** the Undated column is collapsed
 
-#### Scenario: Undo a completion
+#### Scenario: Setup reason
 
-- **WHEN** the operator selects Done on a todo
-- **THEN** the todo becomes `done` and its row shows Undo
-- **WHEN** the operator selects Undo
-- **THEN** the todo becomes `open`
-
-#### Scenario: Failed action keeps state
-
-- **WHEN** the operator selects Done and the request fails
-- **THEN** an error is visible
-- **AND** the row remains an open todo
+- **GIVEN** the mode is `setup` with a non-empty reason
+- **WHEN** the Overview tool is visible
+- **THEN** the reason is shown at the top of the page
 
 
 <!-- @trace
-source: daily-planning
-updated: 2026-11-06
+source: console-overview-calendar
+updated: 2026-11-07
 code:
-  - src/settings/page.html
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
   - src/settings/handlers.rs
+  - src/static/css/tokens.css
   - src/settings/tests.rs
+  - docs/design/implementation-gap.md
   - scripts/test-control-panel.cjs
-  - src/schedules.rs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
 -->
 
 ---
 ### Requirement: Add todo from the page
 
-The Overview and Calendar tools SHALL show an Add Todo page action in the top bar that reveals an initially hidden inline add form and moves focus to its content input. The form SHALL include content, an optional date defaulting to the selected date, and a close control that preserves the draft. Reopening a nonempty draft SHALL preserve its date. On success the form SHALL clear its content and the list SHALL update. On failure the form SHALL remain open, input SHALL remain and the API error SHALL be visible.
+The Overview and Calendar tools SHALL add todos through the quick add card and the inline day input. The page action row SHALL NOT show an Add Todo control on those tools.
 
 #### Scenario: Add for a selected day
 
 - **GIVEN** the operator selected `2026-11-10` in the calendar
-- **WHEN** the operator selects Add Todo and submits content `繳費`
+- **WHEN** the operator opens quick add and submits content `繳費`
 - **THEN** a todo with `due_at` of `2026-11-10` is created
 - **AND** it appears under that date
 
 
 <!-- @trace
-source: daily-planning
-updated: 2026-11-06
+source: console-overview-calendar
+updated: 2026-11-07
 code:
-  - src/settings/page.html
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
   - src/settings/handlers.rs
+  - src/static/css/tokens.css
   - src/settings/tests.rs
+  - docs/design/implementation-gap.md
   - scripts/test-control-panel.cjs
-  - src/schedules.rs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
 -->
 
 ---
 ### Requirement: Month calendar
 
-The Overview and Calendar tools SHALL show a large month grid of six weeks starting on Sunday, with previous month, next month and today controls. At viewport widths of at least 960 CSS pixels the month grid SHALL appear on the left and the today or selected-day list on the right. The grid SHALL use available viewport height with date targets at least 44 CSS pixels tall; long lists SHALL scroll within the right pane without increasing calendar height. Overview runtime status SHALL appear as a compact summary. At narrower widths the calendar SHALL precede the list in a single column with reachable content. Each date SHALL indicate its todos and schedules, today SHALL be marked, and selecting a date SHALL show that date's items. On Overview, selecting a date SHALL switch the list to that date with a control to return to today. The Calendar tool SHALL also list undated todos in an initially collapsed group showing its count. Selecting a schedule item SHALL open the existing schedule drawer. When `skipped_schedules` is above zero the page SHALL state how many schedules could not be shown.
+The Calendar tool SHALL show a month grid of six weeks starting on Sunday, with previous month, next month and today controls, and a legend of the todo statuses, overdue and schedules. Each date SHALL show its todos as status-colored bars and its schedules as `◷ <time> <title>`, and a count of further items when they do not fit. Today SHALL be marked and selecting a date SHALL show that date's items in a side column. The side column SHALL also list undated todos with their count. Selecting a schedule item SHALL open the existing schedule drawer. When `skipped_schedules` is above zero the page SHALL state how many schedules could not be shown. At narrower widths the grid SHALL precede the side column with reachable content.
 
-#### Scenario: Desktop planning without page scrolling
+#### Scenario: Bars show status
 
-- **GIVEN** a viewport of 1440 by 900 or 1024 by 768 CSS pixels and a long today list
-- **WHEN** the operator opens Overview or Calendar
-- **THEN** all six calendar weeks are visible beside the day list
-- **AND** the day list scrolls independently without enlarging the calendar
-
-#### Scenario: Reopen a draft
-
-- **GIVEN** the operator has entered content and a date in the add form
-- **WHEN** the operator closes the form, selects another calendar day and reopens the form
-- **THEN** its content and date remain unchanged
-
-#### Scenario: Select a date on Overview
-
-- **WHEN** the operator selects `2026-11-10` in the compact calendar
-- **THEN** the list shows the todos and schedules of `2026-11-10`
-- **AND** a control returns the list to today
+- **GIVEN** a date with an `open`, a `doing` and a `done` todo
+- **WHEN** the month is shown
+- **THEN** each todo appears with the style and symbol of its status
 
 #### Scenario: Open a schedule from the calendar
 
@@ -251,14 +309,27 @@ The Overview and Calendar tools SHALL show a large month grid of six weeks start
 
 
 <!-- @trace
-source: daily-planning
-updated: 2026-11-06
+source: console-overview-calendar
+updated: 2026-11-07
 code:
-  - src/settings/page.html
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
   - src/settings/handlers.rs
+  - src/static/css/tokens.css
   - src/settings/tests.rs
+  - docs/design/implementation-gap.md
   - scripts/test-control-panel.cjs
-  - src/schedules.rs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
 -->
 
 ---
@@ -281,4 +352,182 @@ code:
   - src/settings/tests.rs
   - scripts/test-control-panel.cjs
   - src/schedules.rs
+-->
+
+---
+### Requirement: Overview week strip
+
+The Overview tool SHALL show the seven days of the current week from Monday to Sunday above the todo columns. Each day SHALL show its weekday, date, a count of open todos and schedules, and a preview of its first item, and today SHALL be marked. Selecting a day SHALL switch the day column to that date. While a day other than today is selected, the Overdue column SHALL be hidden and a control SHALL return to today. A link SHALL open the Calendar tool.
+
+#### Scenario: Select another day
+
+- **GIVEN** today is Saturday `2026-11-07`
+- **WHEN** the operator selects Wednesday `2026-11-04`
+- **THEN** the day column shows the items of `2026-11-04`
+- **AND** the Overdue column is hidden
+- **AND** a control returns to today
+
+#### Scenario: Week starts on Monday
+
+- **GIVEN** today is Sunday `2026-11-08`
+- **WHEN** the Overview tool loads
+- **THEN** the first day is Monday `2026-11-02` and the last day is `2026-11-08`
+
+
+<!-- @trace
+source: console-overview-calendar
+updated: 2026-11-07
+code:
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
+  - src/settings/handlers.rs
+  - src/static/css/tokens.css
+  - src/settings/tests.rs
+  - docs/design/implementation-gap.md
+  - scripts/test-control-panel.cjs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
+-->
+
+---
+### Requirement: Todo status controls
+
+A `doing` todo SHALL count as not finished everywhere an `open` todo does. On the Calendar tool the status control of a todo SHALL cycle through `open`, `doing` and `done` in that order, then back to `open`. On the Overview tool a checkbox SHALL set `done` when checked and `open` when unchecked, and a `doing` todo SHALL show `◐` before its title. A failed status change SHALL keep the previous status and show an error. A todo that is not done and whose date is before today SHALL use the overdue style and keep its status symbol.
+
+#### Scenario: Cycle status
+
+- **GIVEN** an `open` todo on the selected day
+- **WHEN** the operator selects its status control three times
+- **THEN** its status becomes `doing`, then `done`, then `open`
+
+#### Scenario: Overdue doing todo
+
+- **GIVEN** today is `2026-11-07` and a `doing` todo is dated `2026-11-05`
+- **WHEN** the Overview tool loads
+- **THEN** the todo appears in the Overdue column with `◐`
+
+#### Scenario: Failed status change
+
+- **WHEN** the operator changes a status and the request fails
+- **THEN** the previous status remains and an error is visible
+
+
+<!-- @trace
+source: console-overview-calendar
+updated: 2026-11-07
+code:
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
+  - src/settings/handlers.rs
+  - src/static/css/tokens.css
+  - src/settings/tests.rs
+  - docs/design/implementation-gap.md
+  - scripts/test-control-panel.cjs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
+-->
+
+---
+### Requirement: Undoable todo actions
+
+Completing a todo, cancelling a todo and quick adding a todo SHALL show a notice with an Undo control for about 6 seconds. Undo SHALL restore the status held before the action; for a quick add it SHALL set the new todo to `cancelled`. Only the latest notice SHALL be shown. A failed Undo SHALL show an error and keep the current status. Each todo row SHALL offer a Cancel control without a confirmation dialog, visible on hover or keyboard focus and always visible on devices without hover.
+
+#### Scenario: Undo restores doing
+
+- **GIVEN** a `doing` todo
+- **WHEN** the operator completes it and selects Undo
+- **THEN** the todo status is `doing`
+
+#### Scenario: Notice expires
+
+- **WHEN** the operator completes a todo and does not select Undo
+- **THEN** the notice disappears after about 6 seconds
+- **AND** the todo stays `done`
+
+
+<!-- @trace
+source: console-overview-calendar
+updated: 2026-11-07
+code:
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
+  - src/settings/handlers.rs
+  - src/static/css/tokens.css
+  - src/settings/tests.rs
+  - docs/design/implementation-gap.md
+  - scripts/test-control-panel.cjs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
+-->
+
+---
+### Requirement: Quick add todo
+
+The Overview and Calendar tools SHALL show an Add Todo button at the bottom right above the runtime info label. It SHALL open a small card with a content input and date options for today, tomorrow, the selected day when it differs from both, and no date. The option matching the selected day SHALL be chosen by default. Enter SHALL submit, Shift+Enter SHALL insert a line break and Escape SHALL close the card. Closing SHALL keep the draft. On failure the card SHALL remain open, input SHALL remain and the API error SHALL be visible. Each day list SHALL also accept a new todo for that day from an inline input submitted with Enter.
+
+#### Scenario: Add without a date
+
+- **WHEN** the operator enters `買貓砂`, selects no date and presses Enter
+- **THEN** a todo without `due_at` is created
+- **AND** a notice offers Undo
+
+#### Scenario: Failed add keeps input
+
+- **WHEN** the operator submits and the request fails
+- **THEN** the card stays open with the input and an error
+
+#### Scenario: Line break
+
+- **WHEN** the operator presses Shift+Enter in the content input
+- **THEN** a line break is inserted and nothing is submitted
+
+<!-- @trace
+source: console-overview-calendar
+updated: 2026-11-07
+code:
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
+  - src/settings/handlers.rs
+  - src/static/css/tokens.css
+  - src/settings/tests.rs
+  - docs/design/implementation-gap.md
+  - scripts/test-control-panel.cjs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
 -->
