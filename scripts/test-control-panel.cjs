@@ -711,6 +711,111 @@ async function check(name, body) {
       assert(await page.locator('#shell-settings').isVisible());
       await context.close();
     });
+
+    await check('parseThreadList strictly parses literal null and retains invalid segments', async () => {
+      const allowedConfig = {
+        ...config,
+        chat: {
+          ...config.chat,
+          allowed: {
+            '-456': { label: '工作群', user_ids: [123], thread_ids: [null] },
+          },
+        },
+      };
+      const { context, page } = await fixture(browser, { config: allowedConfig });
+      await page.locator('[data-tool="settings"]').click();
+
+      const results = await page.evaluate(() => {
+        return [
+          { input: '', actual: parseThreadList('') },
+          { input: '   ', actual: parseThreadList('   ') },
+          { input: 'null', actual: parseThreadList('null') },
+          { input: 'null, 42', actual: parseThreadList('null, 42') },
+          { input: '34,', actual: parseThreadList('34,') },
+          { input: '12a, 34', actual: parseThreadList('12a, 34') },
+          { input: '1.5', actual: parseThreadList('1.5') },
+          { input: 'NULL', actual: parseThreadList('NULL') },
+          { input: ',', actual: parseThreadList(',') },
+        ];
+      });
+
+      assert.deepEqual(results[0].actual, null);
+      assert.deepEqual(results[1].actual, null);
+      assert.deepEqual(results[2].actual, [null]);
+      assert.deepEqual(results[3].actual, [null, 42]);
+      assert.deepEqual(results[4].actual, [34], '34, should produce [34]');
+      assert.deepEqual(results[5].actual, ['12a', 34], '12a, 34 should produce ["12a", 34]');
+      assert.deepEqual(results[6].actual, ['1.5'], '1.5 should produce ["1.5"]');
+      assert.deepEqual(results[7].actual, ['NULL'], 'NULL should produce ["NULL"]');
+      assert.deepEqual(results[8].actual, [], ', should produce []');
+
+      const threadsInput = page.locator('#allowed-rows [data-f="threads"]').first();
+      await threadsInput.fill('12a, 34');
+      const isDirty = await page.evaluate(() => settingsDirty());
+      assert.equal(isDirty, true, 'settingsDirty() is true when invalid segment is entered');
+
+      await context.close();
+    });
+
+    await check('invalid topic text blocks saving and applying, marks field, and allows correction', async () => {
+      const allowedConfig = {
+        ...config,
+        chat: {
+          ...config.chat,
+          allowed: {
+            '-456': { label: '工作群', user_ids: [123], thread_ids: [null] },
+          },
+        },
+      };
+      const { context, page, calls } = await fixture(browser, { config: allowedConfig });
+      await page.locator('[data-tool="settings"]').click();
+      const threadsInput = page.locator('#allowed-rows [data-f="threads"]').first();
+
+      // Enter invalid topic text
+      await threadsInput.fill('12a, 34');
+
+      // Test Save
+      await page.locator('#save').click();
+      await page.waitForTimeout(100);
+
+      // Verify no PUT was sent
+      const saveCalls = calls.filter(c => c.path === '/settings/api/config');
+      assert.equal(saveCalls.length, 0, 'No PUT request sent when topic list is invalid on Save');
+
+      // Verify aria-invalid, error message, focus, entered text retained
+      assert.equal(await threadsInput.getAttribute('aria-invalid'), 'true');
+      const errorMsg = page.locator('.validation-error');
+      assert.equal(await errorMsg.count(), 1);
+      assert.equal(await errorMsg.first().innerText(), '話題 ID 只能是整數或 null，以逗號分隔');
+      assert(await threadsInput.evaluate(e => e === document.activeElement), 'Invalid input should have focus');
+      assert.equal(await threadsInput.inputValue(), '12a, 34', 'Entered text retained');
+
+      // Test Apply with another section active
+      await page.locator('[data-section="brain"]').click();
+      assert(await page.locator('[data-section-panel="brain"]').isVisible());
+
+      await page.locator('#apply').click();
+      await page.waitForTimeout(100);
+
+      // Verify chat section is shown and no apply request sent
+      assert(await page.locator('[data-section-panel="chat"]').isVisible(), 'Chat section should be made visible');
+      const applyCalls = calls.filter(c => c.path === '/settings/api/apply');
+      assert.equal(applyCalls.length, 0, 'No Apply request sent when topic list is invalid on Apply');
+      assert.equal(calls.filter(c => c.path === '/settings/api/config').length, 0, 'No PUT request sent on Apply');
+      assert(await threadsInput.evaluate(e => e === document.activeElement), 'Invalid input receives focus on Apply');
+
+      // Correct the input to '34,'
+      await threadsInput.fill('34,');
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
+
+      const afterCorrectSave = calls.find(c => c.path === '/settings/api/config');
+      assert.deepEqual(afterCorrectSave?.body?.chat?.allowed?.['-456']?.thread_ids, [34], 'Corrected 34, saves as [34]');
+      assert.equal(await threadsInput.getAttribute('aria-invalid'), null, 'aria-invalid cleared after save');
+      assert.equal(await page.locator('.validation-error').count(), 0, 'Validation error cleared');
+
+      await context.close();
+    });
   } finally {
     await browser.close();
     console.log(`Screenshots: ${output}`);

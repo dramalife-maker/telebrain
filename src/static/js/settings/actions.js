@@ -35,6 +35,7 @@ async function load() {
 }
 
 async function persistSettings() {
+  if (!validateThreadInputs()) return false;
   const submitted = collect();
   const res = await fetch('/settings/api/config', {
     method: 'PUT', headers: {'content-type': 'application/json'},

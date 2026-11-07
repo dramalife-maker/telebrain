@@ -94,3 +94,29 @@ function collectAllowed() {
   return allowed;
 }
 
+function validateThreadInputs() {
+  clearFieldErrors();
+  let valid = true;
+  let firstInvalid = null;
+  const rows = el('allowed-rows').querySelectorAll('.item-row');
+  rows.forEach((row, index) => {
+    const input = row.querySelector('[data-f=threads]');
+    if (!input) return;
+    const raw = input.value;
+    if (!raw.trim()) return;
+    const parsed = parseThreadList(raw);
+    const isInvalid = !parsed || parsed.length === 0 || parsed.some(v => typeof v === 'string');
+    if (isInvalid) {
+      valid = false;
+      markFieldError(input, `error-threads-${index + 1}`, '話題 ID 只能是整數或 null，以逗號分隔');
+      if (!firstInvalid) firstInvalid = input;
+    }
+  });
+  if (!valid) {
+    showSection('chat');
+    if (firstInvalid) firstInvalid.focus();
+  }
+  return valid;
+}
+
+

@@ -144,6 +144,18 @@ function sectionFor(field) {
   return null;
 }
 
+function markFieldError(input, errorId, message) {
+  input.classList.add('invalid');
+  const div = document.createElement('div');
+  div.className = 'field-error validation-error';
+  div.id = errorId;
+  div.setAttribute('role', 'alert');
+  input.setAttribute('aria-invalid', 'true');
+  input.setAttribute('aria-describedby', div.id);
+  div.textContent = message;
+  input.closest('.row').after(div);
+}
+
 function showFieldErrors(errors) {
   clearFieldErrors();
   const general = [];
@@ -153,15 +165,7 @@ function showFieldErrors(errors) {
     const section = sectionFor(err.field);
     if (section && !firstSection) firstSection = section;
     if (input) {
-      input.classList.add('invalid');
-      const div = document.createElement('div');
-      div.className = 'field-error validation-error';
-      div.id = 'error-' + input.id;
-      div.setAttribute('role', 'alert');
-      input.setAttribute('aria-invalid', 'true');
-      input.setAttribute('aria-describedby', div.id);
-      div.textContent = err.message;
-      input.closest('.row').after(div);
+      markFieldError(input, 'error-' + input.id, err.message);
     } else {
       general.push(err.field === 'general' ? err.message : err.field + '：' + err.message);
     }

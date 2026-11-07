@@ -25,12 +25,19 @@ function parseIdList(text) {
 
 function parseThreadList(text) {
   if (!text.trim()) return null;
-  return text.split(',').map(s => {
-    const t = s.trim();
-    if (t === '' || t === 'null') return null;
-    const n = Number(t);
-    return Number.isNaN(n) ? null : n;
-  });
+  const list = [];
+  for (const seg of text.split(',')) {
+    const t = seg.trim();
+    if (t === '') continue;
+    if (t === 'null') {
+      list.push(null);
+    } else if (/^-?\d+$/.test(t)) {
+      list.push(Number(t));
+    } else {
+      list.push(t);
+    }
+  }
+  return list;
 }
 
 function formatThreadList(value) {
