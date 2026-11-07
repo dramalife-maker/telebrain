@@ -1,0 +1,316 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>設定</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2449D8}a:hover{color:#1A36A6}
+button{font:inherit}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #2449D8;outline-offset:2px}
+.grp:hover{background:#F4F4F5}
+.row:hover{background:#FAFAFA}
+</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; box-sizing: border-box; background: #F7F7F5; color: #18181B; font-family: 'Inter', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif; display: flex; flex-direction: column; font-size: 14px; position: relative">
+
+<header style="min-height: 56px; display: flex; align-items: center; gap: 12px 24px; padding: 8px 28px; border-bottom: 1px solid #E4E4E7; background: #FFFFFF; flex-wrap: wrap">
+<b style="font-size: 15px; letter-spacing: -0.01em">telebrain</b>
+<nav aria-label="主要" style="display: flex; gap: 2px; flex-wrap: wrap">
+<a href="ComboOverview.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">總覽</a>
+<a href="ComboCalendar.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">行事曆</a>
+<a href="ComboInbox.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">收件匣 <b style="color: #2449D8">4</b></a>
+<a href="ComboSchedules.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">排程</a>
+<a href="ComboData.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">情境</a>
+<a href="ComboSettings.dc.html" aria-current="page" style="padding: 7px 12px; border-radius: 6px; background: #18181B; color: #FFFFFF; text-decoration: none">設定</a>
+</nav>
+<div style="margin-left: auto; display: flex; gap: 10px; align-items: center; font-size: 13px; flex-wrap: wrap">
+<span style="display: flex; gap: 6px; align-items: center"><span style="width: 7px; height: 7px; border-radius: 50%; background: #15803D"></span>運行中</span>
+<sc-if value="{{dirty}}" hint-placeholder-val="{{ false }}"><span style="color: #7C2D12; background: #FFEDD5; padding: 5px 10px; border-radius: 6px">有未儲存變更</span></sc-if>
+<sc-if value="{{pending}}" hint-placeholder-val="{{ true }}"><span style="color: #713F12; background: #FEF3C7; padding: 5px 10px; border-radius: 6px">已儲存待套用</span></sc-if>
+<button onClick="{{goBrain}}" style="color: #18181B; padding: 5px 10px; border: 1px solid #E4E4E7; background: #FFFFFF; border-radius: 6px; cursor: pointer">大腦 claude-code · sonnet-4.5</button>
+</div>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
+<section aria-label="設定分組" style="flex: 1 1 320px; max-width: 380px; border-right: 1px solid #E4E4E7; background: #FFFFFF; display: flex; flex-direction: column">
+<div style="padding: 18px 20px 12px; display: flex; flex-direction: column; gap: 10px; border-bottom: 1px solid #E4E4E7">
+<h1 style="margin: 0; font-size: 18px; font-weight: 600">設定</h1>
+<label for="q" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜尋設定</label>
+<input id="q" placeholder="搜尋設定，例如「摘要時間」" style="font: inherit; font-size: 13px; padding: 8px 10px; border: 1px solid #D4D4D8; border-radius: 6px">
+</div>
+<div style="flex: 1; overflow-y: auto">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="7">
+<sc-if value="{{g.head}}" hint-placeholder-val="{{ false }}"><div style="padding: 14px 20px 4px; font-size: 12px; color: #52525B; font-weight: 600; letter-spacing: 0.04em">{{g.headText}}</div></sc-if>
+<button class="grp" onClick="{{g.pick}}" aria-current="{{g.cur}}" style="width: 100%; text-align: left; padding: 11px 20px 11px 17px; border: none; border-left: 3px solid {{g.bar}}; background: {{g.bg}}; display: flex; flex-direction: column; gap: 3px; cursor: pointer; color: #18181B">
+<span style="display: flex; gap: 8px; align-items: center; font-weight: {{g.weight}}">{{g.label}}<sc-if value="{{g.badge}}" hint-placeholder-val="{{ false }}"><span style="font-size: 11px; font-weight: 500; color: {{g.badgeFg}}; background: {{g.badgeBg}}; padding: 1px 6px; border-radius: 4px">{{g.badgeText}}</span></sc-if></span>
+<span style="font-size: 12px; color: #52525B; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{g.summary}}</span>
+</button>
+</sc-for>
+</div>
+<sc-if value="{{pending}}" hint-placeholder-val="{{ true }}">
+<div style="margin: 12px; padding: 12px 14px; border-radius: 8px; background: #FEF3C7; color: #713F12; font-size: 13px; display: flex; flex-direction: column; gap: 8px; line-height: 1.5">已儲存的變更要重啟才會生效：{{pendingList}}<button onClick="{{askApply}}" style="align-self: flex-start; padding: 6px 12px; border: none; border-radius: 6px; background: #713F12; color: #FFFFFF; cursor: pointer">套用並重啟…</button></div>
+</sc-if>
+</section>
+
+<section aria-label="{{cur.label}}" style="flex: 999 1 560px; min-width: 0; padding: 24px 32px 32px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap">
+<h2 style="margin: 0; font-size: 22px; font-weight: 600">{{cur.label}}</h2>
+<span style="font-size: 12px; color: {{cur.effectColor}}">{{cur.effect}}</span>
+</div>
+<sc-if value="{{cur.intro}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; color: #3F3F46; line-height: 1.7; max-width: 680px">{{cur.intro}}</p></sc-if>
+
+<sc-if value="{{isRows}}" hint-placeholder-val="{{ true }}">
+<div style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px; max-width: 820px">
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="5">
+<div class="row" style="border-bottom: 1px solid #F4F4F5; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap">
+<span style="width: 160px; flex-shrink: 0; color: #3F3F46">{{r.label}}</span>
+<span style="flex: 1; min-width: 160px; font-family: {{r.font}}; overflow-wrap: anywhere">{{r.value}}<sc-if value="{{r.changed}}" hint-placeholder-val="{{ false }}"><span style="margin-left: 8px; font-family: Inter, sans-serif; font-size: 11px; color: #7C2D12; background: #FFEDD5; padding: 1px 6px; border-radius: 4px">未儲存</span></sc-if></span>
+<button onClick="{{r.edit}}" style="font-size: 13px; padding: 4px 10px; border: 1px solid #E4E4E7; background: #FFFFFF; border-radius: 6px; cursor: pointer; color: {{r.btnColor}}">{{r.btnText}}</button>
+</div>
+<sc-if value="{{r.hint}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; color: #52525B; margin-left: 176px; line-height: 1.6">{{r.hint}}</span></sc-if>
+<sc-if value="{{r.editing}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-left: 176px">
+<label for="ed" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">{{r.label}}</label>
+<input id="ed" type="{{r.inputType}}" value="{{draft}}" onChange="{{onDraft}}" placeholder="{{r.placeholder}}" style="font: inherit; flex: 1; min-width: 200px; padding: 8px 10px; border: 1px solid #18181B; border-radius: 6px; font-family: {{r.font}}">
+<button onClick="{{cancelEdit}}" style="font-size: 13px; padding: 7px 12px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">取消</button>
+<button onClick="{{commitEdit}}" style="font-size: 13px; padding: 7px 12px; border: none; background: #18181B; color: #FFFFFF; border-radius: 6px; cursor: pointer">確定</button>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+<sc-if value="{{cur.extra}}" hint-placeholder-val="{{ false }}"><button onClick="{{extraGo}}" style="align-self: flex-start; border: none; background: none; padding: 0; color: #2449D8; font-size: 14px; cursor: pointer">{{cur.extra}}</button></sc-if>
+<sc-if value="{{dirty}}" hint-placeholder-val="{{ false }}">
+<div style="max-width: 820px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 8px; background: #FFEDD5; color: #7C2D12; flex-wrap: wrap">
+<span>{{dirtyCount}} 項未儲存。儲存後還要「套用並重啟」才生效。</span>
+<div style="display: flex; gap: 8px"><button onClick="{{discard}}" style="font-size: 13px; padding: 7px 14px; border: 1px solid #D6B49A; background: transparent; border-radius: 6px; cursor: pointer; color: #7C2D12">捨棄</button><button onClick="{{save}}" style="font-size: 13px; padding: 7px 14px; border: none; background: #18181B; color: #FFFFFF; border-radius: 6px; cursor: pointer">儲存</button></div>
+</div>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{isAgents}}" hint-placeholder-val="{{ false }}">
+<div style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px; max-width: 880px; display: flex; flex-direction: column; max-height: 560px">
+<div style="display: flex; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #E4E4E7"><label for="aq" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜尋 agent</label><input id="aq" placeholder="搜尋名稱或擅長項目" style="font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #D4D4D8; border-radius: 6px; flex: 1"><button style="font-size: 13px; padding: 6px 12px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px">＋ 新增 agent</button></div>
+<div style="overflow-y: auto">
+<sc-for list="{{agents}}" as="a" hint-placeholder-count="8">
+<button class="row" onClick="{{a.pick}}" aria-expanded="{{a.openStr}}" style="width: 100%; text-align: left; display: grid; grid-template-columns: 120px 1fr 1fr 56px; gap: 12px; padding: 12px 16px; border: none; border-bottom: 1px solid #F4F4F5; background: {{a.bg}}; color: {{a.fg}}; cursor: pointer; align-items: baseline">
+<b style="font-weight: 500">{{a.name}}</b><span style="font-family: 'JetBrains Mono', monospace; font-size: 13px">{{a.profile}} · {{a.model}}</span><span style="font-size: 13px; color: #52525B; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{a.skill}}</span><span style="font-size: 12px; text-align: right; color: {{a.stColor}}">{{a.st}}</span>
+</button>
+<sc-if value="{{a.open}}" hint-placeholder-val="{{ false }}">
+<div style="padding: 4px 16px 16px 148px; background: #FAFAFA; border-bottom: 1px solid #F4F4F5; display: flex; flex-direction: column; gap: 6px; font-size: 13px; color: #3F3F46; line-height: 1.7">
+<span>Profile <b style="font-weight: 500; color: #18181B">{{a.profile}}</b> · 模型 <b style="font-weight: 500; color: #18181B">{{a.model}}</b> · effort <b style="font-weight: 500; color: #18181B">{{a.effort}}</b></span>
+<span>擅長：{{a.skill}}</span>
+<div style="display: flex; gap: 12px; padding-top: 4px"><a href="#">編輯</a><a href="#">{{a.toggleText}}</a><a href="#" style="color: #B42318">刪除…</a></div>
+</div>
+</sc-if>
+</sc-for>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{isModels}}" hint-placeholder-val="{{ false }}">
+<div role="tablist" aria-label="Profile" style="display: flex; border-bottom: 1px solid #E4E4E7; flex-wrap: wrap; max-width: 880px">
+<sc-for list="{{profiles}}" as="p" hint-placeholder-count="5">
+<button role="tab" aria-selected="{{p.cur}}" onClick="{{p.pick}}" style="padding: 9px 14px; border: none; border-bottom: 2px solid {{p.bar}}; margin-bottom: -1px; background: transparent; cursor: pointer; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: #18181B; display: flex; gap: 6px">{{p.name}}<span style="color: #52525B">{{p.on}}</span></button>
+</sc-for>
+</div>
+<div style="display: flex; gap: 8px; flex-wrap: wrap; max-width: 880px; align-items: center">
+<label for="mq" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜尋模型</label>
+<input id="mq" value="{{mq}}" onChange="{{onMq}}" placeholder="搜尋 {{prof.total}} 個模型" style="font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #D4D4D8; border-radius: 6px; width: 260px">
+<button onClick="{{toggleAll}}" aria-pressed="{{showAllStr}}" style="font-size: 13px; padding: 6px 12px; border: 1px solid #D4D4D8; background: {{allBg}}; color: {{allFg}}; border-radius: 6px; cursor: pointer">{{allText}}</button>
+<button style="font-size: 13px; padding: 6px 12px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">刷新目錄</button>
+<span style="margin-left: auto; font-size: 12px; color: #52525B">{{prof.name}} 已啟用 {{prof.on}} / {{prof.total}}</span>
+</div>
+<div style="max-width: 880px; max-height: 440px; overflow-y: auto; background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px; font-family: 'JetBrains Mono', monospace; font-size: 13px">
+<sc-for list="{{models}}" as="m" hint-placeholder-count="6">
+<label style="display: flex; gap: 10px; align-items: center; padding: 10px 14px; border-bottom: 1px solid #F4F4F5; cursor: pointer"><input type="checkbox" checked="{{m.on}}" onChange="{{m.toggle}}" style="margin: 0"> <span style="flex: 1">{{m.id}}</span><sc-if value="{{m.flash}}" hint-placeholder-val="{{ false }}"><span style="font-family: Inter, sans-serif; font-size: 12px; color: #15803D">已生效</span></sc-if></label>
+</sc-for>
+<sc-if value="{{noModels}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 16px; font-family: Inter, sans-serif; color: #52525B">沒有符合「{{mq}}」的模型。</p></sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{isWhitelist}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; max-width: 980px">
+<div style="flex: 1 1 380px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<div role="tablist" aria-label="白名單類型" style="display: flex; border-bottom: 1px solid #E4E4E7">
+<button role="tab" aria-selected="{{wlDmSel}}" onClick="{{wlDm}}" style="padding: 9px 14px; border: none; border-bottom: 2px solid {{wlDmBar}}; margin-bottom: -1px; background: transparent; cursor: pointer; color: #18181B">私訊 <span style="color: #52525B">{{wlDmCount}}</span></button>
+<button role="tab" aria-selected="{{wlGrpSel}}" onClick="{{wlGrp}}" style="padding: 9px 14px; border: none; border-bottom: 2px solid {{wlGrpBar}}; margin-bottom: -1px; background: transparent; cursor: pointer; color: #18181B">群組 <span style="color: #52525B">{{wlGrpCount}}</span></button>
+</div>
+<div style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px; max-height: 420px; overflow-y: auto">
+<sc-for list="{{wlItems}}" as="w" hint-placeholder-count="6">
+<div class="row" style="display: flex; gap: 12px; align-items: center; padding: 11px 14px; border-bottom: 1px solid #F4F4F5">
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{w.name}}</span><span style="font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #52525B">{{w.id}}</span></span>
+<sc-if value="{{w.isNew}}" hint-placeholder-val="{{ false }}"><span style="font-size: 11px; color: #7C2D12; background: #FFEDD5; padding: 1px 6px; border-radius: 4px">新加入</span></sc-if>
+<button onClick="{{w.remove}}" aria-label="從白名單移除 {{w.name}}" style="font-size: 13px; padding: 4px 10px; border: 1px solid #E4E4E7; background: #FFFFFF; border-radius: 6px; cursor: pointer">移除</button>
+</div>
+</sc-for>
+<sc-if value="{{wlEmpty}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 16px; color: #52525B">白名單是空的。摘要不會讀取任何{{wlTabName}}，從右邊的最近對話挑幾個加入。</p></sc-if>
+</div>
+</div>
+<div style="flex: 1 1 300px; min-width: 0; display: flex; flex-direction: column; gap: 10px">
+<h3 style="margin: 0; font-size: 14px; font-weight: 600; padding: 9px 0">從最近對話挑選</h3>
+<div style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px; max-height: 420px; overflow-y: auto">
+<sc-for list="{{recent}}" as="r" hint-placeholder-count="5">
+<div style="display: flex; gap: 12px; align-items: center; padding: 11px 14px; border-bottom: 1px solid #F4F4F5">
+<span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px"><span style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{r.name}}</span><span style="font-size: 12px; color: #52525B">{{r.kind}} · {{r.last}}</span></span>
+<button onClick="{{r.add}}" aria-label="加入白名單 {{r.name}}" style="font-size: 13px; padding: 4px 10px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">加入</button>
+</div>
+</sc-for>
+<sc-if value="{{recentEmpty}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 16px; color: #52525B">最近的對話都已在白名單裡。</p></sc-if>
+</div>
+</div>
+</div>
+<sc-if value="{{dirty}}" hint-placeholder-val="{{ false }}">
+<div style="max-width: 980px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 8px; background: #FFEDD5; color: #7C2D12; flex-wrap: wrap">
+<span>白名單有未儲存變更。儲存後還要「套用並重啟」才生效。</span>
+<div style="display: flex; gap: 8px"><button onClick="{{discard}}" style="font-size: 13px; padding: 7px 14px; border: 1px solid #D6B49A; background: transparent; border-radius: 6px; cursor: pointer; color: #7C2D12">捨棄</button><button onClick="{{save}}" style="font-size: 13px; padding: 7px 14px; border: none; background: #18181B; color: #FFFFFF; border-radius: 6px; cursor: pointer">儲存</button></div>
+</div>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{isLogs}}" hint-placeholder-val="{{ false }}">
+<pre style="margin: 0; max-width: 980px; font-family: 'JetBrains Mono', monospace; font-size: 13px; line-height: 1.7; background: #18181B; color: #E4E4E7; padding: 16px 18px; border-radius: 10px; overflow-x: auto">10:41:52 INFO  heartbeat ok
+10:41:58 INFO  telegram update chat=家 thread=12
+10:42:03 INFO  brain reply 1.8s tokens=412
+<span style="color: #FCD34D">10:42:11 WARN  inbox source rate-limited, retry in 30s</span>
+10:42:41 INFO  inbox source resumed</pre>
+</sc-if>
+</section>
+</div>
+
+<footer aria-label="運行資訊" style="position: absolute; right: 16px; bottom: 12px; font-size: 12px; color: #52525B; background: rgba(247,247,245,0.92); padding: 4px 10px; border: 1px solid #E4E4E7; border-radius: 999px; display: flex; gap: 8px"><span>v0.9.3</span><span aria-hidden="true">·</span><span>已運行 3 天 4 小時</span></footer>
+
+<sc-if value="{{confirming}}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; background: rgba(24,24,27,0.45); display: flex; align-items: center; justify-content: center; padding: 16px">
+<div role="alertdialog" aria-label="套用並重啟" style="width: 100%; max-width: 460px; background: #FFFFFF; border-radius: 12px; padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 20px 48px rgba(0,0,0,0.2)">
+<b style="font-size: 17px">套用並重啟 bot？</b>
+<p style="margin: 0; color: #3F3F46; line-height: 1.7">會套用：{{pendingList}}。bot 重啟約需 5 秒，期間 Telegram 的新訊息會排隊，啟動後依序處理；進行中的 agent 工作不受影響。</p>
+<div style="display: flex; justify-content: flex-end; gap: 8px; padding-top: 4px"><button onClick="{{cancelApply}}" style="padding: 8px 14px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">先不要</button><button onClick="{{apply}}" style="padding: 8px 14px; border: none; background: #18181B; color: #FFFFFF; border-radius: 6px; cursor: pointer">套用並重啟</button></div>
+</div>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+this.state = {
+group: 'inbox', editKey: null, draft: '', changed: {}, pendingGroups: ['大腦'], confirming: false, agentOpen: 1,
+profile: 0, mq: '', showAll: false, flash: null,
+vals: {
+token: '····3fQa', admin: '10000001', home: '-100200300', topic: '12', chats: '3 個（家、讀書會、工作通知需要 mention）',
+account: '+886 9•• ••• 218 · 已連線', time: '21:00', keep: '14', dest: '本機', advice: '開啟', dm: '12 個', grp: '4 個',
+bagent: 'claude-code', bmodel: 'sonnet-4.5', effort: '中', reset: '04:00', tpl: '預設開場模板', call: 'Power', beat: '每 30 分鐘',
+host: '127.0.0.1', port: '8765', db: 'D:\\data\\telebrain\\telebrain.db', tz: 'Asia/Taipei', perm: '寫入前先確認'
+},
+enabled: {},
+wlTab: 'dm',
+wl: {
+dm: [['媽媽','user 2001'],['房東 陳先生','user 2002'],['前端組長','user 2003'],['牙醫診所 預約專線（週一至週六 09:00–21:00）','user 2004'],['大學室友','user 2005'],['水電師傅','user 2006']],
+grp: [['讀書會','chat -1003001'],['社區管委會公告與住戶討論區（請勿張貼廣告）','chat -1003002'],['家人','chat -1003003'],['開源專案 telebrain 使用者','chat -1003004']]
+},
+recentAll: {
+dm: [['健身教練','user 2101','私訊','今天 09:12'],['管理員 小林','user 2102','私訊','昨天'],['二手市集賣家','user 2103','私訊','11/03']],
+grp: [['公司午餐團','chat -1003101','群組','今天 10:30'],['鍵盤同好','chat -1003102','群組','昨天']]
+},
+added: {}
+};
+}
+renderVals() {
+const s = this.state, v = s.vals;
+const MONO = "'JetBrains Mono', monospace", SANS = 'inherit';
+const G = [
+{ k: 'chat', label: '聊天', head: 'TELEGRAM', summary: '@my_brain_bot · 主場＋3 個聊天', effect: '◇ 儲存並重啟後生效', intro: '',
+  rows: [['token','Bot token',1,1,'向 @BotFather 取得。舊 token 會在套用後失效。'],['admin','管理員 ID',1],['home','家用群組 ID',1],['topic','主場話題 ID',1],['chats','允許的聊天',0]], extra: '管理允許的聊天（3）→' },
+{ k: 'inbox', label: '收件匣規則', summary: '每天 ' + v.time + ' · 保留 ' + v.keep + ' 天 · 存' + v.dest, effect: '◇ 儲存並重啟後生效', intro: '用你的 Telegram 個人帳號讀取白名單內的對話，每天摘要一次，挑出待辦與建議。訊息只存在這台電腦。',
+  rows: [['account','個人帳號',0,0,'只讀取白名單中的對話，不會代你發言。'],['time','摘要時間',1],['keep','資料保留天數',1,0,'超過天數的原始訊息會刪除，摘要結果保留。'],['dest','待辦目的地',0],['advice','主動建議',0],['dm','私訊白名單',0],['grp','群組白名單',0]], extra: '管理白名單 →' },
+{ k: 'whitelist', label: '　收件匣白名單', summary: s.wl.dm.length + ' 個私訊 · ' + s.wl.grp.length + ' 個群組', effect: '◇ 儲存並重啟後生效', intro: '摘要只會讀取這些對話。移除後，該對話已存的訊息會在保留天數到期後刪除。' },
+{ k: 'brain', label: '大腦', head: '大腦與 AGENT', summary: v.bagent + ' · ' + v.bmodel + ' · ' + v.reset + ' 重置', effect: '◇ 儲存並重啟後生效', intro: '',
+  rows: [['bagent','預設 agent',1],['bmodel','模型',1],['effort','Effort',0],['reset','Session 重置時間',1],['tpl','開場模板',0],['call','對我的稱呼',0],['beat','心跳',0]] },
+{ k: 'agents', label: 'Agent', summary: '8 個 · 1 個停用', effect: '◇ 儲存並重啟後生效', intro: '' },
+{ k: 'models', label: '模型', summary: '5 個 profile · 已啟用 17 個', effect: '● 勾選即時生效，不用儲存', intro: '' },
+{ k: 'system', label: '系統', head: '系統', summary: 'MCP ' + v.host + ':' + v.port + ' · ' + v.tz, effect: '◇ 儲存並重啟後生效', intro: '',
+  rows: [['host','MCP host',1],['port','MCP port',1],['db','資料庫路徑',1],['tz','排程時區',0],['perm','權限',0]] },
+{ k: 'logs', label: '日誌', summary: '今天 · 1 則警告', effect: '每 3 秒更新', intro: '' }
+];
+const dirtyCount = Object.keys(s.changed).length;
+const groups = G.map((g) => {
+  const isCur = s.group === g.k;
+  const hasDirty = (g.rows || []).some((r) => s.changed[r[0]]) || (g.k === 'whitelist' && !!s.changed.wl);
+  const isPend = s.pendingGroups.indexOf(g.label) >= 0;
+  return { label: g.label, summary: g.summary, head: !!g.head, headText: g.head || '', cur: isCur ? 'true' : 'false',
+    bar: isCur ? '#2449D8' : 'transparent', bg: isCur ? '#EEF2FF' : 'transparent', weight: isCur ? 600 : 400,
+    badge: hasDirty || isPend, badgeText: hasDirty ? '未儲存' : '待套用', badgeFg: hasDirty ? '#7C2D12' : '#713F12', badgeBg: hasDirty ? '#FFEDD5' : '#FEF3C7',
+    pick: () => this.setState({ group: g.k, editKey: null }) };
+});
+const g = G.find((x) => x.k === s.group);
+const rows = (g.rows || []).map(([key, label, mono, secret, hint]) => {
+  const editing = s.editKey === key;
+  return { label, value: secret ? (s.changed[key] ? '新 token（待儲存）' : v[key] + ' · 已鎖定') : (key === 'keep' ? v[key] + ' 天' : v[key]),
+    font: mono ? MONO : SANS, hint: hint || '', changed: !!s.changed[key], editing,
+    btnText: secret ? '更換' : (editing ? '編輯中' : '修改'), btnColor: secret ? '#B42318' : '#18181B',
+    inputType: secret ? 'password' : 'text', placeholder: secret ? '貼上新的 Bot token' : '',
+    edit: () => this.setState({ editKey: key, draft: secret ? '' : v[key] }) };
+});
+const AG = [['寫程式','claude-code','opus-4.1','高','重構、除錯、寫測試',1],['查資料','codex','gpt-5','中','比價、整理文件、讀長篇規格後做摘要',1],['前端','cursor','auto','中','畫面調整、CSS',1],['規格','kiro','claude-sonnet-4.5','中','寫需求與設計文件',0],['審查','claude-code','sonnet-4.5','高','code review、安全檢查',1],['翻譯','agy','gemini-2.5-pro','低','中英翻譯與潤稿',1],['資料庫','codex','gpt-5-codex','高','SQL 調校、migration',1],['腳本','claude-code','haiku-4.5','低','PowerShell 與小工具',1]];
+const agents = AG.map((a, i) => ({ name: a[0], profile: a[1], model: a[2], effort: a[3], skill: a[4], st: a[5] ? '啟用' : '停用', stColor: a[5] ? '#15803D' : '#71717A',
+  fg: a[5] ? '#18181B' : '#71717A', bg: s.agentOpen === i ? '#FAFAFA' : '#FFFFFF', open: s.agentOpen === i, openStr: s.agentOpen === i ? 'true' : 'false', toggleText: a[5] ? '停用' : '啟用',
+  pick: () => this.setState({ agentOpen: s.agentOpen === i ? -1 : i }) }));
+const PF = [['claude-code',312,['sonnet-4.5','opus-4.1','haiku-4.5','sonnet-4.5-1m','opus-4.1-thinking','sonnet-4'],['sonnet-3.7','opus-4','haiku-3.5','sonnet-3.5','opus-3']],
+['cursor',48,['auto','sonnet-4.5','gpt-5'],['gpt-4.1','gemini-2.5-pro','grok-4']],
+['kiro',12,['claude-sonnet-4.5','claude-sonnet-4'],['claude-haiku-4.5']],
+['codex',27,['gpt-5','gpt-5-codex','gpt-5-mini','o4-mini'],['gpt-4.1','o3','gpt-5-nano']],
+['agy',186,['gemini-2.5-pro','gemini-2.5-flash'],['gemini-2.0-flash','gemini-2.5-flash-lite','gemini-1.5-pro']]];
+const pf = PF[s.profile];
+const isOn = (id) => s.enabled[pf[0] + id] !== undefined ? s.enabled[pf[0] + id] : pf[2].indexOf(id) >= 0;
+let list = s.showAll ? pf[2].concat(pf[3]) : pf[2].filter(isOn).concat(pf[3].filter((id) => s.enabled[pf[0] + id]));
+if (s.mq) list = pf[2].concat(pf[3]).filter((id) => id.indexOf(s.mq.toLowerCase()) >= 0);
+const onCount = pf[2].concat(pf[3]).filter(isOn).length;
+const models = list.map((id) => ({ id, on: isOn(id), flash: s.flash === pf[0] + id,
+  toggle: () => { const key = pf[0] + id; const e = { ...s.enabled, [key]: !isOn(id) }; this.setState({ enabled: e, flash: key }); clearTimeout(this._f); this._f = setTimeout(() => this.setState({ flash: null }), 1600); } }));
+const profiles = PF.map((p, i) => ({ name: p[0], on: p[2].length, cur: s.profile === i ? 'true' : 'false', bar: s.profile === i ? '#18181B' : 'transparent', pick: () => this.setState({ profile: i, mq: '' }) }));
+return {
+groups, rows, agents, profiles, models, noModels: models.length === 0,
+cur: { label: g.label, effect: g.effect, effectColor: g.k === 'models' ? '#15803D' : '#52525B', intro: g.intro, extra: g.extra || '' },
+isRows: !!g.rows, isAgents: g.k === 'agents', isModels: g.k === 'models', isLogs: g.k === 'logs', isWhitelist: g.k === 'whitelist',
+extraGo: () => { if (g.k === 'inbox') this.setState({ group: 'whitelist', editKey: null }); },
+wlDmSel: s.wlTab === 'dm' ? 'true' : 'false', wlGrpSel: s.wlTab === 'grp' ? 'true' : 'false',
+wlDmBar: s.wlTab === 'dm' ? '#18181B' : 'transparent', wlGrpBar: s.wlTab === 'grp' ? '#18181B' : 'transparent',
+wlDm: () => this.setState({ wlTab: 'dm' }), wlGrp: () => this.setState({ wlTab: 'grp' }),
+wlDmCount: s.wl.dm.length, wlGrpCount: s.wl.grp.length, wlTabName: s.wlTab === 'dm' ? '私訊' : '群組',
+wlItems: s.wl[s.wlTab].map((w) => ({ name: w[0], id: w[1], isNew: !!s.added[w[1]],
+  remove: () => this.setState({ wl: { ...s.wl, [s.wlTab]: s.wl[s.wlTab].filter((x) => x[1] !== w[1]) }, changed: { ...s.changed, wl: true } }) })),
+wlEmpty: s.wl[s.wlTab].length === 0,
+recent: s.recentAll[s.wlTab].filter((r) => !s.wl[s.wlTab].some((x) => x[1] === r[1])).map((r) => ({ name: r[0], kind: r[2], last: r[3],
+  add: () => this.setState({ wl: { ...s.wl, [s.wlTab]: s.wl[s.wlTab].concat([[r[0], r[1]]]) }, added: { ...s.added, [r[1]]: true }, changed: { ...s.changed, wl: true } }) })),
+recentEmpty: s.recentAll[s.wlTab].every((r) => s.wl[s.wlTab].some((x) => x[1] === r[1])),
+prof: { name: pf[0], total: pf[1], on: onCount }, mq: s.mq, onMq: (e) => this.setState({ mq: e.target.value }),
+showAllStr: s.showAll ? 'true' : 'false', allText: s.showAll ? '顯示全部' : '只看已啟用', allBg: s.showAll ? '#18181B' : '#FFFFFF', allFg: s.showAll ? '#FFFFFF' : '#18181B',
+toggleAll: () => this.setState({ showAll: !s.showAll }),
+draft: s.draft, onDraft: (e) => this.setState({ draft: e.target.value }),
+cancelEdit: () => this.setState({ editKey: null }),
+commitEdit: () => { const k = s.editKey; if (k === 'token') { this.setState({ editKey: null, changed: { ...s.changed, token: true } }); return; }
+  if (s.draft !== v[k]) this.setState({ editKey: null, vals: { ...v, [k]: s.draft }, changed: { ...s.changed, [k]: true } }); else this.setState({ editKey: null }); },
+dirty: dirtyCount > 0, dirtyCount,
+discard: () => this.setState({ changed: {}, editKey: null }),
+save: () => { const lbl = g.label; this.setState({ changed: {}, editKey: null, pendingGroups: s.pendingGroups.indexOf(lbl) >= 0 ? s.pendingGroups : s.pendingGroups.concat([lbl]) }); },
+pending: s.pendingGroups.length > 0, pendingList: s.pendingGroups.join('、'),
+askApply: () => this.setState({ confirming: true }), cancelApply: () => this.setState({ confirming: false }),
+apply: () => this.setState({ confirming: false, pendingGroups: [] }),
+confirming: s.confirming,
+goBrain: () => this.setState({ group: 'brain', editKey: null })
+};
+}
+}
+</script>
+</body>
+</html>

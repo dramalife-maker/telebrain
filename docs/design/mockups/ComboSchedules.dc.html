@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>排程</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2449D8}a:hover{color:#1A36A6}
+button{font:inherit}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #2449D8;outline-offset:2px}
+.it:hover{background:#F4F4F5}
+.row:hover{background:#FAFAFA}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid #A1A1AA;border-top-color:#18181B;border-radius:50%}
+@media (prefers-reduced-motion: no-preference){.spin{animation:spin .8s linear infinite}}
+</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; box-sizing: border-box; background: #F7F7F5; color: #18181B; font-family: 'Inter', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif; display: flex; flex-direction: column; font-size: 14px; position: relative">
+
+<header style="min-height: 56px; display: flex; align-items: center; gap: 12px 24px; padding: 8px 28px; border-bottom: 1px solid #E4E4E7; background: #FFFFFF; flex-wrap: wrap">
+<b style="font-size: 15px; letter-spacing: -0.01em">telebrain</b>
+<nav aria-label="主要" style="display: flex; gap: 2px; flex-wrap: wrap">
+<a href="ComboOverview.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">總覽</a>
+<a href="ComboCalendar.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">行事曆</a>
+<a href="ComboInbox.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">收件匣 <b style="color: #2449D8">4</b></a>
+<a href="ComboSchedules.dc.html" aria-current="page" style="padding: 7px 12px; border-radius: 6px; background: #18181B; color: #FFFFFF; text-decoration: none">排程</a>
+<a href="ComboData.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">情境</a>
+<a href="ComboSettings.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">設定</a>
+</nav>
+<div style="margin-left: auto; display: flex; gap: 10px; align-items: center; font-size: 13px; flex-wrap: wrap">
+<span style="display: flex; gap: 6px; align-items: center"><span style="width: 7px; height: 7px; border-radius: 50%; background: #15803D"></span>運行中</span>
+<a href="ComboSettings.dc.html" style="text-decoration: none; color: #713F12; background: #FEF3C7; padding: 5px 10px; border-radius: 6px">已儲存待套用</a>
+<a href="ComboSettings.dc.html" style="text-decoration: none; color: #18181B; padding: 5px 10px; border: 1px solid #E4E4E7; border-radius: 6px">大腦 claude-code · sonnet-4.5</a>
+</div>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
+<section aria-label="排程清單" style="flex: 1 1 380px; max-width: 520px; border-right: 1px solid #E4E4E7; background: #FFFFFF; display: flex; flex-direction: column">
+<div style="padding: 18px 20px 12px; border-bottom: 1px solid #E4E4E7; display: flex; flex-direction: column; gap: 10px">
+<h1 style="margin: 0; font-size: 18px; font-weight: 600; display: flex; justify-content: space-between">排程<span style="font-size: 13px; font-weight: 400; color: #52525B">{{total}} 個</span></h1>
+<div role="tablist" aria-label="依狀態篩選" style="display: flex; gap: 6px; flex-wrap: wrap">
+<sc-for list="{{filters}}" as="f" hint-placeholder-count="4"><button role="tab" aria-selected="{{f.sel}}" onClick="{{f.pick}}" style="font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid {{f.bd}}; background: {{f.bg}}; color: {{f.fg}}; cursor: pointer">{{f.label}} {{f.count}}</button></sc-for>
+</div>
+</div>
+<div style="flex: 1; overflow-y: auto">
+<sc-for list="{{items}}" as="it" hint-placeholder-count="6">
+<button class="it" onClick="{{it.pick}}" aria-current="{{it.cur}}" style="width: 100%; text-align: left; padding: 12px 20px 12px 17px; border: none; border-left: 3px solid {{it.bar}}; border-bottom: 1px solid #F4F4F5; background: {{it.bg}}; display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; cursor: pointer; color: #18181B">
+<span style="font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{it.title}}</span>
+<span style="font-size: 12px; padding: 1px 8px; border-radius: 4px; background: {{it.stBg}}; color: {{it.stFg}}; justify-self: end">{{it.status}}</span>
+<span style="font-size: 12px; color: #52525B; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{it.rule}} · {{it.agent}}</span>
+<span style="font-size: 12px; color: #3F3F46; justify-self: end; font-variant-numeric: tabular-nums">{{it.next}}</span>
+</button>
+</sc-for>
+<sc-if value="{{empty}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 20px; color: #52525B">沒有「{{filterName}}」的排程。</p></sc-if>
+</div>
+</section>
+
+<section aria-label="排程詳情" style="flex: 999 1 560px; min-width: 0; padding: 24px 32px 72px; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; max-width: 860px">
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; color: #52525B">排程 · {{cur.rule}}</span><h2 style="margin: 0; font-size: 22px; font-weight: 600">{{cur.title}}</h2></div>
+<div style="display: flex; gap: 8px">
+<button onClick="{{togglePause}}" style="font-size: 13px; padding: 7px 14px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">{{pauseText}}</button>
+<button onClick="{{askDelete}}" style="font-size: 13px; padding: 7px 14px; border: 1px solid #FCA5A5; background: #FFFFFF; color: #B42318; border-radius: 6px; cursor: pointer">刪除…</button>
+</div>
+</div>
+<div style="display: flex; gap: 24px; flex-wrap: wrap; font-size: 13px; color: #3F3F46; max-width: 860px"><span>狀態 <b style="font-weight: 500; color: {{cur.stFg}}">{{cur.status}}</b></span><span>下次執行 <b style="font-weight: 500; color: #18181B">{{cur.next}}</b></span><span>上次執行 <b style="font-weight: 500; color: #18181B">{{cur.last}}</b></span></div>
+<sc-if value="{{cur.error}}" hint-placeholder-val="{{ false }}"><p role="alert" style="margin: 0; max-width: 860px; padding: 12px 14px; border-radius: 8px; background: #FEF2F2; color: #991B1B; line-height: 1.6">{{cur.error}}</p></sc-if>
+
+<div style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px; max-width: 860px">
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="8">
+<div class="row" style="border-bottom: 1px solid #F4F4F5; padding: 14px 18px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap">
+<span style="width: 110px; flex-shrink: 0; color: #3F3F46">{{r.label}}</span>
+<span style="flex: 1; min-width: 200px; font-family: {{r.font}}; white-space: {{r.ws}}; overflow-wrap: anywhere; line-height: 1.7; max-height: {{r.maxH}}; overflow: hidden">{{r.value}}<sc-if value="{{r.changed}}" hint-placeholder-val="{{ false }}"><span style="margin-left: 8px; font-family: Inter, sans-serif; font-size: 11px; color: #7C2D12; background: #FFEDD5; padding: 1px 6px; border-radius: 4px">未儲存</span></sc-if></span>
+<button onClick="{{r.edit}}" style="font-size: 13px; padding: 4px 10px; border: 1px solid #E4E4E7; background: #FFFFFF; border-radius: 6px; cursor: pointer">{{r.btn}}</button>
+</div>
+<sc-if value="{{r.hint}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12px; color: #52525B; margin-left: 126px; line-height: 1.6">{{r.hint}}</span></sc-if>
+<sc-if value="{{r.canExpand}}" hint-placeholder-val="{{ false }}"><button onClick="{{r.expand}}" style="align-self: flex-start; margin-left: 126px; border: none; background: none; padding: 0; color: #2449D8; font-size: 13px; cursor: pointer">{{r.expandText}}</button></sc-if>
+<sc-if value="{{r.editing}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-direction: column; gap: 8px; margin-left: 126px">
+<sc-if value="{{r.isChoice}}" hint-placeholder-val="{{ false }}"><div role="radiogroup" aria-label="{{r.label}}" style="display: flex; gap: 6px; flex-wrap: wrap"><sc-for list="{{r.options}}" as="o" hint-placeholder-count="2"><button role="radio" aria-checked="{{o.sel}}" onClick="{{o.pick}}" style="font-size: 13px; padding: 6px 12px; border-radius: 6px; border: 1px solid {{o.bd}}; background: {{o.bg}}; color: {{o.fg}}; cursor: pointer">{{o.label}}</button></sc-for></div></sc-if>
+<sc-if value="{{r.isSelect}}" hint-placeholder-val="{{ false }}"><label for="sel" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">{{r.label}}</label><select id="sel" value="{{draft}}" onChange="{{onDraft}}" style="font: inherit; font-size: 14px; max-width: 420px; padding: 8px 10px; border: 1px solid #18181B; border-radius: 6px; background: #FFFFFF; color: #18181B"><sc-for list="{{r.selOptions}}" as="o" hint-placeholder-count="4"><option value="{{o.value}}">{{o.label}}</option></sc-for></select></sc-if>
+<sc-if value="{{r.isText}}" hint-placeholder-val="{{ false }}"><label for="ed" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">{{r.label}}</label><input id="ed" value="{{draft}}" onChange="{{onDraft}}" style="font: inherit; padding: 8px 10px; border: 1px solid #18181B; border-radius: 6px; font-family: {{r.font}}"></sc-if>
+<sc-if value="{{r.isLong}}" hint-placeholder-val="{{ false }}"><label for="edl" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">{{r.label}}</label><textarea id="edl" rows="8" value="{{draft}}" onChange="{{onDraft}}" style="font: inherit; font-size: 13px; line-height: 1.7; padding: 10px 12px; border: 1px solid #18181B; border-radius: 6px; resize: vertical; font-family: 'JetBrains Mono', monospace"></textarea></sc-if>
+<div style="display: flex; gap: 8px"><button onClick="{{cancelEdit}}" style="font-size: 13px; padding: 7px 12px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">取消</button><button onClick="{{commitEdit}}" style="font-size: 13px; padding: 7px 12px; border: none; background: #18181B; color: #FFFFFF; border-radius: 6px; cursor: pointer">確定</button></div>
+</div>
+</sc-if>
+</div>
+</sc-for>
+</div>
+<sc-if value="{{dirty}}" hint-placeholder-val="{{ false }}">
+<div style="max-width: 860px; display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 8px; background: #FFEDD5; color: #7C2D12; flex-wrap: wrap">
+<span>{{dirtyCount}} 項未儲存。儲存後下次執行就會套用，不需重啟。</span>
+<div style="display: flex; gap: 8px"><button onClick="{{discard}}" style="font-size: 13px; padding: 7px 14px; border: 1px solid #D6B49A; background: transparent; border-radius: 6px; cursor: pointer; color: #7C2D12">捨棄</button><button onClick="{{save}}" style="font-size: 13px; padding: 7px 14px; border: none; background: #18181B; color: #FFFFFF; border-radius: 6px; cursor: pointer">儲存</button></div>
+</div>
+</sc-if>
+</section>
+</div>
+
+<div style="position: absolute; right: 16px; bottom: 48px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; z-index: 5">
+<sc-if value="{{quickOpen}}" hint-placeholder-val="{{ false }}">
+<div role="dialog" aria-label="新增排程" style="width: 480px; max-width: calc(100vw - 32px); box-sizing: border-box; background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,0.14); padding: 16px; display: flex; flex-direction: column; gap: 12px">
+<sc-if value="{{qInput}}" hint-placeholder-val="{{ true }}">
+<label for="qs" style="font-size: 13px; font-weight: 600">新增排程</label>
+<span style="font-size: 12px; color: #52525B; line-height: 1.6; margin-top: -6px">用一句話描述，大腦會整理成排程，建立前讓你確認。</span>
+<textarea id="qs" rows="8" value="{{qText}}" onChange="{{onQText}}" onKeyDown="{{onQKey}}" placeholder="例如：每週一早上 9 點提醒我寫週報。可以多寫一點細節，例如要整理哪些內容、用什麼格式回報。" style="font: inherit; font-size: 14px; line-height: 1.7; padding: 10px 12px; border: 1px solid #18181B; border-radius: 8px; resize: vertical; min-height: 180px; max-height: 50vh"></textarea>
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><span style="font-size: 12px; color: #52525B">Enter 送出 · Shift+Enter 換行 · Esc 關閉</span><div style="display: flex; gap: 6px"><button onClick="{{closeQuick}}" style="font-size: 13px; padding: 6px 12px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">取消</button><button onClick="{{parse}}" disabled="{{qDisabled}}" style="font-size: 13px; padding: 6px 12px; border: none; background: {{qBg}}; color: {{qFg}}; border-radius: 6px; cursor: pointer">交給大腦整理</button></div></div>
+</sc-if>
+<sc-if value="{{qParsing}}" hint-placeholder-val="{{ false }}">
+<div role="status" style="display: flex; gap: 10px; align-items: center; padding: 12px 0; color: #3F3F46"><span class="spin" aria-hidden="true"></span>大腦正在整理「{{qText}}」…</div>
+</sc-if>
+<sc-if value="{{qPreview}}" hint-placeholder-val="{{ false }}">
+<span style="font-size: 13px; font-weight: 600">確認這個排程</span>
+<div style="display: grid; grid-template-columns: 72px 1fr; gap: 8px 12px; font-size: 13px; padding: 12px; background: #FAFAFA; border: 1px solid #E4E4E7; border-radius: 8px">
+<span style="color: #52525B">標題</span><span style="font-weight: 500">{{qp.title}}</span>
+<span style="color: #52525B">重複</span><span>{{qp.rule}}</span>
+<span style="color: #52525B">下次執行</span><span>{{qp.next}}</span>
+<span style="color: #52525B">Agent</span><span>{{qp.agent}} · 跟隨 Agent 預設模型</span>
+<span style="color: #52525B">傳到</span><span>{{qp.chat}}</span>
+</div>
+<span style="font-size: 12px; color: #52525B">建立後可以在右側詳情裡再改任何欄位。</span>
+<div style="display: flex; justify-content: flex-end; gap: 6px"><button onClick="{{reDescribe}}" style="font-size: 13px; padding: 6px 12px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">重新描述</button><button onClick="{{create}}" style="font-size: 13px; padding: 6px 12px; border: none; background: #18181B; color: #FFFFFF; border-radius: 6px; cursor: pointer">建立排程</button></div>
+</sc-if>
+</div>
+</sc-if>
+<button onClick="{{toggleQuick}}" aria-expanded="{{quickOpenStr}}" style="height: 44px; padding: 0 18px; border: none; border-radius: 999px; background: #18181B; color: #FFFFFF; font-size: 14px; box-shadow: 0 6px 18px rgba(0,0,0,0.18); cursor: pointer; display: flex; gap: 8px; align-items: center"><span aria-hidden="true" style="font-size: 18px; line-height: 1">＋</span>新增排程</button>
+</div>
+
+<sc-if value="{{confirmDel}}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; background: rgba(24,24,27,0.45); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10">
+<div role="alertdialog" aria-label="刪除排程" style="width: 100%; max-width: 440px; background: #FFFFFF; border-radius: 12px; padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 20px 48px rgba(0,0,0,0.2)">
+<b style="font-size: 17px">刪除排程「{{cur.title}}」？</b>
+<p style="margin: 0; color: #3F3F46; line-height: 1.7">刪除後不會再執行，也無法復原。只想暫時停掉的話，可以改用「暫停」。</p>
+<div style="display: flex; justify-content: flex-end; gap: 8px"><button onClick="{{cancelDelete}}" style="padding: 8px 14px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">取消</button><button onClick="{{doDelete}}" style="padding: 8px 14px; border: none; background: #B42318; color: #FFFFFF; border-radius: 6px; cursor: pointer">刪除排程</button></div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{toast}}" hint-placeholder-val="{{ false }}"><div role="status" style="position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); background: #18181B; color: #FFFFFF; padding: 10px 16px; border-radius: 8px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,0.18)">{{toastText}}</div></sc-if>
+
+<footer aria-label="運行資訊" style="position: absolute; right: 16px; bottom: 12px; font-size: 12px; color: #52525B; background: rgba(247,247,245,0.92); padding: 4px 10px; border: 1px solid #E4E4E7; border-radius: 999px; display: flex; gap: 8px"><span>v0.9.3</span><span aria-hidden="true">·</span><span>已運行 3 天 4 小時</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+const P1 = '你是我的個人助理。每個工作日早上整理一份早報，用繁體中文、條列，總長不超過 15 行：\n1. 今天的待辦與逾期待辦，逾期的放最前面\n2. 今天的排程與 agent 檢查時間\n3. 收件匣待處理數量，若有建議，列出標題\n4. 天氣只列台北，一行就好\n不要寒暄，不要結尾問句。若沒有任何待辦，就直接說「今天沒有待辦」。';
+this.state = { quickOpen: false, qText: '', qStage: 'input', qParsed: null, nid: 1, filter: 'all', sel: 's1', editKey: null, draft: '', changed: {}, expanded: false, confirmDel: false, toast: null,
+list: [
+{ id: 's1', title: '早報摘要', rule: '週一至五 07:00', next: '11/9 週一 07:00', last: '今天 07:00 · 成功', status: 'on', agent: '大腦', kind: '個人', chat: '家', topic: '#12 主場', prompt: P1, model: '跟隨 Agent', project: '（無）' },
+{ id: 's2', title: '收件匣摘要', rule: '每天 21:00', next: '今天 21:00', last: '昨天 21:00 · 成功', status: 'on', agent: '大腦', kind: '個人', chat: '家', topic: '#12 主場', prompt: '讀取白名單對話，挑出待辦候選與需要回覆的建議。', model: 'sonnet-4.5', project: '（無）' },
+{ id: 's3', title: '伺服器健康檢查', rule: '每天 08:00、14:00、20:00', next: '今天 14:00', last: '今天 08:00 · 成功', status: 'on', agent: '腳本', kind: '工作', chat: '工作通知', topic: '#3 監控', prompt: '檢查 homelab 三台主機的磁碟、記憶體與服務狀態，只有異常時才回報。', model: 'haiku-4.5', project: 'homelab-infra' },
+{ id: 's4', title: '查信用卡帳單', rule: '每月 5 日 09:00', next: '12/5 09:00', last: '11/5 09:00 · 成功', status: 'on', agent: '大腦', kind: '個人', chat: '和 bot 的私訊', topic: '（無）', prompt: '提醒我核對本月帳單。', model: 'sonnet-4.5', project: '（無）' },
+{ id: 's5', title: '週報草稿', rule: '每週五 17:30', next: '—', last: '10/31 17:30 · 成功', status: 'paused', agent: '查資料', kind: '工作', chat: '工作通知', topic: '#5 週報', prompt: '整理本週 commit 與 issue，寫成週報草稿。', model: 'gpt-5', project: 'telebrain' },
+{ id: 's6', title: '整理 GitHub 通知並把需要我回覆的 PR 與 issue 按優先順序列出來', rule: '每 2 小時（09:00–21:00）', next: '今天 15:00', last: '今天 13:00 · 失敗', status: 'failed', agent: '寫程式', kind: '工作', chat: '工作通知', topic: '#7 GitHub', prompt: '列出需要我回覆的 PR 與 issue。', model: 'opus-4.1', project: 'D:\\workspace\\github\\very-long-organization-name\\monorepo-with-a-long-name\\packages\\notifier', error: '上次執行 今天 13:00 失敗：agent 超過 10 分鐘沒有回應，已中止。下次執行會再試。' },
+{ id: 's7', title: '年度保險提醒', rule: '每年 11/20 09:00', next: '11/20 09:00', last: '2025/11/20 · 成功', status: 'on', agent: '大腦', kind: '個人', chat: '和 bot 的私訊', topic: '（無）', prompt: '提醒我年度保險繳費。', model: 'sonnet-4.5', project: '（無）' }
+] };
+}
+_parse() {
+const t = this.state.qText.trim(); if (!t) return;
+this.setState({ qStage: 'parsing' });
+clearTimeout(this._p);
+this._p = setTimeout(() => {
+  const m = t.match(/(\d{1,2})\s*[點:：]\s*(\d{1,2})?/); const hh = m ? ('0' + (/(下午|晚上)/.test(t) && +m[1] < 12 ? +m[1] + 12 : +m[1])).slice(-2) : '09'; const mm = m && m[2] ? ('0' + m[2]).slice(-2) : '00'; const time = hh + ':' + mm;
+  const W = ['日', '一', '二', '三', '四', '五', '六']; const wm = t.match(/(?:每週|週|星期|禮拜)([一二三四五六日天])/);
+  let rule, next;
+  if (/平日|工作日|週一至五/.test(t)) { rule = '週一至五 ' + time; next = '11/9 週一 ' + time; }
+  else if (wm) { const w = wm[1] === '天' ? '日' : wm[1]; const wi = W.indexOf(w); const d = 7 + ((wi - 6 + 7) % 7 || 7); rule = '每週' + w + ' ' + time; next = '11/' + d + ' 週' + w + ' ' + time; }
+  else if (/每月/.test(t)) { const dm = t.match(/(\d{1,2})\s*[號日]/); const d = dm ? dm[1] : '1'; rule = '每月 ' + d + ' 日 ' + time; next = '12/' + d + ' ' + time; }
+  else { rule = '每天 ' + time; next = '明天 ' + time; }
+  const title = t.replace(/^(請)?(每週[一二三四五六日天]|每天|每月\s*\d{1,2}\s*[號日]|平日|工作日)?\s*(早上|下午|晚上)?\s*\d{0,2}\s*[點:：]?\s*\d{0,2}\s*(分)?/, '').replace(/^(提醒我|幫我|請)/, '').trim() || t;
+  this.setState({ qStage: 'preview', qParsed: { title: title.slice(0, 24), rule, next, agent: /程式|PR|issue|commit/i.test(t) ? '寫程式' : '大腦', chat: '和 bot 的私訊', prompt: t } });
+}, 1400);
+}
+renderVals() {
+const s = this.state;
+const ST = { on: ['啟用中', '#DCFCE7', '#166534'], paused: ['已暫停', '#F4F4F5', '#3F3F46'], failed: ['上次失敗', '#FEE2E2', '#991B1B'] };
+const F = [['all', '全部'], ['on', '啟用中'], ['paused', '已暫停'], ['failed', '上次失敗']];
+const filters = F.map(([k, label]) => { const on = s.filter === k; return { label, count: k === 'all' ? s.list.length : s.list.filter((x) => x.status === k).length, sel: on ? 'true' : 'false', bd: on ? '#18181B' : '#D4D4D8', bg: on ? '#18181B' : '#FFFFFF', fg: on ? '#FFFFFF' : '#18181B', pick: () => this.setState({ filter: k }) }; });
+const shown = s.list.filter((x) => s.filter === 'all' || x.status === s.filter);
+const items = shown.map((x) => ({ title: x.title, rule: x.rule, agent: x.agent, next: x.status === 'paused' ? '已暫停' : x.next, status: ST[x.status][0], stBg: ST[x.status][1], stFg: ST[x.status][2],
+  cur: s.sel === x.id ? 'true' : 'false', bar: s.sel === x.id ? '#2449D8' : 'transparent', bg: s.sel === x.id ? '#EEF2FF' : 'transparent', pick: () => this.setState({ sel: x.id, editKey: null, changed: {}, expanded: false }) }));
+const c = s.list.find((x) => x.id === s.sel) || s.list[0];
+const v = (k) => s.changed[k] !== undefined ? s.changed[k] : c[k];
+const DEF = [['title', '標題', 'text'], ['kind', '類型', 'choice', ['個人', '工作']], ['chat', '聊天', 'choice', ['家', '工作通知', '和 bot 的私訊']], ['topic', '話題', 'text'], ['prompt', 'Prompt', 'long'], ['agent', 'Agent', 'select', ['大腦', '寫程式', '查資料', '腳本']], ['model', '模型', 'model', null, 1], ['project', '專案', 'text', null, 1]];
+const AGT = { '大腦': ['claude-code', 'sonnet-4.5', ['sonnet-4.5', 'opus-4.1', 'haiku-4.5', 'sonnet-4.5-1m']], '寫程式': ['claude-code', 'opus-4.1', ['sonnet-4.5', 'opus-4.1', 'haiku-4.5', 'sonnet-4.5-1m']], '查資料': ['codex', 'gpt-5', ['gpt-5', 'gpt-5-codex', 'gpt-5-mini', 'o4-mini']], '腳本': ['claude-code', 'haiku-4.5', ['sonnet-4.5', 'opus-4.1', 'haiku-4.5', 'sonnet-4.5-1m']] };
+const ag = AGT[v('agent')] || AGT['大腦'];
+const FOLLOW = '跟隨 Agent';
+const rows = DEF.map(([k, label, type, opts, mono]) => {
+  const editing = s.editKey === k; const isLong = type === 'long'; const isModel = type === 'model';
+  let val = v(k);
+  if (isModel) { opts = [FOLLOW].concat(ag[2]); }
+  const shown = isModel ? (val === FOLLOW ? '跟隨 Agent 預設（' + ag[1] + '）' : val) : val;
+  const hint = isModel ? '可選的模型來自「' + v('agent') + '」使用的 ' + ag[0] + ' 已啟用模型；換 Agent 時，不相容的模型會改回「跟隨 Agent」。' : '';
+  type = isModel ? 'select' : type;
+  return { label, value: shown, hint, font: mono || isLong ? "'JetBrains Mono', monospace" : 'inherit', ws: isLong ? 'pre-wrap' : 'normal', maxH: isLong && !s.expanded ? '5.1em' : 'none',
+    canExpand: isLong && !editing && val.length > 80, expandText: s.expanded ? '收合' : '展開全文', expand: () => this.setState({ expanded: !s.expanded }),
+    changed: s.changed[k] !== undefined, editing, btn: editing ? '編輯中' : '修改', isChoice: type === 'choice', isSelect: type === 'select',
+    selOptions: (opts || []).map((o) => ({ value: o, label: isModel ? (o === FOLLOW ? '跟隨 Agent 預設（' + ag[1] + '）' : o) : (k === 'agent' && AGT[o] ? o + ' · ' + AGT[o][0] + ' · ' + AGT[o][1] : o) })), isText: type === 'text', isLong,
+    options: (opts || []).map((o) => { const on = (editing ? s.draft : val) === o; return { label: o, sel: on ? 'true' : 'false', bd: on ? '#18181B' : '#D4D4D8', bg: on ? '#18181B' : '#FFFFFF', fg: on ? '#FFFFFF' : '#18181B', pick: () => this.setState({ draft: o }) }; }),
+    edit: () => this.setState({ editKey: k, draft: val }) };
+});
+const dirtyCount = Object.keys(s.changed).length;
+const flash = (t) => { this.setState({ toast: t }); clearTimeout(this._t); this._t = setTimeout(() => this.setState({ toast: null }), 3500); };
+return {
+total: s.list.length, filters, items, empty: items.length === 0, filterName: (F.find((f) => f[0] === s.filter) || F[0])[1],
+cur: { title: v('title'), rule: c.rule, next: c.status === 'paused' ? '—（已暫停）' : c.next, last: c.last, status: ST[c.status][0], stFg: ST[c.status][2], error: c.status === 'failed' ? c.error : '' },
+rows, draft: s.draft, onDraft: (e) => this.setState({ draft: e.target.value }),
+cancelEdit: () => this.setState({ editKey: null }),
+commitEdit: () => { const k = s.editKey; const ch = { ...s.changed };
+  if (s.draft !== c[k]) ch[k] = s.draft; else delete ch[k];
+  if (k === 'agent') { const na = AGT[s.draft] || AGT['大腦']; const curModel = ch.model !== undefined ? ch.model : c.model; if (curModel !== FOLLOW && na[2].indexOf(curModel) < 0) { ch.model = FOLLOW; this.setState({ editKey: null, changed: ch }); this.setState({ toast: '「' + s.draft + '」不支援 ' + curModel + '，模型已改回跟隨 Agent' }); clearTimeout(this._t); this._t = setTimeout(() => this.setState({ toast: null }), 3500); return; } }
+  this.setState({ editKey: null, changed: ch }); },
+dirty: dirtyCount > 0, dirtyCount,
+discard: () => this.setState({ changed: {}, editKey: null }),
+save: () => { this.setState({ list: s.list.map((x) => x.id === c.id ? { ...x, ...s.changed } : x), changed: {}, editKey: null }); flash('已儲存，下次執行會套用'); },
+pauseText: c.status === 'paused' ? '恢復' : '暫停',
+togglePause: () => { const np = c.status === 'paused' ? 'on' : 'paused'; this.setState({ list: s.list.map((x) => x.id === c.id ? { ...x, status: np } : x) }); flash(np === 'paused' ? '已暫停「' + c.title + '」' : '已恢復「' + c.title + '」'); },
+confirmDel: s.confirmDel, askDelete: () => this.setState({ confirmDel: true }), cancelDelete: () => this.setState({ confirmDel: false }),
+doDelete: () => { const rest = s.list.filter((x) => x.id !== c.id); this.setState({ list: rest, sel: rest[0] ? rest[0].id : null, confirmDel: false, changed: {} }); flash('已刪除「' + c.title + '」'); },
+quickOpen: s.quickOpen, quickOpenStr: s.quickOpen ? 'true' : 'false',
+toggleQuick: () => this.setState({ quickOpen: !s.quickOpen, qStage: 'input' }), closeQuick: () => this.setState({ quickOpen: false, qStage: 'input' }),
+qText: s.qText, onQText: (e) => this.setState({ qText: e.target.value }),
+qInput: s.qStage === 'input', qParsing: s.qStage === 'parsing', qPreview: s.qStage === 'preview', qp: s.qParsed || {},
+qDisabled: !s.qText.trim(), qBg: s.qText.trim() ? '#18181B' : '#E4E4E7', qFg: s.qText.trim() ? '#FFFFFF' : '#52525B',
+parse: () => this._parse(), onQKey: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this._parse(); } if (e.key === 'Escape') this.setState({ quickOpen: false, qStage: 'input' }); },
+reDescribe: () => this.setState({ qStage: 'input' }),
+create: () => { const p = s.qParsed; const id = 'sn' + s.nid; this.setState({ nid: s.nid + 1, quickOpen: false, qStage: 'input', qText: '', filter: 'all', sel: id, changed: {}, editKey: null,
+  list: [{ id, title: p.title, rule: p.rule, next: p.next, last: '尚未執行', status: 'on', agent: p.agent, kind: '個人', chat: p.chat, topic: '（無）', prompt: p.prompt, model: '跟隨 Agent', project: '（無）' }].concat(s.list) });
+  flash('已建立「' + p.title + '」'); },
+toast: !!s.toast, toastText: s.toast || ''
+};
+}
+}
+</script>
+</body>
+</html>

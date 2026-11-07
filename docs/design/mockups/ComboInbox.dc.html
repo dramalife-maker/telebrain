@@ -1,0 +1,242 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>收件匣</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&amp;family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2449D8}a:hover{color:#1A36A6}
+button{font:inherit}
+button:focus-visible,a:focus-visible{outline:2px solid #2449D8;outline-offset:2px}
+.it:hover{background:#F4F4F5}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid #A1A1AA;border-top-color:#18181B;border-radius:50%}
+@media (prefers-reduced-motion: no-preference){.spin{animation:spin .8s linear infinite}}
+</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; box-sizing: border-box; background: #F7F7F5; color: #18181B; font-family: 'Inter', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif; display: flex; flex-direction: column; font-size: 14px; position: relative">
+
+<header style="min-height: 56px; display: flex; align-items: center; gap: 12px 24px; padding: 8px 28px; border-bottom: 1px solid #E4E4E7; background: #FFFFFF; flex-wrap: wrap">
+<b style="font-size: 15px; letter-spacing: -0.01em">telebrain</b>
+<nav aria-label="主要" style="display: flex; gap: 2px; flex-wrap: wrap">
+<a href="ComboOverview.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">總覽</a>
+<a href="ComboCalendar.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">行事曆</a>
+<a href="ComboInbox.dc.html" aria-current="page" style="padding: 7px 12px; border-radius: 6px; background: #18181B; color: #FFFFFF; text-decoration: none">收件匣<sc-if value="{{pendingCount}}" hint-placeholder-val="{{ true }}"> <b style="color: #A5B4FC">{{pendingCount}}</b></sc-if></a>
+<a href="ComboSchedules.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">排程</a>
+<a href="ComboData.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">情境</a>
+<a href="ComboSettings.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">設定</a>
+</nav>
+<div style="margin-left: auto; display: flex; gap: 10px; align-items: center; font-size: 13px; flex-wrap: wrap">
+<span style="display: flex; gap: 6px; align-items: center"><span style="width: 7px; height: 7px; border-radius: 50%; background: #15803D"></span>運行中</span>
+<a href="ComboSettings.dc.html" style="text-decoration: none; color: #713F12; background: #FEF3C7; padding: 5px 10px; border-radius: 6px">已儲存待套用</a>
+<a href="ComboSettings.dc.html" style="text-decoration: none; color: #18181B; padding: 5px 10px; border: 1px solid #E4E4E7; border-radius: 6px">大腦 claude-code · sonnet-4.5</a>
+</div>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
+<section aria-label="收件匣項目" style="flex: 1 1 320px; max-width: 400px; border-right: 1px solid #E4E4E7; background: #FFFFFF; display: flex; flex-direction: column">
+<div style="padding: 18px 20px 12px; border-bottom: 1px solid #E4E4E7; display: flex; flex-direction: column; gap: 4px">
+<h1 style="margin: 0; font-size: 18px; font-weight: 600">收件匣</h1>
+<span style="font-size: 12px; color: #52525B">昨晚 21:00 的摘要 · 讀取 12 個私訊、4 個群組</span>
+</div>
+<div style="flex: 1; overflow-y: auto; padding-bottom: 12px">
+<sc-for list="{{sections}}" as="sec" hint-placeholder-count="3">
+<sc-if value="{{sec.collapsible}}" hint-placeholder-val="{{ false }}">
+<button onClick="{{sec.toggle}}" aria-expanded="{{sec.openStr}}" style="width: 100%; display: flex; justify-content: space-between; padding: 14px 20px 6px; border: none; background: none; font-size: 12px; font-weight: 600; color: #52525B; cursor: pointer">{{sec.title}} {{sec.arrow}}<span style="font-weight: 400">{{sec.count}} · 不計入待處理</span></button>
+</sc-if>
+<sc-if value="{{sec.plain}}" hint-placeholder-val="{{ true }}"><div style="padding: 14px 20px 6px; font-size: 12px; font-weight: 600; color: #52525B; display: flex; justify-content: space-between">{{sec.title}}<span style="font-weight: 400">{{sec.count}}</span></div></sc-if>
+<sc-if value="{{sec.open}}" hint-placeholder-val="{{ true }}">
+<sc-for list="{{sec.items}}" as="it" hint-placeholder-count="2">
+<button class="it" onClick="{{it.pick}}" aria-current="{{it.cur}}" style="width: 100%; text-align: left; padding: 10px 20px 10px 17px; border: none; border-left: 3px solid {{it.bar}}; background: {{it.bg}}; display: flex; flex-direction: column; gap: 3px; cursor: pointer; color: #18181B">
+<span style="display: flex; gap: 8px; align-items: center; width: 100%"><span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500">{{it.title}}</span><sc-if value="{{it.busy}}" hint-placeholder-val="{{ false }}"><span class="spin" aria-hidden="true"></span></sc-if></span>
+<span style="font-size: 12px; color: #52525B; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{it.source}}</span>
+</button>
+</sc-for>
+<sc-if value="{{sec.empty}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 4px 20px 8px; font-size: 13px; color: #52525B">{{sec.emptyText}}</p></sc-if>
+</sc-if>
+</sc-for>
+</div>
+</section>
+
+<section aria-label="項目詳情" style="flex: 999 1 560px; min-width: 0; padding: 24px 32px 56px; display: flex; flex-direction: column; gap: 16px">
+<sc-if value="{{none}}" hint-placeholder-val="{{ false }}">
+<div style="max-width: 560px; padding: 40px 0; display: flex; flex-direction: column; gap: 8px"><h2 style="margin: 0; font-size: 20px; font-weight: 600">都處理完了</h2><p style="margin: 0; color: #3F3F46; line-height: 1.7">下一次摘要在今天 21:00。有新的候選或建議會出現在這裡，也會在 Telegram 通知你。</p></div>
+</sc-if>
+
+<sc-if value="{{isCand}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 6px"><span style="font-size: 12px; color: #52525B">{{cur.kindLabel}}</span><h2 style="margin: 0; font-size: 22px; font-weight: 600; max-width: 760px">{{cur.title}}</h2></div>
+<div style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px; padding: 16px 18px; max-width: 760px; display: flex; flex-direction: column; gap: 8px">
+<span style="font-size: 12px; color: #52525B">{{cur.source}}</span>
+<p style="margin: 0; line-height: 1.8">{{cur.body}}</p>
+</div>
+<div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap">
+<button onClick="{{addTodo}}" disabled="{{cur.busy}}" style="padding: 9px 16px; border: none; background: #18181B; color: #FFFFFF; border-radius: 6px; cursor: pointer; display: flex; gap: 8px; align-items: center; opacity: {{busyOp}}"><sc-if value="{{cur.busy}}" hint-placeholder-val="{{ false }}"><span class="spin" style="border-color: #71717A; border-top-color: #FFFFFF" aria-hidden="true"></span></sc-if>{{addText}}</button>
+<button onClick="{{skip}}" disabled="{{cur.busy}}" style="padding: 9px 16px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">略過</button>
+<sc-if value="{{cur.busy}}" hint-placeholder-val="{{ false }}"><span role="status" style="font-size: 13px; color: #52525B">正在交給大腦整理成待辦，可能要十幾秒；可以先處理其他項目。</span></sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{isAdvice}}" hint-placeholder-val="{{ false }}">
+<div style="display: flex; flex-wrap: wrap; gap: 28px; align-items: flex-start">
+<div style="flex: 1 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 16px">
+<div style="display: flex; flex-direction: column; gap: 6px; max-width: 760px">
+<span style="font-size: 12px; color: #52525B; display: flex; gap: 8px; flex-wrap: wrap"><span style="font-family: 'Inter', sans-serif; font-weight: 600; color: #713F12; background: #FEF3C7; padding: 0 6px; border-radius: 4px">建議 #{{adv.no}}</span><span>來源：{{cur.source}}</span></span>
+<h2 style="margin: 0; font-size: 22px; font-weight: 600">{{cur.title}}</h2>
+</div>
+<section aria-label="摘要" style="max-width: 760px; display: flex; flex-direction: column; gap: 6px"><h3 style="margin: 0; font-size: 12px; font-weight: 600; color: #52525B">摘要</h3><p style="margin: 0; line-height: 1.8">{{adv.summary}}</p></section>
+<sc-if value="{{adv.hasFacts}}" hint-placeholder-val="{{ false }}"><section aria-label="事實" style="max-width: 760px; display: flex; flex-direction: column; gap: 6px"><h3 style="margin: 0; font-size: 12px; font-weight: 600; color: #52525B">事實</h3><p style="margin: 0; line-height: 1.8">{{adv.facts}}</p></section></sc-if>
+<section aria-label="下一步建議" style="max-width: 760px; display: flex; flex-direction: column; gap: 6px; padding: 12px 14px; border-left: 3px solid #2449D8; background: #F8FAFF; border-radius: 0 8px 8px 0"><h3 style="margin: 0; font-size: 12px; font-weight: 600; color: #1E3A8A">下一步建議</h3><p style="margin: 0; line-height: 1.8">{{adv.next}}</p></section>
+<section aria-label="待釐清問題" style="max-width: 760px; display: flex; flex-direction: column; gap: 6px"><h3 style="margin: 0; font-size: 12px; font-weight: 600; color: #52525B">待釐清問題 · {{adv.qCount}}</h3>
+<ol style="margin: 0; padding-left: 22px; display: flex; flex-direction: column; gap: 4px; line-height: 1.7"><sc-for list="{{adv.questions}}" as="q" hint-placeholder-count="3"><li style="color: {{q.color}}">{{q.t}}<sc-if value="{{q.done}}" hint-placeholder-val="{{ false }}"><span style="margin-left: 8px; font-size: 12px; color: #166534; background: #DCFCE7; padding: 0 6px; border-radius: 4px">✓ 已回答</span></sc-if></li></sc-for></ol></section>
+<div style="max-width: 760px; background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap"><span style="font-size: 12px; font-weight: 600; color: #52525B">回覆草稿<sc-if value="{{adv.hasBlanks}}" hint-placeholder-val="{{ false }}"><span style="font-weight: 400"> · 有 {{adv.blanks}} 處要你自己填</span></sc-if></span><button onClick="{{copy}}" style="font-size: 13px; padding: 4px 10px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">{{copyText}}</button></div>
+<p style="margin: 0; line-height: 2"><sc-for list="{{adv.draft}}" as="seg" hint-placeholder-count="3"><span style="background: {{seg.bg}}; color: {{seg.fg}}; padding: {{seg.pad}}; border-radius: 4px; border-bottom: {{seg.line}}">{{seg.t}}</span></sc-for></p>
+</div>
+<sc-if value="{{adv.hasProposal}}" hint-placeholder-val="{{ false }}">
+<div style="max-width: 760px; border: 1px solid #86EFAC; background: #F0FDF4; border-radius: 10px; padding: 14px 16px; display: flex; flex-direction: column; gap: 10px">
+<span style="font-size: 12px; font-weight: 600; color: #166534">大腦提議的新草稿 · 綠色是改動處</span>
+<p style="margin: 0; line-height: 2"><sc-for list="{{adv.proposal}}" as="seg" hint-placeholder-count="3"><span style="background: {{seg.bg}}; color: {{seg.fg}}; padding: {{seg.pad}}; border-radius: 4px; border-bottom: {{seg.line}}">{{seg.t}}</span></sc-for></p>
+<div style="display: flex; gap: 8px; flex-wrap: wrap"><button onClick="{{adopt}}" style="font-size: 13px; padding: 7px 14px; border: none; background: #18181B; color: #FFFFFF; border-radius: 6px; cursor: pointer">採用新草稿</button><button onClick="{{keepOld}}" style="font-size: 13px; padding: 7px 14px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">保留原本</button></div>
+</div>
+</sc-if>
+
+<div><button onClick="{{skip}}" style="padding: 9px 16px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">略過</button></div>
+</div>
+
+<section aria-label="和大腦討論" style="flex: 1 1 340px; max-width: 460px; height: 700px; display: flex; flex-direction: column; background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 12px; overflow: hidden">
+<div style="padding: 14px 16px; border-bottom: 1px solid #E4E4E7; display: flex; flex-direction: column; gap: 2px">
+<h3 style="margin: 0; font-size: 14px; font-weight: 600; display: flex; justify-content: space-between; gap: 8px">和大腦討論 #{{adv.no}}<span style="font-weight: 400; color: #52525B">{{adv.threadCount}} 則</span></h3>
+<span style="font-size: 12px; color: #52525B">與 Telegram 的「建議 #{{adv.no}}」同一串，兩邊同步</span>
+</div>
+<div style="flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column-reverse; background: #FAFAFA">
+<div style="padding: 16px; display: flex; flex-direction: column; gap: 14px">
+<sc-if value="{{adv.noThread}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; font-size: 13px; color: #3F3F46; line-height: 1.7">還沒有討論。回答左邊的問題或要求改草稿，大腦會提議新版草稿；在 Telegram 回覆那則訊息也會出現在這裡。</p></sc-if>
+<sc-for list="{{adv.thread}}" as="m" hint-placeholder-count="4">
+<sc-if value="{{m.sep}}" hint-placeholder-val="{{ false }}"><div style="display: flex; align-items: center; gap: 10px; font-size: 12px; color: #52525B"><span style="flex: 1; height: 1px; background: #E4E4E7"></span>{{m.sep}}<span style="flex: 1; height: 1px; background: #E4E4E7"></span></div></sc-if>
+<div style="display: flex; flex-direction: column; align-items: {{m.align}}; gap: 3px">
+<span style="font-size: 12px; color: #52525B">{{m.who}} · {{m.via}} · {{m.time}}</span>
+<p style="margin: 0; max-width: 88%; padding: 9px 12px; border-radius: 10px; background: {{m.bg}}; color: {{m.fg}}; border: 1px solid {{m.bd}}; line-height: 1.7; white-space: pre-wrap">{{m.text}}</p>
+</div>
+</sc-for>
+<sc-if value="{{thinking}}" hint-placeholder-val="{{ false }}"><div role="status" style="display: flex; gap: 8px; align-items: center; font-size: 13px; color: #52525B"><span class="spin" aria-hidden="true"></span>大腦思考中，可以先去處理其他項目</div></sc-if>
+</div>
+</div>
+<div style="padding: 12px; border-top: 1px solid #E4E4E7; display: flex; gap: 8px; align-items: flex-end">
+<label for="msg" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">回覆建議 #{{adv.no}}</label>
+<textarea id="msg" rows="2" value="{{msg}}" onChange="{{onMsg}}" onKeyDown="{{onMsgKey}}" placeholder="回答問題或要求改草稿…（Enter 送出，Shift+Enter 換行）" style="flex: 1; font: inherit; font-size: 14px; padding: 10px 12px; border: 1px solid #D4D4D8; border-radius: 8px; resize: vertical; background: #FFFFFF"></textarea>
+<button onClick="{{send}}" disabled="{{sendDisabled}}" style="padding: 10px 16px; border: none; border-radius: 8px; background: {{sendBg}}; color: {{sendFg}}; cursor: pointer">送出</button>
+</div>
+</section>
+</div>
+</sc-if>
+</section>
+</div>
+
+<sc-if value="{{toast}}" hint-placeholder-val="{{ false }}">
+<div role="status" style="position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); background: #18181B; color: #FFFFFF; padding: 10px 10px 10px 16px; border-radius: 8px; display: flex; gap: 16px; align-items: center; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,0.18)">{{toastText}}<sc-if value="{{toastUndo}}" hint-placeholder-val="{{ true }}"><button onClick="{{undo}}" style="border: none; background: #3F3F46; color: #FFFFFF; padding: 5px 12px; border-radius: 5px; cursor: pointer">復原</button></sc-if></div>
+</sc-if>
+
+<footer aria-label="運行資訊" style="position: absolute; right: 16px; bottom: 12px; font-size: 12px; color: #52525B; background: rgba(247,247,245,0.92); padding: 4px 10px; border: 1px solid #E4E4E7; border-radius: 999px; display: flex; gap: 8px"><span>v0.9.3</span><span aria-hidden="true">·</span><span>已運行 3 天 4 小時</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+this.state = { sel: 'b1', handled: {}, busy: {}, expOpen: false, toast: null, copied: false,
+msg: '', thinking: null, proposal: {}, adopted: {}, answered: { b1: [1] },
+threads: { b1: [
+{ sep: '昨天', me: true, via: 'Telegram', time: '22:10', text: '這則先不要回，我想先搞清楚對方到底在意什麼' },
+{ me: false, via: 'Telegram', time: '22:10', text: '從對話看，對方在意的是「什麼時候能用」而不是功能細節。他上週也問過一次，當時你回「下週」。\n建議這次給日期範圍，就算會變動也比沒有好。' },
+{ me: true, via: 'Telegram', time: '22:14', text: '那範圍要括多寬比較安全？' },
+{ me: false, via: 'Telegram', time: '22:14', text: '你的行事曆下週二、三都有評審，實際可用時間不多。保守一點可以說「11 月底前」，確定後再提早通知。' },
+{ sep: '今天', me: true, via: 'Telegram', time: '09:58', text: '舊版這週五可以先給，上線日期我還在跟組長確認' },
+{ me: false, via: 'Telegram', time: '09:58', text: '好，第 2 題先記下「舊版 11/13 交付」。上線日期確認後告訴我，我再一起改草稿。' }
+] },
+items: [
+{ id: 'a1', kind: 'cand', title: '週六前把投影機還給社團', source: '私訊 · 大學室友 · 昨天 18:42', body: '「投影機你那邊用完了嗎？社團週日要辦活動，週六前可以拿回來就好，放管理室也行。」' },
+{ id: 'a2', kind: 'cand', title: '11/15 前登記社區停車位抽籤', source: '群組 · 社區管委會公告與住戶討論區（請勿張貼廣告） · 昨天 20:05', body: '「本年度停車位抽籤開放登記至 11/15（日）止，請攜帶行照影本至管理室，逾期視同放棄。」' },
+{ id: 'a3', kind: 'cand', title: '寄送評審筆記給前端組長', source: '私訊 · 前端組長 · 昨天 17:30', body: '「週四評審的筆記方便的話再寄給我，我想先看一下第三點的替代方案。」' },
+{ id: 'b1', kind: 'advice', no: 20, title: '給小工具上線一個明確時程', source: '私訊 · 外包窗口 小周 · 昨天 19:12',
+  summary: '對方問報價小工具什麼時候可以用，你只回了「快好了」，沒有給日期。對方接著說只想知道時程，不需要其他說明，看起來對目前的回覆不太滿意。',
+  next: '整理出小工具可以上線的日期（估計範圍也可以），並確認舊版能不能先交付，用一個具體的時程回覆。',
+  questions: ['小工具預計哪一天可以用？', '舊版能不能先給對方？預計何時交付？', '上線後由誰負責維運？'],
+  draft: '小工具預計在 [填入日期或範圍] 上線；舊版我可以在 [填入日期] 前先給你，之後再逐步改善，謝謝你耐心等候！' },
+{ id: 'b2', kind: 'advice', no: 19, title: '回覆鄰居下週三吃飯的邀約', source: '私訊 · 鄰居 王小姐 · 昨天 18:03',
+  summary: '對方問下週三晚上能不能一起吃飯，順便討論社區停車位抽籤。',
+  facts: '你的行事曆下週三 11/11 晚上沒有安排；抽籤截止日是 11/15。',
+  next: '先回覆可以，提議 19:00，再確認抽籤需要的資料。',
+  questions: ['要約幾點？', '抽籤要不要一起登記？'],
+  draft: '可以呀，下週三 19:00 可以嗎？停車位抽籤我也想登記，需要準備什麼資料再跟我說。' },
+{ id: 'e1', kind: 'cand', exp: true, title: '確認讀書會下次的導讀人', source: '群組 · 讀書會 · 10/29' },
+{ id: 'e2', kind: 'cand', exp: true, title: '把網路費改成自動扣繳', source: '私訊 · 媽媽 · 10/28' }
+] };
+}
+_send(cur) {
+const s = this.state; const id = cur.id; const text = s.msg.trim();
+if (!text || s.thinking === id) return;
+this.setState({ msg: '', thinking: id, threads: { ...s.threads, [id]: (s.threads[id] || []).concat([{ me: true, via: '控制台', time: '剛剛', text }]) } });
+clearTimeout(this._r);
+this._r = setTimeout(() => {
+  const st = this.state;
+  const b1 = id === 'b1';
+  const reply = b1 ? '收到，上線日期定在 11/20。我把草稿兩個空格都填好了，第 1 題標成已回答。\n第 3 題「由誰維運」還沒有答案，要我在草稿加一句「上線初期由我負責」嗎？' : '好，我照你的意思改了草稿，請看上面的新版本。';
+  const nd = b1 ? '小工具預計在 {+11/20（週五）+} 上線；舊版我可以在 {+11/13（週五）+} 前先給你，之後再逐步改善，謝謝你耐心等候！' : '{+好呀+}，下週三 19:00 可以嗎？停車位抽籤我也想登記，需要準備什麼資料再跟我說。';
+  this.setState({ thinking: null, threads: { ...st.threads, [id]: st.threads[id].concat([{ me: false, via: '控制台', time: '剛剛', text: reply }]) }, proposal: { ...st.proposal, [id]: nd }, answered: b1 ? { ...st.answered, b1: [0, 1] } : st.answered });
+}, 1800);
+}
+renderVals() {
+const s = this.state;
+const live = s.items.filter((x) => !s.handled[x.id]);
+const mkItem = (x) => ({ title: x.kind === 'advice' ? '#' + x.no + ' ' + x.title : x.title, source: x.source, busy: !!s.busy[x.id], cur: s.sel === x.id ? 'true' : 'false',
+  bar: s.sel === x.id ? '#2449D8' : 'transparent', bg: s.sel === x.id ? '#EEF2FF' : 'transparent', pick: () => this.setState({ sel: x.id, copied: false }) });
+const cand = live.filter((x) => x.kind === 'cand' && !x.exp), adv = live.filter((x) => x.kind === 'advice'), exp = live.filter((x) => x.exp);
+const sections = [
+{ title: '待確認', count: cand.length, items: cand.map(mkItem), plain: true, collapsible: false, open: true, empty: cand.length === 0, emptyText: '沒有待確認的候選。' },
+{ title: '建議', count: adv.length, items: adv.map(mkItem), plain: true, collapsible: false, open: true, empty: adv.length === 0, emptyText: '目前沒有建議。' },
+{ title: '已過期（未處理滿 7 天）', count: exp.length, items: exp.map(mkItem), plain: false, collapsible: true, open: s.expOpen, openStr: s.expOpen ? 'true' : 'false', arrow: s.expOpen ? '▾' : '▸', empty: exp.length === 0, emptyText: '沒有過期項目。', toggle: () => this.setState({ expOpen: !s.expOpen }) }
+];
+let cur = live.find((x) => x.id === s.sel);
+if (!cur) cur = cand[0] || adv[0] || null;
+const nextAfter = (id) => { const rest = live.filter((x) => x.id !== id && !x.exp); return rest[0] ? rest[0].id : null; };
+const handle = (id, text, undo) => { this.setState({ handled: { ...this.state.handled, [id]: true }, sel: nextAfter(id), toast: { id, text, undo } }); clearTimeout(this._t); this._t = setTimeout(() => this.setState({ toast: null }), 6000); };
+return {
+sections, pendingCount: cand.length + adv.length,
+none: !cur, isCand: !!cur && cur.kind === 'cand', isAdvice: !!cur && cur.kind === 'advice',
+cur: cur ? { title: cur.title, source: cur.source, body: cur.body || '（原文已超過保留期，只留下摘要）', busy: !!s.busy[cur.id], kindLabel: cur.exp ? '已過期的候選 · 仍可處理' : '待確認的候選' } : {},
+adv: cur && cur.kind === 'advice' ? (() => {
+  const parse = (str) => str.split(/(\[[^\]]+\]|\{\+[^}]*\+\})/).filter(Boolean).map((t) => { const b = t[0] === '['; const a = t.slice(0, 2) === '{+'; return { t: b ? t.slice(1, -1) : (a ? t.slice(2, -2) : t), blank: b, bg: b ? '#FEF3C7' : (a ? '#DCFCE7' : 'transparent'), fg: b ? '#713F12' : (a ? '#166534' : '#18181B'), pad: b || a ? '1px 6px' : '0', line: b ? '1px dashed #B45309' : 'none' }; });
+  const segs = parse(s.adopted[cur.id] || cur.draft);
+  const blanks = segs.filter((x) => x.blank).length;
+  const ans = s.answered[cur.id] || [];
+  const thread = (s.threads[cur.id] || []).map((m) => ({ ...m, sep: m.sep || '', who: m.me ? '你' : '大腦', align: m.me ? 'flex-end' : 'flex-start', bg: m.me ? '#18181B' : '#FFFFFF', fg: m.me ? '#FFFFFF' : '#18181B', bd: m.me ? '#18181B' : '#E4E4E7' }));
+  const prop = s.proposal[cur.id];
+  return { no: cur.no, summary: cur.summary, facts: cur.facts || '', hasFacts: !!cur.facts, next: cur.next,
+    questions: cur.questions.map((q, i) => ({ t: q, done: ans.indexOf(i) >= 0, color: ans.indexOf(i) >= 0 ? '#52525B' : '#18181B' })), qCount: cur.questions.length,
+    draft: segs, blanks, hasBlanks: blanks > 0, thread, threadCount: thread.length, noThread: thread.length === 0, hasProposal: !!prop, proposal: prop ? parse(prop) : [] };
+})() : {},
+msg: s.msg, onMsg: (e) => this.setState({ msg: e.target.value }),
+thinking: !!cur && s.thinking === cur.id,
+sendDisabled: !s.msg.trim() || (!!cur && s.thinking === cur.id), sendBg: s.msg.trim() ? '#18181B' : '#E4E4E7', sendFg: s.msg.trim() ? '#FFFFFF' : '#52525B',
+onMsgKey: (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); this._send(cur); } },
+send: () => this._send(cur),
+adopt: () => { const p = s.proposal[cur.id].replace(/\{\+|\+\}/g, ''); const pr = { ...s.proposal }; delete pr[cur.id]; this.setState({ adopted: { ...s.adopted, [cur.id]: p }, proposal: pr }); },
+keepOld: () => { const pr = { ...s.proposal }; delete pr[cur.id]; this.setState({ proposal: pr }); },
+busyOp: cur && s.busy[cur.id] ? 0.7 : 1, addText: cur && s.busy[cur.id] ? '加入中…' : '加入待辦',
+addTodo: () => { const id = cur.id; this.setState({ busy: { ...s.busy, [id]: true } }); setTimeout(() => { this.setState({ busy: { ...this.state.busy, [id]: false } }); handle(id, '已加入本機待辦「' + cur.title + '」', false); }, 2200); },
+skip: () => handle(cur.id, '已略過「' + cur.title + '」', true),
+copy: () => this.setState({ copied: true }), copyText: s.copied ? '已複製' : '複製草稿',
+toast: !!s.toast, toastText: s.toast ? s.toast.text : '', toastUndo: s.toast ? s.toast.undo : false,
+undo: () => { const id = s.toast.id; const h = { ...s.handled }; delete h[id]; this.setState({ handled: h, sel: id, toast: null }); }
+};
+}
+}
+</script>
+</body>
+</html>
