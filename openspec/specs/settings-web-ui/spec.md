@@ -303,7 +303,7 @@ code:
 ---
 ### Requirement: Settings page left navigation
 
-When the Settings tool is active, the UI SHALL present exactly seven inner navigation sections in this order: Chat, Inbox Rules, Brain, Agent, Models, System, and Logs. The Chat section SHALL contain Telegram bot token, admin id, home group id, optional home thread id, and the allowlist editor. The Inbox Rules section SHALL contain the existing inbox settings. The Brain section SHALL contain brain agent, model, effort, and session reset hours. The Agent section SHALL contain the agent catalog editor and SHALL NOT contain the model catalog. The Models section SHALL contain the model catalog. The System section SHALL contain MCP host, MCP port, MCP token, database path, scheduler fields, and permissions. The Logs section SHALL show the daily log tail, refreshed every 3000 milliseconds only while that section is visible. Opening the Settings tool without a section SHALL show the Chat section. Save and Apply SHALL remain global to the configuration, SHALL be placed in the top bar page-action area, and SHALL be shown only while the Settings tool is active.
+When the Settings tool is active, the UI SHALL present exactly seven inner navigation sections in the list column of the list-detail layout in this order: Chat, Inbox Rules, Brain, Agent, Models, System, and Logs. The Chat section SHALL contain Telegram bot token, admin id, home group id, optional home thread id, and the allowlist editor. The Inbox Rules section SHALL contain the existing inbox settings. The Brain section SHALL contain brain agent, model, effort, and session reset hours. The Agent section SHALL contain the agent catalog editor and SHALL NOT contain the model catalog. The Models section SHALL contain the model catalog. The System section SHALL contain MCP host, MCP port, MCP token, database path, scheduler fields, and permissions. The Logs section SHALL show the daily log tail, refreshed every 3000 milliseconds only while that section is visible. Opening the Settings tool without a section SHALL show the Chat section. Save and Apply SHALL remain global to the configuration, SHALL be placed in the page action row directly below the top bar, SHALL NOT scroll with section content, and SHALL be shown only while the Settings tool is active.
 
 #### Scenario: First load shows Chat section
 
@@ -329,15 +329,38 @@ When the Settings tool is active, the UI SHALL present exactly seven inner navig
 - **WHEN** the operator selects the Chat section
 - **THEN** the page stops requesting `GET /api/logs`
 
+#### Scenario: Save and Apply stay visible while scrolling
+
+- **GIVEN** the System section is taller than the viewport
+- **WHEN** the operator scrolls to the end of the section
+- **THEN** Save and Apply remain visible
+
 
 <!-- @trace
-source: control-console-shell
-updated: 2026-11-06
+source: console-shell
+updated: 2026-11-07
 code:
-  - src/settings/tests.rs
+  - docs/design/mockups/ComboSettings.dc.html
+  - docs/design/mockups/MobileSetup.dc.html
   - src/settings/handlers.rs
-  - src/settings/page.html
+  - docs/design/mockups/ComboSetup.dc.html
+  - src/settings/tests.rs
+  - docs/design/mockups/ComboData.dc.html
   - scripts/test-control-panel.cjs
+  - docs/design/mockups/MobileOverview.dc.html
+  - docs/design/mockups/ComboInbox.dc.html
+  - docs/design/implementation-gap.md
+  - src/main.rs
+  - src/settings/page.html
+  - docs/design/mockups/MobileInbox.dc.html
+  - PRODUCT.md
+  - docs/design/mockups/README.md
+  - docs/design/console.md
+  - docs/design/mockups/ComboOverview.dc.html
+  - docs/design/mockups/MobileSettings.dc.html
+  - docs/design/mockups/ComboSchedules.dc.html
+  - src/settings/state.rs
+  - docs/design/mockups/ComboCalendar.dc.html
 -->
 
 ---

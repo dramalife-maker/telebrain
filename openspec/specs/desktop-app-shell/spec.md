@@ -55,7 +55,9 @@ code:
 ---
 ### Requirement: Coarse runtime status
 
-The system SHALL expose `GET /api/status` on the same loopback listener as the settings API, guarded by the same same-origin check. The response SHALL be `ok` true, `mode` of `setup` or `running`, `reason` null when running or a non-empty setup-mode reason when in setup mode, `version` equal to the binary's Cargo package version, and `uptime_seconds` equal to the elapsed whole seconds since the settings state's start instant for this process listener. The Overview tool SHALL display the mode, the version, a human-readable form of the uptime, and the setup reason when present. The Overview tool SHALL NOT present separate Telegram, brain, or scheduler liveness indicators. The Overview tool SHALL NOT display the config file path.
+The system SHALL expose `GET /api/status` on the same loopback listener as the settings API, guarded by the same same-origin check. The response SHALL be `ok` true, `mode` of `setup` or `running`, `reason` null when running or a non-empty setup-mode reason when in setup mode, `version` equal to the binary's Cargo package version, `uptime_seconds` equal to the elapsed whole seconds since the settings state's start instant for this process listener, and `settings_pending_apply` as a boolean. The Overview tool SHALL display the mode, the version, a human-readable form of the uptime, and the setup reason when present. The Overview tool SHALL NOT present separate Telegram, brain, or scheduler liveness indicators. The Overview tool SHALL NOT display the config file path.
+
+`settings_pending_apply` SHALL become true when `PUT /settings/api/config` succeeds and SHALL become false when the full runtime becomes ready. It SHALL be false when the process starts. A rejected or failed save SHALL NOT change it. A failed apply SHALL NOT change it, including when the process stays in or enters setup mode. Settings writes through any other path SHALL NOT change it.
 
 #### Scenario: Status is setup during setup mode
 
@@ -82,21 +84,62 @@ The system SHALL expose `GET /api/status` on the same loopback listener as the s
 - **AND** the page shows a human-readable uptime derived from `uptime_seconds`
 - **AND** when `mode` is `setup` and `reason` is non-empty, the page shows that reason under a cause label
 
+#### Scenario: Saving marks settings as pending apply
+
+- **GIVEN** `settings_pending_apply` is false
+- **WHEN** `PUT /settings/api/config` succeeds
+- **THEN** `GET /api/status` returns `settings_pending_apply` of true
+
+#### Scenario: Rejected save leaves the flag unchanged
+
+- **GIVEN** `settings_pending_apply` is false
+- **WHEN** `PUT /settings/api/config` returns a validation error
+- **THEN** `GET /api/status` returns `settings_pending_apply` of false
+
+#### Scenario: Successful apply clears the flag
+
+- **GIVEN** `settings_pending_apply` is true
+- **WHEN** apply succeeds and the rebuilt full runtime becomes ready
+- **THEN** `GET /api/status` returns `settings_pending_apply` of false
+
+#### Scenario: Failed rebuild keeps the flag
+
+- **GIVEN** `settings_pending_apply` is true
+- **WHEN** apply fails and the process enters setup mode
+- **THEN** `GET /api/status` in setup mode returns `settings_pending_apply` of true
+
 ##### Example: running snapshot
 
 - **GIVEN** MCP is serving and Telegram polling has started and the package version is `0.2.0`
 - **WHEN** `GET /api/status`
-- **THEN** body includes `"ok": true`, `"mode": "running"`, `"reason": null`, `"version": "0.2.0"`, and a numeric `uptime_seconds`
+- **THEN** body includes `"ok": true`, `"mode": "running"`, `"reason": null`, `"version": "0.2.0"`, a numeric `uptime_seconds`, and a boolean `settings_pending_apply`
 
 
 <!-- @trace
-source: control-console-shell
-updated: 2026-11-06
+source: console-shell
+updated: 2026-11-07
 code:
-  - src/settings/tests.rs
+  - docs/design/mockups/ComboSettings.dc.html
+  - docs/design/mockups/MobileSetup.dc.html
   - src/settings/handlers.rs
-  - src/settings/page.html
+  - docs/design/mockups/ComboSetup.dc.html
+  - src/settings/tests.rs
+  - docs/design/mockups/ComboData.dc.html
   - scripts/test-control-panel.cjs
+  - docs/design/mockups/MobileOverview.dc.html
+  - docs/design/mockups/ComboInbox.dc.html
+  - docs/design/implementation-gap.md
+  - src/main.rs
+  - src/settings/page.html
+  - docs/design/mockups/MobileInbox.dc.html
+  - PRODUCT.md
+  - docs/design/mockups/README.md
+  - docs/design/console.md
+  - docs/design/mockups/ComboOverview.dc.html
+  - docs/design/mockups/MobileSettings.dc.html
+  - docs/design/mockups/ComboSchedules.dc.html
+  - src/settings/state.rs
+  - docs/design/mockups/ComboCalendar.dc.html
 -->
 
 ---
