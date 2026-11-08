@@ -123,7 +123,7 @@ code:
 ---
 ### Requirement: Calendar API
 
-The system SHALL expose `GET /api/calendar` with inclusive `from` and `to` dates of at most 42 days under the same same-origin check. The response SHALL contain `today`, `skipped_schedules`, and `items`. Items SHALL include todos with status `open`, `doing` or `done` whose parsed date is in range, each carrying its `status`, and SHALL NOT include cancelled todos. Items SHALL also include active schedules with one item per local date on which they fire at or after the current instant, carrying the local time of the first firing that date. Dates before today SHALL NOT contain schedule items. A schedule whose next firing cannot be computed SHALL be omitted, logged at warning level, and counted in `skipped_schedules`. Invalid dates, `from` later than `to`, or a range above 42 days SHALL return HTTP 400. When the store is unavailable the response SHALL be HTTP 503.
+The system SHALL expose `GET /api/calendar` with inclusive `from` and `to` dates of at most 42 days under the same same-origin check. The response SHALL contain `today`, `skipped_schedules`, and `items`. Items SHALL include todos with status `open`, `doing` or `done` whose parsed date is in range, each carrying its `status`, and SHALL NOT include cancelled todos. Items SHALL also include active schedules that are not paused, with one item per local date on which they fire at or after the current instant, carrying the local time of the first firing that date. Dates before today SHALL NOT contain schedule items. A schedule whose next firing cannot be computed SHALL be omitted, logged at warning level, and counted in `skipped_schedules`. Invalid dates, `from` later than `to`, or a range above 42 days SHALL return HTTP 400. When the store is unavailable the response SHALL be HTTP 503.
 
 #### Scenario: Recurring schedule expands to firing dates
 
@@ -157,30 +157,11 @@ The system SHALL expose `GET /api/calendar` with inclusive `from` and `to` dates
 - **THEN** items contain the first three with their `status`
 - **AND** items do not contain the cancelled todo
 
+#### Scenario: Paused schedule is not listed
 
-<!-- @trace
-source: console-overview-calendar
-updated: 2026-11-07
-code:
-  - src/db/schema.sql
-  - src/db/userdata.rs
-  - src/static/index.html
-  - src/static/js/shell/status.js
-  - src/static/js/planning/overview.js
-  - src/db/store.rs
-  - src/static/css/pages.css
-  - src/static/js/shell/nav.js
-  - src/mcp/tools.rs
-  - src/settings/handlers.rs
-  - src/static/css/tokens.css
-  - src/settings/tests.rs
-  - docs/design/implementation-gap.md
-  - scripts/test-control-panel.cjs
-  - src/static/js/planning/calendar.js
-  - src/static/js/planning/date.js
-  - docs/design/frontend.md
-  - src/static/js/planning/todos.js
--->
+- **GIVEN** a paused schedule that would fire tomorrow
+- **WHEN** the panel requests the calendar
+- **THEN** items do not contain that schedule
 
 ---
 ### Requirement: Active agent work API
