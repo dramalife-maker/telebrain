@@ -35,12 +35,12 @@ src/static/
     │   └── sessions.js # 對話紀錄列表渲染與更新
     ├── settings/       # 設定工具
     │   ├── state.js    # 設定工具狀態（dirty 檢查、快照比較、表單變更監聽與未儲存提示）
-    │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單列、進階設定切換
-    │   ├── agents.js   # Agent 列渲染、新增、模型選擇連動
-    │   ├── models.js   # 模型型錄卡片渲染、模型列表載入、模型啟用切換
-    │   ├── inbox.js    # 收件匣白名單列、最近對話挑選、收件匣狀態與 user-client 登入表單
+    │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單收合列與摘要、進階設定切換
+    │   ├── agents.js   # Agent 搜尋、可收合清單渲染、啟用切換、刪除確認框與「改為停用」、模型選擇連動
+    │   ├── models.js   # 模型型錄 profile 分頁渲染、搜尋與顯示全部過濾、模型啟用即時勾選與反饋
+    │   ├── inbox.js    # 收件匣規則、白名單獨立分組（私訊／群組分頁與最近對話挑選）、個人帳號先讀後改列與 user-client 登入表單
     │   ├── form.js     # 表單資料收集（collect）、填入（fillForm）、欄位驗證錯誤處理（showFieldErrors）
-    │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、套用確認框
+    │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、共用確認框（openConfirmDialog）
     │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、套用重啟（runSettingsAction）
     └── app.js          # 入口腳本，最後載入；啟動初始輪詢與頁面載入（load）
 ```

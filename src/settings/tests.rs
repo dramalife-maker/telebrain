@@ -543,16 +543,22 @@ fn page_html_含五分類且不含禁用文案() {
         "應有模型分類 panel"
     );
     let chat_pos = index.find("data-section=\"chat\"").unwrap();
+    let inbox_pos = index.find("data-section=\"inbox\"").unwrap();
+    let whitelist_pos = index.find("data-section=\"whitelist\"").unwrap();
     let brain_pos = index.find("data-section=\"brain\"").unwrap();
     let agents_pos = index.find("data-section=\"agents\"").unwrap();
     let models_pos = index.find("data-section=\"models\"").unwrap();
     let system_pos = index.find("data-section=\"system\"").unwrap();
+    let logs_pos = index.find("data-section=\"logs\"").unwrap();
     assert!(
-        chat_pos < brain_pos
+        chat_pos < inbox_pos
+            && inbox_pos < whitelist_pos
+            && whitelist_pos < brain_pos
             && brain_pos < agents_pos
             && agents_pos < models_pos
-            && models_pos < system_pos,
-        "內部分類順序應為聊天／大腦／Agent／模型／系統"
+            && models_pos < system_pos
+            && system_pos < logs_pos,
+        "內部分類順序應為聊天／收件匣規則／收件匣白名單／大腦／Agent／模型／系統／日誌"
     );
     assert_no_forbidden_copy_in_assets();
     for path in handlers::Assets::iter()

@@ -88,6 +88,8 @@ async function fixture(browser, options = {}) {
     if (url.pathname === '/api/schedules/1') body.schedule = schedule;
     if (url.pathname === '/api/schedule-templates') body.templates = [];
     if (url.pathname === '/api/models') body.models = options.models ? [{ id: 'fixture-model', label: '測試模型', source: 'fixture', enabled: true }] : [];
+    if (url.pathname === '/settings/api/user-client/status') body = { ok: true, connected: !!options.userClientConnected, user_client_configured: !!options.userClientConfigured || !!options.userClientConnected, receive_active: !!options.userClientConnected };
+    if (url.pathname === '/settings/api/inbox/recent-dialogs') body = { ok: true, connected: !!options.userClientConnected, dialogs: options.recentDialogs || [] };
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   });
   await page.goto('http://telebrain.test/settings');
@@ -201,6 +203,615 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('shared confirmation dialog supports custom title, escape restores focus, and alternative callback', async () => {
+      const { context, page } = await fixture(browser);
+      const btn = page.locator('#settings-search');
+      await btn.focus();
+      await page.evaluate(() => {
+        window.__altCalled = false;
+        window.__confirmCalled = false;
+        openConfirmDialog({
+          title: '刪除 agent「小幫手」？',
+          body: '儲存後才會真正刪除。',
+          confirmLabel: '刪除',
+          danger: true,
+          alternative: {
+            label: '改為停用',
+            onClick: () => { window.__altCalled = true; },
+          },
+          onConfirm: () => { window.__confirmCalled = true; },
+        });
+      });
+      const dialog = page.locator('#settings-apply-dialog');
+      assert(await dialog.isVisible(), 'dialog is visible');
+      assert.equal(await dialog.getAttribute('role'), 'alertdialog');
+      assert.equal(await page.locator('#settings-apply-title').textContent(), '刪除 agent「小幫手」？');
+      const altBtn = page.locator('#alternative-settings-apply');
+      assert(await altBtn.isVisible(), 'alternative button is visible');
+      assert.equal(await altBtn.textContent(), '改為停用');
+      const confirmBtn = page.locator('#confirm-settings-apply');
+      assert(await confirmBtn.evaluate(e => e.classList.contains('danger')), 'confirm button has danger class');
+
+      // Test Escape restores focus to triggering element
+      await page.keyboard.press('Escape');
+      assert(!await dialog.isVisible(), 'dialog closed after Escape');
+      assert(await btn.evaluate(e => e === document.activeElement), 'focus returned to triggering element');
+
+      // Reopen and test alternative click
+      await btn.focus();
+      await page.evaluate(() => {
+        openConfirmDialog({
+          title: '刪除 agent「小幫手」？',
+          body: '儲存後才會真正刪除。',
+          confirmLabel: '刪除',
+          danger: true,
+          alternative: {
+            label: '改為停用',
+            onClick: () => { window.__altCalled = true; },
+          },
+        });
+      });
+      await altBtn.click();
+      assert(!await dialog.isVisible(), 'dialog closed after alternative click');
+      assert.equal(await page.evaluate(() => window.__altCalled), true, 'alternative callback was called');
+      await context.close();
+    });
+
+    await check('allowed chat list shows collapsed summary, cancel deletion keeps chat, confirm deletion removes from payload', async () => {
+      const allowedConfig = {
+        ...config,
+        chat: {
+          ...config.chat,
+          allowed: {
+            '-456': { label: '工作群', user_ids: [123, 456], thread_ids: [null, 42] },
+          },
+        },
+      };
+      const { context, page, calls } = await fixture(browser, { config: allowedConfig });
+      await page.locator('[data-tool="settings"]').click();
+      const row = page.locator('#allowed-rows .item-row').first();
+      const summary = row.locator('.allowed-summary');
+      assert(await summary.isVisible(), 'collapsed summary is visible');
+      assert.match(await summary.textContent(), /工作群/);
+      assert.match(await summary.textContent(), /-456/);
+      assert.match(await summary.textContent(), /2 位使用者/);
+      assert.match(await summary.textContent(), /null, 42/);
+
+      // Cancel deletion
+      await row.locator('.remove-row').first().click();
+      const dialog = page.locator('#settings-apply-dialog');
+      assert(await dialog.isVisible(), 'confirm dialog is visible on delete');
+      assert.match(await page.locator('#settings-apply-title').textContent(), /工作群/);
+      await page.keyboard.press('Escape');
+      assert(!await dialog.isVisible(), 'dialog closed after cancel');
+      assert.equal(await page.locator('#allowed-rows .item-row').count(), 1, 'row remains after cancel');
+      assert.equal(await page.evaluate(() => settingsDirty()), false, 'no unsaved edits after cancelling delete');
+
+      // Confirm deletion
+      await row.locator('.remove-row').first().click();
+      await page.locator('#confirm-settings-apply').click();
+      assert.equal(await page.evaluate(() => settingsDirty()), true, 'dirty after confirm delete');
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
+      const lastSave = calls.find(c => c.path === '/settings/api/config');
+      assert.deepEqual(lastSave?.body?.chat?.allowed, {}, 'payload does not contain deleted chat');
+      await context.close();
+    });
+
+    await check('inbox whitelist section supports tabs with counts, add from recent marks new and saves, shows hint when disconnected', async () => {
+      const whitelistConfig = {
+        ...config,
+        inbox: {
+          ...config.inbox,
+          dm_whitelist: [{ chat_id: 111, label: '小美' }],
+          group_whitelist: [{ chat_id: 222, label: '工作組' }],
+        },
+      };
+      const recentDialogs = [
+        { chat_id: 333, title: '讀書會', is_group: true },
+        { chat_id: 444, title: '阿明', is_group: false },
+      ];
+      const { context, page, calls } = await fixture(browser, {
+        config: whitelistConfig,
+        userClientConnected: true,
+        recentDialogs,
+      });
+
+      // 1. Go to whitelist via section=whitelist
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="whitelist"]').click();
+      assert(await page.locator('[data-section-panel="whitelist"]').isVisible(), 'whitelist section is visible');
+
+      // 2. Tabs and counts
+      const dmTab = page.locator('#tab-wl-dm');
+      const grpTab = page.locator('#tab-wl-grp');
+      assert.match(await dmTab.textContent(), /私訊.*1/);
+      assert.match(await grpTab.textContent(), /群組.*1/);
+
+      // Edit existing whitelist item label
+      const xiaomeiRow = page.locator('#dm-whitelist-rows .item-row', { hasText: '小美' });
+      await xiaomeiRow.locator('.edit-row').click();
+      const labelInput = xiaomeiRow.locator('[data-f="label"]');
+      assert(await labelInput.isVisible(), 'label input visible in editor');
+      await labelInput.fill('小美（同事）');
+      await xiaomeiRow.locator('.edit-done').click();
+      assert.equal(await xiaomeiRow.locator('.whitelist-name').textContent(), '小美（同事）');
+
+      // 3. Switch to group tab
+      await grpTab.click();
+      assert.equal(await grpTab.getAttribute('aria-selected'), 'true');
+      assert(await page.locator('#group-whitelist-panel').isVisible());
+      assert(!await page.locator('#dm-whitelist-panel').isVisible());
+
+      // 4. Recent dialogs shows only groups not yet whitelisted (讀書會)
+      const recentBox = page.locator('#inbox-recent-dialogs');
+      await recentBox.locator('button', { hasText: '讀書會' }).waitFor();
+      assert.match(await recentBox.textContent(), /讀書會/);
+      assert(!await recentBox.locator('button', { hasText: '阿明' }).isVisible(), 'DM is not listed in group tab recent');
+
+      // 5. Add 讀書會 from recent
+      await recentBox.locator('button', { hasText: '讀書會' }).click();
+      const newEntry = page.locator('#group-whitelist-rows .item-row', { hasText: '讀書會' });
+      assert(await newEntry.isVisible(), '讀書會 added to group whitelist');
+      assert(await newEntry.locator('.badge-new').isVisible(), 'marked as newly added');
+      assert.match(await grpTab.textContent(), /群組.*2/, 'count incremented');
+      assert(!await recentBox.locator('button', { hasText: '讀書會' }).isVisible(), 'removed from recent list');
+
+      // 6. Save payload contains the new entry
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
+      const lastSave = calls.find(c => c.path === '/settings/api/config');
+      assert.deepEqual(
+        lastSave?.body?.inbox?.group_whitelist,
+        [{ chat_id: 222, label: '工作組' }, { chat_id: 333, label: '讀書會' }],
+        'saved payload contains new group whitelist entry'
+      );
+      assert.deepEqual(
+        lastSave?.body?.inbox?.dm_whitelist,
+        [{ chat_id: 111, label: '小美（同事）' }],
+        'saved payload contains updated whitelist item label'
+      );
+
+      // 7. Check disconnected hint
+      await context.route('**/settings/api/user-client/status', route => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, connected: false, user_client_configured: false })
+      }));
+      await context.route('**/settings/api/inbox/recent-dialogs', route => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, connected: false, dialogs: [] })
+      }));
+      await page.locator('#inbox-refresh-dialogs').click();
+      await page.waitForTimeout(100);
+      assert.match(await page.locator('#inbox-dialogs-hint').textContent(), /需先連線.*個人帳號/);
+
+      // 8. Test Inbox Rules links to whitelist
+      await page.locator('[data-section="inbox"]').click();
+      await page.locator('#go-whitelist').click();
+      assert(await page.locator('[data-section-panel="whitelist"]').isVisible(), 'go-whitelist navigated to whitelist section');
+
+      await context.close();
+    });
+
+    await check('recent dialogs drops stale concurrent responses and avoids duplicates on tab switch, not fetched when in inbox section', async () => {
+      let recentCallCount = 0;
+      const recentDialogs = [
+        { chat_id: 501, title: '對話一', is_group: false },
+        { chat_id: 502, title: '對話二', is_group: false },
+      ];
+      const { context, page } = await fixture(browser, {
+        userClientConnected: true,
+        recentDialogs,
+      });
+
+      await context.route('**/settings/api/inbox/recent-dialogs', async route => {
+        recentCallCount++;
+        await new Promise(r => setTimeout(r, 120));
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            connected: true,
+            dialogs: [
+              { chat_id: 501, title: '對話一', is_group: false },
+              { chat_id: 502, title: '對話二', is_group: false },
+            ]
+          })
+        });
+      });
+
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="whitelist"]').click();
+
+      const dmTab = page.locator('#tab-wl-dm');
+      const grpTab = page.locator('#tab-wl-grp');
+      await grpTab.click();
+      await dmTab.click();
+
+      await page.waitForTimeout(350);
+      const rows = page.locator('#inbox-recent-dialogs .recent-dialog-row');
+      const chatIds = await rows.locator('button').evaluateAll(btns => btns.map(b => b.dataset.chatId));
+      assert(chatIds.length > 0, 'dialogs displayed');
+      assert.equal(new Set(chatIds).size, chatIds.length, `no duplicate chat_ids, found: ${JSON.stringify(chatIds)}`);
+
+      const countBeforeInbox = recentCallCount;
+      await page.locator('[data-section="inbox"]').click();
+      await page.waitForTimeout(100);
+      assert.equal(recentCallCount, countBeforeInbox, 'recent-dialogs not called when navigating to inbox section');
+
+      await context.close();
+    });
+
+    await check('personal account row displays connected, needs re-login, or not configured, expands and collapses login steps', async () => {
+      // 1. Not configured
+      const { context, page } = await fixture(browser, {
+        userClientConnected: false,
+        userClientConfigured: false,
+      });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="inbox"]').click();
+
+      const accountRow = page.locator('#user-client-account-row');
+      assert(await accountRow.isVisible(), 'account row is visible');
+      assert.equal(await accountRow.locator('#user-client-account-value').textContent(), '未設定');
+      const loginBtn = accountRow.locator('#user-client-account-btn');
+      assert.equal(await loginBtn.textContent(), '登入');
+      const steps = page.locator('#user-client-steps');
+      assert(!await steps.isVisible(), 'steps hidden initially');
+
+      // Click 登入 to reveal steps
+      await loginBtn.click();
+      assert(await steps.isVisible(), 'steps revealed after clicking login');
+
+      // Click cancel to collapse
+      await page.locator('#uc-cancel').click();
+      assert(!await steps.isVisible(), 'steps collapsed after clicking cancel');
+
+      // 2. Needs re-login
+      await context.route('**/settings/api/user-client/status', route => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, connected: false, user_client_configured: true })
+      }));
+      await page.evaluate(() => refreshUserClientStatus());
+      assert.equal(await accountRow.locator('#user-client-account-value').textContent(), '需要重新登入');
+      assert.equal(await loginBtn.textContent(), '重新登入');
+
+      // 3. Connected
+      await context.route('**/settings/api/user-client/status', route => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, connected: true, user_client_configured: true, receive_active: true })
+      }));
+      await page.evaluate(() => refreshUserClientStatus());
+      assert.equal(await accountRow.locator('#user-client-account-value').textContent(), '已連線');
+      assert.equal(await loginBtn.textContent(), '重新登入');
+      assert(!await steps.isVisible(), 'steps remain hidden when connected');
+
+      await context.close();
+    });
+
+    await check('agent list supports search, expand, disable, delete alternative, add, and session effect', async () => {
+      const { context, page, calls } = await fixture(browser, {
+        config: {
+          ...config,
+          agents: {
+            '審查': { profile: 'claude-code', model: 'claude-3-7-sonnet', effort: 'high', enabled: true, good_at: 'code review' },
+            '翻譯': { profile: 'kiro', model: null, effort: null, enabled: true, good_at: '中英翻譯' },
+          }
+        }
+      });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="agents"]').click();
+
+      // 1. Effect notice
+      assert.equal(await page.locator('#settings-effect').textContent(), '◇ 儲存後，下次開啟工作階段生效');
+
+      // 2. Search by skill
+      const search = page.locator('#agent-search');
+      await search.fill('review');
+      const rows = page.locator('#agent-rows .item-row');
+      assert.equal(await rows.filter({ hasText: '審查' }).count(), 1);
+      assert(await rows.filter({ hasText: '審查' }).isVisible());
+      assert(!await rows.filter({ hasText: '翻譯' }).isVisible());
+      await search.fill('');
+      assert(await rows.filter({ hasText: '翻譯' }).isVisible());
+
+      // 3. Expand row
+      const reviewRow = rows.filter({ hasText: '審查' });
+      const reviewBtn = reviewRow.locator('.agent-row-head');
+      assert.equal(await reviewBtn.getAttribute('aria-expanded'), 'false');
+      assert(!await reviewRow.locator('.agent-row-detail').isVisible());
+      await reviewBtn.click();
+      assert.equal(await reviewBtn.getAttribute('aria-expanded'), 'true');
+      assert(await reviewRow.locator('.agent-row-detail').isVisible());
+
+      // 4. Disable agent
+      const toggleBtn = reviewRow.locator('.agent-toggle-btn');
+      assert.equal(await toggleBtn.textContent(), '停用');
+      await toggleBtn.click();
+      assert.equal(await toggleBtn.textContent(), '啟用');
+      assert.equal(await reviewRow.locator('.agent-status').textContent(), '停用');
+      assert.match(await page.locator('#settings-change-count').textContent(), /^1 項未儲存/);
+
+      // Re-enable
+      await toggleBtn.click();
+      assert.equal(await toggleBtn.textContent(), '停用');
+      assert.equal(await reviewRow.locator('.agent-status').textContent(), '啟用');
+      assert(await page.locator('#settings-save-bar').isHidden());
+
+      // 5. Delete dialog, cancel and alternative
+      const translateRow = rows.filter({ hasText: '翻譯' });
+      await translateRow.locator('.agent-row-head').click();
+      const deleteBtn = translateRow.locator('.agent-delete-btn');
+      await deleteBtn.click();
+
+      const overlay = page.locator('#settings-apply-overlay');
+      assert(await overlay.isVisible());
+      assert.equal(await page.locator('#settings-apply-title').textContent(), '刪除 agent「翻譯」？');
+
+      // Cancel delete
+      await page.locator('#cancel-settings-apply').click();
+      assert(!await overlay.isVisible());
+      assert(await translateRow.isVisible());
+      assert(await page.locator('#settings-save-bar').isHidden());
+
+      // Delete with alternative "改為停用"
+      await deleteBtn.click();
+      assert(await overlay.isVisible());
+      await page.locator('#alternative-settings-apply').click();
+      assert(!await overlay.isVisible());
+      assert(await translateRow.isVisible());
+      assert.equal(await translateRow.locator('.agent-status').textContent(), '停用');
+      assert.match(await page.locator('#settings-change-count').textContent(), /^1 項未儲存/);
+
+      // 6. Add new agent
+      await page.locator('#add-agent').click();
+      const firstRow = page.locator('#agent-rows .item-row').first();
+      await firstRow.locator('[data-f="name"]').fill('助手');
+      await firstRow.locator('[data-f="good_at"]').fill('整理筆記');
+
+      // Save
+      await page.locator('#save').click();
+      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
+      const lastCall = calls.at(-1).body;
+      assert.equal(lastCall.agents['助手'].good_at, '整理筆記');
+      assert.equal(lastCall.agents['助手'].enabled, true);
+      assert.equal(lastCall.agents['翻譯'].enabled, false);
+
+      await context.close();
+    });
+
+    await check('keyboard delete agent confirms and restores focus without dropping to body', async () => {
+      const { context, page } = await fixture(browser, {
+        config: {
+          ...config,
+          agents: {
+            '翻譯': { profile: 'kiro', model: null, effort: null, enabled: true, good_at: '中英翻譯' },
+          }
+        }
+      });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="agents"]').click();
+
+      const translateRow = page.locator('#agent-rows .item-row', { hasText: '翻譯' });
+      await translateRow.locator('.agent-row-head').click();
+      const deleteBtn = translateRow.locator('.agent-delete-btn');
+
+      // 1. Esc test: focus returns to deleteBtn
+      await deleteBtn.focus();
+      await page.keyboard.press('Enter');
+      const overlay = page.locator('#settings-apply-overlay');
+      assert(await overlay.isVisible());
+      await page.keyboard.press('Escape');
+      assert(!await overlay.isVisible());
+      assert(await deleteBtn.evaluate(e => e === document.activeElement), 'Esc restores focus to trigger');
+
+      // 2. Alternative "改為停用" test: focus returns to deleteBtn
+      await deleteBtn.focus();
+      await page.keyboard.press('Enter');
+      assert(await overlay.isVisible());
+      await page.locator('#alternative-settings-apply').click();
+      assert(!await overlay.isVisible());
+      assert(await deleteBtn.evaluate(e => e === document.activeElement), 'alternative restores focus to trigger');
+
+      // 3. Confirm delete test: row is removed, focus does NOT drop to body
+      await deleteBtn.focus();
+      await page.keyboard.press('Enter');
+      assert(await overlay.isVisible());
+      const confirmBtn = page.locator('#confirm-settings-apply');
+      await confirmBtn.focus();
+      await page.keyboard.press('Enter');
+      assert(!await overlay.isVisible());
+      assert.equal(await page.locator('#agent-rows .item-row', { hasText: '翻譯' }).count(), 0);
+      const activeTag = await page.evaluate(() => document.activeElement ? document.activeElement.tagName.toLowerCase() : null);
+      assert.notEqual(activeTag, 'body', 'focus should not drop to body after deleting row');
+
+      await context.close();
+    });
+
+    await check('agent search filter is retained after discard refills form and when adding new agent', async () => {
+      const { context, page } = await fixture(browser, {
+        config: {
+          ...config,
+          agents: {
+            '審查': { profile: 'claude-code', model: 'claude-3-7-sonnet', effort: 'high', enabled: true, good_at: 'code review' },
+            '翻譯': { profile: 'kiro', model: null, effort: null, enabled: true, good_at: '中英翻譯' },
+          }
+        }
+      });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="agents"]').click();
+
+      // 1. Search "審查"
+      const search = page.locator('#agent-search');
+      await search.fill('審查');
+      const rows = page.locator('#agent-rows .item-row');
+      assert(await rows.filter({ hasText: '審查' }).isVisible());
+      assert(!await rows.filter({ hasText: '翻譯' }).isVisible());
+
+      // 2. Make an edit to trigger dirty state and show save bar
+      const reviewRow = rows.filter({ hasText: '審查' });
+      await reviewRow.locator('.agent-row-head').click();
+      await reviewRow.locator('.agent-toggle-btn').click();
+      assert(await page.locator('#settings-save-bar').isVisible());
+
+      // 3. Discard: calls fillForm, which refills agents
+      await page.locator('#discard-settings').click();
+      assert(!await page.locator('#settings-save-bar').isVisible());
+
+      // 4. Verify only matching row is visible (翻譯 should still be hidden!)
+      assert(await rows.filter({ hasText: '審查' }).isVisible(), '審查 row visible after discard');
+      assert(!await rows.filter({ hasText: '翻譯' }).isVisible(), '翻譯 row still hidden by search after discard');
+
+      await context.close();
+    });
+
+    await check('models section displays profile tabs, default enabled filter, search, refresh, toggle flash, and error retention', async () => {
+      const requests = [];
+      const { context, page } = await fixture(browser);
+
+      let kiroModels = [
+        { id: 'kiro-enabled', label: '啟用模型', source: 'cli', enabled: true },
+        { id: 'kiro-disabled', label: '停用模型', source: 'cli', enabled: false },
+      ];
+      let kiroShouldFail = false;
+
+      await context.route('**/api/models*', async route => {
+        const url = new URL(route.request().url());
+        const profile = url.searchParams.get('profile');
+        const refresh = url.searchParams.get('refresh');
+        requests.push({ profile, refresh });
+
+        if (profile === 'claude-code') {
+          return route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: true, models: [{ id: 'claude-haiku', label: 'Haiku', source: 'seed', enabled: true }] })
+          });
+        }
+        if (profile === 'kiro') {
+          if (kiroShouldFail) {
+            return route.fulfill({
+              contentType: 'application/json',
+              body: JSON.stringify({ ok: false, error: '自訂指令失敗' })
+            });
+          }
+          return route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: true, models: kiroModels })
+          });
+        }
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true, models: [] })
+        });
+      });
+
+      let togglePayload = null;
+      await context.route('**/api/models/toggle', async route => {
+        togglePayload = JSON.parse(route.request().postData());
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true })
+        });
+      });
+
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="models"]').click();
+
+      // 1. Claude Code loads automatically, kiro does not fetch
+      await page.waitForSelector('.models-tablist');
+      assert(requests.some(r => r.profile === 'claude-code' && !r.refresh), 'claude-code fetched without refresh');
+      assert(!requests.some(r => r.profile === 'kiro'), 'kiro not fetched yet');
+
+      // 2. Select kiro tab
+      const kiroTab = page.locator('[data-model-profile-tab="kiro"]');
+      await kiroTab.click();
+      const kiroCard = page.locator('.model-catalog-card[data-model-profile="kiro"]');
+      assert(!await kiroCard.isHidden());
+      assert(await kiroCard.locator('.model-catalog-empty').isVisible());
+      assert(!requests.some(r => r.profile === 'kiro'), 'kiro still not fetched');
+
+      // 3. Refresh kiro models
+      const refreshBtn = kiroCard.locator('[data-refresh-profile="kiro"]');
+      await refreshBtn.click();
+      assert(requests.some(r => r.profile === 'kiro' && r.refresh === '1'), 'kiro refresh requested');
+
+      // 4. Default: only enabled model is listed
+      await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-enabled' }).waitFor();
+      assert(await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-enabled' }).isVisible());
+      assert(!await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-disabled' }).isVisible());
+      assert.equal(await kiroTab.locator('.models-tab-count').textContent(), '1');
+      assert.match(await kiroCard.locator('.model-summary').textContent(), /1 \/ 2/);
+
+      // 5. Show all toggle
+      const showAllBtn = kiroCard.locator('.model-show-all');
+      await showAllBtn.click();
+      assert(await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-enabled' }).isVisible());
+      const disabledRow = kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-disabled' });
+      assert(await disabledRow.isVisible());
+      assert.match(await disabledRow.textContent(), /停用/);
+
+      // 6. Search
+      await showAllBtn.click(); // turn off show all
+      assert(!await disabledRow.isVisible());
+      const searchInput = kiroCard.locator('.model-search');
+      await searchInput.fill('disabled');
+      assert(await disabledRow.isVisible());
+      assert(!await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-enabled' }).isVisible());
+      await searchInput.fill('');
+
+      // 7. Toggle model and flash "已生效"
+      await showAllBtn.click(); // turn on show all
+      const checkbox = disabledRow.locator('input[type="checkbox"]');
+      await checkbox.click();
+      await disabledRow.locator('.model-flash').waitFor({ state: 'visible' });
+      assert.deepEqual(togglePayload, { profile: 'kiro', model_id: 'kiro-disabled', enabled: true });
+      assert(await disabledRow.locator('.model-flash').isVisible());
+      assert.equal(await disabledRow.locator('.model-flash').textContent(), '已生效');
+      assert.equal(await kiroTab.locator('.models-tab-count').textContent(), '2');
+
+      // 8. Failed refresh keeps previous list and displays error
+      kiroShouldFail = true;
+      await refreshBtn.click();
+      await kiroCard.locator('.model-catalog-error').waitFor({ state: 'visible' });
+      assert(await disabledRow.isVisible(), 'previous list retained on failure');
+      assert(await kiroCard.locator('.model-catalog-error').isVisible());
+      assert.match(await kiroCard.locator('.model-catalog-error').textContent(), /自訂指令失敗/);
+
+      // 9. Second refresh succeeds: error block is cleared/hidden and list updates
+      kiroShouldFail = false;
+      kiroModels = [
+        { id: 'kiro-new', label: '新模型', source: 'cli', enabled: true },
+      ];
+      await refreshBtn.click();
+      await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-new' }).waitFor();
+      assert(!await kiroCard.locator('.model-catalog-error').isVisible(), 'error hidden on successful refresh');
+      assert.equal(await kiroCard.locator('.model-catalog-error').textContent(), '');
+
+      // 10. Failed toggle restores checkbox and shows error
+      let toggleShouldFail = true;
+      await context.route('**/api/models/toggle', async route => {
+        if (toggleShouldFail) {
+          return route.fulfill({
+            contentType: 'application/json',
+            body: JSON.stringify({ ok: false, error: '勾選模型失敗' })
+          });
+        }
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({ ok: true })
+        });
+      });
+      const newRow = kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-new' });
+      const newCheckbox = newRow.locator('input[type="checkbox"]');
+      assert.equal(await newCheckbox.isChecked(), true);
+      await newCheckbox.click();
+      await kiroCard.locator('.model-catalog-error').waitFor({ state: 'visible' });
+      assert.equal(await newCheckbox.isChecked(), true, 'checkbox restored to true on toggle failure');
+      assert.match(await kiroCard.locator('.model-catalog-error').textContent(), /勾選模型失敗/);
+
+      await context.close();
+    });
+
     await check('readfirst save bar counts fields across groups and discards or saves all', async () => {
       const { context, page, calls } = await fixture(browser);
       assert.equal(await page.locator('#settings-save-bar').count(), 1, 'detail column includes a conditional save bar');
@@ -224,16 +835,39 @@ async function check(name, body) {
     });
 
     await check('readfirst groups have summaries, ordered headings, search, and effects', async () => {
-      const { context, page, errors } = await fixture(browser);
+      const { context, page, errors } = await fixture(browser, {
+        config: {
+          ...config,
+          chat: { ...config.chat, allowed: { '-456': { label: '主要群組' } } },
+          agents: { '審查員': { profile: 'claude-code', model: null, effort: null, enabled: true, good_at: 'code review' } },
+        }
+      });
       assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['Telegram', '大腦與 Agent', '系統']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs']);
       assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
+      assert.match(await page.locator('[data-section="whitelist"] .settings-summary').textContent(), /0 個私訊 · 0 個群組/);
       assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127.0.0.1:8765.*Asia\/Taipei/);
+
+      // Search field name
       await page.locator('#settings-search').fill('摘要時間');
       assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['inbox']);
       await page.locator('[data-section="inbox"]').click();
       assert(await page.locator('[id="f-inbox.digest_times"]').evaluate(e => e.closest('.row').classList.contains('search-match')));
+
+      // Search allowed chat label
+      await page.locator('#settings-search').fill('主要群組');
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat']);
+
+      // Search agent name
+      await page.locator('#settings-search').fill('審查員');
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['agents']);
+
+      // Search agent good_at
+      await page.locator('#settings-search').fill('review');
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['agents']);
+
       await page.locator('#settings-search').fill('');
-      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 7);
+      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 8);
       await page.locator('[data-section="models"]').click();
       assert.equal(await page.locator('#settings-effect').textContent(), '● 勾選即時生效，不用儲存');
       assert.deepEqual(errors, []);
@@ -243,6 +877,7 @@ async function check(name, body) {
     await check('readfirst inbox rules rows cover select, checkbox, secret hints and edits', async () => {
       const { context, page, calls } = await fixture(browser);
       await page.locator('[data-section="inbox"]').click();
+      await page.locator('#user-client-account-btn').click();
 
       // 1. Secret field: api_hash shows hint and replacement
       const hashRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-uc.api_hash"]') });
@@ -1407,6 +2042,7 @@ async function check(name, body) {
         ['/?view=memory', 'data', 'memory'], ['/?view=project', 'data', 'project'],
         ['/?view=session', 'data', 'session'], ['/?view=template', 'schedule', null],
         ['/?view=data&section=nope', 'data', 'memory'], ['/?view=nope', 'overview', null],
+        ['/settings?section=whitelist', 'settings', 'whitelist'],
         ['/settings?view=nope', 'settings', 'chat'],
       ];
       for (const [url, tool, section] of rows) {
@@ -1528,8 +2164,8 @@ async function check(name, body) {
       }
       await page.setViewportSize({ width: 1280, height: 800 });
       assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'schedule', 'data', 'settings']);
-      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'brain', 'agents', 'models', 'system', 'logs']);
-      for (const section of ['chat', 'inbox', 'brain', 'agents', 'models', 'system', 'logs']) {
+      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs']);
+      for (const section of ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs']) {
         await page.locator(`[data-section="${section}"]`).click();
         await page.waitForTimeout(100);
         const missing = await page.locator('input:visible,textarea:visible,select:visible').evaluateAll(nodes => nodes.filter(e => !e.labels?.length && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e => e.id));
@@ -1560,6 +2196,7 @@ async function check(name, body) {
       assert(await page.locator('label[for="f-chat.token"]').isVisible(), 'chat.token label visible in first-run');
       assert(await page.locator('label[for="f-chat.admin_id"]').isVisible(), 'chat.admin_id label visible in first-run');
       assert(await page.locator('label[for="f-chat.group_id"]').isVisible(), 'chat.group_id label visible in first-run');
+      assert.equal(await page.locator('#view-settings input:visible').count(), 3, 'first-run shows exactly three inputs');
       await page.locator('#advanced-settings').click();
       assert(await page.locator('#view-settings nav.side').isVisible());
 
@@ -1825,6 +2462,7 @@ async function check(name, body) {
       };
       const { context, page, calls } = await fixture(browser, { config: allowedConfig });
       await page.locator('[data-tool="settings"]').click();
+      await page.locator('#allowed-rows .edit-row').first().click();
       const threadsInput = page.locator('#allowed-rows [data-f="threads"]').first();
       assert.equal(await threadsInput.inputValue(), 'null', 'thread_ids [null] displays as null');
 
@@ -1854,6 +2492,7 @@ async function check(name, body) {
       assert(await page.locator('#shell-settings').isHidden());
 
       await page.locator('#allowed-rows .remove-row').first().click();
+      await page.locator('#confirm-settings-apply').click();
       await page.waitForTimeout(100);
       assert.match(await page.locator('#settings-change-count').innerText(), /未儲存/);
       assert.equal(await page.locator('[data-section="chat"] .settings-badge').innerText(), '未儲存');
@@ -1899,6 +2538,7 @@ async function check(name, body) {
       assert.deepEqual(results[7].actual, ['NULL'], 'NULL should produce ["NULL"]');
       assert.deepEqual(results[8].actual, [], ', should produce []');
 
+      await page.locator('#allowed-rows .edit-row').first().click();
       const threadsInput = page.locator('#allowed-rows [data-f="threads"]').first();
       await threadsInput.fill('12a, 34');
       const isDirty = await page.evaluate(() => settingsDirty());
@@ -1919,6 +2559,7 @@ async function check(name, body) {
       };
       const { context, page, calls } = await fixture(browser, { config: allowedConfig, pendingApply: true });
       await page.locator('[data-tool="settings"]').click();
+      await page.locator('#allowed-rows .edit-row').first().click();
       const threadsInput = page.locator('#allowed-rows [data-f="threads"]').first();
 
       // Enter invalid topic text

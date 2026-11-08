@@ -99,6 +99,7 @@ function fillForm(config) {
   el('agent-rows').innerHTML = '';
   const agents = config.agents || {};
   Object.keys(agents).forEach(name => addAgentRow(name, agents[name]));
+  if (typeof filterAgentRows === 'function') filterAgentRows();
 
   setVal('f-mcp.host', config.mcp && config.mcp.host);
   setVal('f-mcp.port', config.mcp && config.mcp.port);

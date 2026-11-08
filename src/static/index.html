@@ -273,9 +273,10 @@
   <div class="main list-detail">
   <nav class="side list-detail-list" aria-label="設定分類">
     <div class="settings-list-heading"><h1>設定</h1><label for="settings-search">搜尋設定</label><input id="settings-search" type="search" placeholder="搜尋設定，例如「摘要時間」"></div>
-    <div class="settings-group-heading" data-groups="chat inbox">Telegram</div>
+    <div class="settings-group-heading" data-groups="chat inbox whitelist">Telegram</div>
     <button type="button" data-section="chat" class="active">聊天</button>
     <button type="button" data-section="inbox">收件匣規則</button>
+    <button type="button" data-section="whitelist" class="settings-subitem">收件匣白名單</button>
     <div class="settings-group-heading" data-groups="brain agents models">大腦與 Agent</div>
     <button type="button" data-section="brain">大腦</button>
     <button type="button" data-section="agents">Agent</button>
@@ -322,35 +323,48 @@
           <div id="allowed-rows" data-advanced></div>
         </section>
         <section data-section-panel="inbox" hidden>
-          <div class="settings-group"><h2>Telegram 帳號連線</h2><p class="group-description">連線個人帳號，讓 telebrain 接收收件匣訊息。</p>
-          <p id="user-client-status" class="hint" style="margin-left:0">狀態：載入中…</p>
-          <p class="hint" style="margin-left:0">登入成功後請按「套用並重啟」，收訊才會開始。</p>
-          <div class="row">
-            <label for="f-uc.api_id">api_id</label>
-            <input id="f-uc.api_id" type="number">
-          </div>
-          <div class="row">
-            <label for="f-uc.api_hash">api_hash</label>
-            <input id="f-uc.api_hash" type="password" autocomplete="off">
-          </div>
-          <div class="row">
-            <label for="f-uc.phone">手機號碼</label>
-            <input id="f-uc.phone" type="text" autocomplete="off">
-          </div>
-          <div class="row">
-            <label></label>
-            <button type="button" id="uc-start" class="secondary small">開始登入</button>
-          </div>
-          <div class="row" id="uc-code-step" hidden>
-            <label for="f-uc.code">驗證碼</label>
-            <input id="f-uc.code" type="text" autocomplete="off">
-            <button type="button" id="uc-code" class="secondary small">送出驗證碼</button>
-          </div>
-          <div class="row" id="uc-password-step" hidden>
-            <label for="f-uc.password">2FA 密碼</label>
-            <input id="f-uc.password" type="password" autocomplete="off">
-            <button type="button" id="uc-password" class="secondary small">送出密碼</button>
-          </div>
+          <div class="settings-group">
+            <div id="user-client-account-row" class="account-readfirst-row">
+              <div class="readfirst-summary">
+                <label>個人帳號</label>
+                <span id="user-client-account-value" class="readfirst-value">未設定</span>
+                <button type="button" id="user-client-account-btn" class="secondary small readfirst-edit">登入</button>
+              </div>
+              <div id="user-client-steps" class="user-client-steps" hidden>
+                <p class="hint" style="margin-left:0">連線個人帳號，讓 telebrain 接收收件匣訊息。只讀取白名單中的對話，不會代你發言。</p>
+                <p id="user-client-status" class="hint" style="margin-left:0">狀態：載入中…</p>
+                <p class="hint" style="margin-left:0">登入成功後請按「套用並重啟」，收訊才會開始。</p>
+                <div class="row">
+                  <label for="f-uc.api_id">api_id</label>
+                  <input id="f-uc.api_id" type="number">
+                </div>
+                <div class="row">
+                  <label for="f-uc.api_hash">api_hash</label>
+                  <input id="f-uc.api_hash" type="password" autocomplete="off">
+                </div>
+                <div class="row">
+                  <label for="f-uc.phone">手機號碼</label>
+                  <input id="f-uc.phone" type="text" autocomplete="off">
+                </div>
+                <div class="row">
+                  <label></label>
+                  <div style="display:flex; gap:8px;">
+                    <button type="button" id="uc-start" class="secondary small">開始登入</button>
+                    <button type="button" id="uc-cancel" class="secondary small">取消</button>
+                  </div>
+                </div>
+                <div class="row" id="uc-code-step" hidden>
+                  <label for="f-uc.code">驗證碼</label>
+                  <input id="f-uc.code" type="text" autocomplete="off">
+                  <button type="button" id="uc-code" class="secondary small">送出驗證碼</button>
+                </div>
+                <div class="row" id="uc-password-step" hidden>
+                  <label for="f-uc.password">2FA 密碼</label>
+                  <input id="f-uc.password" type="password" autocomplete="off">
+                  <button type="button" id="uc-password" class="secondary small">送出密碼</button>
+                </div>
+              </div>
+            </div>
           </div><div class="settings-group"><h2>摘要與資料保留</h2>
           <div class="row">
             <label for="f-inbox.digest_times">摘要時間</label>
@@ -402,22 +416,52 @@
             <input id="f-inbox.advice_enabled" type="checkbox">
           </div>
           <p class="hint">每 10 分鐘分析最近 24 小時值得釐清或決策的訊息，主動將建議與回覆草稿送至主場，直接回覆即可接續討論。</p>
-          </div><div class="settings-group"><div class="section-head">
-            <h2>私訊白名單</h2>
-            <button type="button" id="add-dm-whitelist" class="secondary small">新增一列</button>
           </div>
-          <div id="dm-whitelist-rows"></div>
-          <div class="section-head">
-            <h2>群組白名單</h2>
-            <button type="button" id="add-group-whitelist" class="secondary small">新增一列</button>
+          <div class="settings-group">
+            <div class="row">
+              <label>收件匣白名單</label>
+              <button type="button" id="go-whitelist" class="secondary">管理白名單 →</button>
+            </div>
+            <p class="hint" style="margin-left:0">摘要只會讀取白名單中的對話。</p>
           </div>
-          <div id="group-whitelist-rows"></div>
-          <div class="section-head">
-            <h2>從最近對話挑選</h2>
-            <button type="button" id="inbox-refresh-dialogs" class="secondary small" disabled>重新整理</button>
+        </section>
+        <section data-section-panel="whitelist" hidden>
+          <div class="settings-group">
+            <h2>收件匣白名單</h2>
+            <p class="group-description" style="margin: 0 0 16px;">摘要只會讀取這些對話。移除後，該對話已存的訊息會在保留天數到期後刪除。</p>
+            <div class="whitelist-container">
+              <div class="whitelist-col-main">
+                <div role="tablist" aria-label="白名單類型" class="whitelist-tabs">
+                  <button type="button" role="tab" id="tab-wl-dm" aria-selected="true" class="active">私訊 <span id="wl-dm-count">0</span></button>
+                  <button type="button" role="tab" id="tab-wl-grp" aria-selected="false">群組 <span id="wl-grp-count">0</span></button>
+                </div>
+                <div class="whitelist-card">
+                  <div id="dm-whitelist-panel">
+                    <div class="whitelist-list-head">
+                      <button type="button" id="add-dm-whitelist" class="secondary small">＋ 新增私訊</button>
+                    </div>
+                    <div id="dm-whitelist-rows"></div>
+                    <p id="dm-whitelist-empty" class="hint" style="margin: 16px; display: none;">白名單是空的。摘要不會讀取任何私訊，從右邊的最近對話挑幾個加入。</p>
+                  </div>
+                  <div id="group-whitelist-panel" hidden>
+                    <div class="whitelist-list-head">
+                      <button type="button" id="add-group-whitelist" class="secondary small">＋ 新增群組</button>
+                    </div>
+                    <div id="group-whitelist-rows"></div>
+                    <p id="group-whitelist-empty" class="hint" style="margin: 16px; display: none;">白名單是空的。摘要不會讀取任何群組，從右邊的最近對話挑幾個加入。</p>
+                  </div>
+                </div>
+              </div>
+              <div class="whitelist-col-side">
+                <div class="whitelist-side-head">
+                  <h3>從最近對話挑選</h3>
+                  <button type="button" id="inbox-refresh-dialogs" class="secondary small" disabled>重新整理</button>
+                </div>
+                <p id="inbox-dialogs-hint" class="hint" style="margin: 0 0 10px;">需先連線 Telegram 個人帳號。已連線時顯示最近 10 筆，並略過已在白名單者。</p>
+                <div id="inbox-recent-dialogs" class="whitelist-card"></div>
+              </div>
+            </div>
           </div>
-          <p id="inbox-dialogs-hint" class="hint" style="margin-left:0">需先連線 Telegram 個人帳號。已連線時顯示最近 10 筆，並略過已在白名單者。</p>
-          <div id="inbox-recent-dialogs"></div></div>
         </section>
         <section data-section-panel="brain" data-advanced hidden>
           <h2>大腦</h2>
@@ -470,50 +514,82 @@
           <p class="hint">定時喚醒主對話的 agent，依 brain 工作目錄的 <code>HEARTBEAT.md</code> 清單行動；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。時段含起點不含終點，可跨夜，時區同 scheduler.timezone；空白＝全天。</p>
         </section>
         <section data-section-panel="agents" data-advanced hidden>
-          <div class="section-head">
-            <h2>Agent</h2>
-            <button type="button" id="add-agent" class="secondary small">新增 Agent</button>
+          <div class="agent-container">
+            <div class="agent-search-bar">
+              <label for="agent-search" class="visually-hidden">搜尋 agent</label>
+              <input id="agent-search" type="search" placeholder="搜尋名稱或擅長項目">
+              <button type="button" id="add-agent" class="secondary">＋ 新增 agent</button>
+            </div>
+            <div id="agent-rows" class="agent-list-frame"></div>
           </div>
-          <div id="agent-rows"></div>
         </section>
         <section data-section-panel="models" data-advanced hidden>
-          <div id="model-catalog">
-            <h2>模型清單</h2>
-            <div class="model-catalog-grid">
-              <div class="model-catalog-card" data-model-profile="claude-code">
-                <h3>claude-code</h3>
-                <div class="model-catalog-list"></div>
-                <div class="model-catalog-empty">載入中…</div>
-                <div class="model-catalog-error" hidden></div>
+          <div id="model-catalog" class="models-container">
+            <div role="tablist" aria-label="Profile" class="models-tablist">
+              <button type="button" role="tab" data-model-profile-tab="claude-code" aria-selected="true" class="active">claude-code <span class="models-tab-count"></span></button>
+              <button type="button" role="tab" data-model-profile-tab="cursor" aria-selected="false">cursor <span class="models-tab-count"></span></button>
+              <button type="button" role="tab" data-model-profile-tab="kiro" aria-selected="false">kiro <span class="models-tab-count"></span></button>
+              <button type="button" role="tab" data-model-profile-tab="codex" aria-selected="false">codex <span class="models-tab-count"></span></button>
+              <button type="button" role="tab" data-model-profile-tab="agy" aria-selected="false">agy <span class="models-tab-count"></span></button>
+            </div>
+            <div class="model-catalog-card" data-model-profile="claude-code">
+              <div class="model-catalog-toolbar">
+                <label for="model-search-claude-code" class="visually-hidden">搜尋模型</label>
+                <input id="model-search-claude-code" class="model-search" type="search" placeholder="搜尋模型">
+                <button type="button" class="secondary small model-show-all" aria-pressed="false">顯示全部</button>
+                <span class="model-summary">claude-code 載入中…</span>
               </div>
-              <div class="model-catalog-card" data-model-profile="cursor">
-                <h3>cursor</h3>
-                <button type="button" class="secondary small" data-refresh-profile="cursor">刷新</button>
-                <div class="model-catalog-list"></div>
-                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
-                <div class="model-catalog-error" hidden></div>
+              <div class="model-catalog-list"></div>
+              <div class="model-catalog-empty">載入中…</div>
+              <div class="model-catalog-error" hidden></div>
+            </div>
+            <div class="model-catalog-card" data-model-profile="cursor" hidden>
+              <div class="model-catalog-toolbar">
+                <label for="model-search-cursor" class="visually-hidden">搜尋模型</label>
+                <input id="model-search-cursor" class="model-search" type="search" placeholder="搜尋模型">
+                <button type="button" class="secondary small model-show-all" aria-pressed="false">顯示全部</button>
+                <button type="button" class="secondary small" data-refresh-profile="cursor">刷新目錄</button>
+                <span class="model-summary">cursor 尚未載入</span>
               </div>
-              <div class="model-catalog-card" data-model-profile="kiro">
-                <h3>kiro</h3>
-                <button type="button" class="secondary small" data-refresh-profile="kiro">刷新</button>
-                <div class="model-catalog-list"></div>
-                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
-                <div class="model-catalog-error" hidden></div>
+              <div class="model-catalog-list"></div>
+              <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+              <div class="model-catalog-error" hidden></div>
+            </div>
+            <div class="model-catalog-card" data-model-profile="kiro" hidden>
+              <div class="model-catalog-toolbar">
+                <label for="model-search-kiro" class="visually-hidden">搜尋模型</label>
+                <input id="model-search-kiro" class="model-search" type="search" placeholder="搜尋模型">
+                <button type="button" class="secondary small model-show-all" aria-pressed="false">顯示全部</button>
+                <button type="button" class="secondary small" data-refresh-profile="kiro">刷新目錄</button>
+                <span class="model-summary">kiro 尚未載入</span>
               </div>
-              <div class="model-catalog-card" data-model-profile="codex">
-                <h3>codex</h3>
-                <button type="button" class="secondary small" data-refresh-profile="codex">刷新</button>
-                <div class="model-catalog-list"></div>
-                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
-                <div class="model-catalog-error" hidden></div>
+              <div class="model-catalog-list"></div>
+              <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+              <div class="model-catalog-error" hidden></div>
+            </div>
+            <div class="model-catalog-card" data-model-profile="codex" hidden>
+              <div class="model-catalog-toolbar">
+                <label for="model-search-codex" class="visually-hidden">搜尋模型</label>
+                <input id="model-search-codex" class="model-search" type="search" placeholder="搜尋模型">
+                <button type="button" class="secondary small model-show-all" aria-pressed="false">顯示全部</button>
+                <button type="button" class="secondary small" data-refresh-profile="codex">刷新目錄</button>
+                <span class="model-summary">codex 尚未載入</span>
               </div>
-              <div class="model-catalog-card" data-model-profile="agy">
-                <h3>agy</h3>
-                <button type="button" class="secondary small" data-refresh-profile="agy">刷新</button>
-                <div class="model-catalog-list"></div>
-                <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
-                <div class="model-catalog-error" hidden></div>
+              <div class="model-catalog-list"></div>
+              <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+              <div class="model-catalog-error" hidden></div>
+            </div>
+            <div class="model-catalog-card" data-model-profile="agy" hidden>
+              <div class="model-catalog-toolbar">
+                <label for="model-search-agy" class="visually-hidden">搜尋模型</label>
+                <input id="model-search-agy" class="model-search" type="search" placeholder="搜尋模型">
+                <button type="button" class="secondary small model-show-all" aria-pressed="false">顯示全部</button>
+                <button type="button" class="secondary small" data-refresh-profile="agy">刷新目錄</button>
+                <span class="model-summary">agy 尚未載入</span>
               </div>
+              <div class="model-catalog-list"></div>
+              <div class="model-catalog-empty">尚未載入，按刷新查看目前快取</div>
+              <div class="model-catalog-error" hidden></div>
             </div>
           </div>
         </section>
@@ -564,7 +640,7 @@
       <h2 id="settings-apply-title">套用並重啟 bot？</h2>
       <p id="settings-apply-description">套用後 bot 會重新啟動，約需數秒；期間 Telegram 的新訊息會在啟動後處理，進行中的工作最多等待 60 秒後中斷。</p>
       <p id="settings-apply-groups" hidden></p>
-      <div class="actions"><button id="cancel-settings-apply" type="button" class="secondary">先不要</button><button id="confirm-settings-apply" type="button">套用並重啟</button></div>
+      <div class="actions"><button id="cancel-settings-apply" type="button" class="secondary">先不要</button><button id="alternative-settings-apply" type="button" class="secondary" hidden></button><button id="confirm-settings-apply" type="button">套用並重啟</button></div>
     </div>
   </div>
   <div id="quick-add-container" class="quick-add-container" hidden>

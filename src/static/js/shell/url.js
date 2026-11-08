@@ -9,7 +9,7 @@ function resolveView(name, section) {
     name = location.pathname.endsWith('/settings') ? 'settings' : 'overview';
   }
   const sections = name === 'data' ? ['memory', 'project', 'session'] :
-    name === 'settings' ? ['chat', 'inbox', 'brain', 'agents', 'models', 'system', 'logs'] : [];
+    name === 'settings' ? ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs'] : [];
   if (!sections.includes(section)) section = sections[0] || null;
   return { tool: name, section };
 }

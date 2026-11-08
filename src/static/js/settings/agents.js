@@ -1,38 +1,186 @@
-function addAgentRow(name, agent) {
+function addAgentRow(name, agent, isNew) {
   agent = agent || {};
   const row = document.createElement('div');
-  row.className = 'item-row';
-  row.innerHTML =
-    '<div class="item-head"><button type="button" class="secondary small danger remove-row">刪除</button></div>' +
-    '<div class="row"><label>名稱</label><input data-f="name" type="text"></div>' +
-    '<div class="row"><label>Profile</label><select data-f="profile">' +
-      '<option value="claude-code">claude-code</option>' +
-      '<option value="cursor">cursor</option>' +
-      '<option value="kiro">kiro</option>' +
-      '<option value="codex">codex</option>' +
-      '<option value="agy">agy</option>' +
-    '</select></div>' +
-    '<div class="row"><label>模型</label><select data-f="model"><option value="">（預設）</option></select></div>' +
-    '<div class="row"><label>Effort</label><input data-f="effort" type="text"></div>' +
-    '<div class="row"><label>啟用</label><input data-f="enabled" type="checkbox"></div>' +
-    '<div class="row"><label>擅長</label><input data-f="good_at" type="text"></div>';
-  row.querySelector('[data-f=name]').value = name || '';
-  row.querySelector('[data-f=effort]').value = agent.effort || '';
-  row.querySelector('[data-f=enabled]').checked = agent.enabled !== false;
-  const profileSel = row.querySelector('[data-f=profile]');
-  profileSel.value = agent.profile || 'claude-code';
-  row.querySelector('[data-f=good_at]').value = agent.good_at || '';
-  row.querySelector('.remove-row').onclick = () => row.remove();
-  el('agent-rows').appendChild(row);
-  const modelSel = row.querySelector('[data-f=model]');
-  populateModelSelect(modelSel, profileSel.value, agent.model || '');
+  row.className = 'item-row agent-item-row';
+
+  const initialName = name || '';
+  const initialProfile = agent.profile || 'claude-code';
+  const initialModel = agent.model || '';
+  const initialEffort = agent.effort || '';
+  const initialEnabled = agent.enabled !== false;
+  const initialGoodAt = agent.good_at || '';
+
+  const headBtn = document.createElement('button');
+  headBtn.type = 'button';
+  headBtn.className = 'agent-row-head';
+  headBtn.setAttribute('aria-expanded', isNew ? 'true' : 'false');
+  headBtn.innerHTML =
+    '<b class="agent-name">' + escapeHtml(initialName || '（未命名）') + '</b>' +
+    '<span class="agent-profile-model">' + escapeHtml(initialProfile) + ' · ' + escapeHtml(initialModel || '（預設）') + '</span>' +
+    '<span class="agent-skill">' + escapeHtml(initialGoodAt) + '</span>' +
+    '<span class="agent-status" data-enabled="' + (initialEnabled ? 'true' : 'false') + '">' + (initialEnabled ? '啟用' : '停用') + '</span>';
+
+  const detail = document.createElement('div');
+  detail.className = 'agent-row-detail';
+  if (!isNew) detail.hidden = true;
+
+  detail.innerHTML =
+    '<div class="agent-detail-summary">' +
+      '<span>Profile <b class="agent-summary-profile">' + escapeHtml(initialProfile) + '</b> · 模型 <b class="agent-summary-model">' + escapeHtml(initialModel || '（預設）') + '</b> · effort <b class="agent-summary-effort">' + escapeHtml(initialEffort || '（預設）') + '</b></span>' +
+      '<span class="agent-summary-skill">擅長：' + escapeHtml(initialGoodAt || '（未填寫）') + '</span>' +
+    '</div>' +
+    '<div class="agent-row-actions">' +
+      '<button type="button" class="secondary small agent-edit-btn">編輯</button>' +
+      '<button type="button" class="secondary small agent-toggle-btn">' + (initialEnabled ? '停用' : '啟用') + '</button>' +
+      '<button type="button" class="secondary small danger agent-delete-btn">刪除…</button>' +
+    '</div>' +
+    '<div class="agent-row-editor"' + (isNew ? '' : ' hidden') + '>' +
+      '<div class="row"><label>名稱</label><input data-f="name" type="text"></div>' +
+      '<div class="row"><label>Profile</label><select data-f="profile">' +
+        '<option value="claude-code">claude-code</option>' +
+        '<option value="cursor">cursor</option>' +
+        '<option value="kiro">kiro</option>' +
+        '<option value="codex">codex</option>' +
+        '<option value="agy">agy</option>' +
+      '</select></div>' +
+      '<div class="row"><label>模型</label><select data-f="model"><option value="">（預設）</option></select></div>' +
+      '<div class="row"><label>Effort</label><input data-f="effort" type="text"></div>' +
+      '<div class="row"><label>啟用</label><input data-f="enabled" type="checkbox"></div>' +
+      '<div class="row"><label>擅長</label><input data-f="good_at" type="text"></div>' +
+    '</div>';
+
+  row.appendChild(headBtn);
+  row.appendChild(detail);
+
+  const nameInput = detail.querySelector('[data-f="name"]');
+  const effortInput = detail.querySelector('[data-f="effort"]');
+  const enabledInput = detail.querySelector('[data-f="enabled"]');
+  const profileSel = detail.querySelector('[data-f="profile"]');
+  const modelSel = detail.querySelector('[data-f="model"]');
+  const goodAtInput = detail.querySelector('[data-f="good_at"]');
+
+  nameInput.value = initialName;
+  effortInput.value = initialEffort;
+  enabledInput.checked = initialEnabled;
+  profileSel.value = initialProfile;
+  goodAtInput.value = initialGoodAt;
+
+  populateModelSelect(modelSel, profileSel.value, initialModel);
   profileSel.addEventListener('change', () => {
     populateModelSelect(modelSel, profileSel.value, modelSel.value);
+    syncSummary();
+    updateSettingsState();
   });
+
+  function syncSummary() {
+    const curName = nameInput.value.trim();
+    const curProfile = profileSel.value;
+    const curModel = modelSel.value.trim();
+    const curEffort = effortInput.value.trim();
+    const curEnabled = enabledInput.checked;
+    const curGoodAt = goodAtInput.value.trim();
+
+    headBtn.querySelector('.agent-name').textContent = curName || '（未命名）';
+    headBtn.querySelector('.agent-profile-model').textContent = `${curProfile} · ${curModel || '（預設）'}`;
+    headBtn.querySelector('.agent-skill').textContent = curGoodAt;
+    const statusEl = headBtn.querySelector('.agent-status');
+    statusEl.textContent = curEnabled ? '啟用' : '停用';
+    statusEl.dataset.enabled = curEnabled ? 'true' : 'false';
+
+    detail.querySelector('.agent-summary-profile').textContent = curProfile;
+    detail.querySelector('.agent-summary-model').textContent = curModel || '（預設）';
+    detail.querySelector('.agent-summary-effort').textContent = curEffort || '（預設）';
+    detail.querySelector('.agent-summary-skill').textContent = `擅長：${curGoodAt || '（未填寫）'}`;
+    detail.querySelector('.agent-toggle-btn').textContent = curEnabled ? '停用' : '啟用';
+  }
+
+  headBtn.onclick = () => {
+    const expanded = headBtn.getAttribute('aria-expanded') === 'true';
+    headBtn.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+    detail.hidden = expanded;
+  };
+
+  const editorEl = detail.querySelector('.agent-row-editor');
+  const editBtn = detail.querySelector('.agent-edit-btn');
+  editBtn.onclick = () => {
+    editorEl.hidden = !editorEl.hidden;
+  };
+
+  const toggleBtn = detail.querySelector('.agent-toggle-btn');
+  toggleBtn.onclick = () => {
+    enabledInput.checked = !enabledInput.checked;
+    syncSummary();
+    updateSettingsState();
+  };
+
+  const deleteBtn = detail.querySelector('.agent-delete-btn');
+  deleteBtn.onclick = () => {
+    const curName = nameInput.value.trim() || '未命名 agent';
+    openConfirmDialog({
+      title: `刪除 agent「${curName}」？`,
+      body: '儲存後才會真正刪除。',
+      confirmLabel: '刪除',
+      cancelLabel: '取消',
+      danger: true,
+      alternative: {
+        label: '改為停用',
+        onClick: () => {
+          enabledInput.checked = false;
+          syncSummary();
+          updateSettingsState();
+        }
+      },
+      onConfirm: () => {
+        row.remove();
+        updateSettingsState();
+      }
+    });
+  };
+
+  [nameInput, effortInput, goodAtInput, modelSel].forEach(input => {
+    input.addEventListener('input', () => {
+      syncSummary();
+      updateSettingsState();
+    });
+  });
+  enabledInput.addEventListener('change', () => {
+    syncSummary();
+    updateSettingsState();
+  });
+
+  const rowsContainer = el('agent-rows');
+  if (isNew && rowsContainer.firstChild) {
+    rowsContainer.insertBefore(row, rowsContainer.firstChild);
+  } else {
+    rowsContainer.appendChild(row);
+  }
+}
+
+function filterAgentRows() {
+  const agentSearchInput = el('agent-search');
+  const q = (agentSearchInput?.value || '').trim().toLowerCase();
+  const rowsBox = el('agent-rows');
+  if (!rowsBox) return;
+  for (const row of rowsBox.querySelectorAll('.item-row')) {
+    const name = (row.querySelector('[data-f="name"]')?.value || '').toLowerCase();
+    const goodAt = (row.querySelector('[data-f="good_at"]')?.value || '').toLowerCase();
+    const match = !q || name.includes(q) || goodAt.includes(q);
+    row.hidden = !match;
+    row.style.display = match ? '' : 'none';
+  }
+}
+
+const agentSearchInput = el('agent-search');
+if (agentSearchInput) {
+  agentSearchInput.addEventListener('input', filterAgentRows);
 }
 
 el('add-allowed').onclick = () => addAllowedRow('', {});
-el('add-agent').onclick = () => addAgentRow('', { enabled: true, profile: 'claude-code' });
+el('add-agent').onclick = () => {
+  addAgentRow('', { enabled: true, profile: 'claude-code' }, true);
+  filterAgentRows();
+  updateSettingsState();
+};
 el('advanced-settings').onclick = () => openAdvanced();
 el('load-brain-briefing-default').onclick = () => loadBrainBriefingDefault();
 
@@ -62,4 +210,3 @@ function collectAgents() {
   }
   return agents;
 }
-
