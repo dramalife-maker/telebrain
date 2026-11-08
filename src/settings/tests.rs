@@ -487,6 +487,13 @@ fn page_html_外部標題不經_inner_html_寫入() {
 }
 
 #[test]
+fn page_html_導覽標籤為情境() {
+    let index = asset("index.html");
+    assert!(index.contains("<button type=\"button\" data-tool=\"data\">情境</button>"));
+    assert!(!index.contains(">資料</button>"));
+}
+
+#[test]
 fn page_html_含五分類且不含禁用文案() {
     let index = asset("index.html");
     let tools: Vec<_> = ["overview", "calendar", "schedule", "data", "settings"]
@@ -503,7 +510,9 @@ fn page_html_含五分類且不含禁用文案() {
     assert!(planning_calendar.contains("/api/calendar"));
     assert!(planning_calendar.contains("/api/followups"));
     assert!(index.contains("id=\"quick-add-btn\""));
-    assert!(index.contains("data-data-section=\"memory\""));
+    assert!(index.contains("id=\"context-nav\""));
+    assert!(asset("js/shell/url.js").contains("'memories'"));
+    assert!(asset("js/data/nav.js").contains("所有記憶"));
     let data_memory = asset("js/data/memory.js");
     assert!(
         data_memory.contains("/api/memories"),
@@ -745,8 +754,8 @@ fn page_html_agent列含profile不含命令參數() {
 #[test]
 fn page_html_含專案工具() {
     let index = asset("index.html");
-    assert!(index.contains("data-data-section=\"project\""));
-    assert!(index.contains("data-data-panel=\"project\""));
+    assert!(index.contains("id=\"context-new-project\""));
+    assert!(asset("js/data/nav.js").contains("context-add-project"));
     let projects_js = asset("js/data/projects.js");
     assert!(projects_js.contains("/api/projects"));
     assert!(

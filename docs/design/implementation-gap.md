@@ -63,10 +63,10 @@
 | 需求 | 現況 | 標記 | 備註 |
 |---|---|---|---|
 | 全域／聊天記憶 | `memories`：`chat_id` NULL＝全域，有值＝綁定聊天（＋thread） | ✅ | |
-| **專案記憶** | memories 沒有 project_id | ❓ | 決定：①加 `project_id` 欄位（大腦注入記憶時也要依專案篩選）；或 ②設計拿掉「這裡的記憶」區塊，專案只顯示設定＋對話紀錄 |
+| 專案記憶 | memories 沒有 project_id | ✅ | 決定：暫不需要；專案頁只顯示設定＋對話紀錄，不顯示記憶區塊 |
 | 記憶 CRUD | `GET/POST /api/memories`、`PUT/DELETE /api/memories/{id}` | ✅ | |
-| 依情境篩選 | 前端可用 chat_id 分組 | ✅ | 聊天名稱需要 chat_id→名稱對照（可從 chat_allowed／inbox 名稱表取得） |
-| 專案 CRUD、啟用、可寫、別名 | `/api/projects`（projects 表有 aliases、enabled、writable） | ✅ | 確認 PUT 是否允許改 writable（schema 註解提到放開權限只能從指令列做，**這是安全決策**，網頁開放可寫前請確認） |
+| 依情境篩選 | 前端可用 chat_id 分組 | ✅ | 聊天名稱取自設定 `chat.allowed` 的標籤，沒有標籤時顯示 Chat ID |
+| 專案 CRUD、啟用、可寫、別名 | `/api/projects`（projects 表有 aliases、enabled、writable） | ✅ | PUT 允許改 writable；網頁開啟可寫前必須經確認框（名稱與路徑），關閉不需確認；PUT 需帶完整欄位 |
 | 對話紀錄（唯讀） | `GET /api/sessions`（SessionSummary 含 project_name、summary、updated_at） | ✅ | |
 
 ## 7. 首次設定
@@ -82,7 +82,7 @@
 1. **console-shell**：外觀 tokens、頂部導覽、全站狀態、右下版本標籤、雙欄版型元件（✅ 為主，含「已儲存待套用」旗標 🟡）
 2. **console-overview-calendar**：總覽＋行事曆＋快速新增（✅）
 3. **console-settings-readfirst**：設定改為先讀後改、分組雙欄、秘密欄位遮罩（✅）
-4. **console-context-page**：情境頁（先決定專案記憶 ❓ 與網頁可寫權限）
+4. **console-context-page**：情境頁（專案記憶不做；網頁可寫需確認框）
 5. **console-setup-detect**：首次設定＋偵測接口（🔴）
 6. **inbox-http-api**＋**console-inbox**：收件匣接口與頁面（🔴）
 7. **schedule-lifecycle**：暫停、刪除、上次執行／失敗（🔴），再做 **console-schedules**

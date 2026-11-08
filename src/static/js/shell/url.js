@@ -1,15 +1,23 @@
+// 情境頁的 section：memories | sessions | global | project-<id> | chat-<chat_id>；
+// 'project-first' 是舊 `project` 的暫時值，資料載入後由 showDataSection 換成第一個專案。
+function resolveDataSection(section) {
+  const aliases = { memory: 'memories', session: 'sessions', project: 'project-first' };
+  if (Object.hasOwn(aliases, section)) return aliases[section];
+  return /^(memories|sessions|global|project-first|project-\d+|chat--?\d+)$/.test(section) ? section : 'memories';
+}
+
 function resolveView(name, section) {
   const legacy = {
     status: ['overview', null], logs: ['settings', 'logs'],
-    memory: ['data', 'memory'], project: ['data', 'project'],
-    session: ['data', 'session'], template: ['schedule', null],
+    memory: ['data', 'memories'], project: ['data', 'project-first'],
+    session: ['data', 'sessions'], template: ['schedule', null],
   };
   if (Object.hasOwn(legacy, name)) [name, section] = legacy[name];
   if (!['overview', 'calendar', 'schedule', 'data', 'settings'].includes(name)) {
     name = location.pathname.endsWith('/settings') ? 'settings' : 'overview';
   }
-  const sections = name === 'data' ? ['memory', 'project', 'session'] :
-    name === 'settings' ? ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs'] : [];
+  if (name === 'data') return { tool: name, section: resolveDataSection(section) };
+  const sections = name === 'settings' ? ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs'] : [];
   if (!sections.includes(section)) section = sections[0] || null;
   return { tool: name, section };
 }

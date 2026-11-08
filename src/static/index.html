@@ -16,7 +16,7 @@
     <button type="button" data-tool="overview">總覽</button>
     <button type="button" data-tool="calendar">行事曆</button>
     <button type="button" data-tool="schedule">排程</button>
-    <button type="button" data-tool="data">資料</button>
+    <button type="button" data-tool="data">情境</button>
     <button type="button" data-tool="settings">設定</button>
     </nav>
     <div class="shell-indicators">
@@ -124,82 +124,38 @@
       </div>
     </section>
     <section id="view-data" class="list-detail" data-tool-panel="data" hidden>
-      <nav class="side list-detail-list" aria-label="資料分類">
-        <button type="button" data-data-section="memory">記憶</button>
-        <button type="button" data-data-section="project">專案</button>
-        <button type="button" data-data-section="session">對話紀錄</button>
+      <nav id="context-nav" class="list-detail-list" aria-label="情境">
+        <div class="context-head">
+          <h1>情境</h1>
+          <label for="context-search" class="visually-hidden">搜尋專案或聊天</label>
+          <input id="context-search" type="search" placeholder="搜尋專案或聊天" autocomplete="off">
+        </div>
+        <div id="context-groups"></div>
       </nav>
-      <div class="main-body list-detail-body">
-    <section id="view-memory" data-data-panel="memory" hidden>
-      <h1>記憶</h1>
-      <p class="page-description">管理全域或指定聊天的長期記憶。</p>
-      <p id="memory-notice" hidden></p>
-      <div id="memory-editor">
-        <div id="memory-form" class="item-row">
-          <div class="memory-form-head">
-            <h2>新增</h2>
-            <span class="item-actions">
-              <button type="button" id="memory-add" class="small">新增</button>
-            </span>
+      <div id="context-detail" class="main-body list-detail-body" data-ready="false">
+        <p id="data-notice" hidden></p>
+        <div id="context-new-project" class="ctx-section" hidden>
+          <h2 class="ctx-new-title">新增專案</h2>
+          <div id="project-form" class="ctx-card ctx-form">
+            <div class="row"><label>名稱</label><input id="project-new-name" type="text"></div>
+            <div class="row"><label>路徑</label><input id="project-new-path" type="text"></div>
+            <div class="row"><label>說明</label><input id="project-new-description" type="text"></div>
+            <div class="row"><label>Aliases</label><input id="project-new-aliases" type="text" placeholder="逗號分隔"></div>
+            <div class="row"><label>System prompt</label><textarea id="project-new-system"></textarea></div>
+            <div class="ctx-checks">
+              <label><input type="checkbox" id="project-new-writable"> 可寫</label>
+              <label><input type="checkbox" id="project-new-enabled" checked> 啟用</label>
+            </div>
+            <p id="project-form-error" class="field-error" hidden></p>
+            <div class="ctx-editor-actions">
+              <button type="button" id="project-new-cancel" class="secondary">取消</button>
+              <button type="button" id="project-add">新增</button>
+            </div>
           </div>
-          <textarea id="memory-new-content" aria-label="新增記憶內容" placeholder="記憶內容"></textarea>
-          <div class="scope-row">
-            <label><input type="checkbox" id="memory-new-global" checked> 全域</label>
-            <label>chat_id <input type="text" id="memory-new-chat" disabled></label>
-            <label>thread_id <input type="text" id="memory-new-thread" disabled></label>
-          </div>
-          <p id="memory-form-error" class="field-error" style="margin-left:0" hidden></p>
         </div>
-        <p id="memory-list-empty" class="empty-state" hidden>尚無記憶。新增一則需要長期保留的資訊。</p><div id="memory-list"></div>
+        <div id="context-detail-content"></div>
       </div>
-    </section>
-    <section id="view-project" data-data-panel="project" hidden>
-      <h1>專案</h1>
-      <p class="page-description">管理 Agent 可以使用的工作目錄與專案指示。</p>
-      <p id="project-notice" hidden></p>
-      <div id="project-editor">
-        <div id="project-form" class="item-row">
-          <div class="project-form-head">
-            <h2>新增</h2>
-            <span class="item-actions">
-              <button type="button" id="project-add" class="small">新增</button>
-            </span>
-          </div>
-          <div class="row"><label>名稱</label><input id="project-new-name" type="text"></div>
-          <div class="row"><label>路徑</label><input id="project-new-path" type="text"></div>
-          <div class="row"><label>說明</label><input id="project-new-description" type="text"></div>
-          <div class="row"><label>Aliases</label><input id="project-new-aliases" type="text" placeholder="逗號分隔"></div>
-          <div class="row"><label>System prompt</label><textarea id="project-new-system"></textarea></div>
-          <div class="scope-row">
-            <label><input type="checkbox" id="project-new-writable"> 可寫</label>
-            <label><input type="checkbox" id="project-new-enabled" checked> 啟用</label>
-          </div>
-          <p id="project-form-error" class="field-error" style="margin-left:0" hidden></p>
-        </div>
-        <p id="project-list-empty" class="empty-state" hidden>還沒有專案。填寫上方名稱與路徑，新增第一個工作目錄。</p><div id="project-list"></div>
-      </div>
-    </section>
-    <section id="view-session" data-data-panel="session" hidden>
-      <h1>對話紀錄</h1>
-      <p class="page-description">查看各聊天與話題的對話摘要。</p>
-      <p id="session-notice" hidden></p>
-      <p id="session-empty" class="empty-state" hidden>尚無對話紀錄。從 Telegram 開始對話後，摘要會出現在這裡。</p><div class="table-scroll" role="region" aria-label="session 清單" tabindex="0"><table id="session-table">
-        <thead>
-          <tr>
-            <th>Chat</th>
-            <th>Thread</th>
-            <th>Agent</th>
-            <th>專案</th>
-            <th>摘要</th>
-            <th>更新時間</th>
-          </tr>
-        </thead>
-        <tbody id="session-list"></tbody>
-      </table></div>
-    </section>
-      </div>
-    </section>
-    <section id="view-schedule" data-tool-panel="schedule" hidden>
+    </section>    <section id="view-schedule" data-tool-panel="schedule" hidden>
       <h1>排程</h1>
       <p class="page-description">查看及調整提醒與 Agent 任務。新增排程請在 Telegram 告訴大腦。</p>
       <p id="schedule-notice" hidden></p>

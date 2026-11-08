@@ -28,11 +28,11 @@ src/static/
     ├── schedule/       # 排程工具
     │   ├── list.js     # 排程清單渲染、排程狀態過濾與輪詢
     │   └── drawer.js   # 排程詳情抽屜、排程欄位編輯與儲存、抽屜焦點捕捉
-    ├── data/           # 資料工具
-    │   ├── nav.js      # 資料側欄分類（記憶、專案、對話紀錄）導覽切換（showDataSection）
-    │   ├── memory.js   # 記憶列表渲染、新增、儲存、刪除與記憶範圍連動
-    │   ├── projects.js # 專案列表渲染、編輯、建立、可寫切換與刪除
-    │   └── sessions.js # 對話紀錄列表渲染與更新
+    ├── data/           # 情境工具（URL `view=data`）
+    │   ├── nav.js      # 情境狀態與載入、左欄（總覽、全域、專案、聊天）與搜尋、標題區、情境選取（showDataSection, selectContext）、共用 DOM 與請求工具（ctxEl, ctxSend）
+    │   ├── memory.js   # 全域／聊天／總覽的記憶清單、新增（範圍即目前情境）、先讀後改編輯與刪除確認
+    │   ├── projects.js # 專案設定（啟用、可寫確認、先讀後改欄位，立即 PUT）、新增專案表單與刪除確認
+    │   └── sessions.js # 依情境篩選的對話紀錄表格與本地時區時間
     ├── settings/       # 設定工具
     │   ├── state.js    # 設定工具狀態（dirty 檢查、快照比較、表單變更監聽與未儲存提示）
     │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單收合列與摘要、進階設定切換

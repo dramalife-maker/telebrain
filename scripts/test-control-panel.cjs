@@ -21,19 +21,20 @@ const schedule = {
 };
 
 async function fixture(browser, options = {}) {
-  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(options.reducedMotion ? { reducedMotion: options.reducedMotion } : {}) });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(options.reducedMotion ? { reducedMotion: options.reducedMotion } : {}), ...(options.timezoneId ? { timezoneId: options.timezoneId } : {}) });
   const page = await context.newPage();
   const calls = [];
   const errors = [];
   const reads = [];
   const externalRequests = [];
+  const dialogs = [];
   context.on('request', request => {
     if (new URL(request.url()).origin !== 'http://telebrain.test') externalRequests.push(request.url());
   });
   let serverPending = !!options.pendingApply;
   page.on('pageerror', e => { console.error('PAGE ERROR:', e); errors.push(e.message); });
   if (process.env.DEBUG_PAGE_CONSOLE) page.on('console', m => console.log('PAGE CONSOLE:', m.type(), m.text()));
-  page.on('dialog', dialog => dialog.accept());
+  page.on('dialog', dialog => { dialogs.push(dialog.message()); dialog.accept(); });
   await context.route('http://telebrain.test/**', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -81,9 +82,14 @@ async function fixture(browser, options = {}) {
     if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? Array.from({ length: 24 }, (_, i) => ({ id: i + 1, content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' })) : [] };
     if (url.pathname === '/api/calendar') body = { ok: true, items: [], skipped_schedules: 0 };
     if (url.pathname === '/api/followups') body = { ok: true, followups: [] };
-    if (url.pathname === '/api/projects') body.projects = [];
-    if (url.pathname === '/api/memories') body.memories = [];
-    if (url.pathname === '/api/sessions') body.sessions = [];
+    if (url.pathname === '/api/projects') body.projects = options.projects || [];
+    if (url.pathname === '/api/memories') body.memories = options.memories || [];
+    if (url.pathname === '/api/sessions') body.sessions = options.sessions || [];
+    if (options.readDelay && options.readDelay[url.pathname]) await new Promise(resolve => setTimeout(resolve, options.readDelay[url.pathname]));
+    if (options.readStatus && options.readStatus[url.pathname]) {
+      const [status, failure] = options.readStatus[url.pathname];
+      return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(failure) });
+    }
     if (url.pathname === '/api/schedules') body.schedules = options.schedules ? [schedule] : [];
     if (url.pathname === '/api/schedules/1') body.schedule = schedule;
     if (url.pathname === '/api/schedule-templates') body.templates = [];
@@ -95,7 +101,7 @@ async function fixture(browser, options = {}) {
   await page.goto('http://telebrain.test/settings');
   await page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
   await page.waitForTimeout(100);
-  return { context, page, calls, errors, reads, externalRequests };
+  return { context, page, calls, errors, reads, externalRequests, dialogs };
 }
 
 async function modifyField(page, selector, value) {
@@ -121,6 +127,99 @@ async function modifyField(page, selector, value) {
   }
 }
 
+const contextConfig = {
+  ...config,
+  chat: {
+    ...config.chat,
+    allowed: {
+      '-456': { label: 'Home', user_ids: [123], require_mention: false },
+      '-123': { label: '工作通知', user_ids: [123], require_mention: false },
+      '-555': { label: 'Book club', user_ids: [123], require_mention: false },
+    },
+  },
+};
+
+function contextData() {
+  return {
+    projects: [
+      { id: 1, name: 'blog', path: 'D:\\workspace\\blog', aliases: ['部落格', 'site'], writable: false, enabled: true, description: '個人部落格', system_prompt: '先跑測試再回報' },
+      { id: 2, name: '工作系統', path: 'D:\\work\\system', aliases: [], writable: true, enabled: false, description: '', system_prompt: null },
+    ],
+    memories: [
+      { id: 11, content: '稱呼我 Power', chat_id: null, message_thread_id: null, is_global: true, chat_label: null },
+      { id: 12, content: '家裡的管理室在一樓', chat_id: '-456', message_thread_id: null, is_global: false, chat_label: 'Home' },
+      { id: 13, content: '這個話題只談採買', chat_id: '-456', message_thread_id: '12', is_global: false, chat_label: 'Home' },
+      { id: 14, content: '未登記聊天的備忘', chat_id: '-789', message_thread_id: null, is_global: false, chat_label: null },
+    ],
+    sessions: [
+      { chat_id: '-456', thread_id: '12', agent: 'claude-code', project_name: 'blog', summary: '整理部落格草稿', updated_at: '2026-11-07 02:30:00' },
+      { chat_id: '-456', thread_id: null, agent: 'cursor', project_name: null, summary: '討論週末行程', updated_at: '2026-11-06 12:00:00' },
+      { chat_id: '-123', thread_id: null, agent: 'claude-code', project_name: '工作系統', summary: '健康檢查正常', updated_at: '2026-11-05 00:05:00' },
+    ],
+  };
+}
+
+function contextServer(extra = {}) {
+  const data = { ...contextData(), ...(extra.data || {}) };
+  const state = { data, failNext: null, nextId: 100 };
+  const write = async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const method = request.method();
+    const body = method === 'DELETE' ? null : request.postDataJSON();
+    if (state.failNext) {
+      const failure = state.failNext;
+      state.failNext = null;
+      return route.fulfill({ status: failure.status || 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: failure.error }) });
+    }
+    const reply = (more = {}) => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, ...more }) });
+    const id = Number(url.pathname.split('/').pop());
+    if (url.pathname === '/api/memories' && method === 'POST') {
+      const chatId = body.chat_id || null;
+      data.memories.push({ id: ++state.nextId, content: body.content, chat_id: chatId, message_thread_id: body.message_thread_id || null, is_global: !chatId, chat_label: null });
+      return reply({ id: state.nextId });
+    }
+    if (url.pathname.startsWith('/api/memories/') && method === 'PUT') {
+      data.memories.find(m => m.id === id).content = body.content;
+      return reply();
+    }
+    if (url.pathname.startsWith('/api/memories/') && method === 'DELETE') {
+      data.memories.splice(data.memories.findIndex(m => m.id === id), 1);
+      return reply();
+    }
+    if (url.pathname === '/api/projects' && method === 'POST') {
+      data.projects.push({ id: ++state.nextId, ...body, system_prompt: body.system_prompt || null });
+      return reply({ id: state.nextId });
+    }
+    if (url.pathname.startsWith('/api/projects/') && method === 'PUT') {
+      Object.assign(data.projects.find(p => p.id === id), body, { system_prompt: body.system_prompt || null });
+      return reply();
+    }
+    if (url.pathname.startsWith('/api/projects/') && method === 'DELETE') {
+      data.projects.splice(data.projects.findIndex(p => p.id === id), 1);
+      return reply();
+    }
+    return reply();
+  };
+  return { state, options: { config: contextConfig, projects: data.projects, memories: data.memories, sessions: data.sessions, write, ...(extra.options || {}) } };
+}
+
+async function openContext(browser, section, extra = {}) {
+  const server = contextServer(extra);
+  const fx = await fixture(browser, server.options);
+  await fx.page.goto('http://telebrain.test/?view=data' + (section ? '&section=' + encodeURIComponent(section) : ''));
+  await fx.page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
+  return { ...fx, server };
+}
+
+async function contextReady(page) {
+  return page.waitForFunction(() => document.getElementById('context-detail')?.dataset.ready === 'true', null, { timeout: 4000 }).then(() => true, () => false);
+}
+
+async function gotoContext(page, section) {
+  await page.locator(`#context-nav [data-context="${section}"]`).click();
+  await page.waitForFunction(s => document.querySelector('#context-nav [aria-current="true"]')?.dataset.context === s, section);
+}
 async function check(name, body) {
   if (process.env.UI_TEST_FILTER && !name.includes(process.env.UI_TEST_FILTER)) return;
   await body();
@@ -2035,13 +2134,18 @@ async function check(name, body) {
     });
 
     await check('shell restores URL sections, legacy views and first-run routing', async () => {
-      const { context, page, errors } = await fixture(browser);
+      const { context, page, errors } = await fixture(browser, contextServer().options);
       const rows = [
         ['/', 'overview', null], ['/settings', 'settings', 'chat'],
         ['/?view=status', 'overview', null], ['/?view=logs', 'settings', 'logs'],
-        ['/?view=memory', 'data', 'memory'], ['/?view=project', 'data', 'project'],
-        ['/?view=session', 'data', 'session'], ['/?view=template', 'schedule', null],
-        ['/?view=data&section=nope', 'data', 'memory'], ['/?view=nope', 'overview', null],
+        ['/?view=memory', 'data', 'memories'], ['/?view=project', 'data', 'project-1'],
+        ['/?view=session', 'data', 'sessions'], ['/?view=template', 'schedule', null],
+        ['/?view=data', 'data', 'memories'],
+        ['/?view=data&section=memory', 'data', 'memories'], ['/?view=data&section=session', 'data', 'sessions'],
+        ['/?view=data&section=nope', 'data', 'memories'], ['/?view=data&section=project-999', 'data', 'memories'],
+        ['/?view=data&section=project-2', 'data', 'project-2'], ['/?view=data&section=global', 'data', 'global'],
+        ['/?view=data&section=chat--456', 'data', 'chat--456'], ['/?view=data&section=chat-999', 'data', 'memories'],
+        ['/?view=nope', 'overview', null],
         ['/settings?section=whitelist', 'settings', 'whitelist'],
         ['/settings?view=nope', 'settings', 'chat'],
       ];
@@ -2050,9 +2154,19 @@ async function check(name, body) {
         await page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
         assert(await page.locator(`[data-tool-panel="${tool}"]`).isVisible(), url);
         assert.equal(new URL(page.url()).searchParams.get('view'), tool);
-        assert.equal(new URL(page.url()).searchParams.get('section'), section);
-        if (section) assert(await page.locator(`[data-${tool === 'data' ? 'data' : 'section'}-panel="${section}"]`).isVisible());
+        if (tool === 'data') {
+          assert(await contextReady(page), `${url} renders the context page`);
+          assert.equal(await page.locator('#context-nav [aria-current="true"]').getAttribute('data-context'), section, url);
+        }
+        assert.equal(new URL(page.url()).searchParams.get('section'), section, url);
+        if (section && tool === 'settings') assert(await page.locator(`[data-section-panel="${section}"]`).isVisible());
       }
+      const bare = await fixture(browser);
+      await bare.page.goto('http://telebrain.test/?view=project');
+      await bare.page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
+      assert(await contextReady(bare.page), 'legacy project view renders without projects');
+      assert.equal(new URL(bare.page.url()).searchParams.get('section'), 'memories');
+      await bare.context.close();
       await page.locator('#brain-indicator').click();
       assert(await page.locator('[data-section-panel="brain"]').isVisible());
       await page.reload();
@@ -2060,8 +2174,10 @@ async function check(name, body) {
       assert(await page.locator('[data-section-panel="brain"]').isVisible());
       const historyLength = await page.evaluate(() => history.length);
       await page.locator('[data-tool="data"]').click();
-      await page.locator('[data-data-section="project"]').click();
+      assert(await contextReady(page), 'context page renders after tool switch');
+      await page.locator('#context-nav [data-context="global"]').click();
       assert.equal(await page.evaluate(() => history.length), historyLength);
+      assert.equal(new URL(page.url()).searchParams.get('section'), 'global');
       assert.deepEqual(errors, []);
       await context.close();
       const first = await fixture(browser, { firstRun: true });
@@ -2073,6 +2189,482 @@ async function check(name, body) {
       await first.context.close();
     });
 
+    await check('top navigation labels the data tool as context', async () => {
+      const { context, page } = await fixture(browser);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '排程', '情境', '設定']);
+      await context.close();
+    });
+
+    await check('context list groups overview, global, projects and chats with search', async () => {
+      const { context, page, errors } = await openContext(browser, 'memories');
+      assert(await contextReady(page), 'context page renders');
+      const groups = await page.locator('#context-nav .context-group').evaluateAll(nodes => nodes.map(n => ({
+        group: n.dataset.group,
+        title: n.querySelector('.context-group-name').textContent,
+        items: [...n.querySelectorAll('.context-item')].map(b => b.dataset.context),
+      })));
+      assert.deepEqual(groups, [
+        { group: 'overview', title: '總覽', items: ['memories', 'sessions'] },
+        { group: 'global', title: '全域', items: ['global'] },
+        { group: 'projects', title: '專案', items: ['project-1', 'project-2'] },
+        { group: 'chats', title: '聊天', items: ['chat--789', 'chat--555', 'chat--456', 'chat--123'] },
+      ]);
+      assert.equal(await page.locator('#context-nav .context-group[data-group="projects"] #context-add-project').innerText(), '＋ 新增');
+      assert.equal(await page.locator('#context-nav .context-group:not([data-group="projects"]) #context-add-project').count(), 0);
+      const item = key => page.locator(`#context-nav [data-context="${key}"]`);
+      assert.deepEqual(await item('project-1').locator('.context-badge').allInnerTexts(), []);
+      assert.deepEqual(await item('project-2').locator('.context-badge').allInnerTexts(), ['可寫', '停用']);
+      assert.equal(await item('chat--456').locator('.context-name').innerText(), 'Home');
+      assert.equal(await item('chat--456').locator('.context-meta').innerText(), '2 則記憶 · 2 段對話');
+      assert.equal(await item('chat--789').locator('.context-name').innerText(), '-789');
+      assert.equal(await item('chat--789').locator('.context-meta').innerText(), '1 則記憶 · 0 段對話');
+      assert.equal(await item('chat--555').locator('.context-meta').innerText(), '0 則記憶 · 0 段對話');
+      assert.equal(await item('chat--123').locator('.context-meta').innerText(), '0 則記憶 · 1 段對話');
+      assert.equal(await item('memories').locator('.context-meta').innerText(), '4');
+      assert.equal(await item('sessions').locator('.context-meta').innerText(), '3');
+      assert.equal(await item('global').locator('.context-meta').innerText(), '1');
+      assert.equal(await item('memories').getAttribute('aria-current'), 'true');
+      assert.equal(await page.locator('#context-nav [aria-current]').count(), 1);
+
+      const visible = group => page.locator(`#context-nav .context-group[data-group="${group}"] .context-item`).evaluateAll(nodes => nodes.map(n => n.dataset.context));
+      await page.locator('#context-search').fill('工作');
+      assert.deepEqual(await visible('projects'), ['project-2']);
+      assert.deepEqual(await visible('chats'), ['chat--123']);
+      assert.deepEqual(await visible('overview'), ['memories', 'sessions']);
+      assert.deepEqual(await visible('global'), ['global']);
+      await page.locator('#context-search').fill('HOME');
+      assert.deepEqual(await visible('projects'), []);
+      assert.deepEqual(await visible('chats'), ['chat--456']);
+      assert.match(await page.locator('#context-nav .context-group[data-group="projects"] .context-empty').innerText(), /沒有符合「HOME」的項目/);
+      await page.locator('#context-search').fill('');
+      assert.equal((await visible('chats')).length, 4);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('context page keeps the existing unavailable notices', async () => {
+      const { context, page } = await openContext(browser, 'memories', { options: { readStatus: { '/api/memories': [503, { ok: false, error: '服務未就緒，無法管理記憶' }] } } });
+      assert(await contextReady(page), 'context page renders');
+      assert.match(await page.locator('#context-detail').innerText(), /服務未就緒，無法管理記憶/);
+      assert.equal(await page.locator('#context-memory-add').count(), 0);
+      await context.close();
+    });
+
+    await check('project context edits settings immediately and keeps input on failure', async () => {
+      const { context, page, calls, server, dialogs } = await openContext(browser, 'project-1');
+      assert(await contextReady(page), 'context page renders');
+      assert.equal(await page.locator('#context-title').innerText(), 'blog');
+      assert.equal(await page.locator('#context-sub').innerText(), 'D:\\workspace\\blog');
+      assert.equal(await page.locator('#context-project').isVisible(), true);
+      assert.equal(await page.locator('#context-memories').count(), 0, 'project context has no memory section');
+      const row = field => page.locator(`#context-project .ctx-row[data-field="${field}"]`);
+      assert.equal(await row('description').locator('.ctx-value').innerText(), '個人部落格');
+      assert.equal(await row('aliases').locator('.ctx-value').innerText(), '部落格, site');
+      assert.equal(await row('description').locator('.ctx-editor').isVisible(), false);
+
+      await row('description').locator('.ctx-edit').click();
+      await row('description').locator('[data-ctx-input]').fill('技術筆記與隨筆');
+      await row('description').locator('.ctx-save').click();
+      await row('description').locator('.ctx-status').filter({ hasText: '已生效' }).waitFor();
+      const put = calls.filter(c => c.method === 'PUT' && c.path === '/api/projects/1');
+      assert.equal(put.length, 1);
+      assert.deepEqual(put[0].body, { name: 'blog', path: 'D:\\workspace\\blog', writable: false, enabled: true, description: '技術筆記與隨筆', aliases: ['部落格', 'site'], system_prompt: '先跑測試再回報' });
+      assert.equal(await row('description').locator('.ctx-value').innerText(), '技術筆記與隨筆');
+      assert.equal(await row('description').locator('.ctx-editor').isVisible(), false);
+
+      await row('aliases').locator('.ctx-edit').click();
+      await row('aliases').locator('[data-ctx-input]').fill('  a, b ,, c');
+      await row('aliases').locator('.ctx-save').click();
+      await row('aliases').locator('.ctx-status').filter({ hasText: '已生效' }).waitFor();
+      assert.deepEqual(calls.filter(c => c.path === '/api/projects/1').at(-1).body.aliases, ['a', 'b', 'c']);
+
+      await row('system_prompt').locator('.ctx-edit').click();
+      await row('system_prompt').locator('[data-ctx-input]').fill('');
+      await row('system_prompt').locator('.ctx-save').click();
+      await row('system_prompt').locator('.ctx-status').filter({ hasText: '已生效' }).waitFor();
+      assert.equal(calls.filter(c => c.path === '/api/projects/1').at(-1).body.system_prompt, '');
+      assert.equal(await row('system_prompt').locator('.ctx-value').innerText(), '（未設定）');
+
+      server.state.failNext = { status: 400, error: '路徑不存在' };
+      const before = calls.length;
+      await row('path').locator('.ctx-edit').click();
+      await row('path').locator('[data-ctx-input]').fill('D:\\missing');
+      await row('path').locator('.ctx-save').click();
+      await row('path').locator('.ctx-error').filter({ hasText: '路徑不存在' }).waitFor();
+      assert.equal(calls.length, before + 1);
+      assert.equal(await row('path').locator('[data-ctx-input]').inputValue(), 'D:\\missing');
+      assert.equal(await row('path').locator('.ctx-editor').isVisible(), true);
+      assert.equal(await row('path').locator('.ctx-value').innerText(), 'D:\\workspace\\blog');
+      await row('path').locator('.ctx-save').click();
+      await row('path').locator('.ctx-status').filter({ hasText: '已生效' }).waitFor();
+      assert.equal(await row('path').locator('.ctx-error').count(), 0);
+      assert.equal(await page.locator('#context-sub').innerText(), 'D:\\missing');
+
+      await row('name').locator('.ctx-edit').click();
+      await row('name').locator('[data-ctx-input]').fill('notes');
+      await row('name').locator('.ctx-cancel').click();
+      assert.equal(await row('name').locator('.ctx-value').innerText(), 'blog');
+      assert.equal(await row('name').locator('.ctx-editor').isVisible(), false);
+
+      await page.locator('#context-project-enabled').uncheck();
+      await page.locator('#context-project-enabled-status').filter({ hasText: '已生效' }).waitFor();
+      assert.equal(calls.filter(c => c.path === '/api/projects/1').at(-1).body.enabled, false);
+      assert.deepEqual(await page.locator('#context-nav [data-context="project-1"] .context-badge').allInnerTexts(), ['停用']);
+      assert.deepEqual(dialogs, []);
+      await context.close();
+    });
+
+    await check('project delete asks in the shared dialog and keeps the project on cancel', async () => {
+      const { context, page, calls, dialogs } = await openContext(browser, 'project-1');
+      assert(await contextReady(page), 'context page renders');
+      await page.locator('#context-delete-project').click();
+      assert.equal(await page.locator('#settings-apply-overlay').isVisible(), true);
+      assert.equal(await page.locator('#settings-apply-title').innerText(), '刪除專案『blog』？');
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(await page.locator('#settings-apply-overlay').isVisible(), false);
+      assert.equal(calls.filter(c => c.method === 'DELETE').length, 0);
+      assert.equal(await page.locator('#context-nav [data-context="project-1"]').count(), 1);
+      assert.equal(await page.locator('#context-title').innerText(), 'blog');
+      await page.locator('#context-delete-project').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.querySelector('#context-nav [aria-current="true"]')?.dataset.context === 'memories');
+      assert.deepEqual(calls.filter(c => c.method === 'DELETE').map(c => c.path), ['/api/projects/1']);
+      assert.equal(await page.locator('#context-nav [data-context="project-1"]').count(), 0);
+      assert.deepEqual(dialogs, []);
+      await context.close();
+    });
+
+    await check('project creation keeps its fields and confirms writable before sending', async () => {
+      const { context, page, calls, server } = await openContext(browser, 'memories');
+      assert(await contextReady(page), 'context page renders');
+      await page.locator('#context-add-project').click();
+      assert.equal(await page.locator('#context-new-project').isVisible(), true);
+      assert.equal(await page.locator('#context-memories').count(), 0);
+      await page.locator('#project-new-name').fill('docs');
+      await page.locator('#project-new-path').fill('D:\\workspace\\docs');
+      await page.locator('#project-new-aliases').fill('文件, wiki');
+      await page.locator('#project-new-writable').check();
+      await page.locator('#project-add').click();
+      assert.equal(await page.locator('#settings-apply-title').innerText(), '允許 agent 修改『docs』？');
+      assert.match(await page.locator('#settings-apply-description').innerText(), /D:\\workspace\\docs/);
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(calls.filter(c => c.method === 'POST').length, 0, 'cancelled writable create sends nothing');
+      assert.equal(await page.locator('#project-new-name').inputValue(), 'docs');
+      server.state.failNext = { status: 400, error: '名稱已存在' };
+      await page.locator('#project-add').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.locator('#project-form-error').filter({ hasText: '名稱已存在' }).waitFor();
+      assert.equal(calls.filter(c => c.method === 'POST').length, 1);
+      assert.equal(await page.locator('#project-new-name').inputValue(), 'docs');
+      assert.equal(await page.locator('#project-new-writable').isChecked(), true);
+      await page.locator('#project-add').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => /^project-\d+$/.test(document.querySelector('#context-nav [aria-current="true"]')?.dataset.context || '') && document.getElementById('context-title')?.textContent === 'docs');
+      const post = calls.filter(c => c.method === 'POST' && c.path === '/api/projects').at(-1);
+      assert.deepEqual(post.body, { name: 'docs', path: 'D:\\workspace\\docs', description: '', aliases: ['文件', 'wiki'], system_prompt: '', writable: true, enabled: true });
+      assert.deepEqual(await page.locator('#context-nav [aria-current="true"] .context-badge').allInnerTexts(), ['可寫']);
+      assert.equal(await page.locator('#context-new-project').isVisible(), false);
+      assert.equal(await page.locator('#project-new-name').inputValue(), '', 'form is cleared after creating');
+
+      await page.locator('#context-add-project').click();
+      await page.locator('#project-new-name').fill('notes');
+      await page.locator('#project-new-path').fill('D:\\workspace\\notes');
+      await page.locator('#project-add').click();
+      await page.waitForFunction(() => document.getElementById('context-title')?.textContent === 'notes');
+      assert.equal(await page.locator('#settings-apply-overlay').isVisible(), false, 'read-only create needs no confirmation');
+      assert.equal(calls.filter(c => c.method === 'POST' && c.path === '/api/projects').at(-1).body.writable, false);
+      await page.locator('#context-add-project').click();
+      await page.locator('#project-new-cancel').click();
+      assert.equal(await page.locator('#context-new-project').isVisible(), false);
+      assert.equal(await page.locator('#context-title').innerText(), 'notes');
+      await context.close();
+    });
+
+    await check('writable needs confirmation naming the project and path before it is sent', async () => {
+      const { context, page, calls, dialogs } = await openContext(browser, 'project-1');
+      assert(await contextReady(page), 'context page renders');
+      const toggle = page.locator('#context-writable-toggle');
+      assert.equal(await toggle.innerText(), '開啟可寫…');
+      assert.match(await page.locator('#context-writable').innerText(), /agent 可以在這個資料夾裡新增、修改、刪除檔案，也能執行指令/);
+      await toggle.click();
+      assert.equal(await page.locator('#settings-apply-overlay').isVisible(), true);
+      assert.equal(await page.locator('#settings-apply-title').innerText(), '允許 agent 修改『blog』？');
+      assert.match(await page.locator('#settings-apply-description').innerText(), /D:\\workspace\\blog/);
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(calls.filter(c => c.method === 'PUT').length, 0, 'cancel sends nothing');
+      assert.deepEqual(await page.locator('#context-nav [data-context="project-1"] .context-badge').allInnerTexts(), []);
+      assert.equal(await page.locator('#context-writable').getAttribute('data-writable'), 'false');
+
+      await toggle.click();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#settings-apply-overlay').isVisible(), false);
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'context-writable-toggle', 'Escape returns focus to the control');
+      assert.equal(calls.filter(c => c.method === 'PUT').length, 0);
+
+      await toggle.click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.locator('#context-writable-status').filter({ hasText: '已生效' }).waitFor();
+      const on = calls.filter(c => c.method === 'PUT' && c.path === '/api/projects/1');
+      assert.equal(on.length, 1);
+      assert.equal(on[0].body.writable, true);
+      assert.deepEqual(await page.locator('#context-nav [data-context="project-1"] .context-badge').allInnerTexts(), ['可寫']);
+      assert.equal(await page.locator('#context-writable').getAttribute('data-writable'), 'true');
+      assert.equal(await toggle.innerText(), '關閉可寫');
+
+      await toggle.click();
+      assert.equal(await page.locator('#settings-apply-overlay').isVisible(), false, 'turning off needs no confirmation');
+      await page.locator('#context-writable-status').filter({ hasText: '已生效' }).waitFor();
+      await page.waitForFunction(() => document.getElementById('context-writable').dataset.writable === 'false');
+      const off = calls.filter(c => c.method === 'PUT' && c.path === '/api/projects/1');
+      assert.equal(off.length, 2);
+      assert.equal(off[1].body.writable, false);
+      assert.deepEqual(await page.locator('#context-nav [data-context="project-1"] .context-badge').allInnerTexts(), []);
+      assert.deepEqual(dialogs, []);
+      await context.close();
+    });
+
+    await check('memories follow the context and new ones take its scope', async () => {
+      const { context, page, calls, server, dialogs } = await openContext(browser, 'chat--456');
+      assert(await contextReady(page), 'context page renders');
+      assert.equal(await page.locator('#context-title').innerText(), 'Home');
+      const cards = () => page.locator('#context-memories .ctx-memory').evaluateAll(nodes => nodes.map(n => n.dataset.id));
+      assert.deepEqual(await cards(), ['12', '13']);
+      assert.equal(await page.locator('#context-memories .ctx-memory[data-id="12"] .ctx-thread').count(), 0);
+      assert.equal(await page.locator('#context-memories .ctx-memory[data-id="13"] .ctx-thread').innerText(), 'thread 12');
+
+      await page.locator('#context-memory-add').click();
+      assert.equal(await page.locator('#context-memories .ctx-scope-chat').count(), 0, 'chat context has a fixed scope');
+      await page.locator('#context-memories .ctx-memory-input').fill('新的家用備忘');
+      await page.locator('#context-memories .ctx-save').click();
+      await page.locator('#context-memories .ctx-memory', { hasText: '新的家用備忘' }).waitFor();
+      assert.deepEqual(calls.filter(c => c.method === 'POST' && c.path === '/api/memories').at(-1).body, { content: '新的家用備忘', chat_id: '-456' });
+
+      await gotoContext(page, 'global');
+      assert.deepEqual(await cards(), ['11']);
+      await page.locator('#context-memory-add').click();
+      await page.locator('#context-memories .ctx-memory-input').fill('全域新記憶');
+      await page.locator('#context-memories .ctx-save').click();
+      await page.locator('#context-memories .ctx-memory', { hasText: '全域新記憶' }).waitFor();
+      assert.deepEqual(calls.filter(c => c.method === 'POST' && c.path === '/api/memories').at(-1).body, { content: '全域新記憶' });
+
+      server.state.failNext = { status: 400, error: '此範圍記憶筆數已達上限' };
+      await page.locator('#context-memory-add').click();
+      await page.locator('#context-memories .ctx-memory-input').fill('失敗也要保留');
+      await page.locator('#context-memories .ctx-save').click();
+      await page.locator('#context-memories .ctx-error').filter({ hasText: '此範圍記憶筆數已達上限' }).waitFor();
+      assert.equal(await page.locator('#context-memories .ctx-memory-input').inputValue(), '失敗也要保留');
+      await page.locator('#context-memories .ctx-cancel').click();
+      assert.equal(await page.locator('#context-memories .ctx-memory-draft').count(), 0);
+      assert.deepEqual(dialogs, []);
+      await context.close();
+    });
+
+    await check('all-memories overview shows each context, jumps to it and keeps scope choice', async () => {
+      const { context, page, calls } = await openContext(browser, 'memories');
+      assert(await contextReady(page), 'context page renders');
+      assert.equal(await page.locator('#context-title').innerText(), '所有記憶');
+      const links = await page.locator('#context-memories .ctx-memory').evaluateAll(nodes => nodes.map(n => [n.dataset.id, n.querySelector('.ctx-scope-link').textContent, n.querySelector('.ctx-scope-link').dataset.context]));
+      assert.deepEqual(links, [
+        ['11', '全域', 'global'],
+        ['12', '聊天 · Home', 'chat--456'],
+        ['13', '聊天 · Home', 'chat--456'],
+        ['14', '聊天 · -789', 'chat--789'],
+      ]);
+      assert.equal(await page.locator('#context-memories .ctx-memory[data-id="13"] .ctx-thread').innerText(), 'thread 12');
+
+      await page.locator('#context-memory-add').click();
+      assert.equal(await page.locator('#context-memories .ctx-scope-global').isChecked(), true);
+      await page.locator('#context-memories .ctx-memory-input').fill('指定聊天');
+      await page.locator('#context-memories .ctx-scope-global').uncheck();
+      await page.locator('#context-memories .ctx-save').click();
+      assert.equal(await page.locator('#context-memories .ctx-error').innerText(), '非全域時請填 chat_id');
+      assert.equal(calls.filter(c => c.method === 'POST').length, 0);
+      await page.locator('#context-memories .ctx-scope-chat').fill('-789');
+      await page.locator('#context-memories .ctx-scope-thread').fill('5');
+      await page.locator('#context-memories .ctx-save').click();
+      await page.locator('#context-memories .ctx-memory', { hasText: '指定聊天' }).waitFor();
+      assert.deepEqual(calls.filter(c => c.method === 'POST').at(-1).body, { content: '指定聊天', chat_id: '-789', message_thread_id: '5' });
+
+      await page.locator('#context-memories .ctx-memory[data-id="12"] .ctx-scope-link').click();
+      await page.waitForFunction(() => document.querySelector('#context-nav [aria-current="true"]')?.dataset.context === 'chat--456');
+      assert.equal(await page.locator('#context-title').innerText(), 'Home');
+      assert.equal(new URL(page.url()).searchParams.get('section'), 'chat--456');
+      await context.close();
+    });
+
+    await check('memories edit read-first and delete through the shared dialog', async () => {
+      const { context, page, calls, dialogs } = await openContext(browser, 'global');
+      assert(await contextReady(page), 'context page renders');
+      const card = page.locator('#context-memories .ctx-memory[data-id="11"]');
+      assert.equal(await card.locator('.ctx-memory-body').innerText(), '稱呼我 Power');
+      assert.equal(await card.locator('.ctx-memory-input').count(), 0);
+      await card.locator('.ctx-memory-edit').click();
+      assert.equal(await card.locator('.ctx-memory-input').inputValue(), '稱呼我 Power');
+      await card.locator('.ctx-memory-input').fill('稱呼我 Boss');
+      await card.locator('.ctx-cancel').click();
+      assert.equal(await card.locator('.ctx-memory-body').innerText(), '稱呼我 Power');
+      await card.locator('.ctx-memory-edit').click();
+      await card.locator('.ctx-memory-input').fill('稱呼我 Boss');
+      await card.locator('.ctx-save').click();
+      await page.locator('#context-memories .ctx-memory[data-id="11"] .ctx-memory-body', { hasText: '稱呼我 Boss' }).waitFor();
+      assert.deepEqual(calls.filter(c => c.method === 'PUT' && c.path === '/api/memories/11').map(c => c.body), [{ content: '稱呼我 Boss' }]);
+
+      await page.locator('#context-memories .ctx-memory[data-id="11"] .ctx-memory-delete').click();
+      assert.equal(await page.locator('#settings-apply-title').innerText(), '刪除這則記憶？');
+      assert.match(await page.locator('#settings-apply-description').innerText(), /稱呼我 Boss/);
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(calls.filter(c => c.method === 'DELETE').length, 0);
+      assert.equal(await page.locator('#context-memories .ctx-memory[data-id="11"]').count(), 1);
+      await page.locator('#context-memories .ctx-memory[data-id="11"] .ctx-memory-delete').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => !document.querySelector('#context-memories .ctx-memory[data-id="11"]'));
+      assert.deepEqual(calls.filter(c => c.method === 'DELETE').map(c => c.path), ['/api/memories/11']);
+      assert.deepEqual(dialogs, []);
+      await context.close();
+    });
+
+    await check('deleting the only memory of an unlisted chat falls back to all memories', async () => {
+      const { context, page, calls, errors } = await openContext(browser, 'chat--789');
+      assert(await contextReady(page), 'context page renders');
+      assert.equal(await page.locator('#context-title').innerText(), '-789');
+      await page.locator('#context-memories .ctx-memory[data-id="14"] .ctx-memory-delete').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.querySelector('#context-nav [aria-current="true"]')?.dataset.context === 'memories');
+      assert.deepEqual(calls.filter(c => c.method === 'DELETE').map(c => c.path), ['/api/memories/14']);
+      assert.equal(await page.locator('#context-title').innerText(), '所有記憶');
+      assert.equal(new URL(page.url()).searchParams.get('section'), 'memories');
+      assert.equal(await page.locator('#context-nav [data-context="chat--789"]').count(), 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('project saves refuse to overwrite a writable change made elsewhere', async () => {
+      const notice = '專案權限已在別處變更，已重新載入，請再試一次';
+      const toReadOnly = await openContext(browser, 'project-2');
+      assert(await contextReady(toReadOnly.page), 'context page renders');
+      assert.equal(await toReadOnly.page.locator('#context-writable').getAttribute('data-writable'), 'true');
+      toReadOnly.server.state.data.projects.find(p => p.id === 2).writable = false;
+      const row = toReadOnly.page.locator('#context-project .ctx-row[data-field="description"]');
+      await row.locator('.ctx-edit').click();
+      await row.locator('[data-ctx-input]').fill('新的說明');
+      await row.locator('.ctx-save').click();
+      await toReadOnly.page.locator('#context-project .ctx-error', { hasText: notice }).waitFor();
+      assert.equal(toReadOnly.calls.filter(c => c.method === 'PUT').length, 0, 'no PUT is sent');
+      assert.equal(await toReadOnly.page.locator('#context-writable').getAttribute('data-writable'), 'false');
+      assert.deepEqual(await toReadOnly.page.locator('#context-nav [data-context="project-2"] .context-badge').allInnerTexts(), ['停用']);
+      await row.locator('.ctx-edit').click();
+      await row.locator('[data-ctx-input]').fill('新的說明');
+      await row.locator('.ctx-save').click();
+      await row.locator('.ctx-status').filter({ hasText: '已生效' }).waitFor();
+      const retry = toReadOnly.calls.filter(c => c.method === 'PUT');
+      assert.equal(retry.length, 1);
+      assert.equal(retry[0].body.writable, false);
+      assert.equal(retry[0].body.description, '新的說明');
+      await toReadOnly.context.close();
+
+      const toWritable = await openContext(browser, 'project-1');
+      assert(await contextReady(toWritable.page), 'context page renders');
+      assert.equal(await toWritable.page.locator('#context-writable').getAttribute('data-writable'), 'false');
+      toWritable.server.state.data.projects.find(p => p.id === 1).writable = true;
+      await toWritable.page.locator('#context-project-enabled').uncheck();
+      await toWritable.page.locator('#context-project .ctx-error', { hasText: notice }).waitFor();
+      assert.equal(toWritable.calls.filter(c => c.method === 'PUT').length, 0, 'no PUT is sent');
+      assert.equal(await toWritable.page.locator('#context-writable').getAttribute('data-writable'), 'true');
+      assert.equal(await toWritable.page.locator('#context-project-enabled').isChecked(), true);
+      await toWritable.context.close();
+
+      const explicit = await openContext(browser, 'project-1');
+      assert(await contextReady(explicit.page), 'context page renders');
+      explicit.server.state.data.projects.find(p => p.id === 1).description = '別處改過的說明';
+      await explicit.page.locator('#context-writable-toggle').click();
+      await explicit.page.locator('#confirm-settings-apply').click();
+      await explicit.page.locator('#context-writable-status').filter({ hasText: '已生效' }).waitFor();
+      const sent = explicit.calls.filter(c => c.method === 'PUT');
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0].body.writable, true);
+      assert.equal(sent[0].body.description, '別處改過的說明');
+      await explicit.context.close();
+    });
+
+    await check('a context picked while the page reloads is kept', async () => {
+      const readDelay = {};
+      const { context, page, errors } = await openContext(browser, 'memories', { options: { readDelay } });
+      assert(await contextReady(page), 'context page renders');
+      await page.locator('[data-tool="overview"]').click();
+      readDelay['/api/memories'] = 800;
+      await page.locator('[data-tool="data"]').click();
+      await page.locator('#context-nav [data-context="global"]').click();
+      assert.equal(await page.locator('#context-nav [aria-current="true"]').getAttribute('data-context'), 'global');
+      assert(await contextReady(page), 'reload finishes');
+      assert.equal(await page.locator('#context-nav [aria-current="true"]').getAttribute('data-context'), 'global');
+      assert.equal(await page.locator('#context-title').innerText(), '全域');
+      assert.equal(new URL(page.url()).searchParams.get('section'), 'global');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+    await check('sessions filter by context and show local time', async () => {
+      const header = ['Chat', 'Thread', 'Agent', '專案', '摘要', '更新時間'];
+      const rowsOf = page => page.locator('#context-sessions tbody tr').evaluateAll(nodes => nodes.map(n => [...n.children].map(td => td.textContent)));
+      const taipei = await openContext(browser, 'project-1', { options: { timezoneId: 'Asia/Taipei' } });
+      assert(await contextReady(taipei.page), 'context page renders');
+      assert.deepEqual(await taipei.page.locator('#context-sessions thead th').allInnerTexts(), header);
+      assert.deepEqual(await rowsOf(taipei.page), [['Home', '12', 'claude-code', 'blog', '整理部落格草稿', '2026-11-07 10:30']]);
+      await gotoContext(taipei.page, 'chat--456');
+      assert.deepEqual(await rowsOf(taipei.page), [
+        ['Home', '12', 'claude-code', 'blog', '整理部落格草稿', '2026-11-07 10:30'],
+        ['Home', '—', 'cursor', '—', '討論週末行程', '2026-11-06 20:00'],
+      ]);
+      assert.equal(await taipei.page.locator('#context-sessions').count(), 1);
+      await gotoContext(taipei.page, 'sessions');
+      assert.equal(await taipei.page.locator('#context-title').innerText(), '所有對話紀錄');
+      assert.equal(await taipei.page.locator('#context-sessions tbody tr').count(), 3);
+      assert.equal(await taipei.page.locator('#context-memories').count(), 0);
+      assert.deepEqual((await rowsOf(taipei.page))[2], ['工作通知', '—', 'claude-code', '工作系統', '健康檢查正常', '2026-11-05 08:05']);
+      await gotoContext(taipei.page, 'global');
+      assert.equal(await taipei.page.locator('#context-sessions').count(), 0);
+      await gotoContext(taipei.page, 'project-2');
+      assert.deepEqual((await rowsOf(taipei.page)).map(r => r[4]), ['健康檢查正常']);
+      await taipei.context.close();
+
+      const la = await openContext(browser, 'project-1', { options: { timezoneId: 'America/Los_Angeles' } });
+      assert(await contextReady(la.page), 'context page renders');
+      assert.deepEqual((await rowsOf(la.page)).map(r => r[5]), ['2026-11-06 18:30']);
+      await la.context.close();
+
+      const empty = await openContext(browser, 'sessions', { data: { sessions: [], memories: [], projects: [] } });
+      assert(await contextReady(empty.page), 'context page renders');
+      assert.match(await empty.page.locator('#context-detail').innerText(), /尚無對話紀錄/);
+      await empty.context.close();
+    });
+
+    await check('context pages stay inside the viewport at desktop, tablet and narrow widths', async () => {
+      const longName = 'monorepo-with-a-very-long-name-that-should-not-push-the-layout-sideways';
+      const data = contextData();
+      data.projects[0].path = 'D:\\workspace\\github\\very-long-organization-name\\monorepo-with-a-long-name\\packages\\' + longName;
+      data.projects[0].system_prompt = '這是 Rust 專案。改完程式後執行 cargo test。\n'.repeat(8);
+      data.memories[0].content = longName + longName;
+      const { context, page, errors } = await openContext(browser, 'memories', { data });
+      assert(await contextReady(page), 'context page renders');
+      for (const width of [1440, 1024, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const section of ['memories', 'sessions', 'global', 'project-1', 'project-2', 'chat--456']) {
+          await gotoContext(page, section);
+          assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${section} overflows horizontally at ${width}`);
+          const overflow = await page.locator('#context-detail').evaluate(node => node.scrollWidth - node.clientWidth);
+          assert(overflow <= 1, `${section} detail overflows by ${overflow}px at ${width}`);
+          await page.screenshot({ path: path.join(output, `context-${section}-${width}.png`), fullPage: true });
+        }
+        await gotoContext(page, 'project-1');
+        await page.locator('#context-writable-toggle').click();
+        const dialog = await page.locator('#settings-apply-dialog').boundingBox();
+        assert(dialog.x >= 0 && dialog.x + dialog.width <= width + 1, `writable dialog clipped at ${width}`);
+        const description = await page.locator('#settings-apply-description').evaluate(node => node.scrollWidth - node.clientWidth);
+        assert(description <= 1, `dialog text overflows at ${width}`);
+        await page.locator('#cancel-settings-apply').click();
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     await check('brain settings distinguish current session from editable defaults', async () => {
       const { context, page, calls, errors } = await fixture(browser);
       await page.locator('#brain-indicator').click();
@@ -2172,12 +2764,15 @@ async function check(name, body) {
         assert.deepEqual(missing, [], `unlabelled fields in ${section}`);
         await page.screenshot({ path: path.join(output, `${section}-1280.png`), fullPage: true });
       }
-      for (const tool of ['project', 'memory', 'session', 'schedule']) {
-        await page.locator(`[data-tool="${tool === 'schedule' ? 'schedule' : 'data'}"]`).click();
-        if (tool !== 'schedule') await page.locator(`[data-data-section="${tool}"]`).click();
+      for (const [tool, context, region] of [['data', 'global', '#context-nav'], ['data', 'memories', '#context-detail'], ['data', 'sessions', '#context-detail'], ['schedule', null, '#view-schedule']]) {
+        await page.locator(`[data-tool="${tool}"]`).click();
+        if (context) {
+          await page.locator(`#context-nav [data-context="${context}"]`).click();
+          assert(await contextReady(page), `${context} renders`);
+        }
         await page.waitForTimeout(100);
-        assert.match(await page.locator(`#view-${tool}`).innerText(), /尚無|還沒有|目前沒有/);
-        assert.equal(await page.locator(`[data-tool="${tool === 'schedule' ? 'schedule' : 'data'}"]`).getAttribute('aria-current'), 'page');
+        assert.match(await page.locator(region).innerText(), /尚無|還沒有|目前沒有/);
+        assert.equal(await page.locator(`[data-tool="${tool}"]`).getAttribute('aria-current'), 'page');
       }
       await page.locator('[data-tool="settings"]').click();
       await page.locator('[data-section="system"]').click();
