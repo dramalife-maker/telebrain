@@ -7,10 +7,12 @@
         "rule": "cream-palette",
         "value": "*",
         "files": [
-          "src/settings/page.html"
+          "src/static/css/tokens.css",
+          "src/static/css/shell.css",
+          "src/static/css/pages.css"
         ],
-        "createdAt": "2026-10-28T15:04:28.427Z",
-        "reason": "user confirmed: picked 無印目錄 warm-grey direction in the decision round"
+        "createdAt": "2026-11-08T01:50:00.000Z",
+        "reason": "console design settled in docs/design/console.md (2026-11): neutral off-white background #F7F7F5 from the shared tokens"
       }
     ]
   }
