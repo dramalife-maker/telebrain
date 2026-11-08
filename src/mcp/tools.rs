@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use crate::db::store::{FOLLOWUP_DEFAULT_INTERVAL_SECS, FOLLOWUP_MIN_INTERVAL_SECS, FollowupRow};
 use crate::db::userdata::{
-    MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError, ScheduleUpdate,
-    UserDataStore,
+    MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError,
+    SCHEDULE_EXPIRED_MESSAGE, SchedulePause, ScheduleResume, ScheduleUpdate, UserDataStore,
 };
 use crate::projects::{resolve_path, validate_send_file_path};
 use crate::scheduler::Scheduler;
@@ -68,7 +68,7 @@ where
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 33] = [
+pub const TOOL_NAMES: [&str; 35] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_start",
@@ -79,6 +79,8 @@ pub const TOOL_NAMES: [&str; 33] = [
     "schedule_get",
     "schedule_edit",
     "schedule_remove",
+    "schedule_pause",
+    "schedule_resume",
     "schedule_execute",
     "followup_add",
     "followup_list",
@@ -949,6 +951,40 @@ impl Tools {
     }
 
     #[tool(
+        description = "暫停一個排程：保留設定，不再觸發，也不出現在行事曆。用 schedule_resume 恢復；和 schedule_remove（取消，標成 done）不同。"
+    )]
+    async fn schedule_pause(&self, Parameters(req): Parameters<ScheduleIdRequest>) -> String {
+        let id = req.schedule_id;
+        match self.store.pause_schedule(id, chrono::Utc::now()).await {
+            Ok(SchedulePause::Paused) => format!("排程 #{id} 已暫停。"),
+            Ok(SchedulePause::AlreadyPaused) => format!("排程 #{id} 本來就是暫停中。"),
+            Ok(SchedulePause::Done) => format!("錯誤：排程 #{id} 已結束，無法暫停。"),
+            Ok(SchedulePause::NotFound) => format!("錯誤：找不到排程 #{id}。"),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(
+        description = "恢復暫停中的排程：從現在往後算下一次，不補跑暫停期間錯過的時間。一次性排程的時間已過時會失敗，要先用 schedule_edit 改時間。"
+    )]
+    async fn schedule_resume(&self, Parameters(req): Parameters<ScheduleIdRequest>) -> String {
+        let id = req.schedule_id;
+        match self
+            .store
+            .resume_schedule(id, &self.timezone, chrono::Utc::now())
+            .await
+        {
+            Ok(ScheduleResume::Resumed(next)) => format!("排程 #{id} 已恢復，下次 {next} UTC。"),
+            Ok(ScheduleResume::NotPaused(_)) => format!("排程 #{id} 沒有暫停。"),
+            Ok(ScheduleResume::Expired) => format!("錯誤：{SCHEDULE_EXPIRED_MESSAGE}。"),
+            Ok(ScheduleResume::Bad(message)) => format!("錯誤：{message}"),
+            Ok(ScheduleResume::Done) => format!("錯誤：排程 #{id} 已結束，無法恢復。"),
+            Ok(ScheduleResume::NotFound) => format!("錯誤：找不到排程 #{id}。"),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(
         description = "強制現在執行一次指定排程。不改 next_run／status（多跑一次，不是提前兌現到期）。只對 active 排程有效。"
     )]
     async fn schedule_execute(&self, Parameters(req): Parameters<ScheduleIdRequest>) -> String {
@@ -1582,12 +1618,32 @@ impl ServerHandler for Tools {
 }
 
 const SCHEDULE_PROMPT_LIST_LIMIT: usize = 60;
+const SCHEDULE_ERROR_LIST_LIMIT: usize = 80;
+
+/// 排程清單裡的上次失敗原因：只留第一行並截短。
+fn last_error_preview(error: &str) -> String {
+    let first = error.lines().next().unwrap_or("").trim();
+    let mut preview: String = first.chars().take(SCHEDULE_ERROR_LIST_LIMIT).collect();
+    if first.chars().count() > SCHEDULE_ERROR_LIST_LIMIT {
+        preview.push('…');
+    }
+    preview
+}
 
 fn schedule_line(row: &crate::db::store::ScheduleRow, truncate: bool) -> String {
-    let state = if row.status == "active" {
-        String::new()
-    } else {
+    let state = if row.status != "active" {
         format!(" [{}]", row.status)
+    } else if row.paused_at.is_some() {
+        " [paused]".to_string()
+    } else {
+        String::new()
+    };
+    let last_run = match (&row.last_run_at, &row.last_result) {
+        (Some(at), Some(result)) => match row.last_error.as_deref().filter(|e| !e.is_empty()) {
+            Some(error) => format!(" · 上次 {at} UTC {result}（{}）", last_error_preview(error)),
+            None => format!(" · 上次 {at} UTC {result}"),
+        },
+        _ => String::new(),
     };
     let next = row.next_run.as_deref().unwrap_or("未排定");
     let recur = if row.is_recurring { "cron" } else { "once" };
@@ -1616,7 +1672,7 @@ fn schedule_line(row: &crate::db::store::ScheduleRow, truncate: bool) -> String 
             + "…";
     }
     format!(
-        "#{}{state} [{}] {} {} ({recur}:{}) → 下次 {next} UTC · {dest}{agent_bits} · prompt={prompt}",
+        "#{}{state} [{}] {} {} ({recur}:{}) → 下次 {next} UTC{last_run} · {dest}{agent_bits} · prompt={prompt}",
         row.id, row.sphere, row.kind, row.title, row.cron
     )
 }
@@ -1698,13 +1754,17 @@ mod tests {
     }
 
     async fn tools() -> Tools {
+        tools_with_pool().await.0
+    }
+
+    async fn tools_with_pool() -> (Tools, sqlx::sqlite::SqlitePool) {
         let dir =
             std::env::temp_dir().join(format!("telebrain-tools-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::connect(dir.join("t.db")).await.unwrap();
         let pool = store.pool().clone();
-        Tools::new(
-            Arc::new(UserDataStore::new(pool)),
+        let tools = Tools::new(
+            Arc::new(UserDataStore::new(pool.clone())),
             vec!["claude-code".to_string()],
             "Asia/Taipei".to_string(),
             Arc::new(ReplyRelay::new()),
@@ -1714,7 +1774,8 @@ mod tests {
             None,
             dir,
             None,
-        )
+        );
+        (tools, pool)
     }
 
     #[tokio::test]
@@ -1780,6 +1841,152 @@ mod tests {
         for name in ["heartbeat_list", "heartbeat_add", "heartbeat_remove"] {
             assert!(TOOL_NAMES.contains(&name));
         }
+    }
+
+    async fn seed_schedule(t: &Tools, cron: &str, is_recurring: bool, next_run: &str) -> i64 {
+        t.store
+            .add_schedule(
+                "每日",
+                "static",
+                "起床",
+                cron,
+                is_recurring,
+                next_run,
+                "-100",
+                None,
+                "personal",
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+    }
+
+    #[test]
+    fn 排程暫停與恢復工具在工具名單內() {
+        assert!(TOOL_NAMES.contains(&"schedule_pause"));
+        assert!(TOOL_NAMES.contains(&"schedule_resume"));
+        assert_eq!(TOOL_NAMES.len(), 35);
+        assert!(
+            permission_titles("telebrain", "schedule_pause")
+                .contains(&"mcp__telebrain__schedule_pause".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn schedule_暫停與恢復並顯示在清單與詳情() {
+        let t = tools().await;
+        let id = seed_schedule(&t, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        let req = || Parameters(ScheduleIdRequest { schedule_id: id });
+
+        let reply = t.schedule_pause(req()).await;
+        assert!(reply.contains("已暫停"), "{reply}");
+        assert!(t.schedule_list().await.contains("[paused]"));
+        assert!(t.schedule_get(req()).await.contains("[paused]"));
+        assert!(t.schedule_pause(req()).await.contains("本來就是暫停"));
+
+        let reply = t.schedule_resume(req()).await;
+        assert!(reply.contains("已恢復"), "{reply}");
+        let row = t.store.get_schedule(id).await.unwrap().unwrap();
+        assert_eq!(row.paused_at, None);
+        assert!(
+            crate::schedules::parse_sqlite(row.next_run.as_deref().unwrap()).unwrap()
+                > chrono::Utc::now()
+        );
+        assert!(!t.schedule_list().await.contains("[paused]"));
+        assert!(t.schedule_resume(req()).await.contains("沒有暫停"));
+    }
+
+    #[tokio::test]
+    async fn schedule_恢復一次性過期與已結束與不存在() {
+        let t = tools().await;
+        let once = seed_schedule(&t, "2020-01-01 09:00", false, "2020-01-01 01:00:00").await;
+        t.schedule_pause(Parameters(ScheduleIdRequest { schedule_id: once }))
+            .await;
+        let reply = t
+            .schedule_resume(Parameters(ScheduleIdRequest { schedule_id: once }))
+            .await;
+        assert!(reply.starts_with("錯誤："), "{reply}");
+        assert!(
+            reply.contains("這個一次性排程的時間已過，請先修改時間"),
+            "{reply}"
+        );
+        assert!(
+            t.store
+                .get_schedule(once)
+                .await
+                .unwrap()
+                .unwrap()
+                .paused_at
+                .is_some()
+        );
+
+        let done = seed_schedule(&t, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        t.schedule_remove(Parameters(ScheduleIdRequest { schedule_id: done }))
+            .await;
+        for reply in [
+            t.schedule_pause(Parameters(ScheduleIdRequest { schedule_id: done }))
+                .await,
+            t.schedule_resume(Parameters(ScheduleIdRequest { schedule_id: done }))
+                .await,
+        ] {
+            assert!(
+                reply.starts_with("錯誤：") && reply.contains("已結束"),
+                "{reply}"
+            );
+        }
+        let missing = t
+            .schedule_pause(Parameters(ScheduleIdRequest { schedule_id: 9999 }))
+            .await;
+        assert!(missing.contains("找不到"), "{missing}");
+    }
+
+    #[tokio::test]
+    async fn schedule_remove_仍標成已結束而不刪除() {
+        let t = tools().await;
+        let id = seed_schedule(&t, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        let reply = t
+            .schedule_remove(Parameters(ScheduleIdRequest { schedule_id: id }))
+            .await;
+        assert!(reply.contains("已取消"), "{reply}");
+        let row = t.store.get_schedule(id).await.unwrap().expect("列仍在");
+        assert_eq!(row.status, "done");
+        assert!(t.schedule_list().await.contains("[done]"));
+    }
+
+    #[tokio::test]
+    async fn schedule_清單與詳情顯示上次執行狀態() {
+        let (t, pool) = tools_with_pool().await;
+        let id = seed_schedule(&t, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        let plain = seed_schedule(&t, "0 8 * * *", true, "2026-11-08 23:30:00").await;
+        sqlx::query("UPDATE schedules SET last_run_at = '2026-11-08 07:00:00', last_result = 'failed', last_error = 'boom' WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let list = t.schedule_list().await;
+        let line = list
+            .lines()
+            .find(|l| l.starts_with(&format!("#{id} ")))
+            .unwrap();
+        assert!(
+            line.contains("上次 2026-11-08 07:00:00 UTC failed（boom）"),
+            "{line}"
+        );
+        let plain_line = list
+            .lines()
+            .find(|l| l.starts_with(&format!("#{plain} ")))
+            .unwrap();
+        assert!(!plain_line.contains("上次"), "{plain_line}");
+        let detail = t
+            .schedule_get(Parameters(ScheduleIdRequest { schedule_id: id }))
+            .await;
+        assert!(
+            detail.contains("上次 2026-11-08 07:00:00 UTC failed（boom）"),
+            "{detail}"
+        );
     }
 
     #[tokio::test]

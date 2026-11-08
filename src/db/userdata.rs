@@ -6,10 +6,12 @@
 //! 跑在同一個 tokio runtime 裡（見 `mcp/server.rs` 的說明），所以這裡直接共用
 //! `db/store.rs` 開好的同一個 sqlx pool，不再另外 connect 一次。
 
+use chrono::{DateTime, Utc};
 use sqlx::Row;
 use sqlx::sqlite::SqlitePool;
 
 use super::store::{FollowupRow, ScheduleRow, followup_from_row, schedule_from_row};
+use crate::schedules::{BadSchedule, SQLITE_FORMAT, next_after};
 
 /// 全域寫入時強制 thread 也為 NULL；有 chat 時保留 thread（可為 None＝該 chat 的 General）。
 fn normalize_memory_scope<'a>(
@@ -133,6 +135,33 @@ impl ScheduleUpdate {
             && self.agent_model.is_none()
     }
 }
+
+/// `pause_schedule` 的結果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SchedulePause {
+    Paused,
+    AlreadyPaused,
+    Done,
+    NotFound,
+}
+
+/// `resume_schedule` 的結果。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScheduleResume {
+    /// 已恢復，帶新的 `next_run`。
+    Resumed(String),
+    /// 本來就沒有暫停，帶目前的 `next_run`。
+    NotPaused(Option<String>),
+    Done,
+    NotFound,
+    /// 一次性排程的時間已過，維持暫停。
+    Expired,
+    /// 排程規格無法解析。
+    Bad(String),
+}
+
+/// 一次性排程恢復時時間已過的錯誤訊息。
+pub const SCHEDULE_EXPIRED_MESSAGE: &str = "這個一次性排程的時間已過，請先修改時間";
 
 pub struct UserDataStore {
     pool: SqlitePool,
@@ -549,7 +578,8 @@ impl UserDataStore {
     pub async fn get_schedule(&self, schedule_id: i64) -> sqlx::Result<Option<ScheduleRow>> {
         let row = sqlx::query(
             "SELECT id, title, kind, prompt, cron, is_recurring, next_run, status, chat_id, \
-             message_thread_id, sphere, project_id, agent_type, agent_model, template_id \
+             message_thread_id, sphere, project_id, agent_type, agent_model, template_id, \
+             paused_at, last_run_at, last_result, last_error \
              FROM schedules WHERE id = ?",
         )
         .bind(schedule_id)
@@ -625,13 +655,99 @@ impl UserDataStore {
     pub async fn list_schedules(&self, limit: i64) -> sqlx::Result<Vec<ScheduleRow>> {
         let rows = sqlx::query(
             "SELECT id, title, kind, prompt, cron, is_recurring, next_run, status, chat_id, \
-             message_thread_id, sphere, project_id, agent_type, agent_model, template_id \
+             message_thread_id, sphere, project_id, agent_type, agent_model, template_id, \
+             paused_at, last_run_at, last_result, last_error \
              FROM schedules ORDER BY status = 'done', next_run IS NULL, next_run LIMIT ?",
         )
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
         Ok(rows.into_iter().map(schedule_from_row).collect())
+    }
+
+    /// 暫停一筆 active 排程：寫入 `paused_at`、保留 `next_run`。已暫停時不變。
+    pub async fn pause_schedule(
+        &self,
+        schedule_id: i64,
+        now: DateTime<Utc>,
+    ) -> sqlx::Result<SchedulePause> {
+        let Some(row) = self.get_schedule(schedule_id).await? else {
+            return Ok(SchedulePause::NotFound);
+        };
+        if row.status != "active" {
+            return Ok(SchedulePause::Done);
+        }
+        if row.paused_at.is_some() {
+            return Ok(SchedulePause::AlreadyPaused);
+        }
+        let result = sqlx::query(
+            "UPDATE schedules SET paused_at = ? \
+             WHERE id = ? AND status = 'active' AND paused_at IS NULL",
+        )
+        .bind(now.format(SQLITE_FORMAT).to_string())
+        .bind(schedule_id)
+        .execute(&self.pool)
+        .await?;
+        if result.rows_affected() > 0 {
+            return Ok(SchedulePause::Paused);
+        }
+        // 讀取與更新之間狀態被改掉：以現況回報。
+        match self.get_schedule(schedule_id).await? {
+            None => Ok(SchedulePause::NotFound),
+            Some(row) if row.status != "active" => Ok(SchedulePause::Done),
+            Some(row) if row.paused_at.is_some() => Ok(SchedulePause::AlreadyPaused),
+            Some(_) => Err(sqlx::Error::RowNotFound),
+        }
+    }
+
+    /// 恢復暫停中的排程：清掉 `paused_at`，`next_run` 從 `now` 往後算，不補跑暫停期間錯過的時間。
+    pub async fn resume_schedule(
+        &self,
+        schedule_id: i64,
+        timezone: &str,
+        now: DateTime<Utc>,
+    ) -> sqlx::Result<ScheduleResume> {
+        let Some(row) = self.get_schedule(schedule_id).await? else {
+            return Ok(ScheduleResume::NotFound);
+        };
+        if row.status != "active" {
+            return Ok(ScheduleResume::Done);
+        }
+        if row.paused_at.is_none() {
+            return Ok(ScheduleResume::NotPaused(row.next_run));
+        }
+        let next = match next_after(row.is_recurring, &row.cron, timezone, now) {
+            Ok(Some(next)) => next,
+            Ok(None) => return Ok(ScheduleResume::Expired),
+            Err(BadSchedule(message)) => return Ok(ScheduleResume::Bad(message)),
+        };
+        let result = sqlx::query(
+            "UPDATE schedules SET paused_at = NULL, next_run = ? \
+             WHERE id = ? AND status = 'active' AND paused_at IS NOT NULL",
+        )
+        .bind(&next)
+        .bind(schedule_id)
+        .execute(&self.pool)
+        .await?;
+        if result.rows_affected() > 0 {
+            return Ok(ScheduleResume::Resumed(next));
+        }
+        // 讀取與更新之間狀態被改掉：以現況回報。
+        match self.get_schedule(schedule_id).await? {
+            None => Ok(ScheduleResume::NotFound),
+            Some(row) if row.status != "active" => Ok(ScheduleResume::Done),
+            Some(row) if row.paused_at.is_none() => Ok(ScheduleResume::NotPaused(row.next_run)),
+            Some(_) => Err(sqlx::Error::RowNotFound),
+        }
+    }
+
+    /// 從資料庫移除一筆排程（不分狀態）；列不存在時回 false。
+    pub async fn delete_schedule(&self, schedule_id: i64) -> sqlx::Result<bool> {
+        let result = sqlx::query("DELETE FROM schedules WHERE id = ?")
+            .bind(schedule_id)
+            .execute(&self.pool)
+            .await?;
+        Ok(result.rows_affected() > 0)
     }
 
     /// 把 status 設為 done；列不存在或已是 done 時回 false。
@@ -1240,6 +1356,265 @@ mod tests {
             .unwrap();
         let row = ud.get_schedule(id).await.unwrap().unwrap();
         assert_eq!(row.template_id, Some(7));
+    }
+
+    async fn add_paused_candidate(
+        ud: &UserDataStore,
+        cron: &str,
+        is_recurring: bool,
+        next_run: &str,
+    ) -> i64 {
+        ud.add_schedule(
+            "排程",
+            "static",
+            "x",
+            cron,
+            is_recurring,
+            next_run,
+            "-100",
+            None,
+            "personal",
+            None,
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap()
+    }
+
+    fn utc(text: &str) -> DateTime<Utc> {
+        chrono::NaiveDateTime::parse_from_str(text, "%Y-%m-%d %H:%M:%S")
+            .unwrap()
+            .and_utc()
+    }
+
+    #[tokio::test]
+    async fn schedule_暫停寫入_paused_at_並保留_next_run() {
+        let ud = temp_userdata().await;
+        let id = add_paused_candidate(&ud, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+
+        assert_eq!(
+            ud.pause_schedule(id, utc("2026-11-08 02:00:00"))
+                .await
+                .unwrap(),
+            SchedulePause::Paused
+        );
+        let row = ud.get_schedule(id).await.unwrap().unwrap();
+        assert_eq!(row.paused_at.as_deref(), Some("2026-11-08 02:00:00"));
+        assert_eq!(row.next_run.as_deref(), Some("2026-11-08 23:00:00"));
+        assert_eq!(row.status, "active");
+
+        assert_eq!(
+            ud.pause_schedule(id, utc("2026-11-09 00:00:00"))
+                .await
+                .unwrap(),
+            SchedulePause::AlreadyPaused
+        );
+        let row = ud.get_schedule(id).await.unwrap().unwrap();
+        assert_eq!(
+            row.paused_at.as_deref(),
+            Some("2026-11-08 02:00:00"),
+            "已暫停時不變"
+        );
+
+        assert_eq!(
+            ud.pause_schedule(9999, utc("2026-11-08 02:00:00"))
+                .await
+                .unwrap(),
+            SchedulePause::NotFound
+        );
+        ud.cancel_schedule(id).await.unwrap();
+        assert_eq!(
+            ud.pause_schedule(id, utc("2026-11-08 02:00:00"))
+                .await
+                .unwrap(),
+            SchedulePause::Done
+        );
+    }
+
+    #[tokio::test]
+    async fn schedule_恢復不補跑_週期性從現在往後算() {
+        let ud = temp_userdata().await;
+        let id = add_paused_candidate(&ud, "0 7 * * *", true, "2026-11-05 23:00:00").await;
+        ud.pause_schedule(id, utc("2026-11-05 03:00:00"))
+            .await
+            .unwrap();
+
+        // 暫停三天後，台北時間 11/8 10:00 恢復；下一次是台北 11/9 07:00＝UTC 11/8 23:00。
+        let resumed = ud
+            .resume_schedule(id, "Asia/Taipei", utc("2026-11-08 02:00:00"))
+            .await
+            .unwrap();
+        assert_eq!(
+            resumed,
+            ScheduleResume::Resumed("2026-11-08 23:00:00".into())
+        );
+        let row = ud.get_schedule(id).await.unwrap().unwrap();
+        assert_eq!(row.paused_at, None);
+        assert_eq!(row.next_run.as_deref(), Some("2026-11-08 23:00:00"));
+        assert_eq!(row.status, "active");
+
+        assert_eq!(
+            ud.resume_schedule(id, "Asia/Taipei", utc("2026-11-08 03:00:00"))
+                .await
+                .unwrap(),
+            ScheduleResume::NotPaused(Some("2026-11-08 23:00:00".into())),
+            "沒有暫停時不變"
+        );
+    }
+
+    #[tokio::test]
+    async fn schedule_一次性已過期不能恢復_改時間後可以() {
+        let ud = temp_userdata().await;
+        let id = add_paused_candidate(&ud, "2026-11-07 09:00", false, "2026-11-07 01:00:00").await;
+        ud.pause_schedule(id, utc("2026-11-06 00:00:00"))
+            .await
+            .unwrap();
+
+        let now = utc("2026-11-08 02:00:00");
+        assert_eq!(
+            ud.resume_schedule(id, "Asia/Taipei", now).await.unwrap(),
+            ScheduleResume::Expired
+        );
+        let row = ud.get_schedule(id).await.unwrap().unwrap();
+        assert_eq!(
+            row.paused_at.as_deref(),
+            Some("2026-11-06 00:00:00"),
+            "維持暫停"
+        );
+        assert_eq!(row.next_run.as_deref(), Some("2026-11-07 01:00:00"));
+
+        let update = ScheduleUpdate {
+            cron: Some("2026-11-20 09:00".into()),
+            next_run: Some("2026-11-20 01:00:00".into()),
+            ..Default::default()
+        };
+        assert!(ud.update_schedule(id, &update).await.unwrap());
+        assert!(
+            ud.get_schedule(id)
+                .await
+                .unwrap()
+                .unwrap()
+                .paused_at
+                .is_some(),
+            "編輯不會自動恢復"
+        );
+        assert_eq!(
+            ud.resume_schedule(id, "Asia/Taipei", now).await.unwrap(),
+            ScheduleResume::Resumed("2026-11-20 01:00:00".into())
+        );
+    }
+
+    #[tokio::test]
+    async fn schedule_恢復_已結束與不存在與壞規格() {
+        let ud = temp_userdata().await;
+        let done = add_paused_candidate(&ud, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        ud.cancel_schedule(done).await.unwrap();
+        let now = utc("2026-11-08 02:00:00");
+        assert_eq!(
+            ud.resume_schedule(done, "Asia/Taipei", now).await.unwrap(),
+            ScheduleResume::Done
+        );
+        assert_eq!(
+            ud.resume_schedule(9999, "Asia/Taipei", now).await.unwrap(),
+            ScheduleResume::NotFound
+        );
+
+        let broken = add_paused_candidate(&ud, "not-a-cron", true, "2026-11-08 23:00:00").await;
+        ud.pause_schedule(broken, now).await.unwrap();
+        assert!(matches!(
+            ud.resume_schedule(broken, "Asia/Taipei", now)
+                .await
+                .unwrap(),
+            ScheduleResume::Bad(_)
+        ));
+        assert!(
+            ud.get_schedule(broken)
+                .await
+                .unwrap()
+                .unwrap()
+                .paused_at
+                .is_some()
+        );
+    }
+
+    /// 讓 `paused_at` 的更新被略過（0 列）並先把排程改成指定狀態，模擬讀取與更新之間被別人改掉。
+    async fn race_on_paused_at(ud: &UserDataStore, set_clause: &str) {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "CREATE TRIGGER race BEFORE UPDATE OF paused_at ON schedules \
+             BEGIN UPDATE schedules SET {set_clause} WHERE id = OLD.id; SELECT RAISE(IGNORE); END"
+        )))
+        .execute(&ud.pool)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn schedule_暫停更新零列時重讀並回傳實際狀態() {
+        let now = utc("2026-11-08 02:00:00");
+        let ud = temp_userdata().await;
+        let id = add_paused_candidate(&ud, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        race_on_paused_at(&ud, "status = 'done'").await;
+        assert_eq!(
+            ud.pause_schedule(id, now).await.unwrap(),
+            SchedulePause::Done
+        );
+
+        let ud = temp_userdata().await;
+        let id = add_paused_candidate(&ud, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        race_on_paused_at(&ud, "paused_at = '2026-11-07 00:00:00'").await;
+        assert_eq!(
+            ud.pause_schedule(id, now).await.unwrap(),
+            SchedulePause::AlreadyPaused
+        );
+
+        let ud = temp_userdata().await;
+        let id = add_paused_candidate(&ud, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        sqlx::query("DELETE FROM schedules WHERE id = ?")
+            .bind(id)
+            .execute(&ud.pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            ud.pause_schedule(id, now).await.unwrap(),
+            SchedulePause::NotFound
+        );
+    }
+
+    #[tokio::test]
+    async fn schedule_恢復更新零列時重讀並回傳實際狀態() {
+        let now = utc("2026-11-08 02:00:00");
+        let ud = temp_userdata().await;
+        let id = add_paused_candidate(&ud, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        ud.pause_schedule(id, utc("2026-11-07 00:00:00"))
+            .await
+            .unwrap();
+        race_on_paused_at(&ud, "status = 'done'").await;
+        assert_eq!(
+            ud.resume_schedule(id, "Asia/Taipei", now).await.unwrap(),
+            ScheduleResume::Done,
+            "讀取後被改成 done：回錯誤而不是成功"
+        );
+        let row = ud.get_schedule(id).await.unwrap().unwrap();
+        assert_eq!(row.status, "done");
+        assert_eq!(
+            row.next_run.as_deref(),
+            Some("2026-11-08 23:00:00"),
+            "沒有寫入新的 next_run"
+        );
+
+        let ud = temp_userdata().await;
+        let id = add_paused_candidate(&ud, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        ud.pause_schedule(id, utc("2026-11-07 00:00:00"))
+            .await
+            .unwrap();
+        race_on_paused_at(&ud, "paused_at = NULL").await;
+        assert_eq!(
+            ud.resume_schedule(id, "Asia/Taipei", now).await.unwrap(),
+            ScheduleResume::NotPaused(Some("2026-11-08 23:00:00".into())),
+            "別人先恢復了"
+        );
     }
 
     #[tokio::test]

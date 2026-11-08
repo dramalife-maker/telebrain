@@ -50,12 +50,12 @@
 
 | 需求 | 現況 | 標記 | 備註 |
 |---|---|---|---|
-| 列表、依狀態篩選 | `GET /api/schedules?status=` | 🟡 | 狀態只有 active／done；設計有「已暫停」「上次失敗」 |
+| 列表、依狀態篩選 | `GET /api/schedules?status=` | ✅ | `status` 支援 active（未暫停）／paused／failed（上次失敗，不含暫停）／done／all；回傳 `paused_at`、`last_run_at`、`last_result`、`last_error` |
 | 詳情與編輯（標題、類型、聊天、話題、Prompt、Agent、模型） | `GET/PUT /api/schedules/{id}` | ✅ | 專案欄位是否可改要確認（PUT 目前無 project） |
 | 模型跟隨 Agent | `agent_type`、`agent_model` | ✅ | 「跟隨 Agent」= `agent_model` 為 NULL |
-| 暫停／恢復 | 無 `paused` 狀態 | 🔴 | 加 `paused`：schema、排程器略過、PUT 或專用接口 |
-| 刪除 | 無 DELETE | 🔴 | `DELETE /api/schedules/{id}` |
-| 上次執行時間與失敗原因 | schedules 表無 last_run／last_error | 🔴 | 加欄位，由排程器寫入 |
+| 暫停／恢復 | `paused_at` 欄位；`POST /api/schedules/{id}/pause`、`/resume`；MCP `schedule_pause`、`schedule_resume` | ✅ | 暫停不觸發也不進行事曆；恢復從現在往後算、不補跑；一次性排程時間已過須先改時間（網頁 PUT 目前不能改時間，由 MCP `schedule_edit` 修改） |
+| 刪除 | `DELETE /api/schedules/{id}` | ✅ | 真的刪除；大腦的 `schedule_remove` 仍標成已結束 |
+| 上次執行時間與失敗原因 | `last_run_at`、`last_result`（ok／failed／skipped）、`last_error`（截 500 字） | ✅ | 排程器每次觸發與手動執行後寫入，只保留最近一次；寫入失敗只記 log |
 | 網頁新增（一句話交給大腦整理→確認→建立） | 只能在 Telegram 新增 | 🔴 | `POST /api/schedules/draft`（大腦解析、不寫入）＋ `POST /api/schedules`（確認後建立） |
 
 ## 6. 情境（原「資料」）
@@ -85,7 +85,7 @@
 4. **console-context-page**：情境頁（專案記憶不做；網頁可寫需確認框）
 5. **console-setup-detect**：首次設定＋偵測接口（✅）
 6. **inbox-http-api**＋**console-inbox**：收件匣接口與頁面（🔴）
-7. **schedule-lifecycle**：暫停、刪除、上次執行／失敗（🔴），再做 **console-schedules**
+7. **schedule-lifecycle**：暫停、刪除、上次執行／失敗（✅），再做 **console-schedules**
 8. 之後：**schedule-nl-create**、**inbox-advice-thread**（🔴）
 
 每個變更：`spectra-propose`（引用 `console.md` 與對應 mockup）→ `spectra-apply` → `restart-telebrain` → 1440／1024／390 檢查 → `spectra-verify` → `spectra-archive`。

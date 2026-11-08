@@ -75,8 +75,10 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
         .route("/api/schedules", get(list_schedules))
         .route(
             "/api/schedules/{id}",
-            get(get_schedule).put(update_schedule),
+            get(get_schedule).put(update_schedule).delete(delete_schedule),
         )
+        .route("/api/schedules/{id}/pause", post(pause_schedule))
+        .route("/api/schedules/{id}/resume", post(resume_schedule))
         .route("/api/schedule-templates", get(list_schedule_templates))
         .route(
             "/api/schedule-templates/{id}/apply",
@@ -1567,7 +1569,10 @@ async fn get_calendar(
     match store.list_all_schedules().await {
         Ok(rows) => {
             let now = chrono::Utc::now();
-            for row in rows.into_iter().filter(|r| r.status == "active") {
+            for row in rows
+                .into_iter()
+                .filter(|r| r.status == "active" && r.paused_at.is_none())
+            {
                 match crate::schedules::expand_schedule_occurrences(
                     row.is_recurring,
                     &row.cron,
@@ -1814,6 +1819,21 @@ struct SchedulesQuery {
     status: Option<String>,
 }
 
+/// `status` 篩選：`active`＝進行中且未暫停，`paused`＝進行中且已暫停，
+/// `failed`＝進行中、未暫停且上次失敗，`done`＝已結束；其他值不符合任何排程。
+fn schedule_matches_status(row: &crate::db::store::ScheduleSummary, filter: &str) -> bool {
+    let paused = row.paused_at.is_some();
+    match filter {
+        "active" => row.status == "active" && !paused,
+        "paused" => row.status == "active" && paused,
+        "failed" => {
+            row.status == "active" && !paused && row.last_result.as_deref() == Some("failed")
+        }
+        "done" => row.status == "done",
+        _ => false,
+    }
+}
+
 async fn list_schedules(
     State(state): State<SettingsState>,
     Query(query): Query<SchedulesQuery>,
@@ -1829,7 +1849,7 @@ async fn list_schedules(
         Ok(rows) => {
             let list: Vec<Value> = rows
                 .iter()
-                .filter(|r| status_filter.is_none_or(|f| r.status == f))
+                .filter(|r| status_filter.is_none_or(|f| schedule_matches_status(r, f)))
                 .map(|r| {
                     json!({
                         "id": r.id,
@@ -1846,6 +1866,10 @@ async fn list_schedules(
                         "agent_type": r.agent_type,
                         "agent_model": r.agent_model,
                         "template_id": r.template_id,
+                        "paused_at": r.paused_at,
+                        "last_run_at": r.last_run_at,
+                        "last_result": r.last_result,
+                        "last_error": r.last_error,
                     })
                 })
                 .collect();
@@ -1887,6 +1911,10 @@ async fn get_schedule(
                 "project_id": r.project_id,
                 "agent_type": r.agent_type,
                 "agent_model": r.agent_model,
+                "paused_at": r.paused_at,
+                "last_run_at": r.last_run_at,
+                "last_result": r.last_result,
+                "last_error": r.last_error,
             },
         }))
         .into_response(),
@@ -2048,6 +2076,87 @@ async fn update_schedule(
             )
                 .into_response()
         }
+    }
+}
+
+fn schedule_not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "ok": false, "error": "排程不存在" })),
+    )
+        .into_response()
+}
+
+fn schedule_server_error(action: &str, err: sqlx::Error) -> Response {
+    tracing::error!(%err, "{action}排程失敗");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({ "ok": false, "error": format!("{action}排程失敗") })),
+    )
+        .into_response()
+}
+
+async fn pause_schedule(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    use crate::db::userdata::SchedulePause;
+
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.pause_schedule(id, chrono::Utc::now()).await {
+        Ok(SchedulePause::Paused | SchedulePause::AlreadyPaused) => {
+            Json(json!({ "ok": true })).into_response()
+        }
+        Ok(SchedulePause::Done) => schedule_bad_request("排程已結束，無法暫停"),
+        Ok(SchedulePause::NotFound) => schedule_not_found(),
+        Err(err) => schedule_server_error("暫停", err),
+    }
+}
+
+async fn resume_schedule(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    use crate::db::userdata::{SCHEDULE_EXPIRED_MESSAGE, ScheduleResume};
+
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(timezone) => timezone,
+        Err(response) => return response,
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.resume_schedule(id, &timezone, chrono::Utc::now()).await {
+        Ok(ScheduleResume::Resumed(next_run)) => {
+            Json(json!({ "ok": true, "next_run": next_run })).into_response()
+        }
+        Ok(ScheduleResume::NotPaused(next_run)) => {
+            Json(json!({ "ok": true, "next_run": next_run })).into_response()
+        }
+        Ok(ScheduleResume::Expired) => schedule_bad_request(SCHEDULE_EXPIRED_MESSAGE),
+        Ok(ScheduleResume::Bad(message)) => schedule_bad_request(&message),
+        Ok(ScheduleResume::Done) => schedule_bad_request("排程已結束，無法恢復"),
+        Ok(ScheduleResume::NotFound) => schedule_not_found(),
+        Err(err) => schedule_server_error("恢復", err),
+    }
+}
+
+async fn delete_schedule(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.delete_schedule(id).await {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => schedule_not_found(),
+        Err(err) => schedule_server_error("刪除", err),
     }
 }
 

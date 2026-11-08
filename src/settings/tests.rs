@@ -2887,6 +2887,325 @@ async fn schedules_預設status篩選active() {
     );
 }
 
+fn json_of(body: &str) -> serde_json::Value {
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("非 JSON：{e}：{body}"))
+}
+
+fn titles_of(body: &str) -> Vec<String> {
+    json_of(body)["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["title"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn schedule_lifecycle_state() -> SettingsState {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    seeded_state_with_store(&config).await
+}
+
+#[tokio::test]
+async fn schedules_回傳暫停與上次執行欄位() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let id = insert_schedule(&pool, "有紀錄", "active").await;
+    let plain = insert_schedule(&pool, "沒紀錄", "active").await;
+    sqlx::query(
+        "UPDATE schedules SET paused_at = '2026-11-08 15:00:00', last_run_at = '2026-11-08 07:00:00', \
+         last_result = 'failed', last_error = 'boom' WHERE id = ?",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = router(state);
+
+    let (status, body) = call(app.clone(), get("/api/schedules")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let list = json_of(&body);
+    let with = list["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id)
+        .unwrap();
+    assert_eq!(with["paused_at"], "2026-11-08 15:00:00");
+    assert_eq!(with["last_run_at"], "2026-11-08 07:00:00");
+    assert_eq!(with["last_result"], "failed");
+    assert_eq!(with["last_error"], "boom");
+    let without = list["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == plain)
+        .unwrap();
+    for key in ["paused_at", "last_run_at", "last_result", "last_error"] {
+        assert!(without.as_object().unwrap().contains_key(key), "{key}");
+        assert!(without[key].is_null(), "{key}");
+    }
+
+    let (status, body) = call(app, get(&format!("/api/schedules/{id}"))).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let one = &json_of(&body)["schedule"];
+    assert_eq!(one["paused_at"], "2026-11-08 15:00:00");
+    assert_eq!(one["last_run_at"], "2026-11-08 07:00:00");
+    assert_eq!(one["last_result"], "failed");
+    assert_eq!(one["last_error"], "boom");
+}
+
+#[tokio::test]
+async fn schedules_狀態篩選五種() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let active = insert_schedule(&pool, "進行中", "active").await;
+    let paused = insert_schedule(&pool, "暫停", "active").await;
+    let failed = insert_schedule(&pool, "失敗", "active").await;
+    let paused_failed = insert_schedule(&pool, "暫停且失敗", "active").await;
+    insert_schedule(&pool, "已結束", "done").await;
+    sqlx::query("UPDATE schedules SET last_result = 'ok' WHERE id = ?")
+        .bind(active)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for id in [paused, paused_failed] {
+        sqlx::query("UPDATE schedules SET paused_at = '2026-11-08 00:00:00' WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    for id in [failed, paused_failed] {
+        sqlx::query("UPDATE schedules SET last_result = 'failed', last_error = 'x' WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let app = router(state);
+    let list = |query: &'static str| {
+        let app = app.clone();
+        async move {
+            let (status, body) = call(app, get(&format!("/api/schedules{query}"))).await;
+            assert_eq!(status, StatusCode::OK, "實際：{body}");
+            let mut titles = titles_of(&body);
+            titles.sort();
+            titles
+        }
+    };
+
+    assert_eq!(list("?status=active").await, vec!["失敗", "進行中"]);
+    assert_eq!(list("?status=paused").await, vec!["暫停", "暫停且失敗"]);
+    assert_eq!(list("?status=failed").await, vec!["失敗"]);
+    assert_eq!(list("?status=done").await, vec!["已結束"]);
+    assert_eq!(list("?status=all").await.len(), 5);
+    assert_eq!(list("").await.len(), 5);
+    assert!(list("?status=bogus").await.is_empty());
+}
+
+#[tokio::test]
+async fn schedules_暫停與恢復() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let id = insert_schedule(&pool, "每日", "active").await;
+    let app = router(state);
+    let post = |path: String| {
+        let app = app.clone();
+        async move {
+            let req = Request::builder()
+                .method("POST")
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            call(app, req).await
+        }
+    };
+
+    let (status, body) = post(format!("/api/schedules/{id}/pause")).await;
+    assert_eq!(
+        (status, json_of(&body)),
+        (StatusCode::OK, serde_json::json!({ "ok": true }))
+    );
+    let paused_at: Option<String> =
+        sqlx::query_scalar("SELECT paused_at FROM schedules WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(paused_at.is_some());
+    let (status, _) = post(format!("/api/schedules/{id}/pause")).await;
+    assert_eq!(status, StatusCode::OK, "已暫停再暫停仍成功");
+    let again: Option<String> = sqlx::query_scalar("SELECT paused_at FROM schedules WHERE id = ?")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(again, paused_at, "不變");
+
+    let (status, body) = post(format!("/api/schedules/{id}/resume")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json = json_of(&body);
+    assert_eq!(json["ok"], true);
+    let next_run = json["next_run"].as_str().unwrap();
+    let parsed = crate::schedules::parse_sqlite(next_run).unwrap();
+    assert!(
+        parsed > chrono::Utc::now(),
+        "恢復後 next_run 在現在之後：{next_run}"
+    );
+    let row: (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT paused_at, next_run FROM schedules WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(row, (None, Some(next_run.to_string())));
+    let (status, _) = post(format!("/api/schedules/{id}/resume")).await;
+    assert_eq!(status, StatusCode::OK, "沒暫停時恢復仍成功");
+}
+
+#[tokio::test]
+async fn schedules_暫停恢復的錯誤回應() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let once = insert_schedule(&pool, "一次性", "active").await;
+    sqlx::query("UPDATE schedules SET is_recurring = 0, cron = '2020-01-01 09:00', paused_at = '2026-11-08 00:00:00' WHERE id = ?")
+        .bind(once)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let done = insert_schedule(&pool, "已結束", "done").await;
+    let app = router(state);
+    let post = |path: String| {
+        let app = app.clone();
+        async move {
+            let req = Request::builder()
+                .method("POST")
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            call(app, req).await
+        }
+    };
+
+    let (status, body) = post(format!("/api/schedules/{once}/resume")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_of(&body),
+        serde_json::json!({ "ok": false, "error": "這個一次性排程的時間已過，請先修改時間" })
+    );
+    let paused_at: Option<String> =
+        sqlx::query_scalar("SELECT paused_at FROM schedules WHERE id = ?")
+            .bind(once)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        paused_at.as_deref(),
+        Some("2026-11-08 00:00:00"),
+        "維持暫停"
+    );
+
+    for action in ["pause", "resume"] {
+        let (status, body) = post(format!("/api/schedules/{done}/{action}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{action}：{body}");
+        assert_eq!(json_of(&body)["ok"], false);
+        let (status, _) = post(format!("/api/schedules/9999/{action}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{action}");
+    }
+}
+
+#[tokio::test]
+async fn schedules_刪除是真的刪除() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let active = insert_schedule(&pool, "進行中", "active").await;
+    let done = insert_schedule(&pool, "已結束", "done").await;
+    let app = router(state);
+    let delete = |id: i64| {
+        let app = app.clone();
+        async move {
+            let req = Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/schedules/{id}"))
+                .body(Body::empty())
+                .unwrap();
+            call(app, req).await
+        }
+    };
+
+    for id in [active, done] {
+        let (status, body) = delete(id).await;
+        assert_eq!(
+            (status, json_of(&body)),
+            (StatusCode::OK, serde_json::json!({ "ok": true }))
+        );
+        let (status, _) = call(app.clone(), get(&format!("/api/schedules/{id}"))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = delete(id).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "已刪除再刪回 404");
+    }
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM schedules")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[tokio::test]
+async fn schedules_編輯暫停中的排程不會自動恢復() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let id = insert_schedule(&pool, "舊標題", "active").await;
+    sqlx::query("UPDATE schedules SET paused_at = '2026-11-08 00:00:00' WHERE id = ?")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = router(state);
+    let (status, body) = call(
+        app,
+        json_req(
+            "PUT",
+            &format!("/api/schedules/{id}"),
+            serde_json::json!({ "title": "新標題", "prompt": "x", "sphere": "personal", "chat_id": "-100" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let row: (String, Option<String>) =
+        sqlx::query_as("SELECT title, paused_at FROM schedules WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        row,
+        (
+            "新標題".to_string(),
+            Some("2026-11-08 00:00:00".to_string())
+        )
+    );
+}
+
+#[tokio::test]
+async fn schedules_暫停恢復刪除無store回503() {
+    let app = router(empty_state().await);
+    for (method, path) in [
+        ("POST", "/api/schedules/1/pause"),
+        ("POST", "/api/schedules/1/resume"),
+        ("DELETE", "/api/schedules/1"),
+    ] {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap();
+        let (status, _) = call(app.clone(), req).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {path}");
+    }
+}
+
 #[tokio::test]
 async fn schedules_列表含_template_id_鍵() {
     let state = test_state_with_store().await;
@@ -3982,15 +4301,30 @@ async fn api_todos_includes_doing_and_patch_accepts_doing() {
     );
 }
 
+/// 以台北今天為起點的行事曆範圍：(今天, 起點後 41 天, 起點後 42 天)；前兩者合法，第三者超過 42 天上限。
+fn calendar_window() -> (String, String, String) {
+    let today = crate::schedules::local_today("Asia/Taipei", chrono::Utc::now()).unwrap();
+    let start = chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").unwrap();
+    let text = |date: chrono::NaiveDate| date.format("%Y-%m-%d").to_string();
+    (
+        today,
+        text(start + chrono::Duration::days(41)),
+        text(start + chrono::Duration::days(42)),
+    )
+}
+
 #[tokio::test]
 async fn api_calendar_range_and_broken_schedule() {
+    let (today, last_day, too_far) = calendar_window();
     let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
     config.scheduler.timezone = "Asia/Taipei".into();
     let state = seeded_state_with_store(&config).await;
     let pool = state.store.as_ref().unwrap().pool().clone();
     let ud = crate::db::userdata::UserDataStore::new(pool.clone());
-    ud.add_todo("可見", Some("2026-11-06 09:00")).await.unwrap();
-    ud.add_todo("完成", Some("2026-11-06")).await.unwrap();
+    ud.add_todo("可見", Some(&format!("{today} 09:00")))
+        .await
+        .unwrap();
+    ud.add_todo("完成", Some(&today)).await.unwrap();
     let done_id = ud
         .list_todos(Some("open"), 10)
         .await
@@ -4018,7 +4352,7 @@ async fn api_calendar_range_and_broken_schedule() {
     let app = router(state);
     let (status, body) = call(
         app.clone(),
-        get("/api/calendar?from=2026-11-06&to=2026-12-17"),
+        get(&format!("/api/calendar?from={today}&to={last_day}")),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -4043,12 +4377,53 @@ async fn api_calendar_range_and_broken_schedule() {
 
     let (status, _) = call(
         app.clone(),
-        get("/api/calendar?from=2026-11-06&to=2026-12-18"),
+        get(&format!("/api/calendar?from={today}&to={too_far}")),
     )
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     let (status, _) = call(app, get("/api/calendar?from=2026-12-01&to=2026-11-01")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn api_calendar_不列出暫停中的排程() {
+    let (today, last_day, _) = calendar_window();
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    for (title, paused) in [
+        ("平日七點", None),
+        ("暫停的七點", Some("2026-11-07 00:00:00")),
+    ] {
+        sqlx::query(
+            "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, status, chat_id, sphere, paused_at) \
+             VALUES (?, 'static', 'x', '0 7 * * 1-5', 1, '2026-11-06 00:00:00', 'active', '1', 'personal', ?)",
+        )
+        .bind(title)
+        .bind(paused)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let (status, body) = call(
+        router(state),
+        get(&format!("/api/calendar?from={today}&to={last_day}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let titles: Vec<&str> = json["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "schedule")
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert!(titles.contains(&"平日七點"));
+    assert!(!titles.contains(&"暫停的七點"), "{titles:?}");
+    assert_eq!(json["skipped_schedules"], 0);
 }
 
 #[tokio::test]

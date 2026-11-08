@@ -76,6 +76,12 @@ CREATE TABLE IF NOT EXISTS schedules (
     agent_type        TEXT,
     agent_model       TEXT,
     template_id       INTEGER,
+    -- UTC；非 NULL 表示暫停（status 仍為 active）。
+    paused_at         TEXT,
+    -- 最近一次觸發或手動執行：UTC 時間、ok／failed／skipped、失敗摘要。
+    last_run_at       TEXT,
+    last_result       TEXT,
+    last_error        TEXT,
     created_at        TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
