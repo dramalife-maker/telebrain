@@ -4136,3 +4136,520 @@ async fn api_followups_only_active_with_local_time() {
     assert_eq!(list[0]["attempt_count"], 2);
     assert_eq!(list[0]["next_run"], "2026-11-06 15:30");
 }
+
+// ---- 首次設定的對話偵測（setup detect） ----
+
+mod setup_detect_tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use axum::Router;
+    use axum::body::Body;
+    use axum::extract::State;
+    use axum::http::{Request, StatusCode};
+    use serde_json::{Value, json};
+
+    use super::super::handlers::router_with_telegram_api;
+    use super::super::setup_detect::{DetectError, detect_chats, token_format_ok};
+    use super::*;
+
+    const TOKEN: &str = "123456789:AAFsecret_token-value_0123456789ab";
+    const RUNNING_MESSAGE: &str = "bot 正在執行，偵測只在首次設定時可用";
+
+    struct Plan {
+        get_me: (u16, Value),
+        get_updates: (u16, Value),
+        updates_delay: Duration,
+    }
+
+    struct Mock {
+        base: reqwest::Url,
+        hits: Arc<Mutex<Vec<(String, Value)>>>,
+        plan: Arc<Mutex<Plan>>,
+    }
+
+    #[derive(Clone)]
+    struct Shared {
+        hits: Arc<Mutex<Vec<(String, Value)>>>,
+        plan: Arc<Mutex<Plan>>,
+    }
+
+    async fn mock_handler(
+        State(shared): State<Shared>,
+        req: Request<Body>,
+    ) -> (StatusCode, axum::Json<Value>) {
+        let path = req.uri().path().to_string();
+        let bytes = axum::body::to_bytes(req.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        shared.hits.lock().unwrap().push((path.clone(), body));
+        let (status, payload, delay) = {
+            let plan = shared.plan.lock().unwrap();
+            if path.ends_with("/getMe") {
+                (plan.get_me.0, plan.get_me.1.clone(), Duration::ZERO)
+            } else {
+                (
+                    plan.get_updates.0,
+                    plan.get_updates.1.clone(),
+                    plan.updates_delay,
+                )
+            }
+        };
+        tokio::time::sleep(delay).await;
+        (StatusCode::from_u16(status).unwrap(), axum::Json(payload))
+    }
+
+    fn message(update_id: i64, chat: Value, from: Value, date: i64) -> Value {
+        json!({ "update_id": update_id, "message": { "message_id": update_id, "date": date, "chat": chat, "from": from, "text": "hi" } })
+    }
+
+    fn power() -> Value {
+        json!({ "id": 10000001, "is_bot": false, "first_name": "Power" })
+    }
+
+    fn private_chat() -> Value {
+        json!({ "id": 10000001, "type": "private", "first_name": "Power" })
+    }
+
+    fn home_group() -> Value {
+        json!({ "id": -100200300, "type": "supergroup", "title": "家" })
+    }
+
+    fn ok_updates(updates: Vec<Value>) -> (u16, Value) {
+        (200, json!({ "ok": true, "result": updates }))
+    }
+
+    async fn start_mock(updates: Vec<Value>) -> Mock {
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let plan = Arc::new(Mutex::new(Plan {
+            get_me: (
+                200,
+                json!({ "ok": true, "result": { "id": 777, "is_bot": true, "username": "my_bot" } }),
+            ),
+            get_updates: ok_updates(updates),
+            updates_delay: Duration::ZERO,
+        }));
+        let app = Router::new().fallback(mock_handler).with_state(Shared {
+            hits: hits.clone(),
+            plan: plan.clone(),
+        });
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Mock {
+            base: reqwest::Url::parse(&format!("http://{addr}")).unwrap(),
+            hits,
+            plan,
+        }
+    }
+
+    fn client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap()
+    }
+
+    fn detect_request(token: &str) -> Request<Body> {
+        json_req(
+            "POST",
+            "/settings/api/setup/detect",
+            json!({ "token": token }),
+        )
+    }
+
+    async fn setup_app(mock: &Mock) -> Router {
+        let (store, db_path) = connect_empty().await;
+        let state = state_of(
+            db_path,
+            store.pool().clone(),
+            None,
+            RuntimeStatus::setup("尚未設定"),
+        );
+        router_with_telegram_api(state, mock.base.clone())
+    }
+
+    #[test]
+    fn token_format_accepts_only_id_colon_secret() {
+        for ok in [
+            TOKEN,
+            "123456:AAAAAAAAAAAAAAAAAAAA",
+            "9876543210:abc_DEF-ghi0123456789",
+        ] {
+            assert!(token_format_ok(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "abc",
+            "12345:AAAAAAAAAAAAAAAAAAAA",
+            "123456:short",
+            "123456789:AAAAAAAAAAAAAAAAAAA!",
+            "123456789AAAAAAAAAAAAAAAAAAAAAA",
+            " 123456789:AAAAAAAAAAAAAAAAAAAA",
+            "x123456789:AAAAAAAAAAAAAAAAAAAA",
+        ] {
+            assert!(!token_format_ok(bad), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn detect_calls_get_me_then_get_updates_without_offset() {
+        let mock = start_mock(vec![message(1, private_chat(), power(), 1794114000)]).await;
+        detect_chats(&client(), mock.base.clone(), TOKEN)
+            .await
+            .unwrap();
+        let hits = mock.hits.lock().unwrap().clone();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].0, format!("/bot{TOKEN}/getMe"));
+        assert_eq!(hits[1].0, format!("/bot{TOKEN}/getUpdates"));
+        assert_eq!(
+            hits[1].1,
+            json!({ "limit": 100, "timeout": 0, "allowed_updates": ["message"] })
+        );
+        assert!(hits[1].1.get("offset").is_none());
+    }
+
+    #[tokio::test]
+    async fn detect_dedupes_by_chat_keeps_latest_orders_newest_first_and_drops_channels() {
+        let mock = start_mock(vec![
+            message(1, private_chat(), power(), 1794114000),
+            message(2, home_group(), power(), 1794114060),
+            message(3, private_chat(), power(), 1794114120),
+            message(
+                4,
+                json!({ "id": -1009, "type": "channel", "title": "公告" }),
+                json!({}),
+                1794114180,
+            ),
+        ])
+        .await;
+        let result = detect_chats(&client(), mock.base.clone(), TOKEN)
+            .await
+            .unwrap();
+        assert_eq!(result.bot_username, "my_bot");
+        let chats: Vec<Value> = result
+            .chats
+            .iter()
+            .map(|c| serde_json::to_value(c).unwrap())
+            .collect();
+        assert_eq!(
+            chats,
+            vec![
+                json!({ "chat_id": 10000001, "kind": "private", "title": "Power", "from_id": 10000001, "from_name": "Power", "last_at": "2026-11-08T05:02:00Z" }),
+                json!({ "chat_id": -100200300, "kind": "supergroup", "title": "家", "from_id": 10000001, "from_name": "Power", "last_at": "2026-11-08T05:01:00Z" }),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn detect_names_private_chats_after_the_counterpart() {
+        let mock = start_mock(vec![
+            message(1, json!({ "id": 11, "type": "private", "first_name": "Ada", "last_name": "Lovelace" }), json!({ "id": 11, "first_name": "Ada", "last_name": "Lovelace" }), 1794114000),
+            message(2, json!({ "id": 12, "type": "private", "username": "only_handle" }), json!({ "id": 12, "username": "only_handle" }), 1794114060),
+            message(3, json!({ "id": -5, "type": "group", "title": "讀書會" }), json!({ "id": 11, "first_name": "Ada", "last_name": "Lovelace" }), 1794114120),
+        ])
+        .await;
+        let result = detect_chats(&client(), mock.base.clone(), TOKEN)
+            .await
+            .unwrap();
+        let titles: Vec<(i64, &str, &str, &str)> = result
+            .chats
+            .iter()
+            .map(|c| {
+                (
+                    c.chat_id,
+                    c.kind.as_str(),
+                    c.title.as_str(),
+                    c.from_name.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                (-5, "group", "讀書會", "Ada Lovelace"),
+                (12, "private", "only_handle", "only_handle"),
+                (11, "private", "Ada Lovelace", "Ada Lovelace")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn detect_hides_system_accounts_behind_anonymous_and_channel_senders() {
+        let anonymous_bot = json!({ "id": 1087968824, "is_bot": true, "first_name": "Group" });
+        let channel_forward = json!({ "id": 777000, "is_bot": false, "first_name": "Telegram" });
+        let linked_channel = json!({ "id": -1009, "type": "channel", "title": "公告" });
+        let mock = start_mock(vec![
+            json!({ "update_id": 1, "message": { "message_id": 1, "date": 1794114000, "chat": home_group(), "from": anonymous_bot, "sender_chat": home_group(), "text": "hi" } }),
+            json!({ "update_id": 2, "message": { "message_id": 2, "date": 1794114060, "chat": { "id": -200, "type": "supergroup", "title": "討論區" }, "from": channel_forward, "sender_chat": linked_channel, "is_automatic_forward": true, "text": "post" } }),
+            json!({ "update_id": 3, "message": { "message_id": 3, "date": 1794114120, "chat": { "id": -300, "type": "group", "title": "機器人群" }, "from": { "id": 999, "is_bot": true, "first_name": "Helper" }, "text": "beep" } }),
+        ])
+        .await;
+        let result = detect_chats(&client(), mock.base.clone(), TOKEN)
+            .await
+            .unwrap();
+        let senders: Vec<(i64, Option<i64>, &str)> = result
+            .chats
+            .iter()
+            .map(|c| (c.chat_id, c.from_id, c.from_name.as_str()))
+            .collect();
+        assert_eq!(
+            senders,
+            vec![(-300, None, ""), (-200, None, ""), (-100200300, None, "")]
+        );
+        let serialized = serde_json::to_value(&result.chats[0]).unwrap();
+        assert_eq!(serialized["from_id"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn detect_keeps_the_latest_human_sender_when_a_chat_also_has_anonymous_messages() {
+        let anonymous = json!({ "id": 1087968824, "is_bot": true, "first_name": "Group" });
+        let mock = start_mock(vec![
+            message(1, home_group(), json!({ "id": 55, "is_bot": false, "first_name": "Ada" }), 1794114000),
+            message(2, home_group(), power(), 1794114060),
+            json!({ "update_id": 3, "message": { "message_id": 3, "date": 1794114120, "chat": home_group(), "from": anonymous, "sender_chat": home_group(), "text": "anon" } }),
+        ])
+        .await;
+        let result = detect_chats(&client(), mock.base.clone(), TOKEN)
+            .await
+            .unwrap();
+        assert_eq!(result.chats.len(), 1);
+        let chat = &result.chats[0];
+        assert_eq!(
+            (chat.from_id, chat.from_name.as_str()),
+            (Some(10000001), "Power")
+        );
+        assert_eq!(
+            chat.last_at, "2026-11-08T05:02:00Z",
+            "last_at follows the newest message"
+        );
+    }
+
+    #[tokio::test]
+    async fn detect_maps_telegram_failures() {
+        let mock = start_mock(vec![]).await;
+        assert_eq!(
+            detect_chats(&client(), mock.base.clone(), TOKEN)
+                .await
+                .unwrap()
+                .chats,
+            vec![],
+            "no messages is an empty list"
+        );
+
+        mock.plan.lock().unwrap().get_me = (
+            401,
+            json!({ "ok": false, "error_code": 401, "description": "Unauthorized" }),
+        );
+        assert_eq!(
+            detect_chats(&client(), mock.base.clone(), TOKEN)
+                .await
+                .unwrap_err(),
+            DetectError::InvalidToken
+        );
+
+        mock.plan.lock().unwrap().get_me = (
+            200,
+            json!({ "ok": true, "result": { "id": 1, "is_bot": true, "username": "my_bot" } }),
+        );
+        mock.plan.lock().unwrap().get_updates = (
+            409,
+            json!({ "ok": false, "error_code": 409, "description": "Conflict: can't use getUpdates method while webhook is active" }),
+        );
+        assert_eq!(
+            detect_chats(&client(), mock.base.clone(), TOKEN)
+                .await
+                .unwrap_err(),
+            DetectError::Webhook
+        );
+
+        mock.plan.lock().unwrap().get_updates = ok_updates(vec![]);
+        mock.plan.lock().unwrap().updates_delay = Duration::from_secs(3);
+        let quick = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(200))
+            .build()
+            .unwrap();
+        assert_eq!(
+            detect_chats(&quick, mock.base.clone(), TOKEN)
+                .await
+                .unwrap_err(),
+            DetectError::Unreachable
+        );
+
+        let closed = {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let url =
+                reqwest::Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            drop(listener);
+            url
+        };
+        assert_eq!(
+            detect_chats(&client(), closed, TOKEN).await.unwrap_err(),
+            DetectError::Unreachable
+        );
+    }
+
+    #[tokio::test]
+    async fn endpoint_refuses_when_runtime_is_running_without_calling_telegram() {
+        let mock = start_mock(vec![message(1, private_chat(), power(), 1794114000)]).await;
+        let state = empty_state().await;
+        let (status, body) = call(
+            router_with_telegram_api(state, mock.base.clone()),
+            detect_request(TOKEN),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({ "ok": false, "error": RUNNING_MESSAGE })
+        );
+        assert!(
+            mock.hits.lock().unwrap().is_empty(),
+            "no request reaches Telegram"
+        );
+        assert!(!body.contains(TOKEN));
+    }
+
+    #[tokio::test]
+    async fn endpoint_rejects_bad_token_format_without_calling_telegram() {
+        let mock = start_mock(vec![]).await;
+        let app = setup_app(&mock).await;
+        for bad in ["abc", ""] {
+            let (status, body) = call(app.clone(), detect_request(bad)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                serde_json::from_str::<Value>(&body).unwrap(),
+                json!({ "ok": false, "error": "Bot token 格式不正確" })
+            );
+        }
+        let (status, _) = call(
+            app,
+            json_req("POST", "/settings/api/setup/detect", json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(mock.hits.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn endpoint_returns_bot_and_chats() {
+        let mock = start_mock(vec![message(1, home_group(), power(), 1794114060)]).await;
+        let (status, body) = call(setup_app(&mock).await, detect_request(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({ "ok": true, "bot": { "username": "my_bot" }, "chats": [
+                { "chat_id": -100200300, "kind": "supergroup", "title": "家", "from_id": 10000001, "from_name": "Power", "last_at": "2026-11-08T05:01:00Z" }
+            ] })
+        );
+        assert!(!body.contains(TOKEN));
+    }
+
+    #[tokio::test]
+    async fn endpoint_maps_errors_and_never_echoes_the_token() {
+        let mock = start_mock(vec![]).await;
+        let app = setup_app(&mock).await;
+        let (status, body) = call(app.clone(), detect_request(TOKEN)).await;
+        assert_eq!(
+            (status, serde_json::from_str::<Value>(&body).unwrap()),
+            (
+                StatusCode::OK,
+                json!({ "ok": true, "bot": { "username": "my_bot" }, "chats": [] })
+            )
+        );
+
+        mock.plan.lock().unwrap().get_me = (
+            401,
+            json!({ "ok": false, "error_code": 401, "description": "Unauthorized" }),
+        );
+        let (status, body) = call(app.clone(), detect_request(TOKEN)).await;
+        assert_eq!(
+            (status, serde_json::from_str::<Value>(&body).unwrap()),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "Bot token 無效，請到 @BotFather 確認" })
+            )
+        );
+        assert!(!body.contains(TOKEN));
+
+        mock.plan.lock().unwrap().get_me = (
+            200,
+            json!({ "ok": true, "result": { "username": "my_bot" } }),
+        );
+        mock.plan.lock().unwrap().get_updates = (
+            409,
+            json!({ "ok": false, "error_code": 409, "description": "Conflict" }),
+        );
+        let (status, body) = call(app.clone(), detect_request(TOKEN)).await;
+        assert_eq!(
+            (status, serde_json::from_str::<Value>(&body).unwrap()),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "這個 bot 設定了 webhook，請先移除 webhook 再偵測" })
+            )
+        );
+        assert!(!body.contains(TOKEN));
+
+        mock.plan.lock().unwrap().get_updates = (
+            500,
+            json!({ "ok": false, "description": format!("boom {TOKEN}") }),
+        );
+        let (status, body) = call(app, detect_request(TOKEN)).await;
+        assert_eq!(
+            (status, serde_json::from_str::<Value>(&body).unwrap()),
+            (
+                StatusCode::BAD_GATEWAY,
+                json!({ "ok": false, "error": "連不到 Telegram，請檢查網路後再試" })
+            )
+        );
+        assert!(!body.contains(TOKEN));
+    }
+
+    #[tokio::test]
+    async fn endpoint_uses_the_stored_token_for_the_mask_placeholder() {
+        let mock = start_mock(vec![]).await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.chat.token = TOKEN.to_string();
+        let (store, db_path) = connect_seeded(&config).await;
+        let state = state_of(
+            db_path,
+            store.pool().clone(),
+            None,
+            RuntimeStatus::setup("設定無法套用"),
+        );
+        let (status, body) = call(
+            router_with_telegram_api(state, mock.base.clone()),
+            detect_request(SECRET_MASK),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!body.contains(TOKEN));
+        assert_eq!(mock.hits.lock().unwrap()[0].0, format!("/bot{TOKEN}/getMe"));
+
+        let empty = start_mock(vec![]).await;
+        let (status, _) = call(setup_app(&empty).await, detect_request(SECRET_MASK)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(empty.hits.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn endpoint_applies_the_same_origin_check() {
+        let mock = start_mock(vec![]).await;
+        let req = Request::builder()
+            .method("POST")
+            .uri("/settings/api/setup/detect")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::HOST, "127.0.0.1:8765")
+            .header(header::ORIGIN, "http://evil.example")
+            .body(Body::from(json!({ "token": TOKEN }).to_string()))
+            .unwrap();
+        let (status, _) = call(setup_app(&mock).await, req).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(mock.hits.lock().unwrap().is_empty());
+    }
+}

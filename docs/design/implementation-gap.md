@@ -74,7 +74,7 @@
 | 需求 | 現況 | 標記 | 備註 |
 |---|---|---|---|
 | 儲存 token、啟動 | config PUT、apply | ✅ | |
-| 偵測最近傳訊給 bot 的對話，自動填管理員與群組 ID | 無 | 🔴 | `POST /settings/api/setup/detect`：在設定模式下以 token 呼叫 getUpdates，回傳對話清單（私訊／群組、ID、名稱） |
+| 偵測最近傳訊給 bot 的對話，自動填管理員與群組 ID | `POST /settings/api/setup/detect`（僅設定模式，執行中回 409；`getMe`＋不帶 offset 的 `getUpdates`） | ✅ | 回傳去重、排除 channel、新到舊的對話清單；token 不進回應與 log；群組留空時以管理員 ID 為主場 |
 | token 格式檢查 | 前端 | ✅ | 可另加 getMe 驗證 |
 
 ## 建議的 Spectra 變更順序
@@ -83,7 +83,7 @@
 2. **console-overview-calendar**：總覽＋行事曆＋快速新增（✅）
 3. **console-settings-readfirst**：設定改為先讀後改、分組雙欄、秘密欄位遮罩（✅）
 4. **console-context-page**：情境頁（專案記憶不做；網頁可寫需確認框）
-5. **console-setup-detect**：首次設定＋偵測接口（🔴）
+5. **console-setup-detect**：首次設定＋偵測接口（✅）
 6. **inbox-http-api**＋**console-inbox**：收件匣接口與頁面（🔴）
 7. **schedule-lifecycle**：暫停、刪除、上次執行／失敗（🔴），再做 **console-schedules**
 8. 之後：**schedule-nl-create**、**inbox-advice-thread**（🔴）

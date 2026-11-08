@@ -2,12 +2,9 @@ function setSimpleMode(on) {
   simpleMode = on;
   document.getElementById('view-settings').classList.toggle('simple-setup', on);
   el('simple-setup').hidden = !on;
-  const actions = el('settings-page-actions');
-  const saveActions = el('settings-save-bar').querySelector('.actions');
-  (on ? actions : saveActions).appendChild(el('save'));
-  (on ? actions : el('settings-pending-notice')).appendChild(el('apply'));
   if (typeof initializeReadfirstRows === 'function') initializeReadfirstRows();
   if (!on && typeof closeSettingsEdits === 'function') closeSettingsEdits();
+  if (typeof enterSetupMode === 'function') enterSetupMode(on);
 }
 
 function allowlistRowsEmpty() {

@@ -10,13 +10,16 @@ function loadBrainBriefingDefault() {
 function collect() {
   let allowed = collectAllowed();
   let home_thread_id = optNum('f-chat.home_thread_id');
+  let group_id = num('f-chat.group_id');
   if (simpleMode) {
     const admin_id = num('f-chat.admin_id');
-    const group_id = val('f-chat.group_id').trim();
+    const typedGroup = val('f-chat.group_id').trim();
+    const homeGroup = typedGroup !== '' ? typedGroup : admin_id > 0 ? String(admin_id) : '';
     allowed = {};
-    if (group_id !== '') {
-      allowed[group_id] = { user_ids: [admin_id], require_mention: false };
+    if (homeGroup !== '') {
+      allowed[homeGroup] = { user_ids: [admin_id], require_mention: false };
     }
+    group_id = homeGroup === '' ? 0 : Number(homeGroup);
     home_thread_id = null;
   }
   return {
@@ -24,7 +27,7 @@ function collect() {
       platform: chatPlatform,
       token: val('f-chat.token'),
       admin_id: num('f-chat.admin_id'),
-      group_id: num('f-chat.group_id'),
+      group_id,
       home_thread_id,
       allowed,
     },

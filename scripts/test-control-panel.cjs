@@ -99,7 +99,8 @@ async function fixture(browser, options = {}) {
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   });
   await page.goto('http://telebrain.test/settings');
-  await page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
+  if (options.blank) await page.locator('#simple-setup').waitFor({ state: 'visible' });
+  else await page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
   await page.waitForTimeout(100);
   return { context, page, calls, errors, reads, externalRequests, dialogs };
 }
@@ -138,6 +139,39 @@ const contextConfig = {
     },
   },
 };
+
+const blankConfig = {
+  chat: { platform: 'telegram', token: '', admin_id: 0, group_id: 0, allowed: {} },
+  mcp: { host: '127.0.0.1', port: 8765, token: '' },
+  brain: { agent: 'claude-code' },
+  scheduler: { timezone: 'Asia/Taipei' },
+  agents: {},
+};
+const setupToken = '123456789:AAFsecret_token-value_0123456789ab';
+const setupChats = [
+  { chat_id: 10000001, kind: 'private', title: 'Power', from_id: 10000001, from_name: 'Power', last_at: '2026-11-08T05:02:00Z' },
+  { chat_id: -100200300, kind: 'supergroup', title: '家', from_id: 10000001, from_name: 'Power', last_at: '2026-11-08T05:01:00Z' },
+];
+
+// 首次設定：偵測接口回應由 state.detect 決定；其餘寫入一律回 ok。
+async function openSetup(browser, extra = {}) {
+  const state = { detect: { status: 200, body: { ok: true, bot: { username: 'my_bot' }, chats: setupChats }, delay: 0, abort: false }, apply: { status: 200, body: { ok: true }, delay: 0 } };
+  const write = async route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/settings/api/setup/detect') {
+      if (state.detect.delay) await new Promise(resolve => setTimeout(resolve, state.detect.delay));
+      if (state.detect.abort) return route.abort();
+      return route.fulfill({ status: state.detect.status, contentType: 'application/json', body: JSON.stringify(state.detect.body) });
+    }
+    if (url.pathname === '/settings/api/apply') {
+      if (state.apply.delay) await new Promise(resolve => setTimeout(resolve, state.apply.delay));
+      return route.fulfill({ status: state.apply.status, contentType: 'application/json', body: JSON.stringify(state.apply.body) });
+    }
+    return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+  };
+  const fx = await fixture(browser, { firstRun: true, blank: true, config: blankConfig, write, ...extra });
+  return { ...fx, state };
+}
 
 function contextData() {
   return {
@@ -2784,6 +2818,247 @@ async function check(name, body) {
     });
     if (process.argv.includes('--layout')) return;
 
+    await check('setup token step checks the format as it is typed and locks detection', async () => {
+      const { context, page, calls, errors } = await openSetup(browser);
+      assert.equal(await page.locator('#simple-setup h1').innerText(), '把 telebrain 接上你的 Telegram');
+      const token = page.locator('[id="f-chat.token"]');
+      const hint = page.locator('#setup-token-hint');
+      assert.equal(await hint.innerText(), '貼上後就能進行下一步。');
+      assert.equal(await page.locator('#setup-step-2').getAttribute('data-locked'), 'true');
+      assert.equal(await page.locator('#setup-detect').isDisabled(), true);
+      assert.equal(await page.locator('#setup-start').isDisabled(), true);
+      assert.equal(await page.locator('#setup-mark-1').innerText(), '1');
+      assert.equal(await token.getAttribute('aria-describedby'), 'setup-token-hint');
+      await token.fill('abc');
+      assert.equal(await hint.innerText(), '格式看起來不對，應該是「數字:英數字」，請整串複製。');
+      assert.equal(await hint.evaluate(e => getComputedStyle(e).color), 'rgb(180, 35, 24)');
+      assert.equal(await page.locator('#setup-detect').isDisabled(), true);
+      await token.fill(setupToken);
+      assert.equal(await hint.innerText(), '格式正確。');
+      assert.equal(await hint.evaluate(e => getComputedStyle(e).color), 'rgb(21, 128, 61)');
+      assert.equal(await page.locator('#setup-mark-1').innerText(), '✓');
+      assert.equal(await page.locator('#setup-step-2').getAttribute('data-locked'), 'false');
+      assert.equal(await page.locator('#setup-detect').isDisabled(), false);
+      assert.equal(await page.locator('#setup-start').isDisabled(), true, 'start needs an admin id as well');
+      assert.equal(calls.filter(c => c.path === '/settings/api/setup/detect').length, 0, 'typing does not call Telegram');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('setup detection lists chats and picking one fills the ids read-only', async () => {
+      const { context, page, calls, state, errors } = await openSetup(browser);
+      state.detect.delay = 300;
+      await page.locator('[id="f-chat.token"]').fill(setupToken);
+      await page.locator('#setup-detect').click();
+      assert.equal(await page.locator('#setup-detect').innerText(), '偵測中…');
+      assert.equal(await page.locator('#setup-detect').isDisabled(), true);
+      await page.locator('#setup-results').waitFor();
+      const posts = calls.filter(c => c.path === '/settings/api/setup/detect');
+      assert.equal(posts.length, 1);
+      assert.deepEqual(posts[0].body, { token: setupToken });
+      assert.equal(await page.locator('#setup-detect').innerText(), '重新偵測');
+      assert.equal(await page.locator('#setup-results legend').innerText(), '偵測到 2 個對話，選要當主場的那個');
+      const options = await page.locator('#setup-results label').evaluateAll(nodes => nodes.map(n => n.innerText.split('\n').map(s => s.trim()).filter(Boolean)));
+      assert.deepEqual(options, [
+        ['Power（你的私訊）', '私訊 · 管理員 ID 10000001'],
+        ['家', '群組 · ID -100200300 · 由 Power 傳送，會一併填入管理員'],
+      ]);
+      assert.equal(await page.locator('#setup-ids').isVisible(), false, 'ids stay hidden until a chat is picked');
+      const admin = page.locator('[id="f-chat.admin_id"]');
+      const group = page.locator('[id="f-chat.group_id"]');
+
+      await page.locator('#setup-results input[type=radio]').nth(0).check();
+      assert.equal(await admin.inputValue(), '10000001');
+      assert.equal(await group.inputValue(), '');
+      assert.equal(await admin.evaluate(e => e.readOnly), true);
+      assert.equal(await group.evaluate(e => e.readOnly), true);
+      assert.equal(await page.locator('#setup-mark-2').innerText(), '✓');
+      assert.equal(await page.locator('#setup-start').isDisabled(), false);
+
+      await page.locator('#setup-results input[type=radio]').nth(1).check();
+      assert.equal(await admin.inputValue(), '10000001');
+      assert.equal(await group.inputValue(), '-100200300');
+      assert.equal(await page.locator('#setup-ids').isVisible(), true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('changing the token drops detection results made for the previous token', async () => {
+      const otherToken = '987654321:BBGsecret_other-token_9876543210zz';
+      const { context, page, calls, state, errors } = await openSetup(browser);
+      const token = page.locator('[id="f-chat.token"]');
+      await token.fill(setupToken);
+      await page.locator('#setup-detect').click();
+      await page.locator('#setup-results input[type=radio]').nth(1).check();
+      assert.equal(await page.locator('#setup-start').isDisabled(), false);
+      await token.fill(otherToken);
+      assert.equal(await page.locator('#setup-results').count(), 0, 'results are dropped');
+      assert.equal(await page.locator('[id="f-chat.admin_id"]').inputValue(), '');
+      assert.equal(await page.locator('[id="f-chat.group_id"]').inputValue(), '');
+      assert.equal(await page.locator('#setup-start').isDisabled(), true, 'cannot start with the old pick');
+      assert.equal(await page.locator('#setup-detect').innerText(), '偵測');
+
+      state.detect.delay = 500;
+      calls.length = 0;
+      await page.locator('#setup-detect').click();
+      assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/detect').map(c => c.body), [{ token: otherToken }]);
+      await token.fill(setupToken);
+      await page.waitForFunction(() => !document.getElementById('setup-detect').disabled);
+      assert.equal(await page.locator('#setup-results').count(), 0, 'a response for the previous token is discarded');
+      assert.equal(await page.locator('#setup-detect-message').isHidden(), true);
+      assert.equal(await page.locator('[id="f-chat.admin_id"]').inputValue(), '');
+      assert.equal(await page.locator('#setup-start').isDisabled(), true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+    await check('setup detection reports empty results and failures in step two', async () => {
+      const { context, page, state, errors } = await openSetup(browser);
+      await page.locator('[id="f-chat.token"]').fill(setupToken);
+      state.detect.body = { ok: true, bot: { username: 'my_bot' }, chats: [] };
+      await page.locator('#setup-detect').click();
+      await page.locator('#setup-detect-message').filter({ hasText: '還沒收到任何訊息' }).waitFor();
+      assert.match(await page.locator('#setup-detect-message').innerText(), /再按一次「偵測」/);
+      assert.equal(await page.locator('#setup-detect').innerText(), '偵測');
+      assert.equal(await page.locator('#setup-results').count(), 0);
+
+      state.detect.status = 400;
+      state.detect.body = { ok: false, error: 'Bot token 無效，請到 @BotFather 確認' };
+      await page.locator('#setup-detect').click();
+      await page.locator('#setup-detect-message').filter({ hasText: 'Bot token 無效，請到 @BotFather 確認' }).waitFor();
+      assert.equal(await page.locator('#setup-detect-message').getAttribute('role'), 'alert');
+      assert.equal(await page.locator('[id="f-chat.token"]').inputValue(), setupToken, 'input is kept');
+
+      state.detect.status = 409;
+      state.detect.body = { ok: false, error: 'bot 正在執行，偵測只在首次設定時可用' };
+      await page.locator('#setup-detect').click();
+      await page.locator('#setup-detect-message').filter({ hasText: 'bot 正在執行' }).waitFor();
+
+      state.detect.abort = true;
+      await page.locator('#setup-detect').click();
+      await page.locator('#setup-detect-message').filter({ hasText: '無法連線' }).waitFor();
+      assert.equal(await page.locator('#setup-detect').isDisabled(), false, 'detection can be retried');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('setup manual entry unlocks the ids and an empty home group uses the admin id', async () => {
+      const { context, page } = await openSetup(browser);
+      const admin = page.locator('[id="f-chat.admin_id"]');
+      const group = page.locator('[id="f-chat.group_id"]');
+      assert.equal(await page.locator('#setup-manual').innerText(), '我想手動填寫');
+      await page.locator('#setup-manual').click();
+      assert.equal(await page.locator('#setup-manual').innerText(), '改用偵測');
+      assert.equal(await page.locator('#setup-ids').isVisible(), true);
+      assert.equal(await admin.evaluate(e => e.readOnly), false);
+      assert.equal(await group.evaluate(e => e.readOnly), false);
+      await page.locator('[id="f-chat.token"]').fill(setupToken);
+      await admin.fill('42');
+      assert.equal(await page.locator('#setup-start').isDisabled(), false);
+      assert.deepEqual(await page.evaluate(() => { const c = collect().chat; return { group_id: c.group_id, admin_id: c.admin_id, allowed: c.allowed }; }), { group_id: 42, admin_id: 42, allowed: { 42: { user_ids: [42], require_mention: false } } });
+      await group.fill('-100123');
+      assert.deepEqual(await page.evaluate(() => { const c = collect().chat; return { group_id: c.group_id, allowed: c.allowed }; }), { group_id: -100123, allowed: { '-100123': { user_ids: [42], require_mention: false } } });
+      await admin.fill('-5');
+      assert.equal(await page.locator('#setup-start').isDisabled(), true, 'admin id must be digits');
+      await admin.fill('42');
+      await group.fill('');
+      await page.locator('#setup-manual').click();
+      assert.equal(await page.locator('#setup-ids').isVisible(), false);
+      assert.equal(await admin.inputValue(), '', 'leaving manual entry clears typed ids');
+      await context.close();
+    });
+
+    await check('setup save and start runs save then apply without a dialog and shows the completion view', async () => {
+      const { context, page, calls, state, errors } = await openSetup(browser);
+      await page.locator('[id="f-chat.token"]').fill(setupToken);
+      await page.locator('#setup-detect').click();
+      await page.locator('#setup-results input[type=radio]').nth(1).check();
+      state.apply.status = 500;
+      state.apply.body = { ok: false, error: '無法啟動' };
+      await page.locator('#setup-start').click();
+      await page.locator('#banner.error').waitFor();
+      assert.match(await page.locator('#banner').innerText(), /無法啟動/);
+      assert.equal(await page.locator('#setup-done').isVisible(), false);
+      assert.equal(await page.locator('#setup-start').isDisabled(), false, 'start can be retried');
+      assert.equal(await page.locator('[id="f-chat.token"]').inputValue(), setupToken);
+
+      assert.deepEqual(calls.filter(c => c.path.startsWith('/settings/api/') && !c.path.includes('detect')).map(c => `${c.method} ${c.path}`), ['PUT /settings/api/config', 'POST /settings/api/apply']);
+      assert.deepEqual(calls.find(c => c.path === '/settings/api/config').body.chat, { platform: 'telegram', token: setupToken, admin_id: 10000001, group_id: -100200300, home_thread_id: null, allowed: { '-100200300': { user_ids: [10000001], require_mention: false } } });
+
+      state.apply.status = 200;
+      state.apply.body = { ok: true };
+      state.apply.delay = 300;
+      calls.length = 0;
+      await page.locator('#setup-start').click();
+      assert.equal(await page.locator('#setup-start').innerText(), '啟動中…');
+      await page.locator('#setup-done').waitFor();
+      assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), ['POST /settings/api/apply'], 'saved settings are not written again');
+      assert.equal(await page.locator('#settings-apply-overlay').isVisible(), false, 'no apply confirmation in first-run');
+      assert.equal(await page.locator('#setup-done h1').innerText(), '到 Telegram 跟它打個招呼');
+      assert.match(await page.locator('#setup-done').innerText(), /在「家」傳一句話/);
+      assert.equal(await page.locator('#setup-step-1').isVisible(), false);
+      assert.equal(await page.locator('#setup-start').isVisible(), false);
+      assert.equal(await page.locator('#setup-go-overview').getAttribute('href'), 'http://telebrain.test:8765/?view=status');
+      assert.equal(await page.locator('#setup-go-settings').getAttribute('href'), 'http://telebrain.test:8765/?view=settings');
+      assert.deepEqual(errors, []);
+      await context.close();
+
+      const dm = await openSetup(browser);
+      await dm.page.locator('[id="f-chat.token"]').fill(setupToken);
+      await dm.page.locator('#setup-detect').click();
+      await dm.page.locator('#setup-results input[type=radio]').nth(0).check();
+      await dm.page.locator('#setup-start').click();
+      await dm.page.locator('#setup-done').waitFor();
+      assert.match(await dm.page.locator('#setup-done').innerText(), /在「和 bot 的私訊」傳一句話/);
+      assert.deepEqual(dm.calls.find(c => c.path === '/settings/api/config').body.chat.allowed, { 10000001: { user_ids: [10000001], require_mention: false } });
+      assert.equal(dm.calls.find(c => c.path === '/settings/api/config').body.chat.group_id, 10000001);
+      await dm.context.close();
+    });
+
+    await check('setup spinner animates only without reduced motion and the page fits narrow widths', async () => {
+      const spin = async reducedMotion => {
+        const fx = await openSetup(browser, reducedMotion ? { reducedMotion: 'reduce' } : {});
+        await fx.page.locator('[id="f-chat.token"]').fill(setupToken);
+        await fx.page.locator('#setup-manual').click();
+        await fx.page.locator('[id="f-chat.admin_id"]').fill('42');
+        fx.state.apply.delay = 1500;
+        await fx.page.locator('#setup-start').click();
+        await fx.page.locator('#setup-spinner').waitFor();
+        const name = await fx.page.locator('#setup-spinner').evaluate(e => getComputedStyle(e).animationName);
+        await fx.context.close();
+        return name;
+      };
+      assert.notEqual(await spin(false), 'none');
+      assert.equal(await spin(true), 'none');
+
+      const { context, page, errors } = await openSetup(browser);
+      await page.locator('[id="f-chat.token"]').fill(setupToken);
+      await page.locator('#setup-detect').click();
+      await page.locator('#setup-results input[type=radio]').nth(1).check();
+      for (const width of [1440, 1024, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `setup overflows horizontally at ${width}`);
+        const card = await page.locator('#setup-step-1').boundingBox();
+        assert(card.x >= 0 && card.x + card.width <= width + 1, `setup card clipped at ${width}`);
+        assert(card.width <= 620 + 1, `setup card wider than 620 at ${width}`);
+        await page.screenshot({ path: path.join(output, `setup-${width}.png`), fullPage: true });
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('existing settings never show the setup steps', async () => {
+      const { context, page } = await fixture(browser);
+      assert.equal(await page.locator('#simple-setup').isVisible(), false);
+      assert.equal(await page.locator('#setup-mark-1').isVisible(), false);
+      assert.equal(await page.locator('#setup-token-hint').isVisible(), false);
+      assert.equal(await page.locator('#setup-detect').isVisible(), false);
+      assert.equal(await page.locator('#setup-start').isVisible(), false);
+      assert.equal(await page.locator('#setup-done').isVisible(), false);
+      assert(await page.locator('#view-settings nav.side').isVisible());
+      assert.equal(await page.locator('[id="f-chat.token"]').inputValue(), 'fixture-token');
+      assert.equal(await page.locator('[id="f-chat.token"]').getAttribute('aria-describedby'), null);
+      await context.close();
+    });
     await check('first-run setup retains its simple form', async () => {
       const { context, page } = await fixture(browser, { firstRun: true });
       assert(await page.locator('#simple-setup').isVisible());

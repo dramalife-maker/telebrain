@@ -47,11 +47,7 @@ function showTool(name, section) {
     else btn.removeAttribute('aria-current');
     if (selected) btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
-  const settingsActions = name === 'settings';
   const isPlanning = name === 'overview' || name === 'calendar';
-  el('page-actions').hidden = !settingsActions || !simpleMode;
-  el('settings-page-heading').hidden = !settingsActions;
-  el('settings-page-actions').hidden = !settingsActions;
   if (el('quick-add-container')) el('quick-add-container').hidden = !isPlanning;
   stopPolls();
   if (name === 'overview') {

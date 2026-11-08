@@ -60,14 +60,18 @@ async function persistSettings() {
   return true;
 }
 
-function showReconnect() {
+function reconnectUrl(search) {
   const target = new URL(location.href);
   const port = Number(savedConfig?.mcp?.port);
   if (Number.isInteger(port) && port > 0 && port <= 65535) target.port = String(port);
   target.pathname = '/';
-  target.search = '?view=status';
+  target.search = search;
   target.hash = '';
-  el('reconnect-link').href = target.href;
+  return target.href;
+}
+
+function showReconnect() {
+  el('reconnect-link').href = reconnectUrl('?view=status');
   el('reconnect-notice').hidden = false;
 }
 
@@ -104,17 +108,14 @@ async function runSettingsAction(apply) {
   } finally {
     settingsBusy = '';
     updateSettingsState();
-    if (actionSuccess && typeof focusSettingsAfterAction === 'function') focusSettingsAfterAction();
+    if (actionSuccess && apply && simpleMode && typeof showSetupDone === 'function') showSetupDone();
+    else if (actionSuccess && typeof focusSettingsAfterAction === 'function') focusSettingsAfterAction();
   }
 }
 document.getElementById('save').onclick = () => runSettingsAction(false);
 document.getElementById('apply').onclick = () => {
   if (settingsBusy || savedBaseline === null) return;
   if (!validateThreadInputs()) return;
-  if (simpleMode) {
-    runSettingsAction(true);
-    return;
-  }
   openSettingsApplyDialog();
 };
 

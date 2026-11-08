@@ -248,24 +248,42 @@
       <div id="banner" role="status" aria-live="polite"></div>
       <p id="reconnect-notice" class="settings-notice" hidden><a id="reconnect-link">重新連線查看狀態</a>，確認服務是否已恢復。</p>
       <div id="simple-setup" hidden>
-        <p class="hint" style="margin-left:0">先填這三項即可開始。之後可在設定裡加其他聊天。</p>
-        <button type="button" id="advanced-settings" class="secondary small">進階設定</button>
+        <h1>把 telebrain 接上你的 Telegram</h1>
+        <p class="setup-text">兩個步驟，大約三分鐘。設定只存在這台電腦。</p>
       </div>
       <form id="form" onsubmit="return false">
         <section data-section-panel="chat">
           <h2>聊天</h2>
-          <div class="row">
-            <label for="f-chat.token">Bot token</label>
-            <input id="f-chat.token" type="password" autocomplete="off">
-            <span id="token-set-note" class="token-note" hidden>已設定</span>
+          <div id="setup-step-1" class="setup-card">
+            <div class="setup-card-head setup-only"><span id="setup-mark-1" class="setup-mark">1</span><h2>貼上 Bot token</h2></div>
+            <p class="setup-text setup-only">在 Telegram 找 <b>@BotFather</b>，傳 <code>/newbot</code> 建立一個 bot，它會回給你一串 token。</p>
+            <div class="row">
+              <label for="f-chat.token">Bot token</label>
+              <input id="f-chat.token" type="password" autocomplete="off">
+              <span id="token-set-note" class="token-note" hidden>已設定</span>
+            </div>
+            <span id="setup-token-hint" class="setup-hint setup-only"></span>
           </div>
-          <div class="row">
-            <label for="f-chat.admin_id">管理員 ID</label>
-            <input id="f-chat.admin_id" type="number">
-          </div>
-          <div class="row">
-            <label for="f-chat.group_id">家用群組 ID</label>
-            <input id="f-chat.group_id" type="number">
+          <div id="setup-step-2" class="setup-card" data-locked="false">
+            <div class="setup-card-head setup-only"><span id="setup-mark-2" class="setup-mark">2</span><h2>找到你和你的群組</h2></div>
+            <p class="setup-text setup-only">用你自己的帳號傳一則訊息給 bot（想用群組的話，把 bot 加進群組後在群組裡傳），然後按「偵測」。偵測期間請不要讓這個 bot 在別處執行。</p>
+            <div class="setup-actions setup-only">
+              <button type="button" id="setup-detect" class="secondary">偵測</button>
+              <button type="button" id="setup-manual" class="setup-link">我想手動填寫</button>
+            </div>
+            <p id="setup-detect-message" class="setup-message setup-only" hidden></p>
+            <div id="setup-results-slot" class="setup-only"></div>
+            <div id="setup-ids">
+              <div class="row">
+                <label for="f-chat.admin_id">管理員 ID</label>
+                <input id="f-chat.admin_id" type="number">
+              </div>
+              <div class="row">
+                <label for="f-chat.group_id">家用群組 ID</label>
+                <input id="f-chat.group_id" type="number">
+              </div>
+              <p class="setup-hint setup-only setup-ids-note">家用群組 ID 可留空，留空時以你和 bot 的私訊為主場。</p>
+            </div>
           </div>
           <div class="row" data-advanced>
             <label for="f-chat.home_thread_id">主場話題 ID（可選）</label>
@@ -576,6 +594,20 @@
           </div>
         </section>
       </form>
+      <div id="setup-footer" hidden>
+        <button type="button" id="setup-start"><span id="setup-spinner" class="setup-spinner" aria-hidden="true" hidden></span><span id="setup-start-text">儲存並啟動</span></button>
+        <span class="setup-hint">其他設定（收件匣、大腦、Agent）啟動後再到「設定」慢慢調。</span>
+        <button type="button" id="advanced-settings" class="secondary small">進階設定</button>
+      </div>
+      <section id="setup-done" aria-label="設定完成" hidden>
+        <span class="setup-live"><span class="setup-dot" aria-hidden="true"></span>bot 已啟動</span>
+        <h1>到 Telegram 跟它打個招呼</h1>
+        <p id="setup-done-text"></p>
+        <div class="setup-done-actions">
+          <a id="setup-go-overview" class="setup-go primary">前往總覽</a>
+          <a id="setup-go-settings" class="setup-go">繼續調整設定</a>
+        </div>
+      </section>
       <div id="settings-save-bar" role="status" hidden>
         <span id="settings-change-count"></span>
         <div class="actions"><button id="discard-settings" type="button" class="secondary">捨棄</button><button id="save" type="button">儲存</button></div>
@@ -645,6 +677,7 @@
 <script src="/static/js/settings/inbox.js"></script>
 <script src="/static/js/settings/form.js"></script>
 <script src="/static/js/settings/readfirst.js"></script>
+<script src="/static/js/settings/setup.js"></script>
 <script src="/static/js/settings/actions.js"></script>
 <script src="/static/js/app.js"></script>
 </body>

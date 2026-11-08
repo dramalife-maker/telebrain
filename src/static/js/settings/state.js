@@ -42,7 +42,7 @@ function updateSettingsState() {
   el('save').disabled = !!settingsBusy || savedBaseline === null;
   el('apply').disabled = !!settingsBusy || savedBaseline === null;
   el('save').textContent = settingsBusy === '儲存中…' ? '儲存中…' : '儲存';
-  el('apply').textContent = settingsBusy === '套用中…' ? '套用中…' : simpleMode ? '套用並重啟' : '套用並重啟…';
+  el('apply').textContent = settingsBusy === '套用中…' ? '套用中…' : '套用並重啟…';
   if (typeof renderSettingsGroups === 'function') renderSettingsGroups();
   el('settings-save-bar').hidden = simpleMode || changes.length === 0;
   setText('settings-change-count', `${changes.length} 項未儲存。儲存後還要「套用並重啟」才生效。`);
@@ -59,6 +59,7 @@ function updateSettingsState() {
   const groups = [...settingsPendingGroups].map(name => settingsGroupNames[name]).join('、');
   setText('settings-pending-text', '已儲存的變更要重啟才會生效' + (groups ? '：' + groups : ''));
   if (typeof refreshReadfirstRows === 'function') refreshReadfirstRows(changes);
+  if (typeof refreshSetupSteps === 'function') refreshSetupSteps();
 }
 form.addEventListener('input', updateSettingsState);
 form.addEventListener('change', updateSettingsState);

@@ -32,7 +32,25 @@ use crate::schedule_templates::{self, ScheduleTemplate, TEMPLATES};
 const LOG_TAIL_MAX_BYTES: u64 = 64 * 1024;
 
 pub fn router(state: SettingsState) -> Router {
+    router_with_telegram_api(
+        state,
+        reqwest::Url::parse(super::setup_detect::TELEGRAM_API_URL).expect("內建 Telegram API 網址"),
+    )
+}
+
+/// `api_url` 為首次設定偵測呼叫的 Telegram Bot API 基底網址。
+/// 注入網址的入口，僅供 `tests/setup_detect_logs.rs` 使用；正式路徑走 `router`。
+pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> Router {
     Router::new()
+        .route(
+            "/settings/api/setup/detect",
+            post(
+                move |State(state): State<SettingsState>,
+                      body: Result<Json<DetectBody>, axum::extract::rejection::JsonRejection>| {
+                    detect_setup_chats(state, api_url.clone(), body)
+                },
+            ),
+        )
         .route("/", get(settings_page))
         .route("/settings", get(settings_page))
         .route("/static/{*path}", get(static_asset))
@@ -686,6 +704,73 @@ async fn check_port(
         .as_ref()
         .is_some_and(|(_, p)| *p == req.port);
     Json(json!({ "available": exempt || port_available("127.0.0.1", req.port) }))
+}
+
+#[derive(Debug, Deserialize)]
+struct DetectBody {
+    #[serde(default)]
+    token: String,
+}
+
+fn detect_failure(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "ok": false, "error": message }))).into_response()
+}
+
+/// 首次設定偵測對話；只在設定模式開放（執行中的 bot 以長輪詢佔用 `getUpdates`）。
+async fn detect_setup_chats(
+    state: SettingsState,
+    api_url: reqwest::Url,
+    body: Result<Json<DetectBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    use super::setup_detect::{DetectError, detect_chats, token_format_ok};
+
+    if state.runtime.lock().unwrap().mode == super::state::RuntimeMode::Running {
+        return detect_failure(StatusCode::CONFLICT, "bot 正在執行，偵測只在首次設定時可用");
+    }
+    let mut token = match body {
+        Ok(Json(body)) => body.token.trim().to_string(),
+        Err(_) => String::new(),
+    };
+    if token == SECRET_MASK {
+        token = match crate::db::settings::load(&state.settings_pool).await {
+            Ok(LoadOutcome::Loaded(config)) => config.chat.token,
+            _ => String::new(),
+        };
+    }
+    if !token_format_ok(&token) {
+        tracing::warn!("偵測對話被拒：token 格式不正確");
+        return detect_failure(
+            DetectError::InvalidFormat.status(),
+            DetectError::InvalidFormat.message(),
+        );
+    }
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => {
+            return detect_failure(
+                DetectError::Unreachable.status(),
+                DetectError::Unreachable.message(),
+            );
+        }
+    };
+    match detect_chats(&client, api_url, &token).await {
+        Ok(result) => {
+            tracing::info!(chats = result.chats.len(), "偵測對話完成");
+            Json(json!({
+                "ok": true,
+                "bot": { "username": result.bot_username },
+                "chats": result.chats,
+            }))
+            .into_response()
+        }
+        Err(err) => {
+            tracing::warn!(reason = ?err, "偵測對話失敗");
+            detect_failure(err.status(), err.message())
+        }
+    }
 }
 
 async fn apply(State(state): State<SettingsState>) -> Json<Value> {
