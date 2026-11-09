@@ -17,6 +17,10 @@ function resolveView(name, section) {
     name = location.pathname.endsWith('/settings') ? 'settings' : 'overview';
   }
   if (name === 'data') return { tool: name, section: resolveDataSection(section) };
+  if (name === 'schedule') {
+    const sec = (section && /^\d+$/.test(String(section))) ? String(section) : null;
+    return { tool: name, section: sec };
+  }
   const sections = name === 'settings' ? ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs'] : [];
   if (!sections.includes(section)) section = sections[0] || null;
   return { tool: name, section };
@@ -30,7 +34,7 @@ function currentView() {
 function writeView() {
   const url = new URL(location.href);
   url.searchParams.set('view', activeTool);
-  const section = activeTool === 'data' ? dataSection : activeTool === 'settings' ? settingsSection : null;
+  const section = activeTool === 'data' ? dataSection : activeTool === 'settings' ? settingsSection : (activeTool === 'schedule' && selectedScheduleId != null ? String(selectedScheduleId) : null);
   if (section) url.searchParams.set('section', section);
   else url.searchParams.delete('section');
   history.replaceState(null, '', url.pathname + url.search + url.hash);

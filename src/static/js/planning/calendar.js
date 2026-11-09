@@ -289,11 +289,11 @@ function renderCalendarDetails() {
     openBtn.textContent = '開啟';
     openBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      openScheduleDrawer(item.id);
+      openScheduleDetail(item.id);
     });
     actions.appendChild(openBtn);
     row.appendChild(actions);
-    row.addEventListener('click', () => openScheduleDrawer(item.id));
+    row.addEventListener('click', () => openScheduleDetail(item.id));
     detail.appendChild(row);
   }
   const undated = planningTodos.filter(t => !t.due_date && (!t._localStatus || t._localStatus !== 'cancelled'));

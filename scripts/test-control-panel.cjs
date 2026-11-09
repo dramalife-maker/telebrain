@@ -1509,7 +1509,7 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('console runtime label follows uptime examples and stays below drawer', async () => {
+    await check('console runtime label follows uptime examples', async () => {
       const { context, page } = await fixture(browser, { schedules: true });
       const cases = [[0, '不到 1 分鐘'], [59, '不到 1 分鐘'], [60, '1 分'], [720, '12 分'], [3600, '1 小時 0 分'], [15120, '4 小時 12 分'], [86400, '1 天 0 小時'], [273600, '3 天 4 小時']];
       for (const [seconds, text] of cases) {
@@ -1523,10 +1523,7 @@ async function check(name, body) {
       await page.evaluate(() => refreshStatus());
       assert.match(await page.locator('footer[aria-label="運行資訊"]').innerText(), /v0.9.3/);
       await page.locator('[data-tool="schedule"]').click();
-      await page.getByRole('button', { name: '詳情', exact: true }).click();
-      await page.locator('#schedule-drawer').waitFor({ state: 'visible' });
-      assert(await page.locator('footer[aria-label="運行資訊"]').evaluate(e => { const b = e.getBoundingClientRect(); return !e.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)); }));
-      assert(await page.locator('#page-actions').evaluate(e => e.inert));
+      assert(!await page.locator('#page-actions').evaluate(e => e.inert));
       await context.close();
     });
 
@@ -1827,10 +1824,12 @@ async function check(name, body) {
         body: { content: '行事曆頁內待辦', due_at: '2026-11-06' }
       });
 
-      // Test clicking schedule opens drawer
+      // Test clicking schedule opens schedule detail
       const schBtn = page.locator('#calendar-day-detail .schedule-row, #calendar-day-detail button:has-text("開啟"), #calendar-day-detail button:has-text("詳情")').first();
       await schBtn.click();
-      await page.waitForFunction(() => !document.getElementById('schedule-drawer').hidden);
+      await page.waitForFunction(() => document.querySelector('nav.tools [data-tool="schedule"]')?.classList.contains('active'));
+      await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '測試提醒');
+      assert.equal(page.url().includes('view=schedule'), true);
 
       assert.deepEqual(errors, []);
       await context.close();
@@ -3224,26 +3223,31 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('schedule drawer contains keyboard focus and restores trigger', async () => {
+    await check('schedule detail is accessible and keeps shell interactive', async () => {
       const { context, page } = await fixture(browser, { schedules: true });
       await page.locator('[data-tool="schedule"]').click();
-      const trigger = page.getByRole('button', { name: '詳情', exact: true });
-      await trigger.click();
-      await page.waitForFunction(() => !document.getElementById('schedule-drawer').hidden);
-      assert(await page.evaluate(() => document.getElementById('schedule-drawer').contains(document.activeElement)));
-      for (const selector of ['nav.tools', '.top-bar', '#shell-status']) assert(await page.locator(selector).evaluate(e => e.inert));
-      for (let i = 0; i < 15; i++) {
-        await page.keyboard.press('Tab');
-        assert(await page.evaluate(() => document.getElementById('schedule-drawer').contains(document.activeElement)));
+      await page.waitForFunction(() => document.querySelectorAll('#schedule-list-items .schedule-item').length > 0);
+      for (const selector of ['nav.tools', '.top-bar', '#shell-status']) {
+        assert(!await page.locator(selector).evaluate(e => e.inert));
       }
-      await page.keyboard.press('Escape');
-      assert(await trigger.evaluate(e => e === document.activeElement));
-      await trigger.click();
-      await page.waitForFunction(() => !document.getElementById('schedule-drawer').hidden);
-      await page.locator('#schedule-drawer-save').click();
-      await page.waitForFunction(() => document.getElementById('schedule-drawer').hidden);
-      await page.waitForTimeout(100);
-      assert(await trigger.evaluate(e => e === document.activeElement), 'Save must focus the refreshed detail control');
+      assert(await page.locator('#schedule-detail').isVisible());
+      assert.equal(await page.locator('#schedule-detail-title').innerText(), '測試提醒');
+      await page.locator('#schedule-field-title .schedule-btn-edit').click();
+      await page.locator('#schedule-field-title input').fill('測試提醒（更新）');
+      await page.locator('#schedule-field-title .schedule-btn-confirm').click();
+      let putPayload = null;
+      await context.route('**/api/schedules/*', async route => {
+        if (route.request().method() === 'PUT') {
+          putPayload = route.request().postDataJSON();
+          await route.fulfill({ json: { ok: true, schedule: { ...putPayload, id: 1 } } });
+        } else {
+          await route.continue();
+        }
+      });
+      await page.locator('#schedule-btn-save').click();
+      await page.waitForFunction(() => document.getElementById('schedule-save-bar').hidden);
+      assert.equal(putPayload?.title, '測試提醒（更新）');
+      assert.equal(await page.locator('#schedule-detail-title').innerText(), '測試提醒（更新）');
       await context.close();
     });
 
@@ -3266,7 +3270,7 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('model selects in brain, agent rows and schedule drawer use monospace font', async () => {
+    await check('model selects in brain, agent rows and schedule detail use monospace font', async () => {
       const { context, page } = await fixture(browser, { schedules: true });
       await page.locator('[data-tool="settings"]').click();
       await page.locator('[data-section="brain"]').click();
@@ -3278,11 +3282,28 @@ async function check(name, body) {
       const agentFont = await page.locator('#agent-rows [data-f="model"]').first().evaluate(e => getComputedStyle(e).fontFamily);
       assert.match(agentFont, /JetBrains Mono/, 'Agent row model select resolves to monospace font');
 
+      const agentSchedule = {
+        id: 'agent-sched', kind: 'agent', title: 'Agent 排程', prompt: '執行任務',
+        agent_type: 'researcher', agent_model: 'claude-sonnet',
+        chat_id: '123', sphere: 'work', status: 'active', cron: '0 9 * * *',
+      };
+      await context.route('**/api/schedules**', async route => {
+        const url = route.request().url();
+        if (route.request().method() === 'GET') {
+          if (url.includes('/api/schedules/')) {
+            return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: agentSchedule }) });
+          }
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: [agentSchedule] }) });
+        }
+        return route.continue();
+      });
+
       await page.locator('[data-tool="schedule"]').click();
-      await page.getByRole('button', { name: '詳情', exact: true }).click();
-      await page.waitForFunction(() => !document.getElementById('schedule-drawer').hidden);
-      const scheduleFont = await page.locator('#schedule-drawer-agent-model').evaluate(e => getComputedStyle(e).fontFamily);
-      assert.match(scheduleFont, /JetBrains Mono/, 'Schedule drawer model select resolves to monospace font');
+      await page.waitForFunction(() => document.querySelectorAll('#schedule-list-items .schedule-item').length > 0);
+      await page.locator('#schedule-field-model .schedule-btn-edit').click();
+      await page.locator('#select-schedule-model').waitFor({ state: 'visible' });
+      const scheduleFont = await page.locator('#select-schedule-model').evaluate(e => getComputedStyle(e).fontFamily);
+      assert.match(scheduleFont, /JetBrains Mono/, 'Schedule detail model select resolves to monospace font');
       await context.close();
     });
 
@@ -3475,6 +3496,593 @@ async function check(name, body) {
       assert.equal(await threadsInput.getAttribute('aria-invalid'), null, 'aria-invalid cleared after save');
       assert.equal(await page.locator('.validation-error').count(), 0, 'Validation error cleared');
 
+      await context.close();
+    });
+
+    await check('plain-language schedule rule and time formatting', async () => {
+      const { context, page } = await fixture(browser, { schedules: true });
+      await page.goto('http://telebrain.test/?view=schedule');
+
+      const cases = [
+        [{ is_recurring: true, cron: '0 7 * * *' }, '每天 07:00'],
+        [{ is_recurring: true, cron: '0 7 * * 1-5' }, '週一至五 07:00'],
+        [{ is_recurring: true, cron: '30 9 * * 1,3,5' }, '每週一、三、五 09:30'],
+        [{ is_recurring: true, cron: '0 20 * * 0' }, '每週日 20:00'],
+        [{ is_recurring: true, cron: '0 6 * * 6,0' }, '每週六、日 06:00'],
+        [{ is_recurring: true, cron: '0 9,18 * * *' }, '每天 09:00、18:00'],
+        [{ is_recurring: true, cron: '0 8 1 * *' }, '每月 1 日 08:00'],
+        [{ is_recurring: true, cron: '*/15 * * * *' }, '*/15 * * * *'],
+        [{ is_recurring: false, cron: '2026-11-10 09:00' }, '一次 · 2026-11-10 09:00'],
+      ];
+
+      for (const [sched, expected] of cases) {
+        const actual = await page.evaluate(s => window.scheduleRuleText(s), sched);
+        assert.equal(actual, expected, `Rule text for cron "${sched.cron}"`);
+      }
+
+      const time1 = await page.evaluate(() => window.scheduleTimeText('2026-11-09 04:30:00', 'Asia/Taipei'));
+      assert.equal(time1, '2026-11-09 12:30', 'UTC to Asia/Taipei conversion');
+
+      const time2 = await page.evaluate(() => window.scheduleTimeText('2026-11-09 16:00:00', 'Asia/Taipei'));
+      assert.equal(time2, '2026-11-10 00:00', 'UTC day boundary rollover in Asia/Taipei');
+
+      const invalidTz = await page.evaluate(() => window.scheduleTimeText('2026-11-09 04:30:00', 'Invalid/Timezone'));
+      assert.match(invalidTz, /^2026-11-09 \d{2}:\d{2}$/, 'invalid timezone falls back without throwing');
+
+      const emptyTime = await page.evaluate(() => window.scheduleTimeText(null, 'Asia/Taipei'));
+      assert.equal(emptyTime, '', 'null time returns empty string');
+
+      await context.close();
+    });
+
+    await check('schedule list with status filters', async () => {
+      const { context, page } = await fixture(browser);
+      const mockSchedules = [
+        { id: 1, title: '啟用中排程', is_recurring: true, cron: '0 7 * * 1-5', status: 'active', paused_at: null, last_result: 'ok', next_run: '2026-11-09 23:00:00', kind: 'agent', agent_type: 'claude-code' },
+        { id: 2, title: '暫停且失敗排程', is_recurring: true, cron: '0 9 * * *', status: 'active', paused_at: '2026-11-08 10:00:00', last_result: 'failed', next_run: '2026-11-10 01:00:00', kind: 'static' },
+        { id: 3, title: '失敗排程', is_recurring: true, cron: '0 20 * * 0', status: 'active', paused_at: null, last_result: 'failed', last_error: '執行逾時', next_run: '2026-11-15 12:00:00', kind: 'agent', agent_type: 'codex' },
+        { id: 4, title: '已結束排程', is_recurring: false, cron: '2026-11-01 09:00', status: 'done', paused_at: null, last_result: 'ok', next_run: null, kind: 'static' },
+      ];
+
+      await context.route('**/api/schedules?status=all', route => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, schedules: mockSchedules })
+      }));
+      await context.route('**/api/schedules/*', route => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, schedule: mockSchedules[0] })
+      }));
+
+      await page.goto('http://telebrain.test/?view=schedule');
+
+      // 1. Filter counts
+      const tabs = page.locator('#schedule-list-filters [role="tab"]');
+      await tabs.first().waitFor({ state: 'visible' });
+      const tabTexts = await tabs.allInnerTexts();
+      assert.deepEqual(tabTexts, ['全部 4', '啟用中 1', '已暫停 1', '上次失敗 1', '已結束 1']);
+      assert.equal(await page.locator('#schedule-total-count').innerText(), '4 個');
+
+      // 2. Default selected tab is 全部 and has 4 rows
+      const items = page.locator('#schedule-list-items button');
+      assert.equal(await items.count(), 4);
+
+      // 3. Paused failure counts as paused: select 上次失敗
+      await page.locator('#schedule-list-filters [role="tab"]:has-text("上次失敗")').click();
+      const failedItems = page.locator('#schedule-list-items button');
+      assert.equal(await failedItems.count(), 1);
+      assert.match(await failedItems.first().innerText(), /失敗排程/);
+      assert.doesNotMatch(await failedItems.first().innerText(), /暫停且失敗排程/);
+
+      // 4. Empty filter scenario
+      await context.route('**/api/schedules?status=all', route => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true,
+          schedules: [mockSchedules[0]] // only 1 active schedule
+        })
+      }));
+      await page.evaluate(() => window.refreshSchedules());
+      await page.locator('#schedule-list-filters [role="tab"]:has-text("已暫停")').click();
+      const emptyMsg = page.locator('#schedule-list-empty');
+      assert.equal(await emptyMsg.isVisible(), true);
+      assert.equal(await emptyMsg.innerText(), '沒有「已暫停」的排程。');
+
+      await context.close();
+    });
+
+    await check('schedule detail summary and read-first fields', async () => {
+      const { context, page } = await fixture(browser);
+      const longPrompt = '這是一段非常長的排程 Prompt 說明文字，長度需要超過八十個字元以觸發介面上的收合與展開全文功能。當文字超過八十個字時，詳情介面預設會將 Prompt 區塊高度限制在 5.1em 並隱藏溢出內容，並顯示「展開全文」按鈕供使用者點擊展開檢視完整內容。';
+      const mockSchedules = [
+        {
+          id: 1, title: '晨報', kind: 'agent', is_recurring: true, cron: '0 7 * * 1-5',
+          status: 'active', paused_at: null, last_run_at: null, last_result: null, last_error: null,
+          chat_id: '123', message_thread_id: null, sphere: 'personal', prompt: longPrompt,
+          agent_type: 'claude-code', agent_model: null, project_id: null
+        },
+        {
+          id: 2, title: '失敗排程', kind: 'static', is_recurring: true, cron: '0 20 * * 0',
+          status: 'active', paused_at: null, last_run_at: '2026-11-08 12:00:00', last_result: 'failed',
+          last_error: 'agent timeout', chat_id: '123', message_thread_id: null, sphere: 'work',
+          prompt: '週日晚間備份檢查', agent_type: null, agent_model: null, project_id: null
+        }
+      ];
+
+      const putCalls = [];
+      await context.route('**/api/schedules?status=all', route => route.fulfill({
+        contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: mockSchedules })
+      }));
+      await context.route('**/api/schedules/1', route => {
+        if (route.request().method() === 'PUT') {
+          const body = route.request().postDataJSON();
+          putCalls.push(body);
+          if (body.title === '失敗標題') {
+            return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'chat_id 不在允許清單' }) });
+          }
+          mockSchedules[0].title = body.title;
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+        }
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: mockSchedules[0] }) });
+      });
+      await context.route('**/api/schedules/2', route => {
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: mockSchedules[1] }) });
+      });
+
+      await page.goto('http://telebrain.test/?view=schedule');
+
+      // Visual style assertions: edit button, filter tab, item button, long prompt collapse
+      const filterTab = page.locator('#schedule-list-filters [role="tab"]').first();
+      await filterTab.waitFor({ state: 'visible' });
+      assert.equal(await filterTab.evaluate(el => window.getComputedStyle(el).borderRadius), '999px', 'Tab border-radius is 999px');
+      assert.equal(await filterTab.evaluate(el => window.getComputedStyle(el).padding), '4px 10px', 'Tab padding is 4px 10px');
+
+      const itemBtn = page.locator('.schedule-item-btn').first();
+      assert.equal(await itemBtn.evaluate(el => window.getComputedStyle(el).padding), '12px 20px 12px 17px', 'Item button padding is 12px 20px 12px 17px');
+      assert.equal(await itemBtn.evaluate(el => window.getComputedStyle(el).borderRadius), '0px', 'Item button border-radius is 0px');
+
+      const editBtn = page.locator('#schedule-field-title .schedule-btn-edit');
+      await editBtn.waitFor({ state: 'visible' });
+      const editBtnColor = await editBtn.evaluate(el => window.getComputedStyle(el).color);
+      const editBtnBg = await editBtn.evaluate(el => window.getComputedStyle(el).backgroundColor);
+      assert.notEqual(editBtnColor, editBtnBg, 'Edit button text color is not the same as background');
+      assert.equal(editBtnColor, 'rgb(24, 24, 27)', 'Edit button text color is rgb(24, 24, 27)');
+
+      const promptVal = page.locator('#schedule-field-prompt .schedule-field-value');
+      const toggleBtn = page.locator('#schedule-prompt-toggle');
+      assert.equal(await toggleBtn.innerText(), '展開全文');
+      const collapsedMaxH = await promptVal.evaluate(el => window.getComputedStyle(el).maxHeight);
+      const collapsedOverflow = await promptVal.evaluate(el => window.getComputedStyle(el).overflow);
+      assert.notEqual(collapsedMaxH, 'none', 'Collapsed prompt max-height is not none');
+      assert.equal(collapsedOverflow, 'hidden', 'Collapsed prompt overflow is hidden');
+
+      await toggleBtn.click();
+      assert.equal(await toggleBtn.innerText(), '收合');
+      const expandedMaxH = await promptVal.evaluate(el => window.getComputedStyle(el).maxHeight);
+      assert.equal(expandedMaxH, 'none', 'Expanded prompt max-height is none');
+
+      await toggleBtn.click();
+      assert.equal(await toggleBtn.innerText(), '展開全文');
+      assert.notEqual(await promptVal.evaluate(el => window.getComputedStyle(el).maxHeight), 'none');
+
+      // 1. Never run scenario
+      const neverRunEl = page.locator('#schedule-detail-last-run');
+      await neverRunEl.waitFor({ state: 'visible' });
+      assert.match(await neverRunEl.innerText(), /尚未執行/);
+
+      // 2. Failed run shows the error scenario
+      await page.locator('#schedule-list-items button[data-id="2"]').click();
+      const alertEl = page.locator('#schedule-detail [role="alert"]');
+      await alertEl.waitFor({ state: 'visible' });
+      assert.match(await alertEl.innerText(), /agent timeout/);
+      assert.match(await page.locator('#schedule-detail-last-run').innerText(), /失敗/);
+
+      // Switch back to schedule 1
+      await page.locator('#schedule-list-items button[data-id="1"]').click();
+
+      // 3. Edit and save the title scenario
+      const titleRow = page.locator('#schedule-field-title');
+      await titleRow.locator('button:has-text("修改")').click();
+      const cancelBtn = titleRow.locator('.schedule-btn-cancel');
+      const confirmBtn = titleRow.locator('.schedule-btn-confirm');
+      assert.equal(await cancelBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(24, 24, 27)');
+      assert.equal(await cancelBtn.evaluate(el => window.getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
+      assert.equal(await confirmBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(255, 255, 255)');
+      assert.equal(await confirmBtn.evaluate(el => window.getComputedStyle(el).backgroundColor), 'rgb(24, 24, 27)');
+
+      const titleInput = titleRow.locator('input');
+      await titleInput.fill('早安晨報');
+      await titleRow.locator('button:has-text("確定")').click();
+
+      // Unsaved badge and save bar
+      assert.equal(await titleRow.locator('.schedule-unsaved-badge').isVisible(), true);
+      const saveBar = page.locator('#schedule-save-bar');
+      assert.equal(await saveBar.isVisible(), true);
+      assert.match(await saveBar.innerText(), /1 項未儲存。儲存後下次執行就會套用，不需重啟。/);
+      const discardBtn = saveBar.locator('#schedule-btn-discard');
+      const saveBtn = saveBar.locator('#schedule-btn-save');
+      assert.equal(await discardBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(124, 45, 18)');
+      assert.equal(await saveBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(255, 255, 255)');
+      assert.equal(await saveBtn.evaluate(el => window.getComputedStyle(el).backgroundColor), 'rgb(24, 24, 27)');
+
+      await saveBar.locator('button:has-text("儲存")').click();
+      await page.waitForFunction(() => document.getElementById('schedule-save-bar').hidden);
+      assert.equal(putCalls.length, 1);
+      assert.equal(putCalls[0].title, '早安晨報');
+      assert.equal(await page.locator('#schedule-detail-title').innerText(), '早安晨報');
+
+      // 4. Save failure keeps edits scenario
+      await titleRow.locator('button:has-text("修改")').click();
+      await titleRow.locator('input').fill('失敗標題');
+      await titleRow.locator('button:has-text("確定")').click();
+      await saveBar.locator('button:has-text("儲存")').click();
+      const saveErr = page.locator('#schedule-save-error');
+      await saveErr.waitFor({ state: 'visible' });
+      assert.match(await saveErr.innerText(), /chat_id 不在允許清單/);
+      assert.equal(await saveBar.isVisible(), true);
+
+      // Discard edits
+      await saveBar.locator('button:has-text("捨棄")').click();
+      assert.equal(await saveBar.isVisible(), false);
+
+      // 5. Blank prompt scenario
+      const promptRow = page.locator('#schedule-field-prompt');
+      await promptRow.locator('button:has-text("修改")').click();
+      await promptRow.locator('textarea').fill('   ');
+      await promptRow.locator('button:has-text("確定")').click();
+      await saveBar.locator('button:has-text("儲存")').click();
+      assert.equal(putCalls.length, 2, 'No request sent on blank prompt'); // Only previous 2 calls
+      const promptErr = promptRow.locator('.field-error');
+      assert.equal(await promptErr.isVisible(), true);
+      assert.match(await promptErr.innerText(), /不可為空/);
+
+      // Restore prompt
+      await saveBar.locator('button:has-text("捨棄")').click();
+
+      // 6. Switching with unsaved edits scenario
+      await titleRow.locator('button:has-text("修改")').click();
+      await titleRow.locator('input').fill('未存標題');
+      await titleRow.locator('button:has-text("確定")').click();
+      assert.equal(await saveBar.isVisible(), true);
+
+      // Try selecting schedule 2 -> confirm dialog opens
+      await page.locator('#schedule-list-items button[data-id="2"]').click();
+      const confirmDialog = page.locator('#settings-apply-overlay');
+      await confirmDialog.waitFor({ state: 'visible' });
+      await page.locator('#cancel-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('settings-apply-overlay').hidden);
+
+      // Schedule 1 stays selected with unsaved edit
+      assert.equal(await page.locator('#schedule-list-items button[data-id="1"]').getAttribute('aria-current'), 'true');
+      assert.equal(await saveBar.isVisible(), true);
+
+      await context.close();
+    });
+
+    await check('schedule model follows the agent and resets on incompatible agent change', async () => {
+      const { context, page } = await fixture(browser);
+      const mockConfig = {
+        chat: { platform: 'telegram', token: 'token', admin_id: 123, allowed: {} },
+        agents: {
+          'helper': { profile: 'claude-code', model: 'sonnet' },
+          'coder': { profile: 'codex', model: 'gpt-5' }
+        }
+      };
+
+      const mockSchedules = [
+        {
+          id: 1, title: '助理任務', kind: 'agent', is_recurring: true, cron: '0 7 * * *',
+          status: 'active', paused_at: null, last_run_at: null, last_result: null, last_error: null,
+          chat_id: '123', message_thread_id: null, sphere: 'personal', prompt: '每日問候',
+          agent_type: 'helper', agent_model: null, project_id: null
+        },
+        {
+          id: 2, title: '寫扣任務', kind: 'agent', is_recurring: true, cron: '0 9 * * *',
+          status: 'active', paused_at: null, last_run_at: null, last_result: null, last_error: null,
+          chat_id: '123', message_thread_id: null, sphere: 'work', prompt: '檢查 PR',
+          agent_type: 'coder', agent_model: 'gpt-5', project_id: null
+        }
+      ];
+
+      let savedPayload = null;
+      await context.route('**/settings/api/config', route => route.fulfill({
+        contentType: 'application/json', body: JSON.stringify({ ok: true, config: mockConfig })
+      }));
+      await context.route('**/api/schedules?status=all', route => route.fulfill({
+        contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: mockSchedules })
+      }));
+      await context.route('**/api/schedules/1', route => route.fulfill({
+        contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: mockSchedules[0] })
+      }));
+      await context.route('**/api/schedules/2', route => {
+        if (route.request().method() === 'PUT') {
+          savedPayload = route.request().postDataJSON();
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+        }
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: mockSchedules[1] }) });
+      });
+
+      await context.route('**/api/models?profile=claude-code', route => route.fulfill({
+        contentType: 'application/json', body: JSON.stringify({
+          ok: true, models: [
+            { id: 'sonnet', label: 'Claude Sonnet', enabled: true },
+            { id: 'opus', label: 'Claude Opus', enabled: true }
+          ]
+        })
+      }));
+      await context.route('**/api/models?profile=codex', route => route.fulfill({
+        contentType: 'application/json', body: JSON.stringify({
+          ok: true, models: [
+            { id: 'gpt-5', label: 'GPT-5', enabled: true },
+            { id: 'gpt-4', label: 'GPT-4', enabled: true }
+          ]
+        })
+      }));
+
+      await page.goto('http://telebrain.test/?view=schedule');
+
+      // 1. Follow the agent: schedule 1 has null agent_model and agent model 'sonnet'
+      const modelVal = page.locator('#schedule-field-model .schedule-field-value');
+      await modelVal.waitFor({ state: 'visible' });
+      assert.equal(await modelVal.innerText(), '跟隨 Agent 預設（sonnet）');
+
+      // 2. Incompatible model resets: select schedule 2 (uses gpt-5 on coder)
+      await page.locator('#schedule-list-items button[data-id="2"]').click();
+      await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '寫扣任務');
+      assert.equal(await page.locator('#schedule-field-model .schedule-field-value').innerText(), 'gpt-5');
+
+      // Change Agent to 'helper' (which uses claude-code profile, excluding gpt-5)
+      const agentRow = page.locator('#schedule-field-agent');
+      await agentRow.locator('button:has-text("修改")').click();
+      await agentRow.locator('select').selectOption('helper');
+      await agentRow.locator('button:has-text("確定")').click();
+
+      // Verify model resets to follow option and displays reset hint
+      const hint = page.locator('#schedule-model-reset-hint');
+      await hint.waitFor({ state: 'visible' });
+      assert.equal(await hint.innerText(), '模型已改回跟隨 Agent 預設');
+      assert.match(await page.locator('#schedule-field-model .schedule-field-value').innerText(), /^跟隨 Agent 預設（sonnet）/);
+
+      // Save and assert PUT payload has agent_model: null
+      await page.locator('#schedule-save-bar button:has-text("儲存")').click();
+      await page.waitForFunction(() => document.getElementById('schedule-save-bar').hidden);
+      assert.equal(savedPayload.agent.agent_type, 'helper');
+      assert.equal(savedPayload.agent.agent_model, null);
+
+      await context.close();
+    });
+
+    await check('pause, resume and delete from schedule detail', async () => {
+      const { context, page } = await fixture(browser);
+      const mockSchedules = [
+        {
+          id: 1, title: '活躍排程', kind: 'static', is_recurring: true, cron: '0 7 * * *',
+          status: 'active', paused_at: null, last_run_at: null, last_result: null, last_error: null,
+          chat_id: '123', message_thread_id: null, sphere: 'personal', prompt: '每日問候'
+        },
+        {
+          id: 2, title: '過期一次性排程', kind: 'static', is_recurring: false, cron: '2026-11-01 09:00',
+          status: 'active', paused_at: '2026-11-02 10:00:00', last_run_at: null, last_result: null, last_error: null,
+          chat_id: '123', message_thread_id: null, sphere: 'work', prompt: '過期提醒'
+        },
+        {
+          id: 3, title: '第三項排程', kind: 'static', is_recurring: true, cron: '0 12 * * *',
+          status: 'active', paused_at: null, last_run_at: null, last_result: null, last_error: null,
+          chat_id: '123', message_thread_id: null, sphere: 'personal', prompt: '中午提醒'
+        }
+      ];
+
+      const calls = [];
+      await context.route('**/api/schedules**', route => {
+        const url = route.request().url();
+        if (url.includes('status=')) {
+          return route.fulfill({
+            contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: mockSchedules })
+          });
+        }
+        const id = Number(url.match(/\/api\/schedules\/(\d+)/)?.[1]);
+        const s = mockSchedules.find(m => m.id === id);
+        if (url.endsWith('/pause')) {
+          calls.push({ method: 'POST', path: `/api/schedules/${id}/pause` });
+          if (s) s.paused_at = '2026-11-09 10:00:00';
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+        }
+        if (url.endsWith('/resume')) {
+          calls.push({ method: 'POST', path: `/api/schedules/${id}/resume` });
+          if (id === 2) {
+            return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '這個一次性排程的時間已過，請先修改時間' }) });
+          }
+          if (s) s.paused_at = null;
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+        }
+        if (route.request().method() === 'DELETE') {
+          calls.push({ method: 'DELETE', path: `/api/schedules/${id}` });
+          const idx = mockSchedules.findIndex(m => m.id === id);
+          if (idx !== -1) mockSchedules.splice(idx, 1);
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+        }
+        if (route.request().method() === 'PUT') {
+          calls.push({ method: 'PUT', path: `/api/schedules/${id}` });
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) });
+        }
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: s }) });
+      });
+
+      await page.goto('http://telebrain.test/?view=schedule');
+
+      // 1. Pause a schedule
+      const pauseBtn = page.locator('#schedule-action-pause');
+      await pauseBtn.waitFor({ state: 'visible' });
+      const deleteBtn = page.locator('#schedule-action-delete');
+      assert.equal(await pauseBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(24, 24, 27)');
+      assert.equal(await pauseBtn.evaluate(el => window.getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
+      assert.equal(await deleteBtn.evaluate(el => window.getComputedStyle(el).color), 'rgb(180, 35, 24)');
+      assert.equal(await deleteBtn.evaluate(el => window.getComputedStyle(el).backgroundColor), 'rgb(255, 255, 255)');
+
+      assert.equal(await pauseBtn.innerText(), '暫停');
+      await pauseBtn.click();
+      await page.waitForFunction(() => document.getElementById('schedule-action-pause').textContent === '恢復');
+      assert.equal(calls.some(c => c.path === '/api/schedules/1/pause'), true);
+      assert.equal(await page.locator('#schedule-detail-status').innerText(), '已暫停');
+      assert.equal(await page.locator('#schedule-action-status').innerText(), '已暫停');
+
+      // 1b. Resume schedule 1
+      await pauseBtn.click();
+      await page.waitForFunction(() => document.getElementById('schedule-action-pause').textContent === '暫停');
+      assert.equal(calls.some(c => c.path === '/api/schedules/1/resume'), true);
+      assert.equal(await page.locator('#schedule-detail-status').innerText(), '啟用中');
+      assert.equal(await page.locator('#schedule-action-status').innerText(), '已恢復');
+
+      // 1c. Under "啟用中" filter, pausing preserves edits on schedule 1 and does not jump or PUT to schedule 3
+      await page.locator('#schedule-list-filters [role="tab"]:has-text("啟用中")').click();
+      assert.equal(await page.evaluate(() => selectedScheduleId), 1);
+
+      await page.locator('#schedule-field-title .schedule-btn-edit').click();
+      await page.locator('#input-schedule-title').fill('修改中的活躍排程');
+      await page.locator('#schedule-field-title .schedule-btn-confirm').click();
+      assert.equal(await page.locator('#schedule-save-bar').isVisible(), true);
+      assert.equal(await page.locator('#schedule-field-title .schedule-unsaved-badge').innerText(), '未儲存');
+
+      await pauseBtn.click();
+      await page.waitForFunction(() => document.getElementById('schedule-action-pause').textContent === '恢復');
+      assert.equal(await page.evaluate(() => selectedScheduleId), 1, 'stays on schedule 1');
+      assert.equal(await page.locator('#schedule-detail-status').innerText(), '已暫停');
+      assert.equal(await page.locator('#schedule-action-status').innerText(), '已暫停');
+      assert.equal(await page.locator('#schedule-detail-title').innerText(), '修改中的活躍排程');
+      assert.equal(await page.locator('#schedule-field-title .schedule-unsaved-badge').innerText(), '未儲存');
+      assert.equal(await page.locator('#schedule-save-bar').isVisible(), true);
+
+      // Save the edits on schedule 1
+      await page.locator('#schedule-btn-save').click();
+      await page.waitForFunction(() => document.getElementById('schedule-save-bar').hidden);
+      assert.equal(calls.some(c => c.path === '/api/schedules/1' && c.method === 'PUT'), true, 'PUT sent to schedule 1');
+      assert.equal(calls.some(c => c.path === '/api/schedules/3' && c.method === 'PUT'), false, 'no PUT to schedule 3');
+
+      // 2. Expired one-time resume
+      await page.locator('#schedule-list-filters [role="tab"]:has-text("全部")').click();
+      await page.locator('#schedule-list-items button[data-id="2"]').click();
+      await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '過期一次性排程');
+      assert.equal(await pauseBtn.innerText(), '恢復');
+      await pauseBtn.click();
+      const actionErr = page.locator('#schedule-action-error');
+      await actionErr.waitFor({ state: 'visible' });
+      assert.equal(await actionErr.innerText(), '這個一次性排程的時間已過，請先修改時間 可以在 Telegram 請大腦修改時間。');
+      assert.equal(await pauseBtn.innerText(), '恢復');
+
+      // 3. Pause instead of delete (on active schedule 3)
+      await page.locator('#schedule-list-items button[data-id="3"]').click();
+      await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '第三項排程');
+      await page.locator('#schedule-action-delete').click();
+      const confirmDialog = page.locator('#settings-apply-overlay');
+      await confirmDialog.waitFor({ state: 'visible' });
+      const altBtn = page.locator('#alternative-settings-apply');
+      assert.equal(await altBtn.isVisible(), true);
+      assert.equal(await altBtn.innerText(), '改為暫停');
+      await altBtn.click();
+      await page.waitForFunction(() => document.getElementById('settings-apply-overlay').hidden);
+      assert.equal(calls.some(c => c.path === '/api/schedules/3/pause'), true);
+      assert.equal(calls.some(c => c.method === 'DELETE'), false);
+      assert.equal(await page.locator('#schedule-action-status').innerText(), '已暫停');
+
+      // 4. Delete a schedule
+      await page.locator('#schedule-action-delete').click();
+      await confirmDialog.waitFor({ state: 'visible' });
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('settings-apply-overlay').hidden);
+      assert.equal(calls.some(c => c.path === '/api/schedules/3' && c.method === 'DELETE'), true);
+      // Schedule 3 should no longer be listed
+      await page.waitForFunction(() => document.querySelectorAll('#schedule-list-items button[data-id="3"]').length === 0);
+      assert.equal(await page.locator('#schedule-list-items button[data-id="3"]').count(), 0);
+      assert.equal(await page.locator('#schedule-action-status').innerText(), '已刪除');
+
+      await context.close();
+    });
+
+    await check('selected schedule in the URL and navigation from overview', async () => {
+      const { context, page } = await fixture(browser, { planning: true });
+      const mockSchedules = [
+        { id: 3, title: '總覽排程', kind: 'static', is_recurring: true, cron: '0 9 * * *', status: 'active', paused_at: null, last_run_at: null, last_result: null, last_error: null, chat_id: '123', sphere: 'personal', prompt: '排程三' },
+        { id: 7, title: '排程七', kind: 'static', is_recurring: true, cron: '0 12 * * *', status: 'active', paused_at: null, last_run_at: null, last_result: null, last_error: null, chat_id: '123', sphere: 'personal', prompt: '排程七' },
+      ];
+
+      await context.route('**/api/schedules**', route => {
+        const url = route.request().url();
+        if (url.includes('status=')) {
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: mockSchedules }) });
+        }
+        const id = Number(url.match(/\/api\/schedules\/(\d+)/)?.[1]);
+        const s = mockSchedules.find(m => m.id === id);
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: s }) });
+      });
+
+      await context.route('**/api/calendar**', route => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          ok: true, today: '2026-11-06', skipped_schedules: 0,
+          items: [{ kind: 'schedule', id: 3, title: '總覽排程', time: '09:00', date: '2026-11-06' }]
+        })
+      }));
+
+      // 1. Open from overview
+      await page.goto('http://telebrain.test/?view=overview');
+      const schItem = page.locator('.overview-schedule-item');
+      await schItem.waitFor({ state: 'visible' });
+      await schItem.click();
+
+      // Schedule tool active, schedule 3 selected, URL contains view=schedule&section=3
+      await page.waitForFunction(() => document.querySelector('nav.tools [data-tool="schedule"]')?.classList.contains('active'));
+      await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '總覽排程');
+      assert.equal(page.url().includes('view=schedule'), true);
+      assert.equal(page.url().includes('section=3'), true);
+      assert.equal(await page.locator('#schedule-list-filters [role="tab"][aria-selected="true"]').innerText(), '全部 2');
+
+      // 2. Reload keeps the selection
+      await page.goto('http://telebrain.test/?view=schedule&section=7');
+      await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '排程七');
+      assert.equal(await page.locator('#schedule-list-items button[data-id="7"]').getAttribute('aria-current'), 'true');
+
+      // 3. Unknown id selects first listed schedule
+      await page.goto('http://telebrain.test/?view=schedule&section=9999');
+      await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '總覽排程');
+      assert.equal(await page.locator('#schedule-list-items button[data-id="3"]').getAttribute('aria-current'), 'true');
+
+      await context.close();
+    });
+
+    await check('stale schedule detail responses are discarded', async () => {
+      const { context, page } = await fixture(browser);
+      const mockSchedules = [
+        { id: 1, title: '排程 A', kind: 'static', is_recurring: true, cron: '0 8 * * *', status: 'active', chat_id: '123', prompt: 'A內容' },
+        { id: 2, title: '排程 B', kind: 'static', is_recurring: true, cron: '0 9 * * *', status: 'active', chat_id: '123', prompt: 'B內容' },
+      ];
+      await context.route('**/api/schedules**', async route => {
+        const url = route.request().url();
+        if (url.includes('status=')) {
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: mockSchedules }) });
+        }
+        if (url.includes('/api/schedules/1')) {
+          await new Promise(r => setTimeout(r, 400));
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: mockSchedules[0] }) });
+        }
+        if (url.includes('/api/schedules/2')) {
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: mockSchedules[1] }) });
+        }
+        return route.continue();
+      });
+
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.waitForFunction(() => document.querySelectorAll('#schedule-list-items button').length === 2);
+
+      // Click schedule 1 (delayed 400ms) then immediately schedule 2 (fast)
+      await page.locator('#schedule-list-items button[data-id="1"]').click();
+      await page.locator('#schedule-list-items button[data-id="2"]').click();
+
+      // Wait for schedule 2 to be rendered
+      await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '排程 B');
+      // Wait for schedule 1 delayed response to arrive
+      await page.waitForTimeout(600);
+
+      // Verify schedule 2 detail is NOT overwritten by the stale schedule 1 response
+      assert.equal(await page.locator('#schedule-detail-title').innerText(), '排程 B');
       await context.close();
     });
   } finally {

@@ -1,0 +1,165 @@
+## Purpose
+
+The control panel Schedule tool: listing and filtering schedules, describing their rules, editing them in a read-first detail, and pausing, resuming or deleting them.
+
+## ADDED Requirements
+
+### Requirement: Schedule list with status filters
+
+The Schedule tool SHALL use the list-detail layout. The list column SHALL show the heading `排程` with the total count `<n> 個`, a `role="tablist"` of filters `全部`, `啟用中`, `已暫停`, `上次失敗` and `已結束`, each a `role="tab"` showing its count, and one button per schedule. The panel SHALL load schedules with `GET /api/schedules?status=all` and filter them in the page. A schedule's state SHALL be `已結束` when `status` is `done`, otherwise `已暫停` when `paused_at` is set, otherwise `上次失敗` when `last_result` is `failed`, otherwise `啟用中`. `全部` SHALL include every schedule and SHALL be selected when the tool opens. Each schedule button SHALL show the title, a state badge, the plain-language rule with the agent name for agent schedules, and the next run. The selected schedule button SHALL have `aria-current="true"`. When the filter matches no schedule the list SHALL show `沒有「<filter>」的排程。`. When loading fails the page SHALL show the error and hide the list and detail.
+
+#### Scenario: Filter counts
+
+- **GIVEN** an active schedule, a paused schedule, a schedule whose last run failed and a done schedule
+- **WHEN** the Schedule tool opens
+- **THEN** the filters read `全部 4`, `啟用中 1`, `已暫停 1`, `上次失敗 1` and `已結束 1`
+
+#### Scenario: Paused failure counts as paused
+
+- **GIVEN** a paused schedule whose `last_result` is `failed`
+- **WHEN** the operator selects `上次失敗`
+- **THEN** the schedule is not listed
+
+#### Scenario: Empty filter
+
+- **GIVEN** no paused schedule
+- **WHEN** the operator selects `已暫停`
+- **THEN** the list shows `沒有「已暫停」的排程。`
+
+---
+### Requirement: Plain-language schedule rule
+
+The panel SHALL describe a schedule's rule in plain language. A recurring schedule whose `cron` has five fields with fixed minute and hour lists SHALL read as the day part followed by the times as `HH:MM` joined by `、`. A one-time schedule SHALL read as `一次 · <cron>`. Any other `cron` SHALL be shown verbatim in the monospace font. Times from `next_run`, `last_run_at` and `paused_at` SHALL be shown as `YYYY-MM-DD HH:MM` in `scheduler.timezone`, or in the browser timezone when settings are not loaded.
+
+#### Scenario: Weekday rule
+
+- **WHEN** a schedule with `cron` `0 7 * * 1-5` is listed
+- **THEN** its rule reads `週一至五 07:00`
+
+#### Scenario: Unsupported rule
+
+- **WHEN** a schedule with `cron` `*/15 * * * *` is listed
+- **THEN** its rule shows `*/15 * * * *` in the monospace font
+
+##### Example: rules
+
+| `is_recurring` | `cron` | Rule |
+| -------------- | ------ | ---- |
+| true | `0 7 * * *` | `每天 07:00` |
+| true | `0 7 * * 1-5` | `週一至五 07:00` |
+| true | `30 9 * * 1,3,5` | `每週一、三、五 09:30` |
+| true | `0 20 * * 0` | `每週日 20:00` |
+| true | `0 6 * * 6,0` | `每週六、日 06:00` |
+| true | `0 9,18 * * *` | `每天 09:00、18:00` |
+| true | `0 8 1 * *` | `每月 1 日 08:00` |
+| true | `*/15 * * * *` | `*/15 * * * *` |
+| false | `2026-11-10 09:00` | `一次 · 2026-11-10 09:00` |
+
+---
+### Requirement: Schedule detail summary
+
+The detail column SHALL show `排程 · <rule>`, the title as a heading, and a line with `狀態`, `下次執行` and `上次執行`. `下次執行` SHALL read `已暫停` for a paused schedule and `—` for a done schedule or a null `next_run`. `上次執行` SHALL read `尚未執行` when `last_run_at` is null, otherwise the time followed by ` · 成功`, ` · 失敗` or ` · 略過` for `last_result` `ok`, `failed` or `skipped`. When `last_result` is `failed` the detail SHALL show `last_error` in a `role="alert"` block.
+
+#### Scenario: Failed run shows the error
+
+- **GIVEN** a schedule with `last_result` `failed` and `last_error` `agent timeout`
+- **WHEN** the operator selects it
+- **THEN** a `role="alert"` block shows `agent timeout`
+
+#### Scenario: Never run
+
+- **WHEN** a schedule with null `last_run_at` is selected
+- **THEN** `上次執行` reads `尚未執行`
+
+---
+### Requirement: Read-first schedule fields
+
+The detail SHALL list the fields 標題, 類型, 聊天, 話題 and Prompt, and for schedules whose `kind` is `agent` also Agent, 模型 and 專案, each first showing its name and current value with an edit control. Editing SHALL open the input in place; confirming SHALL keep the value as an unsaved edit marked `未儲存`, and cancelling SHALL restore the value held before editing. 類型 SHALL be a button group of `個人` and `工作` for `personal` and `work`. 聊天 SHALL be a button group of the allowed chats from settings, labelled by their label or chat id, plus the schedule's current chat when it is not allowed. 話題 SHALL be a text input where blank means the main topic. Prompt longer than 80 characters SHALL be collapsed with `展開全文`. 專案 SHALL be a select whose first option `（無）` means no project. While there are unsaved edits the detail SHALL show `<n> 項未儲存。儲存後下次執行就會套用，不需重啟。` with `捨棄` and `儲存`. Saving SHALL send one `PUT /api/schedules/{id}` with `title`, `prompt`, `sphere`, `chat_id`, `message_thread_id` (null when blank) and, for agent schedules, `agent` with `agent_type`, `agent_model` and `project_id`. A blank title, prompt or chat SHALL open that field with an error and SHALL NOT send the request. A failed save SHALL keep every edit and show the returned error in a red block. Discard SHALL restore every field. Selecting another schedule or filter while edits are unsaved SHALL ask for confirmation through the shared confirmation dialog.
+
+#### Scenario: Edit and save the title
+
+- **GIVEN** schedule 1 titled `晨報`
+- **WHEN** the operator edits the title to `早安晨報`, confirms and saves
+- **THEN** the panel sends `PUT /api/schedules/1` with `title` `早安晨報`
+- **AND** the save bar disappears and the title reads `早安晨報`
+
+#### Scenario: Save failure keeps edits
+
+- **GIVEN** an unsaved title edit
+- **WHEN** the save request fails with error `chat_id 不在允許清單`
+- **THEN** the edit and the save bar remain
+- **AND** the error is shown in a red block
+
+#### Scenario: Blank prompt
+
+- **WHEN** the operator clears the prompt, confirms and saves
+- **THEN** no request is sent and the prompt field is open with an error
+
+#### Scenario: Switching with unsaved edits
+
+- **GIVEN** an unsaved edit on schedule 1
+- **WHEN** the operator selects schedule 2 and cancels the confirmation
+- **THEN** schedule 1 stays selected with its edit
+
+---
+### Requirement: Schedule model follows the agent
+
+For agent schedules the 模型 select SHALL list first `跟隨 Agent 預設（<model>）`, where `<model>` is the agent's configured model or `profile 預設` when none is set, followed by the enabled models of the agent's profile. The first option SHALL submit `agent_model` as null. A current `agent_model` that is not enabled SHALL still be listed. When the operator changes the Agent and the edited model is not enabled for the new agent's profile, the model SHALL reset to the first option and the row SHALL show `模型已改回跟隨 Agent 預設`.
+
+#### Scenario: Follow the agent
+
+- **GIVEN** an agent schedule with null `agent_model` whose agent's model is `sonnet`
+- **WHEN** the operator selects it
+- **THEN** 模型 reads `跟隨 Agent 預設（sonnet）`
+
+#### Scenario: Incompatible model resets
+
+- **GIVEN** an agent schedule using model `gpt-5` on a `codex` agent
+- **WHEN** the operator changes the Agent to a `claude-code` agent whose enabled models exclude `gpt-5`
+- **THEN** 模型 resets to the follow option with `模型已改回跟隨 Agent 預設`
+
+---
+### Requirement: Pause, resume and delete from the schedule detail
+
+The detail SHALL show `暫停` for a schedule that is not paused and `恢復` for a paused one, neither for a done schedule, and a `刪除…` control with a danger outline. Pause and resume SHALL send `POST /api/schedules/{id}/pause` or `/resume`, reload the list keeping the selection and announce `已暫停` or `已恢復` in a `role="status"` region. A failed pause or resume SHALL show the error in a red block, and when the error is `這個一次性排程的時間已過，請先修改時間` the block SHALL append `可以在 Telegram 請大腦修改時間。`. `刪除…` SHALL open the shared confirmation dialog titled `刪除排程「<title>」？` with the body `刪除後不會再執行，也無法復原。只想暫時停掉的話，可以改用「暫停」。`, offering `改為暫停` when the schedule is neither paused nor done. Confirming SHALL send `DELETE /api/schedules/{id}`, remove the schedule from the list, select the next schedule, else the previous one, else show an empty detail, and announce `已刪除`. A 404 response SHALL be treated as already deleted.
+
+#### Scenario: Pause a schedule
+
+- **WHEN** the operator selects `暫停` on an active schedule
+- **THEN** the panel sends `POST /api/schedules/<id>/pause`
+- **AND** the control reads `恢復` and its state reads `已暫停`
+
+#### Scenario: Expired one-time resume
+
+- **GIVEN** a paused one-time schedule whose time has passed
+- **WHEN** the operator selects `恢復`
+- **THEN** the detail shows `這個一次性排程的時間已過，請先修改時間 可以在 Telegram 請大腦修改時間。` in a red block
+- **AND** the control still reads `恢復`
+
+#### Scenario: Pause instead of delete
+
+- **WHEN** the operator opens `刪除…` on an active schedule and selects `改為暫停`
+- **THEN** the panel sends the pause request and no delete request
+
+#### Scenario: Delete a schedule
+
+- **WHEN** the operator confirms deleting schedule 5
+- **THEN** the panel sends `DELETE /api/schedules/5`
+- **AND** schedule 5 is no longer listed
+
+---
+### Requirement: Selected schedule in the URL
+
+The panel SHALL record the selected schedule as `section=<id>` with `view=schedule`. Opening `/?view=schedule&section=<id>` SHALL select that schedule with the `全部` filter. A missing or unknown id SHALL select the first listed schedule, or show an empty detail when there is none. Selecting a schedule in the Overview or Calendar tool SHALL switch to the Schedule tool with that schedule selected and the `全部` filter.
+
+#### Scenario: Reload keeps the selection
+
+- **GIVEN** schedule 7 is selected
+- **WHEN** the operator reloads the page
+- **THEN** schedule 7 is selected
+
+#### Scenario: Open from the overview
+
+- **WHEN** the operator selects schedule 3 in the Overview tool
+- **THEN** the Schedule tool is active with schedule 3 selected
+- **AND** the URL contains `view=schedule&section=3`

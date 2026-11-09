@@ -55,8 +55,20 @@ function showTool(name, section) {
     refreshStatus().catch(() => toolLoadFailure('overview'));
     refreshOverviewPlanning().catch(() => toolLoadFailure('overview'));
   } else if (name === 'calendar') refreshCalendarTool().catch(() => toolLoadFailure('calendar'));
-  else if (name === 'schedule') refreshSchedules().catch(() => toolLoadFailure('schedule'));
+  else if (name === 'schedule') {
+    activeScheduleFilter = '全部';
+    if (resolved.section) {
+      selectedScheduleId = parseInt(resolved.section, 10);
+    }
+    refreshSchedules().catch(() => toolLoadFailure('schedule'));
+  }
   else if (name === 'data') showDataSection(resolved.section);
   else if (name === 'settings') showSection(simpleMode ? 'chat' : resolved.section);
   writeView();
+}
+
+function openScheduleDetail(id) {
+  activeScheduleFilter = '全部';
+  if (id != null) selectedScheduleId = Number(id);
+  showTool('schedule', id != null ? String(id) : null);
 }

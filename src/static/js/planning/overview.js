@@ -297,7 +297,7 @@ function renderOverviewTodos() {
       item.appendChild(titleSpan);
       item.addEventListener('click', (e) => {
         e.preventDefault();
-        openScheduleDrawer(s.id);
+        openScheduleDetail(s.id);
       });
       daySchedules.appendChild(item);
     }
