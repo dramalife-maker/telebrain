@@ -270,7 +270,7 @@ code:
 ---
 ### Requirement: Month calendar
 
-The Calendar tool SHALL show a month grid of six weeks starting on Sunday, with previous month, next month and today controls, and a legend of the todo statuses, overdue and schedules. Each date SHALL show its todos as status-colored bars and its schedules as `◷ <time> <title>`, and a count of further items when they do not fit. Today SHALL be marked and selecting a date SHALL show that date's items in a side column. The side column SHALL also list undated todos with their count. Selecting a schedule item SHALL open the existing schedule drawer. When `skipped_schedules` is above zero the page SHALL state how many schedules could not be shown. At narrower widths the grid SHALL precede the side column with reachable content.
+The Calendar tool SHALL show a month grid of six weeks starting on Sunday, with previous month, next month and today controls, and a legend of the todo statuses, overdue and schedules. Each date SHALL show its todos as status-colored bars and its schedules as `◷ <time> <title>`, and a count of further items when they do not fit. Today SHALL be marked and selecting a date SHALL show that date's items in a side column. The side column SHALL also list undated todos with their count. Selecting a schedule item SHALL open that schedule in the Schedule tool. When `skipped_schedules` is above zero the page SHALL state how many schedules could not be shown. At narrower widths the grid SHALL precede the side column with reachable content.
 
 #### Scenario: Bars show status
 
@@ -281,37 +281,12 @@ The Calendar tool SHALL show a month grid of six weeks starting on Sunday, with 
 #### Scenario: Open a schedule from the calendar
 
 - **WHEN** the operator selects a schedule item
-- **THEN** the schedule drawer opens for that schedule
+- **THEN** the Schedule tool is active with that schedule selected
 
 #### Scenario: Narrow window
 
 - **WHEN** the Calendar tool is shown at a viewport width of 390 CSS pixels
 - **THEN** the month grid, selected date items and Add Todo remain reachable without document-level horizontal overflow
-
-
-<!-- @trace
-source: console-overview-calendar
-updated: 2026-11-07
-code:
-  - src/db/schema.sql
-  - src/db/userdata.rs
-  - src/static/index.html
-  - src/static/js/shell/status.js
-  - src/static/js/planning/overview.js
-  - src/db/store.rs
-  - src/static/css/pages.css
-  - src/static/js/shell/nav.js
-  - src/mcp/tools.rs
-  - src/settings/handlers.rs
-  - src/static/css/tokens.css
-  - src/settings/tests.rs
-  - docs/design/implementation-gap.md
-  - scripts/test-control-panel.cjs
-  - src/static/js/planning/calendar.js
-  - src/static/js/planning/date.js
-  - docs/design/frontend.md
-  - src/static/js/planning/todos.js
--->
 
 ---
 ### Requirement: Active agent work on Overview

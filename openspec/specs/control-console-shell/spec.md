@@ -343,7 +343,7 @@ code:
 ---
 ### Requirement: Runtime info label
 
-The control panel SHALL show a fixed label at the bottom-right corner on every tool reading `v<version> · 已運行 <uptime>`, using `version` and `uptime_seconds` from `GET /api/status`. The uptime text SHALL follow the example table: under one minute it SHALL read `不到 1 分鐘`, and otherwise it SHALL show the largest non-zero unit among days, hours and minutes, followed by the next smaller unit when that largest unit is days or hours. The label SHALL stay hidden until the first successful status response and SHALL keep its last values while status requests fail. The label SHALL NOT be a live region. The schedule drawer SHALL cover the label while open.
+The control panel SHALL show a fixed label at the bottom-right corner on every tool reading `v<version> · 已運行 <uptime>`, using `version` and `uptime_seconds` from `GET /api/status`. The uptime text SHALL follow the example table: under one minute it SHALL read `不到 1 分鐘`, and otherwise it SHALL show the largest non-zero unit among days, hours and minutes, followed by the next smaller unit when that largest unit is days or hours. The label SHALL stay hidden until the first successful status response and SHALL keep its last values while status requests fail. The label SHALL NOT be a live region.
 
 #### Scenario: Label on another tool
 
@@ -474,23 +474,12 @@ code:
 ---
 ### Requirement: Model selects use the monospace font
 
-Every model select in the control panel SHALL use the monospace font stack, including the Brain section, the Agent rows and the schedule drawer.
+Every model select in the control panel SHALL use the monospace font stack, including the Brain section, the Agent rows and the schedule detail.
 
 #### Scenario: Model selects are monospace
 
-- **WHEN** the Brain section, an Agent row and the schedule drawer are visible
+- **WHEN** the Brain section, an Agent row and the model field of an agent schedule detail are visible
 - **THEN** each model select resolves its font family to `"JetBrains Mono", Consolas, monospace`
-
-
-<!-- @trace
-source: console-shell-fixes
-updated: 2026-11-07
-code:
-  - src/settings/page.html
-  - PRODUCT.md
-  - src/main.rs
-  - scripts/test-control-panel.cjs
--->
 
 ---
 ### Requirement: Scrolling respects reduced motion
