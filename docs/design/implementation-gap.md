@@ -44,7 +44,7 @@
 | 加入待辦（含處理中狀態）、略過、復原略過 | `POST /api/inbox/candidates/{id}/accept`、`/dismiss`、`/restore` | ✅ | 完成（`console-inbox`） |
 | 建議列表與詳情（摘要、事實、下一步、待釐清問題、草稿） | `GET /api/inbox`、`POST /api/inbox/advice/{id}/dismiss`、`/restore` | ✅ | 完成（`console-inbox`） |
 | 已過期（未處理滿 7 天） | `GET /api/inbox` 標記 `expired`，不計入 `pending_count` | ✅ | 完成（原生 details 收合） |
-| 建議討論面板（與 Telegram 同一串） | 後端完成（`GET /api/inbox/advice/{id}/thread`、`POST .../messages`、`POST .../proposal/adopt`、`/discard`、MCP propose／adopt） | 🟡 | 後端完成（`inbox-advice-thread-api`）；面板待 `inbox-advice-thread-console` |
+| 建議討論面板（與 Telegram 同一串） | 前端討論面板、輸入法安全送出、草稿提議差異與採用／保留、已回答標示 | ✅ | 完成（`inbox-advice-thread-console`） |
 
 ## 5. 排程
 

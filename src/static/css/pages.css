@@ -2534,6 +2534,283 @@
   .setup-go.primary { background: var(--primary); border-color: var(--primary); color: #FFFFFF; }
   #view-settings.setup-done #simple-setup, #view-settings.setup-done #form, #view-settings.setup-done #setup-footer,
   #view-settings.setup-done #banner, #view-settings.setup-done #reconnect-notice { display: none; }
+
+  /* 收件匣建議討論面板與兩欄版面 */
+  .inbox-advice-layout {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 24px;
+    align-items: flex-start;
+    width: 100%;
+  }
+  .inbox-detail-main {
+    flex: 1 1 480px;
+    max-width: 760px;
+    min-width: 280px;
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+  }
+  .inbox-detail-aside {
+    flex: 1 1 340px;
+    max-width: 460px;
+    min-width: 280px;
+  }
+  .inbox-thread-panel {
+    height: 700px;
+    display: flex;
+    flex-direction: column;
+    background: #FFFFFF;
+    border: 1px solid #E4E4E7;
+    border-radius: 12px;
+    overflow: hidden;
+    box-sizing: border-box;
+    width: 100%;
+  }
+  .inbox-thread-head {
+    padding: 14px 16px;
+    border-bottom: 1px solid #E4E4E7;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    background: #FFFFFF;
+  }
+  .inbox-thread-title {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 600;
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    color: #18181B;
+  }
+  .inbox-thread-count {
+    font-weight: 400;
+    color: #52525B;
+  }
+  .inbox-thread-sub {
+    font-size: 12px;
+    color: #52525B;
+  }
+  .inbox-thread-messages {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column-reverse;
+    background: #FAFAFA;
+    position: relative;
+  }
+  .inbox-thread-list {
+    padding: 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .inbox-thread-empty {
+    margin: 0;
+    font-size: 13px;
+    color: #3F3F46;
+    line-height: 1.7;
+  }
+  .inbox-thread-date-sep {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 12px;
+    color: #52525B;
+    margin: 4px 0;
+  }
+  .inbox-thread-sep-line {
+    flex: 1;
+    height: 1px;
+    background: #E4E4E7;
+  }
+  .inbox-thread-msg {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    max-width: 88%;
+  }
+  .inbox-thread-msg[data-role="user"] {
+    align-self: flex-end;
+    align-items: flex-end;
+  }
+  .inbox-thread-msg[data-role="brain"] {
+    align-self: flex-start;
+    align-items: flex-start;
+  }
+  .inbox-thread-bubble {
+    margin: 0;
+    padding: 9px 12px;
+    border-radius: 10px;
+    line-height: 1.7;
+    white-space: pre-wrap;
+    word-break: break-word;
+    font-size: 14px;
+  }
+  .inbox-thread-msg[data-role="user"] .inbox-thread-bubble {
+    background: #18181B;
+    color: #FFFFFF;
+  }
+  .inbox-thread-msg[data-role="brain"] .inbox-thread-bubble {
+    background: #FFFFFF;
+    color: #18181B;
+    border: 1px solid #E4E4E7;
+  }
+  .inbox-thread-meta {
+    font-size: 12px;
+    color: #52525B;
+  }
+  .inbox-thread-thinking {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: #52525B;
+  }
+  .inbox-thread-new-msg-btn {
+    position: absolute;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #18181B;
+    color: #FFFFFF;
+    border: none;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 12px;
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    z-index: 10;
+  }
+  .inbox-thread-error {
+    margin: 0 12px 8px;
+    padding: 8px 12px;
+    background: #FEF2F2;
+    border: 1px solid #FCA5A5;
+    border-radius: 6px;
+    color: #991B1B;
+    font-size: 13px;
+  }
+  .inbox-thread-footer {
+    padding: 12px;
+    border-top: 1px solid #E4E4E7;
+    display: flex;
+    gap: 8px;
+    align-items: flex-end;
+    background: #FFFFFF;
+  }
+  .inbox-thread-input {
+    flex: 1;
+    font: inherit;
+    font-size: 14px;
+    padding: 10px 12px;
+    border: 1px solid #D4D4D8;
+    border-radius: 8px;
+    resize: vertical;
+    background: #FFFFFF;
+    box-sizing: border-box;
+    field-sizing: content;
+    min-block-size: 2lh;
+    max-block-size: 8lh;
+  }
+  .inbox-thread-send-btn {
+    padding: 10px 16px;
+    border: none;
+    border-radius: 8px;
+    background: #18181B;
+    color: #FFFFFF;
+    font-size: 13px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .inbox-thread-send-btn:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  /* 草稿提議區 */
+  .inbox-proposal-box {
+    max-width: 760px;
+    border: 1px solid #86EFAC;
+    background: #F0FDF4;
+    border-radius: 10px;
+    padding: 14px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 16px;
+    box-sizing: border-box;
+  }
+  .inbox-proposal-title {
+    font-size: 12px;
+    font-weight: 600;
+    color: #166534;
+  }
+  .inbox-proposal-body {
+    margin: 0;
+    line-height: 2;
+    font-size: 14px;
+    color: #18181B;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .draft-proposal-change {
+    background: #DCFCE7;
+    color: #166534;
+    padding: 2px 4px;
+    border-radius: 4px;
+  }
+  .inbox-proposal-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .inbox-proposal-adopt-btn {
+    font-size: 13px;
+    padding: 7px 14px;
+    border: none;
+    background: #18181B;
+    color: #FFFFFF;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .inbox-proposal-keep-btn {
+    font-size: 13px;
+    padding: 7px 14px;
+    border: 1px solid #D4D4D8;
+    background: #FFFFFF;
+    color: #18181B;
+    border-radius: 6px;
+    cursor: pointer;
+  }
+  .inbox-proposal-error {
+    margin: 0;
+    padding: 8px 12px;
+    background: #FEF2F2;
+    border: 1px solid #FCA5A5;
+    border-radius: 6px;
+    color: #991B1B;
+    font-size: 13px;
+  }
+  /* 已回答問題標籤與答案 */
+  .inbox-question-answered-badge {
+    font-size: 12px;
+    color: #166534;
+    background: #DCFCE7;
+    padding: 0 6px;
+    border-radius: 4px;
+    margin-left: 6px;
+    font-weight: 500;
+  }
+  .inbox-question-answer-text {
+    margin-top: 4px;
+    font-size: 13px;
+    color: #52525B;
+    line-height: 1.5;
+  }
   @media (max-width: 640px) {
     #view-settings.simple-setup .setup-card { padding: 16px; }
     #view-settings.simple-setup .setup-card > :not(.setup-card-head), #view-settings.simple-setup #setup-ids { margin-left: 0; }

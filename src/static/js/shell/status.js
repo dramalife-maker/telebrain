@@ -1,5 +1,6 @@
 function stopPolls() {
   if (logsTimer) { clearInterval(logsTimer); logsTimer = null; }
+  if (typeof stopAdviceThread === 'function') stopAdviceThread();
 }
 
 async function shellJson(path) {
@@ -49,7 +50,9 @@ async function refreshInboxBadge() {
 }
 
 async function refreshShell() {
-  await Promise.allSettled([refreshStatus(), refreshBrain(), refreshInboxBadge()]);
+  const tasks = [refreshStatus(), refreshBrain(), refreshInboxBadge()];
+  if (typeof refreshAdviceThread === 'function') tasks.push(refreshAdviceThread());
+  await Promise.allSettled(tasks);
 }
 
 async function refreshStatus() {

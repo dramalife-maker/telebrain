@@ -126,6 +126,9 @@ function refreshInboxAfterChange(nextSec) {
 }
 
 function renderCandidateDetail(candidate, container, tz) {
+  if (typeof stopAdviceThread === 'function') {
+    stopAdviceThread();
+  }
   container.replaceChildren();
 
   const isBusy = inboxBusyItems.has(candidate.id);
@@ -280,9 +283,274 @@ async function handleAcceptCandidate(candidate) {
 }
 
 let copyStatusTimer = null;
+let currentAdviceId = null;
+let currentAdviceItem = null;
+
+function diffDraftProposal(oldStr, newStr) {
+  if (oldStr.length + newStr.length > 4000) {
+    return { overLimit: true, tokens: [{ type: 'same', text: newStr }] };
+  }
+
+  let p = 0;
+  while (p < oldStr.length && p < newStr.length && oldStr[p] === newStr[p]) {
+    p++;
+  }
+
+  let s = 0;
+  while (
+    s < (oldStr.length - p) &&
+    s < (newStr.length - p) &&
+    oldStr[oldStr.length - 1 - s] === newStr[newStr.length - 1 - s]
+  ) {
+    s++;
+  }
+
+  const prefix = newStr.slice(0, p);
+  const suffix = s > 0 ? newStr.slice(newStr.length - s) : '';
+  const midOld = oldStr.slice(p, oldStr.length - s);
+  const midNew = newStr.slice(p, newStr.length - s);
+
+  const tokens = [];
+  if (prefix) tokens.push({ type: 'same', text: prefix });
+
+  if (midNew.length > 0) {
+    if (midOld.length === 0) {
+      tokens.push({ type: 'added', text: midNew });
+    } else {
+      const M = midOld.length;
+      const N = midNew.length;
+      const dp = Array.from({ length: M + 1 }, () => new Uint16Array(N + 1));
+      for (let i = 1; i <= M; i++) {
+        const ca = midOld.charCodeAt(i - 1);
+        for (let j = 1; j <= N; j++) {
+          if (ca === midNew.charCodeAt(j - 1)) {
+            dp[i][j] = dp[i - 1][j - 1] + 1;
+          } else {
+            dp[i][j] = Math.max(dp[i - 1][j], dp[i][j - 1]);
+          }
+        }
+      }
+
+      const matchedInB = new Uint8Array(N);
+      let i = M;
+      let j = N;
+      while (i > 0 && j > 0) {
+        if (midOld.charCodeAt(i - 1) === midNew.charCodeAt(j - 1) && dp[i][j] === dp[i - 1][j - 1] + 1) {
+          matchedInB[j - 1] = 1;
+          i--;
+          j--;
+        } else if (dp[i - 1][j] >= dp[i][j - 1]) {
+          i--;
+        } else {
+          j--;
+        }
+      }
+
+      let curType = matchedInB[0] ? 'same' : 'added';
+      let curStart = 0;
+      for (let k = 1; k < N; k++) {
+        const type = matchedInB[k] ? 'same' : 'added';
+        if (type !== curType) {
+          tokens.push({ type: curType, text: midNew.slice(curStart, k) });
+          curType = type;
+          curStart = k;
+        }
+      }
+      tokens.push({ type: curType, text: midNew.slice(curStart) });
+    }
+  }
+
+  if (suffix) tokens.push({ type: 'same', text: suffix });
+
+  return { overLimit: false, tokens };
+}
+
+function updateAdviceDraftContent(newDraft) {
+  if (currentAdviceItem) {
+    currentAdviceItem.reply_draft = newDraft;
+  }
+  const draftP = el('inbox-advice-draft');
+  const draftHeading = el('inbox-draft-heading');
+  if (!draftP) return;
+
+  draftP.replaceChildren();
+
+  const parts = newDraft.split(/(\[請填入[^\]]*\])/g);
+  let placeholderCount = 0;
+  for (const part of parts) {
+    if (!part) continue;
+    if (/^\[請填入[^\]]*\]$/.test(part)) {
+      placeholderCount++;
+      const mark = document.createElement('mark');
+      mark.className = 'draft-placeholder';
+      mark.appendChild(document.createTextNode(part));
+      draftP.appendChild(mark);
+    } else {
+      draftP.appendChild(document.createTextNode(part));
+    }
+  }
+
+  if (draftHeading) {
+    const existingHint = draftHeading.querySelector('.inbox-draft-hint');
+    if (existingHint) existingHint.remove();
+    if (placeholderCount > 0) {
+      const hint = document.createElement('span');
+      hint.className = 'inbox-draft-hint';
+      hint.textContent = ' · 有 ' + placeholderCount + ' 處要你自己填';
+      draftHeading.appendChild(hint);
+    }
+  }
+}
+
+function updateAdviceDetailProposal(proposal, currentReplyDraft) {
+  const root = el('inbox-proposal-root');
+  if (!root) return;
+  root.replaceChildren();
+
+  if (!proposal || !proposal.reply_draft) return;
+
+  const currentDraft = currentReplyDraft || (currentAdviceItem && currentAdviceItem.reply_draft) || '';
+  const proposedDraft = proposal.reply_draft;
+  const isOverLimit = (currentDraft.length + proposedDraft.length) > 4000;
+
+  const box = document.createElement('section');
+  box.className = 'inbox-proposal-box';
+  box.setAttribute('aria-label', '大腦提議的新草稿');
+
+  const title = document.createElement('div');
+  title.className = 'inbox-proposal-title';
+  title.textContent = isOverLimit ? '大腦提議的新草稿 · 內容較長，未標示改動處' : '大腦提議的新草稿 · 綠色是改動處';
+
+  const body = document.createElement('p');
+  body.className = 'inbox-proposal-body';
+
+  if (isOverLimit) {
+    body.appendChild(document.createTextNode(proposedDraft));
+  } else {
+    const diff = diffDraftProposal(currentDraft, proposedDraft);
+    for (const t of diff.tokens) {
+      if (t.type === 'added') {
+        const mark = document.createElement('mark');
+        mark.className = 'draft-proposal-change';
+        mark.appendChild(document.createTextNode(t.text));
+        body.appendChild(mark);
+      } else {
+        body.appendChild(document.createTextNode(t.text));
+      }
+    }
+  }
+
+  const errEl = document.createElement('p');
+  errEl.id = 'inbox-proposal-error';
+  errEl.className = 'inbox-proposal-error';
+  errEl.setAttribute('role', 'alert');
+  errEl.hidden = true;
+
+  const actions = document.createElement('div');
+  actions.className = 'inbox-proposal-actions';
+
+  const adoptBtn = document.createElement('button');
+  adoptBtn.type = 'button';
+  adoptBtn.id = 'inbox-proposal-adopt';
+  adoptBtn.className = 'inbox-proposal-adopt-btn';
+  adoptBtn.textContent = '採用新草稿';
+
+  const keepBtn = document.createElement('button');
+  keepBtn.type = 'button';
+  keepBtn.id = 'inbox-proposal-keep';
+  keepBtn.className = 'inbox-proposal-keep-btn';
+  keepBtn.textContent = '保留原本';
+
+  actions.append(adoptBtn, keepBtn);
+  box.append(title, body, errEl, actions);
+  root.appendChild(box);
+
+  adoptBtn.addEventListener('click', async () => {
+    adoptBtn.disabled = true;
+    keepBtn.disabled = true;
+    errEl.hidden = true;
+    try {
+      const res = await fetch(`/api/inbox/advice/${currentAdviceId}/proposal/adopt`, { method: 'POST' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || '採用失敗');
+      }
+      updateAdviceDraftContent(proposedDraft);
+      box.remove();
+      announceInboxMessage('已採用新草稿');
+      if (typeof refreshAdviceThread === 'function') refreshAdviceThread();
+    } catch (e) {
+      errEl.textContent = e.message || '採用失敗';
+      errEl.hidden = false;
+      adoptBtn.disabled = false;
+      keepBtn.disabled = false;
+    }
+  });
+
+  keepBtn.addEventListener('click', async () => {
+    adoptBtn.disabled = true;
+    keepBtn.disabled = true;
+    errEl.hidden = true;
+    try {
+      const res = await fetch(`/api/inbox/advice/${currentAdviceId}/proposal/discard`, { method: 'POST' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        throw new Error(data.error || '保留失敗');
+      }
+      box.remove();
+      if (typeof refreshAdviceThread === 'function') refreshAdviceThread();
+    } catch (e) {
+      errEl.textContent = e.message || '保留失敗';
+      errEl.hidden = false;
+      adoptBtn.disabled = false;
+      keepBtn.disabled = false;
+    }
+  });
+}
+
+function updateAdviceDetailAnswers(answers) {
+  const ol = el('inbox-advice-questions');
+  if (!ol) return;
+
+  const items = ol.querySelectorAll('li');
+  items.forEach((li, idx) => {
+    const existingBadge = li.querySelector('.inbox-question-answered-badge');
+    if (existingBadge) existingBadge.remove();
+    const existingAnswer = li.querySelector('.inbox-question-answer-text');
+    if (existingAnswer) existingAnswer.remove();
+
+    const ans = answers ? (answers[String(idx)] || answers[idx]) : null;
+    if (ans) {
+      const badge = document.createElement('span');
+      badge.className = 'inbox-question-answered-badge';
+      badge.textContent = '✓ 已回答';
+      li.appendChild(badge);
+
+      const p = document.createElement('p');
+      p.className = 'inbox-question-answer-text';
+      p.appendChild(document.createTextNode(ans));
+      li.appendChild(p);
+    }
+  });
+}
 
 function renderAdviceDetail(advice, container, tz) {
+  currentAdviceId = advice.id;
+  currentAdviceItem = advice;
   container.replaceChildren();
+
+  const layout = document.createElement('div');
+  layout.className = 'inbox-advice-layout';
+
+  const mainCol = document.createElement('div');
+  mainCol.className = 'inbox-detail-main';
+
+  const asideCol = document.createElement('div');
+  asideCol.id = 'inbox-thread-root';
+  asideCol.className = 'inbox-detail-aside';
+
+  layout.append(mainCol, asideCol);
+  container.appendChild(layout);
 
   // 1. 標題與來源
   const head = document.createElement('div');
@@ -306,7 +574,7 @@ function renderAdviceDetail(advice, container, tz) {
   h2.textContent = advice.summary || ('建議 #' + advice.id);
 
   head.append(metaRow, h2);
-  container.appendChild(head);
+  mainCol.appendChild(head);
 
   // 2. 摘要
   const summarySec = document.createElement('section');
@@ -319,7 +587,7 @@ function renderAdviceDetail(advice, container, tz) {
   sumP.className = 'inbox-section-body';
   sumP.textContent = advice.summary || '';
   summarySec.append(sumH3, sumP);
-  container.appendChild(summarySec);
+  mainCol.appendChild(summarySec);
 
   // 3. 事實（有才顯示）
   const hasFacts = advice.facts && (typeof advice.facts === 'string' ? advice.facts.trim() !== '' : advice.facts.length > 0);
@@ -335,7 +603,7 @@ function renderAdviceDetail(advice, container, tz) {
     fP.className = 'inbox-section-body';
     fP.textContent = typeof advice.facts === 'string' ? advice.facts : advice.facts.join('\n');
     factsSec.append(fH3, fP);
-    container.appendChild(factsSec);
+    mainCol.appendChild(factsSec);
   }
 
   // 4. 下一步建議
@@ -349,7 +617,7 @@ function renderAdviceDetail(advice, container, tz) {
   nP.className = 'inbox-section-body';
   nP.textContent = advice.next_step || '';
   nextSec.append(nH3, nP);
-  container.appendChild(nextSec);
+  mainCol.appendChild(nextSec);
 
   // 5. 待釐清問題
   const questions = advice.questions || [];
@@ -368,7 +636,7 @@ function renderAdviceDetail(advice, container, tz) {
     qOl.appendChild(li);
   }
   qSec.append(qH3, qOl);
-  container.appendChild(qSec);
+  mainCol.appendChild(qSec);
 
   // 6. 回覆草稿（必須以文字節點插入，不可用 innerHTML）
   const draftCard = document.createElement('div');
@@ -426,8 +694,13 @@ function renderAdviceDetail(advice, container, tz) {
     draftHeading.appendChild(hint);
   }
 
+  // 5.5 草稿提議區
+  const proposalRoot = document.createElement('div');
+  proposalRoot.id = 'inbox-proposal-root';
+  mainCol.appendChild(proposalRoot);
+
   draftCard.append(draftHead, draftP);
-  container.appendChild(draftCard);
+  mainCol.appendChild(draftCard);
 
   copyBtn.addEventListener('click', async () => {
     const statusEl = el('inbox-copy-status');
@@ -435,7 +708,8 @@ function renderAdviceDetail(advice, container, tz) {
       if (!navigator.clipboard || !navigator.clipboard.writeText) {
         throw new Error('Clipboard unavailable');
       }
-      await navigator.clipboard.writeText(rawDraft);
+      const textToCopy = (currentAdviceItem && currentAdviceItem.reply_draft) || rawDraft;
+      await navigator.clipboard.writeText(textToCopy);
       if (statusEl) statusEl.textContent = '已複製';
     } catch (_) {
       if (statusEl) statusEl.textContent = '複製失敗';
@@ -460,7 +734,11 @@ function renderAdviceDetail(advice, container, tz) {
     }
   });
   dismissWrap.appendChild(dismissBtn);
-  container.appendChild(dismissWrap);
+  mainCol.appendChild(dismissWrap);
+
+  if (typeof renderAdviceThread === 'function') {
+    renderAdviceThread(advice.id);
+  }
 }
 
 window.renderInboxDetail = function(section) {
@@ -494,3 +772,6 @@ window.renderInboxDetail = function(section) {
     }
   }
 };
+
+window.updateAdviceDetailProposal = updateAdviceDetailProposal;
+window.updateAdviceDetailAnswers = updateAdviceDetailAnswers;

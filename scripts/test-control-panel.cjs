@@ -72,6 +72,9 @@ async function fixture(browser, options = {}) {
       }
       if (url.pathname === '/settings/api/config') serverPending = true;
       if (url.pathname === '/settings/api/apply') serverPending = false;
+      if (url.pathname.startsWith('/api/inbox/advice/') && url.pathname.endsWith('/messages')) {
+        return route.fulfill({ status: 202, contentType: 'application/json', body: '{"ok":true,"message_id":888}' });
+      }
       return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
     }
     reads.push(url.pathname);
@@ -94,6 +97,17 @@ async function fixture(browser, options = {}) {
     if (url.pathname === '/api/schedules/1') body.schedule = schedule;
     if (url.pathname === '/api/schedule-templates') body.templates = [];
     if (url.pathname === '/api/inbox') body = options.inbox || { ok: true, enabled: true, pending_count: 0, candidates: [], advice: [] };
+    if (url.pathname.startsWith('/api/inbox/advice/') && url.pathname.endsWith('/thread')) {
+      const threadData = (options.threads && options.threads[url.pathname]) || options.thread;
+      body = threadData ? { ok: true, ...threadData } : {
+        ok: true,
+        messages: [],
+        proposal: null,
+        answers: {},
+        reply_draft: '',
+        busy: false
+      };
+    }
     if (url.pathname === '/api/models') body.models = options.models ? [{ id: 'fixture-model', label: '測試模型', source: 'fixture', enabled: true }] : [];
     if (url.pathname === '/settings/api/user-client/status') body = { ok: true, connected: !!options.userClientConnected, user_client_configured: !!options.userClientConfigured || !!options.userClientConnected, receive_active: !!options.userClientConnected };
     if (url.pathname === '/settings/api/inbox/recent-dialogs') body = { ok: true, connected: !!options.userClientConnected, dialogs: options.recentDialogs || [] };
@@ -4812,6 +4826,653 @@ async function check(name, body) {
       await page.waitForFunction(() => document.querySelector('#inbox-list-items button[data-section="advice-20"]'));
       assert(callsMade.includes('/api/inbox/advice/20/restore'));
       assert.equal(await page.locator('#inbox-list-items button[data-section="advice-20"]').getAttribute('aria-current'), 'true');
+      await context.close();
+    });
+
+    await check('inbox discussion panel renders empty state when thread has no messages', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{ id: 20, chat_title: '窗口', summary: '給小工具上線一個明確時程', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        thread: {
+          ok: true,
+          messages: [],
+          proposal: null,
+          answers: {},
+          reply_draft: '草稿',
+          busy: false
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('section[aria-label="和大腦討論"]');
+
+      const panel = page.locator('section[aria-label="和大腦討論"]');
+      assert.equal(await panel.locator('h3').innerText(), '和大腦討論 #20\n0 則');
+      assert.equal(await panel.locator('.inbox-thread-sub').innerText(), '與 Telegram 的「建議 #20」同一串，兩邊同步');
+      assert.equal(await panel.locator('.inbox-thread-empty').innerText(), '還沒有討論。回答左邊的問題或要求改草稿，大腦會提議新版草稿；在 Telegram 回覆那則訊息也會出現在這裡。');
+      await context.close();
+    });
+
+    await check('inbox discussion panel groups messages by date, aligns sides, and shows source notes', async () => {
+      const now = new Date();
+      const yesterday = new Date(now.getTime() - 86400000);
+      const yesterdayIso = yesterday.toISOString();
+      const todayIso1 = new Date(now.getTime() - 3600000).toISOString();
+      const todayIso2 = now.toISOString();
+
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{ id: 20, chat_title: '窗口', summary: '給小工具上線一個明確時程', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        thread: {
+          ok: true,
+          messages: [
+            { id: 1, advice_id: 20, role: 'user', text: '昨天提出時程詢問', via: 'console', created_at: yesterdayIso },
+            { id: 2, advice_id: 20, role: 'brain', text: '今天大腦回覆分析', via: 'telegram', created_at: todayIso1 },
+            { id: 3, advice_id: 20, role: 'user', text: '今天用戶補充資訊', via: 'console', created_at: todayIso2 }
+          ],
+          proposal: null,
+          answers: {},
+          reply_draft: '草稿',
+          busy: false
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('section[aria-label="和大腦討論"]');
+
+      const panel = page.locator('section[aria-label="和大腦討論"]');
+      assert.equal(await panel.locator('#inbox-thread-count').innerText(), '3 則');
+
+      const seps = panel.locator('.inbox-thread-sep-text');
+      assert.equal(await seps.count(), 2);
+      assert.equal(await seps.nth(0).innerText(), '昨天');
+      assert.equal(await seps.nth(1).innerText(), '今天');
+
+      const msgs = panel.locator('.inbox-thread-msg');
+      assert.equal(await msgs.count(), 3);
+
+      assert.equal(await msgs.nth(0).getAttribute('data-role'), 'user');
+      assert.equal(await msgs.nth(0).locator('.inbox-thread-bubble').innerText(), '昨天提出時程詢問');
+      assert.match(await msgs.nth(0).locator('.inbox-thread-meta').innerText(), /^\d\d:\d\d · 控制台$/);
+
+      assert.equal(await msgs.nth(1).getAttribute('data-role'), 'brain');
+      assert.equal(await msgs.nth(1).locator('.inbox-thread-bubble').innerText(), '今天大腦回覆分析');
+      assert.match(await msgs.nth(1).locator('.inbox-thread-meta').innerText(), /^\d\d:\d\d · Telegram$/);
+
+      assert.equal(await msgs.nth(2).getAttribute('data-role'), 'user');
+      assert.equal(await msgs.nth(2).locator('.inbox-thread-bubble').innerText(), '今天用戶補充資訊');
+      assert.match(await msgs.nth(2).locator('.inbox-thread-meta').innerText(), /^\d\d:\d\d · 控制台$/);
+
+      await context.close();
+    });
+
+    await check('inbox discussion panel escapes html tags and displays them as plain text', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{ id: 20, chat_title: '窗口', summary: '給小工具上線一個明確時程', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        thread: {
+          ok: true,
+          messages: [
+            { id: 1, advice_id: 20, role: 'brain', text: '<b>粗體測試</b> 與 <script>alert(1)</script>', via: 'telegram', created_at: '2026-11-06T09:00:00Z' }
+          ],
+          proposal: null,
+          answers: {},
+          reply_draft: '草稿',
+          busy: false
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('section[aria-label="和大腦討論"]');
+
+      const bubble = page.locator('.inbox-thread-msg .inbox-thread-bubble');
+      assert.equal(await bubble.innerText(), '<b>粗體測試</b> 與 <script>alert(1)</script>');
+      assert.equal(await page.locator('.inbox-thread-msg b').count(), 0);
+      assert.equal(await page.locator('.inbox-thread-msg script').count(), 0);
+      await context.close();
+    });
+
+    await check('inbox candidate detail does not show discussion panel', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [{ id: 10, label: '候選一', chat_title: '專案群組', text: '內容', expired: false }],
+          advice: []
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=candidate-10');
+      await page.waitForFunction(() => document.getElementById('inbox-cand-accept'));
+
+      assert.equal(await page.locator('section[aria-label="和大腦討論"]').count(), 0);
+      await context.close();
+    });
+
+    await check('inbox discussion panel preserves scroll position and shows new message indicator when reading history', async () => {
+      const manyMessages = Array.from({ length: 15 }, (_, i) => ({
+        id: i + 1,
+        advice_id: 20,
+        role: i % 2 === 0 ? 'user' : 'brain',
+        text: `討論訊息 ${i + 1}：這是一段較長的訊息內容以填滿高度並產生垂直捲軸`,
+        via: 'telegram',
+        created_at: '2026-11-06T01:00:00Z'
+      }));
+
+      let currentMessages = [...manyMessages];
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{ id: 20, chat_title: '窗口', summary: '給小工具上線一個明確時程', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        thread: {
+          ok: true,
+          get messages() { return currentMessages; },
+          proposal: null,
+          answers: {},
+          reply_draft: '草稿',
+          busy: false
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('section[aria-label="和大腦討論"]');
+
+      const scrollArea = page.locator('.inbox-thread-messages');
+      await scrollArea.waitFor();
+      await page.waitForFunction(() => document.querySelectorAll('.inbox-thread-msg').length === 15);
+
+      // Scroll up in column-reverse (scrollTop < 0)
+      await scrollArea.evaluate(el => { el.scrollTop = -150; });
+      const initialScroll = await scrollArea.evaluate(el => el.scrollTop);
+      assert(initialScroll < -50, `scrolled up, got ${initialScroll}`);
+
+      // Add a new message and trigger refreshAdviceThread
+      currentMessages.push({
+        id: 16,
+        advice_id: 20,
+        role: 'brain',
+        text: '大腦最新回覆',
+        via: 'telegram',
+        created_at: '2026-11-06T02:00:00Z'
+      });
+      await page.evaluate(async () => {
+        if (typeof refreshAdviceThread === 'function') await refreshAdviceThread();
+      });
+
+      // Position should be preserved and '有新訊息' button should appear
+      const afterScroll = await scrollArea.evaluate(el => el.scrollTop);
+      assert.equal(afterScroll, initialScroll, 'scroll position unchanged');
+      const newMsgBtn = page.locator('#inbox-thread-new-msg');
+      await newMsgBtn.waitFor({ state: 'visible' });
+      assert.equal(await newMsgBtn.innerText(), '有新訊息');
+
+      // Clicking '有新訊息' scrolls to bottom (scrollTop = 0) and hides button
+      await newMsgBtn.click();
+      await page.waitForFunction(() => Math.abs(document.querySelector('.inbox-thread-messages').scrollTop) <= 5);
+      assert.equal(await newMsgBtn.isVisible(), false);
+
+      await context.close();
+    });
+
+    await check('inbox discussion panel ignores Enter while composing with isComposing and keyCode 229', async () => {
+      let postCount = 0;
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{ id: 20, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        thread: {
+          ok: true,
+          messages: [],
+          proposal: null,
+          answers: {},
+          reply_draft: '草稿',
+          busy: false
+        },
+        write: async (route) => {
+          const url = new URL(route.request().url());
+          if (url.pathname.startsWith('/api/inbox/advice/') && url.pathname.endsWith('/messages')) {
+            postCount++;
+            return route.fulfill({ status: 202, contentType: 'application/json', body: '{"ok":true,"message_id":99}' });
+          }
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('section[aria-label="和大腦討論"]');
+
+      const input = page.locator('#inbox-thread-input');
+      await input.fill('測試中文輸入法');
+
+      // 1. isComposing: true
+      await input.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+      assert.equal(postCount, 0, 'did not send when isComposing is true');
+      assert.equal(await input.inputValue(), '測試中文輸入法');
+
+      // 2. keyCode: 229
+      await input.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
+      assert.equal(postCount, 0, 'did not send when keyCode is 229');
+      assert.equal(await input.inputValue(), '測試中文輸入法');
+
+      // Shift+Enter does not send
+      await input.dispatchEvent('keydown', { key: 'Enter', shiftKey: true });
+      assert.equal(postCount, 0, 'did not send on Shift+Enter');
+
+      await context.close();
+    });
+
+    await check('inbox discussion panel does not send blank or whitespace message', async () => {
+      let postCount = 0;
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{ id: 20, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        write: async (route) => {
+          const url = new URL(route.request().url());
+          if (url.pathname.startsWith('/api/inbox/advice/') && url.pathname.endsWith('/messages')) {
+            postCount++;
+            return route.fulfill({ status: 202, contentType: 'application/json', body: '{"ok":true,"message_id":99}' });
+          }
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('section[aria-label="和大腦討論"]');
+
+      const input = page.locator('#inbox-thread-input');
+      const sendBtn = page.locator('#inbox-thread-send');
+
+      // Empty
+      await input.fill('');
+      await sendBtn.click();
+      assert.equal(postCount, 0, 'blank did not send');
+
+      // Whitespace only
+      await input.fill('   \n  ');
+      await sendBtn.click();
+      assert.equal(postCount, 0, 'whitespace did not send');
+
+      await context.close();
+    });
+
+    await check('inbox discussion panel handles send failure by showing error and preserving input', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{ id: 20, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        write: async (route) => {
+          const url = new URL(route.request().url());
+          if (url.pathname.startsWith('/api/inbox/advice/') && url.pathname.endsWith('/messages')) {
+            return route.fulfill({ status: 502, contentType: 'application/json', body: JSON.stringify({ error: '後端忙碌，請稍後再試' }) });
+          }
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('section[aria-label="和大腦討論"]');
+
+      const input = page.locator('#inbox-thread-input');
+      await input.fill('重要事項請記錄');
+      await page.locator('#inbox-thread-send').click();
+
+      const errBox = page.locator('#inbox-thread-error');
+      await errBox.waitFor({ state: 'visible' });
+      assert.equal(await errBox.innerText(), '後端忙碌，請稍後再試');
+      assert.equal(await input.inputValue(), '重要事項請記錄');
+
+      await context.close();
+    });
+
+    await check('inbox discussion panel sends message, clears input, shows thinking note, and clears note on brain reply', async () => {
+      let postedBody = null;
+      let threadMessages = [];
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{ id: 20, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        thread: {
+          ok: true,
+          get messages() { return threadMessages; },
+          proposal: null,
+          answers: {},
+          reply_draft: '草稿',
+          busy: false
+        },
+        write: async (route) => {
+          const url = new URL(route.request().url());
+          if (url.pathname.startsWith('/api/inbox/advice/') && url.pathname.endsWith('/messages')) {
+            postedBody = JSON.parse(route.request().postData());
+            return route.fulfill({ status: 202, contentType: 'application/json', body: '{"ok":true,"message_id":100}' });
+          }
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('section[aria-label="和大腦討論"]');
+
+      const input = page.locator('#inbox-thread-input');
+      await input.fill('舊版週五可以先給');
+
+      // Send via Enter
+      await input.press('Enter');
+      await page.waitForFunction(() => document.getElementById('inbox-thread-input').value === '');
+
+      assert.deepEqual(postedBody, { text: '舊版週五可以先給' });
+      assert.equal(await input.inputValue(), '');
+
+      // Thinking note displayed
+      const thinking = page.locator('#inbox-thread-thinking');
+      await thinking.waitFor({ state: 'visible' });
+      assert.match(await thinking.innerText(), /大腦思考中，可以先去處理其他項目/);
+
+      // Brain replies
+      threadMessages.push({
+        id: 101,
+        advice_id: 20,
+        role: 'brain',
+        text: '收到，我已更新草稿',
+        via: 'telegram',
+        created_at: '2026-11-06T03:00:00Z'
+      });
+      await page.evaluate(async () => {
+        if (typeof refreshAdviceThread === 'function') await refreshAdviceThread();
+      });
+
+      // Thinking note should disappear
+      await page.waitForFunction(() => !document.getElementById('inbox-thread-thinking') || document.getElementById('inbox-thread-thinking').hidden);
+      assert.equal(await thinking.count() === 0 || !(await thinking.isVisible()), true);
+
+      await context.close();
+    });
+
+    await check('inbox advice detail displays proposal block with char-level diff and adopt updates draft', async () => {
+      let adoptCalled = false;
+      let threadProposal = {
+        reply_draft: '舊版可以在 11/13 前先給你',
+        created_at: '2026-11-06T09:00:00Z'
+      };
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{
+            id: 20,
+            chat_title: '窗口',
+            summary: '時程討論',
+            next_step: '步驟',
+            questions: [],
+            reply_draft: '舊版可以在 [請填入日期] 前先給你',
+            expired: false
+          }]
+        },
+        thread: {
+          ok: true,
+          messages: [],
+          get proposal() { return threadProposal; },
+          answers: {},
+          reply_draft: '舊版可以在 [請填入日期] 前先給你',
+          busy: false
+        },
+        write: async (route) => {
+          const url = new URL(route.request().url());
+          if (url.pathname === '/api/inbox/advice/20/proposal/adopt') {
+            adoptCalled = true;
+            threadProposal = null;
+            return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+          }
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('.inbox-proposal-box');
+
+      // Check proposal box title and diff highlight
+      const proposalBox = page.locator('.inbox-proposal-box');
+      assert.equal(await proposalBox.locator('.inbox-proposal-title').innerText(), '大腦提議的新草稿 · 綠色是改動處');
+
+      const highlight = proposalBox.locator('.draft-proposal-change');
+      await highlight.waitFor();
+      assert.equal(await highlight.innerText(), '11/13');
+
+      // Adopt proposed draft
+      await page.locator('#inbox-proposal-adopt').click();
+      await page.waitForFunction(() => !document.querySelector('.inbox-proposal-box'));
+      assert.equal(adoptCalled, true);
+
+      // Reply draft updated
+      assert.equal(await page.locator('#inbox-advice-draft').innerText(), '舊版可以在 11/13 前先給你');
+      assert.equal(await page.locator('#todo-toast-text').innerText(), '已採用新草稿');
+
+      await context.close();
+    });
+
+    await check('inbox advice detail keep original proposal calls discard and removes proposal block', async () => {
+      let discardCalled = false;
+      let threadProposal = {
+        reply_draft: '舊版可以在 11/13 前先給你',
+        created_at: '2026-11-06T09:00:00Z'
+      };
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{
+            id: 20,
+            chat_title: '窗口',
+            summary: '時程討論',
+            next_step: '步驟',
+            questions: [],
+            reply_draft: '舊版可以在 [請填入日期] 前先給你',
+            expired: false
+          }]
+        },
+        thread: {
+          ok: true,
+          messages: [],
+          get proposal() { return threadProposal; },
+          answers: {},
+          reply_draft: '舊版可以在 [請填入日期] 前先給你',
+          busy: false
+        },
+        write: async (route) => {
+          const url = new URL(route.request().url());
+          if (url.pathname === '/api/inbox/advice/20/proposal/discard') {
+            discardCalled = true;
+            threadProposal = null;
+            return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+          }
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('.inbox-proposal-box');
+
+      await page.locator('#inbox-proposal-keep').click();
+      await page.waitForFunction(() => !document.querySelector('.inbox-proposal-box'));
+      assert.equal(discardCalled, true);
+
+      // Reply draft remains original
+      assert.match(await page.locator('#inbox-advice-draft').innerText(), /舊版可以在 \[請填入日期\] 前先給你/);
+
+      await context.close();
+    });
+
+    await check('inbox advice detail proposal over 4000 characters displays without highlights and with length note', async () => {
+      const longA = 'A'.repeat(2100);
+      const longB = 'B'.repeat(2100);
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{
+            id: 20,
+            chat_title: '窗口',
+            summary: '超長草稿',
+            next_step: '步驟',
+            questions: [],
+            reply_draft: longA,
+            expired: false
+          }]
+        },
+        thread: {
+          ok: true,
+          messages: [],
+          proposal: {
+            reply_draft: longB,
+            created_at: '2026-11-06T09:00:00Z'
+          },
+          answers: {},
+          reply_draft: longA,
+          busy: false
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('.inbox-proposal-box');
+
+      const proposalBox = page.locator('.inbox-proposal-box');
+      assert.match(await proposalBox.locator('.inbox-proposal-title').innerText(), /內容較長，未標示改動處/);
+      assert.equal(await proposalBox.locator('.draft-proposal-change').count(), 0);
+
+      await context.close();
+    });
+
+    await check('inbox advice detail adopt failure displays error inside proposal block', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{
+            id: 20,
+            chat_title: '窗口',
+            summary: '時程討論',
+            next_step: '步驟',
+            questions: [],
+            reply_draft: '草稿',
+            expired: false
+          }]
+        },
+        thread: {
+          ok: true,
+          messages: [],
+          proposal: {
+            reply_draft: '新草稿',
+            created_at: '2026-11-06T09:00:00Z'
+          },
+          answers: {},
+          reply_draft: '草稿',
+          busy: false
+        },
+        write: async (route) => {
+          const url = new URL(route.request().url());
+          if (url.pathname === '/api/inbox/advice/20/proposal/adopt') {
+            return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: '採用失敗，請重試' }) });
+          }
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('.inbox-proposal-box');
+
+      await page.locator('#inbox-proposal-adopt').click();
+      const errBox = page.locator('#inbox-proposal-error');
+      await errBox.waitFor({ state: 'visible' });
+      assert.equal(await errBox.innerText(), '採用失敗，請重試');
+      assert.equal(await page.locator('.inbox-proposal-box').count(), 1);
+
+      await context.close();
+    });
+
+    await check('inbox advice detail marks answered questions with badge and answer text', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{
+            id: 20,
+            chat_title: '窗口',
+            summary: '問題討論',
+            next_step: '步驟',
+            questions: ['時程何時公布？', '舊版是否先上？', '誰來確認需求？'],
+            reply_draft: '草稿',
+            expired: false
+          }]
+        },
+        thread: {
+          ok: true,
+          messages: [],
+          proposal: null,
+          answers: { '1': '舊版可以先上線' },
+          reply_draft: '草稿',
+          busy: false
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('#inbox-advice-questions');
+
+      const items = page.locator('#inbox-advice-questions li');
+      assert.equal(await items.count(), 3);
+
+      // Question 0: not answered
+      assert.equal(await items.nth(0).locator('.inbox-question-answered-badge').count(), 0);
+
+      // Question 1: answered
+      const q1Badge = items.nth(1).locator('.inbox-question-answered-badge');
+      await q1Badge.waitFor();
+      assert.equal(await q1Badge.innerText(), '✓ 已回答');
+      assert.equal(await items.nth(1).locator('.inbox-question-answer-text').innerText(), '舊版可以先上線');
+
+      // Question 2: not answered
+      assert.equal(await items.nth(2).locator('.inbox-question-answered-badge').count(), 0);
+
       await context.close();
     });
   } finally {
