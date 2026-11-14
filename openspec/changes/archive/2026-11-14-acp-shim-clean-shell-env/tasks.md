@@ -1,0 +1,4 @@
+## 1. 清除 Git Bash 環境變數
+
+- [x] 1.1 實作「ACP agents start without Git Bash shell variables on Windows」：新增 `tests/acp_shim_env.rs`（`#![cfg(windows)]`），以設定了 `MSYSTEM`、`EXEPATH`、`SHELL` 與 `TELEBRAIN_SHIM_PROBE` 的環境執行 `acp_shim cmd /c set`，斷言輸出不含前三者、仍含 `TELEBRAIN_SHIM_PROBE=<值>`，先確認此測試在修改前失敗；再於 `src/bin/acp_shim.rs` 的 Windows `main` 啟動目標指令前對 `Command` 呼叫 `env_remove` 移除這三個變數，測試轉為通過，`tests/acp_shim_job.rs`、`tests/acp_shim_stderr_log.rs` 與 `cargo test` 全數通過。
+- [x] 1.2 [after: 1.1] 驗證：`tests/acp_shim_env.rs` 以帶 `MSYSTEM`、`EXEPATH`、`SHELL` 的環境執行 `acp_shim`，確認子程序讀不到三者（2026-11-14 以獨立 target 目錄執行 `cargo test --test acp_shim_env --test acp_shim_job --test acp_shim_stderr_log` 全過）；2026-11-09 清除變數重啟後，cursor 排程「今日新聞」（2026-11-13 07:00）與「每日晨報」（2026-11-13 09:20）`last_result` 為 `ok`。帶 Git Bash 變數重啟並立即執行排程的實機驗證未執行，於下次從 Git Bash 衍生環境重啟 telebrain 時觀察。
