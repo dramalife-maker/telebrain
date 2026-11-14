@@ -113,6 +113,25 @@ impl RuntimeStatus {
     }
 }
 
+/// 建議討論的執行期操作（發送 bot 訊息、排入大腦處理、查詢忙碌）。
+#[async_trait::async_trait]
+pub trait AdviceDiscussionHandle: Send + Sync {
+    /// bot 在主場送出一則回覆訊息，回傳送出的 Telegram 訊息 id。
+    async fn send_bot_message(
+        &self,
+        chat_id: i64,
+        thread_id: Option<i64>,
+        reply_to_id: i64,
+        text: &str,
+    ) -> Result<i64, anyhow::Error>;
+
+    /// 將合成的 IncomingMessage 推入 inbox_tx 排隊。
+    fn queue_incoming(&self, msg: crate::chat::IncomingMessage) -> Result<(), anyhow::Error>;
+
+    /// 檢查主場 session 是否正在處理中。
+    async fn is_busy(&self, chat_id: i64, thread_id: Option<i64>) -> bool;
+}
+
 #[derive(Clone)]
 pub struct SettingsState {
     /// SQLite 資料庫檔案路徑；決定 log 目錄位置，不再是設定的儲存來源本身。
@@ -142,4 +161,6 @@ pub struct SettingsState {
     pub receive_health_provider: ReceiveHealthProvider,
     /// Inbox 共用操作（add/dismiss/restore）與候選列表；未啟用或設定模式為 None。
     pub inbox_actions: Option<Arc<crate::inbox::actions::InboxActions>>,
+    /// 建議討論處理 handle；設定模式為 None，討論送出接口此時回 503。
+    pub advice_discussion_handle: Option<Arc<dyn AdviceDiscussionHandle>>,
 }

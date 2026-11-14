@@ -68,7 +68,7 @@ where
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 35] = [
+pub const TOOL_NAMES: [&str; 37] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_start",
@@ -104,6 +104,8 @@ pub const TOOL_NAMES: [&str; 35] = [
     "heartbeat_list",
     "heartbeat_add",
     "heartbeat_remove",
+    "inbox_advice_propose",
+    "inbox_advice_adopt_draft",
 ];
 
 pub fn qualified_name(tool: &str) -> String {
@@ -408,6 +410,32 @@ pub struct HeartbeatRemoveRequest {
     /// `heartbeat_list` 顯示的編號（從 1 起算），或與某項目完全相同的文字。
     #[serde(deserialize_with = "de_id_string")]
     pub item: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema, Clone)]
+pub struct QuestionAnswer {
+    /// 從 0 起算的問題序號。
+    pub index: usize,
+    /// 對該問題的回答。
+    pub answer: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct InboxAdviceProposeRequest {
+    /// 建議編號。
+    pub advice_id: i64,
+    /// 覆寫待處理提議的回覆草稿。
+    #[serde(default)]
+    pub reply_draft: Option<String>,
+    /// 合併進已回答問題的回答清單。
+    #[serde(default)]
+    pub answers: Option<Vec<QuestionAnswer>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct InboxAdviceAdoptDraftRequest {
+    /// 建議編號。
+    pub advice_id: i64,
 }
 
 #[derive(Clone)]
@@ -1498,6 +1526,169 @@ impl Tools {
         }
     }
 
+    #[tool(
+        description = "為 Inbox 主動建議提議新回覆草稿或標記已回答的問題。advice_id 為建議編號；reply_draft 可選；answers 可選（列表，每項包含從 0 起算的問題序號 index 與回答 answer）。兩者至少需提供一項。"
+    )]
+    pub async fn inbox_advice_propose(
+        &self,
+        Parameters(req): Parameters<InboxAdviceProposeRequest>,
+    ) -> String {
+        let has_draft = req
+            .reply_draft
+            .as_ref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let has_answers = req.answers.as_ref().map(|a| !a.is_empty()).unwrap_or(false);
+        if !has_draft && !has_answers {
+            return "錯誤：至少需提供 reply_draft 或 answers 其中一項。".to_string();
+        }
+
+        let batch =
+            match crate::inbox::advice_store::get_batch(self.store.pool(), req.advice_id).await {
+                Ok(Some(b)) => b,
+                Ok(None) => return format!("錯誤：找不到建議 #{}。", req.advice_id),
+                Err(err) => return format!("錯誤：{err}"),
+            };
+
+        if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent {
+            return format!(
+                "錯誤：建議 #{} 狀態非 sent（目前為 {}）。",
+                req.advice_id,
+                batch.status.as_str()
+            );
+        }
+
+        let mut updated_answers_json = batch.answers_json.clone();
+        if let Some(answers) = &req.answers {
+            let questions: Vec<String> = if let Some(res_json) = &batch.result_json {
+                if let Ok(res) =
+                    serde_json::from_str::<crate::inbox::advice::AdviceAnalysisResult>(res_json)
+                {
+                    res.questions
+                } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(res_json) {
+                    val.get("questions")
+                        .and_then(|q| q.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+
+            for qa in answers {
+                if qa.index >= questions.len() {
+                    return format!(
+                        "錯誤：無效的問題序號 {}（建議 #{} 共有 {} 道待釐清問題）。",
+                        qa.index,
+                        req.advice_id,
+                        questions.len()
+                    );
+                }
+            }
+
+            let mut map: std::collections::BTreeMap<String, String> = updated_answers_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            for qa in answers {
+                map.insert(qa.index.to_string(), qa.answer.clone());
+            }
+            updated_answers_json = Some(serde_json::to_string(&map).unwrap_or_default());
+        }
+
+        let mut updated_proposal_json = batch.proposal_json.clone();
+        if let Some(draft) = req
+            .reply_draft
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let proposal = serde_json::json!({
+                "reply_draft": draft,
+                "created_at": chrono::Utc::now().to_rfc3339(),
+            });
+            updated_proposal_json = Some(serde_json::to_string(&proposal).unwrap_or_default());
+        }
+
+        match sqlx::query(
+            "UPDATE inbox_advice_batches \
+             SET proposal_json = ?, answers_json = ?, updated_at = datetime('now') \
+             WHERE id = ?",
+        )
+        .bind(updated_proposal_json)
+        .bind(updated_answers_json)
+        .bind(req.advice_id)
+        .execute(self.store.pool())
+        .await
+        {
+            Ok(_) => format!("已為建議 #{} 記錄草稿提議與已回答問題。", req.advice_id),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(
+        description = "採用 Inbox 主動建議的大腦草稿提議，將提議中的回覆草稿寫入建議並清除待處理提議。"
+    )]
+    pub async fn inbox_advice_adopt_draft(
+        &self,
+        Parameters(req): Parameters<InboxAdviceAdoptDraftRequest>,
+    ) -> String {
+        let batch =
+            match crate::inbox::advice_store::get_batch(self.store.pool(), req.advice_id).await {
+                Ok(Some(b)) => b,
+                Ok(None) => return format!("錯誤：找不到建議 #{}。", req.advice_id),
+                Err(err) => return format!("錯誤：{err}"),
+            };
+
+        if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent {
+            return format!(
+                "錯誤：建議 #{} 狀態非 sent（目前為 {}）。",
+                req.advice_id,
+                batch.status.as_str()
+            );
+        }
+
+        let Some(prop_json) = &batch.proposal_json else {
+            return format!("錯誤：建議 #{} 無待處理的草稿提議。", req.advice_id);
+        };
+
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(prop_json) else {
+            return format!("錯誤：建議 #{} 的提議格式無效。", req.advice_id);
+        };
+
+        let Some(new_draft) = val.get("reply_draft").and_then(|v| v.as_str()) else {
+            return format!("錯誤：建議 #{} 的提議無 reply_draft。", req.advice_id);
+        };
+
+        let mut res_val: serde_json::Value = batch
+            .result_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        res_val["reply_draft"] = serde_json::json!(new_draft);
+        let updated_result_json = serde_json::to_string(&res_val).unwrap_or_default();
+
+        match sqlx::query(
+            "UPDATE inbox_advice_batches \
+             SET result_json = ?, proposal_json = NULL, updated_at = datetime('now') \
+             WHERE id = ?",
+        )
+        .bind(updated_result_json)
+        .bind(req.advice_id)
+        .execute(self.store.pool())
+        .await
+        {
+            Ok(_) => format!("已採用建議 #{} 的新草稿。", req.advice_id),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
     // ------------------------------------------------------------------
 
     async fn set_todo(&self, todo_id: i64, status: &str, label: &str) -> String {
@@ -1809,7 +2000,7 @@ mod tests {
     fn 排程暫停與恢復工具在工具名單內() {
         assert!(TOOL_NAMES.contains(&"schedule_pause"));
         assert!(TOOL_NAMES.contains(&"schedule_resume"));
-        assert_eq!(TOOL_NAMES.len(), 35);
+        assert_eq!(TOOL_NAMES.len(), 37);
         assert!(
             permission_titles("telebrain", "schedule_pause")
                 .contains(&"mcp__telebrain__schedule_pause".to_string())
@@ -3257,5 +3448,130 @@ mod tests {
             memories.is_empty(),
             "complete 不得寫入 memories：{memories:?}"
         );
+    }
+
+    async fn seed_test_advice(
+        t: &Tools,
+        status: &str,
+        questions: &[&str],
+        draft: Option<&str>,
+    ) -> i64 {
+        let res = serde_json::json!({
+            "decision": "suggest",
+            "summary": "測試摘要",
+            "facts": ["事實1"],
+            "questions": questions,
+            "next_step": "下一步",
+            "reply_draft": draft,
+        });
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches \
+             (source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot, result_json) \
+             VALUES (1, -100, 42, 500, ?, 'snap', ?)",
+        )
+        .bind(status)
+        .bind(serde_json::to_string(&res).unwrap())
+        .execute(t.store.pool())
+        .await
+        .unwrap()
+        .last_insert_rowid()
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_propose_then_adopt() {
+        let t = tools().await;
+        let id = seed_test_advice(&t, "sent", &["Q1", "Q2"], Some("Draft A")).await;
+
+        let r = t
+            .inbox_advice_propose(Parameters(InboxAdviceProposeRequest {
+                advice_id: id,
+                reply_draft: Some("Draft B".into()),
+                answers: Some(vec![QuestionAnswer {
+                    index: 0,
+                    answer: "Ans 1".into(),
+                }]),
+            }))
+            .await;
+        assert!(!r.starts_with("錯誤"), "{r}");
+
+        let batch = crate::inbox::advice_store::get_batch(t.store.pool(), id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(batch.proposal_json.as_deref().unwrap().contains("Draft B"));
+        assert!(batch.answers_json.as_deref().unwrap().contains("Ans 1"));
+
+        let r2 = t
+            .inbox_advice_adopt_draft(Parameters(InboxAdviceAdoptDraftRequest { advice_id: id }))
+            .await;
+        assert!(!r2.starts_with("錯誤"), "{r2}");
+
+        let batch_after = crate::inbox::advice_store::get_batch(t.store.pool(), id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(batch_after.proposal_json.is_none());
+        let res: serde_json::Value =
+            serde_json::from_str(&batch_after.result_json.unwrap()).unwrap();
+        assert_eq!(res["reply_draft"], "Draft B");
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_propose_invalid_question_index() {
+        let t = tools().await;
+        let id = seed_test_advice(&t, "sent", &["Q1", "Q2", "Q3"], None).await;
+
+        let r = t
+            .inbox_advice_propose(Parameters(InboxAdviceProposeRequest {
+                advice_id: id,
+                reply_draft: None,
+                answers: Some(vec![QuestionAnswer {
+                    index: 3,
+                    answer: "Out of bounds".into(),
+                }]),
+            }))
+            .await;
+        assert!(r.starts_with("錯誤"), "{r}");
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_propose_non_sent_advice() {
+        let t = tools().await;
+        let id = seed_test_advice(&t, "ready", &["Q1"], None).await;
+
+        let r = t
+            .inbox_advice_propose(Parameters(InboxAdviceProposeRequest {
+                advice_id: id,
+                reply_draft: Some("Draft X".into()),
+                answers: None,
+            }))
+            .await;
+        assert!(r.starts_with("錯誤"), "{r}");
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_propose_both_fields_missing() {
+        let t = tools().await;
+        let id = seed_test_advice(&t, "sent", &["Q1"], None).await;
+
+        let r = t
+            .inbox_advice_propose(Parameters(InboxAdviceProposeRequest {
+                advice_id: id,
+                reply_draft: None,
+                answers: None,
+            }))
+            .await;
+        assert!(r.starts_with("錯誤"), "{r}");
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_adopt_draft_when_no_proposal() {
+        let t = tools().await;
+        let id = seed_test_advice(&t, "sent", &["Q1"], Some("Draft A")).await;
+
+        let r = t
+            .inbox_advice_adopt_draft(Parameters(InboxAdviceAdoptDraftRequest { advice_id: id }))
+            .await;
+        assert!(r.starts_with("錯誤"), "{r}");
     }
 }

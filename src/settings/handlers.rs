@@ -110,6 +110,22 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
             "/api/inbox/advice/{id}/restore",
             post(restore_inbox_advice),
         )
+        .route(
+            "/api/inbox/advice/{id}/thread",
+            get(get_inbox_advice_thread),
+        )
+        .route(
+            "/api/inbox/advice/{id}/messages",
+            post(send_inbox_advice_message),
+        )
+        .route(
+            "/api/inbox/advice/{id}/proposal/adopt",
+            post(adopt_inbox_advice_proposal),
+        )
+        .route(
+            "/api/inbox/advice/{id}/proposal/discard",
+            post(discard_inbox_advice_proposal),
+        )
         .route("/settings/api/config", get(get_config).put(put_config))
         .route("/settings/api/check-port", post(check_port))
         .route("/settings/api/apply", post(apply))
@@ -3281,6 +3297,360 @@ async fn restore_inbox_advice(
         )
             .into_response(),
     }
+}
+
+async fn get_inbox_advice_thread(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let batch = match crate::inbox::advice_store::get_batch(&state.settings_pool, id).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到建議" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let msgs = crate::inbox::advice_thread::list_discussion_messages(&state.settings_pool, id)
+        .await
+        .unwrap_or_default();
+    let messages: Vec<Value> = msgs
+        .into_iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "role": m.role,
+                "text": m.text,
+                "via": m.via,
+                "created_at": m.created_at,
+            })
+        })
+        .collect();
+
+    let proposal = batch
+        .proposal_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok());
+
+    let answers = batch
+        .answers_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    let reply_draft = batch
+        .result_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .and_then(|v| {
+            v.get("reply_draft")
+                .and_then(|d| d.as_str())
+                .map(str::to_string)
+        });
+
+    let busy = if let Some(handle) = &state.advice_discussion_handle {
+        handle
+            .is_busy(batch.home_chat_id, batch.home_thread_id)
+            .await
+    } else {
+        false
+    };
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "messages": messages,
+            "proposal": proposal,
+            "answers": answers,
+            "reply_draft": reply_draft,
+            "busy": busy,
+        })),
+    )
+        .into_response()
+}
+
+async fn adopt_inbox_advice_proposal(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let batch = match crate::inbox::advice_store::get_batch(&state.settings_pool, id).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到建議" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "建議狀態非 sent" })),
+        )
+            .into_response();
+    }
+
+    let Some(prop_json) = &batch.proposal_json else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "無待處理的草稿提議" })),
+        )
+            .into_response();
+    };
+
+    let Ok(val) = serde_json::from_str::<Value>(prop_json) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "提議格式無效" })),
+        )
+            .into_response();
+    };
+
+    let Some(new_draft) = val.get("reply_draft").and_then(|v| v.as_str()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "提議無 reply_draft" })),
+        )
+            .into_response();
+    };
+
+    let mut res_val: Value = batch
+        .result_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_else(|| json!({}));
+    res_val["reply_draft"] = json!(new_draft);
+    let updated_result_json = serde_json::to_string(&res_val).unwrap_or_default();
+
+    match sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET result_json = ?, proposal_json = NULL, updated_at = datetime('now') \
+         WHERE id = ?",
+    )
+    .bind(updated_result_json)
+    .bind(id)
+    .execute(&state.settings_pool)
+    .await
+    {
+        Ok(_) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn discard_inbox_advice_proposal(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let batch = match crate::inbox::advice_store::get_batch(&state.settings_pool, id).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到建議" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if batch.proposal_json.is_none() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "無待處理的草稿提議" })),
+        )
+            .into_response();
+    }
+
+    match sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET proposal_json = NULL, updated_at = datetime('now') \
+         WHERE id = ?",
+    )
+    .bind(id)
+    .execute(&state.settings_pool)
+    .await
+    {
+        Ok(_) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SendDiscussionMessageRequest {
+    text: String,
+}
+
+async fn send_inbox_advice_message(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+    body: Result<Json<SendDiscussionMessageRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "無效的請求內容" })),
+            )
+                .into_response();
+        }
+    };
+
+    let trimmed = req.text.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 4000 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "訊息文字須介於 1 到 4000 字元" })),
+        )
+            .into_response();
+    }
+
+    let Some(handle) = state.advice_discussion_handle.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "建議討論服務未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let batch = match crate::inbox::advice_store::get_batch(&state.settings_pool, id).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到建議" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "建議狀態非 sent" })),
+        )
+            .into_response();
+    }
+
+    let reply_target = match sqlx::query_scalar::<_, i64>(
+        "SELECT telegram_message_id FROM inbox_advice_messages \
+         WHERE advice_id = ? AND telegram_message_id IS NOT NULL \
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&state.settings_pool)
+    .await
+    {
+        Ok(Some(tg_id)) => tg_id,
+        _ => match batch.sent_message_id {
+            Some(tg_id) => tg_id,
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": "建議尚未在 Telegram 送出" })),
+                )
+                    .into_response();
+            }
+        },
+    };
+
+    let display_text = format!("（控制台）{}", trimmed);
+    let sent_msg_id = match handle
+        .send_bot_message(
+            batch.home_chat_id,
+            batch.home_thread_id,
+            reply_target,
+            &display_text,
+        )
+        .await
+    {
+        Ok(msg_id) => msg_id,
+        Err(err) => {
+            tracing::error!("bot 送出控制台討論訊息失敗: {err}");
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "error": "Telegram 訊息送出失敗" })),
+            )
+                .into_response();
+        }
+    };
+
+    if let Err(err) = crate::inbox::advice_thread::record_discussion_message(
+        &state.settings_pool,
+        id,
+        "user",
+        trimmed,
+        "console",
+        batch.home_chat_id,
+        batch.home_thread_id,
+        Some(sent_msg_id),
+    )
+    .await
+    {
+        tracing::error!("記錄控制台討論訊息失敗: {err}");
+    }
+
+    let incoming = crate::chat::IncomingMessage {
+        conversation_id: batch.home_chat_id.to_string(),
+        message_id: sent_msg_id.to_string(),
+        sender_id: "admin".to_string(),
+        text: trimmed.to_string(),
+        thread_id: batch.home_thread_id.map(|t| t.to_string()),
+        reply_to_message_id: Some(sent_msg_id.to_string()),
+        mentioned: false,
+        is_group: batch.home_chat_id < 0,
+        attachment: None,
+    };
+    if let Err(err) = handle.queue_incoming(incoming) {
+        tracing::error!("排入大腦討論佇列失敗: {err}");
+    }
+
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "ok": true, "message_id": sent_msg_id })),
+    )
+        .into_response()
 }
 
 /// 未接線的 apply：設定頁路由可先掛上，runtime 重建接線前套用一律回錯。

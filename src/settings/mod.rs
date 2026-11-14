@@ -13,8 +13,8 @@ mod setup_detect;
 mod state;
 
 pub use state::{
-    ApplyCallback, LoginBackendFactory, PendingUserLogin, ReceiveHealthProvider,
-    RecentDialogsProvider, RuntimeMode, RuntimeStatus, SettingsState,
+    AdviceDiscussionHandle, ApplyCallback, LoginBackendFactory, PendingUserLogin,
+    ReceiveHealthProvider, RecentDialogsProvider, RuntimeMode, RuntimeStatus, SettingsState,
     default_login_backend_factory, default_receive_health_provider,
     default_recent_dialogs_provider,
 };

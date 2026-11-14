@@ -983,6 +983,8 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     ensure_column(pool, "schedules", "last_error", "TEXT").await?;
     ensure_column(pool, "inbox_advice_batches", "sent_at", "TEXT").await?;
     ensure_column(pool, "inbox_advice_batches", "dismissed_at", "TEXT").await?;
+    ensure_column(pool, "inbox_advice_batches", "proposal_json", "TEXT").await?;
+    ensure_column(pool, "inbox_advice_batches", "answers_json", "TEXT").await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     migrate_inbox_whitelist_from_legacy(pool).await?;
     ensure_todos_allow_doing(pool).await?;

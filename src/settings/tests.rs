@@ -120,6 +120,7 @@ fn state_of(
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
         inbox_actions: None,
+        advice_discussion_handle: None,
     }
 }
 
@@ -2085,6 +2086,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
         inbox_actions: None,
+        advice_discussion_handle: None,
     };
     let (_, body) = call(
         router(ok_state),
@@ -2110,6 +2112,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
         inbox_actions: None,
+        advice_discussion_handle: None,
     };
     let (_, body) = call(
         router(fail_state),
@@ -3918,6 +3921,7 @@ async fn seeded_state_with_mock_login(config: &crate::config::Config) -> Setting
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
         inbox_actions: None,
+        advice_discussion_handle: None,
     }
 }
 
@@ -4297,6 +4301,7 @@ async fn pick_from_recent_dialogs_when_connected() {
         }),
         receive_health_provider: super::default_receive_health_provider(),
         inbox_actions: None,
+        advice_discussion_handle: None,
     };
     let router = router(state);
     let (status, body) = call(router, get("/settings/api/inbox/recent-dialogs")).await;
@@ -5633,6 +5638,372 @@ async fn inbox_advice_dismiss_and_restore_endpoints() {
     let advice = json["advice"].as_array().unwrap();
     assert_eq!(advice.len(), 1);
     assert_eq!(advice[0]["id"], 20);
+}
+
+#[tokio::test]
+async fn advice_thread_api_scenarios() {
+    let mut state = empty_state().await;
+    let pool = state.settings_pool.clone();
+
+    // 404 for unknown advice
+    let (status, body) = call(router(state.clone()), get("/api/inbox/advice/999/thread")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/999/proposal/adopt",
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/999/proposal/discard",
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    // Seed advice 20 with draft "A" and status "sent"
+    let sample_result = serde_json::json!({
+        "decision": "suggest",
+        "summary": "專案改動建議",
+        "facts": ["已知事實 1"],
+        "questions": ["問題 1"],
+        "next_step": "等待確認",
+        "reply_draft": "Draft A"
+    })
+    .to_string();
+
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches \
+         (id, source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot, result_json, proposal_json, answers_json) \
+         VALUES (20, 100, -100, 42, 500, 'sent', '快照', ?, ?, ?)",
+    )
+    .bind(&sample_result)
+    .bind(serde_json::json!({ "reply_draft": "Draft B", "created_at": "2026-11-14T20:00:00Z" }).to_string())
+    .bind(serde_json::json!({ "0": "已確認週五" }).to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Record two discussion messages for advice 20
+    crate::inbox::advice_thread::record_discussion_message(
+        &pool,
+        20,
+        "user",
+        "使用者第一則",
+        "telegram",
+        -100,
+        Some(42),
+        Some(510),
+    )
+    .await
+    .unwrap();
+    crate::inbox::advice_thread::record_discussion_message(
+        &pool,
+        20,
+        "brain",
+        "大腦第二則",
+        "telegram",
+        -100,
+        Some(42),
+        Some(520),
+    )
+    .await
+    .unwrap();
+
+    // Scenario: Thread after a proposal
+    let (status, body) = call(router(state.clone()), get("/api/inbox/advice/20/thread")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    let msgs = json["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0]["text"], "使用者第一則");
+    assert_eq!(msgs[0]["role"], "user");
+    assert_eq!(msgs[0]["via"], "telegram");
+    assert_eq!(msgs[1]["text"], "大腦第二則");
+    assert_eq!(msgs[1]["role"], "brain");
+    assert_eq!(json["proposal"]["reply_draft"], "Draft B");
+    assert_eq!(json["answers"]["0"], "已確認週五");
+    assert_eq!(json["reply_draft"], "Draft A");
+
+    // Scenario: Adopt proposal syncs with GET /api/inbox reply_draft
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/20/proposal/adopt", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Thread proposal is now null, reply_draft is "Draft B"
+    let (status, body) = call(router(state.clone()), get("/api/inbox/advice/20/thread")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["proposal"], serde_json::Value::Null);
+    assert_eq!(json["reply_draft"], "Draft B");
+
+    // GET /api/inbox advice reply_draft sync
+    let dir = std::env::temp_dir().join(format!("telebrain-test-inbox-{}", uuid::Uuid::new_v4()));
+    let root = crate::inbox::inbox_root(&dir);
+    std::fs::create_dir_all(&root).unwrap();
+    let userdata = std::sync::Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    state.inbox_actions = Some(std::sync::Arc::new(
+        crate::inbox::actions::InboxActions::new(
+            root,
+            pool.clone(),
+            userdata,
+            crate::config::TodoDestination::Mytodo,
+            dir.to_string_lossy().into_owned(),
+            "claude-code".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+        ),
+    ));
+    let (status, body) = call(router(state.clone()), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let inbox_json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let advice_list = inbox_json["advice"].as_array().unwrap();
+    let a20 = advice_list.iter().find(|a| a["id"] == 20).unwrap();
+    assert_eq!(a20["reply_draft"], "Draft B");
+
+    // Scenario: 400 when no proposal to adopt or discard
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/20/proposal/adopt", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/proposal/discard",
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // Seed another proposal then discard
+    sqlx::query("UPDATE inbox_advice_batches SET proposal_json = ? WHERE id = 20")
+        .bind(
+            serde_json::json!({ "reply_draft": "Draft C", "created_at": "2026-11-14T20:30:00Z" })
+                .to_string(),
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/proposal/discard",
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = call(router(state.clone()), get("/api/inbox/advice/20/thread")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["proposal"], serde_json::Value::Null);
+}
+
+type SentCall = (i64, Option<i64>, i64, String);
+
+struct MockAdviceDiscussionHandle {
+    fail_send: bool,
+    sent_calls: std::sync::Mutex<Vec<SentCall>>,
+    queued: std::sync::Mutex<Vec<crate::chat::IncomingMessage>>,
+}
+
+impl MockAdviceDiscussionHandle {
+    fn new(fail_send: bool) -> Self {
+        Self {
+            fail_send,
+            sent_calls: std::sync::Mutex::new(Vec::new()),
+            queued: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl super::AdviceDiscussionHandle for MockAdviceDiscussionHandle {
+    async fn send_bot_message(
+        &self,
+        chat_id: i64,
+        thread_id: Option<i64>,
+        reply_to_id: i64,
+        text: &str,
+    ) -> Result<i64, anyhow::Error> {
+        if self.fail_send {
+            return Err(anyhow::anyhow!("network boom"));
+        }
+        self.sent_calls
+            .lock()
+            .unwrap()
+            .push((chat_id, thread_id, reply_to_id, text.to_string()));
+        Ok(555)
+    }
+
+    fn queue_incoming(&self, msg: crate::chat::IncomingMessage) -> Result<(), anyhow::Error> {
+        self.queued.lock().unwrap().push(msg);
+        Ok(())
+    }
+
+    async fn is_busy(&self, _chat_id: i64, _thread_id: Option<i64>) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn advice_panel_send_discussion_message_tests() {
+    let mut state = empty_state().await;
+    let pool = state.settings_pool.clone();
+
+    // 503 when handle is None
+    state.advice_discussion_handle = None;
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/messages",
+            serde_json::json!({ "text": "嗨" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+
+    let handle = std::sync::Arc::new(MockAdviceDiscussionHandle::new(false));
+    state.advice_discussion_handle = Some(handle.clone());
+
+    // 404 for unknown advice
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/999/messages",
+            serde_json::json!({ "text": "嗨" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    // Seed advice 20 (status: 'sent') and advice 21 (status: 'ready')
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches \
+         (id, source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot) \
+         VALUES (20, 100, -100, 42, 500, 'sent', '快照 20'), \
+                (21, 100, -100, 42, 500, 'ready', '快照 21')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 400 for non-sent advice
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/21/messages",
+            serde_json::json!({ "text": "嗨" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // 400 for empty or whitespace
+    for invalid in ["", "   ", "\n\t  "] {
+        let (status, body) = call(
+            router(state.clone()),
+            post_json(
+                "/api/inbox/advice/20/messages",
+                serde_json::json!({ "text": invalid }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+
+    // 400 for > 4000 characters
+    let long_text = "a".repeat(4001);
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/messages",
+            serde_json::json!({ "text": long_text }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // Scenario: latest message selection falls back to sent_message_id (500)
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/messages",
+            serde_json::json!({ "text": "第一則討論" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["message_id"], 555);
+
+    let sent = handle.sent_calls.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, -100);
+    assert_eq!(sent[0].1, Some(42));
+    assert_eq!(sent[0].2, 500); // reply_to is sent_message_id
+    assert_eq!(sent[0].3, "（控制台）第一則討論");
+
+    let queued = handle.queued.lock().unwrap().clone();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].text, "第一則討論");
+    assert_eq!(queued[0].sender_id, "admin");
+    assert_eq!(queued[0].reply_to_message_id.as_deref(), Some("555"));
+
+    // Scenario: next message replies to latest discussion message (555)
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/messages",
+            serde_json::json!({ "text": "舊版週五可以先給" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+    let sent2 = handle.sent_calls.lock().unwrap().clone();
+    assert_eq!(sent2.len(), 2);
+    assert_eq!(sent2[1].2, 555); // reply_to is previous discussion message
+    assert_eq!(sent2[1].3, "（控制台）舊版週五可以先給");
+
+    // Scenario: Send failure returns 502 and nothing recorded/queued
+    let fail_handle = std::sync::Arc::new(MockAdviceDiscussionHandle::new(true));
+    state.advice_discussion_handle = Some(fail_handle.clone());
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/messages",
+            serde_json::json!({ "text": "失敗測試" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert!(fail_handle.queued.lock().unwrap().is_empty());
+    let msgs = crate::inbox::advice_thread::list_discussion_messages(&pool, 20)
+        .await
+        .unwrap();
+    assert!(!msgs.iter().any(|m| m.text == "失敗測試"));
 }
 
 // ---- 首次設定的對話偵測（setup detect） ----

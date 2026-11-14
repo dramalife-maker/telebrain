@@ -261,6 +261,8 @@ CREATE TABLE IF NOT EXISTS inbox_advice_batches (
     sent_message_id    INTEGER,
     sent_at            TEXT,
     dismissed_at       TEXT,
+    proposal_json      TEXT,
+    answers_json       TEXT,
     created_at         TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at         TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -283,6 +285,25 @@ CREATE TABLE IF NOT EXISTS inbox_advice_inputs (
 
 CREATE INDEX IF NOT EXISTS idx_inbox_advice_inputs_batch
     ON inbox_advice_inputs (batch_id);
+
+-- 建議討論記錄；每一則屬於建議討論的使用者或大腦訊息。
+CREATE TABLE IF NOT EXISTS inbox_advice_messages (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    advice_id           INTEGER NOT NULL REFERENCES inbox_advice_batches(id) ON DELETE CASCADE,
+    role                TEXT    NOT NULL CHECK (role IN ('user', 'brain')),
+    text                TEXT    NOT NULL,
+    via                 TEXT    NOT NULL CHECK (via IN ('telegram', 'console')),
+    chat_id             INTEGER NOT NULL,
+    thread_id           INTEGER,
+    telegram_message_id INTEGER,
+    created_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_inbox_advice_messages_delivery
+    ON inbox_advice_messages (chat_id, thread_id, telegram_message_id);
+
+CREATE INDEX IF NOT EXISTS idx_inbox_advice_messages_thread
+    ON inbox_advice_messages (advice_id, id);
 
 -- Inbox 摘要候選與處理狀態。
 CREATE TABLE IF NOT EXISTS inbox_candidates (

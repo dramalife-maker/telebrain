@@ -81,6 +81,7 @@ async fn setup_state(dir: &std::path::Path) -> SettingsState {
         recent_dialogs_provider: default_recent_dialogs_provider(),
         receive_health_provider: default_receive_health_provider(),
         inbox_actions: None,
+        advice_discussion_handle: None,
     }
 }
 

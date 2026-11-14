@@ -6,6 +6,7 @@ pub mod actions;
 pub mod advice;
 mod advice_agent;
 pub mod advice_store;
+pub mod advice_thread;
 pub mod candidate_store;
 pub mod candidates;
 pub mod capture;

@@ -212,6 +212,49 @@ enum RunEnd {
     },
 }
 
+struct AppDiscussionHandle {
+    chat: Arc<TelegramAdapter>,
+    inbox_tx: tokio::sync::mpsc::UnboundedSender<IncomingMessage>,
+    brain: Arc<Brain>,
+}
+
+#[async_trait::async_trait]
+impl telebrain::settings::AdviceDiscussionHandle for AppDiscussionHandle {
+    async fn send_bot_message(
+        &self,
+        chat_id: i64,
+        thread_id: Option<i64>,
+        reply_to_id: i64,
+        text: &str,
+    ) -> Result<i64, anyhow::Error> {
+        let sent_id_str = self
+            .chat
+            .send(
+                &chat_id.to_string(),
+                text,
+                thread_id.map(|t| t.to_string()).as_deref(),
+                Some(&reply_to_id.to_string()),
+                MessageFormat::Plain,
+            )
+            .await?;
+        let id = sent_id_str.parse::<i64>()?;
+        Ok(id)
+    }
+
+    fn queue_incoming(&self, msg: IncomingMessage) -> Result<(), anyhow::Error> {
+        self.inbox_tx.send(msg).map_err(|e| anyhow::anyhow!("{e}"))
+    }
+
+    async fn is_busy(&self, chat_id: i64, thread_id: Option<i64>) -> bool {
+        self.brain
+            .is_busy(
+                &chat_id.to_string(),
+                thread_id.map(|t| t.to_string()).as_deref(),
+            )
+            .await
+    }
+}
+
 /// 給設定路由的 apply 回呼：把請求轉交 supervisor，等重建結果。
 fn apply_callback(
     apply_tx: tokio::sync::mpsc::Sender<ApplyRequest>,
@@ -280,6 +323,7 @@ async fn run_setup_mode(
         recent_dialogs_provider: telebrain::settings::default_recent_dialogs_provider(),
         receive_health_provider: telebrain::settings::default_receive_health_provider(),
         inbox_actions: None,
+        advice_discussion_handle: None,
     };
     let server = tokio::spawn(telebrain::mcp::server::serve_on(
         listener,
@@ -1359,6 +1403,11 @@ async fn supervise(
             telebrain::settings::RuntimeStatus::setup("啟動中")
                 .with_schedule_drafter(schedule_drafter),
         ));
+        let discussion_handle = Arc::new(AppDiscussionHandle {
+            chat: app.chat.clone(),
+            inbox_tx: app.chat.inbox_sender(),
+            brain: app.brain.clone(),
+        });
         let settings = telebrain::settings::router(telebrain::settings::SettingsState {
             db_path: Arc::new(db_path.clone()),
             settings_pool: app.store.pool().clone(),
@@ -1374,6 +1423,7 @@ async fn supervise(
             recent_dialogs_provider: app.receive_hub.provider(),
             receive_health_provider: app.receive_hub.health_provider(),
             inbox_actions: app.inbox_actions.clone(),
+            advice_discussion_handle: Some(discussion_handle),
         });
         let router = app.mcp_router.clone().merge(settings);
         let previous_pending_apply = AtomicBool::new(false);
@@ -1878,6 +1928,7 @@ mod tests {
             recent_dialogs_provider: telebrain::settings::default_recent_dialogs_provider(),
             receive_health_provider: telebrain::settings::default_receive_health_provider(),
             inbox_actions: None,
+            advice_discussion_handle: None,
         });
         let merged = mcp_router.merge(settings);
 

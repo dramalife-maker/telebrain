@@ -89,6 +89,8 @@ pub struct AdviceBatchRecord {
     pub sent_message_id: Option<i64>,
     pub sent_at: Option<String>,
     pub dismissed_at: Option<String>,
+    pub proposal_json: Option<String>,
+    pub answers_json: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -121,6 +123,16 @@ fn row_to_batch(row: sqlx::sqlite::SqliteRow) -> Option<AdviceBatchRecord> {
             .filter(|s| !s.is_empty()),
         dismissed_at: row
             .try_get::<Option<String>, _>("dismissed_at")
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty()),
+        proposal_json: row
+            .try_get::<Option<String>, _>("proposal_json")
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty()),
+        answers_json: row
+            .try_get::<Option<String>, _>("answers_json")
             .ok()
             .flatten()
             .filter(|s| !s.is_empty()),

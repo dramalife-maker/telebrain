@@ -44,7 +44,7 @@
 | 加入待辦（含處理中狀態）、略過、復原略過 | `POST /api/inbox/candidates/{id}/accept`、`/dismiss`、`/restore` | ✅ | 完成（`console-inbox`） |
 | 建議列表與詳情（摘要、事實、下一步、待釐清問題、草稿） | `GET /api/inbox`、`POST /api/inbox/advice/{id}/dismiss`、`/restore` | ✅ | 完成（`console-inbox`） |
 | 已過期（未處理滿 7 天） | `GET /api/inbox` 標記 `expired`，不計入 `pending_count` | ✅ | 完成（原生 details 收合） |
-| 建議討論面板（與 Telegram 同一串） | 建議以 `sent_message_id` 送出，討論靠在 Telegram 回覆 | 🔴 | 待 `inbox-advice-thread`。需要：①讀取該則建議之後的回覆串；②從控制台送訊息進同一串並觸發大腦；③大腦回傳「新草稿／已回答的問題」結構化結果。建議獨立成一個 Spectra 變更 |
+| 建議討論面板（與 Telegram 同一串） | 後端完成（`GET /api/inbox/advice/{id}/thread`、`POST .../messages`、`POST .../proposal/adopt`、`/discard`、MCP propose／adopt） | 🟡 | 後端完成（`inbox-advice-thread-api`）；面板待 `inbox-advice-thread-console` |
 
 ## 5. 排程
 
