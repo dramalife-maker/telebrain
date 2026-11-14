@@ -93,6 +93,7 @@ async function fixture(browser, options = {}) {
     if (url.pathname === '/api/schedules') body.schedules = options.schedules ? [schedule] : [];
     if (url.pathname === '/api/schedules/1') body.schedule = schedule;
     if (url.pathname === '/api/schedule-templates') body.templates = [];
+    if (url.pathname === '/api/inbox') body = options.inbox || { ok: true, enabled: true, pending_count: 0, candidates: [], advice: [] };
     if (url.pathname === '/api/models') body.models = options.models ? [{ id: 'fixture-model', label: '測試模型', source: 'fixture', enabled: true }] : [];
     if (url.pathname === '/settings/api/user-client/status') body = { ok: true, connected: !!options.userClientConnected, user_client_configured: !!options.userClientConfigured || !!options.userClientConnected, receive_active: !!options.userClientConnected };
     if (url.pathname === '/settings/api/inbox/recent-dialogs') body = { ok: true, connected: !!options.userClientConnected, dialogs: options.recentDialogs || [] };
@@ -2386,7 +2387,7 @@ async function check(name, body) {
 
     await check('top navigation labels the data tool as context', async () => {
       const { context, page } = await fixture(browser);
-      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '排程', '情境', '設定']);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '排程', '情境', '設定']);
       await context.close();
     });
 
@@ -2936,7 +2937,7 @@ async function check(name, body) {
 
     await check('settings remain usable at desktop, tablet and narrow widths', async () => {
       const { context, page, errors } = await fixture(browser);
-      assert.equal(await page.locator('nav.tools [data-tool]').count(), 5);
+      assert.equal(await page.locator('nav.tools [data-tool]').count(), 6);
       assert.equal(await page.locator('#save').isVisible(), false);
       assert.equal(await page.locator('#apply').isVisible(), false);
       for (const width of [1440, 1024, 390]) {
@@ -2950,7 +2951,7 @@ async function check(name, body) {
         await page.screenshot({ path: path.join(output, `settings-${width}.png`), fullPage: true });
       }
       await page.setViewportSize({ width: 1280, height: 800 });
-      assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'schedule', 'data', 'settings']);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']);
       assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs']);
       for (const section of ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs']) {
         await page.locator(`[data-section="${section}"]`).click();
@@ -4336,6 +4337,481 @@ async function check(name, body) {
 
       // Verify schedule 2 detail is NOT overwritten by the stale schedule 1 response
       assert.equal(await page.locator('#schedule-detail-title').innerText(), '排程 B');
+      await context.close();
+    });
+
+    await check('inbox navigation item and badge reflect pending count and disabled state', async () => {
+      // pending_count: 3
+      const f1 = await fixture(browser, {
+        inbox: { ok: true, enabled: true, pending_count: 3, candidates: [], advice: [] }
+      });
+      await f1.page.goto('http://telebrain.test/?view=overview');
+      await f1.page.waitForFunction(() => document.getElementById('inbox-badge')?.textContent === '3');
+      assert.equal(await f1.page.locator('#inbox-badge').isVisible(), true);
+      assert.equal(await f1.page.locator('#inbox-badge').innerText(), '3');
+      await f1.context.close();
+
+      // pending_count: 0
+      const f2 = await fixture(browser, {
+        inbox: { ok: true, enabled: true, pending_count: 0, candidates: [], advice: [] }
+      });
+      await f2.page.goto('http://telebrain.test/?view=overview');
+      await f2.page.waitForFunction(() => document.getElementById('inbox-badge')?.hidden === true);
+      assert.equal(await f2.page.locator('#inbox-badge').isVisible(), false);
+      await f2.context.close();
+
+      // enabled: false
+      const f3 = await fixture(browser, {
+        inbox: { ok: true, enabled: false, pending_count: 5, candidates: [], advice: [] }
+      });
+      await f3.page.goto('http://telebrain.test/?view=overview');
+      await f3.page.waitForFunction(() => document.getElementById('inbox-badge')?.hidden === true);
+      assert.equal(await f3.page.locator('#inbox-badge').isVisible(), false);
+      await f3.context.close();
+    });
+
+    await check('inbox routing resolves view and candidate or advice section in url', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          candidates: [{ id: 42, label: '候選42', expired: false }],
+          advice: [{ id: 10, summary: '建議10', expired: false }]
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=candidate-42');
+      await page.waitForFunction(() => document.querySelector('nav.tools [data-tool="inbox"]')?.getAttribute('aria-current') === 'page');
+      assert.equal(await page.locator('#view-inbox').isVisible(), true);
+      assert.equal(page.url().includes('view=inbox'), true);
+      assert.equal(page.url().includes('section=candidate-42'), true);
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-10');
+      await page.waitForFunction(() => document.querySelector('nav.tools [data-tool="inbox"]')?.getAttribute('aria-current') === 'page');
+      assert.equal(page.url().includes('view=inbox'), true);
+      assert.equal(page.url().includes('section=advice-10'), true);
+      await context.close();
+    });
+
+    await check('inbox list groups candidates, advice, and collapses expired items in native details', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          last_digest_at: '2026-11-13T13:00:00Z',
+          next_digest_at: '2026-11-14T13:00:00Z',
+          pending_count: 2,
+          candidates: [
+            { id: 1, label: '週六前把投影機還給社團', chat_title: '大學室友', message_date: '2026-11-13 10:42:00', text: '投影機用完了嗎', expired: false },
+            { id: 2, label: '過期候選', chat_title: '舊室友', message_date: '2026-11-01 10:42:00', text: '舊訊息', expired: true }
+          ],
+          advice: [
+            { id: 20, chat_title: '外包窗口 小周', summary: '給小工具上線一個明確時程', questions: ['何時上線？'], next_step: '整理時程', reply_draft: '草稿', expired: false }
+          ]
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox');
+      await page.waitForFunction(() => document.querySelectorAll('#inbox-list-items button.inbox-item').length >= 2);
+
+      // Groups and counts
+      assert.equal(await page.locator('#inbox-group-candidates-title').innerText(), '待確認 1');
+      assert.equal(await page.locator('#inbox-group-advice-title').innerText(), '建議 1');
+
+      // Native details for expired
+      const details = page.locator('#inbox-expired-details');
+      assert.equal(await details.count(), 1);
+      assert.equal(await details.evaluate(e => e.open), false);
+      assert.equal(await details.locator('summary').innerText(), '已過期 1 · 不計入待處理');
+
+      // Expand expired group
+      await details.locator('summary').click();
+      assert.equal(await details.evaluate(e => e.open), true);
+      assert.equal(await details.locator('button.inbox-item').count(), 1);
+      assert.match(await details.locator('button.inbox-item').innerText(), /過期候選/);
+
+      await context.close();
+    });
+
+    await check('inbox shows nothing left when all items are handled', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          last_digest_at: null,
+          next_digest_at: '2026-11-14T13:00:00Z',
+          pending_count: 0,
+          candidates: [],
+          advice: []
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox');
+      await page.waitForFunction(() => document.getElementById('inbox-detail')?.innerText.includes('都處理完了'));
+      assert.match(await page.locator('#inbox-detail').innerText(), /都處理完了/);
+      await context.close();
+    });
+
+    await check('inbox shows disabled state with link to settings when enabled is false', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: false
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox');
+      await page.waitForFunction(() => document.getElementById('inbox-detail')?.innerText.includes('收件匣尚未啟用'));
+      const link = page.locator('#inbox-detail a[href*="settings"]');
+      assert.equal(await link.count(), 1);
+      await context.close();
+    });
+
+    await check('unknown section in url selects first listed item', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 2,
+          candidates: [
+            { id: 1, label: '第一筆候選', chat_title: '大學室友', text: '內容', expired: false },
+            { id: 2, label: '第二筆候選', chat_title: '同事', text: '內容2', expired: false }
+          ],
+          advice: []
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=candidate-9999');
+      await page.waitForFunction(() => document.querySelector('#inbox-list-items button.inbox-item')?.getAttribute('aria-current') === 'true');
+      const firstRow = page.locator('#inbox-list-items button.inbox-item').first();
+      assert.equal(await firstRow.getAttribute('aria-current'), 'true');
+      assert.equal(await firstRow.getAttribute('data-section'), 'candidate-1');
+      await context.close();
+    });
+
+    await check('candidate detail accepts candidate and switches to next item', async () => {
+      const inboxData = {
+        ok: true,
+        enabled: true,
+        pending_count: 2,
+        candidates: [
+          { id: 1, label: '週六前把投影機還給社團', chat_title: '大學室友', message_date: '2026-11-13 10:42:00', text: '投影機用完了嗎', expired: false }
+        ],
+        advice: [
+          { id: 20, chat_title: '外包窗口 小周', summary: '給小工具上線一個明確時程', questions: ['何時上線？'], next_step: '整理時程', reply_draft: '草稿', expired: false }
+        ]
+      };
+      let accepted = false;
+      const { context, page } = await fixture(browser, {
+        inbox: inboxData,
+        write: async (route) => {
+          const u = new URL(route.request().url());
+          if (u.pathname === '/api/inbox/candidates/1/accept') {
+            accepted = true;
+            return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true,"ref":"notion-123"}' });
+          }
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=candidate-1');
+      await page.waitForFunction(() => document.getElementById('inbox-cand-accept'));
+      assert.equal(await page.locator('#inbox-cand-title').innerText(), '週六前把投影機還給社團');
+      await page.locator('#inbox-cand-accept').click();
+      await page.waitForFunction(() => document.querySelector('#inbox-list-items button.inbox-item[aria-current="true"]')?.dataset.section === 'advice-20');
+      assert.equal(accepted, true);
+      assert.equal(await page.locator('#inbox-list-items button[data-section="candidate-1"]').count(), 0);
+      await context.close();
+    });
+
+    await check('candidate accept shows in-flight spinner while browsing other items', async () => {
+      const inboxData = {
+        ok: true,
+        enabled: true,
+        pending_count: 2,
+        candidates: [
+          { id: 1, label: '候選一', chat_title: '室友', text: '內容一', expired: false }
+        ],
+        advice: [
+          { id: 20, chat_title: '窗口', summary: '建議二十', questions: ['問題'], next_step: '步驟', reply_draft: '草稿', expired: false }
+        ]
+      };
+      let resolveAccept;
+      const acceptPromise = new Promise(r => { resolveAccept = r; });
+      const { context, page } = await fixture(browser, {
+        inbox: inboxData,
+        write: async (route) => {
+          const u = new URL(route.request().url());
+          if (u.pathname === '/api/inbox/candidates/1/accept') {
+            await acceptPromise;
+            return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+          }
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=candidate-1');
+      await page.waitForFunction(() => document.getElementById('inbox-cand-accept'));
+      await page.locator('#inbox-cand-accept').click();
+
+      // Candidate 1 row shows spinner
+      await page.waitForFunction(() => document.querySelector('#inbox-list-items button[data-section="candidate-1"] .spin'));
+      assert.equal(await page.locator('#inbox-cand-accept').isDisabled(), true);
+      assert.match(await page.locator('#inbox-detail').innerText(), /正在交給大腦整理成待辦/);
+
+      // Browse to advice 20
+      await page.locator('#inbox-list-items button[data-section="advice-20"]').click();
+      await page.waitForFunction(() => document.querySelector('#inbox-list-items button[data-section="advice-20"]')?.getAttribute('aria-current') === 'true');
+
+      // Candidate 1 still shows spinner
+      assert.equal(await page.locator('#inbox-list-items button[data-section="candidate-1"] .spin').count(), 1);
+
+      // Finish accept
+      resolveAccept();
+      await page.waitForFunction(() => document.querySelectorAll('#inbox-list-items button[data-section="candidate-1"]').length === 0);
+      await context.close();
+    });
+
+    await check('candidate accept handles 502 sink failure and 504 timeout note', async () => {
+      let failStatus = 502;
+      let failBody = { ok: false, error: 'notion 無回應' };
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [{ id: 1, label: '候選一', chat_title: '室友', text: '內容一', expired: false }],
+          advice: []
+        },
+        write: async (route) => {
+          return route.fulfill({ status: failStatus, contentType: 'application/json', body: JSON.stringify(failBody) });
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=candidate-1');
+      await page.waitForFunction(() => document.getElementById('inbox-cand-accept'));
+
+      // 502 Sink failure
+      await page.locator('#inbox-cand-accept').click();
+      await page.waitForFunction(() => !document.getElementById('inbox-cand-accept')?.disabled);
+      assert.match(await page.locator('#inbox-action-error').innerText(), /notion 無回應/);
+
+      // 504 Timeout
+      failStatus = 504;
+      failBody = { ok: false, error: '大腦處理逾時' };
+      await page.locator('#inbox-cand-accept').click();
+      await page.waitForFunction(() => !document.getElementById('inbox-cand-accept')?.disabled);
+      assert.match(await page.locator('#inbox-action-error').innerText(), /可稍後重新整理確認結果/);
+
+      await context.close();
+    });
+
+    await check('candidate accept handles 400 already processed with reload', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [{ id: 1, label: '候選一', chat_title: '室友', text: '內容一', expired: false }],
+          advice: []
+        },
+        write: async (route) => {
+          return route.fulfill({ status: 400, contentType: 'application/json', body: '{"ok":false,"error":"這則已處理過"}' });
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=candidate-1');
+      await page.waitForFunction(() => document.getElementById('inbox-cand-accept'));
+      await page.locator('#inbox-cand-accept').click();
+
+      await page.waitForFunction(() => document.body.innerText.includes('這則已在 Telegram 處理過'));
+      assert(true);
+      await context.close();
+    });
+
+    await check('advice detail counts placeholders and highlights with text nodes', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [
+            {
+              id: 20,
+              chat_title: '外包窗口 小周',
+              summary: '給小工具上線一個明確時程',
+              facts: '行事曆下週有評審',
+              next_step: '整理出上線日期',
+              questions: ['哪一天可用？', '維運誰負責？'],
+              reply_draft: '小工具預計在 [請填入日期] 上線；舊版我可以在 [請填入日期] 前先給你，含 <b>HTML</b>。',
+              expired: false
+            }
+          ]
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForFunction(() => document.getElementById('inbox-advice-draft'));
+
+      // Placeholder count in heading
+      const heading = page.locator('#inbox-draft-heading');
+      assert.match(await heading.innerText(), /有 2 處要你自己填/);
+
+      // Marks and highlight
+      const marks = page.locator('#inbox-advice-draft mark.draft-placeholder');
+      assert.equal(await marks.count(), 2);
+      assert.equal(await marks.first().innerText(), '[請填入日期]');
+
+      // Pure text node verification: <b> tag must NOT be rendered as an HTML element
+      assert.equal(await page.locator('#inbox-advice-draft b').count(), 0);
+      assert.match(await page.locator('#inbox-advice-draft').innerText(), /<b>HTML<\/b>/);
+
+      // Facts section displayed
+      assert.equal(await page.locator('#inbox-advice-facts').count(), 1);
+      assert.match(await page.locator('#inbox-advice-facts').innerText(), /行事曆下週有評審/);
+
+      // Questions displayed
+      assert.equal(await page.locator('#inbox-advice-questions li').count(), 2);
+
+      await context.close();
+    });
+
+    await check('advice detail copy draft writes to clipboard and handles denial', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [
+            {
+              id: 20,
+              chat_title: '窗口',
+              summary: '建議',
+              next_step: '下一步',
+              questions: [],
+              reply_draft: '草稿內容全文',
+              expired: false
+            }
+          ]
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForFunction(() => document.getElementById('inbox-advice-copy'));
+
+      // 1. Success copy
+      await page.evaluate(() => {
+        window.__copied = '';
+        const cb = { writeText: async (text) => { window.__copied = text; } };
+        try { Object.defineProperty(navigator, 'clipboard', { value: cb, configurable: true }); }
+        catch (_) { navigator.clipboard.writeText = cb.writeText; }
+      });
+      await page.locator('#inbox-advice-copy').click();
+      await page.waitForFunction(() => document.getElementById('inbox-copy-status')?.textContent === '已複製');
+      assert.equal(await page.evaluate(() => window.__copied), '草稿內容全文');
+      assert.equal(await page.locator('#inbox-advice-copy').isEnabled(), true);
+
+      // 2. Denied copy
+      await page.evaluate(() => {
+        const cb = { writeText: async () => { throw new Error('Permission denied'); } };
+        try { Object.defineProperty(navigator, 'clipboard', { value: cb, configurable: true }); }
+        catch (_) { navigator.clipboard.writeText = cb.writeText; }
+      });
+      await page.locator('#inbox-advice-copy').click();
+      await page.waitForFunction(() => document.getElementById('inbox-copy-status')?.textContent === '複製失敗');
+      assert.equal(await page.locator('#inbox-advice-copy').isEnabled(), true);
+
+      await context.close();
+    });
+
+    await check('inbox candidate dismiss and undo restore puts candidate back', async () => {
+      const inboxData = {
+        ok: true,
+        enabled: true,
+        pending_count: 2,
+        candidates: [
+          { id: 1, label: '週六前把投影機還給社團', chat_title: '室友', text: '內文', expired: false }
+        ],
+        advice: [
+          { id: 20, chat_title: '窗口', summary: '給小工具上線一個明確時程', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }
+        ]
+      };
+      const callsMade = [];
+      const { context, page } = await fixture(browser, {
+        inbox: inboxData,
+        write: async (route, calls) => {
+          const u = new URL(route.request().url());
+          callsMade.push(u.pathname);
+          return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=candidate-1');
+      await page.waitForFunction(() => document.getElementById('inbox-cand-dismiss'));
+
+      // Dismiss candidate 1
+      await page.locator('#inbox-cand-dismiss').click();
+      await page.waitForFunction(() => document.getElementById('todo-toast-text')?.textContent.includes('已略過「週六前把投影機還給社團」'));
+      assert(callsMade.includes('/api/inbox/candidates/1/dismiss'));
+      assert.equal(await page.locator('#inbox-list-items button[data-section="candidate-1"]').count(), 0);
+      assert.equal(await page.locator('#todo-toast-text').innerText(), '已略過「週六前把投影機還給社團」');
+
+      // Undo dismiss
+      await page.locator('#todo-toast-undo').click();
+      await page.waitForFunction(() => document.querySelector('#inbox-list-items button[data-section="candidate-1"]'));
+      assert(callsMade.includes('/api/inbox/candidates/1/restore'));
+      assert.equal(await page.locator('#inbox-list-items button[data-section="candidate-1"]').getAttribute('aria-current'), 'true');
+      await context.close();
+    });
+
+    await check('focus inside undo notice pauses the countdown', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [{ id: 1, label: '測試候選', chat_title: '室友', text: '內文', expired: false }],
+          advice: []
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=candidate-1');
+      await page.waitForFunction(() => document.getElementById('inbox-cand-dismiss'));
+      await page.locator('#inbox-cand-dismiss').click();
+      await page.waitForFunction(() => !document.getElementById('todo-toast')?.hidden);
+
+      // Focus undo button and hold for 8 seconds
+      await page.locator('#todo-toast-undo').focus();
+      await page.waitForTimeout(7500);
+      assert.equal(await page.locator('#todo-toast').isVisible(), true, 'toast remains visible past 6s while focused');
+
+      // Blur and wait for timeout
+      await page.locator('#todo-toast-undo').blur();
+      await page.waitForTimeout(6500);
+      assert.equal(await page.locator('#todo-toast').isVisible(), false, 'toast hides after focus leaves');
+
+      await context.close();
+    });
+
+    await check('advice dismiss and undo restore puts advice back', async () => {
+      const callsMade = [];
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{ id: 20, chat_title: '窗口', summary: '給小工具上線一個明確時程', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        write: async (route) => {
+          callsMade.push(new URL(route.request().url()).pathname);
+          return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForFunction(() => document.getElementById('inbox-advice-dismiss'));
+
+      // Dismiss advice 20
+      await page.locator('#inbox-advice-dismiss').click();
+      await page.waitForFunction(() => document.getElementById('todo-toast-text')?.textContent.includes('已略過「給小工具上線一個明確時程」'));
+      assert(callsMade.includes('/api/inbox/advice/20/dismiss'));
+      assert.equal(await page.locator('#inbox-list-items button[data-section="advice-20"]').count(), 0);
+      assert.equal(await page.locator('#todo-toast-text').innerText(), '已略過「給小工具上線一個明確時程」');
+
+      // Undo dismiss
+      await page.locator('#todo-toast-undo').click();
+      await page.waitForFunction(() => document.querySelector('#inbox-list-items button[data-section="advice-20"]'));
+      assert(callsMade.includes('/api/inbox/advice/20/restore'));
+      assert.equal(await page.locator('#inbox-list-items button[data-section="advice-20"]').getAttribute('aria-current'), 'true');
       await context.close();
     });
   } finally {

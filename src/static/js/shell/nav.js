@@ -63,6 +63,12 @@ function showTool(name, section) {
     }
     refreshSchedules().catch(() => toolLoadFailure('schedule'));
   }
+  else if (name === 'inbox') {
+    selectedInboxSection = resolved.section || null;
+    if (typeof refreshInbox === 'function') {
+      refreshInbox().catch(() => toolLoadFailure('inbox'));
+    }
+  }
   else if (name === 'data') showDataSection(resolved.section);
   else if (name === 'settings') showSection(simpleMode ? 'chat' : resolved.section);
   writeView();

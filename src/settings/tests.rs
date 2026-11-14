@@ -497,12 +497,14 @@ fn page_html_導覽標籤為情境() {
 #[test]
 fn page_html_含五分類且不含禁用文案() {
     let index = asset("index.html");
-    let tools: Vec<_> = ["overview", "calendar", "schedule", "data", "settings"]
-        .iter()
-        .map(|name| index.find(&format!("data-tool=\"{name}\"")).unwrap())
-        .collect();
+    let tools: Vec<_> = [
+        "overview", "calendar", "inbox", "schedule", "data", "settings",
+    ]
+    .iter()
+    .map(|name| index.find(&format!("data-tool=\"{name}\"")).unwrap())
+    .collect();
     assert!(tools.windows(2).all(|pair| pair[0] < pair[1]));
-    assert_eq!(index.matches("data-tool=\"").count(), 5);
+    assert_eq!(index.matches("data-tool=\"").count(), 6);
     let shell_url = asset("js/shell/url.js");
     assert!(shell_url.contains("/?view=calendar") || shell_url.contains("'calendar'"));
     let planning_todos = asset("js/planning/todos.js");

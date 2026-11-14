@@ -22,8 +22,34 @@ async function refreshBrain() {
   }
 }
 
+function updateInboxBadge(pendingCount) {
+  const badge = el('inbox-badge');
+  if (!badge) return;
+  const count = Number(pendingCount);
+  if (count > 0) {
+    badge.textContent = String(count);
+    badge.hidden = false;
+  } else {
+    badge.textContent = '';
+    badge.hidden = true;
+  }
+}
+
+async function refreshInboxBadge() {
+  try {
+    const res = await fetch('/api/inbox');
+    if (!res.ok) return;
+    const body = await res.json();
+    if (!body || !body.ok || body.enabled === false) {
+      updateInboxBadge(0);
+      return;
+    }
+    updateInboxBadge(body.pending_count || 0);
+  } catch (_) {}
+}
+
 async function refreshShell() {
-  await Promise.allSettled([refreshStatus(), refreshBrain()]);
+  await Promise.allSettled([refreshStatus(), refreshBrain(), refreshInboxBadge()]);
 }
 
 async function refreshStatus() {

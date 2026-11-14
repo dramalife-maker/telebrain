@@ -15,6 +15,7 @@
     <nav class="tools" aria-label="工具">
     <button type="button" data-tool="overview">總覽</button>
     <button type="button" data-tool="calendar">行事曆</button>
+    <button type="button" data-tool="inbox">收件匣<span id="inbox-badge" class="inbox-badge" hidden></span></button>
     <button type="button" data-tool="schedule">排程</button>
     <button type="button" data-tool="data">情境</button>
     <button type="button" data-tool="settings">設定</button>
@@ -122,6 +123,17 @@
           </details>
         </div>
       </div>
+    </section>
+    <section id="view-inbox" class="list-detail inbox-view" data-tool-panel="inbox" hidden>
+      <p id="inbox-notice" class="settings-notice" hidden></p>
+      <nav id="inbox-nav" class="list-detail-list inbox-list-nav" aria-label="收件匣清單">
+        <div class="inbox-list-head">
+          <h1 class="inbox-list-title">收件匣</h1>
+          <span id="inbox-digest-line" class="inbox-digest-line"></span>
+        </div>
+        <div id="inbox-list-items" class="inbox-list-items"></div>
+      </nav>
+      <div id="inbox-detail" class="list-detail-detail inbox-detail" role="region" aria-label="收件匣詳情"></div>
     </section>
     <section id="view-data" class="list-detail" data-tool-panel="data" hidden>
       <nav id="context-nav" class="list-detail-list" aria-label="情境">
@@ -621,6 +633,8 @@
 <script src="/static/js/schedule/rule-editor.js"></script>
 <script src="/static/js/schedule/detail.js"></script>
 <script src="/static/js/schedule/create.js"></script>
+<script src="/static/js/inbox/list.js"></script>
+<script src="/static/js/inbox/detail.js"></script>
 <script src="/static/js/data/nav.js"></script>
 <script src="/static/js/data/memory.js"></script>
 <script src="/static/js/data/projects.js"></script>

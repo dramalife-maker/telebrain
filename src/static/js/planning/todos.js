@@ -211,6 +211,18 @@ async function submitQuickAdd() {
 let toastTimer = null;
 let toastUndoAction = null;
 let toastSequence = 0;
+let toastHasFocus = false;
+
+function startToastTimer(seq) {
+  if (toastTimer) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+  }
+  if (toastHasFocus) return;
+  toastTimer = setTimeout(() => {
+    hideTodoToast(seq);
+  }, 6000);
+}
 
 function showTodoToast(text, onUndo) {
   const toast = el('todo-toast');
@@ -233,9 +245,7 @@ function showTodoToast(text, onUndo) {
   }
   toast.hidden = false;
 
-  toastTimer = setTimeout(() => {
-    hideTodoToast(sequence);
-  }, 6000);
+  startToastTimer(sequence);
 }
 
 function hideTodoToast(sequence = toastSequence) {
@@ -247,6 +257,22 @@ function hideTodoToast(sequence = toastSequence) {
     toastTimer = null;
   }
   toastUndoAction = null;
+}
+
+const toastRoot = el('todo-toast');
+if (toastRoot) {
+  toastRoot.addEventListener('focusin', () => {
+    toastHasFocus = true;
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
+    }
+  });
+  toastRoot.addEventListener('focusout', (e) => {
+    if (toastRoot.contains(e.relatedTarget)) return;
+    toastHasFocus = false;
+    startToastTimer(toastSequence);
+  });
 }
 
 if (el('todo-toast-undo')) {
@@ -271,7 +297,7 @@ if (el('todo-toast-undo')) {
         if (toast) toast.classList.add('is-error');
         if (toastText) toastText.textContent = err.message || '復原失敗';
         if (undoBtn) undoBtn.hidden = true;
-        toastTimer = setTimeout(() => hideTodoToast(sequence), 6000);
+        startToastTimer(sequence);
       }
     }
   });

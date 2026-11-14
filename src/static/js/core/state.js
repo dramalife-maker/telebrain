@@ -4,6 +4,7 @@ let chatPlatform = 'telegram';
 let simpleMode = false;
 let activeTool = 'overview';
 let dataSection = 'memories';
+let selectedInboxSection = null;
 let logsTimer = null;
 const POLL_MS = 3000;
 let savedBaseline = null;

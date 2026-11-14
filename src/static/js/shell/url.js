@@ -13,8 +13,12 @@ function resolveView(name, section) {
     session: ['data', 'sessions'], template: ['schedule', null],
   };
   if (Object.hasOwn(legacy, name)) [name, section] = legacy[name];
-  if (!['overview', 'calendar', 'schedule', 'data', 'settings'].includes(name)) {
+  if (!['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings'].includes(name)) {
     name = location.pathname.endsWith('/settings') ? 'settings' : 'overview';
+  }
+  if (name === 'inbox') {
+    const sec = (section && /^(candidate-\d+|advice-\d+)$/.test(String(section))) ? String(section) : null;
+    return { tool: name, section: sec };
   }
   if (name === 'data') return { tool: name, section: resolveDataSection(section) };
   if (name === 'schedule') {
@@ -34,7 +38,10 @@ function currentView() {
 function writeView() {
   const url = new URL(location.href);
   url.searchParams.set('view', activeTool);
-  const section = activeTool === 'data' ? dataSection : activeTool === 'settings' ? settingsSection : (activeTool === 'schedule' && selectedScheduleId != null ? String(selectedScheduleId) : null);
+  const section = activeTool === 'data' ? dataSection
+    : activeTool === 'settings' ? settingsSection
+    : (activeTool === 'schedule' && selectedScheduleId != null ? String(selectedScheduleId)
+    : (activeTool === 'inbox' && selectedInboxSection ? selectedInboxSection : null));
   if (section) url.searchParams.set('section', section);
   else url.searchParams.delete('section');
   history.replaceState(null, '', url.pathname + url.search + url.hash);
