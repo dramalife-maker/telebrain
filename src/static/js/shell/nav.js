@@ -49,6 +49,7 @@ function showTool(name, section) {
   }
   const isPlanning = name === 'overview' || name === 'calendar';
   if (el('quick-add-container')) el('quick-add-container').hidden = !isPlanning;
+  if (el('schedule-create-container')) el('schedule-create-container').hidden = name !== 'schedule';
   stopPolls();
   if (name === 'overview') {
     planningSelectedDate = null;

@@ -8,6 +8,7 @@ use serde::Serialize;
 use sqlx::sqlite::SqlitePool;
 
 use crate::db::store::Store;
+use crate::schedule_draft::ScheduleDrafter;
 use crate::telegram_user::{GrammersLoginBackend, LoginBackend};
 
 /// 「套用並重啟」的動作。回傳 Err 的訊息會原樣顯示在設定頁上；
@@ -59,10 +60,22 @@ pub enum RuntimeMode {
 }
 
 /// `GET /api/status` 的快照；`reason` 僅設定模式有值。
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct RuntimeStatus {
     pub mode: RuntimeMode,
     pub reason: Option<String>,
+    pub schedule_drafter: Option<Arc<dyn ScheduleDrafter>>,
+    pub schedule_draft_running: Arc<AtomicBool>,
+    pub schedule_draft_timeout: std::time::Duration,
+}
+
+impl std::fmt::Debug for RuntimeStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RuntimeStatus")
+            .field("mode", &self.mode)
+            .field("reason", &self.reason)
+            .finish()
+    }
 }
 
 impl RuntimeStatus {
@@ -70,6 +83,9 @@ impl RuntimeStatus {
         Self {
             mode: RuntimeMode::Setup,
             reason: Some(reason.into()),
+            schedule_drafter: None,
+            schedule_draft_running: Arc::new(AtomicBool::new(false)),
+            schedule_draft_timeout: std::time::Duration::from_secs(120),
         }
     }
 
@@ -77,7 +93,20 @@ impl RuntimeStatus {
         Self {
             mode: RuntimeMode::Running,
             reason: None,
+            schedule_drafter: None,
+            schedule_draft_running: Arc::new(AtomicBool::new(false)),
+            schedule_draft_timeout: std::time::Duration::from_secs(120),
         }
+    }
+
+    pub fn with_schedule_drafter(mut self, drafter: Arc<dyn ScheduleDrafter>) -> Self {
+        self.schedule_drafter = Some(drafter);
+        self
+    }
+
+    pub fn mark_running(&mut self) {
+        self.mode = RuntimeMode::Running;
+        self.reason = None;
     }
 }
 

@@ -1450,8 +1450,14 @@ async fn supervise(
                 continue;
             }
         };
+        let schedule_drafter = Arc::new(telebrain::schedule_draft::AcpScheduleDrafter::new(
+            app.store.pool().clone(),
+            app.config.brain.agent.clone(),
+            app.config.brain.model.clone(),
+        ));
         let runtime = Arc::new(std::sync::Mutex::new(
-            telebrain::settings::RuntimeStatus::setup("啟動中"),
+            telebrain::settings::RuntimeStatus::setup("啟動中")
+                .with_schedule_drafter(schedule_drafter),
         ));
         let settings = telebrain::settings::router(telebrain::settings::SettingsState {
             db_path: Arc::new(db_path.clone()),
@@ -1473,7 +1479,7 @@ async fn supervise(
         let on_ready = |url: &str| {
             let previous = take_pending_apply(&settings_pending_apply);
             previous_pending_apply.store(previous, Ordering::SeqCst);
-            *runtime.lock().unwrap() = telebrain::settings::RuntimeStatus::running();
+            runtime.lock().unwrap().mark_running();
             on_settings_ready(url);
         };
         match app

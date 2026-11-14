@@ -106,6 +106,7 @@ function renderScheduleItems() {
   if (!container || !empty) return;
   const filtered = getFilteredSchedules();
   container.innerHTML = '';
+  container.append(empty);
   if (filtered.length === 0) {
     empty.hidden = false;
     empty.textContent = `沒有「${activeScheduleFilter}」的排程。`;

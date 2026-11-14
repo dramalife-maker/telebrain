@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use axum::extract::{Path as PathParam, Query, Request, State};
@@ -72,7 +73,9 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
             put(update_project).delete(delete_project),
         )
         .route("/api/sessions", get(list_sessions))
-        .route("/api/schedules", get(list_schedules))
+        .route("/api/schedules", get(list_schedules).post(create_schedule_handler))
+        .route("/api/schedules/preview", post(preview_schedule))
+        .route("/api/schedules/draft", post(draft_schedule))
         .route(
             "/api/schedules/{id}",
             get(get_schedule).put(update_schedule).delete(delete_schedule),
@@ -1932,6 +1935,395 @@ async fn get_schedule(
                 .into_response()
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct ScheduleRuleBody {
+    cron: String,
+    is_recurring: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateScheduleBody {
+    title: String,
+    kind: String,
+    prompt: String,
+    cron: String,
+    is_recurring: bool,
+    sphere: String,
+    chat_id: String,
+    #[serde(default)]
+    message_thread_id: Option<String>,
+    #[serde(default)]
+    agent_type: Option<String>,
+    #[serde(default)]
+    agent_model: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DraftScheduleBody {
+    sentence: String,
+}
+
+async fn preview_schedule(
+    State(state): State<SettingsState>,
+    body: Result<Json<ScheduleRuleBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":"請提供 cron 與 is_recurring"})),
+            )
+                .into_response();
+        }
+    };
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    match crate::schedules::next_after(body.is_recurring, &body.cron, &timezone, chrono::Utc::now()) {
+        Ok(Some(next_run)) => Json(json!({"ok":true,"next_run":next_run})).into_response(),
+        Ok(None) => (StatusCode::BAD_REQUEST, Json(json!({"ok":false,"error":format!("{:?} 已經過去了，排這個時間永遠不會觸發。", body.cron)}))).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok":false,"error":error.to_string()}))).into_response(),
+    }
+}
+
+async fn create_schedule_handler(
+    State(state): State<SettingsState>,
+    body: Result<Json<CreateScheduleBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":"排程資料格式錯誤"})),
+            )
+                .into_response();
+        }
+    };
+    let config = match crate::db::settings::load(&state.settings_pool).await {
+        Ok(LoadOutcome::Loaded(config)) => config,
+        Ok(LoadOutcome::Empty) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":"尚未完成設定"})),
+            )
+                .into_response();
+        }
+        Ok(LoadOutcome::Invalid(error)) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":format!("設定無效：{error}")})),
+            )
+                .into_response();
+        }
+        Err(error) => {
+            tracing::error!(%error, "讀取設定失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"ok":false,"error":"讀取設定失敗"})),
+            )
+                .into_response();
+        }
+    };
+    if !config
+        .chat
+        .allowed
+        .keys()
+        .any(|id| id.to_string() == body.chat_id)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok":false,"error":"chat_id 不在允許清單內"})),
+        )
+            .into_response();
+    }
+    let agents: Vec<String> = config
+        .enabled_agents()
+        .keys()
+        .map(|name| name.to_string())
+        .collect();
+    let data = crate::schedule_create::NewSchedule {
+        title: &body.title,
+        kind: &body.kind,
+        prompt: &body.prompt,
+        cron: &body.cron,
+        is_recurring: body.is_recurring,
+        sphere: &body.sphere,
+        chat_id: &body.chat_id,
+        message_thread_id: body.message_thread_id.as_deref(),
+        project: body.project.as_deref(),
+        agent_type: body.agent_type.as_deref(),
+        agent_model: body.agent_model.as_deref(),
+    };
+    let userdata = UserDataStore::new(store.pool().clone());
+    let validated = match crate::schedule_create::validate_new_schedule(
+        data,
+        &userdata,
+        &agents,
+        &config.scheduler.timezone,
+        chrono::Utc::now(),
+    )
+    .await
+    {
+        Ok(schedule) => schedule,
+        Err(error) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":error})),
+            )
+                .into_response();
+        }
+    };
+    let id = match crate::schedule_create::create_schedule(&userdata, &validated).await {
+        Ok(id) => id,
+        Err(error) => {
+            tracing::error!(%error, "建立排程失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"ok":false,"error":error})),
+            )
+                .into_response();
+        }
+    };
+    match store.get_schedule(id).await {
+        Ok(Some(row)) => (StatusCode::CREATED, Json(json!({"ok":true,"schedule":{
+            "id":row.id,"title":row.title,"kind":row.kind,"prompt":row.prompt,"cron":row.cron,
+            "is_recurring":row.is_recurring,"next_run":row.next_run,"status":row.status,
+            "chat_id":row.chat_id,"message_thread_id":row.message_thread_id,"sphere":row.sphere,
+            "project_id":row.project_id,"agent_type":row.agent_type,"agent_model":row.agent_model,
+            "paused_at":row.paused_at,"last_run_at":row.last_run_at,"last_result":row.last_result,"last_error":row.last_error
+        }}))).into_response(),
+        Ok(None) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok":false,"error":"建立後無法讀取排程"}))).into_response(),
+        Err(error) => { tracing::error!(%error, "讀取新排程失敗"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok":false,"error":"讀取新排程失敗"}))).into_response() }
+    }
+}
+
+struct DraftRequestGuard(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for DraftRequestGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn schedule_draft_runtime(
+    state: &SettingsState,
+) -> (
+    Option<Arc<dyn crate::schedule_draft::ScheduleDrafter>>,
+    Arc<std::sync::atomic::AtomicBool>,
+    std::time::Duration,
+) {
+    let runtime = state.runtime.lock().unwrap();
+    (
+        runtime.schedule_drafter.clone(),
+        runtime.schedule_draft_running.clone(),
+        runtime.schedule_draft_timeout,
+    )
+}
+
+async fn draft_schedule(
+    State(state): State<SettingsState>,
+    body: Result<Json<DraftScheduleBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":"請提供 sentence"})),
+            )
+                .into_response();
+        }
+    };
+    let sentence = body.sentence.trim();
+    if sentence.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok":false,"error":"sentence 不能是空的"})),
+        )
+            .into_response();
+    }
+    let (drafter, schedule_draft_running, schedule_draft_timeout) = schedule_draft_runtime(&state);
+    let Some(drafter) = drafter else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"ok":false,"error":"大腦整理尚未就緒"})),
+        )
+            .into_response();
+    };
+    if schedule_draft_running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"ok":false,"error":"已有一個排程正在整理"})),
+        )
+            .into_response();
+    }
+    let _draft_guard = DraftRequestGuard(schedule_draft_running);
+    let config = match crate::db::settings::load(&state.settings_pool).await {
+        Ok(LoadOutcome::Loaded(config)) => config,
+        Ok(LoadOutcome::Empty) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"ok":false,"error":"大腦整理尚未就緒"})),
+            )
+                .into_response();
+        }
+        Ok(LoadOutcome::Invalid(error)) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"ok":false,"error":error})),
+            )
+                .into_response();
+        }
+        Err(error) => {
+            tracing::error!(%error, "讀取設定失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"ok":false,"error":"讀取設定失敗"})),
+            )
+                .into_response();
+        }
+    };
+    let agents: Vec<String> = config
+        .enabled_agents()
+        .keys()
+        .map(|name| name.to_string())
+        .collect();
+    let userdata = UserDataStore::new(store.pool().clone());
+    let projects = match userdata.list_projects().await {
+        Ok(rows) => rows.into_iter().map(|row| row.name).collect(),
+        Err(error) => {
+            tracing::error!(%error,"讀取專案失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"ok":false,"error":"讀取專案失敗"})),
+            )
+                .into_response();
+        }
+    };
+    let allowed_chats = config
+        .chat
+        .allowed
+        .iter()
+        .map(|(id, access)| (id.to_string(), access.label.clone().unwrap_or_default()))
+        .collect();
+    let tz: chrono_tz::Tz = config.scheduler.timezone.parse().unwrap_or(chrono_tz::UTC);
+    let context = crate::schedule_draft::DraftContext {
+        local_now: chrono::Utc::now()
+            .with_timezone(&tz)
+            .format("%Y-%m-%d %H:%M")
+            .to_string(),
+        timezone: config.scheduler.timezone.clone(),
+        allowed_chats,
+        home_chat_id: config.chat.group_id.to_string(),
+        home_thread_id: config.chat.home_thread_id.map(|id| id.to_string()),
+        agents: agents.clone(),
+        brain_agent: config.brain.agent.clone(),
+        projects,
+    };
+    let draft =
+        match tokio::time::timeout(schedule_draft_timeout, drafter.draft(sentence, &context)).await
+        {
+            Err(_) => {
+                return (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    Json(json!({"ok":false,"error":"大腦整理逾時，請再試一次或換個說法"})),
+                )
+                    .into_response();
+            }
+            Ok(Err(crate::schedule_draft::DraftError::Declined(error))) => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({"ok":false,"error":format!("大腦沒有整理出可用的排程：{error}")})),
+                )
+                    .into_response();
+            }
+            Ok(Err(crate::schedule_draft::DraftError::Failed(error))) => {
+                tracing::error!(%error,"大腦排程整理失敗");
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({"ok":false,"error":"大腦執行失敗"})),
+                )
+                    .into_response();
+            }
+            Ok(Ok(draft)) => draft,
+        };
+    if !config
+        .chat
+        .allowed
+        .keys()
+        .any(|id| id.to_string() == draft.chat_id)
+    {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"ok":false,"error":"大腦沒有整理出可用的排程：chat_id 不在允許清單內"})),
+        )
+            .into_response();
+    }
+    let thread = if draft.chat_id == config.chat.group_id.to_string() {
+        config.chat.home_thread_id.map(|id| id.to_string())
+    } else {
+        None
+    };
+    let agent_type = if draft.kind == "agent" && draft.agent_type.is_none() {
+        Some(config.brain.agent.clone())
+    } else {
+        draft.agent_type.clone()
+    };
+    let userdata = UserDataStore::new(store.pool().clone());
+    let validated = match crate::schedule_create::validate_new_schedule(
+        crate::schedule_create::NewSchedule {
+            title: &draft.title,
+            kind: &draft.kind,
+            prompt: &draft.prompt,
+            cron: &draft.cron,
+            is_recurring: draft.is_recurring,
+            sphere: &draft.sphere,
+            chat_id: &draft.chat_id,
+            message_thread_id: thread.as_deref(),
+            project: draft.project.as_deref(),
+            agent_type: agent_type.as_deref(),
+            agent_model: None,
+        },
+        &userdata,
+        &agents,
+        &config.scheduler.timezone,
+        chrono::Utc::now(),
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"ok":false,"error":format!("大腦沒有整理出可用的排程：{error}")})),
+            )
+                .into_response();
+        }
+    };
+    Json(json!({"ok":true,"draft":{
+        "title":validated.title,"kind":validated.kind,"prompt":validated.prompt,"is_recurring":validated.is_recurring,
+        "cron":validated.cron,"sphere":validated.sphere,"chat_id":validated.chat_id,"message_thread_id":validated.message_thread_id,
+        "agent_type":validated.agent_type,"project":draft.project,"agent_model":null,"next_run":validated.next_run
+    }})).into_response()
 }
 
 const SCHEDULE_SPHERES: &[&str] = &["personal", "work"];

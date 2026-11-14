@@ -263,6 +263,168 @@ async function check(name, body) {
 (async () => {
   const browser = await chromium.launch({ headless: true, ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}) });
   try {
+    await check('schedule sentence create supports preview, edit, create, and mobile width', async () => {
+      const testConfig = { ...config, chat: { ...config.chat, group_id: 123, allowed: { 123: { label: '主場' } } }, agents: { 'claude-code': { enabled: true } } };
+      const { context, page, calls } = await fixture(browser, { config: testConfig });
+      await page.locator('nav.tools [data-tool="overview"]').click();
+      assert.equal(await page.locator('#schedule-create-open').isVisible(), false);
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+      await page.locator('#schedule-create-open').click();
+      assert.equal(await page.locator('#schedule-create-card').getAttribute('role'), 'dialog');
+      await page.locator('#sc-sentence').fill('每週一早上九點提醒我寫週報');
+      const screenshotRoot = path.join(output, 'schedule-nl-create');
+      fs.mkdirSync(screenshotRoot, { recursive: true });
+      await page.screenshot({ path: path.join(screenshotRoot, '1440-input.png'), fullPage: true });
+      await page.setViewportSize({ width: 1024, height: 900 });
+      await page.screenshot({ path: path.join(screenshotRoot, '1024-input.png'), fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: path.join(screenshotRoot, '390-input.png'), fullPage: true });
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await context.route('**/api/schedules/draft', async route => {
+        await new Promise(resolve => setTimeout(resolve, 350));
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, draft: { title: '寫週報', kind: 'static', prompt: '記得寫週報', is_recurring: true, cron: '0 9 * * 1', sphere: 'work', chat_id: '123', message_thread_id: null, agent_type: null, project: null, agent_model: null, next_run: '2026-11-16 01:00:00' } }) });
+      });
+      await page.locator('#sc-submit').click();
+      await page.getByText(/大腦正在整理/).waitFor();
+      await page.screenshot({ path: path.join(screenshotRoot, '1440-waiting.png'), fullPage: true });
+      await page.setViewportSize({ width: 1024, height: 900 });
+      await page.screenshot({ path: path.join(screenshotRoot, '1024-waiting.png'), fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: path.join(screenshotRoot, '390-waiting.png'), fullPage: true });
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await context.route('**/api/schedules/preview', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, next_run: '2026-11-16 02:30:00' }) }));
+      let createdBody;
+      const previewBodies = [];
+      await context.route('**/api/schedules**', async route => {
+        if (new URL(route.request().url()).pathname === '/api/schedules/preview') { previewBodies.push(route.request().postDataJSON()); return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, next_run: '2026-11-16 02:30:00' }) }); }
+        if (route.request().method() === 'POST') { createdBody = route.request().postDataJSON(); return route.fulfill({ status: 201, contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: { id: 21 } }) }); }
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: [{ id: 21, title: '寫週報', kind: 'static', cron: '30 9 * * 1', is_recurring: true, status: 'active', chat_id: '123', prompt: '記得寫週報', sphere: 'work' }] }) });
+      });
+      await context.route('**/api/schedules/21', route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: { id: 21, title: '寫週報', kind: 'static', cron: '30 9 * * 1', is_recurring: true, status: 'active', chat_id: '123', prompt: '記得寫週報', sphere: 'work' } }) }));
+      await page.getByText('確認這個排程').waitFor();
+      assert.equal(await page.locator('#sc-next').innerText(), '2026-11-16 09:00');
+      const createButtonStyles = await page.evaluate(() => {
+        const selected = document.querySelector('.schedule-create-group [data-kind="static"]');
+        const unselected = document.querySelector('.schedule-create-group [data-kind="agent"]');
+        const addTime = document.querySelector('#sc-add-time');
+        return {
+          selectedBackground: getComputedStyle(selected).backgroundColor,
+          unselectedBackground: getComputedStyle(unselected).backgroundColor,
+          addTimeBackground: getComputedStyle(addTime).backgroundColor,
+          selectedFontSize: getComputedStyle(selected).fontSize,
+          unselectedFontSize: getComputedStyle(unselected).fontSize,
+          addTimeFontSize: getComputedStyle(addTime).fontSize,
+        };
+      });
+      assert.notEqual(createButtonStyles.selectedBackground, createButtonStyles.unselectedBackground);
+      assert.equal(createButtonStyles.addTimeBackground, 'rgb(255, 255, 255)');
+      assert.deepEqual([createButtonStyles.selectedFontSize, createButtonStyles.unselectedFontSize, createButtonStyles.addTimeFontSize], ['13px', '13px', '13px']);
+      await page.screenshot({ path: path.join(screenshotRoot, '1440-confirm.png'), fullPage: true });
+      await page.setViewportSize({ width: 1024, height: 900 });
+      await page.screenshot({ path: path.join(screenshotRoot, '1024-confirm.png'), fullPage: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.screenshot({ path: path.join(screenshotRoot, '390-confirm.png'), fullPage: true });
+      const width = await page.evaluate(() => ({ document: document.documentElement.scrollWidth, viewport: innerWidth }));
+      assert.equal(width.document <= width.viewport, true, `水平溢位 ${JSON.stringify(width)}`);
+      const times = page.locator('.sc-time');
+      await times.first().fill('10:30');
+      await page.waitForFunction(() => document.getElementById('sc-next')?.textContent === '2026-11-16 10:30');
+      await page.waitForTimeout(350);
+      assert.equal(previewBodies.at(-1).cron, '30 10 * * 1');
+      await page.locator('#sc-add-time').click();
+      await page.locator('.sc-time').nth(1).fill('18:31');
+      await page.getByText('多個時間的分鐘必須相同').waitFor();
+      assert.equal(await page.locator('#sc-create').isDisabled(), true);
+      await page.locator('.sc-time').nth(1).fill('');
+      await page.locator('#sc-repeat').selectOption('daily');
+      await page.waitForTimeout(350);
+      assert.equal(previewBodies.at(-1).cron, '30 10 * * *');
+      await page.locator('#sc-repeat').selectOption('weekdays');
+      await page.waitForTimeout(350);
+      assert.equal(previewBodies.at(-1).cron, '30 10 * * 1-5');
+      await page.locator('#sc-repeat').selectOption('weekly');
+      await page.locator('#sc-days input[value="3"]').check();
+      await page.locator('#sc-days input[value="5"]').check();
+      await page.waitForTimeout(350);
+      assert.equal(previewBodies.at(-1).cron, '30 10 * * 1,3,5');
+      await page.locator('#sc-repeat').selectOption('monthly');
+      await page.locator('#sc-day').fill('1');
+      await page.waitForTimeout(350);
+      assert.equal(previewBodies.at(-1).cron, '30 10 1 * *');
+      await page.locator('#sc-repeat').selectOption('once');
+      await page.locator('#sc-date').fill('2026-11-20');
+      await page.locator('#sc-once-time').fill('09:00');
+      await page.waitForTimeout(350);
+      assert.equal(previewBodies.at(-1).cron, '2026-11-20 09:00');
+      assert.equal(previewBodies.at(-1).is_recurring, false);
+      await page.locator('#sc-repeat').selectOption('weekly');
+      await page.waitForTimeout(350);
+      await page.locator('#sc-create').click();
+      await page.waitForFunction(() => document.querySelector('#schedule-list-items button[data-id="21"]')?.getAttribute('aria-current') === 'true');
+      assert.equal(createdBody.title, '寫週報');
+      assert.equal(createdBody.cron, '30 10 * * 1,3,5');
+      assert.equal(Object.hasOwn(createdBody, 'agent_type'), false);
+      assert.equal(Object.hasOwn(createdBody, 'project'), false);
+      assert.equal(createdBody.agent_model, null);
+      await context.close();
+    });
+
+    await check('schedule draft error preserves sentence and cancel aborts request', async () => {
+      const testConfig = { ...config, chat: { ...config.chat, group_id: 123, allowed: { 123: { label: '主場' } } } };
+      const { context, page } = await fixture(browser, { config: testConfig });
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+      await page.locator('#schedule-create-open').click();
+      await page.locator('#sc-sentence').fill('明天提醒我回覆郵件');
+      await context.route('**/api/schedules/draft', route => route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '看不出時間' }) }));
+      await page.locator('#sc-submit').click();
+      await page.getByText('看不出時間').waitFor();
+      assert.equal(await page.locator('#sc-sentence').inputValue(), '明天提醒我回覆郵件');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#schedule-create-card').isVisible(), false);
+      await page.locator('#schedule-create-open').click();
+      await context.unroute('**/api/schedules/draft');
+      await context.route('**/api/schedules/draft', async route => {
+        await new Promise(resolve => setTimeout(resolve, 700));
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, draft: {} }) }).catch(() => {});
+      });
+      const requestFailed = page.waitForEvent('requestfailed', request => request.url().includes('/api/schedules/draft'));
+      await page.locator('#sc-submit').click();
+      await page.getByText(/大腦正在整理/).waitFor();
+      await page.locator('#sc-cancel').click();
+      await requestFailed;
+      assert.equal(await page.locator('#schedule-create-card').isVisible(), false);
+      await context.close();
+    });
+
+    await check('schedule advanced cron and create failure preserve edited fields', async () => {
+      const testConfig = { ...config, chat: { ...config.chat, group_id: 123, allowed: { 123: { label: '主場' } } } };
+      const { context, page } = await fixture(browser, { config: testConfig });
+      await context.route('**/api/schedules**', route => {
+        const request = route.request();
+        const pathname = new URL(request.url()).pathname;
+        if (pathname === '/api/schedules/draft') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, draft: { title: '原標題', kind: 'static', prompt: '原內容', is_recurring: true, cron: '*/15 * * * *', sphere: 'personal', chat_id: '123', message_thread_id: null, agent_type: null, project: null, agent_model: null, next_run: '2026-11-16 01:00:00' } }) });
+        if (pathname === '/api/schedules/preview') return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, next_run: '2026-11-16 01:00:00' }) });
+        if (request.method() === 'POST') return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '建立驗證失敗' }) });
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: [] }) });
+      });
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+      await page.locator('#schedule-create-open').click();
+      await page.locator('#sc-sentence').fill('每十五分鐘檢查一次');
+      await page.locator('#sc-submit').click();
+      await page.getByText('確認這個排程').waitFor();
+      assert.equal(await page.locator('#sc-cron').inputValue(), '*/15 * * * *');
+      await page.locator('#sc-title').fill('已修改標題');
+      await page.locator('#sc-prompt').fill('已修改內容');
+      await page.locator('#sc-cron').fill('0 10 * * *');
+      await page.waitForTimeout(350);
+      await page.locator('#sc-create').click();
+      await page.getByText('建立驗證失敗').waitFor();
+      assert.equal(await page.locator('#sc-title').inputValue(), '已修改標題');
+      assert.equal(await page.locator('#sc-prompt').inputValue(), '已修改內容');
+      assert.equal(await page.locator('#sc-cron').inputValue(), '0 10 * * *');
+      await context.close();
+    });
+
     await check('readfirst chat rows confirm cancel replace and open validation errors', async () => {
       const { context, page, calls } = await fixture(browser);
       const admin = page.locator('[id="f-chat.admin_id"]');
@@ -3586,6 +3748,25 @@ async function check(name, body) {
       const emptyMsg = page.locator('#schedule-list-empty');
       assert.equal(await emptyMsg.isVisible(), true);
       assert.equal(await emptyMsg.innerText(), '沒有「已暫停」的排程。');
+      await context.route('**/api/schedules?status=all', route => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, schedules: [] })
+      }));
+      await page.evaluate(() => window.refreshSchedules());
+      await page.locator('#schedule-list-filters [role="tab"]').first().click();
+      assert.equal(await emptyMsg.innerText(), '沒有「全部」的排程。');
+      const emptyStyle = await emptyMsg.evaluate(node => ({
+        padding: getComputedStyle(node).padding,
+        color: getComputedStyle(node).color,
+        withinList: node.getBoundingClientRect().left >= document.querySelector('#schedule-nav').getBoundingClientRect().left,
+      }));
+      assert.equal(emptyStyle.padding, '20px');
+      assert.equal(emptyStyle.color, 'rgb(82, 82, 91)');
+      assert.equal(emptyStyle.withinList, true);
+      const emptyScreenshotRoot = path.join(output, 'schedule-nl-create');
+      fs.mkdirSync(emptyScreenshotRoot, { recursive: true });
+      await page.setViewportSize({ width: 1440, height: 1000 });
+      await page.screenshot({ path: path.join(emptyScreenshotRoot, '1440-empty-list.png'), fullPage: true });
 
       await context.close();
     });

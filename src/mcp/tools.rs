@@ -678,95 +678,43 @@ impl Tools {
         description = "建立一個排程。排程觸發時沒有人在線上可以回答權限徵詢，需要人決定的動作會直接被拒絕。要做有風險的事就當場派工。"
     )]
     async fn schedule_add(&self, Parameters(req): Parameters<ScheduleAddRequest>) -> String {
-        let title = req.title.trim();
-        let prompt = req.prompt.trim();
-        let cron = req.cron.trim();
-        let chat_id = req.chat_id.trim();
-        if chat_id.is_empty() {
-            return "錯誤：chat_id 不能是空的。".to_string();
-        }
-        if title.is_empty() {
-            return "錯誤：title 不能是空的。".to_string();
-        }
-        if prompt.is_empty() {
-            return "錯誤：prompt 不能是空的。".to_string();
-        }
-        if cron.is_empty() {
-            return "錯誤：cron 不能是空的。".to_string();
-        }
-        if !SCHEDULE_KINDS.contains(&req.kind.as_str()) {
-            return format!("錯誤：kind 只能是 {SCHEDULE_KINDS:?}。");
-        }
-        if !SCHEDULE_SPHERES.contains(&req.sphere.as_str()) {
-            return format!("錯誤：sphere 只能是 {SCHEDULE_SPHERES:?}。");
-        }
-
-        let (agent_type, agent_model, project_id) = if req.kind == "static" {
-            if req.agent_type.is_some() || req.agent_model.is_some() || req.project.is_some() {
-                return "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。"
-                    .to_string();
-            }
-            (None, None, None)
-        } else {
-            let Some(agent_type) = req.agent_type.as_deref().filter(|s| !s.is_empty()) else {
-                return "錯誤：kind=agent 時必須指定 agent_type。".to_string();
-            };
-            if let Some(err) = self.check_agent(Some(agent_type)) {
-                return err;
-            }
-            let project_id = match &req.project {
-                None => None,
-                Some(name) => match self.resolve_project(name).await {
-                    Ok(p) => Some(p.id),
-                    Err(msg) => return msg,
-                },
-            };
-            (
-                Some(agent_type.to_string()),
-                req.agent_model.clone(),
-                project_id,
-            )
-        };
-
-        let first = match next_after(req.is_recurring, cron, &self.timezone, chrono::Utc::now()) {
-            Ok(v) => v,
-            Err(BadSchedule(msg)) => return format!("錯誤：{msg}"),
-        };
-        let Some(first) = first else {
-            return format!("錯誤：{cron:?} 已經過去了，排這個時間永遠不會觸發。");
+        let mut schedule = match crate::schedule_create::validate_new_schedule(
+            crate::schedule_create::NewSchedule {
+                title: &req.title,
+                kind: &req.kind,
+                prompt: &req.prompt,
+                cron: &req.cron,
+                is_recurring: req.is_recurring,
+                sphere: &req.sphere,
+                chat_id: &req.chat_id,
+                message_thread_id: req.message_thread_id.as_deref(),
+                project: req.project.as_deref(),
+                agent_type: req.agent_type.as_deref(),
+                agent_model: req.agent_model.as_deref(),
+            },
+            &self.store,
+            &self.agents,
+            &self.timezone,
+            chrono::Utc::now(),
+        )
+        .await
+        {
+            Ok(schedule) => schedule,
+            Err(error) => return error,
         };
 
         // 呼叫端漏帶 thread（None）時，該 chat 若當下只有唯一一筆 active session，以它補上；
         // 呼叫端有明確傳值（例如使用者指定送到別的地方）就不動。
-        let message_thread_id = match req.message_thread_id.clone() {
-            Some(v) => Some(v),
-            None => self
+        if schedule.message_thread_id.is_none() {
+            schedule.message_thread_id = self
                 .store
-                .sole_active_thread(chat_id)
+                .sole_active_thread(&schedule.chat_id)
                 .await
                 .ok()
                 .flatten()
-                .flatten(),
-        };
-        let id = match self
-            .store
-            .add_schedule(
-                title,
-                &req.kind,
-                prompt,
-                cron,
-                req.is_recurring,
-                &first,
-                chat_id,
-                message_thread_id.as_deref(),
-                &req.sphere,
-                project_id,
-                agent_type.as_deref(),
-                agent_model.as_deref(),
-                None,
-            )
-            .await
-        {
+                .flatten();
+        }
+        let id = match crate::schedule_create::create_schedule(&self.store, &schedule).await {
             Ok(id) => id,
             Err(err) => return format!("錯誤：{err}"),
         };

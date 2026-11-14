@@ -163,8 +163,9 @@
           <h1 class="schedule-list-title">排程<span id="schedule-total-count" class="schedule-total-count">0 個</span></h1>
           <div id="schedule-list-filters" role="tablist" aria-label="依狀態篩選" class="schedule-filters"></div>
         </div>
-        <div id="schedule-list-items" class="schedule-items"></div>
-        <p id="schedule-list-empty" class="schedule-empty-msg" hidden></p>
+        <div id="schedule-list-items" class="schedule-items">
+          <p id="schedule-list-empty" class="schedule-empty-msg" hidden></p>
+        </div>
       </nav>
       <div id="schedule-detail" class="main-body list-detail-body">
         <div id="schedule-action-status" role="status" class="visually-hidden"></div>
@@ -599,6 +600,11 @@
     <span id="todo-toast-text"></span>
     <button type="button" id="todo-toast-undo" class="todo-toast-undo">復原</button>
   </div>
+  <div id="schedule-create-container" class="schedule-create-container" hidden>
+    <section id="schedule-create-card" class="schedule-create-card" role="dialog" aria-labelledby="schedule-create-title" aria-modal="false" hidden></section>
+    <button type="button" id="schedule-create-open" class="schedule-create-open">＋ 新增排程</button>
+  </div>
+  <div id="schedule-create-toast" role="status" class="schedule-create-toast" hidden>已建立</div>
 <footer id="runtime-info" aria-label="運行資訊" hidden></footer>
 <script src="/static/js/core/dom.js"></script>
 <script src="/static/js/core/state.js"></script>
@@ -613,6 +619,7 @@
 <script src="/static/js/schedule/rule.js"></script>
 <script src="/static/js/schedule/list.js"></script>
 <script src="/static/js/schedule/detail.js"></script>
+<script src="/static/js/schedule/create.js"></script>
 <script src="/static/js/data/nav.js"></script>
 <script src="/static/js/data/memory.js"></script>
 <script src="/static/js/data/projects.js"></script>

@@ -2891,6 +2891,260 @@ fn json_of(body: &str) -> serde_json::Value {
     serde_json::from_str(body).unwrap_or_else(|e| panic!("非 JSON：{e}：{body}"))
 }
 
+struct FixedScheduleDrafter {
+    delay: std::time::Duration,
+    decline: Option<String>,
+    chat_id: String,
+}
+
+#[async_trait::async_trait]
+impl crate::schedule_draft::ScheduleDrafter for FixedScheduleDrafter {
+    async fn draft(
+        &self,
+        _sentence: &str,
+        _context: &crate::schedule_draft::DraftContext,
+    ) -> Result<crate::schedule_draft::ScheduleDraft, crate::schedule_draft::DraftError> {
+        tokio::time::sleep(self.delay).await;
+        if let Some(reason) = &self.decline {
+            return Err(crate::schedule_draft::DraftError::Declined(reason.clone()));
+        }
+        Ok(crate::schedule_draft::ScheduleDraft {
+            title: "寫週報".into(),
+            kind: "static".into(),
+            prompt: "記得寫週報".into(),
+            is_recurring: true,
+            cron: "0 9 * * 1".into(),
+            sphere: "work".into(),
+            chat_id: self.chat_id.clone(),
+            agent_type: None,
+            project: None,
+        })
+    }
+}
+
+fn post_json(uri: &str, body: serde_json::Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn schedule_preview_and_create_use_shared_validation() {
+    let app = router(schedule_lifecycle_state().await);
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/schedules/preview",
+            serde_json::json!({"cron":"0 9 * * 1","is_recurring":true}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(json_of(&body)["next_run"].as_str().is_some());
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/schedules/preview",
+            serde_json::json!({"cron":"61 9 * * *","is_recurring":true}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = call(app.clone(), post_json("/api/schedules", serde_json::json!({
+        "title":"週報","kind":"static","prompt":"寫週報","cron":"0 9 * * 1","is_recurring":true,
+        "sphere":"work","chat_id":"-100","message_thread_id":null
+    }))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = json_of(&body)["schedule"]["id"].as_i64().unwrap();
+    let (status, body) = call(app.clone(), get(&format!("/api/schedules/{id}"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(json_of(&body)["schedule"]["title"], "週報");
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/schedules",
+            serde_json::json!({
+                "title":"過期提醒","kind":"static","prompt":"寫週報","cron":"2026-11-01 00:00","is_recurring":false,
+                "sphere":"work","chat_id":"-100"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        json_of(&body)["error"]
+            .as_str()
+            .unwrap()
+            .contains("已經過去了")
+    );
+}
+
+#[tokio::test]
+async fn schedule_create_rejects_chat_outside_allowlist() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let app = router(state);
+    let (status, body) = call(app, post_json("/api/schedules", serde_json::json!({
+        "title":"週報","kind":"static","prompt":"寫週報","cron":"0 9 * * 1","is_recurring":true,
+        "sphere":"work","chat_id":"-999"
+    }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        json_of(&body)["error"]
+            .as_str()
+            .unwrap()
+            .contains("允許清單")
+    );
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM schedules")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn schedule_draft_reports_unavailable_decline_success_and_timeout() {
+    let state = schedule_lifecycle_state().await;
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每週一提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+
+    let state = state;
+    state.runtime.lock().unwrap().schedule_drafter = Some(Arc::new(FixedScheduleDrafter {
+        delay: std::time::Duration::ZERO,
+        decline: Some("看不出時間".into()),
+        chat_id: "-100".into(),
+    }));
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每週一提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        json_of(&body)["error"]
+            .as_str()
+            .unwrap()
+            .contains("看不出時間")
+    );
+
+    state.runtime.lock().unwrap().schedule_drafter = Some(Arc::new(FixedScheduleDrafter {
+        delay: std::time::Duration::ZERO,
+        decline: None,
+        chat_id: "-100".into(),
+    }));
+    let app = router(state.clone());
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每週一提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        json_of(&body)["draft"]["message_thread_id"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        json_of(&body)["draft"]["agent_model"],
+        serde_json::Value::Null
+    );
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM schedules")
+        .fetch_one(&state.store.as_ref().unwrap().pool().clone())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    state.runtime.lock().unwrap().schedule_drafter = Some(Arc::new(FixedScheduleDrafter {
+        delay: std::time::Duration::from_millis(50),
+        decline: None,
+        chat_id: "-100".into(),
+    }));
+    state.runtime.lock().unwrap().schedule_draft_timeout = std::time::Duration::from_millis(1);
+    let (status, body) = call(
+        router(state),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每週一提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
+}
+
+#[tokio::test]
+async fn schedule_draft_rejects_disallowed_chat_and_parallel_request() {
+    let state = schedule_lifecycle_state().await;
+    state.runtime.lock().unwrap().schedule_drafter = Some(Arc::new(FixedScheduleDrafter {
+        delay: std::time::Duration::from_millis(30),
+        decline: None,
+        chat_id: "-999".into(),
+    }));
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每週一提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    state.runtime.lock().unwrap().schedule_drafter = Some(Arc::new(FixedScheduleDrafter {
+        delay: std::time::Duration::from_millis(60),
+        decline: None,
+        chat_id: "-100".into(),
+    }));
+    let app = router(state.clone());
+    let first = tokio::spawn(async move {
+        call(
+            app,
+            post_json(
+                "/api/schedules/draft",
+                serde_json::json!({"sentence":"每週一提醒"}),
+            ),
+        )
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while !state
+            .runtime
+            .lock()
+            .unwrap()
+            .schedule_draft_running
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (status, body) = call(
+        router(state),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每天提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(first.await.unwrap().0, StatusCode::OK);
+}
+
 fn titles_of(body: &str) -> Vec<String> {
     json_of(body)["schedules"]
         .as_array()

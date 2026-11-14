@@ -57,7 +57,8 @@
 | 暫停／恢復 | `paused_at` 欄位；`POST /api/schedules/{id}/pause`、`/resume`；MCP `schedule_pause`、`schedule_resume` | ✅ | 暫停不觸發也不進行事曆；恢復從現在往後算、不補跑；一次性排程時間已過須先改時間（網頁 PUT 目前不能改時間，由 MCP `schedule_edit` 修改） |
 | 刪除 | `DELETE /api/schedules/{id}` | ✅ | 真的刪除；大腦的 `schedule_remove` 仍標成已結束 |
 | 上次執行時間與失敗原因 | `last_run_at`、`last_result`（ok／failed／skipped）、`last_error`（截 500 字） | ✅ | 排程器每次觸發與手動執行後寫入，只保留最近一次；寫入失敗只記 log |
-| 網頁新增（一句話交給大腦整理→確認→建立）與網頁改時間 | 只能在 Telegram 新增或改時間 | 🔴 | 網頁改時間與新增仍待後續；新增需 `POST /api/schedules/draft`（大腦解析、不寫入）＋ `POST /api/schedules`（確認後建立） |
+| 網頁新增（一句話交給大腦整理→確認→建立） | `POST /api/schedules/draft`、`POST /api/schedules/preview`、`POST /api/schedules` | ✅ | 句子整理、可編輯確認、共用建立驗證與新排程選定已完成 |
+| 網頁修改排程時間與重複規則 | `PUT /api/schedules/{id}` 尚未接受 `cron` | 🔴 | 詳情頁改時間與規則留待後續變更 |
 
 ## 6. 情境（原「資料」）
 
