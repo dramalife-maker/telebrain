@@ -80,6 +80,7 @@ async fn setup_state(dir: &std::path::Path) -> SettingsState {
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: default_recent_dialogs_provider(),
         receive_health_provider: default_receive_health_provider(),
+        inbox_actions: None,
     }
 }
 

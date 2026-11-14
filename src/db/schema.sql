@@ -259,6 +259,8 @@ CREATE TABLE IF NOT EXISTS inbox_advice_batches (
     home_chat_id       INTEGER NOT NULL,
     home_thread_id     INTEGER,
     sent_message_id    INTEGER,
+    sent_at            TEXT,
+    dismissed_at       TEXT,
     created_at         TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at         TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -281,3 +283,25 @@ CREATE TABLE IF NOT EXISTS inbox_advice_inputs (
 
 CREATE INDEX IF NOT EXISTS idx_inbox_advice_inputs_batch
     ON inbox_advice_inputs (batch_id);
+
+-- Inbox 摘要候選與處理狀態。
+CREATE TABLE IF NOT EXISTS inbox_candidates (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id      INTEGER NOT NULL,
+    thread_key   TEXT    NOT NULL DEFAULT '',
+    message_id   INTEGER NOT NULL,
+    label        TEXT    NOT NULL,
+    chat_title   TEXT,
+    thread_title TEXT,
+    message_date TEXT,
+    text         TEXT    NOT NULL DEFAULT '',
+    status       TEXT    NOT NULL DEFAULT 'pending'
+                 CHECK (status IN ('pending', 'captured', 'dismissed')),
+    todo_ref     TEXT,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (chat_id, thread_key, message_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_inbox_candidates_status
+    ON inbox_candidates (status, created_at);

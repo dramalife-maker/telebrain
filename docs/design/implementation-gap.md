@@ -10,7 +10,7 @@
 | bot 狀態、版本、已運行時間 | `GET /api/status`（mode、reason、version、uptime_seconds） | ✅ | 「無法連線」由前端在 fetch 失敗時判斷 |
 | 大腦 agent／模型 | `GET /api/brain` | ✅ | |
 | 設定變更狀態（未儲存／已儲存待套用） | `GET/PUT /settings/api/config`、`POST /settings/api/apply` | ✅ | `settings_pending_apply` 旗標由後端提供，前端追蹤待套用分組與未儲存欄位數 |
-| 收件匣待處理數 | 無 | 🔴 | 依賴第 4 節的收件匣接口 |
+| 收件匣待處理數 | `GET /api/inbox`（pending_count） | ✅ | 頁面待 `console-inbox` |
 
 ## 2. 總覽＋行事曆
 
@@ -40,10 +40,10 @@
 
 | 需求 | 現況 | 標記 | 備註 |
 |---|---|---|---|
-| 待確認候選列表 | 邏輯在 `src/inbox/`（`InboxRecord`、`confirm_add`、`confirm_dismiss`），**沒有 HTTP 接口** | 🔴 | 新增 `GET /api/inbox`（候選＋建議＋已過期、待處理數） |
-| 加入待辦（含處理中狀態）、略過、復原略過 | 同上 | 🔴 | `POST /api/inbox/candidates/{id}/accept`、`/dismiss`；accept 可能較久，回傳 202＋輪詢或直接等待 |
-| 建議列表與詳情（摘要、事實、下一步、待釐清問題、草稿） | `inbox_advice_batches.result_json`、`status` | 🟡 | 資料已有；需要讀取接口與略過接口（status → ignored） |
-| 已過期（未處理滿 7 天） | advice 有 `expired` 狀態 | 🟡 | 候選的過期規則要確認 |
+| 待確認候選列表 | `GET /api/inbox`（候選＋建議＋過期判定、pending_count） | ✅ | 後端已完成，頁面待 `console-inbox` |
+| 加入待辦（含處理中狀態）、略過、復原略過 | `POST /api/inbox/candidates/{id}/accept`、`/dismiss`、`/restore` | ✅ | 後端已完成，頁面待 `console-inbox` |
+| 建議列表與詳情（摘要、事實、下一步、待釐清問題、草稿） | `GET /api/inbox`、`POST /api/inbox/advice/{id}/dismiss`、`/restore` | ✅ | 後端已完成，頁面待 `console-inbox` |
+| 已過期（未處理滿 7 天） | `GET /api/inbox` 標記 `expired`，不計入 `pending_count` | ✅ | 後端已完成 |
 | 建議討論面板（與 Telegram 同一串） | 建議以 `sent_message_id` 送出，討論靠在 Telegram 回覆 | 🔴 | 需要：①讀取該則建議之後的回覆串；②從控制台送訊息進同一串並觸發大腦；③大腦回傳「新草稿／已回答的問題」結構化結果。建議獨立成一個 Spectra 變更 |
 
 ## 5. 排程
@@ -86,7 +86,7 @@
 3. **console-settings-readfirst**：設定改為先讀後改、分組雙欄、秘密欄位遮罩（✅）
 4. **console-context-page**：情境頁（專案記憶不做；網頁可寫需確認框）
 5. **console-setup-detect**：首次設定＋偵測接口（✅）
-6. **inbox-http-api**＋**console-inbox**：收件匣接口與頁面（🔴）
+6. **inbox-http-api**（✅ 後端完成）＋**console-inbox**（頁面待實作）
 7. **schedule-lifecycle**：暫停、刪除、上次執行／失敗（✅），再做 **console-schedules**（✅）
 8. 之後：**schedule-nl-create**、**inbox-advice-thread**（🔴）
 

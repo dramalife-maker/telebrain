@@ -5,14 +5,16 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use sqlx::SqlitePool;
 
 use crate::config::{InboxConfig, SchedulerConfig};
 use crate::db::store::Store;
+use crate::inbox::candidate_store;
 use crate::inbox::classifier::AcpRequestClassifier;
 use crate::inbox::digest::{DigestOutcome, run_digest};
 use crate::inbox::gate::{inbox_active, session_file_path};
 use crate::inbox::names::{NameCache, ReceiveHubTitleResolver};
-use crate::inbox::pipeline::{ConfirmList, DigestPipelineDeps, run_digest_pipeline};
+use crate::inbox::pipeline::{ConfirmEntry, ConfirmList, DigestPipelineDeps, run_digest_pipeline};
 use crate::inbox::schedule::{
     DigestWindow, DueDigestError, due_digest_window, force_digest_window,
 };
@@ -210,6 +212,37 @@ pub struct DigestRuntimeDeps {
 /// Advice 固定背景 tick 間隔（10 分鐘）。
 pub const ADVICE_TICK_INTERVAL_SECS: i64 = 600;
 
+/// 將確認清單中的候選項目逐筆寫入 inbox_candidates。
+fn persist_confirm_candidates(pool: &SqlitePool, entries: &[ConfirmEntry]) {
+    let pool = pool.clone();
+    let entries = entries.to_vec();
+    tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current().block_on(async {
+            for entry in &entries {
+                let thread_key = entry.thread_id.as_deref().unwrap_or("");
+                let cand = candidate_store::NewCandidate {
+                    chat_id: entry.chat_id,
+                    thread_key,
+                    message_id: entry.message_id,
+                    label: &entry.label,
+                    chat_title: entry.chat_title.as_deref(),
+                    thread_title: entry.thread_title.as_deref(),
+                    message_date: entry.message_date.as_deref(),
+                    text: &entry.raw_text,
+                };
+                if let Err(err) = candidate_store::upsert_candidate(&pool, &cand).await {
+                    tracing::warn!(
+                        error = %err,
+                        chat_id = entry.chat_id,
+                        message_id = entry.message_id,
+                        "寫入 inbox_candidates 失敗"
+                    );
+                }
+            }
+        })
+    });
+}
+
 /// 檢查並執行單輪 runtime tick（含 digest 與 advice）。
 ///
 /// Digest 執行時持有 `deps.lock`；完成後釋放鎖。
@@ -258,8 +291,9 @@ pub async fn tick_runtime_once(
                             tracing::error!(error = %err, "inbox digest 失敗通知送不出去");
                         }
                     },
-                    send_confirm: &mut |list: &ConfirmList| {
-                        if let Err(err) = (deps.send_confirm)(list) {
+                    send_confirm: &mut |list: &ConfirmList| match (deps.send_confirm)(list) {
+                        Ok(()) => persist_confirm_candidates(store.pool(), &list.entries),
+                        Err(err) => {
                             tracing::error!(error = %err, "inbox 確認清單送不出去");
                         }
                     },
@@ -397,8 +431,9 @@ impl InboxDigestRunner {
                         tracing::error!(error = %err, "inbox digest 失敗通知送不出去");
                     }
                 },
-                send_confirm: &mut |list: &ConfirmList| {
-                    if let Err(err) = (self.deps.send_confirm)(list) {
+                send_confirm: &mut |list: &ConfirmList| match (self.deps.send_confirm)(list) {
+                    Ok(()) => persist_confirm_candidates(self.store.pool(), &list.entries),
+                    Err(err) => {
                         tracing::error!(error = %err, "inbox 確認清單送不出去");
                     }
                 },
@@ -1055,5 +1090,104 @@ mod tests {
             crate::inbox::advice_store::AdviceBatchStatus::Sent
         );
         assert!(delivered.last_error.is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn runtime_digest_persists_candidates_on_success_and_send_failure_skips() {
+        use crate::db::store::Store;
+        use crate::inbox::candidate_store::{CandidateStatus, get_candidate_by_key};
+        use crate::inbox::record::Direction;
+        use crate::inbox::store::append_record;
+
+        let dir = std::env::temp_dir().join(format!("tb-rt-cand-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("test.db");
+        let store = Arc::new(Store::connect(&db_path).await.unwrap());
+
+        let window = DigestWindow {
+            period_start: Utc::now() - chrono::Duration::hours(2),
+            period_end: Utc::now(),
+            period_id: "20260905-1230-1430".into(),
+        };
+
+        let long_body = "請求處理報告事項：".to_string() + &"續".repeat(600);
+        let rec = InboxRecord {
+            message_id: 9001,
+            chat_id: -100123,
+            thread_id: Some("topic9".into()),
+            direction: Direction::In,
+            from: Some("用戶甲".into()),
+            date: (window.period_start + chrono::Duration::hours(1)).to_rfc3339(),
+            chat_title: Some("工作群組".into()),
+            thread_title: Some("功能討論".into()),
+            text: Some(long_body),
+            media: None,
+            reply_to: None,
+            status: None,
+        };
+        append_record(inbox_root(&dir), &rec).unwrap();
+
+        let sched = SchedulerConfig {
+            timezone: "Asia/Taipei".into(),
+            ..SchedulerConfig::default()
+        };
+
+        // 1. send_confirm 失敗時：不應寫入任何候選
+        let mut clf = AlwaysTask;
+        let mut resolver = NoopResolver;
+        let mut cache = NameCache::default();
+        let failing_send_confirm: SendConfirmFn = Arc::new(|_| Err("網路斷線".into()));
+
+        run_digest_pipeline(
+            inbox_root(&dir),
+            &window,
+            &sched,
+            DigestPipelineDeps {
+                classifier: &mut clf,
+                resolver: &mut resolver,
+                name_cache: &mut cache,
+                notify_failure: &mut |_| {},
+                send_confirm: &mut |list| match failing_send_confirm(list) {
+                    Ok(()) => persist_confirm_candidates(store.pool(), &list.entries),
+                    Err(err) => tracing::error!(error = %err, "send failed"),
+                },
+            },
+        );
+
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM inbox_candidates")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        assert_eq!(count, 0, "send_confirm 失敗時不得寫入候選");
+
+        // 2. send_confirm 成功時：候選寫入 inbox_candidates（文字截斷為 500 字）
+        let success_send_confirm: SendConfirmFn = Arc::new(|_| Ok(()));
+
+        run_digest_pipeline(
+            inbox_root(&dir),
+            &window,
+            &sched,
+            DigestPipelineDeps {
+                classifier: &mut clf,
+                resolver: &mut resolver,
+                name_cache: &mut cache,
+                notify_failure: &mut |_| {},
+                send_confirm: &mut |list| match success_send_confirm(list) {
+                    Ok(()) => persist_confirm_candidates(store.pool(), &list.entries),
+                    Err(err) => tracing::error!(error = %err, "send failed"),
+                },
+            },
+        );
+
+        let cand = get_candidate_by_key(store.pool(), -100123, "topic9", 9001)
+            .await
+            .unwrap()
+            .expect("候選應成功寫入 inbox_candidates");
+
+        assert_eq!(cand.status, CandidateStatus::Pending);
+        assert_eq!(cand.chat_title.as_deref(), Some("工作群組"));
+        assert_eq!(cand.thread_title.as_deref(), Some("功能討論"));
+        assert_eq!(cand.text.chars().count(), 500);
+        assert!(!cand.label.is_empty());
     }
 }

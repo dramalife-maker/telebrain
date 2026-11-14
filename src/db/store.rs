@@ -981,9 +981,24 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     ensure_column(pool, "schedules", "last_run_at", "TEXT").await?;
     ensure_column(pool, "schedules", "last_result", "TEXT").await?;
     ensure_column(pool, "schedules", "last_error", "TEXT").await?;
+    ensure_column(pool, "inbox_advice_batches", "sent_at", "TEXT").await?;
+    ensure_column(pool, "inbox_advice_batches", "dismissed_at", "TEXT").await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     migrate_inbox_whitelist_from_legacy(pool).await?;
     ensure_todos_allow_doing(pool).await?;
+    backfill_inbox_advice_sent_at(pool).await?;
+    Ok(())
+}
+
+/// 將 status='sent' 且 sent_at 為空的建議批次以 updated_at 回填 sent_at。
+async fn backfill_inbox_advice_sent_at(pool: &SqlitePool) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET sent_at = updated_at \
+         WHERE status = 'sent' AND sent_at IS NULL",
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -2759,5 +2774,90 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count, 4);
+    }
+
+    #[tokio::test]
+    async fn migration_inbox_candidates_and_advice_sent_at_backfill() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+
+        // 建立舊版 schema（包含舊版 inbox_advice_batches，但不含 sent_at / dismissed_at 與 inbox_candidates）
+        sqlx::raw_sql(
+            "CREATE TABLE inbox_advice_batches (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_chat_id INTEGER NOT NULL,
+                source_thread_key TEXT NOT NULL DEFAULT '',
+                source_chat_title TEXT,
+                source_thread_title TEXT,
+                input_snapshot TEXT NOT NULL,
+                result_json TEXT,
+                status TEXT NOT NULL DEFAULT 'pending_analysis',
+                analysis_attempts INTEGER NOT NULL DEFAULT 0,
+                delivery_attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at TEXT NOT NULL DEFAULT (datetime('now')),
+                last_error TEXT,
+                home_chat_id INTEGER NOT NULL,
+                home_thread_id INTEGER,
+                sent_message_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT '2026-11-10 10:00:00',
+                updated_at TEXT NOT NULL DEFAULT '2026-11-10 12:00:00'
+            );
+            INSERT INTO inbox_advice_batches (
+                id, source_chat_id, input_snapshot, home_chat_id, status, updated_at
+            ) VALUES (1, 100, 'snap', 200, 'sent', '2026-11-10 12:00:00');
+            INSERT INTO inbox_advice_batches (
+                id, source_chat_id, input_snapshot, home_chat_id, status, updated_at
+            ) VALUES (2, 100, 'snap', 200, 'ignored', '2026-11-10 12:00:00');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 執行遷移
+        apply_schema(&pool).await.unwrap();
+
+        // 驗證 sent_at 回填（status='sent' 回填 updated_at，ignored 不回填）
+        let row1 =
+            sqlx::query("SELECT sent_at, dismissed_at FROM inbox_advice_batches WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            row1.get::<Option<String>, _>("sent_at"),
+            Some("2026-11-10 12:00:00".to_string())
+        );
+        assert_eq!(row1.get::<Option<String>, _>("dismissed_at"), None);
+
+        let row2 =
+            sqlx::query("SELECT sent_at, dismissed_at FROM inbox_advice_batches WHERE id = 2")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(row2.get::<Option<String>, _>("sent_at"), None);
+        assert_eq!(row2.get::<Option<String>, _>("dismissed_at"), None);
+
+        // 驗證 inbox_candidates 表已建立且唯一鍵與約束生效
+        sqlx::query(
+            "INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, text) \
+             VALUES (10, 't1', 101, '任務A', '測試文字')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let cand = sqlx::query(
+            "SELECT label, status FROM inbox_candidates WHERE chat_id = 10 AND message_id = 101",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(cand.get::<String, _>("label"), "任務A");
+        assert_eq!(cand.get::<String, _>("status"), "pending");
+
+        // 重跑 apply_schema 冪等
+        apply_schema(&pool).await.unwrap();
     }
 }

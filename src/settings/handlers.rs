@@ -89,6 +89,27 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
         )
         .route("/api/models", get(get_models))
         .route("/api/models/toggle", put(toggle_model))
+        .route("/api/inbox", get(get_inbox))
+        .route(
+            "/api/inbox/candidates/{id}/accept",
+            post(accept_inbox_candidate),
+        )
+        .route(
+            "/api/inbox/candidates/{id}/dismiss",
+            post(dismiss_inbox_candidate),
+        )
+        .route(
+            "/api/inbox/candidates/{id}/restore",
+            post(restore_inbox_candidate),
+        )
+        .route(
+            "/api/inbox/advice/{id}/dismiss",
+            post(dismiss_inbox_advice),
+        )
+        .route(
+            "/api/inbox/advice/{id}/restore",
+            post(restore_inbox_advice),
+        )
         .route("/settings/api/config", get(get_config).put(put_config))
         .route("/settings/api/check-port", post(check_port))
         .route("/settings/api/apply", post(apply))
@@ -2787,6 +2808,478 @@ async fn toggle_model(
             )
                 .into_response()
         }
+    }
+}
+
+async fn get_inbox(State(state): State<SettingsState>) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "enabled": false })),
+        )
+            .into_response();
+    };
+
+    let is_running = state
+        .runtime
+        .lock()
+        .map(|r| r.mode == crate::settings::RuntimeMode::Running)
+        .unwrap_or(false);
+
+    if !is_running {
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "enabled": false })),
+        )
+            .into_response();
+    }
+
+    let last_digest_path = actions.inbox_root().join("last_digest_end.utc");
+    let last_digest_at = std::fs::read_to_string(&last_digest_path)
+        .ok()
+        .and_then(|text| crate::schedules::parse_sqlite(text.trim()).ok())
+        .map(|dt| dt.format(crate::schedules::SQLITE_FORMAT).to_string());
+
+    let (tz, digest_times) = match crate::db::settings::load(&state.settings_pool).await {
+        Ok(LoadOutcome::Loaded(c)) => (c.scheduler.timezone, c.inbox.digest_times),
+        _ => ("UTC".to_string(), Vec::new()),
+    };
+    let now = chrono::Utc::now();
+    let next_digest_at = crate::inbox::schedule::next_digest_time(now, &tz, &digest_times)
+        .map(|dt| dt.format(crate::schedules::SQLITE_FORMAT).to_string());
+
+    let pending_candidates = crate::inbox::candidate_store::list_pending_candidates(actions.pool())
+        .await
+        .unwrap_or_default();
+
+    let candidates: Vec<Value> = pending_candidates
+        .into_iter()
+        .map(|c| {
+            let expired = crate::schedules::parse_sqlite(&c.created_at)
+                .map(|dt| (now - dt) > chrono::Duration::days(7))
+                .unwrap_or(false);
+            json!({
+                "id": c.id,
+                "chat_id": c.chat_id,
+                "thread_id": if c.thread_key.is_empty() { Value::Null } else { Value::String(c.thread_key) },
+                "message_id": c.message_id,
+                "label": c.label,
+                "chat_title": c.chat_title,
+                "thread_title": c.thread_title,
+                "message_date": c.message_date,
+                "text": c.text,
+                "created_at": c.created_at,
+                "expired": expired,
+            })
+        })
+        .collect();
+
+    let active_advice = crate::inbox::advice_store::list_active_advice(actions.pool())
+        .await
+        .unwrap_or_default();
+
+    let advice: Vec<Value> = active_advice
+        .into_iter()
+        .map(|b| {
+            let expired = b
+                .sent_at
+                .as_deref()
+                .and_then(|s| crate::schedules::parse_sqlite(s).ok())
+                .map(|dt| (now - dt) > chrono::Duration::days(7))
+                .unwrap_or(false);
+            let analysis: Option<crate::inbox::advice::AdviceAnalysisResult> = b
+                .result_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok());
+            let (summary, facts, questions, next_step, reply_draft) = match analysis {
+                Some(res) => (
+                    res.summary,
+                    res.facts,
+                    res.questions,
+                    res.next_step,
+                    res.reply_draft,
+                ),
+                None => (String::new(), Vec::new(), Vec::new(), String::new(), None),
+            };
+            json!({
+                "id": b.id,
+                "chat_title": b.source_chat_title.unwrap_or_else(|| format!("Chat {}", b.source_chat_id)),
+                "thread_title": b.source_thread_title,
+                "summary": summary,
+                "facts": facts,
+                "next_step": next_step,
+                "questions": questions,
+                "reply_draft": reply_draft,
+                "sent_at": b.sent_at,
+                "expired": expired,
+            })
+        })
+        .collect();
+
+    let pending_count = candidates
+        .iter()
+        .filter(|c| !c["expired"].as_bool().unwrap_or(false))
+        .count()
+        + advice
+            .iter()
+            .filter(|a| !a["expired"].as_bool().unwrap_or(false))
+            .count();
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "last_digest_at": last_digest_at,
+            "next_digest_at": next_digest_at,
+            "pending_count": pending_count,
+            "candidates": candidates,
+            "advice": advice,
+        })),
+    )
+        .into_response()
+}
+
+async fn accept_inbox_candidate(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let (is_running, timeout_dur) = match state.runtime.lock() {
+        Ok(r) => (
+            r.mode == crate::settings::RuntimeMode::Running,
+            r.inbox_accept_timeout,
+        ),
+        Err(_) => (false, std::time::Duration::from_secs(120)),
+    };
+
+    if !is_running {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    }
+
+    let cand = match actions.get_candidate(id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到候選" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if cand.status != crate::inbox::candidate_store::CandidateStatus::Pending {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "這則已處理過" })),
+        )
+            .into_response();
+    }
+
+    let actions = actions.clone();
+    let chat_id = cand.chat_id;
+    let thread_key = cand.thread_key.clone();
+    let message_id = cand.message_id;
+
+    let task = tokio::spawn(async move {
+        let thread_id = if thread_key.is_empty() {
+            None
+        } else {
+            Some(thread_key.as_str())
+        };
+        actions.add(chat_id, thread_id, message_id).await
+    });
+
+    match tokio::time::timeout(timeout_dur, task).await {
+        Ok(Ok(result)) => match result {
+            crate::chat::telegram::InboxActionResult::Added { r#ref } => {
+                (StatusCode::OK, Json(json!({ "ok": true, "ref": r#ref }))).into_response()
+            }
+            crate::chat::telegram::InboxActionResult::Processing => (
+                StatusCode::CONFLICT,
+                Json(json!({ "ok": false, "error": "處理中" })),
+            )
+                .into_response(),
+            crate::chat::telegram::InboxActionResult::AlreadyProcessed => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "這則已處理過" })),
+            )
+                .into_response(),
+            crate::chat::telegram::InboxActionResult::NotFound => (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到候選" })),
+            )
+                .into_response(),
+            crate::chat::telegram::InboxActionResult::Failed { reason } => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "error": reason })),
+            )
+                .into_response(),
+            crate::chat::telegram::InboxActionResult::Dismissed => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "狀態不符" })),
+            )
+                .into_response(),
+        },
+        Ok(Err(join_err)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": join_err.to_string() })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            Json(json!({ "ok": false, "error": "逾時" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn dismiss_inbox_candidate(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let is_running = state
+        .runtime
+        .lock()
+        .map(|r| r.mode == crate::settings::RuntimeMode::Running)
+        .unwrap_or(false);
+
+    if !is_running {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    }
+
+    let cand = match actions.get_candidate(id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到候選" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if cand.status != crate::inbox::candidate_store::CandidateStatus::Pending {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "這則已處理過" })),
+        )
+            .into_response();
+    }
+
+    let thread_id = if cand.thread_key.is_empty() {
+        None
+    } else {
+        Some(cand.thread_key.as_str())
+    };
+
+    match actions
+        .dismiss(cand.chat_id, thread_id, cand.message_id)
+        .await
+    {
+        crate::chat::telegram::InboxActionResult::Dismissed => {
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        crate::chat::telegram::InboxActionResult::AlreadyProcessed => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "這則已處理過" })),
+        )
+            .into_response(),
+        crate::chat::telegram::InboxActionResult::Processing => (
+            StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "error": "處理中" })),
+        )
+            .into_response(),
+        crate::chat::telegram::InboxActionResult::NotFound => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到候選" })),
+        )
+            .into_response(),
+        crate::chat::telegram::InboxActionResult::Failed { reason } => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": reason })),
+        )
+            .into_response(),
+        crate::chat::telegram::InboxActionResult::Added { .. } => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "狀態不符" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn restore_inbox_candidate(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let is_running = state
+        .runtime
+        .lock()
+        .map(|r| r.mode == crate::settings::RuntimeMode::Running)
+        .unwrap_or(false);
+
+    if !is_running {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    }
+
+    match actions.restore_candidate(id).await {
+        crate::inbox::actions::RestoreOutcome::Ok => {
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        crate::inbox::actions::RestoreOutcome::NotFound => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到候選" })),
+        )
+            .into_response(),
+        crate::inbox::actions::RestoreOutcome::NotDismissed => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "只有已略過的候選可以復原" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn dismiss_inbox_advice(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let is_running = state
+        .runtime
+        .lock()
+        .map(|r| r.mode == crate::settings::RuntimeMode::Running)
+        .unwrap_or(false);
+
+    if !is_running {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    }
+
+    match crate::inbox::advice_store::dismiss_advice(actions.pool(), id).await {
+        Ok(crate::inbox::advice_store::AdviceActionResult::Ok) => {
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        Ok(crate::inbox::advice_store::AdviceActionResult::NotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到建議" })),
+        )
+            .into_response(),
+        Ok(crate::inbox::advice_store::AdviceActionResult::InvalidState) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "狀態不符" })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn restore_inbox_advice(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let is_running = state
+        .runtime
+        .lock()
+        .map(|r| r.mode == crate::settings::RuntimeMode::Running)
+        .unwrap_or(false);
+
+    if !is_running {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    }
+
+    match crate::inbox::advice_store::restore_advice(actions.pool(), id).await {
+        Ok(crate::inbox::advice_store::AdviceActionResult::Ok) => {
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        Ok(crate::inbox::advice_store::AdviceActionResult::NotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到建議" })),
+        )
+            .into_response(),
+        Ok(crate::inbox::advice_store::AdviceActionResult::InvalidState) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "狀態不符" })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
     }
 }
 

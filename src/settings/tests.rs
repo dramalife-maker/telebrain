@@ -119,6 +119,7 @@ fn state_of(
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
+        inbox_actions: None,
     }
 }
 
@@ -2081,6 +2082,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
+        inbox_actions: None,
     };
     let (_, body) = call(
         router(ok_state),
@@ -2105,6 +2107,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
+        inbox_actions: None,
     };
     let (_, body) = call(
         router(fail_state),
@@ -3912,6 +3915,7 @@ async fn seeded_state_with_mock_login(config: &crate::config::Config) -> Setting
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
+        inbox_actions: None,
     }
 }
 
@@ -4290,6 +4294,7 @@ async fn pick_from_recent_dialogs_when_connected() {
             })]
         }),
         receive_health_provider: super::default_receive_health_provider(),
+        inbox_actions: None,
     };
     let router = router(state);
     let (status, body) = call(router, get("/settings/api/inbox/recent-dialogs")).await;
@@ -4969,6 +4974,663 @@ async fn api_followups_only_active_with_local_time() {
     assert_eq!(list[0]["title"], "進行中");
     assert_eq!(list[0]["attempt_count"], 2);
     assert_eq!(list[0]["next_run"], "2026-11-06 15:30");
+}
+
+// ---- Inbox API (GET /api/inbox) ----
+
+#[tokio::test]
+async fn inbox_api_disabled_returns_enabled_false() {
+    let mut state = empty_state().await;
+    state.inbox_actions = None;
+    let (status, body) = call(router(state), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["enabled"], false);
+}
+
+#[tokio::test]
+async fn inbox_api_listing_ordering_expiration_and_dismissed_advice() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    let actions = Arc::new(crate::inbox::actions::InboxActions::new(
+        root.clone(),
+        pool.clone(),
+        userdata,
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+
+    // 建立 8 天前候選 (過期) 與今天候選 (未過期)
+    sqlx::query(
+        "INSERT INTO inbox_candidates (
+            id, chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at
+        ) VALUES (
+            1, -100, 'topic1', 101, '舊候選', '群組A', '話題1', '2026-11-06 10:00:00', '舊文字', 'pending', datetime('now', '-8 days')
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO inbox_candidates (
+            id, chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at
+        ) VALUES (
+            2, -100, '', 102, '新候選', '群組B', NULL, '2026-11-14 10:00:00', '新文字', 'pending', datetime('now')
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 建立 3 則建議：
+    // 1: sent 8 天前 (過期)
+    // 2: sent 今天 (未過期)
+    // 3: sent 且 dismissed (隱藏)
+    let sample_result = serde_json::json!({
+        "decision": "suggest",
+        "summary": "討論摘要",
+        "facts": ["事實A"],
+        "questions": ["問題B"],
+        "next_step": "下一步C",
+        "reply_draft": "草稿D"
+    })
+    .to_string();
+
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, result_json, status, home_chat_id, sent_at, created_at, updated_at
+        ) VALUES (
+            10, -200, 't1', '建議群1', '話題1', 'snap1', ?, 'sent', -100, datetime('now', '-8 days'), datetime('now', '-8 days'), datetime('now', '-8 days')
+        )",
+    )
+    .bind(&sample_result)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, result_json, status, home_chat_id, sent_at, created_at, updated_at
+        ) VALUES (
+            20, -200, '', '建議群2', NULL, 'snap2', ?, 'sent', -100, datetime('now'), datetime('now'), datetime('now')
+        )",
+    )
+    .bind(&sample_result)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, result_json, status, home_chat_id, sent_at, dismissed_at, created_at, updated_at
+        ) VALUES (
+            30, -200, '', '建議群3', NULL, 'snap3', ?, 'sent', -100, datetime('now'), datetime('now'), datetime('now'), datetime('now')
+        )",
+    )
+    .bind(&sample_result)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, body) = call(router(state), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK, "回應應為 200: {body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+
+    let candidates = json["candidates"].as_array().expect("candidates array");
+    assert_eq!(candidates.len(), 2);
+    // 新的排在前面
+    assert_eq!(candidates[0]["id"], 2);
+    assert_eq!(candidates[0]["expired"], false);
+    assert_eq!(candidates[0]["thread_id"], serde_json::Value::Null);
+    assert_eq!(candidates[1]["id"], 1);
+    assert_eq!(candidates[1]["expired"], true);
+    assert_eq!(candidates[1]["thread_id"], "topic1");
+
+    let advice = json["advice"].as_array().expect("advice array");
+    // 已略過的 batch 30 應被排除
+    assert_eq!(advice.len(), 2);
+    // 新的排在前面
+    assert_eq!(advice[0]["id"], 20);
+    assert_eq!(advice[0]["expired"], false);
+    assert_eq!(advice[0]["summary"], "討論摘要");
+    assert_eq!(advice[0]["reply_draft"], "草稿D");
+    assert_eq!(advice[1]["id"], 10);
+    assert_eq!(advice[1]["expired"], true);
+
+    // pending_count 僅計算未過期的 candidate (id 2) 與未過期的 advice (id 20)
+    assert_eq!(json["pending_count"], 2);
+}
+
+#[tokio::test]
+async fn inbox_action_endpoints_return_503_when_disabled_or_not_running() {
+    let mut state = empty_state().await;
+    state.inbox_actions = None;
+
+    let endpoints = [
+        "/api/inbox/candidates/1/accept",
+        "/api/inbox/candidates/1/dismiss",
+        "/api/inbox/candidates/1/restore",
+        "/api/inbox/advice/1/dismiss",
+        "/api/inbox/advice/1/restore",
+    ];
+
+    for ep in endpoints {
+        let (status, body) =
+            call(router(state.clone()), post_json(ep, serde_json::json!({}))).await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{ep} 應回 503: {body}"
+        );
+    }
+
+    // 當在 Setup 模式時也應回 503
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    let actions = Arc::new(crate::inbox::actions::InboxActions::new(
+        root,
+        pool.clone(),
+        userdata,
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+    let mut setup_state = state_of(
+        db_path,
+        pool,
+        Some(Arc::new(store)),
+        RuntimeStatus::setup("test"),
+    );
+    setup_state.inbox_actions = Some(actions);
+
+    for ep in endpoints {
+        let (status, body) = call(
+            router(setup_state.clone()),
+            post_json(ep, serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Setup 模式 {ep} 應回 503: {body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn inbox_candidate_actions_accept_dismiss_restore_and_error_codes() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    let actions = Arc::new(crate::inbox::actions::InboxActions::new(
+        root.clone(),
+        pool.clone(),
+        userdata,
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+
+    // 建立原始紀錄在 JSONL 中
+    let rec1 = crate::inbox::record::InboxRecord {
+        message_id: 101,
+        chat_id: -100,
+        thread_id: None,
+        direction: crate::inbox::record::Direction::In,
+        from: Some("Alice".into()),
+        date: "2026-11-14T10:00:00Z".into(),
+        chat_title: Some("生活群".into()),
+        thread_title: None,
+        text: Some("買牛奶".into()),
+        media: None,
+        reply_to: None,
+        status: None,
+    };
+    crate::inbox::store::append_record(&root, &rec1).unwrap();
+
+    let rec2 = crate::inbox::record::InboxRecord {
+        message_id: 102,
+        chat_id: -100,
+        thread_id: Some("topic2".into()),
+        direction: crate::inbox::record::Direction::In,
+        from: Some("Bob".into()),
+        date: "2026-11-14T10:05:00Z".into(),
+        chat_title: Some("生活群".into()),
+        thread_title: Some("修繕".into()),
+        text: Some("修水管".into()),
+        media: None,
+        reply_to: None,
+        status: Some("dismissed".into()),
+    };
+    crate::inbox::store::append_record(&root, &rec2).unwrap();
+
+    // 候選 1: pending
+    sqlx::query(
+        "INSERT INTO inbox_candidates (
+            id, chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at
+        ) VALUES (
+            1, -100, '', 101, '買牛奶', '生活群', NULL, '2026-11-14 10:00:00', '買牛奶', 'pending', datetime('now')
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 候選 2: dismissed
+    sqlx::query(
+        "INSERT INTO inbox_candidates (
+            id, chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at
+        ) VALUES (
+            2, -100, 'topic2', 102, '修水管', '生活群', '修繕', '2026-11-14 10:05:00', '修水管', 'dismissed', datetime('now')
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 404: 不存在的候選
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/999/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/999/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/999/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 400: 對 dismissed 的候選 2 accept 或 dismiss
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/2/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("這則已處理過"), "body: {body}");
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/2/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("這則已處理過"), "body: {body}");
+
+    // accept 候選 1
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/1/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "accept 應成功: {body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert!(json["ref"].is_string());
+
+    // 再次操作候選 1 應回 400
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/1/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("這則已處理過"));
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/1/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("這則已處理過"));
+
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/1/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // restore 候選 2 (dismissed -> pending)
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/2/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "restore 應成功: {body}");
+    let cand2 = crate::inbox::candidate_store::get_candidate_by_id(&pool, 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cand2.status,
+        crate::inbox::candidate_store::CandidateStatus::Pending
+    );
+
+    // dismiss 候選 2 (pending -> dismissed)
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/2/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "dismiss 應成功: {body}");
+    let cand2 = crate::inbox::candidate_store::get_candidate_by_id(&pool, 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cand2.status,
+        crate::inbox::candidate_store::CandidateStatus::Dismissed
+    );
+}
+
+#[tokio::test]
+async fn inbox_candidate_accept_sink_failure_and_timeout_and_accept_while_adding() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+
+    // 使用不存在的 agent 讓 sink 必然失敗 (回 502)
+    let actions_fail = Arc::new(crate::inbox::actions::InboxActions::new(
+        root.clone(),
+        pool.clone(),
+        userdata.clone(),
+        crate::config::TodoDestination::McpAgent,
+        data_dir.to_string_lossy().into_owned(),
+        "nonexistent-sink-agent".into(),
+        "fake-mcp".into(),
+        "http://127.0.0.1:9999".into(),
+        "fake-token".into(),
+        "instruction".into(),
+    ));
+
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions_fail);
+
+    let rec3 = crate::inbox::record::InboxRecord {
+        message_id: 103,
+        chat_id: -100,
+        thread_id: None,
+        direction: crate::inbox::record::Direction::In,
+        from: Some("Carol".into()),
+        date: "2026-11-14T10:10:00Z".into(),
+        chat_title: Some("生活群".into()),
+        thread_title: None,
+        text: Some("買咖啡".into()),
+        media: None,
+        reply_to: None,
+        status: None,
+    };
+    crate::inbox::store::append_record(&root, &rec3).unwrap();
+
+    sqlx::query(
+        "INSERT INTO inbox_candidates (
+            id, chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at
+        ) VALUES (
+            3, -100, '', 103, '買咖啡', '生活群', NULL, '2026-11-14 10:10:00', '買咖啡', 'pending', datetime('now')
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 1. Sink failure -> 502, candidate 仍維持 pending
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/3/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_GATEWAY,
+        "sink failure 應回 502: {body}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(json["error"].is_string());
+
+    let cand3 = crate::inbox::candidate_store::get_candidate_by_id(&pool, 3)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cand3.status,
+        crate::inbox::candidate_store::CandidateStatus::Pending,
+        "sink 失敗候選應維持 pending"
+    );
+
+    // 換回正常 actions 以測試 409 與 504
+    let actions_ok = Arc::new(crate::inbox::actions::InboxActions::new(
+        root.clone(),
+        pool.clone(),
+        userdata.clone(),
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+    state.inbox_actions = Some(actions_ok);
+
+    // 2. Accept while adding -> 409
+    // 手動佔住 inflight lock
+    let guard =
+        crate::inbox::confirm::hold_inflight_for_test(-100, None, 103).expect("begin inflight");
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/3/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "in-flight 應回 409: {body}");
+    drop(guard);
+
+    // 3. Timeout -> 504 (注入極短逾時 0s)
+    state.runtime.lock().unwrap().inbox_accept_timeout = std::time::Duration::ZERO;
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/3/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "逾時應回 504: {body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+}
+
+#[tokio::test]
+async fn inbox_advice_dismiss_and_restore_endpoints() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    let actions = Arc::new(crate::inbox::actions::InboxActions::new(
+        root.clone(),
+        pool.clone(),
+        userdata,
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+
+    let sample_result = serde_json::json!({
+        "decision": "suggest",
+        "summary": "測試建議",
+        "facts": ["事實1"],
+        "questions": [],
+        "next_step": "下一步",
+        "reply_draft": null
+    })
+    .to_string();
+
+    // 建議 10: sent 且未略過
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, result_json, status, home_chat_id, sent_at, created_at, updated_at
+        ) VALUES (
+            10, -200, '', '建議群1', NULL, 'snap1', ?, 'sent', -100, datetime('now'), datetime('now'), datetime('now')
+        )",
+    )
+    .bind(&sample_result)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 建議 20: sent 且已略過
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, result_json, status, home_chat_id, sent_at, dismissed_at, created_at, updated_at
+        ) VALUES (
+            20, -200, '', '建議群2', NULL, 'snap2', ?, 'sent', -100, datetime('now'), datetime('now'), datetime('now'), datetime('now')
+        )",
+    )
+    .bind(&sample_result)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 404: 不存在的建議
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/999/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/999/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 400: 對已略過的建議 20 dismiss，或對未略過的建議 10 restore
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/20/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "dismiss advice 20 should be 400: {body}"
+    );
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/10/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "restore advice 10 should be 400: {body}"
+    );
+
+    // dismiss 建議 10
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/10/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "dismiss advice 應成功: {body}");
+
+    // restore 建議 20
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/20/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "restore advice 應成功: {body}");
+
+    // 確認 GET /api/inbox 現在列出建議 20
+    let (status, body) = call(router(state), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let advice = json["advice"].as_array().unwrap();
+    assert_eq!(advice.len(), 1);
+    assert_eq!(advice[0]["id"], 20);
 }
 
 // ---- 首次設定的對話偵測（setup detect） ----

@@ -67,6 +67,7 @@ pub struct RuntimeStatus {
     pub schedule_drafter: Option<Arc<dyn ScheduleDrafter>>,
     pub schedule_draft_running: Arc<AtomicBool>,
     pub schedule_draft_timeout: std::time::Duration,
+    pub inbox_accept_timeout: std::time::Duration,
 }
 
 impl std::fmt::Debug for RuntimeStatus {
@@ -86,6 +87,7 @@ impl RuntimeStatus {
             schedule_drafter: None,
             schedule_draft_running: Arc::new(AtomicBool::new(false)),
             schedule_draft_timeout: std::time::Duration::from_secs(120),
+            inbox_accept_timeout: std::time::Duration::from_secs(120),
         }
     }
 
@@ -96,6 +98,7 @@ impl RuntimeStatus {
             schedule_drafter: None,
             schedule_draft_running: Arc::new(AtomicBool::new(false)),
             schedule_draft_timeout: std::time::Duration::from_secs(120),
+            inbox_accept_timeout: std::time::Duration::from_secs(120),
         }
     }
 
@@ -137,4 +140,6 @@ pub struct SettingsState {
     pub recent_dialogs_provider: RecentDialogsProvider,
     /// 收訊 loop 健康（active／last_update／stall 重連次數）。
     pub receive_health_provider: ReceiveHealthProvider,
+    /// Inbox 共用操作（add/dismiss/restore）與候選列表；未啟用或設定模式為 None。
+    pub inbox_actions: Option<Arc<crate::inbox::actions::InboxActions>>,
 }

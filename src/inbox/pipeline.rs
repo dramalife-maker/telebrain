@@ -23,15 +23,22 @@ use crate::inbox::store::load_window_records;
 use crate::inbox::summary::{SummaryInput, write_summary};
 
 /// 一則待確認候選在確認清單中的完整定址（供 callback 的 `inbox:add|dismiss:...` 使用）。
+#[derive(Clone, Debug)]
 pub struct ConfirmEntry {
     pub chat_id: i64,
     pub thread_id: Option<String>,
     pub message_id: i64,
     /// 已含編號與話題行的完整文字（`format_confirm_entry` 輸出）。
     pub text: String,
+    pub label: String,
+    pub chat_title: Option<String>,
+    pub thread_title: Option<String>,
+    pub message_date: Option<String>,
+    pub raw_text: String,
 }
 
 /// 一次 digest 的確認清單：主場訊息開頭 + 逐候選內容。
+#[derive(Clone, Debug)]
 pub struct ConfirmList {
     pub header: String,
     pub entries: Vec<ConfirmEntry>,
@@ -189,6 +196,11 @@ fn build_confirm_list(
                 thread_id: c.record.thread_id.clone(),
                 message_id: c.record.message_id,
                 text: format_confirm_entry(i + 1, &label, &t_label),
+                label,
+                chat_title: Some(resolved.chat_title),
+                thread_title: resolved.thread_title,
+                message_date: Some(c.record.date.clone()),
+                raw_text: c.record.text.clone().unwrap_or_default(),
             }
         })
         .collect();
@@ -508,21 +520,7 @@ mod tests {
                 resolver: &mut resolver,
                 name_cache: &mut cache,
                 notify_failure: &mut |msg| failures.push(msg.to_string()),
-                send_confirm: &mut |list: &ConfirmList| {
-                    delivered.push(ConfirmList {
-                        header: list.header.clone(),
-                        entries: list
-                            .entries
-                            .iter()
-                            .map(|e| ConfirmEntry {
-                                chat_id: e.chat_id,
-                                thread_id: e.thread_id.clone(),
-                                message_id: e.message_id,
-                                text: e.text.clone(),
-                            })
-                            .collect(),
-                    })
-                },
+                send_confirm: &mut |list: &ConfirmList| delivered.push(list.clone()),
             },
         );
 

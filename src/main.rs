@@ -193,6 +193,8 @@ struct App {
     /// digest 執行依賴；`run()` 的排程 tick 與 MCP `inbox_digest_run` 共用同一份
     /// （含同一把序列化 lock）。
     digest_deps: telebrain::inbox::runtime::DigestRuntimeDeps,
+    /// Inbox 共用操作（add/dismiss/restore）與候選列表；未啟用時為 None。
+    inbox_actions: Option<Arc<telebrain::inbox::actions::InboxActions>>,
 }
 
 /// 設定頁「套用並重啟」的請求；結果由 supervisor 在重建完成（或失敗）後回覆。
@@ -277,6 +279,7 @@ async fn run_setup_mode(
         pending_user_login: Arc::new(std::sync::Mutex::new(None)),
         recent_dialogs_provider: telebrain::settings::default_recent_dialogs_provider(),
         receive_health_provider: telebrain::settings::default_receive_health_provider(),
+        inbox_actions: None,
     };
     let server = tokio::spawn(telebrain::mcp::server::serve_on(
         listener,
@@ -502,22 +505,12 @@ impl App {
                 let chat = chat.clone();
                 let home_chat = home_chat.clone();
                 let home_thread = home_thread.clone();
-                let header = list.header.clone();
-                let entries: Vec<_> = list
-                    .entries
-                    .iter()
-                    .map(|e| telebrain::inbox::pipeline::ConfirmEntry {
-                        chat_id: e.chat_id,
-                        thread_id: e.thread_id.clone(),
-                        message_id: e.message_id,
-                        text: e.text.clone(),
-                    })
-                    .collect();
+                let list = list.clone();
                 tokio::task::block_in_place(move || {
                     tokio::runtime::Handle::current().block_on(chat.send_confirm_list(
                         &home_chat,
                         home_thread.as_deref(),
-                        &telebrain::inbox::pipeline::ConfirmList { header, entries },
+                        &list,
                     ))
                 })
                 .map_err(|e| e.to_string())
@@ -561,7 +554,7 @@ impl App {
             digest_deps.clone(),
         ));
         let tools = Tools::new(
-            userdata,
+            userdata.clone(),
             config
                 .enabled_agents()
                 .keys()
@@ -629,6 +622,28 @@ impl App {
             PathBuf::from(workdir),
         ));
 
+        let inbox_actions = if config.inbox.user_client_configured {
+            let todo_cwd = {
+                let dir = data_dir.join(".brain").join("inbox-todo-sink");
+                std::fs::create_dir_all(&dir)?;
+                dir.to_string_lossy().into_owned()
+            };
+            Some(Arc::new(telebrain::inbox::actions::InboxActions::new(
+                telebrain::inbox::inbox_root(&data_dir),
+                store.pool().clone(),
+                userdata.clone(),
+                config.inbox.todo_destination,
+                todo_cwd,
+                config.brain.agent.clone(),
+                config.inbox.todo_mcp_name.clone(),
+                config.inbox.todo_mcp_url.clone(),
+                config.inbox.todo_mcp_token.clone(),
+                config.inbox.todo_instruction.clone(),
+            )))
+        } else {
+            None
+        };
+
         Ok(Self {
             config,
             chat,
@@ -641,6 +656,7 @@ impl App {
             data_dir,
             receive_hub,
             digest_deps,
+            inbox_actions,
         })
     }
 
@@ -682,138 +698,22 @@ impl App {
 
         // Inbox 確認清單的 add／dismiss 按鈕：依設定寫入目的地／標記狀態，
         // 完全不經過 `ChatAdapter::ask` 的 pending map。
-        {
-            let inbox_root_for_cb = telebrain::inbox::inbox_root(&self.data_dir);
-            let userdata_for_cb = Arc::new(UserDataStore::new(self.store.pool().clone()));
-            let pool_for_cb = self.store.pool().clone();
-            let agent_name_for_cb = self.config.brain.agent.clone();
-            let todo_cwd = {
-                let dir = self.data_dir.join(".brain").join("inbox-todo-sink");
-                std::fs::create_dir_all(&dir)?;
-                dir.to_string_lossy().into_owned()
-            };
-            let todo_destination = self.config.inbox.todo_destination;
-            let todo_mcp_name = self.config.inbox.todo_mcp_name.clone();
-            let todo_mcp_url = self.config.inbox.todo_mcp_url.clone();
-            let todo_mcp_token = self.config.inbox.todo_mcp_token.clone();
-            let todo_instruction = self.config.inbox.todo_instruction.clone();
+        if let Some(actions) = self.inbox_actions.as_ref() {
+            let actions = actions.clone();
             self.chat.set_inbox_handler(Arc::new(move |cb| {
-                let inbox_root = inbox_root_for_cb.clone();
-                let userdata = userdata_for_cb.clone();
-                let pool = pool_for_cb.clone();
-                let agent_name = agent_name_for_cb.clone();
-                let todo_cwd = todo_cwd.clone();
-                let todo_mcp_name = todo_mcp_name.clone();
-                let todo_mcp_url = todo_mcp_url.clone();
-                let todo_mcp_token = todo_mcp_token.clone();
-                let todo_instruction = todo_instruction.clone();
+                let actions = actions.clone();
                 Box::pin(async move {
                     match cb.action {
                         InboxCallbackAction::Done => InboxActionResult::AlreadyProcessed,
                         InboxCallbackAction::Add => {
-                            let Some(rec) = telebrain::inbox::store::find_record(
-                                &inbox_root,
-                                cb.chat_id,
-                                cb.thread_id.as_deref(),
-                                cb.message_id,
-                            ) else {
-                                return InboxActionResult::NotFound;
-                            };
-                            let chat_title = rec
-                                .chat_title
-                                .clone()
-                                .unwrap_or_else(|| rec.chat_id.to_string());
-                            let thread_title =
-                                rec.thread_title.clone().unwrap_or_else(|| "—".to_string());
-
-                            let outcome = match todo_destination {
-                                telebrain::config::TodoDestination::Mytodo => {
-                                    let sink =
-                                        telebrain::inbox::sink::MytodoSink::new(userdata.clone());
-                                    telebrain::inbox::confirm::confirm_add(
-                                        &inbox_root,
-                                        &rec,
-                                        &chat_title,
-                                        &thread_title,
-                                        &sink,
-                                    )
-                                    .await
-                                }
-                                telebrain::config::TodoDestination::McpAgent => {
-                                    match telebrain::inbox::sink::McpAgentSink::from_agent(
-                                        &pool,
-                                        &agent_name,
-                                        todo_cwd,
-                                        McpServerRef {
-                                            name: todo_mcp_name,
-                                            url: todo_mcp_url,
-                                            token: todo_mcp_token,
-                                        },
-                                        todo_instruction,
-                                    )
-                                    .await
-                                    {
-                                        Ok(sink) => {
-                                            telebrain::inbox::confirm::confirm_add(
-                                                &inbox_root,
-                                                &rec,
-                                                &chat_title,
-                                                &thread_title,
-                                                &sink,
-                                            )
-                                            .await
-                                        }
-                                        Err(reason) => {
-                                            return InboxActionResult::Failed { reason };
-                                        }
-                                    }
-                                }
-                            };
-
-                            match outcome {
-                                Ok((
-                                    telebrain::inbox::confirm::MarkOutcome::Updated,
-                                    Some(todo_ref),
-                                )) => InboxActionResult::Added { r#ref: todo_ref },
-                                Ok((telebrain::inbox::confirm::MarkOutcome::Updated, None)) => {
-                                    InboxActionResult::Failed {
-                                        reason: "todo 未回傳 ref".into(),
-                                    }
-                                }
-                                Ok((
-                                    telebrain::inbox::confirm::MarkOutcome::AlreadyProcessed,
-                                    _,
-                                )) => InboxActionResult::AlreadyProcessed,
-                                Ok((telebrain::inbox::confirm::MarkOutcome::InFlight, _)) => {
-                                    InboxActionResult::Processing
-                                }
-                                Ok((telebrain::inbox::confirm::MarkOutcome::NotFound, _)) => {
-                                    InboxActionResult::NotFound
-                                }
-                                Err(reason) => InboxActionResult::Failed { reason },
-                            }
+                            actions
+                                .add(cb.chat_id, cb.thread_id.as_deref(), cb.message_id)
+                                .await
                         }
                         InboxCallbackAction::Dismiss => {
-                            match telebrain::inbox::confirm::confirm_dismiss(
-                                &inbox_root,
-                                cb.chat_id,
-                                cb.thread_id.as_deref(),
-                                cb.message_id,
-                            ) {
-                                Ok(telebrain::inbox::confirm::MarkOutcome::Updated) => {
-                                    InboxActionResult::Dismissed
-                                }
-                                Ok(telebrain::inbox::confirm::MarkOutcome::AlreadyProcessed) => {
-                                    InboxActionResult::AlreadyProcessed
-                                }
-                                Ok(telebrain::inbox::confirm::MarkOutcome::NotFound) => {
-                                    InboxActionResult::NotFound
-                                }
-                                Ok(telebrain::inbox::confirm::MarkOutcome::InFlight) => {
-                                    InboxActionResult::Processing
-                                }
-                                Err(reason) => InboxActionResult::Failed { reason },
-                            }
+                            actions
+                                .dismiss(cb.chat_id, cb.thread_id.as_deref(), cb.message_id)
+                                .await
                         }
                     }
                 })
@@ -1473,6 +1373,7 @@ async fn supervise(
             pending_user_login: Arc::new(std::sync::Mutex::new(None)),
             recent_dialogs_provider: app.receive_hub.provider(),
             receive_health_provider: app.receive_hub.health_provider(),
+            inbox_actions: app.inbox_actions.clone(),
         });
         let router = app.mcp_router.clone().merge(settings);
         let previous_pending_apply = AtomicBool::new(false);
@@ -1976,6 +1877,7 @@ mod tests {
             pending_user_login: Arc::new(std::sync::Mutex::new(None)),
             recent_dialogs_provider: telebrain::settings::default_recent_dialogs_provider(),
             receive_health_provider: telebrain::settings::default_receive_health_provider(),
+            inbox_actions: None,
         });
         let merged = mcp_router.merge(settings);
 
