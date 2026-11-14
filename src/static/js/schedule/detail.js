@@ -179,7 +179,7 @@ async function renderScheduleDetail(id, options = {}) {
   currentDetailSchedule = body.schedule;
 
   if (shouldPreserve) {
-    for (const key of ['title', 'sphere', 'chat_id', 'message_thread_id', 'prompt', 'agent_type', 'agent_model', 'project_id']) {
+    for (const key of ['title', 'sphere', 'kind', 'chat_id', 'message_thread_id', 'prompt', 'agent_type', 'agent_model', 'project_id']) {
       if (!unsavedFields.has(key)) {
         if (key === 'chat_id' || key === 'message_thread_id' || key === 'project_id') {
           currentDraft[key] = currentDetailSchedule[key] != null ? String(currentDetailSchedule[key]) : '';
@@ -190,10 +190,19 @@ async function renderScheduleDetail(id, options = {}) {
         }
       }
     }
+    if (!unsavedFields.has('rule')) {
+      currentDraft.cron = currentDetailSchedule.cron || '';
+      currentDraft.is_recurring = currentDetailSchedule.is_recurring !== false;
+      currentDraft.previewNextRun = null;
+    }
   } else {
     currentDraft = {
       title: currentDetailSchedule.title || '',
       sphere: currentDetailSchedule.sphere || 'personal',
+      kind: currentDetailSchedule.kind || 'static',
+      cron: currentDetailSchedule.cron || '',
+      is_recurring: currentDetailSchedule.is_recurring !== false,
+      previewNextRun: null,
       chat_id: currentDetailSchedule.chat_id != null ? String(currentDetailSchedule.chat_id) : '',
       message_thread_id: currentDetailSchedule.message_thread_id != null ? String(currentDetailSchedule.message_thread_id) : '',
       prompt: currentDetailSchedule.prompt || '',
@@ -219,14 +228,17 @@ function renderDetailDOM() {
   const stClass = st === '已暫停' ? 'paused' : st === '上次失敗' ? 'failed' : st === '已結束' ? 'done' : 'active';
 
   const tz = getScheduleTimezone();
-  const rule = scheduleRuleText(s);
-  const isMono = s.is_recurring && rule === s.cron;
+  const displayCron = unsavedFields.has('rule') ? currentDraft.cron : s.cron;
+  const displayRecurring = unsavedFields.has('rule') ? currentDraft.is_recurring : s.is_recurring;
+  const rule = scheduleRuleText({ cron: displayCron, is_recurring: displayRecurring });
+  const isMono = displayRecurring && rule === displayCron;
   const ruleHtml = isMono ? `<code>${escapeHtml(rule)}</code>` : escapeHtml(rule);
 
+  const displayNextRun = (unsavedFields.has('rule') && currentDraft.previewNextRun) ? currentDraft.previewNextRun : s.next_run;
   let nextText = '—';
   if (st === '已暫停') nextText = '已暫停';
-  else if (st === '已結束' || !s.next_run) nextText = '—';
-  else nextText = scheduleTimeText(s.next_run, tz);
+  else if (st === '已結束' || !displayNextRun) nextText = '—';
+  else nextText = scheduleTimeText(displayNextRun, tz);
 
   let lastRunText = '尚未執行';
   if (s.last_run_at) {
@@ -261,10 +273,12 @@ function renderDetailDOM() {
     <div class="schedule-card" id="schedule-fields-card">
       <div class="schedule-card-row" id="schedule-field-title"></div>
       <div class="schedule-card-row" id="schedule-field-sphere"></div>
+      <div class="schedule-card-row" id="schedule-field-kind"></div>
+      <div class="schedule-card-row" id="schedule-field-rule"></div>
       <div class="schedule-card-row" id="schedule-field-chat"></div>
       <div class="schedule-card-row" id="schedule-field-thread"></div>
       <div class="schedule-card-row" id="schedule-field-prompt"></div>
-      ${s.kind === 'agent' ? `
+      ${currentDraft.kind === 'agent' ? `
         <div class="schedule-card-row" id="schedule-field-agent"></div>
         <div class="schedule-card-row" id="schedule-field-model"></div>
         <div class="schedule-card-row" id="schedule-field-project"></div>
@@ -298,10 +312,12 @@ function renderDetailDOM() {
 function renderFieldRows() {
   renderTitleRow();
   renderSphereRow();
+  renderKindRow();
+  renderRuleRow();
   renderChatRow();
   renderThreadRow();
   renderPromptRow();
-  if (currentDetailSchedule && currentDetailSchedule.kind === 'agent') {
+  if (currentDraft.kind === 'agent') {
     renderAgentRow();
     renderModelRow();
     renderProjectRow();
@@ -319,6 +335,7 @@ function renderCardRow({
   onConfirm,
   extraRowHtml = '',
   onRender,
+  editable = true,
 }) {
   const row = el(rowId);
   if (!row) return;
@@ -331,15 +348,17 @@ function renderCardRow({
       <div class="schedule-card-row-head">
         <span class="schedule-field-label">${label}</span>
         <span class="schedule-field-value${valClass}">${displayHtml}${isChanged ? '<span class="schedule-unsaved-badge">未儲存</span>' : ''}</span>
-        <button type="button" class="schedule-btn-edit">修改</button>
+        ${editable ? '<button type="button" class="schedule-btn-edit">修改</button>' : ''}
       </div>
       ${extraRowHtml}
       <p class="field-error" hidden></p>
     `;
-    row.querySelector('.schedule-btn-edit').addEventListener('click', () => {
-      editingField = field;
-      renderFieldRows();
-    });
+    if (editable) {
+      row.querySelector('.schedule-btn-edit').addEventListener('click', () => {
+        editingField = field;
+        renderFieldRows();
+      });
+    }
     if (onRender) onRender(row);
   } else {
     row.innerHTML = `
@@ -362,8 +381,12 @@ function renderCardRow({
     row.querySelector('.schedule-btn-confirm').addEventListener('click', async () => {
       if (onConfirm) await onConfirm(row);
       editingField = null;
-      renderFieldRows();
-      updateSaveBar();
+      if (field === 'kind') {
+        renderDetailDOM();
+      } else {
+        renderFieldRows();
+        updateSaveBar();
+      }
     });
     if (onEditOpen) onEditOpen(row);
   }
@@ -421,6 +444,143 @@ function renderSphereRow() {
       currentDraft.sphere = selectedSphere;
       if (selectedSphere !== (currentDetailSchedule.sphere || 'personal')) unsavedFields.add('sphere');
       else unsavedFields.delete('sphere');
+    },
+  });
+}
+
+function renderKindRow() {
+  const val = currentDraft.kind || 'static';
+  const displayVal = val === 'agent' ? 'Agent' : '提醒';
+  let selectedKind = val;
+
+  renderCardRow({
+    field: 'kind',
+    rowId: 'schedule-field-kind',
+    label: '執行方式',
+    displayHtml: displayVal,
+    editorHtml: `
+      <div role="radiogroup" aria-label="執行方式" class="schedule-radiogroup">
+        <button type="button" role="radio" aria-checked="${val === 'static'}" class="schedule-radio-btn" data-val="static">提醒</button>
+        <button type="button" role="radio" aria-checked="${val === 'agent'}" class="schedule-radio-btn" data-val="agent">Agent</button>
+      </div>
+    `,
+    onEditOpen: (row) => {
+      const btns = row.querySelectorAll('.schedule-radio-btn');
+      btns.forEach(b => b.addEventListener('click', () => {
+        selectedKind = b.dataset.val;
+        btns.forEach(other => other.setAttribute('aria-checked', other.dataset.val === selectedKind ? 'true' : 'false'));
+      }));
+    },
+    onConfirm: () => {
+      currentDraft.kind = selectedKind;
+      if (selectedKind === 'agent') {
+        if (!currentDraft.agent_type) {
+          currentDraft.agent_type = (configCache && configCache.brain && configCache.brain.agent) || 'claude-code';
+        }
+        if (currentDraft.agent_model === undefined) {
+          currentDraft.agent_model = null;
+        }
+        if (currentDraft.project_id === undefined) {
+          currentDraft.project_id = '';
+        }
+      }
+      const orig = currentDetailSchedule.kind || 'static';
+      if (selectedKind !== orig) unsavedFields.add('kind');
+      else unsavedFields.delete('kind');
+    },
+  });
+}
+
+let currentRulePreviewNextRun = null;
+let currentRulePreviewError = null;
+
+function renderRuleRow() {
+  const displayCron = currentDraft.cron || '';
+  const displayRecurring = currentDraft.is_recurring !== false;
+  const rule = scheduleRuleText({ cron: displayCron, is_recurring: displayRecurring });
+  const isMono = displayRecurring && rule === displayCron;
+  const displayHtml = isMono ? `<code>${escapeHtml(rule)}</code>` : escapeHtml(rule);
+
+  let editorInstance = null;
+
+  renderCardRow({
+    field: 'rule',
+    rowId: 'schedule-field-rule',
+    label: '重複',
+    displayHtml,
+    editable: currentDetailSchedule && currentDetailSchedule.status !== 'done',
+    editorHtml: `
+      <div class="schedule-rule-editor" id="detail-rule-editor"></div>
+      <div class="schedule-rule-editor-preview" id="detail-rule-preview"></div>
+      <p class="field-error" id="detail-rule-error" hidden></p>
+    `,
+    onEditOpen: (row) => {
+      const box = row.querySelector('#detail-rule-editor');
+      const previewEl = row.querySelector('#detail-rule-preview');
+      const errorEl = row.querySelector('#detail-rule-error');
+      const confirmBtn = row.querySelector('.schedule-btn-confirm');
+
+      function updatePreview(loading, nextRun, error) {
+        if (loading) {
+          currentRulePreviewError = '計算中';
+          if (confirmBtn) confirmBtn.disabled = true;
+          if (previewEl) previewEl.textContent = '計算下次執行時間中…';
+          if (errorEl) { errorEl.hidden = true; errorEl.textContent = ''; }
+        } else if (error) {
+          currentRulePreviewError = error;
+          if (confirmBtn) confirmBtn.disabled = true;
+          if (previewEl) previewEl.textContent = '';
+          if (errorEl) { errorEl.hidden = false; errorEl.textContent = error; }
+        } else {
+          currentRulePreviewError = null;
+          if (confirmBtn) confirmBtn.disabled = false;
+          if (errorEl) { errorEl.hidden = true; errorEl.textContent = ''; }
+          if (previewEl) {
+            const tz = getScheduleTimezone();
+            previewEl.textContent = nextRun ? `下次執行：${scheduleTimeText(nextRun, tz)}` : '';
+          }
+        }
+      }
+
+      editorInstance = renderScheduleRuleEditor(box, {
+        prefix: 'sc',
+        cron: currentDraft.cron,
+        is_recurring: currentDraft.is_recurring,
+        onPreviewStart: () => {
+          updatePreview(true, null, null);
+        },
+        onPreviewSuccess: (data) => {
+          currentRulePreviewNextRun = data.next_run;
+          updatePreview(false, data.next_run, null);
+        },
+        onPreviewError: (errMsg) => {
+          currentRulePreviewNextRun = null;
+          updatePreview(false, null, errMsg);
+        },
+      });
+
+      editorInstance.triggerPreview();
+    },
+    onConfirm: () => {
+      if (currentRulePreviewError || !editorInstance) return;
+      try {
+        const newCron = editorInstance.getCron();
+        const newRecurring = editorInstance.isRecurring();
+        currentDraft.cron = newCron;
+        currentDraft.is_recurring = newRecurring;
+        if (currentRulePreviewNextRun) {
+          currentDraft.previewNextRun = currentRulePreviewNextRun;
+        }
+        const origCron = currentDetailSchedule.cron || '';
+        const origRecurring = currentDetailSchedule.is_recurring !== false;
+        if (newCron !== origCron || newRecurring !== origRecurring) {
+          unsavedFields.add('rule');
+        } else {
+          unsavedFields.delete('rule');
+        }
+      } catch (err) {
+        // rule syntax error
+      }
     },
   });
 }
@@ -639,6 +799,10 @@ function discardEdits() {
   currentDraft = {
     title: currentDetailSchedule.title || '',
     sphere: currentDetailSchedule.sphere || 'personal',
+    kind: currentDetailSchedule.kind || 'static',
+    cron: currentDetailSchedule.cron || '',
+    is_recurring: currentDetailSchedule.is_recurring !== false,
+    previewNextRun: null,
     chat_id: currentDetailSchedule.chat_id != null ? String(currentDetailSchedule.chat_id) : '',
     message_thread_id: currentDetailSchedule.message_thread_id != null ? String(currentDetailSchedule.message_thread_id) : '',
     prompt: currentDetailSchedule.prompt || '',
@@ -657,6 +821,14 @@ function validateEdits() {
   let valid = true;
   const saveErr = el('schedule-save-error');
   if (saveErr) saveErr.hidden = true;
+
+  if (editingField === 'rule' && currentRulePreviewError) {
+    if (saveErr) {
+      saveErr.hidden = false;
+      saveErr.textContent = '排程規則有誤，無法儲存';
+    }
+    return false;
+  }
 
   if (!currentDraft.title || !currentDraft.title.trim()) {
     valid = false;
@@ -708,7 +880,12 @@ async function saveEdits() {
     prompt: currentDraft.prompt,
   };
 
-  if (s.kind === 'agent') {
+  if (unsavedFields.has('rule')) {
+    payload.cron = currentDraft.cron;
+    payload.is_recurring = currentDraft.is_recurring;
+  }
+
+  if (currentDraft.kind === 'agent') {
     payload.agent = {
       agent_type: currentDraft.agent_type,
       agent_model: currentDraft.agent_model ? currentDraft.agent_model.trim() : null,
@@ -755,10 +932,22 @@ async function saveEdits() {
   currentDetailSchedule.chat_id = payload.chat_id;
   currentDetailSchedule.message_thread_id = payload.message_thread_id;
   currentDetailSchedule.prompt = payload.prompt;
+  currentDetailSchedule.kind = currentDraft.kind;
   if (payload.agent) {
     currentDetailSchedule.agent_type = payload.agent.agent_type;
     currentDetailSchedule.agent_model = payload.agent.agent_model;
     currentDetailSchedule.project_id = payload.agent.project_id;
+  } else {
+    currentDetailSchedule.agent_type = null;
+    currentDetailSchedule.agent_model = null;
+    currentDetailSchedule.project_id = null;
+  }
+  if (payload.cron !== undefined) {
+    currentDetailSchedule.cron = payload.cron;
+    currentDetailSchedule.is_recurring = payload.is_recurring;
+    if (currentDraft.previewNextRun) {
+      currentDetailSchedule.next_run = currentDraft.previewNextRun;
+    }
   }
 
   const found = schedulesList.find(item => item.id === s.id);
@@ -768,13 +957,26 @@ async function saveEdits() {
     found.chat_id = payload.chat_id;
     found.message_thread_id = payload.message_thread_id;
     found.prompt = payload.prompt;
+    found.kind = currentDraft.kind;
     if (payload.agent) {
       found.agent_type = payload.agent.agent_type;
       found.agent_model = payload.agent.agent_model;
       found.project_id = payload.agent.project_id;
+    } else {
+      found.agent_type = null;
+      found.agent_model = null;
+      found.project_id = null;
+    }
+    if (payload.cron !== undefined) {
+      found.cron = payload.cron;
+      found.is_recurring = payload.is_recurring;
+      if (currentDraft.previewNextRun) {
+        found.next_run = currentDraft.previewNextRun;
+      }
     }
   }
 
+  currentDraft.previewNextRun = null;
   unsavedFields.clear();
   editingField = null;
   renderScheduleItems();
@@ -812,7 +1014,7 @@ async function handleTogglePause() {
     if (errEl) {
       let msg = body.error || '操作失敗';
       if (msg.includes('這個一次性排程的時間已過，請先修改時間')) {
-        msg = msg + ' 可以在 Telegram 請大腦修改時間。';
+        msg = msg + ' 請先在「重複」修改時間。';
       }
       errEl.hidden = false;
       errEl.textContent = msg;

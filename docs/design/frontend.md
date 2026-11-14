@@ -28,6 +28,7 @@ src/static/
     ├── schedule/       # 排程工具
     │   ├── rule.js     # 排程規則白話化與時間格式化（scheduleRuleText, scheduleTimeText）
     │   ├── list.js     # 排程清單與狀態篩選標籤頁、狀態推導與選取連動（refreshSchedules）
+    │   ├── rule-editor.js # 共用規則編輯器（形狀解析、cron 組合、preview 呼叫）
     │   ├── detail.js   # 排程右欄詳情、先讀後改欄位、草稿與儲存列、暫停/恢復/刪除操作
     │   └── create.js   # 一句話草稿、排程規則編輯與確認建立
     ├── data/           # 情境工具（URL `view=data`）
@@ -58,7 +59,7 @@ src/static/
 - **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。
   1. `js/core/` 必須最先載入：包含基礎工具（`el()`）與頂層狀態宣告。
-  2. 各功能工具腳本：頂層程式碼僅能存取 `core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中排程工具腳本依 `rule.js → list.js → detail.js → create.js` 依序載入。
+  2. 各功能工具腳本：頂層程式碼僅能存取 `core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中排程工具腳本依 `rule.js → list.js → rule-editor.js → detail.js → create.js` 依序載入。
   3. `js/app.js` 必須最後載入：觸發初次狀態更新、狀態輪詢以及初始資料載入。
 - **無行內程式**：`index.html` 不得包含行內 `<style>` 或不含 `src` 的 `<script>` 區塊。
 

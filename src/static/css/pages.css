@@ -708,6 +708,73 @@
   .schedule-btn-confirm:hover {
     background: #27272A;
   }
+  .schedule-btn-confirm:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+  .schedule-rule-editor {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .schedule-rule-editor .rule-days {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .schedule-rule-editor .rule-days label {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    margin: 0;
+    font-size: 13px;
+  }
+  .schedule-rule-editor .rule-times {
+    display: inline-flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .schedule-rule-editor .rule-once-fields {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .schedule-rule-editor select,
+  .schedule-rule-editor input[type="text"],
+  .schedule-rule-editor input[type="date"],
+  .schedule-rule-editor input[type="time"],
+  .schedule-rule-editor input[type="number"] {
+    font: inherit;
+    font-size: 13px;
+    padding: 6px 10px;
+    border: 1px solid #18181B;
+    border-radius: 6px;
+    background: #FFFFFF;
+    color: #18181B;
+  }
+  .schedule-rule-editor .rule-add-time {
+    font-size: 13px;
+    padding: 6px 10px;
+    border: 1px solid #D4D4D8;
+    background: #FFFFFF;
+    color: #18181B;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+    min-height: auto;
+  }
+  .schedule-rule-editor .rule-add-time:hover {
+    background: #F4F4F5;
+  }
+  .schedule-rule-editor-preview {
+    font-size: 12px;
+    color: #52525B;
+    line-height: 1.5;
+  }
   .schedule-save-bar {
     max-width: 860px;
     display: flex;

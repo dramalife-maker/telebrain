@@ -50,15 +50,15 @@
 
 | 需求 | 現況 | 標記 | 備註 |
 |---|---|---|---|
-| 控制台排程頁面（清單篩選、白話規則、詳情先讀後改、模型跟隨、暫停／恢復／刪除、網址 section） | 前端雙欄版面（`console-schedules`） | ✅ | 網頁頁面已完成；網頁改時間與新增排程仍待後續 |
+| 控制台排程頁面（清單篩選、白話規則、詳情先讀後改、模型跟隨、暫停／恢復／刪除、網址 section） | 前端雙欄版面（`console-schedules`） | ✅ | 網頁頁面已完成 |
 | 列表、依狀態篩選 | `GET /api/schedules?status=` | ✅ | `status` 支援 active（未暫停）／paused／failed（上次失敗，不含暫停）／done／all；回傳 `paused_at`、`last_run_at`、`last_result`、`last_error` |
 | 詳情與編輯（標題、類型、聊天、話題、Prompt、Agent、模型） | `GET/PUT /api/schedules/{id}` | ✅ | 專案欄位是否可改要確認（PUT 目前無 project） |
 | 模型跟隨 Agent | `agent_type`、`agent_model` | ✅ | 「跟隨 Agent」= `agent_model` 為 NULL |
-| 暫停／恢復 | `paused_at` 欄位；`POST /api/schedules/{id}/pause`、`/resume`；MCP `schedule_pause`、`schedule_resume` | ✅ | 暫停不觸發也不進行事曆；恢復從現在往後算、不補跑；一次性排程時間已過須先改時間（網頁 PUT 目前不能改時間，由 MCP `schedule_edit` 修改） |
+| 暫停／恢復 | `paused_at` 欄位；`POST /api/schedules/{id}/pause`、`/resume`；MCP `schedule_pause`、`schedule_resume` | ✅ | 暫停不觸發也不進行事曆；恢復從現在往後算、不補跑；一次性排程時間已過須先改時間 |
 | 刪除 | `DELETE /api/schedules/{id}` | ✅ | 真的刪除；大腦的 `schedule_remove` 仍標成已結束 |
 | 上次執行時間與失敗原因 | `last_run_at`、`last_result`（ok／failed／skipped）、`last_error`（截 500 字） | ✅ | 排程器每次觸發與手動執行後寫入，只保留最近一次；寫入失敗只記 log |
 | 網頁新增（一句話交給大腦整理→確認→建立） | `POST /api/schedules/draft`、`POST /api/schedules/preview`、`POST /api/schedules` | ✅ | 句子整理、可編輯確認、共用建立驗證與新排程選定已完成 |
-| 網頁修改排程時間與重複規則 | `PUT /api/schedules/{id}` 尚未接受 `cron` | 🔴 | 詳情頁改時間與規則留待後續變更 |
+| 網頁修改排程時間與重複規則 | `PUT /api/schedules/{id}`（接受 `cron`、`is_recurring`） | ✅ | 詳情頁支援修改時間與重複規則 |
 
 ## 6. 情境（原「資料」）
 

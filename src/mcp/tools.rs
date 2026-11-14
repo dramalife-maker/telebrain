@@ -20,7 +20,7 @@ use crate::db::userdata::{
 };
 use crate::projects::{resolve_path, validate_send_file_path};
 use crate::scheduler::Scheduler;
-use crate::schedules::{BadSchedule, SQLITE_FORMAT, next_after};
+use crate::schedules::SQLITE_FORMAT;
 use crate::sessions::SessionRegistry;
 
 use super::relay::{
@@ -853,24 +853,17 @@ impl Tools {
 
         if req.cron.is_some() || req.is_recurring.is_some() {
             let eff_cron = req.cron.clone().unwrap_or_else(|| row.cron.clone());
-            let eff_cron = eff_cron.trim().to_string();
             let eff_is_recurring = req.is_recurring.unwrap_or(row.is_recurring);
-            if eff_cron.is_empty() {
-                return "錯誤：cron 不能是空的。".to_string();
-            }
-            let next = match next_after(
-                eff_is_recurring,
+            let (valid_cron, next) = match crate::schedule_create::validate_schedule_rule(
                 &eff_cron,
+                eff_is_recurring,
                 &self.timezone,
                 chrono::Utc::now(),
             ) {
-                Ok(v) => v,
-                Err(BadSchedule(msg)) => return format!("錯誤：{msg}"),
+                Ok(res) => res,
+                Err(err) => return err,
             };
-            let Some(next) = next else {
-                return format!("錯誤：{eff_cron:?} 已經過去了，排這個時間永遠不會觸發。");
-            };
-            update.cron = Some(eff_cron);
+            update.cron = Some(valid_cron);
             update.is_recurring = Some(eff_is_recurring);
             update.next_run = Some(next);
         }

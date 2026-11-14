@@ -6,9 +6,10 @@
   let controller = null;
   let previewTimer = null;
   let draft = null;
+  let ruleEditor = null;
 
   function esc(value) { return String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
-  function close() { if (controller) controller.abort(); controller = null; card.hidden = true; open.setAttribute('aria-expanded', 'false'); }
+  function close() { if (controller) controller.abort(); controller = null; if (ruleEditor) ruleEditor.cancelPreview(); card.hidden = true; open.setAttribute('aria-expanded', 'false'); }
   function openCard() { card.hidden = false; open.setAttribute('aria-expanded', 'true'); renderSentence(); el('sc-sentence').focus(); }
   function showError(message) {
     let node = card.querySelector('.schedule-create-error');
@@ -40,23 +41,10 @@
       if (error.name !== 'AbortError') { renderSentence(); el('sc-sentence').value = sentence; showError(error.message || '大腦整理失敗'); }
     } finally { controller = null; }
   }
-  function parseRule(value, recurring) {
-    if (!recurring) { const m = value.match(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d)$/); return m ? {type:'once',date:m[1],times:[m[2]]} : null; }
-    const p = value.trim().split(/\s+/); if (p.length !== 5) return null;
-    const [minute,hours,dom,month,dow] = p;
-    if (!/^\d{1,2}$/.test(minute) || !/^\d{1,2}(,\d{1,2})*$/.test(hours)) return null;
-    const times = hours.split(',').map(h => `${h.padStart(2,'0')}:${minute.padStart(2,'0')}`);
-    if (month === '*' && dom === '*' && dow === '*') return {type:'daily',times};
-    if (month === '*' && dom === '*' && dow === '1-5') return {type:'weekdays',times};
-    if (month === '*' && dom === '*' && /^\d(,\d)*$/.test(dow)) return {type:'weekly',days:dow.split(','),times};
-    if (month === '*' && /^\d+$/.test(dom) && dow === '*' && Number(dom)>=1 && Number(dom)<=31) return {type:'monthly',day:dom,times};
-    return null;
-  }
   function renderConfirmation() {
     const allowed = savedConfig?.chat?.allowed || {};
     const chats = Object.entries(allowed);
     const agents = Object.entries(savedConfig?.agents || {}).filter(([,a]) => a.enabled !== false).map(([name]) => name);
-    const rule = parseRule(draft.cron, draft.is_recurring);
     const kind = draft.kind === 'agent' ? 'agent' : 'static';
     card.innerHTML = `<strong id="schedule-create-title" class="schedule-create-title">確認這個排程</strong><div class="schedule-create-fields">
       <label for="sc-title">標題</label><input id="sc-title" value="${esc(draft.title)}">
@@ -69,61 +57,42 @@
     </div><div id="sc-preview-error" class="schedule-create-rule-error" hidden></div><div id="sc-create-error"></div><div class="schedule-create-footer"><span class="schedule-create-hint">編輯後會更新下次執行時間</span><div class="schedule-create-actions"><button type="button" id="sc-redescribe">重新描述</button><button type="button" id="sc-create" class="primary">建立排程</button></div></div>`;
     el('sc-agent').value = draft.agent_type || savedConfig?.brain?.agent || agents[0] || '';
     const ruleBox = el('sc-rule');
-    if (!rule) { ruleBox.innerHTML = `<label>進階 cron <input id="sc-cron" value="${esc(draft.cron)}"></label>`; }
-    else {
-      const times = rule.times.length ? rule.times : ['09:00'];
-      ruleBox.innerHTML = `<select id="sc-repeat"><option value="once">一次</option><option value="daily">每天</option><option value="weekdays">週一至五</option><option value="weekly">每週幾</option><option value="monthly">每月幾日</option></select><div id="sc-once-fields"><input id="sc-date" type="date" value="${rule.date || ''}"><input id="sc-once-time" type="time" value="${times[0]}"></div><div id="sc-days">${['日','一','二','三','四','五','六'].map((d,i)=>`<label><input type="checkbox" value="${i}" ${rule.type==='weekly'&&rule.days.includes(String(i))?'checked':''}>${d}</label>`).join('')}</div><input id="sc-day" type="number" min="1" max="31" value="${rule.day || 1}"><div id="sc-times">${times.map(t=>`<input type="time" class="sc-time" value="${t}">`).join('')}</div><button type="button" id="sc-add-time">＋ 時間</button>`;
-      el('sc-repeat').value = rule.type;
-      function syncRuleVisibility() {
-        const mode = el('sc-repeat').value;
-        el('sc-once-fields').hidden = mode !== 'once';
-        el('sc-days').hidden = mode !== 'weekly';
-        el('sc-day').hidden = mode !== 'monthly';
-        el('sc-times').hidden = mode === 'once';
-        el('sc-add-time').hidden = mode === 'once';
-      }
-      syncRuleVisibility();
-      el('sc-repeat').addEventListener('change', () => { syncRuleVisibility(); schedulePreview(); });
-      el('sc-add-time').addEventListener('click',()=>{ const input=document.createElement('input'); input.type='time'; input.className='sc-time'; input.value='12:00'; el('sc-times').append(input); input.addEventListener('input',schedulePreview); });
-      ruleBox.querySelectorAll('input').forEach(control=>control.addEventListener('input',schedulePreview));
-    }
+
+    ruleEditor = renderScheduleRuleEditor(ruleBox, {
+      cron: draft.cron,
+      is_recurring: draft.is_recurring,
+      prefix: 'sc',
+      onPreviewStart: () => {
+        el('sc-preview-error').hidden = true;
+        el('sc-create').disabled = true;
+      },
+      onPreviewSuccess: ({ cron, is_recurring, next_run }) => {
+        draft.cron = cron;
+        draft.is_recurring = is_recurring;
+        el('sc-next').textContent = scheduleTimeText(next_run, getScheduleTimezone());
+        el('sc-create').disabled = false;
+        el('sc-preview-error').hidden = true;
+      },
+      onPreviewError: (errorMsg) => {
+        el('sc-preview-error').textContent = errorMsg;
+        el('sc-preview-error').hidden = false;
+        el('sc-create').disabled = true;
+      },
+    });
+
     card.querySelectorAll('[data-kind]').forEach(button => button.addEventListener('click', () => { draft.kind = button.dataset.kind; card.querySelectorAll('[data-kind]').forEach(b=>b.setAttribute('aria-pressed',String(b===button))); el('sc-agent-label').hidden = draft.kind==='static'; el('sc-agent').hidden = draft.kind==='static'; el('sc-prompt-label').textContent = draft.kind==='static'?'送出文字':'交給 Agent 的指令'; }));
     card.querySelectorAll('[data-chat]').forEach(button=>button.addEventListener('click',()=>{ draft.chat_id=button.dataset.chat; card.querySelectorAll('[data-chat]').forEach(b=>b.setAttribute('aria-pressed',String(b===button))); }));
     el('sc-redescribe').addEventListener('click',()=>renderSentence());
     el('sc-create').addEventListener('click', createSchedule);
-    const ruleInputs = card.querySelectorAll('#sc-rule input,#sc-rule select'); ruleInputs.forEach(control=>control.addEventListener('input',schedulePreview));
     el('sc-agent-label').hidden = kind === 'static';
     el('sc-agent').hidden = kind === 'static';
-    schedulePreview();
-  }
-  function ruleToCron() {
-    if (el('sc-cron')) return el('sc-cron').value;
-    const type=el('sc-repeat')?.value || 'once';
-    if (type==='once') return `${el('sc-date').value} ${el('sc-once-time').value}`;
-    const times=[...card.querySelectorAll('.sc-time')].map(x=>x.value).filter(Boolean);
-    const mins=new Set(times.map(t=>t.slice(3))); if (mins.size>1) throw new Error('多個時間的分鐘必須相同');
-    const minute=[...mins][0] || '00'; const hours=times.map(t=>String(Number(t.slice(0,2)))).join(',');
-    if (type==='daily') return `${Number(minute)} ${hours} * * *`;
-    if (type==='weekdays') return `${Number(minute)} ${hours} * * 1-5`;
-    if (type==='monthly') return `${Number(minute)} ${hours} ${el('sc-day').value} * *`;
-    let days=[...card.querySelectorAll('#sc-days input:checked')].map(x=>x.value);
-    if (!days.length) { days=['1']; const monday=card.querySelector('#sc-days input[value="1"]'); if(monday)monday.checked=true; }
-    return `${Number(minute)} ${hours} * * ${days.join(',')}`;
-  }
-  function schedulePreview() {
-    clearTimeout(previewTimer); previewTimer=setTimeout(async()=>{
-      let cron; try { cron=ruleToCron(); } catch(error) { el('sc-preview-error').textContent=error.message; el('sc-preview-error').hidden=false; el('sc-create').disabled=true; return; }
-      const recurring=el('sc-repeat')?.value !== 'once';
-      if (el('sc-repeat')?.value === 'once') draft.is_recurring=false; else if (el('sc-repeat')) draft.is_recurring=true;
-      el('sc-preview-error').hidden=true; el('sc-create').disabled=true;
-      try { const response=await fetch('/api/schedules/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cron,is_recurring:recurring})}); const data=await response.json(); if (!response.ok || !data.ok) throw new Error(data.error || '預覽失敗'); draft.cron=cron; el('sc-next').textContent=scheduleTimeText(data.next_run, getScheduleTimezone()); el('sc-create').disabled=false; }
-      catch(error) { el('sc-preview-error').textContent=error.message; el('sc-preview-error').hidden=false; }
-    },300);
+    ruleEditor.triggerPreview();
   }
   async function createSchedule() {
-    let cron; try { cron=ruleToCron(); } catch(error) { showError(error.message); return; }
-    const kind=draft.kind;
-    const body={title:el('sc-title').value.trim(),kind,prompt:el('sc-prompt').value,cron,is_recurring:el('sc-repeat')?.value!=='once',sphere:draft.sphere,chat_id:draft.chat_id,message_thread_id:draft.message_thread_id||null,agent_model:null};
+    let cron; try { cron = ruleEditor ? ruleEditor.getCron() : ruleEditorToCron(el('sc-rule'), 'sc'); } catch(error) { showError(error.message); return; }
+    const kind = draft.kind;
+    const is_recurring = ruleEditor ? ruleEditor.isRecurring() : (el('sc-repeat')?.value !== 'once');
+    const body = {title:el('sc-title').value.trim(),kind,prompt:el('sc-prompt').value,cron,is_recurring,sphere:draft.sphere,chat_id:draft.chat_id,message_thread_id:draft.message_thread_id||null,agent_model:null};
     if (kind === 'agent') { body.agent_type=el('sc-agent').value; body.project=draft.project; }
     const button=el('sc-create'); button.disabled=true;
     try { const response=await fetch('/api/schedules',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}); const data=await response.json(); if(!response.ok||!data.ok) throw new Error(data.error||'建立失敗'); card.hidden=true; if(typeof openScheduleDetail==='function') openScheduleDetail(data.schedule.id); el('schedule-create-toast').hidden=false; setTimeout(()=>el('schedule-create-toast').hidden=true,1800); }

@@ -3786,12 +3786,24 @@ async function check(name, body) {
           status: 'active', paused_at: null, last_run_at: '2026-11-08 12:00:00', last_result: 'failed',
           last_error: 'agent timeout', chat_id: '123', message_thread_id: null, sphere: 'work',
           prompt: '週日晚間備份檢查', agent_type: null, agent_model: null, project_id: null
+        },
+        {
+          id: 3, title: '已結束排程', kind: 'static', is_recurring: true, cron: '0 9 * * 1',
+          status: 'done', paused_at: null, last_run_at: null, last_result: null, last_error: null,
+          chat_id: '123', message_thread_id: null, sphere: 'personal', prompt: '已完成',
+          agent_type: null, agent_model: null, project_id: null
         }
       ];
 
       const putCalls = [];
+      await context.route('**/api/schedules/preview', route => route.fulfill({
+        contentType: 'application/json', body: JSON.stringify({ ok: true, next_run: '2026-11-14 23:00:00' })
+      }));
       await context.route('**/api/schedules?status=all', route => route.fulfill({
         contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: mockSchedules })
+      }));
+      await context.route('**/api/schedules?status=done', route => route.fulfill({
+        contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: [mockSchedules[2]] })
       }));
       await context.route('**/api/schedules/1', route => {
         if (route.request().method() === 'PUT') {
@@ -3801,12 +3813,17 @@ async function check(name, body) {
             return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, error: 'chat_id 不在允許清單' }) });
           }
           mockSchedules[0].title = body.title;
+          if (body.cron) mockSchedules[0].cron = body.cron;
+          if (body.is_recurring !== undefined) mockSchedules[0].is_recurring = body.is_recurring;
           return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) });
         }
         return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: mockSchedules[0] }) });
       });
       await context.route('**/api/schedules/2', route => {
         return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: mockSchedules[1] }) });
+      });
+      await context.route('**/api/schedules/3', route => {
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: mockSchedules[2] }) });
       });
 
       await page.goto('http://telebrain.test/?view=schedule');
@@ -3936,6 +3953,43 @@ async function check(name, body) {
       assert.equal(await page.locator('#schedule-list-items button[data-id="1"]').getAttribute('aria-current'), 'true');
       assert.equal(await saveBar.isVisible(), true);
 
+      // Discard unsaved title edit
+      await saveBar.locator('button:has-text("捨棄")').click();
+      assert.equal(await saveBar.isVisible(), false);
+
+      // 7. Change the rule scenario
+      const ruleRow = page.locator('#schedule-field-rule');
+      await ruleRow.locator('button:has-text("修改")').click();
+      await ruleRow.locator('.rule-repeat-select').selectOption('daily');
+      const timeInput = ruleRow.locator('.sc-time').first();
+      await timeInput.fill('07:00');
+      await ruleRow.locator('button:has-text("確定")').click();
+      await saveBar.locator('button:has-text("儲存")').click();
+      await page.waitForFunction(() => document.getElementById('schedule-save-bar').hidden);
+      const rulePut = putCalls[putCalls.length - 1];
+      assert.equal(rulePut.cron, '0 7 * * *');
+      assert.equal(rulePut.is_recurring, true);
+      assert.match(await page.locator('#schedule-detail-next-run').innerText(), /07:00/);
+
+      // 8. Switch to a reminder scenario
+      const kindRow = page.locator('#schedule-field-kind');
+      await kindRow.locator('button:has-text("修改")').click();
+      await kindRow.locator('.schedule-radio-btn[data-val="static"]').click();
+      await kindRow.locator('button:has-text("確定")').click();
+      await saveBar.locator('button:has-text("儲存")').click();
+      await page.waitForFunction(() => document.getElementById('schedule-save-bar').hidden);
+      const reminderPut = putCalls[putCalls.length - 1];
+      assert.equal(reminderPut.agent, undefined);
+      assert.equal(await page.locator('#schedule-field-agent').count(), 0);
+      assert.equal(await page.locator('#schedule-field-model').count(), 0);
+      assert.equal(await page.locator('#schedule-field-project').count(), 0);
+
+      // 9. Done schedule cannot edit rule
+      await page.locator('#schedule-list-filters [role="tab"]:has-text("已結束")').click();
+      await page.locator('#schedule-list-items button[data-id="3"]').click();
+      await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '已結束排程');
+      assert.equal(await page.locator('#schedule-field-rule button:has-text("修改")').count(), 0);
+
       await context.close();
     });
 
@@ -4053,6 +4107,9 @@ async function check(name, body) {
       ];
 
       const calls = [];
+      await context.route('**/api/schedules/preview', route => route.fulfill({
+        contentType: 'application/json', body: JSON.stringify({ ok: true, next_run: '2026-12-01 10:00:00' })
+      }));
       await context.route('**/api/schedules**', route => {
         const url = route.request().url();
         if (url.includes('status=')) {
@@ -4069,7 +4126,7 @@ async function check(name, body) {
         }
         if (url.endsWith('/resume')) {
           calls.push({ method: 'POST', path: `/api/schedules/${id}/resume` });
-          if (id === 2) {
+          if (id === 2 && s && s.cron === '2026-11-01 09:00') {
             return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '這個一次性排程的時間已過，請先修改時間' }) });
           }
           if (s) s.paused_at = null;
@@ -4082,7 +4139,9 @@ async function check(name, body) {
           return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) });
         }
         if (route.request().method() === 'PUT') {
+          const body = route.request().postDataJSON();
           calls.push({ method: 'PUT', path: `/api/schedules/${id}` });
+          if (s && body.cron) s.cron = body.cron;
           return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true }) });
         }
         return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, schedule: s }) });
@@ -4146,8 +4205,20 @@ async function check(name, body) {
       await pauseBtn.click();
       const actionErr = page.locator('#schedule-action-error');
       await actionErr.waitFor({ state: 'visible' });
-      assert.equal(await actionErr.innerText(), '這個一次性排程的時間已過，請先修改時間 可以在 Telegram 請大腦修改時間。');
+      assert.equal(await actionErr.innerText(), '這個一次性排程的時間已過，請先修改時間 請先在「重複」修改時間。');
       assert.equal(await pauseBtn.innerText(), '恢復');
+
+      // 2b. Fix an expired one-time schedule
+      const ruleRow = page.locator('#schedule-field-rule');
+      await ruleRow.locator('button:has-text("修改")').click();
+      await ruleRow.locator('.rule-date-input').fill('2026-12-01');
+      await ruleRow.locator('.rule-once-time-input').fill('10:00');
+      await ruleRow.locator('button:has-text("確定")').click();
+      await page.locator('#schedule-btn-save').click();
+      await page.waitForFunction(() => document.getElementById('schedule-save-bar').hidden);
+      await pauseBtn.click();
+      await page.waitForFunction(() => document.getElementById('schedule-action-pause').textContent === '暫停');
+      assert.equal(calls.some(c => c.path === '/api/schedules/2/resume'), true);
 
       // 3. Pause instead of delete (on active schedule 3)
       await page.locator('#schedule-list-items button[data-id="3"]').click();
@@ -4160,6 +4231,7 @@ async function check(name, body) {
       assert.equal(await altBtn.innerText(), '改為暫停');
       await altBtn.click();
       await page.waitForFunction(() => document.getElementById('settings-apply-overlay').hidden);
+      await page.waitForFunction(() => document.getElementById('schedule-action-status')?.textContent === '已暫停');
       assert.equal(calls.some(c => c.path === '/api/schedules/3/pause'), true);
       assert.equal(calls.some(c => c.method === 'DELETE'), false);
       assert.equal(await page.locator('#schedule-action-status').innerText(), '已暫停');

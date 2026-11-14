@@ -33,6 +33,28 @@ pub struct ValidatedSchedule {
     pub agent_model: Option<String>,
 }
 
+pub fn validate_schedule_rule(
+    cron: &str,
+    is_recurring: bool,
+    timezone: &str,
+    now: DateTime<Utc>,
+) -> Result<(String, String), String> {
+    let cron = cron.trim();
+    if cron.is_empty() {
+        return Err("錯誤：cron 不能是空的。".to_string());
+    }
+    let next = match next_after(is_recurring, cron, timezone, now) {
+        Ok(v) => v,
+        Err(crate::schedules::BadSchedule(msg)) => return Err(format!("錯誤：{msg}")),
+    };
+    let Some(next) = next else {
+        return Err(format!(
+            "錯誤：{cron:?} 已經過去了，排這個時間永遠不會觸發。"
+        ));
+    };
+    Ok((cron.to_string(), next))
+}
+
 pub async fn validate_new_schedule(
     input: NewSchedule<'_>,
     store: &UserDataStore,
@@ -42,7 +64,6 @@ pub async fn validate_new_schedule(
 ) -> Result<ValidatedSchedule, String> {
     let title = input.title.trim();
     let prompt = input.prompt.trim();
-    let cron = input.cron.trim();
     let chat_id = input.chat_id.trim();
     if chat_id.is_empty() {
         return Err("錯誤：chat_id 不能是空的。".to_string());
@@ -53,9 +74,7 @@ pub async fn validate_new_schedule(
     if prompt.is_empty() {
         return Err("錯誤：prompt 不能是空的。".to_string());
     }
-    if cron.is_empty() {
-        return Err("錯誤：cron 不能是空的。".to_string());
-    }
+    let (cron, next_run) = validate_schedule_rule(input.cron, input.is_recurring, timezone, now)?;
     if !["static", "agent"].contains(&input.kind) {
         return Err(format!("錯誤：kind 只能是 {:?}。", ["static", "agent"]));
     }
@@ -110,10 +129,6 @@ pub async fn validate_new_schedule(
             project_id,
         )
     };
-
-    let next_run = next_after(input.is_recurring, cron, timezone, now)
-        .map_err(|err| format!("錯誤：{err}"))?
-        .ok_or_else(|| format!("錯誤：{cron:?} 已經過去了，排這個時間永遠不會觸發。"))?;
 
     Ok(ValidatedSchedule {
         title: title.to_string(),

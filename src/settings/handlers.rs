@@ -2349,6 +2349,10 @@ struct UpdateScheduleRequest {
     message_thread_id: Option<String>,
     #[serde(default)]
     agent: Option<UpdateScheduleAgentFields>,
+    #[serde(default)]
+    cron: Option<String>,
+    #[serde(default)]
+    is_recurring: Option<bool>,
 }
 
 async fn update_schedule(
@@ -2386,6 +2390,25 @@ async fn update_schedule(
         return schedule_bad_request("chat_id 不可為空");
     }
 
+    let Some(row) = (match store.get_schedule(id).await {
+        Ok(Some(row)) => Some(row),
+        Ok(None) => return schedule_not_found(),
+        Err(err) => {
+            tracing::error!(%err, "讀取排程失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "讀取排程失敗" })),
+            )
+                .into_response();
+        }
+    }) else {
+        return schedule_not_found();
+    };
+
+    if row.status != "active" {
+        return schedule_bad_request("排程已結束，無法編輯");
+    }
+
     let mut update = ScheduleUpdate {
         title: Some(title.to_string()),
         prompt: Some(prompt.to_string()),
@@ -2400,6 +2423,30 @@ async fn update_schedule(
         ),
         ..Default::default()
     };
+
+    let (rule_cron, rule_recurring) = match (&req.cron, req.is_recurring) {
+        (Some(c), Some(r)) => (Some(c), Some(r)),
+        (None, None) => (None, None),
+        _ => return schedule_bad_request("請同時提供 cron 與 is_recurring"),
+    };
+    if let (Some(cron), Some(is_recurring)) = (rule_cron, rule_recurring) {
+        let timezone = match load_scheduler_timezone(store).await {
+            Ok(value) => value,
+            Err(resp) => return resp,
+        };
+        let (valid_cron, next_run) = match crate::schedule_create::validate_schedule_rule(
+            cron,
+            is_recurring,
+            &timezone,
+            chrono::Utc::now(),
+        ) {
+            Ok(pair) => pair,
+            Err(msg) => return schedule_bad_request(&msg),
+        };
+        update.cron = Some(valid_cron);
+        update.is_recurring = Some(is_recurring);
+        update.next_run = Some(next_run);
+    }
 
     if let Some(agent) = &req.agent {
         let agent_type = agent.agent_type.trim();
@@ -2428,6 +2475,7 @@ async fn update_schedule(
                 _ => {}
             }
         }
+        update.kind = Some("agent".to_string());
         update.agent_type = Some(Some(agent_type.to_string()));
         update.agent_model = Some(
             agent
@@ -2438,28 +2486,17 @@ async fn update_schedule(
                 .map(str::to_string),
         );
         update.project_id = Some(agent.project_id);
+    } else {
+        update.kind = Some("static".to_string());
+        update.agent_type = Some(None);
+        update.agent_model = Some(None);
+        update.project_id = Some(None);
     }
 
     let ud = UserDataStore::new(store.pool().clone());
     match ud.update_schedule(id, &update).await {
         Ok(true) => Json(json!({ "ok": true })).into_response(),
-        Ok(false) => match store.get_schedule(id).await {
-            Ok(Some(row)) if row.status != "active" => schedule_bad_request("排程已結束，無法編輯"),
-            Ok(Some(_)) => schedule_bad_request("沒有帶任何要改的欄位"),
-            Ok(None) => (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "ok": false, "error": "排程不存在" })),
-            )
-                .into_response(),
-            Err(err) => {
-                tracing::error!(%err, "讀取排程失敗");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "ok": false, "error": "讀取排程失敗" })),
-                )
-                    .into_response()
-            }
-        },
+        Ok(false) => schedule_bad_request("沒有帶任何要改的欄位"),
         Err(err) => {
             tracing::error!(%err, "更新排程失敗");
             (
