@@ -223,7 +223,7 @@ The panel SHALL record the active tool in the `view` query and the active inner 
 ---
 ### Requirement: Top navigation bar
 
-The control panel SHALL show a top bar on every tool containing, in order, the `telebrain` brand, the tool navigation, and a right-aligned group holding the status region and the brain indicator. The tool navigation SHALL list Overview, Calendar, Schedule, Context and Settings in that order, labelled `總覽`, `行事曆`, `排程`, `情境` and `設定`, and SHALL mark the active tool with `aria-current="page"`. The top bar SHALL NOT scroll with tool content. The brain indicator SHALL read `大腦 <agent> · <model>`. The top bar SHALL wrap its items rather than clip or overflow horizontally at narrow widths.
+The control panel SHALL show a top bar on every tool containing, in order, the `telebrain` brand, the tool navigation, and a right-aligned group holding the status region and the brain indicator. The tool navigation SHALL list Overview, Calendar, Inbox, Schedule, Context and Settings in that order, labelled `總覽`, `行事曆`, `收件匣`, `排程`, `情境` and `設定`; the Inbox item SHALL show the pending count from `GET /api/inbox` as a badge when it is above zero and SHALL show no badge when it is zero or the inbox is not enabled; and SHALL mark the active tool with `aria-current="page"`. The top bar SHALL NOT scroll with tool content. The brain indicator SHALL read `大腦 <agent> · <model>`. The top bar SHALL wrap its items rather than clip or overflow horizontally at narrow widths.
 
 #### Scenario: Active tool is marked
 
@@ -250,6 +250,12 @@ The control panel SHALL show a top bar on every tool containing, in order, the `
 | `claude-code` | `sonnet-4.5` | `大腦 claude-code · sonnet-4.5` |
 | `cursor` | null | `大腦 cursor · 預設模型` |
 | null | null | `大腦未就緒` |
+
+#### Scenario: Inbox badge
+
+- **GIVEN** `GET /api/inbox` returns `pending_count` 3
+- **WHEN** any tool is shown
+- **THEN** the Inbox navigation item shows `3`
 
 ---
 ### Requirement: Console design tokens
