@@ -1,12 +1,4 @@
-use std::{
-    fs, io,
-    path::{Path, PathBuf},
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -17,6 +9,7 @@ use crate::agents::base::{
     SessionMode,
 };
 use crate::agents::resolve::resolve_enabled_agent;
+use crate::agents::scratch_dir::ScratchDir;
 
 #[derive(Clone)]
 pub struct DraftContext {
@@ -94,49 +87,8 @@ impl PermissionGate for DenyPermissions {
     }
 }
 
-struct DraftWorkspace {
-    path: PathBuf,
-}
-
-impl DraftWorkspace {
-    fn new() -> io::Result<Self> {
-        static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir();
-        loop {
-            let timestamp = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let counter = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            let path = root.join(format!(
-                "telebrain-schedule-draft-{}-{timestamp}-{counter}",
-                std::process::id()
-            ));
-            match fs::create_dir(&path) {
-                Ok(()) => return Ok(Self { path }),
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            }
-        }
-    }
-
-    fn path(&self) -> &Path {
-        &self.path
-    }
-}
-
-impl Drop for DraftWorkspace {
-    fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.path)
-            && error.kind() != io::ErrorKind::NotFound
-        {
-            tracing::warn!(path = %self.path.display(), %error, "failed to remove schedule draft workspace");
-        }
-    }
-}
-
 fn build_session_options(
-    workspace: &DraftWorkspace,
+    workspace: &ScratchDir,
     model: Option<String>,
     effort: Option<String>,
     on_event: Arc<dyn EventSink>,
@@ -154,11 +106,11 @@ fn build_session_options(
 
 struct SessionGuard {
     session: Option<Box<dyn AgentSession>>,
-    workspace: Option<DraftWorkspace>,
+    workspace: Option<ScratchDir>,
 }
 
 impl SessionGuard {
-    fn new(session: Option<Box<dyn AgentSession>>, workspace: DraftWorkspace) -> Self {
+    fn new(session: Option<Box<dyn AgentSession>>, workspace: ScratchDir) -> Self {
         Self {
             session,
             workspace: Some(workspace),
@@ -202,7 +154,7 @@ impl ScheduleDrafter for AcpScheduleDrafter {
         let resolved = resolve_enabled_agent(&self.pool, &self.agent_name)
             .await
             .map_err(|err| DraftError::Failed(err.to_string()))?;
-        let workspace = DraftWorkspace::new().map_err(|err| DraftError::Failed(err.to_string()))?;
+        let workspace = ScratchDir::new().map_err(|err| DraftError::Failed(err.to_string()))?;
         let transcript = Arc::new(Mutex::new(Vec::new()));
         let session = resolved
             .backend
@@ -339,6 +291,7 @@ fn extract_first_json_value(text: &str) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     struct WorkspaceSession {
         workspace: PathBuf,
@@ -374,7 +327,7 @@ mod tests {
 
     #[tokio::test]
     async fn draft_session_options_use_auto_mode_and_workspace_cwd() {
-        let workspace = DraftWorkspace::new().unwrap();
+        let workspace = ScratchDir::new().unwrap();
         let cwd = workspace.path().to_string_lossy().into_owned();
         let options = build_session_options(
             &workspace,
@@ -391,7 +344,7 @@ mod tests {
 
     #[tokio::test]
     async fn session_guard_removes_workspace_after_close() {
-        let workspace = DraftWorkspace::new().unwrap();
+        let workspace = ScratchDir::new().unwrap();
         let path = workspace.path().to_path_buf();
         let closed = Arc::new(Mutex::new(false));
         let session = WorkspaceSession {

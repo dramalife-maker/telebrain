@@ -1,5 +1,5 @@
 //! 生產用 `RequestClassifier`：每次判定開一個獨立、短生命週期 ACP session
-//! （`SessionMode::Bypass`，與 scheduler／followup 無人值守路徑相同；不掛 MCP tool、不徵詢任何權限），問完即關。
+//! （`SessionMode::Auto`，不掛 MCP 並拒絕權限徵詢；cwd 使用 session 結束後清除的暫存目錄），問完即關。
 //!
 //! 刻意不經過 `SessionRegistry`／`brain.rs` 管理的日常對話 session，也不把
 //! inbox 原文 append 進那個 transcript——每次呼叫都是全新、互相獨立的
@@ -13,9 +13,11 @@ use async_trait::async_trait;
 use sqlx::sqlite::SqlitePool;
 
 use crate::agents::base::{
-    AgentEvent, EventSink, OpenSessionOptions, PermissionAsk, PermissionGate, SessionMode,
+    AgentEvent, AgentSession, EventSink, OpenSessionOptions, PermissionAsk, PermissionGate,
+    SessionMode,
 };
 use crate::agents::resolve::resolve_enabled_agent;
+use crate::agents::scratch_dir::ScratchDir;
 use crate::inbox::candidates::RequestClassifier;
 use crate::inbox::record::InboxRecord;
 
@@ -65,7 +67,7 @@ fn parse_yes_no(transcript: &str) -> Result<bool, String> {
 pub struct AcpRequestClassifier {
     pool: SqlitePool,
     agent_name: String,
-    cwd: String,
+    _cwd: String,
 }
 
 impl AcpRequestClassifier {
@@ -73,7 +75,7 @@ impl AcpRequestClassifier {
         Self {
             pool,
             agent_name,
-            cwd,
+            _cwd: cwd,
         }
     }
 
@@ -81,28 +83,103 @@ impl AcpRequestClassifier {
         let resolved = resolve_enabled_agent(&self.pool, &self.agent_name)
             .await
             .map_err(|e| e.to_string())?;
-        let transcript = Arc::new(Mutex::new(Vec::<String>::new()));
-        let session = resolved
-            .backend
-            .open_session(OpenSessionOptions {
-                cwd: self.cwd.clone(),
-                mode: SessionMode::Bypass,
-                on_event: Arc::new(TranscriptSink {
-                    transcript: transcript.clone(),
-                }),
-                on_permission: Arc::new(DenyAllPermissions),
-                model: resolved.config.model.clone(),
-                effort: resolved.config.effort.clone(),
-                mcp_servers: vec![],
-            })
-            .await
-            .map_err(|e| e.to_string())?;
-        let result = session.prompt(&classify_prompt(record)).await;
-        let _ = session.close().await;
-        result.map_err(|e| e.to_string())?;
-        let joined = transcript.lock().unwrap().concat();
-        parse_yes_no(&joined)
+        classify_with_backend(
+            resolved.backend.as_ref(),
+            record,
+            resolved.config.model.clone(),
+            resolved.config.effort.clone(),
+        )
+        .await
     }
+}
+
+fn classifier_session_options(
+    scratch_dir: &ScratchDir,
+    model: Option<String>,
+    effort: Option<String>,
+    on_event: Arc<dyn EventSink>,
+) -> OpenSessionOptions {
+    OpenSessionOptions {
+        cwd: scratch_dir.path().to_string_lossy().into_owned(),
+        mode: SessionMode::Auto,
+        on_event,
+        on_permission: Arc::new(DenyAllPermissions),
+        model,
+        effort,
+        mcp_servers: vec![],
+    }
+}
+
+struct ClassifierSessionGuard {
+    session: Option<Box<dyn AgentSession>>,
+    scratch_dir: Option<ScratchDir>,
+}
+
+impl ClassifierSessionGuard {
+    fn new(session: Box<dyn AgentSession>, scratch_dir: ScratchDir) -> Self {
+        Self {
+            session: Some(session),
+            scratch_dir: Some(scratch_dir),
+        }
+    }
+
+    async fn close(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            let _ = session.close().await;
+        }
+        self.session.take();
+        self.scratch_dir.take();
+    }
+}
+
+impl Drop for ClassifierSessionGuard {
+    fn drop(&mut self) {
+        let session = self.session.take();
+        let scratch_dir = self.scratch_dir.take();
+        if let Some(session) = session
+            && let Ok(handle) = tokio::runtime::Handle::try_current()
+        {
+            handle.spawn(async move {
+                let _ = session.cancel().await;
+                let _ = session.close().await;
+                drop(scratch_dir);
+            });
+            return;
+        }
+        drop(scratch_dir);
+    }
+}
+
+async fn classify_with_backend(
+    backend: &dyn crate::agents::base::AgentBackend,
+    record: &InboxRecord,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<bool, String> {
+    let scratch_dir = ScratchDir::new().map_err(|error| error.to_string())?;
+    let transcript = Arc::new(Mutex::new(Vec::<String>::new()));
+    let session = backend
+        .open_session(classifier_session_options(
+            &scratch_dir,
+            model,
+            effort,
+            Arc::new(TranscriptSink {
+                transcript: transcript.clone(),
+            }),
+        ))
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut guard = ClassifierSessionGuard::new(session, scratch_dir);
+    let result = guard
+        .session
+        .as_ref()
+        .unwrap()
+        .prompt(&classify_prompt(record))
+        .await;
+    guard.close().await;
+    result.map_err(|error| error.to_string())?;
+    let joined = transcript.lock().unwrap().concat();
+    parse_yes_no(&joined)
 }
 
 impl RequestClassifier for AcpRequestClassifier {
@@ -116,6 +193,7 @@ impl RequestClassifier for AcpRequestClassifier {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::agents::base::{AgentBackend, AgentError, AgentResult, AgentSession, Finished};
     use crate::db::store::Store;
     use crate::inbox::candidates::select_candidates;
     use crate::inbox::record::Direction;
@@ -144,6 +222,134 @@ mod tests {
             reply_to: None,
             status: None,
         }
+    }
+
+    #[derive(Clone)]
+    struct CapturedOptions {
+        cwd: String,
+        mode: SessionMode,
+        mcp_count: usize,
+        empty: bool,
+    }
+
+    struct FakeBackend {
+        prompt_fails: bool,
+        opened: Arc<Mutex<Option<CapturedOptions>>>,
+        closed: Arc<Mutex<bool>>,
+    }
+
+    #[async_trait]
+    impl AgentBackend for FakeBackend {
+        async fn open_session(
+            &self,
+            options: OpenSessionOptions,
+        ) -> AgentResult<Box<dyn AgentSession>> {
+            let path = std::path::PathBuf::from(&options.cwd);
+            let empty = path.is_dir() && std::fs::read_dir(&path).unwrap().next().is_none();
+            *self.opened.lock().unwrap() = Some(CapturedOptions {
+                cwd: options.cwd.clone(),
+                mode: options.mode,
+                mcp_count: options.mcp_servers.len(),
+                empty,
+            });
+            Ok(Box::new(FakeSession {
+                cwd: options.cwd,
+                on_event: options.on_event,
+                prompt_fails: self.prompt_fails,
+                closed: self.closed.clone(),
+            }))
+        }
+
+        async fn resume_session(
+            &self,
+            _session_id: &str,
+            _options: OpenSessionOptions,
+        ) -> AgentResult<Box<dyn AgentSession>> {
+            unreachable!()
+        }
+
+        async fn aclose(&self) {}
+    }
+
+    struct FakeSession {
+        cwd: String,
+        on_event: Arc<dyn EventSink>,
+        prompt_fails: bool,
+        closed: Arc<Mutex<bool>>,
+    }
+
+    #[async_trait]
+    impl AgentSession for FakeSession {
+        fn session_id(&self) -> &str {
+            "classifier-test"
+        }
+
+        async fn prompt(&self, _text: &str) -> AgentResult<Finished> {
+            if self.prompt_fails {
+                return Err(AgentError::Other(anyhow::anyhow!("mock prompt failure")));
+            }
+            self.on_event
+                .on_event(AgentEvent::TextChunk { text: "yes".into() })
+                .await;
+            Ok(Finished {
+                stop_reason: "end_turn".into(),
+                total_tokens: None,
+            })
+        }
+
+        async fn cancel(&self) -> AgentResult<()> {
+            Ok(())
+        }
+
+        async fn close(&self) -> AgentResult<()> {
+            assert!(std::path::Path::new(&self.cwd).is_dir());
+            *self.closed.lock().unwrap() = true;
+            Ok(())
+        }
+    }
+
+    fn fake_backend(prompt_fails: bool) -> FakeBackend {
+        FakeBackend {
+            prompt_fails,
+            opened: Arc::new(Mutex::new(None)),
+            closed: Arc::new(Mutex::new(false)),
+        }
+    }
+
+    #[tokio::test]
+    async fn classifier_uses_restricted_session_and_removes_scratch_dir_after_success() {
+        let backend = fake_backend(false);
+
+        assert_eq!(
+            classify_with_backend(&backend, &rec(), None, None).await,
+            Ok(true)
+        );
+
+        let opened = backend.opened.lock().unwrap().clone().unwrap();
+        assert_eq!(opened.mode, SessionMode::Auto);
+        assert_eq!(opened.mcp_count, 0);
+        assert!(opened.empty);
+        assert!(!std::path::Path::new(&opened.cwd).exists());
+        assert!(*backend.closed.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn classifier_removes_scratch_dir_after_prompt_error() {
+        let backend = fake_backend(true);
+
+        assert!(
+            classify_with_backend(&backend, &rec(), None, None)
+                .await
+                .unwrap_err()
+                .contains("mock prompt failure")
+        );
+
+        let opened = backend.opened.lock().unwrap().clone().unwrap();
+        assert_eq!(opened.mode, SessionMode::Auto);
+        assert_eq!(opened.mcp_count, 0);
+        assert!(opened.empty);
+        assert!(!std::path::Path::new(&opened.cwd).exists());
+        assert!(*backend.closed.lock().unwrap());
     }
 
     #[tokio::test(flavor = "multi_thread")]
