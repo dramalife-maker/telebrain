@@ -258,7 +258,7 @@ function showDataSection(name) {
   el('context-detail').dataset.ready = 'false';
   const token = ++contextLoadToken;
   const selectSerial = contextSelectSerial;
-  Promise.all(Object.keys(contextResources).map(kind => loadContextResource(kind, true))).then(() => {
+  withToolLoading('data', () => Promise.all(Object.keys(contextResources).map(kind => loadContextResource(kind, true)))).then(() => {
     if (token !== contextLoadToken || activeTool !== 'data') return;
     let section = dataSection;
     if (selectSerial === contextSelectSerial) {
@@ -269,7 +269,7 @@ function showDataSection(name) {
     renderContextPage();
     el('context-detail').dataset.ready = 'true';
     writeView();
-  }).catch(() => toolLoadFailure('data'));
+  }).catch(err => toolLoadFailure('data', err));
   writeView();
 }
 

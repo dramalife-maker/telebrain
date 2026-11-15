@@ -28,6 +28,16 @@
       <button type="button" id="brain-indicator" class="secondary">大腦未就緒</button>
     </div>
   </header>
+  <div id="service-unreachable-banner" class="service-unreachable-banner" role="alert" hidden>
+    <div class="service-unreachable-content">
+      <div class="service-unreachable-info">
+        <span class="service-unreachable-text">無法連線到 telebrain，正在自動重試…</span>
+        <span id="service-unreachable-time" class="service-unreachable-time"></span>
+      </div>
+      <button type="button" id="service-retry-btn" class="service-retry-btn secondary small">立即重試</button>
+    </div>
+  </div>
+  <div id="service-reconnected-announce" role="status" class="visually-hidden" aria-live="polite"></div>
   <div class="workspace">
     <div id="page-actions" class="page-actions" hidden>
       <div class="settings-heading" id="settings-page-heading"><h1>設定</h1><p id="settings-state" role="status" aria-live="polite">載入設定中…</p></div>
@@ -35,6 +45,7 @@
       </div>
     </div>
     <section id="view-overview" data-tool-panel="overview" hidden>
+      <div id="tool-state-overview" class="tool-state-container"></div>
       <h1>總覽</h1>
       <p class="page-description">今天要做什麼。</p>
       <aside id="status-reason-banner" class="status-reason-banner" role="alert" aria-label="設定模式原因" hidden>
@@ -97,6 +108,7 @@
       </div>
     </section>
     <section id="view-calendar" data-tool-panel="calendar" hidden>
+      <div id="tool-state-calendar" class="tool-state-container"></div>
       <h1>行事曆</h1>
       <p class="page-description">查看待辦與排程的安排。</p>
       <p id="calendar-error" class="planning-error" hidden></p>
@@ -133,6 +145,7 @@
       </div>
     </section>
     <section id="view-inbox" class="list-detail inbox-view" data-tool-panel="inbox" hidden>
+      <div id="tool-state-inbox" class="tool-state-container"></div>
       <p id="inbox-notice" class="settings-notice" hidden></p>
       <nav id="inbox-nav" class="list-detail-list inbox-list-nav" aria-label="收件匣清單">
         <div class="inbox-list-head">
@@ -146,6 +159,7 @@
       </div>
     </section>
     <section id="view-data" class="list-detail" data-tool-panel="data" hidden>
+      <div id="tool-state-data" class="tool-state-container"></div>
       <nav id="context-nav" class="list-detail-list" aria-label="情境">
         <div class="context-head">
           <h1>情境</h1>
@@ -179,6 +193,7 @@
         <div id="context-detail-content"></div>
       </div>
     </section>    <section id="view-schedule" class="list-detail" data-tool-panel="schedule" hidden>
+      <div id="tool-state-schedule" class="tool-state-container"></div>
       <p id="schedule-notice" class="settings-notice" hidden></p>
       <p class="visually-hidden">新增排程請在 Telegram 告訴大腦</p>
       <nav id="schedule-nav" class="list-detail-list schedule-list-nav" aria-label="排程清單">
@@ -197,6 +212,7 @@
       </div>
     </section>
     <div id="view-settings" data-tool-panel="settings" hidden>
+      <div id="tool-state-settings" class="tool-state-container"></div>
   <div class="main list-detail">
   <nav class="side list-detail-list" aria-label="設定分類">
     <div class="settings-list-heading"><h1>設定</h1><label for="settings-search">搜尋設定</label><input id="settings-search" type="search" placeholder="搜尋設定，例如「摘要時間」"></div>
@@ -635,6 +651,7 @@
 <script src="/static/js/core/state.js"></script>
 <script src="/static/js/core/banner.js"></script>
 <script src="/static/js/shell/url.js"></script>
+<script src="/static/js/shell/page-state.js"></script>
 <script src="/static/js/shell/status.js"></script>
 <script src="/static/js/shell/nav.js"></script>
 <script src="/static/js/shell/drilldown.js"></script>

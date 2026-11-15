@@ -70,10 +70,71 @@ async function refreshShell() {
   await Promise.allSettled(tasks);
 }
 
+let consecutiveStatusFailures = 0;
+let lastSuccessfulStatusTime = null;
+let lastStatusWasUnreachable = false;
+
+function getStatusTimezone() {
+  if (typeof savedConfig !== 'undefined' && savedConfig?.scheduler?.timezone) {
+    return savedConfig.scheduler.timezone;
+  }
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+function formatStatusTime(date) {
+  if (!date) return '';
+  const tz = getStatusTimezone();
+  try {
+    const dtf = new Intl.DateTimeFormat('zh-Hant', {
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hour12: false,
+      ...(tz ? { timeZone: tz } : {})
+    });
+    return dtf.format(date);
+  } catch (_) {
+    return date.toLocaleTimeString();
+  }
+}
+
 async function refreshStatus() {
   let res;
-  try { res = await shellJson('/api/status'); }
-  catch (_) { setText('shell-runtime', '無法連線'); el('shell-runtime').dataset.mode = 'offline'; return; }
+  try {
+    res = await shellJson('/api/status');
+  } catch (_) {
+    consecutiveStatusFailures++;
+    setText('shell-runtime', '無法連線');
+    el('shell-runtime').dataset.mode = 'offline';
+    if (consecutiveStatusFailures >= 2) {
+      lastStatusWasUnreachable = true;
+      const banner = el('service-unreachable-banner');
+      if (banner) {
+        banner.hidden = false;
+        const timeEl = el('service-unreachable-time');
+        if (timeEl && lastSuccessfulStatusTime) {
+          timeEl.textContent = '（上次成功：' + formatStatusTime(lastSuccessfulStatusTime) + '）';
+        }
+      }
+    }
+    return;
+  }
+
+  const wasUnreachable = lastStatusWasUnreachable || consecutiveStatusFailures >= 2;
+  consecutiveStatusFailures = 0;
+  lastSuccessfulStatusTime = new Date();
+
+  if (wasUnreachable) {
+    lastStatusWasUnreachable = false;
+    const banner = el('service-unreachable-banner');
+    if (banner) banner.hidden = true;
+    const announce = el('service-reconnected-announce');
+    if (announce) {
+      announce.textContent = '已重新連線';
+    }
+    if (typeof activeTool !== 'undefined' && activeTool && typeof showTool === 'function') {
+      showTool(activeTool);
+    }
+  }
+
   setText('shell-runtime', res.mode === 'running' ? '運行中' : '設定模式');
   el('shell-runtime').dataset.mode = res.mode;
   if (typeof res.settings_pending_apply === 'boolean' && pendingApply !== res.settings_pending_apply) {
@@ -93,6 +154,13 @@ async function refreshStatus() {
       reasonEl.textContent = '';
     }
   }
+}
+
+const serviceRetryBtn = el('service-retry-btn');
+if (serviceRetryBtn) {
+  serviceRetryBtn.addEventListener('click', () => {
+    refreshStatus();
+  });
 }
 
 function formatUptime(seconds) {
@@ -115,12 +183,17 @@ async function refreshLogs() {
   if (nearBottom) pre.scrollTop = pre.scrollHeight;
 }
 
-function toolLoadFailure(name) {
-  const notice = el(
-    name === 'overview' ? 'overview-todos-error'
-      : name === 'calendar' ? 'calendar-error'
-      : name === 'logs' ? 'log-notice'
-      : name + '-notice'
-  );
-  if (notice) { notice.hidden = false; notice.textContent = '無法載入，請確認服務仍在運行，再切換頁面重試。'; }
+function toolLoadFailure(name, err) {
+  const retryFn = () => {
+    if (name === 'settings') {
+      if (typeof load === 'function') {
+        withToolLoading('settings', () => load()).catch(e => toolLoadFailure('settings', e));
+      }
+    } else if (typeof showTool === 'function') {
+      showTool(name);
+    }
+  };
+  if (typeof showToolError === 'function') {
+    showToolError(name, err, retryFn);
+  }
 }

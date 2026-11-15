@@ -5797,6 +5797,237 @@ async function check(name, body) {
 
       await context.close();
     });
+
+    await check('page states: slow load shows indicator after 300ms and hides on finish', async () => {
+      const { context, page } = await fixture(browser, {
+        readDelay: { '/api/schedules': 800 },
+        schedules: true,
+      });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.waitForSelector('#view-overview');
+
+      // Click schedule tool
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+
+      // At 100ms, indicator should not be visible yet
+      await page.waitForTimeout(100);
+      assert.equal(await page.locator('#view-schedule .tool-loading').count(), 0, 'loading not shown at 100ms');
+
+      // After 300ms, indicator is visible with progress and 載入中…
+      await page.waitForSelector('#view-schedule .tool-loading', { timeout: 1000 });
+      assert.equal(await page.locator('#view-schedule progress[aria-label="載入中"]').isVisible(), true, 'progress visible');
+      assert.match(await page.locator('#view-schedule .tool-loading').innerText(), /載入中…/);
+
+      // When load finishes, indicator disappears and list is shown
+      await page.waitForSelector('#schedule-list-items button.schedule-item', { timeout: 3000 });
+      assert.equal(await page.locator('#view-schedule .tool-loading').count(), 0, 'loading disappeared after finish');
+
+      await context.close();
+    });
+
+    await check('page states: fast load within 300ms shows no indicator', async () => {
+      const { context, page } = await fixture(browser, {
+        readDelay: { '/api/schedules': 100 },
+        schedules: true,
+      });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.waitForSelector('#view-overview');
+
+      // Click schedule tool
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+      await page.waitForSelector('#schedule-list-items button.schedule-item', { timeout: 3000 });
+
+      // Indicator should never have appeared
+      assert.equal(await page.locator('#view-schedule .tool-loading').count(), 0, 'indicator never shown for fast load');
+
+      await context.close();
+    });
+
+    await check('page states: indicator does not spin quickly under prefers-reduced-motion', async () => {
+      const { context, page } = await fixture(browser, {
+        readDelay: { '/api/schedules': 800 },
+        schedules: true,
+        reducedMotion: 'reduce',
+      });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+      await page.waitForSelector('#view-schedule .tool-loading', { timeout: 1000 });
+      const anim = await page.locator('#view-schedule progress').evaluate(e => getComputedStyle(e).animationName);
+      assert(anim === 'none' || anim === '', `animation name should be none under reduced motion, got ${anim}`);
+      await context.close();
+    });
+
+    await check('page states: schedule retry after failure', async () => {
+      let failedOnce = true;
+      const { context, page } = await fixture(browser, { schedules: true });
+      await context.route('**/api/schedules?status=all', async route => {
+        if (failedOnce) {
+          failedOnce = false;
+          return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '伺服器忙碌' }) });
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: [schedule] }) });
+      });
+
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+
+      const alert = page.locator('#view-schedule .tool-error-block[role="alert"]');
+      await alert.waitFor();
+      assert.match(await alert.innerText(), /無法載入排程：/);
+      const retryBtn = alert.locator('button', { hasText: '重試' });
+      assert.equal(await retryBtn.count(), 1, 'retry button exists');
+
+      await retryBtn.click();
+      await page.waitForSelector('#schedule-list-items button.schedule-item');
+      assert.equal(await page.locator('#view-schedule .tool-error-block').count(), 0, 'error block removed after retry');
+
+      await context.close();
+    });
+
+    await check('page states: overview retry after failure', async () => {
+      let failedOnce = true;
+      const { context, page } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos', async route => {
+        if (failedOnce) {
+          failedOnce = false;
+          return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '資料庫鎖定' }) });
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: [{ id: 1, content: '待辦項目', status: 'open', due_at: '2026-11-06', due_date: '2026-11-06' }] }) });
+      });
+
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.locator('nav.tools [data-tool="overview"]').click();
+
+      const alert = page.locator('#view-overview .tool-error-block[role="alert"]');
+      await alert.waitFor();
+      assert.match(await alert.innerText(), /無法載入總覽：/);
+      const retryBtn = alert.locator('button', { hasText: '重試' });
+      await retryBtn.click();
+
+      await page.waitForSelector('#overview-col-day .todo-row');
+      assert.equal(await page.locator('#view-overview .tool-error-block').count(), 0);
+
+      await context.close();
+    });
+
+    await check('page states: inbox retry after failure', async () => {
+      const { context, page } = await fixture(browser);
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.waitForSelector('#view-overview');
+
+      let failedOnce = true;
+      await context.route('**/api/inbox', async route => {
+        if (failedOnce) {
+          failedOnce = false;
+          return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '連線逾時' }) });
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, enabled: true, pending_count: 1, candidates: [{ id: 1, title: '候選' }], advice: [] }) });
+      });
+
+      await page.locator('nav.tools [data-tool="inbox"]').click();
+
+      const alert = page.locator('#view-inbox .tool-error-block[role="alert"]');
+      await alert.waitFor();
+      assert.match(await alert.innerText(), /無法載入收件匣：/);
+      const retryBtn = alert.locator('button', { hasText: '重試' });
+      await retryBtn.click();
+
+      await page.waitForSelector('#inbox-list-items button.inbox-item');
+      assert.equal(await page.locator('#view-inbox .tool-error-block').count(), 0);
+
+      await context.close();
+    });
+
+    await check('page states: settings retry after failure', async () => {
+      let failedOnce = true;
+      const { context, page } = await fixture(browser);
+      await context.route('**/settings/api/config', async route => {
+        if (failedOnce) {
+          failedOnce = false;
+          return route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '設定讀取失敗' }) });
+        }
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, config, source: 'store', defaults: { brain_briefing: '預設工作指示' } }) });
+      });
+
+      await page.goto('http://telebrain.test/?view=settings');
+      const alert = page.locator('#view-settings .tool-error-block[role="alert"]');
+      await alert.waitFor();
+      assert.match(await alert.innerText(), /無法載入設定：/);
+      const retryBtn = alert.locator('button', { hasText: '重試' });
+      await retryBtn.click();
+
+      await page.locator('#view-settings .tool-error-block').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('#view-settings .tool-error-block').count(), 0);
+
+      await context.close();
+    });
+
+    await check('page states: one failure only shows no banner', async () => {
+      const { context, page } = await fixture(browser, { schedules: true });
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.waitForSelector('#schedule-list-items button.schedule-item');
+
+      // 1 single failure
+      await context.route('**/api/status', route => route.abort());
+      await page.evaluate(() => refreshStatus());
+
+      assert.equal(await page.locator('#shell-runtime').innerText(), '無法連線');
+      assert.equal(await page.locator('#service-unreachable-banner').isVisible(), false, 'banner not shown on single failure');
+
+      // Next poll succeeds
+      await context.unroute('**/api/status');
+      await page.evaluate(() => refreshStatus());
+      assert.equal(await page.locator('#shell-runtime').innerText(), '運行中');
+      assert.equal(await page.locator('#service-unreachable-banner').isVisible(), false, 'banner still hidden on success');
+
+      await context.close();
+    });
+
+    await check('page states: service stops and recovers', async () => {
+      const { context, page } = await fixture(browser, { schedules: true });
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.waitForSelector('#schedule-list-items button.schedule-item');
+      await page.waitForFunction(() => document.getElementById('shell-runtime')?.textContent === '運行中');
+
+      // 1st failure: banner not shown
+      await context.route('**/api/status', route => route.abort());
+      await page.evaluate(() => refreshStatus());
+      assert.equal(await page.locator('#service-unreachable-banner').isVisible(), false);
+
+      // 2nd consecutive failure: banner shown
+      await page.evaluate(() => refreshStatus());
+      const banner = page.locator('#service-unreachable-banner');
+      await banner.waitFor();
+      assert.equal(await banner.isVisible(), true, 'banner shown after 2nd failure');
+      assert.match(await banner.innerText(), /無法連線到 telebrain，正在自動重試…/);
+      assert.equal(await banner.locator('#service-retry-btn').count(), 1);
+      assert((await page.locator('#service-unreachable-time').textContent()).length > 0, 'shows last success time');
+
+      // Recovery: next status poll succeeds (or click 立即重試)
+      await context.unroute('**/api/status');
+      let scheduleReloaded = false;
+      await context.route('**/api/schedules?status=all', async route => {
+        scheduleReloaded = true;
+        return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: true, schedules: [schedule] }) });
+      });
+
+      // Click 立即重試
+      await page.locator('#service-retry-btn').click();
+
+      // Banner disappears
+      await banner.waitFor({ state: 'hidden' });
+      assert.equal(await banner.isVisible(), false);
+
+      // role="status" announces 已重新連線
+      const announce = page.locator('#service-reconnected-announce');
+      await page.waitForFunction(() => document.getElementById('service-reconnected-announce')?.textContent === '已重新連線');
+      assert.equal(await announce.innerText(), '已重新連線');
+
+      // Active tool reloads
+      assert.equal(scheduleReloaded, true, 'active tool reloaded');
+
+      await context.close();
+    });
   } finally {
     await browser.close();
     console.log(`Screenshots: ${output}`);

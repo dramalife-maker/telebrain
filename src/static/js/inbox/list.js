@@ -32,10 +32,6 @@ async function refreshInbox() {
     res = await response.json();
     if (!res || !res.ok) throw new Error('無法讀取');
   } catch (err) {
-    if (notice) {
-      notice.hidden = false;
-      notice.textContent = '無法載入收件匣，請確認服務仍在運行。';
-    }
     throw err;
   }
 

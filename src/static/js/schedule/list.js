@@ -173,25 +173,16 @@ async function refreshSchedules(options = {}) {
   try {
     res = await fetch('/api/schedules?status=all');
   } catch (err) {
-    if (notice) { notice.hidden = false; notice.textContent = '無法載入排程'; }
-    if (nav) nav.hidden = true;
-    if (detail) detail.hidden = true;
-    return;
+    throw err;
   }
 
   let body = {};
   try { body = await res.json(); } catch (_) {}
   if (res.status === 503) {
-    if (notice) { notice.hidden = false; notice.textContent = body.error || '服務未就緒，無法瀏覽排程'; }
-    if (nav) nav.hidden = true;
-    if (detail) detail.hidden = true;
-    return;
+    throw new Error(body.error || '服務未就緒，無法瀏覽排程');
   }
   if (!res.ok || !body.ok) {
-    if (notice) { notice.hidden = false; notice.textContent = body.error || '無法載入排程'; }
-    if (nav) nav.hidden = true;
-    if (detail) detail.hidden = true;
-    return;
+    throw new Error(body.error || '無法載入排程');
   }
 
   if (notice) notice.hidden = true;

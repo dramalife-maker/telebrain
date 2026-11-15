@@ -2880,3 +2880,34 @@
     #view-settings.simple-setup .setup-card > :not(.setup-card-head), #view-settings.simple-setup #setup-ids { margin-left: 0; }
     #setup-detect, .setup-link, #setup-start, .setup-go { min-height: 44px; }
   }
+  .tool-state-container { flex: 0 0 auto; width: 100%; }
+  .tool-state-container:empty { display: none; }
+  .list-detail { position: relative; }
+  .list-detail > .tool-state-container { position: absolute; top: 0; left: 0; right: 0; z-index: 10; }
+  .list-detail:has(> .tool-state-container:not(:empty)) { padding-top: 56px !important; }
+  .tool-loading { display: flex; align-items: center; gap: 8px; padding: 12px 24px; color: var(--subtle); font-size: var(--font-body); }
+  .tool-loading progress { display: inline-block; vertical-align: middle; width: 120px; height: 12px; }
+  @media (prefers-reduced-motion: no-preference) {
+    .tool-loading progress { animation: tool-loading-spin 1.2s linear infinite; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .tool-loading progress { animation: none !important; }
+  }
+  @keyframes tool-loading-spin {
+    0% { opacity: 0.8; }
+    50% { opacity: 1; }
+    100% { opacity: 0.8; }
+  }
+  .tool-error-block { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px 20px; margin: 12px 24px; background: var(--danger-bg); border: 1px solid var(--danger); border-radius: var(--radius-dialog); color: var(--danger-text); font-size: var(--font-body); }
+  .tool-error-text { flex: 1 1 auto; word-break: break-word; }
+  .tool-error-retry { flex: 0 0 auto; min-height: 32px; padding: 4px 12px; }
+  .service-unreachable-banner { flex: 0 0 auto; width: 100%; background: var(--danger-bg); border-bottom: 1px solid var(--border); color: var(--danger-text); padding: 10px 28px; box-sizing: border-box; }
+  .service-unreachable-banner[hidden] { display: none; }
+  .service-unreachable-content { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  .service-unreachable-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .service-unreachable-time { color: var(--subtle); font-size: var(--font-secondary); }
+  @media (max-width: 640px) {
+    .tool-loading { padding: 12px 16px; }
+    .tool-error-block { margin: 8px 16px; padding: 10px 14px; }
+    .service-unreachable-banner { padding: 10px 20px; }
+  }

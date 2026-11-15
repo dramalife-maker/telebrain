@@ -8,6 +8,7 @@ async function load() {
       if (!r.ok) throw new Error('無法讀取設定');
       return r.json();
     });
+    if (res.ok === false) throw new Error(res.error || '無法讀取設定');
     if (res.notice) showBanner('info', res.notice);
     else clearBanner();
     settingsDefaults = res.defaults || null;
@@ -25,6 +26,7 @@ async function load() {
     closeSettingsEdits();
     el('settings-conflict').hidden = true;
     updateSettingsState();
+    if (typeof clearToolError === 'function') clearToolError('settings');
     const initial = currentView();
     if (res.source === 'template' && initial.tool === 'overview') { initial.tool = 'settings'; initial.section = 'chat'; }
     showTool(initial.tool, initial.section);
@@ -119,8 +121,17 @@ document.getElementById('apply').onclick = () => {
   openSettingsApplyDialog();
 };
 
-function showLoadFailure() {
-  showTool('settings');
-  showBanner('error', '無法載入設定。請確認 telebrain 仍在運行，然後重新整理頁面。');
+function showLoadFailure(err) {
+  activeTool = 'settings';
+  for (const panel of document.querySelectorAll('[data-tool-panel]')) {
+    panel.hidden = panel.getAttribute('data-tool-panel') !== 'settings';
+  }
+  for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
+    const selected = btn.getAttribute('data-tool') === 'settings';
+    btn.classList.toggle('active', selected);
+    if (selected) btn.setAttribute('aria-current', 'page');
+    else btn.removeAttribute('aria-current');
+  }
+  toolLoadFailure('settings', err);
   updateSettingsState();
 }

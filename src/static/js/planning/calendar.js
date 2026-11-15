@@ -377,6 +377,7 @@ async function refreshOverviewPlanning() {
     renderOverviewTodos();
   } catch (err) {
     showPlanningError(el('overview-todos-error'), err.message || '無法載入待辦');
+    throw err;
   }
   try {
     const res = await fetch('/api/followups');
@@ -408,6 +409,7 @@ async function refreshCalendarTool() {
     renderCalendarDetails();
   } catch (err) {
     showPlanningError(el('calendar-error'), err.message || '無法載入行事曆');
+    throw err;
   }
 }
 

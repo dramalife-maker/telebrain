@@ -56,24 +56,30 @@ function showTool(name, section) {
   stopPolls();
   if (name === 'overview') {
     planningSelectedDate = null;
-    refreshStatus().catch(() => toolLoadFailure('overview'));
-    refreshOverviewPlanning().catch(() => toolLoadFailure('overview'));
-  } else if (name === 'calendar') refreshCalendarTool().catch(() => toolLoadFailure('calendar'));
-  else if (name === 'schedule') {
+    refreshStatus().catch(() => {});
+    withToolLoading('overview', () => refreshOverviewPlanning()).catch(err => toolLoadFailure('overview', err));
+  } else if (name === 'calendar') {
+    withToolLoading('calendar', () => refreshCalendarTool()).catch(err => toolLoadFailure('calendar', err));
+  } else if (name === 'schedule') {
     activeScheduleFilter = '全部';
     if (resolved.section) {
       selectedScheduleId = parseInt(resolved.section, 10);
     }
-    refreshSchedules().catch(() => toolLoadFailure('schedule'));
-  }
-  else if (name === 'inbox') {
+    withToolLoading('schedule', () => refreshSchedules()).catch(err => toolLoadFailure('schedule', err));
+  } else if (name === 'inbox') {
     selectedInboxSection = resolved.section || null;
     if (typeof refreshInbox === 'function') {
-      refreshInbox().catch(() => toolLoadFailure('inbox'));
+      withToolLoading('inbox', () => refreshInbox()).catch(err => toolLoadFailure('inbox', err));
+    }
+  } else if (name === 'data') {
+    showDataSection(resolved.section);
+  } else if (name === 'settings') {
+    if (savedBaseline === null) {
+      withToolLoading('settings', () => load()).catch(err => toolLoadFailure('settings', err));
+    } else {
+      showSection(simpleMode ? 'chat' : resolved.section);
     }
   }
-  else if (name === 'data') showDataSection(resolved.section);
-  else if (name === 'settings') showSection(simpleMode ? 'chat' : resolved.section);
   writeView();
 }
 
