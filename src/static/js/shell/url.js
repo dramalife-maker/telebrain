@@ -38,11 +38,19 @@ function currentView() {
 function writeView() {
   const url = new URL(location.href);
   url.searchParams.set('view', activeTool);
-  const section = activeTool === 'data' ? dataSection
+  let section = activeTool === 'data' ? dataSection
     : activeTool === 'settings' ? settingsSection
     : (activeTool === 'schedule' && selectedScheduleId != null ? String(selectedScheduleId)
     : (activeTool === 'inbox' && selectedInboxSection ? selectedInboxSection : null));
+
+  if (typeof isDrilldownViewport === 'function' && isDrilldownViewport()) {
+    const container = typeof getDrilldownContainer === 'function' ? getDrilldownContainer(activeTool) : null;
+    if (container && container.getAttribute('data-drill') !== 'detail') {
+      section = null;
+    }
+  }
+
   if (section) url.searchParams.set('section', section);
   else url.searchParams.delete('section');
-  history.replaceState(null, '', url.pathname + url.search + url.hash);
+  history.replaceState(history.state, '', url.pathname + url.search + url.hash);
 }

@@ -279,9 +279,14 @@ el('context-search').addEventListener('input', event => {
 });
 el('context-groups').addEventListener('click', event => {
   if (event.target.closest('#context-add-project')) {
+    const addBtn = event.target.closest('#context-add-project');
     openNewProjectForm();
+    if (typeof drilldownOpen === 'function') drilldownOpen('data', addBtn);
     return;
   }
   const item = event.target.closest('.context-item');
-  if (item) selectContext(item.dataset.context);
+  if (item) {
+    selectContext(item.dataset.context);
+    if (typeof drilldownOpen === 'function') drilldownOpen('data', item);
+  }
 });

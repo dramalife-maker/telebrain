@@ -150,9 +150,13 @@ function renderScheduleItems() {
     `;
 
     btn.addEventListener('click', () => {
-      if (selectedScheduleId === s.id) return;
+      if (selectedScheduleId === s.id) {
+        if (typeof drilldownOpen === 'function') drilldownOpen('schedule', btn);
+        return;
+      }
       guardScheduleUnsaved(() => {
         selectSchedule(s.id);
+        if (typeof drilldownOpen === 'function') drilldownOpen('schedule', btn);
       });
     });
 

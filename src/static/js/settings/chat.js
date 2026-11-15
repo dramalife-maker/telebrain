@@ -60,7 +60,10 @@ function showSection(name) {
 }
 
 for (const btn of document.querySelectorAll('nav.side [data-section]')) {
-  btn.addEventListener('click', () => showSection(btn.getAttribute('data-section')));
+  btn.addEventListener('click', () => {
+    showSection(btn.getAttribute('data-section'));
+    if (typeof drilldownOpen === 'function') drilldownOpen('settings', btn);
+  });
 }
 
 

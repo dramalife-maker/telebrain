@@ -266,6 +266,18 @@ async function contextReady(page) {
 }
 
 async function gotoContext(page, section) {
+  if (page.viewportSize().width <= 640) {
+    await page.waitForFunction(() => {
+      const v = document.getElementById('view-data');
+      return v && v.getAttribute('data-drill') === 'detail';
+    });
+    const back = page.locator('#view-data .drill-back');
+    await back.click();
+    await page.waitForFunction(() => {
+      const v = document.getElementById('view-data');
+      return v && !v.hasAttribute('data-drill');
+    });
+  }
   await page.locator(`#context-nav [data-context="${section}"]`).click();
   await page.waitForFunction(s => document.querySelector('#context-nav [aria-current="true"]')?.dataset.context === s, section);
 }
@@ -1578,7 +1590,7 @@ async function check(name, body) {
       await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
       await modifyField(page, '[id="f-chat.admin_id"]', '789');
 
-      for (const width of [1440, 1024, 390]) {
+      for (const width of [1440, 1024, 700]) {
         await page.setViewportSize({ width, height: 900 });
         await page.locator('[data-section="system"]').click();
         const header = await page.locator('.top-bar').boundingBox();
@@ -1608,7 +1620,7 @@ async function check(name, body) {
         assert.equal((await page.locator('.top-bar').boundingBox()).y, header.y);
         if (width >= 800) assert.equal((await page.locator('#view-settings nav.side').boundingBox()).y, left.y);
 
-        // Condition 1: Accessibility for #save and #apply in 1440/1024/390: in viewport, not clipped, width >= 44
+        // Condition 1: Accessibility for #save and #apply in 1440/1024/700: in viewport, not clipped, width >= 44
         if (width >= 800) {
           for (const id of ['save', 'apply']) {
             const btn = page.locator('#' + id);
@@ -1619,22 +1631,22 @@ async function check(name, body) {
             assert(box.width >= 44, `${id} width ${box.width}px < 44px at ${width}px`);
           }
         } else {
-          // At 390, check #save when scrolled to bottom, and #apply when scrolled to top
+          // At 700, check #save when scrolled to bottom, and #apply when scrolled to top
           const saveBox = await page.locator('#save').boundingBox();
-          assert(saveBox, 'save button is visible at 390px scrolled to bottom');
-          assert(saveBox.x >= 0 && saveBox.x + saveBox.width <= width + 1, `save clipped at 390px`);
-          assert(saveBox.width >= 44, `save width ${saveBox.width}px < 44px at 390px`);
+          assert(saveBox, 'save button is visible at 700px scrolled to bottom');
+          assert(saveBox.x >= 0 && saveBox.x + saveBox.width <= width + 1, `save clipped at 700px`);
+          assert(saveBox.width >= 44, `save width ${saveBox.width}px < 44px at 700px`);
 
           await page.locator('#settings-pending-notice').scrollIntoViewIfNeeded();
           const applyBox = await page.locator('#apply').boundingBox();
-          assert(applyBox, 'apply button is visible at 390px');
-          assert(applyBox.x >= 0 && applyBox.x + applyBox.width <= width + 1, `apply clipped at 390px`);
-          assert(applyBox.y >= 0 && applyBox.y + applyBox.height <= 901, `apply clipped vertically at 390px: y=${applyBox.y}, h=${applyBox.height}`);
-          assert(applyBox.width >= 44, `apply width ${applyBox.width}px < 44px at 390px`);
+          assert(applyBox, 'apply button is visible at 700px');
+          assert(applyBox.x >= 0 && applyBox.x + applyBox.width <= width + 1, `apply clipped at 700px`);
+          assert(applyBox.y >= 0 && applyBox.y + applyBox.height <= 901, `apply clipped vertically at 700px: y=${applyBox.y}, h=${applyBox.height}`);
+          assert(applyBox.width >= 44, `apply width ${applyBox.width}px < 44px at 700px`);
         }
 
-        // Condition 3: Pending notice at 390 width must not be occluded by bottom-right floating element (#runtime-info)
-        if (width === 390) {
+        // Condition 3: Pending notice at 700 width must not be occluded by bottom-right floating element (#runtime-info)
+        if (width === 700) {
           await page.locator('#settings-pending-notice').scrollIntoViewIfNeeded();
           const noticeBox = await page.locator('#settings-pending-notice').boundingBox();
           const runtimeBox = await page.locator('#runtime-info').boundingBox();
@@ -1643,13 +1655,13 @@ async function check(name, body) {
                               runtimeBox.x + runtimeBox.width <= noticeBox.x ||
                               noticeBox.y + noticeBox.height <= runtimeBox.y ||
                               runtimeBox.y + runtimeBox.height <= noticeBox.y);
-            assert(!overlap, 'pending notice occluded by #runtime-info at 390px');
+            assert(!overlap, 'pending notice occluded by #runtime-info at 700px');
           }
         }
 
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       }
-      await page.setViewportSize({ width: 390, height: 900 });
+      await page.setViewportSize({ width: 700, height: 900 });
       await page.locator('[data-tool="data"]').click();
       const list = await page.locator('#view-data .list-detail-list').boundingBox();
       const body = await page.locator('#view-data .list-detail-body').boundingBox();
@@ -5578,6 +5590,210 @@ async function check(name, body) {
 
       // Rest of overview is not affected
       assert.equal(await page.locator('#view-overview').isVisible(), true);
+
+      await context.close();
+    });
+
+    await check('drilldown: schedule phone drills into an item', async () => {
+      const { context, page } = await fixture(browser, { schedules: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.waitForSelector('#schedule-nav');
+
+      // Showing list, detail is hidden
+      assert.equal(await page.locator('#schedule-nav').isVisible(), true, 'list is shown at 390px without selection');
+      assert.equal(await page.locator('#schedule-detail').isVisible(), false, 'detail is hidden at 390px without selection');
+
+      // Select schedule
+      const firstSchedule = page.locator('#schedule-list-items button.schedule-item').first();
+      await firstSchedule.click();
+
+      // Only detail is shown with back button
+      assert.equal(await page.locator('#schedule-detail').isVisible(), true, 'detail is shown after select');
+      assert.equal(await page.locator('#schedule-nav').isVisible(), false, 'list is hidden after select');
+      const backBtn = page.locator('#schedule-detail .drill-back');
+      await backBtn.waitFor({ state: 'visible' });
+      assert.equal(await backBtn.innerText(), '← 排程');
+
+      await context.close();
+    });
+
+    await check('drilldown: back returns to list via back button and browser back', async () => {
+      const { context, page } = await fixture(browser, { schedules: true });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.waitForSelector('#schedule-list-items button.schedule-item');
+
+      // Scroll list
+      await page.evaluate(() => {
+        const scroller = document.querySelector('#view-schedule .list-detail-list') || document.querySelector('#view-schedule');
+        scroller.scrollTop = 50;
+      });
+
+      const items = page.locator('#schedule-list-items button.schedule-item');
+      await items.first().click();
+
+      // In detail
+      assert.equal(await page.locator('#schedule-detail').isVisible(), true);
+      assert.equal(await page.locator('#schedule-nav').isVisible(), false);
+
+      // Click back button
+      const backBtn = page.locator('#schedule-detail .drill-back');
+      await backBtn.click();
+
+      // Returned to list
+      assert.equal(await page.locator('#schedule-nav').isVisible(), true, 'list is shown after back button');
+      assert.equal(await page.locator('#schedule-detail').isVisible(), false, 'detail is hidden after back button');
+
+      // Test browser back
+      await items.first().click();
+      assert.equal(await page.locator('#schedule-detail').isVisible(), true);
+      assert.equal(await page.locator('#schedule-nav').isVisible(), false);
+
+      await page.goBack();
+      assert.equal(await page.locator('#schedule-nav').isVisible(), true, 'list is shown after browser back');
+      assert.equal(await page.locator('#schedule-detail').isVisible(), false, 'detail is hidden after browser back');
+
+      await context.close();
+    });
+
+    await check('drilldown: medium window stacks and wide window displays side by side', async () => {
+      const { context, page } = await fixture(browser, { schedules: true });
+
+      // 700px medium stacks
+      await page.setViewportSize({ width: 700, height: 900 });
+      await page.goto('http://telebrain.test/?view=schedule&section=1');
+      await page.waitForSelector('#schedule-detail');
+      assert.equal(await page.locator('#schedule-nav').isVisible(), true);
+      assert.equal(await page.locator('#schedule-detail').isVisible(), true);
+      const list700 = await page.locator('#schedule-nav').boundingBox();
+      const detail700 = await page.locator('#schedule-detail').boundingBox();
+      assert(list700.y + list700.height <= detail700.y + 1, '700px list is above detail');
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '700px no horizontal overflow');
+
+      // 1440px wide side by side
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(50);
+      assert.equal(await page.locator('#schedule-nav').isVisible(), true);
+      assert.equal(await page.locator('#schedule-detail').isVisible(), true);
+      const list1440 = await page.locator('#schedule-nav').boundingBox();
+      const detail1440 = await page.locator('#schedule-detail').boundingBox();
+      assert(list1440.x + list1440.width <= detail1440.x + 1, '1440px columns sit side by side');
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '1440px no horizontal overflow');
+
+      await context.close();
+    });
+
+    await check('drilldown: schedule and inbox back labels, url selection and polling history', async () => {
+      const { context, page } = await fixture(browser, {
+        schedules: true,
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [
+            { id: 1, chat_title: '測試群', label: '候選項目一', source: 'Telegram', created_at: '2026-11-15 10:00:00', expired: false }
+          ],
+          advice: []
+        }
+      });
+      await page.setViewportSize({ width: 390, height: 844 });
+
+      // Direct open with URL selection opens detail with back button directly
+      await page.goto('http://telebrain.test/?view=schedule&section=1');
+      await page.waitForSelector('#schedule-detail');
+      assert.equal(await page.locator('#schedule-detail').isVisible(), true, 'schedule detail shown for url selection');
+      assert.equal(await page.locator('#schedule-nav').isVisible(), false, 'schedule list hidden for url selection');
+      assert.equal(await page.locator('#schedule-detail .drill-back').innerText(), '← 排程');
+
+      // Direct open inbox with URL selection opens detail with back button directly
+      await page.goto('http://telebrain.test/?view=inbox&section=candidate-1');
+      await page.waitForSelector('#inbox-detail');
+      assert.equal(await page.locator('#inbox-detail').isVisible(), true, 'inbox detail shown for url selection');
+      assert.equal(await page.locator('#inbox-nav').isVisible(), false, 'inbox list hidden for url selection');
+      assert.equal(await page.locator('#inbox-detail .drill-back').innerText(), '← 收件匣');
+
+      // Polling does not increase history length
+      const historyLenBefore = await page.evaluate(() => history.length);
+      await page.evaluate(async () => {
+        if (typeof refreshInbox === 'function') await refreshInbox();
+        if (typeof refreshSchedules === 'function') await refreshSchedules();
+      });
+      const historyLenAfter = await page.evaluate(() => history.length);
+      assert.equal(historyLenAfter, historyLenBefore, 'polling does not add history entries');
+
+      await context.close();
+    });
+
+    await check('drilldown: settings and context drilldown, back, focus, hidden column and resize', async () => {
+      const { context, page } = await fixture(browser);
+      await page.setViewportSize({ width: 390, height: 844 });
+
+      // 1. Settings drilldown & back
+      await page.goto('http://telebrain.test/?view=settings');
+      await page.waitForSelector('#view-settings nav.side');
+
+      // No selection: list is shown, detail hidden
+      assert.equal(await page.locator('#view-settings nav.side').isVisible(), true);
+      assert.equal(await page.locator('#view-settings .main-body').isVisible(), false);
+
+      // Select 'brain' section
+      const brainBtn = page.locator('#view-settings nav.side [data-section="brain"]');
+      await brainBtn.click();
+
+      // Detail shown with ← 設定, list hidden
+      assert.equal(await page.locator('#view-settings .main-body').isVisible(), true);
+      assert.equal(await page.locator('#view-settings nav.side').isVisible(), false);
+      const settingsBack = page.locator('#view-settings .drill-back');
+      await settingsBack.waitFor({ state: 'visible' });
+      assert.equal(await settingsBack.innerText(), '← 設定');
+
+      // Hidden column not in focus / not reachable
+      assert.equal(await brainBtn.isVisible(), false);
+
+      // Click ← 設定
+      await settingsBack.click();
+      assert.equal(await page.locator('#view-settings nav.side').isVisible(), true);
+      assert.equal(await page.locator('#view-settings .main-body').isVisible(), false);
+      // Focus restored to brain button
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-section')), 'brain');
+
+      // 2. Context drilldown & back
+      await page.goto('http://telebrain.test/?view=data');
+      await page.waitForSelector('#context-nav');
+
+      assert.equal(await page.locator('#context-nav').isVisible(), true);
+      assert.equal(await page.locator('#context-detail').isVisible(), false);
+
+      // Select context item
+      const item = page.locator('#context-nav .context-item').first();
+      const itemKey = await item.getAttribute('data-context');
+      await item.click();
+
+      assert.equal(await page.locator('#context-detail').isVisible(), true);
+      assert.equal(await page.locator('#context-nav').isVisible(), false);
+      const contextBack = page.locator('#context-detail .drill-back');
+      await contextBack.waitFor({ state: 'visible' });
+      assert.equal(await contextBack.innerText(), '← 情境');
+
+      // Click ← 情境
+      await contextBack.click();
+      assert.equal(await page.locator('#context-nav').isVisible(), true);
+      assert.equal(await page.locator('#context-detail').isVisible(), false);
+      assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('data-context')), itemKey);
+
+      // 3. Resize from 390 to 1440 keeps current selection
+      // Select item again so we are in detail
+      await item.click();
+      assert.equal(await page.locator('#context-detail').isVisible(), true);
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(100);
+
+      // Both list and detail shown
+      assert.equal(await page.locator('#context-nav').isVisible(), true);
+      assert.equal(await page.locator('#context-detail').isVisible(), true);
+      assert.equal(await page.evaluate(() => typeof dataSection !== 'undefined' ? dataSection : null), itemKey);
 
       await context.close();
     });

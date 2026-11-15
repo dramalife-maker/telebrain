@@ -199,12 +199,17 @@ function createInboxItemButton(sec, title, source, isSelected, isBusy) {
   btn.append(titleRow, sourceSpan);
 
   btn.addEventListener('click', () => {
+    if (selectedInboxSection === sec) {
+      if (typeof drilldownOpen === 'function') drilldownOpen('inbox', btn);
+      return;
+    }
     selectedInboxSection = sec;
     for (const other of document.querySelectorAll('#inbox-list-items button.inbox-item')) {
       other.setAttribute('aria-current', other.dataset.section === sec ? 'true' : 'false');
     }
     renderInboxDetail(sec);
     writeView();
+    if (typeof drilldownOpen === 'function') drilldownOpen('inbox', btn);
   });
 
   return btn;

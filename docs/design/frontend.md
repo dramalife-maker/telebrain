@@ -19,7 +19,8 @@ src/static/
     ├── shell/          # 控制台外層控制、導覽與狀態
     │   ├── url.js      # 視圖解析與 URL 狀態同步（resolveView, currentView, writeView）
     │   ├── status.js   # 系統狀態輪詢、Uptime 格式化、日誌更新、大腦指示器更新
-    │   └── nav.js      # 頂部五大工具切換導覽與快捷跳轉（showTool, data-tool, data-go）
+    │   ├── nav.js      # 頂部五大工具切換導覽與快捷跳轉（showTool, data-tool, data-go）
+    │   └── drilldown.js # 640px 以下清單／詳情單欄點進去與返回控制（drilldownOpen, drilldownBack, isDrilldownViewport）
     ├── planning/       # 規劃工具
     │   ├── date.js     # 日期計算、月份範圍、本地日期與週起始計算（週一至週日）
     │   ├── todos.js    # 待辦狀態、待辦列渲染、快速新增卡片、復原提示（Toast）

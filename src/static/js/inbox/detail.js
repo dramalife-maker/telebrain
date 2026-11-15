@@ -131,6 +131,12 @@ function renderCandidateDetail(candidate, container, tz) {
   }
   container.replaceChildren();
 
+  const backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.className = 'drill-back';
+  backBtn.textContent = '← 收件匣';
+  container.appendChild(backBtn);
+
   const isBusy = inboxBusyItems.has(candidate.id);
   const err = candidateErrors.get(candidate.id);
 
@@ -538,6 +544,12 @@ function renderAdviceDetail(advice, container, tz) {
   currentAdviceId = advice.id;
   currentAdviceItem = advice;
   container.replaceChildren();
+
+  const backBtn = document.createElement('button');
+  backBtn.type = 'button';
+  backBtn.className = 'drill-back';
+  backBtn.textContent = '← 收件匣';
+  container.appendChild(backBtn);
 
   const layout = document.createElement('div');
   layout.className = 'inbox-advice-layout';

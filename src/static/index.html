@@ -141,7 +141,9 @@
         </div>
         <div id="inbox-list-items" class="inbox-list-items"></div>
       </nav>
-      <div id="inbox-detail" class="list-detail-detail inbox-detail" role="region" aria-label="收件匣詳情"></div>
+      <div id="inbox-detail" class="list-detail-detail list-detail-body inbox-detail" role="region" aria-label="收件匣詳情">
+        <button type="button" class="drill-back">← 收件匣</button>
+      </div>
     </section>
     <section id="view-data" class="list-detail" data-tool-panel="data" hidden>
       <nav id="context-nav" class="list-detail-list" aria-label="情境">
@@ -153,6 +155,7 @@
         <div id="context-groups"></div>
       </nav>
       <div id="context-detail" class="main-body list-detail-body" data-ready="false">
+        <button type="button" class="drill-back">← 情境</button>
         <p id="data-notice" hidden></p>
         <div id="context-new-project" class="ctx-section" hidden>
           <h2 class="ctx-new-title">新增專案</h2>
@@ -188,6 +191,7 @@
         </div>
       </nav>
       <div id="schedule-detail" class="main-body list-detail-body">
+        <button type="button" class="drill-back">← 排程</button>
         <div id="schedule-action-status" role="status" class="visually-hidden"></div>
         <div id="schedule-detail-inner"></div>
       </div>
@@ -210,6 +214,7 @@
     <div id="settings-pending-notice" role="status" hidden><span id="settings-pending-text"></span><button id="apply" type="button">套用並重啟…</button></div>
   </nav>
     <div class="main-body list-detail-body">
+      <button type="button" class="drill-back">← 設定</button>
       <div class="settings-detail-heading"><h2 id="settings-detail-title">聊天</h2><span id="settings-effect">◇ 儲存並重啟後生效</span></div>
       <div id="settings-conflict" class="settings-notice" role="status" hidden>其他分頁已更新設定，本頁內容仍保留。<button type="button" id="reload-settings" class="secondary small">重新載入設定</button></div>
       <div id="banner" role="status" aria-live="polite"></div>
@@ -632,6 +637,7 @@
 <script src="/static/js/shell/url.js"></script>
 <script src="/static/js/shell/status.js"></script>
 <script src="/static/js/shell/nav.js"></script>
+<script src="/static/js/shell/drilldown.js"></script>
 <script src="/static/js/planning/date.js"></script>
 <script src="/static/js/planning/todos.js"></script>
 <script src="/static/js/planning/overview.js"></script>

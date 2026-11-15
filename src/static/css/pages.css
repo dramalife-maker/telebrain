@@ -2199,6 +2199,36 @@
     #view-settings nav.side { padding-bottom: 48px; }
     .list-detail > .list-detail-body, #view-data .main-body, #view-schedule #schedule-detail, #view-inbox .inbox-detail { flex: 0 0 auto; overflow: visible; }
   }
+  .drill-back {
+    display: none;
+  }
+  @media (max-width: 640px) {
+    .drill-back {
+      display: inline-flex;
+      align-items: center;
+      background: transparent;
+      border: none;
+      color: var(--accent, #2563EB);
+      font-size: 14px;
+      font-weight: 500;
+      padding: 6px 0;
+      margin-bottom: 12px;
+      cursor: pointer;
+      text-align: left;
+      width: auto;
+    }
+    .drill-back:hover {
+      text-decoration: underline;
+    }
+    .list-detail:not([data-drill="detail"]) > .list-detail-body,
+    .list-detail:not([data-drill="detail"]) > .list-detail-detail,
+    .list-detail:not([data-drill="detail"]) > .main-body {
+      display: none !important;
+    }
+    .list-detail[data-drill="detail"] > .list-detail-list {
+      display: none !important;
+    }
+  }
   #view-settings nav.side { padding: 0; gap: 0; background: var(--surface); }
   .settings-list-heading { padding: 18px 20px 12px; border-bottom: 1px solid var(--border); }
   .settings-list-heading h1 { font-size: var(--font-column); margin: 0 0 10px; }
