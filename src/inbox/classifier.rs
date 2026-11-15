@@ -53,14 +53,38 @@ fn classify_prompt(record: &InboxRecord) -> String {
 }
 
 fn parse_yes_no(transcript: &str) -> Result<bool, String> {
-    let normalized = transcript.trim().to_lowercase();
-    if normalized.contains("yes") {
-        Ok(true)
-    } else if normalized.contains("no") {
-        Ok(false)
-    } else {
-        Err(format!("classifier 回應無法判讀：{transcript:?}"))
+    let normalized = transcript
+        .trim_matches(is_answer_wrapper)
+        .trim_end_matches(is_answer_suffix)
+        .trim_matches(is_answer_wrapper)
+        .to_lowercase();
+    match normalized.as_str() {
+        "yes" | "是" => Ok(true),
+        "no" | "否" => Ok(false),
+        _ => {
+            let answer = transcript.chars().take(200).collect::<String>();
+            Err(format!(
+                "classifier 回應無法判讀（最多 200 字）：{answer:?}"
+            ))
+        }
     }
+}
+
+fn is_answer_wrapper(character: char) -> bool {
+    character.is_whitespace()
+        || matches!(
+            character,
+            '"' | '\'' | '`' | '*' | '“' | '”' | '‘' | '’' | '「' | '」' | '『' | '』'
+        )
+}
+
+fn is_answer_suffix(character: char) -> bool {
+    character.is_whitespace()
+        || character.is_ascii_punctuation()
+        || matches!(
+            character,
+            '。' | '！' | '？' | '，' | '；' | '：' | '、' | '…'
+        )
 }
 
 /// 生產用分類器：每次判定都走 `resolve_enabled_agent` 開一個全新 ephemeral session。
@@ -83,13 +107,24 @@ impl AcpRequestClassifier {
         let resolved = resolve_enabled_agent(&self.pool, &self.agent_name)
             .await
             .map_err(|e| e.to_string())?;
-        classify_with_backend(
+        let result = classify_with_backend(
             resolved.backend.as_ref(),
             record,
             resolved.config.model.clone(),
             resolved.config.effort.clone(),
         )
-        .await
+        .await;
+        let result_label = match &result {
+            Ok(true) => "yes",
+            Ok(false) => "no",
+            Err(_) => "error",
+        };
+        tracing::debug!(
+            message_id = record.message_id,
+            result = result_label,
+            "inbox request classifier result"
+        );
+        result
     }
 }
 
@@ -150,13 +185,40 @@ impl Drop for ClassifierSessionGuard {
     }
 }
 
+enum ClassifierAttemptError {
+    Session(String),
+    Unreadable(String),
+}
+
 async fn classify_with_backend(
     backend: &dyn crate::agents::base::AgentBackend,
     record: &InboxRecord,
     model: Option<String>,
     effort: Option<String>,
 ) -> Result<bool, String> {
-    let scratch_dir = ScratchDir::new().map_err(|error| error.to_string())?;
+    match classify_once(backend, record, model.clone(), effort.clone()).await {
+        Ok(result) => Ok(result),
+        Err(ClassifierAttemptError::Session(error)) => Err(error),
+        Err(ClassifierAttemptError::Unreadable(_)) => {
+            match classify_once(backend, record, model, effort).await {
+                Ok(result) => Ok(result),
+                Err(
+                    ClassifierAttemptError::Session(error)
+                    | ClassifierAttemptError::Unreadable(error),
+                ) => Err(error),
+            }
+        }
+    }
+}
+
+async fn classify_once(
+    backend: &dyn crate::agents::base::AgentBackend,
+    record: &InboxRecord,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<bool, ClassifierAttemptError> {
+    let scratch_dir =
+        ScratchDir::new().map_err(|error| ClassifierAttemptError::Session(error.to_string()))?;
     let transcript = Arc::new(Mutex::new(Vec::<String>::new()));
     let session = backend
         .open_session(classifier_session_options(
@@ -168,7 +230,7 @@ async fn classify_with_backend(
             }),
         ))
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| ClassifierAttemptError::Session(error.to_string()))?;
     let mut guard = ClassifierSessionGuard::new(session, scratch_dir);
     let result = guard
         .session
@@ -177,9 +239,9 @@ async fn classify_with_backend(
         .prompt(&classify_prompt(record))
         .await;
     guard.close().await;
-    result.map_err(|error| error.to_string())?;
+    result.map_err(|error| ClassifierAttemptError::Session(error.to_string()))?;
     let joined = transcript.lock().unwrap().concat();
-    parse_yes_no(&joined)
+    parse_yes_no(&joined).map_err(ClassifierAttemptError::Unreadable)
 }
 
 impl RequestClassifier for AcpRequestClassifier {
@@ -197,6 +259,10 @@ mod tests {
     use crate::db::store::Store;
     use crate::inbox::candidates::select_candidates;
     use crate::inbox::record::Direction;
+    use std::{
+        collections::VecDeque,
+        sync::atomic::{AtomicUsize, Ordering},
+    };
 
     async fn temp_store() -> Store {
         let dir = std::env::temp_dir().join(format!(
@@ -352,6 +418,122 @@ mod tests {
         assert!(*backend.closed.lock().unwrap());
     }
 
+    struct RetryBackend {
+        answers: Mutex<VecDeque<String>>,
+        opens: AtomicUsize,
+        paths: Mutex<Vec<String>>,
+    }
+
+    impl RetryBackend {
+        fn new(answers: &[&str]) -> Self {
+            Self {
+                answers: Mutex::new(answers.iter().map(|answer| (*answer).into()).collect()),
+                opens: AtomicUsize::new(0),
+                paths: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl AgentBackend for RetryBackend {
+        async fn open_session(
+            &self,
+            options: OpenSessionOptions,
+        ) -> AgentResult<Box<dyn AgentSession>> {
+            self.opens.fetch_add(1, Ordering::SeqCst);
+            self.paths.lock().unwrap().push(options.cwd.clone());
+            let answer = self.answers.lock().unwrap().pop_front().unwrap_or_default();
+            Ok(Box::new(RetrySession {
+                cwd: options.cwd,
+                answer,
+                on_event: options.on_event,
+            }))
+        }
+
+        async fn resume_session(
+            &self,
+            _session_id: &str,
+            _options: OpenSessionOptions,
+        ) -> AgentResult<Box<dyn AgentSession>> {
+            unreachable!()
+        }
+
+        async fn aclose(&self) {}
+    }
+
+    struct RetrySession {
+        cwd: String,
+        answer: String,
+        on_event: Arc<dyn EventSink>,
+    }
+
+    #[async_trait]
+    impl AgentSession for RetrySession {
+        fn session_id(&self) -> &str {
+            "classifier-retry-test"
+        }
+
+        async fn prompt(&self, _text: &str) -> AgentResult<Finished> {
+            self.on_event
+                .on_event(AgentEvent::TextChunk {
+                    text: self.answer.clone(),
+                })
+                .await;
+            Ok(Finished {
+                stop_reason: "end_turn".into(),
+                total_tokens: None,
+            })
+        }
+
+        async fn cancel(&self) -> AgentResult<()> {
+            Ok(())
+        }
+
+        async fn close(&self) -> AgentResult<()> {
+            assert!(std::path::Path::new(&self.cwd).is_dir());
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn unreadable_answer_retries_in_a_new_session() {
+        let backend = RetryBackend::new(&["I cannot access that", "yes"]);
+
+        assert_eq!(
+            classify_with_backend(&backend, &rec(), None, None).await,
+            Ok(true)
+        );
+
+        assert_eq!(backend.opens.load(Ordering::SeqCst), 2);
+        let paths = backend.paths.lock().unwrap();
+        assert_ne!(paths[0], paths[1]);
+        assert!(
+            paths
+                .iter()
+                .all(|path| !std::path::Path::new(path).exists())
+        );
+    }
+
+    #[tokio::test]
+    async fn two_unreadable_answers_return_the_second_answer() {
+        let backend = RetryBackend::new(&["no idea, maybe yes", "still unclear"]);
+
+        let error = classify_with_backend(&backend, &rec(), None, None)
+            .await
+            .unwrap_err();
+
+        assert!(error.contains("still unclear"));
+        assert_eq!(backend.opens.load(Ordering::SeqCst), 2);
+        assert!(
+            backend
+                .paths
+                .lock()
+                .unwrap()
+                .iter()
+                .all(|path| !std::path::Path::new(path).exists())
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn missing_agent_row_yields_error_not_panic() {
         let store = temp_store().await;
@@ -390,5 +572,35 @@ mod tests {
         assert_eq!(parse_yes_no("Yes"), Ok(true));
         assert_eq!(parse_yes_no("  no \n"), Ok(false));
         assert!(parse_yes_no("嗯我不確定").is_err());
+    }
+
+    #[test]
+    fn parse_yes_no_accepts_normalized_exact_answers() {
+        for (answer, expected) in [
+            ("yes", true),
+            ("Yes.", true),
+            ("**no**", false),
+            ("\"no\"", false),
+            ("是", true),
+            ("否", false),
+        ] {
+            assert_eq!(parse_yes_no(answer), Ok(expected), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn parse_yes_no_rejects_substrings_and_empty_answers() {
+        for answer in ["I cannot access that", "no idea, maybe yes", ""] {
+            assert!(parse_yes_no(answer).is_err(), "{answer:?}");
+        }
+    }
+
+    #[test]
+    fn parse_yes_no_error_truncates_answer_to_200_characters() {
+        let answer = "x".repeat(250);
+        let error = parse_yes_no(&answer).unwrap_err();
+
+        assert!(error.contains(&"x".repeat(200)));
+        assert!(!error.contains(&"x".repeat(201)));
     }
 }
