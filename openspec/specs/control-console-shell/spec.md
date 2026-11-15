@@ -407,7 +407,7 @@ code:
 ---
 ### Requirement: List-detail layout
 
-The control panel SHALL provide a list-detail layout with a list column and a detail column. The Data tool and the Settings tool SHALL present their inner navigation in the list column and their active section in the detail column. At viewport widths of 800 CSS pixels or more the columns SHALL sit side by side and SHALL scroll independently. Below 800 CSS pixels the list column SHALL stack above the detail column and both SHALL scroll together.
+The control panel SHALL provide a list-detail layout with a list column and a detail column. The Context, Settings, Schedule and Inbox tools SHALL present their list in the list column and their selected item or section in the detail column. At viewport widths of 800 CSS pixels or more the columns SHALL sit side by side and SHALL scroll independently. From 641 to 799 CSS pixels the list column SHALL stack above the detail column and both SHALL scroll together. At 640 CSS pixels or less the tool SHALL show only one column at a time: opening the tool without a selection in the URL SHALL show the list; selecting an item SHALL show only the detail with a back control at its top labelled `← <list name>`, and SHALL add a browser history entry; the back control and the browser Back SHALL return to the list at its previous scroll position with focus on the item that was opened. Opening a URL with a selection at 640 CSS pixels or less SHALL show that detail with the back control. The hidden column SHALL be removed from the accessibility tree and from keyboard focus. Resizing across 640 CSS pixels SHALL keep the current selection.
 
 #### Scenario: Wide window scrolls columns independently
 
@@ -416,38 +416,33 @@ The control panel SHALL provide a list-detail layout with a list column and a de
 - **WHEN** the operator scrolls the detail column
 - **THEN** the list column stays at the same position
 
-#### Scenario: Narrow window stacks
+#### Scenario: Medium window stacks
 
-- **WHEN** the Data tool is shown at a viewport width of 390 CSS pixels
+- **WHEN** the Context tool is shown at a viewport width of 700 CSS pixels
 - **THEN** the list column is above the detail column
 - **AND** the document has no horizontal overflow
 
-<!-- @trace
-source: console-shell
-updated: 2026-11-07
-code:
-  - docs/design/mockups/ComboSettings.dc.html
-  - docs/design/mockups/MobileSetup.dc.html
-  - src/settings/handlers.rs
-  - docs/design/mockups/ComboSetup.dc.html
-  - src/settings/tests.rs
-  - docs/design/mockups/ComboData.dc.html
-  - scripts/test-control-panel.cjs
-  - docs/design/mockups/MobileOverview.dc.html
-  - docs/design/mockups/ComboInbox.dc.html
-  - docs/design/implementation-gap.md
-  - src/main.rs
-  - src/settings/page.html
-  - docs/design/mockups/MobileInbox.dc.html
-  - PRODUCT.md
-  - docs/design/mockups/README.md
-  - docs/design/console.md
-  - docs/design/mockups/ComboOverview.dc.html
-  - docs/design/mockups/MobileSettings.dc.html
-  - docs/design/mockups/ComboSchedules.dc.html
-  - src/settings/state.rs
-  - docs/design/mockups/ComboCalendar.dc.html
--->
+#### Scenario: Phone drills into an item
+
+- **GIVEN** the Schedule tool at a viewport width of 390 CSS pixels showing the list
+- **WHEN** the operator selects a schedule
+- **THEN** only its detail is shown with `← 排程` at the top
+
+#### Scenario: Back returns to the list
+
+- **GIVEN** the operator scrolled the schedule list and opened a schedule at 390 CSS pixels
+- **WHEN** the operator selects `← 排程` or uses the browser Back
+- **THEN** the list is shown at its previous scroll position
+- **AND** focus is on the schedule that was opened
+
+##### Example: back labels
+
+| Tool | Back label |
+| ---- | ---------- |
+| Settings | `← 設定` |
+| Schedule | `← 排程` |
+| Context | `← 情境` |
+| Inbox | `← 收件匣` |
 
 ---
 ### Requirement: Console status text contrast
