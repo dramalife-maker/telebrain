@@ -342,7 +342,77 @@ function renderOverviewTodos() {
   }
 
   syncAddTodoDefaults();
+  updateOverviewInboxEntry();
 }
+
+let cachedOverviewInboxData = null;
+
+function updateOverviewInboxEntry(data) {
+  if (data !== undefined) {
+    cachedOverviewInboxData = data;
+  }
+  const section = el('overview-inbox-section');
+  if (!section) return;
+
+  const current = cachedOverviewInboxData;
+  if (!current) {
+    section.hidden = true;
+    return;
+  }
+
+  const errEl = el('overview-inbox-error');
+  const summaryEl = el('overview-inbox-summary');
+  const linkEl = el('overview-inbox-link');
+
+  if (current.error) {
+    section.hidden = false;
+    if (errEl) {
+      errEl.textContent = '無法載入收件匣';
+      errEl.hidden = false;
+    }
+    if (summaryEl) {
+      summaryEl.textContent = '';
+      summaryEl.hidden = true;
+    }
+    if (linkEl) {
+      linkEl.hidden = true;
+    }
+    return;
+  }
+
+  if (current.enabled === false) {
+    section.hidden = true;
+    return;
+  }
+
+  section.hidden = false;
+  if (errEl) {
+    errEl.hidden = true;
+    errEl.textContent = '';
+  }
+
+  const pendingCount = Number(current.pending_count || 0);
+
+  if (linkEl) {
+    linkEl.textContent = `${pendingCount} →`;
+    linkEl.hidden = false;
+  }
+
+  if (summaryEl) {
+    summaryEl.hidden = false;
+    if (pendingCount === 0) {
+      summaryEl.textContent = '都處理完了';
+    } else {
+      const candidates = Array.isArray(current.candidates) ? current.candidates : [];
+      const advice = Array.isArray(current.advice) ? current.advice : [];
+      const n = candidates.filter(c => !c.expired).length;
+      const m = advice.filter(a => !a.expired).length;
+      summaryEl.textContent = `${n} 個待確認 · ${m} 則建議`;
+    }
+  }
+}
+
+window.updateOverviewInboxEntry = updateOverviewInboxEntry;
 
 function renderFollowups(followups) {
   const root = el('overview-followup-list');

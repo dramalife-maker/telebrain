@@ -39,14 +39,29 @@ function updateInboxBadge(pendingCount) {
 async function refreshInboxBadge() {
   try {
     const res = await fetch('/api/inbox');
-    if (!res.ok) return;
+    if (!res.ok) {
+      if (typeof updateOverviewInboxEntry === 'function') {
+        updateOverviewInboxEntry({ error: true });
+      }
+      return;
+    }
     const body = await res.json();
     if (!body || !body.ok || body.enabled === false) {
       updateInboxBadge(0);
+      if (typeof updateOverviewInboxEntry === 'function') {
+        updateOverviewInboxEntry(body || { enabled: false });
+      }
       return;
     }
     updateInboxBadge(body.pending_count || 0);
-  } catch (_) {}
+    if (typeof updateOverviewInboxEntry === 'function') {
+      updateOverviewInboxEntry(body);
+    }
+  } catch (_) {
+    if (typeof updateOverviewInboxEntry === 'function') {
+      updateOverviewInboxEntry({ error: true });
+    }
+  }
 }
 
 async function refreshShell() {

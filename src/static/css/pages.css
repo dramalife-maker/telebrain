@@ -1972,6 +1972,40 @@
     padding-left: 24px;
     box-sizing: border-box;
   }
+  .overview-inbox-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .overview-inbox-section[hidden] {
+    display: none !important;
+  }
+  .overview-inbox-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .overview-inbox-title {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+  .overview-inbox-link {
+    font-size: 13px;
+    color: var(--accent);
+    text-decoration: none;
+    cursor: pointer;
+  }
+  .overview-inbox-link:hover {
+    color: var(--accent-hover);
+    text-decoration: underline;
+  }
+  .overview-inbox-summary {
+    margin: 0;
+    font-size: 12px;
+    color: #52525B;
+    line-height: 1.5;
+  }
   .overview-agent-section {
     display: flex;
     flex-direction: column;

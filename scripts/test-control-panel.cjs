@@ -5475,6 +5475,112 @@ async function check(name, body) {
 
       await context.close();
     });
+
+    await check('overview inbox entry displays pending counts excluding expired and links to inbox', async () => {
+      const { context, page, reads } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 4,
+          candidates: [
+            { id: 1, label: '候選一', expired: false },
+            { id: 2, label: '候選二', expired: false },
+            { id: 3, label: '候選三', expired: false },
+            { id: 4, label: '已過期候選', expired: true }
+          ],
+          advice: [
+            { id: 10, summary: '建議一', expired: false }
+          ]
+        }
+      });
+
+      const readsBefore = reads.filter(p => p === '/api/inbox').length;
+      await page.goto('http://telebrain.test/?view=overview');
+      const section = page.locator('#overview-inbox-section');
+      await section.waitFor({ state: 'visible' });
+
+      assert.equal(await section.locator('.overview-inbox-title').innerText(), '收件匣');
+      assert.equal(await section.locator('#overview-inbox-summary').innerText(), '3 個待確認 · 1 則建議');
+      assert.equal(await section.locator('#overview-inbox-link').innerText(), '4 →');
+
+      // Verify /api/inbox was not requested extra times for overview
+      const inboxReads = reads.filter(p => p === '/api/inbox').length;
+      assert.equal(inboxReads - readsBefore, 1, 'inbox read count should only increase by 1 for shell poll on overview');
+
+      // Click link opens inbox tool
+      await section.locator('#overview-inbox-link').click();
+      await page.waitForFunction(() => document.getElementById('view-inbox') && !document.getElementById('view-inbox').hidden);
+      assert.equal(await page.locator('#view-inbox').isVisible(), true);
+
+      await context.close();
+    });
+
+    await check('overview inbox entry shows all-done message when pending count is 0', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 0,
+          candidates: [],
+          advice: []
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=overview');
+      const section = page.locator('#overview-inbox-section');
+      await section.waitFor({ state: 'visible' });
+
+      assert.equal(await section.locator('#overview-inbox-summary').innerText(), '都處理完了');
+      assert.equal(await section.locator('#overview-inbox-link').innerText(), '0 →');
+
+      await section.locator('#overview-inbox-link').click();
+      await page.waitForFunction(() => document.getElementById('view-inbox') && !document.getElementById('view-inbox').hidden);
+      assert.equal(await page.locator('#view-inbox').isVisible(), true);
+
+      await context.close();
+    });
+
+    await check('overview inbox entry is hidden when inbox is disabled', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: false,
+          pending_count: 0,
+          candidates: [],
+          advice: []
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.waitForSelector('#view-overview');
+      await page.waitForTimeout(100);
+
+      const section = page.locator('#overview-inbox-section');
+      assert.equal(await section.count() === 0 || !await section.isVisible(), true);
+
+      await context.close();
+    });
+
+    await check('overview inbox entry displays error message when reading inbox fails', async () => {
+      const { context, page } = await fixture(browser, {
+        readStatus: {
+          '/api/inbox': [500, { ok: false, error: '後端錯誤' }]
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=overview');
+      const section = page.locator('#overview-inbox-section');
+      await section.waitFor({ state: 'visible' });
+
+      const errEl = section.locator('#overview-inbox-error');
+      await errEl.waitFor({ state: 'visible' });
+      assert.equal(await errEl.innerText(), '無法載入收件匣');
+
+      // Rest of overview is not affected
+      assert.equal(await page.locator('#view-overview').isVisible(), true);
+
+      await context.close();
+    });
   } finally {
     await browser.close();
     console.log(`Screenshots: ${output}`);
