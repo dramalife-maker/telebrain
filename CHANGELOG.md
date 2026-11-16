@@ -6,6 +6,12 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-11-16
+
+### Fixed
+
+- 啟動在綁定 MCP port 之後失敗（Telegram、大腦或上線招呼訊息起不來）而退回設定模式時，先釋放 MCP port；修正設定後套用不再誤報「port 已被其他程式佔用」。
+
 ## [0.8.0] - 2026-11-16
 
 ### Changed
@@ -231,5 +237,6 @@ match `Cargo.toml`.
   `uninstallerIcon` is not recognized by the pinned tauri-cli 2.10.1
   and needs a CLI upgrade first.
 
-[Unreleased]: https://github.com/dramalife-maker/telebrain/compare/v0.8.0...main
+[Unreleased]: https://github.com/dramalife-maker/telebrain/compare/v0.8.1...main
+[0.8.1]: https://github.com/dramalife-maker/telebrain/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/dramalife-maker/telebrain/compare/v0.7.0...v0.8.0
