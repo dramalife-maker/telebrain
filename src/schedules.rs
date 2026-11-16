@@ -7,7 +7,7 @@
 
 use std::str::FromStr;
 
-use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Duration, NaiveDate, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Tz;
 use croner::Cron;
 
@@ -17,6 +17,102 @@ pub const SQLITE_FORMAT: &str = "%Y-%m-%d %H:%M:%S";
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 pub struct BadSchedule(pub String);
+
+/// 依時區把 UTC 瞬間換成本地 `YYYY-MM-DD`。
+pub fn local_today(timezone: &str, now: DateTime<Utc>) -> Result<String, BadSchedule> {
+    let tz = zone(timezone)?;
+    Ok(now.with_timezone(&tz).format("%Y-%m-%d").to_string())
+}
+
+/// 解析待辦 `due_at`：只接受 `YYYY-MM-DD` 或 `YYYY-MM-DD HH:MM`（且為真實日期）。
+/// 其他字串回 `(None, None)`；空／空白視為未排。
+pub fn parse_todo_due_at(due_at: &str) -> (Option<String>, Option<String>) {
+    let trimmed = due_at.trim();
+    if trimmed.is_empty() {
+        return (None, None);
+    }
+    if let Ok(date) = NaiveDate::parse_from_str(trimmed, "%Y-%m-%d") {
+        return (Some(date.format("%Y-%m-%d").to_string()), None);
+    }
+    if let Ok(dt) = NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M") {
+        return (
+            Some(dt.date().format("%Y-%m-%d").to_string()),
+            Some(dt.format("%H:%M").to_string()),
+        );
+    }
+    (None, None)
+}
+
+/// `due_at` 是否為可寫入的合法格式（空白＝未排，視為合法）。
+pub fn is_valid_todo_due_at(due_at: &str) -> bool {
+    let trimmed = due_at.trim();
+    if trimmed.is_empty() {
+        return true;
+    }
+    if NaiveDate::parse_from_str(trimmed, "%Y-%m-%d").is_ok() {
+        return true;
+    }
+    NaiveDateTime::parse_from_str(trimmed, "%Y-%m-%d %H:%M").is_ok()
+}
+
+/// 排程在 `[from, to]`（含）本地日期範圍內、嚴格晚於 `now` 的每日第一次觸發。
+///
+/// 回傳 `(本地日期, HH:MM)`；每日最多一筆。無法計算時回 `BadSchedule`。
+pub fn expand_schedule_occurrences(
+    is_recurring: bool,
+    cron: &str,
+    timezone: &str,
+    from: NaiveDate,
+    to: NaiveDate,
+    now: DateTime<Utc>,
+) -> Result<Vec<(NaiveDate, String)>, BadSchedule> {
+    if to < from {
+        return Ok(Vec::new());
+    }
+    let tz = zone(timezone)?;
+    let from_start = tz
+        .from_local_datetime(&from.and_hms_opt(0, 0, 0).unwrap())
+        .single()
+        .ok_or_else(|| BadSchedule(format!("無法定位起始日 {from} @ {timezone}")))?;
+    let mut after = if now > from_start.with_timezone(&Utc) {
+        now
+    } else {
+        from_start.with_timezone(&Utc)
+    };
+    // next_after 對基準點採 exclusive；日界用前一秒讓當日 00:00 仍可命中。
+    if after == from_start.with_timezone(&Utc) {
+        after -= Duration::seconds(1);
+    }
+
+    let mut out = Vec::new();
+    loop {
+        let Some(utc_text) = next_after(is_recurring, cron, timezone, after)? else {
+            break;
+        };
+        let utc = parse_sqlite(&utc_text)
+            .map_err(|exc| BadSchedule(format!("展開結果不是合法 UTC 時間 {utc_text:?}：{exc}")))?;
+        let local = utc.with_timezone(&tz);
+        let date = local.date_naive();
+        if date > to {
+            break;
+        }
+        if date >= from {
+            out.push((date, local.format("%H:%M").to_string()));
+        }
+        let next_day = date
+            .succ_opt()
+            .ok_or_else(|| BadSchedule("日期溢位".into()))?;
+        let next_start = tz
+            .from_local_datetime(&next_day.and_hms_opt(0, 0, 0).unwrap())
+            .single()
+            .ok_or_else(|| BadSchedule(format!("無法定位隔日 {next_day} @ {timezone}")))?;
+        after = next_start.with_timezone(&Utc) - Duration::seconds(1);
+        if !is_recurring {
+            break;
+        }
+    }
+    Ok(out)
+}
 
 /// 算出 `after` 之後的下一次觸發時間（UTC 字串）。
 ///
@@ -195,5 +291,162 @@ mod tests {
     fn parse_sqlite_讀回_utc_時間() {
         let dt = parse_sqlite("2026-08-02 01:00:00").unwrap();
         assert_eq!(dt.to_string(), "2026-08-02 01:00:00 UTC");
+    }
+
+    #[test]
+    fn local_today_跟著時區換日() {
+        assert_eq!(
+            local_today("Asia/Taipei", at("2026-11-05 17:00")).unwrap(),
+            "2026-11-06"
+        );
+        assert_eq!(
+            local_today("UTC", at("2026-11-05 17:00")).unwrap(),
+            "2026-11-05"
+        );
+    }
+
+    #[test]
+    fn parse_todo_due_at_合法與無法解析() {
+        assert_eq!(
+            parse_todo_due_at("2026-11-06 09:00"),
+            (Some("2026-11-06".into()), Some("09:00".into()))
+        );
+        assert_eq!(
+            parse_todo_due_at("2026-11-06"),
+            (Some("2026-11-06".into()), None)
+        );
+        assert_eq!(parse_todo_due_at("next Friday"), (None, None));
+        assert!(!is_valid_todo_due_at("2026-13-40"));
+        assert!(is_valid_todo_due_at("2026-11-07"));
+        assert!(is_valid_todo_due_at(""));
+    }
+
+    #[test]
+    fn expand_平日_cron_只含實際執行日() {
+        use chrono::NaiveDate;
+        // 2026-11-06 週五～11-09 一；UTC 11-05 16:00 = Taipei 週五 00:00
+        let from = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
+        let to = NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+        let got = expand_schedule_occurrences(
+            true,
+            "0 7 * * 1-5",
+            "Asia/Taipei",
+            from,
+            to,
+            at("2026-11-05 16:00"),
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            vec![
+                (
+                    NaiveDate::from_ymd_opt(2026, 11, 6).unwrap(),
+                    "07:00".into()
+                ),
+                (
+                    NaiveDate::from_ymd_opt(2026, 11, 9).unwrap(),
+                    "07:00".into()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn expand_每分鐘_cron_四十二天內每天一筆() {
+        use chrono::NaiveDate;
+        let from = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
+        let to = NaiveDate::from_ymd_opt(2026, 12, 17).unwrap();
+        let got = expand_schedule_occurrences(
+            true,
+            "* * * * *",
+            "Asia/Taipei",
+            from,
+            to,
+            at("2026-11-05 16:00"),
+        )
+        .unwrap();
+        assert_eq!(got.len(), 42);
+        assert_eq!(got[0].0, from);
+        assert_eq!(got[41].0, to);
+        let days: std::collections::BTreeSet<_> = got.iter().map(|(d, _)| *d).collect();
+        assert_eq!(days.len(), 42);
+    }
+
+    #[test]
+    fn expand_單次排程_在範圍內才出現() {
+        use chrono::NaiveDate;
+        let from = NaiveDate::from_ymd_opt(2026, 11, 1).unwrap();
+        let to = NaiveDate::from_ymd_opt(2026, 11, 10).unwrap();
+        let got = expand_schedule_occurrences(
+            false,
+            "2026-11-07 09:30",
+            "Asia/Taipei",
+            from,
+            to,
+            at("2026-11-01 00:00"),
+        )
+        .unwrap();
+        assert_eq!(
+            got,
+            vec![(
+                NaiveDate::from_ymd_opt(2026, 11, 7).unwrap(),
+                "09:30".into()
+            )]
+        );
+        let past = expand_schedule_occurrences(
+            false,
+            "2026-11-07 09:30",
+            "Asia/Taipei",
+            from,
+            to,
+            at("2026-11-07 02:00"),
+        )
+        .unwrap();
+        assert!(past.is_empty());
+    }
+
+    #[test]
+    fn expand_不含現在之前的觸發_且跨時區換日() {
+        use chrono::NaiveDate;
+        // UTC 2026-11-05 17:00 = Taipei 週五 01:00 → 當日 07:00 仍會出現
+        // UTC 2026-11-06 00:00 = Taipei 週五 08:00 → 當日 07:00 已過，下一次週一
+        let from = NaiveDate::from_ymd_opt(2026, 11, 6).unwrap();
+        let to = NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+        assert_eq!(
+            expand_schedule_occurrences(
+                true,
+                "0 7 * * 1-5",
+                "Asia/Taipei",
+                from,
+                to,
+                at("2026-11-05 17:00"),
+            )
+            .unwrap(),
+            vec![
+                (
+                    NaiveDate::from_ymd_opt(2026, 11, 6).unwrap(),
+                    "07:00".into()
+                ),
+                (
+                    NaiveDate::from_ymd_opt(2026, 11, 9).unwrap(),
+                    "07:00".into()
+                ),
+            ]
+        );
+        assert_eq!(
+            expand_schedule_occurrences(
+                true,
+                "0 7 * * 1-5",
+                "Asia/Taipei",
+                from,
+                to,
+                at("2026-11-06 00:00"),
+            )
+            .unwrap(),
+            vec![(
+                NaiveDate::from_ymd_opt(2026, 11, 9).unwrap(),
+                "07:00".into()
+            )]
+        );
     }
 }

@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>情境</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400;500&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2449D8}a:hover{color:#1A36A6}
+button{font:inherit}
+button:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid #2449D8;outline-offset:2px}
+.it:hover{background:#E9E9E5}
+.row:hover{background:#FAFAFA}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid #F4F4F5;vertical-align:top}
+th{font-size:12px;font-weight:600;color:#52525B;background:#FAFAFA;position:sticky;top:0}
+</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; box-sizing: border-box; background: #F7F7F5; color: #18181B; font-family: 'Inter', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif; display: flex; flex-direction: column; font-size: 14px; position: relative">
+
+<header style="min-height: 56px; display: flex; align-items: center; gap: 12px 24px; padding: 8px 28px; border-bottom: 1px solid #E4E4E7; background: #FFFFFF; flex-wrap: wrap">
+<b style="font-size: 15px; letter-spacing: -0.01em">telebrain</b>
+<nav aria-label="主要" style="display: flex; gap: 2px; flex-wrap: wrap">
+<a href="ComboOverview.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">總覽</a>
+<a href="ComboCalendar.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">行事曆</a>
+<a href="ComboInbox.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">收件匣 <b style="color: #2449D8">4</b></a>
+<a href="ComboSchedules.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">排程</a>
+<a href="ComboData.dc.html" aria-current="page" style="padding: 7px 12px; border-radius: 6px; background: #18181B; color: #FFFFFF; text-decoration: none">情境</a>
+<a href="ComboSettings.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">設定</a>
+</nav>
+<div style="margin-left: auto; display: flex; gap: 10px; align-items: center; font-size: 13px; flex-wrap: wrap">
+<span style="display: flex; gap: 6px; align-items: center"><span style="width: 7px; height: 7px; border-radius: 50%; background: #15803D"></span>運行中</span>
+<a href="ComboSettings.dc.html" style="text-decoration: none; color: #713F12; background: #FEF3C7; padding: 5px 10px; border-radius: 6px">已儲存待套用</a>
+<a href="ComboSettings.dc.html" style="text-decoration: none; color: #18181B; padding: 5px 10px; border: 1px solid #E4E4E7; border-radius: 6px">大腦 claude-code · sonnet-4.5</a>
+</div>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; min-height: 0">
+<nav aria-label="情境" style="flex: 1 1 260px; max-width: 300px; border-right: 1px solid #E4E4E7; background: #EFEFEC; display: flex; flex-direction: column">
+<div style="padding: 18px 16px 10px; display: flex; flex-direction: column; gap: 10px">
+<h1 style="margin: 0; font-size: 18px; font-weight: 600">情境</h1>
+<label for="cq" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">搜尋專案或聊天</label>
+<input id="cq" value="{{cq}}" onChange="{{onCq}}" placeholder="搜尋專案或聊天" style="font: inherit; font-size: 13px; padding: 7px 10px; border: 1px solid #D4D4D8; border-radius: 6px; background: #FFFFFF">
+</div>
+<div style="flex: 1; overflow-y: auto; padding: 0 8px 16px">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+<div style="padding: 14px 8px 4px; font-size: 12px; font-weight: 600; color: #52525B; display: flex; justify-content: space-between; align-items: center">{{g.title}}<sc-if value="{{g.canAdd}}" hint-placeholder-val="{{ false }}"><button onClick="{{newProj}}" style="border: none; background: none; color: #2449D8; font-size: 12px; cursor: pointer; padding: 0">＋ 新增</button></sc-if></div>
+<sc-for list="{{g.items}}" as="c" hint-placeholder-count="3">
+<button class="it" onClick="{{c.pick}}" aria-current="{{c.cur}}" style="width: 100%; text-align: left; padding: 8px 10px; border: none; border-radius: 6px; background: {{c.bg}}; color: {{c.fg}}; display: flex; gap: 8px; align-items: center; cursor: pointer">
+<span style="flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: {{c.weight}}">{{c.label}}</span>
+<sc-if value="{{c.writable}}" hint-placeholder-val="{{ false }}"><span style="font-size: 11px; padding: 0 5px; border-radius: 4px; background: #FFEDD5; color: #7C2D12">可寫</span></sc-if>
+<sc-if value="{{c.off}}" hint-placeholder-val="{{ false }}"><span style="font-size: 11px; padding: 0 5px; border-radius: 4px; background: #E4E4E7; color: #3F3F46">停用</span></sc-if>
+<span style="font-size: 12px; color: #52525B">{{c.meta}}</span>
+</button>
+</sc-for>
+<sc-if value="{{g.empty}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 6px 10px; font-size: 12px; color: #52525B">沒有符合「{{cq}}」的項目。</p></sc-if>
+</sc-for>
+</div>
+</nav>
+
+<main style="flex: 999 1 600px; min-width: 0; padding: 24px 32px 80px; display: flex; flex-direction: column; gap: 24px">
+<div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; max-width: 920px">
+<div style="display: flex; flex-direction: column; gap: 6px; min-width: 0"><span style="font-size: 12px; color: #52525B">{{ctx.kindLabel}}</span><h2 style="margin: 0; font-size: 22px; font-weight: 600; overflow-wrap: anywhere">{{ctx.title}}</h2><sc-if value="{{ctx.sub}}" hint-placeholder-val="{{ false }}"><span style="font-size: 13px; color: #3F3F46">{{ctx.sub}}</span></sc-if></div>
+<sc-if value="{{isProj}}" hint-placeholder-val="{{ false }}"><button onClick="{{askDelProj}}" style="font-size: 13px; padding: 7px 14px; border: 1px solid #FCA5A5; background: #FFFFFF; color: #B42318; border-radius: 6px; cursor: pointer">刪除專案…</button></sc-if>
+</div>
+
+<sc-if value="{{isProj}}" hint-placeholder-val="{{ false }}">
+<section aria-label="專案設定" style="display: flex; flex-direction: column; gap: 10px; max-width: 920px">
+<h3 style="margin: 0; font-size: 14px; font-weight: 600; display: flex; gap: 10px; align-items: baseline">專案設定<span style="font-size: 12px; font-weight: 400; color: #166534">● 立即生效</span></h3>
+<label style="display: flex; gap: 12px; align-items: center; padding: 12px 16px; background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px; cursor: pointer"><input type="checkbox" checked="{{proj.enabled}}" onChange="{{toggleEnabled}}" style="width: 16px; height: 16px; margin: 0"><span style="flex: 1">啟用 <span style="font-size: 12px; color: #52525B">— 停用後 agent 不會選到這個專案</span></span></label>
+<div style="display: flex; gap: 12px; align-items: flex-start; padding: 12px 16px; background: {{wBg}}; border: 1px solid {{wBd}}; border-radius: 10px">
+<span style="flex: 1; display: flex; flex-direction: column; gap: 4px"><span style="font-weight: 500">可寫 · {{wText}}</span><span style="font-size: 12px; color: #3F3F46; line-height: 1.6">開啟後，agent 可以在這個資料夾裡新增、修改、刪除檔案，也能執行指令。只對你信任且有版本控制的專案開啟。</span></span>
+<button onClick="{{toggleWrite}}" style="font-size: 13px; padding: 6px 12px; border: 1px solid {{wBtnBd}}; background: #FFFFFF; color: {{wBtnFg}}; border-radius: 6px; cursor: pointer; flex-shrink: 0">{{wBtn}}</button>
+</div>
+<div style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px">
+<sc-for list="{{projRows}}" as="r" hint-placeholder-count="5">
+<div class="row" style="border-bottom: 1px solid #F4F4F5; padding: 12px 16px; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; gap: 16px; align-items: baseline; flex-wrap: wrap"><span style="width: 110px; flex-shrink: 0; color: #3F3F46">{{r.label}}</span><span style="flex: 1; min-width: 200px; font-family: {{r.font}}; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.7">{{r.value}}</span><button onClick="{{r.edit}}" style="font-size: 13px; padding: 4px 10px; border: 1px solid #E4E4E7; background: #FFFFFF; border-radius: 6px; cursor: pointer">{{r.btn}}</button></div>
+<sc-if value="{{r.editing}}" hint-placeholder-val="{{ false }}"><div style="display: flex; flex-direction: column; gap: 8px; margin-left: 126px"><label for="pe" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">{{r.label}}</label><textarea id="pe" rows="{{r.rows}}" value="{{pDraft}}" onChange="{{onPDraft}}" style="font: inherit; font-size: 13px; line-height: 1.7; padding: 9px 11px; border: 1px solid #18181B; border-radius: 6px; resize: vertical; font-family: {{r.font}}"></textarea><div style="display: flex; gap: 8px"><button onClick="{{cancelP}}" style="font-size: 13px; padding: 7px 12px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">取消</button><button onClick="{{saveP}}" style="font-size: 13px; padding: 7px 12px; border: none; background: #18181B; color: #FFFFFF; border-radius: 6px; cursor: pointer">儲存</button></div></div></sc-if>
+</div>
+</sc-for>
+</div>
+</section>
+</sc-if>
+
+<sc-if value="{{showMem}}" hint-placeholder-val="{{ true }}">
+<section aria-label="記憶" style="display: flex; flex-direction: column; gap: 10px; max-width: 920px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap">
+<h3 style="margin: 0; font-size: 14px; font-weight: 600; display: flex; gap: 10px; align-items: baseline">{{memTitle}}<span style="font-weight: 400; color: #52525B">{{memCount}}</span><span style="font-size: 12px; font-weight: 400; color: #166534">● 立即生效</span></h3>
+<sc-if value="{{canAddMem}}" hint-placeholder-val="{{ true }}"><button onClick="{{newMem}}" style="font-size: 13px; padding: 6px 12px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">＋ 新增記憶到這裡</button></sc-if>
+</div>
+<sc-if value="{{memEmpty}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 16px; border: 1px dashed #D4D4D8; border-radius: 10px; color: #3F3F46; line-height: 1.7">{{memEmptyText}}</p></sc-if>
+<sc-for list="{{mems}}" as="m" hint-placeholder-count="3">
+<div style="background: #FFFFFF; border: 1px solid {{m.bd}}; border-radius: 10px; padding: 12px 16px; display: flex; flex-direction: column; gap: 8px">
+<sc-if value="{{m.reading}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; gap: 12px; align-items: flex-start">
+<p style="margin: 0; flex: 1; line-height: 1.8; white-space: pre-wrap">{{m.body}}</p>
+<div style="display: flex; gap: 6px; flex-shrink: 0"><button onClick="{{m.edit}}" style="font-size: 12px; padding: 4px 10px; border: 1px solid #E4E4E7; background: #FFFFFF; border-radius: 6px; cursor: pointer">編輯</button><button onClick="{{m.del}}" aria-label="刪除這則記憶" style="font-size: 12px; padding: 4px 10px; border: 1px solid #FCA5A5; background: #FFFFFF; color: #B42318; border-radius: 6px; cursor: pointer">刪除…</button></div>
+</div>
+<span style="font-size: 12px; color: #52525B; display: flex; gap: 10px; flex-wrap: wrap; align-items: center"><sc-if value="{{m.showScope}}" hint-placeholder-val="{{ false }}"><button onClick="{{m.goScope}}" style="font-size: 11px; padding: 1px 6px; border-radius: 4px; border: none; background: {{m.scBg}}; color: {{m.scFg}}; cursor: pointer">{{m.scope}} →</button></sc-if>更新於 {{m.updated}}</span>
+</sc-if>
+<sc-if value="{{m.editing}}" hint-placeholder-val="{{ false }}">
+<label for="mb" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">記憶內容</label>
+<textarea id="mb" rows="4" value="{{memDraft}}" onChange="{{onMemDraft}}" placeholder="寫下大腦在這個情境要記得的事" style="font: inherit; font-size: 14px; line-height: 1.8; padding: 10px 12px; border: 1px solid #18181B; border-radius: 8px; resize: vertical"></textarea>
+<div style="display: flex; gap: 8px"><button onClick="{{cancelMem}}" style="font-size: 13px; padding: 6px 12px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">取消</button><button onClick="{{saveMem}}" style="font-size: 13px; padding: 6px 12px; border: none; background: #18181B; color: #FFFFFF; border-radius: 6px; cursor: pointer">儲存</button></div>
+</sc-if>
+</div>
+</sc-for>
+</section>
+</sc-if>
+
+<sc-if value="{{showSess}}" hint-placeholder-val="{{ true }}">
+<section aria-label="對話紀錄" style="display: flex; flex-direction: column; gap: 10px; max-width: 920px">
+<h3 style="margin: 0; font-size: 14px; font-weight: 600; display: flex; gap: 10px; align-items: baseline">{{sessTitle}}<span style="font-weight: 400; color: #52525B">{{sessCount}}</span><span style="font-size: 12px; font-weight: 400; color: #52525B">唯讀</span></h3>
+<sc-if value="{{sessEmpty}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 16px; border: 1px dashed #D4D4D8; border-radius: 10px; color: #3F3F46">這裡還沒有對話紀錄。</p></sc-if>
+<sc-if value="{{sessAny}}" hint-placeholder-val="{{ true }}">
+<div style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 10px; overflow: auto; max-height: 460px">
+<table style="border-collapse: collapse; width: 100%; min-width: 760px; font-size: 13px">
+<thead><tr><th scope="col">Chat</th><th scope="col">Thread</th><th scope="col">Agent</th><th scope="col">專案</th><th scope="col" style="width: 40%">摘要</th><th scope="col">更新時間</th></tr></thead>
+<tbody>
+<sc-for list="{{sessions}}" as="r" hint-placeholder-count="4">
+<tr><td style="white-space: nowrap; max-width: 180px; overflow: hidden; text-overflow: ellipsis">{{r.chat}}</td><td style="font-family: 'JetBrains Mono', monospace; color: #3F3F46">{{r.thread}}</td><td>{{r.agent}}</td><td style="font-family: 'JetBrains Mono', monospace; color: #3F3F46">{{r.project}}</td><td style="line-height: 1.6">{{r.summary}}</td><td style="white-space: nowrap; font-variant-numeric: tabular-nums">{{r.time}}</td></tr>
+</sc-for>
+</tbody>
+</table>
+</div>
+</sc-if>
+</section>
+</sc-if>
+</main>
+</div>
+
+<sc-if value="{{confirm}}" hint-placeholder-val="{{ false }}">
+<div style="position: absolute; inset: 0; background: rgba(24,24,27,0.45); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 10">
+<div role="alertdialog" aria-label="{{confirmTitle}}" style="width: 100%; max-width: 460px; background: #FFFFFF; border-radius: 12px; padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; box-shadow: 0 20px 48px rgba(0,0,0,0.2)">
+<b style="font-size: 17px; overflow-wrap: anywhere">{{confirmTitle}}</b>
+<p style="margin: 0; color: #3F3F46; line-height: 1.7; overflow-wrap: anywhere">{{confirmBody}}</p>
+<div style="display: flex; justify-content: flex-end; gap: 8px"><button onClick="{{cancelConfirm}}" style="padding: 8px 14px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">取消</button><button onClick="{{doConfirm}}" style="padding: 8px 14px; border: none; background: {{confirmBg}}; color: #FFFFFF; border-radius: 6px; cursor: pointer">{{confirmBtn}}</button></div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{toast}}" hint-placeholder-val="{{ false }}"><div role="status" style="position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); background: #18181B; color: #FFFFFF; padding: 10px 16px; border-radius: 8px; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,0.18)">{{toastText}}</div></sc-if>
+
+<footer aria-label="運行資訊" style="position: absolute; right: 16px; bottom: 12px; font-size: 12px; color: #52525B; background: rgba(247,247,245,0.92); padding: 4px 10px; border: 1px solid #E4E4E7; border-radius: 999px; display: flex; gap: 8px"><span>v0.9.3</span><span aria-hidden="true">·</span><span>已運行 3 天 4 小時</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+this.state = { ctx: 'p:p1', cq: '', memEdit: null, memDraft: '', pEdit: null, pDraft: '', confirm: null, toast: null, nid: 1,
+mems: [
+{ id: 'm1', ctx: 'global', body: '稱呼我 Power。回覆用繁體中文，直接講重點，不要客套。', updated: '11/2' },
+{ id: 'm2', ctx: 'global', body: '我在台北，時區 Asia/Taipei。週末不要排工作類提醒。', updated: '10/28' },
+{ id: 'm3', ctx: 'p:p1', body: 'telebrain 用 Rust 寫，控制台是單一 HTML 檔，沒有建置步驟。改設定頁前先讀 PRODUCT.md。', updated: '11/5' },
+{ id: 'm4', ctx: 'p:p1', body: '打包前一定要同時更新 Cargo.toml 和 tauri.conf.json 的版本號。', updated: '10/20' },
+{ id: 'm5', ctx: 'c:家', body: '家裡群組提到「管理室」是指社區一樓的管理室，收包裹在那裡。', updated: '10/15' },
+{ id: 'm6', ctx: 'p:p2', body: 'homelab 有三台主機：nas、edge、lab。只有 lab 可以重開機，其他兩台要先問我。', updated: '9/30' },
+{ id: 'm7', ctx: 'c:工作通知', body: '這個群組只放自動通知，回覆時不要 @ 任何人。', updated: '10/8' }
+],
+projs: [
+{ id: 'p1', name: 'telebrain', path: 'E:\\workspace\\github\\telebrain', desc: '個人 agent gateway，Telegram 前端加本機控制台。', alias: 'tb, 大腦專案', prompt: '這是 Rust 專案。改完程式後執行 cargo test。不要動 telebrain.db。', writable: true, enabled: true },
+{ id: 'p2', name: 'homelab-infra', path: 'D:\\infra\\homelab', desc: '家用伺服器的設定與腳本。', alias: 'homelab, 機房', prompt: '只讀取設定，需要修改時先列出變更讓我確認。', writable: false, enabled: true },
+{ id: 'p3', name: 'notifier', path: 'D:\\workspace\\github\\very-long-organization-name\\monorepo-with-a-long-name\\packages\\notifier', desc: 'GitHub 通知整理工具。', alias: 'notifier', prompt: '（未設定）', writable: false, enabled: true },
+{ id: 'p4', name: '舊部落格', path: 'D:\\archive\\blog-2019', desc: '已封存。', alias: '（無）', prompt: '（未設定）', writable: false, enabled: false }
+] };
+}
+flash(t) { this.setState({ toast: t }); clearTimeout(this._t); this._t = setTimeout(() => this.setState({ toast: null }), 3500); }
+renderVals() {
+const s = this.state;
+const CHATS = ['家', '工作通知', '和 bot 的私訊', '讀書會', '社區管委會公告與住戶討論區（請勿張貼廣告）'];
+const SESS = [
+{ chat: '家', thread: '#12', agent: '大腦', project: '—', summary: '整理本週待辦，新增 3 件；確認週六取投影機。', time: '今天 10:42' },
+{ chat: '工作通知', thread: '#7', agent: '寫程式', project: 'notifier', summary: '嘗試整理 GitHub 通知，逾時中止。', time: '今天 13:10' },
+{ chat: '和 bot 的私訊', thread: '—', agent: '大腦', project: '—', summary: '討論建議 #20 的回覆草稿與上線時程。', time: '今天 09:58' },
+{ chat: '工作通知', thread: '#3', agent: '腳本', project: 'homelab-infra', summary: '健康檢查正常，edge 磁碟使用率 71%。', time: '今天 08:01' },
+{ chat: '家', thread: '#12', agent: '寫程式', project: 'telebrain', summary: '重構收件匣去重邏輯，第 2 次嘗試，補上重複訊息的測試案例。', time: '今天 07:40' },
+{ chat: '和 bot 的私訊', thread: '—', agent: '寫程式', project: 'telebrain', summary: '修正控制台模型清單在 300 個以上時的捲動問題。', time: '昨天 22:31' },
+{ chat: '社區管委會公告與住戶討論區（請勿張貼廣告）', thread: '—', agent: '大腦', project: '—', summary: '摘要停車位抽籤公告。', time: '昨天 21:03' },
+{ chat: '家', thread: '#12', agent: '查資料', project: '—', summary: '比對三家 VPS 報價，第 1 次檢查中。', time: '昨天 18:30' }
+];
+const pById = (id) => s.projs.find((p) => p.id === id);
+const ctxLabel = (k) => k === 'global' ? '全域' : (k.indexOf('p:') === 0 ? ((pById(k.slice(2)) || {}).name || '已刪除專案') : k.slice(2));
+const ctxKind = (k) => k === 'global' ? '全域' : (k.indexOf('p:') === 0 ? '專案' : '聊天');
+const memIn = (k) => s.mems.filter((m) => m.ctx === k);
+const sessIn = (k) => k.indexOf('p:') === 0 ? SESS.filter((x) => x.project === ctxLabel(k)) : (k.indexOf('c:') === 0 ? SESS.filter((x) => x.chat === k.slice(2)) : []);
+const q = s.cq.trim();
+const mkItem = (k, label, meta, extra) => { const on = s.ctx === k; return { label, meta, cur: on ? 'true' : 'false', bg: on ? '#FFFFFF' : 'transparent', weight: on ? 600 : 400, fg: extra && extra.off ? '#52525B' : '#18181B', writable: !!(extra && extra.writable), off: !!(extra && extra.off), pick: () => this.setState({ ctx: k, memEdit: null, pEdit: null }) }; };
+const projItems = s.projs.filter((p) => !q || p.name.indexOf(q) >= 0).map((p) => mkItem('p:' + p.id, p.name, memIn('p:' + p.id).length || '', { writable: p.writable, off: !p.enabled }));
+const chatItems = CHATS.filter((c) => !q || c.indexOf(q) >= 0).map((c) => mkItem('c:' + c, c, memIn('c:' + c).length || ''));
+const groups = [
+{ title: '總覽', items: [mkItem('all-mem', '所有記憶', s.mems.length), mkItem('all-sess', '所有對話紀錄', SESS.length)], canAdd: false, empty: false },
+{ title: '全域', items: [mkItem('global', '全域記憶', memIn('global').length)], canAdd: false, empty: false },
+{ title: '專案', items: projItems, canAdd: true, empty: projItems.length === 0 },
+{ title: '聊天', items: chatItems, canAdd: false, empty: chatItems.length === 0 }
+];
+const k = s.ctx;
+const isProj = k.indexOf('p:') === 0, isChat = k.indexOf('c:') === 0, isAllMem = k === 'all-mem', isAllSess = k === 'all-sess', isGlobal = k === 'global';
+const proj = isProj ? (pById(k.slice(2)) || {}) : {};
+const SC = (c) => c === 'global' ? ['#E0E7FF', '#1E3A8A'] : (c.indexOf('p:') === 0 ? ['#DCFCE7', '#166534'] : ['#FEF3C7', '#713F12']);
+const memList = isAllMem ? s.mems : memIn(k);
+const mems = memList.map((m) => { const c = SC(m.ctx); const ed = s.memEdit === m.id; return { body: m.body, updated: m.updated, reading: !ed, editing: ed, bd: ed ? '#18181B' : '#E4E4E7',
+  showScope: isAllMem, scope: ctxKind(m.ctx) + ' · ' + ctxLabel(m.ctx), scBg: c[0], scFg: c[1], goScope: () => this.setState({ ctx: m.ctx, memEdit: null }),
+  edit: () => this.setState({ memEdit: m.id, memDraft: m.body }), del: () => this.setState({ confirm: { kind: 'mem', id: m.id } }) }; });
+const sessList = isAllSess ? SESS : sessIn(k);
+const updP = (patch) => this.setState({ projs: s.projs.map((p) => p.id === proj.id ? { ...p, ...patch } : p) });
+const PR = [['name', '名稱', 0, 1], ['path', '路徑', 1, 1], ['desc', '說明', 0, 2], ['alias', '別名', 0, 1], ['prompt', 'System prompt', 1, 5]];
+const projRows = isProj ? PR.map(([f, label, mono, rows]) => ({ label, value: proj[f], font: mono ? "'JetBrains Mono', monospace" : 'inherit', rows, editing: s.pEdit === f, btn: s.pEdit === f ? '編輯中' : '修改', edit: () => this.setState({ pEdit: f, pDraft: proj[f] }) })) : [];
+const C = s.confirm;
+const cm = C && C.kind === 'mem' ? s.mems.find((m) => m.id === C.id) : null;
+return {
+cq: s.cq, onCq: (e) => this.setState({ cq: e.target.value }), groups,
+ctx: { kindLabel: isAllMem || isAllSess ? '總覽' : ctxKind(k), title: isAllMem ? '所有記憶' : (isAllSess ? '所有對話紀錄' : (isGlobal ? '全域' : ctxLabel(k))),
+  sub: isProj ? proj.path : (isGlobal ? '不分專案和聊天，大腦一律記得的事。' : (isChat ? '這個聊天的記憶與對話紀錄。' : (isAllMem ? '依情境標示，點標籤可以跳到該情境。' : ''))) },
+isProj, proj: { enabled: !!proj.enabled },
+showMem: !isAllSess, memTitle: isAllMem ? '全部記憶' : '這裡的記憶', memCount: mems.length, mems, memEmpty: mems.length === 0, canAddMem: !isAllMem,
+memEmptyText: '還沒有記憶。在 Telegram 這個情境裡說「記住…」，或按「新增記憶到這裡」。',
+showSess: !isAllMem && !isGlobal, sessTitle: isAllSess ? '全部對話' : '相關對話紀錄', sessCount: sessList.length, sessions: sessList, sessEmpty: sessList.length === 0, sessAny: sessList.length > 0,
+newMem: () => { const id = 'mn' + s.nid; this.setState({ nid: s.nid + 1, mems: [{ id, ctx: k, body: '', updated: '剛剛' }].concat(s.mems), memEdit: id, memDraft: '' }); },
+memDraft: s.memDraft, onMemDraft: (e) => this.setState({ memDraft: e.target.value }),
+cancelMem: () => { const m = s.mems.find((x) => x.id === s.memEdit); if (m && !m.body) this.setState({ mems: s.mems.filter((x) => x.id !== m.id), memEdit: null }); else this.setState({ memEdit: null }); },
+saveMem: () => { if (!s.memDraft.trim()) return; this.setState({ mems: s.mems.map((m) => m.id === s.memEdit ? { ...m, body: s.memDraft.trim(), updated: '剛剛' } : m), memEdit: null }); this.flash('記憶已儲存，立即生效'); },
+newProj: () => { const id = 'pn' + s.nid; this.setState({ nid: s.nid + 1, projs: s.projs.concat([{ id, name: '新專案', path: '（請填路徑）', desc: '', alias: '', prompt: '', writable: false, enabled: false }]), ctx: 'p:' + id, pEdit: 'path', pDraft: '' }); },
+toggleEnabled: () => { updP({ enabled: !proj.enabled }); this.flash(proj.enabled ? '已停用「' + proj.name + '」' : '已啟用「' + proj.name + '」'); },
+wText: proj.writable ? '已開啟' : '關閉', wBg: proj.writable ? '#FFF7ED' : '#FFFFFF', wBd: proj.writable ? '#FDBA74' : '#E4E4E7',
+wBtn: proj.writable ? '關閉可寫' : '開啟可寫…', wBtnBd: proj.writable ? '#D4D4D8' : '#FDBA74', wBtnFg: proj.writable ? '#18181B' : '#9A3412',
+toggleWrite: () => { if (proj.writable) { updP({ writable: false }); this.flash('已關閉「' + proj.name + '」的寫入權限'); } else this.setState({ confirm: { kind: 'write' } }); },
+projRows, pDraft: s.pDraft, onPDraft: (e) => this.setState({ pDraft: e.target.value }), cancelP: () => this.setState({ pEdit: null }),
+saveP: () => { updP({ [s.pEdit]: s.pDraft }); this.setState({ pEdit: null }); this.flash('已儲存，立即生效'); },
+askDelProj: () => this.setState({ confirm: { kind: 'proj' } }),
+confirm: !!C,
+confirmTitle: !C ? '' : (C.kind === 'write' ? '讓 agent 寫入「' + proj.name + '」？' : (C.kind === 'proj' ? '刪除專案「' + proj.name + '」？' : '刪除這則記憶？')),
+confirmBody: !C ? '' : (C.kind === 'write' ? 'agent 將能在 ' + proj.path + ' 裡新增、修改、刪除檔案並執行指令。建議只對有版本控制的專案開啟。' : (C.kind === 'proj' ? '只會從 telebrain 移除這個專案的設定與它的 ' + memIn(k).length + ' 則記憶，不會刪除資料夾裡的檔案。無法復原。' : '「' + (cm ? cm.body : '') + '」刪除後大腦就不會再記得，無法復原。')),
+confirmBtn: !C ? '' : (C.kind === 'write' ? '開啟可寫' : '刪除'), confirmBg: C && C.kind === 'write' ? '#9A3412' : '#B42318',
+cancelConfirm: () => this.setState({ confirm: null }),
+doConfirm: () => {
+  if (C.kind === 'write') { updP({ writable: true }); this.setState({ confirm: null }); this.flash('已開啟「' + proj.name + '」的寫入權限'); }
+  else if (C.kind === 'proj') { this.setState({ projs: s.projs.filter((p) => p.id !== proj.id), mems: s.mems.filter((m) => m.ctx !== k), ctx: 'all-mem', confirm: null }); this.flash('已刪除專案「' + proj.name + '」'); }
+  else { this.setState({ mems: s.mems.filter((m) => m.id !== C.id), confirm: null }); this.flash('已刪除記憶'); }
+},
+toast: !!s.toast, toastText: s.toast || ''
+};
+}
+}
+</script>
+</body>
+</html>

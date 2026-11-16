@@ -11,7 +11,7 @@ CREATE TABLE IF NOT EXISTS todos (
     id          INTEGER PRIMARY KEY,
     content     TEXT    NOT NULL,
     status      TEXT    NOT NULL DEFAULT 'open'
-                CHECK (status IN ('open', 'done', 'cancelled')),
+                CHECK (status IN ('open', 'doing', 'done', 'cancelled')),
     due_at      TEXT,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
@@ -76,6 +76,12 @@ CREATE TABLE IF NOT EXISTS schedules (
     agent_type        TEXT,
     agent_model       TEXT,
     template_id       INTEGER,
+    -- UTC；非 NULL 表示暫停（status 仍為 active）。
+    paused_at         TEXT,
+    -- 最近一次觸發或手動執行：UTC 時間、ok／failed／skipped、失敗摘要。
+    last_run_at       TEXT,
+    last_result       TEXT,
+    last_error        TEXT,
     created_at        TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -253,6 +259,10 @@ CREATE TABLE IF NOT EXISTS inbox_advice_batches (
     home_chat_id       INTEGER NOT NULL,
     home_thread_id     INTEGER,
     sent_message_id    INTEGER,
+    sent_at            TEXT,
+    dismissed_at       TEXT,
+    proposal_json      TEXT,
+    answers_json       TEXT,
     created_at         TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at         TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -275,3 +285,44 @@ CREATE TABLE IF NOT EXISTS inbox_advice_inputs (
 
 CREATE INDEX IF NOT EXISTS idx_inbox_advice_inputs_batch
     ON inbox_advice_inputs (batch_id);
+
+-- 建議討論記錄；每一則屬於建議討論的使用者或大腦訊息。
+CREATE TABLE IF NOT EXISTS inbox_advice_messages (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    advice_id           INTEGER NOT NULL REFERENCES inbox_advice_batches(id) ON DELETE CASCADE,
+    role                TEXT    NOT NULL CHECK (role IN ('user', 'brain')),
+    text                TEXT    NOT NULL,
+    via                 TEXT    NOT NULL CHECK (via IN ('telegram', 'console')),
+    chat_id             INTEGER NOT NULL,
+    thread_id           INTEGER,
+    telegram_message_id INTEGER,
+    created_at          TEXT    NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE INDEX IF NOT EXISTS idx_inbox_advice_messages_delivery
+    ON inbox_advice_messages (chat_id, thread_id, telegram_message_id);
+
+CREATE INDEX IF NOT EXISTS idx_inbox_advice_messages_thread
+    ON inbox_advice_messages (advice_id, id);
+
+-- Inbox 摘要候選與處理狀態。
+CREATE TABLE IF NOT EXISTS inbox_candidates (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id      INTEGER NOT NULL,
+    thread_key   TEXT    NOT NULL DEFAULT '',
+    message_id   INTEGER NOT NULL,
+    label        TEXT    NOT NULL,
+    chat_title   TEXT,
+    thread_title TEXT,
+    message_date TEXT,
+    text         TEXT    NOT NULL DEFAULT '',
+    status       TEXT    NOT NULL DEFAULT 'pending'
+                 CHECK (status IN ('pending', 'captured', 'dismissed')),
+    todo_ref     TEXT,
+    created_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    updated_at   TEXT    NOT NULL DEFAULT (datetime('now')),
+    UNIQUE (chat_id, thread_key, message_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_inbox_candidates_status
+    ON inbox_candidates (status, created_at);

@@ -696,6 +696,22 @@ impl Config {
             .collect()
     }
 
+    /// 回傳三個設定秘密欄位的末四碼；少於八個字元時不提供提示。
+    pub fn secret_hints(&self) -> HashMap<&'static str, Option<String>> {
+        let suffix = |secret: &str| {
+            let length = secret.chars().count();
+            (length >= 8).then(|| secret.chars().skip(length - 4).collect())
+        };
+        HashMap::from([
+            ("chat.token", suffix(&self.chat.token)),
+            (
+                "inbox.user_client_api_hash",
+                suffix(&self.inbox.user_client_api_hash),
+            ),
+            ("inbox.todo_mcp_token", suffix(&self.inbox.todo_mcp_token)),
+        ])
+    }
+
     /// 回傳 secret 遮罩後的副本，供設定 API 回傳（不回傳明文 token）。
     /// `mcp.token` 一律遮罩；`chat.token` 僅非空時遮罩；
     /// `inbox.user_client_api_hash`／`inbox.todo_mcp_token` 非空時遮罩。
@@ -1051,6 +1067,34 @@ agents:
         );
         chat.home_thread_id = None;
         assert_eq!(chat.hello_destination(), ("-100".to_string(), None));
+    }
+
+    #[test]
+    fn secret_hints_依字元數限制末四碼且不含mcp_token() {
+        for (value, expected) in [
+            ("", None),
+            ("abc1234", None),
+            ("abcd1234", Some("1234")),
+            ("123456:ABCDEFa1B2", Some("a1B2")),
+            ("éééé", None),
+            ("秘密字元甲乙丙丁", Some("甲乙丙丁")),
+        ] {
+            let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+            config.chat.token = value.into();
+            config.inbox.user_client_api_hash = value.into();
+            config.inbox.todo_mcp_token = value.into();
+            let hints = config.secret_hints();
+            assert_eq!(hints.len(), 3);
+            for key in [
+                "chat.token",
+                "inbox.user_client_api_hash",
+                "inbox.todo_mcp_token",
+            ] {
+                assert_eq!(hints[key].as_deref(), expected, "{key}");
+            }
+            assert!(!hints.contains_key("mcp.token"));
+            assert_eq!(config.chat.token, value);
+        }
     }
 
     #[test]

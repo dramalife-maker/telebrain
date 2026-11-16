@@ -86,7 +86,7 @@ impl Scheduler {
         }
     }
 
-    /// 強制立即執行一次 active 排程；不推進 `next_run`、不改 status。
+    /// 強制立即執行一次 active 排程（含暫停中）；不推進 `next_run`、不改 status 與暫停狀態。
     pub async fn execute_now(&self, schedule_id: i64) -> Result<String, String> {
         let row = self
             .store
@@ -103,24 +103,31 @@ impl Scheduler {
 
         tracing::info!(id = row.id, kind = %row.kind, "手動執行排程");
         let result = if row.kind == "static" {
-            self.report(&row, &row.prompt).await;
-            Ok(())
+            Ok(delivery_outcome(self.report(&row, &row.prompt).await))
         } else {
             self.run_agent(&row).await
         };
-        if let Err(err) = result {
-            self.report_failure(&row, &err).await;
-            if let Some(crate::agents::base::AgentError::Timeout { phase, secs }) =
-                err.downcast_ref::<crate::agents::base::AgentError>()
-            {
-                return Err(format!(
-                    "錯誤：排程 #{} 執行逾時（{phase}，超過 {secs} 秒無活動），已終止並清理底層 process。",
-                    row.id
-                ));
+        let ran_at = Utc::now();
+        match result {
+            Ok(outcome) => {
+                self.record_outcome(&row, ran_at, &outcome).await;
+                Ok(format!("已執行排程 #{}（{}）。", row.id, row.title))
             }
-            return Err(format!("錯誤：排程 #{} 執行失敗：{err}", row.id));
+            Err(err) => {
+                self.report_failure(&row, &err).await;
+                self.record_run(&row, ran_at, "failed", Some(&failure_detail(&err)))
+                    .await;
+                if let Some(crate::agents::base::AgentError::Timeout { phase, secs }) =
+                    err.downcast_ref::<crate::agents::base::AgentError>()
+                {
+                    return Err(format!(
+                        "錯誤：排程 #{} 執行逾時（{phase}，超過 {secs} 秒無活動），已終止並清理底層 process。",
+                        row.id
+                    ));
+                }
+                Err(format!("錯誤：排程 #{} 執行失敗：{err}", row.id))
+            }
         }
-        Ok(format!("已執行排程 #{}（{}）。", row.id, row.title))
     }
 
     pub async fn tick(&self, now: DateTime<Utc>) -> anyhow::Result<()> {
@@ -131,6 +138,8 @@ impl Scheduler {
         for row in due {
             if let Err(err) = self.fire(&row, now).await {
                 self.report_failure(&row, &err).await;
+                self.record_run(&row, now, "failed", Some(&failure_detail(&err)))
+                    .await;
                 // once 已在 advance 轉 done；recurring 維持 active。
                 // 外層例外也不得中斷其餘排程。
             }
@@ -152,29 +161,61 @@ impl Scheduler {
         let due_at_parsed = parse_sqlite(&due_at)?;
         let late = now - due_at_parsed;
         if late > chrono::Duration::minutes(self.config.max_lateness_minutes as i64) {
-            self.report(
-                row,
-                &format!(
-                    "排程 #{}（{}）錯過了：原定 {due_at} UTC，晚了 {}，這次跳過。下次照常。",
-                    row.id,
-                    label(row),
-                    human(late),
-                ),
-            )
-            .await;
+            let _ = self
+                .report(
+                    row,
+                    &format!(
+                        "排程 #{}（{}）錯過了：原定 {due_at} UTC，晚了 {}，這次跳過。下次照常。",
+                        row.id,
+                        label(row),
+                        human(late),
+                    ),
+                )
+                .await;
+            self.record_run(row, now, "skipped", None).await;
             return Ok(());
         }
 
         let result = if row.kind == "static" {
-            self.report(row, &row.prompt).await;
-            Ok(())
+            Ok(delivery_outcome(self.report(row, &row.prompt).await))
         } else {
             self.run_agent(row).await
         };
-        if let Err(err) = result {
-            self.report_failure(row, &err).await;
+        match result {
+            Ok(outcome) => self.record_outcome(row, now, &outcome).await,
+            Err(err) => {
+                self.report_failure(row, &err).await;
+                self.record_run(row, now, "failed", Some(&failure_detail(&err)))
+                    .await;
+            }
         }
         Ok(())
+    }
+
+    async fn record_outcome(&self, row: &ScheduleRow, at: DateTime<Utc>, outcome: &RunOutcome) {
+        match outcome {
+            RunOutcome::Delivered => self.record_run(row, at, "ok", None).await,
+            RunOutcome::Failed(detail) => self.record_run(row, at, "failed", Some(detail)).await,
+        }
+    }
+
+    /// 紀錄寫入失敗只記 log，不影響通知與後續排程。
+    async fn record_run(
+        &self,
+        row: &ScheduleRow,
+        at: DateTime<Utc>,
+        result: &str,
+        error: Option<&str>,
+    ) {
+        let error = error.map(summarize_error);
+        let run_at = at.format(SQLITE_FORMAT).to_string();
+        if let Err(err) = self
+            .store
+            .record_schedule_run(row.id, &run_at, result, error.as_deref())
+            .await
+        {
+            tracing::error!(id = row.id, ?err, "排程執行紀錄寫入失敗");
+        }
     }
 
     /// 寫入下一次時間或轉 done。回 false 代表規格壞掉已取消。
@@ -201,7 +242,7 @@ impl Scheduler {
         }
     }
 
-    async fn run_agent(&self, row: &ScheduleRow) -> anyhow::Result<()> {
+    async fn run_agent(&self, row: &ScheduleRow) -> anyhow::Result<RunOutcome> {
         let agent_type = row
             .agent_type
             .as_deref()
@@ -272,26 +313,26 @@ impl Scheduler {
         .filter(|r| !r.text.trim().is_empty() || !r.files.is_empty());
 
         if finished.stop_reason != "end_turn" {
-            self.report_plain(
-                row,
-                &format!("failed：stop_reason={}", finished.stop_reason),
-                &transcript,
-            )
-            .await;
-            return Ok(());
+            let headline = format!("failed：stop_reason={}", finished.stop_reason);
+            let _ = self.report_plain(row, &headline, &transcript).await;
+            return Ok(RunOutcome::Failed(failed_detail(&headline, &transcript)));
         }
         let Some(relayed) = relayed else {
-            self.report_plain(row, "failed：agent 沒有呼叫 send_message", &transcript)
-                .await;
-            return Ok(());
+            let headline = "failed：agent 沒有呼叫 send_message";
+            let _ = self.report_plain(row, headline, &transcript).await;
+            return Ok(RunOutcome::Failed(failed_detail(headline, &transcript)));
         };
 
-        self.report_relayed(row, &relayed).await;
-        Ok(())
+        Ok(delivery_outcome(self.report_relayed(row, &relayed).await))
     }
 
     /// 成功路徑：原樣送出 agent 指定的內容與格式；送出失敗就降級重送 Plain。
-    async fn report_relayed(&self, row: &ScheduleRow, relayed: &crate::mcp::relay::RelayedReply) {
+    async fn report_relayed(
+        &self,
+        row: &ScheduleRow,
+        relayed: &crate::mcp::relay::RelayedReply,
+    ) -> Result<(), String> {
+        let mut undelivered: Option<String> = None;
         let format = MessageFormat::from_label(&relayed.format);
         if !relayed.text.trim().is_empty() {
             let text = fit(&relayed.text, self.chat.max_message_length());
@@ -315,12 +356,16 @@ impl Scheduler {
                 Ok(_) => {}
                 Err(err) => {
                     tracing::warn!(id = row.id, fmt = %relayed.format, ?err, "排程輸出送出失敗，降級 Plain 重送");
-                    self.report_plain(
-                        row,
-                        &format_send_fallback_headline(&relayed.format, &err),
-                        &relayed.text,
-                    )
-                    .await;
+                    if let Err(error) = self
+                        .report_plain(
+                            row,
+                            &format_send_fallback_headline(&relayed.format, &err),
+                            &relayed.text,
+                        )
+                        .await
+                    {
+                        undelivered.get_or_insert(error);
+                    }
                 }
             }
         }
@@ -336,22 +381,32 @@ impl Scheduler {
                 .await
             {
                 tracing::warn!(id = row.id, path = %file.path, ?err, "排程送檔失敗");
-                self.report(
-                    row,
-                    &format!(
-                        "⏰ 排程 #{}（{}）檔案送出失敗：{}",
-                        row.id,
-                        label(row),
-                        crate::brain::file_display_name(&file.path)
-                    ),
-                )
-                .await;
+                if let Err(error) = self
+                    .report(
+                        row,
+                        &format!(
+                            "⏰ 排程 #{}（{}）檔案送出失敗：{}",
+                            row.id,
+                            label(row),
+                            crate::brain::file_display_name(&file.path)
+                        ),
+                    )
+                    .await
+                {
+                    undelivered.get_or_insert(error);
+                }
             }
         }
+        undelivered.map_or(Ok(()), Err)
     }
 
     /// 失敗／降級路徑：header + 內文，一律 Plain 並截到平台上限。
-    async fn report_plain(&self, row: &ScheduleRow, headline: &str, body: &str) {
+    async fn report_plain(
+        &self,
+        row: &ScheduleRow,
+        headline: &str,
+        body: &str,
+    ) -> Result<(), String> {
         let body = if body.trim().is_empty() {
             "（agent 沒有輸出文字）"
         } else {
@@ -361,30 +416,28 @@ impl Scheduler {
             row,
             &format!("⏰ 排程 #{}（{}）{headline}\n{body}", row.id, label(row)),
         )
-        .await;
+        .await
     }
 
     async fn report_failure(&self, row: &ScheduleRow, err: &anyhow::Error) {
         tracing::error!(id = row.id, ?err, "排程執行失敗");
-        let err_text = format!("{err:?}");
-        let hint = crate::agents::base::login_hint(&err_text)
-            .map(|h| format!("{h}\n"))
-            .unwrap_or_default();
-        self.report(
-            row,
-            &format!(
-                "排程 #{}（{}）觸發失敗：\n{hint}{err_text}",
-                row.id,
-                label(row)
-            ),
-        )
-        .await;
+        let _ = self
+            .report(
+                row,
+                &format!(
+                    "排程 #{}（{}）觸發失敗：\n{}",
+                    row.id,
+                    label(row),
+                    failure_detail(err)
+                ),
+            )
+            .await;
     }
 
     /// 所有 Plain 通知的唯一出口；截到平台上限，避免超長訊息被 Telegram 整則拒絕。
-    async fn report(&self, row: &ScheduleRow, text: &str) {
+    async fn report(&self, row: &ScheduleRow, text: &str) -> Result<(), String> {
         let text = fit(text, self.chat.max_message_length());
-        if let Err(err) = self
+        match self
             .chat
             .send(
                 &row.chat_id,
@@ -395,7 +448,11 @@ impl Scheduler {
             )
             .await
         {
-            tracing::error!(id = row.id, ?err, "排程通知送出失敗");
+            Ok(_) => Ok(()),
+            Err(err) => {
+                tracing::error!(id = row.id, ?err, "排程通知送出失敗");
+                Err(chat_error_text(&err))
+            }
         }
     }
 }
@@ -404,6 +461,60 @@ fn paths_equal(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
+    }
+}
+
+/// `last_error` 保存的錯誤摘要上限（字元）。
+const LAST_ERROR_MAX_CHARS: usize = 500;
+
+/// 一次觸發的結果；`Failed` 帶的失敗已經通知過聊天，只需要記錄。
+enum RunOutcome {
+    Delivered,
+    Failed(String),
+}
+
+static BOT_TOKEN_IN_URL: std::sync::LazyLock<regex::Regex> =
+    std::sync::LazyLock::new(|| regex::Regex::new(r"bot\d+:[A-Za-z0-9_-]+").expect("bot URL 規則"));
+static BARE_BOT_TOKEN: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+    regex::Regex::new(r"\d{6,}:[A-Za-z0-9_-]{20,}").expect("bot token 規則")
+});
+
+/// 平台錯誤文字可能含帶 Bot token 的請求網址；寫入 `last_error` 前遮蔽。
+fn redact_bot_token(text: &str) -> String {
+    let text = BOT_TOKEN_IN_URL.replace_all(text, "bot***");
+    BARE_BOT_TOKEN.replace_all(&text, "***").into_owned()
+}
+
+fn chat_error_text(err: &crate::chat::ChatError) -> String {
+    redact_bot_token(&err.to_string())
+}
+
+/// 通知有沒有送到聊天：靜態排程與 agent 結果轉送失敗時，記錄成 `failed`。
+fn delivery_outcome(sent: Result<(), String>) -> RunOutcome {
+    match sent {
+        Ok(()) => RunOutcome::Delivered,
+        Err(error) => RunOutcome::Failed(format!("訊息送出失敗：{error}")),
+    }
+}
+
+fn summarize_error(text: &str) -> String {
+    text.chars().take(LAST_ERROR_MAX_CHARS).collect()
+}
+
+/// 失敗通知的內文（登入提示加錯誤文字）；同時是 `last_error` 的來源。
+fn failure_detail(err: &anyhow::Error) -> String {
+    let err_text = format!("{err:?}");
+    let hint = crate::agents::base::login_hint(&err_text)
+        .map(|h| format!("{h}\n"))
+        .unwrap_or_default();
+    format!("{hint}{err_text}")
+}
+
+fn failed_detail(headline: &str, transcript: &str) -> String {
+    if transcript.is_empty() {
+        headline.to_string()
+    } else {
+        format!("{headline}\n{transcript}")
     }
 }
 
@@ -628,7 +739,13 @@ mod tests {
         files: std::sync::Mutex<Vec<(String, String, Option<String>)>>,
         reject_non_plain: bool,
         reject_rich_json: bool,
+        /// 所有 `send`／`send_file` 都回錯誤（錯誤訊息帶 Bot API 網址）。
+        fail_all: bool,
+        /// 只有 `send_file` 回錯誤。
+        fail_files: bool,
+        send_attempts: AtomicUsize,
     }
+    const FAKE_TOKEN: &str = "123456789:AAFsecret_token-value_0123456789ab";
     impl FakeChat {
         fn new() -> Self {
             Self {
@@ -637,7 +754,27 @@ mod tests {
                 files: std::sync::Mutex::new(Vec::new()),
                 reject_non_plain: false,
                 reject_rich_json: false,
+                fail_all: false,
+                fail_files: false,
+                send_attempts: AtomicUsize::new(0),
             }
+        }
+        fn failing() -> Self {
+            Self {
+                fail_all: true,
+                ..Self::new()
+            }
+        }
+        fn failing_files() -> Self {
+            Self {
+                fail_files: true,
+                ..Self::new()
+            }
+        }
+        fn failure() -> crate::chat::ChatError {
+            crate::chat::ChatError::Other(anyhow::anyhow!(
+                "error sending request for url (https://api.telegram.org/bot{FAKE_TOKEN}/sendMessage): chat not found"
+            ))
         }
         fn rejecting_non_plain() -> Self {
             Self {
@@ -691,6 +828,10 @@ mod tests {
             _reply_to_message_id: Option<&str>,
             format: MessageFormat,
         ) -> Result<String, crate::chat::ChatError> {
+            self.send_attempts.fetch_add(1, Ordering::SeqCst);
+            if self.fail_all {
+                return Err(Self::failure());
+            }
             if self.reject_rich_json && format == MessageFormat::RichMessage {
                 return Err(crate::chat::ChatError::Other(anyhow::anyhow!(
                     "rich message JSON 格式錯誤: missing field `size`"
@@ -733,6 +874,9 @@ mod tests {
             caption: Option<&str>,
         ) -> Result<String, crate::chat::ChatError> {
             let _ = caption;
+            if self.fail_all || self.fail_files {
+                return Err(Self::failure());
+            }
             self.files.lock().unwrap().push((
                 conversation_id.to_string(),
                 path.to_string(),
@@ -1405,6 +1549,10 @@ mod tests {
             agent_type: Some("claude-code".into()),
             agent_model: None,
             template_id: None,
+            paused_at: None,
+            last_run_at: None,
+            last_result: None,
+            last_error: None,
         }
     }
 
@@ -1471,6 +1619,544 @@ mod tests {
                 && !text.contains("plain／markdown／html"),
             "schedule prompt 不應再推 format=markdown 或 JSON blocks schema：{text}"
         );
+    }
+
+    async fn last_run(store: &Store, id: i64) -> (Option<String>, Option<String>, Option<String>) {
+        let row = store.get_schedule(id).await.unwrap().unwrap();
+        (row.last_run_at, row.last_result, row.last_error)
+    }
+
+    fn agent_schedule<'a>(title: &'a str, next_run: &'a str) -> NewSchedule<'a> {
+        NewSchedule {
+            title,
+            kind: "agent",
+            prompt: "x",
+            cron: "0 9 * * *",
+            is_recurring: true,
+            next_run,
+            chat_id: "-100",
+            project_id: Some(1),
+            agent_type: Some("claude-code"),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn 紀錄_靜態送出為_ok_且清掉舊錯誤() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(
+            &store,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
+        )
+        .await;
+        sqlx::query(
+            "UPDATE schedules SET last_result = 'failed', last_error = '舊錯誤' WHERE id = ?",
+        )
+        .bind(sid)
+        .execute(store.pool())
+        .await
+        .unwrap();
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(
+            store.clone(),
+            chat.clone(),
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+
+        assert_eq!(chat.texts(), vec!["起床".to_string()]);
+        assert_eq!(
+            last_run(&store, sid).await,
+            (Some("2026-08-02 01:00:00".into()), Some("ok".into()), None)
+        );
+    }
+
+    #[tokio::test]
+    async fn 紀錄_agent_成功為_ok() {
+        let (dir, store) = setup().await;
+        std::fs::create_dir_all(dir.join("web")).unwrap();
+        let proj_file = dir.join("web").join("out.pdf");
+        std::fs::write(&proj_file, b"%PDF").unwrap();
+        let sid = add_schedule(&store, agent_schedule("送檔", "2026-08-02 01:00:00")).await;
+        let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
+        let mcp = spawn_scheduler_mcp(relay.clone(), &store).await;
+        let mut backend = FakeBackend::new("");
+        backend.relay_on_prompt = Some((
+            relay,
+            "-100".into(),
+            proj_file.to_string_lossy().to_string(),
+        ));
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(store.clone(), chat, Arc::new(backend), dir, Some(mcp));
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+
+        assert_eq!(
+            last_run(&store, sid).await,
+            (Some("2026-08-02 01:00:00".into()), Some("ok".into()), None)
+        );
+    }
+
+    #[tokio::test]
+    async fn 紀錄_agent_例外與逾時為_failed_且仍通知聊天() {
+        for (timeout, expect) in [(false, "agent exploded"), (true, "逾時")] {
+            let (dir, store) = setup().await;
+            let sid = add_schedule(&store, agent_schedule("每日測試", "2026-08-02 01:00:00")).await;
+            let chat = Arc::new(FakeChat::new());
+            let mut backend = FakeBackend::new("x");
+            backend.boom = !timeout;
+            backend.timeout = timeout;
+            let s = scheduler(store.clone(), chat.clone(), Arc::new(backend), dir, None);
+            s.tick(at("2026-08-02 01:00")).await.unwrap();
+
+            let (run_at, result, error) = last_run(&store, sid).await;
+            assert_eq!(run_at.as_deref(), Some("2026-08-02 01:00:00"));
+            assert_eq!(result.as_deref(), Some("failed"));
+            assert!(error.as_deref().unwrap_or("").contains(expect), "{error:?}");
+            assert!(
+                chat.texts()
+                    .iter()
+                    .any(|t| t.contains("每日測試") && t.contains("失敗")),
+                "failure is still notified: {:?}",
+                chat.texts()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn 紀錄_agent_沒有送出內容為_failed() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(&store, agent_schedule("摘要", "2026-08-02 01:00:00")).await;
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(
+            store.clone(),
+            chat.clone(),
+            Arc::new(FakeBackend::new("我先講一下…")),
+            dir,
+            None,
+        );
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+
+        let (_, result, error) = last_run(&store, sid).await;
+        assert_eq!(result.as_deref(), Some("failed"));
+        assert!(
+            error
+                .as_deref()
+                .unwrap_or("")
+                .contains("agent 沒有呼叫 send_message"),
+            "{error:?}"
+        );
+        assert_eq!(chat.texts().len(), 1, "notification is unchanged");
+    }
+
+    #[tokio::test]
+    async fn 紀錄_遲到跳過為_skipped_且清掉錯誤() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(
+            &store,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
+        )
+        .await;
+        sqlx::query(
+            "UPDATE schedules SET last_result = 'failed', last_error = '舊錯誤' WHERE id = ?",
+        )
+        .bind(sid)
+        .execute(store.pool())
+        .await
+        .unwrap();
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(
+            store.clone(),
+            chat.clone(),
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
+        s.tick(at("2026-08-02 09:00")).await.unwrap();
+
+        assert!(chat.texts().iter().any(|t| t.contains("錯過")));
+        assert_eq!(
+            last_run(&store, sid).await,
+            (
+                Some("2026-08-02 09:00:00".into()),
+                Some("skipped".into()),
+                None
+            )
+        );
+    }
+
+    #[tokio::test]
+    async fn 紀錄_一次性排程觸發後_done_且帶紀錄() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(
+            &store,
+            NewSchedule {
+                title: "一次",
+                kind: "static",
+                prompt: "x",
+                cron: "2026-08-02 09:00",
+                is_recurring: false,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
+        )
+        .await;
+        let s = scheduler(
+            store.clone(),
+            Arc::new(FakeChat::new()),
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+        let row = store.get_schedule(sid).await.unwrap().unwrap();
+        assert_eq!(row.status, "done");
+        assert_eq!(row.last_result.as_deref(), Some("ok"));
+    }
+
+    #[tokio::test]
+    async fn 紀錄_手動執行依結果記錄且不改暫停狀態() {
+        let (dir, store) = setup().await;
+        let ok_id = add_schedule(
+            &store,
+            NewSchedule {
+                title: "手動",
+                kind: "static",
+                prompt: "hi",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-10 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
+        )
+        .await;
+        sqlx::query("UPDATE schedules SET paused_at = '2026-08-01 00:00:00' WHERE id = ?")
+            .bind(ok_id)
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let fail_id = add_schedule(&store, agent_schedule("手動失敗", "2026-08-10 01:00:00")).await;
+        let mut backend = FakeBackend::new("x");
+        backend.boom = true;
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(store.clone(), chat.clone(), Arc::new(backend), dir, None);
+
+        s.execute_now(ok_id).await.unwrap();
+        let row = store.get_schedule(ok_id).await.unwrap().unwrap();
+        assert_eq!(row.paused_at.as_deref(), Some("2026-08-01 00:00:00"));
+        assert_eq!(row.next_run.as_deref(), Some("2026-08-10 01:00:00"));
+        assert_eq!(row.last_result.as_deref(), Some("ok"));
+        assert!(row.last_run_at.is_some());
+
+        s.execute_now(fail_id).await.unwrap_err();
+        let (run_at, result, error) = last_run(&store, fail_id).await;
+        assert!(run_at.is_some());
+        assert_eq!(result.as_deref(), Some("failed"));
+        assert!(error.as_deref().unwrap_or("").contains("agent exploded"));
+        assert!(
+            chat.texts()
+                .iter()
+                .any(|t| t.contains("手動失敗") && t.contains("失敗"))
+        );
+    }
+
+    #[tokio::test]
+    async fn 紀錄寫入失敗不影響通知與下一次排程() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(
+            &store,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
+        )
+        .await;
+        sqlx::query(
+            "CREATE TRIGGER block_run_record BEFORE UPDATE OF last_result ON schedules \
+             BEGIN SELECT RAISE(ABORT, 'record blocked'); END",
+        )
+        .execute(store.pool())
+        .await
+        .unwrap();
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(
+            store.clone(),
+            chat.clone(),
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+
+        assert_eq!(chat.texts(), vec!["起床".to_string()]);
+        let next: Option<String> =
+            sqlx::query_scalar("SELECT next_run FROM schedules WHERE id = ?")
+                .bind(sid)
+                .fetch_one(store.pool())
+                .await
+                .unwrap();
+        assert_eq!(
+            next.as_deref(),
+            Some("2026-08-03 01:00:00"),
+            "next trigger is still scheduled"
+        );
+    }
+
+    #[tokio::test]
+    async fn 暫停中的到期排程不觸發_恢復後才會() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(
+            &store,
+            NewSchedule {
+                title: "提醒",
+                kind: "static",
+                prompt: "起床",
+                cron: "0 9 * * *",
+                is_recurring: true,
+                next_run: "2026-08-02 01:00:00",
+                chat_id: "-100",
+                ..Default::default()
+            },
+        )
+        .await;
+        sqlx::query("UPDATE schedules SET paused_at = '2026-08-01 00:00:00' WHERE id = ?")
+            .bind(sid)
+            .execute(store.pool())
+            .await
+            .unwrap();
+        let chat = Arc::new(FakeChat::new());
+        let s = scheduler(
+            store.clone(),
+            chat.clone(),
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+
+        assert!(chat.texts().is_empty());
+        let row = store.get_schedule(sid).await.unwrap().unwrap();
+        assert_eq!(row.next_run.as_deref(), Some("2026-08-02 01:00:00"));
+        assert_eq!(row.last_result, None);
+    }
+
+    fn static_schedule<'a>(title: &'a str) -> NewSchedule<'a> {
+        NewSchedule {
+            title,
+            kind: "static",
+            prompt: "起床",
+            cron: "0 9 * * *",
+            is_recurring: true,
+            next_run: "2026-08-02 01:00:00",
+            chat_id: "-100",
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn 送不出去_靜態排程記_failed_且錯誤不含_token() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(&store, static_schedule("提醒")).await;
+        let chat = Arc::new(FakeChat::failing());
+        let s = scheduler(
+            store.clone(),
+            chat,
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+
+        let (run_at, result, error) = last_run(&store, sid).await;
+        assert_eq!(run_at.as_deref(), Some("2026-08-02 01:00:00"));
+        assert_eq!(result.as_deref(), Some("failed"));
+        let error = error.unwrap_or_default();
+        assert!(error.contains("chat not found"), "{error}");
+        assert!(
+            !error.contains(FAKE_TOKEN) && !error.contains("AAFsecret"),
+            "{error}"
+        );
+        let row = store.get_schedule(sid).await.unwrap().unwrap();
+        assert_eq!(
+            row.next_run.as_deref(),
+            Some("2026-08-03 01:00:00"),
+            "next_run 照常推進"
+        );
+        assert_eq!(row.status, "active");
+    }
+
+    #[tokio::test]
+    async fn 送不出去_手動執行靜態排程記_failed() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(&store, static_schedule("提醒")).await;
+        let s = scheduler(
+            store.clone(),
+            Arc::new(FakeChat::failing()),
+            Arc::new(FakeBackend::new("x")),
+            dir,
+            None,
+        );
+        s.execute_now(sid).await.unwrap();
+        let (_, result, error) = last_run(&store, sid).await;
+        assert_eq!(result.as_deref(), Some("failed"));
+        assert!(error.unwrap_or_default().contains("chat not found"));
+    }
+
+    #[tokio::test]
+    async fn 送不出去_agent_文字與降級重送都失敗記_failed() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(&store, agent_schedule("摘要", "2026-08-02 01:00:00")).await;
+        let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
+        let mcp = spawn_scheduler_mcp(relay.clone(), &store).await;
+        relay.put("-100", None, "今日摘要", "plain");
+        let chat = Arc::new(FakeChat::failing());
+        let s = scheduler(
+            store.clone(),
+            chat.clone(),
+            Arc::new(FakeBackend::new("")),
+            dir,
+            Some(mcp),
+        );
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+
+        let (_, result, error) = last_run(&store, sid).await;
+        assert_eq!(result.as_deref(), Some("failed"));
+        let error = error.unwrap_or_default();
+        assert!(
+            error.contains("chat not found") && !error.contains(FAKE_TOKEN),
+            "{error}"
+        );
+        assert_eq!(
+            chat.send_attempts.load(Ordering::SeqCst),
+            2,
+            "原樣送出一次、降級 Plain 一次，不再重試"
+        );
+    }
+
+    #[tokio::test]
+    async fn 送不出去_agent_檔案與通知都失敗記_failed() {
+        let (dir, store) = setup().await;
+        std::fs::create_dir_all(dir.join("web")).unwrap();
+        let proj_file = dir.join("web").join("out.pdf");
+        std::fs::write(&proj_file, b"%PDF").unwrap();
+        let sid = add_schedule(&store, agent_schedule("送檔", "2026-08-02 01:00:00")).await;
+        let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
+        let mcp = spawn_scheduler_mcp(relay.clone(), &store).await;
+        let mut backend = FakeBackend::new("");
+        backend.relay_on_prompt = Some((
+            relay,
+            "-100".into(),
+            proj_file.to_string_lossy().to_string(),
+        ));
+        let s = scheduler(
+            store.clone(),
+            Arc::new(FakeChat::failing()),
+            Arc::new(backend),
+            dir,
+            Some(mcp),
+        );
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+        assert_eq!(last_run(&store, sid).await.1.as_deref(), Some("failed"));
+    }
+
+    #[tokio::test]
+    async fn 檔案送不出去但聊天收到說明仍記_ok() {
+        let (dir, store) = setup().await;
+        std::fs::create_dir_all(dir.join("web")).unwrap();
+        let proj_file = dir.join("web").join("out.pdf");
+        std::fs::write(&proj_file, b"%PDF").unwrap();
+        let sid = add_schedule(&store, agent_schedule("送檔", "2026-08-02 01:00:00")).await;
+        let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
+        let mcp = spawn_scheduler_mcp(relay.clone(), &store).await;
+        let mut backend = FakeBackend::new("");
+        backend.relay_on_prompt = Some((
+            relay,
+            "-100".into(),
+            proj_file.to_string_lossy().to_string(),
+        ));
+        let chat = Arc::new(FakeChat::failing_files());
+        let s = scheduler(
+            store.clone(),
+            chat.clone(),
+            Arc::new(backend),
+            dir,
+            Some(mcp),
+        );
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+        assert!(chat.texts().iter().any(|t| t.contains("檔案送出失敗")));
+        assert_eq!(last_run(&store, sid).await.1.as_deref(), Some("ok"));
+    }
+
+    #[tokio::test]
+    async fn 失敗通知送不出去只記_log_不重試且記錄原失敗() {
+        let (dir, store) = setup().await;
+        let sid = add_schedule(&store, agent_schedule("每日測試", "2026-08-02 01:00:00")).await;
+        let chat = Arc::new(FakeChat::failing());
+        let mut backend = FakeBackend::new("x");
+        backend.boom = true;
+        let s = scheduler(store.clone(), chat.clone(), Arc::new(backend), dir, None);
+        s.tick(at("2026-08-02 01:00")).await.unwrap();
+
+        assert_eq!(
+            chat.send_attempts.load(Ordering::SeqCst),
+            1,
+            "失敗通知只送一次"
+        );
+        let (_, result, error) = last_run(&store, sid).await;
+        assert_eq!(result.as_deref(), Some("failed"));
+        assert!(error.unwrap_or_default().contains("agent exploded"));
+    }
+
+    #[test]
+    fn 錯誤文字中的_bot_token_會被遮蔽() {
+        let text = format!(
+            "error sending request for url (https://api.telegram.org/bot{FAKE_TOKEN}/sendMessage): x; raw {FAKE_TOKEN}"
+        );
+        let redacted = redact_bot_token(&text);
+        assert!(
+            !redacted.contains(FAKE_TOKEN) && !redacted.contains("AAFsecret"),
+            "{redacted}"
+        );
+        assert!(
+            redacted.contains("api.telegram.org") && redacted.contains("/sendMessage"),
+            "{redacted}"
+        );
+        assert_eq!(redact_bot_token("chat not found"), "chat not found");
+    }
+
+    #[test]
+    fn 錯誤摘要截到_500_字() {
+        let long = "錯".repeat(800);
+        let summary = summarize_error(&long);
+        assert_eq!(summary.chars().count(), 500);
+        assert_eq!(summarize_error("短"), "短");
     }
 
     #[tokio::test]
@@ -1547,7 +2233,7 @@ mod tests {
                 caption: "附檔".into(),
             }],
         };
-        s.report_relayed(&row, &relayed).await;
+        s.report_relayed(&row, &relayed).await.unwrap();
         assert!(chat.texts().is_empty());
         assert_eq!(chat.sent_files().len(), 1);
     }
@@ -1585,7 +2271,7 @@ mod tests {
             format: "html".into(),
             files: vec![],
         };
-        s.report_relayed(&row, &relayed).await;
+        s.report_relayed(&row, &relayed).await.unwrap();
 
         assert_eq!(chat.texts(), vec!["<b>標題</b>".to_string()]);
         assert_eq!(chat.formats(), vec![MessageFormat::Html]);
@@ -1624,7 +2310,7 @@ mod tests {
             format: "html".into(),
             files: vec![],
         };
-        s.report_relayed(&row, &relayed).await;
+        s.report_relayed(&row, &relayed).await.unwrap();
 
         let texts = chat.texts();
         assert_eq!(texts.len(), 1);
@@ -1666,7 +2352,7 @@ mod tests {
             format: "richMessage".into(),
             files: vec![],
         };
-        s.report_relayed(&row, &relayed).await;
+        s.report_relayed(&row, &relayed).await.unwrap();
 
         let texts = chat.texts();
         assert_eq!(texts.len(), 1);
@@ -1745,7 +2431,8 @@ mod tests {
             None,
         );
         s.report_plain(&row, "failed：stop_reason=refusal", "   ")
-            .await;
+            .await
+            .unwrap();
 
         assert!(chat.texts()[0].contains("（agent 沒有輸出文字）"));
     }

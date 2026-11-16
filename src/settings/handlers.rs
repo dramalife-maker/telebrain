@@ -1,19 +1,27 @@
 use std::collections::HashMap;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use axum::extract::{Path as PathParam, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
-use axum::response::{Html, IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Row, SqlitePool};
 
-use super::PAGE_HTML;
+use rust_embed::Embed;
+
 use super::state::SettingsState;
+
+#[derive(Embed)]
+#[folder = "src/static/"]
+pub(crate) struct Assets;
 use crate::config::{AgentProfileName, Config, SECRET_MASK, SaveError, port_available};
 use crate::db::settings::LoadOutcome;
 use crate::db::store::Store;
@@ -25,10 +33,34 @@ use crate::schedule_templates::{self, ScheduleTemplate, TEMPLATES};
 const LOG_TAIL_MAX_BYTES: u64 = 64 * 1024;
 
 pub fn router(state: SettingsState) -> Router {
+    router_with_telegram_api(
+        state,
+        reqwest::Url::parse(super::setup_detect::TELEGRAM_API_URL).expect("內建 Telegram API 網址"),
+    )
+}
+
+/// `api_url` 為首次設定偵測呼叫的 Telegram Bot API 基底網址。
+/// 注入網址的入口，僅供 `tests/setup_detect_logs.rs` 使用；正式路徑走 `router`。
+pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> Router {
     Router::new()
+        .route(
+            "/settings/api/setup/detect",
+            post(
+                move |State(state): State<SettingsState>,
+                      body: Result<Json<DetectBody>, axum::extract::rejection::JsonRejection>| {
+                    detect_setup_chats(state, api_url.clone(), body)
+                },
+            ),
+        )
         .route("/", get(settings_page))
         .route("/settings", get(settings_page))
+        .route("/static/{*path}", get(static_asset))
         .route("/api/status", get(get_status))
+        .route("/api/brain", get(get_brain))
+        .route("/api/todos", get(list_todos).post(create_todo))
+        .route("/api/todos/{id}", patch(update_todo_status))
+        .route("/api/calendar", get(get_calendar))
+        .route("/api/followups", get(list_followups))
         .route("/api/logs", get(get_logs))
         .route("/api/memories", get(list_memories).post(create_memory))
         .route(
@@ -41,11 +73,15 @@ pub fn router(state: SettingsState) -> Router {
             put(update_project).delete(delete_project),
         )
         .route("/api/sessions", get(list_sessions))
-        .route("/api/schedules", get(list_schedules))
+        .route("/api/schedules", get(list_schedules).post(create_schedule_handler))
+        .route("/api/schedules/preview", post(preview_schedule))
+        .route("/api/schedules/draft", post(draft_schedule))
         .route(
             "/api/schedules/{id}",
-            get(get_schedule).put(update_schedule),
+            get(get_schedule).put(update_schedule).delete(delete_schedule),
         )
+        .route("/api/schedules/{id}/pause", post(pause_schedule))
+        .route("/api/schedules/{id}/resume", post(resume_schedule))
         .route("/api/schedule-templates", get(list_schedule_templates))
         .route(
             "/api/schedule-templates/{id}/apply",
@@ -53,6 +89,43 @@ pub fn router(state: SettingsState) -> Router {
         )
         .route("/api/models", get(get_models))
         .route("/api/models/toggle", put(toggle_model))
+        .route("/api/inbox", get(get_inbox))
+        .route(
+            "/api/inbox/candidates/{id}/accept",
+            post(accept_inbox_candidate),
+        )
+        .route(
+            "/api/inbox/candidates/{id}/dismiss",
+            post(dismiss_inbox_candidate),
+        )
+        .route(
+            "/api/inbox/candidates/{id}/restore",
+            post(restore_inbox_candidate),
+        )
+        .route(
+            "/api/inbox/advice/{id}/dismiss",
+            post(dismiss_inbox_advice),
+        )
+        .route(
+            "/api/inbox/advice/{id}/restore",
+            post(restore_inbox_advice),
+        )
+        .route(
+            "/api/inbox/advice/{id}/thread",
+            get(get_inbox_advice_thread),
+        )
+        .route(
+            "/api/inbox/advice/{id}/messages",
+            post(send_inbox_advice_message),
+        )
+        .route(
+            "/api/inbox/advice/{id}/proposal/adopt",
+            post(adopt_inbox_advice_proposal),
+        )
+        .route(
+            "/api/inbox/advice/{id}/proposal/discard",
+            post(discard_inbox_advice_proposal),
+        )
         .route("/settings/api/config", get(get_config).put(put_config))
         .route("/settings/api/check-port", post(check_port))
         .route("/settings/api/apply", post(apply))
@@ -95,8 +168,58 @@ async fn same_origin_guard(req: Request, next: Next) -> Response {
     next.run(req).await
 }
 
-async fn settings_page() -> Html<&'static str> {
-    Html(PAGE_HTML)
+async fn settings_page() -> Response {
+    match Assets::get("index.html") {
+        Some(file) => (
+            StatusCode::OK,
+            [
+                (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            file.data,
+        )
+            .into_response(),
+        None => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [
+                (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+                (header::CACHE_CONTROL, "no-cache"),
+            ],
+            "index.html not found",
+        )
+            .into_response(),
+    }
+}
+
+async fn static_asset(PathParam(path): PathParam<String>) -> Response {
+    if path.contains("..") || path.contains('\\') || path.starts_with('/') {
+        return (
+            StatusCode::NOT_FOUND,
+            [(header::CACHE_CONTROL, "no-cache")],
+            "not found",
+        )
+            .into_response();
+    }
+    match Assets::get(&path) {
+        Some(file) => {
+            let mime = file.metadata.mimetype();
+            (
+                StatusCode::OK,
+                [
+                    (header::CONTENT_TYPE, mime),
+                    (header::CACHE_CONTROL, "no-cache"),
+                ],
+                file.data,
+            )
+                .into_response()
+        }
+        None => (
+            StatusCode::NOT_FOUND,
+            [(header::CACHE_CONTROL, "no-cache")],
+            "not found",
+        )
+            .into_response(),
+    }
 }
 
 async fn get_status(State(state): State<SettingsState>) -> Json<Value> {
@@ -107,7 +230,48 @@ async fn get_status(State(state): State<SettingsState>) -> Json<Value> {
         "reason": snap.reason,
         "version": env!("CARGO_PKG_VERSION"),
         "uptime_seconds": state.started_at.elapsed().as_secs(),
+        "settings_pending_apply": state.settings_pending_apply.load(Ordering::SeqCst),
     }))
+}
+
+async fn get_brain(State(state): State<SettingsState>) -> Response {
+    use crate::db::settings::{LoadAgentError, load_enabled_agent};
+
+    let Some(store) = state.store.as_ref() else {
+        return Json(json!({"ok": true, "agent": null, "model": null, "source": null}))
+            .into_response();
+    };
+    let result: anyhow::Result<Value> = async {
+        let settings = sqlx::query(
+            "SELECT chat_group_id, chat_home_thread_id, brain_agent, brain_model FROM app_settings WHERE id = 1",
+        ).fetch_optional(&state.settings_pool).await?
+            .ok_or_else(|| anyhow::anyhow!("尚未建立設定"))?;
+        let chat_id = settings.try_get::<i64, _>("chat_group_id")?.to_string();
+        let thread_id = settings.try_get::<Option<i64>, _>("chat_home_thread_id")?.map(|id| id.to_string());
+        let configured_agent: String = settings.try_get("brain_agent")?;
+        let configured_model: Option<String> = settings.try_get("brain_model")?;
+        let session = store.get_session(&chat_id, thread_id.as_deref()).await?;
+        let (agent, source) = match session {
+            Some(record) => (record.agent, "session"),
+            None => (configured_agent.clone(), "config"),
+        };
+        let model = match load_enabled_agent(store.pool(), &agent).await {
+            Ok(row) => row.model,
+            Err(LoadAgentError::NotFound(_) | LoadAgentError::Disabled(_)) => {
+                if agent == configured_agent { configured_model } else { None }
+            }
+            Err(error) => return Err(error.into()),
+        };
+        Ok(json!({"ok": true, "agent": agent, "model": model, "source": source}))
+    }.await;
+    match result {
+        Ok(body) => Json(body).into_response(),
+        Err(error) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"ok": false, "error": error.to_string()})),
+        )
+            .into_response(),
+    }
 }
 
 fn logs_dir(db_path: &Path) -> PathBuf {
@@ -194,41 +358,45 @@ async fn get_config(State(state): State<SettingsState>) -> Json<Value> {
                 "notice": Value::Null,
                 "config": config_json,
                 "defaults": settings_defaults_payload(),
+                "secret_hints": config.secret_hints(),
             }))
         }
         Ok(LoadOutcome::Empty) => {
-            let config_json = serde_json::to_value(Config::first_run_template().masked())
-                .expect("範本可序列化為 JSON");
+            let config = Config::first_run_template();
+            let config_json = serde_json::to_value(config.masked()).expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
                 "source": "template",
                 "notice": "尚未建立設定，填好後按儲存即可",
                 "config": config_json,
                 "defaults": settings_defaults_payload(),
+                "secret_hints": config.secret_hints(),
             }))
         }
         Ok(LoadOutcome::Invalid(msg)) => {
             tracing::warn!(error = %msg, "設定讀取失敗，回傳 first-run 範本");
-            let config_json = serde_json::to_value(Config::first_run_template().masked())
-                .expect("範本可序列化為 JSON");
+            let config = Config::first_run_template();
+            let config_json = serde_json::to_value(config.masked()).expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
                 "source": "template",
                 "notice": "設定讀不到，填好後按儲存會建立新的設定",
                 "config": config_json,
                 "defaults": settings_defaults_payload(),
+                "secret_hints": config.secret_hints(),
             }))
         }
         Err(err) => {
             tracing::error!(%err, "讀取設定資料庫失敗，回傳 first-run 範本");
-            let config_json = serde_json::to_value(Config::first_run_template().masked())
-                .expect("範本可序列化為 JSON");
+            let config = Config::first_run_template();
+            let config_json = serde_json::to_value(config.masked()).expect("範本可序列化為 JSON");
             Json(json!({
                 "ok": true,
                 "source": "template",
                 "notice": "設定讀不到，填好後按儲存會建立新的設定",
                 "config": config_json,
                 "defaults": settings_defaults_payload(),
+                "secret_hints": config.secret_hints(),
             }))
         }
     }
@@ -308,7 +476,10 @@ async fn put_config(
     }
     let bound = state.bound_by_us.as_ref().map(|(h, p)| (h.as_str(), *p));
     match crate::db::settings::save(&state.settings_pool, &config, bound).await {
-        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Ok(()) => {
+            state.settings_pending_apply.store(true, Ordering::SeqCst);
+            Json(json!({ "ok": true })).into_response()
+        }
         Err(SaveError::Validation(errors)) => {
             (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "errors": errors }))).into_response()
         }
@@ -575,6 +746,73 @@ async fn check_port(
         .as_ref()
         .is_some_and(|(_, p)| *p == req.port);
     Json(json!({ "available": exempt || port_available("127.0.0.1", req.port) }))
+}
+
+#[derive(Debug, Deserialize)]
+struct DetectBody {
+    #[serde(default)]
+    token: String,
+}
+
+fn detect_failure(status: StatusCode, message: &str) -> Response {
+    (status, Json(json!({ "ok": false, "error": message }))).into_response()
+}
+
+/// 首次設定偵測對話；只在設定模式開放（執行中的 bot 以長輪詢佔用 `getUpdates`）。
+async fn detect_setup_chats(
+    state: SettingsState,
+    api_url: reqwest::Url,
+    body: Result<Json<DetectBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    use super::setup_detect::{DetectError, detect_chats, token_format_ok};
+
+    if state.runtime.lock().unwrap().mode == super::state::RuntimeMode::Running {
+        return detect_failure(StatusCode::CONFLICT, "bot 正在執行，偵測只在首次設定時可用");
+    }
+    let mut token = match body {
+        Ok(Json(body)) => body.token.trim().to_string(),
+        Err(_) => String::new(),
+    };
+    if token == SECRET_MASK {
+        token = match crate::db::settings::load(&state.settings_pool).await {
+            Ok(LoadOutcome::Loaded(config)) => config.chat.token,
+            _ => String::new(),
+        };
+    }
+    if !token_format_ok(&token) {
+        tracing::warn!("偵測對話被拒：token 格式不正確");
+        return detect_failure(
+            DetectError::InvalidFormat.status(),
+            DetectError::InvalidFormat.message(),
+        );
+    }
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+    {
+        Ok(client) => client,
+        Err(_) => {
+            return detect_failure(
+                DetectError::Unreachable.status(),
+                DetectError::Unreachable.message(),
+            );
+        }
+    };
+    match detect_chats(&client, api_url, &token).await {
+        Ok(result) => {
+            tracing::info!(chats = result.chats.len(), "偵測對話完成");
+            Json(json!({
+                "ok": true,
+                "bot": { "username": result.bot_username },
+                "chats": result.chats,
+            }))
+            .into_response()
+        }
+        Err(err) => {
+            tracing::warn!(reason = ?err, "偵測對話失敗");
+            detect_failure(err.status(), err.message())
+        }
+    }
 }
 
 async fn apply(State(state): State<SettingsState>) -> Json<Value> {
@@ -1013,6 +1251,480 @@ fn schedule_store_unavailable() -> Response {
         .into_response()
 }
 
+fn todo_store_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "ok": false,
+            "error": "服務未就緒，無法管理待辦",
+        })),
+    )
+        .into_response()
+}
+
+fn followup_store_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "ok": false,
+            "error": "服務未就緒，無法讀取進行中工作",
+        })),
+    )
+        .into_response()
+}
+
+const TODO_LIST_LIMIT: i64 = 500;
+
+async fn load_scheduler_timezone(store: &Store) -> Result<String, Response> {
+    match crate::db::settings::load(store.pool()).await {
+        Ok(LoadOutcome::Loaded(config)) => Ok(config.scheduler.timezone),
+        Ok(LoadOutcome::Empty) => Ok("UTC".into()),
+        Ok(LoadOutcome::Invalid(msg)) => Err((
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": format!("設定無效：{msg}") })),
+        )
+            .into_response()),
+        Err(err) => {
+            tracing::error!(%err, "讀取設定失敗");
+            Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "讀取設定失敗" })),
+            )
+                .into_response())
+        }
+    }
+}
+
+async fn load_inbox_external_destination(store: &Store) -> Result<Option<String>, Response> {
+    match crate::db::settings::load(store.pool()).await {
+        Ok(LoadOutcome::Loaded(config)) => Ok(
+            if config.inbox.todo_destination == crate::config::TodoDestination::McpAgent {
+                let name = config.inbox.todo_mcp_name.trim();
+                if name.is_empty() {
+                    None
+                } else {
+                    Some(name.to_string())
+                }
+            } else {
+                None
+            },
+        ),
+        Ok(LoadOutcome::Empty | LoadOutcome::Invalid(_)) => Ok(None),
+        Err(err) => {
+            tracing::error!(%err, "讀取設定失敗");
+            Err((
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "讀取設定失敗" })),
+            )
+                .into_response())
+        }
+    }
+}
+
+async fn list_todos(State(state): State<SettingsState>) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return todo_store_unavailable();
+    };
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(tz) => tz,
+        Err(resp) => return resp,
+    };
+    let external_destination = match load_inbox_external_destination(store).await {
+        Ok(dest) => dest,
+        Err(resp) => return resp,
+    };
+    let today = match crate::schedules::local_today(&timezone, chrono::Utc::now()) {
+        Ok(day) => day,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.list_active_todos(TODO_LIST_LIMIT + 1).await {
+        Ok(rows) => {
+            let truncated = rows.len() as i64 > TODO_LIST_LIMIT;
+            let todos: Vec<Value> = rows
+                .into_iter()
+                .take(TODO_LIST_LIMIT as usize)
+                .map(|row| {
+                    let (due_date, due_time) = row
+                        .due_at
+                        .as_deref()
+                        .map(crate::schedules::parse_todo_due_at)
+                        .unwrap_or((None, None));
+                    json!({
+                        "id": row.id,
+                        "content": row.content,
+                        "status": row.status,
+                        "due_at": row.due_at,
+                        "due_date": due_date,
+                        "due_time": due_time,
+                    })
+                })
+                .collect();
+            Json(json!({
+                "ok": true,
+                "today": today,
+                "timezone": timezone,
+                "external_destination": external_destination,
+                "truncated": truncated,
+                "todos": todos,
+            }))
+            .into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "列出待辦失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出待辦失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateTodoBody {
+    content: String,
+    #[serde(default)]
+    due_at: Option<String>,
+}
+
+async fn create_todo(
+    State(state): State<SettingsState>,
+    Json(body): Json<CreateTodoBody>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return todo_store_unavailable();
+    };
+    let content = body.content.trim();
+    if content.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "內容不能空白" })),
+        )
+            .into_response();
+    }
+    let due_at = body
+        .due_at
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(due) = due_at
+        && !crate::schedules::is_valid_todo_due_at(due)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "日期格式須為 YYYY-MM-DD 或 YYYY-MM-DD HH:MM" })),
+        )
+            .into_response();
+    }
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.add_todo(content, due_at).await {
+        Ok(id) => (StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response(),
+        Err(err) => {
+            tracing::error!(%err, "新增待辦失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "新增待辦失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateTodoBody {
+    status: String,
+}
+
+async fn update_todo_status(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+    Json(body): Json<UpdateTodoBody>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return todo_store_unavailable();
+    };
+    let status = body.status.trim();
+    if !matches!(status, "open" | "doing" | "done" | "cancelled") {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "status 須為 open、doing、done 或 cancelled" })),
+        )
+            .into_response();
+    }
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.todo_exists(id).await {
+        Ok(false) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到待辦" })),
+            )
+                .into_response();
+        }
+        Ok(true) => {}
+        Err(err) => {
+            tracing::error!(%err, "查詢待辦失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "查詢待辦失敗" })),
+            )
+                .into_response();
+        }
+    }
+    match ud.set_todo_status(id, status).await {
+        Ok(_) => Json(json!({ "ok": true })).into_response(),
+        Err(err) => {
+            tracing::error!(%err, "更新待辦失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "更新待辦失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct CalendarQuery {
+    from: String,
+    to: String,
+}
+
+async fn get_calendar(
+    State(state): State<SettingsState>,
+    Query(query): Query<CalendarQuery>,
+) -> Response {
+    use chrono::NaiveDate;
+
+    let Some(store) = state.store.as_ref() else {
+        return todo_store_unavailable();
+    };
+    let from = match NaiveDate::parse_from_str(query.from.trim(), "%Y-%m-%d") {
+        Ok(d) => d,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "from 須為 YYYY-MM-DD" })),
+            )
+                .into_response();
+        }
+    };
+    let to = match NaiveDate::parse_from_str(query.to.trim(), "%Y-%m-%d") {
+        Ok(d) => d,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "to 須為 YYYY-MM-DD" })),
+            )
+                .into_response();
+        }
+    };
+    if from > to {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "from 不可晚於 to" })),
+        )
+            .into_response();
+    }
+    let span_days = (to - from).num_days() + 1;
+    if span_days > 42 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "日期範圍不可超過 42 天" })),
+        )
+            .into_response();
+    }
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(tz) => tz,
+        Err(resp) => return resp,
+    };
+    let today = match crate::schedules::local_today(&timezone, chrono::Utc::now()) {
+        Ok(day) => day,
+        Err(err) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    let mut items: Vec<Value> = Vec::new();
+    let from_str = from.format("%Y-%m-%d").to_string();
+    let to_str = to.format("%Y-%m-%d").to_string();
+
+    let active_todos = match ud.list_active_todos(TODO_LIST_LIMIT).await {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::error!(%err, "列出未完成待辦失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出待辦失敗" })),
+            )
+                .into_response();
+        }
+    };
+    let done_todos = match ud.list_done_todos_in_range(&from_str, &to_str).await {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::error!(%err, "列出已完成待辦失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出待辦失敗" })),
+            )
+                .into_response();
+        }
+    };
+
+    for row in active_todos.into_iter().chain(done_todos) {
+        let Some(due_at) = row.due_at.as_deref() else {
+            continue;
+        };
+        let (Some(due_date), due_time) = crate::schedules::parse_todo_due_at(due_at) else {
+            continue;
+        };
+        let Ok(date) = NaiveDate::parse_from_str(&due_date, "%Y-%m-%d") else {
+            continue;
+        };
+        if date < from || date > to {
+            continue;
+        }
+        items.push(json!({
+            "kind": "todo",
+            "id": row.id,
+            "title": row.content,
+            "date": due_date,
+            "time": due_time,
+            "status": row.status,
+        }));
+    }
+
+    let mut skipped_schedules = 0u32;
+    match store.list_all_schedules().await {
+        Ok(rows) => {
+            let now = chrono::Utc::now();
+            for row in rows
+                .into_iter()
+                .filter(|r| r.status == "active" && r.paused_at.is_none())
+            {
+                match crate::schedules::expand_schedule_occurrences(
+                    row.is_recurring,
+                    &row.cron,
+                    &timezone,
+                    from,
+                    to,
+                    now,
+                ) {
+                    Ok(occurrences) => {
+                        for (date, time) in occurrences {
+                            items.push(json!({
+                                "kind": "schedule",
+                                "id": row.id,
+                                "title": row.title,
+                                "date": date.format("%Y-%m-%d").to_string(),
+                                "time": time,
+                            }));
+                        }
+                    }
+                    Err(err) => {
+                        tracing::warn!(
+                            schedule_id = row.id,
+                            %err,
+                            "月曆略過無法計算的排程"
+                        );
+                        skipped_schedules += 1;
+                    }
+                }
+            }
+        }
+        Err(err) => {
+            tracing::error!(%err, "列出排程失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出排程失敗" })),
+            )
+                .into_response();
+        }
+    }
+
+    items.sort_by(|a, b| {
+        let da = a["date"].as_str().unwrap_or("");
+        let db = b["date"].as_str().unwrap_or("");
+        da.cmp(db)
+            .then_with(|| {
+                a["time"]
+                    .as_str()
+                    .unwrap_or("")
+                    .cmp(b["time"].as_str().unwrap_or(""))
+            })
+            .then_with(|| a["id"].as_i64().cmp(&b["id"].as_i64()))
+    });
+
+    Json(json!({
+        "ok": true,
+        "today": today,
+        "skipped_schedules": skipped_schedules,
+        "items": items,
+    }))
+    .into_response()
+}
+
+async fn list_followups(State(state): State<SettingsState>) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return followup_store_unavailable();
+    };
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(tz) => tz,
+        Err(resp) => return resp,
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    let tz = match chrono_tz::Tz::from_str(&timezone) {
+        Ok(tz) => tz,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("認不得的時區 {timezone:?}") })),
+            )
+                .into_response();
+        }
+    };
+    match ud.list_followups(200).await {
+        Ok(rows) => {
+            let followups: Vec<Value> = rows
+                .into_iter()
+                .filter(|r| r.status == "active")
+                .map(|r| {
+                    let local = match crate::schedules::parse_sqlite(&r.next_run) {
+                        Ok(utc) => utc.with_timezone(&tz).format("%Y-%m-%d %H:%M").to_string(),
+                        Err(_) => r.next_run.clone(),
+                    };
+                    json!({
+                        "id": r.id,
+                        "title": r.title,
+                        "next_run": local,
+                        "attempt_count": r.attempt_count,
+                    })
+                })
+                .collect();
+            Json(json!({ "ok": true, "followups": followups })).into_response()
+        }
+        Err(err) => {
+            tracing::error!(%err, "列出 followups 失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出進行中工作失敗" })),
+            )
+                .into_response()
+        }
+    }
+}
+
 /// 套用一筆範本：寫入 `kind='agent'` 排程並記錄 `template_id`。
 async fn apply_schedule_template(
     store: &Store,
@@ -1147,6 +1859,21 @@ struct SchedulesQuery {
     status: Option<String>,
 }
 
+/// `status` 篩選：`active`＝進行中且未暫停，`paused`＝進行中且已暫停，
+/// `failed`＝進行中、未暫停且上次失敗，`done`＝已結束；其他值不符合任何排程。
+fn schedule_matches_status(row: &crate::db::store::ScheduleSummary, filter: &str) -> bool {
+    let paused = row.paused_at.is_some();
+    match filter {
+        "active" => row.status == "active" && !paused,
+        "paused" => row.status == "active" && paused,
+        "failed" => {
+            row.status == "active" && !paused && row.last_result.as_deref() == Some("failed")
+        }
+        "done" => row.status == "done",
+        _ => false,
+    }
+}
+
 async fn list_schedules(
     State(state): State<SettingsState>,
     Query(query): Query<SchedulesQuery>,
@@ -1162,7 +1889,7 @@ async fn list_schedules(
         Ok(rows) => {
             let list: Vec<Value> = rows
                 .iter()
-                .filter(|r| status_filter.is_none_or(|f| r.status == f))
+                .filter(|r| status_filter.is_none_or(|f| schedule_matches_status(r, f)))
                 .map(|r| {
                     json!({
                         "id": r.id,
@@ -1179,6 +1906,10 @@ async fn list_schedules(
                         "agent_type": r.agent_type,
                         "agent_model": r.agent_model,
                         "template_id": r.template_id,
+                        "paused_at": r.paused_at,
+                        "last_run_at": r.last_run_at,
+                        "last_result": r.last_result,
+                        "last_error": r.last_error,
                     })
                 })
                 .collect();
@@ -1220,6 +1951,10 @@ async fn get_schedule(
                 "project_id": r.project_id,
                 "agent_type": r.agent_type,
                 "agent_model": r.agent_model,
+                "paused_at": r.paused_at,
+                "last_run_at": r.last_run_at,
+                "last_result": r.last_result,
+                "last_error": r.last_error,
             },
         }))
         .into_response(),
@@ -1237,6 +1972,395 @@ async fn get_schedule(
                 .into_response()
         }
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct ScheduleRuleBody {
+    cron: String,
+    is_recurring: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateScheduleBody {
+    title: String,
+    kind: String,
+    prompt: String,
+    cron: String,
+    is_recurring: bool,
+    sphere: String,
+    chat_id: String,
+    #[serde(default)]
+    message_thread_id: Option<String>,
+    #[serde(default)]
+    agent_type: Option<String>,
+    #[serde(default)]
+    agent_model: Option<String>,
+    #[serde(default)]
+    project: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct DraftScheduleBody {
+    sentence: String,
+}
+
+async fn preview_schedule(
+    State(state): State<SettingsState>,
+    body: Result<Json<ScheduleRuleBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":"請提供 cron 與 is_recurring"})),
+            )
+                .into_response();
+        }
+    };
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    match crate::schedules::next_after(body.is_recurring, &body.cron, &timezone, chrono::Utc::now()) {
+        Ok(Some(next_run)) => Json(json!({"ok":true,"next_run":next_run})).into_response(),
+        Ok(None) => (StatusCode::BAD_REQUEST, Json(json!({"ok":false,"error":format!("{:?} 已經過去了，排這個時間永遠不會觸發。", body.cron)}))).into_response(),
+        Err(error) => (StatusCode::BAD_REQUEST, Json(json!({"ok":false,"error":error.to_string()}))).into_response(),
+    }
+}
+
+async fn create_schedule_handler(
+    State(state): State<SettingsState>,
+    body: Result<Json<CreateScheduleBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":"排程資料格式錯誤"})),
+            )
+                .into_response();
+        }
+    };
+    let config = match crate::db::settings::load(&state.settings_pool).await {
+        Ok(LoadOutcome::Loaded(config)) => config,
+        Ok(LoadOutcome::Empty) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":"尚未完成設定"})),
+            )
+                .into_response();
+        }
+        Ok(LoadOutcome::Invalid(error)) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":format!("設定無效：{error}")})),
+            )
+                .into_response();
+        }
+        Err(error) => {
+            tracing::error!(%error, "讀取設定失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"ok":false,"error":"讀取設定失敗"})),
+            )
+                .into_response();
+        }
+    };
+    if !config
+        .chat
+        .allowed
+        .keys()
+        .any(|id| id.to_string() == body.chat_id)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok":false,"error":"chat_id 不在允許清單內"})),
+        )
+            .into_response();
+    }
+    let agents: Vec<String> = config
+        .enabled_agents()
+        .keys()
+        .map(|name| name.to_string())
+        .collect();
+    let data = crate::schedule_create::NewSchedule {
+        title: &body.title,
+        kind: &body.kind,
+        prompt: &body.prompt,
+        cron: &body.cron,
+        is_recurring: body.is_recurring,
+        sphere: &body.sphere,
+        chat_id: &body.chat_id,
+        message_thread_id: body.message_thread_id.as_deref(),
+        project: body.project.as_deref(),
+        agent_type: body.agent_type.as_deref(),
+        agent_model: body.agent_model.as_deref(),
+    };
+    let userdata = UserDataStore::new(store.pool().clone());
+    let validated = match crate::schedule_create::validate_new_schedule(
+        data,
+        &userdata,
+        &agents,
+        &config.scheduler.timezone,
+        chrono::Utc::now(),
+    )
+    .await
+    {
+        Ok(schedule) => schedule,
+        Err(error) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":error})),
+            )
+                .into_response();
+        }
+    };
+    let id = match crate::schedule_create::create_schedule(&userdata, &validated).await {
+        Ok(id) => id,
+        Err(error) => {
+            tracing::error!(%error, "建立排程失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"ok":false,"error":error})),
+            )
+                .into_response();
+        }
+    };
+    match store.get_schedule(id).await {
+        Ok(Some(row)) => (StatusCode::CREATED, Json(json!({"ok":true,"schedule":{
+            "id":row.id,"title":row.title,"kind":row.kind,"prompt":row.prompt,"cron":row.cron,
+            "is_recurring":row.is_recurring,"next_run":row.next_run,"status":row.status,
+            "chat_id":row.chat_id,"message_thread_id":row.message_thread_id,"sphere":row.sphere,
+            "project_id":row.project_id,"agent_type":row.agent_type,"agent_model":row.agent_model,
+            "paused_at":row.paused_at,"last_run_at":row.last_run_at,"last_result":row.last_result,"last_error":row.last_error
+        }}))).into_response(),
+        Ok(None) => (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok":false,"error":"建立後無法讀取排程"}))).into_response(),
+        Err(error) => { tracing::error!(%error, "讀取新排程失敗"); (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"ok":false,"error":"讀取新排程失敗"}))).into_response() }
+    }
+}
+
+struct DraftRequestGuard(Arc<std::sync::atomic::AtomicBool>);
+
+impl Drop for DraftRequestGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn schedule_draft_runtime(
+    state: &SettingsState,
+) -> (
+    Option<Arc<dyn crate::schedule_draft::ScheduleDrafter>>,
+    Arc<std::sync::atomic::AtomicBool>,
+    std::time::Duration,
+) {
+    let runtime = state.runtime.lock().unwrap();
+    (
+        runtime.schedule_drafter.clone(),
+        runtime.schedule_draft_running.clone(),
+        runtime.schedule_draft_timeout,
+    )
+}
+
+async fn draft_schedule(
+    State(state): State<SettingsState>,
+    body: Result<Json<DraftScheduleBody>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let Json(body) = match body {
+        Ok(body) => body,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"ok":false,"error":"請提供 sentence"})),
+            )
+                .into_response();
+        }
+    };
+    let sentence = body.sentence.trim();
+    if sentence.is_empty() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok":false,"error":"sentence 不能是空的"})),
+        )
+            .into_response();
+    }
+    let (drafter, schedule_draft_running, schedule_draft_timeout) = schedule_draft_runtime(&state);
+    let Some(drafter) = drafter else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"ok":false,"error":"大腦整理尚未就緒"})),
+        )
+            .into_response();
+    };
+    if schedule_draft_running
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({"ok":false,"error":"已有一個排程正在整理"})),
+        )
+            .into_response();
+    }
+    let _draft_guard = DraftRequestGuard(schedule_draft_running);
+    let config = match crate::db::settings::load(&state.settings_pool).await {
+        Ok(LoadOutcome::Loaded(config)) => config,
+        Ok(LoadOutcome::Empty) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"ok":false,"error":"大腦整理尚未就緒"})),
+            )
+                .into_response();
+        }
+        Ok(LoadOutcome::Invalid(error)) => {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(json!({"ok":false,"error":error})),
+            )
+                .into_response();
+        }
+        Err(error) => {
+            tracing::error!(%error, "讀取設定失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"ok":false,"error":"讀取設定失敗"})),
+            )
+                .into_response();
+        }
+    };
+    let agents: Vec<String> = config
+        .enabled_agents()
+        .keys()
+        .map(|name| name.to_string())
+        .collect();
+    let userdata = UserDataStore::new(store.pool().clone());
+    let projects = match userdata.list_projects().await {
+        Ok(rows) => rows.into_iter().map(|row| row.name).collect(),
+        Err(error) => {
+            tracing::error!(%error,"讀取專案失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"ok":false,"error":"讀取專案失敗"})),
+            )
+                .into_response();
+        }
+    };
+    let allowed_chats = config
+        .chat
+        .allowed
+        .iter()
+        .map(|(id, access)| (id.to_string(), access.label.clone().unwrap_or_default()))
+        .collect();
+    let tz: chrono_tz::Tz = config.scheduler.timezone.parse().unwrap_or(chrono_tz::UTC);
+    let context = crate::schedule_draft::DraftContext {
+        local_now: chrono::Utc::now()
+            .with_timezone(&tz)
+            .format("%Y-%m-%d %H:%M")
+            .to_string(),
+        timezone: config.scheduler.timezone.clone(),
+        allowed_chats,
+        home_chat_id: config.chat.group_id.to_string(),
+        home_thread_id: config.chat.home_thread_id.map(|id| id.to_string()),
+        agents: agents.clone(),
+        brain_agent: config.brain.agent.clone(),
+        projects,
+    };
+    let draft =
+        match tokio::time::timeout(schedule_draft_timeout, drafter.draft(sentence, &context)).await
+        {
+            Err(_) => {
+                return (
+                    StatusCode::GATEWAY_TIMEOUT,
+                    Json(json!({"ok":false,"error":"大腦整理逾時，請再試一次或換個說法"})),
+                )
+                    .into_response();
+            }
+            Ok(Err(crate::schedule_draft::DraftError::Declined(error))) => {
+                return (
+                    StatusCode::UNPROCESSABLE_ENTITY,
+                    Json(json!({"ok":false,"error":format!("大腦沒有整理出可用的排程：{error}")})),
+                )
+                    .into_response();
+            }
+            Ok(Err(crate::schedule_draft::DraftError::Failed(error))) => {
+                tracing::error!(%error,"大腦排程整理失敗");
+                return (
+                    StatusCode::BAD_GATEWAY,
+                    Json(json!({"ok":false,"error":"大腦執行失敗"})),
+                )
+                    .into_response();
+            }
+            Ok(Ok(draft)) => draft,
+        };
+    if !config
+        .chat
+        .allowed
+        .keys()
+        .any(|id| id.to_string() == draft.chat_id)
+    {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"ok":false,"error":"大腦沒有整理出可用的排程：chat_id 不在允許清單內"})),
+        )
+            .into_response();
+    }
+    let thread = if draft.chat_id == config.chat.group_id.to_string() {
+        config.chat.home_thread_id.map(|id| id.to_string())
+    } else {
+        None
+    };
+    let agent_type = if draft.kind == "agent" && draft.agent_type.is_none() {
+        Some(config.brain.agent.clone())
+    } else {
+        draft.agent_type.clone()
+    };
+    let userdata = UserDataStore::new(store.pool().clone());
+    let validated = match crate::schedule_create::validate_new_schedule(
+        crate::schedule_create::NewSchedule {
+            title: &draft.title,
+            kind: &draft.kind,
+            prompt: &draft.prompt,
+            cron: &draft.cron,
+            is_recurring: draft.is_recurring,
+            sphere: &draft.sphere,
+            chat_id: &draft.chat_id,
+            message_thread_id: thread.as_deref(),
+            project: draft.project.as_deref(),
+            agent_type: agent_type.as_deref(),
+            agent_model: None,
+        },
+        &userdata,
+        &agents,
+        &config.scheduler.timezone,
+        chrono::Utc::now(),
+    )
+    .await
+    {
+        Ok(value) => value,
+        Err(error) => {
+            return (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                Json(json!({"ok":false,"error":format!("大腦沒有整理出可用的排程：{error}")})),
+            )
+                .into_response();
+        }
+    };
+    Json(json!({"ok":true,"draft":{
+        "title":validated.title,"kind":validated.kind,"prompt":validated.prompt,"is_recurring":validated.is_recurring,
+        "cron":validated.cron,"sphere":validated.sphere,"chat_id":validated.chat_id,"message_thread_id":validated.message_thread_id,
+        "agent_type":validated.agent_type,"project":draft.project,"agent_model":null,"next_run":validated.next_run
+    }})).into_response()
 }
 
 const SCHEDULE_SPHERES: &[&str] = &["personal", "work"];
@@ -1262,6 +2386,10 @@ struct UpdateScheduleRequest {
     message_thread_id: Option<String>,
     #[serde(default)]
     agent: Option<UpdateScheduleAgentFields>,
+    #[serde(default)]
+    cron: Option<String>,
+    #[serde(default)]
+    is_recurring: Option<bool>,
 }
 
 async fn update_schedule(
@@ -1299,6 +2427,25 @@ async fn update_schedule(
         return schedule_bad_request("chat_id 不可為空");
     }
 
+    let Some(row) = (match store.get_schedule(id).await {
+        Ok(Some(row)) => Some(row),
+        Ok(None) => return schedule_not_found(),
+        Err(err) => {
+            tracing::error!(%err, "讀取排程失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "讀取排程失敗" })),
+            )
+                .into_response();
+        }
+    }) else {
+        return schedule_not_found();
+    };
+
+    if row.status != "active" {
+        return schedule_bad_request("排程已結束，無法編輯");
+    }
+
     let mut update = ScheduleUpdate {
         title: Some(title.to_string()),
         prompt: Some(prompt.to_string()),
@@ -1313,6 +2460,30 @@ async fn update_schedule(
         ),
         ..Default::default()
     };
+
+    let (rule_cron, rule_recurring) = match (&req.cron, req.is_recurring) {
+        (Some(c), Some(r)) => (Some(c), Some(r)),
+        (None, None) => (None, None),
+        _ => return schedule_bad_request("請同時提供 cron 與 is_recurring"),
+    };
+    if let (Some(cron), Some(is_recurring)) = (rule_cron, rule_recurring) {
+        let timezone = match load_scheduler_timezone(store).await {
+            Ok(value) => value,
+            Err(resp) => return resp,
+        };
+        let (valid_cron, next_run) = match crate::schedule_create::validate_schedule_rule(
+            cron,
+            is_recurring,
+            &timezone,
+            chrono::Utc::now(),
+        ) {
+            Ok(pair) => pair,
+            Err(msg) => return schedule_bad_request(&msg),
+        };
+        update.cron = Some(valid_cron);
+        update.is_recurring = Some(is_recurring);
+        update.next_run = Some(next_run);
+    }
 
     if let Some(agent) = &req.agent {
         let agent_type = agent.agent_type.trim();
@@ -1341,6 +2512,7 @@ async fn update_schedule(
                 _ => {}
             }
         }
+        update.kind = Some("agent".to_string());
         update.agent_type = Some(Some(agent_type.to_string()));
         update.agent_model = Some(
             agent
@@ -1351,28 +2523,17 @@ async fn update_schedule(
                 .map(str::to_string),
         );
         update.project_id = Some(agent.project_id);
+    } else {
+        update.kind = Some("static".to_string());
+        update.agent_type = Some(None);
+        update.agent_model = Some(None);
+        update.project_id = Some(None);
     }
 
     let ud = UserDataStore::new(store.pool().clone());
     match ud.update_schedule(id, &update).await {
         Ok(true) => Json(json!({ "ok": true })).into_response(),
-        Ok(false) => match store.get_schedule(id).await {
-            Ok(Some(row)) if row.status != "active" => schedule_bad_request("排程已結束，無法編輯"),
-            Ok(Some(_)) => schedule_bad_request("沒有帶任何要改的欄位"),
-            Ok(None) => (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "ok": false, "error": "排程不存在" })),
-            )
-                .into_response(),
-            Err(err) => {
-                tracing::error!(%err, "讀取排程失敗");
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({ "ok": false, "error": "讀取排程失敗" })),
-                )
-                    .into_response()
-            }
-        },
+        Ok(false) => schedule_bad_request("沒有帶任何要改的欄位"),
         Err(err) => {
             tracing::error!(%err, "更新排程失敗");
             (
@@ -1381,6 +2542,87 @@ async fn update_schedule(
             )
                 .into_response()
         }
+    }
+}
+
+fn schedule_not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        Json(json!({ "ok": false, "error": "排程不存在" })),
+    )
+        .into_response()
+}
+
+fn schedule_server_error(action: &str, err: sqlx::Error) -> Response {
+    tracing::error!(%err, "{action}排程失敗");
+    (
+        StatusCode::INTERNAL_SERVER_ERROR,
+        Json(json!({ "ok": false, "error": format!("{action}排程失敗") })),
+    )
+        .into_response()
+}
+
+async fn pause_schedule(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    use crate::db::userdata::SchedulePause;
+
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.pause_schedule(id, chrono::Utc::now()).await {
+        Ok(SchedulePause::Paused | SchedulePause::AlreadyPaused) => {
+            Json(json!({ "ok": true })).into_response()
+        }
+        Ok(SchedulePause::Done) => schedule_bad_request("排程已結束，無法暫停"),
+        Ok(SchedulePause::NotFound) => schedule_not_found(),
+        Err(err) => schedule_server_error("暫停", err),
+    }
+}
+
+async fn resume_schedule(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    use crate::db::userdata::{SCHEDULE_EXPIRED_MESSAGE, ScheduleResume};
+
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(timezone) => timezone,
+        Err(response) => return response,
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.resume_schedule(id, &timezone, chrono::Utc::now()).await {
+        Ok(ScheduleResume::Resumed(next_run)) => {
+            Json(json!({ "ok": true, "next_run": next_run })).into_response()
+        }
+        Ok(ScheduleResume::NotPaused(next_run)) => {
+            Json(json!({ "ok": true, "next_run": next_run })).into_response()
+        }
+        Ok(ScheduleResume::Expired) => schedule_bad_request(SCHEDULE_EXPIRED_MESSAGE),
+        Ok(ScheduleResume::Bad(message)) => schedule_bad_request(&message),
+        Ok(ScheduleResume::Done) => schedule_bad_request("排程已結束，無法恢復"),
+        Ok(ScheduleResume::NotFound) => schedule_not_found(),
+        Err(err) => schedule_server_error("恢復", err),
+    }
+}
+
+async fn delete_schedule(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(store) = state.store.as_ref() else {
+        return schedule_store_unavailable();
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.delete_schedule(id).await {
+        Ok(true) => Json(json!({ "ok": true })).into_response(),
+        Ok(false) => schedule_not_found(),
+        Err(err) => schedule_server_error("刪除", err),
     }
 }
 
@@ -1583,6 +2825,832 @@ async fn toggle_model(
                 .into_response()
         }
     }
+}
+
+async fn get_inbox(State(state): State<SettingsState>) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "enabled": false })),
+        )
+            .into_response();
+    };
+
+    let is_running = state
+        .runtime
+        .lock()
+        .map(|r| r.mode == crate::settings::RuntimeMode::Running)
+        .unwrap_or(false);
+
+    if !is_running {
+        return (
+            StatusCode::OK,
+            Json(json!({ "ok": true, "enabled": false })),
+        )
+            .into_response();
+    }
+
+    let last_digest_path = actions.inbox_root().join("last_digest_end.utc");
+    let last_digest_at = std::fs::read_to_string(&last_digest_path)
+        .ok()
+        .and_then(|text| crate::schedules::parse_sqlite(text.trim()).ok())
+        .map(|dt| dt.format(crate::schedules::SQLITE_FORMAT).to_string());
+
+    let (tz, digest_times) = match crate::db::settings::load(&state.settings_pool).await {
+        Ok(LoadOutcome::Loaded(c)) => (c.scheduler.timezone, c.inbox.digest_times),
+        _ => ("UTC".to_string(), Vec::new()),
+    };
+    let now = chrono::Utc::now();
+    let next_digest_at = crate::inbox::schedule::next_digest_time(now, &tz, &digest_times)
+        .map(|dt| dt.format(crate::schedules::SQLITE_FORMAT).to_string());
+
+    let pending_candidates = crate::inbox::candidate_store::list_pending_candidates(actions.pool())
+        .await
+        .unwrap_or_default();
+
+    let candidates: Vec<Value> = pending_candidates
+        .into_iter()
+        .map(|c| {
+            let expired = crate::schedules::parse_sqlite(&c.created_at)
+                .map(|dt| (now - dt) > chrono::Duration::days(7))
+                .unwrap_or(false);
+            json!({
+                "id": c.id,
+                "chat_id": c.chat_id,
+                "thread_id": if c.thread_key.is_empty() { Value::Null } else { Value::String(c.thread_key) },
+                "message_id": c.message_id,
+                "label": c.label,
+                "chat_title": c.chat_title,
+                "thread_title": c.thread_title,
+                "message_date": c.message_date,
+                "text": c.text,
+                "created_at": c.created_at,
+                "expired": expired,
+            })
+        })
+        .collect();
+
+    let active_advice = crate::inbox::advice_store::list_active_advice(actions.pool())
+        .await
+        .unwrap_or_default();
+
+    let advice: Vec<Value> = active_advice
+        .into_iter()
+        .map(|b| {
+            let expired = b
+                .sent_at
+                .as_deref()
+                .and_then(|s| crate::schedules::parse_sqlite(s).ok())
+                .map(|dt| (now - dt) > chrono::Duration::days(7))
+                .unwrap_or(false);
+            let analysis: Option<crate::inbox::advice::AdviceAnalysisResult> = b
+                .result_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok());
+            let (summary, facts, questions, next_step, reply_draft) = match analysis {
+                Some(res) => (
+                    res.summary,
+                    res.facts,
+                    res.questions,
+                    res.next_step,
+                    res.reply_draft,
+                ),
+                None => (String::new(), Vec::new(), Vec::new(), String::new(), None),
+            };
+            json!({
+                "id": b.id,
+                "chat_title": b.source_chat_title.unwrap_or_else(|| format!("Chat {}", b.source_chat_id)),
+                "thread_title": b.source_thread_title,
+                "summary": summary,
+                "facts": facts,
+                "next_step": next_step,
+                "questions": questions,
+                "reply_draft": reply_draft,
+                "sent_at": b.sent_at,
+                "expired": expired,
+            })
+        })
+        .collect();
+
+    let pending_count = candidates
+        .iter()
+        .filter(|c| !c["expired"].as_bool().unwrap_or(false))
+        .count()
+        + advice
+            .iter()
+            .filter(|a| !a["expired"].as_bool().unwrap_or(false))
+            .count();
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "last_digest_at": last_digest_at,
+            "next_digest_at": next_digest_at,
+            "pending_count": pending_count,
+            "candidates": candidates,
+            "advice": advice,
+        })),
+    )
+        .into_response()
+}
+
+async fn accept_inbox_candidate(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let (is_running, timeout_dur) = match state.runtime.lock() {
+        Ok(r) => (
+            r.mode == crate::settings::RuntimeMode::Running,
+            r.inbox_accept_timeout,
+        ),
+        Err(_) => (false, std::time::Duration::from_secs(120)),
+    };
+
+    if !is_running {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    }
+
+    let cand = match actions.get_candidate(id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到候選" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if cand.status != crate::inbox::candidate_store::CandidateStatus::Pending {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "這則已處理過" })),
+        )
+            .into_response();
+    }
+
+    let actions = actions.clone();
+    let chat_id = cand.chat_id;
+    let thread_key = cand.thread_key.clone();
+    let message_id = cand.message_id;
+
+    let task = tokio::spawn(async move {
+        let thread_id = if thread_key.is_empty() {
+            None
+        } else {
+            Some(thread_key.as_str())
+        };
+        actions.add(chat_id, thread_id, message_id).await
+    });
+
+    match tokio::time::timeout(timeout_dur, task).await {
+        Ok(Ok(result)) => match result {
+            crate::chat::telegram::InboxActionResult::Added { r#ref } => {
+                (StatusCode::OK, Json(json!({ "ok": true, "ref": r#ref }))).into_response()
+            }
+            crate::chat::telegram::InboxActionResult::Processing => (
+                StatusCode::CONFLICT,
+                Json(json!({ "ok": false, "error": "處理中" })),
+            )
+                .into_response(),
+            crate::chat::telegram::InboxActionResult::AlreadyProcessed => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "這則已處理過" })),
+            )
+                .into_response(),
+            crate::chat::telegram::InboxActionResult::NotFound => (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到候選" })),
+            )
+                .into_response(),
+            crate::chat::telegram::InboxActionResult::Failed { reason } => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "error": reason })),
+            )
+                .into_response(),
+            crate::chat::telegram::InboxActionResult::Dismissed => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "狀態不符" })),
+            )
+                .into_response(),
+        },
+        Ok(Err(join_err)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": join_err.to_string() })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            Json(json!({ "ok": false, "error": "逾時" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn dismiss_inbox_candidate(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let is_running = state
+        .runtime
+        .lock()
+        .map(|r| r.mode == crate::settings::RuntimeMode::Running)
+        .unwrap_or(false);
+
+    if !is_running {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    }
+
+    let cand = match actions.get_candidate(id).await {
+        Ok(Some(c)) => c,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到候選" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if cand.status != crate::inbox::candidate_store::CandidateStatus::Pending {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "這則已處理過" })),
+        )
+            .into_response();
+    }
+
+    let thread_id = if cand.thread_key.is_empty() {
+        None
+    } else {
+        Some(cand.thread_key.as_str())
+    };
+
+    match actions
+        .dismiss(cand.chat_id, thread_id, cand.message_id)
+        .await
+    {
+        crate::chat::telegram::InboxActionResult::Dismissed => {
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        crate::chat::telegram::InboxActionResult::AlreadyProcessed => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "這則已處理過" })),
+        )
+            .into_response(),
+        crate::chat::telegram::InboxActionResult::Processing => (
+            StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "error": "處理中" })),
+        )
+            .into_response(),
+        crate::chat::telegram::InboxActionResult::NotFound => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到候選" })),
+        )
+            .into_response(),
+        crate::chat::telegram::InboxActionResult::Failed { reason } => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": reason })),
+        )
+            .into_response(),
+        crate::chat::telegram::InboxActionResult::Added { .. } => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "狀態不符" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn restore_inbox_candidate(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let is_running = state
+        .runtime
+        .lock()
+        .map(|r| r.mode == crate::settings::RuntimeMode::Running)
+        .unwrap_or(false);
+
+    if !is_running {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    }
+
+    match actions.restore_candidate(id).await {
+        crate::inbox::actions::RestoreOutcome::Ok => {
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        crate::inbox::actions::RestoreOutcome::NotFound => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到候選" })),
+        )
+            .into_response(),
+        crate::inbox::actions::RestoreOutcome::NotDismissed => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "只有已略過的候選可以復原" })),
+        )
+            .into_response(),
+    }
+}
+
+async fn dismiss_inbox_advice(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let is_running = state
+        .runtime
+        .lock()
+        .map(|r| r.mode == crate::settings::RuntimeMode::Running)
+        .unwrap_or(false);
+
+    if !is_running {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    }
+
+    match crate::inbox::advice_store::dismiss_advice(actions.pool(), id).await {
+        Ok(crate::inbox::advice_store::AdviceActionResult::Ok) => {
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        Ok(crate::inbox::advice_store::AdviceActionResult::NotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到建議" })),
+        )
+            .into_response(),
+        Ok(crate::inbox::advice_store::AdviceActionResult::InvalidState) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "狀態不符" })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn restore_inbox_advice(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let is_running = state
+        .runtime
+        .lock()
+        .map(|r| r.mode == crate::settings::RuntimeMode::Running)
+        .unwrap_or(false);
+
+    if !is_running {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    }
+
+    match crate::inbox::advice_store::restore_advice(actions.pool(), id).await {
+        Ok(crate::inbox::advice_store::AdviceActionResult::Ok) => {
+            (StatusCode::OK, Json(json!({ "ok": true }))).into_response()
+        }
+        Ok(crate::inbox::advice_store::AdviceActionResult::NotFound) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到建議" })),
+        )
+            .into_response(),
+        Ok(crate::inbox::advice_store::AdviceActionResult::InvalidState) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "狀態不符" })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn get_inbox_advice_thread(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let batch = match crate::inbox::advice_store::get_batch(&state.settings_pool, id).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到建議" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let msgs = crate::inbox::advice_thread::list_discussion_messages(&state.settings_pool, id)
+        .await
+        .unwrap_or_default();
+    let messages: Vec<Value> = msgs
+        .into_iter()
+        .map(|m| {
+            json!({
+                "id": m.id,
+                "role": m.role,
+                "text": m.text,
+                "via": m.via,
+                "created_at": m.created_at,
+            })
+        })
+        .collect();
+
+    let proposal = batch
+        .proposal_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok());
+
+    let answers = batch
+        .answers_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .unwrap_or_else(|| json!({}));
+
+    let reply_draft = batch
+        .result_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str::<Value>(s).ok())
+        .and_then(|v| {
+            v.get("reply_draft")
+                .and_then(|d| d.as_str())
+                .map(str::to_string)
+        });
+
+    let busy = if let Some(handle) = &state.advice_discussion_handle {
+        handle
+            .is_busy(batch.home_chat_id, batch.home_thread_id)
+            .await
+    } else {
+        false
+    };
+
+    (
+        StatusCode::OK,
+        Json(json!({
+            "ok": true,
+            "messages": messages,
+            "proposal": proposal,
+            "answers": answers,
+            "reply_draft": reply_draft,
+            "busy": busy,
+        })),
+    )
+        .into_response()
+}
+
+async fn adopt_inbox_advice_proposal(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let batch = match crate::inbox::advice_store::get_batch(&state.settings_pool, id).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到建議" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "建議狀態非 sent" })),
+        )
+            .into_response();
+    }
+
+    let Some(prop_json) = &batch.proposal_json else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "無待處理的草稿提議" })),
+        )
+            .into_response();
+    };
+
+    let Ok(val) = serde_json::from_str::<Value>(prop_json) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "提議格式無效" })),
+        )
+            .into_response();
+    };
+
+    let Some(new_draft) = val.get("reply_draft").and_then(|v| v.as_str()) else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "提議無 reply_draft" })),
+        )
+            .into_response();
+    };
+
+    let mut res_val: Value = batch
+        .result_json
+        .as_deref()
+        .and_then(|s| serde_json::from_str(s).ok())
+        .unwrap_or_else(|| json!({}));
+    res_val["reply_draft"] = json!(new_draft);
+    let updated_result_json = serde_json::to_string(&res_val).unwrap_or_default();
+
+    match sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET result_json = ?, proposal_json = NULL, updated_at = datetime('now') \
+         WHERE id = ?",
+    )
+    .bind(updated_result_json)
+    .bind(id)
+    .execute(&state.settings_pool)
+    .await
+    {
+        Ok(_) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+async fn discard_inbox_advice_proposal(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let batch = match crate::inbox::advice_store::get_batch(&state.settings_pool, id).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到建議" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if batch.proposal_json.is_none() {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "無待處理的草稿提議" })),
+        )
+            .into_response();
+    }
+
+    match sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET proposal_json = NULL, updated_at = datetime('now') \
+         WHERE id = ?",
+    )
+    .bind(id)
+    .execute(&state.settings_pool)
+    .await
+    {
+        Ok(_) => (StatusCode::OK, Json(json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct SendDiscussionMessageRequest {
+    text: String,
+}
+
+async fn send_inbox_advice_message(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+    body: Result<Json<SendDiscussionMessageRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Json(req) = match body {
+        Ok(b) => b,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "無效的請求內容" })),
+            )
+                .into_response();
+        }
+    };
+
+    let trimmed = req.text.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 4000 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "訊息文字須介於 1 到 4000 字元" })),
+        )
+            .into_response();
+    }
+
+    let Some(handle) = state.advice_discussion_handle.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "建議討論服務未在執行中" })),
+        )
+            .into_response();
+    };
+
+    let batch = match crate::inbox::advice_store::get_batch(&state.settings_pool, id).await {
+        Ok(Some(b)) => b,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到建議" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "建議狀態非 sent" })),
+        )
+            .into_response();
+    }
+
+    let reply_target = match sqlx::query_scalar::<_, i64>(
+        "SELECT telegram_message_id FROM inbox_advice_messages \
+         WHERE advice_id = ? AND telegram_message_id IS NOT NULL \
+         ORDER BY id DESC LIMIT 1",
+    )
+    .bind(id)
+    .fetch_optional(&state.settings_pool)
+    .await
+    {
+        Ok(Some(tg_id)) => tg_id,
+        _ => match batch.sent_message_id {
+            Some(tg_id) => tg_id,
+            None => {
+                return (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "ok": false, "error": "建議尚未在 Telegram 送出" })),
+                )
+                    .into_response();
+            }
+        },
+    };
+
+    let display_text = format!("（控制台）{}", trimmed);
+    let sent_msg_id = match handle
+        .send_bot_message(
+            batch.home_chat_id,
+            batch.home_thread_id,
+            reply_target,
+            &display_text,
+        )
+        .await
+    {
+        Ok(msg_id) => msg_id,
+        Err(err) => {
+            tracing::error!("bot 送出控制台討論訊息失敗: {err}");
+            return (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "error": "Telegram 訊息送出失敗" })),
+            )
+                .into_response();
+        }
+    };
+
+    if let Err(err) = crate::inbox::advice_thread::record_discussion_message(
+        &state.settings_pool,
+        id,
+        "user",
+        trimmed,
+        "console",
+        batch.home_chat_id,
+        batch.home_thread_id,
+        Some(sent_msg_id),
+    )
+    .await
+    {
+        tracing::error!("記錄控制台討論訊息失敗: {err}");
+    }
+
+    let incoming = crate::chat::IncomingMessage {
+        conversation_id: batch.home_chat_id.to_string(),
+        message_id: sent_msg_id.to_string(),
+        sender_id: "admin".to_string(),
+        text: trimmed.to_string(),
+        thread_id: batch.home_thread_id.map(|t| t.to_string()),
+        reply_to_message_id: Some(sent_msg_id.to_string()),
+        mentioned: false,
+        is_group: batch.home_chat_id < 0,
+        attachment: None,
+    };
+    if let Err(err) = handle.queue_incoming(incoming) {
+        tracing::error!("排入大腦討論佇列失敗: {err}");
+    }
+
+    (
+        StatusCode::ACCEPTED,
+        Json(json!({ "ok": true, "message_id": sent_msg_id })),
+    )
+        .into_response()
 }
 
 /// 未接線的 apply：設定頁路由可先掛上，runtime 重建接線前套用一律回錯。

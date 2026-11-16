@@ -96,6 +96,48 @@ pub fn force_digest_window(
     })
 }
 
+/// 計算下一次 digest 時刻（UTC）；未設定時回傳 None。
+pub fn next_digest_time(
+    now: DateTime<Utc>,
+    timezone: &str,
+    digest_times: &[String],
+) -> Option<DateTime<Utc>> {
+    let tz = Tz::from_str(timezone).ok()?;
+    let mut times: Vec<NaiveTime> = digest_times
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .filter_map(|s| NaiveTime::parse_from_str(s, "%H:%M").ok())
+        .collect();
+    times.sort();
+    times.dedup();
+    if times.is_empty() {
+        return None;
+    }
+    let local_now = now.with_timezone(&tz);
+    let today = local_now.date_naive();
+    for t in &times {
+        let naive = today.and_time(*t);
+        if let Some(dt) = tz.from_local_datetime(&naive).single() {
+            let utc = dt.with_timezone(&Utc);
+            if utc > now {
+                return Some(utc);
+            }
+        }
+    }
+    let tomorrow = today + Duration::days(1);
+    for t in &times {
+        let naive = tomorrow.and_time(*t);
+        if let Some(dt) = tz.from_local_datetime(&naive).single() {
+            let utc = dt.with_timezone(&Utc);
+            if utc > now {
+                return Some(utc);
+            }
+        }
+    }
+    None
+}
+
 fn earliest_slot_on_day(
     day: chrono::NaiveDate,
     tz: &Tz,
@@ -312,5 +354,19 @@ mod tests {
         assert_eq!(window.period_id, "20260905-1230-2000");
         assert_eq!(window.period_start, taipei("2026-09-05", "12:30"));
         assert_eq!(window.period_end, now);
+    }
+
+    #[test]
+    fn next_digest_time_calc() {
+        let now = taipei("2026-09-05", "10:00");
+        let times = vec!["12:30".to_string(), "20:00".to_string()];
+        let next = next_digest_time(now, "Asia/Taipei", &times).unwrap();
+        assert_eq!(next, taipei("2026-09-05", "12:30"));
+
+        let now_after = taipei("2026-09-05", "21:00");
+        let next_tomorrow = next_digest_time(now_after, "Asia/Taipei", &times).unwrap();
+        assert_eq!(next_tomorrow, taipei("2026-09-06", "12:30"));
+
+        assert_eq!(next_digest_time(now, "Asia/Taipei", &[]), None);
     }
 }

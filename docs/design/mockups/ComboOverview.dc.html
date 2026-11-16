@@ -1,0 +1,216 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>總覽</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&amp;family=Inter:wght@400;500;600&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2449D8}a:hover{color:#1A36A6}
+button{font:inherit}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #2449D8;outline-offset:2px}
+.day:hover{border-color:#A1A1AA}
+.todo:hover{border-color:#A1A1AA}
+@media (prefers-reduced-motion: no-preference){.day,.todo{transition:border-color .15s, background .15s}}
+</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; box-sizing: border-box; background: #F7F7F5; color: #18181B; font-family: 'Inter', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif; display: flex; flex-direction: column; font-size: 14px; position: relative">
+
+<header style="min-height: 56px; display: flex; align-items: center; gap: 12px 24px; padding: 8px 28px; border-bottom: 1px solid #E4E4E7; background: #FFFFFF; flex-wrap: wrap">
+<b style="font-size: 15px; letter-spacing: -0.01em">telebrain</b>
+<nav aria-label="主要" style="display: flex; gap: 2px; flex-wrap: wrap">
+<a href="ComboOverview.dc.html" aria-current="page" style="padding: 7px 12px; border-radius: 6px; background: #18181B; color: #FFFFFF; text-decoration: none">總覽</a>
+<a href="ComboCalendar.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">行事曆</a>
+<a href="ComboInbox.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">收件匣 <b style="color: #2449D8">4</b></a>
+<a href="ComboSchedules.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">排程</a>
+<a href="ComboData.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">情境</a>
+<a href="ComboSettings.dc.html" style="padding: 7px 12px; color: #3F3F46; text-decoration: none">設定</a>
+</nav>
+<div style="margin-left: auto; display: flex; gap: 10px; align-items: center; font-size: 13px; flex-wrap: wrap">
+<span style="display: flex; gap: 6px; align-items: center"><span style="width: 7px; height: 7px; border-radius: 50%; background: #15803D"></span>運行中</span>
+<a href="ComboSettings.dc.html" style="text-decoration: none; color: #713F12; background: #FEF3C7; padding: 5px 10px; border-radius: 6px">已儲存待套用</a>
+<a href="ComboSettings.dc.html" style="text-decoration: none; color: #18181B; padding: 5px 10px; border: 1px solid #E4E4E7; border-radius: 6px">大腦 claude-code · sonnet-4.5</a>
+</div>
+</header>
+
+<section aria-label="本週" style="padding: 20px 28px 0; display: flex; flex-direction: column; gap: 10px">
+<div style="display: flex; justify-content: space-between; align-items: baseline; gap: 12px">
+<h1 style="margin: 0; font-size: 22px; font-weight: 600">{{heading}}</h1>
+<div style="display: flex; gap: 8px; align-items: center">
+<sc-if value="{{notToday}}" hint-placeholder-val="{{ false }}"><button onClick="{{goToday}}" style="font-size: 13px; padding: 6px 12px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">回到今天</button></sc-if>
+<a href="#" style="font-size: 13px">完整月曆 →</a>
+</div>
+</div>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr)); gap: 8px">
+<sc-for list="{{days}}" as="d" hint-placeholder-count="7">
+<button class="day" onClick="{{d.pick}}" aria-pressed="{{d.sel}}" style="text-align: left; padding: 10px 12px; border-radius: 8px; background: {{d.bg}}; color: {{d.fg}}; border: 1px solid {{d.bd}}; display: flex; flex-direction: column; gap: 4px; min-height: 64px; cursor: pointer">
+<span style="font-size: 12px; display: flex; justify-content: space-between; width: 100%"><span>週{{d.w}} {{d.n}}{{d.todayMark}}</span><span>{{d.count}}</span></span>
+<span style="font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%">{{d.preview}}</span>
+</button>
+</sc-for>
+</div>
+</section>
+
+<main style="flex: 1; padding: 20px 28px 28px; display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+<div style="flex: 999 1 640px; min-width: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); gap: 20px">
+
+<sc-if value="{{showOverdue}}" hint-placeholder-val="{{ true }}">
+<section aria-label="逾期" style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; display: flex; justify-content: space-between; font-size: 13px; font-weight: 600; color: #B42318">逾期<span>{{overdueCount}}</span></h2>
+<sc-for list="{{overdue}}" as="t" hint-placeholder-count="1">
+<div class="todo" style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 8px; padding: 10px 12px; display: flex; gap: 10px; align-items: center">
+<input type="checkbox" id="{{t.id}}" checked="{{t.done}}" onChange="{{t.toggle}}" style="width: 16px; height: 16px; margin: 0">
+<label for="{{t.id}}" style="flex: 1; text-decoration: {{t.deco}}; color: {{t.color}}">{{t.title}}</label>
+<span style="font-size: 12px; color: #B42318">{{t.date}}</span>
+</div>
+</sc-for>
+</section>
+</sc-if>
+
+<section aria-label="{{dayLabel}}" style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; display: flex; justify-content: space-between; font-size: 13px; font-weight: 600">{{dayLabel}}<span>{{dayCount}}</span></h2>
+<sc-for list="{{schedules}}" as="s" hint-placeholder-count="2">
+<a href="#" style="display: flex; gap: 10px; padding: 8px 12px; border-left: 3px solid {{s.bar}}; color: {{s.color}}; text-decoration: none; font-size: 13px"><span style="font-variant-numeric: tabular-nums; width: 40px">{{s.time}}</span><span style="flex: 1">{{s.title}}</span><span style="font-size: 12px">{{s.note}}</span></a>
+</sc-for>
+<sc-for list="{{dayTodos}}" as="t" hint-placeholder-count="3">
+<div class="todo" style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 8px; padding: 10px 12px; display: flex; gap: 10px; align-items: center">
+<input type="checkbox" id="{{t.id}}" checked="{{t.done}}" onChange="{{t.toggle}}" style="width: 16px; height: 16px; margin: 0">
+<label for="{{t.id}}" style="flex: 1; text-decoration: {{t.deco}}; color: {{t.color}}">{{t.title}}</label>
+</div>
+</sc-for>
+<sc-if value="{{dayEmpty}}" hint-placeholder-val="{{ false }}"><p style="margin: 0; padding: 14px 12px; color: #52525B; font-size: 13px; border: 1px dashed #D4D4D8; border-radius: 8px">這天沒有待辦，也沒有排程。</p></sc-if>
+<label for="addTodo" style="position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0)">新增待辦到{{dayLabel}}</label>
+<input id="addTodo" value="{{draft}}" onChange="{{onDraft}}" onKeyDown="{{onAddKey}}" placeholder="＋ 新增到{{dayLabel}}，按 Enter" style="font: inherit; font-size: 14px; padding: 10px 12px; border: 1px dashed #D4D4D8; border-radius: 8px; background: transparent; color: #18181B">
+</section>
+
+<section aria-label="未排日期" style="display: flex; flex-direction: column; gap: 8px">
+<h2 style="margin: 0; font-size: 13px; font-weight: 600; color: #52525B"><button onClick="{{toggleUndated}}" aria-expanded="{{undatedOpenStr}}" style="width: 100%; display: flex; justify-content: space-between; border: none; background: none; padding: 0; color: inherit; font-weight: 600; cursor: pointer">未排日期 {{undatedArrow}}<span>{{undatedCount}}</span></button></h2>
+<sc-if value="{{undatedOpen}}" hint-placeholder-val="{{ false }}">
+<sc-for list="{{undated}}" as="t" hint-placeholder-count="4">
+<div class="todo" style="border: 1px solid #E4E4E7; border-radius: 8px; padding: 10px 12px; display: flex; gap: 10px; align-items: center">
+<input type="checkbox" id="{{t.id}}" checked="{{t.done}}" onChange="{{t.toggle}}" style="width: 16px; height: 16px; margin: 0">
+<label for="{{t.id}}" style="flex: 1; text-decoration: {{t.deco}}; color: {{t.color}}">{{t.title}}</label>
+</div>
+</sc-for>
+</sc-if>
+<sc-if value="{{undatedClosed}}" hint-placeholder-val="{{ true }}"><p style="margin: 0; font-size: 13px; color: #52525B; line-height: 1.6">{{undatedPeek}}</p></sc-if>
+</section>
+</div>
+
+<aside style="flex: 1 1 280px; max-width: 340px; display: flex; flex-direction: column; gap: 20px; border-left: 1px solid #E4E4E7; padding-left: 24px">
+<a href="#" style="display: flex; justify-content: space-between; align-items: center; padding: 14px; border-radius: 8px; background: #EEF2FF; color: #18181B; text-decoration: none"><span style="display: flex; flex-direction: column; gap: 2px"><span style="font-weight: 500">收件匣</span><span style="font-size: 12px; color: #3F3F46">3 個待確認 · 1 則建議</span></span><b style="color: #2449D8; font-size: 18px">4 →</b></a>
+<section aria-label="agent 進行中" style="display: flex; flex-direction: column; gap: 12px">
+<h2 style="margin: 0; font-size: 13px; font-weight: 600; display: flex; justify-content: space-between">agent 進行中<span style="font-weight: 400; color: #52525B">唯讀</span></h2>
+<div style="display: flex; flex-direction: column; gap: 2px"><span>比對三家 VPS 報價</span><span style="font-size: 12px; color: #52525B">下次檢查 11:10 · 第 1 次嘗試</span></div>
+<div style="display: flex; flex-direction: column; gap: 2px"><span>重構收件匣去重邏輯，並補上重複訊息的測試案例</span><span style="font-size: 12px; color: #52525B">下次檢查 15:40 · 第 2 次嘗試</span></div>
+</section>
+</aside>
+</main>
+
+<footer aria-label="運行資訊" style="position: absolute; right: 16px; bottom: 12px; font-size: 12px; color: #52525B; background: rgba(247,247,245,0.92); padding: 4px 10px; border: 1px solid #E4E4E7; border-radius: 999px; display: flex; gap: 8px"><span>v0.9.3</span><span aria-hidden="true">·</span><span>已運行 3 天 4 小時</span></footer>
+
+<div style="position: absolute; right: 16px; bottom: 48px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; z-index: 5">
+<sc-if value="{{quickOpen}}" hint-placeholder-val="{{ false }}">
+<div role="dialog" aria-label="新增待辦" style="width: 340px; max-width: calc(100vw - 32px); box-sizing: border-box; background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 12px; box-shadow: 0 12px 32px rgba(0,0,0,0.14); padding: 14px; display: flex; flex-direction: column; gap: 10px">
+<label for="qa" style="font-size: 13px; font-weight: 600">新增待辦</label>
+<input id="qa" value="{{qTitle}}" onChange="{{onQTitle}}" onKeyDown="{{onQKey}}" placeholder="例如：週六前還投影機" style="font: inherit; font-size: 14px; padding: 9px 10px; border: 1px solid #18181B; border-radius: 8px">
+<div role="radiogroup" aria-label="日期" style="display: flex; gap: 6px; flex-wrap: wrap">
+<sc-for list="{{qDates}}" as="q" hint-placeholder-count="3"><button role="radio" aria-checked="{{q.sel}}" onClick="{{q.pick}}" style="font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px solid {{q.bd}}; background: {{q.bg}}; color: {{q.fg}}; cursor: pointer">{{q.label}}</button></sc-for>
+</div>
+<div style="display: flex; justify-content: space-between; align-items: center; gap: 8px"><span style="font-size: 12px; color: #52525B">Enter 新增 · Esc 關閉</span><div style="display: flex; gap: 6px"><button onClick="{{closeQuick}}" style="font-size: 13px; padding: 6px 12px; border: 1px solid #D4D4D8; background: #FFFFFF; border-radius: 6px; cursor: pointer">取消</button><button onClick="{{addQuick}}" disabled="{{qDisabled}}" style="font-size: 13px; padding: 6px 12px; border: none; background: {{qBg}}; color: {{qFg}}; border-radius: 6px; cursor: pointer">新增</button></div></div>
+</div>
+</sc-if>
+<button onClick="{{toggleQuick}}" aria-expanded="{{quickOpenStr}}" style="height: 44px; padding: 0 18px; border: none; border-radius: 999px; background: #18181B; color: #FFFFFF; font-size: 14px; box-shadow: 0 6px 18px rgba(0,0,0,0.18); cursor: pointer; display: flex; gap: 8px; align-items: center"><span aria-hidden="true" style="font-size: 18px; line-height: 1">＋</span>新增待辦</button>
+</div>
+
+<sc-if value="{{toast}}" hint-placeholder-val="{{ false }}">
+<div role="status" style="position: absolute; left: 50%; bottom: 24px; transform: translateX(-50%); background: #18181B; color: #FFFFFF; padding: 10px 10px 10px 16px; border-radius: 8px; display: flex; gap: 16px; align-items: center; font-size: 13px; box-shadow: 0 8px 24px rgba(0,0,0,0.18)">{{toastText}}<button onClick="{{undo}}" style="border: none; background: #3F3F46; color: #FFFFFF; padding: 5px 12px; border-radius: 5px; cursor: pointer">復原</button></div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+this.state = {
+sel: 6, draft: '', undatedOpen: false, toast: null, nextId: 100, quickOpen: false, qTitle: '', qDay: undefined,
+todos: [
+{ id: 't1', title: '回覆房東續約信', day: 4, done: false },
+{ id: 't2', title: '整理架構評審筆記，寄給前端組長', day: 6, done: false },
+{ id: 't3', title: '繳電費', day: 6, done: false },
+{ id: 't4', title: '確認週末印表機耗材', day: 6, done: false },
+{ id: 't5', title: '買貓砂', day: 7, done: false },
+{ id: 't6', title: '架構評審', day: 5, done: true },
+{ id: 'u1', title: '研究 NAS 備份方案', day: null, done: false },
+{ id: 'u2', title: '換掉舊鍵盤', day: null, done: false },
+{ id: 'u3', title: '整理照片備份', day: null, done: false },
+{ id: 'u4', title: '更新路由器韌體', day: null, done: false },
+{ id: 'u5', title: '預約年度健檢', day: null, done: false },
+{ id: 'u6', title: '清理桌面應用的舊安裝檔', day: null, done: false }
+]
+};
+}
+_quickAdd() {
+const s = this.state; const title = s.qTitle.trim(); if (!title) return;
+const d = s.qDay === undefined ? s.sel : s.qDay; const day = d === 'none' ? null : d; const id = 'q' + s.nextId;
+const where = day === null ? '沒有日期' : (day === 6 ? '今天' : (day === 7 ? '明天' : '11/' + day));
+this.setState({ qTitle: '', quickOpen: false, nextId: s.nextId + 1, undatedOpen: day === null ? true : s.undatedOpen, todos: s.todos.concat([{ id, title, day, done: false }]), toast: { id, add: true, text: '已新增「' + title + '」到' + where } });
+clearTimeout(this._tt); this._tt = setTimeout(() => this.setState({ toast: null }), 6000);
+}
+renderVals() {
+const s = this.state;
+const TODAY = 6;
+const W = { 2: '一', 3: '二', 4: '三', 5: '四', 6: '五', 7: '六', 8: '日' };
+const SCH = { 2: [['07:00','早報摘要']], 3: [['07:00','早報摘要']], 4: [['07:00','早報摘要']], 5: [['07:00','早報摘要']], 6: [['07:00','早報摘要','已執行'],['21:00','收件匣摘要','']], 7: [], 8: [] };
+const mk = (t) => ({ ...t, deco: t.done ? 'line-through' : 'none', color: t.done ? '#71717A' : '#18181B', date: '11/0' + t.day,
+  toggle: () => {
+    const todos = this.state.todos.map((x) => x.id === t.id ? { ...x, done: !x.done } : x);
+    this.setState({ todos, toast: t.done ? null : { id: t.id, text: '已完成「' + t.title + '」' } });
+    clearTimeout(this._tt); this._tt = setTimeout(() => this.setState({ toast: null }), 6000);
+  } });
+const open = s.todos.filter((t) => !t.done || t.id === (s.toast && s.toast.id));
+const days = [2,3,4,5,6,7,8].map((n) => {
+  const items = s.todos.filter((t) => t.day === n && !t.done);
+  const sch = SCH[n];
+  const preview = items[0] ? items[0].title : (sch[0] ? sch[0][1] : '');
+  const isSel = s.sel === n;
+  return { n, w: W[n], todayMark: n === TODAY ? ' · 今天' : '', count: (items.length + sch.length) || '', preview,
+    sel: isSel ? 'true' : 'false', bg: isSel ? '#18181B' : '#FFFFFF', fg: isSel ? '#FFFFFF' : '#3F3F46', bd: isSel ? '#18181B' : '#E4E4E7',
+    pick: () => this.setState({ sel: n }) };
+});
+const isToday = s.sel === TODAY;
+const overdue = s.todos.filter((t) => t.day !== null && t.day < TODAY && (!t.done || (s.toast && s.toast.id === t.id))).map(mk);
+const dayTodos = s.todos.filter((t) => t.day === s.sel && (!t.done || (s.toast && s.toast.id === t.id) || s.sel < TODAY)).map(mk);
+const schedules = SCH[s.sel].map((x) => ({ time: x[0], title: x[1], note: x[2] || '', bar: x[2] ? '#D4D4D8' : '#2449D8', color: x[2] ? '#52525B' : '#18181B' }));
+const undatedAll = s.todos.filter((t) => t.day === null && (!t.done || (s.toast && s.toast.id === t.id)));
+const dayLabel = isToday ? '今天' : '11/' + s.sel + ' 週' + W[s.sel];
+return {
+heading: isToday ? '週五，11 月 6 日' : '11 月 ' + s.sel + ' 日，週' + W[s.sel],
+notToday: !isToday, goToday: () => this.setState({ sel: TODAY }),
+days, showOverdue: isToday && overdue.length > 0, overdue, overdueCount: overdue.length,
+dayLabel, dayTodos, schedules, dayCount: dayTodos.length + schedules.length || '', dayEmpty: dayTodos.length + schedules.length === 0,
+draft: s.draft, onDraft: (e) => this.setState({ draft: e.target.value }),
+onAddKey: (e) => { if (e.key === 'Enter' && s.draft.trim()) { this.setState({ draft: '', nextId: s.nextId + 1, todos: [...s.todos, { id: 'n' + s.nextId, title: s.draft.trim(), day: s.sel, done: false }] }); } },
+undated: undatedAll.map(mk), undatedCount: undatedAll.length, undatedOpen: s.undatedOpen, undatedClosed: !s.undatedOpen,
+undatedOpenStr: s.undatedOpen ? 'true' : 'false', undatedArrow: s.undatedOpen ? '▾' : '▸',
+undatedPeek: undatedAll.slice(0, 3).map((t) => t.title).join('、') + (undatedAll.length > 3 ? '…' : ''),
+toggleUndated: () => this.setState({ undatedOpen: !s.undatedOpen }),
+quickOpen: s.quickOpen, quickOpenStr: s.quickOpen ? 'true' : 'false',
+toggleQuick: () => this.setState({ quickOpen: !s.quickOpen, qDay: undefined }), closeQuick: () => this.setState({ quickOpen: false }),
+qTitle: s.qTitle, onQTitle: (e) => this.setState({ qTitle: e.target.value }),
+qDates: (() => { const cur = s.qDay === undefined ? s.sel : s.qDay; const opts = [[6, '今天'], [7, '明天']]; if (s.sel !== 6 && s.sel !== 7) opts.push([s.sel, '11/' + s.sel + ' 週' + W[s.sel]]); opts.push(['none', '沒有日期']); return opts.map(([v, label]) => { const on = cur === v; return { label, sel: on ? 'true' : 'false', bd: on ? '#18181B' : '#D4D4D8', bg: on ? '#18181B' : '#FFFFFF', fg: on ? '#FFFFFF' : '#18181B', pick: () => this.setState({ qDay: v }) }; }); })(),
+qDisabled: !s.qTitle.trim(), qBg: s.qTitle.trim() ? '#18181B' : '#E4E4E7', qFg: s.qTitle.trim() ? '#FFFFFF' : '#52525B',
+addQuick: () => this._quickAdd(), onQKey: (e) => { if (e.key === 'Enter') this._quickAdd(); if (e.key === 'Escape') this.setState({ quickOpen: false }); },
+toast: !!s.toast, toastText: s.toast ? s.toast.text : '',
+undo: () => { const t = s.toast; if (t.add) { this.setState({ toast: null, todos: s.todos.filter((x) => x.id !== t.id) }); return; } this.setState({ toast: null, todos: s.todos.map((x) => x.id === t.id ? { ...x, done: false } : x) }); }
+};
+}
+}
+</script>
+</body>
+</html>

@@ -26,6 +26,9 @@ fn main() {
 
     let mut child = match Command::new(&program)
         .args(&rest)
+        .env_remove("MSYSTEM")
+        .env_remove("EXEPATH")
+        .env_remove("SHELL")
         .stdin(Stdio::inherit())
         .stdout(Stdio::inherit())
         .stderr(Stdio::piped())

@@ -213,43 +213,17 @@ tests:
 ---
 ### Requirement: Schedule triggers do not persist run records or resumable sessions
 
-Schedule triggers SHALL NOT create a record in the `runs` table and SHALL NOT persist a resumable agent session identifier. Each `agent`-kind trigger SHALL start a new, independent agent conversation with no continuation from a prior trigger of the same schedule.
+Schedule triggers SHALL NOT create a record in the `runs` table and SHALL NOT persist a resumable agent session identifier. The only run data persisted SHALL be the latest outcome on the schedule row, as defined in "Schedule run outcome is recorded". Each `agent`-kind trigger SHALL start a new, independent agent conversation with no continuation from a prior trigger of the same schedule.
 
 #### Scenario: Two consecutive triggers of the same recurring agent schedule
 
 - **WHEN** a recurring `agent` schedule triggers twice in succession
 - **THEN** the second trigger SHALL start a new agent conversation with no reference to the session from the first trigger, and neither trigger SHALL create a `runs` row
 
-
-<!-- @trace
-source: redesign-schedules-table
-updated: 2026-08-04
-code:
-  - src/telebrain/db/store.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/schedules.py
-  - src/telebrain/config.py
-  - src/telebrain/executor.py
-  - src/telebrain/__main__.py
-  - src/telebrain/scheduler.py
-  - README.md
-  - config.example.yaml
-  - src/telebrain/db/userdata.py
-  - src/telebrain/mcp/server.py
-  - docs/architecture.html
-  - src/telebrain/db/schema.sql
-tests:
-  - tests/test_executor.py
-  - tests/test_scheduler.py
-  - tests/test_mcp_tools.py
-  - tests/test_schedules.py
-  - tests/test_schema_schedules.py
--->
-
 ---
 ### Requirement: Schedule trigger failures are reported via chat, not silently persisted
 
-When execution of a triggered schedule (static send or agent execution) raises an error, the system SHALL send a failure notification identifying the schedule to the schedule's `chat_id`/`message_thread_id`. The system SHALL NOT allow a trigger failure to be recorded only in application logs or the database without also notifying the chat. A bounded-timeout abandonment of an agent execution (initialization handshake or prompt execution exceeding its configured limit) SHALL be treated as an execution error for the purposes of this requirement, and SHALL be reported through the same chat notification path as any other execution failure.
+When execution of a triggered schedule (static send or agent execution) raises an error, the system SHALL send a failure notification identifying the schedule to the schedule's `chat_id`/`message_thread_id`. The system SHALL NOT allow a trigger failure to be recorded only in application logs or the database without also notifying the chat. Recording the failure on the schedule row SHALL NOT replace or delay the chat notification. A bounded-timeout abandonment of an agent execution (initialization handshake or prompt execution exceeding its configured limit) SHALL be treated as an execution error for the purposes of this requirement, and SHALL be reported through the same chat notification path as any other execution failure.
 
 #### Scenario: An agent schedule's execution raises an error
 
@@ -261,24 +235,10 @@ When execution of a triggered schedule (static send or agent execution) raises a
 - **WHEN** an `agent` schedule's catalog agent execution is abandoned due to exceeding its initialization or prompt-execution timeout
 - **THEN** the system SHALL send a failure notification naming the schedule to its `chat_id`/`message_thread_id`, using the same notification path as a non-timeout execution error
 
-
-<!-- @trace
-source: acp-timeout-process-cleanup
-updated: 2026-09-03
-code:
-  - src/scheduler.rs
-  - Cargo.toml
-  - src/agents/acp.rs
-  - src/agents/base.rs
-  - src/bin/acp_shim.rs
-  - tests/acp_init_timeout.rs
-  - tests/acp_shim_job.rs
--->
-
 ---
 ### Requirement: Schedule lifecycle status transitions
 
-A schedule's `status` SHALL be either `active` or `done`. There SHALL NOT be a paused state. A recurring schedule SHALL transition to `done` only when a caller explicitly cancels it; it SHALL NOT transition to `done` automatically due to execution failures. A non-recurring schedule SHALL transition to `done` automatically immediately after its single trigger fires, regardless of whether that trigger succeeded or failed.
+A schedule's `status` SHALL be either `active` or `done`. An `active` schedule SHALL be paused when `paused_at` is set and SHALL NOT trigger while paused. A recurring schedule SHALL transition to `done` only when a caller explicitly cancels it, and SHALL be removed only when a caller deletes it; it SHALL NOT transition to `done` automatically due to execution failures. A non-recurring schedule SHALL transition to `done` automatically immediately after its single trigger fires, regardless of whether that trigger succeeded or failed.
 
 #### Scenario: A recurring schedule fails repeatedly
 
@@ -294,31 +254,6 @@ A schedule's `status` SHALL be either `active` or `done`. There SHALL NOT be a p
 
 - **WHEN** a caller explicitly cancels an `active` recurring schedule
 - **THEN** the system SHALL set the schedule's `status` to `done`
-
-<!-- @trace
-source: redesign-schedules-table
-updated: 2026-08-04
-code:
-  - src/telebrain/db/store.py
-  - src/telebrain/mcp/tools.py
-  - src/telebrain/schedules.py
-  - src/telebrain/config.py
-  - src/telebrain/executor.py
-  - src/telebrain/__main__.py
-  - src/telebrain/scheduler.py
-  - README.md
-  - config.example.yaml
-  - src/telebrain/db/userdata.py
-  - src/telebrain/mcp/server.py
-  - docs/architecture.html
-  - src/telebrain/db/schema.sql
-tests:
-  - tests/test_executor.py
-  - tests/test_scheduler.py
-  - tests/test_mcp_tools.py
-  - tests/test_schedules.py
-  - tests/test_schema_schedules.py
--->
 
 ---
 ### Requirement: Schedule summaries include the prompt content
@@ -490,3 +425,163 @@ code:
   - src/scheduler.rs
   - examples/mcp_smoke.rs
 -->
+
+---
+### Requirement: Schedule pause and resume
+
+Pausing an `active` schedule SHALL set `paused_at` to the current UTC time and keep `next_run` unchanged. Resuming SHALL clear `paused_at` and set `next_run` to the next occurrence after the current time, without running occurrences missed while paused. Resuming a non-recurring schedule whose time has passed SHALL fail with an error asking to change the time first, leaving it paused. Pausing or resuming a `done` schedule SHALL fail. Pausing an already paused schedule, or resuming one that is not paused, SHALL succeed without change. Editing a paused schedule SHALL NOT resume it. Executing a paused schedule on demand SHALL run it and SHALL NOT change its paused state. The settings API SHALL expose `POST /api/schedules/{id}/pause` and `POST /api/schedules/{id}/resume`, and MCP SHALL expose `schedule_pause` and `schedule_resume` with the same behavior.
+
+#### Scenario: Paused schedule does not trigger
+
+- **GIVEN** a recurring schedule due now is paused
+- **WHEN** the scheduler runs
+- **THEN** the schedule does not trigger
+
+#### Scenario: Resume skips missed occurrences
+
+- **GIVEN** a schedule firing daily at 07:00 was paused for three days
+- **WHEN** it is resumed at 10:00
+- **THEN** `next_run` is 07:00 of the next day
+
+#### Scenario: Expired one-time schedule
+
+- **GIVEN** a paused one-time schedule whose time has passed
+- **WHEN** the caller resumes it
+- **THEN** resuming fails with `這個一次性排程的時間已過，請先修改時間`
+- **AND** the schedule stays paused
+
+---
+### Requirement: Schedule run outcome is recorded
+
+After each trigger and each on-demand execution, the system SHALL record on the schedule `last_run_at` in UTC, `last_result` and `last_error`. A successful static send or agent execution SHALL record `ok` and clear `last_error`. An agent execution error or timeout SHALL record `failed` with the error summary truncated to 500 characters. A trigger skipped for being too late SHALL record `skipped` and clear `last_error`. A failure to write the record SHALL be logged and SHALL NOT affect the chat notification or later triggers.
+
+#### Scenario: Failure is recorded and notified
+
+- **WHEN** an agent schedule's execution raises an error
+- **THEN** `last_result` is `failed` with the error summary
+- **AND** the failure notification is still sent to the schedule's chat
+
+#### Scenario: Success clears the previous error
+
+- **GIVEN** a schedule whose `last_result` is `failed`
+- **WHEN** its next trigger succeeds
+- **THEN** `last_result` is `ok` and `last_error` is null
+
+##### Example: outcomes
+
+| Trigger outcome | `last_result` | `last_error` |
+| --------------- | ------------- | ------------ |
+| static send | `ok` | null |
+| agent success | `ok` | null |
+| agent error | `failed` | error summary |
+| agent timeout | `failed` | timeout summary |
+| too late | `skipped` | null |
+
+---
+### Requirement: Schedule deletion and status filters
+
+`DELETE /api/schedules/{id}` SHALL remove the schedule row regardless of status and SHALL return HTTP 404 when it does not exist. MCP `schedule_remove` SHALL keep marking the schedule `done`. `GET /api/schedules` and `GET /api/schedules/{id}` SHALL return `paused_at`, `last_run_at`, `last_result` and `last_error`. The `status` filter SHALL accept `active` for active and not paused, `paused` for active and paused, `failed` for active, not paused and `last_result` of `failed`, `done`, and `all` or omitted for every schedule.
+
+#### Scenario: Delete a schedule
+
+- **WHEN** the panel deletes schedule 5
+- **THEN** `GET /api/schedules/5` returns HTTP 404
+
+#### Scenario: Failed filter excludes paused
+
+- **GIVEN** a paused schedule whose `last_result` is `failed`
+- **WHEN** the panel requests `GET /api/schedules?status=failed`
+- **THEN** the schedule is not included
+
+---
+### Requirement: Shared schedule creation validation
+
+MCP `schedule_add` and `POST /api/schedules` SHALL validate a new schedule with the same rules and error texts: required title, prompt, cron and chat id; `kind` of `static` or `agent`; `sphere` of `personal` or `work`; no agent type, model or project for `static`; an enabled catalog agent for `agent`; a known project name; a parseable rule whose first run is in the future. `POST /api/schedules` SHALL additionally require `chat_id` to be an allowed chat, SHALL use the request's `message_thread_id` as given, and SHALL return HTTP 201 with the created schedule in the shape of `GET /api/schedules/{id}`, or HTTP 400 with `error`.
+
+#### Scenario: Create from the panel
+
+- **WHEN** the panel posts a valid static schedule for an allowed chat
+- **THEN** the response is HTTP 201 and `GET /api/schedules/<id>` returns it
+
+#### Scenario: Chat outside the allowlist
+
+- **WHEN** the panel posts a schedule whose `chat_id` is not in `chat.allowed`
+- **THEN** the response is HTTP 400 and no schedule is created
+
+#### Scenario: Expired one-time schedule
+
+- **WHEN** the panel posts a one-time schedule whose time has passed
+- **THEN** the response is HTTP 400 with the same error text `schedule_add` returns
+
+---
+### Requirement: Schedule rule preview
+
+`POST /api/schedules/preview` with `cron` and `is_recurring` SHALL return `{ ok: true, next_run }` with the next run in UTC, without calling any agent, or HTTP 400 with `error` when the rule cannot be parsed or a one-time time has passed.
+
+#### Scenario: Weekly rule
+
+- **WHEN** the panel previews `0 9 * * 1` with `is_recurring` true
+- **THEN** `next_run` is the next Monday 09:00 in `scheduler.timezone`, expressed in UTC
+
+#### Scenario: Invalid rule
+
+- **WHEN** the panel previews `61 9 * * *`
+- **THEN** the response is HTTP 400 with `error`
+
+---
+### Requirement: Schedule draft from a sentence
+
+`POST /api/schedules/draft` with a non-empty `sentence` SHALL open a new session of the configured brain agent and model that has no MCP tools and denies every permission request, ask it to return one schedule as JSON, close the session, and SHALL NOT write any schedule or touch the brain's conversation session. The request context given to the agent SHALL include the current local time and `scheduler.timezone`, the allowed chats with their labels, the home chat, the enabled agents and the enabled projects. The draft SHALL use the home chat and home topic when the sentence names no chat, the brain agent when an agent schedule names no agent, `personal` when the sphere is unclear, and a null `agent_model`. The draft SHALL pass the shared creation validation, and the response SHALL include its `next_run`. The response SHALL be HTTP 400 for an empty sentence, 409 while another draft is running, 422 with `error` when the agent declines or its output is not a valid schedule, 502 when the agent run fails, 503 when the drafter is unavailable and 504 after 120 seconds. When the client aborts the request the session SHALL be closed.
+
+#### Scenario: Weekly reminder
+
+- **GIVEN** the drafter returns `{"title":"寫週報","kind":"static","prompt":"記得寫週報","is_recurring":true,"cron":"0 9 * * 1","sphere":"work","chat_id":"<home chat>","agent_type":null,"project":null}`
+- **WHEN** the panel posts `每週一早上 9 點提醒我寫週報`
+- **THEN** the response is HTTP 200 with that draft and its `next_run`
+- **AND** no schedule is created
+
+#### Scenario: Agent declines
+
+- **GIVEN** the drafter returns `{"error":"看不出時間"}`
+- **WHEN** the panel posts a sentence
+- **THEN** the response is HTTP 422 with `error` containing `看不出時間`
+
+#### Scenario: Draft outside the allowlist
+
+- **GIVEN** the drafter returns a draft whose `chat_id` is not allowed
+- **WHEN** the panel posts a sentence
+- **THEN** the response is HTTP 422
+
+#### Scenario: Second draft while one is running
+
+- **GIVEN** a draft request is in progress
+- **WHEN** the panel posts another sentence
+- **THEN** the response is HTTP 409
+
+---
+### Requirement: Panel edits the schedule rule and kind
+
+`PUT /api/schedules/{id}` SHALL accept optional `cron` and `is_recurring`, which SHALL be sent together. When they are present the system SHALL validate the rule with the same rules and error texts as MCP `schedule_edit`, SHALL set `next_run` to the next occurrence after the current time, SHALL reject a rule whose first run has passed with HTTP 400, and SHALL keep `paused_at` unchanged. A request with an `agent` field SHALL set `kind` to `agent`; a request without it SHALL set `kind` to `static` and clear `agent_type`, `agent_model` and `project_id`. Editing a done schedule SHALL fail with HTTP 400.
+
+#### Scenario: Change a weekly rule to daily
+
+- **GIVEN** active schedule 1 with `cron` `0 9 * * 1`
+- **WHEN** the panel sends `PUT /api/schedules/1` with `cron` `0 7 * * *` and `is_recurring` true
+- **THEN** `GET /api/schedules/1` returns `cron` `0 7 * * *` and `next_run` is the next 07:00 in `scheduler.timezone`, expressed in UTC
+
+#### Scenario: Rule without is_recurring
+
+- **WHEN** the panel sends `cron` without `is_recurring`
+- **THEN** the response is HTTP 400 and the schedule is unchanged
+
+#### Scenario: Paused schedule keeps paused
+
+- **GIVEN** a paused schedule
+- **WHEN** the panel changes its rule
+- **THEN** `paused_at` is unchanged
+
+#### Scenario: Agent schedule becomes a reminder
+
+- **GIVEN** an agent schedule with a project
+- **WHEN** the panel sends `PUT` without `agent`
+- **THEN** `kind` is `static` and `agent_type`, `agent_model` and `project_id` are null

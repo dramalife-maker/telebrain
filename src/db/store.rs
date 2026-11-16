@@ -72,6 +72,10 @@ pub struct ScheduleSummary {
     pub agent_type: Option<String>,
     pub agent_model: Option<String>,
     pub template_id: Option<i64>,
+    pub paused_at: Option<String>,
+    pub last_run_at: Option<String>,
+    pub last_result: Option<String>,
+    pub last_error: Option<String>,
 }
 
 pub struct Store {
@@ -432,9 +436,9 @@ impl Store {
         let rows = sqlx::query(
             "SELECT id, title, kind, prompt, cron, is_recurring, next_run, status, \
              chat_id, message_thread_id, sphere, project_id, agent_type, agent_model, \
-             template_id \
-             FROM schedules WHERE status = 'active' AND next_run IS NOT NULL \
-             AND next_run <= ? ORDER BY id",
+             template_id, paused_at, last_run_at, last_result, last_error \
+             FROM schedules WHERE status = 'active' AND paused_at IS NULL \
+             AND next_run IS NOT NULL AND next_run <= ? ORDER BY id",
         )
         .bind(now_iso)
         .fetch_all(&self.pool)
@@ -445,7 +449,8 @@ impl Store {
     pub async fn get_schedule(&self, schedule_id: i64) -> sqlx::Result<Option<ScheduleRow>> {
         let row = sqlx::query(
             "SELECT id, title, kind, prompt, cron, is_recurring, next_run, status, chat_id, \
-             message_thread_id, sphere, project_id, agent_type, agent_model, template_id \
+             message_thread_id, sphere, project_id, agent_type, agent_model, template_id, \
+             paused_at, last_run_at, last_result, last_error \
              FROM schedules WHERE id = ?",
         )
         .bind(schedule_id)
@@ -463,6 +468,26 @@ impl Store {
         Ok(())
     }
 
+    /// 寫入最近一次執行紀錄；`result` 為 `ok`、`failed` 或 `skipped`，`error` 在 `ok`／`skipped` 時為 `None`。
+    pub async fn record_schedule_run(
+        &self,
+        schedule_id: i64,
+        run_at: &str,
+        result: &str,
+        error: Option<&str>,
+    ) -> sqlx::Result<()> {
+        sqlx::query(
+            "UPDATE schedules SET last_run_at = ?, last_result = ?, last_error = ? WHERE id = ?",
+        )
+        .bind(run_at)
+        .bind(result)
+        .bind(error)
+        .bind(schedule_id)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     /// 將排程標為 done（終態）。
     pub async fn cancel_schedule(&self, schedule_id: i64) -> sqlx::Result<()> {
         sqlx::query("UPDATE schedules SET status = 'done' WHERE id = ?")
@@ -477,7 +502,8 @@ impl Store {
         let rows = sqlx::query(
             "SELECT s.id, s.title, s.kind, s.cron, s.is_recurring, s.next_run, s.status, \
              s.chat_id, s.message_thread_id, s.sphere, p.name AS project_name, \
-             s.agent_type, s.agent_model, s.template_id \
+             s.agent_type, s.agent_model, s.template_id, s.paused_at, s.last_run_at, \
+             s.last_result, s.last_error \
              FROM schedules s LEFT JOIN projects p ON p.id = s.project_id \
              ORDER BY s.status = 'done', s.next_run IS NULL, s.next_run",
         )
@@ -500,6 +526,10 @@ impl Store {
                 agent_type: row.get("agent_type"),
                 agent_model: row.get("agent_model"),
                 template_id: row.get("template_id"),
+                paused_at: row.get("paused_at"),
+                last_run_at: row.get("last_run_at"),
+                last_result: row.get("last_result"),
+                last_error: row.get("last_error"),
             })
             .collect())
     }
@@ -706,6 +736,13 @@ pub struct ScheduleRow {
     pub agent_type: Option<String>,
     pub agent_model: Option<String>,
     pub template_id: Option<i64>,
+    /// UTC；`Some` 表示暫停中（`status` 仍為 `active`）。
+    pub paused_at: Option<String>,
+    /// 最近一次觸發或手動執行的 UTC 時間。
+    pub last_run_at: Option<String>,
+    /// `ok`、`failed` 或 `skipped`；`None` 表示從未執行。
+    pub last_result: Option<String>,
+    pub last_error: Option<String>,
 }
 
 /// Followup 預設再查間隔（秒）。
@@ -751,6 +788,10 @@ pub(crate) fn schedule_from_row(row: sqlx::sqlite::SqliteRow) -> ScheduleRow {
         agent_type: row.get("agent_type"),
         agent_model: row.get("agent_model"),
         template_id: row.get("template_id"),
+        paused_at: row.get("paused_at"),
+        last_run_at: row.get("last_run_at"),
+        last_result: row.get("last_result"),
+        last_error: row.get("last_error"),
     }
 }
 
@@ -936,8 +977,76 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     ensure_column(pool, "app_settings", "heartbeat_active_hours", "TEXT").await?;
     ensure_column(pool, "inbox_whitelist", "label", "TEXT").await?;
     ensure_column(pool, "schedules", "template_id", "INTEGER").await?;
+    ensure_column(pool, "schedules", "paused_at", "TEXT").await?;
+    ensure_column(pool, "schedules", "last_run_at", "TEXT").await?;
+    ensure_column(pool, "schedules", "last_result", "TEXT").await?;
+    ensure_column(pool, "schedules", "last_error", "TEXT").await?;
+    ensure_column(pool, "inbox_advice_batches", "sent_at", "TEXT").await?;
+    ensure_column(pool, "inbox_advice_batches", "dismissed_at", "TEXT").await?;
+    ensure_column(pool, "inbox_advice_batches", "proposal_json", "TEXT").await?;
+    ensure_column(pool, "inbox_advice_batches", "answers_json", "TEXT").await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     migrate_inbox_whitelist_from_legacy(pool).await?;
+    ensure_todos_allow_doing(pool).await?;
+    backfill_inbox_advice_sent_at(pool).await?;
+    Ok(())
+}
+
+/// 將 status='sent' 且 sent_at 為空的建議批次以 updated_at 回填 sent_at。
+async fn backfill_inbox_advice_sent_at(pool: &SqlitePool) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET sent_at = updated_at \
+         WHERE status = 'sent' AND sent_at IS NULL",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 放寬 todos.status CHECK 約束至包含 doing；單一交易內完成重建，已包含則略過。
+async fn ensure_todos_allow_doing(pool: &SqlitePool) -> sqlx::Result<()> {
+    let sql: Option<String> =
+        sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'todos'")
+            .fetch_optional(pool)
+            .await?;
+
+    let Some(create_sql) = sql else {
+        return Ok(());
+    };
+
+    if create_sql.contains("'doing'") {
+        return Ok(());
+    }
+
+    let mut tx = pool.begin().await?;
+    sqlx::query(
+        "CREATE TABLE todos_new (
+            id          INTEGER PRIMARY KEY,
+            content     TEXT    NOT NULL,
+            status      TEXT    NOT NULL DEFAULT 'open'
+                        CHECK (status IN ('open', 'doing', 'done', 'cancelled')),
+            due_at      TEXT,
+            created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+            updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+        )",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query(
+        "INSERT INTO todos_new (id, content, status, due_at, created_at, updated_at) \
+         SELECT id, content, status, due_at, created_at, updated_at FROM todos",
+    )
+    .execute(&mut *tx)
+    .await?;
+
+    sqlx::query("DROP TABLE todos").execute(&mut *tx).await?;
+    sqlx::query("ALTER TABLE todos_new RENAME TO todos")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+
     Ok(())
 }
 
@@ -1418,6 +1527,30 @@ mod tests {
         let rows = store.due_schedules("2026-08-02 01:00:00").await.unwrap();
         let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
         assert_eq!(titles, vec!["a"]);
+    }
+
+    #[tokio::test]
+    async fn due_schedules_不含暫停中的排程且恢復後再次入列() {
+        let store = temp_store().await;
+        let paused = insert_schedule(&store, "暫停", "2026-08-02 01:00:00").await;
+        insert_schedule(&store, "進行中", "2026-08-02 02:00:00").await;
+        sqlx::query("UPDATE schedules SET paused_at = '2026-08-01 00:00:00' WHERE id = ?")
+            .bind(paused)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+
+        let rows = store.due_schedules("2026-08-03 00:00:00").await.unwrap();
+        let titles: Vec<&str> = rows.iter().map(|r| r.title.as_str()).collect();
+        assert_eq!(titles, vec!["進行中"]);
+
+        sqlx::query("UPDATE schedules SET paused_at = NULL WHERE id = ?")
+            .bind(paused)
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        let rows = store.due_schedules("2026-08-03 00:00:00").await.unwrap();
+        assert_eq!(rows.len(), 2);
     }
 
     async fn insert_followup(store: &Store, title: &str, next_run: &str) -> i64 {
@@ -2156,6 +2289,101 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn apply_schema_對舊庫補上排程暫停與上次執行欄位且資料不變() {
+        let store = temp_store().await;
+        let pool = store.pool();
+        for column in ["paused_at", "last_run_at", "last_result", "last_error"] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "ALTER TABLE schedules DROP COLUMN {column}"
+            )))
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        let id = insert_schedule(&store, "舊排程", "2026-11-09 01:00:00").await;
+        apply_schema(pool).await.unwrap();
+        apply_schema(pool).await.unwrap();
+
+        let columns = sqlx::query("PRAGMA table_info(schedules)")
+            .fetch_all(pool)
+            .await
+            .unwrap();
+        for name in ["paused_at", "last_run_at", "last_result", "last_error"] {
+            let column = columns
+                .iter()
+                .find(|row| row.get::<String, _>("name") == name)
+                .unwrap_or_else(|| panic!("schedules 應有 {name} 欄位"));
+            assert_eq!(column.get::<String, _>("type"), "TEXT", "{name}");
+            assert!(
+                column.get::<Option<String>, _>("dflt_value").is_none(),
+                "{name}"
+            );
+        }
+        let status_sql: String =
+            sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE name = 'schedules'")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert!(status_sql.contains("CHECK (status IN ('active', 'done'))"));
+        let row = store.get_schedule(id).await.unwrap().unwrap();
+        assert_eq!(
+            (
+                row.title.as_str(),
+                row.status.as_str(),
+                row.next_run.as_deref()
+            ),
+            ("舊排程", "active", Some("2026-11-09 01:00:00"))
+        );
+        assert_eq!(
+            (
+                row.paused_at,
+                row.last_run_at,
+                row.last_result,
+                row.last_error
+            ),
+            (None, None, None, None)
+        );
+    }
+
+    #[tokio::test]
+    async fn 排程列與摘要帶出暫停與上次執行欄位() {
+        let store = temp_store().await;
+        let id = insert_schedule(&store, "有紀錄", "2026-11-09 01:00:00").await;
+        sqlx::query(
+            "UPDATE schedules SET paused_at = '2026-11-08 15:00:00', \
+             last_run_at = '2026-11-08 07:00:00', last_result = 'failed', last_error = 'boom' \
+             WHERE id = ?",
+        )
+        .bind(id)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        let plain = insert_schedule(&store, "沒紀錄", "2026-11-10 01:00:00").await;
+
+        let row = store.get_schedule(id).await.unwrap().unwrap();
+        assert_eq!(row.paused_at.as_deref(), Some("2026-11-08 15:00:00"));
+        assert_eq!(row.last_run_at.as_deref(), Some("2026-11-08 07:00:00"));
+        assert_eq!(row.last_result.as_deref(), Some("failed"));
+        assert_eq!(row.last_error.as_deref(), Some("boom"));
+
+        let summaries = store.list_all_schedules().await.unwrap();
+        let with = summaries.iter().find(|s| s.id == id).unwrap();
+        assert_eq!(with.paused_at.as_deref(), Some("2026-11-08 15:00:00"));
+        assert_eq!(with.last_result.as_deref(), Some("failed"));
+        assert_eq!(with.last_error.as_deref(), Some("boom"));
+        let without = summaries.iter().find(|s| s.id == plain).unwrap();
+        assert_eq!(
+            (
+                &without.paused_at,
+                &without.last_run_at,
+                &without.last_result,
+                &without.last_error
+            ),
+            (&None, &None, &None, &None)
+        );
+    }
+
+    #[tokio::test]
     async fn apply_schema_對舊庫補上_template_id_欄位() {
         let dir = std::env::temp_dir().join(format!(
             "telebrain-template-id-col-{}",
@@ -2412,5 +2640,226 @@ mod tests {
             .unwrap();
         let again = store.list_expired_doc_downloads(cutoff).await.unwrap();
         assert!(again.is_empty());
+    }
+
+    #[tokio::test]
+    async fn ensure_todos_allow_doing_放寬check且保留既有資料與時間() {
+        let dir =
+            std::env::temp_dir().join(format!("telebrain-todos-check-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy_todos.db");
+        let opts = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .journal_mode(SqliteJournalMode::Wal);
+        let pool = SqlitePoolOptions::new().connect_with(opts).await.unwrap();
+
+        // 建立舊 schema 的 todos 資料表（未含 doing）
+        sqlx::query(
+            "CREATE TABLE todos (
+                id          INTEGER PRIMARY KEY,
+                content     TEXT    NOT NULL,
+                status      TEXT    NOT NULL DEFAULT 'open'
+                            CHECK (status IN ('open', 'done', 'cancelled')),
+                due_at      TEXT,
+                created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
+                updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
+            )",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO todos (id, content, status, due_at, created_at, updated_at) \
+             VALUES (1, '買菜', 'open', '2026-11-06 10:00', '2026-11-01 08:00:00', '2026-11-01 08:30:00')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO todos (id, content, status, due_at, created_at, updated_at) \
+             VALUES (2, '交報告', 'done', '2026-11-05', '2026-11-02 09:00:00', '2026-11-05 12:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        sqlx::query(
+            "INSERT INTO todos (id, content, status, due_at, created_at, updated_at) \
+             VALUES (3, '去健身', 'cancelled', NULL, '2026-11-03 10:00:00', '2026-11-03 11:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 舊 CHECK 下寫入 doing 應失敗
+        let insert_doing =
+            sqlx::query("INSERT INTO todos (content, status) VALUES ('寫測試', 'doing')")
+                .execute(&pool)
+                .await;
+        assert!(insert_doing.is_err());
+
+        // 套用 apply_schema 重建 todos 放寬 CHECK
+        apply_schema(&pool).await.unwrap();
+
+        // 既有 3 筆的 id、content、status、due_at、created_at、updated_at 原樣保留
+        let rows = sqlx::query(
+            "SELECT id, content, status, due_at, created_at, updated_at FROM todos ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 3);
+
+        assert_eq!(rows[0].get::<i64, _>("id"), 1);
+        assert_eq!(rows[0].get::<String, _>("content"), "買菜");
+        assert_eq!(rows[0].get::<String, _>("status"), "open");
+        assert_eq!(
+            rows[0].get::<Option<String>, _>("due_at"),
+            Some("2026-11-06 10:00".to_string())
+        );
+        assert_eq!(
+            rows[0].get::<String, _>("created_at"),
+            "2026-11-01 08:00:00"
+        );
+        assert_eq!(
+            rows[0].get::<String, _>("updated_at"),
+            "2026-11-01 08:30:00"
+        );
+
+        assert_eq!(rows[1].get::<i64, _>("id"), 2);
+        assert_eq!(rows[1].get::<String, _>("content"), "交報告");
+        assert_eq!(rows[1].get::<String, _>("status"), "done");
+        assert_eq!(
+            rows[1].get::<Option<String>, _>("due_at"),
+            Some("2026-11-05".to_string())
+        );
+        assert_eq!(
+            rows[1].get::<String, _>("created_at"),
+            "2026-11-02 09:00:00"
+        );
+        assert_eq!(
+            rows[1].get::<String, _>("updated_at"),
+            "2026-11-05 12:00:00"
+        );
+
+        assert_eq!(rows[2].get::<i64, _>("id"), 3);
+        assert_eq!(rows[2].get::<String, _>("content"), "去健身");
+        assert_eq!(rows[2].get::<String, _>("status"), "cancelled");
+        assert_eq!(rows[2].get::<Option<String>, _>("due_at"), None);
+        assert_eq!(
+            rows[2].get::<String, _>("created_at"),
+            "2026-11-03 10:00:00"
+        );
+        assert_eq!(
+            rows[2].get::<String, _>("updated_at"),
+            "2026-11-03 11:00:00"
+        );
+
+        // 可寫入 doing
+        sqlx::query("INSERT INTO todos (id, content, status) VALUES (4, '寫測試', 'doing')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let doing_row = sqlx::query("SELECT status FROM todos WHERE id = 4")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(doing_row.get::<String, _>("status"), "doing");
+
+        // 重跑 apply_schema 冪等，不再重建
+        apply_schema(&pool).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 4);
+    }
+
+    #[tokio::test]
+    async fn migration_inbox_candidates_and_advice_sent_at_backfill() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+
+        // 建立舊版 schema（包含舊版 inbox_advice_batches，但不含 sent_at / dismissed_at 與 inbox_candidates）
+        sqlx::raw_sql(
+            "CREATE TABLE inbox_advice_batches (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_chat_id INTEGER NOT NULL,
+                source_thread_key TEXT NOT NULL DEFAULT '',
+                source_chat_title TEXT,
+                source_thread_title TEXT,
+                input_snapshot TEXT NOT NULL,
+                result_json TEXT,
+                status TEXT NOT NULL DEFAULT 'pending_analysis',
+                analysis_attempts INTEGER NOT NULL DEFAULT 0,
+                delivery_attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at TEXT NOT NULL DEFAULT (datetime('now')),
+                last_error TEXT,
+                home_chat_id INTEGER NOT NULL,
+                home_thread_id INTEGER,
+                sent_message_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT '2026-11-10 10:00:00',
+                updated_at TEXT NOT NULL DEFAULT '2026-11-10 12:00:00'
+            );
+            INSERT INTO inbox_advice_batches (
+                id, source_chat_id, input_snapshot, home_chat_id, status, updated_at
+            ) VALUES (1, 100, 'snap', 200, 'sent', '2026-11-10 12:00:00');
+            INSERT INTO inbox_advice_batches (
+                id, source_chat_id, input_snapshot, home_chat_id, status, updated_at
+            ) VALUES (2, 100, 'snap', 200, 'ignored', '2026-11-10 12:00:00');",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        // 執行遷移
+        apply_schema(&pool).await.unwrap();
+
+        // 驗證 sent_at 回填（status='sent' 回填 updated_at，ignored 不回填）
+        let row1 =
+            sqlx::query("SELECT sent_at, dismissed_at FROM inbox_advice_batches WHERE id = 1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            row1.get::<Option<String>, _>("sent_at"),
+            Some("2026-11-10 12:00:00".to_string())
+        );
+        assert_eq!(row1.get::<Option<String>, _>("dismissed_at"), None);
+
+        let row2 =
+            sqlx::query("SELECT sent_at, dismissed_at FROM inbox_advice_batches WHERE id = 2")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(row2.get::<Option<String>, _>("sent_at"), None);
+        assert_eq!(row2.get::<Option<String>, _>("dismissed_at"), None);
+
+        // 驗證 inbox_candidates 表已建立且唯一鍵與約束生效
+        sqlx::query(
+            "INSERT INTO inbox_candidates (chat_id, thread_key, message_id, label, text) \
+             VALUES (10, 't1', 101, '任務A', '測試文字')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let cand = sqlx::query(
+            "SELECT label, status FROM inbox_candidates WHERE chat_id = 10 AND message_id = 101",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(cand.get::<String, _>("label"), "任務A");
+        assert_eq!(cand.get::<String, _>("status"), "pending");
+
+        // 重跑 apply_schema 冪等
+        apply_schema(&pool).await.unwrap();
     }
 }

@@ -177,6 +177,53 @@ pub fn mark_status(
     Ok(outcome)
 }
 
+/// 將 JSONL 中對應 `(chat_id, thread_id, message_id)` 的 status 清除為 None。
+pub fn clear_status(
+    inbox_root: impl AsRef<Path>,
+    chat_id: i64,
+    thread_id: Option<&str>,
+    message_id: i64,
+) -> std::io::Result<MarkOutcome> {
+    let path = chat_jsonl_path(&inbox_root, chat_id);
+    if !path.is_file() {
+        return Ok(MarkOutcome::NotFound);
+    }
+    let file = fs::File::open(&path)?;
+    let reader = BufReader::new(file);
+    let mut lines = Vec::new();
+    let mut outcome = MarkOutcome::NotFound;
+    for line in reader.lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let Ok(mut rec) = InboxRecord::from_jsonl_line(&line) else {
+            lines.push(line);
+            continue;
+        };
+        let same = rec.message_id == message_id && rec.thread_id.as_deref() == thread_id;
+        if !same {
+            lines.push(line);
+            continue;
+        }
+        rec.status = None;
+        lines.push(
+            rec.to_jsonl_line()
+                .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?,
+        );
+        outcome = MarkOutcome::Updated;
+    }
+    let mut out = OpenOptions::new()
+        .write(true)
+        .truncate(true)
+        .create(true)
+        .open(&path)?;
+    for line in lines {
+        writeln!(out, "{line}")?;
+    }
+    Ok(outcome)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MarkOutcome {
     Updated,
@@ -219,6 +266,15 @@ fn try_begin_inflight(key: InflightKey) -> Option<InflightGuard> {
     } else {
         None
     }
+}
+
+#[cfg(test)]
+pub fn hold_inflight_for_test(
+    chat_id: i64,
+    thread_id: Option<&str>,
+    message_id: i64,
+) -> Option<impl Drop> {
+    try_begin_inflight((chat_id, thread_id.map(|s| s.to_string()), message_id))
 }
 
 /// 已佔住 in-flight 後：重讀 status，再呼叫 sink。

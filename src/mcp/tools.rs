@@ -15,12 +15,12 @@ use std::sync::Arc;
 
 use crate::db::store::{FOLLOWUP_DEFAULT_INTERVAL_SECS, FOLLOWUP_MIN_INTERVAL_SECS, FollowupRow};
 use crate::db::userdata::{
-    MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError, ScheduleUpdate,
-    UserDataStore,
+    MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError,
+    SCHEDULE_EXPIRED_MESSAGE, SchedulePause, ScheduleResume, ScheduleUpdate, UserDataStore,
 };
 use crate::projects::{resolve_path, validate_send_file_path};
 use crate::scheduler::Scheduler;
-use crate::schedules::{BadSchedule, SQLITE_FORMAT, next_after};
+use crate::schedules::SQLITE_FORMAT;
 use crate::sessions::SessionRegistry;
 
 use super::relay::{
@@ -68,9 +68,10 @@ where
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 32] = [
+pub const TOOL_NAMES: [&str; 37] = [
     "mytodo_add",
     "mytodo_list",
+    "mytodo_start",
     "mytodo_complete",
     "mytodo_cancel",
     "schedule_add",
@@ -78,6 +79,8 @@ pub const TOOL_NAMES: [&str; 32] = [
     "schedule_get",
     "schedule_edit",
     "schedule_remove",
+    "schedule_pause",
+    "schedule_resume",
     "schedule_execute",
     "followup_add",
     "followup_list",
@@ -101,6 +104,8 @@ pub const TOOL_NAMES: [&str; 32] = [
     "heartbeat_list",
     "heartbeat_add",
     "heartbeat_remove",
+    "inbox_advice_propose",
+    "inbox_advice_adopt_draft",
 ];
 
 pub fn qualified_name(tool: &str) -> String {
@@ -123,7 +128,7 @@ pub fn permission_titles(server: &str, tool: &str) -> Vec<String> {
     ]
 }
 
-const TODO_STATUSES: [&str; 3] = ["open", "done", "cancelled"];
+const TODO_STATUSES: [&str; 4] = ["open", "doing", "done", "cancelled"];
 const SCHEDULE_KINDS: [&str; 2] = ["static", "agent"];
 const SCHEDULE_SPHERES: [&str; 2] = ["personal", "work"];
 
@@ -174,7 +179,7 @@ pub struct MytodoAddRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MytodoListRequest {
-    /// 'open'（預設）、'done'、'cancelled'，或 'all' 列全部。
+    /// 'active'（預設，含 open 與 doing）、'open'、'doing'、'done'、'cancelled'，或 'all' 列全部。
     #[serde(default)]
     pub status: Option<String>,
 }
@@ -407,6 +412,32 @@ pub struct HeartbeatRemoveRequest {
     pub item: String,
 }
 
+#[derive(Debug, Deserialize, JsonSchema, Clone)]
+pub struct QuestionAnswer {
+    /// 從 0 起算的問題序號。
+    pub index: usize,
+    /// 對該問題的回答。
+    pub answer: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct InboxAdviceProposeRequest {
+    /// 建議編號。
+    pub advice_id: i64,
+    /// 覆寫待處理提議的回覆草稿。
+    #[serde(default)]
+    pub reply_draft: Option<String>,
+    /// 合併進已回答問題的回答清單。
+    #[serde(default)]
+    pub answers: Option<Vec<QuestionAnswer>>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct InboxAdviceAdoptDraftRequest {
+    /// 建議編號。
+    pub advice_id: i64,
+}
+
 #[derive(Clone)]
 pub struct Tools {
     store: Arc<UserDataStore>,
@@ -628,12 +659,17 @@ impl Tools {
 
     #[tool(description = "列出待辦。")]
     async fn mytodo_list(&self, Parameters(req): Parameters<MytodoListRequest>) -> String {
-        let status = req.status.as_deref().unwrap_or("open");
-        if status != "all" && !TODO_STATUSES.contains(&status) {
-            return format!("錯誤：status 只能是 {TODO_STATUSES:?} 或 'all'。");
+        let status = req.status.as_deref().unwrap_or("active");
+        if status != "all" && status != "active" && !TODO_STATUSES.contains(&status) {
+            return format!("錯誤：status 只能是 'active'、{TODO_STATUSES:?} 或 'all'。");
         }
-        let filter = if status == "all" { None } else { Some(status) };
-        match self.store.list_todos(filter, 50).await {
+        let rows = if status == "active" {
+            self.store.list_active_todos(50).await
+        } else {
+            let filter = if status == "all" { None } else { Some(status) };
+            self.store.list_todos(filter, 50).await
+        };
+        match rows {
             Ok(rows) if rows.is_empty() => "沒有符合的待辦。".to_string(),
             Ok(rows) => rows
                 .iter()
@@ -651,6 +687,11 @@ impl Tools {
         }
     }
 
+    #[tool(description = "把待辦標記成進行中。")]
+    async fn mytodo_start(&self, Parameters(req): Parameters<MytodoIdRequest>) -> String {
+        self.set_todo(req.todo_id, "doing", "開始").await
+    }
+
     #[tool(description = "把待辦標記成完成。")]
     async fn mytodo_complete(&self, Parameters(req): Parameters<MytodoIdRequest>) -> String {
         self.set_todo(req.todo_id, "done", "完成").await
@@ -665,95 +706,43 @@ impl Tools {
         description = "建立一個排程。排程觸發時沒有人在線上可以回答權限徵詢，需要人決定的動作會直接被拒絕。要做有風險的事就當場派工。"
     )]
     async fn schedule_add(&self, Parameters(req): Parameters<ScheduleAddRequest>) -> String {
-        let title = req.title.trim();
-        let prompt = req.prompt.trim();
-        let cron = req.cron.trim();
-        let chat_id = req.chat_id.trim();
-        if chat_id.is_empty() {
-            return "錯誤：chat_id 不能是空的。".to_string();
-        }
-        if title.is_empty() {
-            return "錯誤：title 不能是空的。".to_string();
-        }
-        if prompt.is_empty() {
-            return "錯誤：prompt 不能是空的。".to_string();
-        }
-        if cron.is_empty() {
-            return "錯誤：cron 不能是空的。".to_string();
-        }
-        if !SCHEDULE_KINDS.contains(&req.kind.as_str()) {
-            return format!("錯誤：kind 只能是 {SCHEDULE_KINDS:?}。");
-        }
-        if !SCHEDULE_SPHERES.contains(&req.sphere.as_str()) {
-            return format!("錯誤：sphere 只能是 {SCHEDULE_SPHERES:?}。");
-        }
-
-        let (agent_type, agent_model, project_id) = if req.kind == "static" {
-            if req.agent_type.is_some() || req.agent_model.is_some() || req.project.is_some() {
-                return "錯誤：kind=static 時不能設定 agent_type、agent_model 或 project。"
-                    .to_string();
-            }
-            (None, None, None)
-        } else {
-            let Some(agent_type) = req.agent_type.as_deref().filter(|s| !s.is_empty()) else {
-                return "錯誤：kind=agent 時必須指定 agent_type。".to_string();
-            };
-            if let Some(err) = self.check_agent(Some(agent_type)) {
-                return err;
-            }
-            let project_id = match &req.project {
-                None => None,
-                Some(name) => match self.resolve_project(name).await {
-                    Ok(p) => Some(p.id),
-                    Err(msg) => return msg,
-                },
-            };
-            (
-                Some(agent_type.to_string()),
-                req.agent_model.clone(),
-                project_id,
-            )
-        };
-
-        let first = match next_after(req.is_recurring, cron, &self.timezone, chrono::Utc::now()) {
-            Ok(v) => v,
-            Err(BadSchedule(msg)) => return format!("錯誤：{msg}"),
-        };
-        let Some(first) = first else {
-            return format!("錯誤：{cron:?} 已經過去了，排這個時間永遠不會觸發。");
+        let mut schedule = match crate::schedule_create::validate_new_schedule(
+            crate::schedule_create::NewSchedule {
+                title: &req.title,
+                kind: &req.kind,
+                prompt: &req.prompt,
+                cron: &req.cron,
+                is_recurring: req.is_recurring,
+                sphere: &req.sphere,
+                chat_id: &req.chat_id,
+                message_thread_id: req.message_thread_id.as_deref(),
+                project: req.project.as_deref(),
+                agent_type: req.agent_type.as_deref(),
+                agent_model: req.agent_model.as_deref(),
+            },
+            &self.store,
+            &self.agents,
+            &self.timezone,
+            chrono::Utc::now(),
+        )
+        .await
+        {
+            Ok(schedule) => schedule,
+            Err(error) => return error,
         };
 
         // 呼叫端漏帶 thread（None）時，該 chat 若當下只有唯一一筆 active session，以它補上；
         // 呼叫端有明確傳值（例如使用者指定送到別的地方）就不動。
-        let message_thread_id = match req.message_thread_id.clone() {
-            Some(v) => Some(v),
-            None => self
+        if schedule.message_thread_id.is_none() {
+            schedule.message_thread_id = self
                 .store
-                .sole_active_thread(chat_id)
+                .sole_active_thread(&schedule.chat_id)
                 .await
                 .ok()
                 .flatten()
-                .flatten(),
-        };
-        let id = match self
-            .store
-            .add_schedule(
-                title,
-                &req.kind,
-                prompt,
-                cron,
-                req.is_recurring,
-                &first,
-                chat_id,
-                message_thread_id.as_deref(),
-                &req.sphere,
-                project_id,
-                agent_type.as_deref(),
-                agent_model.as_deref(),
-                None,
-            )
-            .await
-        {
+                .flatten();
+        }
+        let id = match crate::schedule_create::create_schedule(&self.store, &schedule).await {
             Ok(id) => id,
             Err(err) => return format!("錯誤：{err}"),
         };
@@ -892,24 +881,17 @@ impl Tools {
 
         if req.cron.is_some() || req.is_recurring.is_some() {
             let eff_cron = req.cron.clone().unwrap_or_else(|| row.cron.clone());
-            let eff_cron = eff_cron.trim().to_string();
             let eff_is_recurring = req.is_recurring.unwrap_or(row.is_recurring);
-            if eff_cron.is_empty() {
-                return "錯誤：cron 不能是空的。".to_string();
-            }
-            let next = match next_after(
-                eff_is_recurring,
+            let (valid_cron, next) = match crate::schedule_create::validate_schedule_rule(
                 &eff_cron,
+                eff_is_recurring,
                 &self.timezone,
                 chrono::Utc::now(),
             ) {
-                Ok(v) => v,
-                Err(BadSchedule(msg)) => return format!("錯誤：{msg}"),
+                Ok(res) => res,
+                Err(err) => return err,
             };
-            let Some(next) = next else {
-                return format!("錯誤：{eff_cron:?} 已經過去了，排這個時間永遠不會觸發。");
-            };
-            update.cron = Some(eff_cron);
+            update.cron = Some(valid_cron);
             update.is_recurring = Some(eff_is_recurring);
             update.next_run = Some(next);
         }
@@ -933,6 +915,40 @@ impl Tools {
         match self.store.cancel_schedule(req.schedule_id).await {
             Ok(true) => format!("排程 #{} 已取消。", req.schedule_id),
             Ok(false) => format!("錯誤：找不到可取消的排程 #{}。", req.schedule_id),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(
+        description = "暫停一個排程：保留設定，不再觸發，也不出現在行事曆。用 schedule_resume 恢復；和 schedule_remove（取消，標成 done）不同。"
+    )]
+    async fn schedule_pause(&self, Parameters(req): Parameters<ScheduleIdRequest>) -> String {
+        let id = req.schedule_id;
+        match self.store.pause_schedule(id, chrono::Utc::now()).await {
+            Ok(SchedulePause::Paused) => format!("排程 #{id} 已暫停。"),
+            Ok(SchedulePause::AlreadyPaused) => format!("排程 #{id} 本來就是暫停中。"),
+            Ok(SchedulePause::Done) => format!("錯誤：排程 #{id} 已結束，無法暫停。"),
+            Ok(SchedulePause::NotFound) => format!("錯誤：找不到排程 #{id}。"),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(
+        description = "恢復暫停中的排程：從現在往後算下一次，不補跑暫停期間錯過的時間。一次性排程的時間已過時會失敗，要先用 schedule_edit 改時間。"
+    )]
+    async fn schedule_resume(&self, Parameters(req): Parameters<ScheduleIdRequest>) -> String {
+        let id = req.schedule_id;
+        match self
+            .store
+            .resume_schedule(id, &self.timezone, chrono::Utc::now())
+            .await
+        {
+            Ok(ScheduleResume::Resumed(next)) => format!("排程 #{id} 已恢復，下次 {next} UTC。"),
+            Ok(ScheduleResume::NotPaused(_)) => format!("排程 #{id} 沒有暫停。"),
+            Ok(ScheduleResume::Expired) => format!("錯誤：{SCHEDULE_EXPIRED_MESSAGE}。"),
+            Ok(ScheduleResume::Bad(message)) => format!("錯誤：{message}"),
+            Ok(ScheduleResume::Done) => format!("錯誤：排程 #{id} 已結束，無法恢復。"),
+            Ok(ScheduleResume::NotFound) => format!("錯誤：找不到排程 #{id}。"),
             Err(err) => format!("錯誤：{err}"),
         }
     }
@@ -1510,6 +1526,169 @@ impl Tools {
         }
     }
 
+    #[tool(
+        description = "為 Inbox 主動建議提議新回覆草稿或標記已回答的問題。advice_id 為建議編號；reply_draft 可選；answers 可選（列表，每項包含從 0 起算的問題序號 index 與回答 answer）。兩者至少需提供一項。"
+    )]
+    pub async fn inbox_advice_propose(
+        &self,
+        Parameters(req): Parameters<InboxAdviceProposeRequest>,
+    ) -> String {
+        let has_draft = req
+            .reply_draft
+            .as_ref()
+            .map(|s| !s.trim().is_empty())
+            .unwrap_or(false);
+        let has_answers = req.answers.as_ref().map(|a| !a.is_empty()).unwrap_or(false);
+        if !has_draft && !has_answers {
+            return "錯誤：至少需提供 reply_draft 或 answers 其中一項。".to_string();
+        }
+
+        let batch =
+            match crate::inbox::advice_store::get_batch(self.store.pool(), req.advice_id).await {
+                Ok(Some(b)) => b,
+                Ok(None) => return format!("錯誤：找不到建議 #{}。", req.advice_id),
+                Err(err) => return format!("錯誤：{err}"),
+            };
+
+        if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent {
+            return format!(
+                "錯誤：建議 #{} 狀態非 sent（目前為 {}）。",
+                req.advice_id,
+                batch.status.as_str()
+            );
+        }
+
+        let mut updated_answers_json = batch.answers_json.clone();
+        if let Some(answers) = &req.answers {
+            let questions: Vec<String> = if let Some(res_json) = &batch.result_json {
+                if let Ok(res) =
+                    serde_json::from_str::<crate::inbox::advice::AdviceAnalysisResult>(res_json)
+                {
+                    res.questions
+                } else if let Ok(val) = serde_json::from_str::<serde_json::Value>(res_json) {
+                    val.get("questions")
+                        .and_then(|q| q.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .filter_map(|v| v.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                } else {
+                    Vec::new()
+                }
+            } else {
+                Vec::new()
+            };
+
+            for qa in answers {
+                if qa.index >= questions.len() {
+                    return format!(
+                        "錯誤：無效的問題序號 {}（建議 #{} 共有 {} 道待釐清問題）。",
+                        qa.index,
+                        req.advice_id,
+                        questions.len()
+                    );
+                }
+            }
+
+            let mut map: std::collections::BTreeMap<String, String> = updated_answers_json
+                .as_deref()
+                .and_then(|s| serde_json::from_str(s).ok())
+                .unwrap_or_default();
+            for qa in answers {
+                map.insert(qa.index.to_string(), qa.answer.clone());
+            }
+            updated_answers_json = Some(serde_json::to_string(&map).unwrap_or_default());
+        }
+
+        let mut updated_proposal_json = batch.proposal_json.clone();
+        if let Some(draft) = req
+            .reply_draft
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let proposal = serde_json::json!({
+                "reply_draft": draft,
+                "created_at": chrono::Utc::now().to_rfc3339(),
+            });
+            updated_proposal_json = Some(serde_json::to_string(&proposal).unwrap_or_default());
+        }
+
+        match sqlx::query(
+            "UPDATE inbox_advice_batches \
+             SET proposal_json = ?, answers_json = ?, updated_at = datetime('now') \
+             WHERE id = ?",
+        )
+        .bind(updated_proposal_json)
+        .bind(updated_answers_json)
+        .bind(req.advice_id)
+        .execute(self.store.pool())
+        .await
+        {
+            Ok(_) => format!("已為建議 #{} 記錄草稿提議與已回答問題。", req.advice_id),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(
+        description = "採用 Inbox 主動建議的大腦草稿提議，將提議中的回覆草稿寫入建議並清除待處理提議。"
+    )]
+    pub async fn inbox_advice_adopt_draft(
+        &self,
+        Parameters(req): Parameters<InboxAdviceAdoptDraftRequest>,
+    ) -> String {
+        let batch =
+            match crate::inbox::advice_store::get_batch(self.store.pool(), req.advice_id).await {
+                Ok(Some(b)) => b,
+                Ok(None) => return format!("錯誤：找不到建議 #{}。", req.advice_id),
+                Err(err) => return format!("錯誤：{err}"),
+            };
+
+        if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent {
+            return format!(
+                "錯誤：建議 #{} 狀態非 sent（目前為 {}）。",
+                req.advice_id,
+                batch.status.as_str()
+            );
+        }
+
+        let Some(prop_json) = &batch.proposal_json else {
+            return format!("錯誤：建議 #{} 無待處理的草稿提議。", req.advice_id);
+        };
+
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(prop_json) else {
+            return format!("錯誤：建議 #{} 的提議格式無效。", req.advice_id);
+        };
+
+        let Some(new_draft) = val.get("reply_draft").and_then(|v| v.as_str()) else {
+            return format!("錯誤：建議 #{} 的提議無 reply_draft。", req.advice_id);
+        };
+
+        let mut res_val: serde_json::Value = batch
+            .result_json
+            .as_deref()
+            .and_then(|s| serde_json::from_str(s).ok())
+            .unwrap_or_else(|| serde_json::json!({}));
+        res_val["reply_draft"] = serde_json::json!(new_draft);
+        let updated_result_json = serde_json::to_string(&res_val).unwrap_or_default();
+
+        match sqlx::query(
+            "UPDATE inbox_advice_batches \
+             SET result_json = ?, proposal_json = NULL, updated_at = datetime('now') \
+             WHERE id = ?",
+        )
+        .bind(updated_result_json)
+        .bind(req.advice_id)
+        .execute(self.store.pool())
+        .await
+        {
+            Ok(_) => format!("已採用建議 #{} 的新草稿。", req.advice_id),
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
     // ------------------------------------------------------------------
 
     async fn set_todo(&self, todo_id: i64, status: &str, label: &str) -> String {
@@ -1571,12 +1750,32 @@ impl ServerHandler for Tools {
 }
 
 const SCHEDULE_PROMPT_LIST_LIMIT: usize = 60;
+const SCHEDULE_ERROR_LIST_LIMIT: usize = 80;
+
+/// 排程清單裡的上次失敗原因：只留第一行並截短。
+fn last_error_preview(error: &str) -> String {
+    let first = error.lines().next().unwrap_or("").trim();
+    let mut preview: String = first.chars().take(SCHEDULE_ERROR_LIST_LIMIT).collect();
+    if first.chars().count() > SCHEDULE_ERROR_LIST_LIMIT {
+        preview.push('…');
+    }
+    preview
+}
 
 fn schedule_line(row: &crate::db::store::ScheduleRow, truncate: bool) -> String {
-    let state = if row.status == "active" {
-        String::new()
-    } else {
+    let state = if row.status != "active" {
         format!(" [{}]", row.status)
+    } else if row.paused_at.is_some() {
+        " [paused]".to_string()
+    } else {
+        String::new()
+    };
+    let last_run = match (&row.last_run_at, &row.last_result) {
+        (Some(at), Some(result)) => match row.last_error.as_deref().filter(|e| !e.is_empty()) {
+            Some(error) => format!(" · 上次 {at} UTC {result}（{}）", last_error_preview(error)),
+            None => format!(" · 上次 {at} UTC {result}"),
+        },
+        _ => String::new(),
     };
     let next = row.next_run.as_deref().unwrap_or("未排定");
     let recur = if row.is_recurring { "cron" } else { "once" };
@@ -1605,7 +1804,7 @@ fn schedule_line(row: &crate::db::store::ScheduleRow, truncate: bool) -> String 
             + "…";
     }
     format!(
-        "#{}{state} [{}] {} {} ({recur}:{}) → 下次 {next} UTC · {dest}{agent_bits} · prompt={prompt}",
+        "#{}{state} [{}] {} {} ({recur}:{}) → 下次 {next} UTC{last_run} · {dest}{agent_bits} · prompt={prompt}",
         row.id, row.sphere, row.kind, row.title, row.cron
     )
 }
@@ -1687,13 +1886,17 @@ mod tests {
     }
 
     async fn tools() -> Tools {
+        tools_with_pool().await.0
+    }
+
+    async fn tools_with_pool() -> (Tools, sqlx::sqlite::SqlitePool) {
         let dir =
             std::env::temp_dir().join(format!("telebrain-tools-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let store = Store::connect(dir.join("t.db")).await.unwrap();
         let pool = store.pool().clone();
-        Tools::new(
-            Arc::new(UserDataStore::new(pool)),
+        let tools = Tools::new(
+            Arc::new(UserDataStore::new(pool.clone())),
             vec!["claude-code".to_string()],
             "Asia/Taipei".to_string(),
             Arc::new(ReplyRelay::new()),
@@ -1703,7 +1906,8 @@ mod tests {
             None,
             dir,
             None,
-        )
+        );
+        (tools, pool)
     }
 
     #[tokio::test]
@@ -1769,6 +1973,152 @@ mod tests {
         for name in ["heartbeat_list", "heartbeat_add", "heartbeat_remove"] {
             assert!(TOOL_NAMES.contains(&name));
         }
+    }
+
+    async fn seed_schedule(t: &Tools, cron: &str, is_recurring: bool, next_run: &str) -> i64 {
+        t.store
+            .add_schedule(
+                "每日",
+                "static",
+                "起床",
+                cron,
+                is_recurring,
+                next_run,
+                "-100",
+                None,
+                "personal",
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+    }
+
+    #[test]
+    fn 排程暫停與恢復工具在工具名單內() {
+        assert!(TOOL_NAMES.contains(&"schedule_pause"));
+        assert!(TOOL_NAMES.contains(&"schedule_resume"));
+        assert_eq!(TOOL_NAMES.len(), 37);
+        assert!(
+            permission_titles("telebrain", "schedule_pause")
+                .contains(&"mcp__telebrain__schedule_pause".to_string())
+        );
+    }
+
+    #[tokio::test]
+    async fn schedule_暫停與恢復並顯示在清單與詳情() {
+        let t = tools().await;
+        let id = seed_schedule(&t, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        let req = || Parameters(ScheduleIdRequest { schedule_id: id });
+
+        let reply = t.schedule_pause(req()).await;
+        assert!(reply.contains("已暫停"), "{reply}");
+        assert!(t.schedule_list().await.contains("[paused]"));
+        assert!(t.schedule_get(req()).await.contains("[paused]"));
+        assert!(t.schedule_pause(req()).await.contains("本來就是暫停"));
+
+        let reply = t.schedule_resume(req()).await;
+        assert!(reply.contains("已恢復"), "{reply}");
+        let row = t.store.get_schedule(id).await.unwrap().unwrap();
+        assert_eq!(row.paused_at, None);
+        assert!(
+            crate::schedules::parse_sqlite(row.next_run.as_deref().unwrap()).unwrap()
+                > chrono::Utc::now()
+        );
+        assert!(!t.schedule_list().await.contains("[paused]"));
+        assert!(t.schedule_resume(req()).await.contains("沒有暫停"));
+    }
+
+    #[tokio::test]
+    async fn schedule_恢復一次性過期與已結束與不存在() {
+        let t = tools().await;
+        let once = seed_schedule(&t, "2020-01-01 09:00", false, "2020-01-01 01:00:00").await;
+        t.schedule_pause(Parameters(ScheduleIdRequest { schedule_id: once }))
+            .await;
+        let reply = t
+            .schedule_resume(Parameters(ScheduleIdRequest { schedule_id: once }))
+            .await;
+        assert!(reply.starts_with("錯誤："), "{reply}");
+        assert!(
+            reply.contains("這個一次性排程的時間已過，請先修改時間"),
+            "{reply}"
+        );
+        assert!(
+            t.store
+                .get_schedule(once)
+                .await
+                .unwrap()
+                .unwrap()
+                .paused_at
+                .is_some()
+        );
+
+        let done = seed_schedule(&t, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        t.schedule_remove(Parameters(ScheduleIdRequest { schedule_id: done }))
+            .await;
+        for reply in [
+            t.schedule_pause(Parameters(ScheduleIdRequest { schedule_id: done }))
+                .await,
+            t.schedule_resume(Parameters(ScheduleIdRequest { schedule_id: done }))
+                .await,
+        ] {
+            assert!(
+                reply.starts_with("錯誤：") && reply.contains("已結束"),
+                "{reply}"
+            );
+        }
+        let missing = t
+            .schedule_pause(Parameters(ScheduleIdRequest { schedule_id: 9999 }))
+            .await;
+        assert!(missing.contains("找不到"), "{missing}");
+    }
+
+    #[tokio::test]
+    async fn schedule_remove_仍標成已結束而不刪除() {
+        let t = tools().await;
+        let id = seed_schedule(&t, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        let reply = t
+            .schedule_remove(Parameters(ScheduleIdRequest { schedule_id: id }))
+            .await;
+        assert!(reply.contains("已取消"), "{reply}");
+        let row = t.store.get_schedule(id).await.unwrap().expect("列仍在");
+        assert_eq!(row.status, "done");
+        assert!(t.schedule_list().await.contains("[done]"));
+    }
+
+    #[tokio::test]
+    async fn schedule_清單與詳情顯示上次執行狀態() {
+        let (t, pool) = tools_with_pool().await;
+        let id = seed_schedule(&t, "0 7 * * *", true, "2026-11-08 23:00:00").await;
+        let plain = seed_schedule(&t, "0 8 * * *", true, "2026-11-08 23:30:00").await;
+        sqlx::query("UPDATE schedules SET last_run_at = '2026-11-08 07:00:00', last_result = 'failed', last_error = 'boom' WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let list = t.schedule_list().await;
+        let line = list
+            .lines()
+            .find(|l| l.starts_with(&format!("#{id} ")))
+            .unwrap();
+        assert!(
+            line.contains("上次 2026-11-08 07:00:00 UTC failed（boom）"),
+            "{line}"
+        );
+        let plain_line = list
+            .lines()
+            .find(|l| l.starts_with(&format!("#{plain} ")))
+            .unwrap();
+        assert!(!plain_line.contains("上次"), "{plain_line}");
+        let detail = t
+            .schedule_get(Parameters(ScheduleIdRequest { schedule_id: id }))
+            .await;
+        assert!(
+            detail.contains("上次 2026-11-08 07:00:00 UTC failed（boom）"),
+            "{detail}"
+        );
     }
 
     #[tokio::test]
@@ -2409,6 +2759,51 @@ mod tests {
             .mytodo_complete(Parameters(MytodoIdRequest { todo_id: 999 }))
             .await;
         assert!(missing.contains("找不到"));
+    }
+
+    #[tokio::test]
+    async fn mytodo_start_流程與工具名稱() {
+        assert!(TOOL_NAMES.contains(&"mytodo_start"));
+
+        let t = tools().await;
+        t.mytodo_add(Parameters(MytodoAddRequest {
+            content: "買貓砂".into(),
+            due_at: None,
+        }))
+        .await;
+
+        let started = t
+            .mytodo_start(Parameters(MytodoIdRequest { todo_id: 1 }))
+            .await;
+        assert!(started.contains("已開始"), "實際回傳：{started}");
+
+        let default_list = t
+            .mytodo_list(Parameters(MytodoListRequest { status: None }))
+            .await;
+        assert!(
+            default_list.contains("#1 [doing] 買貓砂"),
+            "實際清單：{default_list}"
+        );
+
+        let active_list = t
+            .mytodo_list(Parameters(MytodoListRequest {
+                status: Some("active".into()),
+            }))
+            .await;
+        assert!(
+            active_list.contains("#1 [doing] 買貓砂"),
+            "實際 active 清單：{active_list}"
+        );
+
+        let doing_list = t
+            .mytodo_list(Parameters(MytodoListRequest {
+                status: Some("doing".into()),
+            }))
+            .await;
+        assert!(
+            doing_list.contains("#1 [doing] 買貓砂"),
+            "實際 doing 清單：{doing_list}"
+        );
     }
 
     #[tokio::test]
@@ -3053,5 +3448,130 @@ mod tests {
             memories.is_empty(),
             "complete 不得寫入 memories：{memories:?}"
         );
+    }
+
+    async fn seed_test_advice(
+        t: &Tools,
+        status: &str,
+        questions: &[&str],
+        draft: Option<&str>,
+    ) -> i64 {
+        let res = serde_json::json!({
+            "decision": "suggest",
+            "summary": "測試摘要",
+            "facts": ["事實1"],
+            "questions": questions,
+            "next_step": "下一步",
+            "reply_draft": draft,
+        });
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches \
+             (source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot, result_json) \
+             VALUES (1, -100, 42, 500, ?, 'snap', ?)",
+        )
+        .bind(status)
+        .bind(serde_json::to_string(&res).unwrap())
+        .execute(t.store.pool())
+        .await
+        .unwrap()
+        .last_insert_rowid()
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_propose_then_adopt() {
+        let t = tools().await;
+        let id = seed_test_advice(&t, "sent", &["Q1", "Q2"], Some("Draft A")).await;
+
+        let r = t
+            .inbox_advice_propose(Parameters(InboxAdviceProposeRequest {
+                advice_id: id,
+                reply_draft: Some("Draft B".into()),
+                answers: Some(vec![QuestionAnswer {
+                    index: 0,
+                    answer: "Ans 1".into(),
+                }]),
+            }))
+            .await;
+        assert!(!r.starts_with("錯誤"), "{r}");
+
+        let batch = crate::inbox::advice_store::get_batch(t.store.pool(), id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(batch.proposal_json.as_deref().unwrap().contains("Draft B"));
+        assert!(batch.answers_json.as_deref().unwrap().contains("Ans 1"));
+
+        let r2 = t
+            .inbox_advice_adopt_draft(Parameters(InboxAdviceAdoptDraftRequest { advice_id: id }))
+            .await;
+        assert!(!r2.starts_with("錯誤"), "{r2}");
+
+        let batch_after = crate::inbox::advice_store::get_batch(t.store.pool(), id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(batch_after.proposal_json.is_none());
+        let res: serde_json::Value =
+            serde_json::from_str(&batch_after.result_json.unwrap()).unwrap();
+        assert_eq!(res["reply_draft"], "Draft B");
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_propose_invalid_question_index() {
+        let t = tools().await;
+        let id = seed_test_advice(&t, "sent", &["Q1", "Q2", "Q3"], None).await;
+
+        let r = t
+            .inbox_advice_propose(Parameters(InboxAdviceProposeRequest {
+                advice_id: id,
+                reply_draft: None,
+                answers: Some(vec![QuestionAnswer {
+                    index: 3,
+                    answer: "Out of bounds".into(),
+                }]),
+            }))
+            .await;
+        assert!(r.starts_with("錯誤"), "{r}");
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_propose_non_sent_advice() {
+        let t = tools().await;
+        let id = seed_test_advice(&t, "ready", &["Q1"], None).await;
+
+        let r = t
+            .inbox_advice_propose(Parameters(InboxAdviceProposeRequest {
+                advice_id: id,
+                reply_draft: Some("Draft X".into()),
+                answers: None,
+            }))
+            .await;
+        assert!(r.starts_with("錯誤"), "{r}");
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_propose_both_fields_missing() {
+        let t = tools().await;
+        let id = seed_test_advice(&t, "sent", &["Q1"], None).await;
+
+        let r = t
+            .inbox_advice_propose(Parameters(InboxAdviceProposeRequest {
+                advice_id: id,
+                reply_draft: None,
+                answers: None,
+            }))
+            .await;
+        assert!(r.starts_with("錯誤"), "{r}");
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_adopt_draft_when_no_proposal() {
+        let t = tools().await;
+        let id = seed_test_advice(&t, "sent", &["Q1"], Some("Draft A")).await;
+
+        let r = t
+            .inbox_advice_adopt_draft(Parameters(InboxAdviceAdoptDraftRequest { advice_id: id }))
+            .await;
+        assert!(r.starts_with("錯誤"), "{r}");
     }
 }

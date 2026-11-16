@@ -37,6 +37,7 @@ impl AdviceBatchStatus {
         }
     }
 
+    #[allow(clippy::should_implement_trait)]
     pub fn from_str(s: &str) -> Option<Self> {
         match s {
             "pending_analysis" => Some(Self::PendingAnalysis),
@@ -86,6 +87,10 @@ pub struct AdviceBatchRecord {
     pub home_chat_id: i64,
     pub home_thread_id: Option<i64>,
     pub sent_message_id: Option<i64>,
+    pub sent_at: Option<String>,
+    pub dismissed_at: Option<String>,
+    pub proposal_json: Option<String>,
+    pub answers_json: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -111,6 +116,26 @@ fn row_to_batch(row: sqlx::sqlite::SqliteRow) -> Option<AdviceBatchRecord> {
         home_chat_id: row.get("home_chat_id"),
         home_thread_id: row.get("home_thread_id"),
         sent_message_id: row.get("sent_message_id"),
+        sent_at: row
+            .try_get::<Option<String>, _>("sent_at")
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty()),
+        dismissed_at: row
+            .try_get::<Option<String>, _>("dismissed_at")
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty()),
+        proposal_json: row
+            .try_get::<Option<String>, _>("proposal_json")
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty()),
+        answers_json: row
+            .try_get::<Option<String>, _>("answers_json")
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty()),
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
     })
@@ -297,7 +322,7 @@ pub async fn record_delivery_success(
 ) -> sqlx::Result<()> {
     sqlx::query(
         "UPDATE inbox_advice_batches \
-         SET status = 'sent', sent_message_id = ?, last_error = NULL, updated_at = datetime('now') \
+         SET status = 'sent', sent_message_id = ?, sent_at = datetime('now'), last_error = NULL, updated_at = datetime('now') \
          WHERE id = ?",
     )
     .bind(sent_message_id)
@@ -640,6 +665,66 @@ pub async fn set_source_titles(
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdviceActionResult {
+    Ok,
+    NotFound,
+    InvalidState,
+}
+
+/// 列出 status='sent' 且尚未略過的建議，依 sent_at 由新到舊。
+pub async fn list_active_advice(pool: &SqlitePool) -> sqlx::Result<Vec<AdviceBatchRecord>> {
+    let rows = sqlx::query(
+        "SELECT * FROM inbox_advice_batches \
+         WHERE status = 'sent' AND dismissed_at IS NULL \
+         ORDER BY sent_at DESC, id DESC",
+    )
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows.into_iter().filter_map(row_to_batch).collect())
+}
+
+/// 略過建議（只允許 status='sent' 且尚未略過）。
+pub async fn dismiss_advice(pool: &SqlitePool, id: i64) -> sqlx::Result<AdviceActionResult> {
+    let batch = get_batch(pool, id).await?;
+    let Some(batch) = batch else {
+        return Ok(AdviceActionResult::NotFound);
+    };
+    if batch.status != AdviceBatchStatus::Sent || batch.dismissed_at.is_some() {
+        return Ok(AdviceActionResult::InvalidState);
+    }
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET dismissed_at = datetime('now'), updated_at = datetime('now') \
+         WHERE id = ?",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(AdviceActionResult::Ok)
+}
+
+/// 復原略過的建議（只允許 status='sent' 且已略過）。
+pub async fn restore_advice(pool: &SqlitePool, id: i64) -> sqlx::Result<AdviceActionResult> {
+    let batch = get_batch(pool, id).await?;
+    let Some(batch) = batch else {
+        return Ok(AdviceActionResult::NotFound);
+    };
+    if batch.status != AdviceBatchStatus::Sent || batch.dismissed_at.is_none() {
+        return Ok(AdviceActionResult::InvalidState);
+    }
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET dismissed_at = NULL, updated_at = datetime('now') \
+         WHERE id = ?",
+    )
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(AdviceActionResult::Ok)
+}
+
 #[cfg(test)]
 pub mod tests {
     use super::*;
@@ -671,9 +756,17 @@ pub mod tests {
         let batch_id = b1.unwrap();
 
         // 重複選入相同 source -> 交易回滾回傳 None
-        let b2 = create_batch(pool, 100, "", "snapshot 2", -10, None, &[s1.clone()])
-            .await
-            .unwrap();
+        let b2 = create_batch(
+            pool,
+            100,
+            "",
+            "snapshot 2",
+            -10,
+            None,
+            std::slice::from_ref(&s1),
+        )
+        .await
+        .unwrap();
         assert!(b2.is_none());
 
         // 來源已被指派
@@ -697,10 +790,18 @@ pub mod tests {
         let pool = store.pool();
 
         let s1 = SourceRef::new(200, Some("topic1"), 10);
-        let b = create_batch(pool, 200, "topic1", "snap", -10, Some(5), &[s1.clone()])
-            .await
-            .unwrap()
-            .unwrap();
+        let b = create_batch(
+            pool,
+            200,
+            "topic1",
+            "snap",
+            -10,
+            Some(5),
+            std::slice::from_ref(&s1),
+        )
+        .await
+        .unwrap()
+        .unwrap();
 
         record_analysis_skip(pool, b).await.unwrap();
 
@@ -860,7 +961,7 @@ pub mod tests {
         let pool = store.pool();
 
         let s1 = SourceRef::new(600, None, 1);
-        let b = create_batch(pool, 600, "", "snap", -10, None, &[s1.clone()])
+        let b = create_batch(pool, 600, "", "snap", -10, None, std::slice::from_ref(&s1))
             .await
             .unwrap()
             .unwrap();

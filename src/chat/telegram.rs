@@ -541,6 +541,11 @@ impl TelegramAdapter {
         *self.bot_user_id.lock().unwrap()
     }
 
+    /// 取得傳送給大腦排隊的 sender 端。
+    pub fn inbox_sender(&self) -> mpsc::UnboundedSender<IncomingMessage> {
+        self.inbox_tx.clone()
+    }
+
     /// 只能設定一次（開機時）；重複呼叫忽略後來的。
     pub fn set_inbox_handler(
         &self,

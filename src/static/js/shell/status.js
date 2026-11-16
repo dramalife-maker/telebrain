@@ -1,0 +1,199 @@
+function stopPolls() {
+  if (logsTimer) { clearInterval(logsTimer); logsTimer = null; }
+  if (typeof stopAdviceThread === 'function') stopAdviceThread();
+}
+
+async function shellJson(path) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error('無法連線');
+  const body = await response.json();
+  if (!body.ok) throw new Error('無法讀取');
+  return body;
+}
+
+async function refreshBrain() {
+  try {
+    const body = await shellJson('/api/brain');
+    const current = body.agent ? body.agent + ' / ' + (body.model || '預設模型') : '大腦未就緒';
+    setText('brain-indicator', body.agent ? '大腦 ' + body.agent + ' · ' + (body.model || '預設模型') : current);
+    setText('brain-current', current);
+  } catch (_) {
+    setText('brain-indicator', '大腦未就緒');
+    setText('brain-current', '大腦未就緒');
+  }
+}
+
+function updateInboxBadge(pendingCount) {
+  const badge = el('inbox-badge');
+  if (!badge) return;
+  const count = Number(pendingCount);
+  if (count > 0) {
+    badge.textContent = String(count);
+    badge.hidden = false;
+  } else {
+    badge.textContent = '';
+    badge.hidden = true;
+  }
+}
+
+async function refreshInboxBadge() {
+  try {
+    const res = await fetch('/api/inbox');
+    if (!res.ok) {
+      if (typeof updateOverviewInboxEntry === 'function') {
+        updateOverviewInboxEntry({ error: true });
+      }
+      return;
+    }
+    const body = await res.json();
+    if (!body || !body.ok || body.enabled === false) {
+      updateInboxBadge(0);
+      if (typeof updateOverviewInboxEntry === 'function') {
+        updateOverviewInboxEntry(body || { enabled: false });
+      }
+      return;
+    }
+    updateInboxBadge(body.pending_count || 0);
+    if (typeof updateOverviewInboxEntry === 'function') {
+      updateOverviewInboxEntry(body);
+    }
+  } catch (_) {
+    if (typeof updateOverviewInboxEntry === 'function') {
+      updateOverviewInboxEntry({ error: true });
+    }
+  }
+}
+
+async function refreshShell() {
+  const tasks = [refreshStatus(), refreshBrain(), refreshInboxBadge()];
+  if (typeof refreshAdviceThread === 'function') tasks.push(refreshAdviceThread());
+  await Promise.allSettled(tasks);
+}
+
+let consecutiveStatusFailures = 0;
+let lastSuccessfulStatusTime = null;
+let lastStatusWasUnreachable = false;
+
+function getStatusTimezone() {
+  if (typeof savedConfig !== 'undefined' && savedConfig?.scheduler?.timezone) {
+    return savedConfig.scheduler.timezone;
+  }
+  return Intl.DateTimeFormat().resolvedOptions().timeZone;
+}
+
+function formatStatusTime(date) {
+  if (!date) return '';
+  const tz = getStatusTimezone();
+  try {
+    const dtf = new Intl.DateTimeFormat('zh-Hant', {
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hour12: false,
+      ...(tz ? { timeZone: tz } : {})
+    });
+    return dtf.format(date);
+  } catch (_) {
+    return date.toLocaleTimeString();
+  }
+}
+
+async function refreshStatus() {
+  let res;
+  try {
+    res = await shellJson('/api/status');
+  } catch (_) {
+    consecutiveStatusFailures++;
+    setText('shell-runtime', '無法連線');
+    el('shell-runtime').dataset.mode = 'offline';
+    if (consecutiveStatusFailures >= 2) {
+      lastStatusWasUnreachable = true;
+      const banner = el('service-unreachable-banner');
+      if (banner) {
+        banner.hidden = false;
+        const timeEl = el('service-unreachable-time');
+        if (timeEl && lastSuccessfulStatusTime) {
+          timeEl.textContent = '（上次成功：' + formatStatusTime(lastSuccessfulStatusTime) + '）';
+        }
+      }
+    }
+    return;
+  }
+
+  const wasUnreachable = lastStatusWasUnreachable || consecutiveStatusFailures >= 2;
+  consecutiveStatusFailures = 0;
+  lastSuccessfulStatusTime = new Date();
+
+  if (wasUnreachable) {
+    lastStatusWasUnreachable = false;
+    const banner = el('service-unreachable-banner');
+    if (banner) banner.hidden = true;
+    const announce = el('service-reconnected-announce');
+    if (announce) {
+      announce.textContent = '已重新連線';
+    }
+    if (typeof activeTool !== 'undefined' && activeTool && typeof showTool === 'function') {
+      showTool(activeTool);
+    }
+  }
+
+  setText('shell-runtime', res.mode === 'running' ? '運行中' : '設定模式');
+  el('shell-runtime').dataset.mode = res.mode;
+  if (typeof res.settings_pending_apply === 'boolean' && pendingApply !== res.settings_pending_apply) {
+    pendingApply = res.settings_pending_apply;
+    updateSettingsState();
+  }
+  setText('runtime-info', 'v' + res.version + ' · 已運行 ' + formatUptime(res.uptime_seconds));
+  el('runtime-info').hidden = false;
+  const banner = el('status-reason-banner');
+  const reasonEl = el('status-reason');
+  if (banner && reasonEl) {
+    if (res.mode === 'setup' && res.reason) {
+      banner.hidden = false;
+      reasonEl.textContent = res.reason;
+    } else {
+      banner.hidden = true;
+      reasonEl.textContent = '';
+    }
+  }
+}
+
+const serviceRetryBtn = el('service-retry-btn');
+if (serviceRetryBtn) {
+  serviceRetryBtn.addEventListener('click', () => {
+    refreshStatus();
+  });
+}
+
+function formatUptime(seconds) {
+  const total = Math.max(0, Math.floor(Number(seconds) || 0));
+  const days = Math.floor(total / 86400);
+  const hours = Math.floor(total / 3600) % 24;
+  const minutes = Math.floor(total / 60) % 60;
+  if (days > 0) return days + ' 天 ' + hours + ' 小時';
+  if (hours > 0) return hours + ' 小時 ' + minutes + ' 分';
+  if (minutes > 0) return minutes + ' 分';
+  return '不到 1 分鐘';
+}
+
+async function refreshLogs() {
+  const pre = el('log-text');
+  const nearBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+  const res = await fetch('/api/logs').then(r => r.json());
+  el('log-notice').textContent = res.notice || '';
+  pre.textContent = res.text || '';
+  if (nearBottom) pre.scrollTop = pre.scrollHeight;
+}
+
+function toolLoadFailure(name, err) {
+  const retryFn = () => {
+    if (name === 'settings') {
+      if (typeof load === 'function') {
+        withToolLoading('settings', () => load()).catch(e => toolLoadFailure('settings', e));
+      }
+    } else if (typeof showTool === 'function') {
+      showTool(name);
+    }
+  };
+  if (typeof showToolError === 'function') {
+    showToolError(name, err, retryFn);
+  }
+}

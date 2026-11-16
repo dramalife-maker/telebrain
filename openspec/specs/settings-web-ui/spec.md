@@ -8,7 +8,7 @@ TBD - created by archiving change 'add-settings-web-ui'. Update Purpose after ar
 
 ### Requirement: Built-in settings page
 
-The system SHALL serve a single-page desktop UI from the built-in HTTP server, embedded in the binary without any frontend build step. When the full runtime is healthy, the UI and its APIs SHALL be mounted on the same axum instance as the MCP server. `GET /` and `GET /settings` SHALL return that page. Settings JSON APIs SHALL remain under `/settings/api/*`. All listeners for this UI SHALL bind to 127.0.0.1 only. Opening `/settings` SHALL show the Settings tool.
+The system SHALL serve a single-page desktop UI from the built-in HTTP server, embedded in the binary without any frontend build step. When the full runtime is healthy, the UI and its APIs SHALL be mounted on the same axum instance as the MCP server. `GET /` and `GET /settings` SHALL return that page. The page SHALL consist of `index.html` plus stylesheets and scripts stored under `src/static/`; a debug build SHALL read them from disk and a release build SHALL embed them in the binary. Settings JSON APIs SHALL remain under `/settings/api/*`. All listeners for this UI SHALL bind to 127.0.0.1 only. Opening `/settings` SHALL show the Settings tool.
 
 #### Scenario: Settings page available in normal mode
 
@@ -29,18 +29,49 @@ The system SHALL serve a single-page desktop UI from the built-in HTTP server, e
 
 
 <!-- @trace
-source: desktop-app-status-logs
-updated: 2026-08-13
+source: console-static-split
+updated: 2026-11-07
 code:
-  - src/settings/page.html
-  - src/main.rs
+  - CLAUDE.md
+  - src/static/js/planning/date.js
+  - src/static/js/core/banner.js
+  - build.rs
+  - src/static/js/data/memory.js
+  - src/static/js/schedule/drawer.js
   - src/settings/tests.rs
-  - src/config.rs
-  - src/settings/mod.rs
-  - src/tray/mod.rs
-  - src/tray/window.rs
+  - src/static/js/core/dom.js
   - src/settings/handlers.rs
-  - src/settings/state.rs
+  - src/static/css/shell.css
+  - src/settings/mod.rs
+  - src/static/js/settings/models.js
+  - src/static/js/shell/status.js
+  - docs/design/frontend.md
+  - scripts/test-control-panel.cjs
+  - src/static/js/core/state.js
+  - src/static/css/pages.css
+  - src/static/js/settings/form.js
+  - src/static/index.html
+  - docs/design/implementation-gap.md
+  - src/settings/page.html
+  - src/static/js/settings/inbox.js
+  - src/static/js/settings/chat.js
+  - src/static/js/shell/nav.js
+  - src/static/js/data/projects.js
+  - src/static/js/settings/agents.js
+  - src/static/js/planning/overview.js
+  - PRODUCT.md
+  - Cargo.toml
+  - src/static/js/data/sessions.js
+  - docs/design/console.md
+  - src/static/js/planning/todos.js
+  - src/static/css/tokens.css
+  - src/static/js/planning/calendar.js
+  - src/static/js/settings/actions.js
+  - src/static/js/data/nav.js
+  - src/static/js/settings/state.js
+  - src/static/js/app.js
+  - src/static/js/schedule/list.js
+  - src/static/js/shell/url.js
 -->
 
 ---
@@ -303,12 +334,12 @@ code:
 ---
 ### Requirement: Settings page left navigation
 
-When the Settings tool is active, the UI SHALL present exactly five inner navigation sections: Chat, Brain, Agent, Models, and System. The Chat section SHALL contain Telegram bot token, admin id, home group id, optional home thread id, and the allowlist editor. The Brain section SHALL contain brain agent, model, effort, and session reset hours. The Agent section SHALL contain the agent catalog editor and SHALL NOT contain the model catalog. The Models section SHALL contain the model catalog. The System section SHALL contain MCP host, MCP port, MCP token, database path, scheduler fields, and permissions. Opening the Settings tool SHALL show the Chat section. Save and Apply SHALL remain global to the configuration and SHALL be shown only while the Settings tool is active.
+When the Settings tool is active, the UI SHALL present exactly eight inner navigation sections in the list column of the list-detail layout in this order: Chat, Inbox Rules, Inbox Whitelist, Brain, Agent, Models, System, and Logs. The Chat section SHALL contain Telegram bot token, admin id, home group id, optional home thread id, and the allowlist editor. The Inbox Rules section SHALL contain the existing inbox settings except the whitelist, which SHALL be in the Inbox Whitelist section. The Brain section SHALL contain brain agent, model, effort, and session reset hours. The Agent section SHALL contain the agent catalog editor and SHALL NOT contain the model catalog. The Models section SHALL contain the model catalog. The System section SHALL contain MCP host, MCP port, MCP token, database path, scheduler fields, and permissions. The Logs section SHALL show the daily log tail, refreshed every 3000 milliseconds only while that section is visible. Opening the Settings tool without a section SHALL show the Chat section. Save SHALL remain global to the configuration and SHALL appear in the save bar of the detail column while there are unsaved edits. Apply SHALL appear in the pending notice of the list column while saved changes are pending application. The Settings tool SHALL NOT show the page action row.
 
 #### Scenario: First load shows Chat section
 
-- **WHEN** the Settings tool becomes active
-- **THEN** the Chat section is visible and the other four sections are not the active view
+- **WHEN** the Settings tool becomes active without a section
+- **THEN** the Chat section is visible and the other seven sections are not the active view
 
 #### Scenario: Switching sections does not save
 
@@ -323,14 +354,17 @@ When the Settings tool is active, the UI SHALL present exactly five inner naviga
 - **AND** selecting Models shows the model catalog
 - **AND** selecting Agent does not show the model catalog
 
+#### Scenario: Logs polling follows the section
 
-<!-- @trace
-source: model-catalog-own-tab
-updated: 2026-08-23
-code:
-  - src/settings/page.html
-  - src/settings/tests.rs
--->
+- **GIVEN** the Logs section is visible
+- **WHEN** the operator selects the Chat section
+- **THEN** the page stops requesting `GET /api/logs`
+
+#### Scenario: Save bar follows unsaved edits
+
+- **GIVEN** there are no unsaved edits
+- **WHEN** the operator changes a field
+- **THEN** the save bar appears in the detail column with Save
 
 ---
 ### Requirement: Operator-facing copy never mentions YAML
@@ -407,7 +441,7 @@ code:
 ---
 ### Requirement: First-run simple setup form
 
-When `GET /settings/api/config` returns `source` `template`, the Settings tool SHALL default to a simple setup form that shows only the Telegram bot token, admin id, and home group id fields, plus Save, Apply, and a control to open advanced settings. The simple form SHALL NOT require the operator to edit the allowlist, brain, agents, or system sections. Saving from the simple form SHALL submit a full configuration that includes the template defaults for unspecified fields and an `allowed` map containing exactly one entry whose key is the home group id and whose `user_ids` contain the admin id with `require_mention` false.
+When `GET /settings/api/config` returns `source` `template`, the Settings tool SHALL default to a two-step setup form: step one takes the Telegram bot token and checks its format as it is typed; step two, available once the format is valid, offers chat detection through `POST /settings/api/setup/detect` and a manual entry option for the admin id and home group id. Choosing a detected private chat SHALL fill the admin id from the sender and leave the home group id empty; choosing a detected group SHALL fill the admin id from the sender and the home group id from the chat. The form SHALL offer one primary action, Save and Start, that saves and applies without the apply confirmation dialog and then shows a completion view, plus a control to open advanced settings. The simple form SHALL NOT require the operator to edit the allowlist, brain, agents, or system sections. Saving from the simple form SHALL submit a full configuration that includes the template defaults for unspecified fields and an `allowed` map containing exactly one entry whose key is the home group id and whose `user_ids` contain the admin id with `require_mention` false. When the home group id is empty, the admin id SHALL be used as the home group id.
 
 #### Scenario: Template opens simple form
 
@@ -435,27 +469,23 @@ When `GET /settings/api/config` returns `source` `template`, the Settings tool S
 - **WHEN** the operator chooses advanced settings
 - **THEN** the existing four-section settings form is shown
 
+#### Scenario: Empty home group uses the private chat
 
-<!-- @trace
-source: config-to-sqlite
-updated: 2026-08-26
-code:
-  - src/settings/handlers.rs
-  - src/db/settings.rs
-  - src/db/schema.sql
-  - src/tray/mod.rs
-  - CHANGELOG.md
-  - src/db/mod.rs
-  - src/db/store.rs
-  - src/main.rs
-  - src/cli.rs
-  - src/settings/tests.rs
-  - src/settings/page.html
-  - src/settings/state.rs
-  - src/config.rs
-  - config.example.yaml
-  - README.md
--->
+- **GIVEN** the setup form with admin id `42` and an empty home group id
+- **WHEN** the operator saves
+- **THEN** `chat.group_id` is `42`
+- **AND** `chat.allowed` is `{ "42": { "user_ids": [42], "require_mention": false } }`
+
+#### Scenario: Pick a detected group
+
+- **GIVEN** detection returned group `家` with chat id `-100200300` sent by user `10000001`
+- **WHEN** the operator picks `家`
+- **THEN** the admin id is `10000001` and the home group id is `-100200300`
+
+#### Scenario: Detection step locked until the token is valid
+
+- **WHEN** the token field holds `abc`
+- **THEN** the detection control is disabled and a format hint is shown
 
 ---
 ### Requirement: Existing config keeps full settings form
@@ -588,18 +618,18 @@ code:
 ---
 ### Requirement: Model catalog view in Models section
 
-The Models section SHALL show a model catalog block with one card per known profile (`claude-code`, `cursor`, `kiro`, `codex`). The `claude-code` card SHALL have no refresh control and SHALL load its cached list automatically (`GET /api/models?profile=claude-code`, no `refresh`) whenever the Models section becomes active. Each of the `cursor`, `kiro`, and `codex` cards SHALL have a refresh control that requests `GET /api/models?profile=<name>&refresh=1`; these three cards SHALL start empty and SHALL NOT fetch until the operator activates the refresh control. While a refresh request is in flight, the triggering control SHALL be disabled and SHALL show a loading state. A card's list SHALL render each model as a row with model id, label, source (`seed` or `cli`), and an enabled checkbox; disabled models SHALL remain visible in the list, styled to indicate they are disabled, not hidden. Toggling a row's checkbox SHALL call `PUT /api/models/toggle` for that row's `(profile, model_id)`; on failure the checkbox SHALL revert to its prior state and an error SHALL be shown. When a refresh request fails, the card SHALL keep showing its previous list content and SHALL display the error text instead of clearing the list.
+The Models section SHALL show one tab per known profile (`claude-code`, `cursor`, `kiro`, `codex`, `agy`), each labelled with its enabled count once loaded. The `claude-code` tab SHALL load its cached list automatically (`GET /api/models?profile=claude-code`, no `refresh`) whenever the Models section becomes active. Every other profile SHALL NOT fetch until the operator activates its refresh control, which requests `GET /api/models?profile=<name>&refresh=1`. While a refresh request is in flight, the refresh control SHALL be disabled and SHALL show a loading state. Each tab SHALL offer a search field, a show-all toggle and a summary of enabled and total models. By default the list SHALL show enabled models only; with show-all on or a non-empty search it SHALL show every matching model, marking disabled ones as disabled. Toggling a model's checkbox SHALL call `PUT /api/models/toggle` for that `(profile, model_id)`; on success the row SHALL briefly show `已生效`, and on failure the checkbox SHALL revert to its prior state and an error SHALL be shown. When a refresh request fails, the tab SHALL keep showing its previous list and SHALL display the error text.
 
 #### Scenario: Opening Models section loads Claude Code list automatically
 
 - **WHEN** the operator opens the Models section
-- **THEN** the `claude-code` card's model list is populated without the operator clicking anything
+- **THEN** the `claude-code` tab's model list is populated without the operator clicking anything
 
-#### Scenario: CLI-backed card starts empty
+#### Scenario: CLI-backed profile starts empty
 
-- **WHEN** the operator opens the Models section
-- **THEN** the `cursor`, `kiro`, and `codex` cards show an empty/not-yet-loaded state
-- **AND** no `refresh=1` request has been made for those profiles
+- **WHEN** the operator opens the `kiro` tab before refreshing it
+- **THEN** the tab shows a not-yet-loaded state
+- **AND** no `refresh=1` request has been made for `kiro`
 
 #### Scenario: Opening Agent section does not show the catalog
 
@@ -608,40 +638,35 @@ The Models section SHALL show a model catalog block with one card per known prof
 
 #### Scenario: Refresh button shows loading state
 
-- **WHEN** the operator clicks the `kiro` card's refresh control
+- **WHEN** the operator activates the `kiro` refresh control
 - **THEN** that control is disabled and shows a loading indication until the request completes
 
 #### Scenario: Failed refresh keeps the previous list
 
-- **GIVEN** the `kiro` card already shows a list from a prior successful refresh
-- **WHEN** the operator clicks refresh again and the request fails
-- **THEN** the card still shows the previously loaded list
+- **GIVEN** the `kiro` tab already shows a list from a prior successful refresh
+- **WHEN** the operator refreshes again and the request fails
+- **THEN** the tab still shows the previously loaded list
 - **AND** an error message from the response is shown
 
-#### Scenario: Disabled model stays visible in the catalog list
+#### Scenario: Enabled models by default
 
-- **GIVEN** the `kiro` card shows a model row with `enabled` false
-- **WHEN** the card's list renders
-- **THEN** that row is still shown, visually marked as disabled
+- **GIVEN** the `kiro` list has one enabled and one disabled model
+- **WHEN** the tab renders with show-all off and an empty search
+- **THEN** only the enabled model is listed
+- **WHEN** the operator turns show-all on
+- **THEN** both are listed and the disabled one is marked disabled
 
 #### Scenario: Toggling a checkbox updates enabled state
 
 - **WHEN** the operator unchecks a model row's enabled checkbox
 - **THEN** the page sends `PUT /api/models/toggle` with that row's profile, model id, and `enabled: false`
+- **AND** on success the row shows `已生效`
 
 #### Scenario: Failed toggle reverts the checkbox
 
 - **WHEN** the operator toggles a checkbox and the toggle request fails
 - **THEN** the checkbox reverts to its state before the click
 - **AND** an error is shown
-
-<!-- @trace
-source: model-catalog-own-tab
-updated: 2026-08-23
-code:
-  - src/settings/page.html
-  - src/settings/tests.rs
--->
 
 ---
 ### Requirement: Allowed-chat rows can be labeled in the settings UI
@@ -1009,3 +1034,360 @@ code:
   - src/brain.rs
   - CHANGELOG.md
 -->
+
+---
+### Requirement: Static frontend assets
+
+The system SHALL expose `GET /static/{*path}` on the settings router, guarded by the same same-origin check as the settings API. An existing asset SHALL return HTTP 200 with a `Content-Type` matching its file extension. An unknown path SHALL return HTTP 404 and SHALL NOT expose any file outside `src/static/`. Every asset response and the `GET /` and `GET /settings` responses SHALL include `Cache-Control: no-cache`.
+
+#### Scenario: Existing asset
+
+- **WHEN** the browser requests `GET /static/css/tokens.css`
+- **THEN** the status is 200
+- **AND** `Content-Type` is `text/css`
+- **AND** `Cache-Control` is `no-cache`
+
+#### Scenario: Cross-origin request
+
+- **WHEN** a request for `GET /static/js/app.js` carries an `Origin` that differs from `Host`
+- **THEN** the status is 403
+
+##### Example: unknown paths
+
+| Path | Status |
+| ---- | ------ |
+| `/static/nope.js` | 404 |
+| `/static/../Cargo.toml` | 404 |
+| `/static/%2e%2e/Cargo.toml` | 404 |
+
+
+<!-- @trace
+source: console-static-split
+updated: 2026-11-07
+code:
+  - CLAUDE.md
+  - src/static/js/planning/date.js
+  - src/static/js/core/banner.js
+  - build.rs
+  - src/static/js/data/memory.js
+  - src/static/js/schedule/drawer.js
+  - src/settings/tests.rs
+  - src/static/js/core/dom.js
+  - src/settings/handlers.rs
+  - src/static/css/shell.css
+  - src/settings/mod.rs
+  - src/static/js/settings/models.js
+  - src/static/js/shell/status.js
+  - docs/design/frontend.md
+  - scripts/test-control-panel.cjs
+  - src/static/js/core/state.js
+  - src/static/css/pages.css
+  - src/static/js/settings/form.js
+  - src/static/index.html
+  - docs/design/implementation-gap.md
+  - src/settings/page.html
+  - src/static/js/settings/inbox.js
+  - src/static/js/settings/chat.js
+  - src/static/js/shell/nav.js
+  - src/static/js/data/projects.js
+  - src/static/js/settings/agents.js
+  - src/static/js/planning/overview.js
+  - PRODUCT.md
+  - Cargo.toml
+  - src/static/js/data/sessions.js
+  - docs/design/console.md
+  - src/static/js/planning/todos.js
+  - src/static/css/tokens.css
+  - src/static/js/planning/calendar.js
+  - src/static/js/settings/actions.js
+  - src/static/js/data/nav.js
+  - src/static/js/settings/state.js
+  - src/static/js/app.js
+  - src/static/js/schedule/list.js
+  - src/static/js/shell/url.js
+-->
+
+---
+### Requirement: Frontend script loading
+
+`index.html` SHALL load every script as a classic script from an absolute `/static/js/` path, in dependency order, with scripts under `js/core/` first and `js/app.js` last. No script tag SHALL use `async`, `defer` or `type="module"`. Script files SHALL NOT contain `import` or `export` statements. Every file under `src/static/js/` SHALL be referenced by `index.html`.
+
+#### Scenario: Page loads without script errors
+
+- **WHEN** the page loads on any tool
+- **THEN** no uncaught error is raised
+
+#### Scenario: Load order
+
+- **WHEN** `index.html` is parsed
+- **THEN** the first script is under `/static/js/core/`
+- **AND** the last script is `/static/js/app.js`
+
+<!-- @trace
+source: console-static-split
+updated: 2026-11-07
+code:
+  - CLAUDE.md
+  - src/static/js/planning/date.js
+  - src/static/js/core/banner.js
+  - build.rs
+  - src/static/js/data/memory.js
+  - src/static/js/schedule/drawer.js
+  - src/settings/tests.rs
+  - src/static/js/core/dom.js
+  - src/settings/handlers.rs
+  - src/static/css/shell.css
+  - src/settings/mod.rs
+  - src/static/js/settings/models.js
+  - src/static/js/shell/status.js
+  - docs/design/frontend.md
+  - scripts/test-control-panel.cjs
+  - src/static/js/core/state.js
+  - src/static/css/pages.css
+  - src/static/js/settings/form.js
+  - src/static/index.html
+  - docs/design/implementation-gap.md
+  - src/settings/page.html
+  - src/static/js/settings/inbox.js
+  - src/static/js/settings/chat.js
+  - src/static/js/shell/nav.js
+  - src/static/js/data/projects.js
+  - src/static/js/settings/agents.js
+  - src/static/js/planning/overview.js
+  - PRODUCT.md
+  - Cargo.toml
+  - src/static/js/data/sessions.js
+  - docs/design/console.md
+  - src/static/js/planning/todos.js
+  - src/static/css/tokens.css
+  - src/static/js/planning/calendar.js
+  - src/static/js/settings/actions.js
+  - src/static/js/data/nav.js
+  - src/static/js/settings/state.js
+  - src/static/js/app.js
+  - src/static/js/schedule/list.js
+  - src/static/js/shell/url.js
+-->
+
+---
+### Requirement: Allowed chat topic list validation
+
+The topic list field of an allowed chat row SHALL accept comma-separated integers and the literal `null`. Only the literal `null`, matched case-sensitively, SHALL produce a `null` entry in `thread_ids`. Empty segments SHALL be ignored. A blank field SHALL omit `thread_ids`. Any other segment, or a non-blank field that contains no segments after empty ones are ignored, SHALL be invalid. When any row is invalid, saving SHALL NOT send `PUT /settings/api/config`, applying SHALL NOT send the apply request, the Chat section SHALL become visible, the invalid field SHALL show an error below its row and receive focus, and the entered text SHALL remain.
+
+#### Scenario: Invalid topic text blocks saving
+
+- **GIVEN** an allowed chat row has the topic list `12a, 34`
+- **WHEN** the operator selects Save
+- **THEN** no `PUT /settings/api/config` request is sent
+- **AND** the field shows an error and keeps `12a, 34`
+
+#### Scenario: Invalid topic text blocks applying
+
+- **GIVEN** an allowed chat row has the topic list `12a, 34`
+- **WHEN** the operator selects Apply
+- **THEN** neither `PUT /settings/api/config` nor the apply request is sent
+
+#### Scenario: Trailing comma does not admit General
+
+- **GIVEN** an allowed chat row has the topic list `34,`
+- **WHEN** the operator saves settings
+- **THEN** the submitted `thread_ids` is `[34]`
+
+##### Example: topic list parsing
+
+| Field | Submitted `thread_ids` |
+| ----- | ---------------------- |
+| blank | omitted |
+| `null` | `[null]` |
+| `null, 42` | `[null, 42]` |
+| `34,` | `[34]` |
+| `12a, 34` | blocked |
+| `1.5` | blocked |
+| `NULL` | blocked |
+| `,` | blocked |
+
+<!-- @trace
+source: thread-list-strict-parse
+updated: 2026-11-07
+code:
+  - scripts/test-control-panel.cjs
+  - src/static/js/settings/actions.js
+  - src/static/js/settings/form.js
+  - src/static/js/core/dom.js
+  - src/static/js/settings/chat.js
+-->
+
+---
+### Requirement: Secret hints in the config response
+
+`GET /settings/api/config` SHALL include `secret_hints` with the keys `chat.token`, `inbox.user_client_api_hash` and `inbox.todo_mcp_token`. When `source` is `store`, each value SHALL be the last four characters of the stored secret when the secret has at least eight characters, and null otherwise. When `source` is `template`, every value SHALL be null. The response SHALL NOT contain any secret in full and SHALL NOT include a hint for the MCP token.
+
+#### Scenario: Stored bot token
+
+- **GIVEN** the stored bot token is `123456:ABCDEFa1B2`
+- **WHEN** the panel requests `GET /settings/api/config`
+- **THEN** `secret_hints["chat.token"]` is `a1B2`
+- **AND** the response body does not contain `123456:ABCDEFa1B2`
+
+##### Example: hint values
+
+| Stored value | Hint |
+| ------------ | ---- |
+| empty | null |
+| `abc1234` | null |
+| `abcd1234` | `1234` |
+
+---
+### Requirement: Settings group list
+
+The Settings tool SHALL list its groups under the headings Telegram (Chat, Inbox Rules, Inbox Whitelist), Brain and Agent (Brain, Agent, Models) and System (System, Logs). Each group SHALL show a one-line summary of its current values, `未儲存` when it has unsaved edits, and otherwise `待套用` when its saved changes are pending application in this tab. A search field SHALL filter the groups by group name, field name and collection item name (allowed chat label, agent name, model id), case-insensitively, and SHALL highlight the matching fields of the selected group. The detail column SHALL state how its changes take effect.
+
+#### Scenario: Search a field
+
+- **WHEN** the operator searches `摘要時間`
+- **THEN** only the Inbox Rules group is listed
+- **AND** selecting it highlights the digest time field
+
+#### Scenario: Unsaved badge
+
+- **WHEN** the operator changes the admin id
+- **THEN** the Chat group shows `未儲存`
+
+---
+### Requirement: Read-first settings rows
+
+In the Chat, Inbox Rules, Brain and System groups, each single-value field SHALL first show its name and current value with an edit control, and SHALL show its input only after the operator selects edit. Confirming SHALL keep the new value as an unsaved edit; cancelling SHALL restore the value held before editing. A field that fails validation SHALL open in edit mode with its error. The bot token, the user-client API hash and the todo destination token SHALL show `••••` followed by their hint and `已鎖定`, or `未設定` without a hint, and SHALL accept a new value only through a replace control that opens a password input. A secret that was not replaced SHALL be submitted as the mask placeholder.
+
+#### Scenario: Edit and cancel
+
+- **GIVEN** the admin id is `123`
+- **WHEN** the operator edits it to `456` and cancels
+- **THEN** the field shows `123` and there are no unsaved edits
+
+#### Scenario: Replace the bot token
+
+- **WHEN** the operator replaces the bot token and saves
+- **THEN** the submitted `chat.token` is the new value
+
+#### Scenario: Keep the bot token
+
+- **WHEN** the operator saves without replacing the bot token
+- **THEN** the submitted `chat.token` is the mask placeholder
+
+---
+### Requirement: Settings save bar and pending notice
+
+While there are unsaved edits, the detail column SHALL show the number of changed fields with Discard and Save. Save SHALL save every group. Discard SHALL restore every field to the saved value and close open edits. While `settings_pending_apply` is true, the list column SHALL show that saved changes take effect after a restart, naming the saved groups when this tab recorded them, with an Apply control. Apply SHALL open a confirmation dialog that states the restart, the handling of new Telegram messages and the 60-second wait for running work, and SHALL send the apply request only after confirmation.
+
+#### Scenario: Count changes across groups
+
+- **WHEN** the operator changes one field in Chat and one in System
+- **THEN** the save bar shows 2 unsaved changes
+
+#### Scenario: Pending notice after reload
+
+- **GIVEN** settings were saved and not applied
+- **WHEN** the operator reloads the page
+- **THEN** the pending notice is shown without group names
+
+#### Scenario: Cancel apply
+
+- **WHEN** the operator opens Apply and cancels the dialog
+- **THEN** no apply request is sent
+
+---
+### Requirement: Allowed chat list
+
+The Chat section SHALL list allowed chats below its single-value fields. Each collapsed chat SHALL show its label, chat id, number of user ids and topic summary, and SHALL open its fields only after the operator selects edit. A new chat SHALL open expanded. When the allowlist is empty the section SHALL show one blank expanded row. Deleting a chat SHALL require confirmation in a dialog that names the chat. A chat with a validation error SHALL open expanded.
+
+#### Scenario: Collapsed summary
+
+- **GIVEN** an allowed chat labelled `工作群` with chat id `-456`, two user ids and topics `null, 42`
+- **WHEN** the Chat section renders
+- **THEN** the collapsed row shows `工作群`, `-456`, `2 位使用者` and the topics
+
+#### Scenario: Cancel deletion
+
+- **WHEN** the operator deletes `工作群` and cancels the dialog
+- **THEN** the chat remains and there are no unsaved edits
+
+---
+### Requirement: Inbox whitelist group
+
+The Inbox Whitelist section SHALL show direct-message and group tabs with their entry counts, the entries of the selected tab, and recent dialogs of the same kind that are not yet whitelisted. Adding a recent dialog SHALL add it to the selected tab, mark it as newly added and remove it from the recent list. Removing an entry SHALL mark the whitelist as unsaved. When the user client is not connected, the recent list SHALL show the existing hint. The Inbox Rules section SHALL link to the Inbox Whitelist section. Opening `section=whitelist` SHALL show the Inbox Whitelist section.
+
+#### Scenario: Add from recent dialogs
+
+- **GIVEN** a recent group dialog `讀書會` that is not whitelisted
+- **WHEN** the operator selects the group tab and adds `讀書會`
+- **THEN** `讀書會` appears in the group list marked as newly added
+- **AND** it no longer appears in the recent list
+
+---
+### Requirement: Agent list
+
+The Agent section SHALL show a searchable list in a fixed-height scrolling frame. Each agent SHALL show its name, profile and model, `good_at` text and enabled state, and SHALL expand to offer edit, enable or disable, and delete. Search SHALL match name and `good_at` text case-insensitively. Adding an agent SHALL open an empty editor at the top of the list. Deleting SHALL require confirmation in a dialog that names the agent and offers disabling instead. The section SHALL state that changes take effect on the next session after saving.
+
+#### Scenario: Search by skill
+
+- **GIVEN** agents `審查` with `good_at` `code review` and `翻譯` with `good_at` `中英翻譯`
+- **WHEN** the operator searches `review`
+- **THEN** only `審查` is listed
+
+#### Scenario: Disable instead of delete
+
+- **WHEN** the operator deletes `審查` and chooses to disable instead
+- **THEN** `審查` remains and is disabled as an unsaved edit
+
+---
+### Requirement: Personal account row
+
+The Inbox Rules section SHALL show the user-client connection state as a read-first row with the values connected, needs re-login, or not configured. Selecting login or re-login SHALL reveal the existing login steps, and completing or cancelling login SHALL collapse them.
+
+#### Scenario: Connected account
+
+- **GIVEN** the user client is connected
+- **WHEN** the Inbox Rules section renders
+- **THEN** the personal account row shows that it is connected and the login steps are hidden
+
+---
+### Requirement: Shared confirmation dialog
+
+Delete actions in the Settings tool and the apply action SHALL confirm through one accessible dialog with `role="alertdialog"`. The dialog SHALL move focus inside when opened, SHALL close on Escape and SHALL return focus to the control that opened it.
+
+#### Scenario: Escape returns focus
+
+- **WHEN** the operator opens the delete dialog for an agent and presses Escape
+- **THEN** the dialog closes and focus returns to that agent's delete control
+
+---
+### Requirement: Setup chat detection endpoint
+
+The system SHALL expose `POST /settings/api/setup/detect` under the same same-origin check as the settings API, accepting a `token`. When the runtime mode is running it SHALL return HTTP 409 without calling Telegram. When `token` is the mask placeholder it SHALL use the stored token. It SHALL validate the token format, call Telegram `getMe`, then call `getUpdates` with `limit` 100, `timeout` 0 and `allowed_updates` `["message"]` and without `offset`. The response SHALL contain the bot username and the chats seen, de-duplicated by chat id keeping the latest message, excluding channels, ordered newest first, each with `chat_id`, `kind`, `title`, `from_id`, `from_name` and `last_at`. The token SHALL NOT appear in the response or in logs. Requests to Telegram SHALL time out after 10 seconds.
+
+#### Scenario: Running runtime refuses detection
+
+- **GIVEN** the full runtime is running
+- **WHEN** the panel requests `POST /settings/api/setup/detect`
+- **THEN** the status is 409 and no request is sent to Telegram
+
+#### Scenario: Updates are not acknowledged
+
+- **WHEN** detection calls `getUpdates`
+- **THEN** the request carries no `offset`
+
+##### Example: error mapping
+
+| Condition | Status | Message |
+| --------- | ------ | ------- |
+| token format invalid | 400 | `Bot token 格式不正確` |
+| `getMe` returns 401 | 400 | `Bot token 無效，請到 @BotFather 確認` |
+| `getUpdates` returns 409 | 400 | `這個 bot 設定了 webhook，請先移除 webhook 再偵測` |
+| timeout or network error | 502 | `連不到 Telegram，請檢查網路後再試` |
+| no messages | 200 | `chats` is empty |
+
+##### Example: de-duplication
+
+- **GIVEN** updates: private chat `10000001` at 05:00, group `-100200300` at 05:01, private chat `10000001` at 05:02, channel `-1009` at 05:03
+- **WHEN** detection runs
+- **THEN** `chats` is `[10000001 (05:02), -100200300 (05:01)]`

@@ -14,6 +14,8 @@ pub mod mcp;
 pub mod permissions;
 pub mod placeholder_status;
 pub mod projects;
+pub mod schedule_create;
+pub mod schedule_draft;
 pub mod schedule_templates;
 pub mod scheduler;
 pub mod schedules;

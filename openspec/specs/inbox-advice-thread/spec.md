@@ -1,0 +1,100 @@
+# inbox-advice-thread Specification
+
+## Purpose
+
+Recording inbox advice discussions as one thread shared by Telegram and the control panel, letting the brain propose a new reply draft and mark answered questions, and exposing the thread through the settings API.
+
+## Requirements
+
+### Requirement: Advice discussion membership and recording
+
+A user message SHALL belong to an advice discussion when it replies to the delivered advice message or to a message already recorded in that discussion. The system SHALL record each such user message and the brain answer to it in `inbox_advice_messages` with the advice id, role `user` or `brain`, text, source `telegram` or `console`, chat, topic, Telegram message id and time. The brain answer to a discussion message SHALL be sent as a Telegram reply to that message. A message that replies to neither SHALL NOT be recorded. A failure to record SHALL be logged and SHALL NOT affect the Telegram answer.
+
+#### Scenario: Reply chain continues
+
+- **GIVEN** advice 20 delivered as message 500 and a recorded brain answer 520 in its discussion
+- **WHEN** the operator replies to message 520 in Telegram
+- **THEN** the reply is recorded for advice 20 and the brain answer replies to it
+
+#### Scenario: Unrelated message
+
+- **WHEN** the operator sends a message in the home topic that replies to no discussion message
+- **THEN** nothing is recorded in `inbox_advice_messages`
+
+---
+### Requirement: Send a discussion message from the panel
+
+`POST /api/inbox/advice/{id}/messages` with `text` of 1 to 4000 characters after trimming SHALL make the bot send `（控制台）<text>` in the home topic as a reply to the latest recorded discussion message with a Telegram id, or to the advice message when there is none, record it as a `user` message from `console`, queue the text to the brain like a Telegram message replying to that bot message, and return HTTP 202 with the message id. The queued message SHALL NOT be recorded twice. When the bot send fails the response SHALL be HTTP 502 and nothing SHALL be recorded or queued. An unknown advice SHALL return HTTP 404, an advice that is not `sent` HTTP 400, and an unavailable runtime HTTP 503.
+
+#### Scenario: Message from the panel
+
+- **GIVEN** advice 20 whose latest discussion message is 520
+- **WHEN** the panel posts `舊版週五可以先給`
+- **THEN** the bot sends `（控制台）舊版週五可以先給` replying to 520
+- **AND** the brain receives the text and its answer replies to the bot message
+
+#### Scenario: Send failure
+
+- **WHEN** the bot send fails
+- **THEN** the response is HTTP 502 and the brain receives nothing
+
+---
+### Requirement: Brain proposes drafts and answers
+
+MCP SHALL expose `inbox_advice_propose` with `advice_id`, optional `reply_draft` and optional `answers` of question indexes from 0 with answers, and `inbox_advice_adopt_draft` with `advice_id`. Propose SHALL require a `sent` advice, valid indexes and at least one of the two fields; a draft SHALL replace the pending proposal and answers SHALL merge into the answered questions. Adopt SHALL write the pending draft into the advice reply draft and clear the proposal, or fail when there is none. `POST /api/inbox/advice/{id}/proposal/adopt` SHALL behave as adopt and `/discard` SHALL clear the proposal, each returning HTTP 400 when there is no proposal.
+
+#### Scenario: Propose then adopt
+
+- **GIVEN** advice 20 with draft `A`
+- **WHEN** the brain proposes draft `B` and the panel adopts it
+- **THEN** the advice reply draft is `B` and there is no pending proposal
+
+#### Scenario: Invalid question index
+
+- **GIVEN** advice 20 with 3 questions
+- **WHEN** the brain proposes an answer for index 3
+- **THEN** the tool returns an error and nothing changes
+
+---
+### Requirement: Advice thread API
+
+`GET /api/inbox/advice/{id}/thread` SHALL return the discussion messages oldest first with id, role, text, source and time in UTC, the pending proposal or null, the answered questions by index, the current reply draft, and whether the home session is busy. An unknown advice SHALL return HTTP 404.
+
+#### Scenario: Thread after a proposal
+
+- **GIVEN** advice 20 with two recorded messages and a pending proposal
+- **WHEN** the panel requests `GET /api/inbox/advice/20/thread`
+- **THEN** the response lists both messages in order and includes the proposal
+
+---
+### Requirement: Read-only project access during advice discussion turns
+
+While the brain answers a message that belongs to an advice discussion in a session not bound to a project, the prompt of that turn SHALL list the enabled projects with their folders and state that they may be read but not changed, or state that no project can be read when none is enabled, for every brain agent profile. When the brain agent asks permission during that turn, the gate SHALL allow file read, search and listing requests only when every requested path, after normalization, lies inside the folder of an enabled project, and SHALL deny and write an audit entry for requests that write, edit, delete or execute, read outside every enabled project folder, or whose paths cannot be determined. Allowlisted MCP tools SHALL stay allowed. Requests from agents that do not ask permission are not checked by the gate. Outside advice discussion turns the gate and prompt SHALL behave as before.
+
+#### Scenario: Read inside an enabled project
+
+- **GIVEN** enabled project `crm` at `E:\work\crm`
+- **WHEN** during an advice discussion turn the brain asks to read `E:\work\crm\src\rank.ts`
+- **THEN** the request is allowed
+
+#### Scenario: Write is denied
+
+- **WHEN** during an advice discussion turn the brain asks to edit `E:\work\crm\src\rank.ts`
+- **THEN** the request is denied and an audit entry is written
+
+#### Scenario: Similar path prefix is outside
+
+- **GIVEN** enabled project `crm` at `E:\work\crm`
+- **WHEN** during an advice discussion turn the brain asks to read `E:\work\crm-old\notes.md`
+- **THEN** the request is denied
+
+#### Scenario: Ordinary turn unchanged
+
+- **WHEN** outside an advice discussion turn the brain sends any permission request
+- **THEN** the gate decides as it did before this change
+
+#### Scenario: Every profile is told
+
+- **GIVEN** the brain agent profile is `kiro`
+- **WHEN** the brain answers an advice discussion message
+- **THEN** the prompt lists the readable enabled projects

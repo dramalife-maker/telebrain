@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<title>首次設定</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;500;700&amp;family=Inter:wght@400;500;600&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2449D8}a:hover{color:#1A36A6}
+button{font:inherit}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #2449D8;outline-offset:2px}
+@keyframes spin{to{transform:rotate(360deg)}}
+.spin{display:inline-block;width:12px;height:12px;border:2px solid #71717A;border-top-color:#FFFFFF;border-radius:50%}
+@media (prefers-reduced-motion: no-preference){.spin{animation:spin .8s linear infinite}}
+</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; box-sizing: border-box; background: #F7F7F5; color: #18181B; font-family: 'Inter', 'Noto Sans TC', 'Microsoft JhengHei', sans-serif; display: flex; flex-direction: column; font-size: 14px">
+
+<header style="min-height: 56px; display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 28px; border-bottom: 1px solid #E4E4E7; background: #FFFFFF; flex-wrap: wrap">
+<b style="font-size: 15px; letter-spacing: -0.01em">telebrain</b>
+<span style="display: flex; gap: 6px; align-items: center; font-size: 13px; color: {{statusColor}}"><span style="width: 7px; height: 7px; border-radius: 50%; background: {{statusDot}}"></span>{{statusText}}</span>
+</header>
+
+<main style="flex: 1; display: flex; justify-content: center; padding: 40px 16px 56px">
+<div style="width: 100%; max-width: 620px; display: flex; flex-direction: column; gap: 20px">
+
+<sc-if value="{{notDone}}" hint-placeholder-val="{{ true }}">
+<div style="display: flex; flex-direction: column; gap: 6px"><h1 style="margin: 0; font-size: 26px; font-weight: 600">把 telebrain 接上你的 Telegram</h1><p style="margin: 0; color: #3F3F46; line-height: 1.7">兩個步驟，大約三分鐘。設定只存在這台電腦。</p></div>
+
+<section aria-label="步驟 1" style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 12px; padding: 20px 22px; display: flex; flex-direction: column; gap: 12px">
+<div style="display: flex; gap: 12px; align-items: baseline"><span style="width: 24px; height: 24px; border-radius: 50%; background: {{s1Bg}}; color: #FFFFFF; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0">{{s1Mark}}</span><h2 style="margin: 0; font-size: 16px; font-weight: 600">貼上 Bot token</h2></div>
+<p style="margin: 0 0 0 36px; color: #3F3F46; line-height: 1.7; font-size: 13px">在 Telegram 找 <b style="font-weight: 500">@BotFather</b>，傳 <span style="font-family: 'JetBrains Mono', monospace">/newbot</span> 建立一個 bot，它會回給你一串 token。</p>
+<div style="margin-left: 36px; display: flex; flex-direction: column; gap: 6px">
+<label for="tk" style="font-size: 13px; font-weight: 500">Bot token</label>
+<input id="tk" type="password" value="{{token}}" onChange="{{onToken}}" placeholder="123456789:AA…" aria-describedby="tkh" style="font: inherit; font-family: 'JetBrains Mono', monospace; font-size: 14px; padding: 10px 12px; border: 1px solid {{tokenBd}}; border-radius: 8px">
+<span id="tkh" style="font-size: 12px; color: {{tokenHintColor}}">{{tokenHint}}</span>
+</div>
+</section>
+
+<section aria-label="步驟 2" style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 12px; padding: 20px 22px; display: flex; flex-direction: column; gap: 12px; opacity: {{s2Op}}">
+<div style="display: flex; gap: 12px; align-items: baseline"><span style="width: 24px; height: 24px; border-radius: 50%; background: {{s2Bg}}; color: #FFFFFF; font-size: 12px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0">{{s2Mark}}</span><h2 style="margin: 0; font-size: 16px; font-weight: 600">找到你和你的群組</h2></div>
+<p style="margin: 0 0 0 36px; color: #3F3F46; line-height: 1.7; font-size: 13px">用你自己的帳號傳一則訊息給 bot（想用群組的話，把 bot 加進群組後在群組裡傳），然後按「偵測」。</p>
+<div style="margin-left: 36px; display: flex; gap: 10px; align-items: center; flex-wrap: wrap">
+<button onClick="{{detect}}" disabled="{{s2Disabled}}" style="padding: 8px 16px; border: 1px solid #18181B; background: #FFFFFF; border-radius: 8px; cursor: pointer">{{detectText}}</button>
+<button onClick="{{toggleManual}}" style="border: none; background: none; color: #2449D8; cursor: pointer; padding: 0">{{manualText}}</button>
+</div>
+<sc-if value="{{detectFail}}" hint-placeholder-val="{{ false }}"><p role="status" style="margin: 0 0 0 36px; padding: 10px 12px; border-radius: 8px; background: #FEF2F2; color: #991B1B; font-size: 13px; line-height: 1.6">還沒收到任何訊息。確認你傳給的是剛建立的 bot，再按一次「偵測」。</p></sc-if>
+<sc-if value="{{hasFound}}" hint-placeholder-val="{{ false }}">
+<fieldset style="margin: 0 0 0 36px; padding: 0; border: none; display: flex; flex-direction: column; gap: 6px">
+<legend style="font-size: 13px; font-weight: 500; padding-bottom: 6px">偵測到 {{foundCount}} 個對話，選要當主場的那個</legend>
+<sc-for list="{{found}}" as="f" hint-placeholder-count="2">
+<label style="display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid {{f.bd}}; border-radius: 8px; cursor: pointer; background: {{f.bg}}"><input type="radio" name="chat" checked="{{f.sel}}" onChange="{{f.pick}}" style="margin: 3px 0 0"><span style="display: flex; flex-direction: column; gap: 2px; min-width: 0"><span style="font-weight: 500">{{f.name}}</span><span style="font-size: 12px; color: #52525B">{{f.desc}}</span></span></label>
+</sc-for>
+</fieldset>
+</sc-if>
+<sc-if value="{{showIds}}" hint-placeholder-val="{{ false }}">
+<div style="margin-left: 36px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); gap: 12px">
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="ad" style="font-size: 13px; font-weight: 500">管理員 ID</label><input id="ad" value="{{admin}}" onChange="{{onAdmin}}" readonly="{{idsLocked}}" style="font: inherit; font-family: 'JetBrains Mono', monospace; padding: 9px 12px; border: 1px solid #D4D4D8; border-radius: 8px; background: {{idBg}}"></div>
+<div style="display: flex; flex-direction: column; gap: 6px"><label for="gp" style="font-size: 13px; font-weight: 500">家用群組 ID <span style="font-weight: 400; color: #52525B">（可留空）</span></label><input id="gp" value="{{group}}" onChange="{{onGroup}}" readonly="{{idsLocked}}" style="font: inherit; font-family: 'JetBrains Mono', monospace; padding: 9px 12px; border: 1px solid #D4D4D8; border-radius: 8px; background: {{idBg}}"></div>
+</div>
+</sc-if>
+</section>
+
+<div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-start">
+<button onClick="{{start}}" disabled="{{startDisabled}}" style="padding: 12px 22px; border: none; border-radius: 8px; background: {{startBg}}; color: {{startFg}}; font-size: 15px; cursor: pointer; display: flex; gap: 10px; align-items: center"><sc-if value="{{starting}}" hint-placeholder-val="{{ false }}"><span class="spin" aria-hidden="true"></span></sc-if>{{startText}}</button>
+<span style="font-size: 12px; color: #52525B">其他設定（收件匣、大腦、Agent）啟動後再到「設定」慢慢調。</span>
+</div>
+</sc-if>
+
+<sc-if value="{{done}}" hint-placeholder-val="{{ false }}">
+<section style="background: #FFFFFF; border: 1px solid #E4E4E7; border-radius: 12px; padding: 28px; display: flex; flex-direction: column; gap: 14px">
+<span style="font-size: 13px; color: #15803D; display: flex; gap: 6px; align-items: center"><span style="width: 8px; height: 8px; border-radius: 50%; background: #15803D"></span>bot 已啟動</span>
+<h1 style="margin: 0; font-size: 24px; font-weight: 600">到 Telegram 跟它打個招呼</h1>
+<p style="margin: 0; color: #3F3F46; line-height: 1.8">在「{{chosenName}}」傳一句話，例如「明天下午三點提醒我繳電費」。幾秒內收到回覆，就代表一切正常。</p>
+<div style="display: flex; gap: 10px; flex-wrap: wrap"><a href="ComboOverview.dc.html" style="padding: 10px 18px; border-radius: 8px; background: #18181B; color: #FFFFFF; text-decoration: none">前往總覽</a><a href="ComboSettings.dc.html" style="padding: 10px 18px; border-radius: 8px; border: 1px solid #D4D4D8; color: #18181B; text-decoration: none">繼續調整設定</a></div>
+</section>
+</sc-if>
+</div>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+constructor(props) {
+super(props);
+this.state = { token: '', detecting: false, tries: 0, found: [], pick: null, manual: false, admin: '', group: '', starting: false, done: false };
+}
+renderVals() {
+const s = this.state;
+const tokOk = /^\d{6,}:[A-Za-z0-9_-]{20,}$/.test(s.token);
+const tokTyped = s.token.length > 0;
+const idsReady = !!s.admin && /^\d+$/.test(s.admin);
+const canStart = tokOk && idsReady && !s.starting;
+const FOUND = [
+{ name: 'Power（你的私訊）', desc: '私訊 · 管理員 ID 10000001', admin: '10000001', group: '' },
+{ name: '家', desc: '群組 · ID -100200300 · 由 Power 傳送，會一併填入管理員', admin: '10000001', group: '-100200300' }
+];
+const found = s.found.map((f, i) => ({ ...f, sel: s.pick === i, bd: s.pick === i ? '#18181B' : '#E4E4E7', bg: s.pick === i ? '#FAFAFA' : '#FFFFFF',
+  pick: () => this.setState({ pick: i, admin: f.admin, group: f.group, manual: false }) }));
+return {
+token: s.token, onToken: (e) => this.setState({ token: e.target.value.trim() }),
+tokenBd: tokTyped && !tokOk ? '#B42318' : '#D4D4D8',
+tokenHint: !tokTyped ? '貼上後就能進行下一步。' : (tokOk ? '格式正確。' : '格式看起來不對，應該是「數字:英數字」，請整串複製。'),
+tokenHintColor: tokTyped && !tokOk ? '#B42318' : (tokOk ? '#15803D' : '#52525B'),
+s1Bg: tokOk ? '#15803D' : '#18181B', s1Mark: tokOk ? '✓' : '1',
+s2Op: tokOk ? 1 : 0.55, s2Disabled: !tokOk || s.detecting, s2Bg: idsReady ? '#15803D' : (tokOk ? '#18181B' : '#A1A1AA'), s2Mark: idsReady ? '✓' : '2',
+detectText: s.detecting ? '偵測中…' : (s.found.length ? '重新偵測' : '偵測'),
+detect: () => { this.setState({ detecting: true }); setTimeout(() => { const t = this.state.tries + 1; this.setState({ detecting: false, tries: t, found: t === 1 ? [] : FOUND }); }, 1200); },
+detectFail: s.tries === 1 && !s.detecting && s.found.length === 0,
+hasFound: s.found.length > 0, found, foundCount: s.found.length,
+manualText: s.manual ? '改用偵測' : '我想手動填寫',
+toggleManual: () => this.setState({ manual: !s.manual }),
+showIds: s.manual || s.pick !== null, idsLocked: !s.manual, idBg: s.manual ? '#FFFFFF' : '#F4F4F5',
+admin: s.admin, group: s.group, onAdmin: (e) => this.setState({ admin: e.target.value }), onGroup: (e) => this.setState({ group: e.target.value }),
+startDisabled: !canStart, startBg: canStart || s.starting ? '#18181B' : '#E4E4E7', startFg: canStart || s.starting ? '#FFFFFF' : '#52525B',
+startText: s.starting ? '啟動中…' : '儲存並啟動', starting: s.starting,
+start: () => { this.setState({ starting: true }); setTimeout(() => this.setState({ starting: false, done: true }), 1500); },
+notDone: !s.done, done: s.done, chosenName: s.pick === 1 ? '家' : '和 bot 的私訊',
+statusText: s.done ? '運行中' : '設定模式 · 尚未設定 Bot token', statusDot: s.done ? '#15803D' : '#CA8A04', statusColor: '#3F3F46'
+};
+}
+}
+</script>
+</body>
+</html>

@@ -14,6 +14,10 @@ Comments state what the code is and the constraints it must satisfy — never wh
 - **Write**: 欄位用途（例：`# 允許互動的 chat：key 為 chat_id…`）。
 - **Don't write**: 預設值與例外矩陣、安全說教、操作教學（怎麼查 user id）、協定 quirk 清單、runtime 行為細節——那些放 README / openspec，不要堆在範本註解裡。
 
+### Frontend Architecture
+
+控制台前端檔案結構、載入順序與建置規則見 `docs/design/frontend.md`。
+
 <!-- SPECTRA:START v1.3.0 -->
 
 # Spectra Instructions

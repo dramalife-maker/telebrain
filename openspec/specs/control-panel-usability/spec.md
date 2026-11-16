@@ -8,17 +8,28 @@ Provide a usable shared control panel for the desktop shell and a local browser 
 
 ### Requirement: Accessible responsive control panel
 
-The shared page SHALL keep all eight existing tools reachable, retain first-run setup, provide labelled controls and selected navigation state, and keep settings actions and fields usable in narrow windows. Empty lists SHALL explain their state. Tables SHALL scroll within their content region.
+The shared page SHALL keep every top-level tool and every inner section reachable, retain first-run setup, provide labelled controls and selected navigation state, and keep settings actions and fields usable in narrow windows. Empty lists SHALL explain their state. Tables SHALL scroll within their content region.
 
 #### Scenario: Narrow settings window
 
 - **WHEN** the operator opens settings at a viewport width of 390 CSS pixels
-- **THEN** navigation, Save, Apply and visible settings inputs remain reachable without clipping
+- **THEN** navigation, the status region, the brain indicator, Save, Apply and visible settings inputs remain reachable without clipping
 
 #### Scenario: Empty catalog
 
 - **WHEN** a project, memory, session or schedule list has no records
 - **THEN** the page explains that no records exist and provides relevant next-step guidance
+
+
+<!-- @trace
+source: control-console-shell
+updated: 2026-11-06
+code:
+  - src/settings/tests.rs
+  - src/settings/handlers.rs
+  - src/settings/page.html
+  - scripts/test-control-panel.cjs
+-->
 
 ---
 ### Requirement: Observable settings state
@@ -47,11 +58,3 @@ The page SHALL distinguish unsaved edits, saved changes pending application, ope
 - **AND** the newer edit remains marked unsaved
 
 ---
-### Requirement: Keyboard accessible schedule drawer
-
-The schedule drawer SHALL receive focus on opening, keep Tab navigation within the open drawer and restore focus on closing while preserving its existing dirty-change confirmation.
-
-#### Scenario: Keyboard opens and closes drawer
-
-- **WHEN** the operator opens a schedule and closes it with Escape
-- **THEN** focus returns to its opening control

@@ -130,7 +130,7 @@ tests:
 ---
 ### Requirement: Personal todo MCP tools use the mytodo prefix
 
-Telebrain SHALL expose personal-todo MCP tools under the names `mytodo_add`, `mytodo_list`, `mytodo_complete`, and `mytodo_cancel`. It SHALL NOT register MCP tools named `todo_add`, `todo_list`, `todo_complete`, or `todo_cancel`. Brain briefing text and permission allowlists SHALL use the `mytodo_*` names.
+Telebrain SHALL expose personal-todo MCP tools under the names `mytodo_add`, `mytodo_list`, `mytodo_start`, `mytodo_complete`, and `mytodo_cancel`. `mytodo_list` SHALL list todos with status `open` and `doing` by default and each row SHALL show its status. `mytodo_start` SHALL set a todo to `doing`. It SHALL NOT register MCP tools named `todo_add`, `todo_list`, `todo_complete`, or `todo_cancel`. Brain briefing text and permission allowlists SHALL use the `mytodo_*` names.
 
 #### Scenario: MCP tool list uses mytodo names only
 
@@ -142,25 +142,34 @@ Telebrain SHALL expose personal-todo MCP tools under the names `mytodo_add`, `my
 - **WHEN** a client attempts to call `todo_add` on the telebrain MCP server
 - **THEN** the server SHALL not expose that tool name
 
+#### Scenario: Started todo stays in the default list
+
+- **WHEN** a client calls `mytodo_start` for a todo and then `mytodo_list` without a status
+- **THEN** the list includes that todo marked `doing`
+
 
 <!-- @trace
-source: enable-kiro-brain
-updated: 2026-08-05
+source: console-overview-calendar
+updated: 2026-11-07
 code:
-  - AGENTS.md
-  - config.example.yaml
-  - src/telebrain/agents/acp.py
-  - src/telebrain/mcp/tools.py
-  - scripts/spike_cursor_brain.py
-  - src/telebrain/brain.py
-  - README.md
-  - src/telebrain/db/schema.sql
-  - scripts/spike_kiro_brain.py
-tests:
-  - tests/test_mcp_tools.py
-  - tests/test_acp.py
-  - tests/test_config.py
-  - tests/test_brain.py
+  - src/db/schema.sql
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/static/js/shell/status.js
+  - src/static/js/planning/overview.js
+  - src/db/store.rs
+  - src/static/css/pages.css
+  - src/static/js/shell/nav.js
+  - src/mcp/tools.rs
+  - src/settings/handlers.rs
+  - src/static/css/tokens.css
+  - src/settings/tests.rs
+  - docs/design/implementation-gap.md
+  - scripts/test-control-panel.cjs
+  - src/static/js/planning/calendar.js
+  - src/static/js/planning/date.js
+  - docs/design/frontend.md
+  - src/static/js/planning/todos.js
 -->
 
 ---

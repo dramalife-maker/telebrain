@@ -2,16 +2,59 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
-use axum::http::{Request, StatusCode};
+use axum::http::{Request, StatusCode, header};
 use tower::ServiceExt;
 
-use super::PAGE_HTML;
 use super::handlers::unimplemented_apply;
 use super::state::{RuntimeStatus, SettingsState};
 use super::*;
 use crate::config::SECRET_MASK;
 use crate::config::tests::{MINIMAL_VALID, parse_and_validate};
 use crate::db::store::Store;
+
+fn asset(path: &str) -> String {
+    let file = handlers::Assets::get(path).unwrap_or_else(|| panic!("asset '{path}' not found"));
+    String::from_utf8(file.data.into_owned())
+        .unwrap_or_else(|e| panic!("asset '{path}' not utf-8: {e}"))
+}
+
+fn assert_no_asset_contains(needle: &str, msg: &str) {
+    for path in handlers::Assets::iter() {
+        let file = handlers::Assets::get(path.as_ref())
+            .unwrap_or_else(|| panic!("asset '{path}' not found"));
+        let content = std::str::from_utf8(&file.data)
+            .unwrap_or_else(|e| panic!("asset '{path}' not utf-8: {e}"));
+        assert!(!content.contains(needle), "{path} 不得含 {needle}：{msg}");
+    }
+}
+
+fn assert_no_asset_contains_case_insensitive(needle: &str, msg: &str) {
+    let lower_needle = needle.to_lowercase();
+    for path in handlers::Assets::iter() {
+        let file = handlers::Assets::get(path.as_ref())
+            .unwrap_or_else(|| panic!("asset '{path}' not found"));
+        let content = std::str::from_utf8(&file.data)
+            .unwrap_or_else(|e| panic!("asset '{path}' not utf-8: {e}"));
+        let lower = content.to_lowercase();
+        assert!(
+            !lower.contains(&lower_needle),
+            "{path} 不得含 {needle}：{msg}"
+        );
+    }
+}
+
+fn assert_no_forbidden_copy_in_assets() {
+    for needle in [
+        "yaml",
+        "YAML",
+        "config.yaml",
+        "config.example.yaml",
+        "文字編輯器",
+        "__KEEP__",
+    ] {
+        assert_no_asset_contains(needle, "操作者文案");
+    }
+}
 
 fn temp_dir() -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -69,12 +112,15 @@ fn state_of(
         bound_by_us: None,
         apply: unimplemented_apply(),
         runtime: Arc::new(Mutex::new(status)),
+        settings_pending_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
         store,
         login_backend_factory: super::default_login_backend_factory(),
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
+        inbox_actions: None,
+        advice_discussion_handle: None,
     }
 }
 
@@ -117,6 +163,69 @@ async fn test_state_with_store() -> SettingsState {
     )
 }
 
+#[tokio::test]
+async fn pending_apply_tracks_successful_saves_and_rejected_saves() {
+    let app = router(empty_state().await);
+    let (_, body) = call(app.clone(), get("/api/status")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["settings_pending_apply"],
+        false
+    );
+    let mut invalid = valid_put_body();
+    invalid["chat"]["token"] = serde_json::json!("");
+    let (status, _) = call(
+        app.clone(),
+        json_req("PUT", "/settings/api/config", invalid.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, body) = call(app.clone(), get("/api/status")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["settings_pending_apply"],
+        false
+    );
+    let (status, _) = call(
+        app.clone(),
+        json_req("PUT", "/settings/api/config", valid_put_body()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, body) = call(app.clone(), get("/api/status")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["settings_pending_apply"],
+        true
+    );
+    let (status, _) = call(
+        app.clone(),
+        json_req("PUT", "/settings/api/config", invalid),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, body) = call(app, get("/api/status")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["settings_pending_apply"],
+        true
+    );
+}
+
+#[tokio::test]
+async fn pending_apply_unchanged_when_save_cannot_write() {
+    let state = empty_state().await;
+    state.settings_pool.close().await;
+    let app = router(state);
+    let (status, _) = call(
+        app.clone(),
+        json_req("PUT", "/settings/api/config", valid_put_body()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let (_, body) = call(app, get("/api/status")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["settings_pending_apply"],
+        false
+    );
+}
+
 async fn call(router: Router, req: Request<Body>) -> (StatusCode, String) {
     let response = router.oneshot(req).await.unwrap();
     let status = response.status();
@@ -126,8 +235,158 @@ async fn call(router: Router, req: Request<Body>) -> (StatusCode, String) {
     (status, String::from_utf8(bytes.to_vec()).unwrap())
 }
 
+async fn call_full(
+    router: Router,
+    req: Request<Body>,
+) -> (StatusCode, axum::http::HeaderMap, String) {
+    let response = router.oneshot(req).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (status, headers, String::from_utf8_lossy(&bytes).to_string())
+}
+
 fn get(uri: &str) -> Request<Body> {
     Request::builder().uri(uri).body(Body::empty()).unwrap()
+}
+
+#[tokio::test]
+async fn api_brain_setup_returns_null() {
+    let (status, body) = call(router(empty_state().await), get("/api/brain")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({"ok": true, "agent": null, "model": null, "source": null})
+    );
+}
+
+#[tokio::test]
+async fn api_brain_resolves_home_session_and_enabled_model() {
+    for (session_agent, enabled, expected_agent, expected_model, source) in [
+        (None, true, "claude-code", Some("agent-model"), "config"),
+        (None, false, "claude-code", Some("opus"), "config"),
+        (
+            Some("cursor"),
+            true,
+            "cursor",
+            Some("cursor-model"),
+            "session",
+        ),
+        (Some("cursor"), false, "cursor", None, "session"),
+        (
+            Some("claude-code"),
+            false,
+            "claude-code",
+            Some("opus"),
+            "session",
+        ),
+        (Some("missing"), true, "missing", None, "session"),
+    ] {
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.brain.agent = "claude-code".into();
+        config.brain.model = Some("opus".into());
+        config.chat.home_thread_id = Some(42);
+        let state = seeded_state_with_store(&config).await;
+        sqlx::query(
+            "UPDATE agents SET model = 'agent-model', enabled = ? WHERE name = 'claude-code'",
+        )
+        .bind(enabled)
+        .execute(&state.settings_pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO agents (name, profile, command, model, enabled) VALUES ('cursor', 'cursor', 'agent', 'cursor-model', ?)")
+            .bind(enabled).execute(&state.settings_pool).await.unwrap();
+        let store = state.store.as_ref().unwrap();
+        let (chat, thread) = config.chat.hello_destination();
+        store
+            .upsert_session(&chat, None, "other-session", "other", None, None)
+            .await
+            .unwrap();
+        if let Some(agent) = session_agent {
+            store
+                .upsert_session(&chat, thread.as_deref(), "home-session", agent, None, None)
+                .await
+                .unwrap();
+        }
+        let (status, body) = call(router(state), get("/api/brain")).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"ok": true, "agent": expected_agent, "model": expected_model, "source": source})
+        );
+    }
+}
+
+#[tokio::test]
+async fn api_brain_read_failure_and_origin_guard() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let app = router(state.clone());
+    let request = Request::builder()
+        .uri("/api/brain")
+        .header("host", "localhost:3000")
+        .header("origin", "https://other.example")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(call(app, request).await.0, StatusCode::FORBIDDEN);
+    state.settings_pool.close().await;
+    let (status, body) = call(router(state), get("/api/brain")).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["ok"], false);
+    assert!(body["error"].is_string());
+}
+
+#[tokio::test]
+async fn api_brain_store_read_failure_returns_500() {
+    for statement in ["DROP TABLE sessions", "DROP TABLE agents"] {
+        let config = parse_and_validate(MINIMAL_VALID).unwrap();
+        let state = seeded_state_with_store(&config).await;
+        sqlx::query(statement)
+            .execute(state.store.as_ref().unwrap().pool())
+            .await
+            .unwrap();
+        let (status, body) = call(router(state), get("/api/brain")).await;
+        assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(body["ok"], false);
+        assert!(body["error"].is_string());
+    }
+}
+
+#[tokio::test]
+async fn api_brain_reflects_runtime_session_switch() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let app = router(state.clone());
+    let (_, body) = call(app.clone(), get("/api/brain")).await;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["source"],
+        "config"
+    );
+    let (chat, thread) = config.chat.hello_destination();
+    state
+        .store
+        .as_ref()
+        .unwrap()
+        .upsert_session(
+            &chat,
+            thread.as_deref(),
+            "runtime-session",
+            "cursor",
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+    let (status, body) = call(app, get("/api/brain")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        serde_json::json!({"ok": true, "agent": "cursor", "model": null, "source": "session"})
+    );
 }
 
 fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
@@ -140,10 +399,72 @@ fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
 }
 
 #[test]
+fn console_design_tokens_match_shared_control_contract() {
+    let tokens = asset("css/tokens.css");
+    for token in [
+        "--bg: #F7F7F5",
+        "--surface: #FFFFFF",
+        "--nav: #EFEFEC",
+        "--text: #18181B",
+        "--muted: #3F3F46",
+        "--subtle: #52525B",
+        "--border: #E4E4E7",
+        "--divider: #F4F4F5",
+        "--input-border: #D4D4D8",
+        "--accent: #2449D8",
+        "--accent-hover: #1A36A6",
+        "--selected: #EEF2FF",
+        "--primary: #18181B",
+        "--success: #15803D",
+        "--danger: #B42318",
+        "--radius-button: 6px",
+        "--radius-input: 8px",
+        "--radius-panel: 10px",
+        "--radius-dialog: 12px",
+        "--radius-pill: 999px",
+        "--font-title: 22px",
+        "--font-column: 18px",
+        "--font-body: 14px",
+        "--font-secondary: 13px",
+        "--font-small: 12px",
+        "Inter, \"Noto Sans TC\", \"Microsoft JhengHei\", sans-serif",
+        "\"JetBrains Mono\", Consolas, monospace",
+    ] {
+        assert!(
+            tokens.contains(token),
+            "missing shared token or control rule: {token}"
+        );
+    }
+    let shell_css = asset("css/shell.css");
+    for rule in [
+        "outline: 2px solid var(--accent); outline-offset: 2px",
+        "@media (prefers-reduced-motion: no-preference)",
+    ] {
+        assert!(
+            shell_css.contains(rule),
+            "missing shared control rule in shell.css: {rule}"
+        );
+    }
+    for old in [
+        "#5f1515",
+        "#fbeae7",
+        "#e9f2ea",
+        "#e3c9c4",
+        "#7d1d1d",
+        "font-size: 10px",
+        "font-size: 11px",
+        "https://fonts",
+    ] {
+        assert_no_asset_contains_case_insensitive(old, "obsolete style or external resource");
+    }
+}
+
+#[test]
 fn page_html_秘密欄位皆為密碼輸入框() {
+    let index = asset("index.html");
     for id in ["f-chat.token", "f-uc.api_hash", "f-inbox.todo_mcp_token"] {
         assert!(
-            PAGE_HTML.contains(&format!("id=\"{id}\" type=\"password\"")),
+            index.contains(&format!("id=\"{id}\" type=\"password\"")),
             "{id} 必須是 password 輸入框"
         );
     }
@@ -151,11 +472,15 @@ fn page_html_秘密欄位皆為密碼輸入框() {
 
 #[test]
 fn page_html_外部標題不經_inner_html_寫入() {
-    for line in PAGE_HTML.lines() {
+    let inbox_js = asset("js/settings/inbox.js");
+    for line in inbox_js.lines() {
         assert!(
             !(line.contains("innerHTML") && line.contains("d.title")),
             "對話標題必須用 textContent 寫入：{line}"
         );
+    }
+    let memory_js = asset("js/data/memory.js");
+    for line in memory_js.lines() {
         assert!(
             !(line.contains("class=\"memory-meta\"") && line.contains("memoryScopeLabel")),
             "記憶範圍標籤必須用 textContent 寫入：{line}"
@@ -164,416 +489,351 @@ fn page_html_外部標題不經_inner_html_寫入() {
 }
 
 #[test]
+fn page_html_導覽標籤為情境() {
+    let index = asset("index.html");
+    assert!(index.contains("<button type=\"button\" data-tool=\"data\">情境</button>"));
+    assert!(!index.contains(">資料</button>"));
+}
+
+#[test]
 fn page_html_含五分類且不含禁用文案() {
-    assert!(PAGE_HTML.contains("狀態"), "應有外層工具「狀態」");
-    assert!(PAGE_HTML.contains("日誌"), "應有外層工具「日誌」");
-    assert!(PAGE_HTML.contains("記憶"), "應有外層工具「記憶」");
-    assert!(PAGE_HTML.contains("設定"), "應有外層工具「設定」");
+    let index = asset("index.html");
+    let tools: Vec<_> = [
+        "overview", "calendar", "inbox", "schedule", "data", "settings",
+    ]
+    .iter()
+    .map(|name| index.find(&format!("data-tool=\"{name}\"")).unwrap())
+    .collect();
+    assert!(tools.windows(2).all(|pair| pair[0] < pair[1]));
+    assert_eq!(index.matches("data-tool=\"").count(), 6);
+    let shell_url = asset("js/shell/url.js");
+    assert!(shell_url.contains("/?view=calendar") || shell_url.contains("'calendar'"));
+    let planning_todos = asset("js/planning/todos.js");
+    assert!(planning_todos.contains("/api/todos"));
+    let planning_calendar = asset("js/planning/calendar.js");
+    assert!(planning_calendar.contains("/api/calendar"));
+    assert!(planning_calendar.contains("/api/followups"));
+    assert!(index.contains("id=\"quick-add-btn\""));
+    assert!(index.contains("id=\"context-nav\""));
+    assert!(asset("js/shell/url.js").contains("'memories'"));
+    assert!(asset("js/data/nav.js").contains("所有記憶"));
+    let data_memory = asset("js/data/memory.js");
     assert!(
-        PAGE_HTML.contains("data-tool=\"status\""),
-        "狀態工具應有 data-tool"
-    );
-    assert!(
-        PAGE_HTML.contains("data-tool=\"logs\""),
-        "日誌工具應有 data-tool"
-    );
-    assert!(
-        PAGE_HTML.contains("data-tool=\"memory\""),
-        "記憶工具應有 data-tool"
-    );
-    assert!(
-        PAGE_HTML.contains("data-tool=\"settings\""),
-        "設定工具應有 data-tool"
-    );
-    let status_pos = PAGE_HTML.find("data-tool=\"status\"").unwrap();
-    let logs_pos = PAGE_HTML.find("data-tool=\"logs\"").unwrap();
-    let memory_pos = PAGE_HTML.find("data-tool=\"memory\"").unwrap();
-    let settings_pos = PAGE_HTML.find("data-tool=\"settings\"").unwrap();
-    assert!(
-        status_pos < logs_pos && logs_pos < memory_pos && memory_pos < settings_pos,
-        "工具順序應為狀態／日誌／記憶／設定"
-    );
-    assert!(
-        PAGE_HTML.contains("view === 'memory'"),
-        "應支援 ?view=memory"
-    );
-    assert!(
-        PAGE_HTML.contains("/api/memories"),
+        data_memory.contains("/api/memories"),
         "記憶工具應呼叫 /api/memories"
     );
     assert!(
-        PAGE_HTML.contains("服務未就緒，無法管理記憶"),
+        data_memory.contains("服務未就緒，無法管理記憶"),
         "無 store 應顯示不可用提示"
     );
-    assert!(PAGE_HTML.contains("聊天"), "應有左邊分類「聊天」");
-    assert!(PAGE_HTML.contains("大腦"), "應有左邊分類「大腦」");
-    assert!(PAGE_HTML.contains("Agent"), "應有左邊分類「Agent」");
-    assert!(PAGE_HTML.contains("模型"), "應有左邊分類「模型」");
-    assert!(PAGE_HTML.contains("系統"), "應有左邊分類「系統」");
+    assert!(index.contains("聊天"), "應有左邊分類「聊天」");
+    assert!(index.contains("大腦"), "應有左邊分類「大腦」");
+    assert!(index.contains("Agent"), "應有左邊分類「Agent」");
+    assert!(index.contains("模型"), "應有左邊分類「模型」");
+    assert!(index.contains("系統"), "應有左邊分類「系統」");
     assert!(
-        PAGE_HTML.contains("data-section=\"chat\""),
+        index.contains("data-section=\"chat\""),
         "聊天分類應有 data-section"
     );
     assert!(
-        PAGE_HTML.contains("data-section=\"brain\""),
+        index.contains("data-section=\"brain\""),
         "大腦分類應有 data-section"
     );
     assert!(
-        PAGE_HTML.contains("data-section=\"agents\""),
+        index.contains("data-section=\"agents\""),
         "Agent 分類應有 data-section"
     );
     assert!(
-        PAGE_HTML.contains("data-section=\"models\""),
+        index.contains("data-section=\"models\""),
         "模型分類應有 data-section"
     );
     assert!(
-        PAGE_HTML.contains("data-section=\"system\""),
+        index.contains("data-section=\"system\""),
         "系統分類應有 data-section"
     );
     assert!(
-        PAGE_HTML.contains("data-section-panel=\"models\""),
+        index.contains("data-section-panel=\"models\""),
         "應有模型分類 panel"
     );
-    let chat_pos = PAGE_HTML.find("data-section=\"chat\"").unwrap();
-    let brain_pos = PAGE_HTML.find("data-section=\"brain\"").unwrap();
-    let agents_pos = PAGE_HTML.find("data-section=\"agents\"").unwrap();
-    let models_pos = PAGE_HTML.find("data-section=\"models\"").unwrap();
-    let system_pos = PAGE_HTML.find("data-section=\"system\"").unwrap();
+    let chat_pos = index.find("data-section=\"chat\"").unwrap();
+    let inbox_pos = index.find("data-section=\"inbox\"").unwrap();
+    let whitelist_pos = index.find("data-section=\"whitelist\"").unwrap();
+    let brain_pos = index.find("data-section=\"brain\"").unwrap();
+    let agents_pos = index.find("data-section=\"agents\"").unwrap();
+    let models_pos = index.find("data-section=\"models\"").unwrap();
+    let system_pos = index.find("data-section=\"system\"").unwrap();
+    let logs_pos = index.find("data-section=\"logs\"").unwrap();
     assert!(
-        chat_pos < brain_pos
+        chat_pos < inbox_pos
+            && inbox_pos < whitelist_pos
+            && whitelist_pos < brain_pos
             && brain_pos < agents_pos
             && agents_pos < models_pos
-            && models_pos < system_pos,
-        "內部分類順序應為聊天／大腦／Agent／模型／系統"
+            && models_pos < system_pos
+            && system_pos < logs_pos,
+        "內部分類順序應為聊天／收件匣規則／收件匣白名單／大腦／Agent／模型／系統／日誌"
     );
-    assert_no_forbidden_copy(PAGE_HTML);
+    assert_no_forbidden_copy_in_assets();
+    for path in handlers::Assets::iter()
+        .filter(|path| path.as_ref() == "index.html" || path.starts_with("js/settings/"))
+    {
+        assert!(
+            !asset(path.as_ref()).contains("disabled = true"),
+            "{path} 不得含 disabled = true：缺檔時不得 disable 儲存"
+        );
+    }
+    assert_no_asset_contains("config-path", "不得顯示設定檔路徑");
+    assert!(index.contains("已設定"), "已有 token 應顯示「已設定」");
+    assert_no_asset_contains("f-permissions.bypass_default", "設定頁不得含 bypass 勾選");
+    assert_no_asset_contains("開機時略過權限確認", "設定頁不得含 bypass 文案");
+    assert_no_asset_contains(">MCP token<", "設定頁不得顯示 MCP token 標籤");
+    assert_no_asset_contains("label for=\"f-mcp.token\"", "設定頁不得顯示 MCP token 標籤");
     assert!(
-        !PAGE_HTML.contains("disabled = true"),
-        "缺檔時不得 disable 儲存"
-    );
-    assert!(!PAGE_HTML.contains("config-path"), "不得顯示設定檔路徑");
-    assert!(PAGE_HTML.contains("已設定"), "已有 token 應顯示「已設定」");
-    assert!(
-        !PAGE_HTML.contains("f-permissions.bypass_default"),
-        "設定頁不得含 bypass 勾選"
-    );
-    assert!(
-        !PAGE_HTML.contains("開機時略過權限確認"),
-        "設定頁不得含 bypass 文案"
-    );
-    assert!(
-        !PAGE_HTML.contains(">MCP token<") && !PAGE_HTML.contains("label for=\"f-mcp.token\""),
-        "設定頁不得顯示 MCP token 標籤"
-    );
-    assert!(
-        PAGE_HTML.contains("id=\"f-mcp.token\" type=\"hidden\""),
+        index.contains("id=\"f-mcp.token\" type=\"hidden\""),
         "MCP token 應以隱藏欄位承接遮罩值"
     );
-    assert!(
-        !PAGE_HTML.contains("id=\"f-mcp.token\" type=\"text\""),
-        "MCP token 不得為可見文字輸入框"
+    assert_no_asset_contains(
+        "id=\"f-mcp.token\" type=\"text\"",
+        "MCP token 不得為可見文字輸入框",
     );
+    let settings_chat = asset("js/settings/chat.js");
     assert!(
-        PAGE_HTML.contains("showSection('chat')"),
+        settings_chat.contains("showSection('chat')"),
         "載入後應顯示聊天分類"
     );
+    let shell_status = asset("js/shell/status.js");
     assert!(
-        PAGE_HTML.contains("/api/status"),
+        shell_status.contains("/api/status"),
         "狀態工具應輪詢 /api/status"
     );
-    assert!(PAGE_HTML.contains("/api/logs"), "日誌工具應輪詢 /api/logs");
     assert!(
-        PAGE_HTML.contains("POLL_MS = 3000"),
+        shell_status.contains("/api/logs"),
+        "日誌工具應輪詢 /api/logs"
+    );
+    let core_state = asset("js/core/state.js");
+    assert!(
+        core_state.contains("POLL_MS = 3000"),
         "日誌輪詢間隔不得小於 3 秒"
     );
 }
 
 #[test]
 fn page_html_不顯示資料庫路徑() {
-    assert!(!PAGE_HTML.contains("f-database"), "不得有資料庫路徑輸入欄");
-    assert!(
-        !PAGE_HTML.contains("資料庫路徑"),
-        "不得顯示「資料庫路徑」文案"
-    );
+    assert_no_asset_contains("f-database", "不得有資料庫路徑輸入欄");
+    assert_no_asset_contains("資料庫路徑", "不得顯示「資料庫路徑」文案");
 }
 
 #[test]
 fn page_html_狀態頁含版本已運行與原因() {
-    assert!(PAGE_HTML.contains(">版本<"), "應有版本標籤");
+    let index = asset("index.html");
     assert!(
-        PAGE_HTML.contains("id=\"status-version\""),
-        "應顯示 API 版本"
+        index.contains("aria-label=\"運行資訊\""),
+        "應有運行資訊標籤"
     );
-    assert!(PAGE_HTML.contains(">已運行<"), "應有已運行標籤");
+    assert!(index.contains("id=\"runtime-info\""), "應有運行資訊元素");
+    assert!(index.contains("id=\"status-reason\""), "應顯示設定模式原因");
+    let shell_status = asset("js/shell/status.js");
     assert!(
-        PAGE_HTML.contains("id=\"status-uptime\""),
-        "應顯示可讀已運行時間"
-    );
-    assert!(PAGE_HTML.contains(">原因<"), "設定模式應有原因標籤");
-    assert!(
-        PAGE_HTML.contains("id=\"status-reason\""),
-        "應顯示設定模式原因"
-    );
-    assert!(
-        PAGE_HTML.contains("function formatUptime"),
+        shell_status.contains("function formatUptime"),
         "uptime_seconds 應轉成可讀時間"
     );
-    assert!(
-        !PAGE_HTML.contains("config-path"),
-        "狀態頁不得顯示設定檔路徑"
-    );
-    assert!(
-        !PAGE_HTML.contains("data-subsystem"),
-        "不得畫 Telegram／大腦／排程分燈"
-    );
+    assert_no_asset_contains("config-path", "狀態頁不得顯示設定檔路徑");
+    assert_no_asset_contains("data-subsystem", "不得畫 Telegram／大腦／排程分燈");
 }
 
 #[test]
 fn page_html_含簡易first_run() {
+    let index = asset("index.html");
     assert!(
-        PAGE_HTML.contains("id=\"simple-setup\""),
+        index.contains("id=\"simple-setup\""),
         "應有簡易模式標記 simple-setup"
     );
-    assert!(PAGE_HTML.contains("進階設定"), "應能切到進階設定");
+    assert!(index.contains("進階設定"), "應能切到進階設定");
     assert!(
-        PAGE_HTML.contains("id=\"advanced-settings\""),
+        index.contains("id=\"advanced-settings\""),
         "應有進階設定控制"
     );
-    assert!(PAGE_HTML.contains("Bot token"), "簡易表單應含 Bot token");
-    assert!(PAGE_HTML.contains("管理員 ID"), "簡易表單應含管理員 ID");
-    assert!(PAGE_HTML.contains("家用群組 ID"), "簡易表單應含家用群組 ID");
+    assert!(index.contains("Bot token"), "簡易表單應含 Bot token");
+    assert!(index.contains("管理員 ID"), "簡易表單應含管理員 ID");
+    assert!(index.contains("家用群組 ID"), "簡易表單應含家用群組 ID");
+    let settings_actions = asset("js/settings/actions.js");
     assert!(
-        PAGE_HTML.contains("source === 'template'"),
+        settings_actions.contains("source === 'template'"),
         "僅 template 來源進入簡易模式"
     );
     assert!(
-        PAGE_HTML.contains("source === 'store'"),
+        settings_actions.contains("source === 'store'"),
         "store 來源維持完整四分類"
     );
 }
 
 #[test]
 fn page_html_簡易儲存合成allowed() {
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("if (simpleMode)"),
+        settings_form.contains("if (simpleMode)"),
         "簡易模式 collect 應走合成 allowed"
     );
     assert!(
-        PAGE_HTML.contains("require_mention: false"),
+        settings_form.contains("require_mention: false"),
         "合成 allowed 的 require_mention 為 false"
     );
     assert!(
-        PAGE_HTML.contains("user_ids: [admin_id]"),
+        settings_form.contains("user_ids: [admin_id]"),
         "合成 allowed 的 user_ids 含 admin_id"
     );
 }
 
 #[test]
 fn page_html_allowed_列含名稱輸入() {
+    let chat_js = asset("js/settings/chat.js");
     assert!(
-        PAGE_HTML.contains("data-f=\"label\""),
+        chat_js.contains("data-f=\"label\""),
         "允許的 Chat 列應有名稱輸入框"
     );
     assert!(
-        PAGE_HTML.contains("access.label"),
+        chat_js.contains("access.label"),
         "應以 access.label 帶入既有名稱"
     );
     assert!(
-        PAGE_HTML.contains("if (label) access.label = label"),
+        chat_js.contains("if (label) access.label = label"),
         "空白名稱不得寫入 label 欄位"
     );
 }
 
 #[test]
 fn page_html_記憶列表優先顯示_chat_label() {
+    let memory_js = asset("js/data/memory.js");
     assert!(
-        PAGE_HTML.contains("row.chat_label"),
+        memory_js.contains("row.chat_label"),
         "memoryScopeLabel 應讀取 chat_label"
     );
 }
 
 #[test]
 fn page_html_進階設定帶入三欄並預填allowlist() {
+    let chat_js = asset("js/settings/chat.js");
     assert!(
-        PAGE_HTML.contains("function openAdvanced"),
+        chat_js.contains("function openAdvanced"),
         "進階設定應切完整表單"
     );
     assert!(
-        PAGE_HTML.contains("addAllowedRow(groupId"),
+        chat_js.contains("addAllowedRow(groupId"),
         "空 allowlist 應預填家用群組 ID"
     );
+    let agents_js = asset("js/settings/agents.js");
     assert!(
-        PAGE_HTML.contains("el('advanced-settings').onclick"),
+        agents_js.contains("el('advanced-settings').onclick"),
         "進階設定按鈕應切換"
     );
 }
 
 #[test]
 fn page_html_含新增列控制() {
+    let index = asset("index.html");
+    assert!(index.contains("id=\"add-allowed\""), "應能新增允許的聊天列");
+    assert!(index.contains("id=\"add-agent\""), "應能新增 Agent 列");
+    let chat_js = asset("js/settings/chat.js");
     assert!(
-        PAGE_HTML.contains("id=\"add-allowed\""),
-        "應能新增允許的聊天列"
-    );
-    assert!(PAGE_HTML.contains("id=\"add-agent\""), "應能新增 Agent 列");
-    assert!(
-        PAGE_HTML.contains("if (!chatId && !userIdsText) continue"),
+        chat_js.contains("if (!chatId && !userIdsText) continue"),
         "收集時應略過 chat id 與 user ids 都空的列"
     );
 }
 
 #[test]
 fn page_html_agent列含profile不含命令參數() {
+    let agents_js = asset("js/settings/agents.js");
     assert!(
-        PAGE_HTML.contains("<select data-f=\"profile\">"),
+        agents_js.contains("<select data-f=\"profile\">"),
         "Agent 列應有 profile 下拉"
     );
-    assert!(PAGE_HTML.contains("value=\"claude-code\""));
-    assert!(PAGE_HTML.contains("value=\"cursor\""));
-    assert!(PAGE_HTML.contains("value=\"kiro\""));
-    assert!(PAGE_HTML.contains("value=\"codex\""));
-    assert!(
-        !PAGE_HTML.contains("<label>命令</label>"),
-        "Agent 列不得有命令欄"
-    );
-    assert!(
-        !PAGE_HTML.contains("<label>參數</label>"),
-        "Agent 列不得有參數欄"
-    );
+    assert!(agents_js.contains("value=\"claude-code\""));
+    assert!(agents_js.contains("value=\"cursor\""));
+    assert!(agents_js.contains("value=\"kiro\""));
+    assert!(agents_js.contains("value=\"codex\""));
+    assert_no_asset_contains("<label>命令</label>", "Agent 列不得有命令欄");
+    assert_no_asset_contains("<label>參數</label>", "Agent 列不得有參數欄");
 }
 
 #[test]
 fn page_html_含專案工具() {
-    assert!(PAGE_HTML.contains(">專案<") || PAGE_HTML.contains("data-tool=\"project\""));
+    let index = asset("index.html");
+    assert!(index.contains("id=\"context-new-project\""));
+    assert!(asset("js/data/nav.js").contains("context-add-project"));
+    let projects_js = asset("js/data/projects.js");
+    assert!(projects_js.contains("/api/projects"));
     assert!(
-        PAGE_HTML.contains("data-tool=\"project\""),
-        "專案工具應有 data-tool"
-    );
-    assert!(
-        PAGE_HTML.contains("view === 'project'"),
-        "應支援 ?view=project"
-    );
-    assert!(
-        PAGE_HTML.contains("/api/projects"),
-        "專案工具應呼叫 /api/projects"
-    );
-    let status_pos = PAGE_HTML.find("data-tool=\"status\"").unwrap();
-    let logs_pos = PAGE_HTML.find("data-tool=\"logs\"").unwrap();
-    let memory_pos = PAGE_HTML.find("data-tool=\"memory\"").unwrap();
-    let project_pos = PAGE_HTML.find("data-tool=\"project\"").unwrap();
-    let settings_pos = PAGE_HTML.find("data-tool=\"settings\"").unwrap();
-    assert!(
-        status_pos < logs_pos
-            && logs_pos < memory_pos
-            && memory_pos < project_pos
-            && project_pos < settings_pos,
-        "工具順序應為狀態／日誌／記憶／專案／設定"
-    );
-    let project_panel = PAGE_HTML
-        .split("data-tool-panel=\"project\"")
-        .nth(1)
-        .and_then(|s| s.split("data-tool-panel=\"settings\"").next())
-        .unwrap_or("");
-    assert!(
-        !project_panel.contains("套用並重啟"),
-        "專案面板不得含設定的套用"
-    );
-    assert!(
-        !project_panel.contains("id=\"save\""),
-        "專案面板不得含設定的儲存列"
-    );
-    assert!(
-        PAGE_HTML.contains("服務未就緒，無法管理專案"),
+        projects_js.contains("服務未就緒，無法管理專案"),
         "無 store 應顯示不可用提示"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-name\""),
+        index.contains("id=\"project-new-name\""),
         "新增表單應有名稱"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-path\""),
+        index.contains("id=\"project-new-path\""),
         "新增表單應有路徑"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-writable\""),
+        index.contains("id=\"project-new-writable\""),
         "新增表單應有可寫"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-enabled\""),
+        index.contains("id=\"project-new-enabled\""),
         "新增表單應有啟用"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-description\""),
+        index.contains("id=\"project-new-description\""),
         "新增表單應有說明"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-aliases\""),
+        index.contains("id=\"project-new-aliases\""),
         "新增表單應有 aliases"
     );
     assert!(
-        PAGE_HTML.contains("id=\"project-new-system\""),
+        index.contains("id=\"project-new-system\""),
         "新增表單應有 system prompt"
     );
-    assert!(
-        !PAGE_HTML.contains("project_propose") && !PAGE_HTML.contains("project-switch"),
-        "不得提供提議列表或 session switch"
-    );
+    assert_no_asset_contains("project_propose", "不得提供提議列表");
+    assert_no_asset_contains("project-switch", "不得提供 session switch");
 }
 
 #[test]
-fn page_html_含範本工具() {
-    assert!(
-        PAGE_HTML.contains("data-tool=\"template\""),
-        "範本工具應有 data-tool"
-    );
-    assert!(
-        PAGE_HTML.contains("data-tool-panel=\"template\""),
-        "應有範本分頁區塊"
-    );
-    assert!(
-        PAGE_HTML.contains("view === 'template'"),
-        "/?view=template 應切到範本工具"
-    );
-    assert!(
-        PAGE_HTML.contains("/api/schedule-templates"),
-        "範本工具應呼叫 /api/schedule-templates"
-    );
-    assert!(
-        PAGE_HTML.contains("目前沒有可用的範本"),
-        "空清單應顯示空狀態文字"
-    );
-    let schedule_pos = PAGE_HTML.find("data-tool=\"schedule\"").unwrap();
-    let template_pos = PAGE_HTML.find("data-tool=\"template\"").unwrap();
-    let settings_pos = PAGE_HTML.find("data-tool=\"settings\"").unwrap();
-    assert!(
-        schedule_pos < template_pos && template_pos < settings_pos,
-        "工具順序應為…排程／範本／設定"
-    );
+fn page_html_不含範本工具() {
+    let index = asset("index.html");
+    assert_no_asset_contains("data-tool=\"template\"", "不含範本工具標籤");
+    assert_no_asset_contains("template-card", "不含範本卡片");
+    assert_no_asset_contains("/api/schedule-templates", "不呼叫排程範本 API");
+    assert!(index.contains("新增排程請在 Telegram 告訴大腦"));
 }
 
 #[test]
 fn page_html_模型欄用api_models做selector() {
+    let settings_models = asset("js/settings/models.js");
     assert!(
-        PAGE_HTML.contains("/api/models"),
+        settings_models.contains("/api/models"),
         "模型欄應呼叫 /api/models"
     );
+    let settings_agents = asset("js/settings/agents.js");
     assert!(
-        PAGE_HTML.contains("data-f=\"model\""),
+        settings_agents.contains("data-f=\"model\""),
         "Agent 列應有 model 下拉欄"
     );
     assert!(
-        PAGE_HTML.contains("models.filter(m => m.enabled)"),
+        settings_models.contains("models.filter(m => m.enabled)"),
         "下拉選單應只列出 enabled 模型"
     );
 }
 
 #[test]
 fn page_html_模型分類含模型清單區塊() {
-    let models_panel = PAGE_HTML
+    let index = asset("index.html");
+    let models_panel = index
         .split("data-section-panel=\"models\"")
         .nth(1)
         .and_then(|s| s.split("data-section-panel=\"system\"").next())
         .expect("應有 models section");
-    let agents_panel = PAGE_HTML
+    let agents_panel = index
         .split("data-section-panel=\"agents\"")
         .nth(1)
         .and_then(|s| s.split("data-section-panel=\"models\"").next())
@@ -593,9 +853,10 @@ fn page_html_模型分類含模型清單區塊() {
         !models_panel.contains("data-refresh-profile=\"claude-code\""),
         "claude-code 不應有刷新控制"
     );
+    let settings_models = asset("js/settings/models.js");
     for profile in ["cursor", "kiro", "codex", "agy"] {
         assert!(
-            PAGE_HTML.contains("refresh=1"),
+            settings_models.contains("refresh=1"),
             "{profile} 刷新應帶 refresh=1"
         );
         assert!(
@@ -603,35 +864,37 @@ fn page_html_模型分類含模型清單區塊() {
             "應有 {profile} 刷新按鈕"
         );
     }
-    assert!(PAGE_HTML.contains("/api/models/toggle"));
-    assert!(PAGE_HTML.contains("model-row-disabled"));
-    assert!(PAGE_HTML.contains("loadModelCatalogCard"));
+    assert!(settings_models.contains("/api/models/toggle"));
+    assert!(settings_models.contains("model-row-disabled"));
+    assert!(settings_models.contains("loadModelCatalogCard"));
+    let settings_chat = asset("js/settings/chat.js");
     assert!(
-        PAGE_HTML.contains("if (name === 'models')"),
+        settings_chat.contains("if (name === 'models')"),
         "進入模型分類應載入 claude-code"
     );
-    assert!(
-        !PAGE_HTML.contains("if (name === 'agents') {\n    loadModelCatalogCard('claude-code');"),
-        "進入 Agent 分類不得載入模型清單"
+    assert_no_asset_contains(
+        "if (name === 'agents') {\n    loadModelCatalogCard('claude-code');",
+        "進入 Agent 分類不得載入模型清單",
     );
 }
 
 #[test]
 fn page_html_欄位錯誤會切到對應分類() {
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("function showFieldErrors"),
+        settings_form.contains("function showFieldErrors"),
         "PUT 逐欄位錯誤應標紅"
     );
     assert!(
-        PAGE_HTML.contains("function sectionFor"),
+        settings_form.contains("function sectionFor"),
         "應把欄位對應到分類"
     );
     assert!(
-        PAGE_HTML.contains("if (field.startsWith('chat.')) return 'chat'"),
+        settings_form.contains("if (field.startsWith('chat.')) return 'chat'"),
         "chat.token 錯誤應對應聊天分類"
     );
     assert!(
-        PAGE_HTML.contains("showSection(firstSection)"),
+        settings_form.contains("showSection(firstSection)"),
         "有欄位錯誤時應切到該分類"
     );
 }
@@ -651,7 +914,8 @@ fn settings_可讀取內建_brain_briefing_預設且含_agents_佔位() {
 
 #[test]
 fn page_html_大腦分類有_briefing_編輯器() {
-    let brain_panel = PAGE_HTML
+    let index = asset("index.html");
+    let brain_panel = index
         .split("data-section-panel=\"brain\"")
         .nth(1)
         .and_then(|s| s.split("data-section-panel=\"agents\"").next())
@@ -676,16 +940,18 @@ fn page_html_大腦分類有_briefing_編輯器() {
         !brain_panel.contains("立即") && !brain_panel.contains("重送"),
         "不得宣稱存檔立即重送現行 session"
     );
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("f-brain.briefing")
-            && PAGE_HTML.contains("config.brain && config.brain.briefing"),
+        settings_form.contains("f-brain.briefing")
+            && settings_form.contains("config.brain && config.brain.briefing"),
         "fillForm／collect 應接上 brain.briefing"
     );
 }
 
 #[test]
 fn page_html_大腦分類有_operator_salutation_欄位() {
-    let brain_panel = PAGE_HTML
+    let index = asset("index.html");
+    let brain_panel = index
         .split("data-section-panel=\"brain\"")
         .nth(1)
         .and_then(|s| s.split("data-section-panel=\"agents\"").next())
@@ -699,16 +965,18 @@ fn page_html_大腦分類有_operator_salutation_欄位() {
         brain_panel.contains("{{operator}}"),
         "說明應提及 {{{{operator}}}}"
     );
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("f-brain.operator_salutation")
-            && PAGE_HTML.contains("config.brain && config.brain.operator_salutation"),
+        settings_form.contains("f-brain.operator_salutation")
+            && settings_form.contains("config.brain && config.brain.operator_salutation"),
         "fillForm／collect 應接上 brain.operator_salutation"
     );
 }
 
 #[test]
 fn page_html_大腦分類有載入預設控制() {
-    let brain_panel = PAGE_HTML
+    let index = asset("index.html");
+    let brain_panel = index
         .split("data-section-panel=\"brain\"")
         .nth(1)
         .and_then(|s| s.split("data-section-panel=\"agents\"").next())
@@ -719,28 +987,32 @@ fn page_html_大腦分類有載入預設控制() {
         "大腦分類應有載入預設控制"
     );
     assert!(
-        brain_panel.contains("覆寫") || PAGE_HTML.contains("覆寫目前編輯"),
+        brain_panel.contains("覆寫") || index.contains("覆寫目前編輯"),
         "應提示載入會覆寫目前編輯內容"
     );
 }
 
 #[test]
 fn page_html_載入預設從_api_defaults_填入且不自動存檔() {
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("defaults")
-            && PAGE_HTML.contains("brain_briefing")
-            && PAGE_HTML.contains("load-brain-briefing-default"),
+        settings_form.contains("settingsDefaults") && settings_form.contains("brain_briefing"),
         "載入預設應使用 API defaults.brain_briefing"
     );
+    let agents_js = asset("js/settings/agents.js");
     assert!(
-        !PAGE_HTML.contains("你是 telebrain 的協調者"),
-        "不得在 page.html 硬編碼內建 briefing 全文"
+        agents_js.contains("load-brain-briefing-default"),
+        "應有載入預設按鈕監聽器"
     );
-    let load_fn_start = PAGE_HTML
+    assert_no_asset_contains(
+        "你是 telebrain 的協調者",
+        "不得在前端資源硬編碼內建 briefing 全文",
+    );
+    let load_fn_start = settings_form
         .find("function loadBrainBriefingDefault")
-        .or_else(|| PAGE_HTML.find("load-brain-briefing-default"))
         .expect("應有載入預設處理");
-    let window = &PAGE_HTML[load_fn_start..load_fn_start.saturating_add(800).min(PAGE_HTML.len())];
+    let window =
+        &settings_form[load_fn_start..load_fn_start.saturating_add(800).min(settings_form.len())];
     assert!(
         !window.contains("method: 'PUT'")
             && !window.contains("method:\"PUT\"")
@@ -748,13 +1020,13 @@ fn page_html_載入預設從_api_defaults_填入且不自動存檔() {
         "載入預設不得自行 PUT 存檔：{window}"
     );
     assert!(
-        PAGE_HTML.contains("setVal('f-brain.briefing'")
-            || PAGE_HTML.contains("el('f-brain.briefing').value"),
+        settings_form.contains("setVal('f-brain.briefing'")
+            || settings_form.contains("el('f-brain.briefing').value"),
         "載入預設應寫入 briefing textarea"
     );
     // defaults 缺失時不得以空字串覆寫
     assert!(
-        PAGE_HTML.contains("typeof") && PAGE_HTML.contains("brain_briefing"),
+        settings_form.contains("typeof") && settings_form.contains("brain_briefing"),
         "defaults 缺失時應先檢查再填入"
     );
 }
@@ -762,8 +1034,16 @@ fn page_html_載入預設從_api_defaults_填入且不自動存檔() {
 #[tokio::test]
 async fn get_settings_回傳內嵌html() {
     let router = router(empty_state().await);
-    let (status, body) = call(router, get("/settings")).await;
+    let (status, headers, body) = call_full(router, get("/settings")).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get(header::CACHE_CONTROL)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "no-cache"
+    );
     assert!(
         body.contains("<html"),
         "應為 HTML 頁面，實際開頭：{:.80}",
@@ -774,13 +1054,158 @@ async fn get_settings_回傳內嵌html() {
 #[tokio::test]
 async fn get_root_回傳內嵌html() {
     let router = router(empty_state().await);
-    let (status, body) = call(router, get("/")).await;
+    let (status, headers, body) = call_full(router, get("/")).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers
+            .get(header::CACHE_CONTROL)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "no-cache"
+    );
     assert!(
         body.contains("<html"),
         "應為 HTML 頁面，實際開頭：{:.80}",
         body
     );
+}
+
+#[tokio::test]
+async fn static_assets_interface_contract() {
+    let r = || async { router(empty_state().await) };
+
+    // 1. GET /static/js/app.js: 200, Content-Type is JavaScript, Cache-Control: no-cache
+    let (status, headers, _) = call_full(r().await, get("/static/js/app.js")).await;
+    assert_eq!(status, StatusCode::OK);
+    let content_type = headers.get(header::CONTENT_TYPE).unwrap().to_str().unwrap();
+    assert!(
+        content_type.contains("javascript"),
+        "expected javascript content-type, got {content_type}"
+    );
+    assert_eq!(
+        headers
+            .get(header::CACHE_CONTROL)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "no-cache"
+    );
+
+    // 2. GET /static/css/tokens.css: 200, Content-Type is text/css, Cache-Control: no-cache
+    let (status, headers, _) = call_full(r().await, get("/static/css/tokens.css")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        headers.get(header::CONTENT_TYPE).unwrap().to_str().unwrap(),
+        "text/css"
+    );
+    assert_eq!(
+        headers
+            .get(header::CACHE_CONTROL)
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "no-cache"
+    );
+
+    // 3. GET /static/nope.js: 404
+    let (status, _, _) = call_full(r().await, get("/static/nope.js")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 4. GET /static/../Cargo.toml & GET /static/%2e%2e/Cargo.toml: 404
+    let (status1, _, body1) = call_full(r().await, get("/static/../Cargo.toml")).await;
+    assert_eq!(status1, StatusCode::NOT_FOUND);
+    assert!(!body1.contains("[package]"));
+
+    let (status2, _, body2) = call_full(r().await, get("/static/%2e%2e/Cargo.toml")).await;
+    assert_eq!(status2, StatusCode::NOT_FOUND);
+    assert!(!body2.contains("[package]"));
+
+    // 5. Cross-origin GET /static/js/app.js: 403
+    let req = Request::builder()
+        .uri("/static/js/app.js")
+        .header(header::HOST, "127.0.0.1:8765")
+        .header(header::ORIGIN, "http://evil.com")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _, _) = call_full(r().await, req).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[test]
+fn frontend_script_loading_conforms_to_rules() {
+    let index = asset("index.html");
+
+    let mut script_srcs = Vec::new();
+    for line in index.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("<script") {
+            assert!(
+                !trimmed.contains("async"),
+                "script 不得有 async 屬性: {trimmed}"
+            );
+            assert!(
+                !trimmed.contains("defer"),
+                "script 不得有 defer 屬性: {trimmed}"
+            );
+            assert!(
+                !trimmed.contains("type=\"module\""),
+                "script 不得為 module: {trimmed}"
+            );
+            if let Some(src_start) = trimmed.find("src=\"") {
+                let rest = &trimmed[src_start + 5..];
+                if let Some(end) = rest.find('\"') {
+                    let src = &rest[..end];
+                    script_srcs.push(src.to_string());
+                }
+            } else {
+                panic!("index.html 不得有 inline script: {trimmed}");
+            }
+        }
+    }
+
+    assert!(!script_srcs.is_empty(), "index.html 應引用 script");
+    assert!(
+        script_srcs[0].starts_with("/static/js/core/"),
+        "第一個 script 必須位於 /static/js/core/: {}",
+        script_srcs[0]
+    );
+    assert_eq!(
+        script_srcs.last().unwrap(),
+        "/static/js/app.js",
+        "最後一個 script 必須為 /static/js/app.js"
+    );
+
+    for src in &script_srcs {
+        assert!(
+            src.starts_with("/static/"),
+            "script 路徑必須以 /static/ 開頭: {src}"
+        );
+        let rel_path = src.trim_start_matches("/static/");
+        assert!(
+            handlers::Assets::get(rel_path).is_some(),
+            "index.html 引用的 script 不存在: {rel_path}"
+        );
+    }
+
+    for file in handlers::Assets::iter() {
+        let path = file.as_ref();
+        if path.starts_with("js/") && path.ends_with(".js") {
+            let expected_src = format!("/static/{path}");
+            assert!(
+                script_srcs.contains(&expected_src),
+                "js 檔案未被 index.html 引用: {path}"
+            );
+            let content = asset(path);
+            for line in content.lines() {
+                let trimmed = line.trim();
+                assert!(
+                    !trimmed.starts_with("import ") && !trimmed.starts_with("export "),
+                    "{path} 不得含 import / export 陳述式: {trimmed}"
+                );
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -922,6 +1347,77 @@ async fn get_config_無設定列時回傳範本() {
         json["config"]["agents"].get("claude-code").is_some(),
         "範本應含 claude-code agent，實際：{body}"
     );
+}
+
+#[tokio::test]
+async fn get_config_secret_hints_只回傳三個秘密欄位末四碼() {
+    for (value, expected) in [
+        ("", serde_json::Value::Null),
+        ("abc1234", serde_json::Value::Null),
+        ("abcd1234", serde_json::json!("1234")),
+        ("秘密字元甲乙丙丁", serde_json::json!("甲乙丙丁")),
+    ] {
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.chat.token = "123456:ABCDEFa1B2".into();
+        config.inbox.user_client_api_hash = value.into();
+        config.inbox.todo_mcp_token = value.into();
+        let app = router(seeded_state(&config).await);
+        let (status, body) = call(app, get("/settings/api/config")).await;
+        assert_eq!(status, StatusCode::OK);
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["source"], "store");
+        assert_eq!(
+            json["secret_hints"],
+            serde_json::json!({
+                "chat.token": "a1B2",
+                "inbox.user_client_api_hash": expected,
+                "inbox.todo_mcp_token": expected,
+            })
+        );
+        for secret in [config.chat.token.as_str(), config.mcp.token.as_str(), value] {
+            if !secret.is_empty() {
+                assert!(!body.contains(secret), "回應不得含完整秘密值");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn get_config_secret_hints_範本來源三者皆為null() {
+    for mode in ["empty", "invalid", "unavailable"] {
+        let state = if mode == "invalid" {
+            let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+            config.chat.admin_id = 999;
+            config.chat.token = "123456:ABCDEFa1B2".into();
+            config.inbox.user_client_api_hash = "stored-api-hash-1234".into();
+            config.inbox.todo_mcp_token = "stored-todo-token-5678".into();
+            seeded_state(&config).await
+        } else {
+            empty_state().await
+        };
+        if mode == "unavailable" {
+            state.settings_pool.close().await;
+        }
+        let (status, body) = call(router(state), get("/settings/api/config")).await;
+        assert_eq!(status, StatusCode::OK);
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["source"], "template");
+        assert_eq!(
+            json["secret_hints"],
+            serde_json::json!({
+                "chat.token": null,
+                "inbox.user_client_api_hash": null,
+                "inbox.todo_mcp_token": null,
+            })
+        );
+        for secret in [
+            "123456:ABCDEFa1B2",
+            "stored-api-hash-1234",
+            "stored-todo-token-5678",
+        ] {
+            assert!(!body.contains(secret), "範本回應不得含完整秘密值");
+        }
+    }
 }
 
 #[tokio::test]
@@ -1076,14 +1572,19 @@ async fn put_config_heartbeat_時段不合法回欄位錯誤且不寫入() {
 
 #[test]
 fn 設定頁含心跳欄位並隨存檔送出() {
+    let index = asset("index.html");
     for needle in [
         "f-heartbeat.enabled",
         "f-heartbeat.interval_minutes",
         "f-heartbeat.active_hours",
-        "heartbeat: {",
     ] {
-        assert!(PAGE_HTML.contains(needle), "設定頁缺少 {needle}");
+        assert!(index.contains(needle), "設定頁缺少 {needle}");
     }
+    let settings_form = asset("js/settings/form.js");
+    assert!(
+        settings_form.contains("heartbeat: {"),
+        "設定頁缺少 heartbeat 存檔欄位"
+    );
 }
 
 /// 指定一個當下空閒的 mcp port，避免與本機正在跑的服務撞 port。
@@ -1577,12 +2078,15 @@ async fn apply_回呼成功與失敗都反映於回應() {
         bound_by_us: None,
         apply: Arc::new(|| Box::pin(async { Ok(()) })),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        settings_pending_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
         store: None,
         login_backend_factory: super::default_login_backend_factory(),
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
+        inbox_actions: None,
+        advice_discussion_handle: None,
     };
     let (_, body) = call(
         router(ok_state),
@@ -1600,12 +2104,15 @@ async fn apply_回呼成功與失敗都反映於回應() {
         bound_by_us: None,
         apply: Arc::new(|| Box::pin(async { Err("重建失敗：port 被佔用".to_string()) })),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        settings_pending_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
         store: None,
         login_backend_factory: super::default_login_backend_factory(),
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
+        inbox_actions: None,
+        advice_discussion_handle: None,
     };
     let (_, body) = call(
         router(fail_state),
@@ -2388,6 +2895,784 @@ async fn schedules_預設status篩選active() {
     );
 }
 
+fn json_of(body: &str) -> serde_json::Value {
+    serde_json::from_str(body).unwrap_or_else(|e| panic!("非 JSON：{e}：{body}"))
+}
+
+struct FixedScheduleDrafter {
+    delay: std::time::Duration,
+    decline: Option<String>,
+    chat_id: String,
+}
+
+#[async_trait::async_trait]
+impl crate::schedule_draft::ScheduleDrafter for FixedScheduleDrafter {
+    async fn draft(
+        &self,
+        _sentence: &str,
+        _context: &crate::schedule_draft::DraftContext,
+    ) -> Result<crate::schedule_draft::ScheduleDraft, crate::schedule_draft::DraftError> {
+        tokio::time::sleep(self.delay).await;
+        if let Some(reason) = &self.decline {
+            return Err(crate::schedule_draft::DraftError::Declined(reason.clone()));
+        }
+        Ok(crate::schedule_draft::ScheduleDraft {
+            title: "寫週報".into(),
+            kind: "static".into(),
+            prompt: "記得寫週報".into(),
+            is_recurring: true,
+            cron: "0 9 * * 1".into(),
+            sphere: "work".into(),
+            chat_id: self.chat_id.clone(),
+            agent_type: None,
+            project: None,
+        })
+    }
+}
+
+fn post_json(uri: &str, body: serde_json::Value) -> Request<Body> {
+    Request::builder()
+        .method("POST")
+        .uri(uri)
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn schedule_preview_and_create_use_shared_validation() {
+    let app = router(schedule_lifecycle_state().await);
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/schedules/preview",
+            serde_json::json!({"cron":"0 9 * * 1","is_recurring":true}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(json_of(&body)["next_run"].as_str().is_some());
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/schedules/preview",
+            serde_json::json!({"cron":"61 9 * * *","is_recurring":true}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = call(app.clone(), post_json("/api/schedules", serde_json::json!({
+        "title":"週報","kind":"static","prompt":"寫週報","cron":"0 9 * * 1","is_recurring":true,
+        "sphere":"work","chat_id":"-100","message_thread_id":null
+    }))).await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = json_of(&body)["schedule"]["id"].as_i64().unwrap();
+    let (status, body) = call(app.clone(), get(&format!("/api/schedules/{id}"))).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(json_of(&body)["schedule"]["title"], "週報");
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/schedules",
+            serde_json::json!({
+                "title":"過期提醒","kind":"static","prompt":"寫週報","cron":"2026-11-01 00:00","is_recurring":false,
+                "sphere":"work","chat_id":"-100"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        json_of(&body)["error"]
+            .as_str()
+            .unwrap()
+            .contains("已經過去了")
+    );
+}
+
+#[tokio::test]
+async fn schedule_create_rejects_chat_outside_allowlist() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let app = router(state);
+    let (status, body) = call(app, post_json("/api/schedules", serde_json::json!({
+        "title":"週報","kind":"static","prompt":"寫週報","cron":"0 9 * * 1","is_recurring":true,
+        "sphere":"work","chat_id":"-999"
+    }))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        json_of(&body)["error"]
+            .as_str()
+            .unwrap()
+            .contains("允許清單")
+    );
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM schedules")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
+async fn schedule_draft_reports_unavailable_decline_success_and_timeout() {
+    let state = schedule_lifecycle_state().await;
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每週一提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+
+    let state = state;
+    state.runtime.lock().unwrap().schedule_drafter = Some(Arc::new(FixedScheduleDrafter {
+        delay: std::time::Duration::ZERO,
+        decline: Some("看不出時間".into()),
+        chat_id: "-100".into(),
+    }));
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每週一提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert!(
+        json_of(&body)["error"]
+            .as_str()
+            .unwrap()
+            .contains("看不出時間")
+    );
+
+    state.runtime.lock().unwrap().schedule_drafter = Some(Arc::new(FixedScheduleDrafter {
+        delay: std::time::Duration::ZERO,
+        decline: None,
+        chat_id: "-100".into(),
+    }));
+    let app = router(state.clone());
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每週一提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        json_of(&body)["draft"]["message_thread_id"],
+        serde_json::Value::Null
+    );
+    assert_eq!(
+        json_of(&body)["draft"]["agent_model"],
+        serde_json::Value::Null
+    );
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM schedules")
+        .fetch_one(&state.store.as_ref().unwrap().pool().clone())
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+
+    state.runtime.lock().unwrap().schedule_drafter = Some(Arc::new(FixedScheduleDrafter {
+        delay: std::time::Duration::from_millis(50),
+        decline: None,
+        chat_id: "-100".into(),
+    }));
+    state.runtime.lock().unwrap().schedule_draft_timeout = std::time::Duration::from_millis(1);
+    let (status, body) = call(
+        router(state),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每週一提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
+}
+
+#[tokio::test]
+async fn schedule_draft_rejects_disallowed_chat_and_parallel_request() {
+    let state = schedule_lifecycle_state().await;
+    state.runtime.lock().unwrap().schedule_drafter = Some(Arc::new(FixedScheduleDrafter {
+        delay: std::time::Duration::from_millis(30),
+        decline: None,
+        chat_id: "-999".into(),
+    }));
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每週一提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+
+    state.runtime.lock().unwrap().schedule_drafter = Some(Arc::new(FixedScheduleDrafter {
+        delay: std::time::Duration::from_millis(60),
+        decline: None,
+        chat_id: "-100".into(),
+    }));
+    let app = router(state.clone());
+    let first = tokio::spawn(async move {
+        call(
+            app,
+            post_json(
+                "/api/schedules/draft",
+                serde_json::json!({"sentence":"每週一提醒"}),
+            ),
+        )
+        .await
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(1), async {
+        while !state
+            .runtime
+            .lock()
+            .unwrap()
+            .schedule_draft_running
+            .load(std::sync::atomic::Ordering::SeqCst)
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let (status, body) = call(
+        router(state),
+        post_json(
+            "/api/schedules/draft",
+            serde_json::json!({"sentence":"每天提醒"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(first.await.unwrap().0, StatusCode::OK);
+}
+
+fn titles_of(body: &str) -> Vec<String> {
+    json_of(body)["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["title"].as_str().unwrap().to_string())
+        .collect()
+}
+
+async fn schedule_lifecycle_state() -> SettingsState {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    seeded_state_with_store(&config).await
+}
+
+#[tokio::test]
+async fn schedules_回傳暫停與上次執行欄位() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let id = insert_schedule(&pool, "有紀錄", "active").await;
+    let plain = insert_schedule(&pool, "沒紀錄", "active").await;
+    sqlx::query(
+        "UPDATE schedules SET paused_at = '2026-11-08 15:00:00', last_run_at = '2026-11-08 07:00:00', \
+         last_result = 'failed', last_error = 'boom' WHERE id = ?",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = router(state);
+
+    let (status, body) = call(app.clone(), get("/api/schedules")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let list = json_of(&body);
+    let with = list["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == id)
+        .unwrap();
+    assert_eq!(with["paused_at"], "2026-11-08 15:00:00");
+    assert_eq!(with["last_run_at"], "2026-11-08 07:00:00");
+    assert_eq!(with["last_result"], "failed");
+    assert_eq!(with["last_error"], "boom");
+    let without = list["schedules"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == plain)
+        .unwrap();
+    for key in ["paused_at", "last_run_at", "last_result", "last_error"] {
+        assert!(without.as_object().unwrap().contains_key(key), "{key}");
+        assert!(without[key].is_null(), "{key}");
+    }
+
+    let (status, body) = call(app, get(&format!("/api/schedules/{id}"))).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let one = &json_of(&body)["schedule"];
+    assert_eq!(one["paused_at"], "2026-11-08 15:00:00");
+    assert_eq!(one["last_run_at"], "2026-11-08 07:00:00");
+    assert_eq!(one["last_result"], "failed");
+    assert_eq!(one["last_error"], "boom");
+}
+
+#[tokio::test]
+async fn schedules_狀態篩選五種() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let active = insert_schedule(&pool, "進行中", "active").await;
+    let paused = insert_schedule(&pool, "暫停", "active").await;
+    let failed = insert_schedule(&pool, "失敗", "active").await;
+    let paused_failed = insert_schedule(&pool, "暫停且失敗", "active").await;
+    insert_schedule(&pool, "已結束", "done").await;
+    sqlx::query("UPDATE schedules SET last_result = 'ok' WHERE id = ?")
+        .bind(active)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for id in [paused, paused_failed] {
+        sqlx::query("UPDATE schedules SET paused_at = '2026-11-08 00:00:00' WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    for id in [failed, paused_failed] {
+        sqlx::query("UPDATE schedules SET last_result = 'failed', last_error = 'x' WHERE id = ?")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let app = router(state);
+    let list = |query: &'static str| {
+        let app = app.clone();
+        async move {
+            let (status, body) = call(app, get(&format!("/api/schedules{query}"))).await;
+            assert_eq!(status, StatusCode::OK, "實際：{body}");
+            let mut titles = titles_of(&body);
+            titles.sort();
+            titles
+        }
+    };
+
+    assert_eq!(list("?status=active").await, vec!["失敗", "進行中"]);
+    assert_eq!(list("?status=paused").await, vec!["暫停", "暫停且失敗"]);
+    assert_eq!(list("?status=failed").await, vec!["失敗"]);
+    assert_eq!(list("?status=done").await, vec!["已結束"]);
+    assert_eq!(list("?status=all").await.len(), 5);
+    assert_eq!(list("").await.len(), 5);
+    assert!(list("?status=bogus").await.is_empty());
+}
+
+#[tokio::test]
+async fn schedules_暫停與恢復() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let id = insert_schedule(&pool, "每日", "active").await;
+    let app = router(state);
+    let post = |path: String| {
+        let app = app.clone();
+        async move {
+            let req = Request::builder()
+                .method("POST")
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            call(app, req).await
+        }
+    };
+
+    let (status, body) = post(format!("/api/schedules/{id}/pause")).await;
+    assert_eq!(
+        (status, json_of(&body)),
+        (StatusCode::OK, serde_json::json!({ "ok": true }))
+    );
+    let paused_at: Option<String> =
+        sqlx::query_scalar("SELECT paused_at FROM schedules WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(paused_at.is_some());
+    let (status, _) = post(format!("/api/schedules/{id}/pause")).await;
+    assert_eq!(status, StatusCode::OK, "已暫停再暫停仍成功");
+    let again: Option<String> = sqlx::query_scalar("SELECT paused_at FROM schedules WHERE id = ?")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(again, paused_at, "不變");
+
+    let (status, body) = post(format!("/api/schedules/{id}/resume")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json = json_of(&body);
+    assert_eq!(json["ok"], true);
+    let next_run = json["next_run"].as_str().unwrap();
+    let parsed = crate::schedules::parse_sqlite(next_run).unwrap();
+    assert!(
+        parsed > chrono::Utc::now(),
+        "恢復後 next_run 在現在之後：{next_run}"
+    );
+    let row: (Option<String>, Option<String>) =
+        sqlx::query_as("SELECT paused_at, next_run FROM schedules WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(row, (None, Some(next_run.to_string())));
+    let (status, _) = post(format!("/api/schedules/{id}/resume")).await;
+    assert_eq!(status, StatusCode::OK, "沒暫停時恢復仍成功");
+}
+
+#[tokio::test]
+async fn schedules_暫停恢復的錯誤回應() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let once = insert_schedule(&pool, "一次性", "active").await;
+    sqlx::query("UPDATE schedules SET is_recurring = 0, cron = '2020-01-01 09:00', paused_at = '2026-11-08 00:00:00' WHERE id = ?")
+        .bind(once)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let done = insert_schedule(&pool, "已結束", "done").await;
+    let app = router(state);
+    let post = |path: String| {
+        let app = app.clone();
+        async move {
+            let req = Request::builder()
+                .method("POST")
+                .uri(path)
+                .body(Body::empty())
+                .unwrap();
+            call(app, req).await
+        }
+    };
+
+    let (status, body) = post(format!("/api/schedules/{once}/resume")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_of(&body),
+        serde_json::json!({ "ok": false, "error": "這個一次性排程的時間已過，請先修改時間" })
+    );
+    let paused_at: Option<String> =
+        sqlx::query_scalar("SELECT paused_at FROM schedules WHERE id = ?")
+            .bind(once)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        paused_at.as_deref(),
+        Some("2026-11-08 00:00:00"),
+        "維持暫停"
+    );
+
+    for action in ["pause", "resume"] {
+        let (status, body) = post(format!("/api/schedules/{done}/{action}")).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{action}：{body}");
+        assert_eq!(json_of(&body)["ok"], false);
+        let (status, _) = post(format!("/api/schedules/9999/{action}")).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{action}");
+    }
+}
+
+#[tokio::test]
+async fn schedules_刪除是真的刪除() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let active = insert_schedule(&pool, "進行中", "active").await;
+    let done = insert_schedule(&pool, "已結束", "done").await;
+    let app = router(state);
+    let delete = |id: i64| {
+        let app = app.clone();
+        async move {
+            let req = Request::builder()
+                .method("DELETE")
+                .uri(format!("/api/schedules/{id}"))
+                .body(Body::empty())
+                .unwrap();
+            call(app, req).await
+        }
+    };
+
+    for id in [active, done] {
+        let (status, body) = delete(id).await;
+        assert_eq!(
+            (status, json_of(&body)),
+            (StatusCode::OK, serde_json::json!({ "ok": true }))
+        );
+        let (status, _) = call(app.clone(), get(&format!("/api/schedules/{id}"))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        let (status, _) = delete(id).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "已刪除再刪回 404");
+    }
+    let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM schedules")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[tokio::test]
+async fn schedules_編輯暫停中的排程不會自動恢復() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let id = insert_schedule(&pool, "舊標題", "active").await;
+    sqlx::query("UPDATE schedules SET paused_at = '2026-11-08 00:00:00' WHERE id = ?")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = router(state);
+    let (status, body) = call(
+        app,
+        json_req(
+            "PUT",
+            &format!("/api/schedules/{id}"),
+            serde_json::json!({ "title": "新標題", "prompt": "x", "sphere": "personal", "chat_id": "-100" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let row: (String, Option<String>) =
+        sqlx::query_as("SELECT title, paused_at FROM schedules WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        row,
+        (
+            "新標題".to_string(),
+            Some("2026-11-08 00:00:00".to_string())
+        )
+    );
+}
+
+#[tokio::test]
+async fn schedules_編輯每週改每天() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, status, chat_id, sphere) \
+         VALUES ('週報', 'static', '寫週報', '0 9 * * 1', 1, '2026-11-16 01:00:00', 'active', '-100', 'work') RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PUT",
+            &format!("/api/schedules/{id}"),
+            serde_json::json!({
+                "title": "週報",
+                "prompt": "寫週報",
+                "sphere": "work",
+                "chat_id": "-100",
+                "cron": "0 7 * * *",
+                "is_recurring": true
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+
+    let (status, body) = call(app, get(&format!("/api/schedules/{id}"))).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let schedule = &json_of(&body)["schedule"];
+    assert_eq!(schedule["cron"], "0 7 * * *");
+    let next_run = schedule["next_run"].as_str().unwrap();
+    let expected_next =
+        crate::schedules::next_after(true, "0 7 * * *", "Asia/Taipei", chrono::Utc::now())
+            .unwrap()
+            .unwrap();
+    assert_eq!(next_run, expected_next);
+}
+
+#[tokio::test]
+async fn schedules_編輯只帶cron缺少is_recurring回400() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let id = insert_schedule(&pool, "排程", "active").await;
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PUT",
+            &format!("/api/schedules/{id}"),
+            serde_json::json!({
+                "title": "排程",
+                "prompt": "x",
+                "sphere": "personal",
+                "chat_id": "-100",
+                "cron": "0 7 * * *"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "實際：{body}");
+
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PUT",
+            &format!("/api/schedules/{id}"),
+            serde_json::json!({
+                "title": "排程",
+                "prompt": "x",
+                "sphere": "personal",
+                "chat_id": "-100",
+                "is_recurring": true
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "實際：{body}");
+
+    let row: (String, bool) =
+        sqlx::query_as("SELECT cron, is_recurring FROM schedules WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(row, ("0 9 * * *".to_string(), true));
+}
+
+#[tokio::test]
+async fn schedules_編輯修改規則維持暫停() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let id = insert_schedule(&pool, "暫停排程", "active").await;
+    sqlx::query("UPDATE schedules SET paused_at = '2026-11-08 00:00:00' WHERE id = ?")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PUT",
+            &format!("/api/schedules/{id}"),
+            serde_json::json!({
+                "title": "暫停排程",
+                "prompt": "x",
+                "sphere": "personal",
+                "chat_id": "-100",
+                "cron": "0 7 * * *",
+                "is_recurring": true
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+
+    let row: (Option<String>, String) =
+        sqlx::query_as("SELECT paused_at, cron FROM schedules WHERE id = ?")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        row,
+        (
+            Some("2026-11-08 00:00:00".to_string()),
+            "0 7 * * *".to_string()
+        )
+    );
+}
+
+#[tokio::test]
+async fn schedules_編輯轉為提醒清空agent欄位() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    sqlx::query("INSERT INTO projects (id, name, path) VALUES (1, 'p1', '/tmp/p1')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let id: i64 = sqlx::query_scalar(
+        "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, status, chat_id, sphere, agent_type, agent_model, project_id) \
+         VALUES ('Agent排程', 'agent', '執行', '0 9 * * *', 1, '2026-08-02 01:00:00', 'active', '-100', 'work', 'claude-code', 'sonnet', 1) RETURNING id",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PUT",
+            &format!("/api/schedules/{id}"),
+            serde_json::json!({
+                "title": "Agent排程",
+                "prompt": "執行",
+                "sphere": "work",
+                "chat_id": "-100"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+
+    let row: (String, Option<String>, Option<String>, Option<i64>) = sqlx::query_as(
+        "SELECT kind, agent_type, agent_model, project_id FROM schedules WHERE id = ?",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(row, ("static".to_string(), None, None, None));
+}
+
+#[tokio::test]
+async fn schedules_編輯已結束排程回400() {
+    let state = schedule_lifecycle_state().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let done = insert_schedule(&pool, "已結束", "done").await;
+
+    let app = router(state);
+    let (status, body) = call(
+        app,
+        json_req(
+            "PUT",
+            &format!("/api/schedules/{done}"),
+            serde_json::json!({
+                "title": "已結束改名",
+                "prompt": "x",
+                "sphere": "personal",
+                "chat_id": "-100"
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "實際：{body}");
+}
+
+#[tokio::test]
+async fn schedules_暫停恢復刪除無store回503() {
+    let app = router(empty_state().await);
+    for (method, path) in [
+        ("POST", "/api/schedules/1/pause"),
+        ("POST", "/api/schedules/1/resume"),
+        ("DELETE", "/api/schedules/1"),
+    ] {
+        let req = Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap();
+        let (status, _) = call(app.clone(), req).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{method} {path}");
+    }
+}
+
 #[tokio::test]
 async fn schedules_列表含_template_id_鍵() {
     let state = test_state_with_store().await;
@@ -2628,12 +3913,15 @@ async fn seeded_state_with_mock_login(config: &crate::config::Config) -> Setting
         bound_by_us: None,
         apply: unimplemented_apply(),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        settings_pending_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
         store: None,
         login_backend_factory: Arc::new(|| Box::new(MockLoginBackend::default())),
         pending_user_login: Arc::new(Mutex::new(None)),
         recent_dialogs_provider: super::default_recent_dialogs_provider(),
         receive_health_provider: super::default_receive_health_provider(),
+        inbox_actions: None,
+        advice_discussion_handle: None,
     }
 }
 
@@ -2853,32 +4141,35 @@ async fn user_client_login_api_需_2fa() {
 
 #[test]
 fn login_section_visible_on_settings_page() {
+    let index = asset("index.html");
     assert!(
-        PAGE_HTML.contains("id=\"user-client-status\""),
+        index.contains("id=\"user-client-status\""),
         "settings page needs user-client status"
     );
+    let settings_inbox = asset("js/settings/inbox.js");
     assert!(
-        PAGE_HTML.contains("已登入。要開始收訊請按「套用並重啟」。"),
+        settings_inbox.contains("已登入。要開始收訊請按「套用並重啟」。"),
         "login success reminds the operator to apply and restart"
     );
     assert!(
-        PAGE_HTML.contains("登入成功後請按「套用並重啟」，收訊才會開始。"),
+        index.contains("登入成功後請按「套用並重啟」，收訊才會開始。"),
         "inbox login section states that apply-and-restart starts receive"
     );
     assert!(
-        PAGE_HTML.contains("data-section=\"inbox\""),
+        index.contains("data-section=\"inbox\""),
         "settings nav needs Inbox section"
     );
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.digest_times\""),
+        index.contains("id=\"f-inbox.digest_times\""),
         "digest times editable in UI"
     );
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("setVal('f-uc.api_id'"),
+        settings_form.contains("setVal('f-uc.api_id'"),
         "settings page prefills api_id from inbox config"
     );
     assert!(
-        PAGE_HTML.contains("setVal('f-uc.api_hash'"),
+        settings_form.contains("setVal('f-uc.api_hash'"),
         "settings page prefills api_hash (masked) from inbox config"
     );
 }
@@ -2919,32 +4210,35 @@ async fn digest_times_editable_in_ui_via_config_api() {
 
 #[test]
 fn whitelist_editor_shows_id_and_label() {
+    let index = asset("index.html");
     assert!(
-        PAGE_HTML.contains("dm-whitelist-rows"),
+        index.contains("dm-whitelist-rows"),
         "DM 白名單應為列編輯容器"
     );
     assert!(
-        PAGE_HTML.contains("group-whitelist-rows"),
+        index.contains("group-whitelist-rows"),
         "群組白名單應為列編輯容器"
     );
+    let settings_inbox = asset("js/settings/inbox.js");
     assert!(
-        PAGE_HTML.contains("function addWhitelistRow"),
+        settings_inbox.contains("function addWhitelistRow"),
         "Whitelist editor shows id and label"
     );
     assert!(
-        PAGE_HTML.contains("data-f=\"chat-id\""),
+        settings_inbox.contains("data-f=\"chat-id\""),
         "白名單列應有 chat id 欄"
     );
     assert!(
-        PAGE_HTML.contains("collectWhitelist"),
+        settings_inbox.contains("collectWhitelist"),
         "Manual label edit persists via collectWhitelist"
     );
 }
 
 #[test]
 fn pick_prefills_label_from_dialog_title() {
+    let settings_inbox = asset("js/settings/inbox.js");
     assert!(
-        PAGE_HTML.contains("addWhitelistId(kind, d.chat_id, d.title)"),
+        settings_inbox.contains("addWhitelistId(kind, d.chat_id, d.title)"),
         "Pick prefills label from dialog title"
     );
 }
@@ -2963,13 +4257,17 @@ async fn recent_dialog_picker_requires_connected_client() {
 
 #[test]
 fn page_html_最近對話挑選略過白名單且最多十筆() {
+    let settings_inbox = asset("js/settings/inbox.js");
     assert!(
-        PAGE_HTML.contains("whitelistIdSet"),
+        settings_inbox.contains("whitelistIdSet"),
         "挑選應依表單白名單過濾"
     );
-    assert!(PAGE_HTML.contains(".slice(0, 10)"), "挑選應最多顯示 10 筆");
     assert!(
-        PAGE_HTML.contains("d.is_group ? !group.has(id) : !dm.has(id)"),
+        settings_inbox.contains(".slice(0, 10)"),
+        "挑選應最多顯示 10 筆"
+    );
+    assert!(
+        settings_inbox.contains("d.is_group ? !group.has(id) : !dm.has(id)"),
         "群組／DM 應對應各自白名單過濾"
     );
 }
@@ -2989,6 +4287,7 @@ async fn pick_from_recent_dialogs_when_connected() {
         bound_by_us: None,
         apply: unimplemented_apply(),
         runtime: Arc::new(Mutex::new(RuntimeStatus::running())),
+        settings_pending_apply: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         started_at: std::time::Instant::now(),
         store: None,
         login_backend_factory: super::default_login_backend_factory(),
@@ -3001,6 +4300,8 @@ async fn pick_from_recent_dialogs_when_connected() {
             })]
         }),
         receive_health_provider: super::default_receive_health_provider(),
+        inbox_actions: None,
+        advice_discussion_handle: None,
     };
     let router = router(state);
     let (status, body) = call(router, get("/settings/api/inbox/recent-dialogs")).await;
@@ -3008,7 +4309,8 @@ async fn pick_from_recent_dialogs_when_connected() {
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["connected"], true);
     assert_eq!(json["dialogs"][0]["chat_id"], 42);
-    assert!(PAGE_HTML.contains("addWhitelistId"));
+    let settings_inbox = asset("js/settings/inbox.js");
+    assert!(settings_inbox.contains("addWhitelistId"));
 }
 
 #[tokio::test]
@@ -3136,36 +4438,38 @@ async fn todo_mcp_token_is_masked_on_read_and_kept_on_masked_save() {
 
 #[test]
 fn settings_page_has_todo_destination_fields_with_masked_token_prefill() {
+    let index = asset("index.html");
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.todo_destination\""),
+        index.contains("id=\"f-inbox.todo_destination\""),
         "destination type select"
     );
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.todo_mcp_name\""),
+        index.contains("id=\"f-inbox.todo_mcp_name\""),
         "MCP name field"
     );
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.todo_mcp_url\""),
+        index.contains("id=\"f-inbox.todo_mcp_url\""),
         "MCP URL field"
     );
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.todo_mcp_token\""),
+        index.contains("id=\"f-inbox.todo_mcp_token\""),
         "MCP token field"
     );
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.todo_instruction\""),
+        index.contains("id=\"f-inbox.todo_instruction\""),
         "instruction field"
     );
     assert!(
-        PAGE_HTML.contains("id=\"todo-mcp-fields\""),
+        index.contains("id=\"todo-mcp-fields\""),
         "mcp fields container for mytodo hide"
     );
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("setVal('f-inbox.todo_mcp_token'"),
+        settings_form.contains("setVal('f-inbox.todo_mcp_token'"),
         "token prefilled (masked) from inbox config"
     );
     assert!(
-        PAGE_HTML.contains("syncTodoDestinationFields"),
+        settings_form.contains("syncTodoDestinationFields"),
         "mytodo hides mcp fields"
     );
 }
@@ -3206,16 +4510,15 @@ async fn advice_settings_omission_preserves_value() {
 
 #[tokio::test]
 async fn advice_settings_page_toggle() {
+    let index = asset("index.html");
     assert!(
-        PAGE_HTML.contains("id=\"f-inbox.advice_enabled\""),
+        index.contains("id=\"f-inbox.advice_enabled\""),
         "HTML 應包含主動建議開關"
     );
+    assert!(index.contains("主動討論建議"), "HTML 應包含開關標籤或說明");
+    let settings_form = asset("js/settings/form.js");
     assert!(
-        PAGE_HTML.contains("主動討論建議"),
-        "HTML 應包含開關標籤或說明"
-    );
-    assert!(
-        PAGE_HTML.contains("collect()") && PAGE_HTML.contains("f-inbox.advice_enabled"),
+        settings_form.contains("collect()") && settings_form.contains("f-inbox.advice_enabled"),
         "表單讀取應包含 advice_enabled"
     );
 
@@ -3267,4 +4570,1955 @@ async fn advice_settings_page_toggle() {
 #[test]
 fn advice_settings_api_omission_preserves_value() {
     advice_settings_omission_preserves_value();
+}
+
+#[tokio::test]
+async fn api_todos_list_parsed_dates_and_unparseable() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let ud = crate::db::userdata::UserDataStore::new(state.store.as_ref().unwrap().pool().clone());
+    ud.add_todo("牛奶", Some("2026-11-06 09:00")).await.unwrap();
+    ud.add_todo("模糊", Some("next Friday")).await.unwrap();
+    let (status, body) = call(router(state), get("/api/todos")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["timezone"], "Asia/Taipei");
+    assert_eq!(json["truncated"], false);
+    assert_eq!(json["external_destination"], serde_json::Value::Null);
+    let todos = json["todos"].as_array().unwrap();
+    assert_eq!(todos.len(), 2);
+    let dated = todos.iter().find(|t| t["content"] == "牛奶").unwrap();
+    assert_eq!(dated["due_date"], "2026-11-06");
+    assert_eq!(dated["due_time"], "09:00");
+    let fuzzy = todos.iter().find(|t| t["content"] == "模糊").unwrap();
+    assert_eq!(fuzzy["due_at"], "next Friday");
+    assert!(fuzzy["due_date"].is_null());
+    assert!(fuzzy["due_time"].is_null());
+    let expected_today = crate::schedules::local_today("Asia/Taipei", chrono::Utc::now()).unwrap();
+    assert_eq!(json["today"], expected_today);
+}
+
+#[tokio::test]
+async fn api_todos_external_destination_and_no_store() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.inbox.todo_destination = crate::config::TodoDestination::McpAgent;
+    config.inbox.todo_mcp_name = "notion".into();
+    config.inbox.todo_mcp_url = "https://mcp.example/notion".into();
+    config.inbox.todo_mcp_token = "secret".into();
+    let state = seeded_state_with_store(&config).await;
+    let (status, body) = call(router(state), get("/api/todos")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["external_destination"], "notion");
+
+    let (status, body) = call(router(empty_state().await), get("/api/todos")).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+}
+
+#[tokio::test]
+async fn api_todos_write_create_patch_and_errors() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let app = router(state);
+
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "POST",
+            "/api/todos",
+            serde_json::json!({ "content": "買牛奶", "due_at": "2026-11-07" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let created: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let id = created["id"].as_i64().unwrap();
+
+    let (_, list_body) = call(app.clone(), get("/api/todos")).await;
+    let list: serde_json::Value = serde_json::from_str(&list_body).unwrap();
+    let found = list["todos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id)
+        .unwrap();
+    assert_eq!(found["due_date"], "2026-11-07");
+
+    let (status, _) = call(
+        app.clone(),
+        json_req(
+            "POST",
+            "/api/todos",
+            serde_json::json!({ "content": "買牛奶", "due_at": "2026-13-40" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(
+        app.clone(),
+        json_req("POST", "/api/todos", serde_json::json!({ "content": "  " })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id}"),
+            serde_json::json!({ "status": "done" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id}"),
+            serde_json::json!({ "status": "done" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            "/api/todos/999999",
+            serde_json::json!({ "status": "done" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    let (status, body) = call(
+        router(empty_state().await),
+        json_req("POST", "/api/todos", serde_json::json!({ "content": "x" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["ok"],
+        false
+    );
+}
+
+#[tokio::test]
+async fn api_todos_includes_doing_and_patch_accepts_doing() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool.clone());
+    let id_open = ud.add_todo("未開始", Some("2026-11-06")).await.unwrap();
+    let id_doing = ud.add_todo("進行中", Some("2026-11-06")).await.unwrap();
+    ud.set_todo_status(id_doing, "doing").await.unwrap();
+    let id_done = ud.add_todo("已完成", Some("2026-11-06")).await.unwrap();
+    ud.set_todo_status(id_done, "done").await.unwrap();
+
+    let app = router(state);
+    let (status, body) = call(app.clone(), get("/api/todos")).await;
+    assert_eq!(status, StatusCode::OK);
+    let val: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let todos = val["todos"].as_array().unwrap();
+    let ids: Vec<i64> = todos.iter().map(|t| t["id"].as_i64().unwrap()).collect();
+    assert!(ids.contains(&id_open));
+    assert!(ids.contains(&id_doing));
+    assert!(!ids.contains(&id_done));
+
+    let (status, _) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id_open}"),
+            serde_json::json!({ "status": "doing" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = call(app.clone(), get("/api/todos")).await;
+    assert_eq!(status, StatusCode::OK);
+    let val: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let updated = val["todos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|todo| todo["id"] == id_open)
+        .expect("patched todo remains in the active list");
+    assert_eq!(updated["status"], "doing");
+
+    let (status, err_body) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id_open}"),
+            serde_json::json!({ "status": "invalid" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let err_val: serde_json::Value = serde_json::from_str(&err_body).unwrap();
+    assert_eq!(
+        err_val["error"],
+        "status 須為 open、doing、done 或 cancelled"
+    );
+}
+
+/// 以台北今天為起點的行事曆範圍：(今天, 起點後 41 天, 起點後 42 天)；前兩者合法，第三者超過 42 天上限。
+fn calendar_window() -> (String, String, String) {
+    let today = crate::schedules::local_today("Asia/Taipei", chrono::Utc::now()).unwrap();
+    let start = chrono::NaiveDate::parse_from_str(&today, "%Y-%m-%d").unwrap();
+    let text = |date: chrono::NaiveDate| date.format("%Y-%m-%d").to_string();
+    (
+        today,
+        text(start + chrono::Duration::days(41)),
+        text(start + chrono::Duration::days(42)),
+    )
+}
+
+#[tokio::test]
+async fn api_calendar_range_and_broken_schedule() {
+    let (today, last_day, too_far) = calendar_window();
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool.clone());
+    ud.add_todo("可見", Some(&format!("{today} 09:00")))
+        .await
+        .unwrap();
+    ud.add_todo("完成", Some(&today)).await.unwrap();
+    let done_id = ud
+        .list_todos(Some("open"), 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|t| t.content == "完成")
+        .unwrap()
+        .id;
+    ud.set_todo_status(done_id, "done").await.unwrap();
+    sqlx::query(
+        "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, status, chat_id, sphere) \
+         VALUES ('壞的', 'agent', 'x', 'not-a-cron', 1, '2026-11-06 00:00:00', 'active', '1', 'personal')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, status, chat_id, sphere) \
+         VALUES ('平日七點', 'agent', 'x', '0 7 * * 1-5', 1, '2026-11-06 00:00:00', 'active', '1', 'personal')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        get(&format!("/api/calendar?from={today}&to={last_day}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["skipped_schedules"], 1);
+    let items = json["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|i| i["kind"] == "todo" && i["title"] == "可見" && i["status"] == "open")
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| i["kind"] == "todo" && i["title"] == "完成" && i["status"] == "done")
+    );
+    assert!(
+        items
+            .iter()
+            .any(|i| i["kind"] == "schedule" && i["title"] == "平日七點")
+    );
+
+    let (status, _) = call(
+        app.clone(),
+        get(&format!("/api/calendar?from={today}&to={too_far}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, _) = call(app, get("/api/calendar?from=2026-12-01&to=2026-11-01")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn api_calendar_不列出暫停中的排程() {
+    let (today, last_day, _) = calendar_window();
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    for (title, paused) in [
+        ("平日七點", None),
+        ("暫停的七點", Some("2026-11-07 00:00:00")),
+    ] {
+        sqlx::query(
+            "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, status, chat_id, sphere, paused_at) \
+             VALUES (?, 'static', 'x', '0 7 * * 1-5', 1, '2026-11-06 00:00:00', 'active', '1', 'personal', ?)",
+        )
+        .bind(title)
+        .bind(paused)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let (status, body) = call(
+        router(state),
+        get(&format!("/api/calendar?from={today}&to={last_day}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let titles: Vec<&str> = json["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "schedule")
+        .map(|i| i["title"].as_str().unwrap())
+        .collect();
+    assert!(titles.contains(&"平日七點"));
+    assert!(!titles.contains(&"暫停的七點"), "{titles:?}");
+    assert_eq!(json["skipped_schedules"], 0);
+}
+
+#[tokio::test]
+async fn api_calendar_four_todo_statuses() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool.clone());
+
+    let id_open = ud.add_todo("待辦 open", Some("2026-11-06")).await.unwrap();
+    let id_doing = ud
+        .add_todo("待辦 doing", Some("2026-11-07 10:00"))
+        .await
+        .unwrap();
+    ud.set_todo_status(id_doing, "doing").await.unwrap();
+    let id_done = ud.add_todo("待辦 done", Some("2026-11-08")).await.unwrap();
+    ud.set_todo_status(id_done, "done").await.unwrap();
+    let id_cancelled = ud
+        .add_todo("待辦 cancelled", Some("2026-11-09"))
+        .await
+        .unwrap();
+    ud.set_todo_status(id_cancelled, "cancelled").await.unwrap();
+
+    let app = router(state);
+    let (status, body) = call(app, get("/api/calendar?from=2026-11-01&to=2026-11-15")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let items = json["items"].as_array().unwrap();
+
+    let open_item = items
+        .iter()
+        .find(|i| i["id"] == id_open && i["kind"] == "todo")
+        .expect("open item should be present");
+    assert_eq!(open_item["status"], "open");
+    assert_eq!(open_item["date"], "2026-11-06");
+
+    let doing_item = items
+        .iter()
+        .find(|i| i["id"] == id_doing && i["kind"] == "todo")
+        .expect("doing item should be present");
+    assert_eq!(doing_item["status"], "doing");
+    assert_eq!(doing_item["date"], "2026-11-07");
+    assert_eq!(doing_item["time"], "10:00");
+
+    let done_item = items
+        .iter()
+        .find(|i| i["id"] == id_done && i["kind"] == "todo")
+        .expect("done item should be present");
+    assert_eq!(done_item["status"], "done");
+    assert_eq!(done_item["date"], "2026-11-08");
+
+    assert!(
+        !items.iter().any(|i| i["id"] == id_cancelled),
+        "cancelled todo must be excluded"
+    );
+}
+
+#[tokio::test]
+async fn api_followups_only_active_with_local_time() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    sqlx::query(
+        "INSERT INTO followups (title, prompt, chat_id, agent_type, next_run, interval_seconds, attempt_count, status) \
+         VALUES ('進行中', 'p', '1', 'claude-code', '2026-11-06 07:30:00', 60, 2, 'active')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO followups (title, prompt, chat_id, agent_type, next_run, interval_seconds, attempt_count, status) \
+         VALUES ('已完成', 'p', '1', 'claude-code', '2026-11-06 07:30:00', 60, 1, 'done')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = call(router(state), get("/api/followups")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let list = json["followups"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["title"], "進行中");
+    assert_eq!(list[0]["attempt_count"], 2);
+    assert_eq!(list[0]["next_run"], "2026-11-06 15:30");
+}
+
+// ---- Inbox API (GET /api/inbox) ----
+
+#[tokio::test]
+async fn inbox_api_disabled_returns_enabled_false() {
+    let mut state = empty_state().await;
+    state.inbox_actions = None;
+    let (status, body) = call(router(state), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["enabled"], false);
+}
+
+#[tokio::test]
+async fn inbox_api_listing_ordering_expiration_and_dismissed_advice() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    let actions = Arc::new(crate::inbox::actions::InboxActions::new(
+        root.clone(),
+        pool.clone(),
+        userdata,
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+
+    // 建立 8 天前候選 (過期) 與今天候選 (未過期)
+    sqlx::query(
+        "INSERT INTO inbox_candidates (
+            id, chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at
+        ) VALUES (
+            1, -100, 'topic1', 101, '舊候選', '群組A', '話題1', '2026-11-06 10:00:00', '舊文字', 'pending', datetime('now', '-8 days')
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO inbox_candidates (
+            id, chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at
+        ) VALUES (
+            2, -100, '', 102, '新候選', '群組B', NULL, '2026-11-14 10:00:00', '新文字', 'pending', datetime('now')
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 建立 3 則建議：
+    // 1: sent 8 天前 (過期)
+    // 2: sent 今天 (未過期)
+    // 3: sent 且 dismissed (隱藏)
+    let sample_result = serde_json::json!({
+        "decision": "suggest",
+        "summary": "討論摘要",
+        "facts": ["事實A"],
+        "questions": ["問題B"],
+        "next_step": "下一步C",
+        "reply_draft": "草稿D"
+    })
+    .to_string();
+
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, result_json, status, home_chat_id, sent_at, created_at, updated_at
+        ) VALUES (
+            10, -200, 't1', '建議群1', '話題1', 'snap1', ?, 'sent', -100, datetime('now', '-8 days'), datetime('now', '-8 days'), datetime('now', '-8 days')
+        )",
+    )
+    .bind(&sample_result)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, result_json, status, home_chat_id, sent_at, created_at, updated_at
+        ) VALUES (
+            20, -200, '', '建議群2', NULL, 'snap2', ?, 'sent', -100, datetime('now'), datetime('now'), datetime('now')
+        )",
+    )
+    .bind(&sample_result)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, result_json, status, home_chat_id, sent_at, dismissed_at, created_at, updated_at
+        ) VALUES (
+            30, -200, '', '建議群3', NULL, 'snap3', ?, 'sent', -100, datetime('now'), datetime('now'), datetime('now'), datetime('now')
+        )",
+    )
+    .bind(&sample_result)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, body) = call(router(state), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK, "回應應為 200: {body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+
+    let candidates = json["candidates"].as_array().expect("candidates array");
+    assert_eq!(candidates.len(), 2);
+    // 新的排在前面
+    assert_eq!(candidates[0]["id"], 2);
+    assert_eq!(candidates[0]["expired"], false);
+    assert_eq!(candidates[0]["thread_id"], serde_json::Value::Null);
+    assert_eq!(candidates[1]["id"], 1);
+    assert_eq!(candidates[1]["expired"], true);
+    assert_eq!(candidates[1]["thread_id"], "topic1");
+
+    let advice = json["advice"].as_array().expect("advice array");
+    // 已略過的 batch 30 應被排除
+    assert_eq!(advice.len(), 2);
+    // 新的排在前面
+    assert_eq!(advice[0]["id"], 20);
+    assert_eq!(advice[0]["expired"], false);
+    assert_eq!(advice[0]["summary"], "討論摘要");
+    assert_eq!(advice[0]["reply_draft"], "草稿D");
+    assert_eq!(advice[1]["id"], 10);
+    assert_eq!(advice[1]["expired"], true);
+
+    // pending_count 僅計算未過期的 candidate (id 2) 與未過期的 advice (id 20)
+    assert_eq!(json["pending_count"], 2);
+}
+
+#[tokio::test]
+async fn inbox_action_endpoints_return_503_when_disabled_or_not_running() {
+    let mut state = empty_state().await;
+    state.inbox_actions = None;
+
+    let endpoints = [
+        "/api/inbox/candidates/1/accept",
+        "/api/inbox/candidates/1/dismiss",
+        "/api/inbox/candidates/1/restore",
+        "/api/inbox/advice/1/dismiss",
+        "/api/inbox/advice/1/restore",
+    ];
+
+    for ep in endpoints {
+        let (status, body) =
+            call(router(state.clone()), post_json(ep, serde_json::json!({}))).await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{ep} 應回 503: {body}"
+        );
+    }
+
+    // 當在 Setup 模式時也應回 503
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    let actions = Arc::new(crate::inbox::actions::InboxActions::new(
+        root,
+        pool.clone(),
+        userdata,
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+    let mut setup_state = state_of(
+        db_path,
+        pool,
+        Some(Arc::new(store)),
+        RuntimeStatus::setup("test"),
+    );
+    setup_state.inbox_actions = Some(actions);
+
+    for ep in endpoints {
+        let (status, body) = call(
+            router(setup_state.clone()),
+            post_json(ep, serde_json::json!({})),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Setup 模式 {ep} 應回 503: {body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn inbox_candidate_actions_accept_dismiss_restore_and_error_codes() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    let actions = Arc::new(crate::inbox::actions::InboxActions::new(
+        root.clone(),
+        pool.clone(),
+        userdata,
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+
+    // 建立原始紀錄在 JSONL 中
+    let rec1 = crate::inbox::record::InboxRecord {
+        message_id: 101,
+        chat_id: -100,
+        thread_id: None,
+        direction: crate::inbox::record::Direction::In,
+        from: Some("Alice".into()),
+        date: "2026-11-14T10:00:00Z".into(),
+        chat_title: Some("生活群".into()),
+        thread_title: None,
+        text: Some("買牛奶".into()),
+        media: None,
+        reply_to: None,
+        status: None,
+    };
+    crate::inbox::store::append_record(&root, &rec1).unwrap();
+
+    let rec2 = crate::inbox::record::InboxRecord {
+        message_id: 102,
+        chat_id: -100,
+        thread_id: Some("topic2".into()),
+        direction: crate::inbox::record::Direction::In,
+        from: Some("Bob".into()),
+        date: "2026-11-14T10:05:00Z".into(),
+        chat_title: Some("生活群".into()),
+        thread_title: Some("修繕".into()),
+        text: Some("修水管".into()),
+        media: None,
+        reply_to: None,
+        status: Some("dismissed".into()),
+    };
+    crate::inbox::store::append_record(&root, &rec2).unwrap();
+
+    // 候選 1: pending
+    sqlx::query(
+        "INSERT INTO inbox_candidates (
+            id, chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at
+        ) VALUES (
+            1, -100, '', 101, '買牛奶', '生活群', NULL, '2026-11-14 10:00:00', '買牛奶', 'pending', datetime('now')
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 候選 2: dismissed
+    sqlx::query(
+        "INSERT INTO inbox_candidates (
+            id, chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at
+        ) VALUES (
+            2, -100, 'topic2', 102, '修水管', '生活群', '修繕', '2026-11-14 10:05:00', '修水管', 'dismissed', datetime('now')
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 404: 不存在的候選
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/999/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/999/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/999/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 400: 對 dismissed 的候選 2 accept 或 dismiss
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/2/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("這則已處理過"), "body: {body}");
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/2/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("這則已處理過"), "body: {body}");
+
+    // accept 候選 1
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/1/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "accept 應成功: {body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert!(json["ref"].is_string());
+
+    // 再次操作候選 1 應回 400
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/1/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("這則已處理過"));
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/1/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(body.contains("這則已處理過"));
+
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/1/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    // restore 候選 2 (dismissed -> pending)
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/2/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "restore 應成功: {body}");
+    let cand2 = crate::inbox::candidate_store::get_candidate_by_id(&pool, 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cand2.status,
+        crate::inbox::candidate_store::CandidateStatus::Pending
+    );
+
+    // dismiss 候選 2 (pending -> dismissed)
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/2/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "dismiss 應成功: {body}");
+    let cand2 = crate::inbox::candidate_store::get_candidate_by_id(&pool, 2)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cand2.status,
+        crate::inbox::candidate_store::CandidateStatus::Dismissed
+    );
+}
+
+#[tokio::test]
+async fn inbox_candidate_accept_sink_failure_and_timeout_and_accept_while_adding() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+
+    // 使用不存在的 agent 讓 sink 必然失敗 (回 502)
+    let actions_fail = Arc::new(crate::inbox::actions::InboxActions::new(
+        root.clone(),
+        pool.clone(),
+        userdata.clone(),
+        crate::config::TodoDestination::McpAgent,
+        data_dir.to_string_lossy().into_owned(),
+        "nonexistent-sink-agent".into(),
+        "fake-mcp".into(),
+        "http://127.0.0.1:9999".into(),
+        "fake-token".into(),
+        "instruction".into(),
+    ));
+
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions_fail);
+
+    let rec3 = crate::inbox::record::InboxRecord {
+        message_id: 103,
+        chat_id: -100,
+        thread_id: None,
+        direction: crate::inbox::record::Direction::In,
+        from: Some("Carol".into()),
+        date: "2026-11-14T10:10:00Z".into(),
+        chat_title: Some("生活群".into()),
+        thread_title: None,
+        text: Some("買咖啡".into()),
+        media: None,
+        reply_to: None,
+        status: None,
+    };
+    crate::inbox::store::append_record(&root, &rec3).unwrap();
+
+    sqlx::query(
+        "INSERT INTO inbox_candidates (
+            id, chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at
+        ) VALUES (
+            3, -100, '', 103, '買咖啡', '生活群', NULL, '2026-11-14 10:10:00', '買咖啡', 'pending', datetime('now')
+        )",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 1. Sink failure -> 502, candidate 仍維持 pending
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/3/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_GATEWAY,
+        "sink failure 應回 502: {body}"
+    );
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(json["error"].is_string());
+
+    let cand3 = crate::inbox::candidate_store::get_candidate_by_id(&pool, 3)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        cand3.status,
+        crate::inbox::candidate_store::CandidateStatus::Pending,
+        "sink 失敗候選應維持 pending"
+    );
+
+    // 換回正常 actions 以測試 409 與 504
+    let actions_ok = Arc::new(crate::inbox::actions::InboxActions::new(
+        root.clone(),
+        pool.clone(),
+        userdata.clone(),
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+    state.inbox_actions = Some(actions_ok);
+
+    // 2. Accept while adding -> 409
+    // 手動佔住 inflight lock
+    let guard =
+        crate::inbox::confirm::hold_inflight_for_test(-100, None, 103).expect("begin inflight");
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/3/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "in-flight 應回 409: {body}");
+    drop(guard);
+
+    // 3. Timeout -> 504 (注入極短逾時 0s)
+    state.runtime.lock().unwrap().inbox_accept_timeout = std::time::Duration::ZERO;
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/candidates/3/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "逾時應回 504: {body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+}
+
+#[tokio::test]
+async fn inbox_advice_dismiss_and_restore_endpoints() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    let actions = Arc::new(crate::inbox::actions::InboxActions::new(
+        root.clone(),
+        pool.clone(),
+        userdata,
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+
+    let sample_result = serde_json::json!({
+        "decision": "suggest",
+        "summary": "測試建議",
+        "facts": ["事實1"],
+        "questions": [],
+        "next_step": "下一步",
+        "reply_draft": null
+    })
+    .to_string();
+
+    // 建議 10: sent 且未略過
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, result_json, status, home_chat_id, sent_at, created_at, updated_at
+        ) VALUES (
+            10, -200, '', '建議群1', NULL, 'snap1', ?, 'sent', -100, datetime('now'), datetime('now'), datetime('now')
+        )",
+    )
+    .bind(&sample_result)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 建議 20: sent 且已略過
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, result_json, status, home_chat_id, sent_at, dismissed_at, created_at, updated_at
+        ) VALUES (
+            20, -200, '', '建議群2', NULL, 'snap2', ?, 'sent', -100, datetime('now'), datetime('now'), datetime('now'), datetime('now')
+        )",
+    )
+    .bind(&sample_result)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 404: 不存在的建議
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/999/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/999/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 400: 對已略過的建議 20 dismiss，或對未略過的建議 10 restore
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/20/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "dismiss advice 20 should be 400: {body}"
+    );
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/10/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "restore advice 10 should be 400: {body}"
+    );
+
+    // dismiss 建議 10
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/10/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "dismiss advice 應成功: {body}");
+
+    // restore 建議 20
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/20/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "restore advice 應成功: {body}");
+
+    // 確認 GET /api/inbox 現在列出建議 20
+    let (status, body) = call(router(state), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let advice = json["advice"].as_array().unwrap();
+    assert_eq!(advice.len(), 1);
+    assert_eq!(advice[0]["id"], 20);
+}
+
+#[tokio::test]
+async fn advice_thread_api_scenarios() {
+    let mut state = empty_state().await;
+    let pool = state.settings_pool.clone();
+
+    // 404 for unknown advice
+    let (status, body) = call(router(state.clone()), get("/api/inbox/advice/999/thread")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/999/proposal/adopt",
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/999/proposal/discard",
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    // Seed advice 20 with draft "A" and status "sent"
+    let sample_result = serde_json::json!({
+        "decision": "suggest",
+        "summary": "專案改動建議",
+        "facts": ["已知事實 1"],
+        "questions": ["問題 1"],
+        "next_step": "等待確認",
+        "reply_draft": "Draft A"
+    })
+    .to_string();
+
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches \
+         (id, source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot, result_json, proposal_json, answers_json) \
+         VALUES (20, 100, -100, 42, 500, 'sent', '快照', ?, ?, ?)",
+    )
+    .bind(&sample_result)
+    .bind(serde_json::json!({ "reply_draft": "Draft B", "created_at": "2026-11-14T20:00:00Z" }).to_string())
+    .bind(serde_json::json!({ "0": "已確認週五" }).to_string())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Record two discussion messages for advice 20
+    crate::inbox::advice_thread::record_discussion_message(
+        &pool,
+        20,
+        "user",
+        "使用者第一則",
+        "telegram",
+        -100,
+        Some(42),
+        Some(510),
+    )
+    .await
+    .unwrap();
+    crate::inbox::advice_thread::record_discussion_message(
+        &pool,
+        20,
+        "brain",
+        "大腦第二則",
+        "telegram",
+        -100,
+        Some(42),
+        Some(520),
+    )
+    .await
+    .unwrap();
+
+    // Scenario: Thread after a proposal
+    let (status, body) = call(router(state.clone()), get("/api/inbox/advice/20/thread")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    let msgs = json["messages"].as_array().unwrap();
+    assert_eq!(msgs.len(), 2);
+    assert_eq!(msgs[0]["text"], "使用者第一則");
+    assert_eq!(msgs[0]["role"], "user");
+    assert_eq!(msgs[0]["via"], "telegram");
+    assert_eq!(msgs[1]["text"], "大腦第二則");
+    assert_eq!(msgs[1]["role"], "brain");
+    assert_eq!(json["proposal"]["reply_draft"], "Draft B");
+    assert_eq!(json["answers"]["0"], "已確認週五");
+    assert_eq!(json["reply_draft"], "Draft A");
+
+    // Scenario: Adopt proposal syncs with GET /api/inbox reply_draft
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/20/proposal/adopt", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    // Thread proposal is now null, reply_draft is "Draft B"
+    let (status, body) = call(router(state.clone()), get("/api/inbox/advice/20/thread")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["proposal"], serde_json::Value::Null);
+    assert_eq!(json["reply_draft"], "Draft B");
+
+    // GET /api/inbox advice reply_draft sync
+    let dir = std::env::temp_dir().join(format!("telebrain-test-inbox-{}", uuid::Uuid::new_v4()));
+    let root = crate::inbox::inbox_root(&dir);
+    std::fs::create_dir_all(&root).unwrap();
+    let userdata = std::sync::Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    state.inbox_actions = Some(std::sync::Arc::new(
+        crate::inbox::actions::InboxActions::new(
+            root,
+            pool.clone(),
+            userdata,
+            crate::config::TodoDestination::Mytodo,
+            dir.to_string_lossy().into_owned(),
+            "claude-code".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+        ),
+    ));
+    let (status, body) = call(router(state.clone()), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let inbox_json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let advice_list = inbox_json["advice"].as_array().unwrap();
+    let a20 = advice_list.iter().find(|a| a["id"] == 20).unwrap();
+    assert_eq!(a20["reply_draft"], "Draft B");
+
+    // Scenario: 400 when no proposal to adopt or discard
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/20/proposal/adopt", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/proposal/discard",
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // Seed another proposal then discard
+    sqlx::query("UPDATE inbox_advice_batches SET proposal_json = ? WHERE id = 20")
+        .bind(
+            serde_json::json!({ "reply_draft": "Draft C", "created_at": "2026-11-14T20:30:00Z" })
+                .to_string(),
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/proposal/discard",
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = call(router(state.clone()), get("/api/inbox/advice/20/thread")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["proposal"], serde_json::Value::Null);
+}
+
+type SentCall = (i64, Option<i64>, i64, String);
+
+struct MockAdviceDiscussionHandle {
+    fail_send: bool,
+    sent_calls: std::sync::Mutex<Vec<SentCall>>,
+    queued: std::sync::Mutex<Vec<crate::chat::IncomingMessage>>,
+}
+
+impl MockAdviceDiscussionHandle {
+    fn new(fail_send: bool) -> Self {
+        Self {
+            fail_send,
+            sent_calls: std::sync::Mutex::new(Vec::new()),
+            queued: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl super::AdviceDiscussionHandle for MockAdviceDiscussionHandle {
+    async fn send_bot_message(
+        &self,
+        chat_id: i64,
+        thread_id: Option<i64>,
+        reply_to_id: i64,
+        text: &str,
+    ) -> Result<i64, anyhow::Error> {
+        if self.fail_send {
+            return Err(anyhow::anyhow!("network boom"));
+        }
+        self.sent_calls
+            .lock()
+            .unwrap()
+            .push((chat_id, thread_id, reply_to_id, text.to_string()));
+        Ok(555)
+    }
+
+    fn queue_incoming(&self, msg: crate::chat::IncomingMessage) -> Result<(), anyhow::Error> {
+        self.queued.lock().unwrap().push(msg);
+        Ok(())
+    }
+
+    async fn is_busy(&self, _chat_id: i64, _thread_id: Option<i64>) -> bool {
+        false
+    }
+}
+
+#[tokio::test]
+async fn advice_panel_send_discussion_message_tests() {
+    let mut state = empty_state().await;
+    let pool = state.settings_pool.clone();
+
+    // 503 when handle is None
+    state.advice_discussion_handle = None;
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/messages",
+            serde_json::json!({ "text": "嗨" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+
+    let handle = std::sync::Arc::new(MockAdviceDiscussionHandle::new(false));
+    state.advice_discussion_handle = Some(handle.clone());
+
+    // 404 for unknown advice
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/999/messages",
+            serde_json::json!({ "text": "嗨" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+
+    // Seed advice 20 (status: 'sent') and advice 21 (status: 'ready')
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches \
+         (id, source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot) \
+         VALUES (20, 100, -100, 42, 500, 'sent', '快照 20'), \
+                (21, 100, -100, 42, 500, 'ready', '快照 21')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // 400 for non-sent advice
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/21/messages",
+            serde_json::json!({ "text": "嗨" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // 400 for empty or whitespace
+    for invalid in ["", "   ", "\n\t  "] {
+        let (status, body) = call(
+            router(state.clone()),
+            post_json(
+                "/api/inbox/advice/20/messages",
+                serde_json::json!({ "text": invalid }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+
+    // 400 for > 4000 characters
+    let long_text = "a".repeat(4001);
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/messages",
+            serde_json::json!({ "text": long_text }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    // Scenario: latest message selection falls back to sent_message_id (500)
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/messages",
+            serde_json::json!({ "text": "第一則討論" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["message_id"], 555);
+
+    let sent = handle.sent_calls.lock().unwrap().clone();
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, -100);
+    assert_eq!(sent[0].1, Some(42));
+    assert_eq!(sent[0].2, 500); // reply_to is sent_message_id
+    assert_eq!(sent[0].3, "（控制台）第一則討論");
+
+    let queued = handle.queued.lock().unwrap().clone();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].text, "第一則討論");
+    assert_eq!(queued[0].sender_id, "admin");
+    assert_eq!(queued[0].reply_to_message_id.as_deref(), Some("555"));
+
+    // Scenario: next message replies to latest discussion message (555)
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/messages",
+            serde_json::json!({ "text": "舊版週五可以先給" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{body}");
+
+    let sent2 = handle.sent_calls.lock().unwrap().clone();
+    assert_eq!(sent2.len(), 2);
+    assert_eq!(sent2[1].2, 555); // reply_to is previous discussion message
+    assert_eq!(sent2[1].3, "（控制台）舊版週五可以先給");
+
+    // Scenario: Send failure returns 502 and nothing recorded/queued
+    let fail_handle = std::sync::Arc::new(MockAdviceDiscussionHandle::new(true));
+    state.advice_discussion_handle = Some(fail_handle.clone());
+    let (status, body) = call(
+        router(state.clone()),
+        post_json(
+            "/api/inbox/advice/20/messages",
+            serde_json::json!({ "text": "失敗測試" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert!(fail_handle.queued.lock().unwrap().is_empty());
+    let msgs = crate::inbox::advice_thread::list_discussion_messages(&pool, 20)
+        .await
+        .unwrap();
+    assert!(!msgs.iter().any(|m| m.text == "失敗測試"));
+}
+
+// ---- 首次設定的對話偵測（setup detect） ----
+
+mod setup_detect_tests {
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use axum::Router;
+    use axum::body::Body;
+    use axum::extract::State;
+    use axum::http::{Request, StatusCode};
+    use serde_json::{Value, json};
+
+    use super::super::handlers::router_with_telegram_api;
+    use super::super::setup_detect::{DetectError, detect_chats, token_format_ok};
+    use super::*;
+
+    const TOKEN: &str = "123456789:AAFsecret_token-value_0123456789ab";
+    const RUNNING_MESSAGE: &str = "bot 正在執行，偵測只在首次設定時可用";
+
+    struct Plan {
+        get_me: (u16, Value),
+        get_updates: (u16, Value),
+        updates_delay: Duration,
+    }
+
+    struct Mock {
+        base: reqwest::Url,
+        hits: Arc<Mutex<Vec<(String, Value)>>>,
+        plan: Arc<Mutex<Plan>>,
+    }
+
+    #[derive(Clone)]
+    struct Shared {
+        hits: Arc<Mutex<Vec<(String, Value)>>>,
+        plan: Arc<Mutex<Plan>>,
+    }
+
+    async fn mock_handler(
+        State(shared): State<Shared>,
+        req: Request<Body>,
+    ) -> (StatusCode, axum::Json<Value>) {
+        let path = req.uri().path().to_string();
+        let bytes = axum::body::to_bytes(req.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        shared.hits.lock().unwrap().push((path.clone(), body));
+        let (status, payload, delay) = {
+            let plan = shared.plan.lock().unwrap();
+            if path.ends_with("/getMe") {
+                (plan.get_me.0, plan.get_me.1.clone(), Duration::ZERO)
+            } else {
+                (
+                    plan.get_updates.0,
+                    plan.get_updates.1.clone(),
+                    plan.updates_delay,
+                )
+            }
+        };
+        tokio::time::sleep(delay).await;
+        (StatusCode::from_u16(status).unwrap(), axum::Json(payload))
+    }
+
+    fn message(update_id: i64, chat: Value, from: Value, date: i64) -> Value {
+        json!({ "update_id": update_id, "message": { "message_id": update_id, "date": date, "chat": chat, "from": from, "text": "hi" } })
+    }
+
+    fn power() -> Value {
+        json!({ "id": 10000001, "is_bot": false, "first_name": "Power" })
+    }
+
+    fn private_chat() -> Value {
+        json!({ "id": 10000001, "type": "private", "first_name": "Power" })
+    }
+
+    fn home_group() -> Value {
+        json!({ "id": -100200300, "type": "supergroup", "title": "家" })
+    }
+
+    fn ok_updates(updates: Vec<Value>) -> (u16, Value) {
+        (200, json!({ "ok": true, "result": updates }))
+    }
+
+    async fn start_mock(updates: Vec<Value>) -> Mock {
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let plan = Arc::new(Mutex::new(Plan {
+            get_me: (
+                200,
+                json!({ "ok": true, "result": { "id": 777, "is_bot": true, "username": "my_bot" } }),
+            ),
+            get_updates: ok_updates(updates),
+            updates_delay: Duration::ZERO,
+        }));
+        let app = Router::new().fallback(mock_handler).with_state(Shared {
+            hits: hits.clone(),
+            plan: plan.clone(),
+        });
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        Mock {
+            base: reqwest::Url::parse(&format!("http://{addr}")).unwrap(),
+            hits,
+            plan,
+        }
+    }
+
+    fn client() -> reqwest::Client {
+        reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .unwrap()
+    }
+
+    fn detect_request(token: &str) -> Request<Body> {
+        json_req(
+            "POST",
+            "/settings/api/setup/detect",
+            json!({ "token": token }),
+        )
+    }
+
+    async fn setup_app(mock: &Mock) -> Router {
+        let (store, db_path) = connect_empty().await;
+        let state = state_of(
+            db_path,
+            store.pool().clone(),
+            None,
+            RuntimeStatus::setup("尚未設定"),
+        );
+        router_with_telegram_api(state, mock.base.clone())
+    }
+
+    #[test]
+    fn token_format_accepts_only_id_colon_secret() {
+        for ok in [
+            TOKEN,
+            "123456:AAAAAAAAAAAAAAAAAAAA",
+            "9876543210:abc_DEF-ghi0123456789",
+        ] {
+            assert!(token_format_ok(ok), "{ok}");
+        }
+        for bad in [
+            "",
+            "abc",
+            "12345:AAAAAAAAAAAAAAAAAAAA",
+            "123456:short",
+            "123456789:AAAAAAAAAAAAAAAAAAA!",
+            "123456789AAAAAAAAAAAAAAAAAAAAAA",
+            " 123456789:AAAAAAAAAAAAAAAAAAAA",
+            "x123456789:AAAAAAAAAAAAAAAAAAAA",
+        ] {
+            assert!(!token_format_ok(bad), "{bad:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn detect_calls_get_me_then_get_updates_without_offset() {
+        let mock = start_mock(vec![message(1, private_chat(), power(), 1794114000)]).await;
+        detect_chats(&client(), mock.base.clone(), TOKEN)
+            .await
+            .unwrap();
+        let hits = mock.hits.lock().unwrap().clone();
+        assert_eq!(hits.len(), 2);
+        assert_eq!(hits[0].0, format!("/bot{TOKEN}/getMe"));
+        assert_eq!(hits[1].0, format!("/bot{TOKEN}/getUpdates"));
+        assert_eq!(
+            hits[1].1,
+            json!({ "limit": 100, "timeout": 0, "allowed_updates": ["message"] })
+        );
+        assert!(hits[1].1.get("offset").is_none());
+    }
+
+    #[tokio::test]
+    async fn detect_dedupes_by_chat_keeps_latest_orders_newest_first_and_drops_channels() {
+        let mock = start_mock(vec![
+            message(1, private_chat(), power(), 1794114000),
+            message(2, home_group(), power(), 1794114060),
+            message(3, private_chat(), power(), 1794114120),
+            message(
+                4,
+                json!({ "id": -1009, "type": "channel", "title": "公告" }),
+                json!({}),
+                1794114180,
+            ),
+        ])
+        .await;
+        let result = detect_chats(&client(), mock.base.clone(), TOKEN)
+            .await
+            .unwrap();
+        assert_eq!(result.bot_username, "my_bot");
+        let chats: Vec<Value> = result
+            .chats
+            .iter()
+            .map(|c| serde_json::to_value(c).unwrap())
+            .collect();
+        assert_eq!(
+            chats,
+            vec![
+                json!({ "chat_id": 10000001, "kind": "private", "title": "Power", "from_id": 10000001, "from_name": "Power", "last_at": "2026-11-08T05:02:00Z" }),
+                json!({ "chat_id": -100200300, "kind": "supergroup", "title": "家", "from_id": 10000001, "from_name": "Power", "last_at": "2026-11-08T05:01:00Z" }),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn detect_names_private_chats_after_the_counterpart() {
+        let mock = start_mock(vec![
+            message(1, json!({ "id": 11, "type": "private", "first_name": "Ada", "last_name": "Lovelace" }), json!({ "id": 11, "first_name": "Ada", "last_name": "Lovelace" }), 1794114000),
+            message(2, json!({ "id": 12, "type": "private", "username": "only_handle" }), json!({ "id": 12, "username": "only_handle" }), 1794114060),
+            message(3, json!({ "id": -5, "type": "group", "title": "讀書會" }), json!({ "id": 11, "first_name": "Ada", "last_name": "Lovelace" }), 1794114120),
+        ])
+        .await;
+        let result = detect_chats(&client(), mock.base.clone(), TOKEN)
+            .await
+            .unwrap();
+        let titles: Vec<(i64, &str, &str, &str)> = result
+            .chats
+            .iter()
+            .map(|c| {
+                (
+                    c.chat_id,
+                    c.kind.as_str(),
+                    c.title.as_str(),
+                    c.from_name.as_str(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            titles,
+            vec![
+                (-5, "group", "讀書會", "Ada Lovelace"),
+                (12, "private", "only_handle", "only_handle"),
+                (11, "private", "Ada Lovelace", "Ada Lovelace")
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn detect_hides_system_accounts_behind_anonymous_and_channel_senders() {
+        let anonymous_bot = json!({ "id": 1087968824, "is_bot": true, "first_name": "Group" });
+        let channel_forward = json!({ "id": 777000, "is_bot": false, "first_name": "Telegram" });
+        let linked_channel = json!({ "id": -1009, "type": "channel", "title": "公告" });
+        let mock = start_mock(vec![
+            json!({ "update_id": 1, "message": { "message_id": 1, "date": 1794114000, "chat": home_group(), "from": anonymous_bot, "sender_chat": home_group(), "text": "hi" } }),
+            json!({ "update_id": 2, "message": { "message_id": 2, "date": 1794114060, "chat": { "id": -200, "type": "supergroup", "title": "討論區" }, "from": channel_forward, "sender_chat": linked_channel, "is_automatic_forward": true, "text": "post" } }),
+            json!({ "update_id": 3, "message": { "message_id": 3, "date": 1794114120, "chat": { "id": -300, "type": "group", "title": "機器人群" }, "from": { "id": 999, "is_bot": true, "first_name": "Helper" }, "text": "beep" } }),
+        ])
+        .await;
+        let result = detect_chats(&client(), mock.base.clone(), TOKEN)
+            .await
+            .unwrap();
+        let senders: Vec<(i64, Option<i64>, &str)> = result
+            .chats
+            .iter()
+            .map(|c| (c.chat_id, c.from_id, c.from_name.as_str()))
+            .collect();
+        assert_eq!(
+            senders,
+            vec![(-300, None, ""), (-200, None, ""), (-100200300, None, "")]
+        );
+        let serialized = serde_json::to_value(&result.chats[0]).unwrap();
+        assert_eq!(serialized["from_id"], Value::Null);
+    }
+
+    #[tokio::test]
+    async fn detect_keeps_the_latest_human_sender_when_a_chat_also_has_anonymous_messages() {
+        let anonymous = json!({ "id": 1087968824, "is_bot": true, "first_name": "Group" });
+        let mock = start_mock(vec![
+            message(1, home_group(), json!({ "id": 55, "is_bot": false, "first_name": "Ada" }), 1794114000),
+            message(2, home_group(), power(), 1794114060),
+            json!({ "update_id": 3, "message": { "message_id": 3, "date": 1794114120, "chat": home_group(), "from": anonymous, "sender_chat": home_group(), "text": "anon" } }),
+        ])
+        .await;
+        let result = detect_chats(&client(), mock.base.clone(), TOKEN)
+            .await
+            .unwrap();
+        assert_eq!(result.chats.len(), 1);
+        let chat = &result.chats[0];
+        assert_eq!(
+            (chat.from_id, chat.from_name.as_str()),
+            (Some(10000001), "Power")
+        );
+        assert_eq!(
+            chat.last_at, "2026-11-08T05:02:00Z",
+            "last_at follows the newest message"
+        );
+    }
+
+    #[tokio::test]
+    async fn detect_maps_telegram_failures() {
+        let mock = start_mock(vec![]).await;
+        assert_eq!(
+            detect_chats(&client(), mock.base.clone(), TOKEN)
+                .await
+                .unwrap()
+                .chats,
+            vec![],
+            "no messages is an empty list"
+        );
+
+        mock.plan.lock().unwrap().get_me = (
+            401,
+            json!({ "ok": false, "error_code": 401, "description": "Unauthorized" }),
+        );
+        assert_eq!(
+            detect_chats(&client(), mock.base.clone(), TOKEN)
+                .await
+                .unwrap_err(),
+            DetectError::InvalidToken
+        );
+
+        mock.plan.lock().unwrap().get_me = (
+            200,
+            json!({ "ok": true, "result": { "id": 1, "is_bot": true, "username": "my_bot" } }),
+        );
+        mock.plan.lock().unwrap().get_updates = (
+            409,
+            json!({ "ok": false, "error_code": 409, "description": "Conflict: can't use getUpdates method while webhook is active" }),
+        );
+        assert_eq!(
+            detect_chats(&client(), mock.base.clone(), TOKEN)
+                .await
+                .unwrap_err(),
+            DetectError::Webhook
+        );
+
+        mock.plan.lock().unwrap().get_updates = ok_updates(vec![]);
+        mock.plan.lock().unwrap().updates_delay = Duration::from_secs(3);
+        let quick = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(200))
+            .build()
+            .unwrap();
+        assert_eq!(
+            detect_chats(&quick, mock.base.clone(), TOKEN)
+                .await
+                .unwrap_err(),
+            DetectError::Unreachable
+        );
+
+        let closed = {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            let url =
+                reqwest::Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            drop(listener);
+            url
+        };
+        assert_eq!(
+            detect_chats(&client(), closed, TOKEN).await.unwrap_err(),
+            DetectError::Unreachable
+        );
+    }
+
+    #[tokio::test]
+    async fn endpoint_refuses_when_runtime_is_running_without_calling_telegram() {
+        let mock = start_mock(vec![message(1, private_chat(), power(), 1794114000)]).await;
+        let state = empty_state().await;
+        let (status, body) = call(
+            router_with_telegram_api(state, mock.base.clone()),
+            detect_request(TOKEN),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({ "ok": false, "error": RUNNING_MESSAGE })
+        );
+        assert!(
+            mock.hits.lock().unwrap().is_empty(),
+            "no request reaches Telegram"
+        );
+        assert!(!body.contains(TOKEN));
+    }
+
+    #[tokio::test]
+    async fn endpoint_rejects_bad_token_format_without_calling_telegram() {
+        let mock = start_mock(vec![]).await;
+        let app = setup_app(&mock).await;
+        for bad in ["abc", ""] {
+            let (status, body) = call(app.clone(), detect_request(bad)).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(
+                serde_json::from_str::<Value>(&body).unwrap(),
+                json!({ "ok": false, "error": "Bot token 格式不正確" })
+            );
+        }
+        let (status, _) = call(
+            app,
+            json_req("POST", "/settings/api/setup/detect", json!({})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(mock.hits.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn endpoint_returns_bot_and_chats() {
+        let mock = start_mock(vec![message(1, home_group(), power(), 1794114060)]).await;
+        let (status, body) = call(setup_app(&mock).await, detect_request(TOKEN)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap(),
+            json!({ "ok": true, "bot": { "username": "my_bot" }, "chats": [
+                { "chat_id": -100200300, "kind": "supergroup", "title": "家", "from_id": 10000001, "from_name": "Power", "last_at": "2026-11-08T05:01:00Z" }
+            ] })
+        );
+        assert!(!body.contains(TOKEN));
+    }
+
+    #[tokio::test]
+    async fn endpoint_maps_errors_and_never_echoes_the_token() {
+        let mock = start_mock(vec![]).await;
+        let app = setup_app(&mock).await;
+        let (status, body) = call(app.clone(), detect_request(TOKEN)).await;
+        assert_eq!(
+            (status, serde_json::from_str::<Value>(&body).unwrap()),
+            (
+                StatusCode::OK,
+                json!({ "ok": true, "bot": { "username": "my_bot" }, "chats": [] })
+            )
+        );
+
+        mock.plan.lock().unwrap().get_me = (
+            401,
+            json!({ "ok": false, "error_code": 401, "description": "Unauthorized" }),
+        );
+        let (status, body) = call(app.clone(), detect_request(TOKEN)).await;
+        assert_eq!(
+            (status, serde_json::from_str::<Value>(&body).unwrap()),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "Bot token 無效，請到 @BotFather 確認" })
+            )
+        );
+        assert!(!body.contains(TOKEN));
+
+        mock.plan.lock().unwrap().get_me = (
+            200,
+            json!({ "ok": true, "result": { "username": "my_bot" } }),
+        );
+        mock.plan.lock().unwrap().get_updates = (
+            409,
+            json!({ "ok": false, "error_code": 409, "description": "Conflict" }),
+        );
+        let (status, body) = call(app.clone(), detect_request(TOKEN)).await;
+        assert_eq!(
+            (status, serde_json::from_str::<Value>(&body).unwrap()),
+            (
+                StatusCode::BAD_REQUEST,
+                json!({ "ok": false, "error": "這個 bot 設定了 webhook，請先移除 webhook 再偵測" })
+            )
+        );
+        assert!(!body.contains(TOKEN));
+
+        mock.plan.lock().unwrap().get_updates = (
+            500,
+            json!({ "ok": false, "description": format!("boom {TOKEN}") }),
+        );
+        let (status, body) = call(app, detect_request(TOKEN)).await;
+        assert_eq!(
+            (status, serde_json::from_str::<Value>(&body).unwrap()),
+            (
+                StatusCode::BAD_GATEWAY,
+                json!({ "ok": false, "error": "連不到 Telegram，請檢查網路後再試" })
+            )
+        );
+        assert!(!body.contains(TOKEN));
+    }
+
+    #[tokio::test]
+    async fn endpoint_uses_the_stored_token_for_the_mask_placeholder() {
+        let mock = start_mock(vec![]).await;
+        let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+        config.chat.token = TOKEN.to_string();
+        let (store, db_path) = connect_seeded(&config).await;
+        let state = state_of(
+            db_path,
+            store.pool().clone(),
+            None,
+            RuntimeStatus::setup("設定無法套用"),
+        );
+        let (status, body) = call(
+            router_with_telegram_api(state, mock.base.clone()),
+            detect_request(SECRET_MASK),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!body.contains(TOKEN));
+        assert_eq!(mock.hits.lock().unwrap()[0].0, format!("/bot{TOKEN}/getMe"));
+
+        let empty = start_mock(vec![]).await;
+        let (status, _) = call(setup_app(&empty).await, detect_request(SECRET_MASK)).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(empty.hits.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn endpoint_applies_the_same_origin_check() {
+        let mock = start_mock(vec![]).await;
+        let req = Request::builder()
+            .method("POST")
+            .uri("/settings/api/setup/detect")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::HOST, "127.0.0.1:8765")
+            .header(header::ORIGIN, "http://evil.example")
+            .body(Body::from(json!({ "token": TOKEN }).to_string()))
+            .unwrap();
+        let (status, _) = call(setup_app(&mock).await, req).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert!(mock.hits.lock().unwrap().is_empty());
+    }
 }

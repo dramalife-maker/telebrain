@@ -2,9 +2,12 @@
 //!
 //! 無有效 user-client session 時整包關閉；既有 bot／brain 路徑不受影響。
 
+pub mod actions;
 pub mod advice;
 mod advice_agent;
 pub mod advice_store;
+pub mod advice_thread;
+pub mod candidate_store;
 pub mod candidates;
 pub mod capture;
 pub mod classifier;

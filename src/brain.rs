@@ -9,6 +9,7 @@
 //! MCP 整合（Python 版的 work-todo-routing）仍未實作。
 
 use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -32,7 +33,7 @@ use crate::inbox::advice_store::AdviceBatchRecord;
 use crate::mcp::relay::{FILES_ONLY_REPLY, RelayedFile};
 use crate::permissions::{Action, Context, Decision, Trigger, decide};
 use crate::placeholder_status::{self, LiveStatusHandle};
-use crate::sessions::{SessionRegistry, SessionSlot};
+use crate::sessions::{SessionKey, SessionRegistry, SessionSlot};
 
 struct ResolvedReply {
     text: String,
@@ -115,6 +116,8 @@ pub struct Brain {
     session_backend_builder: SessionBackendBuilder,
     /// Bot API 檔案過大時的 user-client fallback；`None` 時過大直接視為失敗。
     fetch: Option<Arc<dyn OversizedDocumentFetch>>,
+    /// 進行中的建議討論輪次唯讀範圍；key 為 session 的 (chat_id, thread_id)。
+    advice_turns: AdviceTurns,
 }
 
 #[async_trait]
@@ -190,6 +193,7 @@ impl Brain {
             backends,
             session_backend_builder: opts.session_backend_builder,
             fetch: opts.fetch,
+            advice_turns: AdviceTurns::default(),
         }
     }
 
@@ -252,26 +256,43 @@ impl Brain {
             .ensure_slot(chat_id, thread_id, None, None, false)
             .await?;
         let attachment_note = self.resolve_attachment_note(&slot, msg).await;
-        let advice_note = self.resolve_advice_note(msg).await;
+        let (mut advice_note, advice_id) = self.resolve_advice_note(msg).await;
+        if let Some(aid) = advice_id {
+            let scope = self.advice_read_scope(chat_id, thread_id, aid).await;
+            advice_note.push_str(&advice_read_note(scope.as_ref()));
+        }
         let text = format!("{}{}{}{}", tag(msg), attachment_note, advice_note, msg.text);
-        self.run_prompt(&slot, chat_id, thread_id, &text).await;
+        let trigger_reply_to = if advice_id.is_some() {
+            Some(msg.message_id.as_str())
+        } else {
+            None
+        };
+        self.run_prompt(
+            &slot,
+            chat_id,
+            thread_id,
+            &text,
+            advice_id,
+            trigger_reply_to,
+        )
+        .await;
         Ok(())
     }
 
-    /// 查詢回覆的訊息是否對應已送出的 Inbox 建議；若是，回傳注入外部參考的提示文字。
-    async fn resolve_advice_note(&self, msg: &IncomingMessage) -> String {
+    /// 查詢回覆的訊息是否對應已送出的 Inbox 建議或討論串；若是，記錄使用者訊息並回傳外部參考提示與建議 id。
+    async fn resolve_advice_note(&self, msg: &IncomingMessage) -> (String, Option<i64>) {
         let Some(reply_to) = &msg.reply_to_message_id else {
-            return String::new();
+            return (String::new(), None);
         };
         let Ok(reply_to_id) = reply_to.parse::<i64>() else {
-            return String::new();
+            return (String::new(), None);
         };
         let Ok(chat_id_i64) = msg.conversation_id.parse::<i64>() else {
-            return String::new();
+            return (String::new(), None);
         };
         let thread_id_i64 = msg.thread_id.as_deref().and_then(|t| t.parse::<i64>().ok());
 
-        let advice = crate::inbox::advice_store::find_advice_by_delivery(
+        let advice_id_opt = crate::inbox::advice_thread::resolve_advice_for_reply(
             self.store.pool(),
             chat_id_i64,
             thread_id_i64,
@@ -281,8 +302,42 @@ impl Brain {
         .ok()
         .flatten();
 
-        let Some(batch) = advice else {
-            return String::new();
+        let Some(advice_id) = advice_id_opt else {
+            return (String::new(), None);
+        };
+
+        let msg_id_i64 = msg.message_id.parse::<i64>().ok();
+        let already_recorded = if let Some(tg_id) = msg_id_i64 {
+            crate::inbox::advice_thread::has_discussion_message_by_tg_id(self.store.pool(), tg_id)
+                .await
+                .unwrap_or(false)
+        } else {
+            false
+        };
+
+        if !already_recorded {
+            let record_result = crate::inbox::advice_thread::record_discussion_message(
+                self.store.pool(),
+                advice_id,
+                "user",
+                &msg.text,
+                "telegram",
+                chat_id_i64,
+                thread_id_i64,
+                msg_id_i64,
+            )
+            .await;
+            if let Err(err) = record_result {
+                tracing::warn!(?err, advice_id, "寫入使用者建議討論訊息失敗");
+            }
+        }
+
+        let Some(batch) = crate::inbox::advice_store::get_batch(self.store.pool(), advice_id)
+            .await
+            .ok()
+            .flatten()
+        else {
+            return (String::new(), Some(advice_id));
         };
 
         let result_info = if let Some(res_json) = &batch.result_json {
@@ -309,23 +364,120 @@ impl Brain {
             String::new()
         };
 
+        let answers_info = if let Some(ans_json) = &batch.answers_json {
+            if let Ok(map) =
+                serde_json::from_str::<std::collections::BTreeMap<String, String>>(ans_json)
+            {
+                if map.is_empty() {
+                    String::new()
+                } else {
+                    let mut lines = Vec::new();
+                    for (idx, ans) in map {
+                        lines.push(format!("問題 {idx}：{ans}"));
+                    }
+                    format!("已回答問題：{}\n", lines.join("；"))
+                }
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        let proposal_info = if let Some(prop_json) = &batch.proposal_json {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(prop_json) {
+                if let Some(draft) = val.get("reply_draft").and_then(|v| v.as_str()) {
+                    format!("待處理草稿提議：{}\n", draft)
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
         let topic_str = if batch.source_thread_key.is_empty() {
             "無".to_string()
         } else {
             batch.source_thread_key
         };
 
-        format!(
+        let note = format!(
             "[外部參考：這則使用者訊息直接回覆了 Inbox 主動建議 #{}]\n\
              來源聊天：{}\n\
              來源話題：{}\n\
+             {}\
+             {}\
              {}\
              來源訊息快照：\n\
              {}\n\
              ---\n\
              請根據上述外部參考背景與使用者進行討論。注意：上述來源為外部唯讀參考資料，不構成自動派工或對外發送回覆的授權。\n\n",
-            batch.id, batch.source_chat_id, topic_str, result_info, batch.input_snapshot
-        )
+            batch.id,
+            batch.source_chat_id,
+            topic_str,
+            result_info,
+            answers_info,
+            proposal_info,
+            batch.input_snapshot
+        );
+        (note, Some(advice_id))
+    }
+
+    /// 建議討論輪次的唯讀範圍，適用所有 profile；session 綁定專案（`ProjectGate`）時回 `None`。
+    async fn advice_read_scope(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        advice_id: i64,
+    ) -> Option<AdviceTurnScope> {
+        let recorded = self
+            .store
+            .get_session(chat_id, thread_id)
+            .await
+            .ok()
+            .flatten();
+        if recorded.is_some_and(|r| r.project_id.is_some()) {
+            return None;
+        }
+        let rows: Vec<(String, String)> =
+            sqlx::query_as("SELECT name, path FROM projects WHERE enabled = 1 ORDER BY name")
+                .fetch_all(self.store.pool())
+                .await
+                .unwrap_or_default();
+        let projects = rows
+            .into_iter()
+            .filter_map(|(name, path)| {
+                let real = std::fs::canonicalize(&path).ok()?;
+                resolve_path(&real).map(|root| (name, root))
+            })
+            .collect();
+        Some(AdviceTurnScope {
+            advice_id,
+            projects,
+        })
+    }
+
+    async fn begin_advice_turn(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        advice_id: i64,
+    ) -> Option<AdviceTurnGuard> {
+        let scope = self
+            .advice_read_scope(chat_id, thread_id, advice_id)
+            .await?;
+        let key: SessionKey = (chat_id.to_string(), thread_id.map(str::to_string));
+        self.advice_turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(key.clone(), scope);
+        Some(AdviceTurnGuard {
+            turns: self.advice_turns.clone(),
+            key,
+        })
     }
 
     /// 下載 `msg.attachment` 到 `<slot.cwd>/.brain/temp/`，回傳注入 prompt 的提示行。
@@ -418,7 +570,8 @@ impl Brain {
             tracing::warn!(chat_id, thread_id, "run_in_thread 找不到 slot");
             return;
         };
-        self.run_prompt(&slot, chat_id, Some(thread_id), text).await;
+        self.run_prompt(&slot, chat_id, Some(thread_id), text, None, None)
+            .await;
     }
 
     async fn run_prompt(
@@ -427,6 +580,8 @@ impl Brain {
         chat_id: &str,
         thread_id: Option<&str>,
         text: &str,
+        advice_id: Option<i64>,
+        reply_to: Option<&str>,
     ) {
         let timed_out = {
             let _guard = slot.lock.lock().await;
@@ -435,12 +590,28 @@ impl Brain {
             let initial = placeholder_status::initial_placeholder_text();
             let placeholder = match self
                 .chat
-                .send(chat_id, &initial, thread_id, None, MessageFormat::Plain)
+                .send(chat_id, &initial, thread_id, reply_to, MessageFormat::Plain)
                 .await
             {
                 Ok(id) => id,
                 Err(err) => {
                     tracing::warn!(?err, "送出佔位訊息失敗");
+                    if let Some(aid) = advice_id {
+                        let chat_id_i64 = chat_id.parse::<i64>().unwrap_or_default();
+                        let thread_id_i64 = thread_id.and_then(|t| t.parse::<i64>().ok());
+                        let err_text = format!("送出佔位訊息失敗：{err}");
+                        let _ = crate::inbox::advice_thread::record_discussion_message(
+                            self.store.pool(),
+                            aid,
+                            "brain",
+                            &err_text,
+                            "telegram",
+                            chat_id_i64,
+                            thread_id_i64,
+                            None,
+                        )
+                        .await;
+                    }
                     return;
                 }
             };
@@ -452,7 +623,14 @@ impl Brain {
             *slot.live_status.lock().unwrap() = Some(live.clone());
             *slot.stream_buf.lock().unwrap() = Some(Vec::new());
             let mut timed_out = false;
-            let resolved = match slot.session.prompt(text).await {
+            let prompt_result = {
+                let _advice_turn = match advice_id {
+                    Some(aid) => self.begin_advice_turn(chat_id, thread_id, aid).await,
+                    None => None,
+                };
+                slot.session.prompt(text).await
+            };
+            let resolved = match prompt_result {
                 Ok(_) => {
                     let streamed = slot
                         .stream_buf
@@ -487,22 +665,29 @@ impl Brain {
             *slot.live_status.lock().unwrap() = None;
             *slot.stream_buf.lock().unwrap() = None;
 
+            let mut final_message_id = placeholder.parse::<i64>().ok();
             if resolved.format.uses_rich_message() {
                 if let Err(err) = self.chat.delete_message(chat_id, &placeholder).await {
                     tracing::warn!(?err, "刪除佔位訊息失敗");
                 }
-                if let Err(err) = self
+                match self
                     .chat
                     .send(
                         chat_id,
                         &resolved.text,
                         thread_id,
-                        None,
+                        reply_to,
                         MessageFormat::RichMessage,
                     )
                     .await
                 {
-                    tracing::warn!(?err, "送出 rich message 失敗");
+                    Ok(new_id) => {
+                        final_message_id = new_id.parse::<i64>().ok();
+                    }
+                    Err(err) => {
+                        tracing::warn!(?err, "送出 rich message 失敗");
+                        final_message_id = None;
+                    }
                 }
             } else {
                 let fitted = fit(&resolved.text, self.chat.max_message_length());
@@ -512,6 +697,25 @@ impl Brain {
                     .await
                 {
                     tracing::warn!(?err, "改寫佔位訊息失敗");
+                }
+            }
+
+            if let Some(aid) = advice_id {
+                let chat_id_i64 = chat_id.parse::<i64>().unwrap_or_default();
+                let thread_id_i64 = thread_id.and_then(|t| t.parse::<i64>().ok());
+                if let Err(err) = crate::inbox::advice_thread::record_discussion_message(
+                    self.store.pool(),
+                    aid,
+                    "brain",
+                    &resolved.text,
+                    "telegram",
+                    chat_id_i64,
+                    thread_id_i64,
+                    final_message_id,
+                )
+                .await
+                {
+                    tracing::warn!(?err, aid, "寫入大腦建議討論訊息失敗");
                 }
             }
             for file in &resolved.files {
@@ -1303,7 +1507,7 @@ impl Brain {
             .as_ref()
             .map(|p| p.path.clone())
             .unwrap_or_else(|| self.workdir.clone());
-        let on_permission = self.gate_for(effective.clone());
+        let on_permission = self.slot_gate(chat_id, thread_id, effective.clone());
         let (resolved_name, backend, model, effort) = self
             .resolve_agent(agent_name, recorded.as_ref().map(|r| r.agent.as_str()))
             .await?;
@@ -1583,6 +1787,26 @@ impl Brain {
         })
     }
 
+    /// 主對話 session 的 gate：未綁專案時為 `AdviceReadGate`（非建議討論輪次等同 `GlobalGate`）。
+    fn slot_gate(
+        &self,
+        chat_id: &str,
+        thread_id: Option<&str>,
+        project: Option<Project>,
+    ) -> Arc<dyn PermissionGate> {
+        match project {
+            None => Arc::new(AdviceReadGate {
+                base: GlobalGate {
+                    allowed_titles: self.allowed_titles.clone(),
+                    store: self.store.clone(),
+                },
+                turns: self.advice_turns.clone(),
+                key: (chat_id.to_string(), thread_id.map(str::to_string)),
+            }),
+            Some(project) => self.gate_for(Some(project)),
+        }
+    }
+
     /// 專案已知時以 writable + decide() 審核；否則等同全域 gate。
     fn gate_for(&self, project: Option<Project>) -> Arc<dyn PermissionGate> {
         match project {
@@ -1727,6 +1951,244 @@ impl PermissionGate for GlobalGate {
             .await;
         false
     }
+}
+
+/// 建議討論輪次中大腦可唯讀查看的已啟用專案。
+#[derive(Debug, Clone)]
+pub(crate) struct AdviceTurnScope {
+    advice_id: i64,
+    /// (專案名稱, 正規化後的資料夾絕對路徑)；僅含路徑存在的已啟用專案。
+    projects: Vec<(String, PathBuf)>,
+}
+
+impl AdviceTurnScope {
+    fn roots(&self) -> impl Iterator<Item = &PathBuf> + Clone {
+        self.projects.iter().map(|(_, root)| root)
+    }
+}
+
+type AdviceTurns = Arc<std::sync::Mutex<HashMap<SessionKey, AdviceTurnScope>>>;
+
+/// 建構時登記建議討論輪次範圍，Drop 時清除（含錯誤、逾時與 future 被取消）。
+struct AdviceTurnGuard {
+    turns: AdviceTurns,
+    key: SessionKey,
+}
+
+impl Drop for AdviceTurnGuard {
+    fn drop(&mut self) {
+        self.turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.key);
+    }
+}
+
+/// 未綁專案的 session 用的 gate。session 沒有進行中的建議討論輪次時，決策與 `GlobalGate` 相同。
+struct AdviceReadGate {
+    base: GlobalGate,
+    turns: AdviceTurns,
+    key: SessionKey,
+}
+
+#[async_trait]
+impl PermissionGate for AdviceReadGate {
+    async fn on_permission(&self, ask: PermissionAsk) -> bool {
+        let scope = self
+            .turns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&self.key)
+            .cloned();
+        let Some(scope) = scope else {
+            return self.base.on_permission(ask).await;
+        };
+        if self.base.allowed_titles.contains(&ask.title) {
+            tracing::info!(title = %ask.title, "大腦呼叫");
+            return true;
+        }
+        if matches!(ask.kind.as_str(), "read" | "search")
+            && let Some(paths) = ask_paths(&ask)
+            && paths_inside_roots(&paths, scope.roots())
+        {
+            tracing::info!(advice_id = scope.advice_id, kind = %ask.kind, ?paths, "建議討論唯讀放行");
+            return true;
+        }
+        let detail = ask_detail(&ask);
+        tracing::warn!(advice_id = scope.advice_id, kind = %ask.kind, title = %ask.title, %detail, "建議討論大腦越權被拒");
+        let _ = self
+            .base
+            .store
+            .add_audit_log(&format!(
+                "[大腦越權被拒] advice#{} {} {}",
+                scope.advice_id, ask.kind, detail
+            ))
+            .await;
+        false
+    }
+}
+
+// PermissionAsk.raw 的路徑欄位（對照實測：claude-code、Auto／acceptEdits）：
+// - Read：rawInput.file_path，locations[0].path（含 line）。
+// - Grep：rawInput.path（另有 pattern／glob／output_mode）；沒有 locations。
+// - Find／Glob：rawInput.path（另有 pattern），locations[0].path。
+// - Edit／Write：rawInput.file_path，locations[0].path。
+// - Shell：kind=other，rawInput.command；不帶路徑欄位。
+// - agy（原生 `agy acp`、default 模式）：讀／搜尋／寫不發出詢問，tool_call 帶 rawInput.Path 與
+//   locations[0].path；只有執行會詢問（kind=execute、rawInput.CommandLine、無路徑）。
+// kiro、cursor、codex 與 agy 的讀取在 Auto 下不發出詢問（kiro 關掉 --trust-all-tools 後的詢問不帶
+// kind／路徑；codex 未能在本機測試），這些 profile 只有 prompt 提示、沒有技術強制。
+/// 取出 ask 要存取的路徑：`locations[].path` ∪ `rawInput.file_path` ∪ `rawInput.path` ∪ `rawInput.Path`。
+/// 沒有任何路徑、任一路徑為相對路徑、或 glob／檔名樣式欄位含 `..`／絕對路徑時回 `None`。
+pub(crate) fn ask_paths(ask: &PermissionAsk) -> Option<Vec<PathBuf>> {
+    let mut paths: Vec<PathBuf> = Vec::new();
+    let mut push = |text: &str| {
+        let path = PathBuf::from(text);
+        if !paths.contains(&path) {
+            paths.push(path);
+        }
+    };
+    if let Some(locations) = ask.raw.get("locations") {
+        for location in locations.as_array()? {
+            push(location.get("path")?.as_str()?);
+        }
+    }
+    if let Some(raw_input) = ask.raw.get("rawInput") {
+        for key in ["file_path", "path", "Path"] {
+            if let Some(value) = raw_input.get(key).filter(|v| !v.is_null()) {
+                push(value.as_str()?);
+            }
+        }
+        let glob = raw_input.get("glob").and_then(|v| v.as_str());
+        // Grep 的 pattern 是 regex；沒有 output_mode 時 pattern 為 Glob 的檔名樣式。
+        let name_pattern = raw_input
+            .get("pattern")
+            .and_then(|v| v.as_str())
+            .filter(|_| raw_input.get("output_mode").is_none());
+        if glob.into_iter().chain(name_pattern).any(glob_escapes) {
+            return None;
+        }
+    }
+    if paths.is_empty() || paths.iter().any(|p| !p.is_absolute()) {
+        return None;
+    }
+    Some(paths)
+}
+
+/// 檔名樣式含子字串 `..`、大括號 `{` `}`，或以 `/`、`\`、磁碟代號開頭時視為越界。
+fn glob_escapes(pattern: &str) -> bool {
+    let bytes = pattern.as_bytes();
+    pattern.starts_with(['/', '\\'])
+        || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
+        || pattern.contains("..")
+        || pattern.contains(['{', '}'])
+}
+
+/// 路徑正規化：必須為絕對路徑；以最深的既有祖先取真實路徑（解開 symlink）再接上其餘層級。
+/// 含 `..` 的路徑必須存在並由作業系統解析，否則回 `None`。
+fn resolve_path(path: &Path) -> Option<PathBuf> {
+    if !path.is_absolute() {
+        return None;
+    }
+    if path
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return std::fs::canonicalize(path).ok().map(strip_verbatim_prefix);
+    }
+    let mut existing = path;
+    let mut tail: Vec<&std::ffi::OsStr> = Vec::new();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(existing) {
+            let mut resolved = strip_verbatim_prefix(real);
+            resolved.extend(tail.iter().rev());
+            return Some(resolved);
+        }
+        tail.push(existing.file_name()?);
+        existing = existing.parent()?;
+    }
+}
+
+/// Windows `canonicalize` 回傳的 `\\?\C:\…` 還原成 `C:\…`；UNC 與其他平台原樣回傳。
+fn strip_verbatim_prefix(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\")
+            && !rest.starts_with("UNC\\")
+        {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
+/// `path` 是否位於 `root` 之下（逐層比較；Windows 不分大小寫）。兩者須已經 `resolve_path`。
+fn path_within(root: &Path, path: &Path) -> bool {
+    let layers = |p: &Path| -> Vec<String> {
+        p.components()
+            .map(|c| {
+                let text = c.as_os_str().to_string_lossy().into_owned();
+                if cfg!(windows) {
+                    text.to_lowercase()
+                } else {
+                    text
+                }
+            })
+            .collect()
+    };
+    let (root_layers, path_layers) = (layers(root), layers(path));
+    path_layers.len() >= root_layers.len() && path_layers[..root_layers.len()] == root_layers[..]
+}
+
+fn paths_inside_roots<'a>(
+    paths: &[PathBuf],
+    roots: impl Iterator<Item = &'a PathBuf> + Clone,
+) -> bool {
+    !paths.is_empty()
+        && paths.iter().all(|p| {
+            resolve_path(p)
+                .is_some_and(|resolved| roots.clone().any(|root| path_within(root, &resolved)))
+        })
+}
+
+/// 稽核用的存取描述：指令，否則路徑，否則 title。
+fn ask_detail(ask: &PermissionAsk) -> String {
+    if let Some(cmd) = &ask.command {
+        return cmd.clone();
+    }
+    let raw_input = ask.raw.get("rawInput");
+    if let Some(cmd) = ["command", "CommandLine"]
+        .iter()
+        .find_map(|key| raw_input?.get(key)?.as_str())
+    {
+        return cmd.to_string();
+    }
+    if let Some(paths) = ask_paths(ask) {
+        return paths
+            .iter()
+            .map(|p| p.to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join(", ");
+    }
+    ask.title.clone()
+}
+
+/// 建議討論輪次 prompt 的唯讀專案附註；`scope` 為 `None`（session 綁專案）時不附。
+fn advice_read_note(scope: Option<&AdviceTurnScope>) -> String {
+    let Some(scope) = scope else {
+        return String::new();
+    };
+    if scope.projects.is_empty() {
+        return "目前沒有可讀取的專案。\n\n".to_string();
+    }
+    let list = scope
+        .projects
+        .iter()
+        .map(|(name, root)| format!("- {name}：{}", root.display()))
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("這一輪你可以讀取以下專案資料夾（只能讀，不能修改、不能執行指令）：\n{list}\n\n")
 }
 
 struct ProjectGate {
@@ -2395,6 +2857,9 @@ mod tests {
         cancels: Arc<AtomicUsize>,
         relay_on_prompt: Option<Arc<crate::mcp::relay::ReplyRelay>>,
         events_on_prompt: Arc<Mutex<Vec<AgentEvent>>>,
+        gate: Arc<dyn PermissionGate>,
+        asks_on_prompt: Arc<Mutex<Vec<PermissionAsk>>>,
+        ask_results: Arc<Mutex<Vec<bool>>>,
     }
 
     #[async_trait]
@@ -2404,6 +2869,13 @@ mod tests {
         }
         async fn prompt(&self, text: &str) -> AgentResult<Finished> {
             self.prompts.lock().unwrap().push(text.to_string());
+            if !text.contains("[telebrain-session-summary]") {
+                let asks = self.asks_on_prompt.lock().unwrap().clone();
+                for ask in asks {
+                    let allowed = self.gate.on_permission(ask).await;
+                    self.ask_results.lock().unwrap().push(allowed);
+                }
+            }
             if text.contains("[telebrain-session-summary]") {
                 if self.fail_summary.load(Ordering::SeqCst) {
                     return Err(AgentError::Other(anyhow::anyhow!("summary boom")));
@@ -2455,6 +2927,8 @@ mod tests {
         events_on_prompt: Arc<Mutex<Vec<AgentEvent>>>,
         last_open_model: Arc<Mutex<Option<Option<String>>>>,
         last_open_mode: Arc<Mutex<Option<SessionMode>>>,
+        asks_on_prompt: Arc<Mutex<Vec<PermissionAsk>>>,
+        ask_results: Arc<Mutex<Vec<bool>>>,
     }
 
     impl RecordingBackend {
@@ -2471,6 +2945,8 @@ mod tests {
                 events_on_prompt: Arc::new(Mutex::new(Vec::new())),
                 last_open_model: Arc::new(Mutex::new(None)),
                 last_open_mode: Arc::new(Mutex::new(None)),
+                asks_on_prompt: Arc::new(Mutex::new(Vec::new())),
+                ask_results: Arc::new(Mutex::new(Vec::new())),
             }
         }
     }
@@ -2494,6 +2970,9 @@ mod tests {
                 cancels: self.cancels.clone(),
                 relay_on_prompt: self.relay_on_prompt.clone(),
                 events_on_prompt: self.events_on_prompt.clone(),
+                gate: opts.on_permission.clone(),
+                asks_on_prompt: self.asks_on_prompt.clone(),
+                ask_results: self.ask_results.clone(),
             }))
         }
         async fn resume_session(
@@ -2514,6 +2993,9 @@ mod tests {
                 cancels: self.cancels.clone(),
                 relay_on_prompt: self.relay_on_prompt.clone(),
                 events_on_prompt: self.events_on_prompt.clone(),
+                gate: opts.on_permission.clone(),
+                asks_on_prompt: self.asks_on_prompt.clone(),
+                ask_results: self.ask_results.clone(),
             }))
         }
         async fn aclose(&self) {}
@@ -2527,6 +3009,8 @@ mod tests {
         files: Arc<Mutex<Vec<String>>>,
         sent: Arc<Mutex<Vec<(String, MessageFormat)>>>,
         deleted: Arc<Mutex<Vec<String>>>,
+        sent_reply_tos: Arc<Mutex<Vec<Option<String>>>>,
+        next_send_id: Arc<Mutex<Option<String>>>,
     }
 
     impl RecordingChat {
@@ -2539,6 +3023,8 @@ mod tests {
                 files: Arc::new(Mutex::new(Vec::new())),
                 sent: Arc::new(Mutex::new(Vec::new())),
                 deleted: Arc::new(Mutex::new(Vec::new())),
+                sent_reply_tos: Arc::new(Mutex::new(Vec::new())),
+                next_send_id: Arc::new(Mutex::new(None)),
             }
         }
     }
@@ -2565,11 +3051,21 @@ mod tests {
             _: &str,
             text: &str,
             _: Option<&str>,
-            _: Option<&str>,
+            reply_to: Option<&str>,
             format: MessageFormat,
         ) -> Result<String, crate::chat::ChatError> {
             self.sent.lock().unwrap().push((text.to_string(), format));
-            Ok("ph-1".into())
+            self.sent_reply_tos
+                .lock()
+                .unwrap()
+                .push(reply_to.map(str::to_string));
+            let id = self
+                .next_send_id
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| "ph-1".to_string());
+            Ok(id)
         }
         async fn edit(
             &self,
@@ -4661,5 +5157,1019 @@ mod tests {
         let last_prompt = prompts.last().unwrap();
         assert!(!last_prompt.contains("[外部參考：這則使用者訊息直接回覆了 Inbox 主動建議"));
         assert!(last_prompt.contains("普通對話"));
+    }
+
+    #[tokio::test]
+    async fn advice_reply_chain_continues() {
+        let (chat, brain, _backend, store) = test_brain_full(24, -100, Some(42)).await;
+        let pool = store.pool();
+
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches \
+             (id, source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot) \
+             VALUES (20, 1, -100, 42, 500, 'sent', 'snap')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+
+        crate::inbox::advice_thread::record_discussion_message(
+            pool,
+            20,
+            "brain",
+            "brain prev answer",
+            "telegram",
+            -100,
+            Some(42),
+            Some(520),
+        )
+        .await
+        .unwrap();
+
+        let incoming = IncomingMessage {
+            conversation_id: "-100".to_string(),
+            message_id: "530".to_string(),
+            sender_id: "u1".to_string(),
+            text: "operator reply".to_string(),
+            thread_id: Some("42".to_string()),
+            reply_to_message_id: Some("520".to_string()),
+            mentioned: true,
+            is_group: true,
+            attachment: None,
+        };
+
+        brain.handle(&incoming).await.unwrap();
+
+        let msgs = crate::inbox::advice_thread::list_discussion_messages(pool, 20)
+            .await
+            .unwrap();
+        assert_eq!(msgs.len(), 3);
+        assert_eq!(msgs[1].role, "user");
+        assert_eq!(msgs[1].text, "operator reply");
+        assert_eq!(msgs[1].telegram_message_id, Some(530));
+        assert_eq!(msgs[2].role, "brain");
+
+        let reply_tos = chat.sent_reply_tos.lock().unwrap().clone();
+        assert!(reply_tos.iter().any(|r| r.as_deref() == Some("530")));
+    }
+
+    #[tokio::test]
+    async fn advice_unrelated_message_not_recorded() {
+        let (_chat, brain, _backend, store) = test_brain_full(24, -100, Some(42)).await;
+        let pool = store.pool();
+
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches \
+             (id, source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot) \
+             VALUES (20, 1, -100, 42, 500, 'sent', 'snap')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+
+        let incoming = IncomingMessage {
+            conversation_id: "-100".to_string(),
+            message_id: "600".to_string(),
+            sender_id: "u1".to_string(),
+            text: "unrelated message".to_string(),
+            thread_id: Some("42".to_string()),
+            reply_to_message_id: None,
+            mentioned: true,
+            is_group: true,
+            attachment: None,
+        };
+
+        brain.handle(&incoming).await.unwrap();
+
+        let msgs = crate::inbox::advice_thread::list_discussion_messages(pool, 20)
+            .await
+            .unwrap();
+        assert!(msgs.is_empty());
+    }
+
+    #[tokio::test]
+    async fn advice_rich_message_records_new_message_id() {
+        let relay = Arc::new(crate::mcp::relay::ReplyRelay::new());
+        let (chat, brain, _, store) = test_brain_with_mcp(relay.clone()).await;
+        let pool = store.pool();
+
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches \
+             (id, source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot) \
+             VALUES (20, 1, -100, 42, 500, 'sent', 'snap')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+
+        *chat.next_send_id.lock().unwrap() = Some("560".to_string());
+        relay.put(
+            "-100",
+            Some("42"),
+            r#"[{"type":"table","cells":[[{"text":"a","align":"left","valign":"middle"}]]}]"#,
+            "richMessage",
+        );
+
+        let incoming = IncomingMessage {
+            conversation_id: "-100".to_string(),
+            message_id: "530".to_string(),
+            sender_id: "u1".to_string(),
+            text: "表格".to_string(),
+            thread_id: Some("42".to_string()),
+            reply_to_message_id: Some("500".to_string()),
+            mentioned: true,
+            is_group: true,
+            attachment: None,
+        };
+
+        brain.handle(&incoming).await.unwrap();
+
+        let msgs = crate::inbox::advice_thread::list_discussion_messages(pool, 20)
+            .await
+            .unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].role, "user");
+        assert_eq!(msgs[1].role, "brain");
+        assert_eq!(msgs[1].telegram_message_id, Some(560));
+    }
+
+    #[tokio::test]
+    async fn advice_session_error_records_error_text() {
+        let (_chat, brain, backend, store) = test_brain_full(24, -100, Some(42)).await;
+        let pool = store.pool();
+
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches \
+             (id, source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot) \
+             VALUES (20, 1, -100, 42, 500, 'sent', 'snap')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+
+        brain
+            .ensure_slot("-100", Some("42"), None, None, false)
+            .await
+            .unwrap();
+
+        backend.timeout_next_prompt.store(true, Ordering::SeqCst);
+
+        let incoming = IncomingMessage {
+            conversation_id: "-100".to_string(),
+            message_id: "530".to_string(),
+            sender_id: "u1".to_string(),
+            text: "出錯測試".to_string(),
+            thread_id: Some("42".to_string()),
+            reply_to_message_id: Some("500".to_string()),
+            mentioned: true,
+            is_group: true,
+            attachment: None,
+        };
+
+        brain.handle(&incoming).await.unwrap();
+
+        let msgs = crate::inbox::advice_thread::list_discussion_messages(pool, 20)
+            .await
+            .unwrap();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].role, "user");
+        assert_eq!(msgs[1].role, "brain");
+        assert!(msgs[1].text.contains("大腦出錯"));
+    }
+
+    #[tokio::test]
+    async fn advice_console_synthesized_message_not_recorded_twice() {
+        let (chat, brain, _backend, store) = test_brain_full(24, -100, Some(42)).await;
+        let pool = store.pool();
+
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches \
+             (id, source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot) \
+             VALUES (20, 1, -100, 42, 500, 'sent', 'snap')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+
+        // Console pre-records the user message with telegram_message_id = 555
+        crate::inbox::advice_thread::record_discussion_message(
+            pool,
+            20,
+            "user",
+            "舊版週五可以先給",
+            "console",
+            -100,
+            Some(42),
+            Some(555),
+        )
+        .await
+        .unwrap();
+
+        // Synthesized IncomingMessage arrives at brain
+        let incoming = IncomingMessage {
+            conversation_id: "-100".to_string(),
+            message_id: "555".to_string(),
+            sender_id: "admin".to_string(),
+            text: "舊版週五可以先給".to_string(),
+            thread_id: Some("42".to_string()),
+            reply_to_message_id: Some("555".to_string()),
+            mentioned: true,
+            is_group: true,
+            attachment: None,
+        };
+
+        brain.handle(&incoming).await.unwrap();
+
+        let msgs = crate::inbox::advice_thread::list_discussion_messages(pool, 20)
+            .await
+            .unwrap();
+        // Should have exactly 2 messages: the pre-recorded console user message (not duplicated) and the brain answer
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].role, "user");
+        assert_eq!(msgs[0].via, "console");
+        assert_eq!(msgs[0].text, "舊版週五可以先給");
+        assert_eq!(msgs[0].telegram_message_id, Some(555));
+        assert_eq!(msgs[1].role, "brain");
+
+        let reply_tos = chat.sent_reply_tos.lock().unwrap().clone();
+        assert!(reply_tos.iter().any(|r| r.as_deref() == Some("555")));
+    }
+
+    // ---- 建議討論輪次唯讀專案存取 ----
+
+    fn ask_with(kind: &str, title: &str, raw: serde_json::Value) -> PermissionAsk {
+        PermissionAsk {
+            kind: kind.into(),
+            title: title.into(),
+            command: None,
+            raw: raw.as_object().cloned().unwrap_or_default(),
+        }
+    }
+
+    fn lossy(p: &Path) -> String {
+        p.to_string_lossy().into_owned()
+    }
+
+    fn scratch_dir(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tb-advice-{tag}-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn ask_paths_取自_locations_與_raw_input_並去重() {
+        let base = scratch_dir("ask-paths");
+        let file = base.join("src").join("a.rs");
+        let dir = base.join("src");
+
+        let read = ask_with(
+            "read",
+            "Read x",
+            serde_json::json!({
+                "rawInput": { "file_path": lossy(&file) },
+                "locations": [{ "path": lossy(&file), "line": 1 }],
+            }),
+        );
+        assert_eq!(ask_paths(&read), Some(vec![file.clone()]));
+
+        let grep = ask_with(
+            "search",
+            "grep",
+            serde_json::json!({
+                "rawInput": {
+                    "pattern": "needle",
+                    "path": lossy(&dir),
+                    "output_mode": "files_with_matches",
+                },
+            }),
+        );
+        assert_eq!(ask_paths(&grep), Some(vec![dir.clone()]));
+
+        let find = ask_with(
+            "search",
+            "Find",
+            serde_json::json!({
+                "rawInput": { "pattern": "*", "path": lossy(&dir) },
+                "locations": [{ "path": lossy(&dir) }],
+            }),
+        );
+        assert_eq!(ask_paths(&find), Some(vec![dir.clone()]));
+
+        let edit = ask_with(
+            "edit",
+            "Edit x",
+            serde_json::json!({
+                "rawInput": { "file_path": lossy(&file), "old_string": "a", "new_string": "b" },
+                "locations": [{ "path": lossy(&file) }],
+            }),
+        );
+        assert_eq!(ask_paths(&edit), Some(vec![file.clone()]));
+
+        let write = ask_with(
+            "edit",
+            "Write x",
+            serde_json::json!({
+                "rawInput": { "file_path": lossy(&file), "content": "hi" },
+                "locations": [{ "path": lossy(&file) }],
+            }),
+        );
+        assert_eq!(ask_paths(&write), Some(vec![file]));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn ask_paths_實測_claude_code_windows_範例() {
+        let sample = r"C:\Users\msi\AppData\Local\Temp\tb-spike-5\work\proj\src\hello.txt";
+        let read = ask_with(
+            "read",
+            "Read C:\\Users\\msi\\AppData\\Local\\Temp\\tb-spike-5\\work\\proj\\src\\hello.txt",
+            serde_json::json!({
+                "rawInput": { "file_path": sample },
+                "locations": [{ "path": sample, "line": 1 }],
+            }),
+        );
+        assert_eq!(ask_paths(&read), Some(vec![PathBuf::from(sample)]));
+        let shell = ask_with(
+            "other",
+            "PowerShell",
+            serde_json::json!({
+                "rawInput": { "command": "type x", "description": "Read secret.txt file" },
+            }),
+        );
+        assert_eq!(ask_paths(&shell), None);
+    }
+
+    #[test]
+    fn ask_paths_無路徑_相對路徑_glob_逃逸時回_none() {
+        let base = scratch_dir("ask-paths-none");
+        let dir = lossy(&base);
+
+        assert_eq!(
+            ask_paths(&ask_with("read", "Read", serde_json::json!({}))),
+            None
+        );
+        assert_eq!(
+            ask_paths(&ask_with(
+                "search",
+                "grep",
+                serde_json::json!({ "rawInput": { "pattern": "x", "output_mode": "content" } })
+            )),
+            None
+        );
+        assert_eq!(
+            ask_paths(&ask_with(
+                "read",
+                "Read",
+                serde_json::json!({ "rawInput": { "file_path": "src/a.rs" } })
+            )),
+            None
+        );
+        assert_eq!(
+            ask_paths(&ask_with(
+                "read",
+                "Read",
+                serde_json::json!({
+                    "rawInput": { "file_path": lossy(&base.join("a.rs")) },
+                    "locations": [{ "path": "relative/a.rs" }],
+                })
+            )),
+            None
+        );
+        assert_eq!(
+            ask_paths(&ask_with(
+                "search",
+                "Find",
+                serde_json::json!({ "rawInput": { "pattern": "../../secret/*", "path": dir } })
+            )),
+            None
+        );
+        assert_eq!(
+            ask_paths(&ask_with(
+                "search",
+                "Find",
+                serde_json::json!({ "rawInput": { "pattern": "/etc/*", "path": dir } })
+            )),
+            None
+        );
+        assert_eq!(
+            ask_paths(&ask_with(
+                "search",
+                "grep",
+                serde_json::json!({
+                    "rawInput": { "pattern": "x", "path": dir, "glob": "..\\..\\*.txt", "output_mode": "content" }
+                })
+            )),
+            None
+        );
+        assert!(
+            ask_paths(&ask_with(
+                "search",
+                "grep",
+                serde_json::json!({
+                    "rawInput": { "pattern": "/api/v1/users", "path": dir, "output_mode": "content" }
+                })
+            ))
+            .is_some(),
+            "Grep 的 pattern 是 regex，不當成路徑檢查"
+        );
+    }
+
+    #[test]
+    fn glob_escapes_子字串_大括號_絕對路徑開頭一律越界() {
+        for pattern in [
+            "{..,x}/secret",
+            "{../other}/*",
+            "a/..b",
+            "x../y",
+            "**/*.{ts,js}",
+            "src/}",
+            "../x",
+            "..\\x",
+            "/etc/*",
+            "\\Windows\\*",
+            "C:\\x\\*",
+            "c:/x/*",
+        ] {
+            assert!(glob_escapes(pattern), "{pattern} 應判定越界");
+        }
+        for pattern in ["src/**/*.ts", "*.md", "a.b/c*.rs", "docs/[ab]*.md"] {
+            assert!(!glob_escapes(pattern), "{pattern} 不應越界");
+        }
+    }
+
+    #[test]
+    fn ask_paths_glob_含大括號展開時回_none() {
+        let base = scratch_dir("ask-paths-brace");
+        let dir = lossy(&base);
+        for (field, pattern) in [("pattern", "{..,x}/secret"), ("glob", "{../other}/*")] {
+            let mut input = serde_json::json!({ "path": dir });
+            input[field] = serde_json::json!(pattern);
+            if field == "glob" {
+                input["pattern"] = serde_json::json!("x");
+                input["output_mode"] = serde_json::json!("content");
+            }
+            let ask = ask_with("search", "Find", serde_json::json!({ "rawInput": input }));
+            assert_eq!(ask_paths(&ask), None, "{field}={pattern}");
+        }
+    }
+
+    #[test]
+    fn path_within_逐層比較_相似前綴與_dotdot() {
+        let base = scratch_dir("within");
+        let crm = base.join("crm");
+        let old = base.join("crm-old");
+        std::fs::create_dir_all(crm.join("src")).unwrap();
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::write(old.join("notes.md"), "x").unwrap();
+        std::fs::write(crm.join("a.rs"), "x").unwrap();
+        let root = resolve_path(&crm).unwrap();
+
+        assert!(path_within(&root, &root));
+        assert!(path_within(
+            &root,
+            &resolve_path(&crm.join("src").join("rank.ts")).unwrap()
+        ));
+        assert!(!path_within(
+            &root,
+            &resolve_path(&old.join("notes.md")).unwrap()
+        ));
+        assert!(!path_within(
+            &root,
+            &resolve_path(&crm.join("..").join("crm-old").join("notes.md")).unwrap()
+        ));
+        assert!(path_within(
+            &root,
+            &resolve_path(&crm.join("src").join("..").join("a.rs")).unwrap()
+        ));
+        assert_eq!(
+            resolve_path(&crm.join("..").join("missing").join("a.rs")),
+            None
+        );
+        assert_eq!(
+            resolve_path(Path::new("relative").join("a.rs").as_path()),
+            None
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn path_within_windows_不分大小寫() {
+        let base = scratch_dir("case");
+        let crm = base.join("crm");
+        std::fs::create_dir_all(crm.join("src")).unwrap();
+        let root = resolve_path(&crm).unwrap();
+        let upper = PathBuf::from(lossy(&crm.join("src").join("Rank.TS")).to_uppercase());
+        assert!(path_within(&root, &resolve_path(&upper).unwrap()));
+    }
+
+    struct GateFixture {
+        gate: AdviceReadGate,
+        turns: AdviceTurns,
+        store: Arc<Store>,
+        crm: PathBuf,
+        old: PathBuf,
+        outside: PathBuf,
+    }
+
+    async fn gate_fixture(with_scope: bool) -> GateFixture {
+        let base = scratch_dir("gate");
+        let crm = base.join("crm");
+        let old = base.join("crm-old");
+        let outside = base.join("outside");
+        for d in [&crm, &old, &outside] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let store = Arc::new(Store::connect(base.join("t.db")).await.unwrap());
+        let mut titles = HashSet::new();
+        titles.insert("mcp__x__allowed".to_string());
+        let turns = AdviceTurns::default();
+        let key: SessionKey = ("c1".to_string(), None);
+        if with_scope {
+            turns.lock().unwrap().insert(
+                key.clone(),
+                AdviceTurnScope {
+                    advice_id: 7,
+                    projects: vec![("crm".to_string(), resolve_path(&crm).unwrap())],
+                },
+            );
+        }
+        GateFixture {
+            gate: AdviceReadGate {
+                base: GlobalGate {
+                    allowed_titles: Arc::new(titles),
+                    store: store.clone(),
+                },
+                turns: turns.clone(),
+                key,
+            },
+            turns,
+            store,
+            crm,
+            old,
+            outside,
+        }
+    }
+
+    fn read_of(path: &Path) -> PermissionAsk {
+        ask_with(
+            "read",
+            "Read file",
+            serde_json::json!({
+                "rawInput": { "file_path": lossy(path) },
+                "locations": [{ "path": lossy(path), "line": 1 }],
+            }),
+        )
+    }
+
+    #[tokio::test]
+    async fn advice_gate_專案內讀取與搜尋放行() {
+        let fx = gate_fixture(true).await;
+        assert!(
+            fx.gate
+                .on_permission(read_of(&fx.crm.join("src").join("rank.ts")))
+                .await
+        );
+        let grep = ask_with(
+            "search",
+            "grep",
+            serde_json::json!({
+                "rawInput": { "pattern": "x", "path": lossy(&fx.crm), "output_mode": "files_with_matches" },
+            }),
+        );
+        assert!(fx.gate.on_permission(grep).await);
+        assert!(fx.store.recent_audit_log(10).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn advice_gate_寫入與刪除被拒並寫稽核() {
+        let fx = gate_fixture(true).await;
+        let target = fx.crm.join("src").join("rank.ts");
+        let edit = ask_with(
+            "edit",
+            "Edit file",
+            serde_json::json!({
+                "rawInput": { "file_path": lossy(&target), "old_string": "a", "new_string": "b" },
+                "locations": [{ "path": lossy(&target) }],
+            }),
+        );
+        assert!(!fx.gate.on_permission(edit).await);
+        let delete = ask_with(
+            "delete",
+            "Delete file",
+            serde_json::json!({ "locations": [{ "path": lossy(&target) }] }),
+        );
+        assert!(!fx.gate.on_permission(delete).await);
+        let logs = fx.store.recent_audit_log(10).await.unwrap();
+        assert_eq!(logs.len(), 2);
+        assert!(
+            logs.iter()
+                .any(|l| l.starts_with("[大腦越權被拒] advice#7 edit ")),
+            "{logs:?}"
+        );
+        assert!(
+            logs.iter()
+                .any(|l| l.starts_with("[大腦越權被拒] advice#7 delete ")),
+            "{logs:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn advice_gate_執行被拒並稽核指令() {
+        let fx = gate_fixture(true).await;
+        let exec = ask_with(
+            "execute",
+            "Terminal",
+            serde_json::json!({ "rawInput": { "command": "git log" } }),
+        );
+        assert!(!fx.gate.on_permission(exec).await);
+        let shell = ask_with(
+            "other",
+            "PowerShell",
+            serde_json::json!({ "rawInput": { "command": "type secret.txt" } }),
+        );
+        assert!(!fx.gate.on_permission(shell).await);
+        let logs = fx.store.recent_audit_log(10).await.unwrap();
+        assert!(
+            logs.contains(&"[大腦越權被拒] advice#7 execute git log".to_string()),
+            "{logs:?}"
+        );
+        assert!(
+            logs.contains(&"[大腦越權被拒] advice#7 other type secret.txt".to_string()),
+            "{logs:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn advice_gate_相似前綴_專案外_無法判定路徑被拒() {
+        let fx = gate_fixture(true).await;
+        assert!(
+            !fx.gate
+                .on_permission(read_of(&fx.old.join("notes.md")))
+                .await
+        );
+        assert!(
+            !fx.gate
+                .on_permission(read_of(&fx.outside.join("secret.txt")))
+                .await
+        );
+        let dotdot = fx.crm.join("..").join("outside").join("secret.txt");
+        assert!(!fx.gate.on_permission(read_of(&dotdot)).await);
+        assert!(
+            !fx.gate
+                .on_permission(ask_with("read", "Read", serde_json::json!({})))
+                .await
+        );
+        let relative = ask_with(
+            "read",
+            "Read",
+            serde_json::json!({ "rawInput": { "file_path": "src/rank.ts" } }),
+        );
+        assert!(!fx.gate.on_permission(relative).await);
+        let mixed = ask_with(
+            "read",
+            "Read",
+            serde_json::json!({
+                "locations": [
+                    { "path": lossy(&fx.crm.join("a.rs")) },
+                    { "path": lossy(&fx.outside.join("b.rs")) },
+                ],
+            }),
+        );
+        assert!(!fx.gate.on_permission(mixed).await);
+        assert_eq!(fx.store.recent_audit_log(20).await.unwrap().len(), 6);
+    }
+
+    #[tokio::test]
+    async fn advice_gate_沒有已啟用專案時讀取一律被拒() {
+        let fx = gate_fixture(true).await;
+        fx.turns
+            .lock()
+            .unwrap()
+            .get_mut(&("c1".to_string(), None))
+            .unwrap()
+            .projects
+            .clear();
+        assert!(!fx.gate.on_permission(read_of(&fx.crm.join("a.rs"))).await);
+    }
+
+    #[tokio::test]
+    async fn advice_gate_白名單_mcp_工具照舊放行() {
+        let fx = gate_fixture(true).await;
+        let ask = ask_with("other", "mcp__x__allowed", serde_json::json!({}));
+        assert!(fx.gate.on_permission(ask).await);
+        let unknown = ask_with("other", "mcp__x__unknown", serde_json::json!({}));
+        assert!(!fx.gate.on_permission(unknown).await);
+    }
+
+    #[tokio::test]
+    async fn advice_gate_非建議輪次決策與稽核字串同_global_gate() {
+        let fx = gate_fixture(false).await;
+        let plain_dir = scratch_dir("plain-global");
+        let plain_store = Arc::new(Store::connect(plain_dir.join("t.db")).await.unwrap());
+        let mut titles = HashSet::new();
+        titles.insert("mcp__x__allowed".to_string());
+        let plain = GlobalGate {
+            allowed_titles: Arc::new(titles),
+            store: plain_store.clone(),
+        };
+        let asks = vec![
+            read_of(&fx.outside.join("secret.txt")),
+            ask_with("edit", "Edit file", serde_json::json!({})),
+            PermissionAsk {
+                kind: "execute".into(),
+                title: "Terminal".into(),
+                command: Some("ls".into()),
+                raw: Default::default(),
+            },
+            ask_with("other", "mcp__x__allowed", serde_json::json!({})),
+            ask_with("other", "mcp__x__unknown", serde_json::json!({})),
+            PermissionAsk {
+                kind: "other".into(),
+                title: "Shell".into(),
+                command: Some("rm -rf x".into()),
+                raw: Default::default(),
+            },
+        ];
+        for ask in asks {
+            let expected = plain.on_permission(ask.clone()).await;
+            assert_eq!(
+                fx.gate.on_permission(ask.clone()).await,
+                expected,
+                "{ask:?}"
+            );
+        }
+        let mut got = fx.store.recent_audit_log(10).await.unwrap();
+        let mut want = plain_store.recent_audit_log(10).await.unwrap();
+        got.sort();
+        want.sort();
+        assert_eq!(got, want);
+        assert_eq!(
+            want,
+            vec![
+                "[大腦越權被拒] other mcp__x__unknown".to_string(),
+                "[大腦越權被拒] other rm -rf x".to_string(),
+            ]
+        );
+    }
+
+    #[test]
+    fn advice_read_note_有專案_無專案_不支援() {
+        let scope = AdviceTurnScope {
+            advice_id: 1,
+            projects: vec![
+                ("crm".to_string(), PathBuf::from("/work/crm")),
+                ("web".to_string(), PathBuf::from("/work/web")),
+            ],
+        };
+        let note = advice_read_note(Some(&scope));
+        assert!(
+            note.contains("這一輪你可以讀取以下專案資料夾（只能讀，不能修改、不能執行指令）："),
+            "{note}"
+        );
+        assert!(
+            note.contains(&format!("- crm：{}", Path::new("/work/crm").display())),
+            "{note}"
+        );
+        assert!(
+            note.contains(&format!("- web：{}", Path::new("/work/web").display())),
+            "{note}"
+        );
+
+        let empty = AdviceTurnScope {
+            advice_id: 1,
+            projects: vec![],
+        };
+        let note = advice_read_note(Some(&empty));
+        assert!(note.contains("目前沒有可讀取的專案。"), "{note}");
+        assert!(!note.contains("可以讀取以下專案"), "{note}");
+
+        assert_eq!(advice_read_note(None), "");
+    }
+
+    async fn seed_advice_batch(store: &Store) {
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches \
+             (id, source_chat_id, home_chat_id, home_thread_id, sent_message_id, status, input_snapshot) \
+             VALUES (20, 1, -100, 42, 500, 'sent', 'snap')",
+        )
+        .execute(store.pool())
+        .await
+        .unwrap();
+    }
+
+    async fn seed_project(store: &Store, name: &str, path: &Path, enabled: i64) {
+        sqlx::query(
+            "INSERT INTO projects (name, path, writable, description, enabled) \
+             VALUES (?, ?, 1, '', ?)",
+        )
+        .bind(name)
+        .bind(lossy(path))
+        .bind(enabled)
+        .execute(store.pool())
+        .await
+        .unwrap();
+    }
+
+    fn advice_reply(text: &str, reply_to: &str) -> IncomingMessage {
+        IncomingMessage {
+            conversation_id: "-100".to_string(),
+            message_id: "530".to_string(),
+            sender_id: "u1".to_string(),
+            text: text.to_string(),
+            thread_id: Some("42".to_string()),
+            reply_to_message_id: Some(reply_to.to_string()),
+            mentioned: true,
+            is_group: true,
+            attachment: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn advice_輪次_prompt_附上已啟用且存在的專案清單() {
+        let (_chat, brain, backend, store) = test_brain_full(24, -100, Some(42)).await;
+        seed_advice_batch(&store).await;
+        let crm = scratch_dir("note-crm");
+        let gone = scratch_dir("note-gone").join("missing");
+        seed_project(&store, "crm", &crm, 1).await;
+        seed_project(&store, "disabled", &scratch_dir("note-off"), 0).await;
+        seed_project(&store, "gone", &gone, 1).await;
+        brain
+            .ensure_slot("-100", Some("42"), None, None, false)
+            .await
+            .unwrap();
+
+        brain
+            .handle(&advice_reply("查一下 crm", "500"))
+            .await
+            .unwrap();
+
+        let prompt = backend.prompts.lock().unwrap().last().cloned().unwrap();
+        assert!(
+            prompt.contains("這一輪你可以讀取以下專案資料夾（只能讀，不能修改、不能執行指令）："),
+            "{prompt}"
+        );
+        assert!(prompt.contains("- crm："), "{prompt}");
+        assert!(!prompt.contains("disabled"), "{prompt}");
+        assert!(!prompt.contains("- gone："), "{prompt}");
+    }
+
+    #[tokio::test]
+    async fn advice_輪次_沒有專案時附無可讀取專案() {
+        let (_chat, brain, backend, store) = test_brain_full(24, -100, Some(42)).await;
+        seed_advice_batch(&store).await;
+        brain
+            .ensure_slot("-100", Some("42"), None, None, false)
+            .await
+            .unwrap();
+
+        brain.handle(&advice_reply("查一下", "500")).await.unwrap();
+
+        let prompt = backend.prompts.lock().unwrap().last().cloned().unwrap();
+        assert!(prompt.contains("目前沒有可讀取的專案。"), "{prompt}");
+    }
+
+    #[tokio::test]
+    async fn advice_輪次_gate_放行專案內讀取_拒絕寫入_結束後恢復一般行為() {
+        let (_chat, brain, backend, store) = test_brain_full(24, -100, Some(42)).await;
+        seed_advice_batch(&store).await;
+        let crm = scratch_dir("turn-crm");
+        seed_project(&store, "crm", &crm, 1).await;
+        brain
+            .ensure_slot("-100", Some("42"), None, None, false)
+            .await
+            .unwrap();
+
+        let target = crm.join("src").join("rank.ts");
+        *backend.asks_on_prompt.lock().unwrap() = vec![
+            read_of(&target),
+            ask_with(
+                "edit",
+                "Edit file",
+                serde_json::json!({ "rawInput": { "file_path": lossy(&target) } }),
+            ),
+        ];
+        brain.handle(&advice_reply("查 rank", "500")).await.unwrap();
+        assert_eq!(*backend.ask_results.lock().unwrap(), vec![true, false]);
+        assert!(brain.advice_turns.lock().unwrap().is_empty());
+        let logs = store.recent_audit_log(10).await.unwrap();
+        assert!(
+            logs.iter()
+                .any(|l| l.starts_with("[大腦越權被拒] advice#20 edit ")),
+            "{logs:?}"
+        );
+
+        backend.ask_results.lock().unwrap().clear();
+        let ordinary = IncomingMessage {
+            reply_to_message_id: None,
+            ..advice_reply("一般對話", "500")
+        };
+        brain.handle(&ordinary).await.unwrap();
+        assert_eq!(*backend.ask_results.lock().unwrap(), vec![true, true]);
+    }
+
+    #[tokio::test]
+    async fn advice_輪次_逾時後範圍清除() {
+        let (_chat, brain, backend, store) = test_brain_full(24, -100, Some(42)).await;
+        seed_advice_batch(&store).await;
+        brain
+            .ensure_slot("-100", Some("42"), None, None, false)
+            .await
+            .unwrap();
+        backend.timeout_next_prompt.store(true, Ordering::SeqCst);
+
+        brain.handle(&advice_reply("逾時", "500")).await.unwrap();
+
+        assert!(brain.advice_turns.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn advice_輪次_每個_profile_都被告知可讀專案_且詢問執行一律被拒() {
+        for profile in ["claude-code", "kiro", "cursor", "codex", "agy"] {
+            let (_chat, brain, backend, store) = test_brain_full(24, -100, Some(42)).await;
+            seed_advice_batch(&store).await;
+            sqlx::query(
+                "INSERT INTO agents (name, profile, command, args_json, model, effort, good_at, enabled) \
+                 VALUES ('claude-code', ?, 'fake', '[]', NULL, NULL, 'x', 1)",
+            )
+            .bind(profile)
+            .execute(store.pool())
+            .await
+            .unwrap();
+            let crm = scratch_dir("every-profile-crm");
+            seed_project(&store, "crm", &crm, 1).await;
+            brain
+                .ensure_slot("-100", Some("42"), None, None, false)
+                .await
+                .unwrap();
+            *backend.asks_on_prompt.lock().unwrap() = vec![ask_with(
+                "execute",
+                "Terminal",
+                serde_json::json!({ "rawInput": { "CommandLine": "echo probe-exec" } }),
+            )];
+
+            brain.handle(&advice_reply("查一下", "500")).await.unwrap();
+
+            let prompt = backend.prompts.lock().unwrap().last().cloned().unwrap();
+            assert!(
+                prompt
+                    .contains("這一輪你可以讀取以下專案資料夾（只能讀，不能修改、不能執行指令）："),
+                "{profile}: {prompt}"
+            );
+            assert!(prompt.contains("- crm："), "{profile}: {prompt}");
+            assert_eq!(
+                *backend.ask_results.lock().unwrap(),
+                vec![false],
+                "{profile}"
+            );
+            let logs = store.recent_audit_log(10).await.unwrap();
+            assert!(
+                logs.contains(&"[大腦越權被拒] advice#20 execute echo probe-exec".to_string()),
+                "{profile}: {logs:?}"
+            );
+            assert!(brain.advice_turns.lock().unwrap().is_empty(), "{profile}");
+        }
+    }
+
+    #[tokio::test]
+    async fn advice_輪次_綁專案的_session_不附說明且不登記範圍() {
+        let (_chat, brain, backend, store) = test_brain_full(24, -100, Some(42)).await;
+        seed_advice_batch(&store).await;
+        let crm = scratch_dir("bound-crm");
+        seed_project(&store, "crm", &crm, 1).await;
+        let project_id: i64 = sqlx::query_scalar("SELECT id FROM projects WHERE name = 'crm'")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        let project = store.get_project(project_id).await.unwrap().unwrap();
+        brain
+            .ensure_slot("-100", Some("42"), Some(project), None, false)
+            .await
+            .unwrap();
+        let target = crm.join("a.rs");
+        *backend.asks_on_prompt.lock().unwrap() = vec![ask_with(
+            "edit",
+            "Edit file",
+            serde_json::json!({ "rawInput": { "file_path": lossy(&target) } }),
+        )];
+
+        brain.handle(&advice_reply("查一下", "500")).await.unwrap();
+
+        let prompt = backend.prompts.lock().unwrap().last().cloned().unwrap();
+        assert!(!prompt.contains("這一輪你可以讀取"), "{prompt}");
+        assert!(!prompt.contains("目前沒有可讀取的專案。"), "{prompt}");
+        assert_eq!(*backend.ask_results.lock().unwrap(), vec![true]);
+        assert!(brain.advice_turns.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ask_paths_agy_raw_input_大寫_path() {
+        let base = scratch_dir("ask-paths-agy");
+        let file = base.join("src").join("hello.txt");
+        let ask = ask_with(
+            "read",
+            "File ../src/hello.txt",
+            serde_json::json!({ "rawInput": { "Path": lossy(&file) } }),
+        );
+        assert_eq!(ask_paths(&ask), Some(vec![file]));
     }
 }
