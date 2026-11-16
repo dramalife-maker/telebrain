@@ -2091,12 +2091,13 @@ pub(crate) fn ask_paths(ask: &PermissionAsk) -> Option<Vec<PathBuf>> {
     Some(paths)
 }
 
-/// 檔名樣式是否含 `..` 層級或絕對路徑。
+/// 檔名樣式含子字串 `..`、大括號 `{` `}`，或以 `/`、`\`、磁碟代號開頭時視為越界。
 fn glob_escapes(pattern: &str) -> bool {
     let bytes = pattern.as_bytes();
     pattern.starts_with(['/', '\\'])
         || (bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':')
-        || pattern.split(['/', '\\']).any(|segment| segment == "..")
+        || pattern.contains("..")
+        || pattern.contains(['{', '}'])
 }
 
 /// 路徑正規化：必須為絕對路徑；以最深的既有祖先取真實路徑（解開 symlink）再接上其餘層級。
@@ -5588,6 +5589,45 @@ mod tests {
             .is_some(),
             "Grep 的 pattern 是 regex，不當成路徑檢查"
         );
+    }
+
+    #[test]
+    fn glob_escapes_子字串_大括號_絕對路徑開頭一律越界() {
+        for pattern in [
+            "{..,x}/secret",
+            "{../other}/*",
+            "a/..b",
+            "x../y",
+            "**/*.{ts,js}",
+            "src/}",
+            "../x",
+            "..\\x",
+            "/etc/*",
+            "\\Windows\\*",
+            "C:\\x\\*",
+            "c:/x/*",
+        ] {
+            assert!(glob_escapes(pattern), "{pattern} 應判定越界");
+        }
+        for pattern in ["src/**/*.ts", "*.md", "a.b/c*.rs", "docs/[ab]*.md"] {
+            assert!(!glob_escapes(pattern), "{pattern} 不應越界");
+        }
+    }
+
+    #[test]
+    fn ask_paths_glob_含大括號展開時回_none() {
+        let base = scratch_dir("ask-paths-brace");
+        let dir = lossy(&base);
+        for (field, pattern) in [("pattern", "{..,x}/secret"), ("glob", "{../other}/*")] {
+            let mut input = serde_json::json!({ "path": dir });
+            input[field] = serde_json::json!(pattern);
+            if field == "glob" {
+                input["pattern"] = serde_json::json!("x");
+                input["output_mode"] = serde_json::json!("content");
+            }
+            let ask = ask_with("search", "Find", serde_json::json!({ "rawInput": input }));
+            assert_eq!(ask_paths(&ask), None, "{field}={pattern}");
+        }
     }
 
     #[test]
