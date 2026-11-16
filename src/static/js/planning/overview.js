@@ -17,11 +17,7 @@ function renderOverviewWeekStrip() {
     const selWeekday = WEEKDAYS_ZH[selectedDate.getDay()];
     const selMonth = selectedDate.getMonth() + 1;
     const selDay = selectedDate.getDate();
-    if (isToday) {
-      heading.textContent = `週${selWeekday}，${selMonth} 月 ${selDay} 日`;
-    } else {
-      heading.textContent = `${selMonth} 月 ${selDay} 日，週${selWeekday}`;
-    }
+    heading.textContent = `週${selWeekday}，${selMonth} 月 ${selDay} 日`;
   }
 
   container.innerHTML = '';
@@ -181,7 +177,7 @@ function renderOverviewTodos() {
   const selDate = planningSelectedDate || planningToday;
   const base = parseYmd(planningToday) || new Date();
   const selObj = parseYmd(selDate) || base;
-  const dayLabelText = viewingToday ? '今天' : ((selObj.getMonth() + 1) + '/' + selObj.getDate() + ' 週' + WEEKDAYS_ZH[selObj.getDay()]);
+  const dayLabelText = viewingToday ? '今天' : ('週' + WEEKDAYS_ZH[selObj.getDay()] + ' ' + (selObj.getMonth() + 1) + '/' + selObj.getDate());
 
   const undatedToggle = el('overview-undated-toggle');
   if (undatedToggle && !undatedToggle._wired) {

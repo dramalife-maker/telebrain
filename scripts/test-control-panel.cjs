@@ -2299,6 +2299,20 @@ async function check(name, body) {
       });
     }
 
+    await check('overview heading and day column title put the weekday first for today and other days', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-week-days button.week-day').first().waitFor({ state: 'visible' });
+      const dayLabel = () => page.locator('#overview-day-title').evaluate(el => el.firstChild.textContent);
+      assert.equal(await page.locator('#overview-heading').textContent(), '週五，11 月 6 日');
+      assert.equal(await dayLabel(), '今天');
+      await page.locator('#overview-week-days [aria-label="2026-11-07"]').click();
+      assert.equal(await page.locator('#overview-heading').textContent(), '週六，11 月 7 日');
+      assert.equal(await dayLabel(), '週六 11/7');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('overview undated column shows undated with arrow and count, and undatedPeek when collapsed', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       await context.route('**/api/todos', route => {
