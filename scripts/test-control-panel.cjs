@@ -5339,6 +5339,62 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('inbox discussion thinking note compares against thread row ids, not the Telegram message_id from POST', async () => {
+      const threadMessages = [
+        { id: 5, advice_id: 20, role: 'user', text: '先前提問', via: 'console', created_at: '2026-11-06T01:00:00Z' },
+        { id: 6, advice_id: 20, role: 'brain', text: '先前回覆', via: 'telegram', created_at: '2026-11-06T01:01:00Z' },
+      ];
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{ id: 20, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }]
+        },
+        thread: {
+          ok: true,
+          get messages() { return threadMessages; },
+          proposal: null,
+          answers: {},
+          reply_draft: '草稿',
+          busy: false
+        },
+        write: async (route) => {
+          const url = new URL(route.request().url());
+          if (url.pathname.startsWith('/api/inbox/advice/') && url.pathname.endsWith('/messages')) {
+            return route.fulfill({ status: 202, contentType: 'application/json', body: '{"ok":true,"message_id":98765}' });
+          }
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      const thinkingVisible = () => page.evaluate(() => {
+        const node = document.getElementById('inbox-thread-thinking');
+        return !!node && !node.hidden;
+      });
+
+      await page.locator('#inbox-thread-input').fill('請再改短一點');
+      await page.locator('#inbox-thread-send').click();
+      await page.waitForFunction(() => document.getElementById('inbox-thread-input').value === '');
+      assert.equal(await thinkingVisible(), true, 'thinking note shows right after send');
+
+      threadMessages.push({ id: 7, advice_id: 20, role: 'user', text: '請再改短一點', via: 'console', created_at: '2026-11-06T03:00:00Z' });
+      await page.evaluate(() => refreshAdviceThread());
+      assert.equal(await thinkingVisible(), true, 'thinking note stays until a brain message newer than the pre-send max id appears');
+
+      threadMessages.push({ id: 8, advice_id: 20, role: 'brain', text: '已縮短草稿', via: 'telegram', created_at: '2026-11-06T03:00:30Z' });
+      await page.evaluate(() => refreshAdviceThread());
+      await page.waitForFunction(() => {
+        const node = document.getElementById('inbox-thread-thinking');
+        return !node || node.hidden;
+      }, null, { timeout: 3000 });
+
+      await context.close();
+    });
+
     await check('inbox advice detail displays proposal block with char-level diff and adopt updates draft', async () => {
       let adoptCalled = false;
       let threadProposal = {

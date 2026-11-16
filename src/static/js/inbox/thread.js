@@ -3,7 +3,8 @@ let activeThreadAdviceId = null;
 let currentThreadData = null;
 let isThreadFetching = false;
 let localThinkingAdviceId = null;
-let lastSentMessageId = null;
+// 送出前討論中最大的訊息資料庫 id；0 表示送出前沒有訊息。
+let sentBaselineMessageId = 0;
 
 function threadTimezone() {
   return (typeof inboxTimezone === 'function' ? inboxTimezone() : 'Asia/Taipei');
@@ -73,7 +74,7 @@ function stopAdviceThread() {
   currentThreadData = null;
   isThreadFetching = false;
   localThinkingAdviceId = null;
-  lastSentMessageId = null;
+  sentBaselineMessageId = 0;
 }
 
 async function renderAdviceThread(adviceId) {
@@ -175,6 +176,8 @@ async function renderAdviceThread(adviceId) {
     errorBox.hidden = true;
     errorBox.textContent = '';
 
+    const baselineId = maxThreadMessageId(currentThreadData && currentThreadData.messages);
+
     try {
       const res = await fetch(`/api/inbox/advice/${adviceId}/messages`, {
         method: 'POST',
@@ -185,7 +188,7 @@ async function renderAdviceThread(adviceId) {
       if (res.status === 202) {
         textarea.value = '';
         localThinkingAdviceId = adviceId;
-        lastSentMessageId = data.message_id || null;
+        sentBaselineMessageId = baselineId;
         updateThinkingDisplay(true);
         await refreshAdviceThread();
       } else {
@@ -217,6 +220,10 @@ async function renderAdviceThread(adviceId) {
   });
 
   await refreshAdviceThread();
+}
+
+function maxThreadMessageId(messages) {
+  return (messages || []).reduce((max, m) => (m.id > max ? m.id : max), 0);
 }
 
 function updateThinkingDisplay(isThinking) {
@@ -278,11 +285,11 @@ async function refreshAdviceThread() {
     let isThinking = !!data.busy;
     if (localThinkingAdviceId === currentId) {
       const hasBrainAfterSent = (data.messages || []).some(
-        m => m.role === 'brain' && (!lastSentMessageId || m.id > lastSentMessageId)
+        m => m.role === 'brain' && m.id > sentBaselineMessageId
       );
       if (hasBrainAfterSent) {
         localThinkingAdviceId = null;
-        lastSentMessageId = null;
+        sentBaselineMessageId = 0;
         isThinking = !!data.busy;
       } else {
         isThinking = true;
