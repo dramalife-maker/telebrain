@@ -1783,6 +1783,67 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('overview back-to-today keeps its space so the calendar link does not shift', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-week-days button.week-day').first().waitFor({ state: 'visible' });
+
+      const backToday = page.locator('#overview-back-today');
+      const calLink = page.locator('#overview-goto-calendar');
+      const shotDir = process.env.BACK_TODAY_SHOT_DIR;
+      if (shotDir) fs.mkdirSync(shotDir, { recursive: true });
+
+      const todayX = (await calLink.boundingBox()).x;
+      assert.equal(await backToday.evaluate(e => getComputedStyle(e).visibility), 'hidden', 'back to today visibility hidden when viewing today');
+      await calLink.focus();
+      await page.keyboard.press('Shift+Tab');
+      assert.notEqual(await page.evaluate(() => document.activeElement.id), 'overview-back-today', 'Tab must skip hidden back to today');
+      if (shotDir) await page.screenshot({ path: path.join(shotDir, '1440-today-selected.png') });
+
+      await page.locator('#overview-week-days button[data-date="2026-11-04"]').click();
+      assert.equal(await backToday.evaluate(e => getComputedStyle(e).visibility), 'visible', 'back to today visible when another day is selected');
+      assert.equal((await calLink.boundingBox()).x, todayX, 'calendar link x must not change between today and another day');
+      await calLink.focus();
+      await page.keyboard.press('Shift+Tab');
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'overview-back-today', 'Tab reaches visible back to today');
+      if (shotDir) await page.screenshot({ path: path.join(shotDir, '1440-other-day-selected.png') });
+
+      await page.keyboard.press('Enter');
+      assert.equal(await page.locator('#overview-week-days button[data-date="2026-11-06"]').getAttribute('aria-pressed'), 'true', 'back to today selects today');
+      assert.equal((await calLink.boundingBox()).x, todayX, 'calendar link x must not change after returning to today');
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview back-to-today is in initial HTML without hidden attribute and keeps the calendar link x before scripts run', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-week-days button.week-day').first().waitFor({ state: 'visible' });
+      const renderedX = (await page.locator('#overview-goto-calendar').boundingBox()).x;
+
+      const staticContext = await browser.newContext({ javaScriptEnabled: false, viewport: { width: 1440, height: 900 } });
+      await staticContext.route('http://telebrain.test/**', async route => {
+        const url = new URL(route.request().url());
+        if (url.pathname === '/') return route.fulfill({ contentType: 'text/html', body: source.replace('data-tool-panel="overview" hidden>', 'data-tool-panel="overview">') });
+        const filePath = path.join(staticDir, url.pathname.slice('/static/'.length));
+        if (!url.pathname.startsWith('/static/') || !filePath.startsWith(staticDir) || !fs.existsSync(filePath)) return route.fulfill({ status: 404, body: 'Not Found' });
+        return route.fulfill({ contentType: filePath.endsWith('.css') ? 'text/css' : 'application/octet-stream', body: fs.readFileSync(filePath) });
+      });
+      const staticPage = await staticContext.newPage();
+      await staticPage.goto('http://telebrain.test/?view=overview');
+      const back = staticPage.locator('#overview-back-today');
+      assert.equal(await back.evaluate(e => e.hasAttribute('hidden')), false, 'initial HTML must not carry hidden attribute');
+      assert.equal(await back.evaluate(e => getComputedStyle(e).visibility), 'hidden', 'initial back to today visibility hidden');
+      assert.equal((await staticPage.locator('#overview-goto-calendar').boundingBox()).x, renderedX, 'calendar link x before scripts must equal x after render');
+
+      assert.deepEqual(errors, []);
+      await staticContext.close();
+      await context.close();
+    });
+
     await check('overview columns group overdue, selected day, and undated with inline add and status controls', async () => {
       const { context, page, calls, errors } = await fixture(browser, { planning: true });
       await context.route('**/api/todos', async route => {

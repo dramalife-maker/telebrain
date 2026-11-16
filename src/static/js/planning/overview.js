@@ -1,5 +1,11 @@
 const WEEKDAYS_ZH = ['日', '一', '二', '三', '四', '五', '六'];
 
+// 「回到今天」佔位固定；選今天時 visibility:hidden（不可聚焦、不在無障礙樹）。
+function setOverviewBackTodayVisible(btn, visible) {
+  if (!btn) return;
+  btn.style.visibility = visible ? '' : 'hidden';
+}
+
 function renderOverviewWeekStrip() {
   const container = el('overview-week-days');
   const heading = el('overview-heading');
@@ -11,7 +17,7 @@ function renderOverviewWeekStrip() {
   const selectedDate = parseYmd(selectedYmd) || base;
   const isToday = !planningSelectedDate || planningSelectedDate === planningToday;
 
-  if (backBtn) backBtn.hidden = isToday;
+  setOverviewBackTodayVisible(backBtn, !isToday);
 
   if (heading) {
     const selWeekday = WEEKDAYS_ZH[selectedDate.getDay()];
@@ -172,7 +178,7 @@ function renderOverviewTodoRow(todo, opts = {}) {
 function renderOverviewTodos() {
   const back = el('overview-back-today');
   const viewingToday = !planningSelectedDate || planningSelectedDate === planningToday;
-  if (back) back.hidden = viewingToday;
+  setOverviewBackTodayVisible(back, !viewingToday);
 
   const selDate = planningSelectedDate || planningToday;
   const base = parseYmd(planningToday) || new Date();
