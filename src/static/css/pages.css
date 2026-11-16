@@ -230,8 +230,8 @@
     vertical-align: middle;
   }
   .top-bar nav.tools button.active .inbox-badge {
-    background: #312E81;
-    color: #A5B4FC;
+    background: rgba(255, 255, 255, 0.2);
+    color: #FFFFFF;
   }
   .inbox-badge[hidden] {
     display: none !important;

@@ -4378,6 +4378,27 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('inbox badge is white on translucent white while the inbox tab is selected and unchanged otherwise', async () => {
+      const inbox = { ok: true, enabled: true, pending_count: 3, candidates: [], advice: [] };
+      const colors = () => document.getElementById('inbox-badge') && (s => ({ color: s.color, background: s.backgroundColor }))(getComputedStyle(document.getElementById('inbox-badge')));
+      const idle = await fixture(browser, { inbox });
+      await idle.page.goto('http://telebrain.test/?view=overview');
+      await idle.page.waitForFunction(() => document.getElementById('inbox-badge')?.textContent === '3');
+      assert.equal(await idle.page.locator('nav.tools [data-tool="inbox"]').evaluate(el => el.classList.contains('active')), false);
+      assert.deepEqual(await idle.page.evaluate(colors), { color: 'rgb(55, 48, 163)', background: 'rgb(224, 231, 255)' });
+      assert.deepEqual(idle.errors, []);
+      await idle.context.close();
+
+      const active = await fixture(browser, { inbox });
+      await active.page.goto('http://telebrain.test/?view=inbox');
+      await active.page.waitForFunction(() => document.getElementById('inbox-badge')?.textContent === '3');
+      assert.equal(await active.page.locator('nav.tools [data-tool="inbox"]').evaluate(el => el.classList.contains('active')), true);
+      assert.deepEqual(await active.page.evaluate(colors), { color: 'rgb(255, 255, 255)', background: 'rgba(255, 255, 255, 0.2)' });
+      await active.page.screenshot({ path: path.join(output, 'inbox-badge-active.png') });
+      assert.deepEqual(active.errors, []);
+      await active.context.close();
+    });
+
     await check('inbox navigation item and badge reflect pending count and disabled state', async () => {
       // pending_count: 3
       const f1 = await fixture(browser, {
