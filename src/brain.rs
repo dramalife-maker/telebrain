@@ -22,7 +22,7 @@ use crate::agents::base::{
 };
 use crate::agents::resolve::{ResolveAgentError, backend_from_config};
 use crate::chat::{ChatAdapter, IncomingMessage, MessageFormat};
-use crate::config::{AgentConfig, AgentProfileName, BrainConfig};
+use crate::config::{AgentConfig, BrainConfig};
 use crate::db::settings::{LoadAgentError, load_enabled_agent};
 use crate::db::store::{Project, SessionRecord, Store};
 use crate::heartbeat::{HeartbeatOutcome, HeartbeatRunner, SkipReason};
@@ -426,19 +426,20 @@ impl Brain {
         (note, Some(advice_id))
     }
 
-    /// 建議討論輪次的唯讀範圍。僅 claude-code 且未綁專案的 session 支援；其他 profile 回 `None`。
+    /// 建議討論輪次的唯讀範圍，適用所有 profile；session 綁定專案（`ProjectGate`）時回 `None`。
     async fn advice_read_scope(
         &self,
         chat_id: &str,
         thread_id: Option<&str>,
         advice_id: i64,
     ) -> Option<AdviceTurnScope> {
-        if !self.advice_read_supported(chat_id, thread_id).await {
-            static LOGGED: std::sync::atomic::AtomicBool =
-                std::sync::atomic::AtomicBool::new(false);
-            if !LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                tracing::info!("大腦 profile 無法強制讀取權限，建議討論輪次不開放專案讀取");
-            }
+        let recorded = self
+            .store
+            .get_session(chat_id, thread_id)
+            .await
+            .ok()
+            .flatten();
+        if recorded.is_some_and(|r| r.project_id.is_some()) {
             return None;
         }
         let rows: Vec<(String, String)> =
@@ -457,26 +458,6 @@ impl Brain {
             advice_id,
             projects,
         })
-    }
-
-    async fn advice_read_supported(&self, chat_id: &str, thread_id: Option<&str>) -> bool {
-        let recorded = self
-            .store
-            .get_session(chat_id, thread_id)
-            .await
-            .ok()
-            .flatten();
-        if recorded.as_ref().is_some_and(|r| r.project_id.is_some()) {
-            return false;
-        }
-        let name = recorded
-            .map(|r| r.agent)
-            .unwrap_or_else(|| self.agent_name.clone());
-        let profile = match load_enabled_agent(self.store.pool(), &name).await {
-            Ok(cfg) => Some(cfg.profile),
-            Err(_) => self.catalog.get(&name).map(|c| c.profile),
-        };
-        profile == Some(AgentProfileName::ClaudeCode)
     }
 
     async fn begin_advice_turn(
@@ -2053,8 +2034,11 @@ impl PermissionGate for AdviceReadGate {
 // - Find／Glob：rawInput.path（另有 pattern），locations[0].path。
 // - Edit／Write：rawInput.file_path，locations[0].path。
 // - Shell：kind=other，rawInput.command；不帶路徑欄位。
-// kiro 與 cursor 在 Auto 下不發出讀取詢問（或詢問不帶 kind／路徑），不使用本函式。
-/// 取出 ask 要存取的路徑：`locations[].path` ∪ `rawInput.file_path` ∪ `rawInput.path`。
+// - agy（原生 `agy acp`、default 模式）：讀／搜尋／寫不發出詢問，tool_call 帶 rawInput.Path 與
+//   locations[0].path；只有執行會詢問（kind=execute、rawInput.CommandLine、無路徑）。
+// kiro、cursor、codex 與 agy 的讀取在 Auto 下不發出詢問（kiro 關掉 --trust-all-tools 後的詢問不帶
+// kind／路徑；codex 未能在本機測試），這些 profile 只有 prompt 提示、沒有技術強制。
+/// 取出 ask 要存取的路徑：`locations[].path` ∪ `rawInput.file_path` ∪ `rawInput.path` ∪ `rawInput.Path`。
 /// 沒有任何路徑、任一路徑為相對路徑、或 glob／檔名樣式欄位含 `..`／絕對路徑時回 `None`。
 pub(crate) fn ask_paths(ask: &PermissionAsk) -> Option<Vec<PathBuf>> {
     let mut paths: Vec<PathBuf> = Vec::new();
@@ -2070,7 +2054,7 @@ pub(crate) fn ask_paths(ask: &PermissionAsk) -> Option<Vec<PathBuf>> {
         }
     }
     if let Some(raw_input) = ask.raw.get("rawInput") {
-        for key in ["file_path", "path"] {
+        for key in ["file_path", "path", "Path"] {
             if let Some(value) = raw_input.get(key).filter(|v| !v.is_null()) {
                 push(value.as_str()?);
             }
@@ -2173,11 +2157,10 @@ fn ask_detail(ask: &PermissionAsk) -> String {
     if let Some(cmd) = &ask.command {
         return cmd.clone();
     }
-    if let Some(cmd) = ask
-        .raw
-        .get("rawInput")
-        .and_then(|v| v.get("command"))
-        .and_then(|v| v.as_str())
+    let raw_input = ask.raw.get("rawInput");
+    if let Some(cmd) = ["command", "CommandLine"]
+        .iter()
+        .find_map(|key| raw_input?.get(key)?.as_str())
     {
         return cmd.to_string();
     }
@@ -2191,7 +2174,7 @@ fn ask_detail(ask: &PermissionAsk) -> String {
     ask.title.clone()
 }
 
-/// 建議討論輪次 prompt 的唯讀專案附註；`scope` 為 `None`（profile 不支援）時不附。
+/// 建議討論輪次 prompt 的唯讀專案附註；`scope` 為 `None`（session 綁專案）時不附。
 fn advice_read_note(scope: Option<&AdviceTurnScope>) -> String {
     let Some(scope) = scope else {
         return String::new();
@@ -6100,21 +6083,66 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn advice_輪次_不支援的_profile_不附說明且_gate_同一般對話() {
+    async fn advice_輪次_每個_profile_都被告知可讀專案_且詢問執行一律被拒() {
+        for profile in ["claude-code", "kiro", "cursor", "codex", "agy"] {
+            let (_chat, brain, backend, store) = test_brain_full(24, -100, Some(42)).await;
+            seed_advice_batch(&store).await;
+            sqlx::query(
+                "INSERT INTO agents (name, profile, command, args_json, model, effort, good_at, enabled) \
+                 VALUES ('claude-code', ?, 'fake', '[]', NULL, NULL, 'x', 1)",
+            )
+            .bind(profile)
+            .execute(store.pool())
+            .await
+            .unwrap();
+            let crm = scratch_dir("every-profile-crm");
+            seed_project(&store, "crm", &crm, 1).await;
+            brain
+                .ensure_slot("-100", Some("42"), None, None, false)
+                .await
+                .unwrap();
+            *backend.asks_on_prompt.lock().unwrap() = vec![ask_with(
+                "execute",
+                "Terminal",
+                serde_json::json!({ "rawInput": { "CommandLine": "echo probe-exec" } }),
+            )];
+
+            brain.handle(&advice_reply("查一下", "500")).await.unwrap();
+
+            let prompt = backend.prompts.lock().unwrap().last().cloned().unwrap();
+            assert!(
+                prompt
+                    .contains("這一輪你可以讀取以下專案資料夾（只能讀，不能修改、不能執行指令）："),
+                "{profile}: {prompt}"
+            );
+            assert!(prompt.contains("- crm："), "{profile}: {prompt}");
+            assert_eq!(
+                *backend.ask_results.lock().unwrap(),
+                vec![false],
+                "{profile}"
+            );
+            let logs = store.recent_audit_log(10).await.unwrap();
+            assert!(
+                logs.contains(&"[大腦越權被拒] advice#20 execute echo probe-exec".to_string()),
+                "{profile}: {logs:?}"
+            );
+            assert!(brain.advice_turns.lock().unwrap().is_empty(), "{profile}");
+        }
+    }
+
+    #[tokio::test]
+    async fn advice_輪次_綁專案的_session_不附說明且不登記範圍() {
         let (_chat, brain, backend, store) = test_brain_full(24, -100, Some(42)).await;
         seed_advice_batch(&store).await;
-        sqlx::query(
-            "INSERT INTO agents (name, profile, command, args_json, model, effort, good_at, enabled) \
-             VALUES ('claude-code', 'cursor', 'agent', ?, NULL, NULL, 'x', 1)",
-        )
-        .bind(r#"["acp"]"#)
-        .execute(store.pool())
-        .await
-        .unwrap();
-        let crm = scratch_dir("unsupported-crm");
+        let crm = scratch_dir("bound-crm");
         seed_project(&store, "crm", &crm, 1).await;
+        let project_id: i64 = sqlx::query_scalar("SELECT id FROM projects WHERE name = 'crm'")
+            .fetch_one(store.pool())
+            .await
+            .unwrap();
+        let project = store.get_project(project_id).await.unwrap().unwrap();
         brain
-            .ensure_slot("-100", Some("42"), None, None, false)
+            .ensure_slot("-100", Some("42"), Some(project), None, false)
             .await
             .unwrap();
         let target = crm.join("a.rs");
@@ -6131,5 +6159,17 @@ mod tests {
         assert!(!prompt.contains("目前沒有可讀取的專案。"), "{prompt}");
         assert_eq!(*backend.ask_results.lock().unwrap(), vec![true]);
         assert!(brain.advice_turns.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn ask_paths_agy_raw_input_大寫_path() {
+        let base = scratch_dir("ask-paths-agy");
+        let file = base.join("src").join("hello.txt");
+        let ask = ask_with(
+            "read",
+            "File ../src/hello.txt",
+            serde_json::json!({ "rawInput": { "Path": lossy(&file) } }),
+        );
+        assert_eq!(ask_paths(&ask), Some(vec![file]));
     }
 }
