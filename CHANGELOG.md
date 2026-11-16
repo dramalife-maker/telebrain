@@ -6,10 +6,48 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-16
+
+### Changed
+
+- **破壞性**：控制台改為每日主控台，以上方分頁切換總覽、行事曆、排程、收件匣、脈絡與設定；舊的單頁控制面板移除，前端拆成 `src/static/` 下的靜態檔案。桌面版與瀏覽器共用同一個入口。
+- 設定頁改為先讀後改：聊天、收件匣白名單、大腦、Agent 與模型分組列出，密鑰欄位預設鎖定。
+- 資料工具改為「脈絡」頁。
+- 未指定回覆格式時自動偵測 Markdown。
+- claude-code 預設只預先授權 MCP 工具。
+
 ### Added
 
+- 總覽：一週總覽、狀態行事曆、進行中待辦，以及收件匣入口。
+- 行事曆：每日行事曆與並排議程。
+- 排程頁：清單加詳情雙欄，可依狀態篩選；一句話建立排程；可編輯重複規則與類型；暫停、恢復、刪除，並顯示上次執行與失敗原因。
+- 收件匣頁與待處理數量徽章：摘要候選會保存下來，提供收件匣 API。
+- 收件匣建議討論：可在控制台和大腦討論建議，大腦可提出草稿，討論紀錄會保存。
+- 討論建議時，所有大腦都會被告知可唯讀讀取已啟用的專案；claude-code 大腦的讀檔請求會以權限閘限制在這些專案內。
+- 主動討論建議。
+- 首次設定時自動偵測管理員與主聊天。
+- 載入中、可重試的失敗與連線狀態提示；手機寬度可點進清單項目。
+- Antigravity（agy）agent profile，以 ACP worker 執行。
 - 心跳：定時喚醒主對話的 agent，依 brain 工作目錄根目錄的 `HEARTBEAT.md` 清單行動；回覆 `HEARTBEAT_OK` 時不發訊息。設定頁「大腦」分頁可設定啟用、間隔（分鐘）與活動時段。
 - 心跳清單 MCP 工具 `heartbeat_list`／`heartbeat_add`／`heartbeat_remove`：在聊天裡增刪 `HEARTBEAT.md` 項目（只動 `- ` 項目、寫暫存檔再 rename）；預設 briefing 補上使用時機說明。
+- 傳送檔案失敗時通知使用者。
+
+### Security
+
+- 收件匣的請求分類器不再擁有工具權限。
+- 討論建議的讀檔權限閘拒絕可能展開到專案外的 glob（絕對路徑、`..`、大括號）。
+- 控制面板防範注入的標題與誤點。
+
+### Fixed
+
+- 分類器嚴格解析「是／否」回答，無法解析時換新 session 重試，仍失敗則回報錯誤。
+- 大腦回覆後，控制台討論的「思考中」提示會消失。
+- 設定打錯字時不再誤放行 General 話題。
+- 啟動失敗後保留待套用的設定。
+- Windows 上啟動 agent CLI 時清除 Git Bash 的 shell 環境變數。
+- 收件匣顯示來源名稱，並指定建議使用的語言。
+- 以新 process group 啟動時重新啟用 Ctrl+C。
+- Telegram Bot API HTTP 逾時拉長為 300 秒，大檔上傳下載不再逾時。
 
 ## [0.7.0] - 2026-10-07
 
@@ -192,3 +230,6 @@ match `Cargo.toml`.
   and was never set). The uninstaller icon still uses the default:
   `uninstallerIcon` is not recognized by the pinned tauri-cli 2.10.1
   and needs a CLI upgrade first.
+
+[Unreleased]: https://github.com/dramalife-maker/telebrain/compare/v0.8.0...main
+[0.8.0]: https://github.com/dramalife-maker/telebrain/compare/v0.7.0...v0.8.0
