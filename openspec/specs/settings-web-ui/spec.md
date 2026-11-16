@@ -77,7 +77,7 @@ code:
 ---
 ### Requirement: Setup mode on invalid config or port conflict
 
-When the config file is missing or invalid, or the configured MCP port is already in use, the system SHALL start a setup-mode listener on an OS-assigned ephemeral port serving the desktop UI (Status, Logs, and Settings tools) and their APIs, without starting the full runtime (no Telegram polling, brain, or scheduler). The actual setup URL SHALL be written to the log.
+When the config file is missing or invalid, or the configured MCP port is already in use, the system SHALL start a setup-mode listener on an OS-assigned ephemeral port serving the desktop UI (Status, Logs, and Settings tools) and their APIs, without starting the full runtime (no Telegram polling, brain, or scheduler). The actual setup URL SHALL be written to the log. When a normal startup fails after the MCP listener has been bound and the system falls back to setup mode, the system SHALL stop the MCP server and release that MCP port before the setup-mode listener starts.
 
 #### Scenario: Port conflict enters setup mode
 
@@ -115,20 +115,19 @@ When the config file is missing or invalid, or the configured MCP port is alread
 - **WHEN** the application starts
 - **THEN** the full runtime starts and no setup-mode listener is created
 
+#### Scenario: Startup failure after binding releases the MCP port
+
+- **GIVEN** a valid config with MCP port `P` and the MCP listener on `P` has been bound
+- **WHEN** a later startup step (MCP readiness probe, chat start, chat preflight, or brain start) fails and the system falls back to setup mode
+- **THEN** `P` can be bound again before the setup-mode listener starts
+- **AND** applying corrected settings from setup mode does not fail with a port-in-use error for `P`
+
 
 <!-- @trace
-source: desktop-app-status-logs
-updated: 2026-08-13
+source: release-mcp-port-on-start-failure
+updated: 2026-11-16
 code:
-  - src/settings/page.html
   - src/main.rs
-  - src/settings/tests.rs
-  - src/config.rs
-  - src/settings/mod.rs
-  - src/tray/mod.rs
-  - src/tray/window.rs
-  - src/settings/handlers.rs
-  - src/settings/state.rs
 -->
 
 ---

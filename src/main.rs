@@ -141,6 +141,22 @@ async fn wait_for_mcp_port(host: &str, port: u16) -> anyhow::Result<()> {
     }
 }
 
+/// MCP server task 啟動後的步驟結果收尾：`Err` 時先 abort 該 task 並等它結束
+/// （listener 隨 task 釋放，port 可立即重綁），再回傳原錯誤；`Ok` 時把 handle 交還呼叫端。
+async fn release_mcp_on_error<T>(
+    mcp_handle: tokio::task::JoinHandle<anyhow::Result<()>>,
+    result: anyhow::Result<T>,
+) -> anyhow::Result<(T, tokio::task::JoinHandle<anyhow::Result<()>>)> {
+    match result {
+        Ok(value) => Ok((value, mcp_handle)),
+        Err(err) => {
+            mcp_handle.abort();
+            let _ = mcp_handle.await;
+            Err(err)
+        }
+    }
+}
+
 /// DB 檔所在目錄：canonicalize 後的 parent。
 /// bare filename（parent 為空）時為 process cwd。
 fn resolve_data_dir(db_path: &std::path::Path) -> PathBuf {
@@ -720,25 +736,30 @@ impl App {
         on_settings_ready: &dyn Fn(&str),
     ) -> anyhow::Result<RunEnd> {
         let mcp_handle = tokio::spawn(telebrain::mcp::server::serve_on(listener, router));
-        // 設定頁與 MCP 同 listener，一律綁 loopback；就緒探測也走 loopback。
-        wait_for_mcp_port(SETTINGS_BIND_HOST, self.config.mcp.port).await?;
-        tracing::info!(
-            bind = %format!("{SETTINGS_BIND_HOST}:{}", self.config.mcp.port),
-            url = %self.config.mcp.url(),
-            "MCP server 就緒"
-        );
-        on_settings_ready(&app_shell_url(
-            SETTINGS_BIND_HOST,
-            self.config.mcp.port,
-            "status",
-        ));
+        let started = async {
+            // 設定頁與 MCP 同 listener，一律綁 loopback；就緒探測也走 loopback。
+            wait_for_mcp_port(SETTINGS_BIND_HOST, self.config.mcp.port).await?;
+            tracing::info!(
+                bind = %format!("{SETTINGS_BIND_HOST}:{}", self.config.mcp.port),
+                url = %self.config.mcp.url(),
+                "MCP server 就緒"
+            );
+            on_settings_ready(&app_shell_url(
+                SETTINGS_BIND_HOST,
+                self.config.mcp.port,
+                "status",
+            ));
 
-        self.chat.start().await?;
-        let group_id = self.config.chat.group_id.to_string();
-        self.chat.preflight(&group_id).await?;
+            self.chat.start().await?;
+            let group_id = self.config.chat.group_id.to_string();
+            self.chat.preflight(&group_id).await?;
 
-        self.brain.start().await?;
-        tracing::info!("大腦就緒");
+            self.brain.start().await?;
+            tracing::info!("大腦就緒");
+            Ok(())
+        }
+        .await;
+        let ((), mcp_handle) = release_mcp_on_error(mcp_handle, started).await?;
 
         // Inbox 確認清單的 add／dismiss 按鈕：依設定寫入目的地／標記狀態，
         // 完全不經過 `ChatAdapter::ask` 的 pending map。
@@ -862,7 +883,8 @@ impl App {
         );
 
         let (hello_chat, hello_thread) = self.config.chat.hello_destination();
-        self.chat
+        let hello_sent = self
+            .chat
             .send(
                 &hello_chat,
                 &hello(&self.config),
@@ -870,7 +892,10 @@ impl App {
                 None,
                 MessageFormat::Plain,
             )
-            .await?;
+            .await
+            .map(|_| ())
+            .map_err(anyhow::Error::from);
+        let ((), mcp_handle) = release_mcp_on_error(mcp_handle, hello_sent).await?;
 
         let mut stream = self.chat.listen();
         let mut session_tasks: tokio::task::JoinSet<()> = tokio::task::JoinSet::new();
@@ -1881,6 +1906,48 @@ mod tests {
             "錯誤訊息應含 port 號，實際：{message}"
         );
         assert!(message.contains("已被其他程式佔用"));
+    }
+
+    #[tokio::test]
+    async fn release_mcp_on_error_錯誤返回後同_port_可立即重綁() {
+        let listener = bind_mcp_listener("127.0.0.1", 0).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tokio::spawn(telebrain::mcp::server::serve_on(
+            listener,
+            axum::Router::new(),
+        ));
+        wait_for_mcp_port("127.0.0.1", port).await.unwrap();
+        assert!(
+            bind_mcp_listener("127.0.0.1", port).await.is_err(),
+            "server 運行中 port 應被佔用"
+        );
+
+        let result: anyhow::Result<()> = Err(anyhow::anyhow!("後續步驟失敗"));
+        let err = release_mcp_on_error(handle, result).await.unwrap_err();
+
+        assert_eq!(err.to_string(), "後續步驟失敗");
+        bind_mcp_listener("127.0.0.1", port)
+            .await
+            .expect("helper 返回後同一個 port 應可立即重綁");
+    }
+
+    #[tokio::test]
+    async fn release_mcp_on_error_成功時交還_handle_且_server_持續運行() {
+        let listener = bind_mcp_listener("127.0.0.1", 0).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = tokio::spawn(telebrain::mcp::server::serve_on(
+            listener,
+            axum::Router::new(),
+        ));
+        wait_for_mcp_port("127.0.0.1", port).await.unwrap();
+
+        let (value, handle) = release_mcp_on_error(handle, Ok(7)).await.unwrap();
+
+        assert_eq!(value, 7);
+        assert!(!handle.is_finished());
+        assert!(bind_mcp_listener("127.0.0.1", port).await.is_err());
+        handle.abort();
+        let _ = handle.await;
     }
 
     /// 正常模式下設定路由 merge 進 MCP server 同一 router：設定頁不吃
