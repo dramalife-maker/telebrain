@@ -2277,15 +2277,27 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('overview page description states what to do today without mentioning runtime status', async () => {
-      const { context, page, errors } = await fixture(browser, { planning: true });
-      await page.goto('http://telebrain.test/?view=overview');
-      const desc = await page.locator('#view-overview .page-description').textContent();
-      assert.equal(desc.trim(), '今天要做什麼。');
-      assert(!desc.includes('運行狀態'), 'must not mention runtime status');
-      assert.deepEqual(errors, []);
-      await context.close();
-    });
+    for (const [view, title] of [['overview', '總覽'], ['calendar', '行事曆']]) {
+      await check(`${view} page h1 is visually hidden and page-description is absent`, async () => {
+        for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+          const { context, page, errors } = await fixture(browser, { planning: true });
+          await page.setViewportSize(viewport);
+          await page.goto(`http://telebrain.test/?view=${view}`);
+          await page.locator(`#view-${view}`).waitFor({ state: 'visible' });
+          const h1 = page.locator(`#view-${view} > h1`);
+          assert.equal(await h1.count(), 1, 'h1 stays in the document');
+          assert.equal((await h1.textContent()).trim(), title);
+          assert(await h1.evaluate(el => el.classList.contains('visually-hidden')), 'h1 has visually-hidden class');
+          const box = await h1.evaluate(el => { const r = el.getBoundingClientRect(); return { w: r.width, h: r.height }; });
+          assert(box.w <= 1 && box.h <= 1, `h1 box must be at most 1px, got ${box.w}x${box.h}`);
+          assert.equal(await page.locator(`#view-${view} .page-description`).count(), 0, 'page-description must be absent');
+          const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+          assert(overflow <= 0, `no horizontal overflow at ${viewport.width}px, got ${overflow}`);
+          assert.deepEqual(errors, []);
+          await context.close();
+        }
+      });
+    }
 
     await check('overview undated column shows undated with arrow and count, and undatedPeek when collapsed', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
