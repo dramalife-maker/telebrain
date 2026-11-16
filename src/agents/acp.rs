@@ -476,6 +476,7 @@ fn stop_reason_wire(reason: agent_client_protocol::schema::v1::StopReason) -> St
 
 /// ACP 的 `toolCall.fields` 帶 title／kind；title 缺席才退回 tool_call_id。
 /// kind 一律小寫，對齊 `action_for_kind` 與白名單比較。
+/// `raw` 以 ACP 欄位名 `rawInput`／`locations` 帶出 toolCall 的原始參數與路徑；`command` 恆為 None。
 fn translate_permission_ask(
     request: &agent_client_protocol::schema::v1::RequestPermissionRequest,
 ) -> PermissionAsk {
@@ -491,8 +492,24 @@ fn translate_permission_ask(
             .clone()
             .unwrap_or_else(|| request.tool_call.tool_call_id.to_string()),
         command: None,
-        raw: serde_json::Map::new(),
+        raw: permission_raw(fields),
     }
+}
+
+fn permission_raw(
+    fields: &agent_client_protocol::schema::v1::ToolCallUpdateFields,
+) -> serde_json::Map<String, serde_json::Value> {
+    let mut raw = serde_json::Map::new();
+    if let Some(raw_input) = &fields.raw_input {
+        raw.insert("rawInput".to_string(), raw_input.clone());
+    }
+    if let Some(locations) = &fields.locations
+        && !locations.is_empty()
+        && let Ok(value) = serde_json::to_value(locations)
+    {
+        raw.insert("locations".to_string(), value);
+    }
+    raw
 }
 
 fn pick_outcome(
@@ -634,6 +651,40 @@ mod tests {
     fn permission_ask_沒有_title_才退回_tool_call_id() {
         let ask = translate_permission_ask(&ask_request(None, None));
         assert_eq!(ask.title, "toolu_abc");
+    }
+
+    #[test]
+    fn permission_ask_raw_帶_raw_input_與_locations() {
+        use agent_client_protocol::schema::v1::{
+            RequestPermissionRequest, SessionId, ToolCallLocation, ToolCallUpdate,
+            ToolCallUpdateFields,
+        };
+        let fields = ToolCallUpdateFields::new()
+            .title(Some("Read x".to_string()))
+            .raw_input(serde_json::json!({ "file_path": "/p/x.txt" }))
+            .locations(vec![ToolCallLocation::new("/p/x.txt").line(1u32)]);
+        let request = RequestPermissionRequest::new(
+            SessionId::new("s1"),
+            ToolCallUpdate::new("toolu_abc", fields),
+            vec![],
+        );
+        let ask = translate_permission_ask(&request);
+        assert_eq!(
+            ask.raw.get("rawInput"),
+            Some(&serde_json::json!({ "file_path": "/p/x.txt" }))
+        );
+        assert_eq!(
+            ask.raw.get("locations"),
+            Some(&serde_json::json!([{ "path": "/p/x.txt", "line": 1 }]))
+        );
+        assert_eq!(ask.command, None);
+    }
+
+    #[test]
+    fn permission_ask_raw_欄位缺席時為空() {
+        let ask = translate_permission_ask(&ask_request(Some("ls"), None));
+        assert!(ask.raw.is_empty());
+        assert_eq!(ask.command, None);
     }
 
     #[test]
