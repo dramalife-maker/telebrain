@@ -469,6 +469,9 @@
     font-size: 14px;
     color: #18181B;
   }
+  .inbox-btn-secondary:hover {
+    background: var(--raised);
+  }
   .inbox-btn-primary:disabled, .inbox-btn-secondary:disabled {
     opacity: 0.65;
     cursor: not-allowed;
@@ -1465,6 +1468,10 @@
     border-left-color: var(--todo-overdue-bar);
     color: var(--todo-overdue-fg);
   }
+  .status-cycle-btn:hover { background: var(--todo-open-bg); filter: brightness(0.95); }
+  .status-cycle-btn.doing:hover { background: var(--todo-doing-bg); }
+  .status-cycle-btn.done:hover { background: var(--todo-done-bg); }
+  .status-cycle-btn.overdue:hover { background: var(--todo-overdue-bg); }
   .planning-agenda .todo-group > summary, .planning-agenda .todo-group-title { padding: 8px 0; }
   .planning-agenda details > summary { cursor: pointer; font-size: var(--font-secondary); color: var(--muted); padding: 12px 0; }
   .planning-agenda .row { flex-direction: column; align-items: stretch; gap: 6px; }
@@ -1755,6 +1762,7 @@
     font-family: inherit;
   }
   .week-day:hover {
+    background: var(--raised);
     border-color: var(--input-border);
   }
   .week-day[aria-pressed="true"] {
@@ -1960,6 +1968,10 @@
     font-weight: 600;
     cursor: pointer;
     font-size: 13px;
+  }
+  .undated-toggle:hover {
+    background: none;
+    color: var(--text);
   }
   .undated-peek {
     margin: 0;
@@ -2854,6 +2866,9 @@
     color: #18181B;
     border-radius: 6px;
     cursor: pointer;
+  }
+  .inbox-proposal-keep-btn:hover {
+    background: var(--raised);
   }
   .inbox-proposal-error {
     margin: 0;

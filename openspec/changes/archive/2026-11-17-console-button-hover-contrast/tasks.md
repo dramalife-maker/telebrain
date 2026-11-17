@@ -1,0 +1,3 @@
+## 1. 按鈕 hover 對比
+
+- [x] 1.1 修正 hover 時深灰底配深色字的按鈕（`#inbox-advice-copy`、`#inbox-advice-dismiss`、`#inbox-cand-dismiss`、`.week-day`、`#overview-undated-toggle`、`#inbox-expired-dismiss-all`，以及測試掃到的其他同類按鈕）：淺底按鈕 hover 用淺色背景並保留原文字色，或深色背景配白字，使 hover 時對比不低於 4.5；並在 scripts/test-control-panel.cjs 新增回歸測試，於總覽、行事曆、收件匣（候選、建議、展開的已過期組）、排程（選取項目）、情境、設定各分頁逐一 hover 可見且未停用的按鈕，斷言對比不低於 4.5。驗證：新測試在修改前失敗並列出上述按鈕，修改後 `node scripts/test-control-panel.cjs` 全過。

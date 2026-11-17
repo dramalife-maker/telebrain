@@ -281,6 +281,79 @@ async function gotoContext(page, section) {
   await page.locator(`#context-nav [data-context="${section}"]`).click();
   await page.waitForFunction(s => document.querySelector('#context-nav [aria-current="true"]')?.dataset.context === s, section);
 }
+// hover 時逐一量測可見、未停用、背景不透明的 button 文字與背景對比（WCAG 相對亮度）。
+async function scanHoverContrast(page, where, failures, minRatio = 4.5) {
+  const handles = await page.$$('button');
+  for (const handle of handles) {
+    const usable = await handle.evaluate(el => {
+      const rect = el.getBoundingClientRect();
+      const style = getComputedStyle(el);
+      return rect.width > 0 && rect.height > 0 && style.visibility !== 'hidden' && style.display !== 'none'
+        && !el.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.closest('[hidden], [inert]');
+    });
+    if (!usable) continue;
+    await handle.evaluate(el => el.scrollIntoView({ block: 'center', inline: 'center' }));
+    const box = await handle.boundingBox();
+    if (!box) continue;
+    const point = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+    const reachable = await handle.evaluate((el, pt) => {
+      const top = document.elementFromPoint(pt.x, pt.y);
+      return !!top && (top === el || el.contains(top));
+    }, point);
+    if (!reachable) continue;
+    await page.mouse.move(point.x, point.y);
+    const result = await handle.evaluate(el => {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const rgba = value => {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = '#000';
+        ctx.fillStyle = value;
+        ctx.fillRect(0, 0, 1, 1);
+        const d = ctx.getImageData(0, 0, 1, 1).data;
+        return { r: d[0], g: d[1], b: d[2], a: d[3] / 255 };
+      };
+      const own = rgba(getComputedStyle(el).backgroundColor);
+      if (own.a === 0) return null;
+      const chain = [];
+      for (let node = el; node; node = node.parentElement) chain.unshift(rgba(getComputedStyle(node).backgroundColor));
+      let base = { r: 255, g: 255, b: 255 };
+      for (const layer of chain) {
+        base = {
+          r: layer.r * layer.a + base.r * (1 - layer.a),
+          g: layer.g * layer.a + base.g * (1 - layer.a),
+          b: layer.b * layer.a + base.b * (1 - layer.a),
+        };
+      }
+      const fg = rgba(getComputedStyle(el).color);
+      const fgOver = {
+        r: fg.r * fg.a + base.r * (1 - fg.a),
+        g: fg.g * fg.a + base.g * (1 - fg.a),
+        b: fg.b * fg.a + base.b * (1 - fg.a),
+      };
+      const lum = c => {
+        const f = v => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4); };
+        return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+      };
+      const [hi, lo] = [lum(fgOver), lum(base)].sort((a, b) => b - a);
+      const label = el.id ? '#' + el.id : el.tagName.toLowerCase() + (el.classList.length ? '.' + [...el.classList].join('.') : '');
+      return {
+        label,
+        text: (el.textContent || el.getAttribute('aria-label') || '').trim().slice(0, 24),
+        ratio: (hi + 0.05) / (lo + 0.05),
+        fg: `rgb(${Math.round(fgOver.r)},${Math.round(fgOver.g)},${Math.round(fgOver.b)})`,
+        bg: `rgb(${Math.round(base.r)},${Math.round(base.g)},${Math.round(base.b)})`,
+      };
+    });
+    await page.mouse.move(0, 0);
+    if (result && result.ratio < minRatio) {
+      const line = `${where}: ${result.label} "${result.text}" hover 對比 ${result.ratio.toFixed(2)}（文字 ${result.fg} / 背景 ${result.bg}）`;
+      if (!failures.includes(line)) failures.push(line);
+    }
+  }
+}
+
 async function check(name, body) {
   if (process.env.UI_TEST_FILTER && !name.includes(process.env.UI_TEST_FILTER)) return;
   await body();
@@ -4846,6 +4919,74 @@ async function check(name, body) {
       await page.waitForFunction(() => document.getElementById('inbox-copy-status')?.textContent === '複製失敗');
       assert.equal(await page.locator('#inbox-advice-copy').isEnabled(), true);
 
+      await context.close();
+    });
+
+    await check('console buttons keep text readable when hovered (contrast at least 4.5)', async () => {
+      const failures = [];
+      const { context, page } = await fixture(browser, {
+        planning: true,
+        schedules: true,
+        reducedMotion: 'reduce',
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 2,
+          candidates: [
+            { id: 1, label: '週六前把投影機還給社團', chat_title: '室友', text: '內文', expired: false },
+            { id: 2, label: '過期候選', chat_title: '舊室友', text: '舊訊息', expired: true }
+          ],
+          advice: [
+            { id: 20, chat_title: '窗口', summary: '給小工具上線一個明確時程', next_step: '整理時程', questions: ['何時上線？'], reply_draft: '舊版可以在 [請填入日期] 前先給你', expired: false }
+          ]
+        },
+        thread: {
+          ok: true,
+          messages: [{ id: 1, advice_id: 20, role: 'user', text: '請改短', via: 'console', created_at: '2026-11-06T03:00:00Z' }],
+          proposal: { reply_draft: '舊版可以在 11/13 前先給你', created_at: '2026-11-06T09:00:00Z' },
+          answers: {},
+          reply_draft: '舊版可以在 [請填入日期] 前先給你',
+          busy: false
+        }
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const visit = async (where, query, ready) => {
+        await page.goto('http://telebrain.test/' + query);
+        if (ready) await page.waitForSelector(ready, { state: 'visible' });
+        await page.waitForTimeout(300);
+        await scanHoverContrast(page, where, failures);
+      };
+      await visit('總覽', '?view=overview', '#overview-week-days button.week-day');
+      await visit('行事曆', '?view=calendar', '#view-calendar');
+      await visit('收件匣 候選', '?view=inbox&section=candidate-1', '#inbox-cand-dismiss');
+      await visit('收件匣 建議', '?view=inbox&section=advice-20', '#inbox-advice-dismiss');
+      await visit('收件匣 已過期', '?view=inbox&section=candidate-2', '#inbox-expired-dismiss-all');
+
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.waitForTimeout(400);
+      await page.locator('#schedule-list-items .schedule-item-btn').first().click();
+      await page.waitForTimeout(300);
+      await scanHoverContrast(page, '排程 選取一項', failures);
+
+      await page.goto('http://telebrain.test/?view=data');
+      await page.waitForTimeout(400);
+      const contexts = await page.$$eval('#context-nav [data-context]', nodes => nodes.map(n => n.dataset.context));
+      for (const context_ of contexts) {
+        await page.locator(`#context-nav [data-context="${context_}"]`).click();
+        await page.waitForTimeout(250);
+        await scanHoverContrast(page, '情境 ' + context_, failures);
+      }
+
+      await page.goto('http://telebrain.test/?view=settings');
+      await page.waitForTimeout(500);
+      const sections = await page.$$eval('#view-settings nav.side button[data-section]', nodes => nodes.filter(n => n.offsetParent !== null).map(n => n.dataset.section));
+      for (const section of sections) {
+        await page.locator(`#view-settings nav.side [data-section="${section}"]`).click();
+        await page.waitForTimeout(250);
+        await scanHoverContrast(page, '設定 ' + section, failures);
+      }
+
+      assert.deepEqual(failures, [], 'hover 對比低於 4.5 的按鈕：\n' + failures.join('\n'));
       await context.close();
     });
 
