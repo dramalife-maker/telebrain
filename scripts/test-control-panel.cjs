@@ -82,7 +82,7 @@ async function fixture(browser, options = {}) {
     if (url.pathname === '/settings/api/config') body = { config: options.config || config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' }, secret_hints: { 'chat.token': 'a1B2', 'inbox.user_client_api_hash': 'h1H2', 'inbox.todo_mcp_token': 't1T2' } };
     if (url.pathname === '/api/status') body = { ok: true, mode: 'running', version: 'review fixture', uptime_seconds: 3600, settings_pending_apply: serverPending };
     if (url.pathname === '/api/brain') body = { ok: true, agent: 'cursor', model: 'cursor-model', source: 'session' };
-    if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? Array.from({ length: 24 }, (_, i) => ({ id: i + 1, content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' })) : [] };
+    if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? Array.from({ length: 24 }, (_, i) => ({ id: i + 1, title: '', content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' })) : [] };
     if (url.pathname === '/api/calendar') body = { ok: true, items: [], skipped_schedules: 0 };
     if (url.pathname === '/api/followups') body = { ok: true, followups: [] };
     if (url.pathname === '/api/projects') body.projects = options.projects || [];
@@ -1971,7 +1971,7 @@ async function check(name, body) {
       assert.deepEqual(calls.at(-1), {
         path: '/api/todos',
         method: 'POST',
-        body: { content: '測試頁內 Enter 新增', due_at: '2026-11-06' }
+        body: { title: '測試頁內 Enter 新增', due_at: '2026-11-06' }
       });
 
       const wedBtn = page.locator('#overview-week-days button[data-date="2026-11-04"]');
@@ -2144,7 +2144,7 @@ async function check(name, body) {
       assert.deepEqual(calls.at(-1), {
         path: '/api/todos',
         method: 'POST',
-        body: { content: '行事曆頁內待辦', due_at: '2026-11-06' }
+        body: { title: '行事曆頁內待辦', due_at: '2026-11-06' }
       });
 
       // Test clicking schedule opens schedule detail
@@ -2187,6 +2187,237 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('todo rows show display title, type and start, and quick add splits the first line', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      const posts = [];
+      const todos = [
+        {
+          id: 7,
+          title: '報價單',
+          content: '記得附上運費',
+          status: 'open',
+          type: { id: 1, name: '工作' },
+          start_at: '2026-11-20 14:00',
+          start_date: '2026-11-20',
+          start_time: '14:00',
+          due_at: '2026-11-06',
+          due_date: '2026-11-06'
+        },
+        {
+          id: 8,
+          title: '',
+          content: '買牛奶',
+          status: 'open',
+          due_at: '2026-11-06',
+          due_date: '2026-11-06',
+          start_date: '2026-11-21'
+        }
+      ];
+      await context.route('**/api/todos', async route => {
+        if (route.request().method() === 'POST') {
+          posts.push(route.request().postDataJSON());
+          return route.fulfill({ json: { ok: true, id: 900 } });
+        }
+        return route.fulfill({
+          json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos }
+        });
+      });
+      await page.goto('http://telebrain.test/?view=overview');
+      const titled = page.locator('#overview-day-list .todo-row[data-id="7"]');
+      const legacy = page.locator('#overview-day-list .todo-row[data-id="8"]');
+      await titled.waitFor();
+      assert.equal(await titled.locator('.todo-content').textContent(), '報價單');
+      assert.equal(await titled.locator('.todo-type-label').textContent(), '工作');
+      assert.equal(await titled.locator('.todo-start-label').textContent(), '11/20 14:00 開始');
+      assert.equal(await titled.locator('.todo-body-indicator').textContent(), '內文');
+      assert.equal(await legacy.locator('.todo-content').textContent(), '買牛奶');
+      assert.equal(await legacy.locator('.todo-start-label').textContent(), '11/21 開始');
+      const preview = page.locator('#overview-week-days [data-date="2026-11-06"] .week-day-preview');
+      assert.equal(await preview.textContent(), '報價單');
+
+      await page.locator('#quick-add-btn').click();
+      const textarea = page.locator('#qa-content');
+      await textarea.click();
+      await page.keyboard.type('報價單');
+      await page.keyboard.down('Shift');
+      await page.keyboard.press('Enter');
+      await page.keyboard.up('Shift');
+      await page.keyboard.type('記得附上運費');
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(() => document.getElementById('todo-toast-text')?.textContent.includes('報價單'));
+      assert.equal(posts.at(-1).title, '報價單');
+      assert.equal(posts.at(-1).content, '記得附上運費');
+      assert.equal(await page.locator('#todo-toast-text').textContent(), '已新增「報價單」');
+
+      await page.locator('#overview-inline-add').fill('行內標題');
+      await page.locator('#overview-inline-add').press('Enter');
+      await page.waitForFunction(() => document.getElementById('overview-inline-add').value === '');
+      assert.equal(posts.at(-1).title, '行內標題');
+      assert.equal(posts.at(-1).content, undefined);
+
+      await page.goto('http://telebrain.test/?view=calendar');
+      const calRow = page.locator('#calendar-day-detail .todo-row[data-id="7"]');
+      await calRow.waitFor();
+      assert.equal(await calRow.locator('.todo-content').textContent(), '報價單');
+      assert.equal(await calRow.locator('.todo-type-label').textContent(), '工作');
+      assert.equal(await calRow.locator('.todo-start-label').textContent(), '11/20 14:00 開始');
+      const calLegacy = page.locator('#calendar-day-detail .todo-row[data-id="8"]');
+      assert.equal(await calLegacy.locator('.todo-content').textContent(), '買牛奶');
+      const undatedPeek = page.locator('#calendar-undated .todo-row[data-id="8"]');
+      assert.equal(await undatedPeek.count(), 0, '有期限的舊待辦不該出現在未排日期');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('todo editor sends only changed fields and keeps status controls separate', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      const patches = [];
+      let types = [{ id: 1, name: '工作' }, { id: 2, name: '生活' }];
+      const todos = [
+        {
+          id: 7, title: '報價單', content: '記得附上運費', status: 'open', type: null,
+          due_at: '2026-11-18', due_date: '2026-11-18',
+          source_type: 'inbox_advice', source: { advice_id: 56 },
+          completed_at: '2026-11-06 01:00:00'
+        },
+        {
+          id: 8, title: '', content: '買牛奶', status: 'open',
+          due_at: '2026-11-06', due_date: '2026-11-06'
+        }
+      ];
+      await context.route('**/api/todos', async route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos } });
+      });
+      await context.route('**/api/todos/*', async route => {
+        if (route.request().method() !== 'PATCH') return route.fallback();
+        const body = route.request().postDataJSON();
+        patches.push(body);
+        if (body && body.title === '會被拒絕') {
+          return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '開始不可晚於期限' }) });
+        }
+        return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+      });
+      await context.route('**/api/todo-types', route => route.fulfill({ json: { ok: true, types } }));
+
+      await page.goto('http://telebrain.test/?view=overview');
+      const legacy = page.locator('#overview-day-list .todo-row[data-id="8"] .todo-content');
+      await legacy.waitFor();
+      await legacy.click();
+      const dialog = page.locator('#todo-editor-dialog');
+      await dialog.waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#todo-editor-heading').textContent(), '編輯待辦');
+      assert.equal(await page.locator('#todo-editor-source').count() === 0 || await page.locator('#todo-editor-source').isHidden(), true, 'empty source is omitted');
+      assert.equal(patches.length, 0, 'opening the editor does not change status');
+      assert.equal(await page.evaluate(() => document.getElementById('todo-editor-dialog').contains(document.activeElement)), true);
+      await page.locator('#todo-editor-cancel').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(patches.length, 0, 'clean cancel sends nothing');
+
+      const beforeStatus = patches.length;
+      await page.locator('#overview-day-list .todo-row[data-id="8"] .todo-checkbox').click();
+      await page.waitForFunction(() => document.querySelector('#todo-toast') && !document.querySelector('#todo-toast').hidden);
+      assert.equal(await dialog.isVisible(), false, 'status control does not open the editor');
+      assert.deepEqual(patches.at(-1), { status: 'done' });
+      assert.equal(patches.length, beforeStatus + 1);
+
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.locator('#calendar-grid button[aria-label="2026-11-18"]').click();
+      const titleBtn = page.locator('#calendar-day-detail .todo-row[data-id="7"] .todo-content');
+      await titleBtn.click();
+      await dialog.waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 #56');
+      assert.equal(await page.locator('#todo-editor-completed').textContent(), '完成於 2026-11-06 09:00');
+      await page.waitForFunction(() => [...document.querySelectorAll('#todo-editor-type option')].some(option => option.textContent === '工作'));
+      const optionText = await page.locator('#todo-editor-type option').allTextContents();
+      assert.deepEqual(optionText, ['無類型', '工作', '生活']);
+      await page.locator('#todo-editor-title-input').fill('報價單（新版）');
+      await page.locator('#todo-editor-type').selectOption('1');
+      const beforeSave = patches.length;
+      await page.locator('#todo-editor-save').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.deepEqual(patches.slice(beforeSave), [{ title: '報價單（新版）', type_id: 1 }]);
+      assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('todo-content')), true);
+
+      await titleBtn.click();
+      await dialog.waitFor({ state: 'visible' });
+      await page.locator('#todo-editor-due-date').evaluate(el => { el.value = ''; });
+      await page.locator('#todo-editor-save').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.deepEqual(patches.at(-1), { due_at: null });
+
+      await titleBtn.click();
+      await dialog.waitFor({ state: 'visible' });
+      await page.locator('#todo-editor-title-input').fill('會被拒絕');
+      await page.locator('#todo-editor-save').click();
+      await page.locator('#todo-editor-error').waitFor({ state: 'visible' });
+      assert.equal(await dialog.isVisible(), true);
+      assert.equal(await page.locator('#todo-editor-error').textContent(), '開始不可晚於期限');
+      assert.equal(await page.locator('#todo-editor-title-input').inputValue(), '會被拒絕');
+      await page.locator('#todo-editor-title-input').fill('報價單');
+      await page.locator('#todo-editor-cancel').click();
+      await dialog.waitFor({ state: 'hidden' });
+
+      await titleBtn.click();
+      await dialog.waitFor({ state: 'visible' });
+      await page.locator('#todo-editor-title-input').fill('改了又放棄');
+      await page.keyboard.press('Escape');
+      await page.locator('#settings-apply-title').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#settings-apply-title').textContent(), '放棄修改？');
+      const beforeDiscard = patches.length;
+      await page.locator('#confirm-settings-apply').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(patches.length, beforeDiscard, 'discard sends nothing');
+
+      await titleBtn.click();
+      await dialog.waitFor({ state: 'visible' });
+      await page.locator('#todo-editor-title-input').fill('');
+      await page.locator('#todo-editor-content').fill('有改內文');
+      const beforeBlank = patches.length;
+      await page.locator('#todo-editor-save').click();
+      assert.equal(await dialog.isVisible(), true);
+      assert.equal(await page.locator('#todo-editor-title-error').isVisible(), true);
+      assert.equal(patches.length, beforeBlank);
+      await page.locator('#todo-editor-title-input').fill('報價單');
+      await page.locator('#todo-editor-content').fill('記得附上運費');
+      await page.locator('#todo-editor-cancel').click();
+      await dialog.waitFor({ state: 'hidden' });
+
+      await titleBtn.click();
+      await dialog.waitFor({ state: 'visible' });
+      await page.locator('#todo-editor-start-time').fill('09:00');
+      const beforeTime = patches.length;
+      await page.locator('#todo-editor-save').click();
+      assert.equal(await dialog.isVisible(), true);
+      assert.equal(await page.locator('#todo-editor-start-error').isVisible(), true);
+      assert.equal(patches.length, beforeTime);
+      await page.locator('#todo-editor-start-time').fill('');
+      const beforeClean = patches.length;
+      await page.locator('#todo-editor-save').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.equal(patches.length, beforeClean, 'no changes sends nothing');
+
+      await page.locator('#calendar-day-detail .todo-row[data-id="7"] .status-cycle-btn').click();
+      await page.waitForFunction(() => document.querySelector('#calendar-day-detail .todo-row[data-id="7"] .status-cycle-btn').textContent.includes('◐'));
+      assert.equal(await dialog.isVisible(), false, 'calendar status control does not open the editor');
+      assert.deepEqual(patches.at(-1), { status: 'doing' });
+
+      types = [];
+      await page.reload();
+      await page.locator('#calendar-grid button[aria-label="2026-11-18"]').click();
+      await page.locator('#calendar-day-detail .todo-row[data-id="7"] .todo-content').click();
+      await dialog.waitFor({ state: 'visible' });
+      await page.locator('#todo-editor-type-link').waitFor({ state: 'visible' });
+      assert.deepEqual(await page.locator('#todo-editor-type option').allTextContents(), ['無類型']);
+      const typeLink = page.locator('#todo-editor-type-link');
+      assert.equal(await typeLink.isVisible(), true);
+      assert.match(await typeLink.getAttribute('href'), /view=settings/);
+      assert.match(await typeLink.getAttribute('href'), /section=todo-types/);
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('page actions do not show add todo control and quick add defaults to selected date', async () => {
       const { context, page, calls } = await fixture(browser, { planning: true });
       for (const tool of ['overview', 'calendar']) {
@@ -2221,7 +2452,7 @@ async function check(name, body) {
         await page.locator('#qa-content').fill('新增日期測試');
         await page.locator('#qa-submit').click();
         await page.waitForFunction(() => !document.getElementById('quick-add-card') || document.getElementById('quick-add-card').hidden);
-        assert.deepEqual(calls.at(-1).body, { content: '新增日期測試', due_at: testDate });
+        assert.deepEqual(calls.at(-1).body, { title: '新增日期測試', content: '', due_at: testDate });
       }
       const undated = page.locator('#calendar-undated-group summary');
       await undated.focus();
@@ -2280,6 +2511,7 @@ async function check(name, body) {
         await page.locator('#qa-error').waitFor({ state: 'visible' });
         assert.equal(await page.locator('#qa-error').textContent(), '新增待辦失敗測試');
         assert(await card.isVisible(), 'card stays open on failure');
+        assert.equal(await textarea.inputValue(), '這筆會失敗', 'typed text remains after failure');
 
         await context.unroute('**/api/todos');
       }

@@ -42,7 +42,7 @@ function renderOverviewWeekStrip() {
     });
     const daySchedules = overviewCalendarItems.filter(i => i.kind === 'schedule' && i.date === dateStr);
     const count = dayTodos.length + daySchedules.length;
-    const preview = dayTodos[0] ? dayTodos[0].content : (daySchedules[0] ? daySchedules[0].title : '');
+    const preview = dayTodos[0] ? todoDisplayTitle(dayTodos[0]) : (daySchedules[0] ? daySchedules[0].title : '');
 
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -104,7 +104,7 @@ function renderOverviewTodoRow(todo, opts = {}) {
       renderOverviewTodos();
       renderOverviewWeekStrip();
       if (nextStatus === 'done') {
-        showTodoToast(`已完成「${todo.content}」`, async () => {
+        showTodoToast(`已完成「${todoDisplayTitle(todo)}」`, async () => {
           await patchTodoStatus(todo.id, prevStatus);
           todo._localStatus = prevStatus;
           renderOverviewTodos();
@@ -128,11 +128,7 @@ function renderOverviewTodoRow(todo, opts = {}) {
     main.appendChild(sym);
   }
 
-  const label = document.createElement('label');
-  label.htmlFor = checkbox.id;
-  label.className = 'todo-content';
-  label.textContent = todo.content || '';
-  main.appendChild(label);
+  appendTodoRowDetails(main, todo);
 
   if (opts.isOverdue && todo.due_date) {
     const dateSpan = document.createElement('span');
@@ -160,7 +156,7 @@ function renderOverviewTodoRow(todo, opts = {}) {
       clearPlanningError(el('overview-todos-error'));
       renderOverviewTodos();
       renderOverviewWeekStrip();
-      showTodoToast(`已取消「${todo.content}」`, async () => {
+      showTodoToast(`已取消「${todoDisplayTitle(todo)}」`, async () => {
         await patchTodoStatus(todo.id, prevStatus);
         todo._localStatus = prevStatus;
         renderOverviewTodos();
@@ -202,15 +198,15 @@ function renderOverviewTodos() {
       inlineInput.addEventListener('keydown', async (e) => {
         if (e.key === 'Enter') {
           e.preventDefault();
-          const content = inlineInput.value.trim();
-          if (!content || inlineInput.disabled) return;
+          const title = inlineInput.value.trim();
+          if (!title || inlineInput.disabled) return;
           const due_at = planningSelectedDate || planningToday;
           inlineInput.disabled = true;
           try {
             const res = await fetch('/api/todos', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ content, due_at }),
+              body: JSON.stringify({ title, due_at }),
             });
             let body = {};
             try { body = await res.json(); } catch (_) {}
@@ -218,7 +214,7 @@ function renderOverviewTodos() {
             inlineInput.value = '';
             clearPlanningError(el('overview-todos-error'));
             await refreshOverviewPlanning();
-            showTodoToast(`已新增「${content}」`, async () => {
+            showTodoToast(`已新增「${title}」`, async () => {
               if (body.id) {
                 await patchTodoStatus(body.id, 'cancelled');
                 await refreshOverviewPlanning();
@@ -329,7 +325,7 @@ function renderOverviewTodos() {
       undatedPreview.textContent = '';
     } else {
       undatedPreview.hidden = false;
-      const peek = undated.slice(0, 3).map(t => t.content).join('、') + (undated.length > 3 ? '…' : '');
+      const peek = undated.slice(0, 3).map(t => todoDisplayTitle(t)).join('、') + (undated.length > 3 ? '…' : '');
       undatedPreview.textContent = peek;
     }
   }

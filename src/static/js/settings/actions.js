@@ -1,4 +1,5 @@
 async function load() {
+  const seen = currentView();
   settingsBusy = '載入中…';
   form.inert = true;
   form.setAttribute('aria-busy', 'true');
@@ -27,9 +28,12 @@ async function load() {
     el('settings-conflict').hidden = true;
     updateSettingsState();
     if (typeof clearToolError === 'function') clearToolError('settings');
-    const initial = currentView();
-    if (res.source === 'template' && initial.tool === 'overview') { initial.tool = 'settings'; initial.section = 'chat'; }
-    showTool(initial.tool, initial.section);
+    const now = currentView();
+    let tool = seen.tool;
+    let section = seen.section;
+    if (res.source === 'template' && tool === 'overview') { tool = 'settings'; section = 'chat'; }
+    // 讀設定期間 view 已變就不再 showTool；變了代表另一個呼叫已經打開該畫面。
+    if (now.tool === seen.tool && now.section === seen.section) showTool(tool, section);
     if (typeof refreshTodoTypes === 'function') refreshTodoTypes().catch(() => {});
   } finally {
     settingsBusy = '';

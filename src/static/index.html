@@ -624,6 +624,36 @@
       <div class="actions"><button id="cancel-settings-apply" type="button" class="secondary">先不要</button><button id="alternative-settings-apply" type="button" class="secondary" hidden></button><button id="confirm-settings-apply" type="button">套用並重啟</button></div>
     </div>
   </div>
+  <div id="todo-editor-overlay" hidden>
+    <div id="todo-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="todo-editor-heading" tabindex="-1">
+      <h2 id="todo-editor-heading">編輯待辦</h2>
+      <label for="todo-editor-title-input">標題</label>
+      <input id="todo-editor-title-input" type="text" autocomplete="off">
+      <p id="todo-editor-title-error" class="field-error" role="alert" hidden></p>
+      <label for="todo-editor-content">內文</label>
+      <textarea id="todo-editor-content" rows="4"></textarea>
+      <label for="todo-editor-type">類型</label>
+      <select id="todo-editor-type"></select>
+      <a id="todo-editor-type-link" href="/?view=settings&amp;section=todo-types" hidden>設定待辦類型</a>
+      <label for="todo-editor-start-date">開始日期</label>
+      <input id="todo-editor-start-date" type="date">
+      <label for="todo-editor-start-time">開始時間</label>
+      <input id="todo-editor-start-time" type="time">
+      <p id="todo-editor-start-error" class="field-error" role="alert" hidden></p>
+      <label for="todo-editor-due-date">期限日期</label>
+      <input id="todo-editor-due-date" type="date">
+      <label for="todo-editor-due-time">期限時間</label>
+      <input id="todo-editor-due-time" type="time">
+      <p id="todo-editor-due-error" class="field-error" role="alert" hidden></p>
+      <p id="todo-editor-source" hidden></p>
+      <p id="todo-editor-completed" hidden></p>
+      <p id="todo-editor-error" class="planning-error" role="alert" hidden></p>
+      <div class="actions">
+        <button type="button" id="todo-editor-cancel" class="secondary">取消</button>
+        <button type="button" id="todo-editor-save">儲存</button>
+      </div>
+    </div>
+  </div>
   <div id="quick-add-container" class="quick-add-container" hidden>
     <div role="dialog" aria-label="新增待辦" id="quick-add-card" class="quick-add-card" hidden>
       <label for="qa-content" class="quick-add-title">新增待辦</label>

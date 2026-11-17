@@ -8,6 +8,7 @@ const TOOL_DISPLAY_NAMES = {
 };
 
 const toolLoadingTimers = {};
+const toolLoadingGeneration = {};
 const toolRetryCallbacks = {};
 
 function getToolDisplayName(tool) {
@@ -47,24 +48,30 @@ function hideToolLoading(tool) {
   if (loading) loading.remove();
 }
 
+// 同一個 tool 只讓最新一次載入關掉指示器與計時器。
 async function withToolLoading(tool, loadFn) {
+  const generation = (toolLoadingGeneration[tool] || 0) + 1;
+  toolLoadingGeneration[tool] = generation;
   if (toolLoadingTimers[tool]) {
     clearTimeout(toolLoadingTimers[tool]);
     delete toolLoadingTimers[tool];
   }
   const timer = setTimeout(() => {
+    if (toolLoadingGeneration[tool] !== generation) return;
     showToolLoading(tool);
   }, 300);
   toolLoadingTimers[tool] = timer;
 
   try {
     const result = await loadFn();
+    if (toolLoadingGeneration[tool] !== generation) return result;
     clearTimeout(timer);
     delete toolLoadingTimers[tool];
     hideToolLoading(tool);
     clearToolError(tool);
     return result;
   } catch (err) {
+    if (toolLoadingGeneration[tool] !== generation) return;
     clearTimeout(timer);
     delete toolLoadingTimers[tool];
     hideToolLoading(tool);

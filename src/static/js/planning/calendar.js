@@ -9,7 +9,7 @@ function itemsForDate(dateText) {
         items.push({
           kind: 'todo',
           id: item.id,
-          title: item.title || item.content || '',
+          title: todoDisplayTitle(item),
           date: item.date,
           time: item.time,
           status: status
@@ -73,7 +73,7 @@ function renderMonthCal(target, monthDate, selectedDate, onSelect) {
         let mark = '○';
         if (item.status === 'doing') mark = '◐';
         else if (item.status === 'done') mark = '✓';
-        bar.textContent = mark + ' ' + (item.title || item.content || '');
+        bar.textContent = mark + ' ' + (item.title || '');
       }
       btn.appendChild(bar);
     }
@@ -138,7 +138,7 @@ function renderCalendarTodoRow(todo) {
   else if (curStatus === 'done') { mark = '✓'; label = '已完成'; }
 
   const statusLabel = (isOverdue ? '逾期・' : '') + label;
-  cycleBtn.setAttribute('aria-label', (todo.content || '') + '：' + statusLabel + '，點一下切換狀態');
+  cycleBtn.setAttribute('aria-label', todoDisplayTitle(todo) + '：' + statusLabel + '，點一下切換狀態');
   cycleBtn.textContent = mark + ' ' + statusLabel;
 
   cycleBtn.addEventListener('click', async () => {
@@ -157,7 +157,7 @@ function renderCalendarTodoRow(todo) {
       renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
       renderCalendarDetails();
       if (nextStatus === 'done') {
-        showTodoToast(`已完成「${todo.content}」`, async () => {
+        showTodoToast(`已完成「${todoDisplayTitle(todo)}」`, async () => {
           await patchTodoStatus(todo.id, prevStatus);
           todo._localStatus = prevStatus;
           if (calItem) calItem.status = prevStatus;
@@ -173,10 +173,7 @@ function renderCalendarTodoRow(todo) {
 
   const main = document.createElement('div');
   main.className = 'todo-main';
-  const content = document.createElement('p');
-  content.className = 'todo-content';
-  content.textContent = todo.content || '';
-  main.appendChild(content);
+  appendTodoRowDetails(main, todo);
 
   const metaBits = [];
   if (todo.due_time) metaBits.push(todo.due_time);
@@ -205,7 +202,7 @@ function renderCalendarTodoRow(todo) {
       clearPlanningError(el('calendar-error'));
       renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
       renderCalendarDetails();
-      showTodoToast(`已取消「${todo.content}」`, async () => {
+      showTodoToast(`已取消「${todoDisplayTitle(todo)}」`, async () => {
         await patchTodoStatus(todo.id, prevStatus);
         todo._localStatus = prevStatus;
         if (calItem) calItem.status = prevStatus;
@@ -240,7 +237,11 @@ function getDayTodos(day) {
         seenIds.add(item.id);
         result.push({
           id: item.id,
-          content: item.title || item.content || '',
+          title: item.title || '',
+          content: item.content || '',
+          type: item.type || null,
+          start_date: item.start_date || '',
+          start_time: item.start_time || '',
           due_date: item.date,
           due_time: item.time,
           status: item.status,
@@ -323,6 +324,7 @@ async function loadPlanningData(monthDate, scope = 'calendar') {
   if (todosRes.status === 503) throw new Error(todosBody.error || '服務未就緒，無法管理待辦');
   if (!todosRes.ok || !todosBody.ok) throw new Error(todosBody.error || '無法載入待辦');
   planningToday = todosBody.today;
+  planningTimezone = todosBody.timezone || 'UTC';
   planningExternalDestination = todosBody.external_destination || null;
   planningTodos = (todosBody.todos || []).map(t => Object.assign({}, t, { _localStatus: t.status || 'open' }));
   if (!planningSelectedDate) planningSelectedDate = planningToday;
@@ -417,15 +419,15 @@ if (el('calendar-inline-add')) {
   el('calendar-inline-add').addEventListener('keydown', async (e) => {
     if (e.key === 'Enter') {
       const input = e.target;
-      const content = input.value.trim();
-      if (!content || input.disabled) return;
+      const title = input.value.trim();
+      if (!title || input.disabled) return;
       const due_at = planningSelectedDate || planningToday;
       input.disabled = true;
       try {
         const res = await fetch('/api/todos', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ content, due_at: due_at || undefined })
+          body: JSON.stringify({ title, due_at: due_at || undefined })
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok || !body.ok) throw new Error(body.error || '新增失敗');
@@ -433,7 +435,7 @@ if (el('calendar-inline-add')) {
         clearPlanningError(el('calendar-error'));
         await refreshCalendarTool();
         const newId = body.id;
-        showTodoToast(`已新增「${content}」`, async () => {
+        showTodoToast(`已新增「${title}」`, async () => {
           if (newId) {
             await patchTodoStatus(newId, 'cancelled');
             await refreshCalendarTool();

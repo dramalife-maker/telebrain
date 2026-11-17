@@ -12,6 +12,14 @@
   }
   .todo-row .todo-main { min-width: 0; flex: 1; }
   .todo-row .todo-content { margin: 0; overflow-wrap: anywhere; }
+  button.todo-content {
+    appearance: none; background: transparent; border: 0; padding: 0;
+    font: inherit; color: inherit; text-align: inherit; cursor: pointer;
+  }
+  button.todo-content:hover, button.todo-content:focus { background: transparent; color: inherit; }
+  .todo-type-label, .todo-start-label, .todo-body-indicator {
+    font-size: var(--font-small); line-height: 1.4; color: var(--subtle); flex: 0 0 auto;
+  }
   .todo-row .todo-meta { margin: 4px 0 0; font-size: var(--font-small); color: var(--subtle); }
   .todo-row .item-actions { flex: 0 0 auto; display: flex; gap: 8px; flex-wrap: wrap; }
   .todo-row.is-done .todo-content, .todo-row.is-cancelled .todo-content { text-decoration: line-through; color: var(--muted); }
@@ -1844,7 +1852,7 @@
     padding: 10px 12px;
     display: flex;
     flex-direction: row;
-    align-items: center;
+    align-items: flex-start;
     gap: 10px;
     box-sizing: border-box;
   }
@@ -1884,7 +1892,9 @@
   }
   .overview-col .todo-content {
     margin: 0;
-    flex: 1;
+    flex: 0 1 auto;
+    min-width: 0;
+    max-width: 100%;
     word-break: break-word;
   }
   .overview-col .todo-raw-due {
@@ -2280,6 +2290,16 @@
   #settings-pending-notice button { align-self: flex-start; background: var(--pending-text); color: var(--surface); min-width: 44px; min-height: 44px; }
   #settings-apply-overlay { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--dialog-backdrop); }
   #settings-apply-overlay[hidden] { display: none; }
+  #todo-editor-overlay { position: fixed; inset: 0; z-index: 180; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--dialog-backdrop); }
+  #todo-editor-overlay[hidden] { display: none; }
+  #todo-editor-dialog { width: 100%; max-width: 460px; max-height: calc(100vh - 32px); overflow: auto; border-radius: var(--radius-dialog); padding: 22px 24px; display: flex; flex-direction: column; gap: 8px; background: var(--surface); }
+  #todo-editor-dialog h2 { font-size: 17px; margin: 0; }
+  #todo-editor-dialog label { font-size: var(--font-small); color: var(--subtle); }
+  #todo-editor-dialog input, #todo-editor-dialog textarea, #todo-editor-dialog select { width: 100%; box-sizing: border-box; font: inherit; }
+  #todo-editor-dialog .field-error { margin: 0; }
+  #todo-editor-dialog .actions { justify-content: flex-end; }
+  #todo-editor-source, #todo-editor-completed { margin: 0; color: var(--subtle); font-size: var(--font-small); }
+  #todo-editor-type-link[hidden], #todo-editor-source[hidden], #todo-editor-completed[hidden] { display: none; }
   #settings-apply-dialog { width: 100%; max-width: 460px; max-height: calc(100vh - 32px); overflow: auto; border-radius: var(--radius-dialog); padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; background: var(--surface); }
   #settings-apply-dialog h2 { font-size: 17px; margin: 0; }
   #settings-apply-dialog p { margin: 0; line-height: 1.7; color: var(--muted); }
