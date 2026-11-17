@@ -7593,3 +7593,108 @@ async fn connector_url_change_without_token_clears_it_and_same_url_keeps_it() {
     assert_eq!(json["connectors"][0]["token_hint"], "wxyz");
     assert!(!listed.contains("next-wxyz"));
 }
+
+#[tokio::test]
+async fn todo_sync_manual_run_while_running_returns_409() {
+    let state = test_state_with_store().await;
+    let control = state.store.as_ref().unwrap().sync();
+    assert!(control.try_begin());
+    let (status, _) = call(
+        router(state),
+        post_json("/api/todo-sync/run", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    control.end();
+}
+
+#[tokio::test]
+async fn todo_sync_manual_run_returns_202() {
+    let state = test_state_with_store().await;
+    let control = state.store.as_ref().unwrap().sync();
+    let (status, _) = call(
+        router(state),
+        post_json("/api/todo-sync/run", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let finished = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        while control.is_running() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    assert!(finished.is_ok(), "立即同步應結束");
+}
+
+#[tokio::test]
+async fn todo_sync_status_after_partial_failure() {
+    let fake = crate::todo_sync::fake::start().await;
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool.clone());
+    let connector = ud
+        .insert_connector(&crate::db::todo_sync::ConnectorWrite {
+            name: "A".to_string(),
+            enabled: true,
+            url: fake.url.clone(),
+            token: "tok".to_string(),
+            create_tool: "create_task".to_string(),
+            create_args: serde_json::json!({"name": "{{title}}"}),
+            id_path: "id".to_string(),
+            update_tool: None,
+            update_args: None,
+            status_map: crate::todo_sync::StatusMap {
+                open: Some("未開始".to_string()),
+                doing: Some("進行中".to_string()),
+                done: Some("已完成".to_string()),
+                cancelled: None,
+            },
+        })
+        .await
+        .unwrap();
+    let type_id = ud.add_todo_type("工作").await.unwrap();
+    ud.update_todo_type(type_id, None, None, Some(Some(connector)))
+        .await
+        .unwrap();
+    for title in ["成功一", "成功二", "這筆失敗"] {
+        ud.create_todo(crate::db::userdata::TodoDraft {
+            title: title.to_string(),
+            type_id: Some(type_id),
+            ..crate::db::userdata::TodoDraft::default()
+        })
+        .await
+        .unwrap();
+    }
+    crate::todo_sync::engine::run_once(&pool, &crate::todo_sync::engine::SyncControl::production())
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE todo_sync_runs SET started_at = '2026-11-17 15:20:00', ended_at = '2026-11-17 15:20:00' WHERE connector_id = ?",
+    )
+    .bind(connector)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = call(router(state), get("/api/todo-sync/status")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["running"], false);
+    assert_eq!(json["connectors"][0]["successes"], 2, "{body}");
+    assert_eq!(json["connectors"][0]["failures"], 1, "{body}");
+    assert_eq!(json["connectors"][0]["pending"], 1, "{body}");
+    assert!(
+        json["connectors"][0]["last_error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("建立失敗"),
+        "{body}"
+    );
+    assert_eq!(
+        json["connectors"][0]["ended_at"], "2026-11-17 23:20",
+        "{body}"
+    );
+    assert!(!body.contains("tok"));
+}

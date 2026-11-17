@@ -2302,6 +2302,8 @@
   #todo-editor-type-link[hidden], #todo-editor-source[hidden], #todo-editor-completed[hidden] { display: none; }
   .todo-sync-schema { margin: 8px 0 0; white-space: pre-wrap; font-size: var(--font-small); }
   .todo-sync-connector, .todo-sync-tool { display: flex; gap: 8px; align-items: center; }
+  .todo-sync-connector { flex-wrap: wrap; }
+  .todo-sync-status { flex: 1 0 100%; margin: 0; color: var(--muted); font-size: var(--font-small); }
   #settings-apply-dialog { width: 100%; max-width: 460px; max-height: calc(100vh - 32px); overflow: auto; border-radius: var(--radius-dialog); padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; background: var(--surface); }
   #settings-apply-dialog h2 { font-size: 17px; margin: 0; }
   #settings-apply-dialog p { margin: 0; line-height: 1.7; color: var(--muted); }

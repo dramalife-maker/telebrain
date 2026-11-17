@@ -6888,6 +6888,67 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('external sync shows last run failure and immediate sync', async () => {
+      const connectors = [{ id: 1, name: '客戶同步', enabled: true, url: 'https://example.test/mcp', token_set: false, token_hint: '' }];
+      let running = false;
+      let runPosts = 0;
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/todo-connectors**', route => route.fulfill({
+        json: { ok: true, connectors }
+      }));
+      await context.route('**/api/todo-sync/settings', route => route.fulfill({
+        json: { ok: true, interval_hours: 3, default_connector_id: null }
+      }));
+      await context.route('**/api/todo-types**', route => route.fulfill({
+        json: { ok: true, types: [] }
+      }));
+      await context.route('**/api/todo-sync/status', route => route.fulfill({
+        json: {
+          ok: true,
+          running,
+          connectors: [{
+            id: 1,
+            name: '客戶同步',
+            started_at: '2026-11-17 23:20',
+            ended_at: '2026-11-17 23:20',
+            successes: 2,
+            failures: 1,
+            last_error: 'project_id 無效',
+            pending: 1
+          }]
+        }
+      }));
+      await context.route('**/api/todo-sync/run', route => {
+        runPosts += 1;
+        if (runPosts === 1) {
+          return route.fulfill({ status: 409, json: { ok: false, error: '正在同步' } });
+        }
+        running = true;
+        return route.fulfill({ status: 202, json: { ok: true } });
+      });
+      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).waitFor();
+      const row = page.locator('.todo-sync-connector', { hasText: '客戶同步' });
+      const rowText = await row.innerText();
+      assert.match(rowText, /失敗 1/);
+      assert.match(rowText, /project_id 無效/);
+      assert.match(rowText, /2026-11-17 23:20/);
+      assert.match(rowText, /待重試 1/);
+
+      await page.locator('#todo-sync-run').click();
+      await page.locator('#todo-sync-run-error').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#todo-sync-run-error').innerText(), /正在同步，請稍候/);
+      assert.equal(runPosts, 1);
+
+      await page.locator('#todo-sync-run').click();
+      await page.locator('#todo-sync-run-state').waitFor();
+      assert.match(await page.locator('#todo-sync-run-state').innerText(), /同步中…/);
+      assert.equal(runPosts, 2);
+      running = false;
+      await page.waitForFunction(() => !document.getElementById('todo-sync-run-state')?.textContent?.includes('同步中'));
+      await context.close();
+    });
+
     await check('page states: slow load shows indicator after 300ms and hides on finish', async () => {
       const { context, page } = await fixture(browser, {
         readDelay: { '/api/schedules': 800 },

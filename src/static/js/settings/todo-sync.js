@@ -3,6 +3,8 @@
 let todoSyncConnectors = [];
 let todoSyncTypes = [];
 let todoSyncSettings = { interval_hours: 3, default_connector_id: null };
+let todoSyncStatus = { running: false, connectors: [] };
+let todoSyncPollTimer = null;
 let todoSyncEditingId = null;
 let todoSyncReplaceToken = false;
 let todoSyncTools = [];
@@ -45,10 +47,11 @@ async function todoSyncRead(url, options) {
 
 async function refreshTodoSync() {
   try {
-    const [connectors, settings, types] = await Promise.all([
+    const [connectors, settings, types, status] = await Promise.all([
       todoSyncRead('/api/todo-connectors'),
       todoSyncRead('/api/todo-sync/settings'),
       todoSyncRead('/api/todo-types'),
+      todoSyncRead('/api/todo-sync/status'),
     ]);
     todoSyncConnectors = Array.isArray(connectors.body.connectors) ? connectors.body.connectors : [];
     todoSyncTypes = Array.isArray(types.body.types) ? types.body.types : [];
@@ -58,8 +61,36 @@ async function refreshTodoSync() {
         default_connector_id: settings.body.default_connector_id == null ? null : settings.body.default_connector_id,
       };
     }
+    if (status.body && status.body.ok !== false) {
+      todoSyncStatus = {
+        running: !!status.body.running,
+        connectors: Array.isArray(status.body.connectors) ? status.body.connectors : [],
+      };
+    }
     renderTodoSync();
+    if (todoSyncStatus.running) scheduleTodoSyncPoll();
   } catch (_) {}
+}
+
+function scheduleTodoSyncPoll() {
+  if (todoSyncPollTimer) return;
+  todoSyncPollTimer = setTimeout(() => {
+    todoSyncPollTimer = null;
+    refreshTodoSync();
+  }, 300);
+}
+
+function connectorSyncStatus(id) {
+  return (todoSyncStatus.connectors || []).find(item => item.id === id) || null;
+}
+
+function todoSyncStatusText(connector) {
+  const stat = connectorSyncStatus(connector.id);
+  if (!stat || !stat.ended_at) return '尚未同步';
+  const parts = ['上次同步 ' + stat.ended_at, '成功 ' + (stat.successes || 0), '失敗 ' + (stat.failures || 0)];
+  if (stat.last_error) parts.push(stat.last_error);
+  parts.push('待重試 ' + (stat.pending || 0));
+  return parts.join(' · ');
 }
 
 function connectorOptions(selected) {
@@ -128,11 +159,29 @@ function renderTodoSync() {
       remove.className = 'secondary small';
       remove.textContent = '刪除';
       remove.addEventListener('click', () => confirmDeleteConnector(connector));
-      row.append(name, edit, remove);
+      const status = document.createElement('p');
+      status.className = 'todo-sync-status';
+      status.textContent = todoSyncStatusText(connector);
+      row.append(name, edit, remove, status);
       list.appendChild(row);
     }
   }
+  const state = el('todo-sync-run-state');
+  if (state) state.textContent = todoSyncStatus.running ? '同步中…' : '';
   if (typeof renderSettingsGroups === 'function') renderSettingsGroups();
+}
+
+async function runTodoSyncNow() {
+  const { res } = await todoSyncRead('/api/todo-sync/run', { method: 'POST' });
+  if (res.status === 409) {
+    setTodoSyncError('todo-sync-run-error', '正在同步，請稍候');
+    return;
+  }
+  setTodoSyncError('todo-sync-run-error', '');
+  todoSyncStatus.running = true;
+  const state = el('todo-sync-run-state');
+  if (state) state.textContent = '同步中…';
+  await refreshTodoSync();
 }
 
 async function saveTodoSyncSettings(patch) {
@@ -402,6 +451,7 @@ if (el('todo-sync-interval')) {
   });
 }
 if (el('todo-sync-add')) el('todo-sync-add').addEventListener('click', () => openTodoSyncEditor(null));
+if (el('todo-sync-run')) el('todo-sync-run').addEventListener('click', () => { runTodoSyncNow(); });
 if (el('todo-sync-preset')) el('todo-sync-preset').addEventListener('click', applyTodoSyncPreset);
 if (el('todo-sync-tools')) el('todo-sync-tools').addEventListener('click', () => { loadTodoSyncTools(); });
 if (el('todo-sync-preview')) el('todo-sync-preview').addEventListener('click', () => { previewTodoSync(); });

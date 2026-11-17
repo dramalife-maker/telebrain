@@ -53,6 +53,31 @@ CREATE TABLE IF NOT EXISTS todo_sync_settings (
     default_connector_id  INTEGER
 );
 
+-- 待辦在某個連接器上的對照。同一待辦最多一筆 active = 1。
+CREATE TABLE IF NOT EXISTS todo_sync_links (
+    todo_id      INTEGER NOT NULL,
+    connector_id INTEGER NOT NULL,
+    external_id  TEXT,
+    args_hash    TEXT    NOT NULL DEFAULT '',
+    last_push_at TEXT,
+    active       INTEGER NOT NULL DEFAULT 0,
+    last_error   TEXT,
+    PRIMARY KEY (todo_id, connector_id)
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS todo_sync_links_one_active
+    ON todo_sync_links (todo_id) WHERE active = 1;
+
+-- 每個連接器最近一輪的結果。時間是 UTC，格式 YYYY-MM-DD HH:MM:SS。
+CREATE TABLE IF NOT EXISTS todo_sync_runs (
+    connector_id INTEGER PRIMARY KEY,
+    started_at   TEXT,
+    ended_at     TEXT,
+    successes    INTEGER NOT NULL DEFAULT 0,
+    failures     INTEGER NOT NULL DEFAULT 0,
+    last_error   TEXT
+);
+
 -- 明確長期記憶（偏好／約束／約定）；非逐則聊天紀錄。
 -- chat_id IS NULL = 全域；有值時與 message_thread_id 成對綁定 thread。
 CREATE TABLE IF NOT EXISTS memories (

@@ -1,6 +1,7 @@
-//! 待辦外部同步的連接器：參數範本、外部編號、MCP 客戶端與設定 API。
+//! 待辦外部同步：參數範本、外部編號、MCP 客戶端、同步引擎與設定 API。
 
 pub mod client;
+pub mod engine;
 #[cfg(test)]
 pub mod fake;
 pub mod http;

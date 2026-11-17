@@ -80,6 +80,8 @@ pub struct ScheduleSummary {
 
 pub struct Store {
     pool: SqlitePool,
+    /// 同一時間只跑一輪外部同步。設定 API 與背景迴圈共用這一把。
+    sync: std::sync::Arc<crate::todo_sync::engine::SyncControl>,
 }
 
 impl Store {
@@ -97,7 +99,10 @@ impl Store {
         apply_schema(&pool).await?;
         seed_models(&pool).await?;
         let _ = crate::db::settings::import_yaml_if_empty(&pool, path.as_ref()).await?;
-        Ok(Self { pool })
+        Ok(Self {
+            pool,
+            sync: crate::todo_sync::engine::SyncControl::production(),
+        })
     }
 
     pub async fn close(&self) {
@@ -108,6 +113,10 @@ impl Store {
     /// 不像 Python 版 sqlite3 module 需要另開一條連線）。
     pub fn pool(&self) -> &SqlitePool {
         &self.pool
+    }
+
+    pub fn sync(&self) -> std::sync::Arc<crate::todo_sync::engine::SyncControl> {
+        self.sync.clone()
     }
 
     // ---- projects ----

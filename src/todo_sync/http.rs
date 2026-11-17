@@ -537,6 +537,64 @@ fn upstream_error(token: &str, message: &str) -> Response {
         .into_response()
 }
 
+pub async fn todo_sync_status(State(state): State<SettingsState>) -> Response {
+    let Some(store) = state.store.clone() else {
+        return unavailable();
+    };
+    let timezone = scheduler_timezone(store.pool()).await;
+    let running = store.sync().is_running();
+    let rows = match crate::todo_sync::engine::load_sync_status(store.pool()).await {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::error!(%err, "讀取同步狀態失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "讀取同步狀態失敗" })),
+            )
+                .into_response();
+        }
+    };
+    let connectors = rows
+        .iter()
+        .map(|row| {
+            json!({
+                "id": row.id,
+                "name": row.name,
+                "started_at": row.started_at.as_deref().map(|text| crate::todo_sync::engine::format_sync_time(text, &timezone)),
+                "ended_at": row.ended_at.as_deref().map(|text| crate::todo_sync::engine::format_sync_time(text, &timezone)),
+                "successes": row.successes,
+                "failures": row.failures,
+                "last_error": row.last_error,
+                "pending": row.pending,
+            })
+        })
+        .collect::<Vec<_>>();
+    Json(json!({ "ok": true, "running": running, "connectors": connectors })).into_response()
+}
+
+pub async fn run_todo_sync(State(state): State<SettingsState>) -> Response {
+    let Some(store) = state.store.clone() else {
+        return unavailable();
+    };
+    let control = store.sync();
+    if !control.try_begin() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "ok": false, "error": "正在同步" })),
+        )
+            .into_response();
+    }
+    crate::todo_sync::engine::spawn_sync_run(control, store.pool().clone());
+    (StatusCode::ACCEPTED, Json(json!({ "ok": true }))).into_response()
+}
+
+async fn scheduler_timezone(pool: &sqlx::SqlitePool) -> String {
+    match crate::db::settings::load(pool).await {
+        Ok(crate::db::settings::LoadOutcome::Loaded(config)) => config.scheduler.timezone,
+        _ => "UTC".to_string(),
+    }
+}
+
 fn fields_of_todo(todo: &crate::db::userdata::TodoRow) -> TemplateFields {
     let (due_date, due_time) = split_when(todo.due_at.as_deref());
     let (start_date, start_time) = split_when(todo.start_at.as_deref());

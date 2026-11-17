@@ -787,6 +787,11 @@ impl App {
         }
 
         let mut dispatcher = tokio::spawn(run_dispatcher(self.chat.clone()));
+        let sync_control = self.store.sync();
+        let sync_handle = tokio::spawn(telebrain::todo_sync::engine::run_sync_loop(
+            sync_control.clone(),
+            self.store.pool().clone(),
+        ));
         let scheduler_handle = tokio::spawn({
             let scheduler = self.scheduler.clone();
             async move { scheduler.run_forever().await }
@@ -950,6 +955,8 @@ impl App {
                     let Some(req) = req else { continue };
                     tracing::info!("收到套用並重啟請求，收工後以新設定重建");
                     drain_session_tasks(&mut session_tasks, SESSION_TASK_DRAIN_TIMEOUT).await;
+                    sync_control.request_stop();
+                    let _ = sync_handle.await;
                     dispatcher.abort();
                     scheduler_handle.abort();
                     heartbeat_handle.abort();
@@ -974,6 +981,8 @@ impl App {
         }
 
         drain_session_tasks(&mut session_tasks, SESSION_TASK_DRAIN_TIMEOUT).await;
+        sync_control.request_stop();
+        let _ = sync_handle.await;
         dispatcher.abort();
         scheduler_handle.abort();
         heartbeat_handle.abort();

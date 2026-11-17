@@ -110,6 +110,14 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
             get(crate::todo_sync::http::get_todo_sync_settings)
                 .patch(crate::todo_sync::http::patch_todo_sync_settings),
         )
+        .route(
+            "/api/todo-sync/status",
+            get(crate::todo_sync::http::todo_sync_status),
+        )
+        .route(
+            "/api/todo-sync/run",
+            post(crate::todo_sync::http::run_todo_sync),
+        )
         .route("/api/sessions", get(list_sessions))
         .route("/api/schedules", get(list_schedules).post(create_schedule_handler))
         .route("/api/schedules/preview", post(preview_schedule))
