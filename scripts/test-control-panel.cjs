@@ -2447,6 +2447,45 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('calendar toolbar buttons sit left next to the month label', async () => {
+      for (const width of [1440, 390]) {
+        const { context, page, errors } = await fixture(browser, { planning: true });
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto('http://telebrain.test/?view=calendar');
+        await page.locator('#calendar-prev').waitFor({ state: 'visible' });
+        const box = id => page.locator(id).evaluate(el => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top }; });
+        const label = await page.locator('#calendar-month-label').evaluate(el => { const range = document.createRange(); range.selectNodeContents(el); return { right: range.getBoundingClientRect().right }; });
+        const prev = await box('#calendar-prev');
+        const today = await box('#calendar-today');
+        const next = await box('#calendar-next');
+        assert(prev.left >= label.right && prev.left - label.right <= 24, `prev button sits right after the month label at ${width}px, gap ${prev.left - label.right}`);
+        assert(prev.right <= today.left && today.right <= next.left, 'buttons keep prev, today, next order');
+        assert(width > 640 ? next.right < width / 2 : next.right <= width, `buttons stay left at ${width}px, next.right ${next.right}`);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    });
+
+    await check('calendar legend sits above the month grid and aligns right', async () => {
+      for (const width of [1440, 390]) {
+        const { context, page, errors } = await fixture(browser, { planning: true });
+        await page.setViewportSize({ width, height: 900 });
+        await page.goto('http://telebrain.test/?view=calendar');
+        await page.locator('#calendar-legend').waitFor({ state: 'visible' });
+        const geo = await page.evaluate(() => {
+          const rect = id => { const r = document.getElementById(id).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right }; };
+          const items = [...document.querySelectorAll('#calendar-legend .legend-item')].map(e => e.getBoundingClientRect().right);
+          return { legend: rect('calendar-legend'), grid: rect('calendar-grid'), toolbar: document.querySelector('.planning-calendar .cal-toolbar').getBoundingClientRect().bottom, lastRight: Math.max(...items) };
+        });
+        assert(geo.legend.bottom <= geo.grid.top, `legend sits above the grid at ${width}px`);
+        assert(geo.legend.top >= geo.toolbar, `legend sits below the toolbar at ${width}px`);
+        assert(geo.legend.right - geo.lastRight <= 1, `legend items end at the right edge at ${width}px, gap ${geo.legend.right - geo.lastRight}`);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `no horizontal overflow at ${width}px`);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    });
+
     await check('overview undated column shows undated with arrow and count, and undatedPeek when collapsed', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       await context.route('**/api/todos', route => {
