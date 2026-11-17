@@ -9,10 +9,16 @@ PRAGMA busy_timeout = 5000;
 
 CREATE TABLE IF NOT EXISTS todos (
     id          INTEGER PRIMARY KEY,
+    title       TEXT    NOT NULL DEFAULT '',
     content     TEXT    NOT NULL,
     status      TEXT    NOT NULL DEFAULT 'open'
                 CHECK (status IN ('open', 'doing', 'done', 'cancelled')),
     due_at      TEXT,
+    start_at    TEXT,
+    type_id     INTEGER,
+    completed_at TEXT,
+    source_type TEXT,
+    source      TEXT,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );

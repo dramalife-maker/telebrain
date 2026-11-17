@@ -46,12 +46,143 @@ fn memory_visible_to(
     mem.chat_id.as_deref() == viewer_chat_id && mem.message_thread_id.as_deref() == viewer_thread_id
 }
 
+pub const TODO_TITLE_MAX_CHARS: usize = 200;
+
+macro_rules! todo_sql {
+    ($tail:literal) => {
+        concat!(
+            "SELECT t.id, t.title, t.content, t.status, t.due_at, t.start_at, \
+             t.type_id, y.name AS type_name, t.completed_at, t.source_type, t.source \
+             FROM todos t LEFT JOIN todo_types y ON y.id = t.type_id ",
+            $tail
+        )
+    };
+}
+
+fn todo_from_row(row: sqlx::sqlite::SqliteRow) -> TodoRow {
+    TodoRow {
+        id: row.get("id"),
+        title: row.get("title"),
+        content: row.get("content"),
+        status: row.get("status"),
+        due_at: row.get("due_at"),
+        start_at: row.get("start_at"),
+        type_id: row.get("type_id"),
+        type_name: row.get("type_name"),
+        completed_at: row.get("completed_at"),
+        source_type: row.get("source_type"),
+        source: row.get("source"),
+    }
+}
+
+fn clean_todo_title(title: &str) -> Result<String, TodoWriteError> {
+    let title = title.trim();
+    if title.is_empty() {
+        return Err(TodoWriteError::BlankTitle);
+    }
+    if title.chars().count() > TODO_TITLE_MAX_CHARS {
+        return Err(TodoWriteError::TitleTooLong);
+    }
+    Ok(title.to_string())
+}
+
+fn blank_to_none(value: Option<&str>) -> Option<String> {
+    value
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map(str::to_string)
+}
+
+fn normalize_todo_when(value: Option<&str>) -> Result<Option<String>, TodoWriteError> {
+    let Some(value) = value.map(str::trim).filter(|text| !text.is_empty()) else {
+        return Ok(None);
+    };
+    if !crate::schedules::is_valid_todo_due_at(value) {
+        return Err(TodoWriteError::BadDate);
+    }
+    Ok(Some(value.to_string()))
+}
+
+fn is_todo_status(status: &str) -> bool {
+    matches!(status, "open" | "doing" | "done" | "cancelled")
+}
+
+/// 任一邊沒有時間時只比日期。
+fn start_after_due(start: &str, due: &str) -> bool {
+    let (start_date, start_time) = crate::schedules::parse_todo_due_at(start);
+    let (due_date, due_time) = crate::schedules::parse_todo_due_at(due);
+    let (Some(start_date), Some(due_date)) = (start_date, due_date) else {
+        return false;
+    };
+    if start_date != due_date {
+        return start_date > due_date;
+    }
+    match (start_time, due_time) {
+        (Some(start_time), Some(due_time)) => start_time > due_time,
+        _ => false,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TodoRow {
     pub id: i64,
+    pub title: String,
     pub content: String,
     pub status: String,
     pub due_at: Option<String>,
+    pub start_at: Option<String>,
+    pub type_id: Option<i64>,
+    pub type_name: Option<String>,
+    pub completed_at: Option<String>,
+    pub source_type: Option<String>,
+    pub source: Option<String>,
+}
+
+impl TodoRow {
+    /// 顯示標題。title 為空時用 content。
+    pub fn display_title(&self) -> &str {
+        let title = self.title.trim();
+        if title.is_empty() {
+            self.content.as_str()
+        } else {
+            title
+        }
+    }
+}
+
+/// 新待辦。title 必填；content 可為空字串。
+#[derive(Debug, Clone, Default)]
+pub struct TodoDraft {
+    pub title: String,
+    pub content: String,
+    pub type_id: Option<i64>,
+    pub start_at: Option<String>,
+    pub due_at: Option<String>,
+    pub source_type: Option<String>,
+    pub source: Option<String>,
+}
+
+/// 部分更新。外層 None 表示不改；內層 None 表示清除。
+#[derive(Debug, Clone, Default)]
+pub struct TodoUpdate {
+    pub title: Option<String>,
+    pub content: Option<Option<String>>,
+    pub type_id: Option<Option<i64>>,
+    pub start_at: Option<Option<String>>,
+    pub due_at: Option<Option<String>>,
+    pub status: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum TodoWriteError {
+    BlankTitle,
+    TitleTooLong,
+    BadDate,
+    StartAfterDue,
+    UnknownType,
+    InvalidStatus,
+    NotFound,
+    Db(sqlx::Error),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,57 +317,145 @@ impl UserDataStore {
             .await
     }
 
+    /// 新增帶標題的待辦。空白標題拒絕寫入。
+    pub async fn create_todo(&self, draft: TodoDraft) -> Result<i64, TodoWriteError> {
+        let title = clean_todo_title(&draft.title)?;
+        let content = draft.content.trim().to_string();
+        let start_at = normalize_todo_when(draft.start_at.as_deref())?;
+        let due_at = normalize_todo_when(draft.due_at.as_deref())?;
+        if let (Some(start), Some(due)) = (start_at.as_deref(), due_at.as_deref())
+            && start_after_due(start, due)
+        {
+            return Err(TodoWriteError::StartAfterDue);
+        }
+        if let Some(type_id) = draft.type_id {
+            self.require_todo_type(type_id).await?;
+        }
+        let source_type = blank_to_none(draft.source_type.as_deref());
+        let source = blank_to_none(draft.source.as_deref());
+        sqlx::query_scalar(
+            "INSERT INTO todos (title, content, type_id, start_at, due_at, source_type, source) \
+             VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id",
+        )
+        .bind(title)
+        .bind(content)
+        .bind(draft.type_id)
+        .bind(start_at)
+        .bind(due_at)
+        .bind(source_type)
+        .bind(source)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(TodoWriteError::Db)
+    }
+
+    pub async fn get_todo(&self, todo_id: i64) -> sqlx::Result<Option<TodoRow>> {
+        let row = sqlx::query(todo_sql!("WHERE t.id = ?"))
+            .bind(todo_id)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row.map(todo_from_row))
+    }
+
+    /// 改標題、內文、類型、時間或狀態。驗證失敗時不寫入。
+    pub async fn update_todo(&self, todo_id: i64, patch: TodoUpdate) -> Result<(), TodoWriteError> {
+        let Some(current) = self.get_todo(todo_id).await.map_err(TodoWriteError::Db)? else {
+            return Err(TodoWriteError::NotFound);
+        };
+        let title = match patch.title {
+            Some(title) => clean_todo_title(&title)?,
+            None => current.title.clone(),
+        };
+        let content = match patch.content {
+            Some(value) => value.unwrap_or_default().trim().to_string(),
+            None => current.content.clone(),
+        };
+        let type_id = match patch.type_id {
+            Some(value) => value,
+            None => current.type_id,
+        };
+        let start_at = match patch.start_at {
+            Some(value) => normalize_todo_when(value.as_deref())?,
+            None => current.start_at.clone(),
+        };
+        let due_at = match patch.due_at {
+            Some(value) => normalize_todo_when(value.as_deref())?,
+            None => current.due_at.clone(),
+        };
+        let status = match patch.status {
+            Some(status) if is_todo_status(&status) => status,
+            Some(_) => return Err(TodoWriteError::InvalidStatus),
+            None => current.status.clone(),
+        };
+        if let (Some(start), Some(due)) = (start_at.as_deref(), due_at.as_deref())
+            && start_after_due(start, due)
+        {
+            return Err(TodoWriteError::StartAfterDue);
+        }
+        if let Some(type_id) = type_id {
+            self.require_todo_type(type_id).await?;
+        }
+        let completed_mode = if status == "done" && current.status == "done" {
+            "keep"
+        } else if status == "done" {
+            "now"
+        } else {
+            "clear"
+        };
+        sqlx::query(
+            "UPDATE todos SET title = ?, content = ?, type_id = ?, start_at = ?, due_at = ?, \
+             status = ?, completed_at = CASE WHEN ? = 'keep' THEN completed_at \
+             WHEN ? = 'now' THEN datetime('now') ELSE NULL END, updated_at = datetime('now') \
+             WHERE id = ?",
+        )
+        .bind(title)
+        .bind(content)
+        .bind(type_id)
+        .bind(start_at)
+        .bind(due_at)
+        .bind(status)
+        .bind(completed_mode)
+        .bind(completed_mode)
+        .bind(todo_id)
+        .execute(&self.pool)
+        .await
+        .map_err(TodoWriteError::Db)?;
+        Ok(())
+    }
+
     pub async fn list_todos(&self, status: Option<&str>, limit: i64) -> sqlx::Result<Vec<TodoRow>> {
         let rows = match status {
             Some(status) => {
-                sqlx::query(
-                    "SELECT id, content, status, due_at FROM todos WHERE status = ? \
-                     ORDER BY due_at IS NULL, due_at, id LIMIT ?",
-                )
+                sqlx::query(todo_sql!(
+                    "WHERE t.status = ? ORDER BY t.due_at IS NULL, t.due_at, t.id LIMIT ?"
+                ))
                 .bind(status)
                 .bind(limit)
                 .fetch_all(&self.pool)
                 .await?
             }
             None => {
-                sqlx::query(
-                    "SELECT id, content, status, due_at FROM todos \
-                     ORDER BY due_at IS NULL, due_at, id LIMIT ?",
-                )
+                sqlx::query(todo_sql!(
+                    "ORDER BY t.due_at IS NULL, t.due_at, t.id LIMIT ?"
+                ))
                 .bind(limit)
                 .fetch_all(&self.pool)
                 .await?
             }
         };
-        Ok(rows
-            .into_iter()
-            .map(|r| TodoRow {
-                id: r.get("id"),
-                content: r.get("content"),
-                status: r.get("status"),
-                due_at: r.get("due_at"),
-            })
-            .collect())
+        Ok(rows.into_iter().map(todo_from_row).collect())
     }
 
     /// 列出 status 為 open 或 doing 的待辦。
     pub async fn list_active_todos(&self, limit: i64) -> sqlx::Result<Vec<TodoRow>> {
-        let rows = sqlx::query(
-            "SELECT id, content, status, due_at FROM todos WHERE status IN ('open', 'doing') \
-             ORDER BY due_at IS NULL, due_at, id LIMIT ?",
-        )
+        let rows = sqlx::query(todo_sql!(
+            "WHERE t.status IN ('open', 'doing') \
+             ORDER BY t.due_at IS NULL, t.due_at, t.id LIMIT ?"
+        ))
         .bind(limit)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| TodoRow {
-                id: r.get("id"),
-                content: r.get("content"),
-                status: r.get("status"),
-                due_at: r.get("due_at"),
-            })
-            .collect())
+        Ok(rows.into_iter().map(todo_from_row).collect())
     }
 
     /// 依 due_at 範圍查詢已完成（done）的待辦。
@@ -245,37 +464,44 @@ impl UserDataStore {
         from_date: &str,
         to_date: &str,
     ) -> sqlx::Result<Vec<TodoRow>> {
-        let rows = sqlx::query(
-            "SELECT id, content, status, due_at FROM todos \
-             WHERE status = 'done' AND due_at IS NOT NULL \
-               AND substr(due_at, 1, 10) >= ? AND substr(due_at, 1, 10) <= ? \
-             ORDER BY due_at, id",
-        )
+        let rows = sqlx::query(todo_sql!(
+            "WHERE t.status = 'done' AND t.due_at IS NOT NULL \
+               AND substr(t.due_at, 1, 10) >= ? AND substr(t.due_at, 1, 10) <= ? \
+             ORDER BY t.due_at, t.id"
+        ))
         .bind(from_date)
         .bind(to_date)
         .fetch_all(&self.pool)
         .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| TodoRow {
-                id: r.get("id"),
-                content: r.get("content"),
-                status: r.get("status"),
-                due_at: r.get("due_at"),
-            })
-            .collect())
+        Ok(rows.into_iter().map(todo_from_row).collect())
     }
 
     pub async fn set_todo_status(&self, todo_id: i64, status: &str) -> sqlx::Result<bool> {
         let result = sqlx::query(
-            "UPDATE todos SET status = ?, updated_at = datetime('now') WHERE id = ? AND status != ?",
+            "UPDATE todos SET status = ?, \
+             completed_at = CASE WHEN ? = 'done' THEN datetime('now') ELSE NULL END, \
+             updated_at = datetime('now') WHERE id = ? AND status != ?",
         )
+        .bind(status)
         .bind(status)
         .bind(todo_id)
         .bind(status)
         .execute(&self.pool)
         .await?;
         Ok(result.rows_affected() > 0)
+    }
+
+    async fn require_todo_type(&self, type_id: i64) -> Result<(), TodoWriteError> {
+        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM todo_types WHERE id = ?")
+            .bind(type_id)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(TodoWriteError::Db)?;
+        if exists.is_none() {
+            Err(TodoWriteError::UnknownType)
+        } else {
+            Ok(())
+        }
     }
 
     pub async fn todo_exists(&self, todo_id: i64) -> sqlx::Result<bool> {
@@ -985,43 +1211,25 @@ fn todo_type_write_error(err: sqlx::Error) -> TodoTypeError {
     }
 }
 
-/// `todos.type_id` 欄位存在與否；欄位尚未加入時類型的待辦數恆為 0。
-async fn todos_have_type_id(pool: &SqlitePool) -> sqlx::Result<bool> {
-    let count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM pragma_table_info('todos') WHERE name = 'type_id'",
-    )
-    .fetch_one(pool)
-    .await?;
-    Ok(count > 0)
-}
-
 impl UserDataStore {
     /// 依 `sort_order`、`id` 排序列出類型與各自被待辦引用的筆數。
     pub async fn list_todo_types(&self) -> sqlx::Result<Vec<TodoTypeRow>> {
-        let rows =
-            sqlx::query("SELECT id, name, sort_order FROM todo_types ORDER BY sort_order, id")
-                .fetch_all(&self.pool)
-                .await?;
-        let counted = todos_have_type_id(&self.pool).await?;
-        let mut types = Vec::with_capacity(rows.len());
-        for row in rows {
-            let id: i64 = row.get("id");
-            let todo_count = if counted {
-                sqlx::query_scalar("SELECT COUNT(*) FROM todos WHERE type_id = ?")
-                    .bind(id)
-                    .fetch_one(&self.pool)
-                    .await?
-            } else {
-                0
-            };
-            types.push(TodoTypeRow {
-                id,
+        let rows = sqlx::query(
+            "SELECT y.id, y.name, y.sort_order, \
+                    (SELECT COUNT(*) FROM todos t WHERE t.type_id = y.id) AS todo_count \
+             FROM todo_types y ORDER BY y.sort_order, y.id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| TodoTypeRow {
+                id: row.get("id"),
                 name: row.get("name"),
                 sort_order: row.get("sort_order"),
-                todo_count,
-            });
-        }
-        Ok(types)
+                todo_count: row.get("todo_count"),
+            })
+            .collect())
     }
 
     /// 新增類型並排在清單最後。
@@ -1082,15 +1290,13 @@ impl UserDataStore {
         if exists.is_none() {
             return Err(TodoTypeError::NotFound);
         }
-        let cleared = if todos_have_type_id(&self.pool).await? {
-            sqlx::query("UPDATE todos SET type_id = NULL WHERE type_id = ?")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected() as i64
-        } else {
-            0
-        };
+        let cleared = sqlx::query(
+            "UPDATE todos SET type_id = NULL, updated_at = datetime('now') WHERE type_id = ?",
+        )
+        .bind(id)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected() as i64;
         sqlx::query("DELETE FROM todo_types WHERE id = ?")
             .bind(id)
             .execute(&mut *tx)
@@ -2016,10 +2222,6 @@ mod tests {
         let ud = temp_userdata().await;
         let work = ud.add_todo_type("工作").await.unwrap();
         let life = ud.add_todo_type("生活").await.unwrap();
-        sqlx::query("ALTER TABLE todos ADD COLUMN type_id INTEGER")
-            .execute(ud.pool())
-            .await
-            .unwrap();
         for (content, type_id) in [
             ("a", Some(work)),
             ("b", Some(work)),
@@ -2058,5 +2260,113 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(cleared, 3);
+    }
+
+    fn titled(title: &str) -> TodoDraft {
+        TodoDraft {
+            title: title.into(),
+            ..TodoDraft::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn legacy_todo_display_title_falls_back_to_content() {
+        let ud = temp_userdata().await;
+        let id = ud.add_todo("買牛奶", None).await.unwrap();
+        let row = ud.get_todo(id).await.unwrap().unwrap();
+        assert_eq!(row.title, "");
+        assert_eq!(row.content, "買牛奶");
+        assert_eq!(row.display_title(), "買牛奶");
+    }
+
+    #[tokio::test]
+    async fn blank_title_is_rejected() {
+        let ud = temp_userdata().await;
+        let err = ud.create_todo(titled("  ")).await.unwrap_err();
+        assert!(matches!(err, TodoWriteError::BlankTitle));
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(ud.pool())
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn deleting_type_clears_it_from_todos() {
+        let ud = temp_userdata().await;
+        let work = ud.add_todo_type("工作").await.unwrap();
+        let mut first = titled("甲");
+        first.type_id = Some(work);
+        let mut second = titled("乙");
+        second.type_id = Some(work);
+        ud.create_todo(first).await.unwrap();
+        ud.create_todo(second).await.unwrap();
+        assert_eq!(ud.delete_todo_type(work).await.unwrap(), 2);
+        let rows = ud.list_todos(None, 10).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|row| row.type_id.is_none()));
+    }
+
+    #[tokio::test]
+    async fn start_after_due_is_rejected() {
+        let ud = temp_userdata().await;
+        let mut draft = titled("報價");
+        draft.start_at = Some("2026-11-20".into());
+        draft.due_at = Some("2026-11-18".into());
+        let err = ud.create_todo(draft).await.unwrap_err();
+        assert!(matches!(err, TodoWriteError::StartAfterDue));
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(ud.pool())
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    async fn same_day_start_time_and_date_due_is_accepted() {
+        let ud = temp_userdata().await;
+        let mut draft = titled("報價");
+        draft.start_at = Some("2026-11-20 14:00".into());
+        draft.due_at = Some("2026-11-20".into());
+        let id = ud.create_todo(draft).await.unwrap();
+        let row = ud.get_todo(id).await.unwrap().unwrap();
+        assert_eq!(row.start_at.as_deref(), Some("2026-11-20 14:00"));
+        assert_eq!(row.due_at.as_deref(), Some("2026-11-20"));
+    }
+
+    #[tokio::test]
+    async fn reopening_clears_completed_at() {
+        let ud = temp_userdata().await;
+        let id = ud.create_todo(titled("買牛奶")).await.unwrap();
+        assert!(ud.set_todo_status(id, "done").await.unwrap());
+        let done = ud.get_todo(id).await.unwrap().unwrap();
+        assert!(done.completed_at.is_some());
+        let kept = done.completed_at.clone();
+        assert!(!ud.set_todo_status(id, "done").await.unwrap());
+        let again = ud.get_todo(id).await.unwrap().unwrap();
+        assert_eq!(again.completed_at, kept);
+        assert!(ud.set_todo_status(id, "open").await.unwrap());
+        let open = ud.get_todo(id).await.unwrap().unwrap();
+        assert_eq!(open.completed_at, None);
+    }
+
+    #[tokio::test]
+    async fn create_todo_records_manual_and_inbox_candidate_source() {
+        let ud = temp_userdata().await;
+        let mut manual = titled("買牛奶");
+        manual.source_type = Some("manual".into());
+        manual.source = Some("{}".into());
+        let manual_id = ud.create_todo(manual).await.unwrap();
+        let manual_row = ud.get_todo(manual_id).await.unwrap().unwrap();
+        assert_eq!(manual_row.source_type.as_deref(), Some("manual"));
+        assert_eq!(manual_row.source.as_deref(), Some("{}"));
+
+        let mut candidate = titled("回覆");
+        candidate.source_type = Some("inbox_candidate".into());
+        candidate.source = Some(r#"{"chat_id":-100,"thread_id":"42","message_id":500}"#.into());
+        let candidate_id = ud.create_todo(candidate).await.unwrap();
+        let row = ud.get_todo(candidate_id).await.unwrap().unwrap();
+        assert_eq!(row.source_type.as_deref(), Some("inbox_candidate"));
+        assert!(row.source.unwrap().contains("\"message_id\":500"));
     }
 }

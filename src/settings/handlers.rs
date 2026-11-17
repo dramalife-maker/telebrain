@@ -26,7 +26,8 @@ use crate::config::{AgentProfileName, Config, SECRET_MASK, SaveError, port_avail
 use crate::db::settings::LoadOutcome;
 use crate::db::store::Store;
 use crate::db::userdata::{
-    MemoryAddError, MemoryUpdateError, ScheduleUpdate, TodoTypeError, UserDataStore,
+    MemoryAddError, MemoryUpdateError, ScheduleUpdate, TodoDraft, TodoRow, TodoTypeError,
+    TodoUpdate, TodoWriteError, UserDataStore,
 };
 use crate::projects::{self, ProjectWrite};
 use crate::schedule_templates::{self, ScheduleTemplate, TEMPLATES};
@@ -1459,6 +1460,150 @@ async fn load_inbox_external_destination(store: &Store) -> Result<Option<String>
     }
 }
 
+fn when_parts(raw: Option<&str>) -> (Option<String>, Option<String>) {
+    raw.map(crate::schedules::parse_todo_due_at)
+        .unwrap_or((None, None))
+}
+
+/// `source` 只存識別 JSON。解析失敗時原樣回傳字串。
+fn source_value(source: &Option<String>) -> Value {
+    match source
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+    {
+        None => Value::Null,
+        Some(text) => serde_json::from_str(text).unwrap_or_else(|_| json!(text)),
+    }
+}
+
+fn todo_json(row: &TodoRow) -> Value {
+    let (due_date, due_time) = when_parts(row.due_at.as_deref());
+    let (start_date, start_time) = when_parts(row.start_at.as_deref());
+    let title = {
+        let title = row.title.trim();
+        if title.is_empty() {
+            Value::Null
+        } else {
+            json!(title)
+        }
+    };
+    let type_json = match (row.type_id, row.type_name.as_deref()) {
+        (Some(id), Some(name)) => json!({ "id": id, "name": name }),
+        _ => Value::Null,
+    };
+    json!({
+        "id": row.id,
+        "title": title,
+        "content": row.content,
+        "status": row.status,
+        "due_at": row.due_at,
+        "due_date": due_date,
+        "due_time": due_time,
+        "start_at": row.start_at,
+        "start_date": start_date,
+        "start_time": start_time,
+        "type": type_json,
+        "completed_at": row.completed_at,
+        "source_type": row.source_type,
+        "source": source_value(&row.source),
+    })
+}
+
+fn todo_write_response(err: TodoWriteError) -> Response {
+    match err {
+        TodoWriteError::Db(err) => {
+            tracing::error!(%err, "寫入待辦失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "寫入待辦失敗" })),
+            )
+                .into_response()
+        }
+        TodoWriteError::NotFound => (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "ok": false, "error": "找不到待辦" })),
+        )
+            .into_response(),
+        TodoWriteError::BlankTitle => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "標題不能空白" })),
+        )
+            .into_response(),
+        TodoWriteError::TitleTooLong => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "標題不可超過 200 字" })),
+        )
+            .into_response(),
+        TodoWriteError::BadDate => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "日期格式須為 YYYY-MM-DD 或 YYYY-MM-DD HH:MM" })),
+        )
+            .into_response(),
+        TodoWriteError::StartAfterDue => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "開始時間不可晚於期限" })),
+        )
+            .into_response(),
+        TodoWriteError::UnknownType => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "找不到這個類型" })),
+        )
+            .into_response(),
+        TodoWriteError::InvalidStatus => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "status 須為 open、doing、done 或 cancelled" })),
+        )
+            .into_response(),
+    }
+}
+
+/// JSON null 仍是有送值，用來和省略欄位分開。
+fn deserialize_present<'de, D>(deserializer: D) -> Result<Option<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Value::deserialize(deserializer).map(Some)
+}
+
+fn field_error(message: &'static str) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "ok": false, "error": message })),
+    )
+        .into_response()
+}
+
+/// 省略不改；null 清除；字串寫入。
+fn clearable_text(value: Option<Value>) -> Result<Option<Option<String>>, &'static str> {
+    match value {
+        None => Ok(None),
+        Some(Value::Null) => Ok(Some(None)),
+        Some(Value::String(text)) => Ok(Some(Some(text))),
+        Some(_) => Err("欄位須為字串或 null"),
+    }
+}
+
+/// 省略的 type_id 不改；null 或空字串清除。
+fn clearable_type_id(value: Option<Value>) -> Result<Option<Option<i64>>, &'static str> {
+    let Some(value) = value else {
+        return Ok(None);
+    };
+    match value {
+        Value::Null => Ok(Some(None)),
+        Value::String(text) if text.trim().is_empty() => Ok(Some(None)),
+        Value::Number(number) => match number.as_i64() {
+            Some(id) => Ok(Some(Some(id))),
+            None => Err("找不到這個類型"),
+        },
+        Value::String(text) => match text.trim().parse::<i64>() {
+            Ok(id) => Ok(Some(Some(id))),
+            Err(_) => Err("找不到這個類型"),
+        },
+        _ => Err("找不到這個類型"),
+    }
+}
+
 async fn list_todos(State(state): State<SettingsState>) -> Response {
     let Some(store) = state.store.as_ref() else {
         return todo_store_unavailable();
@@ -1488,21 +1633,7 @@ async fn list_todos(State(state): State<SettingsState>) -> Response {
             let todos: Vec<Value> = rows
                 .into_iter()
                 .take(TODO_LIST_LIMIT as usize)
-                .map(|row| {
-                    let (due_date, due_time) = row
-                        .due_at
-                        .as_deref()
-                        .map(crate::schedules::parse_todo_due_at)
-                        .unwrap_or((None, None));
-                    json!({
-                        "id": row.id,
-                        "content": row.content,
-                        "status": row.status,
-                        "due_at": row.due_at,
-                        "due_date": due_date,
-                        "due_time": due_time,
-                    })
-                })
+                .map(|row| todo_json(&row))
                 .collect();
             Json(json!({
                 "ok": true,
@@ -1527,7 +1658,14 @@ async fn list_todos(State(state): State<SettingsState>) -> Response {
 
 #[derive(Debug, Deserialize)]
 struct CreateTodoBody {
-    content: String,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    content: Option<String>,
+    #[serde(default)]
+    type_id: Option<i64>,
+    #[serde(default)]
+    start_at: Option<String>,
     #[serde(default)]
     due_at: Option<String>,
 }
@@ -1539,45 +1677,47 @@ async fn create_todo(
     let Some(store) = state.store.as_ref() else {
         return todo_store_unavailable();
     };
-    let content = body.content.trim();
-    if content.is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "內容不能空白" })),
-        )
-            .into_response();
-    }
-    let due_at = body
-        .due_at
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-    if let Some(due) = due_at
-        && !crate::schedules::is_valid_todo_due_at(due)
-    {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "日期格式須為 YYYY-MM-DD 或 YYYY-MM-DD HH:MM" })),
-        )
-            .into_response();
-    }
-    let ud = UserDataStore::new(store.pool().clone());
-    match ud.add_todo(content, due_at).await {
-        Ok(id) => (StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response(),
-        Err(err) => {
-            tracing::error!(%err, "新增待辦失敗");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": "新增待辦失敗" })),
-            )
-                .into_response()
+    let content_text = body.content.unwrap_or_default();
+    let title_text = body.title.unwrap_or_default();
+    // 只送 content 時，content 就是標題，內文留空。
+    let (title, content) = if title_text.trim().is_empty() {
+        if content_text.trim().is_empty() {
+            return todo_write_response(TodoWriteError::BlankTitle);
         }
+        (content_text, String::new())
+    } else {
+        (title_text, content_text)
+    };
+    let draft = TodoDraft {
+        title,
+        content,
+        type_id: body.type_id,
+        start_at: body.start_at,
+        due_at: body.due_at,
+        source_type: Some("manual".into()),
+        source: Some("{}".into()),
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    match ud.create_todo(draft).await {
+        Ok(id) => (StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response(),
+        Err(err) => todo_write_response(err),
     }
 }
 
 #[derive(Debug, Deserialize)]
 struct UpdateTodoBody {
-    status: String,
+    #[serde(default)]
+    status: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    title: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    content: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    type_id: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    start_at: Option<Value>,
+    #[serde(default, deserialize_with = "deserialize_present")]
+    due_at: Option<Value>,
 }
 
 async fn update_todo_status(
@@ -1588,43 +1728,42 @@ async fn update_todo_status(
     let Some(store) = state.store.as_ref() else {
         return todo_store_unavailable();
     };
-    let status = body.status.trim();
-    if !matches!(status, "open" | "doing" | "done" | "cancelled") {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "status 須為 open、doing、done 或 cancelled" })),
-        )
-            .into_response();
-    }
+    let title = match clearable_text(body.title) {
+        Ok(None) => None,
+        Ok(Some(value)) if value.as_deref().unwrap_or("").trim().is_empty() => {
+            return todo_write_response(TodoWriteError::BlankTitle);
+        }
+        Ok(Some(value)) => value,
+        Err(message) => return field_error(message),
+    };
+    let content = match clearable_text(body.content) {
+        Ok(content) => content,
+        Err(message) => return field_error(message),
+    };
+    let type_id = match clearable_type_id(body.type_id) {
+        Ok(type_id) => type_id,
+        Err(message) => return field_error(message),
+    };
+    let start_at = match clearable_text(body.start_at) {
+        Ok(start_at) => start_at,
+        Err(message) => return field_error(message),
+    };
+    let due_at = match clearable_text(body.due_at) {
+        Ok(due_at) => due_at,
+        Err(message) => return field_error(message),
+    };
+    let patch = TodoUpdate {
+        title,
+        content,
+        type_id,
+        start_at,
+        due_at,
+        status: body.status.map(|status| status.trim().to_string()),
+    };
     let ud = UserDataStore::new(store.pool().clone());
-    match ud.todo_exists(id).await {
-        Ok(false) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "ok": false, "error": "找不到待辦" })),
-            )
-                .into_response();
-        }
-        Ok(true) => {}
-        Err(err) => {
-            tracing::error!(%err, "查詢待辦失敗");
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": "查詢待辦失敗" })),
-            )
-                .into_response();
-        }
-    }
-    match ud.set_todo_status(id, status).await {
-        Ok(_) => Json(json!({ "ok": true })).into_response(),
-        Err(err) => {
-            tracing::error!(%err, "更新待辦失敗");
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": "更新待辦失敗" })),
-            )
-                .into_response()
-        }
+    match ud.update_todo(id, patch).await {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(err) => todo_write_response(err),
     }
 }
 
@@ -1733,14 +1872,12 @@ async fn get_calendar(
         if date < from || date > to {
             continue;
         }
-        items.push(json!({
-            "kind": "todo",
-            "id": row.id,
-            "title": row.content,
-            "date": due_date,
-            "time": due_time,
-            "status": row.status,
-        }));
+        let mut item = todo_json(&row);
+        item["kind"] = json!("todo");
+        item["title"] = json!(row.display_title());
+        item["date"] = json!(due_date);
+        item["time"] = due_time.map(Value::String).unwrap_or(Value::Null);
+        items.push(item);
     }
 
     let mut skipped_schedules = 0u32;

@@ -39,7 +39,7 @@ code:
 ---
 ### Requirement: Todo type API
 
-The system SHALL expose `GET /api/todo-types` returning `types` with `id`, `name`, `sort_order` and `todo_count` (the number of todos referencing the type, 0 until todos carry a type), `POST /api/todo-types` accepting `name` and appending the type at the end, `PATCH /api/todo-types/{id}` accepting an optional `name` and an optional `sort_order`, and `DELETE /api/todo-types/{id}`, under the same same-origin check as the settings API. POST SHALL return HTTP 201 with the new `id`. A blank name, a name longer than 20 characters, or a duplicate name SHALL return HTTP 400 with `error`. An unknown id SHALL return HTTP 404. DELETE SHALL return HTTP 200 with `cleared` equal to the number of todos whose type was cleared. When the store is unavailable every endpoint SHALL return HTTP 503.
+The system SHALL expose `GET /api/todo-types` returning `types` with `id`, `name`, `sort_order` and `todo_count` (the number of todos referencing the type), `POST /api/todo-types` accepting `name` and appending the type at the end, `PATCH /api/todo-types/{id}` accepting an optional `name` and an optional `sort_order`, and `DELETE /api/todo-types/{id}`, under the same same-origin check as the settings API. POST SHALL return HTTP 201 with the new `id`. A blank name, a name longer than 20 characters, or a duplicate name SHALL return HTTP 400 with `error`. An unknown id SHALL return HTTP 404. DELETE SHALL clear the type from every todo referencing it and SHALL return HTTP 200 with `cleared` equal to the number of todos whose type was cleared. When the store is unavailable every endpoint SHALL return HTTP 503.
 
 #### Scenario: Add and list
 
@@ -63,21 +63,22 @@ The system SHALL expose `GET /api/todo-types` returning `types` with `id`, `name
 - **WHEN** the panel deletes a type id that does not exist
 - **THEN** the response is HTTP 404
 
+#### Scenario: Count and clear on delete
+
+- **GIVEN** type `工作` is referenced by 3 todos
+- **WHEN** the panel requests `GET /api/todo-types` and then deletes `工作`
+- **THEN** `todo_count` of `工作` is 3 and the delete returns `cleared` 3
+
 <!-- @trace
-source: todo-types
+source: todo-fields
 updated: 2026-11-17
 code:
+  - src/db/store.rs
+  - src/brain.rs
   - src/db/userdata.rs
-  - src/static/js/shell/url.js
-  - src/static/js/settings/readfirst.js
+  - src/mcp/tools.rs
+  - src/inbox/sink.rs
   - src/settings/tests.rs
-  - src/static/js/settings/chat.js
-  - src/static/js/settings/todo-types.js
-  - src/db/schema.sql
-  - scripts/test-control-panel.cjs
-  - src/static/index.html
-  - src/static/css/pages.css
-  - docs/design/frontend.md
   - src/settings/handlers.rs
-  - src/static/js/settings/actions.js
+  - src/db/schema.sql
 -->

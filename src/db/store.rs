@@ -1004,8 +1004,26 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     migrate_inbox_whitelist_from_legacy(pool).await?;
     ensure_todos_allow_doing(pool).await?;
+    ensure_column(pool, "todos", "title", "TEXT NOT NULL DEFAULT ''").await?;
+    ensure_column(pool, "todos", "type_id", "INTEGER").await?;
+    ensure_column(pool, "todos", "start_at", "TEXT").await?;
+    ensure_column(pool, "todos", "completed_at", "TEXT").await?;
+    ensure_column(pool, "todos", "source_type", "TEXT").await?;
+    ensure_column(pool, "todos", "source", "TEXT").await?;
+    backfill_todo_completed_at(pool).await?;
     backfill_inbox_advice_sent_at(pool).await?;
     backfill_inbox_advice_reeval_watermark(pool).await?;
+    Ok(())
+}
+
+/// 既有 done 且尚未有完成時間的待辦，以 updated_at 回填一次。
+async fn backfill_todo_completed_at(pool: &SqlitePool) -> sqlx::Result<()> {
+    sqlx::query(
+        "UPDATE todos SET completed_at = updated_at \
+         WHERE status = 'done' AND completed_at IS NULL",
+    )
+    .execute(pool)
+    .await?;
     Ok(())
 }
 
@@ -2990,5 +3008,68 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(again.get::<Option<i64>, _>("reeval_watermark"), Some(120));
+    }
+
+    #[tokio::test]
+    async fn migration_backfills_completed_at_and_leaves_legacy_title_empty() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE todos (
+                id INTEGER PRIMARY KEY,
+                content TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                due_at TEXT,
+                created_at TEXT NOT NULL DEFAULT '2026-11-01 08:00:00',
+                updated_at TEXT NOT NULL DEFAULT '2026-11-01 08:00:00'
+            );",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO todos (id, content, status, updated_at) VALUES (1, '買牛奶', 'done', '2026-11-10 12:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO todos (id, content, status, updated_at) VALUES (2, '買麵包', 'open', '2026-11-11 09:00:00')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        apply_schema(&pool).await.unwrap();
+
+        let done = sqlx::query("SELECT title, content, completed_at FROM todos WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(done.get::<String, _>("title"), "");
+        assert_eq!(done.get::<String, _>("content"), "買牛奶");
+        assert_eq!(
+            done.get::<Option<String>, _>("completed_at"),
+            Some("2026-11-10 12:00:00".to_string())
+        );
+        let open = sqlx::query("SELECT title, completed_at FROM todos WHERE id = 2")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(open.get::<String, _>("title"), "");
+        assert_eq!(open.get::<Option<String>, _>("completed_at"), None);
+
+        apply_schema(&pool).await.unwrap();
+        let again = sqlx::query("SELECT completed_at FROM todos WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            again.get::<Option<String>, _>("completed_at"),
+            Some("2026-11-10 12:00:00".to_string())
+        );
     }
 }

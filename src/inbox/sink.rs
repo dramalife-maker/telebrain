@@ -11,7 +11,7 @@ use crate::agents::base::{
     PermissionGate, SessionMode,
 };
 use crate::agents::resolve::resolve_enabled_agent;
-use crate::db::userdata::UserDataStore;
+use crate::db::userdata::{TodoDraft, UserDataStore};
 use crate::inbox::record::InboxRecord;
 
 /// 失敗訊息尾註：agent 可能已寫入目的地但未回傳可用 ref。
@@ -21,6 +21,21 @@ pub const DEST_CHECK_NOTE: &str = "可能已建立，請先檢查";
 #[async_trait]
 pub trait TodoSink: Send + Sync {
     async fn add(&self, rec: &InboxRecord, content: &str) -> Result<String, String>;
+}
+
+/// content 第一個非空行，最多 200 字。
+fn inbox_candidate_title(content: &str) -> String {
+    let line = content
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("待辦");
+    let title: String = line.chars().take(200).collect();
+    if title.is_empty() {
+        "待辦".to_string()
+    } else {
+        title
+    }
 }
 
 /// 內建 mytodo：`ref` 為 todo 列編號字串。
@@ -36,12 +51,24 @@ impl MytodoSink {
 
 #[async_trait]
 impl TodoSink for MytodoSink {
-    async fn add(&self, _rec: &InboxRecord, content: &str) -> Result<String, String> {
+    async fn add(&self, rec: &InboxRecord, content: &str) -> Result<String, String> {
+        let source = serde_json::json!({
+            "chat_id": rec.chat_id,
+            "thread_id": rec.thread_id,
+            "message_id": rec.message_id,
+        });
+        let draft = TodoDraft {
+            title: inbox_candidate_title(content),
+            content: content.to_string(),
+            source_type: Some("inbox_candidate".into()),
+            source: Some(source.to_string()),
+            ..TodoDraft::default()
+        };
         let id = self
             .store
-            .add_todo(content, None)
+            .create_todo(draft)
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|err| format!("{err:?}"))?;
         Ok(id.to_string())
     }
 }
@@ -440,6 +467,29 @@ mod tests {
         let rows = ud.list_todos(None, 10).await.unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].content, content);
+    }
+
+    #[tokio::test]
+    async fn mytodo_sink_records_inbox_candidate_source() {
+        let dir = std::env::temp_dir().join(format!("tb-sink-src-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::connect(dir.join("t.db")).await.unwrap();
+        let ud = Arc::new(UserDataStore::new(store.pool().clone()));
+        let sink = MytodoSink::new(ud.clone());
+        let mut rec = sample_rec();
+        rec.chat_id = -100;
+        rec.thread_id = Some("42".into());
+        rec.message_id = 500;
+        let content = "[inbox] 客戶\n---\n請回覆";
+        let id = sink.add(&rec, content).await.expect("add");
+        let row = ud.get_todo(id.parse().unwrap()).await.unwrap().unwrap();
+        assert_eq!(row.content, content);
+        assert_eq!(row.source_type.as_deref(), Some("inbox_candidate"));
+        let source: serde_json::Value =
+            serde_json::from_str(row.source.as_deref().unwrap()).unwrap();
+        assert_eq!(source["chat_id"], -100);
+        assert_eq!(source["thread_id"], "42");
+        assert_eq!(source["message_id"], 500);
     }
 
     #[tokio::test]

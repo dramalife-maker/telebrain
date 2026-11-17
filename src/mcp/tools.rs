@@ -16,7 +16,8 @@ use std::sync::Arc;
 use crate::db::store::{FOLLOWUP_DEFAULT_INTERVAL_SECS, FOLLOWUP_MIN_INTERVAL_SECS, FollowupRow};
 use crate::db::userdata::{
     MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError,
-    SCHEDULE_EXPIRED_MESSAGE, SchedulePause, ScheduleResume, ScheduleUpdate, UserDataStore,
+    SCHEDULE_EXPIRED_MESSAGE, SchedulePause, ScheduleResume, ScheduleUpdate, TodoDraft, TodoUpdate,
+    TodoWriteError, UserDataStore,
 };
 use crate::projects::{resolve_path, validate_send_file_path};
 use crate::scheduler::Scheduler;
@@ -68,9 +69,10 @@ where
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 37] = [
+pub const TOOL_NAMES: [&str; 38] = [
     "mytodo_add",
     "mytodo_list",
+    "mytodo_update",
     "mytodo_start",
     "mytodo_complete",
     "mytodo_cancel",
@@ -170,9 +172,48 @@ pub struct SendFileRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct MytodoAddRequest {
-    /// 待辦內容。
-    pub content: String,
+    /// 標題，必填，最多 200 字。
+    pub title: String,
+    /// 內文。可省略。
+    #[serde(default)]
+    pub content: Option<String>,
+    /// 待辦類型名稱，須與已設定的類型一致。
+    #[serde(default, rename = "type")]
+    pub r#type: Option<String>,
+    /// 計畫開始，格式 'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM'。
+    #[serde(default)]
+    pub start_at: Option<String>,
     /// 期限，格式 'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM'。可省略。
+    #[serde(default)]
+    pub due_at: Option<String>,
+    /// 訊息前綴裡的 chat_id。有帶時來源記為 chat。
+    #[serde(default, deserialize_with = "de_opt_id_string")]
+    pub chat_id: Option<String>,
+    /// 訊息前綴裡的 thread。沒有 topic 就省略或傳 null。
+    #[serde(default, deserialize_with = "de_opt_id_string")]
+    pub thread_id: Option<String>,
+    /// 收件匣建議編號。存在時來源記為 inbox_advice。
+    #[serde(default)]
+    pub advice_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct MytodoUpdateRequest {
+    /// mytodo_list 裡看到的編號。
+    pub todo_id: i64,
+    /// 新標題。空白會被拒絕。省略表示不改。
+    #[serde(default)]
+    pub title: Option<String>,
+    /// 內文。空字串清除。省略表示不改。
+    #[serde(default)]
+    pub content: Option<String>,
+    /// 類型名稱。空字串清除。省略表示不改。
+    #[serde(default, rename = "type")]
+    pub r#type: Option<String>,
+    /// 計畫開始。空字串清除。省略表示不改。
+    #[serde(default)]
+    pub start_at: Option<String>,
+    /// 期限。空字串清除。省略表示不改。
     #[serde(default)]
     pub due_at: Option<String>,
 }
@@ -459,6 +500,42 @@ pub struct Tools {
     tool_router: ToolRouter<Self>,
 }
 
+fn format_todo_line(row: &crate::db::userdata::TodoRow) -> String {
+    let mut line = format!("#{} [{}] {}", row.id, row.status, row.display_title());
+    if let Some(name) = row.type_name.as_deref().filter(|name| !name.is_empty()) {
+        line.push_str(&format!(" [類型 {name}]"));
+    }
+    if let Some(start) = row.start_at.as_deref() {
+        line.push_str(&format!(" (開始 {start})"));
+    }
+    if let Some(due) = row.due_at.as_deref() {
+        line.push_str(&format!(" (期限 {due})"));
+    }
+    line
+}
+
+/// 省略不改；trim 後空白則清除。
+fn clearable_patch(value: Option<String>) -> Option<Option<String>> {
+    match value {
+        None => None,
+        Some(text) if text.trim().is_empty() => Some(None),
+        Some(text) => Some(Some(text)),
+    }
+}
+
+fn todo_write_message(err: TodoWriteError) -> String {
+    match err {
+        TodoWriteError::BlankTitle => "錯誤：標題不能空白。".into(),
+        TodoWriteError::TitleTooLong => "錯誤：標題不可超過 200 字。".into(),
+        TodoWriteError::BadDate => "錯誤：日期格式須為 YYYY-MM-DD 或 YYYY-MM-DD HH:MM。".into(),
+        TodoWriteError::StartAfterDue => "錯誤：開始時間不可晚於期限。".into(),
+        TodoWriteError::UnknownType => "錯誤：找不到這個類型。".into(),
+        TodoWriteError::InvalidStatus => "錯誤：狀態不正確。".into(),
+        TodoWriteError::NotFound => "錯誤：找不到待辦。".into(),
+        TodoWriteError::Db(err) => format!("錯誤：{err}"),
+    }
+}
+
 #[tool_router]
 impl Tools {
     #[allow(clippy::too_many_arguments)]
@@ -643,17 +720,29 @@ impl Tools {
         description = "新增一件待辦。只是記下來，不會自動提醒。要在特定時間收到通知或觸發工作，另外用 schedule_add。"
     )]
     async fn mytodo_add(&self, Parameters(req): Parameters<MytodoAddRequest>) -> String {
-        let content = req.content.trim();
-        if content.is_empty() {
-            return "錯誤：待辦內容不能是空的。".to_string();
+        if req.title.trim().is_empty() {
+            return "錯誤：標題不能空白。".to_string();
         }
-        match self
-            .store
-            .add_todo(content, req.due_at.as_deref().filter(|s| !s.is_empty()))
-            .await
-        {
-            Ok(id) => format!("已新增待辦 #{id}：{content}"),
-            Err(err) => format!("錯誤：{err}"),
+        let type_id = match self.optional_todo_type(req.r#type.as_deref()).await {
+            Ok(type_id) => type_id,
+            Err(msg) => return msg,
+        };
+        let (source_type, source) = match self.todo_source(&req).await {
+            Ok(source) => source,
+            Err(msg) => return msg,
+        };
+        let draft = TodoDraft {
+            title: req.title,
+            content: req.content.unwrap_or_default(),
+            type_id,
+            start_at: req.start_at,
+            due_at: req.due_at,
+            source_type,
+            source,
+        };
+        match self.store.create_todo(draft).await {
+            Ok(id) => format!("已新增待辦 #{id}"),
+            Err(err) => todo_write_message(err),
         }
     }
 
@@ -673,17 +762,44 @@ impl Tools {
             Ok(rows) if rows.is_empty() => "沒有符合的待辦。".to_string(),
             Ok(rows) => rows
                 .iter()
-                .map(|r| {
-                    let due = r
-                        .due_at
-                        .as_deref()
-                        .map(|d| format!(" (期限 {d})"))
-                        .unwrap_or_default();
-                    format!("#{} [{}] {}{due}", r.id, r.status, r.content)
-                })
+                .map(format_todo_line)
                 .collect::<Vec<_>>()
                 .join("\n"),
             Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
+    #[tool(
+        description = "修改待辦的標題、內文、類型、開始時間或期限。省略的欄位不改；空字串清除內文、類型、開始或期限。"
+    )]
+    async fn mytodo_update(&self, Parameters(req): Parameters<MytodoUpdateRequest>) -> String {
+        if req
+            .title
+            .as_deref()
+            .is_some_and(|title| title.trim().is_empty())
+        {
+            return "錯誤：標題不能空白。".to_string();
+        }
+        let type_id = match req.r#type.as_deref() {
+            None => None,
+            Some(name) if name.trim().is_empty() => Some(None),
+            Some(name) => match self.resolve_todo_type(name).await {
+                Ok(id) => Some(Some(id)),
+                Err(msg) => return msg,
+            },
+        };
+        let patch = TodoUpdate {
+            title: req.title,
+            content: clearable_patch(req.content),
+            type_id,
+            start_at: clearable_patch(req.start_at),
+            due_at: clearable_patch(req.due_at),
+            status: None,
+        };
+        match self.store.update_todo(req.todo_id, patch).await {
+            Ok(()) => format!("待辦 #{} 已更新。", req.todo_id),
+            Err(TodoWriteError::NotFound) => format!("錯誤：找不到待辦 #{}。", req.todo_id),
+            Err(err) => todo_write_message(err),
         }
     }
 
@@ -1691,6 +1807,86 @@ impl Tools {
 
     // ------------------------------------------------------------------
 
+    /// 空白或省略的類型名稱不指定類型。
+    async fn optional_todo_type(&self, name: Option<&str>) -> Result<Option<i64>, String> {
+        match name.map(str::trim).filter(|name| !name.is_empty()) {
+            None => Ok(None),
+            Some(name) => self.resolve_todo_type(name).await.map(Some),
+        }
+    }
+
+    /// 類型名稱必須在 trim 後完全符合已設定的名稱。
+    async fn resolve_todo_type(&self, name: &str) -> Result<i64, String> {
+        let name = name.trim();
+        let types = self
+            .store
+            .list_todo_types()
+            .await
+            .map_err(|err| format!("錯誤：{err}"))?;
+        if let Some(todo_type) = types.iter().find(|todo_type| todo_type.name == name) {
+            return Ok(todo_type.id);
+        }
+        if types.is_empty() {
+            return Err(format!("錯誤：沒有類型「{name}」。目前沒有設定任何類型。"));
+        }
+        let names = types
+            .iter()
+            .map(|todo_type| todo_type.name.as_str())
+            .collect::<Vec<_>>()
+            .join("、");
+        Err(format!("錯誤：沒有類型「{name}」。目前有：{names}。"))
+    }
+
+    /// advice_id 優先於 chat。兩者都沒有時來源留空。聊天來源不含 message_id。
+    async fn todo_source(
+        &self,
+        req: &MytodoAddRequest,
+    ) -> Result<(Option<String>, Option<String>), String> {
+        if let Some(advice_id) = req.advice_id {
+            let exists = self
+                .advice_exists(advice_id)
+                .await
+                .map_err(|err| format!("錯誤：{err}"))?;
+            if !exists {
+                return Err(format!("錯誤：找不到建議 #{advice_id}。"));
+            }
+            let source = serde_json::json!({ "advice_id": advice_id }).to_string();
+            return Ok((Some("inbox_advice".into()), Some(source)));
+        }
+        let Some(chat_id) = req
+            .chat_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+        else {
+            return Ok((None, None));
+        };
+        let chat_value = match chat_id.parse::<i64>() {
+            Ok(id) => serde_json::json!(id),
+            Err(_) => serde_json::json!(chat_id),
+        };
+        let thread_id = req
+            .thread_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty());
+        let source = serde_json::json!({
+            "chat_id": chat_value,
+            "thread_id": thread_id,
+        })
+        .to_string();
+        Ok((Some("chat".into()), Some(source)))
+    }
+
+    async fn advice_exists(&self, advice_id: i64) -> sqlx::Result<bool> {
+        let found: Option<i64> =
+            sqlx::query_scalar("SELECT id FROM inbox_advice_batches WHERE id = ?")
+                .bind(advice_id)
+                .fetch_optional(self.store.pool())
+                .await?;
+        Ok(found.is_some())
+    }
+
     async fn set_todo(&self, todo_id: i64, status: &str, label: &str) -> String {
         match self.store.set_todo_status(todo_id, status).await {
             Ok(true) => format!("待辦 #{todo_id} 已{label}。"),
@@ -2000,7 +2196,7 @@ mod tests {
     fn 排程暫停與恢復工具在工具名單內() {
         assert!(TOOL_NAMES.contains(&"schedule_pause"));
         assert!(TOOL_NAMES.contains(&"schedule_resume"));
-        assert_eq!(TOOL_NAMES.len(), 37);
+        assert_eq!(TOOL_NAMES.len(), 38);
         assert!(
             permission_titles("telebrain", "schedule_pause")
                 .contains(&"mcp__telebrain__schedule_pause".to_string())
@@ -2736,12 +2932,7 @@ mod tests {
     #[tokio::test]
     async fn mytodo_add_list_complete_流程() {
         let t = tools().await;
-        let added = t
-            .mytodo_add(Parameters(MytodoAddRequest {
-                content: "買菜".into(),
-                due_at: None,
-            }))
-            .await;
+        let added = t.mytodo_add(Parameters(add_req("買菜"))).await;
         assert!(added.contains("已新增待辦"));
         let listed = t
             .mytodo_list(Parameters(MytodoListRequest { status: None }))
@@ -2766,11 +2957,7 @@ mod tests {
         assert!(TOOL_NAMES.contains(&"mytodo_start"));
 
         let t = tools().await;
-        t.mytodo_add(Parameters(MytodoAddRequest {
-            content: "買貓砂".into(),
-            due_at: None,
-        }))
-        .await;
+        t.mytodo_add(Parameters(add_req("買貓砂"))).await;
 
         let started = t
             .mytodo_start(Parameters(MytodoIdRequest { todo_id: 1 }))
@@ -2804,6 +2991,136 @@ mod tests {
             doing_list.contains("#1 [doing] 買貓砂"),
             "實際 doing 清單：{doing_list}"
         );
+    }
+
+    fn add_req(title: &str) -> MytodoAddRequest {
+        MytodoAddRequest {
+            title: title.into(),
+            content: None,
+            r#type: None,
+            start_at: None,
+            due_at: None,
+            chat_id: None,
+            thread_id: None,
+            advice_id: None,
+        }
+    }
+
+    #[test]
+    fn mytodo_工具名單含_update_且沒有舊名稱() {
+        assert!(TOOL_NAMES.contains(&"mytodo_update"));
+        assert!(TOOL_NAMES.contains(&"mytodo_list"));
+        assert!(!TOOL_NAMES.contains(&"todo_list"));
+        assert!(!TOOL_NAMES.contains(&"todo_add"));
+        assert!(!TOOL_NAMES.contains(&"todo_complete"));
+        assert!(!TOOL_NAMES.contains(&"todo_cancel"));
+    }
+
+    #[tokio::test]
+    async fn mytodo_update_moves_due_and_keeps_title() {
+        let t = tools().await;
+        for _ in 0..6 {
+            t.mytodo_add(Parameters(add_req("填充"))).await;
+        }
+        let added = t
+            .mytodo_add(Parameters(MytodoAddRequest {
+                due_at: Some("2026-11-18".into()),
+                ..add_req("報價")
+            }))
+            .await;
+        assert!(added.contains("#7"), "{added}");
+        let updated = t
+            .mytodo_update(Parameters(MytodoUpdateRequest {
+                todo_id: 7,
+                title: None,
+                content: None,
+                r#type: None,
+                start_at: None,
+                due_at: Some("2026-11-25".into()),
+            }))
+            .await;
+        assert!(!updated.starts_with("錯誤："), "{updated}");
+        let row = t.store.get_todo(7).await.unwrap().unwrap();
+        assert_eq!(row.due_at.as_deref(), Some("2026-11-25"));
+        assert_eq!(row.title, "報價");
+        assert_eq!(row.status, "open");
+    }
+
+    #[tokio::test]
+    async fn mytodo_add_unknown_type_lists_names_and_creates_nothing() {
+        let t = tools().await;
+        t.store.add_todo_type("工作").await.unwrap();
+        t.store.add_todo_type("生活").await.unwrap();
+        let result = t
+            .mytodo_add(Parameters(MytodoAddRequest {
+                r#type: Some("公事".into()),
+                ..add_req("報價")
+            }))
+            .await;
+        assert!(result.starts_with("錯誤："), "{result}");
+        assert!(
+            result.contains("工作") && result.contains("生活"),
+            "{result}"
+        );
+        let rows = t.store.list_todos(None, 10).await.unwrap();
+        assert!(rows.is_empty(), "{rows:?}");
+    }
+
+    #[tokio::test]
+    async fn mytodo_add_chat_source_omits_message_id() {
+        let t = tools().await;
+        let added = t
+            .mytodo_add(Parameters(MytodoAddRequest {
+                chat_id: Some("-100".into()),
+                thread_id: Some("42".into()),
+                ..add_req("回覆報價")
+            }))
+            .await;
+        assert!(added.contains("已新增待辦"), "{added}");
+        let row = t.store.get_todo(1).await.unwrap().unwrap();
+        assert_eq!(row.source_type.as_deref(), Some("chat"));
+        let source: serde_json::Value =
+            serde_json::from_str(row.source.as_deref().unwrap()).unwrap();
+        assert_eq!(source["chat_id"], -100);
+        assert_eq!(source["thread_id"], "42");
+        assert!(source.get("message_id").is_none(), "{source}");
+    }
+
+    #[tokio::test]
+    async fn mytodo_add_missing_advice_is_an_error() {
+        let t = tools().await;
+        let result = t
+            .mytodo_add(Parameters(MytodoAddRequest {
+                advice_id: Some(99),
+                ..add_req("回覆")
+            }))
+            .await;
+        assert!(result.starts_with("錯誤："), "{result}");
+        let rows = t.store.list_todos(None, 10).await.unwrap();
+        assert!(rows.is_empty());
+    }
+
+    #[tokio::test]
+    async fn mytodo_list_shows_type_start_and_due() {
+        let t = tools().await;
+        t.store.add_todo_type("工作").await.unwrap();
+        t.mytodo_add(Parameters(MytodoAddRequest {
+            content: Some("細節".into()),
+            r#type: Some("工作".into()),
+            start_at: Some("2026-11-20".into()),
+            due_at: Some("2026-11-21".into()),
+            ..add_req("報價單")
+        }))
+        .await;
+        let listed = t
+            .mytodo_list(Parameters(MytodoListRequest { status: None }))
+            .await;
+        assert!(listed.contains("#1"), "{listed}");
+        assert!(listed.contains("[open]"), "{listed}");
+        assert!(listed.contains("報價單"), "{listed}");
+        assert!(listed.contains("工作"), "{listed}");
+        assert!(listed.contains("2026-11-20"), "{listed}");
+        assert!(listed.contains("2026-11-21"), "{listed}");
     }
 
     #[tokio::test]

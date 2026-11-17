@@ -4772,6 +4772,283 @@ async fn api_todos_includes_doing_and_patch_accepts_doing() {
     );
 }
 
+#[tokio::test]
+async fn api_todos_returns_title_type_and_start() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool);
+    let type_id = ud.add_todo_type("工作").await.unwrap();
+    let mut draft = crate::db::userdata::TodoDraft {
+        title: "報價單".into(),
+        ..crate::db::userdata::TodoDraft::default()
+    };
+    draft.type_id = Some(type_id);
+    draft.start_at = Some("2026-11-20".into());
+    ud.create_todo(draft).await.unwrap();
+
+    let (status, body) = call(router(state), get("/api/todos")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let todo = json["todos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["title"] == "報價單")
+        .expect("titled todo");
+    assert_eq!(todo["type"]["name"], "工作");
+    assert_eq!(todo["start_at"], "2026-11-20");
+    assert_eq!(todo["start_date"], "2026-11-20");
+    assert!(todo["start_time"].is_null());
+    assert!(todo["source_type"].is_null());
+    assert!(todo["source"].is_null());
+    assert!(todo["completed_at"].is_null());
+}
+
+#[tokio::test]
+async fn api_todos_content_only_post_stores_title_and_manual_source() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "POST",
+            "/api/todos",
+            serde_json::json!({ "content": "買牛奶" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (_, list_body) = call(app, get("/api/todos")).await;
+    let list: serde_json::Value = serde_json::from_str(&list_body).unwrap();
+    let todo = &list["todos"][0];
+    assert_eq!(todo["title"], "買牛奶");
+    assert_eq!(todo["content"], "");
+    assert_eq!(todo["source_type"], "manual");
+    assert_eq!(todo["source"], serde_json::json!({}));
+}
+
+#[tokio::test]
+async fn api_todos_post_title_and_reject_invalid_date() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "POST",
+            "/api/todos",
+            serde_json::json!({ "title": " 買牛奶 ", "due_at": "2026-11-07" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let created: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let id = created["id"].as_i64().unwrap();
+    let (_, list_body) = call(app.clone(), get("/api/todos")).await;
+    let list: serde_json::Value = serde_json::from_str(&list_body).unwrap();
+    let found = list["todos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id)
+        .unwrap();
+    assert_eq!(found["title"], "買牛奶");
+    assert_eq!(found["due_date"], "2026-11-07");
+
+    let (status, _) = call(
+        app.clone(),
+        json_req(
+            "POST",
+            "/api/todos",
+            serde_json::json!({ "title": "買牛奶", "due_at": "2026-13-40" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (_, list_body) = call(app, get("/api/todos")).await;
+    let list: serde_json::Value = serde_json::from_str(&list_body).unwrap();
+    assert_eq!(list["todos"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn api_todos_patch_title_and_clear_due_keeps_status() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "POST",
+            "/api/todos",
+            serde_json::json!({ "title": "買牛奶", "due_at": "2026-11-07" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id}"),
+            serde_json::json!({ "title": "買豆漿", "due_at": null }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, list_body) = call(app, get("/api/todos")).await;
+    let list: serde_json::Value = serde_json::from_str(&list_body).unwrap();
+    let todo = list["todos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id)
+        .unwrap();
+    assert_eq!(todo["title"], "買豆漿");
+    assert!(todo["due_at"].is_null());
+    assert!(todo["due_date"].is_null());
+    assert_eq!(todo["status"], "open");
+}
+
+#[tokio::test]
+async fn api_todos_patch_unknown_type_leaves_todo_unchanged() {
+    let config = parse_and_validate(MINIMAL_VALID).unwrap();
+    let state = seeded_state_with_store(&config).await;
+    let app = router(state);
+    let (_, body) = call(
+        app.clone(),
+        json_req(
+            "POST",
+            "/api/todos",
+            serde_json::json!({ "title": "買牛奶", "content": "全脂" }),
+        ),
+    )
+    .await;
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id}"),
+            serde_json::json!({ "type_id": 999999 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let err: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(err["error"].is_string());
+    let (_, list_body) = call(app, get("/api/todos")).await;
+    let list: serde_json::Value = serde_json::from_str(&list_body).unwrap();
+    let todo = list["todos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["id"] == id)
+        .unwrap();
+    assert_eq!(todo["title"], "買牛奶");
+    assert_eq!(todo["content"], "全脂");
+    assert!(todo["type"].is_null());
+}
+
+#[tokio::test]
+async fn api_calendar_todo_returns_new_fields() {
+    let (today, last_day, _) = calendar_window();
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool);
+    let type_id = ud.add_todo_type("工作").await.unwrap();
+    let mut draft = crate::db::userdata::TodoDraft {
+        title: "報價單".into(),
+        content: "附規格".into(),
+        due_at: Some(today.clone()),
+        ..crate::db::userdata::TodoDraft::default()
+    };
+    draft.type_id = Some(type_id);
+    draft.start_at = Some(today.clone());
+    ud.create_todo(draft).await.unwrap();
+
+    let (status, body) = call(
+        router(state),
+        get(&format!("/api/calendar?from={today}&to={last_day}")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let item = json["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|i| i["kind"] == "todo" && i["content"] == "附規格")
+        .expect("calendar todo");
+    assert_eq!(item["title"], "報價單");
+    assert_eq!(item["type"]["name"], "工作");
+    assert_eq!(item["start_at"], today);
+    assert_eq!(item["start_date"], today);
+    assert!(item["start_time"].is_null());
+    assert_eq!(item["status"], "open");
+}
+
+#[tokio::test]
+async fn todo_types_count_and_clear_on_delete() {
+    let state = test_state_with_store().await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "POST",
+            "/api/todo-types",
+            serde_json::json!({ "name": "工作" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let type_id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let ud = crate::db::userdata::UserDataStore::new(pool);
+    for title in ["甲", "乙", "丙"] {
+        let mut draft = crate::db::userdata::TodoDraft {
+            title: title.into(),
+            ..crate::db::userdata::TodoDraft::default()
+        };
+        draft.type_id = Some(type_id);
+        ud.create_todo(draft).await.unwrap();
+    }
+    let (_, body) = call(app.clone(), get("/api/todo-types")).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let work = json["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "工作")
+        .unwrap();
+    assert_eq!(work["todo_count"], 3);
+    let (status, body) = call(
+        app.clone(),
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/todo-types/{type_id}"))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let deleted: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(deleted["cleared"], 3);
+    let rows = ud.list_todos(None, 10).await.unwrap();
+    assert_eq!(rows.len(), 3);
+    assert!(rows.iter().all(|row| row.type_id.is_none()));
+}
+
 /// 以台北今天為起點的行事曆範圍：(今天, 起點後 41 天, 起點後 42 天)；前兩者合法，第三者超過 42 天上限。
 fn calendar_window() -> (String, String, String) {
     let today = crate::schedules::local_today("Asia/Taipei", chrono::Utc::now()).unwrap();

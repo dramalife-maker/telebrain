@@ -2287,6 +2287,7 @@ pub(crate) fn default_brain_briefing_template() -> &'static str {
         "你自己不讀檔、不改檔、不跑指令——你沒有那些工具，硬試只會被拒絕。\n",
         "真正要動到專案的工作，由使用者用 /task 指令在目前聊天開新 topic；\n",
         "待辦跟排程則直接用對應的 MCP 工具完成。\n",
+        "待辦用 mytodo_add：標題寫在 title，細節寫在 content；在聊天中新增時帶上前綴的 chat_id 與 thread。要改內容或期限用 mytodo_update。\n",
         "長期偏好、約束、口頭約定用 memory_add／memory_list／memory_update／memory_remove；\n",
         "那是可審查的長期記憶，不是關閉前摘要，也不要拿來記錄每一則聊天。\n",
         "\n",
@@ -2634,6 +2635,10 @@ mod tests {
         for needle in ["heartbeat_add", "heartbeat_remove", "schedule_add"] {
             assert!(text.contains(needle), "{needle}: {text}");
         }
+        assert!(text.contains("標題寫在 title"), "{text}");
+        assert!(text.contains("細節寫在 content"), "{text}");
+        assert!(text.contains("chat_id 與 thread"), "{text}");
+        assert!(text.contains("mytodo_update"), "{text}");
     }
 
     #[test]
