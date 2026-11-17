@@ -222,9 +222,10 @@
     <button type="button" data-section="brain">大腦</button>
     <button type="button" data-section="agents">Agent</button>
     <button type="button" data-section="models">模型</button>
-    <div class="settings-group-heading" data-groups="system todo-types logs">系統</div>
+    <div class="settings-group-heading" data-groups="system todo-types todo-sync logs">系統</div>
     <button type="button" data-section="system">系統</button>
     <button type="button" data-section="todo-types" data-advanced>待辦類型</button>
+    <button type="button" data-section="todo-sync" data-advanced>外部同步</button>
     <button type="button" data-section="logs" data-advanced>日誌</button>
     <div id="settings-pending-notice" role="status" hidden><span id="settings-pending-text"></span><button id="apply" type="button">套用並重啟…</button></div>
   </nav>
@@ -586,6 +587,91 @@
           </div>
           <p id="todo-type-error" class="field-error todo-type-error" role="alert" hidden></p>
         </section>
+        <section data-section-panel="todo-sync" data-advanced hidden>
+          <p class="page-description">描述如何用外部 MCP 工具建立與更新待辦。變更立即生效，不需要儲存或套用。</p>
+          <div class="row">
+            <label for="todo-sync-interval">同步間隔（小時）</label>
+            <input id="todo-sync-interval" type="number" min="1" max="24" value="3">
+          </div>
+          <p id="todo-sync-settings-error" class="field-error" role="alert" hidden></p>
+          <div class="row">
+            <label for="todo-sync-default">預設連接器</label>
+            <select id="todo-sync-default"></select>
+          </div>
+          <div id="todo-sync-types" class="todo-sync-types"></div>
+          <div id="todo-sync-list" class="todo-sync-list"></div>
+          <button type="button" id="todo-sync-add" class="secondary">新增連接器</button>
+          <div id="todo-sync-editor" hidden>
+            <div class="row">
+              <label for="todo-sync-name">名稱</label>
+              <input id="todo-sync-name" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="todo-sync-enabled">啟用</label>
+              <input id="todo-sync-enabled" type="checkbox">
+            </div>
+            <div class="row">
+              <label for="todo-sync-url">MCP 網址</label>
+              <input id="todo-sync-url" type="url" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="todo-sync-token">Token</label>
+              <span id="todo-sync-token-note">未設定</span>
+              <button type="button" id="todo-sync-token-replace" class="secondary small">更換 token</button>
+              <input id="todo-sync-token" type="password" autocomplete="off" hidden>
+            </div>
+            <div class="row">
+              <label for="todo-sync-create-tool">新增工具</label>
+              <input id="todo-sync-create-tool" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="todo-sync-create-args">新增參數範本</label>
+              <textarea id="todo-sync-create-args" rows="6"></textarea>
+            </div>
+            <p id="todo-sync-create-error" class="field-error" role="alert" hidden></p>
+            <div class="row">
+              <label for="todo-sync-id-path">外部編號路徑</label>
+              <input id="todo-sync-id-path" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="todo-sync-update-tool">更新工具</label>
+              <input id="todo-sync-update-tool" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="todo-sync-update-args">更新參數範本</label>
+              <textarea id="todo-sync-update-args" rows="6"></textarea>
+            </div>
+            <p id="todo-sync-update-error" class="field-error" role="alert" hidden></p>
+            <div class="row">
+              <label for="todo-sync-status-open">未開始</label>
+              <input id="todo-sync-status-open" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="todo-sync-status-doing">進行中</label>
+              <input id="todo-sync-status-doing" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="todo-sync-status-done">已完成</label>
+              <input id="todo-sync-status-done" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="todo-sync-status-cancelled">已取消</label>
+              <input id="todo-sync-status-cancelled" type="text" autocomplete="off" placeholder="空白表示不同步">
+            </div>
+            <div class="actions">
+              <button type="button" id="todo-sync-preset" class="secondary">套用 notion-reporter 範本</button>
+              <button type="button" id="todo-sync-tools" class="secondary">讀取工具清單</button>
+              <button type="button" id="todo-sync-preview" class="secondary">預覽參數</button>
+              <button type="button" id="todo-sync-push" class="secondary">試推一筆</button>
+              <button type="button" id="todo-sync-save">儲存連接器</button>
+            </div>
+            <div id="todo-sync-tool-list"></div>
+            <pre id="todo-sync-schema" class="todo-sync-schema" hidden></pre>
+            <pre id="todo-sync-preview-out" class="todo-sync-schema" hidden></pre>
+            <p id="todo-sync-push-result" role="status" hidden></p>
+            <p id="todo-sync-editor-error" class="field-error" role="alert" hidden></p>
+          </div>
+        </section>
       </form>
       <div id="setup-footer" hidden>
         <button type="button" id="setup-start"><span id="setup-spinner" class="setup-spinner" aria-hidden="true" hidden></span><span id="setup-start-text">儲存並啟動</span></button>
@@ -712,6 +798,7 @@
 <script src="/static/js/settings/models.js"></script>
 <script src="/static/js/settings/inbox.js"></script>
 <script src="/static/js/settings/todo-types.js"></script>
+<script src="/static/js/settings/todo-sync.js"></script>
 <script src="/static/js/settings/form.js"></script>
 <script src="/static/js/settings/readfirst.js"></script>
 <script src="/static/js/settings/setup.js"></script>

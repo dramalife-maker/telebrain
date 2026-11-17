@@ -1010,6 +1010,7 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     ensure_column(pool, "todos", "completed_at", "TEXT").await?;
     ensure_column(pool, "todos", "source_type", "TEXT").await?;
     ensure_column(pool, "todos", "source", "TEXT").await?;
+    ensure_column(pool, "todo_types", "connector_id", "INTEGER").await?;
     backfill_todo_completed_at(pool).await?;
     backfill_inbox_advice_sent_at(pool).await?;
     backfill_inbox_advice_reeval_watermark(pool).await?;

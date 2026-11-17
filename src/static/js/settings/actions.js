@@ -35,6 +35,7 @@ async function load() {
     // 讀設定期間 view 已變就不再 showTool；變了代表另一個呼叫已經打開該畫面。
     if (now.tool === seen.tool && now.section === seen.section) showTool(tool, section);
     if (typeof refreshTodoTypes === 'function') refreshTodoTypes().catch(() => {});
+    if (typeof refreshTodoSync === 'function') refreshTodoSync().catch(() => {});
   } finally {
     settingsBusy = '';
     form.inert = false;

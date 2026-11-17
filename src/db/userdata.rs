@@ -1169,6 +1169,7 @@ pub struct TodoTypeRow {
     pub name: String,
     pub sort_order: i64,
     pub todo_count: i64,
+    pub connector_id: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -1177,6 +1178,7 @@ pub enum TodoTypeError {
     TooLong,
     Duplicate,
     NotFound,
+    UnknownConnector,
     Db(sqlx::Error),
 }
 
@@ -1215,7 +1217,7 @@ impl UserDataStore {
     /// 依 `sort_order`、`id` 排序列出類型與各自被待辦引用的筆數。
     pub async fn list_todo_types(&self) -> sqlx::Result<Vec<TodoTypeRow>> {
         let rows = sqlx::query(
-            "SELECT y.id, y.name, y.sort_order, \
+            "SELECT y.id, y.name, y.sort_order, y.connector_id, \
                     (SELECT COUNT(*) FROM todos t WHERE t.type_id = y.id) AS todo_count \
              FROM todo_types y ORDER BY y.sort_order, y.id",
         )
@@ -1228,6 +1230,7 @@ impl UserDataStore {
                 name: row.get("name"),
                 sort_order: row.get("sort_order"),
                 todo_count: row.get("todo_count"),
+                connector_id: row.get("connector_id"),
             })
             .collect())
     }
@@ -1246,11 +1249,13 @@ impl UserDataStore {
     }
 
     /// 改名與／或設定 `sort_order`；兩者皆為 `None` 時只確認類型存在。
+    /// `connector_id` 外層 `None` 表示不改；內層 `None` 表示清除。
     pub async fn update_todo_type(
         &self,
         id: i64,
         name: Option<&str>,
         sort_order: Option<i64>,
+        connector_id: Option<Option<i64>>,
     ) -> Result<(), TodoTypeError> {
         let name = name.map(clean_todo_type_name).transpose()?;
         let mut tx = self.pool.begin().await?;
@@ -1272,6 +1277,23 @@ impl UserDataStore {
         if let Some(sort_order) = sort_order {
             sqlx::query("UPDATE todo_types SET sort_order = ? WHERE id = ?")
                 .bind(sort_order)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        if let Some(connector_id) = connector_id {
+            if let Some(connector_id) = connector_id {
+                let connector: Option<i64> =
+                    sqlx::query_scalar("SELECT 1 FROM todo_connectors WHERE id = ?")
+                        .bind(connector_id)
+                        .fetch_optional(&mut *tx)
+                        .await?;
+                if connector.is_none() {
+                    return Err(TodoTypeError::UnknownConnector);
+                }
+            }
+            sqlx::query("UPDATE todo_types SET connector_id = ? WHERE id = ?")
+                .bind(connector_id)
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
@@ -2173,7 +2195,9 @@ mod tests {
         let life = ud.add_todo_type("生活").await.unwrap();
         let work = ud.add_todo_type("工作").await.unwrap();
 
-        ud.update_todo_type(work, None, Some(-1)).await.unwrap();
+        ud.update_todo_type(work, None, Some(-1), None)
+            .await
+            .unwrap();
         let names: Vec<String> = ud
             .list_todo_types()
             .await
@@ -2183,24 +2207,26 @@ mod tests {
             .collect();
         assert_eq!(names, vec!["工作", "生活"]);
 
-        ud.update_todo_type(work, Some(" 公事 "), None)
+        ud.update_todo_type(work, Some(" 公事 "), None, None)
             .await
             .unwrap();
         let types = ud.list_todo_types().await.unwrap();
         assert_eq!(types[0].id, work);
         assert_eq!(types[0].name, "公事");
 
-        ud.update_todo_type(work, Some("公事"), None).await.unwrap();
+        ud.update_todo_type(work, Some("公事"), None, None)
+            .await
+            .unwrap();
         assert!(matches!(
-            ud.update_todo_type(work, Some("生活"), None).await,
+            ud.update_todo_type(work, Some("生活"), None, None).await,
             Err(TodoTypeError::Duplicate)
         ));
         assert!(matches!(
-            ud.update_todo_type(9999, Some("x"), None).await,
+            ud.update_todo_type(9999, Some("x"), None, None).await,
             Err(TodoTypeError::NotFound)
         ));
         assert!(matches!(
-            ud.update_todo_type(life, Some(""), None).await,
+            ud.update_todo_type(life, Some(""), None, None).await,
             Err(TodoTypeError::Empty)
         ));
     }

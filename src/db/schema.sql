@@ -27,7 +27,30 @@ CREATE TABLE IF NOT EXISTS todos (
 CREATE TABLE IF NOT EXISTS todo_types (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT    NOT NULL UNIQUE,
-    sort_order  INTEGER NOT NULL DEFAULT 0
+    sort_order  INTEGER NOT NULL DEFAULT 0,
+    connector_id INTEGER
+);
+
+-- 外部待辦同步的連接器。token 只存在這裡，API 不回傳。
+CREATE TABLE IF NOT EXISTS todo_connectors (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    name         TEXT    NOT NULL UNIQUE,
+    enabled      INTEGER NOT NULL DEFAULT 1,
+    url          TEXT    NOT NULL,
+    token        TEXT    NOT NULL DEFAULT '',
+    create_tool  TEXT    NOT NULL,
+    create_args  TEXT    NOT NULL,
+    id_path      TEXT    NOT NULL,
+    update_tool  TEXT,
+    update_args  TEXT,
+    status_map   TEXT    NOT NULL
+);
+
+-- 沒有類型的待辦用哪一個連接器，以及同步間隔（小時，1–24，預設 3）。
+CREATE TABLE IF NOT EXISTS todo_sync_settings (
+    id                    INTEGER PRIMARY KEY CHECK (id = 1),
+    interval_hours        INTEGER NOT NULL DEFAULT 3,
+    default_connector_id  INTEGER
 );
 
 -- 明確長期記憶（偏好／約束／約定）；非逐則聊天紀錄。

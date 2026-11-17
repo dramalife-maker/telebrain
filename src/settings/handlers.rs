@@ -83,6 +83,33 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
             "/api/todo-types/{id}",
             patch(update_todo_type).delete(delete_todo_type),
         )
+        .route(
+            "/api/todo-connectors",
+            get(crate::todo_sync::http::list_todo_connectors)
+                .post(crate::todo_sync::http::create_todo_connector),
+        )
+        .route(
+            "/api/todo-connectors/{id}",
+            patch(crate::todo_sync::http::update_todo_connector)
+                .delete(crate::todo_sync::http::delete_todo_connector),
+        )
+        .route(
+            "/api/todo-connectors/{id}/tools",
+            post(crate::todo_sync::http::list_connector_tools),
+        )
+        .route(
+            "/api/todo-connectors/{id}/preview",
+            post(crate::todo_sync::http::preview_connector),
+        )
+        .route(
+            "/api/todo-connectors/{id}/test-push",
+            post(crate::todo_sync::http::test_push_connector),
+        )
+        .route(
+            "/api/todo-sync/settings",
+            get(crate::todo_sync::http::get_todo_sync_settings)
+                .patch(crate::todo_sync::http::patch_todo_sync_settings),
+        )
         .route("/api/sessions", get(list_sessions))
         .route("/api/schedules", get(list_schedules).post(create_schedule_handler))
         .route("/api/schedules/preview", post(preview_schedule))
@@ -1071,6 +1098,7 @@ fn todo_type_error_response(err: TodoTypeError, action: &str) -> Response {
         ),
         TodoTypeError::Duplicate => (StatusCode::BAD_REQUEST, "已有同名的類型".to_string()),
         TodoTypeError::NotFound => (StatusCode::NOT_FOUND, "找不到該類型".to_string()),
+        TodoTypeError::UnknownConnector => (StatusCode::BAD_REQUEST, "找不到該連接器".to_string()),
         TodoTypeError::Db(err) => {
             tracing::error!(%err, "{action}待辦類型失敗");
             (
@@ -1104,6 +1132,7 @@ async fn list_todo_types(State(state): State<SettingsState>) -> Response {
                     "name": t.name,
                     "sort_order": t.sort_order,
                     "todo_count": t.todo_count,
+                    "connector_id": t.connector_id,
                 }))
                 .collect::<Vec<_>>(),
         }))
@@ -1140,6 +1169,16 @@ struct UpdateTodoTypeRequest {
     name: Option<String>,
     #[serde(default)]
     sort_order: Option<i64>,
+    #[serde(default, deserialize_with = "optional_connector_id")]
+    connector_id: Option<Option<i64>>,
+}
+
+fn optional_connector_id<'de, D>(deserializer: D) -> Result<Option<Option<i64>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    // 欄位缺席時 serde 用 default，不會進這裡。null → 清除，數字 → 設定。
+    Ok(Some(Option::<i64>::deserialize(deserializer)?))
 }
 
 async fn update_todo_type(
@@ -1155,7 +1194,7 @@ async fn update_todo_type(
         Err(err) => return todo_type_bad_body(err),
     };
     match ud
-        .update_todo_type(id, req.name.as_deref(), req.sort_order)
+        .update_todo_type(id, req.name.as_deref(), req.sort_order, req.connector_id)
         .await
     {
         Ok(()) => Json(json!({ "ok": true })).into_response(),

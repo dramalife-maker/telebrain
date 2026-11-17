@@ -1238,7 +1238,7 @@ async function check(name, body) {
         }
       });
       assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['Telegram', '大腦與 Agent', '系統']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'todo-sync', 'logs']);
       assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
       assert.match(await page.locator('[data-section="whitelist"] .settings-summary').textContent(), /0 個私訊 · 0 個群組/);
       assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127.0.0.1:8765.*Asia\/Taipei/);
@@ -1262,7 +1262,7 @@ async function check(name, body) {
       assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['agents']);
 
       await page.locator('#settings-search').fill('');
-      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 9);
+      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 10);
       await page.locator('[data-section="models"]').click();
       assert.equal(await page.locator('#settings-effect').textContent(), '● 勾選即時生效，不用儲存');
       assert.deepEqual(errors, []);
@@ -3409,8 +3409,8 @@ async function check(name, body) {
       }
       await page.setViewportSize({ width: 1280, height: 800 });
       assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']);
-      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']);
-      for (const section of ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']) {
+      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'todo-sync', 'logs']);
+      for (const section of ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'todo-sync', 'logs']) {
         await page.locator(`[data-section="${section}"]`).click();
         await page.waitForTimeout(100);
         const missing = await page.locator('input:visible,textarea:visible,select:visible').evaluateAll(nodes => nodes.filter(e => !e.labels?.length && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e => e.id));
@@ -6739,6 +6739,152 @@ async function check(name, body) {
       assert.equal(await page.locator('#context-detail').isVisible(), true);
       assert.equal(await page.evaluate(() => typeof dataSection !== 'undefined' ? dataSection : null), itemKey);
 
+      await context.close();
+    });
+
+    await check('external sync settings edit connectors without counting as unsaved settings', async () => {
+      const connectors = [];
+      const types = [{ id: 1, name: '工作', sort_order: 0, todo_count: 0, connector_id: null }];
+      const settings = { ok: true, interval_hours: 3, default_connector_id: null };
+      const calls = [];
+      const { context, page } = await fixture(browser);
+      const record = route => {
+        const url = new URL(route.request().url());
+        let body = null;
+        if (route.request().method() !== 'GET') {
+          try { body = route.request().postDataJSON(); } catch (_) {}
+        }
+        calls.push({ path: url.pathname, method: route.request().method(), body });
+        return url;
+      };
+      await context.route('**/api/todo-connectors**', async route => {
+        const url = record(route);
+        const method = route.request().method();
+        if (url.pathname === '/api/todo-connectors' && method === 'GET') {
+          return route.fulfill({ json: { ok: true, connectors } });
+        }
+        if (url.pathname === '/api/todo-connectors' && method === 'POST') {
+          const body = route.request().postDataJSON();
+          const text = JSON.stringify(body);
+          if (text.includes('{{titel}}')) {
+            return route.fulfill({ status: 400, json: { ok: false, error: '未知的佔位符 titel' } });
+          }
+          const id = connectors.length + 1;
+          connectors.push({ id, token_set: false, token_hint: '', ...body });
+          return route.fulfill({ status: 201, json: { ok: true, id } });
+        }
+        const push = url.pathname.match(/^\/api\/todo-connectors\/(\d+)\/test-push$/);
+        if (push && method === 'POST') {
+          return route.fulfill({ json: { ok: true, external_id: 'ext-9', arguments: {}, result: '{"id":"ext-9"}' } });
+        }
+        const tools = url.pathname.match(/^\/api\/todo-connectors\/(\d+)\/tools$/);
+        if (tools && method === 'POST') {
+          return route.fulfill({ json: { ok: true, tools: [{ name: 'create_task', description: '建立', input_schema: { type: 'object', properties: { name: { type: 'string' } } } }] } });
+        }
+        const preview = url.pathname.match(/^\/api\/todo-connectors\/(\d+)\/preview$/);
+        if (preview && method === 'POST') {
+          return route.fulfill({ json: { ok: true, create_args: { name: '範例待辦' }, update_args: { task_id: null } } });
+        }
+        const one = url.pathname.match(/^\/api\/todo-connectors\/(\d+)$/);
+        if (one && method === 'DELETE') {
+          const id = Number(one[1]);
+          const index = connectors.findIndex(item => item.id === id);
+          if (index >= 0) connectors.splice(index, 1);
+          return route.fulfill({ json: { ok: true } });
+        }
+        if (one && method === 'PATCH') {
+          const id = Number(one[1]);
+          const body = route.request().postDataJSON();
+          const current = connectors.find(item => item.id === id);
+          if (current) Object.assign(current, body);
+          return route.fulfill({ json: { ok: true } });
+        }
+        return route.fulfill({ status: 404, json: { ok: false, error: 'not found' } });
+      });
+      await context.route('**/api/todo-sync/settings', async route => {
+        record(route);
+        if (route.request().method() === 'PATCH') {
+          const body = route.request().postDataJSON();
+          if (Object.prototype.hasOwnProperty.call(body, 'interval_hours')) settings.interval_hours = body.interval_hours;
+          if (Object.prototype.hasOwnProperty.call(body, 'default_connector_id')) settings.default_connector_id = body.default_connector_id;
+        }
+        return route.fulfill({ json: settings });
+      });
+      await context.route('**/api/todo-types**', async route => {
+        const url = record(route);
+        const method = route.request().method();
+        const one = url.pathname.match(/^\/api\/todo-types\/(\d+)$/);
+        if (one && method === 'PATCH') {
+          const type = types.find(item => item.id === Number(one[1]));
+          const body = route.request().postDataJSON();
+          if (type && Object.prototype.hasOwnProperty.call(body, 'connector_id')) type.connector_id = body.connector_id;
+          return route.fulfill({ json: { ok: true } });
+        }
+        return route.fulfill({ json: { ok: true, types } });
+      });
+      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.waitForFunction(() => document.getElementById('settings-summary-todo-sync')?.textContent === '尚未設定連接器');
+      assert.equal(await page.locator('#settings-effect').textContent(), '● 變更立即生效，不用儲存');
+
+      await page.locator('#todo-sync-add').click();
+      await page.locator('#todo-sync-name').fill('客戶同步');
+      await page.locator('#todo-sync-url').fill('https://example.test/mcp');
+      const urlBefore = await page.locator('#todo-sync-url').inputValue();
+      await page.locator('#todo-sync-preset').click();
+      assert.equal(await page.locator('#todo-sync-create-tool').inputValue(), 'create_task');
+      assert.equal(await page.locator('#todo-sync-update-tool').inputValue(), 'update_task');
+      assert.equal(await page.locator('#todo-sync-url').inputValue(), urlBefore);
+      assert.match(await page.locator('#todo-sync-create-args').inputValue(), /請填入專案 ID/);
+
+      await page.locator('#todo-sync-create-args').fill('{"name":"{{titel}}"}');
+      await page.locator('#todo-sync-save').click();
+      await page.locator('#todo-sync-create-error').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#todo-sync-create-error').textContent(), /titel/);
+      assert.match(await page.locator('#todo-sync-create-args').inputValue(), /\{\{titel\}\}/);
+
+      await page.locator('#todo-sync-preset').click();
+      await page.locator('#todo-sync-save').click();
+      await page.waitForFunction(() => document.getElementById('settings-summary-todo-sync')?.textContent === '1 個連接器');
+
+      await page.locator('#todo-sync-type-1').selectOption('1');
+      for (let i = 0; i < 20 && types[0].connector_id !== 1; i++) await page.waitForTimeout(25);
+      assert.equal(types[0].connector_id, 1);
+
+      await page.locator('#settings-search').fill('客戶同步');
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['todo-sync']);
+      await page.locator('#settings-search').fill('外部同步');
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['todo-sync']);
+      await page.locator('#settings-search').fill('');
+
+      await page.locator('#todo-sync-tools').click();
+      await page.locator('.todo-sync-tool', { hasText: 'create_task' }).locator('button', { hasText: '用於新增' }).click();
+      assert.equal(await page.locator('#todo-sync-create-tool').inputValue(), 'create_task');
+      assert.match(await page.locator('#todo-sync-schema').textContent(), /"name"/);
+
+      await page.locator('#todo-sync-preview').click();
+      await page.locator('#todo-sync-preview-out').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#todo-sync-preview-out').textContent(), /範例待辦/);
+
+      const pushesBefore = calls.filter(call => call.path.endsWith('/test-push')).length;
+      await page.locator('#todo-sync-push').click();
+      await page.locator('#settings-apply-overlay').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#settings-apply-description').textContent(), /真的建立/);
+      assert.equal(calls.filter(call => call.path.endsWith('/test-push')).length, pushesBefore);
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('todo-sync-push-result')?.textContent?.includes('ext-9'));
+      assert.equal(calls.filter(call => call.path.endsWith('/test-push')).length, pushesBefore + 1);
+
+      await page.locator('#todo-sync-interval').fill('5');
+      await page.locator('#todo-sync-interval').blur();
+      for (let i = 0; i < 20 && settings.interval_hours !== 5; i++) await page.waitForTimeout(25);
+      assert.equal(settings.interval_hours, 5);
+      assert.equal(await page.locator('#save').isVisible(), false);
+
+      await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '刪除' }).click();
+      await page.locator('#settings-apply-overlay').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#settings-apply-description').textContent(), /客戶同步/);
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('settings-summary-todo-sync')?.textContent === '尚未設定連接器');
       await context.close();
     });
 

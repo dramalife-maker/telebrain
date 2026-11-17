@@ -1,0 +1,229 @@
+# todo-sync-connectors Specification
+
+## Purpose
+
+Operator-configured connectors that describe how to create and update todos through an external MCP server, used by todo sync.
+
+## Requirements
+
+### Requirement: Todo connector storage
+
+The system SHALL store connectors with a unique trimmed `name` of 1 to 40 characters, `enabled`, an MCP `url` that SHALL use `http` or `https`, a secret `token` (may be empty), `create_tool`, `create_args` (a JSON object template), `id_path`, an optional `update_tool` with `update_args` (a JSON object template), and `status_map` with one entry for each of `open`, `doing`, `done` and `cancelled` whose value is a string or null. A connector SHALL be rejected when `create_args` or `update_args` is not a JSON object, when `update_tool` is set without `update_args`, or when a template uses an unknown placeholder.
+
+#### Scenario: Invalid template is rejected
+
+- **WHEN** a connector is saved with `create_args` `{"name": "{{titel}}"}`
+- **THEN** the save is rejected with an error naming `titel`
+
+
+<!-- @trace
+source: todo-sync-connectors
+updated: 2026-11-17
+code:
+  - src/todo_sync/mod.rs
+  - docs/design/frontend.md
+  - src/db/todo_sync.rs
+  - Cargo.toml
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/todo_sync/fake.rs
+  - src/db/schema.sql
+  - src/static/js/settings/readfirst.js
+  - src/static/js/settings/todo-sync.js
+  - src/static/js/shell/url.js
+  - src/db/mod.rs
+  - src/settings/tests.rs
+  - src/static/js/settings/chat.js
+  - src/lib.rs
+  - src/settings/handlers.rs
+  - src/todo_sync/http.rs
+  - src/static/css/pages.css
+  - src/todo_sync/template.rs
+  - src/static/js/settings/actions.js
+  - src/todo_sync/client.rs
+  - src/db/store.rs
+  - scripts/test-control-panel.cjs
+-->
+
+---
+### Requirement: Argument templates
+
+Templates SHALL support the placeholders `title` (display title), `content`, `status` (mapped through `status_map`), `type` (type name or empty), `due_at`, `due_date`, `due_time`, `start_at`, `start_date`, `start_time`, `todo_id` and, in `update_args` only, `external_id`. Rendering SHALL walk the JSON template: a string that is exactly one placeholder SHALL be replaced by the field value, or by JSON null when the value is empty; a placeholder embedded in a longer string SHALL be replaced by its text, or by an empty string when empty; non-string values SHALL be kept as written. When `status` maps to null, a string that is exactly `{{status}}` SHALL remove its key from the object. Rendering SHALL NOT evaluate any other syntax.
+
+#### Scenario: Typed and embedded values
+
+- **GIVEN** a todo with title `報價單` and no due date
+- **WHEN** `{"name": "{{title}}", "note": "待辦：{{title}}", "due": "{{due_date}}", "difficulty": "中"}` is rendered
+- **THEN** the result is `{"name": "報價單", "note": "待辦：報價單", "due": null, "difficulty": "中"}`
+
+#### Scenario: Skipped status removes the key
+
+- **GIVEN** `status_map.cancelled` is null and a cancelled todo
+- **WHEN** `{"task_id": "{{external_id}}", "status": "{{status}}"}` is rendered
+- **THEN** the result has `task_id` and no `status` key
+
+
+<!-- @trace
+source: todo-sync-connectors
+updated: 2026-11-17
+code:
+  - src/todo_sync/mod.rs
+  - docs/design/frontend.md
+  - src/db/todo_sync.rs
+  - Cargo.toml
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/todo_sync/fake.rs
+  - src/db/schema.sql
+  - src/static/js/settings/readfirst.js
+  - src/static/js/settings/todo-sync.js
+  - src/static/js/shell/url.js
+  - src/db/mod.rs
+  - src/settings/tests.rs
+  - src/static/js/settings/chat.js
+  - src/lib.rs
+  - src/settings/handlers.rs
+  - src/todo_sync/http.rs
+  - src/static/css/pages.css
+  - src/todo_sync/template.rs
+  - src/static/js/settings/actions.js
+  - src/todo_sync/client.rs
+  - src/db/store.rs
+  - scripts/test-control-panel.cjs
+-->
+
+---
+### Requirement: External id extraction
+
+After a create call, the system SHALL read the tool result's structured content when present, otherwise SHALL parse the concatenated text content as JSON, and SHALL resolve `id_path` as dot-separated object keys and array indexes (for example `id`, `data.id` or `results.0.id`). The resolved value SHALL be a non-empty string or a number converted to a string. When the result cannot be parsed or the path does not resolve, the call SHALL count as failed with an error stating that the external id could not be read, and the raw result text truncated to 500 characters SHALL be kept for display.
+
+#### Scenario: Text result that is not JSON
+
+- **WHEN** a create tool returns the text `已建立任務`
+- **THEN** the push fails with an error stating that the external id could not be read
+
+
+<!-- @trace
+source: todo-sync-connectors
+updated: 2026-11-17
+code:
+  - src/todo_sync/mod.rs
+  - docs/design/frontend.md
+  - src/db/todo_sync.rs
+  - Cargo.toml
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/todo_sync/fake.rs
+  - src/db/schema.sql
+  - src/static/js/settings/readfirst.js
+  - src/static/js/settings/todo-sync.js
+  - src/static/js/shell/url.js
+  - src/db/mod.rs
+  - src/settings/tests.rs
+  - src/static/js/settings/chat.js
+  - src/lib.rs
+  - src/settings/handlers.rs
+  - src/todo_sync/http.rs
+  - src/static/css/pages.css
+  - src/todo_sync/template.rs
+  - src/static/js/settings/actions.js
+  - src/todo_sync/client.rs
+  - src/db/store.rs
+  - scripts/test-control-panel.cjs
+-->
+
+---
+### Requirement: Connector API
+
+The system SHALL expose `GET /api/todo-connectors`, `POST /api/todo-connectors`, `PATCH /api/todo-connectors/{id}` and `DELETE /api/todo-connectors/{id}` under the same same-origin check as the settings API. Responses SHALL never include the token; they SHALL include `token_set` and a hint of its last 4 characters. PATCH without `token` SHALL keep the stored token. Deleting a connector SHALL clear it from every todo type and from the default connector. The system SHALL also expose `POST /api/todo-connectors/{id}/tools`, returning each tool's `name`, `description` and input schema from the server's tool list; `POST /api/todo-connectors/{id}/preview` accepting an optional `todo_id`, returning the rendered `create_args` and `update_args` for that todo or for a sample todo without contacting the server; and `POST /api/todo-connectors/{id}/test-push`, which SHALL call `create_tool` once with a sample todo titled `telebrain 連線測試` and return the rendered arguments, the result text truncated to 500 characters, and the extracted external id or the error. Calls to the external server SHALL time out after 30 seconds and SHALL return HTTP 502 with `error` on connection, protocol or tool errors. Invalid input SHALL return HTTP 400 with `error`, an unknown id HTTP 404, and an unavailable store HTTP 503.
+
+#### Scenario: Token is never returned
+
+- **GIVEN** a connector saved with token `secret-abcd`
+- **WHEN** the panel requests `GET /api/todo-connectors`
+- **THEN** the response contains `token_set` true and hint `abcd` and does not contain `secret-abcd`
+
+#### Scenario: Preview does not contact the server
+
+- **WHEN** the panel requests a preview
+- **THEN** no request is sent to the connector URL
+
+#### Scenario: Unreachable server
+
+- **WHEN** the panel requests the tool list and the server refuses the connection
+- **THEN** the response is HTTP 502 with `error`
+
+
+<!-- @trace
+source: todo-sync-connectors
+updated: 2026-11-17
+code:
+  - src/todo_sync/mod.rs
+  - docs/design/frontend.md
+  - src/db/todo_sync.rs
+  - Cargo.toml
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/todo_sync/fake.rs
+  - src/db/schema.sql
+  - src/static/js/settings/readfirst.js
+  - src/static/js/settings/todo-sync.js
+  - src/static/js/shell/url.js
+  - src/db/mod.rs
+  - src/settings/tests.rs
+  - src/static/js/settings/chat.js
+  - src/lib.rs
+  - src/settings/handlers.rs
+  - src/todo_sync/http.rs
+  - src/static/css/pages.css
+  - src/todo_sync/template.rs
+  - src/static/js/settings/actions.js
+  - src/todo_sync/client.rs
+  - src/db/store.rs
+  - scripts/test-control-panel.cjs
+-->
+
+---
+### Requirement: Connector routing configuration
+
+Each todo type MAY reference one connector. The system SHALL store at most one default connector for todos without a type, and SHALL store the sync interval in hours as an integer from 1 to 24, defaulting to 3. These SHALL be read and written through `GET` and `PATCH /api/todo-sync/settings` (`default_connector_id`, `interval_hours`) and through `PATCH /api/todo-types/{id}` accepting `connector_id` (null to clear). An unknown connector id or an interval outside 1 to 24 SHALL return HTTP 400.
+
+#### Scenario: Interval bounds
+
+- **WHEN** the panel patches `interval_hours` to 0
+- **THEN** the response is HTTP 400 and the interval is unchanged
+
+#### Scenario: Map a type to a connector
+
+- **GIVEN** type `工作` and connector `Notion 工作`
+- **WHEN** the panel patches the type with that connector id
+- **THEN** `GET /api/todo-types` shows `工作` with that connector
+
+<!-- @trace
+source: todo-sync-connectors
+updated: 2026-11-17
+code:
+  - src/todo_sync/mod.rs
+  - docs/design/frontend.md
+  - src/db/todo_sync.rs
+  - Cargo.toml
+  - src/db/userdata.rs
+  - src/static/index.html
+  - src/todo_sync/fake.rs
+  - src/db/schema.sql
+  - src/static/js/settings/readfirst.js
+  - src/static/js/settings/todo-sync.js
+  - src/static/js/shell/url.js
+  - src/db/mod.rs
+  - src/settings/tests.rs
+  - src/static/js/settings/chat.js
+  - src/lib.rs
+  - src/settings/handlers.rs
+  - src/todo_sync/http.rs
+  - src/static/css/pages.css
+  - src/todo_sync/template.rs
+  - src/static/js/settings/actions.js
+  - src/todo_sync/client.rs
+  - src/db/store.rs
+  - scripts/test-control-panel.cjs
+-->

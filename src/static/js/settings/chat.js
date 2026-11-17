@@ -55,6 +55,9 @@ function showSection(name) {
   if (name === 'todo-types') {
     if (typeof refreshTodoTypes === 'function') refreshTodoTypes().catch(() => {});
   }
+  if (name === 'todo-sync') {
+    if (typeof refreshTodoSync === 'function') refreshTodoSync().catch(() => {});
+  }
   if (name === 'inbox' || name === 'whitelist') {
     if (typeof refreshUserClientStatus === 'function') refreshUserClientStatus();
   }
