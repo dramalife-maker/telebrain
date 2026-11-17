@@ -25,7 +25,7 @@ function resolveView(name, section) {
     const sec = (section && /^\d+$/.test(String(section))) ? String(section) : null;
     return { tool: name, section: sec };
   }
-  const sections = name === 'settings' ? ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs'] : [];
+  const sections = name === 'settings' ? ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs'] : [];
   if (!sections.includes(section)) section = sections[0] || null;
   return { tool: name, section };
 }

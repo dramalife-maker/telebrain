@@ -30,6 +30,7 @@ async function load() {
     const initial = currentView();
     if (res.source === 'template' && initial.tool === 'overview') { initial.tool = 'settings'; initial.section = 'chat'; }
     showTool(initial.tool, initial.section);
+    if (typeof refreshTodoTypes === 'function') refreshTodoTypes().catch(() => {});
   } finally {
     settingsBusy = '';
     form.inert = false;

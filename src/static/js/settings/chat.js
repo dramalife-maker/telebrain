@@ -52,6 +52,9 @@ function showSection(name) {
   if (name === 'whitelist') {
     if (typeof refreshInboxDialogs === 'function') refreshInboxDialogs();
   }
+  if (name === 'todo-types') {
+    if (typeof refreshTodoTypes === 'function') refreshTodoTypes().catch(() => {});
+  }
   if (name === 'inbox' || name === 'whitelist') {
     if (typeof refreshUserClientStatus === 'function') refreshUserClientStatus();
   }

@@ -1238,7 +1238,7 @@ async function check(name, body) {
         }
       });
       assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['Telegram', '大腦與 Agent', '系統']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']);
       assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
       assert.match(await page.locator('[data-section="whitelist"] .settings-summary').textContent(), /0 個私訊 · 0 個群組/);
       assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127.0.0.1:8765.*Asia\/Taipei/);
@@ -1262,7 +1262,7 @@ async function check(name, body) {
       assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['agents']);
 
       await page.locator('#settings-search').fill('');
-      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 8);
+      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 9);
       await page.locator('[data-section="models"]').click();
       assert.equal(await page.locator('#settings-effect').textContent(), '● 勾選即時生效，不用儲存');
       assert.deepEqual(errors, []);
@@ -3177,8 +3177,8 @@ async function check(name, body) {
       }
       await page.setViewportSize({ width: 1280, height: 800 });
       assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']);
-      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs']);
-      for (const section of ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'logs']) {
+      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']);
+      for (const section of ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']) {
         await page.locator(`[data-section="${section}"]`).click();
         await page.waitForTimeout(100);
         const missing = await page.locator('input:visible,textarea:visible,select:visible').evaluateAll(nodes => nodes.filter(e => !e.labels?.length && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e => e.id));
@@ -4958,6 +4958,171 @@ async function check(name, body) {
       await page.waitForFunction(() => document.getElementById('inbox-copy-status')?.textContent === '複製失敗');
       assert.equal(await page.locator('#inbox-advice-copy').isEnabled(), true);
 
+      await context.close();
+    });
+
+    const mockTodoTypes = async (context, initial) => {
+      const types = initial.map((t, i) => ({ id: t.id, name: t.name, sort_order: i, todo_count: t.todo_count || 0 }));
+      const calls = [];
+      let nextId = 100;
+      await context.route('**/api/todo-types**', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const idText = url.pathname.split('/')[3];
+        const body = request.postData() ? JSON.parse(request.postData()) : null;
+        calls.push({ method: request.method(), path: url.pathname, body });
+        const json = (status, payload) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload) });
+        const sorted = () => types.slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+        if (request.method() === 'GET') return json(200, { ok: true, types: sorted() });
+        if (request.method() === 'POST') {
+          const name = (body.name || '').trim();
+          if (!name) return json(400, { ok: false, error: '類型名稱不可為空' });
+          if (types.some(t => t.name === name)) return json(400, { ok: false, error: '已有同名的類型' });
+          const id = nextId++;
+          types.push({ id, name, sort_order: types.length, todo_count: 0 });
+          return json(201, { ok: true, id });
+        }
+        const index = types.findIndex(t => String(t.id) === idText);
+        if (index < 0) return json(404, { ok: false, error: '找不到該類型' });
+        if (request.method() === 'PATCH') {
+          if (body.name !== undefined) {
+            const name = body.name.trim();
+            if (types.some(t => t.name === name && t.id !== types[index].id)) return json(400, { ok: false, error: '已有同名的類型' });
+            types[index].name = name;
+          }
+          if (body.sort_order !== undefined) types[index].sort_order = body.sort_order;
+          return json(200, { ok: true });
+        }
+        const [removed] = types.splice(index, 1);
+        return json(200, { ok: true, cleared: removed.todo_count });
+      });
+      return { types, calls };
+    };
+
+    await check('settings todo types group lists types, adds immediately without a save bar, and states the effect', async () => {
+      const { context, page } = await fixture(browser, {});
+      const { calls } = await mockTodoTypes(context, [{ id: 1, name: '生活' }, { id: 2, name: '工作' }]);
+      await page.goto('http://telebrain.test/?view=settings&section=todo-types');
+      await page.waitForSelector('.todo-type-row');
+
+      assert.equal(await page.locator('#view-settings nav.side [data-section="todo-types"] .settings-group-label').innerText(), '待辦類型');
+      assert.equal(await page.locator('#settings-summary-todo-types').innerText(), '2 個類型');
+      assert.match(await page.locator('#settings-effect').innerText(), /立即生效/);
+      assert.equal(await page.locator('.todo-type-row .todo-type-name').allInnerTexts().then(t => t.join(',')), '生活,工作');
+      assert.equal(await page.locator('.todo-type-row').first().locator('.todo-type-count').innerText(), '0 筆待辦');
+
+      await page.locator('#todo-type-new').fill('休閒');
+      await page.locator('#todo-type-add').click();
+      await page.waitForFunction(() => document.querySelectorAll('.todo-type-row').length === 3);
+      assert.deepEqual(calls.filter(c => c.method === 'POST').map(c => c.body), [{ name: '休閒' }]);
+      assert.equal(await page.locator('#todo-type-new').inputValue(), '');
+      assert.equal(await page.locator('#settings-summary-todo-types').innerText(), '3 個類型');
+      assert.equal(await page.locator('#settings-save-bar').isHidden(), true, 'save bar must stay hidden');
+      assert.equal(await page.locator('#settings-pending-notice').isHidden(), true, 'nothing is pending apply');
+      await context.close();
+    });
+
+    await check('settings todo types group shows an empty summary and finds type names in search', async () => {
+      const { context, page } = await fixture(browser, {});
+      const mock = await mockTodoTypes(context, []);
+      await page.goto('http://telebrain.test/?view=settings&section=todo-types');
+      await page.waitForFunction(() => document.getElementById('settings-summary-todo-types')?.textContent === '尚未建立類型');
+      assert.equal(await page.locator('.todo-type-row').count(), 0);
+
+      await page.locator('#todo-type-new').fill('採購');
+      await page.locator('#todo-type-add').click();
+      await page.waitForFunction(() => document.querySelectorAll('.todo-type-row').length === 1);
+      assert.equal(mock.types.length, 1);
+
+      const navButton = page.locator('#view-settings nav.side [data-section="todo-types"]');
+      await page.locator('#settings-search').fill('採購');
+      assert.equal(await navButton.isHidden(), false, 'type name matches the group');
+      await page.locator('#settings-search').fill('待辦類');
+      assert.equal(await navButton.isHidden(), false, 'group name matches');
+      await page.locator('#settings-search').fill('完全不存在的字');
+      assert.equal(await navButton.isHidden(), true);
+      await context.close();
+    });
+
+    await check('settings todo types delete asks for confirmation and warns how many todos lose their type', async () => {
+      const { context, page } = await fixture(browser, {});
+      const { calls, types } = await mockTodoTypes(context, [{ id: 1, name: '工作', todo_count: 3 }, { id: 2, name: '生活', todo_count: 0 }]);
+      await page.goto('http://telebrain.test/?view=settings&section=todo-types');
+      await page.waitForSelector('.todo-type-row');
+
+      await page.locator('.todo-type-row', { hasText: '工作' }).locator('.todo-type-delete').click();
+      const dialog = page.locator('#settings-apply-dialog');
+      await dialog.waitFor({ state: 'visible' });
+      assert.equal(await dialog.getAttribute('role'), 'alertdialog');
+      assert.match(await page.locator('#settings-apply-title').innerText(), /工作/);
+      assert.match(await page.locator('#settings-apply-description').innerText(), /3 筆待辦會變成無類型/);
+      assert.equal(calls.some(c => c.method === 'DELETE'), false, 'nothing is deleted before confirming');
+
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(await page.locator('.todo-type-row').count(), 2);
+
+      await page.locator('.todo-type-row', { hasText: '工作' }).locator('.todo-type-delete').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.querySelectorAll('.todo-type-row').length === 1);
+      assert.deepEqual(calls.filter(c => c.method === 'DELETE').map(c => c.path), ['/api/todo-types/1']);
+      assert.equal(types.length, 1);
+
+      await page.locator('.todo-type-row', { hasText: '生活' }).locator('.todo-type-delete').click();
+      await page.locator('#settings-apply-dialog').waitFor({ state: 'visible' });
+      assert.doesNotMatch(await page.locator('#settings-apply-description').innerText(), /會變成無類型/);
+      await page.locator('#cancel-settings-apply').click();
+      await context.close();
+    });
+
+    await check('settings todo types keeps the typed name and shows the error next to the field when a name is rejected', async () => {
+      const { context, page } = await fixture(browser, {});
+      await mockTodoTypes(context, [{ id: 1, name: '工作' }, { id: 2, name: '生活' }]);
+      await page.goto('http://telebrain.test/?view=settings&section=todo-types');
+      await page.waitForSelector('.todo-type-row');
+
+      await page.locator('#todo-type-new').fill('工作');
+      await page.locator('#todo-type-add').click();
+      await page.waitForFunction(() => !document.getElementById('todo-type-error').hidden);
+      assert.equal(await page.locator('#todo-type-error').innerText(), '已有同名的類型');
+      assert.equal(await page.locator('#todo-type-new').inputValue(), '工作');
+      assert.equal(await page.locator('.todo-type-row').count(), 2);
+
+      const row = page.locator('.todo-type-row', { hasText: '生活' });
+      await row.locator('.todo-type-rename').click();
+      await row.locator('.todo-type-rename-input').fill('工作');
+      await row.locator('.todo-type-rename-save').click();
+      await page.waitForFunction(() => document.querySelector('.todo-type-row-error:not([hidden])'));
+      assert.equal(await row.locator('.todo-type-row-error').innerText(), '已有同名的類型');
+      assert.equal(await row.locator('.todo-type-rename-input').inputValue(), '工作');
+
+      await row.locator('.todo-type-rename-input').fill('休閒');
+      await row.locator('.todo-type-rename-input').press('Enter');
+      await page.waitForFunction(() => [...document.querySelectorAll('.todo-type-name')].some(n => n.textContent === '休閒'));
+      assert.equal(await page.locator('#settings-save-bar').isHidden(), true);
+      await context.close();
+    });
+
+    await check('settings todo types move up and down persist the order and disable the edge buttons', async () => {
+      const { context, page } = await fixture(browser, {});
+      const { calls } = await mockTodoTypes(context, [{ id: 1, name: '生活' }, { id: 2, name: '工作' }]);
+      await page.goto('http://telebrain.test/?view=settings&section=todo-types');
+      await page.waitForSelector('.todo-type-row');
+
+      const rows = page.locator('.todo-type-row');
+      assert.equal(await rows.first().locator('.todo-type-up').isDisabled(), true, 'first row cannot move up');
+      assert.equal(await rows.first().locator('.todo-type-down').isDisabled(), false);
+      assert.equal(await rows.last().locator('.todo-type-down').isDisabled(), true, 'last row cannot move down');
+      assert.equal(await rows.last().locator('.todo-type-up').isDisabled(), false);
+
+      await page.locator('.todo-type-row', { hasText: '工作' }).locator('.todo-type-up').click();
+      await page.waitForFunction(() => document.querySelector('.todo-type-name')?.textContent === '工作');
+      assert.equal(calls.filter(c => c.method === 'PATCH').every(c => typeof c.body.sort_order === 'number'), true);
+      assert.equal(await page.locator('.todo-type-row').first().locator('.todo-type-up').isDisabled(), true);
+
+      await page.reload();
+      await page.waitForSelector('.todo-type-row');
+      assert.equal(await page.locator('.todo-type-name').allInnerTexts().then(t => t.join(',')), '工作,生活');
+      assert.equal(await page.locator('#settings-save-bar').isHidden(), true);
       await context.close();
     });
 

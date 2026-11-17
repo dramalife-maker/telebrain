@@ -1,4 +1,4 @@
-const settingsGroupNames = { chat: '聊天', inbox: '收件匣規則', whitelist: '收件匣白名單', brain: '大腦', agents: 'Agent', models: '模型', system: '系統', logs: '日誌' };
+const settingsGroupNames = { chat: '聊天', inbox: '收件匣規則', whitelist: '收件匣白名單', brain: '大腦', agents: 'Agent', models: '模型', system: '系統', 'todo-types': '待辦類型', logs: '日誌' };
 let settingsSecretHints = {};
 const settingsReadfirstRows = new Map();
 const settingsSecretPaths = { 'f-chat.token': 'chat.token', 'f-uc.api_hash': 'inbox.user_client_api_hash', 'f-inbox.todo_mcp_token': 'inbox.todo_mcp_token' };
@@ -191,11 +191,12 @@ function renderSettingsGroups() {
     agents: `${Object.keys(config.agents || {}).length} 個 Agent`,
     models: '各 Agent 的模型清單',
     system: `MCP ${config.mcp?.host}:${config.mcp?.port} · ${config.scheduler?.timezone}`,
+    'todo-types': typeof todoTypeSummary === 'function' ? todoTypeSummary() : '',
     logs: '每 3 秒更新',
   } : {};
   for (const name of Object.keys(settingsGroupNames)) setText('settings-summary-' + name, summaries[name] || '');
   setText('settings-detail-title', settingsGroupNames[settingsSection]);
-  setText('settings-effect', settingsSection === 'models' ? '● 勾選即時生效，不用儲存' : settingsSection === 'agents' ? '◇ 儲存後，下次開啟工作階段生效' : settingsSection === 'logs' ? '每 3 秒更新' : '◇ 儲存並重啟後生效');
+  setText('settings-effect', settingsSection === 'models' ? '● 勾選即時生效，不用儲存' : settingsSection === 'todo-types' ? '● 變更立即生效，不用儲存' : settingsSection === 'agents' ? '◇ 儲存後，下次開啟工作階段生效' : settingsSection === 'logs' ? '每 3 秒更新' : '◇ 儲存並重啟後生效');
 }
 
 function filterSettingsGroups() {
@@ -242,6 +243,13 @@ function filterSettingsGroups() {
         const match = !!query && modelId.includes(query);
         row.classList.toggle('search-match', match);
         if (match) collectionMatch = true;
+      }
+    } else if (name === 'todo-types') {
+      for (const row of panel.querySelectorAll('.todo-type-row')) {
+        const typeName = (row.querySelector('.todo-type-name')?.textContent || row.querySelector('.todo-type-rename-input')?.value || '').toLowerCase();
+        const match = !!query && typeName.includes(query);
+        row.classList.toggle('search-match', match);
+        collectionMatch = collectionMatch || match;
       }
     } else if (name === 'whitelist') {
       for (const item of panel.querySelectorAll('.whitelist-item')) {

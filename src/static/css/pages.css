@@ -2275,6 +2275,7 @@
   .settings-badge.pending { background: var(--pending-bg); color: var(--pending-text); }
   #settings-pending-notice { display: flex; flex-direction: column; gap: 8px; margin: 12px; padding: 12px 14px; border-radius: var(--radius-input); background: var(--pending-bg); color: var(--pending-text); font-size: var(--font-secondary); }
   #settings-pending-notice[hidden] { display: none; }
+  #view-settings nav.side #settings-pending-notice { position: sticky; bottom: 0; }
   #save, #apply { min-width: 44px; min-height: 44px; }
   #settings-pending-notice button { align-self: flex-start; background: var(--pending-text); color: var(--surface); min-width: 44px; min-height: 44px; }
   #settings-apply-overlay { position: fixed; inset: 0; z-index: 200; display: flex; align-items: center; justify-content: center; padding: 16px; background: var(--dialog-backdrop); }
@@ -2932,3 +2933,16 @@
     .tool-error-block { margin: 8px 16px; padding: 10px 14px; }
     .service-unreachable-banner { padding: 10px 20px; }
   }
+
+  .todo-type-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 20px; max-width: 640px; }
+  .todo-type-row {
+    display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+    padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-input); background: var(--surface);
+  }
+  .todo-type-name { flex: 1 1 140px; font-size: var(--font-body); color: var(--text); overflow-wrap: anywhere; }
+  .todo-type-count { font-size: var(--font-small); color: var(--subtle); white-space: nowrap; }
+  .todo-type-rename-input { flex: 1 1 160px; min-width: 0; }
+  .todo-type-row-error { flex: 1 0 100%; margin: 0; }
+  .todo-type-empty { margin: 0; }
+  .todo-type-add { max-width: 640px; }
+  .todo-type-error { margin-left: 0; }

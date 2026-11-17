@@ -937,6 +937,169 @@ impl UserDataStore {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TodoTypeRow {
+    pub id: i64,
+    pub name: String,
+    pub sort_order: i64,
+    pub todo_count: i64,
+}
+
+#[derive(Debug)]
+pub enum TodoTypeError {
+    Empty,
+    TooLong,
+    Duplicate,
+    NotFound,
+    Db(sqlx::Error),
+}
+
+impl From<sqlx::Error> for TodoTypeError {
+    fn from(err: sqlx::Error) -> Self {
+        Self::Db(err)
+    }
+}
+
+/// 待辦類型名稱上限（Unicode 字元數）。
+pub const TODO_TYPE_NAME_MAX_CHARS: usize = 20;
+
+fn clean_todo_type_name(name: &str) -> Result<String, TodoTypeError> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err(TodoTypeError::Empty);
+    }
+    if name.chars().count() > TODO_TYPE_NAME_MAX_CHARS {
+        return Err(TodoTypeError::TooLong);
+    }
+    Ok(name.to_string())
+}
+
+fn todo_type_write_error(err: sqlx::Error) -> TodoTypeError {
+    if err
+        .as_database_error()
+        .is_some_and(|db| db.is_unique_violation())
+    {
+        TodoTypeError::Duplicate
+    } else {
+        TodoTypeError::Db(err)
+    }
+}
+
+/// `todos.type_id` 欄位存在與否；欄位尚未加入時類型的待辦數恆為 0。
+async fn todos_have_type_id(pool: &SqlitePool) -> sqlx::Result<bool> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM pragma_table_info('todos') WHERE name = 'type_id'",
+    )
+    .fetch_one(pool)
+    .await?;
+    Ok(count > 0)
+}
+
+impl UserDataStore {
+    /// 依 `sort_order`、`id` 排序列出類型與各自被待辦引用的筆數。
+    pub async fn list_todo_types(&self) -> sqlx::Result<Vec<TodoTypeRow>> {
+        let rows =
+            sqlx::query("SELECT id, name, sort_order FROM todo_types ORDER BY sort_order, id")
+                .fetch_all(&self.pool)
+                .await?;
+        let counted = todos_have_type_id(&self.pool).await?;
+        let mut types = Vec::with_capacity(rows.len());
+        for row in rows {
+            let id: i64 = row.get("id");
+            let todo_count = if counted {
+                sqlx::query_scalar("SELECT COUNT(*) FROM todos WHERE type_id = ?")
+                    .bind(id)
+                    .fetch_one(&self.pool)
+                    .await?
+            } else {
+                0
+            };
+            types.push(TodoTypeRow {
+                id,
+                name: row.get("name"),
+                sort_order: row.get("sort_order"),
+                todo_count,
+            });
+        }
+        Ok(types)
+    }
+
+    /// 新增類型並排在清單最後。
+    pub async fn add_todo_type(&self, name: &str) -> Result<i64, TodoTypeError> {
+        let name = clean_todo_type_name(name)?;
+        sqlx::query_scalar(
+            "INSERT INTO todo_types (name, sort_order) \
+             VALUES (?, (SELECT COALESCE(MAX(sort_order), -1) + 1 FROM todo_types)) RETURNING id",
+        )
+        .bind(name)
+        .fetch_one(&self.pool)
+        .await
+        .map_err(todo_type_write_error)
+    }
+
+    /// 改名與／或設定 `sort_order`；兩者皆為 `None` 時只確認類型存在。
+    pub async fn update_todo_type(
+        &self,
+        id: i64,
+        name: Option<&str>,
+        sort_order: Option<i64>,
+    ) -> Result<(), TodoTypeError> {
+        let name = name.map(clean_todo_type_name).transpose()?;
+        let mut tx = self.pool.begin().await?;
+        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM todo_types WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if exists.is_none() {
+            return Err(TodoTypeError::NotFound);
+        }
+        if let Some(name) = name {
+            sqlx::query("UPDATE todo_types SET name = ? WHERE id = ?")
+                .bind(name)
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(todo_type_write_error)?;
+        }
+        if let Some(sort_order) = sort_order {
+            sqlx::query("UPDATE todo_types SET sort_order = ? WHERE id = ?")
+                .bind(sort_order)
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// 刪除類型，並清空引用它的待辦的類型；回傳被清空的待辦筆數。
+    pub async fn delete_todo_type(&self, id: i64) -> Result<i64, TodoTypeError> {
+        let mut tx = self.pool.begin().await?;
+        let exists: Option<i64> = sqlx::query_scalar("SELECT 1 FROM todo_types WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?;
+        if exists.is_none() {
+            return Err(TodoTypeError::NotFound);
+        }
+        let cleared = if todos_have_type_id(&self.pool).await? {
+            sqlx::query("UPDATE todos SET type_id = NULL WHERE type_id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected() as i64
+        } else {
+            0
+        };
+        sqlx::query("DELETE FROM todo_types WHERE id = ?")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(cleared)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1756,5 +1919,144 @@ mod tests {
         let followups = ud.list_followups(50).await.unwrap();
         assert_eq!(followups.len(), 1);
         assert_eq!(followups[0].id, id);
+    }
+
+    // ---- todo_types ----
+
+    #[tokio::test]
+    async fn todo_types_新增依序排列_名稱_trim_並拒絕重複() {
+        let ud = temp_userdata().await;
+        assert!(ud.list_todo_types().await.unwrap().is_empty());
+
+        let life = ud.add_todo_type(" 生活 ").await.unwrap();
+        let work = ud.add_todo_type("工作").await.unwrap();
+        let types = ud.list_todo_types().await.unwrap();
+        assert_eq!(
+            types.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(),
+            vec!["生活", "工作"]
+        );
+        assert_eq!(types[0].id, life);
+        assert_eq!(types[1].id, work);
+        assert!(types[0].sort_order < types[1].sort_order);
+        assert!(types.iter().all(|t| t.todo_count == 0));
+
+        assert!(matches!(
+            ud.add_todo_type(" 工作 ").await,
+            Err(TodoTypeError::Duplicate)
+        ));
+        assert_eq!(ud.list_todo_types().await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn todo_types_名稱驗證() {
+        let ud = temp_userdata().await;
+        assert!(matches!(
+            ud.add_todo_type("   ").await,
+            Err(TodoTypeError::Empty)
+        ));
+        assert!(matches!(
+            ud.add_todo_type(&"字".repeat(21)).await,
+            Err(TodoTypeError::TooLong)
+        ));
+        assert!(ud.add_todo_type(&"字".repeat(20)).await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn todo_types_改名與調整順序() {
+        let ud = temp_userdata().await;
+        let life = ud.add_todo_type("生活").await.unwrap();
+        let work = ud.add_todo_type("工作").await.unwrap();
+
+        ud.update_todo_type(work, None, Some(-1)).await.unwrap();
+        let names: Vec<String> = ud
+            .list_todo_types()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(names, vec!["工作", "生活"]);
+
+        ud.update_todo_type(work, Some(" 公事 "), None)
+            .await
+            .unwrap();
+        let types = ud.list_todo_types().await.unwrap();
+        assert_eq!(types[0].id, work);
+        assert_eq!(types[0].name, "公事");
+
+        ud.update_todo_type(work, Some("公事"), None).await.unwrap();
+        assert!(matches!(
+            ud.update_todo_type(work, Some("生活"), None).await,
+            Err(TodoTypeError::Duplicate)
+        ));
+        assert!(matches!(
+            ud.update_todo_type(9999, Some("x"), None).await,
+            Err(TodoTypeError::NotFound)
+        ));
+        assert!(matches!(
+            ud.update_todo_type(life, Some(""), None).await,
+            Err(TodoTypeError::Empty)
+        ));
+    }
+
+    #[tokio::test]
+    async fn todo_types_刪除回傳清除筆數且未知_id_為_not_found() {
+        let ud = temp_userdata().await;
+        let id = ud.add_todo_type("工作").await.unwrap();
+        assert_eq!(ud.delete_todo_type(id).await.unwrap(), 0);
+        assert!(ud.list_todo_types().await.unwrap().is_empty());
+        assert!(matches!(
+            ud.delete_todo_type(id).await,
+            Err(TodoTypeError::NotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn todo_types_todos_有_type_id_欄位時計數並於刪除時清空() {
+        let ud = temp_userdata().await;
+        let work = ud.add_todo_type("工作").await.unwrap();
+        let life = ud.add_todo_type("生活").await.unwrap();
+        sqlx::query("ALTER TABLE todos ADD COLUMN type_id INTEGER")
+            .execute(ud.pool())
+            .await
+            .unwrap();
+        for (content, type_id) in [
+            ("a", Some(work)),
+            ("b", Some(work)),
+            ("c", Some(life)),
+            ("d", None),
+        ] {
+            let todo = ud.add_todo(content, None).await.unwrap();
+            sqlx::query("UPDATE todos SET type_id = ? WHERE id = ?")
+                .bind(type_id)
+                .bind(todo)
+                .execute(ud.pool())
+                .await
+                .unwrap();
+        }
+
+        let counts: Vec<(String, i64)> = ud
+            .list_todo_types()
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|t| (t.name, t.todo_count))
+            .collect();
+        assert_eq!(
+            counts,
+            vec![("工作".to_string(), 2), ("生活".to_string(), 1)]
+        );
+
+        assert_eq!(ud.delete_todo_type(work).await.unwrap(), 2);
+        let remaining: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(ud.pool())
+            .await
+            .unwrap();
+        assert_eq!(remaining, 4, "待辦本身不刪除");
+        let cleared: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos WHERE type_id IS NULL")
+            .fetch_one(ud.pool())
+            .await
+            .unwrap();
+        assert_eq!(cleared, 3);
     }
 }

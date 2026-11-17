@@ -6121,6 +6121,204 @@ async fn advice_panel_send_discussion_message_tests() {
 
 // ---- 首次設定的對話偵測（setup detect） ----
 
+#[tokio::test]
+async fn todo_types_無store回503() {
+    let router = router(empty_state().await);
+    for (method, uri, body) in [
+        ("GET", "/api/todo-types", None),
+        (
+            "POST",
+            "/api/todo-types",
+            Some(serde_json::json!({ "name": "工作" })),
+        ),
+        (
+            "PATCH",
+            "/api/todo-types/1",
+            Some(serde_json::json!({ "name": "公事" })),
+        ),
+        ("DELETE", "/api/todo-types/1", None),
+    ] {
+        let request = match body {
+            Some(body) => json_req(method, uri, body),
+            None => Request::builder()
+                .method(method)
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap(),
+        };
+        let (status, text) = call(router.clone(), request).await;
+        assert_eq!(
+            status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{method} {uri}：{text}"
+        );
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(json["ok"], false);
+    }
+}
+
+#[tokio::test]
+async fn todo_types_新增列出改名排序與刪除() {
+    let router = router(test_state_with_store().await);
+
+    let (status, body) = call(router.clone(), get("/api/todo-types")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["types"].as_array().unwrap().len(), 0);
+
+    let mut ids = Vec::new();
+    for name in ["生活", "工作"] {
+        let (status, body) = call(
+            router.clone(),
+            json_req(
+                "POST",
+                "/api/todo-types",
+                serde_json::json!({ "name": name }),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "實際：{body}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["ok"], true);
+        ids.push(json["id"].as_i64().unwrap());
+    }
+
+    let (_, body) = call(router.clone(), get("/api/todo-types")).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let names: Vec<&str> = json["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, vec!["生活", "工作"]);
+    assert_eq!(json["types"][0]["id"], ids[0]);
+    assert!(json["types"][0]["sort_order"].is_i64());
+    assert_eq!(json["types"][0]["todo_count"], 0);
+
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todo-types/{}", ids[1]),
+            serde_json::json!({ "name": "公事", "sort_order": -1 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let (_, body) = call(router.clone(), get("/api/todo-types")).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["types"][0]["id"], ids[1]);
+    assert_eq!(json["types"][0]["name"], "公事");
+    assert_eq!(json["types"][1]["name"], "生活");
+
+    let (status, body) = call(
+        router.clone(),
+        Request::builder()
+            .method("DELETE")
+            .uri(format!("/api/todo-types/{}", ids[0]))
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["cleared"], 0);
+    let (_, body) = call(router, get("/api/todo-types")).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["types"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn todo_types_名稱驗證失敗回400且重複不新增() {
+    let router = router(test_state_with_store().await);
+    let post = |name: String| {
+        json_req(
+            "POST",
+            "/api/todo-types",
+            serde_json::json!({ "name": name }),
+        )
+    };
+
+    let (status, _) = call(router.clone(), post("工作".into())).await;
+    assert_eq!(status, StatusCode::CREATED);
+    for bad in [
+        "   ".to_string(),
+        "字".repeat(21),
+        " 工作 ".to_string(),
+        "工作".to_string(),
+    ] {
+        let (status, body) = call(router.clone(), post(bad.clone())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad:?}：{body}");
+        let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(json["ok"], false);
+        assert!(
+            json["error"].as_str().is_some_and(|e| !e.is_empty()),
+            "{body}"
+        );
+    }
+    let (_, body) = call(router.clone(), get("/api/todo-types")).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["types"].as_array().unwrap().len(), 1);
+
+    let (status, _) = call(router.clone(), post("字".repeat(20))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, _) = call(
+        router,
+        json_req(
+            "PATCH",
+            "/api/todo-types/1",
+            serde_json::json!({ "name": "字".repeat(21) }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn todo_types_未知_id_回404() {
+    let router = router(test_state_with_store().await);
+    let (status, body) = call(
+        router.clone(),
+        json_req(
+            "PATCH",
+            "/api/todo-types/999",
+            serde_json::json!({ "name": "x" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "實際：{body}");
+    let (status, body) = call(
+        router,
+        Request::builder()
+            .method("DELETE")
+            .uri("/api/todo-types/999")
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+}
+
+#[tokio::test]
+async fn todo_types_跨源請求被擋() {
+    let router = router(test_state_with_store().await);
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/todo-types")
+        .header("content-type", "application/json")
+        .header("host", "127.0.0.1:8765")
+        .header("origin", "http://evil.example")
+        .body(Body::from(r#"{"name":"工作"}"#))
+        .unwrap();
+    let (status, _) = call(router, request).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
 mod setup_detect_tests {
     use std::sync::{Arc, Mutex};
     use std::time::Duration;

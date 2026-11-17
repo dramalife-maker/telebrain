@@ -25,7 +25,9 @@ pub(crate) struct Assets;
 use crate::config::{AgentProfileName, Config, SECRET_MASK, SaveError, port_available};
 use crate::db::settings::LoadOutcome;
 use crate::db::store::Store;
-use crate::db::userdata::{MemoryAddError, MemoryUpdateError, ScheduleUpdate, UserDataStore};
+use crate::db::userdata::{
+    MemoryAddError, MemoryUpdateError, ScheduleUpdate, TodoTypeError, UserDataStore,
+};
 use crate::projects::{self, ProjectWrite};
 use crate::schedule_templates::{self, ScheduleTemplate, TEMPLATES};
 
@@ -71,6 +73,14 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
         .route(
             "/api/projects/{id}",
             put(update_project).delete(delete_project),
+        )
+        .route(
+            "/api/todo-types",
+            get(list_todo_types).post(create_todo_type),
+        )
+        .route(
+            "/api/todo-types/{id}",
+            patch(update_todo_type).delete(delete_todo_type),
         )
         .route("/api/sessions", get(list_sessions))
         .route("/api/schedules", get(list_schedules).post(create_schedule_handler))
@@ -1034,6 +1044,134 @@ async fn delete_memory(
             )
                 .into_response()
         }
+    }
+}
+
+fn todo_type_store_unavailable() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(json!({
+            "ok": false,
+            "error": "服務未就緒，無法管理待辦類型",
+        })),
+    )
+        .into_response()
+}
+
+fn todo_type_error_response(err: TodoTypeError, action: &str) -> Response {
+    let (status, message) = match err {
+        TodoTypeError::Empty => (StatusCode::BAD_REQUEST, "類型名稱不可為空".to_string()),
+        TodoTypeError::TooLong => (
+            StatusCode::BAD_REQUEST,
+            format!(
+                "類型名稱不可超過 {} 字",
+                crate::db::userdata::TODO_TYPE_NAME_MAX_CHARS
+            ),
+        ),
+        TodoTypeError::Duplicate => (StatusCode::BAD_REQUEST, "已有同名的類型".to_string()),
+        TodoTypeError::NotFound => (StatusCode::NOT_FOUND, "找不到該類型".to_string()),
+        TodoTypeError::Db(err) => {
+            tracing::error!(%err, "{action}待辦類型失敗");
+            (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("{action}待辦類型失敗"),
+            )
+        }
+    };
+    (status, Json(json!({ "ok": false, "error": message }))).into_response()
+}
+
+fn todo_type_bad_body(err: axum::extract::rejection::JsonRejection) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "ok": false, "error": format!("請求無法解析：{err}") })),
+    )
+        .into_response()
+}
+
+async fn list_todo_types(State(state): State<SettingsState>) -> Response {
+    let Some(ud) = userdata_from(&state) else {
+        return todo_type_store_unavailable();
+    };
+    match ud.list_todo_types().await {
+        Ok(types) => Json(json!({
+            "ok": true,
+            "types": types
+                .iter()
+                .map(|t| json!({
+                    "id": t.id,
+                    "name": t.name,
+                    "sort_order": t.sort_order,
+                    "todo_count": t.todo_count,
+                }))
+                .collect::<Vec<_>>(),
+        }))
+        .into_response(),
+        Err(err) => todo_type_error_response(TodoTypeError::Db(err), "讀取"),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct CreateTodoTypeRequest {
+    name: String,
+}
+
+async fn create_todo_type(
+    State(state): State<SettingsState>,
+    body: Result<Json<CreateTodoTypeRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(ud) = userdata_from(&state) else {
+        return todo_type_store_unavailable();
+    };
+    let Json(req) = match body {
+        Ok(v) => v,
+        Err(err) => return todo_type_bad_body(err),
+    };
+    match ud.add_todo_type(&req.name).await {
+        Ok(id) => (StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response(),
+        Err(err) => todo_type_error_response(err, "新增"),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct UpdateTodoTypeRequest {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    sort_order: Option<i64>,
+}
+
+async fn update_todo_type(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+    body: Result<Json<UpdateTodoTypeRequest>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(ud) = userdata_from(&state) else {
+        return todo_type_store_unavailable();
+    };
+    let Json(req) = match body {
+        Ok(v) => v,
+        Err(err) => return todo_type_bad_body(err),
+    };
+    match ud
+        .update_todo_type(id, req.name.as_deref(), req.sort_order)
+        .await
+    {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(err) => todo_type_error_response(err, "更新"),
+    }
+}
+
+async fn delete_todo_type(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(ud) = userdata_from(&state) else {
+        return todo_type_store_unavailable();
+    };
+    match ud.delete_todo_type(id).await {
+        Ok(cleared) => Json(json!({ "ok": true, "cleared": cleared })).into_response(),
+        Err(err) => todo_type_error_response(err, "刪除"),
     }
 }
 

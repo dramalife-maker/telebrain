@@ -222,8 +222,9 @@
     <button type="button" data-section="brain">大腦</button>
     <button type="button" data-section="agents">Agent</button>
     <button type="button" data-section="models">模型</button>
-    <div class="settings-group-heading" data-groups="system logs">系統</div>
+    <div class="settings-group-heading" data-groups="system todo-types logs">系統</div>
     <button type="button" data-section="system">系統</button>
+    <button type="button" data-section="todo-types" data-advanced>待辦類型</button>
     <button type="button" data-section="logs" data-advanced>日誌</button>
     <div id="settings-pending-notice" role="status" hidden><span id="settings-pending-text"></span><button id="apply" type="button">套用並重啟…</button></div>
   </nav>
@@ -575,6 +576,16 @@
             <input id="f-scheduler.timezone" type="text">
           </div>
         </section>
+        <section data-section-panel="todo-types" data-advanced hidden>
+          <p class="page-description">待辦可以歸到這裡的類型。新增、改名、調整順序與刪除都會立即生效，不需要儲存或套用。</p>
+          <div id="todo-types-list" class="todo-type-list"></div>
+          <div class="row todo-type-add">
+            <label for="todo-type-new">新增類型</label>
+            <input id="todo-type-new" type="text" autocomplete="off">
+            <button type="button" id="todo-type-add" class="secondary small">新增</button>
+          </div>
+          <p id="todo-type-error" class="field-error todo-type-error" role="alert" hidden></p>
+        </section>
       </form>
       <div id="setup-footer" hidden>
         <button type="button" id="setup-start"><span id="setup-spinner" class="setup-spinner" aria-hidden="true" hidden></span><span id="setup-start-text">儲存並啟動</span></button>
@@ -670,6 +681,7 @@
 <script src="/static/js/settings/agents.js"></script>
 <script src="/static/js/settings/models.js"></script>
 <script src="/static/js/settings/inbox.js"></script>
+<script src="/static/js/settings/todo-types.js"></script>
 <script src="/static/js/settings/form.js"></script>
 <script src="/static/js/settings/readfirst.js"></script>
 <script src="/static/js/settings/setup.js"></script>

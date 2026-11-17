@@ -17,6 +17,13 @@ CREATE TABLE IF NOT EXISTS todos (
     updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
+-- 待辦類型清單（設定頁管理）；名稱唯一，依 sort_order、id 排序。
+CREATE TABLE IF NOT EXISTS todo_types (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    name        TEXT    NOT NULL UNIQUE,
+    sort_order  INTEGER NOT NULL DEFAULT 0
+);
+
 -- 明確長期記憶（偏好／約束／約定）；非逐則聊天紀錄。
 -- chat_id IS NULL = 全域；有值時與 message_thread_id 成對綁定 thread。
 CREATE TABLE IF NOT EXISTS memories (
