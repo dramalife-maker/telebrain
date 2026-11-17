@@ -373,6 +373,13 @@
   details[open] > .inbox-expired-summary::before {
     content: '▾ ';
   }
+  .inbox-expired-actions {
+    padding: 4px 20px 8px;
+  }
+  .inbox-expired-dismiss-all {
+    padding: 5px 12px;
+    font-size: 13px;
+  }
   .inbox-empty-wrap {
     max-width: 560px;
     padding: 40px 0;

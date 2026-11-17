@@ -4849,6 +4849,209 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('inbox expired group shows dismiss-all above the rows and outside the summary', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [
+            { id: 1, label: '待確認候選', chat_title: '室友', text: '內文', expired: false },
+            { id: 2, label: '過期候選甲', chat_title: '舊室友', text: '舊訊息', expired: true },
+            { id: 3, label: '過期候選乙', chat_title: '舊室友', text: '舊訊息', expired: true }
+          ],
+          advice: []
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox');
+      await page.waitForFunction(() => document.getElementById('inbox-expired-details'));
+
+      const details = page.locator('#inbox-expired-details');
+      const button = page.locator('#inbox-expired-dismiss-all');
+      assert.equal(await details.evaluate(e => e.open), false);
+      assert.equal(await button.isVisible(), false, 'closed group does not show dismiss-all');
+
+      await details.locator('summary').click();
+      assert.equal(await button.isVisible(), true);
+      assert.equal((await button.innerText()).trim(), '全部略過');
+      assert.equal(await details.locator('summary button').count(), 0);
+      assert.equal(await button.evaluate(e => e.closest('summary')), null);
+      const buttonBeforeRows = await page.evaluate(() => {
+        const btn = document.getElementById('inbox-expired-dismiss-all');
+        const row = document.querySelector('#inbox-expired-details button.inbox-item');
+        return !!(btn.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING);
+      });
+      assert.equal(buttonBeforeRows, true, 'dismiss-all sits above the expired rows');
+      await context.close();
+    });
+
+    await check('inbox dismiss-all expired confirms, dismisses only expired items one by one, and undo restores the batch', async () => {
+      const callsMade = [];
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [
+            { id: 1, label: '待確認候選', chat_title: '室友', text: '內文', expired: false },
+            { id: 2, label: '過期候選', chat_title: '舊室友', text: '舊訊息', expired: true }
+          ],
+          advice: [
+            { id: 21, chat_title: '舊窗口', summary: '過期建議', next_step: '步驟', questions: [], reply_draft: '草稿', expired: true }
+          ]
+        },
+        write: async (route) => {
+          callsMade.push(new URL(route.request().url()).pathname);
+          return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox');
+      await page.waitForFunction(() => document.getElementById('inbox-expired-details'));
+      await page.locator('#inbox-expired-details summary').click();
+
+      await page.locator('#inbox-expired-dismiss-all').click();
+      const dialog = page.locator('#settings-apply-dialog');
+      await dialog.waitFor({ state: 'visible' });
+      assert.equal(await dialog.getAttribute('role'), 'alertdialog');
+      assert.equal(await page.locator('#settings-apply-title').innerText(), '略過 2 則過期項目？');
+      assert.equal(await page.locator('#confirm-settings-apply').innerText(), '全部略過');
+      assert.equal(await page.locator('#cancel-settings-apply').innerText(), '取消');
+      assert.equal(await page.evaluate(() => document.getElementById('settings-apply-dialog').contains(document.activeElement)), true, 'focus moves inside the dialog');
+      assert.deepEqual(callsMade, [], 'nothing is sent before confirming');
+
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('todo-toast-text')?.textContent === '已略過 2 則過期項目');
+      assert.deepEqual(callsMade, ['/api/inbox/candidates/2/dismiss', '/api/inbox/advice/21/dismiss']);
+      assert.equal(await page.locator('#inbox-expired-details').count(), 0, 'expired group is gone');
+      assert.equal(await page.locator('#inbox-list-items button[data-section="candidate-1"]').count(), 1, 'pending candidate stays');
+      assert.equal(await page.locator('#todo-toast-undo').isVisible(), true);
+
+      callsMade.length = 0;
+      await page.locator('#todo-toast-undo').click();
+      await page.waitForFunction(() => document.querySelectorAll('#inbox-expired-details button.inbox-item').length === 2);
+      assert.deepEqual(callsMade.slice().sort(), ['/api/inbox/advice/21/restore', '/api/inbox/candidates/2/restore']);
+      assert.equal(await page.locator('#inbox-expired-details summary').innerText(), '已過期 2 · 不計入待處理');
+      await context.close();
+    });
+
+    await check('inbox dismiss-all expired cancel and Escape send nothing and return focus to the button', async () => {
+      const callsMade = [];
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [
+            { id: 1, label: '待確認候選', chat_title: '室友', text: '內文', expired: false },
+            { id: 2, label: '過期候選', chat_title: '舊室友', text: '舊訊息', expired: true }
+          ],
+          advice: []
+        },
+        write: async (route) => {
+          callsMade.push(new URL(route.request().url()).pathname);
+          return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox');
+      await page.waitForFunction(() => document.getElementById('inbox-expired-details'));
+      await page.locator('#inbox-expired-details summary').click();
+
+      await page.locator('#inbox-expired-dismiss-all').click();
+      await page.locator('#settings-apply-dialog').waitFor({ state: 'visible' });
+      await page.locator('#cancel-settings-apply').click();
+      await page.locator('#settings-apply-dialog').waitFor({ state: 'hidden' });
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'inbox-expired-dismiss-all');
+
+      await page.locator('#inbox-expired-dismiss-all').click();
+      await page.locator('#settings-apply-dialog').waitFor({ state: 'visible' });
+      await page.keyboard.press('Escape');
+      await page.locator('#settings-apply-dialog').waitFor({ state: 'hidden' });
+      assert.equal(await page.evaluate(() => document.activeElement.id), 'inbox-expired-dismiss-all');
+
+      assert.deepEqual(callsMade, []);
+      assert.equal(await page.locator('#inbox-expired-details button.inbox-item').count(), 1);
+      await context.close();
+    });
+
+    await check('inbox dismiss-all expired keeps failed items, reports the failure count, disables the button while sending, and undo restores only dismissed ones', async () => {
+      const callsMade = [];
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 0,
+          candidates: [
+            { id: 2, label: '過期候選甲', chat_title: '舊室友', text: '舊訊息', expired: true },
+            { id: 3, label: '過期候選乙', chat_title: '舊室友', text: '舊訊息', expired: true }
+          ],
+          advice: [
+            { id: 22, chat_title: '舊窗口', summary: '過期建議', next_step: '步驟', questions: [], reply_draft: '草稿', expired: true }
+          ]
+        },
+        write: async (route) => {
+          const pathname = new URL(route.request().url()).pathname;
+          callsMade.push(pathname);
+          await new Promise(resolve => setTimeout(resolve, 150));
+          if (pathname === '/api/inbox/candidates/3/dismiss') {
+            return route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false}' });
+          }
+          return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox');
+      await page.waitForFunction(() => document.getElementById('inbox-expired-details'));
+      assert.equal(await page.locator('#inbox-expired-details').evaluate(e => e.open), true, 'group opens when the selected item is expired');
+
+      await page.locator('#inbox-expired-dismiss-all').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('inbox-expired-dismiss-all')?.disabled === true);
+      await page.waitForFunction(() => document.getElementById('todo-toast-text')?.textContent === '已略過 2 則，1 則失敗');
+
+      assert.deepEqual(callsMade, [
+        '/api/inbox/candidates/2/dismiss',
+        '/api/inbox/candidates/3/dismiss',
+        '/api/inbox/advice/22/dismiss'
+      ]);
+      const group = page.locator('#inbox-expired-details');
+      assert.equal(await group.evaluate(e => e.open), true, 'group stays open with the failed item');
+      assert.equal(await group.locator('summary').innerText(), '已過期 1 · 不計入待處理');
+      assert.equal(await group.locator('button.inbox-item[data-section="candidate-3"]').count(), 1);
+      assert.equal(await page.locator('#inbox-expired-dismiss-all').isDisabled(), false);
+
+      callsMade.length = 0;
+      await page.locator('#todo-toast-undo').click();
+      await page.waitForFunction(() => document.querySelectorAll('#inbox-expired-details button.inbox-item').length === 3);
+      assert.deepEqual(callsMade.slice().sort(), ['/api/inbox/advice/22/restore', '/api/inbox/candidates/2/restore']);
+      await context.close();
+    });
+
+    await check('inbox dismiss-all expired selects the next item or shows nothing left', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 0,
+          candidates: [
+            { id: 2, label: '過期候選', chat_title: '舊室友', text: '舊訊息', expired: true }
+          ],
+          advice: [
+            { id: 21, chat_title: '舊窗口', summary: '過期建議', next_step: '步驟', questions: [], reply_draft: '草稿', expired: true }
+          ]
+        },
+        write: async (route) => route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' })
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=candidate-2');
+      await page.waitForFunction(() => document.getElementById('inbox-expired-dismiss-all'));
+      assert.equal(await page.locator('#inbox-expired-details').evaluate(e => e.open), true);
+
+      await page.locator('#inbox-expired-dismiss-all').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('todo-toast-text')?.textContent === '已略過 2 則過期項目');
+      assert.equal(await page.locator('#inbox-detail').innerText().then(t => t.includes('都處理完了')), true);
+      assert.equal(await page.locator('#inbox-list-items button.inbox-item').count(), 0);
+      await context.close();
+    });
+
     await check('inbox candidate dismiss and undo restore puts candidate back', async () => {
       const inboxData = {
         ok: true,

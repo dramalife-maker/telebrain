@@ -85,6 +85,127 @@ async function handleDismissItem(kind, id, title) {
   }
 }
 
+function inboxItemSection(entry) {
+  return (entry.kind === 'candidate' ? 'candidate-' : 'advice-') + entry.id;
+}
+
+function inboxItemApiBase(entry) {
+  return entry.kind === 'candidate' ? `/api/inbox/candidates/${entry.id}` : `/api/inbox/advice/${entry.id}`;
+}
+
+function expiredInboxEntries() {
+  const data = currentInboxData || {};
+  return [
+    ...(data.candidates || []).filter(c => c.expired).map(item => ({ kind: 'candidate', id: item.id, item })),
+    ...(data.advice || []).filter(a => a.expired).map(item => ({ kind: 'advice', id: item.id, item })),
+  ];
+}
+
+function confirmDismissAllExpired() {
+  if (inboxDismissAllBusy) return;
+  const count = expiredInboxEntries().length;
+  if (count === 0) return;
+  openConfirmDialog({
+    title: `略過 ${count} 則過期項目？`,
+    body: '這些項目會從清單移除，完成後可以用提示上的「復原」整批還原。',
+    confirmLabel: '全部略過',
+    cancelLabel: '取消',
+    onConfirm: () => { runDismissAllExpired(); },
+  });
+}
+
+function removeInboxEntry(entry) {
+  if (!currentInboxData) return;
+  if (entry.kind === 'candidate') {
+    currentInboxData.candidates = (currentInboxData.candidates || []).filter(c => c.id !== entry.id);
+  } else {
+    currentInboxData.advice = (currentInboxData.advice || []).filter(a => a.id !== entry.id);
+  }
+}
+
+async function runDismissAllExpired() {
+  const entries = expiredInboxEntries();
+  if (entries.length === 0 || inboxDismissAllBusy) return;
+  inboxDismissAllBusy = true;
+  inboxKeepExpiredOpen = true;
+  const button = el('inbox-expired-dismiss-all');
+  if (button) button.disabled = true;
+
+  const dismissed = [];
+  let failed = 0;
+  for (const entry of entries) {
+    try {
+      const res = await fetch(inboxItemApiBase(entry) + '/dismiss', { method: 'POST' });
+      if (!res.ok) throw new Error('略過失敗');
+    } catch (err) {
+      failed++;
+      continue;
+    }
+    dismissed.push(entry);
+    removeInboxEntry(entry);
+    const sec = inboxItemSection(entry);
+    if (selectedInboxSection === sec) {
+      refreshInboxAfterChange(findNextInboxSection(sec));
+    } else {
+      rerenderInboxList();
+    }
+  }
+
+  inboxDismissAllBusy = false;
+  rerenderInboxList();
+  inboxKeepExpiredOpen = false;
+  writeView();
+  const retryButton = el('inbox-expired-dismiss-all');
+  if (retryButton && document.activeElement === document.body) retryButton.focus();
+
+  if (dismissed.length === 0) {
+    announceInboxMessage(failed + ' 則略過失敗');
+    return;
+  }
+  const text = failed === 0
+    ? '已略過 ' + dismissed.length + ' 則過期項目'
+    : '已略過 ' + dismissed.length + ' 則，' + failed + ' 則失敗';
+  if (typeof showTodoToast === 'function') {
+    showTodoToast(text, () => restoreDismissedExpired(dismissed));
+  }
+}
+
+async function restoreDismissedExpired(entries) {
+  const restored = [];
+  let failed = 0;
+  for (const entry of entries) {
+    try {
+      const res = await fetch(inboxItemApiBase(entry) + '/restore', { method: 'POST' });
+      if (!res.ok) throw new Error('復原失敗');
+      restored.push(entry);
+    } catch (err) {
+      failed++;
+    }
+  }
+  if (currentInboxData) {
+    for (const entry of [...restored].reverse()) {
+      if (entry.kind === 'candidate') {
+        currentInboxData.candidates = [entry.item, ...(currentInboxData.candidates || [])];
+      } else {
+        currentInboxData.advice = [entry.item, ...(currentInboxData.advice || [])];
+      }
+    }
+  }
+  if (restored.length > 0) {
+    const hadSelection = !!selectedInboxSection;
+    if (!hadSelection) selectedInboxSection = inboxItemSection(restored[0]);
+    inboxKeepExpiredOpen = true;
+    if (hadSelection) {
+      rerenderInboxList();
+    } else {
+      refreshInboxAfterChange(selectedInboxSection);
+    }
+    inboxKeepExpiredOpen = false;
+    writeView();
+  }
+  if (failed > 0) throw new Error(failed + ' 則復原失敗');
+}
+
 function findNextInboxSection(removedSec) {
   if (!currentInboxData) return null;
   const candidates = currentInboxData.candidates || [];

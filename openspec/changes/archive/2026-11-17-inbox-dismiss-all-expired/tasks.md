@@ -1,0 +1,3 @@
+## 1. 已過期組全部略過
+
+- [x] 1.1 符合「Inbox list」與「Dismiss all expired inbox items」：「已過期」組展開後在清單上方（不在 summary 內）顯示 `全部略過`；按下開啟 `role="alertdialog"` 確認框（`略過 <n> 則過期項目？`，Escape 關閉並把焦點還給按鈕）；確認後逐一呼叫既有 dismiss API、送出期間停用按鈕、成功即移除；全部成功顯示 `已略過 <n> 則過期項目` 與 `復原`（整批 restore），部分失敗保留失敗項並顯示 `已略過 <n> 則，<m> 則失敗`；未過期項目不受影響；選取中的項目被略過時改選下一項或顯示 `都處理完了`。驗證：scripts/test-control-panel.cjs 新增測試涵蓋 spec 四個新 scenario 與按鈕位置 scenario（mock API 斷言送出的請求路徑），`node scripts/test-control-panel.cjs` 全過。

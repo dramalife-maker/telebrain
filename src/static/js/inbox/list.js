@@ -1,5 +1,7 @@
 let currentInboxData = null;
 const inboxBusyItems = new Set();
+let inboxDismissAllBusy = false;
+let inboxKeepExpiredOpen = false;
 
 function inboxTimezone() {
   return (savedConfig && savedConfig.scheduler && savedConfig.scheduler.timezone) || 'Asia/Taipei';
@@ -258,38 +260,63 @@ function renderInboxList(activeCand, activeAdv, expItems, selected, isSelectedEx
     }
   }
 
-  // 3. 原生 details 的已過期分組
+  // 3. 原生 details 的已過期分組；沒有過期項目時不顯示。
+  if (expItems.length === 0) return;
   const details = document.createElement('details');
   details.id = 'inbox-expired-details';
   details.className = 'inbox-expired-group';
-  if (isSelectedExpired) details.open = true;
+  if (isSelectedExpired || inboxKeepExpiredOpen) details.open = true;
 
   const summary = document.createElement('summary');
   summary.className = 'inbox-expired-summary';
   summary.textContent = '已過期 ' + expItems.length + ' · 不計入待處理';
   details.appendChild(summary);
 
+  const actions = document.createElement('div');
+  actions.className = 'inbox-expired-actions';
+  const dismissAll = document.createElement('button');
+  dismissAll.type = 'button';
+  dismissAll.id = 'inbox-expired-dismiss-all';
+  dismissAll.className = 'inbox-btn-secondary inbox-expired-dismiss-all';
+  dismissAll.textContent = '全部略過';
+  dismissAll.disabled = inboxDismissAllBusy;
+  dismissAll.addEventListener('click', () => confirmDismissAllExpired());
+  actions.appendChild(dismissAll);
+  details.appendChild(actions);
+
   const expList = document.createElement('div');
   expList.className = 'inbox-expired-list';
-
-  if (expItems.length === 0) {
-    const emptyP = document.createElement('p');
-    emptyP.className = 'inbox-group-empty';
-    emptyP.textContent = '沒有過期項目。';
-    expList.appendChild(emptyP);
-  } else {
-    for (const x of expItems) {
-      const isCand = x.kind === 'candidate';
-      const sec = (isCand ? 'candidate-' : 'advice-') + x.id;
-      const title = isCand ? x.label : '#' + x.id + ' ' + (x.summary || '');
-      const src = formatInboxSource(x.chat_title, x.thread_title, isCand ? x.message_date : x.sent_at, tz);
-      const busy = isCand && inboxBusyItems.has(x.id);
-      expList.appendChild(createInboxItemButton(sec, title, src, selected === sec, busy));
-    }
+  for (const x of expItems) {
+    const isCand = x.kind === 'candidate';
+    const sec = (isCand ? 'candidate-' : 'advice-') + x.id;
+    const title = isCand ? x.label : '#' + x.id + ' ' + (x.summary || '');
+    const src = formatInboxSource(x.chat_title, x.thread_title, isCand ? x.message_date : x.sent_at, tz);
+    const busy = isCand && inboxBusyItems.has(x.id);
+    expList.appendChild(createInboxItemButton(sec, title, src, selected === sec, busy));
   }
 
   details.appendChild(expList);
   container.appendChild(details);
+}
+
+// 依 currentInboxData 與目前選取重畫清單，不重畫右欄詳情。
+function rerenderInboxList() {
+  const candidates = (currentInboxData && currentInboxData.candidates) || [];
+  const advice = (currentInboxData && currentInboxData.advice) || [];
+  const expItems = [
+    ...candidates.filter(c => c.expired).map(c => ({ ...c, kind: 'candidate' })),
+    ...advice.filter(a => a.expired).map(a => ({ ...a, kind: 'advice' })),
+  ];
+  const selected = selectedInboxSection;
+  const isSelectedExpired = expItems.some(x => (x.kind === 'candidate' ? 'candidate-' : 'advice-') + x.id === selected);
+  renderInboxList(
+    candidates.filter(c => !c.expired),
+    advice.filter(a => !a.expired),
+    expItems,
+    selected,
+    isSelectedExpired,
+    inboxTimezone()
+  );
 }
 
 // 暫時的 renderInboxDetail 樁函式，後續由 detail.js 覆寫
