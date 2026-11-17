@@ -158,26 +158,11 @@ fn row_to_batch(row: sqlx::sqlite::SqliteRow) -> Option<AdviceBatchRecord> {
     })
 }
 
-/// snapshot 列裡 `(ID: N,` 的最大 N；沒有符合的 id 時為 0。
-pub fn highest_snapshot_message_id(snapshot: &str) -> i64 {
-    let mut highest = 0_i64;
-    let mut rest = snapshot;
-    while let Some(pos) = rest.find("(ID: ") {
-        let after = &rest[pos + 5..];
-        let digits_len = after.chars().take_while(|c| c.is_ascii_digit()).count();
-        if digits_len > 0
-            && after[digits_len..].starts_with(',')
-            && let Ok(id) = after[..digits_len].parse::<i64>()
-        {
-            highest = highest.max(id);
-        }
-        rest = &rest[pos + 5..];
-    }
-    highest
-}
-
 /// 在單一交易中建立待分析批次並鎖定來源訊息所有權。
+/// `snapshot_max_message_id` 是實際寫進 snapshot 的紀錄 id 最大值，不是文字裡出現的 id。
+/// context 紀錄計入水位，但不寫入 `inbox_advice_inputs`。
 /// 若有任何來源已存在於 `inbox_advice_inputs`，回傳 None（表示已被其他批次持有）。
+#[allow(clippy::too_many_arguments)]
 pub async fn create_batch(
     pool: &SqlitePool,
     source_chat_id: i64,
@@ -186,6 +171,7 @@ pub async fn create_batch(
     home_chat_id: i64,
     home_thread_id: Option<i64>,
     sources: &[SourceRef],
+    snapshot_max_message_id: i64,
 ) -> sqlx::Result<Option<i64>> {
     let mut tx = pool.begin().await?;
 
@@ -209,14 +195,16 @@ pub async fn create_batch(
     let batch_id = sqlx::query(
         "INSERT INTO inbox_advice_batches \
          (source_chat_id, source_thread_key, input_snapshot, home_chat_id, home_thread_id, \
-          status, analysis_attempts, delivery_attempts, next_attempt_at, created_at, updated_at) \
-         VALUES (?, ?, ?, ?, ?, 'pending_analysis', 0, 0, '1970-01-01 00:00:00', datetime('now'), datetime('now'))",
+          status, analysis_attempts, delivery_attempts, next_attempt_at, reeval_watermark, \
+          created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, 'pending_analysis', 0, 0, '1970-01-01 00:00:00', ?, datetime('now'), datetime('now'))",
     )
     .bind(source_chat_id)
     .bind(source_thread_key)
     .bind(input_snapshot)
     .bind(home_chat_id)
     .bind(home_thread_id)
+    .bind(snapshot_max_message_id)
     .execute(&mut *tx)
     .await?
     .last_insert_rowid();
@@ -349,29 +337,19 @@ pub async fn record_analysis_failure(
     Ok(status)
 }
 
-/// 送達成功，記錄 sent_message_id 並轉為 sent。
+/// 送達成功，記錄 sent_message_id 並轉為 sent。水位沿用建立批次時寫入的值；空值補 0。
 pub async fn record_delivery_success(
     pool: &SqlitePool,
     batch_id: i64,
     sent_message_id: i64,
 ) -> sqlx::Result<()> {
-    let snapshot: Option<String> =
-        sqlx::query_scalar("SELECT input_snapshot FROM inbox_advice_batches WHERE id = ?")
-            .bind(batch_id)
-            .fetch_optional(pool)
-            .await?;
-    let watermark = snapshot
-        .as_deref()
-        .map(highest_snapshot_message_id)
-        .unwrap_or(0);
     sqlx::query(
         "UPDATE inbox_advice_batches \
          SET status = 'sent', sent_message_id = ?, sent_at = datetime('now'), last_error = NULL, \
-             reeval_watermark = COALESCE(reeval_watermark, ?), updated_at = datetime('now') \
+             reeval_watermark = COALESCE(reeval_watermark, 0), updated_at = datetime('now') \
          WHERE id = ?",
     )
     .bind(sent_message_id)
-    .bind(watermark)
     .bind(batch_id)
     .execute(pool)
     .await?;
@@ -954,7 +932,7 @@ pub mod tests {
         let s2 = SourceRef::new(100, None, 2);
         let sources = vec![s1.clone(), s2.clone()];
 
-        let b1 = create_batch(pool, 100, "", "snapshot 1", -10, None, &sources)
+        let b1 = create_batch(pool, 100, "", "snapshot 1", -10, None, &sources, 2)
             .await
             .unwrap();
         assert!(b1.is_some());
@@ -969,6 +947,7 @@ pub mod tests {
             -10,
             None,
             std::slice::from_ref(&s1),
+            s1.message_id,
         )
         .await
         .unwrap();
@@ -1003,6 +982,7 @@ pub mod tests {
             -10,
             Some(5),
             std::slice::from_ref(&s1),
+            s1.message_id,
         )
         .await
         .unwrap()
@@ -1015,9 +995,18 @@ pub mod tests {
 
         // 雖然 ignored，但來源仍被持有，不會再次被選入
         assert!(is_source_assigned(pool, &s1).await.unwrap());
-        let dup = create_batch(pool, 200, "topic1", "snap2", -10, Some(5), &[s1])
-            .await
-            .unwrap();
+        let dup = create_batch(
+            pool,
+            200,
+            "topic1",
+            "snap2",
+            -10,
+            Some(5),
+            std::slice::from_ref(&s1),
+            s1.message_id,
+        )
+        .await
+        .unwrap();
         assert!(dup.is_none());
     }
 
@@ -1027,10 +1016,19 @@ pub mod tests {
         let pool = store.pool();
 
         let s1 = SourceRef::new(300, None, 1);
-        let b = create_batch(pool, 300, "", "snap", -10, None, &[s1])
-            .await
-            .unwrap()
-            .unwrap();
+        let b = create_batch(
+            pool,
+            300,
+            "",
+            "snap",
+            -10,
+            None,
+            std::slice::from_ref(&s1),
+            s1.message_id,
+        )
+        .await
+        .unwrap()
+        .unwrap();
 
         let analysis_now = Utc::now();
         assert!(
@@ -1068,10 +1066,19 @@ pub mod tests {
 
         // 測試送達失敗重試次數
         let s2 = SourceRef::new(300, None, 2);
-        let b2 = create_batch(pool, 300, "", "snap2", -10, None, &[s2])
-            .await
-            .unwrap()
-            .unwrap();
+        let b2 = create_batch(
+            pool,
+            300,
+            "",
+            "snap2",
+            -10,
+            None,
+            std::slice::from_ref(&s2),
+            s2.message_id,
+        )
+        .await
+        .unwrap()
+        .unwrap();
         record_analysis_success(pool, b2, r#"{"decision":"suggest"}"#)
             .await
             .unwrap();
@@ -1117,10 +1124,19 @@ pub mod tests {
         let pool = store.pool();
 
         let s1 = SourceRef::new(400, None, 1);
-        let b = create_batch(pool, 400, "", "snap", -10, None, &[s1])
-            .await
-            .unwrap()
-            .unwrap();
+        let b = create_batch(
+            pool,
+            400,
+            "",
+            "snap",
+            -10,
+            None,
+            std::slice::from_ref(&s1),
+            s1.message_id,
+        )
+        .await
+        .unwrap()
+        .unwrap();
         record_analysis_success(pool, b, "{}").await.unwrap();
 
         // 3 次 busy 不增加 delivery_attempts
@@ -1144,10 +1160,19 @@ pub mod tests {
         let pool = store.pool();
 
         let s1 = SourceRef::new(500, None, 1);
-        let b = create_batch(pool, 500, "", "snap", -10, None, &[s1])
-            .await
-            .unwrap()
-            .unwrap();
+        let b = create_batch(
+            pool,
+            500,
+            "",
+            "snap",
+            -10,
+            None,
+            std::slice::from_ref(&s1),
+            s1.message_id,
+        )
+        .await
+        .unwrap()
+        .unwrap();
 
         let now = Utc::now();
         // home_chat_id 變為 -20 -> expired
@@ -1166,10 +1191,19 @@ pub mod tests {
         let pool = store.pool();
 
         let s1 = SourceRef::new(600, None, 1);
-        let b = create_batch(pool, 600, "", "snap", -10, None, std::slice::from_ref(&s1))
-            .await
-            .unwrap()
-            .unwrap();
+        let b = create_batch(
+            pool,
+            600,
+            "",
+            "snap",
+            -10,
+            None,
+            std::slice::from_ref(&s1),
+            s1.message_id,
+        )
+        .await
+        .unwrap()
+        .unwrap();
 
         // 手動將 created_at 改為 25 小時前
         let past = (Utc::now() - Duration::hours(25))
@@ -1213,10 +1247,19 @@ pub mod tests {
         let pool = store.pool();
 
         let s1 = SourceRef::new(700, Some("topic7"), 77);
-        let b = create_batch(pool, 700, "topic7", "snap", -100, Some(42), &[s1])
-            .await
-            .unwrap()
-            .unwrap();
+        let b = create_batch(
+            pool,
+            700,
+            "topic7",
+            "snap",
+            -100,
+            Some(42),
+            std::slice::from_ref(&s1),
+            s1.message_id,
+        )
+        .await
+        .unwrap()
+        .unwrap();
         record_analysis_success(pool, b, r#"{"decision":"suggest","summary":"test"}"#)
             .await
             .unwrap();
@@ -1247,10 +1290,19 @@ pub mod tests {
         let store = temp_store().await;
         let pool = store.pool();
         let source = SourceRef::new(-100, Some("42"), 500);
-        let id = create_batch(pool, -100, "42", "snap", -10, None, &[source])
-            .await
-            .unwrap()
-            .unwrap();
+        let id = create_batch(
+            pool,
+            -100,
+            "42",
+            "snap",
+            -10,
+            None,
+            std::slice::from_ref(&source),
+            source.message_id,
+        )
+        .await
+        .unwrap()
+        .unwrap();
         record_analysis_success(pool, id, r#"{"decision":"suggest"}"#)
             .await
             .unwrap();

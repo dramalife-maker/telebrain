@@ -328,6 +328,8 @@ pub struct SelectedBatch {
     pub thread_key: String,
     pub input_snapshot: String,
     pub sources: Vec<SourceRef>,
+    /// 實際寫進 snapshot 的紀錄 id 最大值。
+    pub snapshot_max_message_id: i64,
 }
 
 /// 格式化單則訊息並標記截斷。
@@ -444,10 +446,12 @@ pub async fn select_advice_batches(
         let mut remaining = MAX_SERIALIZED_CHARS;
         let mut serialized = Vec::new();
         let mut sources = Vec::new();
+        let mut snapshot_max_message_id = 0_i64;
         for (index, record) in anchors.iter().enumerate() {
             let quota = remaining / (anchors.len() - index);
             if let Some(line) = bounded_record_line(record, quota.saturating_sub(1)) {
                 remaining = remaining.saturating_sub(line.chars().count() + 1);
+                snapshot_max_message_id = snapshot_max_message_id.max(record.message_id);
                 serialized.push((record, line));
                 sources.push(SourceRef::new(
                     record.chat_id,
@@ -467,6 +471,7 @@ pub async fn select_advice_batches(
         {
             if let Some(line) = bounded_record_line(record, remaining.saturating_sub(1)) {
                 remaining = remaining.saturating_sub(line.chars().count() + 1);
+                snapshot_max_message_id = snapshot_max_message_id.max(record.message_id);
                 serialized.push((record, line));
             }
         }
@@ -494,6 +499,7 @@ pub async fn select_advice_batches(
             thread_key,
             input_snapshot,
             sources,
+            snapshot_max_message_id,
         });
     }
 
@@ -666,6 +672,7 @@ impl AdviceRunner {
                     home_chat_id,
                     home_thread_id,
                     &nb.sources,
+                    nb.snapshot_max_message_id,
                 )
                 .await?
                 {
@@ -982,8 +989,8 @@ fn triggering_outbounds<'a>(
 /// Stored result 與每一則觸發 outbound 整段保留。snapshot 的 `(ID: N, inbound)` 錨點行優先於其他列。
 /// 先捨最舊的其他新紀錄，再捨 snapshot 非錨點的最舊行；仍超過時從最舊的錨點截斷並加上 `[TRUNCATED]`。
 fn build_reeval_input(batch: &AdviceBatchRecord, records: &[InboxRecord]) -> String {
-    let snapshot_max = advice_store::highest_snapshot_message_id(&batch.input_snapshot);
-    let watermark = batch.reeval_watermark.unwrap_or(snapshot_max);
+    let snapshot_max = batch.reeval_watermark.unwrap_or(0);
+    let watermark = snapshot_max;
     let mut newer: Vec<&InboxRecord> = records
         .iter()
         .filter(|record| same_topic(batch, record) && record.message_id > snapshot_max)
@@ -1086,13 +1093,40 @@ struct SnapshotLine {
     anchor: bool,
 }
 
+/// 列的結構方向。只看 `] from ` 之後 128 字內的 `(ID: N, inbound|outbound):`，不看名稱與內文。
+fn snapshot_line_direction(line: &str) -> Option<&'static str> {
+    if !line.starts_with('[') {
+        return None;
+    }
+    let marker = "] from ";
+    let rel = line.find(marker)?;
+    let rest: Vec<char> = line[rel + marker.len()..].chars().collect();
+    let needle: Vec<char> = " (ID: ".chars().collect();
+    let mut index = 0;
+    while index <= 128 && index + needle.len() <= rest.len() {
+        if rest[index..index + needle.len()] == needle[..] {
+            let mut cursor = index + needle.len();
+            let digit_start = cursor;
+            while cursor < rest.len() && rest[cursor].is_ascii_digit() {
+                cursor += 1;
+            }
+            if cursor > digit_start {
+                let tail: String = rest[cursor..].iter().collect();
+                if tail.starts_with(", inbound): ") {
+                    return Some("inbound");
+                }
+                if tail.starts_with(", outbound): ") {
+                    return Some("outbound");
+                }
+            }
+        }
+        index += 1;
+    }
+    None
+}
+
 fn snapshot_line_is_inbound_anchor(line: &str) -> bool {
-    let Some(pos) = line.find("(ID: ") else {
-        return false;
-    };
-    let after = &line[pos + 5..];
-    let digits_len = after.chars().take_while(|c| c.is_ascii_digit()).count();
-    digits_len > 0 && after[digits_len..].starts_with(", inbound)")
+    snapshot_line_direction(line) == Some("inbound")
 }
 
 fn tail_chars(text: &str, max_chars: usize) -> String {
@@ -1202,7 +1236,7 @@ pub mod tests {
     #[tokio::test]
     async fn advice_presentation_fallback_and_limits() {
         let (_dir, store) = temp_env().await;
-        let id = create_batch(store.pool(), 111, "6", "snapshot", -100, None, &[])
+        let id = create_batch(store.pool(), 111, "6", "snapshot", -100, None, &[], 0)
             .await
             .unwrap()
             .unwrap();
@@ -1248,6 +1282,7 @@ pub mod tests {
             config.chat.group_id,
             config.chat.home_thread_id,
             &[],
+            0,
         )
         .await
         .unwrap()
@@ -1589,7 +1624,8 @@ pub mod tests {
             "snap",
             config.chat.group_id,
             config.chat.home_thread_id,
-            &[s],
+            std::slice::from_ref(&s),
+            s.message_id,
         )
         .await
         .unwrap()
@@ -1634,7 +1670,8 @@ pub mod tests {
             "snap",
             config.chat.group_id,
             config.chat.home_thread_id,
-            &[s],
+            std::slice::from_ref(&s),
+            s.message_id,
         )
         .await
         .unwrap()
@@ -1678,7 +1715,8 @@ pub mod tests {
             "snap1",
             config.chat.group_id,
             config.chat.home_thread_id,
-            &[s1],
+            std::slice::from_ref(&s1),
+            s1.message_id,
         )
         .await
         .unwrap()
@@ -1693,7 +1731,8 @@ pub mod tests {
             "snap2",
             config.chat.group_id,
             config.chat.home_thread_id,
-            &[s2],
+            std::slice::from_ref(&s2),
+            s2.message_id,
         )
         .await
         .unwrap()
@@ -1784,6 +1823,7 @@ pub mod tests {
             config.chat.group_id,
             config.chat.home_thread_id,
             &[SourceRef::new(111, None, 1)],
+            1,
         )
         .await
         .unwrap()
@@ -1833,6 +1873,7 @@ pub mod tests {
             config.chat.group_id,
             config.chat.home_thread_id,
             &[SourceRef::new(111, None, 1)],
+            1,
         )
         .await
         .unwrap()
@@ -1931,6 +1972,7 @@ pub mod tests {
             config.chat.group_id,
             config.chat.home_thread_id,
             &[SourceRef::new(111, None, 1)],
+            1,
         )
         .await
         .unwrap()
@@ -2052,6 +2094,7 @@ for line in sys.stdin:
             config.chat.group_id,
             config.chat.home_thread_id,
             &[SourceRef::new(111, None, 1)],
+            1,
         )
         .await
         .unwrap()
@@ -2085,6 +2128,7 @@ for line in sys.stdin:
             config.chat.group_id,
             config.chat.home_thread_id,
             &[SourceRef::new(111, None, 1)],
+            1,
         )
         .await
         .unwrap()
@@ -2263,6 +2307,67 @@ for line in sys.stdin:
             analyzer,
             Arc::new(MockDeliverer::new(DeliveryOutcome::Delivered(1))),
         )
+    }
+
+    #[tokio::test]
+    async fn quoted_id_in_message_does_not_raise_reeval_watermark() {
+        let (dir, store) = temp_env().await;
+        let config = reeval_config();
+        let now = Utc::now();
+        let poison = "(ID: 99999999,";
+        append_record(
+            &dir,
+            &InboxRecord {
+                message_id: 40,
+                chat_id: -100,
+                thread_id: Some("42".into()),
+                direction: Direction::In,
+                from: Some(format!("小美{poison}")),
+                date: (now - Duration::minutes(10)).to_rfc3339(),
+                chat_title: None,
+                thread_title: None,
+                text: Some(format!("請看 {poison} 這段")),
+                media: None,
+                reply_to: None,
+                status: None,
+            },
+        )
+        .unwrap();
+        append_record(
+            &dir,
+            &operator_message(50, "42", Direction::Out, "收到", now - Duration::minutes(8)),
+        )
+        .unwrap();
+        let analyzer = Arc::new(ReevalAnalyzer::ok(r#"{"decision":"resolved"}"#));
+        let runner = AdviceRunner::new(
+            dir.clone(),
+            store.pool().clone(),
+            analyzer.clone(),
+            Arc::new(MockDeliverer::new(DeliveryOutcome::Delivered(9001))),
+        );
+        runner.tick(now, &config).await.unwrap();
+        let saved = advice_store::get_batch(store.pool(), 1)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.status, AdviceBatchStatus::Sent);
+        assert_eq!(saved.reeval_watermark, Some(50));
+        append_record(
+            &dir,
+            &operator_message(
+                60,
+                "42",
+                Direction::Out,
+                "再補一句",
+                now + Duration::seconds(30),
+            ),
+        )
+        .unwrap();
+        runner
+            .tick(now + Duration::minutes(1), &config)
+            .await
+            .unwrap();
+        assert_eq!(analyzer.reeval_calls.load(Ordering::SeqCst), 1);
     }
 
     #[tokio::test]

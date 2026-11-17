@@ -1021,28 +1021,19 @@ async fn backfill_inbox_advice_sent_at(pool: &SqlitePool) -> sqlx::Result<()> {
     Ok(())
 }
 
-/// 將 status='sent' 且水位為空的批次，以 snapshot 中最大的 `(ID: N,` 回填；沒有 id 時為 0。
+/// 將 status='sent' 且水位為空的批次，以 inbox_advice_inputs 的最大 source_message_id 回填；沒有來源列時為 0。
 async fn backfill_inbox_advice_reeval_watermark(pool: &SqlitePool) -> sqlx::Result<()> {
-    let rows = sqlx::query(
-        "SELECT id, input_snapshot FROM inbox_advice_batches \
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET reeval_watermark = COALESCE(( \
+                 SELECT MAX(source_message_id) FROM inbox_advice_inputs \
+                 WHERE batch_id = inbox_advice_batches.id \
+             ), 0), \
+             reeval_attempts = 0 \
          WHERE status = 'sent' AND reeval_watermark IS NULL",
     )
-    .fetch_all(pool)
+    .execute(pool)
     .await?;
-    for row in rows {
-        let id: i64 = row.get("id");
-        let snapshot: String = row.get("input_snapshot");
-        let watermark = crate::inbox::advice_store::highest_snapshot_message_id(&snapshot);
-        sqlx::query(
-            "UPDATE inbox_advice_batches \
-             SET reeval_watermark = ?, reeval_attempts = 0 \
-             WHERE id = ? AND reeval_watermark IS NULL",
-        )
-        .bind(watermark)
-        .bind(id)
-        .execute(pool)
-        .await?;
-    }
     Ok(())
 }
 
@@ -2913,7 +2904,7 @@ mod tests {
             .await
             .unwrap();
 
-        let snapshot = "[2026-11-10T12:00:00+08:00] from 小美 (ID: 120, inbound): 請改權限\n\
+        let snapshot = "[2026-11-10T12:00:00+08:00] from 小美(ID: 99999999, (ID: 120, inbound): 請看 (ID: 99999999,\n\
              [2026-11-10T12:05:00+08:00] from me (ID: 500, outbound): 收到";
         sqlx::raw_sql(
             "CREATE TABLE inbox_advice_batches (
@@ -2944,6 +2935,25 @@ mod tests {
         .execute(&pool)
         .await
         .unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE inbox_advice_inputs (
+                batch_id INTEGER NOT NULL,
+                source_chat_id INTEGER NOT NULL,
+                source_thread_key TEXT NOT NULL DEFAULT '',
+                source_message_id INTEGER NOT NULL,
+                created_at TEXT NOT NULL DEFAULT '2026-11-10 12:00:00',
+                PRIMARY KEY (source_chat_id, source_thread_key, source_message_id)
+            );",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO inbox_advice_inputs (batch_id, source_chat_id, source_message_id) VALUES (1, 100, 80), (1, 100, 120)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
         sqlx::query(
             "INSERT INTO inbox_advice_batches (
                 id, source_chat_id, input_snapshot, home_chat_id, status, updated_at
@@ -2965,7 +2975,7 @@ mod tests {
             Some("2026-11-10 12:00:00".to_string())
         );
         assert_eq!(sent.get::<Option<String>, _>("resolved_at"), None);
-        assert_eq!(sent.get::<Option<i64>, _>("reeval_watermark"), Some(500));
+        assert_eq!(sent.get::<Option<i64>, _>("reeval_watermark"), Some(120));
         assert_eq!(sent.get::<i64, _>("reeval_attempts"), 0);
 
         let ignored = sqlx::query("SELECT reeval_watermark FROM inbox_advice_batches WHERE id = 2")
@@ -2979,6 +2989,6 @@ mod tests {
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(again.get::<Option<i64>, _>("reeval_watermark"), Some(500));
+        assert_eq!(again.get::<Option<i64>, _>("reeval_watermark"), Some(120));
     }
 }

@@ -4898,7 +4898,8 @@ mod tests {
             "snapshot text",
             -100,
             None,
-            &[s],
+            std::slice::from_ref(&s),
+            s.message_id,
         )
         .await
         .unwrap()
@@ -4944,7 +4945,8 @@ mod tests {
             "snap",
             -100,
             None,
-            &[s],
+            std::slice::from_ref(&s),
+            s.message_id,
         )
         .await
         .unwrap()
@@ -4979,7 +4981,8 @@ mod tests {
             "snap",
             -999,
             Some(5),
-            &[s],
+            std::slice::from_ref(&s),
+            s.message_id,
         )
         .await
         .unwrap()
@@ -5013,7 +5016,8 @@ mod tests {
             "snap",
             -100,
             None,
-            &[s],
+            std::slice::from_ref(&s),
+            s.message_id,
         )
         .await
         .unwrap()
@@ -5055,7 +5059,8 @@ mod tests {
             "用戶原始提問快照：想請教架構設計",
             -100,
             None,
-            &[s],
+            std::slice::from_ref(&s),
+            s.message_id,
         )
         .await
         .unwrap()
@@ -5174,7 +5179,8 @@ mod tests {
             "來源快照",
             -100,
             None,
-            &[s],
+            std::slice::from_ref(&s),
+            s.message_id,
         )
         .await
         .unwrap()
