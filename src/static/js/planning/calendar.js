@@ -1,3 +1,116 @@
+let calendarTodoTypes = [];
+const CALENDAR_HIDDEN_TYPES_KEY = 'telebrain_calendar_hidden_types';
+
+function getHiddenTypeIds() {
+  try {
+    const raw = localStorage.getItem(CALENDAR_HIDDEN_TYPES_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      return new Set(parsed.map(String));
+    }
+  } catch (_) {}
+  return new Set();
+}
+
+function setHiddenTypeIds(idsSet) {
+  try {
+    localStorage.setItem(CALENDAR_HIDDEN_TYPES_KEY, JSON.stringify(Array.from(idsSet)));
+  } catch (_) {}
+}
+
+function isTypeHidden(typeId) {
+  const hidden = getHiddenTypeIds();
+  return hidden.has(String(typeId));
+}
+
+function checkHasUntypedTodos() {
+  for (const item of planningCalendarItems) {
+    if (item.kind === 'todo' && item.status !== 'cancelled') {
+      const local = planningTodos.find(t => t.id === item.id);
+      const type = (local && local.type !== undefined) ? local.type : item.type;
+      if (!type || !type.id) return true;
+    }
+  }
+  for (const t of planningTodos) {
+    const status = t._localStatus || t.status;
+    if (status !== 'cancelled') {
+      if (!t.due_date) {
+        if (!t.type || !t.type.id) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function getCalendarFilterList() {
+  const hasUntyped = checkHasUntypedTodos();
+  const list = [];
+  for (const t of calendarTodoTypes) {
+    list.push({ id: String(t.id), name: t.name });
+  }
+  if (hasUntyped) {
+    list.push({ id: 'none', name: '無類型' });
+  }
+  return list;
+}
+
+function updateAllHiddenBanner(filterList) {
+  const banner = el('calendar-all-types-hidden');
+  if (!banner) return;
+  if (!filterList || filterList.length === 0) {
+    banner.hidden = true;
+    return;
+  }
+  const hiddenIds = getHiddenTypeIds();
+  const allHidden = filterList.every(f => hiddenIds.has(f.id));
+  banner.hidden = !allHidden;
+}
+
+function renderCalendarTypeFilters() {
+  const container = el('calendar-type-filters');
+  if (!container) return;
+  container.replaceChildren();
+
+  const filterList = getCalendarFilterList();
+  if (!filterList.length) {
+    updateAllHiddenBanner([]);
+    return;
+  }
+
+  const hiddenIds = getHiddenTypeIds();
+
+  for (const filter of filterList) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'calendar-type-btn';
+    btn.dataset.typeId = filter.id;
+    const isHidden = hiddenIds.has(filter.id);
+    btn.setAttribute('aria-pressed', isHidden ? 'false' : 'true');
+    btn.textContent = filter.name;
+
+    btn.addEventListener('click', () => {
+      const currentHidden = getHiddenTypeIds();
+      const currentlyHidden = currentHidden.has(filter.id);
+      if (currentlyHidden) {
+        currentHidden.delete(filter.id);
+        btn.setAttribute('aria-pressed', 'true');
+      } else {
+        currentHidden.add(filter.id);
+        btn.setAttribute('aria-pressed', 'false');
+      }
+      setHiddenTypeIds(currentHidden);
+      updateAllHiddenBanner(filterList);
+      renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
+      renderCalendarDetails();
+    });
+
+    container.appendChild(btn);
+  }
+
+  updateAllHiddenBanner(filterList);
+}
+
 function itemsForDate(dateText) {
   const items = [];
   for (const item of planningCalendarItems) {
@@ -6,13 +119,17 @@ function itemsForDate(dateText) {
       const local = planningTodos.find(t => t.id === item.id);
       const status = local ? (local._localStatus || local.status) : item.status;
       if (status !== 'cancelled') {
+        const type = (local && local.type !== undefined) ? local.type : item.type;
+        const typeId = (type && type.id) ? String(type.id) : 'none';
+        if (isTypeHidden(typeId)) continue;
         items.push({
           kind: 'todo',
           id: item.id,
           title: todoDisplayTitle(item),
           date: item.date,
           time: item.time,
-          status: status
+          status: status,
+          type: type
         });
       }
     } else if (item.kind === 'schedule') {
@@ -226,6 +343,8 @@ function getDayTodos(day) {
     if (t.due_date === day) {
       const status = t._localStatus || t.status;
       if (status !== 'cancelled') {
+        const typeId = (t.type && t.type.id) ? String(t.type.id) : 'none';
+        if (isTypeHidden(typeId)) continue;
         seenIds.add(t.id);
         result.push(t);
       }
@@ -234,6 +353,8 @@ function getDayTodos(day) {
   for (const item of planningCalendarItems) {
     if (item.kind === 'todo' && item.date === day && !seenIds.has(item.id)) {
       if (item.status !== 'cancelled') {
+        const typeId = (item.type && item.type.id) ? String(item.type.id) : 'none';
+        if (isTypeHidden(typeId)) continue;
         seenIds.add(item.id);
         result.push({
           id: item.id,
@@ -298,14 +419,18 @@ function renderCalendarDetails() {
     detail.appendChild(row);
   }
   const undated = planningTodos.filter(t => !t.due_date && (!t._localStatus || t._localStatus !== 'cancelled'));
-  el('calendar-undated-count').textContent = String(undated.length);
-  if (!undated.length) {
+  const visibleUndated = undated.filter(t => {
+    const typeId = (t.type && t.type.id) ? String(t.type.id) : 'none';
+    return !isTypeHidden(typeId);
+  });
+  el('calendar-undated-count').textContent = String(visibleUndated.length);
+  if (!visibleUndated.length) {
     const empty = document.createElement('p');
     empty.className = 'empty-state';
     empty.textContent = '沒有未排日期的待辦。';
     undatedRoot.appendChild(empty);
   } else {
-    for (const todo of undated) undatedRoot.appendChild(renderCalendarTodoRow(todo));
+    for (const todo of visibleUndated) undatedRoot.appendChild(renderCalendarTodoRow(todo));
   }
   const skipped = el('calendar-skipped');
   if (planningSkipped > 0) {
@@ -351,6 +476,19 @@ async function loadPlanningData(monthDate, scope = 'calendar') {
   } else {
     planningCalendarItems = calBody.items || [];
     planningSkipped = Number(calBody.skipped_schedules || 0);
+  }
+  if (scope === 'calendar') {
+    try {
+      const typesRes = await fetch('/api/todo-types');
+      if (typesRes.ok) {
+        const typesBody = await typesRes.json().catch(() => ({}));
+        calendarTodoTypes = Array.isArray(typesBody.types) ? typesBody.types : [];
+      } else {
+        calendarTodoTypes = [];
+      }
+    } catch (_) {
+      calendarTodoTypes = [];
+    }
   }
 }
 
@@ -407,6 +545,7 @@ async function refreshCalendarTool() {
   try {
     await loadPlanningData(planningMonth);
     syncAddTodoDefaults();
+    renderCalendarTypeFilters();
     renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
     renderCalendarDetails();
   } catch (err) {
@@ -447,6 +586,15 @@ if (el('calendar-inline-add')) {
         input.disabled = false;
       }
     }
+  });
+}
+
+if (el('calendar-show-all-types')) {
+  el('calendar-show-all-types').addEventListener('click', () => {
+    setHiddenTypeIds(new Set());
+    renderCalendarTypeFilters();
+    renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
+    renderCalendarDetails();
   });
 }
 

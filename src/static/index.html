@@ -119,13 +119,20 @@
             <button type="button" class="secondary small" id="calendar-today">今天</button>
             <button type="button" class="secondary small" id="calendar-next" aria-label="下個月">下月</button>
           </div>
-          <p id="calendar-legend" class="calendar-legend">
-            <span class="legend-item legend-open">○ 未開始</span>
-            <span class="legend-item legend-doing">◐ 進行中</span>
-            <span class="legend-item legend-done">✓ 已完成</span>
-            <span class="legend-item legend-overdue">逾期</span>
-            <span class="legend-item legend-schedule">◷ 排程（一天多次只列第一次）</span>
-          </p>
+          <div class="calendar-legend-bar">
+            <div id="calendar-type-filters" class="calendar-type-filters" role="toolbar" aria-label="待辦類型篩選"></div>
+            <p id="calendar-legend" class="calendar-legend">
+              <span class="legend-item legend-open">○ 未開始</span>
+              <span class="legend-item legend-doing">◐ 進行中</span>
+              <span class="legend-item legend-done">✓ 已完成</span>
+              <span class="legend-item legend-overdue">逾期</span>
+              <span class="legend-item legend-schedule">◷ 排程（一天多次只列第一次）</span>
+            </p>
+          </div>
+          <div id="calendar-all-types-hidden" class="calendar-all-types-hidden" hidden>
+            <span class="calendar-all-types-text">已隱藏所有類型</span>
+            <button type="button" class="secondary small" id="calendar-show-all-types">全部顯示</button>
+          </div>
           <div id="calendar-grid" class="month-cal" role="grid" aria-labelledby="calendar-month-label"></div>
         </div>
         <div class="planning-agenda" role="region" aria-labelledby="calendar-day-heading" tabindex="0">

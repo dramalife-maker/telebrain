@@ -7118,6 +7118,178 @@ async function check(name, body) {
 
       await context.close();
     });
+
+    await check('calendar type filter: toggles hide type from grid, detail, undated and further items count, schedules and overview unaffected', async () => {
+      const types = [
+        { id: 1, name: '工作' },
+        { id: 2, name: '生活' },
+      ];
+      const items = [
+        { kind: 'todo', id: 101, title: '工作待辦一', status: 'open', date: '2026-11-20', type: { id: 1, name: '工作' } },
+        { kind: 'todo', id: 102, title: '生活待辦一', status: 'open', date: '2026-11-20', type: { id: 2, name: '生活' } },
+        { kind: 'todo', id: 103, title: '生活待辦二', status: 'open', date: '2026-11-20', type: { id: 2, name: '生活' } },
+        { kind: 'todo', id: 104, title: '生活待辦三', status: 'open', date: '2026-11-20', type: { id: 2, name: '生活' } },
+        { kind: 'schedule', id: 99, title: '排程項目', date: '2026-11-20', time: '10:00' },
+      ];
+      const todos = [
+        { id: 101, title: '工作待辦一', status: 'open', due_at: '2026-11-20', due_date: '2026-11-20', type: { id: 1, name: '工作' } },
+        { id: 102, title: '生活待辦一', status: 'open', due_at: '2026-11-20', due_date: '2026-11-20', type: { id: 2, name: '生活' } },
+        { id: 103, title: '生活待辦二', status: 'open', due_at: '2026-11-20', due_date: '2026-11-20', type: { id: 2, name: '生活' } },
+        { id: 104, title: '生活待辦三', status: 'open', due_at: '2026-11-20', due_date: '2026-11-20', type: { id: 2, name: '生活' } },
+        { id: 201, title: '未排工作', status: 'open', due_at: null, due_date: null, type: { id: 1, name: '工作' } },
+        { id: 202, title: '未排生活', status: 'open', due_at: null, due_date: null, type: { id: 2, name: '生活' } },
+        { id: 203, title: '未排無類型', status: 'open', due_at: null, due_date: null, type: null },
+      ];
+      const { context, page } = await fixture(browser, { planning: true });
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types } }));
+      await context.route('**/api/todos**', route => route.fulfill({ json: { ok: true, today: '2026-11-20', timezone: 'Asia/Taipei', todos } }));
+      await context.route('**/api/calendar**', route => route.fulfill({ json: { ok: true, items, skipped_schedules: 0 } }));
+
+      // Clear localStorage before test
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.evaluate(() => localStorage.removeItem('telebrain_calendar_hidden_types'));
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.waitForSelector('#calendar-type-filters');
+
+      // Toggles check
+      const toggles = page.locator('#calendar-type-filters button');
+      assert.equal(await toggles.count(), 3, 'shows 3 toggles: 工作, 生活, 無類型');
+      assert.equal(await toggles.nth(0).textContent(), '工作');
+      assert.equal(await toggles.nth(1).textContent(), '生活');
+      assert.equal(await toggles.nth(2).textContent(), '無類型');
+      assert.equal(await toggles.nth(0).getAttribute('aria-pressed'), 'true');
+      assert.equal(await toggles.nth(1).getAttribute('aria-pressed'), 'true');
+      assert.equal(await toggles.nth(2).getAttribute('aria-pressed'), 'true');
+
+      // Click 11/20 to select it
+      const cell20 = page.locator('#calendar-grid .cal-cell[aria-label="2026-11-20"]');
+      await cell20.click();
+      await page.waitForFunction(() => document.getElementById('calendar-day-heading')?.textContent?.includes('2026-11-20'));
+
+      // Both 工作 and 生活 in cell and detail
+      assert.equal(await cell20.locator('.cal-bar').count(), 3);
+      assert.match(await page.locator('#calendar-day-detail').innerText(), /工作待辦一/);
+      assert.match(await page.locator('#calendar-day-detail').innerText(), /生活待辦一/);
+
+      // Hide 工作
+      await toggles.nth(0).click();
+      assert.equal(await toggles.nth(0).getAttribute('aria-pressed'), 'false');
+
+      // In 11/20 cell and detail: 工作 is hidden, only 生活 and schedule remain
+      assert.doesNotMatch(await page.locator('#calendar-day-detail').innerText(), /工作待辦一/);
+      assert.match(await page.locator('#calendar-day-detail').innerText(), /生活待辦一/);
+      assert.match(await page.locator('#calendar-day-detail').innerText(), /排程項目/);
+
+      // Undated list: 工作 is hidden
+      assert.doesNotMatch(await page.locator('#calendar-undated').textContent(), /未排工作/);
+      assert.match(await page.locator('#calendar-undated').textContent(), /未排生活/);
+      assert.match(await page.locator('#calendar-undated').textContent(), /未排無類型/);
+      assert.equal(await page.locator('#calendar-undated-count').textContent(), '2');
+
+      // Overview tool unaffected
+      await page.locator('[data-tool="overview"]').click();
+      await page.waitForSelector('#view-overview', { state: 'visible' });
+      assert.match(await page.locator('#overview-day-list').innerText(), /工作待辦一/);
+
+      await context.close();
+    });
+
+    await check('calendar type filter: schedules stay visible and everything hidden shows banner with show-all button', async () => {
+      const types = [{ id: 1, name: '工作' }];
+      const items = [
+        { kind: 'todo', id: 101, title: '工作待辦一', status: 'open', date: '2026-11-20', type: { id: 1, name: '工作' } },
+        { kind: 'schedule', id: 99, title: '持續存在的排程', date: '2026-11-20', time: '10:00' },
+      ];
+      const todos = [
+        { id: 101, title: '工作待辦一', status: 'open', due_at: '2026-11-20', due_date: '2026-11-20', type: { id: 1, name: '工作' } },
+      ];
+      const { context, page } = await fixture(browser, { planning: true });
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types } }));
+      await context.route('**/api/todos**', route => route.fulfill({ json: { ok: true, today: '2026-11-20', timezone: 'Asia/Taipei', todos } }));
+      await context.route('**/api/calendar**', route => route.fulfill({ json: { ok: true, items, skipped_schedules: 0 } }));
+
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.evaluate(() => localStorage.removeItem('telebrain_calendar_hidden_types'));
+      await page.goto('http://telebrain.test/?view=calendar');
+
+      const cell20 = page.locator('#calendar-grid .cal-cell[aria-label="2026-11-20"]');
+      await cell20.click();
+
+      // Only 1 type, no untyped todos
+      const toggle = page.locator('#calendar-type-filters button');
+      assert.equal(await toggle.count(), 1);
+      assert.equal(await toggle.textContent(), '工作');
+
+      // Turn 工作 off -> every toggle is now off
+      await toggle.click();
+      assert.equal(await toggle.getAttribute('aria-pressed'), 'false');
+
+      // Schedule is still shown in grid and detail
+      assert.match(await page.locator('#calendar-day-detail').innerText(), /持續存在的排程/);
+      assert.equal(await cell20.locator('.cal-bar.schedule').count(), 1);
+
+      // Grid area shows banner: 已隱藏所有類型 with 全部顯示
+      const banner = page.locator('#calendar-all-types-hidden');
+      await banner.waitFor({ state: 'visible' });
+      assert.match(await banner.innerText(), /已隱藏所有類型/);
+      const showAllBtn = banner.locator('#calendar-show-all-types');
+      assert.equal(await showAllBtn.textContent(), '全部顯示');
+
+      // Click 全部顯示 -> restores 工作
+      await showAllBtn.click();
+      assert.equal(await toggle.getAttribute('aria-pressed'), 'true');
+      await banner.waitFor({ state: 'hidden' });
+      assert.match(await page.locator('#calendar-day-detail').innerText(), /工作待辦一/);
+
+      await context.close();
+    });
+
+    await check('calendar type filter: remembered after reload, untyped toggle appears only when needed, deleted types ignored', async () => {
+      const types = [
+        { id: 1, name: '工作' },
+        { id: 2, name: '生活' },
+      ];
+      const items = [
+        { kind: 'todo', id: 101, title: '工作待辦一', status: 'open', date: '2026-11-20', type: { id: 1, name: '工作' } },
+        { kind: 'todo', id: 102, title: '生活待辦一', status: 'open', date: '2026-11-20', type: { id: 2, name: '生活' } },
+      ];
+      const todos = [
+        { id: 101, title: '工作待辦一', status: 'open', due_at: '2026-11-20', due_date: '2026-11-20', type: { id: 1, name: '工作' } },
+        { id: 102, title: '生活待辦一', status: 'open', due_at: '2026-11-20', due_date: '2026-11-20', type: { id: 2, name: '生活' } },
+      ];
+      const { context, page } = await fixture(browser, { planning: true });
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types } }));
+      await context.route('**/api/todos**', route => route.fulfill({ json: { ok: true, today: '2026-11-20', timezone: 'Asia/Taipei', todos } }));
+      await context.route('**/api/calendar**', route => route.fulfill({ json: { ok: true, items, skipped_schedules: 0 } }));
+
+      // Set localStorage with deleted type id 999 and 生活 (2)
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.evaluate(() => localStorage.setItem('telebrain_calendar_hidden_types', JSON.stringify(['2', '999'])));
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.locator('#calendar-type-filters button').first().waitFor();
+
+      // Since all loaded todos have types, no 無類型 toggle
+      const toggles = page.locator('#calendar-type-filters button');
+      assert.equal(await toggles.count(), 2, 'only 工作 and 生活, no 無類型');
+      assert.equal(await toggles.nth(0).getAttribute('aria-pressed'), 'true', '工作 is shown');
+      assert.equal(await toggles.nth(1).getAttribute('aria-pressed'), 'false', '生活 is hidden from stored state');
+
+      // 生活 todo hidden after reload
+      const cell20 = page.locator('#calendar-grid .cal-cell[aria-label="2026-11-20"]');
+      await cell20.click();
+      assert.match(await page.locator('#calendar-day-detail').innerText(), /工作待辦一/);
+      assert.doesNotMatch(await page.locator('#calendar-day-detail').innerText(), /生活待辦一/);
+
+      // When no types exist and no untyped todos exist
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await context.route('**/api/todos**', route => route.fulfill({ json: { ok: true, today: '2026-11-20', timezone: 'Asia/Taipei', todos: [] } }));
+      await context.route('**/api/calendar**', route => route.fulfill({ json: { ok: true, items: [] } }));
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.waitForFunction(() => document.querySelectorAll('#calendar-grid .cal-cell').length === 42);
+      assert.equal(await page.locator('#calendar-type-filters button').count(), 0, 'no toggle shown when no types and no todos');
+
+      await context.close();
+    });
   } finally {
     await browser.close();
     console.log(`Screenshots: ${output}`);
