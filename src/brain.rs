@@ -306,6 +306,15 @@ impl Brain {
             return (String::new(), None);
         };
 
+        if crate::inbox::advice_store::get_batch(self.store.pool(), advice_id)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|batch| batch.resolved_at.is_some())
+        {
+            return (String::new(), None);
+        }
+
         let msg_id_i64 = msg.message_id.parse::<i64>().ok();
         let already_recorded = if let Some(tg_id) = msg_id_i64 {
             crate::inbox::advice_thread::has_discussion_message_by_tg_id(self.store.pool(), tg_id)
@@ -5083,6 +5092,73 @@ mod tests {
         assert!(last_prompt.contains("架構諮詢"));
         assert!(last_prompt.contains("用戶原始提問快照：想請教架構設計"));
         assert!(last_prompt.contains("我建議先從單體開始"));
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_reply_to_updated_suggestion_uses_new_content() {
+        let (_chat, brain, backend, store) = test_brain_full(6, -100, None).await;
+        brain.start().await.unwrap();
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches (
+                id, source_chat_id, home_chat_id, sent_message_id, status, input_snapshot, result_json
+            ) VALUES (
+                20, -100, -100, 9001, 'sent', 'snap',
+                '{\"decision\":\"suggest\",\"summary\":\"仍待確認\",\"facts\":[\"已回覆待查\"],\"questions\":[\"報價對象是誰？\"],\"next_step\":\"確認報價對象\",\"reply_draft\":\"我再確認對象\"}'
+            )",
+        )
+        .execute(store.pool())
+        .await
+        .unwrap();
+        let msg = IncomingMessage {
+            conversation_id: "-100".into(),
+            message_id: "10011".into(),
+            sender_id: "user1".into(),
+            text: "我回覆更新後的建議".into(),
+            thread_id: None,
+            reply_to_message_id: Some("9001".into()),
+            mentioned: false,
+            is_group: false,
+            attachment: None,
+        };
+        brain.handle(&msg).await.unwrap();
+        let last_prompt = backend.prompts.lock().unwrap().last().unwrap().clone();
+        assert!(last_prompt.contains("確認報價對象"));
+        assert!(!last_prompt.contains("舊下一步"));
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_reply_to_resolved_suggestion_uses_normal_conversation() {
+        let (_chat, brain, backend, store) = test_brain_full(6, -100, None).await;
+        brain.start().await.unwrap();
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches (
+                id, source_chat_id, home_chat_id, sent_message_id, status, input_snapshot,
+                result_json, resolved_at
+            ) VALUES (
+                20, -100, -100, 9001, 'sent', 'snap',
+                '{\"decision\":\"suggest\",\"summary\":\"舊摘要\",\"facts\":[\"舊事實\"],\"questions\":[\"舊問題\"],\"next_step\":\"舊下一步\",\"reply_draft\":\"舊草稿\"}',
+                '2026-11-16 10:00:00'
+            )",
+        )
+        .execute(store.pool())
+        .await
+        .unwrap();
+        let msg = IncomingMessage {
+            conversation_id: "-100".into(),
+            message_id: "10012".into(),
+            sender_id: "user1".into(),
+            text: "這是一般對話".into(),
+            thread_id: None,
+            reply_to_message_id: Some("9001".into()),
+            mentioned: false,
+            is_group: false,
+            attachment: None,
+        };
+        brain.handle(&msg).await.unwrap();
+        let last_prompt = backend.prompts.lock().unwrap().last().unwrap().clone();
+        assert!(last_prompt.contains("這是一般對話"));
+        assert!(!last_prompt.contains("[外部參考：這則使用者訊息直接回覆了 Inbox 主動建議"));
+        assert!(!last_prompt.contains("舊摘要"));
     }
 
     #[tokio::test]

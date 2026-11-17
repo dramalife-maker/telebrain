@@ -89,6 +89,11 @@ pub struct AdviceBatchRecord {
     pub sent_message_id: Option<i64>,
     pub sent_at: Option<String>,
     pub dismissed_at: Option<String>,
+    pub resolved_at: Option<String>,
+    /// 再判斷已納入的最大來源 message id；空表示尚未回填。
+    pub reeval_watermark: Option<i64>,
+    pub reeval_attempts: u32,
+    pub reeval_next_attempt_at: Option<String>,
     pub proposal_json: Option<String>,
     pub answers_json: Option<String>,
     pub created_at: String,
@@ -126,6 +131,18 @@ fn row_to_batch(row: sqlx::sqlite::SqliteRow) -> Option<AdviceBatchRecord> {
             .ok()
             .flatten()
             .filter(|s| !s.is_empty()),
+        resolved_at: row
+            .try_get::<Option<String>, _>("resolved_at")
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty()),
+        reeval_watermark: row.try_get("reeval_watermark").ok().flatten(),
+        reeval_attempts: row.try_get::<i64, _>("reeval_attempts").unwrap_or(0).max(0) as u32,
+        reeval_next_attempt_at: row
+            .try_get::<Option<String>, _>("reeval_next_attempt_at")
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty()),
         proposal_json: row
             .try_get::<Option<String>, _>("proposal_json")
             .ok()
@@ -139,6 +156,24 @@ fn row_to_batch(row: sqlx::sqlite::SqliteRow) -> Option<AdviceBatchRecord> {
         created_at: row.get("created_at"),
         updated_at: row.get("updated_at"),
     })
+}
+
+/// snapshot 列裡 `(ID: N,` 的最大 N；沒有符合的 id 時為 0。
+pub fn highest_snapshot_message_id(snapshot: &str) -> i64 {
+    let mut highest = 0_i64;
+    let mut rest = snapshot;
+    while let Some(pos) = rest.find("(ID: ") {
+        let after = &rest[pos + 5..];
+        let digits_len = after.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits_len > 0
+            && after[digits_len..].starts_with(',')
+            && let Ok(id) = after[..digits_len].parse::<i64>()
+        {
+            highest = highest.max(id);
+        }
+        rest = &rest[pos + 5..];
+    }
+    highest
 }
 
 /// 在單一交易中建立待分析批次並鎖定來源訊息所有權。
@@ -320,16 +355,179 @@ pub async fn record_delivery_success(
     batch_id: i64,
     sent_message_id: i64,
 ) -> sqlx::Result<()> {
+    let snapshot: Option<String> =
+        sqlx::query_scalar("SELECT input_snapshot FROM inbox_advice_batches WHERE id = ?")
+            .bind(batch_id)
+            .fetch_optional(pool)
+            .await?;
+    let watermark = snapshot
+        .as_deref()
+        .map(highest_snapshot_message_id)
+        .unwrap_or(0);
     sqlx::query(
         "UPDATE inbox_advice_batches \
-         SET status = 'sent', sent_message_id = ?, sent_at = datetime('now'), last_error = NULL, updated_at = datetime('now') \
+         SET status = 'sent', sent_message_id = ?, sent_at = datetime('now'), last_error = NULL, \
+             reeval_watermark = COALESCE(reeval_watermark, ?), updated_at = datetime('now') \
          WHERE id = ?",
     )
     .bind(sent_message_id)
+    .bind(watermark)
     .bind(batch_id)
     .execute(pool)
     .await?;
     Ok(())
+}
+
+/// 尚未略過、尚未結束、且已有水位的 sent 建議，依 sent_at 由舊到新。
+pub async fn list_open_sent_advice(pool: &SqlitePool) -> sqlx::Result<Vec<AdviceBatchRecord>> {
+    let rows = sqlx::query(
+        "SELECT * FROM inbox_advice_batches \
+         WHERE status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL \
+           AND reeval_watermark IS NOT NULL \
+         ORDER BY sent_at ASC, id ASC",
+    )
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().filter_map(row_to_batch).collect())
+}
+
+/// 再判斷前佔住一次嘗試。未到期、已結束、已略過或已達 3 次時回 false。
+pub async fn reserve_reeval_attempt(
+    pool: &SqlitePool,
+    batch_id: i64,
+    now: DateTime<Utc>,
+    retry_delay_seconds: i64,
+) -> sqlx::Result<bool> {
+    let now_text = now.format("%Y-%m-%d %H:%M:%S").to_string();
+    let retry_at = (now + Duration::seconds(retry_delay_seconds))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let result = sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET reeval_attempts = reeval_attempts + 1, reeval_next_attempt_at = ?, \
+             updated_at = datetime('now') \
+         WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL \
+           AND reeval_attempts < 3 \
+           AND (reeval_next_attempt_at IS NULL OR datetime(reeval_next_attempt_at) <= datetime(?))",
+    )
+    .bind(&retry_at)
+    .bind(batch_id)
+    .bind(&now_text)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// 已佔滿 3 次且下次時間已到，但沒有完成結果。推進水位、嘗試次數歸零，不改建議內容。
+pub async fn advance_exhausted_reeval(
+    pool: &SqlitePool,
+    batch_id: i64,
+    triggering_message_id: i64,
+) -> sqlx::Result<()> {
+    tracing::error!(
+        batch_id,
+        triggering_message_id,
+        "inbox advice re-evaluation attempt budget exhausted before completion"
+    );
+    sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, \
+             updated_at = datetime('now') \
+         WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL \
+           AND reeval_attempts >= 3",
+    )
+    .bind(triggering_message_id)
+    .bind(batch_id)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// 再判斷失敗。同一水位滿 3 次時保留結果、推進水位並把嘗試次數歸零。
+pub async fn record_reeval_failure(
+    pool: &SqlitePool,
+    batch_id: i64,
+    error: &str,
+    triggering_message_id: i64,
+) -> sqlx::Result<()> {
+    let attempts: i64 =
+        sqlx::query_scalar("SELECT reeval_attempts FROM inbox_advice_batches WHERE id = ?")
+            .bind(batch_id)
+            .fetch_one(pool)
+            .await?;
+    if attempts >= 3 {
+        tracing::error!(
+            batch_id,
+            error,
+            triggering_message_id,
+            "inbox advice re-evaluation attempt budget exhausted"
+        );
+        sqlx::query(
+            "UPDATE inbox_advice_batches \
+             SET reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, \
+                 last_error = ?, updated_at = datetime('now') \
+             WHERE id = ? AND dismissed_at IS NULL AND resolved_at IS NULL",
+        )
+        .bind(triggering_message_id)
+        .bind(error)
+        .bind(batch_id)
+        .execute(pool)
+        .await?;
+    } else {
+        tracing::error!(batch_id, error, "inbox advice re-evaluation failed");
+        sqlx::query(
+            "UPDATE inbox_advice_batches \
+             SET last_error = ?, updated_at = datetime('now') \
+             WHERE id = ? AND dismissed_at IS NULL AND resolved_at IS NULL",
+        )
+        .bind(error)
+        .bind(batch_id)
+        .execute(pool)
+        .await?;
+    }
+    Ok(())
+}
+
+/// 寫入已結束。列已略過或已結束時不改內容，回 false。
+pub async fn commit_reeval_resolved(
+    pool: &SqlitePool,
+    batch_id: i64,
+    resolved_at: &str,
+    watermark: i64,
+) -> sqlx::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET resolved_at = ?, reeval_watermark = ?, reeval_attempts = 0, \
+             reeval_next_attempt_at = NULL, last_error = NULL, updated_at = datetime('now') \
+         WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL",
+    )
+    .bind(resolved_at)
+    .bind(watermark)
+    .bind(batch_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// 就地改寫結果。不改 sent_at、sent_message_id、status。列已略過或已結束時回 false。
+pub async fn commit_reeval_update(
+    pool: &SqlitePool,
+    batch_id: i64,
+    result_json: &str,
+    watermark: i64,
+) -> sqlx::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET result_json = ?, reeval_watermark = ?, reeval_attempts = 0, \
+             reeval_next_attempt_at = NULL, last_error = NULL, updated_at = datetime('now') \
+         WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL",
+    )
+    .bind(result_json)
+    .bind(watermark)
+    .bind(batch_id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
 }
 
 #[derive(Clone, Copy)]
@@ -672,11 +870,11 @@ pub enum AdviceActionResult {
     InvalidState,
 }
 
-/// 列出 status='sent' 且尚未略過的建議，依 sent_at 由新到舊。
+/// 列出 status='sent'、尚未略過、且 resolved_at 為空的建議，依 sent_at 由新到舊。
 pub async fn list_active_advice(pool: &SqlitePool) -> sqlx::Result<Vec<AdviceBatchRecord>> {
     let rows = sqlx::query(
         "SELECT * FROM inbox_advice_batches \
-         WHERE status = 'sent' AND dismissed_at IS NULL \
+         WHERE status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL \
          ORDER BY sent_at DESC, id DESC",
     )
     .fetch_all(pool)
@@ -685,13 +883,16 @@ pub async fn list_active_advice(pool: &SqlitePool) -> sqlx::Result<Vec<AdviceBat
     Ok(rows.into_iter().filter_map(row_to_batch).collect())
 }
 
-/// 略過建議（只允許 status='sent' 且尚未略過）。
+/// 略過建議（只允許 status='sent'、尚未略過、且 resolved_at 為空）。
 pub async fn dismiss_advice(pool: &SqlitePool, id: i64) -> sqlx::Result<AdviceActionResult> {
     let batch = get_batch(pool, id).await?;
     let Some(batch) = batch else {
         return Ok(AdviceActionResult::NotFound);
     };
-    if batch.status != AdviceBatchStatus::Sent || batch.dismissed_at.is_some() {
+    if batch.status != AdviceBatchStatus::Sent
+        || batch.dismissed_at.is_some()
+        || batch.resolved_at.is_some()
+    {
         return Ok(AdviceActionResult::InvalidState);
     }
     sqlx::query(
@@ -705,13 +906,16 @@ pub async fn dismiss_advice(pool: &SqlitePool, id: i64) -> sqlx::Result<AdviceAc
     Ok(AdviceActionResult::Ok)
 }
 
-/// 復原略過的建議（只允許 status='sent' 且已略過）。
+/// 復原略過的建議（只允許 status='sent'、已略過、且 resolved_at 為空）。
 pub async fn restore_advice(pool: &SqlitePool, id: i64) -> sqlx::Result<AdviceActionResult> {
     let batch = get_batch(pool, id).await?;
     let Some(batch) = batch else {
         return Ok(AdviceActionResult::NotFound);
     };
-    if batch.status != AdviceBatchStatus::Sent || batch.dismissed_at.is_none() {
+    if batch.status != AdviceBatchStatus::Sent
+        || batch.dismissed_at.is_none()
+        || batch.resolved_at.is_some()
+    {
         return Ok(AdviceActionResult::InvalidState);
     }
     sqlx::query(
@@ -729,6 +933,7 @@ pub async fn restore_advice(pool: &SqlitePool, id: i64) -> sqlx::Result<AdviceAc
 pub mod tests {
     use super::*;
     use crate::db::store::Store;
+    use sqlx::Row;
 
     async fn temp_store() -> Store {
         let dir = std::env::temp_dir().join(format!(
@@ -1035,5 +1240,48 @@ pub mod tests {
             .await
             .unwrap();
         assert!(not_found_chat.is_none());
+    }
+
+    #[tokio::test]
+    async fn resolved_advice_rejects_dismiss_and_restore() {
+        let store = temp_store().await;
+        let pool = store.pool();
+        let source = SourceRef::new(-100, Some("42"), 500);
+        let id = create_batch(pool, -100, "42", "snap", -10, None, &[source])
+            .await
+            .unwrap()
+            .unwrap();
+        record_analysis_success(pool, id, r#"{"decision":"suggest"}"#)
+            .await
+            .unwrap();
+        record_delivery_success(pool, id, 20).await.unwrap();
+        sqlx::query(
+            "UPDATE inbox_advice_batches SET resolved_at = '2026-11-16 12:00:00' WHERE id = ?",
+        )
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+
+        assert_eq!(
+            dismiss_advice(pool, id).await.unwrap(),
+            AdviceActionResult::InvalidState
+        );
+        assert_eq!(
+            restore_advice(pool, id).await.unwrap(),
+            AdviceActionResult::InvalidState
+        );
+
+        let row =
+            sqlx::query("SELECT dismissed_at, resolved_at FROM inbox_advice_batches WHERE id = ?")
+                .bind(id)
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(row.get::<Option<String>, _>("dismissed_at"), None);
+        assert_eq!(
+            row.get::<Option<String>, _>("resolved_at"),
+            Some("2026-11-16 12:00:00".to_string())
+        );
     }
 }

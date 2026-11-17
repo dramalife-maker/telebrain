@@ -882,8 +882,11 @@ impl ChatAdapter for TelegramAdapter {
         if let Some(parse_mode) = parse_mode_of(format) {
             req = req.parse_mode(parse_mode);
         }
-        req.await.map_err(|e| ChatError::Other(e.into()))?;
-        Ok(())
+        match req.await {
+            Ok(_) => Ok(()),
+            Err(RequestError::Api(ApiError::MessageNotModified)) => Ok(()),
+            Err(e) => Err(ChatError::Other(e.into())),
+        }
     }
 
     async fn delete_message(

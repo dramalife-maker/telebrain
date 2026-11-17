@@ -672,7 +672,8 @@ impl App {
                 advice_analyzer,
                 brain.clone(),
             )
-            .with_source_hub(receive_hub.clone()),
+            .with_source_hub(receive_hub.clone())
+            .with_chat(chat.clone()),
         );
         digest_deps.advice_runner = Some(advice_runner);
 

@@ -7,7 +7,7 @@ use agent_client_protocol::schema::v1::{McpServer, NewSessionRequest, SessionId,
 use agent_client_protocol::{Agent, ConnectionTo};
 use async_trait::async_trait;
 
-use super::advice::{AdviceAnalyzer, build_advice_prompt};
+use super::advice::{AdviceAnalyzer, build_advice_prompt, build_reeval_prompt};
 use crate::agents::acp::AcpBackend;
 use crate::agents::base::{
     AgentBackend, AgentError, AgentEvent, AgentResult, EventSink, OpenSessionOptions,
@@ -129,9 +129,9 @@ impl EventSink for TextAccumulator {
     }
 }
 
-#[async_trait]
-impl AdviceAnalyzer for AcpAdviceAnalyzer {
-    async fn analyze(&self, input_snapshot: &str) -> Result<String, String> {
+impl AcpAdviceAnalyzer {
+    /// 隔離分析 session：Auto、不掛 MCP、拒絕權限、不可恢復。
+    async fn run_isolated_prompt(&self, prompt: &str) -> Result<String, String> {
         let agent_name = &self.config.brain.agent;
         let agent = self
             .config
@@ -157,10 +157,23 @@ impl AdviceAnalyzer for AcpAdviceAnalyzer {
             })
             .await
             .map_err(|e| format!("開啟 ACP 分析 session 失敗：{e}"))?;
-        let result = session.prompt(&build_advice_prompt(input_snapshot)).await;
+        let result = session.prompt(prompt).await;
         let _ = session.close().await;
         result.map_err(|e| format!("ACP 分析推論失敗：{e}"))?;
         let output = accumulator.0.lock().unwrap().clone();
         Ok(output)
+    }
+}
+
+#[async_trait]
+impl AdviceAnalyzer for AcpAdviceAnalyzer {
+    async fn analyze(&self, input_snapshot: &str) -> Result<String, String> {
+        self.run_isolated_prompt(&build_advice_prompt(input_snapshot))
+            .await
+    }
+
+    async fn reevaluate(&self, input_snapshot: &str) -> Result<String, String> {
+        self.run_isolated_prompt(&build_reeval_prompt(input_snapshot))
+            .await
     }
 }

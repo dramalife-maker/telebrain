@@ -5565,6 +5565,19 @@ async fn inbox_advice_dismiss_and_restore_endpoints() {
     .await
     .unwrap();
 
+    // 建議 21: sent 且已結束
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, result_json, status, home_chat_id, sent_at, resolved_at, created_at, updated_at
+        ) VALUES (
+            21, -200, '', '建議群3', NULL, 'snap3', ?, 'sent', -100, datetime('now'), '2026-11-16 12:00:00', datetime('now'), datetime('now')
+        )",
+    )
+    .bind(&sample_result)
+    .execute(&pool)
+    .await
+    .unwrap();
+
     // 建議 20: sent 且已略過
     sqlx::query(
         "INSERT INTO inbox_advice_batches (
@@ -5591,6 +5604,20 @@ async fn inbox_advice_dismiss_and_restore_endpoints() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // 400: 已結束的建議 21 不可略過或復原
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/21/dismiss", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "resolved dismiss: {body}");
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/21/restore", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "resolved restore: {body}");
 
     // 400: 對已略過的建議 20 dismiss，或對未略過的建議 10 restore
     let (status, body) = call(
@@ -5638,6 +5665,92 @@ async fn inbox_advice_dismiss_and_restore_endpoints() {
     let advice = json["advice"].as_array().unwrap();
     assert_eq!(advice.len(), 1);
     assert_eq!(advice[0]["id"], 20);
+}
+
+#[tokio::test]
+async fn inbox_api_hides_resolved_advice_and_shows_updated_content() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    let actions = Arc::new(crate::inbox::actions::InboxActions::new(
+        root,
+        pool.clone(),
+        userdata,
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+
+    let updated = serde_json::json!({
+        "decision": "suggest",
+        "summary": "仍待確認",
+        "facts": ["已回覆待查"],
+        "questions": ["報價對象是誰？"],
+        "next_step": "確認報價對象",
+        "reply_draft": "我再確認對象"
+    })
+    .to_string();
+    let previous = serde_json::json!({
+        "decision": "suggest",
+        "summary": "舊摘要",
+        "facts": ["舊事實"],
+        "questions": ["舊問題"],
+        "next_step": "舊下一步",
+        "reply_draft": "舊草稿"
+    })
+    .to_string();
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title,
+            input_snapshot, result_json, status, home_chat_id, sent_message_id, sent_at,
+            created_at, updated_at
+        ) VALUES (
+            20, -100, '42', '客戶群', '報價', 'snap', ?, 'sent', -100, 9001,
+            '2026-11-16 08:00:00', '2026-11-16 08:00:00', '2026-11-16 08:00:00'
+        )",
+    )
+    .bind(&updated)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, input_snapshot, result_json, status,
+            home_chat_id, sent_message_id, sent_at, resolved_at, created_at, updated_at
+        ) VALUES (
+            21, -100, '42', 'snap', ?, 'sent', -100, 9002,
+            '2026-11-16 09:00:00', '2026-11-16 10:00:00', '2026-11-16 09:00:00', '2026-11-16 10:00:00'
+        )",
+    )
+    .bind(&previous)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, body) = call(router(state), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let advice = json["advice"].as_array().unwrap();
+    assert_eq!(advice.len(), 1);
+    assert_eq!(advice[0]["id"], 20);
+    assert_eq!(advice[0]["next_step"], "確認報價對象");
+    assert_eq!(advice[0]["sent_at"], "2026-11-16 08:00:00");
+    assert_eq!(json["pending_count"], 1);
 }
 
 #[tokio::test]
