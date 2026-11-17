@@ -1,0 +1,3 @@
+## 1. 本機 Host 檢查與連接器 token
+
+- [x] 1.1 符合「Loopback host check for settings APIs」與「Token cleared when the connector URL changes」：設定 router 的中介層加上 Host 必須為 127.0.0.1／localhost／[::1]（可帶 port、不分大小寫、缺 Host 拒絕）的檢查，設定模式與正常模式皆適用；連接器 PATCH 改 url 未附 token 時清除 token。驗證：src/settings/tests.rs 新增兩個 requirement 的全部 scenario（修改前失敗），既有測試若因測試請求未帶 Host 而失敗，改為帶 127.0.0.1 的 Host 並逐條回報；`cargo test` 全過、`cargo fmt --check`、`cargo clippy` 無新 warning、`node scripts/test-control-panel.cjs` 全過。

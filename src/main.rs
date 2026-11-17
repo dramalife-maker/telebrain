@@ -2005,6 +2005,7 @@ mod tests {
             .oneshot(
                 Request::builder()
                     .uri("/settings")
+                    .header(axum::http::header::HOST, "127.0.0.1")
                     .body(Body::empty())
                     .unwrap(),
             )

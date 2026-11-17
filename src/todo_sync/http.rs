@@ -199,11 +199,12 @@ pub async fn update_todo_connector(
         Some(Value::String(text)) => text.as_str(),
         Some(_) => return bad_body(),
     };
-    let url = match map.get("url") {
-        None => current.url.as_str(),
-        Some(Value::String(text)) => text.as_str(),
+    let url_in_body = match map.get("url") {
+        None => None,
+        Some(Value::String(text)) => Some(text.as_str()),
         Some(_) => return bad_body(),
     };
+    let url = url_in_body.unwrap_or(current.url.as_str());
     let create_tool = match map.get("create_tool") {
         None => current.create_tool.as_str(),
         Some(Value::String(text)) => text.as_str(),
@@ -219,11 +220,17 @@ pub async fn update_todo_connector(
         Some(Value::Bool(value)) => *value,
         Some(_) => return bad_body(),
     };
-    let token = match map.get("token") {
-        None => current.token.as_str(),
-        Some(Value::String(text)) => text.as_str(),
+    let token_in_body = match map.get("token") {
+        None => None,
+        Some(Value::String(text)) => Some(text.as_str()),
         Some(_) => return bad_body(),
     };
+    let url_changed = url_in_body.is_some_and(|next| next.trim() != current.url);
+    let token = token_in_body.unwrap_or(if url_changed {
+        ""
+    } else {
+        current.token.as_str()
+    });
     let create_args = map.get("create_args").unwrap_or(&current.create_args);
     let status_value = current.status_map.to_json();
     let status_map = map.get("status_map").unwrap_or(&status_value);

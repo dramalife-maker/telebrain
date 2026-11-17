@@ -182,18 +182,25 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
         .with_state(state)
 }
 
-/// 瀏覽器導航 GET 不帶 Origin；fetch／表單 POST 會帶。帶了 Origin 就要求
-/// 與 Host 同源，擋掉其他網站藉由使用者瀏覽器對 loopback 的跨站請求
-/// （DNS rebinding／CSRF）。
+/// 設定 API 的請求檢查。Host 必須是 127.0.0.1、localhost 或 [::1]，可帶 port，不分大小寫；缺 Host 拒絕。
+/// 帶了 Origin 時，Origin 的 authority 必須與 Host 相同。
 async fn same_origin_guard(req: Request, next: Next) -> Response {
-    if let (Some(origin), Some(host)) = (
-        req.headers()
-            .get(header::ORIGIN)
-            .and_then(|v| v.to_str().ok()),
-        req.headers()
-            .get(header::HOST)
-            .and_then(|v| v.to_str().ok()),
-    ) {
+    let Some(host) = req
+        .headers()
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+    else {
+        return (StatusCode::FORBIDDEN, "loopback host required").into_response();
+    };
+    if !loopback_host(host) {
+        tracing::warn!(%host, "擋下非本機 Host 的設定頁請求");
+        return (StatusCode::FORBIDDEN, "loopback host required").into_response();
+    }
+    if let Some(origin) = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+    {
         let origin_authority = origin
             .strip_prefix("http://")
             .or_else(|| origin.strip_prefix("https://"))
@@ -204,6 +211,39 @@ async fn same_origin_guard(req: Request, next: Next) -> Response {
         }
     }
     next.run(req).await
+}
+
+fn loopback_host(host: &str) -> bool {
+    let Some(name) = host_without_port(host.trim()) else {
+        return false;
+    };
+    name.eq_ignore_ascii_case("127.0.0.1")
+        || name.eq_ignore_ascii_case("localhost")
+        || name.eq_ignore_ascii_case("[::1]")
+}
+
+fn host_without_port(host: &str) -> Option<&str> {
+    if host.is_empty() {
+        return None;
+    }
+    if host.starts_with('[') {
+        let end = host.find(']')?;
+        let name = &host[..=end];
+        let after = &host[end + 1..];
+        if after.is_empty() {
+            return Some(name);
+        }
+        let port = after.strip_prefix(':')?;
+        return port_ok(port).then_some(name);
+    }
+    match host.rsplit_once(':') {
+        Some((name, port)) => port_ok(port).then_some(name),
+        None => Some(host),
+    }
+}
+
+fn port_ok(port: &str) -> bool {
+    !port.is_empty() && port.chars().all(|ch| ch.is_ascii_digit())
 }
 
 async fn settings_page() -> Response {

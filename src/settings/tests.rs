@@ -249,7 +249,11 @@ async fn call_full(
 }
 
 fn get(uri: &str) -> Request<Body> {
-    Request::builder().uri(uri).body(Body::empty()).unwrap()
+    Request::builder()
+        .uri(uri)
+        .header(header::HOST, "127.0.0.1")
+        .body(Body::empty())
+        .unwrap()
 }
 
 #[tokio::test]
@@ -393,6 +397,7 @@ fn json_req(method: &str, uri: &str, body: serde_json::Value) -> Request<Body> {
     Request::builder()
         .method(method)
         .uri(uri)
+        .header(header::HOST, "127.0.0.1")
         .header("content-type", "application/json")
         .body(Body::from(serde_json::to_string(&body).unwrap()))
         .unwrap()
@@ -2307,6 +2312,7 @@ async fn memories_list與crud() {
         Request::builder()
             .method("DELETE")
             .uri(format!("/api/memories/{global_id}"))
+            .header(header::HOST, "127.0.0.1")
             .body(Body::empty())
             .unwrap(),
     )
@@ -2388,6 +2394,7 @@ async fn memories_驗證失敗與404() {
         Request::builder()
             .method("DELETE")
             .uri("/api/memories/99999")
+            .header(header::HOST, "127.0.0.1")
             .body(Body::empty())
             .unwrap(),
     )
@@ -2542,6 +2549,7 @@ async fn projects_put改writable_enabled_delete未知id404_缺目錄post400() {
         Request::builder()
             .method("DELETE")
             .uri("/api/projects/99999")
+            .header(header::HOST, "127.0.0.1")
             .body(Body::empty())
             .unwrap(),
     )
@@ -2934,6 +2942,7 @@ fn post_json(uri: &str, body: serde_json::Value) -> Request<Body> {
     Request::builder()
         .method("POST")
         .uri(uri)
+        .header(header::HOST, "127.0.0.1")
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .unwrap()
@@ -3278,6 +3287,7 @@ async fn schedules_暫停與恢復() {
             let req = Request::builder()
                 .method("POST")
                 .uri(path)
+                .header(header::HOST, "127.0.0.1")
                 .body(Body::empty())
                 .unwrap();
             call(app, req).await
@@ -3344,6 +3354,7 @@ async fn schedules_暫停恢復的錯誤回應() {
             let req = Request::builder()
                 .method("POST")
                 .uri(path)
+                .header(header::HOST, "127.0.0.1")
                 .body(Body::empty())
                 .unwrap();
             call(app, req).await
@@ -3390,6 +3401,7 @@ async fn schedules_刪除是真的刪除() {
             let req = Request::builder()
                 .method("DELETE")
                 .uri(format!("/api/schedules/{id}"))
+                .header(header::HOST, "127.0.0.1")
                 .body(Body::empty())
                 .unwrap();
             call(app, req).await
@@ -3666,6 +3678,7 @@ async fn schedules_暫停恢復刪除無store回503() {
         let req = Request::builder()
             .method(method)
             .uri(path)
+            .header(header::HOST, "127.0.0.1")
             .body(Body::empty())
             .unwrap();
         let (status, _) = call(app.clone(), req).await;
@@ -5037,6 +5050,7 @@ async fn todo_types_count_and_clear_on_delete() {
         Request::builder()
             .method("DELETE")
             .uri(format!("/api/todo-types/{type_id}"))
+            .header(header::HOST, "127.0.0.1")
             .body(Body::empty())
             .unwrap(),
     )
@@ -6420,6 +6434,7 @@ async fn todo_types_無store回503() {
             None => Request::builder()
                 .method(method)
                 .uri(uri)
+                .header(header::HOST, "127.0.0.1")
                 .body(Body::empty())
                 .unwrap(),
         };
@@ -6495,6 +6510,7 @@ async fn todo_types_新增列出改名排序與刪除() {
         Request::builder()
             .method("DELETE")
             .uri(format!("/api/todo-types/{}", ids[0]))
+            .header(header::HOST, "127.0.0.1")
             .body(Body::empty())
             .unwrap(),
     )
@@ -6572,6 +6588,7 @@ async fn todo_types_未知_id_回404() {
         Request::builder()
             .method("DELETE")
             .uri("/api/todo-types/999")
+            .header(header::HOST, "127.0.0.1")
             .body(Body::empty())
             .unwrap(),
     )
@@ -7115,6 +7132,7 @@ fn patch_json(uri: &str, body: serde_json::Value) -> Request<Body> {
     Request::builder()
         .method("PATCH")
         .uri(uri)
+        .header(header::HOST, "127.0.0.1")
         .header("content-type", "application/json")
         .body(Body::from(body.to_string()))
         .unwrap()
@@ -7356,6 +7374,7 @@ async fn todo_sync_interval_bounds_and_type_connector() {
         Request::builder()
             .method("DELETE")
             .uri(format!("/api/todo-connectors/{connector_id}"))
+            .header(header::HOST, "127.0.0.1")
             .body(Body::empty())
             .unwrap(),
     )
@@ -7455,4 +7474,122 @@ async fn todo_connector_unknown_placeholder_is_400() {
 async fn todo_connectors_without_store_are_503() {
     let (status, body) = call(router(empty_state().await), get("/api/todo-connectors")).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+}
+
+fn hosted(method: &str, uri: &str, host: Option<&str>, origin: Option<&str>) -> Request<Body> {
+    let mut builder = Request::builder().method(method).uri(uri);
+    if let Some(host) = host {
+        builder = builder.header(header::HOST, host);
+    }
+    if let Some(origin) = origin {
+        builder = builder.header(header::ORIGIN, origin);
+    }
+    builder.body(Body::empty()).unwrap()
+}
+
+#[tokio::test]
+async fn settings_rebinding_host_is_rejected_in_running_and_setup() {
+    for mode in [RuntimeStatus::running(), RuntimeStatus::setup("尚未設定")] {
+        let (store, db_path) = connect_empty().await;
+        let pool = store.pool().clone();
+        let state = state_of(db_path, pool, Some(Arc::new(store)), mode);
+        let (status, _) = call(
+            router(state),
+            hosted(
+                "GET",
+                "/api/todo-connectors",
+                Some("evil.example:8766"),
+                Some("http://evil.example:8766"),
+            ),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+}
+
+#[tokio::test]
+async fn settings_loopback_host_is_accepted_and_missing_host_is_rejected() {
+    let app = router(test_state_with_store().await);
+    for (host, origin) in [
+        ("127.0.0.1:8766", "http://127.0.0.1:8766"),
+        ("LocalHost:8766", "http://LocalHost:8766"),
+        ("[::1]:8766", "http://[::1]:8766"),
+        ("127.0.0.1", "http://127.0.0.1"),
+    ] {
+        let (status, body) = call(
+            app.clone(),
+            hosted("GET", "/api/todo-connectors", Some(host), Some(origin)),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{host} {body}");
+    }
+    let (status, _) = call(app, hosted("GET", "/api/todo-connectors", None, None)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn connector_url_change_without_token_clears_it_and_same_url_keeps_it() {
+    let app = router(test_state_with_store().await);
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors",
+            connector_payload(
+                "客戶",
+                "https://a.example/mcp",
+                "secret-abcd",
+                "create_task",
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+
+    let (status, _) = call(
+        app.clone(),
+        patch_json(
+            &format!("/api/todo-connectors/{id}"),
+            serde_json::json!({"name": "客戶同步"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, listed) = call(app.clone(), get("/api/todo-connectors")).await;
+    let json: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(json["connectors"][0]["token_set"], true);
+    assert!(!listed.contains("secret-abcd"));
+
+    let (status, _) = call(
+        app.clone(),
+        patch_json(
+            &format!("/api/todo-connectors/{id}"),
+            serde_json::json!({"url": "https://b.example/mcp"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, listed) = call(app.clone(), get("/api/todo-connectors")).await;
+    let json: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(json["connectors"][0]["url"], "https://b.example/mcp");
+    assert_eq!(json["connectors"][0]["token_set"], false);
+    assert!(!listed.contains("secret-abcd"));
+
+    let (status, _) = call(
+        app.clone(),
+        patch_json(
+            &format!("/api/todo-connectors/{id}"),
+            serde_json::json!({"url": "https://c.example/mcp", "token": "next-wxyz"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, listed) = call(app, get("/api/todo-connectors")).await;
+    let json: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(json["connectors"][0]["url"], "https://c.example/mcp");
+    assert_eq!(json["connectors"][0]["token_set"], true);
+    assert_eq!(json["connectors"][0]["token_hint"], "wxyz");
+    assert!(!listed.contains("next-wxyz"));
 }

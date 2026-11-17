@@ -89,6 +89,7 @@ async fn detect(app: &Router) -> (StatusCode, String) {
     let req = Request::builder()
         .method("POST")
         .uri("/settings/api/setup/detect")
+        .header(header::HOST, "127.0.0.1")
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(json!({ "token": TOKEN }).to_string()))
         .unwrap();
