@@ -2458,7 +2458,7 @@ async function check(name, body) {
       await undated.focus();
       await page.keyboard.press('Enter');
       assert(await page.locator('#calendar-undated .todo-row').isVisible());
-      await page.locator('#calendar-undated .todo-row').scrollIntoViewIfNeeded();
+      await page.locator('#calendar-undated-group').scrollIntoViewIfNeeded();
       assert(await page.locator('#calendar-undated .todo-row').evaluate(e => e.getBoundingClientRect().bottom <= innerHeight + 1), 'undated item must fit after scrolling: ' + JSON.stringify(await page.locator('#calendar-undated .todo-row').boundingBox()));
       await page.screenshot({ path: path.join(output, 'planning-calendar-mobile-details.png') });
       assert.deepEqual(errors, []);
@@ -3653,10 +3653,19 @@ async function check(name, body) {
       await page.locator('[id="f-chat.token"]').fill(setupToken);
       await page.locator('#setup-detect').click();
       await page.locator('#setup-results input[type=radio]').nth(1).check();
+      await page.waitForFunction(() => {
+        const ids = document.getElementById('setup-ids');
+        const start = document.getElementById('setup-start');
+        return document.getElementById('setup-step-1')?.dataset.token === 'ok'
+          && ids && !ids.hidden && start && !start.disabled;
+      });
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 900 });
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `setup overflows horizontally at ${width}`);
-        const card = await page.locator('#setup-step-1').boundingBox();
+        const setupCard = page.locator('#setup-step-1');
+        await setupCard.waitFor({ state: 'visible' });
+        const card = await setupCard.boundingBox();
+        assert(card, `setup card has a box at ${width}px`);
         assert(card.x >= 0 && card.x + card.width <= width + 1, `setup card clipped at ${width}`);
         assert(card.width <= 620 + 1, `setup card wider than 620 at ${width}`);
         await page.screenshot({ path: path.join(output, `setup-${width}.png`), fullPage: true });
@@ -6996,15 +7005,24 @@ async function check(name, body) {
 
     await check('page states: indicator does not spin quickly under prefers-reduced-motion', async () => {
       const { context, page } = await fixture(browser, {
-        readDelay: { '/api/schedules': 800 },
         schedules: true,
         reducedMotion: 'reduce',
       });
+      let releaseSchedules;
+      const schedulesPending = new Promise(resolve => { releaseSchedules = resolve; });
+      await context.route(url => url.pathname === '/api/schedules' && url.searchParams.get('status') === 'all', async route => {
+        await schedulesPending;
+        return route.fulfill({ json: { ok: true, schedules: [schedule] } });
+      });
       await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#view-overview').waitFor({ state: 'visible' });
       await page.locator('nav.tools [data-tool="schedule"]').click();
-      await page.waitForSelector('#view-schedule .tool-loading', { timeout: 1000 });
-      const anim = await page.locator('#view-schedule progress').evaluate(e => getComputedStyle(e).animationName);
+      const progress = page.locator('#view-schedule .tool-loading progress');
+      await progress.waitFor({ state: 'visible' });
+      const anim = await progress.evaluate(e => getComputedStyle(e).animationName);
       assert(anim === 'none' || anim === '', `animation name should be none under reduced motion, got ${anim}`);
+      releaseSchedules();
+      await page.locator('#schedule-list-items button.schedule-item').waitFor({ state: 'visible' });
       await context.close();
     });
 
@@ -7250,6 +7268,7 @@ async function check(name, body) {
       // Overview tool unaffected
       await page.locator('[data-tool="overview"]').click();
       await page.waitForSelector('#view-overview', { state: 'visible' });
+      await page.locator('#overview-day-list .todo-row').filter({ hasText: '工作待辦一' }).waitFor({ state: 'visible' });
       assert.match(await page.locator('#overview-day-list').innerText(), /工作待辦一/);
 
       await context.close();
