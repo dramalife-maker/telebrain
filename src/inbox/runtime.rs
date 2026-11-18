@@ -862,7 +862,11 @@ mod tests {
 
     #[async_trait::async_trait]
     impl crate::inbox::advice::AdviceAnalyzer for RuntimeTestAnalyzer {
-        async fn analyze(&self, _snapshot: &str) -> Result<String, String> {
+        async fn analyze(
+            &self,
+            _snapshot: &str,
+            _open: &[crate::inbox::advice_store::OpenSuggestion],
+        ) -> Result<String, String> {
             Ok(self.response.clone())
         }
     }

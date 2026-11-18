@@ -8,6 +8,7 @@ use agent_client_protocol::{Agent, ConnectionTo};
 use async_trait::async_trait;
 
 use super::advice::{AdviceAnalyzer, build_advice_prompt, build_reeval_prompt};
+use super::advice_store::OpenSuggestion;
 use crate::agents::acp::AcpBackend;
 use crate::agents::base::{
     AgentBackend, AgentError, AgentEvent, AgentResult, EventSink, OpenSessionOptions,
@@ -167,8 +168,12 @@ impl AcpAdviceAnalyzer {
 
 #[async_trait]
 impl AdviceAnalyzer for AcpAdviceAnalyzer {
-    async fn analyze(&self, input_snapshot: &str) -> Result<String, String> {
-        self.run_isolated_prompt(&build_advice_prompt(input_snapshot))
+    async fn analyze(
+        &self,
+        input_snapshot: &str,
+        open: &[OpenSuggestion],
+    ) -> Result<String, String> {
+        self.run_isolated_prompt(&build_advice_prompt(input_snapshot, open))
             .await
     }
 

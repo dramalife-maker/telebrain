@@ -4922,6 +4922,7 @@ mod tests {
             questions: vec!["何時可以開始？".into()],
             next_step: "與運營者確認時程".into(),
             reply_draft: Some("預計下週一開始".into()),
+            duplicate_of: None,
         };
 
         let outcome = brain.try_deliver_inbox_advice(&batch, &suggestion).await;
@@ -4967,6 +4968,7 @@ mod tests {
             questions: vec!["q?".into()],
             next_step: "n".into(),
             reply_draft: None,
+            duplicate_of: None,
         };
 
         let outcome = brain.try_deliver_inbox_advice(&batch, &suggestion).await;
@@ -5003,6 +5005,7 @@ mod tests {
             questions: vec!["q?".into()],
             next_step: "n".into(),
             reply_draft: None,
+            duplicate_of: None,
         };
 
         let outcome = brain.try_deliver_inbox_advice(&batch, &suggestion).await;
@@ -5040,6 +5043,7 @@ mod tests {
             questions: vec!["question?".into()],
             next_step: "step".into(),
             reply_draft: Some(long_draft),
+            duplicate_of: None,
         };
 
         let outcome = brain.try_deliver_inbox_advice(&batch, &suggestion).await;

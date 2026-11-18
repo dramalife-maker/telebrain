@@ -356,6 +356,108 @@ pub async fn record_delivery_success(
     Ok(())
 }
 
+/// 同話題在 tick 前 24 小時內送出、尚未略過、尚未結束、且已有水位的最新 sent 建議。
+pub async fn find_merge_target(
+    pool: &SqlitePool,
+    chat_id: i64,
+    thread_key: &str,
+    now: DateTime<Utc>,
+) -> sqlx::Result<Option<AdviceBatchRecord>> {
+    let now_text = now.format("%Y-%m-%d %H:%M:%S").to_string();
+    let row = sqlx::query(
+        "SELECT * FROM inbox_advice_batches \
+         WHERE source_chat_id = ? AND source_thread_key = ? \
+           AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL \
+           AND reeval_watermark IS NOT NULL AND sent_at IS NOT NULL \
+           AND datetime(sent_at) >= datetime(?, '-24 hours') \
+           AND datetime(sent_at) <= datetime(?) \
+         ORDER BY datetime(sent_at) DESC, id DESC \
+         LIMIT 1",
+    )
+    .bind(chat_id)
+    .bind(thread_key)
+    .bind(&now_text)
+    .bind(&now_text)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.and_then(row_to_batch))
+}
+
+/// 初次分析可參考的未結案建議。summary 取自 `result_json`，尚未截斷。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OpenSuggestion {
+    pub id: i64,
+    pub source_chat_title: Option<String>,
+    pub source_thread_title: Option<String>,
+    pub summary: String,
+}
+
+/// 最多 10 則：`ready`，或 7 天內送出且未略過、未結束的 `sent`。依建立時間由新到舊。
+pub async fn list_open_suggestions(
+    pool: &SqlitePool,
+    now: DateTime<Utc>,
+) -> sqlx::Result<Vec<OpenSuggestion>> {
+    let now_text = now.format("%Y-%m-%d %H:%M:%S").to_string();
+    let rows = sqlx::query(
+        "SELECT id, source_chat_title, source_thread_title, result_json \
+         FROM inbox_advice_batches \
+         WHERE dismissed_at IS NULL AND resolved_at IS NULL \
+           AND (status = 'ready' \
+             OR (status = 'sent' AND sent_at IS NOT NULL \
+                 AND datetime(sent_at) >= datetime(?, '-7 days') \
+                 AND datetime(sent_at) <= datetime(?))) \
+         ORDER BY datetime(created_at) DESC, id DESC \
+         LIMIT 10",
+    )
+    .bind(&now_text)
+    .bind(&now_text)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|row| OpenSuggestion {
+            id: row.get("id"),
+            source_chat_title: row.get("source_chat_title"),
+            source_thread_title: row.get("source_thread_title"),
+            summary: summary_from_result(row.get("result_json")),
+        })
+        .collect())
+}
+
+fn summary_from_result(result_json: Option<String>) -> String {
+    let Some(json) = result_json else {
+        return String::new();
+    };
+    serde_json::from_str::<serde_json::Value>(&json)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("summary")
+                .and_then(|item| item.as_str())
+                .map(str::to_string)
+        })
+        .unwrap_or_default()
+}
+
+/// 同話題是否已有尚未送出的 `pending_analysis` 或 `ready` 批次。
+pub async fn topic_has_unsent_batch(
+    pool: &SqlitePool,
+    chat_id: i64,
+    thread_key: &str,
+) -> sqlx::Result<bool> {
+    let row: Option<(i64,)> = sqlx::query_as(
+        "SELECT 1 FROM inbox_advice_batches \
+         WHERE source_chat_id = ? AND source_thread_key = ? \
+           AND status IN ('pending_analysis', 'ready') \
+         LIMIT 1",
+    )
+    .bind(chat_id)
+    .bind(thread_key)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.is_some())
+}
+
 /// 尚未略過、尚未結束、且已有水位的 sent 建議，依 sent_at 由舊到新。
 pub async fn list_open_sent_advice(pool: &SqlitePool) -> sqlx::Result<Vec<AdviceBatchRecord>> {
     let rows = sqlx::query(
@@ -466,13 +568,15 @@ pub async fn record_reeval_failure(
     Ok(())
 }
 
-/// 寫入已結束。列已略過或已結束時不改內容，回 false。
+/// 寫入已結束，並在同一交易把觸發 inbound 歸給這則建議。列已略過或已結束時不改內容，回 false。
 pub async fn commit_reeval_resolved(
     pool: &SqlitePool,
     batch_id: i64,
     resolved_at: &str,
     watermark: i64,
+    inbound_refs: &[SourceRef],
 ) -> sqlx::Result<bool> {
+    let mut tx = pool.begin().await?;
     let result = sqlx::query(
         "UPDATE inbox_advice_batches \
          SET resolved_at = ?, reeval_watermark = ?, reeval_attempts = 0, \
@@ -482,18 +586,26 @@ pub async fn commit_reeval_resolved(
     .bind(resolved_at)
     .bind(watermark)
     .bind(batch_id)
-    .execute(pool)
+    .execute(&mut *tx)
     .await?;
-    Ok(result.rows_affected() == 1)
+    if result.rows_affected() != 1 {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    claim_triggering_inbounds(&mut tx, batch_id, inbound_refs).await?;
+    tx.commit().await?;
+    Ok(true)
 }
 
-/// 就地改寫結果。不改 sent_at、sent_message_id、status。列已略過或已結束時回 false。
+/// 就地改寫結果，並在同一交易把觸發 inbound 歸給這則建議。不改 sent_at、sent_message_id、status。列已略過或已結束時回 false。
 pub async fn commit_reeval_update(
     pool: &SqlitePool,
     batch_id: i64,
     result_json: &str,
     watermark: i64,
+    inbound_refs: &[SourceRef],
 ) -> sqlx::Result<bool> {
+    let mut tx = pool.begin().await?;
     let result = sqlx::query(
         "UPDATE inbox_advice_batches \
          SET result_json = ?, reeval_watermark = ?, reeval_attempts = 0, \
@@ -503,9 +615,55 @@ pub async fn commit_reeval_update(
     .bind(result_json)
     .bind(watermark)
     .bind(batch_id)
+    .execute(&mut *tx)
+    .await?;
+    if result.rows_affected() != 1 {
+        tx.rollback().await?;
+        return Ok(false);
+    }
+    claim_triggering_inbounds(&mut tx, batch_id, inbound_refs).await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// 判定為另一件事。只推進水位並重設嘗試次數，不改結果、不取得來源所有權。
+pub async fn commit_reeval_separate(
+    pool: &SqlitePool,
+    batch_id: i64,
+    watermark: i64,
+) -> sqlx::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, \
+             last_error = NULL, updated_at = datetime('now') \
+         WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL",
+    )
+    .bind(watermark)
+    .bind(batch_id)
     .execute(pool)
     .await?;
     Ok(result.rows_affected() == 1)
+}
+
+async fn claim_triggering_inbounds(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    batch_id: i64,
+    inbound_refs: &[SourceRef],
+) -> sqlx::Result<()> {
+    for src in inbound_refs {
+        sqlx::query(
+            "INSERT OR IGNORE INTO inbox_advice_inputs \
+             (batch_id, source_chat_id, source_thread_key, source_message_id, created_at) \
+             VALUES (?, ?, ?, ?, datetime('now'))",
+        )
+        .bind(batch_id)
+        .bind(src.chat_id)
+        .bind(&src.thread_key)
+        .bind(src.message_id)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
 }
 
 #[derive(Clone, Copy)]
@@ -1335,5 +1493,199 @@ pub mod tests {
             row.get::<Option<String>, _>("resolved_at"),
             Some("2026-11-16 12:00:00".to_string())
         );
+    }
+
+    async fn insert_sent_row(
+        pool: &SqlitePool,
+        id: i64,
+        thread_key: &str,
+        sent_at: &str,
+        watermark: Option<i64>,
+        dismissed_at: Option<&str>,
+        resolved_at: Option<&str>,
+    ) {
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches (
+                id, source_chat_id, source_thread_key, input_snapshot, result_json, status,
+                home_chat_id, sent_message_id, sent_at, dismissed_at, resolved_at,
+                reeval_watermark, created_at, updated_at
+            ) VALUES (?, -100, ?, 'snap', ?, 'sent', -10, 1, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(thread_key)
+        .bind(r#"{"decision":"suggest","summary":"s"}"#)
+        .bind(sent_at)
+        .bind(dismissed_at)
+        .bind(resolved_at)
+        .bind(watermark)
+        .bind(sent_at)
+        .bind(sent_at)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn merge_target_is_newest_sent_suggestion_within_24_hours() {
+        let store = temp_store().await;
+        let pool = store.pool();
+        let now = Utc::now();
+        let stamp = |hours: i64| {
+            (now - Duration::hours(hours))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        };
+        let stale = stamp(30);
+        let dismissed_sent = stamp(2);
+        let resolved_sent = stamp(3);
+        let older = stamp(5);
+        let newer = stamp(1);
+
+        insert_sent_row(pool, 10, "42", &stale, Some(100), None, None).await;
+        assert!(
+            find_merge_target(pool, -100, "42", now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        insert_sent_row(
+            pool,
+            11,
+            "42",
+            &dismissed_sent,
+            Some(200),
+            Some(&dismissed_sent),
+            None,
+        )
+        .await;
+        insert_sent_row(
+            pool,
+            12,
+            "42",
+            &resolved_sent,
+            Some(300),
+            None,
+            Some(&resolved_sent),
+        )
+        .await;
+        assert!(
+            find_merge_target(pool, -100, "42", now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        insert_sent_row(pool, 13, "42", &older, Some(400), None, None).await;
+        insert_sent_row(pool, 14, "42", &newer, Some(500), None, None).await;
+        let target = find_merge_target(pool, -100, "42", now)
+            .await
+            .unwrap()
+            .expect("newer qualifying suggestion");
+        assert_eq!(target.id, 14);
+
+        let source = SourceRef::new(-100, Some("held"), 1);
+        let held = create_batch(
+            pool,
+            -100,
+            "held",
+            "snap",
+            -10,
+            None,
+            std::slice::from_ref(&source),
+            1,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        record_analysis_success(pool, held, r#"{"decision":"suggest","summary":"hold"}"#)
+            .await
+            .unwrap();
+        assert!(topic_has_unsent_batch(pool, -100, "held").await.unwrap());
+        assert!(!topic_has_unsent_batch(pool, -100, "42").await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn open_suggestions_keep_ten_newest_ready_or_recent_sent() {
+        let store = temp_store().await;
+        let pool = store.pool();
+        let now = Utc::now();
+        let stamp = |mins: i64| {
+            (now - Duration::minutes(mins))
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        };
+        let recent = stamp(60);
+        let stale = (now - Duration::days(8))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches (
+                id, source_chat_id, source_thread_key, source_chat_title, source_thread_title,
+                input_snapshot, result_json, status, home_chat_id, sent_at, dismissed_at,
+                resolved_at, created_at, updated_at
+            ) VALUES (100, -100, '42', '舊群', '舊話題', 'snap', ?, 'sent', -10, ?, NULL, NULL, ?, ?)",
+        )
+        .bind(r#"{"summary":"八天前"}"#)
+        .bind(&stale)
+        .bind(&stale)
+        .bind(&stale)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches (
+                id, source_chat_id, source_thread_key, input_snapshot, result_json, status,
+                home_chat_id, sent_at, dismissed_at, created_at, updated_at
+            ) VALUES (101, -100, '', 'snap', ?, 'sent', -10, ?, ?, ?, ?)",
+        )
+        .bind(r#"{"summary":"已略過"}"#)
+        .bind(&recent)
+        .bind(&recent)
+        .bind(&recent)
+        .bind(&recent)
+        .execute(pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches (
+                id, source_chat_id, source_thread_key, input_snapshot, result_json, status,
+                home_chat_id, sent_at, resolved_at, created_at, updated_at
+            ) VALUES (102, -100, '', 'snap', ?, 'sent', -10, ?, ?, ?, ?)",
+        )
+        .bind(r#"{"summary":"已結束"}"#)
+        .bind(&recent)
+        .bind(&recent)
+        .bind(&recent)
+        .bind(&recent)
+        .execute(pool)
+        .await
+        .unwrap();
+        for id in 1..=11 {
+            let created = stamp(100 - i64::from(id));
+            sqlx::query(
+                "INSERT INTO inbox_advice_batches (
+                    id, source_chat_id, source_thread_key, source_chat_title, source_thread_title,
+                    input_snapshot, result_json, status, home_chat_id, created_at, updated_at
+                ) VALUES (?, -100, '42', '客戶群', '報價', 'snap', ?, 'ready', -10, ?, ?)",
+            )
+            .bind(id)
+            .bind(format!(r#"{{"summary":"摘要{id}"}}"#))
+            .bind(&created)
+            .bind(&created)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        let open = list_open_suggestions(pool, now).await.unwrap();
+        assert_eq!(open.len(), 10);
+        assert_eq!(
+            open.iter().map(|item| item.id).collect::<Vec<_>>(),
+            (2..=11).rev().collect::<Vec<_>>()
+        );
+        assert!(open.iter().all(|item| item.id < 100));
+        assert_eq!(open[0].summary, "摘要11");
+        assert_eq!(open[0].source_chat_title.as_deref(), Some("客戶群"));
+        assert_eq!(open[0].source_thread_title.as_deref(), Some("報價"));
     }
 }
