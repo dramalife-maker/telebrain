@@ -2980,7 +2980,7 @@
     .service-unreachable-banner { padding: 10px 20px; }
   }
 
-  .todo-type-list { display: flex; flex-direction: column; gap: 8px; margin: 0 0 20px; max-width: 640px; }
+  .todo-type-list { display: flex; flex-direction: column; gap: 8px; margin: 8px 0 0; max-width: 640px; }
   .todo-type-row {
     display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
     padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius-input); background: var(--surface);
@@ -3052,4 +3052,82 @@
   }
   .calendar-all-types-hidden[hidden] {
     display: none;
+  }
+  .todo-context-menu, .todo-context-submenu {
+    position: fixed;
+    z-index: 250;
+    min-width: 160px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-dialog);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.12);
+    padding: 6px 0;
+    display: flex;
+    flex-direction: column;
+    outline: none;
+    box-sizing: border-box;
+  }
+  .todo-context-menu[hidden], .todo-context-submenu[hidden] {
+    display: none;
+  }
+  .todo-context-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    padding: 8px 16px;
+    font-size: var(--font-secondary);
+    color: var(--text);
+    background: var(--surface);
+    border: none;
+    border-radius: 0;
+    text-align: left;
+    cursor: pointer;
+    outline: none;
+    box-sizing: border-box;
+  }
+  .todo-context-item:hover,
+  .todo-context-item:focus-visible,
+  .todo-context-item.focused {
+    background: var(--raised);
+    color: var(--text);
+  }
+  .todo-context-item.danger {
+    color: var(--danger);
+    background: var(--surface);
+  }
+  .todo-context-item.danger:hover,
+  .todo-context-item.danger:focus-visible,
+  .todo-context-item.danger.focused {
+    background: var(--danger-bg);
+    color: var(--danger);
+  }
+  .todo-context-item[role="menuitemradio"] {
+    padding-left: 12px;
+  }
+  .todo-context-item[role="menuitemradio"][aria-checked="true"]::before {
+    content: "✓ ";
+    font-weight: 600;
+    color: var(--accent);
+    margin-right: 4px;
+  }
+  .todo-context-item[role="menuitemradio"][aria-checked="false"]::before {
+    content: " ";
+    display: inline-block;
+    width: 12px;
+    margin-right: 4px;
+  }
+  .todo-context-divider {
+    height: 1px;
+    background: var(--border);
+    margin: 4px 0;
+  }
+  .todo-context-submenu-wrapper {
+    position: relative;
+    width: 100%;
+  }
+  .todo-context-arrow {
+    font-size: 10px;
+    color: var(--muted);
   }

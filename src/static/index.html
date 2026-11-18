@@ -586,13 +586,13 @@
         </section>
         <section data-section-panel="todo-types" data-advanced hidden>
           <p class="page-description">待辦可以歸到這裡的類型。新增、改名、調整順序與刪除都會立即生效，不需要儲存或套用。</p>
-          <div id="todo-types-list" class="todo-type-list"></div>
           <div class="row todo-type-add">
             <label for="todo-type-new">新增類型</label>
             <input id="todo-type-new" type="text" autocomplete="off">
             <button type="button" id="todo-type-add" class="secondary small">新增</button>
           </div>
           <p id="todo-type-error" class="field-error todo-type-error" role="alert" hidden></p>
+          <div id="todo-types-list" class="todo-type-list"></div>
         </section>
         <section data-section-panel="todo-sync" data-advanced hidden>
           <p class="page-description">描述如何用外部 MCP 工具建立與更新待辦。變更立即生效，不需要儲存或套用。</p>
@@ -795,6 +795,23 @@
   <div role="status" id="todo-toast" class="todo-toast" hidden>
     <span id="todo-toast-text"></span>
     <button type="button" id="todo-toast-undo" class="todo-toast-undo">復原</button>
+  </div>
+  <div id="todo-context-menu" role="menu" aria-label="待辦選單" class="todo-context-menu" tabindex="-1" hidden>
+    <button type="button" role="menuitem" class="todo-context-item" data-action="edit">編輯</button>
+    <div class="todo-context-divider" role="separator"></div>
+    <button type="button" role="menuitemradio" class="todo-context-item" data-action="status" data-status="open" aria-checked="false">未開始</button>
+    <button type="button" role="menuitemradio" class="todo-context-item" data-action="status" data-status="doing" aria-checked="false">進行中</button>
+    <button type="button" role="menuitemradio" class="todo-context-item" data-action="status" data-status="done" aria-checked="false">完成</button>
+    <div class="todo-context-divider" role="separator"></div>
+    <div class="todo-context-submenu-wrapper">
+      <button type="button" role="menuitem" class="todo-context-item todo-context-parent" data-action="type-menu" aria-haspopup="menu" aria-expanded="false">
+        <span class="todo-context-label">設定類型</span>
+        <span class="todo-context-arrow" aria-hidden="true">▶</span>
+      </button>
+      <div id="todo-context-type-submenu" role="menu" aria-label="設定類型" class="todo-context-submenu" tabindex="-1" hidden></div>
+    </div>
+    <div class="todo-context-divider" role="separator"></div>
+    <button type="button" role="menuitem" class="todo-context-item danger" data-action="cancel">取消待辦</button>
   </div>
   <div id="schedule-create-container" class="schedule-create-container" hidden>
     <section id="schedule-create-card" class="schedule-create-card" role="dialog" aria-labelledby="schedule-create-title" aria-modal="false" hidden></section>

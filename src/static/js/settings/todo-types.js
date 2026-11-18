@@ -59,7 +59,7 @@ function renderTodoTypes() {
   if (todoTypes !== null && types.length === 0) {
     const empty = document.createElement('p');
     empty.className = 'hint todo-type-empty';
-    empty.textContent = '還沒有類型，從下面新增第一個。';
+    empty.textContent = '還沒有類型，從上面新增第一個。';
     list.appendChild(empty);
   }
   let editingInput = null;

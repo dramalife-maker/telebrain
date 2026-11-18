@@ -177,8 +177,11 @@ function renderMonthCal(target, monthDate, selectedDate, onSelect) {
       if (item.kind === 'schedule') {
         bar.classList.add('schedule');
         bar.dataset.status = 'schedule';
+        bar.dataset.kind = 'schedule';
         bar.textContent = '◷ ' + (item.time ? item.time + ' ' : '') + (item.title || '');
       } else {
+        bar.dataset.kind = 'todo';
+        bar.dataset.id = String(item.id);
         const isOverdue = item.status !== 'done' && dateText < planningToday;
         if (isOverdue) {
           bar.classList.add('overdue');

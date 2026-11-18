@@ -732,6 +732,12 @@ async function check(name, body) {
       await xiaomeiRow.locator('.edit-done').click();
       assert.equal(await xiaomeiRow.locator('.whitelist-name').textContent(), '小美（同事）');
 
+      await page.locator('#add-dm-whitelist').click();
+      const dmRows = page.locator('#dm-whitelist-rows .item-row');
+      assert.equal(await dmRows.count(), 2);
+      assert.equal(await dmRows.first().locator('[data-f="chat-id"]').inputValue(), '', 'new DM row is first');
+      assert.equal(await dmRows.nth(1).locator('.whitelist-name').textContent(), '小美（同事）');
+
       // 3. Switch to group tab
       await grpTab.click();
       assert.equal(await grpTab.getAttribute('aria-selected'), 'true');
@@ -2479,6 +2485,117 @@ async function check(name, body) {
       const screenshot390 = path.join(output, 'todo-editor-390.png');
       await page.screenshot({ path: screenshot390 });
       console.log('SCREENSHOT_390:', screenshot390);
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('todo context menu covers status, types submenu, keyboard, cancel with undo, viewport positioning, and schedules exclusion', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      const patches = [];
+      let types = [{ id: 1, name: '工作' }, { id: 2, name: '生活' }];
+      await context.route('**/api/todo-types', route => route.fulfill({ json: { ok: true, types } }));
+      await context.route('**/api/calendar**', route => route.fulfill({
+        json: {
+          ok: true,
+          items: [{ kind: 'schedule', id: 10, date: '2026-11-06', title: '固定會議', time: '14:00' }],
+          skipped_schedules: 0
+        }
+      }));
+      await context.route('**/api/todos/*', async route => {
+        if (route.request().method() === 'PATCH') {
+          const body = route.request().postDataJSON();
+          const url = route.request().url();
+          patches.push({ url, body });
+          return route.fulfill({ json: { ok: true } });
+        }
+        return route.fallback();
+      });
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.locator('#calendar-grid button[aria-label="2026-11-06"]').click();
+
+      const todo7Row = page.locator('#calendar-day-detail .todo-row[data-id="7"]');
+      await todo7Row.waitFor();
+      const menu = page.locator('#todo-context-menu');
+
+      const scheduleRow = page.locator('#calendar-day-detail .schedule-row').first();
+      await scheduleRow.waitFor();
+      await scheduleRow.click({ button: 'right' });
+      assert.equal(await menu.isVisible(), false, 'schedule item does not open context menu');
+
+      await todo7Row.click({ button: 'right' });
+      await menu.waitFor({ state: 'visible', timeout: 5000 });
+      assert.equal(await menu.getAttribute('role'), 'menu');
+
+      const openRadio = menu.locator('[role="menuitemradio"][data-status="open"]');
+      assert.equal(await openRadio.getAttribute('aria-checked'), 'true');
+      const doingRadio = menu.locator('[role="menuitemradio"][data-status="doing"]');
+      assert.equal(await doingRadio.getAttribute('aria-checked'), 'false');
+
+      await doingRadio.click();
+      await menu.waitFor({ state: 'hidden' });
+      assert.equal(patches.length, 1);
+      assert.deepEqual(patches[0].body, { status: 'doing' });
+
+      await todo7Row.click({ button: 'right' });
+      await menu.waitFor({ state: 'visible' });
+      const typeMenuBtn = menu.locator('[data-action="type-menu"]');
+      await typeMenuBtn.click();
+      const submenu = page.locator('#todo-context-type-submenu');
+      await submenu.waitFor({ state: 'visible' });
+      assert.equal(await submenu.getAttribute('role'), 'menu');
+
+      const workTypeBtn = submenu.locator('[role="menuitemradio"]:has-text("工作")');
+      await workTypeBtn.click();
+      await menu.waitFor({ state: 'hidden' });
+      assert.equal(patches.length, 2);
+      assert.deepEqual(patches[1].body, { type_id: 1 });
+
+      const titleBtn = todo7Row.locator('.todo-content');
+      await titleBtn.focus();
+      await page.keyboard.press('Shift+F10');
+      await menu.waitFor({ state: 'visible' });
+      const firstItemFocused = await page.evaluate(() => {
+        const first = document.querySelector('#todo-context-menu [role^="menuitem"]');
+        return document.activeElement === first;
+      });
+      assert.ok(firstItemFocused, 'first menu item is focused on keyboard open');
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
+      const titleRefocused = await page.evaluate(() => {
+        const title = document.querySelector('#calendar-day-detail .todo-row[data-id="7"] .todo-content');
+        return document.activeElement === title;
+      });
+      assert.ok(titleRefocused, 'focus returns to todo title on Escape');
+
+      await todo7Row.click({ button: 'right' });
+      await menu.waitFor({ state: 'visible' });
+      const cancelItem = menu.locator('[data-action="cancel"]');
+      await cancelItem.click();
+      await menu.waitFor({ state: 'hidden' });
+      assert.equal(patches.length, 3);
+      assert.deepEqual(patches[2].body, { status: 'cancelled' });
+      const toast = page.locator('#todo-toast');
+      await toast.waitFor({ state: 'visible' });
+      assert.match(await toast.textContent(), /已取消/);
+
+      await page.evaluate(() => {
+        const row = document.querySelector('#calendar-day-detail .todo-row[data-id="8"]') || document.querySelector('.todo-row');
+        const ev = new MouseEvent('contextmenu', {
+          bubbles: true, cancelable: true, clientX: 1420, clientY: 880
+        });
+        row.dispatchEvent(ev);
+      });
+      await menu.waitFor({ state: 'visible' });
+      const menuBox = await menu.boundingBox();
+      assert.ok(menuBox.x + menuBox.width <= 1440, 'menu right edge is inside viewport');
+      assert.ok(menuBox.y + menuBox.height <= 900, 'menu bottom edge is inside viewport');
+      assert.ok(menuBox.x >= 0 && menuBox.y >= 0, 'menu top-left is inside viewport');
+
+      await page.keyboard.press('Escape');
+      await menu.waitFor({ state: 'hidden' });
 
       assert.deepEqual(errors, []);
       await context.close();
@@ -5312,6 +5429,13 @@ async function check(name, body) {
       await page.goto('http://telebrain.test/?view=settings&section=todo-types');
       await page.waitForSelector('.todo-type-row');
 
+      const addPrecedesList = await page.evaluate(() => {
+        const section = document.querySelector('[data-section-panel="todo-types"]');
+        const add = section.querySelector('.todo-type-add');
+        const list = section.querySelector('#todo-types-list');
+        return (add.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      });
+      assert.equal(addPrecedesList, true, 'add field is above the type list');
       assert.equal(await page.locator('#view-settings nav.side [data-section="todo-types"] .settings-group-label').innerText(), '待辦類型');
       assert.equal(await page.locator('#settings-summary-todo-types').innerText(), '2 個類型');
       assert.match(await page.locator('#settings-effect').innerText(), /立即生效/);
@@ -5335,6 +5459,7 @@ async function check(name, body) {
       await page.goto('http://telebrain.test/?view=settings&section=todo-types');
       await page.waitForFunction(() => document.getElementById('settings-summary-todo-types')?.textContent === '尚未建立類型');
       assert.equal(await page.locator('.todo-type-row').count(), 0);
+      assert.equal(await page.locator('.todo-type-empty').innerText(), '還沒有類型，從上面新增第一個。');
 
       await page.locator('#todo-type-new').fill('採購');
       await page.locator('#todo-type-add').click();

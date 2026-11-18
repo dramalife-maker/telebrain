@@ -646,5 +646,459 @@ if (el('todo-editor-overlay')) {
   });
 }
 
+// --- Todo Context Menu ---
+let currentContextTodo = null;
+let currentContextTrigger = null;
+
+function findPlanningTodo(id) {
+  const numId = Number(id);
+  let found = (typeof planningTodos !== 'undefined' && Array.isArray(planningTodos))
+    ? planningTodos.find(t => t.id === numId)
+    : null;
+  if (!found && typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
+    const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === numId);
+    if (cal) {
+      found = {
+        id: cal.id,
+        title: cal.title || '',
+        content: cal.content || '',
+        type: cal.type || null,
+        status: cal.status || 'open',
+        _localStatus: cal.status || 'open',
+        due_date: cal.date,
+        due_time: cal.time,
+      };
+    }
+  }
+  return found;
+}
+
+function getActivePlanningErrorNode() {
+  if (el('view-calendar') && !el('view-calendar').hidden) {
+    return el('calendar-error');
+  }
+  return el('overview-todos-error');
+}
+
+function refreshActivePlanningView() {
+  if (typeof renderOverviewTodos === 'function' && el('view-overview') && !el('view-overview').hidden) {
+    renderOverviewTodos();
+    if (typeof renderOverviewWeekStrip === 'function') renderOverviewWeekStrip();
+  }
+  if (typeof renderCalendarDetails === 'function' && el('view-calendar') && !el('view-calendar').hidden) {
+    if (typeof renderMonthCal === 'function' && el('calendar-grid')) {
+      renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
+    }
+    renderCalendarDetails();
+  }
+}
+
+function positionContextMenu(menu, x, y) {
+  menu.hidden = false;
+  menu.style.display = 'flex';
+  const rect = menu.getBoundingClientRect();
+  const pad = 8;
+  let left = x;
+  let top = y;
+  if (left + rect.width > window.innerWidth - pad) {
+    left = window.innerWidth - rect.width - pad;
+  }
+  if (top + rect.height > window.innerHeight - pad) {
+    top = window.innerHeight - rect.height - pad;
+  }
+  if (left < pad) left = pad;
+  if (top < pad) top = pad;
+  menu.style.left = left + 'px';
+  menu.style.top = top + 'px';
+}
+
+function positionSubmenu(submenu, parentBtn) {
+  submenu.hidden = false;
+  submenu.style.display = 'flex';
+  const parentRect = parentBtn.getBoundingClientRect();
+  const subRect = submenu.getBoundingClientRect();
+  const pad = 8;
+  let left = parentRect.right;
+  if (left + subRect.width > window.innerWidth - pad) {
+    left = parentRect.left - subRect.width;
+  }
+  if (left < pad) left = pad;
+  let top = parentRect.top;
+  if (top + subRect.height > window.innerHeight - pad) {
+    top = window.innerHeight - subRect.height - pad;
+  }
+  if (top < pad) top = pad;
+  submenu.style.left = left + 'px';
+  submenu.style.top = top + 'px';
+}
+
+function closeTodoContextMenu() {
+  const menu = el('todo-context-menu');
+  const submenu = el('todo-context-type-submenu');
+  if (submenu) {
+    submenu.hidden = true;
+    submenu.style.display = 'none';
+  }
+  const parentBtn = menu ? menu.querySelector('[data-action="type-menu"]') : null;
+  if (parentBtn) parentBtn.setAttribute('aria-expanded', 'false');
+  if (menu) {
+    menu.hidden = true;
+    menu.style.display = 'none';
+  }
+
+  const todoId = currentContextTodo ? currentContextTodo.id : null;
+  const trigger = (currentContextTrigger && currentContextTrigger.isConnected)
+    ? currentContextTrigger
+    : (todoId != null
+      ? (document.querySelector('.todo-row[data-id="' + todoId + '"] .todo-content')
+         || document.querySelector('.cal-bar[data-kind="todo"][data-id="' + todoId + '"]')
+         || document.querySelector('.todo-row[data-id="' + todoId + '"]'))
+      : null);
+
+  if (trigger && typeof trigger.focus === 'function') {
+    trigger.focus();
+  }
+  currentContextTodo = null;
+  currentContextTrigger = null;
+}
+
+function openTodoTypeSubmenu() {
+  const submenu = el('todo-context-type-submenu');
+  const parentBtn = el('todo-context-menu')?.querySelector('[data-action="type-menu"]');
+  if (!submenu || !parentBtn) return;
+  parentBtn.setAttribute('aria-expanded', 'true');
+  positionSubmenu(submenu, parentBtn);
+}
+
+function closeTodoTypeSubmenu(refocusParent = false) {
+  const submenu = el('todo-context-type-submenu');
+  const parentBtn = el('todo-context-menu')?.querySelector('[data-action="type-menu"]');
+  if (submenu) {
+    submenu.hidden = true;
+    submenu.style.display = 'none';
+  }
+  if (parentBtn) {
+    parentBtn.setAttribute('aria-expanded', 'false');
+    if (refocusParent) parentBtn.focus();
+  }
+}
+
+async function populateTodoTypeSubmenu(todo) {
+  const submenu = el('todo-context-type-submenu');
+  if (!submenu) return;
+  submenu.replaceChildren();
+
+  const noTypeBtn = document.createElement('button');
+  noTypeBtn.type = 'button';
+  noTypeBtn.setAttribute('role', 'menuitemradio');
+  noTypeBtn.className = 'todo-context-item';
+  noTypeBtn.dataset.action = 'set-type';
+  noTypeBtn.textContent = '無類型';
+  const hasNoType = !todo.type && !todo.type_id;
+  noTypeBtn.setAttribute('aria-checked', hasNoType ? 'true' : 'false');
+  noTypeBtn.addEventListener('click', () => applyTodoType(todo, null));
+  submenu.appendChild(noTypeBtn);
+
+  let types = [];
+  try {
+    const res = await fetch('/api/todo-types');
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.types)) types = data.types;
+    }
+  } catch (_) {}
+
+  for (const t of types) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.setAttribute('role', 'menuitemradio');
+    btn.className = 'todo-context-item';
+    btn.dataset.action = 'set-type';
+    btn.dataset.typeId = String(t.id);
+    btn.textContent = t.name;
+    const isChecked = todo.type && (todo.type.id === t.id || todo.type.name === t.name);
+    btn.setAttribute('aria-checked', isChecked ? 'true' : 'false');
+    btn.addEventListener('click', () => applyTodoType(todo, t.id));
+    submenu.appendChild(btn);
+  }
+}
+
+async function applyTodoStatus(todo, nextStatus) {
+  closeTodoContextMenu();
+  const prevStatus = todo._localStatus || todo.status || 'open';
+  if (nextStatus === prevStatus) return;
+  try {
+    await patchTodoStatus(todo.id, nextStatus);
+    todo._localStatus = nextStatus;
+    todo.status = nextStatus;
+    if (typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
+      const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
+      if (cal) cal.status = nextStatus;
+    }
+    refreshActivePlanningView();
+    if (nextStatus === 'done') {
+      showTodoToast(`已完成「${todoDisplayTitle(todo)}」`, async () => {
+        await patchTodoStatus(todo.id, prevStatus);
+        todo._localStatus = prevStatus;
+        todo.status = prevStatus;
+        if (typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
+          const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
+          if (cal) cal.status = prevStatus;
+        }
+        refreshActivePlanningView();
+      });
+    }
+  } catch (err) {
+    showPlanningError(getActivePlanningErrorNode(), err.message || '更新狀態失敗');
+  }
+}
+
+async function applyTodoType(todo, typeId) {
+  closeTodoContextMenu();
+  try {
+    const res = await fetch('/api/todos/' + encodeURIComponent(todo.id), {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type_id: typeId }),
+    });
+    let body = {};
+    try { body = await res.json(); } catch (_) {}
+    if (!res.ok || !body.ok) throw new Error(body.error || '更新類型失敗');
+
+    const typeObj = typeId ? { id: typeId } : null;
+    todo.type = typeObj;
+    todo.type_id = typeId;
+    if (typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
+      const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
+      if (cal) cal.type = typeObj;
+    }
+    refreshActivePlanningView();
+  } catch (err) {
+    showPlanningError(getActivePlanningErrorNode(), err.message || '更新類型失敗');
+  }
+}
+
+async function applyTodoCancel(todo) {
+  closeTodoContextMenu();
+  const prevStatus = todo._localStatus || todo.status || 'open';
+  try {
+    await patchTodoStatus(todo.id, 'cancelled');
+    todo._localStatus = 'cancelled';
+    todo.status = 'cancelled';
+    if (typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
+      const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
+      if (cal) cal.status = 'cancelled';
+    }
+    refreshActivePlanningView();
+    showTodoToast(`已取消「${todoDisplayTitle(todo)}」`, async () => {
+      await patchTodoStatus(todo.id, prevStatus);
+      todo._localStatus = prevStatus;
+      todo.status = prevStatus;
+      if (typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
+        const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
+        if (cal) cal.status = prevStatus;
+      }
+      refreshActivePlanningView();
+    });
+  } catch (err) {
+    showPlanningError(getActivePlanningErrorNode(), err.message || '取消待辦失敗');
+  }
+}
+
+async function openTodoContextMenu(row, clientX, clientY) {
+  const todoId = row.dataset.id;
+  if (!todoId) return;
+  const todo = findPlanningTodo(todoId);
+  if (!todo) return;
+
+  currentContextTodo = todo;
+  currentContextTrigger = row.querySelector('.todo-content') || row;
+
+  const menu = el('todo-context-menu');
+  if (!menu) return;
+
+  const curStatus = todo._localStatus || todo.status || 'open';
+  for (const item of menu.querySelectorAll('[data-action="status"]')) {
+    item.setAttribute('aria-checked', item.dataset.status === curStatus ? 'true' : 'false');
+  }
+
+  const submenu = el('todo-context-type-submenu');
+  if (submenu) {
+    submenu.hidden = true;
+    submenu.style.display = 'none';
+  }
+  const parentBtn = menu.querySelector('[data-action="type-menu"]');
+  if (parentBtn) parentBtn.setAttribute('aria-expanded', 'false');
+
+  await populateTodoTypeSubmenu(todo);
+  positionContextMenu(menu, clientX, clientY);
+
+  const firstItem = menu.querySelector('[role^="menuitem"]');
+  if (firstItem) firstItem.focus();
+}
+
+function initTodoContextMenu() {
+  const menu = el('todo-context-menu');
+  if (!menu) return;
+
+  for (const btn of menu.querySelectorAll('.todo-context-item')) {
+    const action = btn.dataset.action;
+    if (action === 'edit') {
+      btn.addEventListener('click', () => {
+        const todo = currentContextTodo;
+        const trigger = currentContextTrigger;
+        closeTodoContextMenu();
+        if (todo && typeof openTodoEditor === 'function') {
+          openTodoEditor(todo, trigger);
+        }
+      });
+    } else if (action === 'status') {
+      btn.addEventListener('click', () => {
+        if (currentContextTodo) applyTodoStatus(currentContextTodo, btn.dataset.status);
+      });
+    } else if (action === 'type-menu') {
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        openTodoTypeSubmenu();
+      });
+      btn.addEventListener('mouseenter', () => openTodoTypeSubmenu());
+    } else if (action === 'cancel') {
+      btn.addEventListener('click', () => {
+        if (currentContextTodo) applyTodoCancel(currentContextTodo);
+      });
+    }
+  }
+
+  for (const btn of menu.querySelectorAll('.todo-context-item:not([data-action="type-menu"])')) {
+    btn.addEventListener('mouseenter', () => closeTodoTypeSubmenu(false));
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (menu.hidden) {
+      const isContextKey = e.key === 'ContextMenu' || (e.shiftKey && (e.key === 'F10' || e.keyCode === 121));
+      if (isContextKey) {
+        const active = document.activeElement;
+        const row = active && active.closest('.todo-row, .cal-bar');
+        if (row && !row.closest('.schedule-row') && !row.classList.contains('schedule') && row.dataset.kind !== 'schedule') {
+          e.preventDefault();
+          const target = active.closest('.todo-content') || active;
+          const rect = target.getBoundingClientRect();
+          openTodoContextMenu(row, rect.left + rect.width / 2, rect.bottom);
+        }
+      }
+      return;
+    }
+
+    const submenu = el('todo-context-type-submenu');
+    const submenuOpen = submenu && !submenu.hidden;
+    const inSubmenu = submenuOpen && submenu.contains(document.activeElement);
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      const items = inSubmenu
+        ? [...submenu.querySelectorAll('[role^="menuitem"]')]
+        : [...menu.querySelectorAll(':scope > [role^="menuitem"], :scope > .todo-context-submenu-wrapper > [role^="menuitem"]')];
+      const idx = items.indexOf(document.activeElement);
+      const next = items[(idx + 1) % items.length];
+      if (next) next.focus();
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      const items = inSubmenu
+        ? [...submenu.querySelectorAll('[role^="menuitem"]')]
+        : [...menu.querySelectorAll(':scope > [role^="menuitem"], :scope > .todo-context-submenu-wrapper > [role^="menuitem"]')];
+      const idx = items.indexOf(document.activeElement);
+      const prev = items[(idx - 1 + items.length) % items.length];
+      if (prev) prev.focus();
+    } else if (e.key === 'ArrowRight') {
+      if (!inSubmenu && document.activeElement && document.activeElement.getAttribute('data-action') === 'type-menu') {
+        e.preventDefault();
+        openTodoTypeSubmenu();
+        const first = submenu ? submenu.querySelector('[role^="menuitem"]') : null;
+        if (first) first.focus();
+      }
+    } else if (e.key === 'ArrowLeft') {
+      if (inSubmenu) {
+        e.preventDefault();
+        closeTodoTypeSubmenu(true);
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      if (inSubmenu) {
+        closeTodoTypeSubmenu(true);
+      } else {
+        closeTodoContextMenu();
+      }
+    } else if (e.key === 'Enter' || e.key === ' ') {
+      if (!inSubmenu && document.activeElement && document.activeElement.getAttribute('data-action') === 'type-menu') {
+        e.preventDefault();
+        if (submenuOpen) {
+          closeTodoTypeSubmenu(true);
+        } else {
+          openTodoTypeSubmenu();
+          const first = submenu ? submenu.querySelector('[role^="menuitem"]') : null;
+          if (first) first.focus();
+        }
+      }
+    }
+  });
+
+  document.addEventListener('contextmenu', (e) => {
+    const row = e.target.closest('.todo-row, .cal-bar');
+    if (!row) {
+      if (!menu.hidden && !menu.contains(e.target)) closeTodoContextMenu();
+      return;
+    }
+    if (row.closest('.schedule-row') || row.classList.contains('schedule') || row.dataset.kind === 'schedule') {
+      return;
+    }
+    e.preventDefault();
+    openTodoContextMenu(row, e.clientX, e.clientY);
+  });
+
+  document.addEventListener('pointerdown', (e) => {
+    if (!menu.hidden) {
+      const submenu = el('todo-context-type-submenu');
+      if (!menu.contains(e.target) && (!submenu || !submenu.contains(e.target))) {
+        closeTodoContextMenu();
+      }
+    }
+  });
+
+  let touchTimer = null;
+  let touchStartPos = null;
+  document.addEventListener('touchstart', (e) => {
+    const row = e.target.closest('.todo-row, .cal-bar');
+    if (!row || row.closest('.schedule-row') || row.classList.contains('schedule') || row.dataset.kind === 'schedule') {
+      return;
+    }
+    const touch = e.touches[0];
+    touchStartPos = { x: touch.clientX, y: touch.clientY };
+    if (touchTimer) clearTimeout(touchTimer);
+    touchTimer = setTimeout(() => {
+      touchTimer = null;
+      openTodoContextMenu(row, touchStartPos.x, touchStartPos.y);
+    }, 500);
+  }, { passive: true });
+
+  document.addEventListener('touchmove', (e) => {
+    if (!touchTimer || !touchStartPos || !e.touches[0]) return;
+    const dx = Math.abs(e.touches[0].clientX - touchStartPos.x);
+    const dy = Math.abs(e.touches[0].clientY - touchStartPos.y);
+    if (dx > 10 || dy > 10) {
+      clearTimeout(touchTimer);
+      touchTimer = null;
+    }
+  }, { passive: true });
+
+  document.addEventListener('touchend', () => {
+    if (touchTimer) {
+      clearTimeout(touchTimer);
+      touchTimer = null;
+    }
+  }, { passive: true });
+}
+
+initTodoContextMenu();
+
 
 

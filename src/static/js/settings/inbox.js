@@ -97,7 +97,7 @@ function whitelistRowsEl(kind) {
   return el(kind === 'group' ? 'group-whitelist-rows' : 'dm-whitelist-rows');
 }
 
-function addWhitelistRow(kind, chatId, label, isNew, expanded) {
+function addWhitelistRow(kind, chatId, label, isNew, expanded, atStart) {
   const row = document.createElement('div');
   row.className = 'item-row whitelist-item';
   const hasId = chatId != null && chatId !== '';
@@ -184,8 +184,11 @@ function addWhitelistRow(kind, chatId, label, isNew, expanded) {
     btn.onclick = handleRemove;
   }
 
-  whitelistRowsEl(kind).appendChild(row);
+  const box = whitelistRowsEl(kind);
+  if (atStart) box.prepend(row);
+  else box.appendChild(row);
   updateWhitelistCounts();
+  if (atStart && expanded) chatInput.focus();
 }
 
 function collectWhitelist(kind) {
@@ -313,8 +316,8 @@ function addWhitelistId(kind, chatId, title) {
   if (typeof updateSettingsState === 'function') updateSettingsState();
 }
 
-el('add-dm-whitelist') && (el('add-dm-whitelist').onclick = () => addWhitelistRow('dm', '', ''));
-el('add-group-whitelist') && (el('add-group-whitelist').onclick = () => addWhitelistRow('group', '', ''));
+el('add-dm-whitelist') && (el('add-dm-whitelist').onclick = () => addWhitelistRow('dm', '', '', false, true, true));
+el('add-group-whitelist') && (el('add-group-whitelist').onclick = () => addWhitelistRow('group', '', '', false, true, true));
 el('go-whitelist') && (el('go-whitelist').onclick = () => showSection('whitelist'));
 initWhitelistTabs();
 
