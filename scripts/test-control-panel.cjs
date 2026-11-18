@@ -2002,6 +2002,121 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('general todo rows on overview and calendar align control with first line of title', async () => {
+      const longTitle = '這是一個非常非常非常非常非常非常非常非常非常長而且必定會在欄位寬度內自動換行的待辦事項標題測試文字，用來驗證多行標題時勾選框是否對齊第一行';
+      const openTodos = [
+        { id: 1, title: '買牛奶', content: '', status: 'open', due_at: '2026-11-06', due_date: '2026-11-06' },
+        { id: 2, title: longTitle, content: '', status: 'open', due_at: '2026-11-06', due_date: '2026-11-06' },
+      ];
+      const calItems = [
+        { kind: 'todo', id: 1, title: '買牛奶', status: 'open', date: '2026-11-06' },
+        { kind: 'todo', id: 2, title: longTitle, status: 'open', date: '2026-11-06' },
+      ];
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos**', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: openTodos } });
+      });
+      await context.route('**/api/calendar**', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, items: calItems, skipped_schedules: 0 } });
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+
+      // 1. Overview
+      await page.goto('http://telebrain.test/?view=overview');
+      const overviewRow1 = page.locator('#overview-day-list .todo-row[data-id="1"]');
+      await overviewRow1.waitFor({ state: 'visible' });
+      const overviewRow2 = page.locator('#overview-day-list .todo-row[data-id="2"]');
+      await overviewRow2.waitFor({ state: 'visible' });
+
+      const overviewShot = path.join(output, 'todo-row-align-overview-1440.png');
+      await page.screenshot({ path: overviewShot, fullPage: true });
+      console.log('SCREENSHOT_OVERVIEW_1440:', overviewShot);
+
+      const ovAlign1 = await overviewRow1.evaluate(row => {
+        const cb = row.querySelector('.todo-checkbox');
+        const titleBtn = row.querySelector('.todo-content');
+        const cbBox = cb.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(titleBtn.firstChild);
+        const firstLine = range.getClientRects()[0];
+        const cbCenterY = cbBox.y + cbBox.height / 2;
+        const lineCenterY = firstLine.y + firstLine.height / 2;
+        return { diff: Math.abs(cbCenterY - lineCenterY), cbCenterY, lineCenterY };
+      });
+      assert.ok(ovAlign1.diff <= 2, `overview single-line todo checkbox and first line align within 2px (diff: ${ovAlign1.diff})`);
+
+      const ovAlign2 = await overviewRow2.evaluate(row => {
+        const cb = row.querySelector('.todo-checkbox');
+        const titleBtn = row.querySelector('.todo-content');
+        const cbBox = cb.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(titleBtn.firstChild);
+        const rects = range.getClientRects();
+        const firstLine = rects[0];
+        const lastLine = rects[rects.length - 1];
+        const cbCenterY = cbBox.y + cbBox.height / 2;
+        const lineCenterY = firstLine.y + firstLine.height / 2;
+        return {
+          lines: rects.length,
+          diff: Math.abs(cbCenterY - lineCenterY),
+          cbCenterY,
+          firstLineCenterY: lineCenterY,
+          lastLineCenterY: lastLine.y + lastLine.height / 2,
+        };
+      });
+      assert.ok(ovAlign2.lines > 1, 'overview long todo wraps to multiple lines');
+      assert.ok(ovAlign2.diff <= 2, `overview multi-line todo checkbox aligns with first line within 2px (diff: ${ovAlign2.diff})`);
+
+      // 2. Calendar
+      await page.goto('http://telebrain.test/?view=calendar');
+      const calRow1 = page.locator('#calendar-day-detail .todo-row[data-id="1"]');
+      await calRow1.waitFor({ state: 'visible' });
+      const calRow2 = page.locator('#calendar-day-detail .todo-row[data-id="2"]');
+      await calRow2.waitFor({ state: 'visible' });
+
+      const calShot = path.join(output, 'todo-row-align-calendar-1440.png');
+      await page.screenshot({ path: calShot, fullPage: true });
+      console.log('SCREENSHOT_CALENDAR_1440:', calShot);
+
+      const calAlign1 = await calRow1.evaluate(row => {
+        const btn = row.querySelector('.status-cycle-btn');
+        const titleBtn = row.querySelector('.todo-content');
+        const btnBox = btn.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(titleBtn.firstChild);
+        const firstLine = range.getClientRects()[0];
+        const btnCenterY = btnBox.y + btnBox.height / 2;
+        const lineCenterY = firstLine.y + firstLine.height / 2;
+        return { diff: Math.abs(btnCenterY - lineCenterY), btnCenterY, lineCenterY };
+      });
+      assert.ok(calAlign1.diff <= 2, `calendar single-line todo status button and first line align within 2px (diff: ${calAlign1.diff})`);
+
+      const calAlign2 = await calRow2.evaluate(row => {
+        const btn = row.querySelector('.status-cycle-btn');
+        const titleBtn = row.querySelector('.todo-content');
+        const btnBox = btn.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(titleBtn.firstChild);
+        const rects = range.getClientRects();
+        const firstLine = rects[0];
+        const btnCenterY = btnBox.y + btnBox.height / 2;
+        const lineCenterY = firstLine.y + firstLine.height / 2;
+        return {
+          lines: rects.length,
+          diff: Math.abs(btnCenterY - lineCenterY),
+          btnCenterY,
+          firstLineCenterY: lineCenterY,
+        };
+      });
+      assert.ok(calAlign2.lines > 1, 'calendar long todo wraps to multiple lines');
+      assert.ok(calAlign2.diff <= 2, `calendar multi-line todo status button aligns with first line within 2px (diff: ${calAlign2.diff})`);
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('overview back-to-today keeps its space so the calendar link does not shift', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       await page.setViewportSize({ width: 1440, height: 900 });

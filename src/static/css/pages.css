@@ -15,6 +15,8 @@
   button.todo-content {
     appearance: none; background: transparent; border: 0; padding: 0;
     font: inherit; color: inherit; text-align: inherit; cursor: pointer;
+    min-height: auto;
+    line-height: 1.4;
   }
   button.todo-content:hover, button.todo-content:focus { background: transparent; color: inherit; }
   .todo-id-label, .todo-type-label, .todo-start-label, .todo-body-indicator {
@@ -1450,7 +1452,7 @@
   .planning-agenda > .section-head:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
   .planning-agenda h2 { font-size: var(--font-column); }
   .planning-agenda .todo-row, .planning-agenda .followup-row { background: transparent; padding: 10px 0; margin: 0; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; }
-  .planning-agenda .todo-row { display: flex; flex-direction: row; align-items: center; gap: 10px; }
+  .planning-agenda .todo-row { display: flex; flex-direction: row; align-items: flex-start; gap: 10px; }
   .planning-agenda .todo-row.schedule-row { cursor: pointer; }
   .planning-agenda .todo-content { font-size: var(--font-body); line-height: 1.65; margin: 0; }
   .status-cycle-btn {
@@ -1465,6 +1467,7 @@
     color: var(--todo-open-fg);
     cursor: pointer;
     min-width: 76px;
+    min-height: auto;
     text-align: left;
   }
   .status-cycle-btn.doing {
@@ -1796,6 +1799,10 @@
   .overview-completed-row {
     align-items: center;
   }
+  #overview-completed-list .todo-checkbox,
+  .overview-completed-row .todo-checkbox {
+    margin: 0;
+  }
   #overview-completed-list .todo-main,
   .overview-completed-row .todo-main {
     align-items: center;
@@ -1899,7 +1906,7 @@
   .overview-col .todo-checkbox {
     width: 16px;
     height: 16px;
-    margin: 0;
+    margin: 2px 0 0;
     flex-shrink: 0;
     cursor: pointer;
   }
