@@ -177,8 +177,12 @@ impl AdviceAnalyzer for AcpAdviceAnalyzer {
             .await
     }
 
-    async fn reevaluate(&self, input_snapshot: &str) -> Result<String, String> {
-        self.run_isolated_prompt(&build_reeval_prompt(input_snapshot))
+    async fn reevaluate(
+        &self,
+        input_snapshot: &str,
+        allow_resolved: bool,
+    ) -> Result<String, String> {
+        self.run_isolated_prompt(&build_reeval_prompt(input_snapshot, allow_resolved))
             .await
     }
 }
