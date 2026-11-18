@@ -2418,6 +2418,72 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('todo editor dialog style matches settings row inputs, date time row wraps on 390px without overflow', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('http://telebrain.test/?view=overview');
+      const item = page.locator('#overview-day-list .todo-row[data-id="8"] .todo-content');
+      await item.waitFor();
+      await item.click();
+      const dialog = page.locator('#todo-editor-dialog');
+      await dialog.waitFor({ state: 'visible' });
+
+      const styleComparison = await page.evaluate(() => {
+        const rowInput = document.querySelector('.row input:not([type=checkbox])');
+        const expected = window.getComputedStyle(rowInput);
+        const contentInput = document.querySelector('#todo-editor-content');
+        const actual = window.getComputedStyle(contentInput);
+        const titleInput = document.querySelector('#todo-editor-title-input');
+        const focusedActual = window.getComputedStyle(titleInput);
+        return {
+          expectedBorderColor: expected.borderTopColor,
+          actualBorderColor: actual.borderTopColor,
+          focusedBorderColor: focusedActual.borderTopColor,
+          expectedBg: expected.backgroundColor,
+          actualBg: actual.backgroundColor,
+          expectedRadius: expected.borderRadius,
+          actualRadius: actual.borderRadius,
+        };
+      });
+
+      assert.equal(styleComparison.actualBorderColor, styleComparison.expectedBorderColor, 'border-color matches settings row input');
+      assert.equal(styleComparison.actualBg, styleComparison.expectedBg, 'background matches settings row input');
+      assert.equal(styleComparison.actualRadius, styleComparison.expectedRadius, 'border-radius matches settings row input');
+
+      const startDateBox = await page.locator('#todo-editor-start-date').boundingBox();
+      const startTimeBox = await page.locator('#todo-editor-start-time').boundingBox();
+      assert.ok(startDateBox && startTimeBox, 'start date and time exist');
+      assert.equal(Math.round(startDateBox.y), Math.round(startTimeBox.y), 'start date and time are on the same row at 1440px');
+
+      const dueDateBox = await page.locator('#todo-editor-due-date').boundingBox();
+      const dueTimeBox = await page.locator('#todo-editor-due-time').boundingBox();
+      assert.ok(dueDateBox && dueTimeBox, 'due date and time exist');
+      assert.equal(Math.round(dueDateBox.y), Math.round(dueTimeBox.y), 'due date and time are on the same row at 1440px');
+
+      const screenshot1440 = path.join(output, 'todo-editor-1440.png');
+      await page.screenshot({ path: screenshot1440 });
+      console.log('SCREENSHOT_1440:', screenshot1440);
+
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.waitForTimeout(100);
+
+      const startDateBoxMobile = await page.locator('#todo-editor-start-date').boundingBox();
+      const startTimeBoxMobile = await page.locator('#todo-editor-start-time').boundingBox();
+      assert.ok(startTimeBoxMobile.y > startDateBoxMobile.y, 'start date and time stack vertically at 390px');
+
+      const dialogBoxMobile = await dialog.boundingBox();
+      assert.ok(dialogBoxMobile.width <= 390, 'dialog does not exceed viewport width at 390px');
+      const dialogScrollWidth = await dialog.evaluate(el => el.scrollWidth <= el.clientWidth + 1);
+      assert.ok(dialogScrollWidth, 'dialog does not horizontally overflow at 390px');
+
+      const screenshot390 = path.join(output, 'todo-editor-390.png');
+      await page.screenshot({ path: screenshot390 });
+      console.log('SCREENSHOT_390:', screenshot390);
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('page actions do not show add todo control and quick add defaults to selected date', async () => {
       const { context, page, calls } = await fixture(browser, { planning: true });
       for (const tool of ['overview', 'calendar']) {

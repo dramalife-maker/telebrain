@@ -723,26 +723,50 @@
   <div id="todo-editor-overlay" hidden>
     <div id="todo-editor-dialog" role="dialog" aria-modal="true" aria-labelledby="todo-editor-heading" tabindex="-1">
       <h2 id="todo-editor-heading">編輯待辦</h2>
-      <label for="todo-editor-title-input">標題</label>
-      <input id="todo-editor-title-input" type="text" autocomplete="off">
-      <p id="todo-editor-title-error" class="field-error" role="alert" hidden></p>
-      <label for="todo-editor-content">內文</label>
-      <textarea id="todo-editor-content" rows="4"></textarea>
-      <label for="todo-editor-type">類型</label>
-      <select id="todo-editor-type"></select>
-      <a id="todo-editor-type-link" href="/?view=settings&amp;section=todo-types" hidden>設定待辦類型</a>
-      <label for="todo-editor-start-date">開始日期</label>
-      <input id="todo-editor-start-date" type="date">
-      <label for="todo-editor-start-time">開始時間</label>
-      <input id="todo-editor-start-time" type="time">
-      <p id="todo-editor-start-error" class="field-error" role="alert" hidden></p>
-      <label for="todo-editor-due-date">期限日期</label>
-      <input id="todo-editor-due-date" type="date">
-      <label for="todo-editor-due-time">期限時間</label>
-      <input id="todo-editor-due-time" type="time">
-      <p id="todo-editor-due-error" class="field-error" role="alert" hidden></p>
-      <p id="todo-editor-source" hidden></p>
-      <p id="todo-editor-completed" hidden></p>
+      <div class="todo-editor-field">
+        <label for="todo-editor-title-input">標題</label>
+        <input id="todo-editor-title-input" type="text" autocomplete="off">
+        <p id="todo-editor-title-error" class="field-error" role="alert" hidden></p>
+      </div>
+      <div class="todo-editor-field">
+        <label for="todo-editor-content">內文</label>
+        <textarea id="todo-editor-content" rows="4"></textarea>
+      </div>
+      <div class="todo-editor-field">
+        <label for="todo-editor-type">類型</label>
+        <select id="todo-editor-type"></select>
+        <a id="todo-editor-type-link" href="/?view=settings&amp;section=todo-types" hidden>設定待辦類型</a>
+      </div>
+      <div class="todo-editor-datetime-group">
+        <div class="todo-editor-datetime-row">
+          <div class="todo-editor-field">
+            <label for="todo-editor-start-date">開始日期</label>
+            <input id="todo-editor-start-date" type="date">
+          </div>
+          <div class="todo-editor-field">
+            <label for="todo-editor-start-time">開始時間</label>
+            <input id="todo-editor-start-time" type="time">
+          </div>
+        </div>
+        <p id="todo-editor-start-error" class="field-error" role="alert" hidden></p>
+      </div>
+      <div class="todo-editor-datetime-group">
+        <div class="todo-editor-datetime-row">
+          <div class="todo-editor-field">
+            <label for="todo-editor-due-date">期限日期</label>
+            <input id="todo-editor-due-date" type="date">
+          </div>
+          <div class="todo-editor-field">
+            <label for="todo-editor-due-time">期限時間</label>
+            <input id="todo-editor-due-time" type="time">
+          </div>
+        </div>
+        <p id="todo-editor-due-error" class="field-error" role="alert" hidden></p>
+      </div>
+      <div class="todo-editor-meta">
+        <p id="todo-editor-source" hidden></p>
+        <p id="todo-editor-completed" hidden></p>
+      </div>
       <p id="todo-editor-error" class="planning-error" role="alert" hidden></p>
       <div class="actions">
         <button type="button" id="todo-editor-cancel" class="secondary">取消</button>

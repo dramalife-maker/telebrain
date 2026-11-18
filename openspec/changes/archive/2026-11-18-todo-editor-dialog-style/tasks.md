@@ -1,0 +1,3 @@
+## 1. 對話框樣式
+
+- [x] 1.1 依 proposal 調整 `#todo-editor-dialog` 的輸入框外觀、欄位分組、日期與時間並排（390px 改上下排）、標籤與次要文字樣式，沿用既有設定頁輸入框與 `#settings-apply-dialog` 的變數與規則；不改 id、文字、行為。驗證：scripts/test-control-panel.cjs 新增一條樣式測試（開啟編輯對話框後，斷言輸入框的 border-color、background、border-radius 等於設定頁 `.row` 輸入框的計算值；1440px 時開始日期與開始時間同一列、390px 時不水平溢出），修改前應失敗；既有測試與 hover 對比測試全過；`node scripts/test-control-panel.cjs` 連跑兩次 exit 0；回報 1440px 與 390px 截圖路徑（放 repo 外）。
