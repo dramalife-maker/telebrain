@@ -55,6 +55,12 @@ function appendTodoRowDetails(main, todo) {
     if (typeof openTodoEditor === 'function') openTodoEditor(todo, title);
   });
   main.appendChild(title);
+  if (todo.id != null) {
+    const idLabel = document.createElement('span');
+    idLabel.className = 'todo-id-label';
+    idLabel.textContent = '#' + todo.id;
+    main.appendChild(idLabel);
+  }
   const typeName = todo.type && String(todo.type.name || '').trim();
   if (typeName) {
     const label = document.createElement('span');

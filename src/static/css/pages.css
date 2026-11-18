@@ -17,9 +17,10 @@
     font: inherit; color: inherit; text-align: inherit; cursor: pointer;
   }
   button.todo-content:hover, button.todo-content:focus { background: transparent; color: inherit; }
-  .todo-type-label, .todo-start-label, .todo-body-indicator {
+  .todo-id-label, .todo-type-label, .todo-start-label, .todo-body-indicator {
     font-size: var(--font-small); line-height: 1.4; color: var(--subtle); flex: 0 0 auto;
   }
+  #calendar-day-detail .todo-main > span { margin-right: 6px; }
   .todo-row .todo-meta { margin: 4px 0 0; font-size: var(--font-small); color: var(--subtle); }
   .todo-row .item-actions { flex: 0 0 auto; display: flex; gap: 8px; flex-wrap: wrap; }
   .todo-row.is-done .todo-content, .todo-row.is-cancelled .todo-content { text-decoration: line-through; color: var(--muted); }
