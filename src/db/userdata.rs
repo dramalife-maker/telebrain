@@ -107,6 +107,23 @@ fn is_todo_status(status: &str) -> bool {
     matches!(status, "open" | "doing" | "done" | "cancelled")
 }
 
+/// 從其他狀態變成 `doing` 且開始時間為空時，填入 `clock` 的本地分鐘。
+/// 已有開始時間不變；離開 `doing` 不清除。自動填入的值不經開始與期限的先後檢查。
+fn start_when_becoming_doing(
+    previous_status: &str,
+    next_status: &str,
+    start_at: Option<String>,
+    clock: &TodoClock,
+) -> Result<Option<String>, TodoWriteError> {
+    let empty = start_at.as_deref().unwrap_or("").trim().is_empty();
+    if next_status == "doing" && previous_status != "doing" && empty {
+        let local = crate::schedules::local_minute(&clock.timezone, clock.now)
+            .map_err(|_| TodoWriteError::BadTimezone)?;
+        return Ok(Some(local));
+    }
+    if empty { Ok(None) } else { Ok(start_at) }
+}
+
 /// 任一邊沒有時間時只比日期。
 fn start_after_due(start: &str, due: &str) -> bool {
     let (start_date, start_time) = crate::schedules::parse_todo_due_at(start);
@@ -162,6 +179,13 @@ pub struct TodoDraft {
     pub source: Option<String>,
 }
 
+/// 狀態變成 `doing` 且開始時間為空時，用來填本地 `YYYY-MM-DD HH:MM`。
+#[derive(Debug, Clone)]
+pub struct TodoClock {
+    pub timezone: String,
+    pub now: DateTime<Utc>,
+}
+
 /// 部分更新。外層 None 表示不改；內層 None 表示清除。
 #[derive(Debug, Clone, Default)]
 pub struct TodoUpdate {
@@ -179,6 +203,7 @@ pub enum TodoWriteError {
     TitleTooLong,
     BadDate,
     StartAfterDue,
+    BadTimezone,
     UnknownType,
     InvalidStatus,
     NotFound,
@@ -358,7 +383,13 @@ impl UserDataStore {
     }
 
     /// 改標題、內文、類型、時間或狀態。驗證失敗時不寫入。
-    pub async fn update_todo(&self, todo_id: i64, patch: TodoUpdate) -> Result<(), TodoWriteError> {
+    /// `clock` 只在狀態變成 `doing` 且開始時間為空時使用。
+    pub async fn update_todo(
+        &self,
+        todo_id: i64,
+        patch: TodoUpdate,
+        clock: &TodoClock,
+    ) -> Result<(), TodoWriteError> {
         let Some(current) = self.get_todo(todo_id).await.map_err(TodoWriteError::Db)? else {
             return Err(TodoWriteError::NotFound);
         };
@@ -392,6 +423,7 @@ impl UserDataStore {
         {
             return Err(TodoWriteError::StartAfterDue);
         }
+        let start_at = start_when_becoming_doing(&current.status, &status, start_at, clock)?;
         if let Some(type_id) = type_id {
             self.require_todo_type(type_id).await?;
         }
@@ -476,18 +508,33 @@ impl UserDataStore {
         Ok(rows.into_iter().map(todo_from_row).collect())
     }
 
-    pub async fn set_todo_status(&self, todo_id: i64, status: &str) -> sqlx::Result<bool> {
+    pub async fn set_todo_status(
+        &self,
+        todo_id: i64,
+        status: &str,
+        clock: &TodoClock,
+    ) -> Result<bool, TodoWriteError> {
+        let Some(current) = self.get_todo(todo_id).await.map_err(TodoWriteError::Db)? else {
+            return Ok(false);
+        };
+        if current.status == status {
+            return Ok(false);
+        }
+        let start_at =
+            start_when_becoming_doing(&current.status, status, current.start_at.clone(), clock)?;
         let result = sqlx::query(
-            "UPDATE todos SET status = ?, \
+            "UPDATE todos SET status = ?, start_at = ?, \
              completed_at = CASE WHEN ? = 'done' THEN datetime('now') ELSE NULL END, \
              updated_at = datetime('now') WHERE id = ? AND status != ?",
         )
         .bind(status)
+        .bind(start_at)
         .bind(status)
         .bind(todo_id)
         .bind(status)
         .execute(&self.pool)
-        .await?;
+        .await
+        .map_err(TodoWriteError::Db)?;
         Ok(result.rows_affected() > 0)
     }
 
@@ -1355,8 +1402,8 @@ mod tests {
     async fn set_todo_status_成功與已是該狀態的差異() {
         let ud = temp_userdata().await;
         let id = ud.add_todo("買菜", None).await.unwrap();
-        assert!(ud.set_todo_status(id, "done").await.unwrap());
-        assert!(!ud.set_todo_status(id, "done").await.unwrap());
+        assert!(ud.set_todo_status(id, "done", &utc_clock()).await.unwrap());
+        assert!(!ud.set_todo_status(id, "done", &utc_clock()).await.unwrap());
     }
 
     #[tokio::test]
@@ -1372,11 +1419,17 @@ mod tests {
         let ud = temp_userdata().await;
         let id_open = ud.add_todo("未開始", None).await.unwrap();
         let id_doing = ud.add_todo("進行中", None).await.unwrap();
-        ud.set_todo_status(id_doing, "doing").await.unwrap();
+        ud.set_todo_status(id_doing, "doing", &utc_clock())
+            .await
+            .unwrap();
         let id_done = ud.add_todo("已完成", None).await.unwrap();
-        ud.set_todo_status(id_done, "done").await.unwrap();
+        ud.set_todo_status(id_done, "done", &utc_clock())
+            .await
+            .unwrap();
         let id_cancelled = ud.add_todo("已取消", None).await.unwrap();
-        ud.set_todo_status(id_cancelled, "cancelled").await.unwrap();
+        ud.set_todo_status(id_cancelled, "cancelled", &utc_clock())
+            .await
+            .unwrap();
 
         let active = ud.list_active_todos(50).await.unwrap();
         let ids: Vec<i64> = active.iter().map(|t| t.id).collect();
@@ -2295,6 +2348,22 @@ mod tests {
         }
     }
 
+    fn taipei_example() -> TodoClock {
+        TodoClock {
+            timezone: "Asia/Taipei".into(),
+            now: DateTime::parse_from_rfc3339("2026-11-18T02:30:00Z")
+                .unwrap()
+                .with_timezone(&Utc),
+        }
+    }
+
+    fn utc_clock() -> TodoClock {
+        TodoClock {
+            timezone: "UTC".into(),
+            now: Utc::now(),
+        }
+    }
+
     #[tokio::test]
     async fn legacy_todo_display_title_falls_back_to_content() {
         let ud = temp_userdata().await;
@@ -2361,17 +2430,146 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn todo_auto_start_fills_empty_start() {
+        let ud = temp_userdata().await;
+        let id = ud.create_todo(titled("報價")).await.unwrap();
+        ud.update_todo(
+            id,
+            TodoUpdate {
+                status: Some("doing".into()),
+                ..TodoUpdate::default()
+            },
+            &taipei_example(),
+        )
+        .await
+        .unwrap();
+        let row = ud.get_todo(id).await.unwrap().unwrap();
+        assert_eq!(row.status, "doing", "狀態應變成進行中: {row:?}");
+        assert_eq!(
+            row.start_at.as_deref(),
+            Some("2026-11-18 10:30"),
+            "Asia/Taipei 的 2026-11-18T02:30:00Z 應寫成開始時間: {row:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn todo_auto_start_keeps_existing_start() {
+        let ud = temp_userdata().await;
+        let mut draft = titled("報價");
+        draft.start_at = Some("2026-11-10".into());
+        let id = ud.create_todo(draft).await.unwrap();
+        ud.update_todo(
+            id,
+            TodoUpdate {
+                status: Some("doing".into()),
+                ..TodoUpdate::default()
+            },
+            &taipei_example(),
+        )
+        .await
+        .unwrap();
+        let row = ud.get_todo(id).await.unwrap().unwrap();
+        assert_eq!(row.start_at.as_deref(), Some("2026-11-10"));
+    }
+
+    #[tokio::test]
+    async fn todo_auto_start_overdue_still_fills() {
+        let ud = temp_userdata().await;
+        let mut draft = titled("過期");
+        draft.due_at = Some("2026-11-01".into());
+        let id = ud.create_todo(draft).await.unwrap();
+        ud.update_todo(
+            id,
+            TodoUpdate {
+                status: Some("doing".into()),
+                ..TodoUpdate::default()
+            },
+            &taipei_example(),
+        )
+        .await
+        .unwrap();
+        let row = ud.get_todo(id).await.unwrap().unwrap();
+        assert_eq!(row.status, "doing");
+        assert_eq!(row.start_at.as_deref(), Some("2026-11-18 10:30"));
+    }
+
+    #[tokio::test]
+    async fn todo_auto_start_reopening_keeps_start() {
+        let ud = temp_userdata().await;
+        let mut draft = titled("報價");
+        draft.start_at = Some("2026-11-18 10:30".into());
+        let id = ud.create_todo(draft).await.unwrap();
+        ud.update_todo(
+            id,
+            TodoUpdate {
+                status: Some("doing".into()),
+                ..TodoUpdate::default()
+            },
+            &taipei_example(),
+        )
+        .await
+        .unwrap();
+        ud.update_todo(
+            id,
+            TodoUpdate {
+                status: Some("open".into()),
+                ..TodoUpdate::default()
+            },
+            &taipei_example(),
+        )
+        .await
+        .unwrap();
+        let row = ud.get_todo(id).await.unwrap().unwrap();
+        assert_eq!(row.status, "open");
+        assert_eq!(row.start_at.as_deref(), Some("2026-11-18 10:30"));
+    }
+
+    #[tokio::test]
+    async fn todo_auto_start_fields_and_status_fill_empty_start() {
+        let ud = temp_userdata().await;
+        let id = ud.create_todo(titled("報價")).await.unwrap();
+        ud.update_todo(
+            id,
+            TodoUpdate {
+                title: Some("新標題".into()),
+                status: Some("doing".into()),
+                ..TodoUpdate::default()
+            },
+            &taipei_example(),
+        )
+        .await
+        .unwrap();
+        let row = ud.get_todo(id).await.unwrap().unwrap();
+        assert_eq!(row.title, "新標題");
+        assert_eq!(row.start_at.as_deref(), Some("2026-11-18 10:30"));
+    }
+
+    #[tokio::test]
+    async fn todo_auto_start_set_status_fills_empty_start() {
+        let ud = temp_userdata().await;
+        let id = ud.create_todo(titled("報價")).await.unwrap();
+        assert!(
+            ud.set_todo_status(id, "doing", &taipei_example())
+                .await
+                .unwrap()
+        );
+        let row = ud.get_todo(id).await.unwrap().unwrap();
+        assert_eq!(row.status, "doing");
+        assert_eq!(row.start_at.as_deref(), Some("2026-11-18 10:30"));
+    }
+
+    #[tokio::test]
     async fn reopening_clears_completed_at() {
         let ud = temp_userdata().await;
         let id = ud.create_todo(titled("買牛奶")).await.unwrap();
-        assert!(ud.set_todo_status(id, "done").await.unwrap());
+        assert!(ud.set_todo_status(id, "done", &utc_clock()).await.unwrap());
         let done = ud.get_todo(id).await.unwrap().unwrap();
         assert!(done.completed_at.is_some());
         let kept = done.completed_at.clone();
-        assert!(!ud.set_todo_status(id, "done").await.unwrap());
+        assert!(!ud.set_todo_status(id, "done", &utc_clock()).await.unwrap());
         let again = ud.get_todo(id).await.unwrap().unwrap();
         assert_eq!(again.completed_at, kept);
-        assert!(ud.set_todo_status(id, "open").await.unwrap());
+        assert!(ud.set_todo_status(id, "open", &utc_clock()).await.unwrap());
         let open = ud.get_todo(id).await.unwrap().unwrap();
         assert_eq!(open.completed_at, None);
     }

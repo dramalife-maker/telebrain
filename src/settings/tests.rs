@@ -1,3 +1,4 @@
+use chrono::TimeZone;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -4732,9 +4733,13 @@ async fn api_todos_includes_doing_and_patch_accepts_doing() {
     let ud = crate::db::userdata::UserDataStore::new(pool.clone());
     let id_open = ud.add_todo("未開始", Some("2026-11-06")).await.unwrap();
     let id_doing = ud.add_todo("進行中", Some("2026-11-06")).await.unwrap();
-    ud.set_todo_status(id_doing, "doing").await.unwrap();
+    ud.set_todo_status(id_doing, "doing", &utc_todo_clock())
+        .await
+        .unwrap();
     let id_done = ud.add_todo("已完成", Some("2026-11-06")).await.unwrap();
-    ud.set_todo_status(id_done, "done").await.unwrap();
+    ud.set_todo_status(id_done, "done", &utc_todo_clock())
+        .await
+        .unwrap();
 
     let app = router(state);
     let (status, body) = call(app.clone(), get("/api/todos")).await;
@@ -4783,6 +4788,221 @@ async fn api_todos_includes_doing_and_patch_accepts_doing() {
         err_val["error"],
         "status 須為 open、doing、done 或 cancelled"
     );
+}
+
+fn utc_todo_clock() -> crate::db::userdata::TodoClock {
+    crate::db::userdata::TodoClock {
+        timezone: "UTC".into(),
+        now: chrono::Utc::now(),
+    }
+}
+
+fn assert_taipei_minute(
+    start: &str,
+    before: chrono::DateTime<chrono::Utc>,
+    after: chrono::DateTime<chrono::Utc>,
+) {
+    let naive = chrono::NaiveDateTime::parse_from_str(start, "%Y-%m-%d %H:%M")
+        .unwrap_or_else(|_| panic!("開始時間應為 YYYY-MM-DD HH:MM，實際 {start}"));
+    let tz: chrono_tz::Tz = "Asia/Taipei".parse().unwrap();
+    let utc = tz
+        .from_local_datetime(&naive)
+        .single()
+        .unwrap_or_else(|| panic!("無法解釋台北時間 {start}"))
+        .with_timezone(&chrono::Utc);
+    let lower = before - chrono::Duration::minutes(1);
+    let upper = after + chrono::Duration::minutes(1);
+    assert!(
+        utc >= lower && utc <= upper,
+        "開始時間 {start} 不在這次請求的台北分鐘內"
+    );
+}
+
+async fn listed_todo(app: axum::Router, id: i64) -> serde_json::Value {
+    let (status, body) = call(app, get("/api/todos")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    json["todos"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|todo| todo["id"] == id)
+        .cloned()
+        .unwrap_or_else(|| panic!("找不到待辦 {id}: {body}"))
+}
+
+#[tokio::test]
+async fn todo_auto_start_api_patch_fills() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool);
+    let id = ud
+        .create_todo(crate::db::userdata::TodoDraft {
+            title: "報價".into(),
+            ..crate::db::userdata::TodoDraft::default()
+        })
+        .await
+        .unwrap();
+    let app = router(state);
+    let before = chrono::Utc::now();
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id}"),
+            serde_json::json!({ "status": "doing" }),
+        ),
+    )
+    .await;
+    let after = chrono::Utc::now();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let todo = listed_todo(app, id).await;
+    let start = todo["start_at"].as_str().expect("改成進行中應填入開始時間");
+    assert_taipei_minute(start, before, after);
+}
+
+#[tokio::test]
+async fn todo_auto_start_api_patch_fields_and_status() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool);
+    let id = ud
+        .create_todo(crate::db::userdata::TodoDraft {
+            title: "報價".into(),
+            ..crate::db::userdata::TodoDraft::default()
+        })
+        .await
+        .unwrap();
+    let app = router(state);
+    let before = chrono::Utc::now();
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id}"),
+            serde_json::json!({ "title": "新標題", "status": "doing" }),
+        ),
+    )
+    .await;
+    let after = chrono::Utc::now();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let todo = listed_todo(app, id).await;
+    assert_eq!(todo["title"], "新標題");
+    let start = todo["start_at"]
+        .as_str()
+        .expect("同時改標題與狀態時應填入開始時間");
+    assert_taipei_minute(start, before, after);
+}
+
+#[tokio::test]
+async fn todo_auto_start_api_keeps_existing_start() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool);
+    let id = ud
+        .create_todo(crate::db::userdata::TodoDraft {
+            title: "報價".into(),
+            start_at: Some("2026-11-10".into()),
+            ..crate::db::userdata::TodoDraft::default()
+        })
+        .await
+        .unwrap();
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id}"),
+            serde_json::json!({ "status": "doing" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let todo = listed_todo(app, id).await;
+    assert_eq!(todo["start_at"], "2026-11-10");
+}
+
+#[tokio::test]
+async fn todo_auto_start_api_overdue_fills() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool);
+    let id = ud
+        .create_todo(crate::db::userdata::TodoDraft {
+            title: "過期".into(),
+            due_at: Some("2026-11-01".into()),
+            ..crate::db::userdata::TodoDraft::default()
+        })
+        .await
+        .unwrap();
+    let app = router(state);
+    let before = chrono::Utc::now();
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id}"),
+            serde_json::json!({ "status": "doing" }),
+        ),
+    )
+    .await;
+    let after = chrono::Utc::now();
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let todo = listed_todo(app, id).await;
+    assert_eq!(todo["status"], "doing");
+    let start = todo["start_at"]
+        .as_str()
+        .expect("過期待辦改成進行中仍應填入開始時間");
+    assert_taipei_minute(start, before, after);
+}
+
+#[tokio::test]
+async fn todo_auto_start_api_reopen_keeps_start() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool);
+    let id = ud
+        .create_todo(crate::db::userdata::TodoDraft {
+            title: "報價".into(),
+            start_at: Some("2026-11-18 10:30".into()),
+            ..crate::db::userdata::TodoDraft::default()
+        })
+        .await
+        .unwrap();
+    let app = router(state);
+    let (status, _) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id}"),
+            serde_json::json!({ "status": "doing" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = call(
+        app.clone(),
+        json_req(
+            "PATCH",
+            &format!("/api/todos/{id}"),
+            serde_json::json!({ "status": "open" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let todo = listed_todo(app, id).await;
+    assert_eq!(todo["status"], "open");
+    assert_eq!(todo["start_at"], "2026-11-18 10:30");
 }
 
 #[tokio::test]
@@ -5095,7 +5315,9 @@ async fn api_calendar_range_and_broken_schedule() {
         .find(|t| t.content == "完成")
         .unwrap()
         .id;
-    ud.set_todo_status(done_id, "done").await.unwrap();
+    ud.set_todo_status(done_id, "done", &utc_todo_clock())
+        .await
+        .unwrap();
     sqlx::query(
         "INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, status, chat_id, sphere) \
          VALUES ('壞的', 'agent', 'x', 'not-a-cron', 1, '2026-11-06 00:00:00', 'active', '1', 'personal')",
@@ -5201,14 +5423,20 @@ async fn api_calendar_four_todo_statuses() {
         .add_todo("待辦 doing", Some("2026-11-07 10:00"))
         .await
         .unwrap();
-    ud.set_todo_status(id_doing, "doing").await.unwrap();
+    ud.set_todo_status(id_doing, "doing", &utc_todo_clock())
+        .await
+        .unwrap();
     let id_done = ud.add_todo("待辦 done", Some("2026-11-08")).await.unwrap();
-    ud.set_todo_status(id_done, "done").await.unwrap();
+    ud.set_todo_status(id_done, "done", &utc_todo_clock())
+        .await
+        .unwrap();
     let id_cancelled = ud
         .add_todo("待辦 cancelled", Some("2026-11-09"))
         .await
         .unwrap();
-    ud.set_todo_status(id_cancelled, "cancelled").await.unwrap();
+    ud.set_todo_status(id_cancelled, "cancelled", &utc_todo_clock())
+        .await
+        .unwrap();
 
     let app = router(state);
     let (status, body) = call(app, get("/api/calendar?from=2026-11-01&to=2026-11-15")).await;

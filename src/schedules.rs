@@ -24,6 +24,12 @@ pub fn local_today(timezone: &str, now: DateTime<Utc>) -> Result<String, BadSche
     Ok(now.with_timezone(&tz).format("%Y-%m-%d").to_string())
 }
 
+/// 依時區把 UTC 瞬間換成本地 `YYYY-MM-DD HH:MM`。
+pub fn local_minute(timezone: &str, now: DateTime<Utc>) -> Result<String, BadSchedule> {
+    let tz = zone(timezone)?;
+    Ok(now.with_timezone(&tz).format("%Y-%m-%d %H:%M").to_string())
+}
+
 /// 解析待辦 `due_at`：只接受 `YYYY-MM-DD` 或 `YYYY-MM-DD HH:MM`（且為真實日期）。
 /// 其他字串回 `(None, None)`；空／空白視為未排。
 pub fn parse_todo_due_at(due_at: &str) -> (Option<String>, Option<String>) {

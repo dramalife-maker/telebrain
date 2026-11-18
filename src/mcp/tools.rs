@@ -16,8 +16,8 @@ use std::sync::Arc;
 use crate::db::store::{FOLLOWUP_DEFAULT_INTERVAL_SECS, FOLLOWUP_MIN_INTERVAL_SECS, FollowupRow};
 use crate::db::userdata::{
     MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError,
-    SCHEDULE_EXPIRED_MESSAGE, SchedulePause, ScheduleResume, ScheduleUpdate, TodoDraft, TodoUpdate,
-    TodoWriteError, UserDataStore,
+    SCHEDULE_EXPIRED_MESSAGE, SchedulePause, ScheduleResume, ScheduleUpdate, TodoClock, TodoDraft,
+    TodoUpdate, TodoWriteError, UserDataStore,
 };
 use crate::projects::{resolve_path, validate_send_file_path};
 use crate::scheduler::Scheduler;
@@ -529,6 +529,7 @@ fn todo_write_message(err: TodoWriteError) -> String {
         TodoWriteError::TitleTooLong => "錯誤：標題不可超過 200 字。".into(),
         TodoWriteError::BadDate => "錯誤：日期格式須為 YYYY-MM-DD 或 YYYY-MM-DD HH:MM。".into(),
         TodoWriteError::StartAfterDue => "錯誤：開始時間不可晚於期限。".into(),
+        TodoWriteError::BadTimezone => "錯誤：認不得的時區。".into(),
         TodoWriteError::UnknownType => "錯誤：找不到這個類型。".into(),
         TodoWriteError::InvalidStatus => "錯誤：狀態不正確。".into(),
         TodoWriteError::NotFound => "錯誤：找不到待辦。".into(),
@@ -796,7 +797,11 @@ impl Tools {
             due_at: clearable_patch(req.due_at),
             status: None,
         };
-        match self.store.update_todo(req.todo_id, patch).await {
+        let clock = TodoClock {
+            timezone: self.timezone.clone(),
+            now: chrono::Utc::now(),
+        };
+        match self.store.update_todo(req.todo_id, patch, &clock).await {
             Ok(()) => format!("待辦 #{} 已更新。", req.todo_id),
             Err(TodoWriteError::NotFound) => format!("錯誤：找不到待辦 #{}。", req.todo_id),
             Err(err) => todo_write_message(err),
@@ -1888,13 +1893,17 @@ impl Tools {
     }
 
     async fn set_todo(&self, todo_id: i64, status: &str, label: &str) -> String {
-        match self.store.set_todo_status(todo_id, status).await {
+        let clock = TodoClock {
+            timezone: self.timezone.clone(),
+            now: chrono::Utc::now(),
+        };
+        match self.store.set_todo_status(todo_id, status, &clock).await {
             Ok(true) => format!("待辦 #{todo_id} 已{label}。"),
             Ok(false) => match self.store.todo_exists(todo_id).await {
                 Ok(true) => format!("待辦 #{todo_id} 本來就是這個狀態，沒有改動。"),
                 _ => format!("錯誤：找不到待辦 #{todo_id}。"),
             },
-            Err(err) => format!("錯誤：{err}"),
+            Err(err) => todo_write_message(err),
         }
     }
 
@@ -2052,6 +2061,7 @@ fn followup_line(row: &FollowupRow, truncate: bool) -> String {
 mod tests {
     use super::*;
     use crate::db::store::Store;
+    use chrono::TimeZone;
 
     #[test]
     fn 數字型_chat_id_與_thread_id_可正常反序列化() {
@@ -2991,6 +3001,72 @@ mod tests {
             doing_list.contains("#1 [doing] 買貓砂"),
             "實際 doing 清單：{doing_list}"
         );
+    }
+
+    fn assert_taipei_minute(
+        start: &str,
+        before: chrono::DateTime<chrono::Utc>,
+        after: chrono::DateTime<chrono::Utc>,
+    ) {
+        let naive = chrono::NaiveDateTime::parse_from_str(start, "%Y-%m-%d %H:%M")
+            .unwrap_or_else(|_| panic!("開始時間應為 YYYY-MM-DD HH:MM，實際 {start}"));
+        let tz: chrono_tz::Tz = "Asia/Taipei".parse().unwrap();
+        let utc = tz
+            .from_local_datetime(&naive)
+            .single()
+            .unwrap_or_else(|| panic!("無法解釋台北時間 {start}"))
+            .with_timezone(&chrono::Utc);
+        let lower = before - chrono::Duration::minutes(1);
+        let upper = after + chrono::Duration::minutes(1);
+        assert!(
+            utc >= lower && utc <= upper,
+            "開始時間 {start} 不在這次呼叫的台北分鐘內"
+        );
+    }
+
+    #[tokio::test]
+    async fn todo_auto_start_mytodo_start_fills() {
+        let (t, pool) = tools_with_pool().await;
+        t.mytodo_add(Parameters(add_req("報價"))).await;
+        let before = chrono::Utc::now();
+        let started = t
+            .mytodo_start(Parameters(MytodoIdRequest { todo_id: 1 }))
+            .await;
+        let after = chrono::Utc::now();
+        assert!(started.contains("已開始"), "實際回傳：{started}");
+        let row = UserDataStore::new(pool).get_todo(1).await.unwrap().unwrap();
+        let start = row
+            .start_at
+            .as_deref()
+            .expect("mytodo_start 應填入開始時間");
+        assert_taipei_minute(start, before, after);
+    }
+
+    #[tokio::test]
+    async fn todo_auto_start_mytodo_update_keeps_start() {
+        let (t, pool) = tools_with_pool().await;
+        let mut req = add_req("報價");
+        req.start_at = Some("2026-11-10".into());
+        t.mytodo_add(Parameters(req)).await;
+        let started = t
+            .mytodo_start(Parameters(MytodoIdRequest { todo_id: 1 }))
+            .await;
+        assert!(started.contains("已開始"), "實際回傳：{started}");
+        let updated = t
+            .mytodo_update(Parameters(MytodoUpdateRequest {
+                todo_id: 1,
+                title: Some("新標題".into()),
+                content: None,
+                r#type: None,
+                start_at: None,
+                due_at: None,
+            }))
+            .await;
+        assert!(updated.contains("已更新"), "實際回傳：{updated}");
+        let row = UserDataStore::new(pool).get_todo(1).await.unwrap().unwrap();
+        assert_eq!(row.title, "新標題");
+        assert_eq!(row.status, "doing");
+        assert_eq!(row.start_at.as_deref(), Some("2026-11-10"));
     }
 
     fn add_req(title: &str) -> MytodoAddRequest {

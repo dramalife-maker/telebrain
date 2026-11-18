@@ -26,8 +26,8 @@ use crate::config::{AgentProfileName, Config, SECRET_MASK, SaveError, port_avail
 use crate::db::settings::LoadOutcome;
 use crate::db::store::Store;
 use crate::db::userdata::{
-    MemoryAddError, MemoryUpdateError, ScheduleUpdate, TodoDraft, TodoRow, TodoTypeError,
-    TodoUpdate, TodoWriteError, UserDataStore,
+    MemoryAddError, MemoryUpdateError, ScheduleUpdate, TodoClock, TodoDraft, TodoRow,
+    TodoTypeError, TodoUpdate, TodoWriteError, UserDataStore,
 };
 use crate::projects::{self, ProjectWrite};
 use crate::schedule_templates::{self, ScheduleTemplate, TEMPLATES};
@@ -1632,6 +1632,11 @@ fn todo_write_response(err: TodoWriteError) -> Response {
             Json(json!({ "ok": false, "error": "開始時間不可晚於期限" })),
         )
             .into_response(),
+        TodoWriteError::BadTimezone => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "認不得的時區" })),
+        )
+            .into_response(),
         TodoWriteError::UnknownType => (
             StatusCode::BAD_REQUEST,
             Json(json!({ "ok": false, "error": "找不到這個類型" })),
@@ -1847,8 +1852,16 @@ async fn update_todo_status(
         due_at,
         status: body.status.map(|status| status.trim().to_string()),
     };
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(timezone) => timezone,
+        Err(resp) => return resp,
+    };
+    let clock = TodoClock {
+        timezone,
+        now: chrono::Utc::now(),
+    };
     let ud = UserDataStore::new(store.pool().clone());
-    match ud.update_todo(id, patch).await {
+    match ud.update_todo(id, patch, &clock).await {
         Ok(()) => Json(json!({ "ok": true })).into_response(),
         Err(err) => todo_write_response(err),
     }

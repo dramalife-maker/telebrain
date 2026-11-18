@@ -834,9 +834,16 @@ mod tests {
     use super::*;
     use crate::db::store::Store;
     use crate::db::todo_sync::{ConnectorWrite, SyncSettings};
-    use crate::db::userdata::{TodoDraft, TodoUpdate, UserDataStore};
+    use crate::db::userdata::{TodoClock, TodoDraft, TodoUpdate, UserDataStore};
     use crate::todo_sync::fake::{self, FakeMcp};
     use crate::todo_sync::template::StatusMap;
+
+    fn sync_clock() -> TodoClock {
+        TodoClock {
+            timezone: "UTC".into(),
+            now: chrono::Utc::now(),
+        }
+    }
 
     async fn setup() -> (UserDataStore, sqlx::SqlitePool) {
         let dir =
@@ -960,6 +967,7 @@ mod tests {
                 status: Some("doing".to_string()),
                 ..TodoUpdate::default()
             },
+            &sync_clock(),
         )
         .await
         .unwrap();
@@ -1039,6 +1047,7 @@ mod tests {
                 status: Some("done".to_string()),
                 ..TodoUpdate::default()
             },
+            &sync_clock(),
         )
         .await
         .unwrap();
@@ -1121,6 +1130,7 @@ mod tests {
                 status: Some("done".to_string()),
                 ..TodoUpdate::default()
             },
+            &sync_clock(),
         )
         .await
         .unwrap();
@@ -1228,6 +1238,7 @@ mod tests {
                 status: Some("cancelled".to_string()),
                 ..TodoUpdate::default()
             },
+            &sync_clock(),
         )
         .await
         .unwrap();
