@@ -2117,6 +2117,76 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('calendar day detail title and id gap matches the same overview todo', async () => {
+      const todos = [
+        {
+          id: 1,
+          title: '買牛奶',
+          content: '',
+          status: 'open',
+          due_at: '2026-11-06',
+          due_date: '2026-11-06',
+          type: { id: 1, name: '生活' },
+          start_date: '2026-11-05',
+          start_time: '09:00'
+        },
+        {
+          id: 2,
+          title: '買牛奶',
+          content: '',
+          status: 'open',
+          due_at: null,
+          due_date: null,
+          type: { id: 1, name: '生活' }
+        }
+      ];
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos**', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const url = new URL(route.request().url());
+        if (url.pathname.endsWith('/completed')) return route.fulfill({ json: { ok: true, todos: [] } });
+        return route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos } });
+      });
+      await context.route('**/api/calendar**', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, items: [], skipped_schedules: 0 } });
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const titleIdGap = row => row.evaluate(node => {
+        const title = node.querySelector('.todo-content');
+        const idLabel = node.querySelector('.todo-id-label');
+        return idLabel.getBoundingClientRect().left - title.getBoundingClientRect().right;
+      });
+
+      await page.goto('http://telebrain.test/?view=overview');
+      const overviewRow = page.locator('#overview-day-list .todo-row[data-id="1"]');
+      await overviewRow.waitFor({ state: 'visible' });
+      const overviewGap = await titleIdGap(overviewRow);
+      await page.locator('#overview-undated-toggle').click();
+      const overviewUndated = page.locator('#overview-undated-list .todo-row[data-id="2"]');
+      await overviewUndated.waitFor({ state: 'visible' });
+      const overviewUndatedGap = await titleIdGap(overviewUndated);
+
+      await page.goto('http://telebrain.test/?view=calendar');
+      const calendarRow = page.locator('#calendar-day-detail .todo-row[data-id="1"]');
+      await calendarRow.waitFor({ state: 'visible' });
+      const shot = path.join(os.tmpdir(), 'telebrain-calendar-todo-id-gap-1440.png');
+      await page.screenshot({ path: shot, fullPage: true });
+      console.log('SCREENSHOT_CALENDAR_ID_GAP_1440:', shot);
+      const calendarGap = await titleIdGap(calendarRow);
+      assert.ok(calendarGap > 0, `calendar title-to-id gap is ${calendarGap}`);
+      assert.ok(Math.abs(calendarGap - overviewGap) <= 1, `calendar gap ${calendarGap} vs overview ${overviewGap}`);
+
+      await page.locator('#calendar-undated-group').evaluate(el => { el.open = true; });
+      const calendarUndated = page.locator('#calendar-undated .todo-row[data-id="2"]');
+      await calendarUndated.waitFor({ state: 'visible' });
+      const calendarUndatedGap = await titleIdGap(calendarUndated);
+      assert.ok(calendarUndatedGap > 0, `undated title-to-id gap is ${calendarUndatedGap}`);
+      assert.ok(Math.abs(calendarUndatedGap - overviewUndatedGap) <= 1, `undated gap ${calendarUndatedGap} vs overview ${overviewUndatedGap}`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('overview back-to-today keeps its space so the calendar link does not shift', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       await page.setViewportSize({ width: 1440, height: 900 });

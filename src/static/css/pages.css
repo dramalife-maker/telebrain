@@ -22,7 +22,16 @@
   .todo-id-label, .todo-type-label, .todo-start-label, .todo-body-indicator {
     font-size: var(--font-small); line-height: 1.4; color: var(--subtle); flex: 0 0 auto;
   }
-  #calendar-day-detail .todo-main > span { margin-right: 6px; }
+  #calendar-day-detail .todo-row:not(.schedule-row) .todo-id-label,
+  #calendar-day-detail .todo-row:not(.schedule-row) .todo-type-label,
+  #calendar-day-detail .todo-row:not(.schedule-row) .todo-start-label,
+  #calendar-day-detail .todo-row:not(.schedule-row) .todo-body-indicator,
+  #calendar-undated .todo-id-label,
+  #calendar-undated .todo-type-label,
+  #calendar-undated .todo-start-label,
+  #calendar-undated .todo-body-indicator {
+    margin-left: 6px;
+  }
   .todo-row .todo-meta { margin: 4px 0 0; font-size: var(--font-small); color: var(--subtle); }
   .todo-row .item-actions { flex: 0 0 auto; display: flex; gap: 8px; flex-wrap: wrap; }
   .todo-row.is-done .todo-content, .todo-row.is-cancelled .todo-content { text-decoration: line-through; color: var(--muted); }
