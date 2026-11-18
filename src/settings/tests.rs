@@ -5768,6 +5768,138 @@ async fn inbox_api_listing_ordering_expiration_and_dismissed_advice() {
 }
 
 #[tokio::test]
+async fn inbox_list_hides_candidate_surfaced_by_advice() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    let actions = Arc::new(crate::inbox::actions::InboxActions::new(
+        root,
+        pool.clone(),
+        userdata,
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, input_snapshot, result_json,
+            status, home_chat_id, sent_at
+        ) VALUES (
+            69, -1002769941535, '42', '廠商群', 'snap', ?, 'sent', -100, datetime('now')
+        )",
+    )
+    .bind(r#"{"summary":"同一則","facts":[],"questions":[],"next_step":"看一下"}"#)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO inbox_advice_inputs (
+            batch_id, source_chat_id, source_thread_key, source_message_id
+        ) VALUES (69, -1002769941535, '42', 1787)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO inbox_candidates (
+            id, chat_id, thread_key, message_id, label, text, status
+        ) VALUES (9, -1002769941535, '42', 1787, '重複', '同一則', 'pending'),
+                 (8, -100, '', 8, '另一則', '別的', 'pending')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = call(router(state), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let candidates = json["candidates"].as_array().unwrap();
+    assert!(candidates.iter().all(|item| item["id"] != 9));
+    assert!(candidates.iter().any(|item| item["id"] == 8));
+    let advice = json["advice"].as_array().unwrap();
+    assert!(advice.iter().any(|item| item["id"] == 69));
+    let listed = candidates
+        .iter()
+        .filter(|item| item["expired"] != true)
+        .count()
+        + advice.iter().filter(|item| item["expired"] != true).count();
+    assert_eq!(json["pending_count"], listed);
+    assert_eq!(json["pending_count"], 2);
+}
+
+#[tokio::test]
+async fn inbox_list_includes_advice_todo_ref() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    let actions = Arc::new(crate::inbox::actions::InboxActions::new(
+        root,
+        pool.clone(),
+        userdata,
+        crate::config::TodoDestination::Mytodo,
+        data_dir.to_string_lossy().into_owned(),
+        "claude-code".into(),
+        String::new(),
+        String::new(),
+        String::new(),
+        String::new(),
+    ));
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, input_snapshot, result_json, status,
+            home_chat_id, sent_at, todo_ref
+        ) VALUES (70, -100, '', 'snap', ?, 'sent', -100, datetime('now'), '#42')",
+    )
+    .bind(r#"{"summary":"已加入","facts":[],"questions":[],"next_step":"完成"}"#)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, input_snapshot, result_json, status,
+            home_chat_id, sent_at
+        ) VALUES (71, -100, '', 'snap', ?, 'sent', -100, datetime('now'))",
+    )
+    .bind(r#"{"summary":"尚未","facts":[],"questions":[],"next_step":"再看"}"#)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, body) = call(router(state), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let advice = json["advice"].as_array().unwrap();
+    let added = advice.iter().find(|item| item["id"] == 70).unwrap();
+    assert_eq!(added["todo_ref"], "#42");
+    let open = advice.iter().find(|item| item["id"] == 71).unwrap();
+    assert!(open["todo_ref"].is_null());
+}
+
+#[tokio::test]
 async fn inbox_action_endpoints_return_503_when_disabled_or_not_running() {
     let mut state = empty_state().await;
     state.inbox_actions = None;
@@ -5776,6 +5908,7 @@ async fn inbox_action_endpoints_return_503_when_disabled_or_not_running() {
         "/api/inbox/candidates/1/accept",
         "/api/inbox/candidates/1/dismiss",
         "/api/inbox/candidates/1/restore",
+        "/api/inbox/advice/1/accept",
         "/api/inbox/advice/1/dismiss",
         "/api/inbox/advice/1/restore",
     ];
@@ -6146,6 +6279,246 @@ async fn inbox_candidate_accept_sink_failure_and_timeout_and_accept_while_adding
     assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "逾時應回 504: {body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     assert_eq!(json["ok"], false);
+}
+
+async fn sent_advice_with_sources(
+    pool: &sqlx::SqlitePool,
+    root: &std::path::Path,
+    id: i64,
+    messages: &[(i64, &str)],
+) {
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title,
+            input_snapshot, result_json, status, home_chat_id, sent_at
+        ) VALUES (?, -1002809753968, '10', '客戶群', '權限', 'snap', ?, 'sent', -100, datetime('now'))",
+    )
+    .bind(id)
+    .bind(r#"{"summary":"登入","facts":[],"questions":[],"next_step":"看錯誤"}"#)
+    .execute(pool)
+    .await
+    .unwrap();
+    for (message_id, text) in messages {
+        crate::inbox::store::append_record(
+            root,
+            &crate::inbox::record::InboxRecord {
+                message_id: *message_id,
+                chat_id: -1002809753968,
+                thread_id: Some("10".into()),
+                direction: crate::inbox::record::Direction::In,
+                from: Some("vendor".into()),
+                date: "2026-11-18T01:00:00Z".into(),
+                chat_title: Some("客戶群".into()),
+                thread_title: Some("權限".into()),
+                text: Some((*text).into()),
+                media: None,
+                reply_to: None,
+                status: None,
+            },
+        )
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO inbox_advice_inputs (
+                batch_id, source_chat_id, source_thread_key, source_message_id
+            ) VALUES (?, -1002809753968, '10', ?)",
+        )
+        .bind(id)
+        .bind(message_id)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+fn advice_actions(
+    root: std::path::PathBuf,
+    pool: sqlx::SqlitePool,
+    data_dir: &std::path::Path,
+    destination: crate::config::TodoDestination,
+    agent: &str,
+) -> Arc<crate::inbox::actions::InboxActions> {
+    let userdata = Arc::new(crate::db::userdata::UserDataStore::new(pool.clone()));
+    Arc::new(crate::inbox::actions::InboxActions::new(
+        root,
+        pool,
+        userdata,
+        destination,
+        data_dir.to_string_lossy().into_owned(),
+        agent.into(),
+        "fake-mcp".into(),
+        "http://127.0.0.1:9".into(),
+        "fake-token".into(),
+        "instruction".into(),
+    ))
+}
+
+#[tokio::test]
+async fn advice_accept_adds_latest_source_and_persists_ref() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+    sent_advice_with_sources(&pool, &root, 70, &[(16728, "較早"), (16741, "最新來源")]).await;
+    let actions = advice_actions(
+        root,
+        pool.clone(),
+        &data_dir,
+        crate::config::TodoDestination::Mytodo,
+        "claude-code",
+    );
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+    let (status, body) = call(
+        router(state.clone()),
+        post_json("/api/inbox/advice/70/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    let todo_ref = json["ref"].as_str().unwrap();
+    let saved = crate::inbox::advice_store::get_batch(&pool, 70)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved.status,
+        crate::inbox::advice_store::AdviceBatchStatus::Sent
+    );
+    assert!(saved.dismissed_at.is_none());
+    assert!(saved.resolved_at.is_none());
+    assert_eq!(saved.todo_ref.as_deref(), Some(todo_ref));
+    let content: String = sqlx::query_scalar("SELECT content FROM todos ORDER BY id DESC LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(content.contains("id: -1002809753968:10:16741"), "{content}");
+    assert!(
+        !content.contains("id: -1002809753968:10:16728"),
+        "{content}"
+    );
+    let (status, body) = call(router(state), get("/api/inbox")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let listed: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let advice = listed["advice"].as_array().unwrap();
+    assert_eq!(
+        advice.iter().find(|item| item["id"] == 70).unwrap()["todo_ref"],
+        todo_ref
+    );
+}
+
+#[tokio::test]
+async fn advice_accept_twice_is_400() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+    sent_advice_with_sources(&pool, &root, 70, &[(16741, "最新來源")]).await;
+    sqlx::query("UPDATE inbox_advice_batches SET todo_ref = '#42' WHERE id = 70")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let actions = advice_actions(
+        root,
+        pool.clone(),
+        &data_dir,
+        crate::config::TodoDestination::Mytodo,
+        "claude-code",
+    );
+    let mut state = state_of(
+        db_path,
+        pool,
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+    let (status, body) = call(
+        router(state),
+        post_json("/api/inbox/advice/70/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn advice_accept_sink_failure_keeps_null_ref() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+    sent_advice_with_sources(&pool, &root, 70, &[(16741, "最新來源")]).await;
+    let actions = advice_actions(
+        root,
+        pool.clone(),
+        &data_dir,
+        crate::config::TodoDestination::McpAgent,
+        "nonexistent-sink-agent",
+    );
+    let mut state = state_of(
+        db_path,
+        pool.clone(),
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+    let (status, body) = call(
+        router(state),
+        post_json("/api/inbox/advice/70/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(json["error"].is_string());
+    let saved = crate::inbox::advice_store::get_batch(&pool, 70)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(saved.todo_ref.is_none());
+    assert_eq!(
+        saved.status,
+        crate::inbox::advice_store::AdviceBatchStatus::Sent
+    );
+}
+
+#[tokio::test]
+async fn advice_accept_unknown_is_404() {
+    let config = minimal_with_free_port();
+    let (store, db_path) = connect_seeded(&config).await;
+    let pool = store.pool().clone();
+    let data_dir = db_path.parent().unwrap().to_path_buf();
+    let root = crate::inbox::inbox_root(&data_dir);
+    std::fs::create_dir_all(&root).unwrap();
+    let actions = advice_actions(
+        root,
+        pool.clone(),
+        &data_dir,
+        crate::config::TodoDestination::Mytodo,
+        "claude-code",
+    );
+    let mut state = state_of(
+        db_path,
+        pool,
+        Some(Arc::new(store)),
+        RuntimeStatus::running(),
+    );
+    state.inbox_actions = Some(actions);
+    let (status, _) = call(
+        router(state),
+        post_json("/api/inbox/advice/999/accept", serde_json::json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

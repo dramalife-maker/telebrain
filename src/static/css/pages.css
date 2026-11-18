@@ -489,6 +489,10 @@
     font-size: 13px;
     color: #52525B;
   }
+  .inbox-advice-todo {
+    font-size: 14px;
+    color: #18181B;
+  }
   .inbox-error {
     max-width: 760px;
     padding: 10px 14px;

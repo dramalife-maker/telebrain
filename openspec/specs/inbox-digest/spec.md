@@ -124,6 +124,8 @@ code:
 
 For each whitelisted chat with new JSONL activity in the digest window, the system SHALL treat an inbound message as a candidate only when both are true: (1) no later outbound message from the logged-in user exists in the captured log with the same `chat_id` and `thread_id` after that inbound message, and (2) a model judgment classifies the inbound content as a request or task assignment. Messages already marked `captured` or `dismissed` under key `(chat_id, thread_id, message_id)` SHALL NOT become candidates again. An outbound in a different topic of the same group SHALL NOT suppress candidacy for the inbound topic.
 
+An inbound message whose `(chat_id, thread_key, message_id)` is owned by an Advice batch in `ready` or `sent` status, regardless of that batch's dismissal or resolution time, SHALL NOT become a candidate, and the system SHALL NOT invoke the request classifier for it. An inbound message owned only by Advice batches in `pending_analysis`, `ignored`, `failed`, or `expired` status SHALL remain eligible.
+
 #### Scenario: Unreplied task becomes a candidate
 
 - **WHEN** an inbound text asks the operator to do something
@@ -147,40 +149,44 @@ For each whitelisted chat with new JSONL activity in the digest window, the syst
 - **WHEN** a `(chat_id, thread_id, message_id)` triple is marked `dismissed`
 - **THEN** a later digest does not include that triple as a candidate
 
+#### Scenario: Message already surfaced by Advice is skipped
+
+- **GIVEN** inbound message 1787 in chat -1002769941535 is owned by Advice batch 69 in `sent` status
+- **WHEN** the digest runs over a window containing message 1787
+- **THEN** message 1787 is not a candidate and the classifier is not invoked for it
+
+#### Scenario: Message Advice judged as needing no reply stays eligible
+
+- **GIVEN** inbound message 1800 is owned only by an Advice batch in `ignored` status
+- **WHEN** the digest runs and the classifier judges message 1800 a task
+- **THEN** message 1800 is a candidate
+
 
 <!-- @trace
-source: user-client-inbox-secretary
-updated: 2026-09-05
+source: inbox-advice-candidate-dedupe
+updated: 2026-11-18
 code:
-  - src/settings/page.html
-  - src/inbox/confirm.rs
-  - src/inbox/digest.rs
-  - src/inbox/record.rs
-  - src/telegram_user/mod.rs
-  - src/db/schema.sql
-  - src/inbox/whitelist.rs
-  - src/inbox/candidates.rs
-  - src/inbox/schedule.rs
-  - src/settings/mod.rs
-  - src/telegram_user/supervision.rs
-  - src/db/store.rs
-  - src/main.rs
-  - src/config.rs
-  - src/inbox/store.rs
-  - src/mcp/tools.rs
-  - src/telegram_user/auth.rs
-  - src/settings/tests.rs
-  - src/inbox/gate.rs
+  - src/db/userdata.rs
   - src/settings/handlers.rs
-  - src/inbox/mod.rs
-  - src/db/settings.rs
-  - src/inbox/capture.rs
-  - src/settings/state.rs
+  - src/db/store.rs
+  - src/static/js/planning/todos.js
+  - src/inbox/classifier.rs
+  - src/inbox/digest.rs
+  - src/brain.rs
+  - src/settings/tests.rs
+  - src/static/index.html
+  - src/static/js/planning/overview.js
+  - src/static/js/inbox/detail.js
+  - src/inbox/advice.rs
+  - src/inbox/advice_store.rs
   - src/inbox/runtime.rs
-  - src/inbox/summary.rs
-  - src/inbox/mention.rs
-  - src/inbox/names.rs
-  - src/lib.rs
+  - src/static/js/planning/calendar.js
+  - src/inbox/advice_agent.rs
+  - src/db/schema.sql
+  - scripts/test-control-panel.cjs
+  - src/static/css/pages.css
+  - src/inbox/pipeline.rs
+  - src/inbox/candidates.rs
 -->
 
 ---

@@ -558,9 +558,11 @@ mod tests {
             ".".to_string(),
         );
         let records = vec![rec()];
-        let result = tokio::task::spawn_blocking(move || select_candidates(&records, &mut clf))
-            .await
-            .unwrap();
+        let result = tokio::task::spawn_blocking(move || {
+            select_candidates(&records, &mut clf, &std::collections::HashSet::new())
+        })
+        .await
+        .unwrap();
         assert!(
             result.is_err(),
             "分類失敗應讓 select_candidates 回 Err（管線再轉成 AnalysisFailed）"

@@ -5524,6 +5524,130 @@ async function check(name, body) {
       assert.equal(await page.locator('#settings-summary-todo-types').innerText(), '2 個類型');
       assert.match(await page.locator('#settings-effect').innerText(), /立即生效/);
       assert.equal(await page.locator('.todo-type-row .todo-type-name').allInnerTexts().then(t => t.join(',')), '生活,工作');
+    await check('advice detail adds the source to todos and keeps the advice listed', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{
+            id: 70,
+            chat_title: '客戶群',
+            summary: '登入問題',
+            next_step: '看錯誤',
+            questions: [],
+            reply_draft: '',
+            todo_ref: null,
+            expired: false
+          }]
+        },
+        write: async route => route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: '{"ok":true,"ref":"#42"}'
+        })
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-70');
+      await page.locator('#inbox-advice-accept').waitFor();
+      const pendingRow = await page.locator('#inbox-advice-accept').evaluate(node => {
+        const row = node.closest('.inbox-actions-row');
+        const dismiss = document.getElementById('inbox-advice-dismiss');
+        return {
+          same: !!(row && dismiss && dismiss.parentElement === row),
+          children: row ? [...row.children].map(el => el.id || el.className) : []
+        };
+      });
+      assert.equal(pendingRow.same, true);
+      assert.deepEqual(pendingRow.children, ['inbox-advice-accept', 'inbox-advice-dismiss', 'inbox-busy-hint']);
+      assert.equal(await page.locator('#inbox-advice-dismiss').getAttribute('class'), 'inbox-btn-secondary');
+      await page.locator('#inbox-advice-accept').click();
+      await page.waitForFunction(() => document.getElementById('inbox-advice-todo'));
+      assert.equal(await page.locator('#inbox-advice-todo').textContent(), '已加入待辦 #42');
+      assert.equal(await page.locator('#inbox-advice-accept').count(), 0);
+      const addedRow = await page.locator('#inbox-advice-todo').evaluate(node => {
+        const row = node.closest('.inbox-actions-row');
+        const dismiss = document.getElementById('inbox-advice-dismiss');
+        return {
+          same: !!(row && dismiss && dismiss.parentElement === row),
+          children: row ? [...row.children].map(el => el.id || el.className) : []
+        };
+      });
+      assert.equal(addedRow.same, true);
+      assert.deepEqual(addedRow.children, ['inbox-advice-todo', 'inbox-advice-dismiss']);
+      assert.equal(await page.locator('#inbox-list-items [data-section="advice-70"]').count(), 1);
+      await context.close();
+    });
+
+    await check('advice detail shows an existing todo ref without the add control', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{
+            id: 70,
+            chat_title: '客戶群',
+            summary: '登入問題',
+            next_step: '看錯誤',
+            questions: [],
+            reply_draft: '',
+            todo_ref: '#42',
+            expired: false
+          }]
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-70');
+      await page.waitForFunction(() => document.getElementById('inbox-advice-todo'));
+      assert.equal(await page.locator('#inbox-advice-todo').textContent(), '已加入待辦 #42');
+      assert.equal(await page.locator('#inbox-advice-accept').count(), 0);
+      const addedRow = await page.locator('#inbox-advice-todo').evaluate(node => {
+        const row = node.closest('.inbox-actions-row');
+        const dismiss = document.getElementById('inbox-advice-dismiss');
+        return {
+          same: !!(row && dismiss && dismiss.parentElement === row),
+          children: row ? [...row.children].map(el => el.id || el.className) : []
+        };
+      });
+      assert.equal(addedRow.same, true);
+      assert.deepEqual(addedRow.children, ['inbox-advice-todo', 'inbox-advice-dismiss']);
+      assert.equal(await page.locator('#inbox-advice-dismiss').getAttribute('class'), 'inbox-btn-secondary');
+      await context.close();
+    });
+
+    await check('advice detail shows the sink error and restores the add control', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [{
+            id: 70,
+            chat_title: '客戶群',
+            summary: '登入問題',
+            next_step: '看錯誤',
+            questions: [],
+            reply_draft: '',
+            todo_ref: null,
+            expired: false
+          }]
+        },
+        write: async route => route.fulfill({
+          status: 502,
+          contentType: 'application/json',
+          body: '{"ok":false,"error":"notion 無回應"}'
+        })
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-70');
+      await page.locator('#inbox-advice-accept').click();
+      await page.waitForFunction(() => document.getElementById('inbox-advice-accept-error') && !document.getElementById('inbox-advice-accept-error').hidden);
+      assert.match(await page.locator('#inbox-advice-accept-error').textContent(), /notion 無回應/);
+      assert.equal(await page.locator('#inbox-advice-accept').isEnabled(), true);
+      await context.close();
+    });
+
       assert.equal(await page.locator('.todo-type-row').first().locator('.todo-type-count').innerText(), '0 筆待辦');
 
       await page.locator('#todo-type-new').fill('休閒');

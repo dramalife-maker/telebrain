@@ -1,3 +1,104 @@
+const adviceAcceptBusy = new Set();
+const adviceAcceptErrors = new Map();
+
+function adviceDismissButton(advice) {
+  const dismissBtn = document.createElement('button');
+  dismissBtn.type = 'button';
+  dismissBtn.id = 'inbox-advice-dismiss';
+  dismissBtn.className = 'inbox-btn-secondary';
+  dismissBtn.textContent = '略過';
+  dismissBtn.addEventListener('click', () => {
+    if (typeof handleDismissItem === 'function') {
+      handleDismissItem('advice', advice.id, advice.summary || ('建議 #' + advice.id));
+    }
+  });
+  return dismissBtn;
+}
+
+function renderAdviceTodoAction(advice, mainCol) {
+  const wrap = document.createElement('div');
+  wrap.className = 'inbox-actions-row';
+  const dismissBtn = adviceDismissButton(advice);
+  if (advice.todo_ref) {
+    const done = document.createElement('span');
+    done.id = 'inbox-advice-todo';
+    done.className = 'inbox-advice-todo';
+    done.textContent = '已加入待辦 ' + advice.todo_ref;
+    wrap.append(done, dismissBtn);
+    mainCol.appendChild(wrap);
+    return;
+  }
+
+  const errBox = document.createElement('div');
+  errBox.id = 'inbox-advice-accept-error';
+  errBox.className = 'inbox-error';
+  const err = adviceAcceptErrors.get(advice.id);
+  if (err) {
+    errBox.textContent = err;
+    errBox.hidden = false;
+  } else {
+    errBox.hidden = true;
+  }
+
+  const busy = adviceAcceptBusy.has(advice.id);
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'inbox-advice-accept';
+  btn.className = 'inbox-btn-primary';
+  btn.disabled = busy;
+  btn.textContent = busy ? '加入中…' : '加入待辦';
+
+  const hint = document.createElement('span');
+  hint.setAttribute('role', 'status');
+  hint.className = 'inbox-busy-hint';
+  hint.textContent = '正在交給大腦整理成待辦，可能要十幾秒；可以先處理其他項目。';
+  hint.hidden = !busy;
+
+  btn.addEventListener('click', () => { handleAcceptAdvice(advice); });
+  wrap.append(btn, dismissBtn, hint);
+  mainCol.append(errBox, wrap);
+}
+
+async function handleAcceptAdvice(advice) {
+  const id = advice.id;
+  adviceAcceptErrors.delete(id);
+  adviceAcceptBusy.add(id);
+  if (selectedInboxSection === 'advice-' + id) renderInboxDetail('advice-' + id);
+
+  let res;
+  let body;
+  try {
+    res = await fetch('/api/inbox/advice/' + id + '/accept', { method: 'POST' });
+    body = await res.json().catch(() => ({}));
+  } catch (_) {
+    adviceAcceptBusy.delete(id);
+    adviceAcceptErrors.set(id, '網路錯誤，請稍後重試');
+    if (selectedInboxSection === 'advice-' + id) renderInboxDetail('advice-' + id);
+    return;
+  }
+
+  adviceAcceptBusy.delete(id);
+  if (res.ok) {
+    const ref = (body && body.ref) || '';
+    if (currentInboxData && currentInboxData.advice) {
+      const item = currentInboxData.advice.find(entry => entry.id === id);
+      if (item) item.todo_ref = ref;
+    }
+    if (selectedInboxSection === 'advice-' + id) renderInboxDetail('advice-' + id);
+    return;
+  }
+  if (res.status === 400) {
+    if (typeof refreshInbox === 'function') await refreshInbox();
+    return;
+  }
+  let msg = (body && body.error) || '加入失敗';
+  if (res.status === 504) {
+    msg = ((body && body.error) ? body.error + '，' : '') + '可稍後重新整理確認結果。';
+  }
+  adviceAcceptErrors.set(id, msg);
+  if (selectedInboxSection === 'advice-' + id) renderInboxDetail('advice-' + id);
+}
+
 const candidateErrors = new Map();
 
 function showCandidateError(id, msg) {
@@ -835,6 +936,8 @@ function renderAdviceDetail(advice, container, tz) {
   draftCard.append(draftHead, draftP);
   mainCol.appendChild(draftCard);
 
+  renderAdviceTodoAction(advice, mainCol);
+
   copyBtn.addEventListener('click', async () => {
     const statusEl = el('inbox-copy-status');
     try {
@@ -853,21 +956,6 @@ function renderAdviceDetail(advice, container, tz) {
       if (s) s.textContent = '';
     }, 2000);
   });
-
-  // 7. 略過按鈕
-  const dismissWrap = document.createElement('div');
-  const dismissBtn = document.createElement('button');
-  dismissBtn.type = 'button';
-  dismissBtn.id = 'inbox-advice-dismiss';
-  dismissBtn.className = 'inbox-btn-secondary';
-  dismissBtn.textContent = '略過';
-  dismissBtn.addEventListener('click', () => {
-    if (typeof handleDismissItem === 'function') {
-      handleDismissItem('advice', advice.id, advice.summary || ('建議 #' + advice.id));
-    }
-  });
-  dismissWrap.appendChild(dismissBtn);
-  mainCol.appendChild(dismissWrap);
 
   if (typeof renderAdviceThread === 'function') {
     renderAdviceThread(advice.id);

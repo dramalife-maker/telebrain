@@ -1,5 +1,6 @@
 //! Inbox digest 入口；無有效 session 時為 no-op。
 
+use std::collections::HashSet;
 use std::path::Path;
 
 use crate::config::InboxConfig;
@@ -38,7 +39,7 @@ pub fn analyze_digest_records(
     mut on_candidate: impl FnMut(&DigestCandidate),
     mut notify_failure: impl FnMut(&str),
 ) -> DigestOutcome {
-    match select_candidates(records, classifier) {
+    match select_candidates(records, classifier, &HashSet::new()) {
         Ok(cands) => {
             for c in &cands {
                 on_candidate(c);

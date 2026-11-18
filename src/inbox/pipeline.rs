@@ -49,10 +49,19 @@ pub struct DigestPipelineDeps<'a> {
     pub classifier: &'a mut dyn RequestClassifier,
     pub resolver: &'a mut dyn TitleResolver,
     pub name_cache: &'a mut NameCache,
+    /// ready 或 sent 建議已擁有的 `(chat_id, thread_key, message_id)`。
+    pub surfaced_sources: &'a std::collections::HashSet<(i64, String, i64)>,
     /// 分析失敗時通知主場的訊息文字。
     pub notify_failure: &'a mut dyn FnMut(&str),
     /// 有候選時送出確認清單；零候選不會被呼叫。
     pub send_confirm: &'a mut dyn FnMut(&ConfirmList),
+}
+
+/// 測試與尚未載入資料庫時使用的空集合。
+pub fn empty_surfaced_sources() -> &'static std::collections::HashSet<(i64, String, i64)> {
+    static EMPTY: std::sync::LazyLock<std::collections::HashSet<(i64, String, i64)>> =
+        std::sync::LazyLock::new(std::collections::HashSet::new);
+    &EMPTY
 }
 
 fn resolve_tz(timezone: &str) -> Tz {
@@ -87,7 +96,7 @@ pub fn run_digest_pipeline(
 
     let labels = resolve_missing_titles(&records, deps.name_cache, deps.resolver);
 
-    let candidates = match select_candidates(&records, deps.classifier) {
+    let candidates = match select_candidates(&records, deps.classifier, deps.surfaced_sources) {
         Ok(c) => c,
         Err(err) => {
             (deps.notify_failure)(&format!("Inbox digest 分析失敗：{err}"));
@@ -295,6 +304,7 @@ mod tests {
                 classifier: &mut clf,
                 resolver: &mut resolver,
                 name_cache: &mut cache,
+                surfaced_sources: empty_surfaced_sources(),
                 notify_failure: &mut |msg| failures.push(msg.to_string()),
                 send_confirm: &mut |list: &ConfirmList| confirms.push(list.header.clone()),
             },
@@ -355,6 +365,7 @@ mod tests {
                 classifier: &mut clf,
                 resolver: &mut resolver,
                 name_cache: &mut cache,
+                surfaced_sources: empty_surfaced_sources(),
                 notify_failure: &mut |msg| failures.push(msg.to_string()),
                 send_confirm: &mut |list: &ConfirmList| confirms.push(list.header.clone()),
             },
@@ -407,6 +418,7 @@ mod tests {
                 classifier: &mut clf,
                 resolver: &mut resolver,
                 name_cache: &mut cache,
+                surfaced_sources: empty_surfaced_sources(),
                 notify_failure: &mut |msg| failures.push(msg.to_string()),
                 send_confirm: &mut |list: &ConfirmList| {
                     confirms.push(ConfirmList {
@@ -468,6 +480,7 @@ mod tests {
                 classifier: &mut clf,
                 resolver: &mut resolver,
                 name_cache: &mut cache,
+                surfaced_sources: empty_surfaced_sources(),
                 notify_failure: &mut |msg| failures.push(msg.to_string()),
                 send_confirm: &mut |list: &ConfirmList| confirms.push(list.header.clone()),
             },
@@ -519,6 +532,7 @@ mod tests {
                 classifier: &mut clf,
                 resolver: &mut resolver,
                 name_cache: &mut cache,
+                surfaced_sources: empty_surfaced_sources(),
                 notify_failure: &mut |msg| failures.push(msg.to_string()),
                 send_confirm: &mut |list: &ConfirmList| delivered.push(list.clone()),
             },
@@ -582,6 +596,7 @@ mod tests {
                 classifier: &mut clf,
                 resolver: &mut resolver,
                 name_cache: &mut cache,
+                surfaced_sources: empty_surfaced_sources(),
                 notify_failure: &mut |msg| failures.push(msg.to_string()),
                 send_confirm: &mut |list: &ConfirmList| confirms.push(list.header.clone()),
             },

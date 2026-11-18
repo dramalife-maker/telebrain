@@ -150,6 +150,10 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
             post(restore_inbox_candidate),
         )
         .route(
+            "/api/inbox/advice/{id}/accept",
+            post(accept_inbox_advice),
+        )
+        .route(
             "/api/inbox/advice/{id}/dismiss",
             post(dismiss_inbox_advice),
         )
@@ -3349,9 +3353,13 @@ async fn get_inbox(State(state): State<SettingsState>) -> Response {
     let pending_candidates = crate::inbox::candidate_store::list_pending_candidates(actions.pool())
         .await
         .unwrap_or_default();
+    let surfaced = crate::inbox::advice_store::list_surfaced_source_keys(actions.pool())
+        .await
+        .unwrap_or_default();
 
     let candidates: Vec<Value> = pending_candidates
         .into_iter()
+        .filter(|c| !surfaced.contains(&(c.chat_id, c.thread_key.clone(), c.message_id)))
         .map(|c| {
             let expired = crate::schedules::parse_sqlite(&c.created_at)
                 .map(|dt| (now - dt) > chrono::Duration::days(7))
@@ -3409,6 +3417,7 @@ async fn get_inbox(State(state): State<SettingsState>) -> Response {
                 "questions": questions,
                 "reply_draft": reply_draft,
                 "sent_at": b.sent_at,
+                "todo_ref": b.todo_ref,
                 "expired": expired,
             })
         })
@@ -3435,6 +3444,146 @@ async fn get_inbox(State(state): State<SettingsState>) -> Response {
         })),
     )
         .into_response()
+}
+
+async fn accept_inbox_advice(
+    State(state): State<SettingsState>,
+    PathParam(id): PathParam<i64>,
+) -> Response {
+    let Some(actions) = state.inbox_actions.as_ref() else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    };
+    let (is_running, timeout_dur) = match state.runtime.lock() {
+        Ok(r) => (
+            r.mode == crate::settings::RuntimeMode::Running,
+            r.inbox_accept_timeout,
+        ),
+        Err(_) => (false, std::time::Duration::from_secs(120)),
+    };
+    if !is_running {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "ok": false, "error": "收件匣未在執行中" })),
+        )
+            .into_response();
+    }
+
+    let batch = match crate::inbox::advice_store::get_batch(actions.pool(), id).await {
+        Ok(Some(batch)) => batch,
+        Ok(None) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到建議" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+    if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent
+        || batch.dismissed_at.is_some()
+        || batch.resolved_at.is_some()
+        || batch.todo_ref.is_some()
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "狀態不符" })),
+        )
+            .into_response();
+    }
+    let source = match crate::inbox::advice_store::latest_owned_inbound(actions.pool(), id).await {
+        Ok(Some(source)) => source,
+        Ok(None) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "沒有可加入的來源訊息" })),
+            )
+                .into_response();
+        }
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": err.to_string() })),
+            )
+                .into_response();
+        }
+    };
+
+    let pool = actions.pool().clone();
+    let actions = actions.clone();
+    let chat_id = source.chat_id;
+    let thread_key = source.thread_key;
+    let message_id = source.message_id;
+    let task = tokio::spawn(async move {
+        let thread_id = if thread_key.is_empty() {
+            None
+        } else {
+            Some(thread_key.as_str())
+        };
+        actions.add(chat_id, thread_id, message_id).await
+    });
+
+    match tokio::time::timeout(timeout_dur, task).await {
+        Ok(Ok(result)) => match result {
+            crate::chat::telegram::InboxActionResult::Added { r#ref } => {
+                match crate::inbox::advice_store::set_advice_todo_ref(&pool, id, &r#ref).await {
+                    Ok(true) => {
+                        (StatusCode::OK, Json(json!({ "ok": true, "ref": r#ref }))).into_response()
+                    }
+                    Ok(false) => (
+                        StatusCode::BAD_REQUEST,
+                        Json(json!({ "ok": false, "error": "狀態不符" })),
+                    )
+                        .into_response(),
+                    Err(err) => (
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        Json(json!({ "ok": false, "error": err.to_string() })),
+                    )
+                        .into_response(),
+                }
+            }
+            crate::chat::telegram::InboxActionResult::Processing => (
+                StatusCode::CONFLICT,
+                Json(json!({ "ok": false, "error": "處理中" })),
+            )
+                .into_response(),
+            crate::chat::telegram::InboxActionResult::Failed { reason } => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "error": reason })),
+            )
+                .into_response(),
+            crate::chat::telegram::InboxActionResult::NotFound => (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到來源訊息" })),
+            )
+                .into_response(),
+            crate::chat::telegram::InboxActionResult::AlreadyProcessed
+            | crate::chat::telegram::InboxActionResult::Dismissed => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "狀態不符" })),
+            )
+                .into_response(),
+        },
+        Ok(Err(join_err)) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": join_err.to_string() })),
+        )
+            .into_response(),
+        Err(_) => (
+            StatusCode::GATEWAY_TIMEOUT,
+            Json(json!({ "ok": false, "error": "逾時" })),
+        )
+            .into_response(),
+    }
 }
 
 async fn accept_inbox_candidate(

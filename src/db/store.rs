@@ -1010,6 +1010,7 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     .await?;
     ensure_column(pool, "inbox_advice_batches", "proposal_json", "TEXT").await?;
     ensure_column(pool, "inbox_advice_batches", "answers_json", "TEXT").await?;
+    ensure_column(pool, "inbox_advice_batches", "todo_ref", "TEXT").await?;
     drop_column_if_exists(pool, "app_settings", "permissions_bypass_default").await?;
     migrate_inbox_whitelist_from_legacy(pool).await?;
     ensure_todos_allow_doing(pool).await?;
@@ -3018,6 +3019,48 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(again.get::<Option<i64>, _>("reeval_watermark"), Some(120));
+    }
+
+    #[tokio::test]
+    async fn migration_adds_advice_todo_ref_column() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        sqlx::raw_sql(
+            "CREATE TABLE inbox_advice_batches (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                source_chat_id INTEGER NOT NULL,
+                source_thread_key TEXT NOT NULL DEFAULT '',
+                source_chat_title TEXT,
+                source_thread_title TEXT,
+                input_snapshot TEXT NOT NULL,
+                result_json TEXT,
+                status TEXT NOT NULL DEFAULT 'pending_analysis',
+                analysis_attempts INTEGER NOT NULL DEFAULT 0,
+                delivery_attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at TEXT NOT NULL DEFAULT (datetime('now')),
+                last_error TEXT,
+                home_chat_id INTEGER NOT NULL,
+                home_thread_id INTEGER,
+                sent_message_id INTEGER,
+                created_at TEXT NOT NULL DEFAULT '2026-11-10 10:00:00',
+                updated_at TEXT NOT NULL DEFAULT '2026-11-10 12:00:00'
+            );",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        apply_schema(&pool).await.unwrap();
+        let rows = sqlx::query("PRAGMA table_info(inbox_advice_batches)")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert!(
+            rows.iter()
+                .any(|row| row.get::<String, _>("name") == "todo_ref")
+        );
     }
 
     #[tokio::test]

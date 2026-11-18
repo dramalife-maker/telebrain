@@ -277,6 +277,14 @@ pub async fn tick_runtime_once(
     // 1. Digest tick (持有 lock)
     {
         let _guard = deps.lock.lock().await;
+        let surfaced =
+            match crate::inbox::advice_store::list_surfaced_source_keys(store.pool()).await {
+                Ok(keys) => keys,
+                Err(err) => {
+                    tracing::error!(error = %err, "讀取已呈現來源失敗");
+                    std::collections::HashSet::new()
+                }
+            };
         let _ = tick_inbox(&cfg.inbox, &scheduler_cfg, data_dir, now, |window| {
             run_digest_pipeline(
                 &inbox_root_path,
@@ -286,6 +294,7 @@ pub async fn tick_runtime_once(
                     classifier: &mut classifier,
                     resolver: &mut resolver,
                     name_cache,
+                    surfaced_sources: &surfaced,
                     notify_failure: &mut |msg| {
                         if let Err(err) = (deps.notify_failure)(msg) {
                             tracing::error!(error = %err, "inbox digest 失敗通知送不出去");
@@ -417,6 +426,14 @@ impl InboxDigestRunner {
         let mut resolver = ReceiveHubTitleResolver::new(self.deps.receive_hub.clone());
         let mut name_cache = NameCache::default();
 
+        let surfaced =
+            match crate::inbox::advice_store::list_surfaced_source_keys(self.store.pool()).await {
+                Ok(keys) => keys,
+                Err(err) => {
+                    tracing::error!(error = %err, "讀取已呈現來源失敗");
+                    std::collections::HashSet::new()
+                }
+            };
         let result = run_forced_digest(
             &cfg.inbox,
             &cfg.scheduler,
@@ -426,6 +443,7 @@ impl InboxDigestRunner {
                 classifier: &mut classifier,
                 resolver: &mut resolver,
                 name_cache: &mut name_cache,
+                surfaced_sources: &surfaced,
                 notify_failure: &mut |msg| {
                     if let Err(err) = (self.deps.notify_failure)(msg) {
                         tracing::error!(error = %err, "inbox digest 失敗通知送不出去");
@@ -457,6 +475,7 @@ impl InboxDigestRunner {
 mod tests {
     use super::*;
     use crate::config::{InboxConfig, SchedulerConfig};
+    use crate::inbox::pipeline::empty_surfaced_sources;
     use crate::inbox::record::{Direction, InboxRecord};
     use crate::inbox::store::{append_record, chat_jsonl_path};
     use crate::inbox::summary::{SummaryInput, write_summary};
@@ -739,6 +758,7 @@ mod tests {
                 classifier: &mut clf,
                 resolver: &mut resolver,
                 name_cache: &mut cache,
+                surfaced_sources: empty_surfaced_sources(),
                 notify_failure: &mut |_| {},
                 send_confirm: &mut |_| {},
             },
@@ -790,6 +810,7 @@ mod tests {
                 classifier: &mut clf,
                 resolver: &mut resolver,
                 name_cache: &mut cache,
+                surfaced_sources: empty_surfaced_sources(),
                 notify_failure: &mut |_| {},
                 send_confirm: &mut |_| confirms += 1,
             },
@@ -844,6 +865,7 @@ mod tests {
                 classifier: &mut clf,
                 resolver: &mut resolver,
                 name_cache: &mut cache,
+                surfaced_sources: empty_surfaced_sources(),
                 notify_failure: &mut |_| {},
                 send_confirm: &mut |_| {},
             },
@@ -1150,6 +1172,7 @@ mod tests {
                 classifier: &mut clf,
                 resolver: &mut resolver,
                 name_cache: &mut cache,
+                surfaced_sources: empty_surfaced_sources(),
                 notify_failure: &mut |_| {},
                 send_confirm: &mut |list| match failing_send_confirm(list) {
                     Ok(()) => persist_confirm_candidates(store.pool(), &list.entries),
@@ -1175,6 +1198,7 @@ mod tests {
                 classifier: &mut clf,
                 resolver: &mut resolver,
                 name_cache: &mut cache,
+                surfaced_sources: empty_surfaced_sources(),
                 notify_failure: &mut |_| {},
                 send_confirm: &mut |list| match success_send_confirm(list) {
                     Ok(()) => persist_confirm_candidates(store.pool(), &list.entries),

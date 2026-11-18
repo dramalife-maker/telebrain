@@ -328,6 +328,7 @@ CREATE TABLE IF NOT EXISTS inbox_advice_batches (
     reeval_next_attempt_at TEXT,
     proposal_json      TEXT,
     answers_json       TEXT,
+    todo_ref           TEXT,
     created_at         TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at         TEXT    NOT NULL DEFAULT (datetime('now'))
 );

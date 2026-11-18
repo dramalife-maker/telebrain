@@ -96,6 +96,8 @@ pub struct AdviceBatchRecord {
     pub reeval_next_attempt_at: Option<String>,
     pub proposal_json: Option<String>,
     pub answers_json: Option<String>,
+    /// 建議加入待辦後的 ref；空表示尚未加入。
+    pub todo_ref: Option<String>,
     pub created_at: String,
     pub updated_at: String,
 }
@@ -150,6 +152,11 @@ fn row_to_batch(row: sqlx::sqlite::SqliteRow) -> Option<AdviceBatchRecord> {
             .filter(|s| !s.is_empty()),
         answers_json: row
             .try_get::<Option<String>, _>("answers_json")
+            .ok()
+            .flatten()
+            .filter(|s| !s.is_empty()),
+        todo_ref: row
+            .try_get::<Option<String>, _>("todo_ref")
             .ok()
             .flatten()
             .filter(|s| !s.is_empty()),
@@ -1006,6 +1013,66 @@ pub enum AdviceActionResult {
     InvalidState,
 }
 
+/// 寫入待辦 ref。只在 sent、未略過、未結束、且尚未有 ref 時成功。
+pub async fn set_advice_todo_ref(pool: &SqlitePool, id: i64, todo_ref: &str) -> sqlx::Result<bool> {
+    let result = sqlx::query(
+        "UPDATE inbox_advice_batches \
+         SET todo_ref = ?, updated_at = datetime('now') \
+         WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL \
+           AND resolved_at IS NULL AND todo_ref IS NULL",
+    )
+    .bind(todo_ref)
+    .bind(id)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() == 1)
+}
+
+/// ready 或 sent 建議擁有的來源，含已略過與已結束的批次。
+pub async fn list_surfaced_source_keys(
+    pool: &SqlitePool,
+) -> sqlx::Result<HashSet<(i64, String, i64)>> {
+    let rows = sqlx::query(
+        "SELECT i.source_chat_id, i.source_thread_key, i.source_message_id \
+         FROM inbox_advice_inputs i \
+         JOIN inbox_advice_batches b ON b.id = i.batch_id \
+         WHERE b.status IN ('ready', 'sent')",
+    )
+    .fetch_all(pool)
+    .await?;
+    let mut keys = HashSet::new();
+    for row in rows {
+        keys.insert((
+            row.get("source_chat_id"),
+            row.get("source_thread_key"),
+            row.get("source_message_id"),
+        ));
+    }
+    Ok(keys)
+}
+
+/// 建議擁有的 inbound 來源裡 message id 最大的一則。`inbox_advice_inputs` 只記 inbound。
+pub async fn latest_owned_inbound(
+    pool: &SqlitePool,
+    batch_id: i64,
+) -> sqlx::Result<Option<SourceRef>> {
+    let row = sqlx::query(
+        "SELECT source_chat_id, source_thread_key, source_message_id \
+         FROM inbox_advice_inputs \
+         WHERE batch_id = ? \
+         ORDER BY source_message_id DESC \
+         LIMIT 1",
+    )
+    .bind(batch_id)
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.map(|row| SourceRef {
+        chat_id: row.get("source_chat_id"),
+        thread_key: row.get("source_thread_key"),
+        message_id: row.get("source_message_id"),
+    }))
+}
+
 /// 列出 status='sent'、尚未略過、且 resolved_at 為空的建議，依 sent_at 由新到舊。
 pub async fn list_active_advice(pool: &SqlitePool) -> sqlx::Result<Vec<AdviceBatchRecord>> {
     let rows = sqlx::query(
@@ -1687,5 +1754,97 @@ pub mod tests {
         assert_eq!(open[0].summary, "摘要11");
         assert_eq!(open[0].source_chat_title.as_deref(), Some("客戶群"));
         assert_eq!(open[0].source_thread_title.as_deref(), Some("報價"));
+    }
+
+    #[tokio::test]
+    async fn todo_ref_writes_only_for_open_sent_advice() {
+        let store = temp_store().await;
+        let pool = store.pool();
+        for (id, status, dismissed, resolved, existing) in [
+            (1_i64, "pending_analysis", None, None, None),
+            (2, "sent", Some("2026-11-18 00:00:00"), None, None),
+            (3, "sent", None, Some("2026-11-18 00:00:00"), None),
+            (4, "sent", None, None, Some("#1")),
+            (5, "sent", None, None, None),
+        ] {
+            sqlx::query(
+                "INSERT INTO inbox_advice_batches (
+                    id, source_chat_id, source_thread_key, input_snapshot, status,
+                    home_chat_id, dismissed_at, resolved_at, todo_ref
+                ) VALUES (?, -100, '', 'snap', ?, -10, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(status)
+            .bind(dismissed)
+            .bind(resolved)
+            .bind(existing)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        assert!(!set_advice_todo_ref(pool, 1, "#9").await.unwrap());
+        assert!(!set_advice_todo_ref(pool, 2, "#9").await.unwrap());
+        assert!(!set_advice_todo_ref(pool, 3, "#9").await.unwrap());
+        assert!(!set_advice_todo_ref(pool, 4, "#9").await.unwrap());
+        assert!(set_advice_todo_ref(pool, 5, "#9").await.unwrap());
+        assert!(!set_advice_todo_ref(pool, 5, "#10").await.unwrap());
+        let saved = get_batch(pool, 5).await.unwrap().unwrap();
+        assert_eq!(saved.todo_ref.as_deref(), Some("#9"));
+    }
+
+    #[tokio::test]
+    async fn surfaced_sources_are_ready_or_sent_including_closed() {
+        let store = temp_store().await;
+        let pool = store.pool();
+        for (id, status) in [
+            (1_i64, "pending_analysis"),
+            (2, "ignored"),
+            (3, "failed"),
+            (4, "expired"),
+            (5, "ready"),
+            (6, "sent"),
+            (7, "sent"),
+        ] {
+            sqlx::query(
+                "INSERT INTO inbox_advice_batches (
+                    id, source_chat_id, source_thread_key, input_snapshot, status, home_chat_id,
+                    dismissed_at, resolved_at
+                ) VALUES (?, -100, '42', 'snap', ?, -10, ?, ?)",
+            )
+            .bind(id)
+            .bind(status)
+            .bind(if id == 6 {
+                Some("2026-11-18 00:00:00")
+            } else {
+                None
+            })
+            .bind(if id == 7 {
+                Some("2026-11-18 00:00:00")
+            } else {
+                None
+            })
+            .execute(pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO inbox_advice_inputs (
+                    batch_id, source_chat_id, source_thread_key, source_message_id
+                ) VALUES (?, -100, '42', ?)",
+            )
+            .bind(id)
+            .bind(1000 + id)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+        let keys = list_surfaced_source_keys(pool).await.unwrap();
+        assert!(keys.contains(&(-100, "42".into(), 1005)));
+        assert!(keys.contains(&(-100, "42".into(), 1006)));
+        assert!(keys.contains(&(-100, "42".into(), 1007)));
+        for id in 1..=4 {
+            assert!(!keys.contains(&(-100, "42".into(), 1000 + id)));
+        }
+        let latest = latest_owned_inbound(pool, 7).await.unwrap().unwrap();
+        assert_eq!(latest.message_id, 1007);
     }
 }

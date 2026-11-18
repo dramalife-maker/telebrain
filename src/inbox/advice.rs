@@ -3623,6 +3623,7 @@ for line in sys.stdin:
             reeval_next_attempt_at: None,
             proposal_json: None,
             answers_json: None,
+            todo_ref: None,
             created_at: "2026-11-16 12:00:00".into(),
             updated_at: "2026-11-16 12:00:00".into(),
         };
@@ -3679,6 +3680,7 @@ for line in sys.stdin:
             reeval_next_attempt_at: None,
             proposal_json: None,
             answers_json: None,
+            todo_ref: None,
             created_at: "2026-11-16 12:00:00".into(),
             updated_at: "2026-11-16 12:00:00".into(),
         };

@@ -1,5 +1,7 @@
 //! Digest 候選：同 thread 未回覆 + 模型判定為請求／任務；已 captured／dismissed 排除。
 
+use std::collections::HashSet;
+
 use crate::inbox::record::{Direction, InboxRecord};
 
 /// 模型（或測試 stub）對「是否為請求／任務」的判定。
@@ -17,6 +19,7 @@ pub struct DigestCandidate {
 pub fn select_candidates(
     records: &[InboxRecord],
     classifier: &mut dyn RequestClassifier,
+    surfaced: &HashSet<(i64, String, i64)>,
 ) -> Result<Vec<DigestCandidate>, String> {
     let mut out = Vec::new();
     for (idx, rec) in records.iter().enumerate() {
@@ -27,6 +30,14 @@ pub fn select_candidates(
             continue;
         }
         if has_later_outbound(records, idx, rec) {
+            continue;
+        }
+        let key = (
+            rec.chat_id,
+            rec.thread_id.clone().unwrap_or_default(),
+            rec.message_id,
+        );
+        if surfaced.contains(&key) {
             continue;
         }
         if !classifier.is_request_or_task(rec)? {
@@ -118,7 +129,7 @@ mod tests {
             None,
         )];
         let mut clf = AlwaysTask;
-        let cands = select_candidates(&records, &mut clf).unwrap();
+        let cands = select_candidates(&records, &mut clf, &HashSet::new()).unwrap();
         assert_eq!(cands.len(), 1);
         assert_eq!(cands[0].record.message_id, 1);
     }
@@ -137,7 +148,7 @@ mod tests {
             outbound(2, -100123, Some("42"), "2026-09-05T12:05:00+08:00"),
         ];
         let mut clf = AlwaysTask;
-        let cands = select_candidates(&records, &mut clf).unwrap();
+        let cands = select_candidates(&records, &mut clf, &HashSet::new()).unwrap();
         assert!(cands.is_empty());
     }
 
@@ -155,7 +166,7 @@ mod tests {
             outbound(2, -100123, Some("99"), "2026-09-05T12:05:00+08:00"),
         ];
         let mut clf = AlwaysTask;
-        let cands = select_candidates(&records, &mut clf).unwrap();
+        let cands = select_candidates(&records, &mut clf, &HashSet::new()).unwrap();
         assert_eq!(cands.len(), 1);
         assert_eq!(cands[0].record.message_id, 1);
     }
@@ -171,7 +182,7 @@ mod tests {
             Some("dismissed"),
         )];
         let mut clf = AlwaysTask;
-        let cands = select_candidates(&records, &mut clf).unwrap();
+        let cands = select_candidates(&records, &mut clf, &HashSet::new()).unwrap();
         assert!(cands.is_empty());
     }
 
@@ -186,7 +197,52 @@ mod tests {
             None,
         )];
         let mut clf = NeverTask;
-        let cands = select_candidates(&records, &mut clf).unwrap();
+        let cands = select_candidates(&records, &mut clf, &HashSet::new()).unwrap();
         assert!(cands.is_empty());
+    }
+
+    struct CountingTask {
+        calls: usize,
+    }
+
+    impl RequestClassifier for CountingTask {
+        fn is_request_or_task(&mut self, _record: &InboxRecord) -> Result<bool, String> {
+            self.calls += 1;
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn message_surfaced_by_advice_is_skipped() {
+        let records = vec![inbound(
+            1787,
+            -1002769941535,
+            Some("42"),
+            "2026-09-05T12:00:00+08:00",
+            "請改權限",
+            None,
+        )];
+        let surfaced = HashSet::from([(-1002769941535, "42".into(), 1787)]);
+        let mut clf = CountingTask { calls: 0 };
+        let cands = select_candidates(&records, &mut clf, &surfaced).unwrap();
+        assert!(cands.is_empty());
+        assert_eq!(clf.calls, 0);
+    }
+
+    #[test]
+    fn message_ignored_by_advice_stays_eligible() {
+        let records = vec![inbound(
+            1800,
+            -1002769941535,
+            None,
+            "2026-09-05T12:00:00+08:00",
+            "記一下",
+            None,
+        )];
+        let mut clf = CountingTask { calls: 0 };
+        let cands = select_candidates(&records, &mut clf, &HashSet::new()).unwrap();
+        assert_eq!(cands.len(), 1);
+        assert_eq!(cands[0].record.message_id, 1800);
+        assert_eq!(clf.calls, 1);
     }
 }
