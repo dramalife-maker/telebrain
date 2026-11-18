@@ -339,14 +339,21 @@ async function saveTodoSyncEditor() {
 }
 
 async function loadTodoSyncTools() {
-  if (todoSyncEditingId == null) {
-    setTodoSyncError('todo-sync-editor-error', '請先儲存連接器，再讀取工具清單');
+  const url = el('todo-sync-url').value.trim();
+  if (!url) {
+    setTodoSyncError('todo-sync-editor-error', '請先填寫 MCP 網址');
     return;
   }
-  const { res, body } = await todoSyncRead('/api/todo-connectors/' + todoSyncEditingId + '/tools', {
+  const payload = { url };
+  if (todoSyncReplaceToken) {
+    const token = el('todo-sync-token').value;
+    if (token) payload.token = token;
+  }
+  if (todoSyncEditingId != null) payload.id = todoSyncEditingId;
+  const { res, body } = await todoSyncRead('/api/todo-connectors/tools', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: '{}',
+    body: JSON.stringify(payload),
   });
   const list = el('todo-sync-tool-list');
   list.replaceChildren();

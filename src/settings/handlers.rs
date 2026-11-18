@@ -90,6 +90,10 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
                 .post(crate::todo_sync::http::create_todo_connector),
         )
         .route(
+            "/api/todo-connectors/tools",
+            post(crate::todo_sync::http::probe_connector_tools),
+        )
+        .route(
             "/api/todo-connectors/{id}",
             patch(crate::todo_sync::http::update_todo_connector)
                 .delete(crate::todo_sync::http::delete_todo_connector),

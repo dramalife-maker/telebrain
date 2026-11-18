@@ -7473,6 +7473,9 @@ async function check(name, body) {
         if (push && method === 'POST') {
           return route.fulfill({ json: { ok: true, external_id: 'ext-9', arguments: {}, result: '{"id":"ext-9"}' } });
         }
+        if (url.pathname === '/api/todo-connectors/tools' && method === 'POST') {
+          return route.fulfill({ json: { ok: true, tools: [{ name: 'create_task', description: '建立', input_schema: { type: 'object', properties: { name: { type: 'string' } } } }] } });
+        }
         const tools = url.pathname.match(/^\/api\/todo-connectors\/(\d+)\/tools$/);
         if (tools && method === 'POST') {
           return route.fulfill({ json: { ok: true, tools: [{ name: 'create_task', description: '建立', input_schema: { type: 'object', properties: { name: { type: 'string' } } } }] } });
@@ -7581,6 +7584,79 @@ async function check(name, body) {
       assert.match(await page.locator('#settings-apply-description').textContent(), /客戶同步/);
       await page.locator('#confirm-settings-apply').click();
       await page.waitForFunction(() => document.getElementById('settings-summary-todo-sync')?.textContent === '尚未設定連接器');
+      await context.close();
+    });
+
+    await check('new connector reads tools from the form url before it is saved', async () => {
+      const connectors = [];
+      const calls = [];
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/todo-connectors**', async route => {
+        const url = new URL(route.request().url());
+        const method = route.request().method();
+        let body = null;
+        if (method !== 'GET') {
+          try { body = route.request().postDataJSON(); } catch (_) {}
+        }
+        calls.push({ path: url.pathname, method, body });
+        if (url.pathname === '/api/todo-connectors/tools' && method === 'POST') {
+          return route.fulfill({ json: { ok: true, tools: [{ name: 'create_task', description: '建立', input_schema: { type: 'object', properties: { name: { type: 'string' } } } }] } });
+        }
+        if (url.pathname === '/api/todo-connectors' && method === 'GET') {
+          return route.fulfill({ json: { ok: true, connectors } });
+        }
+        if (url.pathname === '/api/todo-connectors' && method === 'POST') {
+          const id = connectors.length + 1;
+          connectors.push({ id, token_set: false, token_hint: '', ...body });
+          return route.fulfill({ status: 201, json: { ok: true, id } });
+        }
+        return route.fulfill({ status: 404, json: { ok: false, error: 'not found' } });
+      });
+      await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await context.route('**/api/todo-sync/status', route => route.fulfill({ json: { ok: true, running: false, connectors: [] } }));
+      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.locator('#todo-sync-add').click();
+      await page.locator('#todo-sync-name').fill('客戶同步');
+      await page.locator('#todo-sync-url').fill('https://example.test/mcp');
+      await page.locator('#todo-sync-tools').click();
+      await page.locator('.todo-sync-tool', { hasText: 'create_task' }).locator('button', { hasText: '用於新增' }).click();
+      assert.equal(await page.locator('#todo-sync-create-tool').inputValue(), 'create_task');
+      const toolCall = calls.find(call => call.path === '/api/todo-connectors/tools');
+      assert.ok(toolCall, 'tool list request was sent');
+      assert.equal(toolCall.body.url, 'https://example.test/mcp');
+      assert.equal(toolCall.body.id, undefined);
+      assert.equal(toolCall.body.token, undefined);
+      await page.locator('#todo-sync-create-args').fill('{"name":"{{title}}"}');
+      await page.locator('#todo-sync-save').click();
+      await page.waitForFunction(() => document.getElementById('settings-summary-todo-sync')?.textContent === '1 個連接器');
+      const saveCall = calls.find(call => call.path === '/api/todo-connectors' && call.method === 'POST');
+      assert.ok(saveCall, 'connector was saved');
+      assert.equal(saveCall.body.create_tool, 'create_task');
+      assert.ok(calls.findIndex(call => call.path === '/api/todo-connectors/tools') < calls.findIndex(call => call.path === '/api/todo-connectors' && call.method === 'POST'));
+      await context.close();
+    });
+
+    await check('empty connector url prompts to fill the MCP address and sends no request', async () => {
+      const calls = [];
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/todo-connectors**', async route => {
+        const url = new URL(route.request().url());
+        calls.push({ path: url.pathname, method: route.request().method() });
+        if (url.pathname === '/api/todo-connectors' && route.request().method() === 'GET') {
+          return route.fulfill({ json: { ok: true, connectors: [] } });
+        }
+        return route.fulfill({ status: 500, json: { ok: false, error: 'should not be called' } });
+      });
+      await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await context.route('**/api/todo-sync/status', route => route.fulfill({ json: { ok: true, running: false, connectors: [] } }));
+      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.locator('#todo-sync-add').click();
+      await page.locator('#todo-sync-tools').click();
+      await page.locator('#todo-sync-editor-error').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#todo-sync-editor-error').textContent(), '請先填寫 MCP 網址');
+      assert.equal(calls.filter(call => call.path === '/api/todo-connectors/tools').length, 0);
       await context.close();
     });
 

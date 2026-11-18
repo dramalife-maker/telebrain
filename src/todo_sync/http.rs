@@ -14,7 +14,7 @@ use crate::settings::SettingsState;
 use crate::todo_sync::client::{call_remote_tool, list_remote_tools};
 use crate::todo_sync::template::{
     TemplateFields, TemplateKind, extract_external_id, render_template, scrub_secret, split_when,
-    token_hint,
+    token_hint, valid_mcp_url,
 };
 
 fn store_of(state: &SettingsState) -> Option<UserDataStore> {
@@ -292,6 +292,55 @@ pub async fn delete_todo_connector(
     }
 }
 
+pub async fn probe_connector_tools(
+    State(state): State<SettingsState>,
+    body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let Some(ud) = store_of(&state) else {
+        return unavailable();
+    };
+    let Some(map) = object_body(body) else {
+        return bad_body();
+    };
+    let Some(raw_url) = require_str(&map, "url") else {
+        return bad_body();
+    };
+    let url = raw_url.trim();
+    if !valid_mcp_url(url) {
+        return error_response(ConnectorError::Invalid(
+            "MCP 網址必須是 http 或 https".to_string(),
+        ));
+    }
+    let supplied_token = match map.get("token") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(text.as_str()),
+        Some(_) => return bad_body(),
+    };
+    let id = match map.get("id") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(number)) => match number.as_i64() {
+            Some(id) => Some(id),
+            None => return bad_body(),
+        },
+        Some(_) => return bad_body(),
+    };
+    let stored = match id {
+        None => None,
+        Some(id) => match load_connector(&ud, id).await {
+            Ok(row) => Some(row),
+            Err(response) => return response,
+        },
+    };
+    let token = if let Some(text) = supplied_token.filter(|text| !text.is_empty()) {
+        text.to_string()
+    } else if let Some(row) = stored.as_ref().filter(|row| row.url == url) {
+        row.token.clone()
+    } else {
+        String::new()
+    };
+    tools_response(&token, list_remote_tools(url, &token).await)
+}
+
 pub async fn list_connector_tools(
     State(state): State<SettingsState>,
     Path(id): Path<i64>,
@@ -303,7 +352,17 @@ pub async fn list_connector_tools(
         Ok(row) => row,
         Err(response) => return response,
     };
-    match list_remote_tools(&record.url, &record.token).await {
+    tools_response(
+        &record.token,
+        list_remote_tools(&record.url, &record.token).await,
+    )
+}
+
+fn tools_response(
+    token: &str,
+    result: Result<Vec<crate::todo_sync::client::RemoteTool>, String>,
+) -> Response {
+    match result {
         Ok(tools) => Json(json!({
             "ok": true,
             "tools": tools.into_iter().map(|tool| json!({
@@ -313,7 +372,7 @@ pub async fn list_connector_tools(
             })).collect::<Vec<_>>(),
         }))
         .into_response(),
-        Err(message) => upstream_error(&record.token, &message),
+        Err(message) => upstream_error(token, &message),
     }
 }
 

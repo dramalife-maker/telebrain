@@ -8008,6 +8008,145 @@ async fn todo_connector_unreachable_server_is_502() {
 }
 
 #[tokio::test]
+async fn probe_tools_without_saved_connector() {
+    let fake = crate::todo_sync::fake::start().await;
+    let app = router(test_state_with_store().await);
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors/tools",
+            serde_json::json!({ "url": &fake.url, "token": "secret-abcd" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let tools: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        tools["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|tool| tool["name"] == "create_task")
+    );
+    let auths = fake.auths.lock().unwrap().clone();
+    assert!(
+        auths.iter().any(|header| header == "Bearer secret-abcd"),
+        "{auths:?}"
+    );
+    let (status, listed) = call(app, get("/api/todo-connectors")).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let json: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(json["connectors"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn probe_tools_reuses_token_for_same_url() {
+    let fake = crate::todo_sync::fake::start().await;
+    let app = router(test_state_with_store().await);
+    let (_, created) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors",
+            connector_payload("沿用", &fake.url, "secret-abcd", "create_task"),
+        ),
+    )
+    .await;
+    let id = serde_json::from_str::<serde_json::Value>(&created).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    fake.auths.lock().unwrap().clear();
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors/tools",
+            serde_json::json!({ "url": &fake.url, "id": id }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let auths = fake.auths.lock().unwrap().clone();
+    assert!(
+        auths.iter().any(|header| header == "Bearer secret-abcd"),
+        "{auths:?}"
+    );
+    assert!(!body.contains("secret-abcd"), "{body}");
+}
+
+#[tokio::test]
+async fn probe_tools_drops_token_for_changed_url() {
+    let saved = crate::todo_sync::fake::start().await;
+    let other = crate::todo_sync::fake::start().await;
+    let app = router(test_state_with_store().await);
+    let (_, created) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors",
+            connector_payload("換址", &saved.url, "secret-abcd", "create_task"),
+        ),
+    )
+    .await;
+    let id = serde_json::from_str::<serde_json::Value>(&created).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    saved.auths.lock().unwrap().clear();
+    other.auths.lock().unwrap().clear();
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors/tools",
+            serde_json::json!({ "url": &other.url, "id": id }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let auths = other.auths.lock().unwrap().clone();
+    assert!(auths.iter().all(|header| header.is_empty()), "{auths:?}");
+    assert!(!body.contains("secret-abcd"), "{body}");
+    assert!(saved.auths.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn probe_tools_rejects_bad_url() {
+    let app = router(test_state_with_store().await);
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors/tools",
+            serde_json::json!({ "url": "ftp://mcp.example/notion", "token": "secret-abcd" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(json["error"].is_string());
+    assert!(!body.contains("secret-abcd"), "{body}");
+    let (status, listed) = call(app, get("/api/todo-connectors")).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(listed["connectors"].as_array().unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn probe_tools_unknown_id_is_404() {
+    let fake = crate::todo_sync::fake::start().await;
+    let app = router(test_state_with_store().await);
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors/tools",
+            serde_json::json!({ "url": &fake.url, "id": 999 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["error"],
+        "找不到該連接器"
+    );
+    assert!(fake.auths.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn todo_sync_interval_bounds_and_type_connector() {
     let app = router(test_state_with_store().await);
     let (status, body) = call(app.clone(), get("/api/todo-sync/settings")).await;
