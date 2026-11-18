@@ -3128,6 +3128,6 @@
     width: 100%;
   }
   .todo-context-arrow {
-    font-size: 10px;
+    font-size: var(--font-small);
     color: var(--muted);
   }
