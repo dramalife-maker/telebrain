@@ -1946,6 +1946,62 @@ async function check(name, body) {
       await again.context.close();
     });
 
+    await check('overview completed row aligns checkbox with title and completed time within 2px', async () => {
+      const openTodo = { id: 7, title: '買牛奶', content: '', status: 'open', due_at: '2026-11-06', due_date: '2026-11-06' };
+      const completed = [
+        { id: 501, title: '寫完報告', content: '細節', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 01:00:00', completed_date: '2026-11-06', completed_time: '09:00' },
+      ];
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos/completed**', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, todos: completed } });
+      });
+      await context.route('**/api/todos', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: [openTodo] } });
+      });
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto('http://telebrain.test/?view=overview');
+
+      const normalRow = page.locator('#overview-day-list .todo-row[data-id="7"]');
+      await normalRow.waitFor({ state: 'visible' });
+      const normalCheckbox = normalRow.locator('.todo-checkbox');
+      const normalCbBox = await normalCheckbox.boundingBox();
+
+      const groupToggle = page.locator('#overview-completed-toggle');
+      await groupToggle.waitFor({ state: 'visible' });
+      await groupToggle.click();
+
+      const completedRow = page.locator('#overview-completed-list .todo-row[data-id="501"]');
+      await completedRow.waitFor({ state: 'visible' });
+      const completedCheckbox = completedRow.locator('.todo-checkbox');
+      const completedTitle = completedRow.locator('.todo-content');
+      const completedTime = completedRow.locator('.overview-completed-time');
+
+      const cbBox = await completedCheckbox.boundingBox();
+      const titleBox = await completedTitle.boundingBox();
+      const timeBox = await completedTime.boundingBox();
+
+      assert.ok(cbBox && titleBox && timeBox && normalCbBox, 'all elements have bounding boxes');
+
+      const screenshot1440 = path.join(output, 'overview-completed-align-1440.png');
+      await page.screenshot({ path: screenshot1440, fullPage: true });
+      console.log('SCREENSHOT_1440:', screenshot1440);
+
+      assert.equal(Math.round(cbBox.x), Math.round(normalCbBox.x), 'completed checkbox left aligns with normal todo checkbox');
+
+      const cbCenterY = cbBox.y + cbBox.height / 2;
+      const titleCenterY = titleBox.y + titleBox.height / 2;
+      const timeCenterY = timeBox.y + timeBox.height / 2;
+      const diffTitleY = Math.abs(cbCenterY - titleCenterY);
+      const diffTimeY = Math.abs(cbCenterY - timeCenterY);
+      assert.ok(diffTitleY <= 2, `checkbox and title vertical centers align within 2px (diff: ${diffTitleY})`);
+      assert.ok(diffTimeY <= 2, `checkbox and completed time vertical centers align within 2px (diff: ${diffTimeY})`);
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('overview back-to-today keeps its space so the calendar link does not shift', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       await page.setViewportSize({ width: 1440, height: 900 });
@@ -2680,6 +2736,53 @@ async function check(name, body) {
 
       await page.keyboard.press('Escape');
       await menu.waitFor({ state: 'hidden' });
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('todo context menu status items show checkmark on the right via after pseudo-element with text on the left', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await page.goto('http://telebrain.test/?view=overview');
+      const row = page.locator('#overview-day-list .todo-row[data-id="7"]');
+      await row.waitFor({ state: 'visible' });
+      await row.click({ button: 'right' });
+      const menu = page.locator('#todo-context-menu');
+      await menu.waitFor({ state: 'visible' });
+
+      const checkedItem = menu.locator('[data-action="status"][role="menuitemradio"][aria-checked="true"]');
+      await checkedItem.waitFor({ state: 'visible' });
+
+      const details = await checkedItem.evaluate(el => {
+        const itemRect = el.getBoundingClientRect();
+        const afterStyle = window.getComputedStyle(el, '::after');
+        const beforeStyle = window.getComputedStyle(el, '::before');
+        const range = document.createRange();
+        range.selectNodeContents(el.firstChild);
+        const textRect = range.getBoundingClientRect();
+        return {
+          afterContent: afterStyle.content,
+          beforeContent: beforeStyle.content,
+          itemLeft: itemRect.left,
+          itemRight: itemRect.right,
+          itemWidth: itemRect.width,
+          textLeft: textRect.left,
+          textRight: textRect.right,
+          marginLeft: afterStyle.marginLeft,
+        };
+      });
+
+      // 1. ::after 內容為 ✓
+      assert.match(details.afterContent, /✓/, '::after content contains checkmark');
+      // 2. 原本左側 ::before 打勾已移除 (content 為 none 或不含 ✓)
+      assert.doesNotMatch(details.beforeContent, /✓/, '::before does not contain checkmark');
+      // 3. 文字在左：文字左緣靠近選單項目左緣 (留有 padding 16px 左右)
+      assert.ok(details.textLeft >= details.itemLeft, 'text starts after item left');
+      assert.ok(details.textLeft < details.itemLeft + 24, 'text is on the left side of item');
+      // 4. 文字結束於右緣之前（不是被推到右側）
+      assert.ok(details.textRight < details.itemRight - 20, 'text ends well before item right edge');
+      // 5. margin-left: auto 把 ::after 推到右側
+      assert.ok(details.marginLeft === 'auto' || parseFloat(details.marginLeft) > 0, '::after margin-left is auto or pushes to right');
 
       assert.deepEqual(errors, []);
       await context.close();
@@ -5421,109 +5524,6 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('advice detail copy draft writes to clipboard and handles denial', async () => {
-      const { context, page } = await fixture(browser, {
-        inbox: {
-          ok: true,
-          enabled: true,
-          pending_count: 1,
-          candidates: [],
-          advice: [
-            {
-              id: 20,
-              chat_title: '窗口',
-              summary: '建議',
-              next_step: '下一步',
-              questions: [],
-              reply_draft: '草稿內容全文',
-              expired: false
-            }
-          ]
-        }
-      });
-      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
-      await page.waitForFunction(() => document.getElementById('inbox-advice-copy'));
-
-      // 1. Success copy
-      await page.evaluate(() => {
-        window.__copied = '';
-        const cb = { writeText: async (text) => { window.__copied = text; } };
-        try { Object.defineProperty(navigator, 'clipboard', { value: cb, configurable: true }); }
-        catch (_) { navigator.clipboard.writeText = cb.writeText; }
-      });
-      await page.locator('#inbox-advice-copy').click();
-      await page.waitForFunction(() => document.getElementById('inbox-copy-status')?.textContent === '已複製');
-      assert.equal(await page.evaluate(() => window.__copied), '草稿內容全文');
-      assert.equal(await page.locator('#inbox-advice-copy').isEnabled(), true);
-
-      // 2. Denied copy
-      await page.evaluate(() => {
-        const cb = { writeText: async () => { throw new Error('Permission denied'); } };
-        try { Object.defineProperty(navigator, 'clipboard', { value: cb, configurable: true }); }
-        catch (_) { navigator.clipboard.writeText = cb.writeText; }
-      });
-      await page.locator('#inbox-advice-copy').click();
-      await page.waitForFunction(() => document.getElementById('inbox-copy-status')?.textContent === '複製失敗');
-      assert.equal(await page.locator('#inbox-advice-copy').isEnabled(), true);
-
-      await context.close();
-    });
-
-    const mockTodoTypes = async (context, initial) => {
-      const types = initial.map((t, i) => ({ id: t.id, name: t.name, sort_order: i, todo_count: t.todo_count || 0 }));
-      const calls = [];
-      let nextId = 100;
-      await context.route('**/api/todo-types**', async route => {
-        const request = route.request();
-        const url = new URL(request.url());
-        const idText = url.pathname.split('/')[3];
-        const body = request.postData() ? JSON.parse(request.postData()) : null;
-        calls.push({ method: request.method(), path: url.pathname, body });
-        const json = (status, payload) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload) });
-        const sorted = () => types.slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
-        if (request.method() === 'GET') return json(200, { ok: true, types: sorted() });
-        if (request.method() === 'POST') {
-          const name = (body.name || '').trim();
-          if (!name) return json(400, { ok: false, error: '類型名稱不可為空' });
-          if (types.some(t => t.name === name)) return json(400, { ok: false, error: '已有同名的類型' });
-          const id = nextId++;
-          types.push({ id, name, sort_order: types.length, todo_count: 0 });
-          return json(201, { ok: true, id });
-        }
-        const index = types.findIndex(t => String(t.id) === idText);
-        if (index < 0) return json(404, { ok: false, error: '找不到該類型' });
-        if (request.method() === 'PATCH') {
-          if (body.name !== undefined) {
-            const name = body.name.trim();
-            if (types.some(t => t.name === name && t.id !== types[index].id)) return json(400, { ok: false, error: '已有同名的類型' });
-            types[index].name = name;
-          }
-          if (body.sort_order !== undefined) types[index].sort_order = body.sort_order;
-          return json(200, { ok: true });
-        }
-        const [removed] = types.splice(index, 1);
-        return json(200, { ok: true, cleared: removed.todo_count });
-      });
-      return { types, calls };
-    };
-
-    await check('settings todo types group lists types, adds immediately without a save bar, and states the effect', async () => {
-      const { context, page } = await fixture(browser, {});
-      const { calls } = await mockTodoTypes(context, [{ id: 1, name: '生活' }, { id: 2, name: '工作' }]);
-      await page.goto('http://telebrain.test/?view=settings&section=todo-types');
-      await page.waitForSelector('.todo-type-row');
-
-      const addPrecedesList = await page.evaluate(() => {
-        const section = document.querySelector('[data-section-panel="todo-types"]');
-        const add = section.querySelector('.todo-type-add');
-        const list = section.querySelector('#todo-types-list');
-        return (add.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
-      });
-      assert.equal(addPrecedesList, true, 'add field is above the type list');
-      assert.equal(await page.locator('#view-settings nav.side [data-section="todo-types"] .settings-group-label').innerText(), '待辦類型');
-      assert.equal(await page.locator('#settings-summary-todo-types').innerText(), '2 個類型');
-      assert.match(await page.locator('#settings-effect').innerText(), /立即生效/);
-      assert.equal(await page.locator('.todo-type-row .todo-type-name').allInnerTexts().then(t => t.join(',')), '生活,工作');
     await check('advice detail adds the source to todos and keeps the advice listed', async () => {
       const { context, page } = await fixture(browser, {
         inbox: {
@@ -5648,6 +5648,109 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('advice detail copy draft writes to clipboard and handles denial', async () => {
+      const { context, page } = await fixture(browser, {
+        inbox: {
+          ok: true,
+          enabled: true,
+          pending_count: 1,
+          candidates: [],
+          advice: [
+            {
+              id: 20,
+              chat_title: '窗口',
+              summary: '建議',
+              next_step: '下一步',
+              questions: [],
+              reply_draft: '草稿內容全文',
+              expired: false
+            }
+          ]
+        }
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForFunction(() => document.getElementById('inbox-advice-copy'));
+
+      // 1. Success copy
+      await page.evaluate(() => {
+        window.__copied = '';
+        const cb = { writeText: async (text) => { window.__copied = text; } };
+        try { Object.defineProperty(navigator, 'clipboard', { value: cb, configurable: true }); }
+        catch (_) { navigator.clipboard.writeText = cb.writeText; }
+      });
+      await page.locator('#inbox-advice-copy').click();
+      await page.waitForFunction(() => document.getElementById('inbox-copy-status')?.textContent === '已複製');
+      assert.equal(await page.evaluate(() => window.__copied), '草稿內容全文');
+      assert.equal(await page.locator('#inbox-advice-copy').isEnabled(), true);
+
+      // 2. Denied copy
+      await page.evaluate(() => {
+        const cb = { writeText: async () => { throw new Error('Permission denied'); } };
+        try { Object.defineProperty(navigator, 'clipboard', { value: cb, configurable: true }); }
+        catch (_) { navigator.clipboard.writeText = cb.writeText; }
+      });
+      await page.locator('#inbox-advice-copy').click();
+      await page.waitForFunction(() => document.getElementById('inbox-copy-status')?.textContent === '複製失敗');
+      assert.equal(await page.locator('#inbox-advice-copy').isEnabled(), true);
+
+      await context.close();
+    });
+
+    const mockTodoTypes = async (context, initial) => {
+      const types = initial.map((t, i) => ({ id: t.id, name: t.name, sort_order: i, todo_count: t.todo_count || 0 }));
+      const calls = [];
+      let nextId = 100;
+      await context.route('**/api/todo-types**', async route => {
+        const request = route.request();
+        const url = new URL(request.url());
+        const idText = url.pathname.split('/')[3];
+        const body = request.postData() ? JSON.parse(request.postData()) : null;
+        calls.push({ method: request.method(), path: url.pathname, body });
+        const json = (status, payload) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(payload) });
+        const sorted = () => types.slice().sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+        if (request.method() === 'GET') return json(200, { ok: true, types: sorted() });
+        if (request.method() === 'POST') {
+          const name = (body.name || '').trim();
+          if (!name) return json(400, { ok: false, error: '類型名稱不可為空' });
+          if (types.some(t => t.name === name)) return json(400, { ok: false, error: '已有同名的類型' });
+          const id = nextId++;
+          types.push({ id, name, sort_order: types.length, todo_count: 0 });
+          return json(201, { ok: true, id });
+        }
+        const index = types.findIndex(t => String(t.id) === idText);
+        if (index < 0) return json(404, { ok: false, error: '找不到該類型' });
+        if (request.method() === 'PATCH') {
+          if (body.name !== undefined) {
+            const name = body.name.trim();
+            if (types.some(t => t.name === name && t.id !== types[index].id)) return json(400, { ok: false, error: '已有同名的類型' });
+            types[index].name = name;
+          }
+          if (body.sort_order !== undefined) types[index].sort_order = body.sort_order;
+          return json(200, { ok: true });
+        }
+        const [removed] = types.splice(index, 1);
+        return json(200, { ok: true, cleared: removed.todo_count });
+      });
+      return { types, calls };
+    };
+
+    await check('settings todo types group lists types, adds immediately without a save bar, and states the effect', async () => {
+      const { context, page } = await fixture(browser, {});
+      const { calls } = await mockTodoTypes(context, [{ id: 1, name: '生活' }, { id: 2, name: '工作' }]);
+      await page.goto('http://telebrain.test/?view=settings&section=todo-types');
+      await page.waitForSelector('.todo-type-row');
+
+      const addPrecedesList = await page.evaluate(() => {
+        const section = document.querySelector('[data-section-panel="todo-types"]');
+        const add = section.querySelector('.todo-type-add');
+        const list = section.querySelector('#todo-types-list');
+        return (add.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+      });
+      assert.equal(addPrecedesList, true, 'add field is above the type list');
+      assert.equal(await page.locator('#view-settings nav.side [data-section="todo-types"] .settings-group-label').innerText(), '待辦類型');
+      assert.equal(await page.locator('#settings-summary-todo-types').innerText(), '2 個類型');
+      assert.match(await page.locator('#settings-effect').innerText(), /立即生效/);
+      assert.equal(await page.locator('.todo-type-row .todo-type-name').allInnerTexts().then(t => t.join(',')), '生活,工作');
       assert.equal(await page.locator('.todo-type-row').first().locator('.todo-type-count').innerText(), '0 筆待辦');
 
       await page.locator('#todo-type-new').fill('休閒');

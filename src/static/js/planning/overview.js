@@ -231,12 +231,13 @@ function renderOverviewTodoRow(todo, opts = {}) {
 
 function renderOverviewCompletedRow(todo) {
   const row = document.createElement('div');
-  row.className = 'todo-row is-done';
+  row.className = 'todo-row is-done overview-completed-row';
   row.dataset.id = String(todo.id);
 
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
   checkbox.className = 'todo-checkbox';
+  checkbox.id = 'overview-completed-todo-' + todo.id;
   checkbox.checked = true;
   checkbox.addEventListener('change', async () => {
     if (checkbox.checked) return;

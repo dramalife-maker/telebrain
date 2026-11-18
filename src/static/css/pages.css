@@ -1792,11 +1792,25 @@
   }
   .week-day-counts { display: flex; gap: 8px; align-items: center; }
   .overview-completed[hidden] { display: none; }
+  #overview-completed-list .todo-row,
+  .overview-completed-row {
+    align-items: center;
+  }
+  #overview-completed-list .todo-main,
+  .overview-completed-row .todo-main {
+    align-items: center;
+  }
+  #overview-completed-list .todo-content,
+  .overview-completed-row .todo-content {
+    min-height: auto;
+    line-height: 1.4;
+  }
   .overview-completed-time {
     margin-left: auto;
     font-size: var(--font-small);
     color: var(--subtle);
     white-space: nowrap;
+    line-height: 1.4;
   }
   .week-day-preview {
     font-size: 13px;
@@ -3117,20 +3131,17 @@
     background: var(--danger-bg);
     color: var(--danger);
   }
-  .todo-context-item[role="menuitemradio"] {
-    padding-left: 12px;
-  }
-  .todo-context-item[role="menuitemradio"][aria-checked="true"]::before {
-    content: "✓ ";
+  .todo-context-item[role="menuitemradio"]::after {
+    content: "\00a0";
+    margin-left: auto;
+    min-width: 1em;
+    text-align: right;
     font-weight: 600;
     color: var(--accent);
-    margin-right: 4px;
+    flex: 0 0 auto;
   }
-  .todo-context-item[role="menuitemradio"][aria-checked="false"]::before {
-    content: " ";
-    display: inline-block;
-    width: 12px;
-    margin-right: 4px;
+  .todo-context-item[role="menuitemradio"][aria-checked="true"]::after {
+    content: "✓";
   }
   .todo-context-divider {
     height: 1px;
