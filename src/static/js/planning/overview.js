@@ -42,6 +42,7 @@ function renderOverviewWeekStrip() {
     });
     const daySchedules = overviewCalendarItems.filter(i => i.kind === 'schedule' && i.date === dateStr);
     const count = dayTodos.length + daySchedules.length;
+    const doneCount = overviewCompletedFor(dateStr).length;
     const preview = dayTodos[0] ? todoDisplayTitle(dayTodos[0]) : (daySchedules[0] ? daySchedules[0].title : '');
 
     const btn = document.createElement('button');
@@ -58,11 +59,20 @@ function renderOverviewWeekStrip() {
     labelSpan.textContent = `週${w} ${n}` + (isThisToday ? ' · 今天' : '');
     topSpan.appendChild(labelSpan);
 
+    const counts = document.createElement('span');
+    counts.className = 'week-day-counts';
     if (count > 0) {
       const countSpan = document.createElement('span');
       countSpan.textContent = String(count);
-      topSpan.appendChild(countSpan);
+      counts.appendChild(countSpan);
     }
+    if (doneCount > 0) {
+      const doneSpan = document.createElement('span');
+      doneSpan.className = 'week-day-done';
+      doneSpan.textContent = '✓ ' + doneCount;
+      counts.appendChild(doneSpan);
+    }
+    if (counts.childNodes.length) topSpan.appendChild(counts);
     btn.appendChild(topSpan);
 
     const prevSpan = document.createElement('span');
@@ -79,6 +89,49 @@ function renderOverviewWeekStrip() {
 }
 
 let overviewUndatedExpanded = false;
+let overviewCompletedExpanded = false;
+let overviewCompletedExpandedDate = null;
+
+function overviewCompletedFor(dateStr) {
+  return (typeof overviewCompletedTodos !== 'undefined' ? overviewCompletedTodos : []).filter(todo => {
+    const status = todo._localStatus || todo.status;
+    return status === 'done' && todo.completed_date === dateStr;
+  });
+}
+
+function overviewClockTime() {
+  const zone = (typeof planningTimezone === 'string' && planningTimezone) || 'UTC';
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: zone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date());
+    const hour = parts.find(part => part.type === 'hour');
+    const minute = parts.find(part => part.type === 'minute');
+    if (!hour || !minute) return '';
+    return hour.value + ':' + minute.value;
+  } catch (_) {
+    return '';
+  }
+}
+
+function rememberOverviewCompleted(todo) {
+  const stamped = Object.assign({}, todo, {
+    status: 'done',
+    _localStatus: 'done',
+    completed_date: planningToday,
+    completed_time: todo.completed_time || overviewClockTime(),
+  });
+  overviewCompletedTodos = [stamped].concat(
+    (overviewCompletedTodos || []).filter(item => item.id !== todo.id)
+  );
+}
+
+function forgetOverviewCompleted(id) {
+  overviewCompletedTodos = (overviewCompletedTodos || []).filter(item => item.id !== id);
+}
 
 function renderOverviewTodoRow(todo, opts = {}) {
   const row = document.createElement('div');
@@ -100,6 +153,9 @@ function renderOverviewTodoRow(todo, opts = {}) {
     try {
       await patchTodoStatus(todo.id, nextStatus);
       todo._localStatus = nextStatus;
+      todo.status = nextStatus;
+      if (nextStatus === 'done') rememberOverviewCompleted(todo);
+      else forgetOverviewCompleted(todo.id);
       clearPlanningError(el('overview-todos-error'));
       renderOverviewTodos();
       renderOverviewWeekStrip();
@@ -107,6 +163,8 @@ function renderOverviewTodoRow(todo, opts = {}) {
         showTodoToast(`已完成「${todoDisplayTitle(todo)}」`, async () => {
           await patchTodoStatus(todo.id, prevStatus);
           todo._localStatus = prevStatus;
+          todo.status = prevStatus;
+          forgetOverviewCompleted(todo.id);
           renderOverviewTodos();
           renderOverviewWeekStrip();
         });
@@ -168,6 +226,52 @@ function renderOverviewTodoRow(todo, opts = {}) {
   });
   row.appendChild(cancelBtn);
 
+  return row;
+}
+
+function renderOverviewCompletedRow(todo) {
+  const row = document.createElement('div');
+  row.className = 'todo-row is-done';
+  row.dataset.id = String(todo.id);
+
+  const checkbox = document.createElement('input');
+  checkbox.type = 'checkbox';
+  checkbox.className = 'todo-checkbox';
+  checkbox.checked = true;
+  checkbox.addEventListener('change', async () => {
+    if (checkbox.checked) return;
+    try {
+      await patchTodoStatus(todo.id, 'open');
+      todo._localStatus = 'open';
+      todo.status = 'open';
+      forgetOverviewCompleted(todo.id);
+      const existing = planningTodos.find(item => item.id === todo.id);
+      if (existing) {
+        existing._localStatus = 'open';
+        existing.status = 'open';
+      } else {
+        planningTodos.push(todo);
+      }
+      clearPlanningError(el('overview-todos-error'));
+      renderOverviewTodos();
+      renderOverviewWeekStrip();
+    } catch (err) {
+      checkbox.checked = true;
+      showPlanningError(el('overview-todos-error'), err.message || '更新失敗');
+    }
+  });
+  row.appendChild(checkbox);
+
+  const main = document.createElement('div');
+  main.className = 'todo-main';
+  appendTodoRowDetails(main, todo);
+  if (todo.completed_time) {
+    const time = document.createElement('span');
+    time.className = 'overview-completed-time';
+    time.textContent = String(todo.completed_time);
+    main.appendChild(time);
+  }
+  row.appendChild(main);
   return row;
 }
 
@@ -306,8 +410,42 @@ function renderOverviewTodos() {
       dayList.appendChild(renderOverviewTodoRow(todo, { isOverdue: !!todo.due_date && todo.due_date < planningToday }));
     }
   }
+  const completedForDay = overviewCompletedFor(selDate);
+  if (overviewCompletedExpandedDate !== selDate) {
+    overviewCompletedExpandedDate = selDate;
+    overviewCompletedExpanded = false;
+  }
+  const completedBox = el('overview-completed');
+  const completedToggle = el('overview-completed-toggle');
+  const completedList = el('overview-completed-list');
+  if (completedToggle && !completedToggle._wired) {
+    completedToggle._wired = true;
+    completedToggle.addEventListener('click', () => {
+      overviewCompletedExpanded = !overviewCompletedExpanded;
+      renderOverviewTodos();
+    });
+  }
+  if (completedBox) completedBox.hidden = completedForDay.length === 0;
+  if (completedToggle) {
+    completedToggle.setAttribute('aria-expanded', overviewCompletedExpanded ? 'true' : 'false');
+    completedToggle.replaceChildren();
+    const label = document.createElement('span');
+    label.textContent = '已完成 ' + completedForDay.length;
+    const arrow = document.createElement('span');
+    arrow.id = 'overview-completed-arrow';
+    arrow.textContent = overviewCompletedExpanded ? '▾' : '▸';
+    completedToggle.append(label, arrow);
+  }
+  if (completedList) {
+    completedList.hidden = !overviewCompletedExpanded;
+    completedList.replaceChildren();
+    if (overviewCompletedExpanded) {
+      for (const todo of completedForDay) completedList.appendChild(renderOverviewCompletedRow(todo));
+    }
+  }
+
   if (dayEmpty) {
-    dayEmpty.hidden = (dayTodos.length > 0 || schedules.length > 0);
+    dayEmpty.hidden = (dayTodos.length > 0 || schedules.length > 0 || completedForDay.length > 0);
   }
 
   const undatedCount = el('overview-undated-count');
@@ -316,7 +454,10 @@ function renderOverviewTodos() {
   const undatedList = el('overview-undated-list');
 
   if (undatedCount) undatedCount.textContent = String(undated.length);
-  if (undatedToggle) undatedToggle.setAttribute('aria-expanded', overviewUndatedExpanded ? 'true' : 'false');
+  if (undatedToggle) {
+    undatedToggle.hidden = !planningToday;
+    undatedToggle.setAttribute('aria-expanded', overviewUndatedExpanded ? 'true' : 'false');
+  }
   if (undatedArrow) undatedArrow.textContent = overviewUndatedExpanded ? '▾' : '▸';
 
   if (undatedPreview) {

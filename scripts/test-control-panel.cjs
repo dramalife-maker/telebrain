@@ -1862,6 +1862,90 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('overview shows the selected day completed group, moves a checked todo into it, and reopens from the group', async () => {
+      const openTodo = { id: 7, title: '買牛奶', content: '', status: 'open', due_at: '2026-11-06', due_date: '2026-11-06' };
+      const completed = [
+        { id: 501, title: '<b>寫完報告</b>', content: '細節', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 01:00:00', completed_date: '2026-11-06', completed_time: '09:00' },
+        { id: 502, title: '回信', content: '', status: 'done', due_at: '2026-11-05', due_date: '2026-11-05', completed_at: '2026-11-06 02:00:00', completed_date: '2026-11-06', completed_time: '10:00' },
+      ];
+      const { context, page } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos/completed**', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, todos: completed } });
+      });
+      await context.route('**/api/todos', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: [openTodo] } });
+      });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-day-list .todo-row[data-id="7"]').waitFor();
+      const group = page.locator('#overview-completed');
+      await group.waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#overview-completed-toggle').getAttribute('aria-expanded'), 'false');
+      assert.match(await page.locator('#overview-completed-toggle').textContent(), /^已完成 2/);
+      assert.equal(await page.locator('#overview-completed-list').isHidden(), true);
+      assert.match(await page.locator('#overview-week-days button[data-date="2026-11-06"]').textContent(), /✓ 2/);
+      assert.doesNotMatch(await page.locator('#overview-week-days button[data-date="2026-11-02"]').textContent(), /✓/);
+
+      await page.locator('#overview-completed-toggle').click();
+      const report = page.locator('#overview-completed-list .todo-row[data-id="501"]');
+      await report.waitFor({ state: 'visible' });
+      assert.equal(await report.locator('.todo-content').textContent(), '<b>寫完報告</b>');
+      assert.equal(await report.locator('b').count(), 0);
+      assert.equal(await report.locator('.overview-completed-time').textContent(), '09:00');
+      assert.equal(await report.locator('.todo-content').evaluate(el => getComputedStyle(el).textDecorationLine), 'line-through');
+      await context.close();
+
+      const patches = [];
+      const fresh = await fixture(browser, { planning: true });
+      await fresh.context.route('**/api/todos/completed**', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, todos: [] } });
+      });
+      await fresh.context.route('**/api/todos', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: [openTodo] } });
+      });
+      await fresh.context.route('**/api/todos/*', async route => {
+        if (route.request().method() !== 'PATCH') return route.fallback();
+        patches.push(route.request().postDataJSON());
+        return route.fulfill({ json: { ok: true } });
+      });
+      await fresh.page.goto('http://telebrain.test/?view=overview');
+      await fresh.page.locator('#overview-day-list .todo-row[data-id="7"]').waitFor();
+      assert.equal(await fresh.page.locator('#overview-completed').isHidden(), true);
+      await fresh.page.locator('#overview-day-list .todo-row[data-id="7"] .todo-checkbox').check();
+      await fresh.page.locator('#todo-toast').waitFor();
+      assert.equal(await fresh.page.locator('#overview-day-list .todo-row[data-id="7"]').count(), 0);
+      assert.match(await fresh.page.locator('#overview-completed-toggle').textContent(), /^已完成 1/);
+      assert.match(await fresh.page.locator('#todo-toast-text').textContent(), /已完成/);
+      await fresh.context.close();
+
+      const reopenPatches = [];
+      const again = await fixture(browser, { planning: true });
+      await again.context.route('**/api/todos/completed**', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, todos: [{ id: 7, title: '買牛奶', content: '', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_date: '2026-11-06', completed_time: '09:00' }] } });
+      });
+      await again.context.route('**/api/todos', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: [] } });
+      });
+      await again.context.route('**/api/todos/*', async route => {
+        if (route.request().method() !== 'PATCH') return route.fallback();
+        reopenPatches.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
+        return route.fulfill({ json: { ok: true } });
+      });
+      await again.page.goto('http://telebrain.test/?view=overview');
+      await again.page.locator('#overview-completed-toggle').waitFor();
+      await again.page.locator('#overview-completed-toggle').click();
+      await again.page.locator('#overview-completed-list .todo-row[data-id="7"] .todo-checkbox').uncheck();
+      await again.page.locator('#overview-day-list .todo-row[data-id="7"]').waitFor();
+      assert.deepEqual(reopenPatches, [{ path: '/api/todos/7', body: { status: 'open' } }]);
+      assert.equal(await again.page.locator('#overview-completed').isHidden(), true);
+      await again.context.close();
+    });
+
     await check('overview back-to-today keeps its space so the calendar link does not shift', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       await page.setViewportSize({ width: 1440, height: 900 });

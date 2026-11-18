@@ -490,6 +490,18 @@ impl UserDataStore {
         Ok(rows.into_iter().map(todo_from_row).collect())
     }
 
+    /// status 為 done 且 completed_at 非空白。completed_at 是 UTC 的 `YYYY-MM-DD HH:MM:SS`。
+    /// 依 completed_at 由新到舊，相同時間再依 id 由大到小。
+    pub async fn list_done_todos_with_completed_at(&self) -> sqlx::Result<Vec<TodoRow>> {
+        let rows = sqlx::query(todo_sql!(
+            "WHERE t.status = 'done' AND t.completed_at IS NOT NULL AND trim(t.completed_at) != '' \
+             ORDER BY t.completed_at DESC, t.id DESC"
+        ))
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows.into_iter().map(todo_from_row).collect())
+    }
+
     /// 依 due_at 範圍查詢已完成（done）的待辦。
     pub async fn list_done_todos_in_range(
         &self,

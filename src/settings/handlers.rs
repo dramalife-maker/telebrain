@@ -61,6 +61,7 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
         .route("/api/status", get(get_status))
         .route("/api/brain", get(get_brain))
         .route("/api/todos", get(list_todos).post(create_todo))
+        .route("/api/todos/completed", get(list_completed_todos))
         .route("/api/todos/{id}", patch(update_todo_status))
         .route("/api/calendar", get(get_calendar))
         .route("/api/followups", get(list_followups))
@@ -1564,6 +1565,22 @@ fn source_value(source: &Option<String>) -> Value {
     }
 }
 
+/// completed_at 必須是 UTC 的 `YYYY-MM-DD HH:MM:SS`。回傳 scheduler 時區的本地日期與 `HH:MM`。
+fn completed_local(completed_at: &str, tz: chrono_tz::Tz) -> Option<(chrono::NaiveDate, String)> {
+    let utc = crate::schedules::parse_sqlite(completed_at.trim()).ok()?;
+    let local = utc.with_timezone(&tz);
+    Some((local.date_naive(), local.format("%H:%M").to_string()))
+}
+
+fn completed_todo_json(row: &TodoRow, date: &str, time: &str) -> Value {
+    let mut value = todo_json(row);
+    if let Some(obj) = value.as_object_mut() {
+        obj.insert("completed_date".into(), json!(date));
+        obj.insert("completed_time".into(), json!(time));
+    }
+    value
+}
+
 fn todo_json(row: &TodoRow) -> Value {
     let (due_date, due_time) = when_parts(row.due_at.as_deref());
     let (start_date, start_time) = when_parts(row.start_at.as_deref());
@@ -1694,6 +1711,96 @@ fn clearable_type_id(value: Option<Value>) -> Result<Option<Option<i64>>, &'stat
         },
         _ => Err("找不到這個類型"),
     }
+}
+
+async fn list_completed_todos(
+    State(state): State<SettingsState>,
+    Query(query): Query<CalendarQuery>,
+) -> Response {
+    use chrono::NaiveDate;
+
+    let Some(store) = state.store.as_ref() else {
+        return todo_store_unavailable();
+    };
+    let from = match NaiveDate::parse_from_str(query.from.trim(), "%Y-%m-%d") {
+        Ok(d) => d,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "from 須為 YYYY-MM-DD" })),
+            )
+                .into_response();
+        }
+    };
+    let to = match NaiveDate::parse_from_str(query.to.trim(), "%Y-%m-%d") {
+        Ok(d) => d,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "to 須為 YYYY-MM-DD" })),
+            )
+                .into_response();
+        }
+    };
+    if from > to {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "from 不可晚於 to" })),
+        )
+            .into_response();
+    }
+    let span_days = (to - from).num_days() + 1;
+    if span_days > 42 {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({ "ok": false, "error": "日期範圍不可超過 42 天" })),
+        )
+            .into_response();
+    }
+    let timezone = match load_scheduler_timezone(store).await {
+        Ok(tz) => tz,
+        Err(resp) => return resp,
+    };
+    let tz = match chrono_tz::Tz::from_str(&timezone) {
+        Ok(tz) => tz,
+        Err(_) => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": format!("認不得的時區 {timezone:?}") })),
+            )
+                .into_response();
+        }
+    };
+    let ud = UserDataStore::new(store.pool().clone());
+    let rows = match ud.list_done_todos_with_completed_at().await {
+        Ok(rows) => rows,
+        Err(err) => {
+            tracing::error!(%err, "列出已完成待辦失敗");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": "列出已完成待辦失敗" })),
+            )
+                .into_response();
+        }
+    };
+    let mut todos = Vec::new();
+    for row in rows {
+        let Some(raw) = row.completed_at.as_deref() else {
+            continue;
+        };
+        let Some((date, time)) = completed_local(raw, tz) else {
+            continue;
+        };
+        if date < from || date > to {
+            continue;
+        }
+        todos.push(completed_todo_json(
+            &row,
+            &date.format("%Y-%m-%d").to_string(),
+            &time,
+        ));
+    }
+    Json(json!({ "ok": true, "todos": todos })).into_response()
 }
 
 async fn list_todos(State(state): State<SettingsState>) -> Response {

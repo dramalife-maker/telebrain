@@ -4615,6 +4615,124 @@ async fn api_todos_list_parsed_dates_and_unparseable() {
 }
 
 #[tokio::test]
+async fn api_todos_completed_uses_scheduler_timezone_and_rejects_bad_ranges() {
+    let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
+    config.scheduler.timezone = "Asia/Taipei".into();
+    let state = seeded_state_with_store(&config).await;
+    let pool = state.store.as_ref().unwrap().pool().clone();
+    let ud = crate::db::userdata::UserDataStore::new(pool.clone());
+
+    let cross_day = ud.add_todo("跨日完成", None).await.unwrap();
+    sqlx::query("UPDATE todos SET status = 'done', completed_at = ? WHERE id = ?")
+        .bind("2026-11-17 17:30:00")
+        .bind(cross_day)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let later = ud.add_todo("同日較晚", None).await.unwrap();
+    sqlx::query("UPDATE todos SET status = 'done', completed_at = ? WHERE id = ?")
+        .bind("2026-11-18 02:00:00")
+        .bind(later)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let cancelled = ud.add_todo("已取消", None).await.unwrap();
+    sqlx::query(
+        "UPDATE todos SET status = 'cancelled', completed_at = ?, updated_at = ? WHERE id = ?",
+    )
+    .bind("2026-11-18 03:00:00")
+    .bind("2026-11-18 03:00:00")
+    .bind(cancelled)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let missing_stamp = ud.add_todo("沒有完成時間", None).await.unwrap();
+    sqlx::query("UPDATE todos SET status = 'done', completed_at = NULL WHERE id = ?")
+        .bind(missing_stamp)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let app = router(state);
+    let (status, body) = call(
+        app.clone(),
+        get("/api/todos/completed?from=2026-11-18&to=2026-11-18"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    let todos = json["todos"].as_array().unwrap();
+    assert_eq!(
+        todos
+            .iter()
+            .map(|t| t["content"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        vec!["同日較晚", "跨日完成"]
+    );
+    let cross = todos.iter().find(|t| t["content"] == "跨日完成").unwrap();
+    assert_eq!(cross["status"], "done");
+    assert_eq!(cross["completed_at"], "2026-11-17 17:30:00");
+    assert_eq!(cross["completed_date"], "2026-11-18");
+    assert_eq!(cross["completed_time"], "01:30");
+    assert!(cross["title"].is_null());
+    assert!(cross.get("due_date").is_some());
+    assert!(cross.get("source").is_some());
+    assert!(
+        todos
+            .iter()
+            .all(|t| t["content"] != "已取消" && t["content"] != "沒有完成時間")
+    );
+
+    let (status, body) = call(
+        app.clone(),
+        get("/api/todos/completed?from=2026-11-19&to=2026-11-18"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["error"].is_string());
+
+    let (status, _) = call(
+        app.clone(),
+        get("/api/todos/completed?from=2026-13-01&to=2026-11-18"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(
+        app.clone(),
+        get("/api/todos/completed?from=2026-01-01&to=2026-02-11"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = call(
+        app.clone(),
+        get("/api/todos/completed?from=2026-01-01&to=2026-02-12"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _) = call(
+        router(empty_state().await),
+        get("/api/todos/completed?from=2026-11-18&to=2026-11-18"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+    let cross_origin = Request::builder()
+        .uri("/api/todos/completed?from=2026-11-18&to=2026-11-18")
+        .header(header::HOST, "127.0.0.1:8765")
+        .header(header::ORIGIN, "http://evil.example")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = call(app, cross_origin).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
 async fn api_todos_external_destination_and_no_store() {
     let mut config = parse_and_validate(MINIMAL_VALID).unwrap();
     config.inbox.todo_destination = crate::config::TodoDestination::McpAgent;

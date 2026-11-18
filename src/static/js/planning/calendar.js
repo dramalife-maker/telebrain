@@ -503,6 +503,19 @@ function selectOverviewDate(dateText) {
   renderOverviewTodos();
 }
 
+async function loadOverviewCompleted() {
+  const monday = weekMonday(parseYmd(planningToday) || new Date());
+  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+  const from = ymd(monday);
+  const to = ymd(sunday);
+  const completedRes = await fetch('/api/todos/completed?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
+  let completedBody = {};
+  try { completedBody = await completedRes.json(); } catch (_) {}
+  if (completedRes.status === 503) throw new Error(completedBody.error || '服務未就緒，無法管理待辦');
+  if (!completedRes.ok || !completedBody.ok) throw new Error(completedBody.error || '無法載入已完成待辦');
+  overviewCompletedTodos = (completedBody.todos || []).filter(todo => todo && todo.status === 'done' && todo.completed_date).map(todo => Object.assign({}, todo, { _localStatus: todo.status }));
+}
+
 async function refreshOverviewPlanning() {
   clearPlanningError(el('overview-todos-error'));
   clearPlanningError(el('overview-followups-error'));
@@ -516,6 +529,9 @@ async function refreshOverviewPlanning() {
       dest.hidden = true;
       dest.textContent = '';
     }
+    if (typeof renderOverviewWeekStrip === 'function') renderOverviewWeekStrip();
+    renderOverviewTodos();
+    await loadOverviewCompleted();
     if (typeof renderOverviewWeekStrip === 'function') renderOverviewWeekStrip();
     renderOverviewTodos();
   } catch (err) {

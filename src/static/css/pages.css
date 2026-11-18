@@ -1785,6 +1785,14 @@
     justify-content: space-between;
     width: 100%;
   }
+  .week-day-counts { display: flex; gap: 8px; align-items: center; }
+  .overview-completed[hidden] { display: none; }
+  .overview-completed-time {
+    margin-left: auto;
+    font-size: var(--font-small);
+    color: var(--subtle);
+    white-space: nowrap;
+  }
   .week-day-preview {
     font-size: 13px;
     white-space: nowrap;
@@ -1968,6 +1976,7 @@
     border-color: var(--primary);
     outline: none;
   }
+  .undated-toggle[hidden] { display: none; }
   .undated-toggle {
     width: 100%;
     display: flex;

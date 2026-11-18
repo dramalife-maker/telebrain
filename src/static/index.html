@@ -73,6 +73,13 @@
             <div id="overview-day-schedules" class="schedule-list"></div>
             <div id="overview-day-list" class="todo-list"></div>
             <p id="overview-day-empty" class="day-empty" hidden>這天沒有待辦，也沒有排程。</p>
+            <div id="overview-completed" class="overview-completed" hidden>
+              <button type="button" id="overview-completed-toggle" class="undated-toggle" aria-expanded="false">
+                <span>已完成 0</span>
+                <span id="overview-completed-arrow">▸</span>
+              </button>
+              <div id="overview-completed-list" class="todo-list" hidden></div>
+            </div>
             <div class="inline-add-wrap">
               <label for="overview-inline-add" class="sr-only">新增待辦</label>
               <input id="overview-inline-add" type="text" class="inline-add-input" placeholder="＋ 新增到今天，按 Enter">
@@ -80,7 +87,7 @@
           </section>
           <section id="overview-col-undated" class="overview-col overview-col-undated" aria-label="未排日期">
             <h2 class="col-title">
-              <button id="overview-undated-toggle" type="button" class="undated-toggle" aria-expanded="false">
+              <button id="overview-undated-toggle" type="button" class="undated-toggle" aria-expanded="false" hidden>
                 <span>未排日期 <span id="overview-undated-arrow">▸</span></span>
                 <span id="overview-undated-count">0</span>
               </button>
