@@ -69,7 +69,7 @@ where
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 39] = [
+pub const TOOL_NAMES: [&str; 40] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_update",
@@ -109,6 +109,7 @@ pub const TOOL_NAMES: [&str; 39] = [
     "heartbeat_remove",
     "inbox_advice_propose",
     "inbox_advice_adopt_draft",
+    "inbox_advice_dismiss",
 ];
 
 pub fn qualified_name(tool: &str) -> String {
@@ -482,6 +483,12 @@ pub struct InboxAdviceProposeRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct InboxAdviceAdoptDraftRequest {
+    /// 建議編號。
+    pub advice_id: i64,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct InboxAdviceDismissRequest {
     /// 建議編號。
     pub advice_id: i64,
 }
@@ -1949,6 +1956,30 @@ impl Tools {
         }
     }
 
+    #[tool(
+        description = "略過收件匣中的主動建議。僅在使用者明確要求略過、不處理或不用記待辦時呼叫。"
+    )]
+    pub async fn inbox_advice_dismiss(
+        &self,
+        Parameters(req): Parameters<InboxAdviceDismissRequest>,
+    ) -> String {
+        match crate::inbox::advice_store::dismiss_advice(self.store.pool(), req.advice_id).await {
+            Ok(crate::inbox::advice_store::AdviceActionResult::Ok) => {
+                format!(
+                    "已略過建議 #{}，可在收件匣的「已略過」還原。",
+                    req.advice_id
+                )
+            }
+            Ok(crate::inbox::advice_store::AdviceActionResult::NotFound) => {
+                format!("錯誤：找不到建議 #{}。", req.advice_id)
+            }
+            Ok(crate::inbox::advice_store::AdviceActionResult::InvalidState) => {
+                format!("錯誤：建議 #{} 目前無法略過。", req.advice_id)
+            }
+            Err(err) => format!("錯誤：{err}"),
+        }
+    }
+
     // ------------------------------------------------------------------
 
     /// 空白或省略的類型名稱不指定類型。
@@ -2467,7 +2498,7 @@ mod tests {
     fn 排程暫停與恢復工具在工具名單內() {
         assert!(TOOL_NAMES.contains(&"schedule_pause"));
         assert!(TOOL_NAMES.contains(&"schedule_resume"));
-        assert_eq!(TOOL_NAMES.len(), 39);
+        assert_eq!(TOOL_NAMES.len(), 40);
         assert!(
             permission_titles("telebrain", "schedule_pause")
                 .contains(&"mcp__telebrain__schedule_pause".to_string())
@@ -4602,5 +4633,78 @@ mod tests {
             }
             _ => panic!("預期解析為 Markdown"),
         }
+    }
+
+    #[test]
+    fn inbox_advice_dismiss_在工具名單內() {
+        assert!(TOOL_NAMES.contains(&"inbox_advice_dismiss"));
+        assert_eq!(TOOL_NAMES.len(), 40);
+    }
+
+    #[tokio::test]
+    async fn inbox_advice_dismiss_流程與錯誤處理() {
+        let t = tools().await;
+        let id = seed_test_advice(&t, "sent", &["Q1"], None).await;
+
+        let active_before = crate::inbox::advice_store::list_active_advice(t.store.pool())
+            .await
+            .unwrap();
+        assert!(
+            active_before.iter().any(|b| b.id == id),
+            "初始應在活躍清單中"
+        );
+
+        let r = t
+            .inbox_advice_dismiss(Parameters(InboxAdviceDismissRequest { advice_id: id }))
+            .await;
+        assert_eq!(r, format!("已略過建議 #{id}，可在收件匣的「已略過」還原。"));
+
+        let active_after = crate::inbox::advice_store::list_active_advice(t.store.pool())
+            .await
+            .unwrap();
+        assert!(
+            !active_after.iter().any(|b| b.id == id),
+            "略過後不應在活躍清單中"
+        );
+
+        crate::inbox::advice_store::restore_advice(t.store.pool(), id)
+            .await
+            .unwrap();
+        let active_restored = crate::inbox::advice_store::list_active_advice(t.store.pool())
+            .await
+            .unwrap();
+        assert!(
+            active_restored.iter().any(|b| b.id == id),
+            "還原後應重新列出"
+        );
+
+        let r_again = t
+            .inbox_advice_dismiss(Parameters(InboxAdviceDismissRequest { advice_id: id }))
+            .await;
+        assert_eq!(
+            r_again,
+            format!("已略過建議 #{id}，可在收件匣的「已略過」還原。")
+        );
+
+        let r_repeat = t
+            .inbox_advice_dismiss(Parameters(InboxAdviceDismissRequest { advice_id: id }))
+            .await;
+        assert_eq!(r_repeat, format!("錯誤：建議 #{id} 目前無法略過。"));
+
+        let r_not_found = t
+            .inbox_advice_dismiss(Parameters(InboxAdviceDismissRequest { advice_id: 99999 }))
+            .await;
+        assert_eq!(r_not_found, "錯誤：找不到建議 #99999。");
+
+        let pending_id = seed_test_advice(&t, "pending_analysis", &["Q1"], None).await;
+        let r_pending = t
+            .inbox_advice_dismiss(Parameters(InboxAdviceDismissRequest {
+                advice_id: pending_id,
+            }))
+            .await;
+        assert_eq!(
+            r_pending,
+            format!("錯誤：建議 #{pending_id} 目前無法略過。")
+        );
     }
 }
