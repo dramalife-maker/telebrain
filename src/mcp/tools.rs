@@ -17,7 +17,7 @@ use crate::db::store::{FOLLOWUP_DEFAULT_INTERVAL_SECS, FOLLOWUP_MIN_INTERVAL_SEC
 use crate::db::userdata::{
     MEMORY_MAX_CHARS, MEMORY_MAX_COUNT, MemoryAddError, MemoryUpdateError,
     SCHEDULE_EXPIRED_MESSAGE, SchedulePause, ScheduleResume, ScheduleUpdate, TodoClock, TodoDraft,
-    TodoUpdate, TodoWriteError, UserDataStore,
+    TodoUpdate, TodoWriteError, UserDataStore, merge_todo_params,
 };
 use crate::projects::{resolve_path, validate_send_file_path};
 use crate::scheduler::Scheduler;
@@ -69,10 +69,11 @@ where
 /// 唯一的工具名單：server 照它註冊，大腦照它決定放行誰。
 ///
 /// agent 那端看到的 title 依 CLI 而異；白名單集合見 `permission_titles`。
-pub const TOOL_NAMES: [&str; 38] = [
+pub const TOOL_NAMES: [&str; 39] = [
     "mytodo_add",
     "mytodo_list",
     "mytodo_update",
+    "mytodo_type_list",
     "mytodo_start",
     "mytodo_complete",
     "mytodo_cancel",
@@ -195,6 +196,9 @@ pub struct MytodoAddRequest {
     /// 收件匣建議編號。存在時來源記為 inbox_advice。
     #[serde(default)]
     pub advice_id: Option<i64>,
+    /// 額外參數。鍵是連接器參數名稱，值是字串。省略表示不帶。
+    #[serde(default)]
+    pub params: Option<std::collections::HashMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -216,6 +220,9 @@ pub struct MytodoUpdateRequest {
     /// 期限。空字串清除。省略表示不改。
     #[serde(default)]
     pub due_at: Option<String>,
+    /// 要合併的額外參數。空字串刪除該鍵。省略表示不改。
+    #[serde(default)]
+    pub params: Option<std::collections::HashMap<String, String>>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -511,6 +518,9 @@ fn format_todo_line(row: &crate::db::userdata::TodoRow) -> String {
     if let Some(due) = row.due_at.as_deref() {
         line.push_str(&format!(" (期限 {due})"));
     }
+    if let Some(params) = row.params.as_deref().filter(|text| !text.is_empty()) {
+        line.push_str(&format!(" params={params}"));
+    }
     line
 }
 
@@ -718,7 +728,45 @@ impl Tools {
     }
 
     #[tool(
-        description = "新增一件待辦。只是記下來，不會自動提醒。要在特定時間收到通知或觸發工作，另外用 schedule_add。"
+        description = "列出待辦類型。每種類型含給大腦的說明、連接器名稱與參數定義；name 為 null 的那筆是沒有類型的待辦，描述預設連接器。"
+    )]
+    async fn mytodo_type_list(&self) -> String {
+        let types = match self.store.list_todo_types().await {
+            Ok(rows) => rows,
+            Err(err) => return format!("錯誤：{err}"),
+        };
+        let connectors = match self.store.list_connectors().await {
+            Ok(rows) => rows,
+            Err(_) => return "錯誤：讀取連接器失敗".to_string(),
+        };
+        let settings = match self.store.sync_settings().await {
+            Ok(settings) => settings,
+            Err(err) => return format!("錯誤：{err}"),
+        };
+        let by_id: std::collections::HashMap<i64, _> =
+            connectors.iter().map(|row| (row.id, row)).collect();
+        let mut entries = Vec::new();
+        for row in &types {
+            let connector = row.connector_id.and_then(|id| by_id.get(&id));
+            entries.push(serde_json::json!({
+                "name": row.name,
+                "instruction": row.ai_instruction,
+                "connector": connector.map(|item| item.name.clone()),
+                "params": connector.map(|item| item.params.clone()).unwrap_or_default(),
+            }));
+        }
+        let default = settings.default_connector_id.and_then(|id| by_id.get(&id));
+        entries.push(serde_json::json!({
+            "name": null,
+            "instruction": "",
+            "connector": default.map(|item| item.name.clone()),
+            "params": default.map(|item| item.params.clone()).unwrap_or_default(),
+        }));
+        serde_json::json!({ "types": entries }).to_string()
+    }
+
+    #[tool(
+        description = "新增一件待辦。只是記下來，不會自動提醒。要在特定時間收到通知或觸發工作，另外用 schedule_add。新增有類型的待辦前先呼叫 mytodo_type_list，依類型說明詢問使用者或填 params；必填參數沒有預設且推不出來時要先問使用者。"
     )]
     async fn mytodo_add(&self, Parameters(req): Parameters<MytodoAddRequest>) -> String {
         if req.title.trim().is_empty() {
@@ -732,6 +780,13 @@ impl Tools {
             Ok(source) => source,
             Err(msg) => return msg,
         };
+        let params = match req.params.as_ref() {
+            Some(patch) => match merge_todo_params(None, patch) {
+                Ok(map) => Some(map),
+                Err(message) => return format!("錯誤：{message}"),
+            },
+            None => None,
+        };
         let draft = TodoDraft {
             title: req.title,
             content: req.content.unwrap_or_default(),
@@ -742,7 +797,14 @@ impl Tools {
             source,
         };
         match self.store.create_todo(draft).await {
-            Ok(id) => format!("已新增待辦 #{id}"),
+            Ok(id) => {
+                if let Some(params) = params.as_ref()
+                    && let Err(err) = self.store.replace_todo_params(id, params).await
+                {
+                    return todo_write_message(err);
+                }
+                format!("已新增待辦 #{id}")
+            }
             Err(err) => todo_write_message(err),
         }
     }
@@ -781,6 +843,19 @@ impl Tools {
         {
             return "錯誤：標題不能空白。".to_string();
         }
+        let merged_params = if let Some(patch) = req.params.as_ref() {
+            let current = match self.store.get_todo(req.todo_id).await {
+                Ok(Some(row)) => row.params,
+                Ok(None) => return format!("錯誤：找不到待辦 #{}。", req.todo_id),
+                Err(err) => return format!("錯誤：{err}"),
+            };
+            match merge_todo_params(current.as_deref(), patch) {
+                Ok(map) => Some(map),
+                Err(message) => return format!("錯誤：{message}"),
+            }
+        } else {
+            None
+        };
         let type_id = match req.r#type.as_deref() {
             None => None,
             Some(name) if name.trim().is_empty() => Some(None),
@@ -802,7 +877,14 @@ impl Tools {
             now: chrono::Utc::now(),
         };
         match self.store.update_todo(req.todo_id, patch, &clock).await {
-            Ok(()) => format!("待辦 #{} 已更新。", req.todo_id),
+            Ok(()) => {
+                if let Some(params) = merged_params.as_ref()
+                    && let Err(err) = self.store.replace_todo_params(req.todo_id, params).await
+                {
+                    return todo_write_message(err);
+                }
+                format!("待辦 #{} 已更新。", req.todo_id)
+            }
             Err(TodoWriteError::NotFound) => format!("錯誤：找不到待辦 #{}。", req.todo_id),
             Err(err) => todo_write_message(err),
         }
@@ -2206,7 +2288,7 @@ mod tests {
     fn 排程暫停與恢復工具在工具名單內() {
         assert!(TOOL_NAMES.contains(&"schedule_pause"));
         assert!(TOOL_NAMES.contains(&"schedule_resume"));
-        assert_eq!(TOOL_NAMES.len(), 38);
+        assert_eq!(TOOL_NAMES.len(), 39);
         assert!(
             permission_titles("telebrain", "schedule_pause")
                 .contains(&"mcp__telebrain__schedule_pause".to_string())
@@ -3060,6 +3142,7 @@ mod tests {
                 r#type: None,
                 start_at: None,
                 due_at: None,
+                params: None,
             }))
             .await;
         assert!(updated.contains("已更新"), "實際回傳：{updated}");
@@ -3079,6 +3162,7 @@ mod tests {
             chat_id: None,
             thread_id: None,
             advice_id: None,
+            params: None,
         }
     }
 
@@ -3113,6 +3197,7 @@ mod tests {
                 r#type: None,
                 start_at: None,
                 due_at: Some("2026-11-25".into()),
+                params: None,
             }))
             .await;
         assert!(!updated.starts_with("錯誤："), "{updated}");
@@ -3174,6 +3259,164 @@ mod tests {
         assert!(result.starts_with("錯誤："), "{result}");
         let rows = t.store.list_todos(None, 10).await.unwrap();
         assert!(rows.is_empty());
+    }
+
+    #[tokio::test]
+    async fn mytodo_type_list_includes_instruction_and_param_defs() {
+        let t = tools().await;
+        let connector = t
+            .store
+            .insert_connector(&crate::db::todo_sync::ConnectorWrite {
+                name: "Notion".into(),
+                enabled: true,
+                url: "https://mcp.example/notion".into(),
+                token: String::new(),
+                create_tool: "create_task".into(),
+                create_args: serde_json::json!({"name": "{{title}}"}),
+                id_path: "id".into(),
+                update_tool: None,
+                update_args: None,
+                status_map: crate::todo_sync::StatusMap {
+                    open: Some("未開始".into()),
+                    doing: Some("進行中".into()),
+                    done: Some("已完成".into()),
+                    cancelled: None,
+                },
+                params: vec![crate::db::todo_sync::ConnectorParam {
+                    name: "assignee".into(),
+                    label: "指派人".into(),
+                    description: String::new(),
+                    required: true,
+                    default: None,
+                }],
+            })
+            .await
+            .unwrap();
+        let type_id = t.store.add_todo_type("工作").await.unwrap();
+        t.store
+            .update_todo_type(type_id, None, None, Some(Some(connector)))
+            .await
+            .unwrap();
+        t.store
+            .set_todo_type_instruction(type_id, "指派人要先問使用者")
+            .await
+            .unwrap();
+        let listed = t.mytodo_type_list().await;
+        let json: serde_json::Value = serde_json::from_str(&listed).expect(&listed);
+        let work = json["types"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "工作")
+            .unwrap();
+        assert_eq!(work["instruction"], "指派人要先問使用者");
+        assert_eq!(work["connector"], "Notion");
+        assert_eq!(work["params"][0]["name"], "assignee");
+        assert_eq!(work["params"][0]["required"], true);
+        assert!(
+            json["types"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["name"].is_null())
+        );
+    }
+
+    #[tokio::test]
+    async fn mytodo_add_stores_params_and_update_deletes_blank_keys() {
+        let t = tools().await;
+        t.store.add_todo_type("工作").await.unwrap();
+        let added = t
+            .mytodo_add(Parameters(MytodoAddRequest {
+                r#type: Some("工作".into()),
+                params: Some(std::collections::HashMap::from([(
+                    "assignee".into(),
+                    "wynne".into(),
+                )])),
+                ..add_req("報價")
+            }))
+            .await;
+        assert!(added.contains("已新增"), "{added}");
+        let row = t.store.get_todo(1).await.unwrap().unwrap();
+        let params: serde_json::Value =
+            serde_json::from_str(row.params.as_deref().unwrap_or("null")).unwrap();
+        assert_eq!(params["assignee"], "wynne");
+
+        let updated = t
+            .mytodo_update(Parameters(MytodoUpdateRequest {
+                todo_id: 1,
+                title: None,
+                content: None,
+                r#type: None,
+                start_at: None,
+                due_at: None,
+                params: Some(std::collections::HashMap::from([(
+                    "project".into(),
+                    "TOP".into(),
+                )])),
+            }))
+            .await;
+        assert!(!updated.starts_with("錯誤"), "{updated}");
+        let updated = t
+            .mytodo_update(Parameters(MytodoUpdateRequest {
+                todo_id: 1,
+                title: None,
+                content: None,
+                r#type: None,
+                start_at: None,
+                due_at: None,
+                params: Some(std::collections::HashMap::from([(
+                    "project".into(),
+                    String::new(),
+                )])),
+            }))
+            .await;
+        assert!(!updated.starts_with("錯誤"), "{updated}");
+        let row = t.store.get_todo(1).await.unwrap().unwrap();
+        let params: serde_json::Value =
+            serde_json::from_str(row.params.as_deref().unwrap_or("null")).unwrap();
+        assert_eq!(params, serde_json::json!({"assignee": "wynne"}));
+        let listed = t
+            .mytodo_list(Parameters(MytodoListRequest { status: None }))
+            .await;
+        assert!(listed.contains("wynne"), "{listed}");
+    }
+
+    #[tokio::test]
+    async fn mytodo_params_reject_over_limit_without_writing() {
+        let t = tools().await;
+        let added = t
+            .mytodo_add(Parameters(MytodoAddRequest {
+                params: Some(std::collections::HashMap::from([(
+                    "note".into(),
+                    "字".repeat(501),
+                )])),
+                ..add_req("報價")
+            }))
+            .await;
+        assert!(added.starts_with("錯誤"), "{added}");
+        assert!(t.store.list_todos(None, 10).await.unwrap().is_empty());
+
+        t.mytodo_add(Parameters(add_req("報價"))).await;
+        let mut too_many = std::collections::HashMap::new();
+        for index in 0..21 {
+            too_many.insert(format!("k{index}"), "v".into());
+        }
+        let updated = t
+            .mytodo_update(Parameters(MytodoUpdateRequest {
+                todo_id: 1,
+                title: Some("不該寫入".into()),
+                content: None,
+                r#type: None,
+                start_at: None,
+                due_at: None,
+                params: Some(too_many),
+            }))
+            .await;
+        assert!(updated.starts_with("錯誤"), "{updated}");
+        let row = t.store.get_todo(1).await.unwrap().unwrap();
+        assert_eq!(row.title, "報價");
+        assert!(row.params.is_none());
     }
 
     #[tokio::test]

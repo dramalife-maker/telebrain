@@ -2291,6 +2291,7 @@ pub(crate) fn default_brain_briefing_template() -> &'static str {
         "真正要動到專案的工作，由使用者用 /task 指令在目前聊天開新 topic；\n",
         "待辦跟排程則直接用對應的 MCP 工具完成。\n",
         "待辦用 mytodo_add：標題寫在 title，細節寫在 content；在聊天中新增時帶上前綴的 chat_id 與 thread。要改內容或期限用 mytodo_update。\n",
+        "新增有類型的待辦前先呼叫 mytodo_type_list，依該類型的說明詢問使用者或自行填 params；必填參數沒有預設且推不出來時要先問使用者。\n",
         "長期偏好、約束、口頭約定用 memory_add／memory_list／memory_update／memory_remove；\n",
         "那是可審查的長期記憶，不是關閉前摘要，也不要拿來記錄每一則聊天。\n",
         "\n",
@@ -2648,6 +2649,13 @@ mod tests {
     fn 自訂_briefing_不含預設心跳說明() {
         let text = briefing(Some("自訂內容"), &HashMap::new(), None);
         assert!(!text.contains("heartbeat_add"), "{text}");
+    }
+
+    #[test]
+    fn 預設_briefing_要求先看類型說明再填參數() {
+        let text = default_brain_briefing_template();
+        assert!(text.contains("mytodo_type_list"), "{text}");
+        assert!(text.contains("必填"), "{text}");
     }
 
     #[test]

@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS todos (
     completed_at TEXT,
     source_type TEXT,
     source      TEXT,
+    params      TEXT,
     created_at  TEXT    NOT NULL DEFAULT (datetime('now')),
     updated_at  TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -28,6 +29,7 @@ CREATE TABLE IF NOT EXISTS todo_types (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     name        TEXT    NOT NULL UNIQUE,
     sort_order  INTEGER NOT NULL DEFAULT 0,
+    ai_instruction TEXT    NOT NULL DEFAULT '',
     connector_id INTEGER
 );
 
@@ -43,7 +45,8 @@ CREATE TABLE IF NOT EXISTS todo_connectors (
     id_path      TEXT    NOT NULL,
     update_tool  TEXT,
     update_args  TEXT,
-    status_map   TEXT    NOT NULL
+    status_map   TEXT    NOT NULL,
+    params       TEXT    NOT NULL DEFAULT '[]'
 );
 
 -- 沒有類型的待辦用哪一個連接器，以及同步間隔（小時，1–24，預設 3）。

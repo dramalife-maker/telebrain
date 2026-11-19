@@ -242,6 +242,8 @@ function openTodoSyncEditor(connector) {
   el('todo-sync-status-doing').value = map.doing || '';
   el('todo-sync-status-done').value = map.done || '';
   el('todo-sync-status-cancelled').value = map.cancelled || '';
+  renderTodoSyncParamRows(connector && Array.isArray(connector.params) ? connector.params : []);
+  setTodoSyncParamHint(0);
   const token = el('todo-sync-token');
   token.value = '';
   token.hidden = !todoSyncReplaceToken;
@@ -322,6 +324,7 @@ async function saveTodoSyncEditor() {
       done: statusValue('todo-sync-status-done'),
       cancelled: statusValue('todo-sync-status-cancelled'),
     },
+    params: readTodoSyncParams(),
   };
   if (todoSyncReplaceToken) payload.token = el('todo-sync-token').value;
   const creating = todoSyncEditingId == null;
@@ -355,7 +358,7 @@ function todoSyncSuggestFilled() {
     'todo-sync-status-doing',
     'todo-sync-status-done',
     'todo-sync-status-cancelled',
-  ].some(id => el(id).value.trim() !== '');
+  ].some(id => el(id).value.trim() !== '') || readTodoSyncParams().length > 0;
 }
 
 function confirmTodoSyncOverwrite() {
@@ -401,8 +404,12 @@ function applyTodoSyncSuggestion(body) {
   el('todo-sync-status-doing').value = todoSyncStatusValue(status.doing);
   el('todo-sync-status-done').value = todoSyncStatusValue(status.done);
   el('todo-sync-status-cancelled').value = todoSyncStatusValue(status.cancelled);
-  showTodoSyncNeeds('todo-sync-create-needs', body.needs_input);
-  showTodoSyncNeeds('todo-sync-update-needs', body.needs_input);
+  const params = Array.isArray(body.params) ? body.params : [];
+  renderTodoSyncParamRows(params);
+  const missingDefaults = params.filter(param => param && param.required && (param.default == null || String(param.default).trim() === '')).length;
+  setTodoSyncParamHint(missingDefaults);
+  showTodoSyncNeeds('todo-sync-create-needs', []);
+  showTodoSyncNeeds('todo-sync-update-needs', []);
   const notes = el('todo-sync-suggest-notes');
   notes.textContent = typeof body.notes === 'string' ? body.notes : '';
   notes.hidden = notes.textContent === '';
@@ -578,6 +585,76 @@ if (el('todo-sync-suggest')) el('todo-sync-suggest').addEventListener('click', (
 if (el('todo-sync-preview')) el('todo-sync-preview').addEventListener('click', () => { previewTodoSync(); });
 if (el('todo-sync-push')) el('todo-sync-push').addEventListener('click', confirmTodoSyncPush);
 if (el('todo-sync-save')) el('todo-sync-save').addEventListener('click', () => { saveTodoSyncEditor(); });
+if (el('todo-sync-param-add')) el('todo-sync-param-add').addEventListener('click', () => addTodoSyncParamRow({}));
+
+function renderTodoSyncParamRows(params) {
+  const list = el('todo-sync-param-rows');
+  if (!list) return;
+  list.replaceChildren();
+  for (const param of params) addTodoSyncParamRow(param || {});
+}
+
+function addTodoSyncParamRow(param) {
+  const list = el('todo-sync-param-rows');
+  if (!list) return;
+  const row = document.createElement('div');
+  row.className = 'todo-sync-param-row';
+  row.append(
+    todoSyncParamField('名稱', 'todo-sync-param-name', param.name || ''),
+    todoSyncParamField('顯示名稱', 'todo-sync-param-label', param.label || ''),
+    todoSyncParamField('說明', 'todo-sync-param-description', param.description || ''),
+    todoSyncParamField('預設值', 'todo-sync-param-default', param.default || '')
+  );
+  const required = document.createElement('label');
+  const box = document.createElement('input');
+  box.type = 'checkbox';
+  box.className = 'todo-sync-param-required';
+  box.checked = !!param.required;
+  required.append(box, document.createTextNode('必填'));
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'secondary small';
+  remove.textContent = '移除';
+  remove.addEventListener('click', () => row.remove());
+  row.append(required, remove);
+  list.appendChild(row);
+}
+
+function todoSyncParamField(labelText, className, value) {
+  const label = document.createElement('label');
+  label.textContent = labelText;
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.className = className;
+  input.value = value;
+  input.autocomplete = 'off';
+  label.appendChild(input);
+  return label;
+}
+
+function readTodoSyncParams() {
+  const list = el('todo-sync-param-rows');
+  if (!list) return [];
+  return [...list.querySelectorAll('.todo-sync-param-row')].map(row => ({
+    name: row.querySelector('.todo-sync-param-name').value.trim(),
+    label: row.querySelector('.todo-sync-param-label').value.trim(),
+    description: row.querySelector('.todo-sync-param-description').value,
+    required: row.querySelector('.todo-sync-param-required').checked,
+    default: row.querySelector('.todo-sync-param-default').value.trim() || null,
+  })).filter(param => param.name !== '' || param.label !== '');
+}
+
+function setTodoSyncParamHint(missing) {
+  const hint = el('todo-sync-param-hint');
+  if (!hint) return;
+  if (!missing) {
+    hint.hidden = true;
+    hint.textContent = '';
+    return;
+  }
+  hint.hidden = false;
+  hint.textContent = '有 ' + missing + ' 個必填參數沒有預設值，請填預設值或在類型說明中告訴大腦怎麼處理';
+}
 if (el('todo-sync-token-replace')) {
   el('todo-sync-token-replace').addEventListener('click', () => {
     todoSyncReplaceToken = true;

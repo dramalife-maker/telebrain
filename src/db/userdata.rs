@@ -47,12 +47,40 @@ fn memory_visible_to(
 }
 
 pub const TODO_TITLE_MAX_CHARS: usize = 200;
+pub const TODO_PARAM_VALUE_MAX_CHARS: usize = 500;
+pub const TODO_PARAM_MAX_KEYS: usize = 20;
+
+/// 把 patch 合併進既有參數。空字串刪除該鍵。超過上限時不回傳可寫入的結果。
+pub fn merge_todo_params(
+    current: Option<&str>,
+    patch: &std::collections::HashMap<String, String>,
+) -> Result<serde_json::Map<String, serde_json::Value>, String> {
+    let mut map =
+        match current.and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok()) {
+            Some(serde_json::Value::Object(existing)) => existing,
+            _ => serde_json::Map::new(),
+        };
+    for (key, value) in patch {
+        if value.is_empty() {
+            map.remove(key);
+            continue;
+        }
+        if value.chars().count() > TODO_PARAM_VALUE_MAX_CHARS {
+            return Err(format!("參數值不可超過 {TODO_PARAM_VALUE_MAX_CHARS} 字"));
+        }
+        map.insert(key.clone(), serde_json::Value::String(value.clone()));
+    }
+    if map.len() > TODO_PARAM_MAX_KEYS {
+        return Err(format!("參數最多 {TODO_PARAM_MAX_KEYS} 個"));
+    }
+    Ok(map)
+}
 
 macro_rules! todo_sql {
     ($tail:literal) => {
         concat!(
             "SELECT t.id, t.title, t.content, t.status, t.due_at, t.start_at, \
-             t.type_id, y.name AS type_name, t.completed_at, t.source_type, t.source \
+             t.type_id, y.name AS type_name, t.completed_at, t.source_type, t.source, t.params \
              FROM todos t LEFT JOIN todo_types y ON y.id = t.type_id ",
             $tail
         )
@@ -72,6 +100,7 @@ fn todo_from_row(row: sqlx::sqlite::SqliteRow) -> TodoRow {
         completed_at: row.get("completed_at"),
         source_type: row.get("source_type"),
         source: row.get("source"),
+        params: row.get("params"),
     }
 }
 
@@ -153,6 +182,8 @@ pub struct TodoRow {
     pub completed_at: Option<String>,
     pub source_type: Option<String>,
     pub source: Option<String>,
+    /// JSON 物件。鍵是參數名稱，值是字串。`None` 表示尚未寫過。
+    pub params: Option<String>,
 }
 
 impl TodoRow {
@@ -372,6 +403,29 @@ impl UserDataStore {
         .fetch_one(&self.pool)
         .await
         .map_err(TodoWriteError::Db)
+    }
+
+    pub async fn replace_todo_params(
+        &self,
+        todo_id: i64,
+        params: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<(), TodoWriteError> {
+        let stored = if params.is_empty() {
+            None
+        } else {
+            Some(serde_json::Value::Object(params.clone()).to_string())
+        };
+        let result =
+            sqlx::query("UPDATE todos SET params = ?, updated_at = datetime('now') WHERE id = ?")
+                .bind(stored)
+                .bind(todo_id)
+                .execute(&self.pool)
+                .await
+                .map_err(TodoWriteError::Db)?;
+        if result.rows_affected() == 0 {
+            return Err(TodoWriteError::NotFound);
+        }
+        Ok(())
     }
 
     pub async fn get_todo(&self, todo_id: i64) -> sqlx::Result<Option<TodoRow>> {
@@ -1229,12 +1283,15 @@ pub struct TodoTypeRow {
     pub sort_order: i64,
     pub todo_count: i64,
     pub connector_id: Option<i64>,
+    /// 給大腦的說明。空白表示沒有額外指示。
+    pub ai_instruction: String,
 }
 
 #[derive(Debug)]
 pub enum TodoTypeError {
     Empty,
     TooLong,
+    InstructionTooLong,
     Duplicate,
     NotFound,
     UnknownConnector,
@@ -1249,6 +1306,9 @@ impl From<sqlx::Error> for TodoTypeError {
 
 /// 待辦類型名稱上限（Unicode 字元數）。
 pub const TODO_TYPE_NAME_MAX_CHARS: usize = 20;
+
+/// 給大腦的說明上限（Unicode 字元數）。
+pub const TODO_TYPE_INSTRUCTION_MAX_CHARS: usize = 1000;
 
 fn clean_todo_type_name(name: &str) -> Result<String, TodoTypeError> {
     let name = name.trim();
@@ -1276,7 +1336,7 @@ impl UserDataStore {
     /// 依 `sort_order`、`id` 排序列出類型與各自被待辦引用的筆數。
     pub async fn list_todo_types(&self) -> sqlx::Result<Vec<TodoTypeRow>> {
         let rows = sqlx::query(
-            "SELECT y.id, y.name, y.sort_order, y.connector_id, \
+            "SELECT y.id, y.name, y.sort_order, y.connector_id, y.ai_instruction, \
                     (SELECT COUNT(*) FROM todos t WHERE t.type_id = y.id) AS todo_count \
              FROM todo_types y ORDER BY y.sort_order, y.id",
         )
@@ -1290,6 +1350,7 @@ impl UserDataStore {
                 sort_order: row.get("sort_order"),
                 todo_count: row.get("todo_count"),
                 connector_id: row.get("connector_id"),
+                ai_instruction: row.get("ai_instruction"),
             })
             .collect())
     }
@@ -1305,6 +1366,26 @@ impl UserDataStore {
         .fetch_one(&self.pool)
         .await
         .map_err(todo_type_write_error)
+    }
+
+    /// 設定給大腦的說明。超過 1000 字元時不寫入。
+    pub async fn set_todo_type_instruction(
+        &self,
+        id: i64,
+        instruction: &str,
+    ) -> Result<(), TodoTypeError> {
+        if instruction.chars().count() > TODO_TYPE_INSTRUCTION_MAX_CHARS {
+            return Err(TodoTypeError::InstructionTooLong);
+        }
+        let result = sqlx::query("UPDATE todo_types SET ai_instruction = ? WHERE id = ?")
+            .bind(instruction)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        if result.rows_affected() == 0 {
+            return Err(TodoTypeError::NotFound);
+        }
+        Ok(())
     }
 
     /// 改名與／或設定 `sort_order`；兩者皆為 `None` 時只確認類型存在。

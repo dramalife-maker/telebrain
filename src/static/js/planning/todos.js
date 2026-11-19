@@ -405,6 +405,9 @@ if (el('qa-content')) {
 
 // 編輯對話框。PATCH 只帶改過的欄位；清空的文字、類型或日期送 null。
 let todoEditorTodo = null;
+let todoEditorTypes = [];
+let todoEditorConnectors = [];
+let todoEditorDefaultConnector = null;
 let todoEditorReturn = null;
 let todoEditorSeq = 0;
 
@@ -452,7 +455,28 @@ function editorDirtyPatch(todo) {
   if (typeId !== origType) patch.type_id = typeId === '' ? null : Number(typeId);
   if (!start.error && start.value !== storedTodoWhen(todo, 'start')) patch.start_at = start.value;
   if (!due.error && due.value !== storedTodoWhen(todo, 'due')) patch.due_at = due.value;
+  const params = readTodoEditorParams();
+  if (params && todoEditorParamsChanged(todo, params)) patch.params = params;
   return { title, start, due, patch };
+}
+
+function readTodoEditorParams() {
+  const box = el('todo-editor-params');
+  if (!box || box.hidden) return null;
+  const params = {};
+  for (const input of box.querySelectorAll('input[data-param]')) {
+    params[input.dataset.param] = input.value;
+  }
+  return params;
+}
+
+function todoEditorParamsChanged(todo, params) {
+  const stored = todo && todo.params && typeof todo.params === 'object' ? todo.params : {};
+  const keys = new Set([...Object.keys(stored), ...Object.keys(params)]);
+  for (const key of keys) {
+    if (String(stored[key] == null ? '' : stored[key]) !== String(params[key] == null ? '' : params[key])) return true;
+  }
+  return false;
 }
 
 function hideTodoEditorErrors() {
@@ -537,6 +561,79 @@ async function fillTodoEditorTypes(seq, selected) {
   const preferred = chosen || selected || '';
   select.value = [...select.options].some(option => option.value === preferred) ? preferred : '';
   if (link) link.hidden = types.length > 0;
+  if (!select.dataset.paramsBound) {
+    select.dataset.paramsBound = '1';
+    select.addEventListener('change', () => renderTodoEditorParams(select.value, currentTodoEditorParamValues()));
+  }
+  renderTodoEditorParams(select.value, currentTodoEditorParamValues());
+}
+
+function currentTodoEditorParamValues() {
+  const typed = readTodoEditorParams();
+  if (typed) return typed;
+  const stored = todoEditorTodo && todoEditorTodo.params;
+  return stored && typeof stored === 'object' ? stored : {};
+}
+
+async function loadTodoEditorCatalog() {
+  try {
+    const [typesRes, connectorsRes, settingsRes] = await Promise.all([
+      fetch('/api/todo-types'),
+      fetch('/api/todo-connectors'),
+      fetch('/api/todo-sync/settings'),
+    ]);
+    const typesBody = await typesRes.json().catch(() => ({}));
+    const connectorsBody = await connectorsRes.json().catch(() => ({}));
+    const settingsBody = await settingsRes.json().catch(() => ({}));
+    todoEditorTypes = Array.isArray(typesBody.types) ? typesBody.types : [];
+    todoEditorConnectors = Array.isArray(connectorsBody.connectors) ? connectorsBody.connectors : [];
+    todoEditorDefaultConnector = settingsBody.default_connector_id == null ? null : settingsBody.default_connector_id;
+  } catch (_) {
+    todoEditorTypes = [];
+    todoEditorConnectors = [];
+    todoEditorDefaultConnector = null;
+  }
+}
+
+function connectorForTodoType(typeId) {
+  const type = todoEditorTypes.find(item => String(item.id) === String(typeId));
+  const connectorId = type ? type.connector_id : todoEditorDefaultConnector;
+  if (connectorId == null || connectorId === '') return null;
+  return todoEditorConnectors.find(item => String(item.id) === String(connectorId)) || null;
+}
+
+function renderTodoEditorParams(typeId, values) {
+  const box = el('todo-editor-params');
+  if (!box) return;
+  const connector = connectorForTodoType(typeId);
+  const defs = connector && Array.isArray(connector.params) ? connector.params : [];
+  box.replaceChildren();
+  if (!defs.length) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const stored = values && typeof values === 'object' ? values : {};
+  for (const param of defs) {
+    const field = document.createElement('div');
+    field.className = 'todo-editor-field todo-editor-param';
+    const label = document.createElement('label');
+    label.textContent = String(param.label || param.name || '') + (param.required ? ' *' : '');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.dataset.param = param.name;
+    input.value = stored[param.name] == null ? '' : String(stored[param.name]);
+    input.placeholder = param.default == null ? '' : String(param.default);
+    input.autocomplete = 'off';
+    field.append(label, input);
+    if (param.description) {
+      const help = document.createElement('p');
+      help.className = 'hint';
+      help.textContent = String(param.description);
+      field.appendChild(help);
+    }
+    box.appendChild(field);
+  }
 }
 
 function openTodoEditor(todo, titleButton) {
@@ -577,8 +674,16 @@ function openTodoEditor(todo, titleButton) {
   select.appendChild(none);
   if (el('todo-editor-type-link')) el('todo-editor-type-link').hidden = true;
   overlay.hidden = false;
+  const paramsBox = el('todo-editor-params');
+  if (paramsBox) {
+    paramsBox.hidden = true;
+    paramsBox.replaceChildren();
+  }
   el('todo-editor-title-input').focus();
-  fillTodoEditorTypes(seq, selected);
+  loadTodoEditorCatalog().then(() => {
+    if (seq !== todoEditorSeq) return;
+    fillTodoEditorTypes(seq, selected);
+  });
 }
 
 async function saveTodoEditor() {

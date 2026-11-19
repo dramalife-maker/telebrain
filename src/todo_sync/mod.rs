@@ -10,6 +10,7 @@ mod template;
 
 pub use template::{
     ExtractError, RESULT_TEXT_LIMIT, StatusMap, TemplateError, TemplateFields, TemplateKind,
-    extract_external_id, parse_status_map, render_template, scrub_secret, split_when, token_hint,
-    truncate_chars, valid_mcp_url, validate_template_value,
+    extract_external_id, parse_status_map, render_template, resolve_param_value, scrub_secret,
+    split_when, token_hint, truncate_chars, valid_mcp_url, validate_template_value,
+    validate_template_with_params,
 };

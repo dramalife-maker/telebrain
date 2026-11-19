@@ -7668,7 +7668,7 @@ async function check(name, body) {
       update_args: { task_id: '{{external_id}}' },
       id_path: 'id',
       status_map: { open: '未開始', doing: '進行中', done: '已完成', cancelled: null },
-      needs_input: ['project_id'],
+      params: [{ name: 'project_id', label: '專案', description: '', required: true, default: null }],
       notes: '請確認專案'
     };
 
@@ -7719,7 +7719,8 @@ async function check(name, body) {
       assert.equal(await page.locator('#todo-sync-id-path').inputValue(), 'id');
       assert.equal(await page.locator('#todo-sync-status-open').inputValue(), '未開始');
       assert.equal(await page.locator('#todo-sync-status-cancelled').inputValue(), '');
-      assert.match(await page.locator('#todo-sync-create-needs').textContent(), /project_id 需要你填寫/);
+      assert.equal(await page.locator('.todo-sync-param-name').inputValue(), 'project_id');
+      assert.equal(await page.locator('#todo-sync-param-hint').textContent(), '有 1 個必填參數沒有預設值，請填預設值或在類型說明中告訴大腦怎麼處理');
       assert.equal(await page.locator('#todo-sync-suggest-notes').textContent(), '請確認專案');
       assert.equal(await page.locator('#todo-sync-suggest-hint').textContent(), '儲存前請先用「試推一筆」確認外部編號路徑');
       assert.equal(await button.textContent(), '讓 AI 幫我填');
@@ -8264,6 +8265,147 @@ async function check(name, body) {
       await page.waitForFunction(() => document.querySelectorAll('#calendar-grid .cal-cell').length === 42);
       assert.equal(await page.locator('#calendar-type-filters button').count(), 0, 'no toggle shown when no types and no todos');
 
+      await context.close();
+    });
+
+    await check('connector editor saves extra parameter rows', async () => {
+      const calls = [];
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/todo-connectors**', async route => {
+        const url = new URL(route.request().url());
+        const method = route.request().method();
+        let body = null;
+        if (method !== 'GET') {
+          try { body = route.request().postDataJSON(); } catch (_) {}
+        }
+        calls.push({ path: url.pathname, method, body });
+        if (url.pathname === '/api/todo-connectors' && method === 'GET') {
+          return route.fulfill({ json: { ok: true, connectors: [] } });
+        }
+        if (url.pathname === '/api/todo-connectors' && method === 'POST') {
+          return route.fulfill({ status: 201, json: { ok: true, id: 4 } });
+        }
+        return route.fulfill({ json: { ok: true } });
+      });
+      await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await context.route('**/api/todo-sync/status', route => route.fulfill({ json: { ok: true, running: false, connectors: [] } }));
+      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.locator('#todo-sync-add').click();
+      assert.equal(await page.locator('#todo-sync-params h3').textContent(), '額外參數');
+      await page.locator('#todo-sync-param-add').click();
+      const row = page.locator('.todo-sync-param-row');
+      await row.locator('.todo-sync-param-name').fill('project');
+      await row.locator('.todo-sync-param-label').fill('專案');
+      await row.locator('.todo-sync-param-description').fill('Notion 專案');
+      await row.locator('.todo-sync-param-required').check();
+      await row.locator('.todo-sync-param-default').fill('MIR');
+      await page.locator('#todo-sync-name').fill('Notion 工作');
+      await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
+      await page.locator('#todo-sync-create-tool').fill('create_task');
+      await page.locator('#todo-sync-create-args').fill('{"name":"{{title}}"}');
+      await page.locator('#todo-sync-id-path').fill('id');
+      const saved = page.waitForResponse(res => res.url().includes('/api/todo-connectors') && res.request().method() === 'POST');
+      await page.locator('#todo-sync-save').click();
+      await saved;
+      const save = calls.find(call => call.path === '/api/todo-connectors' && call.method === 'POST');
+      assert.ok(save, 'connector save was sent');
+      assert.deepEqual(save.body.params, [{ name: 'project', label: '專案', description: 'Notion 專案', required: true, default: 'MIR' }]);
+      await context.close();
+    });
+
+    await check('todo type settings save the instruction for the brain', async () => {
+      const patches = [];
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/todo-types**', async route => {
+        const url = new URL(route.request().url());
+        const method = route.request().method();
+        if (method === 'PATCH') {
+          patches.push(route.request().postDataJSON());
+          return route.fulfill({ json: { ok: true } });
+        }
+        return route.fulfill({ json: { ok: true, types: [{ id: 1, name: '工作', sort_order: 0, todo_count: 0, connector_id: null, ai_instruction: '' }] } });
+      });
+      await page.goto('http://telebrain.test/?view=settings&section=todo-types');
+      const area = page.locator('.todo-type-instruction textarea');
+      await area.waitFor();
+      assert.match(await page.locator('.todo-type-instruction').innerText(), /給大腦的說明/);
+      await area.fill('專案一律填 MIR；指派人要先問使用者');
+      await area.blur();
+      await page.waitForFunction(() => window.__todoTypePatches || true);
+      await page.waitForTimeout(50);
+      assert.equal(patches.length, 1);
+      assert.equal(patches[0].ai_instruction, '專案一律填 MIR；指派人要先問使用者');
+      await context.close();
+    });
+
+    await check('todo dialog shows connector parameter fields and hides them without a connector', async () => {
+      const patches = [];
+      const types = [{ id: 1, name: '工作', connector_id: 3, ai_instruction: '' }];
+      const connectors = [{ id: 3, name: 'Notion', params: [{ name: 'assignee', label: '指派人', description: '負責的人', required: true, default: null }] }];
+      const todos = [
+        { id: 7, title: '報價單', content: '', status: 'open', type: { id: 1, name: '工作' }, params: {}, due_at: '2026-11-20', due_date: '2026-11-20' },
+        { id: 8, title: '買牛奶', content: '', status: 'open', type: null, params: null, due_at: '2026-11-20', due_date: '2026-11-20' }
+      ];
+      const { context, page } = await fixture(browser, { planning: true });
+      await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-20', timezone: 'Asia/Taipei', todos } }));
+      await context.route('**/api/todos/*', async route => {
+        if (route.request().method() === 'PATCH') patches.push(route.request().postDataJSON());
+        return route.fulfill({ json: { ok: true } });
+      });
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types } }));
+      await context.route('**/api/todo-connectors**', route => route.fulfill({ json: { ok: true, connectors } }));
+      await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('.todo-row[data-id="7"] .todo-content').click();
+      await page.locator('#todo-editor-params').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#todo-editor-params').innerText(), /指派人 \*/);
+      await page.locator('#todo-editor-params input[data-param="assignee"]').fill('wynne');
+      await page.locator('#todo-editor-save').click();
+      await page.locator('#todo-editor-dialog').waitFor({ state: 'hidden' });
+      assert.deepEqual(patches.at(-1).params, { assignee: 'wynne' });
+
+      await page.locator('.todo-row[data-id="8"] .todo-content').click();
+      await page.locator('#todo-editor-dialog').waitFor({ state: 'visible' });
+      await page.waitForTimeout(50);
+      assert.equal(await page.locator('#todo-editor-params').isHidden(), true);
+      await context.close();
+    });
+
+    await check('ai fill shows the hint when two required parameters have no default', async () => {
+      const calls = [];
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/todo-connectors**', async route => {
+        const url = new URL(route.request().url());
+        calls.push(url.pathname);
+        if (url.pathname === '/api/todo-connectors/suggest') {
+          return route.fulfill({ json: {
+            ok: true,
+            create_tool: 'create_task',
+            create_args: { name: '{{title}}' },
+            update_tool: null,
+            update_args: null,
+            id_path: 'id',
+            status_map: { open: '未開始', doing: '進行中', done: '已完成', cancelled: null },
+            params: [
+              { name: 'assignee', label: '指派人', description: '', required: true, default: null },
+              { name: 'project', label: '專案', description: '', required: true, default: null }
+            ],
+            notes: ''
+          } });
+        }
+        return route.fulfill({ json: { ok: true, connectors: [] } });
+      });
+      await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await context.route('**/api/todo-sync/status', route => route.fulfill({ json: { ok: true, running: false, connectors: [] } }));
+      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.locator('#todo-sync-add').click();
+      await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
+      await page.locator('#todo-sync-suggest').click();
+      await page.locator('#todo-sync-param-hint').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#todo-sync-param-hint').textContent(), '有 2 個必填參數沒有預設值，請填預設值或在類型說明中告訴大腦怎麼處理');
+      assert.equal(await page.locator('.todo-sync-param-row').count(), 2);
       await context.close();
     });
   } finally {

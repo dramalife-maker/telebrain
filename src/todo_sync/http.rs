@@ -78,6 +78,7 @@ fn public_connector(record: &ConnectorRecord) -> Value {
         "update_tool": record.update_tool,
         "update_args": record.update_args,
         "status_map": record.status_map.to_json(),
+        "params": record.params,
     })
 }
 
@@ -158,6 +159,10 @@ pub async fn create_todo_connector(
         None | Some(Value::Null) => None,
         Some(value) => Some(value),
     };
+    let params_owned = match map.get("params") {
+        None => Value::Array(Vec::new()),
+        Some(value) => value.clone(),
+    };
     let write = match normalize_connector(ConnectorInput {
         name,
         enabled,
@@ -169,6 +174,7 @@ pub async fn create_todo_connector(
         update_tool,
         update_args,
         status_map,
+        params: &params_owned,
     }) {
         Ok(write) => write,
         Err(err) => return error_response(err),
@@ -238,6 +244,10 @@ pub async fn update_todo_connector(
     let Some((update_tool, update_args_owned)) = patched_update(&current, &map) else {
         return bad_body();
     };
+    let params_owned = match map.get("params") {
+        None => serde_json::to_value(&current.params).unwrap_or(Value::Array(Vec::new())),
+        Some(value) => value.clone(),
+    };
     let write = match normalize_connector(ConnectorInput {
         name,
         enabled,
@@ -249,6 +259,7 @@ pub async fn update_todo_connector(
         update_tool: update_tool.as_deref(),
         update_args: update_args_owned.as_ref(),
         status_map,
+        params: &params_owned,
     }) {
         Ok(write) => write,
         Err(err) => return error_response(err),
@@ -725,5 +736,6 @@ fn fields_of_todo(todo: &crate::db::userdata::TodoRow) -> TemplateFields {
         start_time,
         todo_id: Some(todo.id),
         external_id: String::new(),
+        param_values: std::collections::HashMap::new(),
     }
 }

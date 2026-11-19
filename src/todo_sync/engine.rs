@@ -15,8 +15,8 @@ use crate::db::todo_sync::{ConnectorError, ConnectorRecord};
 use crate::db::userdata::{TodoRow, UserDataStore};
 use crate::todo_sync::client::call_remote_tool;
 use crate::todo_sync::template::{
-    StatusMap, TemplateFields, TemplateKind, extract_external_id, render_template, scrub_secret,
-    split_when, truncate_chars,
+    StatusMap, TemplateFields, TemplateKind, extract_external_id, render_template,
+    resolve_param_value, scrub_secret, split_when, truncate_chars,
 };
 
 /// 正式環境首輪等待：啟動後 5 分鐘。
@@ -159,6 +159,96 @@ fn connector_db(err: ConnectorError) -> sqlx::Error {
     }
 }
 
+fn todo_param_map(raw: Option<&str>) -> HashMap<String, String> {
+    let Some(raw) = raw else {
+        return HashMap::new();
+    };
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) else {
+        return HashMap::new();
+    };
+    map.into_iter()
+        .filter_map(|(key, value)| value.as_str().map(|text| (key, text.to_string())))
+        .collect()
+}
+
+fn apply_param_values(fields: &mut TemplateFields, connector: &ConnectorRecord, todo: &TodoRow) {
+    let stored = todo_param_map(todo.params.as_deref());
+    for def in &connector.params {
+        let value = resolve_param_value(
+            stored.get(&def.name).map(String::as_str),
+            def.default.as_deref(),
+        );
+        fields.param_values.insert(def.name.clone(), value);
+    }
+}
+
+fn missing_required_message(
+    connector: &ConnectorRecord,
+    fields: &TemplateFields,
+) -> Option<String> {
+    let labels: Vec<&str> = connector
+        .params
+        .iter()
+        .filter(|param| param.required)
+        .filter(|param| {
+            fields
+                .param_values
+                .get(&param.name)
+                .is_none_or(|value| value.is_empty())
+        })
+        .map(|param| param.label.as_str())
+        .collect();
+    if labels.is_empty() {
+        None
+    } else {
+        Some(format!("缺少參數：{}", labels.join("、")))
+    }
+}
+
+async fn record_missing_params(
+    pool: &SqlitePool,
+    links: &mut HashMap<(i64, i64), LinkState>,
+    todo_id: i64,
+    connector_id: i64,
+    message: &str,
+) -> Result<(), sqlx::Error> {
+    tracing::info!(todo_id, connector_id, %message, "外部同步因缺少參數略過");
+    if links.contains_key(&(todo_id, connector_id)) {
+        sqlx::query(
+            "UPDATE todo_sync_links SET last_error = ? WHERE todo_id = ? AND connector_id = ?",
+        )
+        .bind(message)
+        .bind(todo_id)
+        .bind(connector_id)
+        .execute(pool)
+        .await?;
+        if let Some(link) = links.get_mut(&(todo_id, connector_id)) {
+            link.last_error = Some(message.to_string());
+        }
+        return Ok(());
+    }
+    sqlx::query(
+        "INSERT INTO todo_sync_links \
+         (todo_id, connector_id, external_id, args_hash, last_push_at, active, last_error) \
+         VALUES (?, ?, NULL, '', NULL, 0, ?)",
+    )
+    .bind(todo_id)
+    .bind(connector_id)
+    .bind(message)
+    .execute(pool)
+    .await?;
+    links.insert(
+        (todo_id, connector_id),
+        LinkState {
+            external_id: None,
+            args_hash: String::new(),
+            active: false,
+            last_error: Some(message.to_string()),
+        },
+    );
+    Ok(())
+}
+
 fn fields_of(todo: &TodoRow) -> TemplateFields {
     let (due_date, due_time) = split_when(todo.due_at.as_deref());
     let (start_date, start_time) = split_when(todo.start_at.as_deref());
@@ -175,6 +265,7 @@ fn fields_of(todo: &TodoRow) -> TemplateFields {
         start_time,
         todo_id: Some(todo.id),
         external_id: String::new(),
+        param_values: std::collections::HashMap::new(),
     }
 }
 
@@ -451,6 +542,10 @@ async fn create_todo(
         return Ok(());
     }
     let mut fields = fields_of(todo);
+    apply_param_values(&mut fields, connector, todo);
+    if let Some(message) = missing_required_message(connector, &fields) {
+        return record_missing_params(pool, links, todo.id, connector.id, &message).await;
+    }
     let rendered = match render_template(
         &connector.create_args,
         &fields,
@@ -560,6 +655,10 @@ async fn update_todo(
         .unwrap_or_default();
     let mut fields = fields_of(todo);
     fields.external_id = external_id;
+    apply_param_values(&mut fields, connector, todo);
+    if let Some(message) = missing_required_message(connector, &fields) {
+        return record_missing_params(pool, links, todo.id, connector.id, &message).await;
+    }
     let rendered = match render_template(
         &template,
         &fields,
@@ -887,6 +986,7 @@ mod tests {
             update_tool: with_update.then(|| "create_task".to_string()),
             update_args: with_update.then_some(update_args),
             status_map: map,
+            params: Vec::new(),
         }
     }
 
@@ -941,6 +1041,112 @@ mod tests {
             .filter(|body| body.contains("tools/call") && body.contains(name))
             .cloned()
             .collect()
+    }
+
+    #[tokio::test]
+    async fn missing_required_param_holds_push_until_filled() {
+        let fake = fake::start().await;
+        let (ud, pool) = setup().await;
+        let mut write = write_connector(
+            "Notion",
+            &fake.url,
+            "secret-token",
+            "create_task",
+            false,
+            status_map(Some("未開始"), None),
+        );
+        write.params = vec![crate::db::todo_sync::ConnectorParam {
+            name: "assignee".to_string(),
+            label: "指派人".to_string(),
+            description: String::new(),
+            required: true,
+            default: None,
+        }];
+        write.create_args = json!({"name": "{{title}}", "assignee": "{{param.assignee}}"});
+        let connector = ud.insert_connector(&write).await.unwrap();
+        let type_id = add_type(&ud, "工作", connector).await;
+        let held = add_todo(&ud, "報價單", Some(type_id)).await;
+        let other = add_todo(&ud, "另一筆", Some(type_id)).await;
+        sqlx::query("UPDATE todos SET params = ? WHERE id = ?")
+            .bind(r#"{"assignee":"wynne"}"#)
+            .bind(other)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        run_once(&pool, &SyncControl::production()).await.unwrap();
+
+        let calls = tool_calls(&fake, "create_task");
+        assert!(
+            calls.iter().all(|body| !body.contains("報價單")),
+            "缺值不應呼叫工具：{calls:?}"
+        );
+        assert!(
+            calls.iter().any(|body| body.contains("另一筆")),
+            "其他待辦仍應推送：{calls:?}"
+        );
+        let held_links = links(&pool, held).await;
+        assert_eq!(held_links.len(), 1);
+        assert!(held_links[0].1.is_none(), "不應建立外部編號");
+        assert_eq!(held_links[0].3.as_deref(), Some("缺少參數：指派人"));
+
+        sqlx::query("UPDATE todos SET params = ? WHERE id = ?")
+            .bind(r#"{"assignee":"wynne"}"#)
+            .bind(held)
+            .execute(&pool)
+            .await
+            .unwrap();
+        run_once(&pool, &SyncControl::production()).await.unwrap();
+
+        let calls = tool_calls(&fake, "create_task");
+        assert!(
+            calls
+                .iter()
+                .any(|body| body.contains("報價單") && body.contains("wynne")),
+            "補值後應推送：{calls:?}"
+        );
+        let held_links = links(&pool, held).await;
+        assert!(held_links[0].1.is_some(), "補值後應有外部編號");
+        assert!(held_links[0].3.is_none(), "錯誤應清除：{held_links:?}");
+    }
+
+    #[tokio::test]
+    async fn missing_required_params_join_labels() {
+        let fake = fake::start().await;
+        let (ud, pool) = setup().await;
+        let mut write = write_connector(
+            "Notion",
+            &fake.url,
+            "secret-token",
+            "create_task",
+            false,
+            status_map(Some("未開始"), None),
+        );
+        write.params = vec![
+            crate::db::todo_sync::ConnectorParam {
+                name: "assignee".to_string(),
+                label: "指派人".to_string(),
+                description: String::new(),
+                required: true,
+                default: None,
+            },
+            crate::db::todo_sync::ConnectorParam {
+                name: "project".to_string(),
+                label: "專案".to_string(),
+                description: String::new(),
+                required: true,
+                default: None,
+            },
+        ];
+        write.create_args = json!({"name": "{{title}}"});
+        let connector = ud.insert_connector(&write).await.unwrap();
+        let type_id = add_type(&ud, "工作", connector).await;
+        let held = add_todo(&ud, "報價單", Some(type_id)).await;
+        run_once(&pool, &SyncControl::production()).await.unwrap();
+        let calls = tool_calls(&fake, "create_task");
+        assert!(calls.is_empty(), "{calls:?}");
+        let held_links = links(&pool, held).await;
+        assert_eq!(held_links[0].3.as_deref(), Some("缺少參數：指派人、專案"));
     }
 
     #[tokio::test]

@@ -1020,7 +1020,22 @@ async fn apply_schema(pool: &SqlitePool) -> sqlx::Result<()> {
     ensure_column(pool, "todos", "completed_at", "TEXT").await?;
     ensure_column(pool, "todos", "source_type", "TEXT").await?;
     ensure_column(pool, "todos", "source", "TEXT").await?;
+    ensure_column(pool, "todos", "params", "TEXT").await?;
     ensure_column(pool, "todo_types", "connector_id", "INTEGER").await?;
+    ensure_column(
+        pool,
+        "todo_types",
+        "ai_instruction",
+        "TEXT NOT NULL DEFAULT ''",
+    )
+    .await?;
+    ensure_column(
+        pool,
+        "todo_connectors",
+        "params",
+        "TEXT NOT NULL DEFAULT '[]'",
+    )
+    .await?;
     backfill_todo_completed_at(pool).await?;
     backfill_inbox_advice_sent_at(pool).await?;
     backfill_inbox_advice_reeval_watermark(pool).await?;
@@ -1956,6 +1971,48 @@ mod tests {
         let models = store.list_models("kiro").await.unwrap();
         let ids: Vec<&str> = models.iter().map(|m| m.model_id.as_str()).collect();
         assert!(ids.contains(&"old-model"), "失敗時既有 cli 列應保留");
+    }
+
+    #[tokio::test]
+    async fn legacy_db_gains_connector_todo_and_type_param_columns() {
+        let dir = std::env::temp_dir().join(format!(
+            "telebrain-store-param-migrate-{}",
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.db");
+        let legacy_schema = SCHEMA_SQL
+            .replace("    params       TEXT    NOT NULL DEFAULT '[]',\n", "")
+            .replace("    params      TEXT,\n", "")
+            .replace("    ai_instruction TEXT    NOT NULL DEFAULT '',\n", "");
+        let legacy_pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                SqliteConnectOptions::new()
+                    .filename(&path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(legacy_schema))
+            .execute(&legacy_pool)
+            .await
+            .unwrap();
+        legacy_pool.close().await;
+
+        let store = Store::connect(&path).await.unwrap();
+        for (table, column) in [
+            ("todo_connectors", "params"),
+            ("todos", "params"),
+            ("todo_types", "ai_instruction"),
+        ] {
+            let rows = sqlx::query(sqlx::AssertSqlSafe(format!("PRAGMA table_info({table})")))
+                .fetch_all(store.pool())
+                .await
+                .unwrap();
+            let names: Vec<String> = rows.iter().map(|row| row.get("name")).collect();
+            assert!(names.iter().any(|name| name == column), "{table} {names:?}");
+        }
     }
 
     #[tokio::test]

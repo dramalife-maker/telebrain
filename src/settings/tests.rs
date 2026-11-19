@@ -7874,6 +7874,18 @@ fn connector_status_map() -> serde_json::Value {
     })
 }
 
+fn connector_payload_with(
+    name: &str,
+    url: &str,
+    token: &str,
+    create_tool: &str,
+    params: serde_json::Value,
+) -> serde_json::Value {
+    let mut body = connector_payload(name, url, token, create_tool);
+    body["params"] = params;
+    body
+}
+
 fn connector_payload(name: &str, url: &str, token: &str, create_tool: &str) -> serde_json::Value {
     serde_json::json!({
         "name": name,
@@ -7894,6 +7906,403 @@ async fn closed_port_url() -> String {
     let port = listener.local_addr().unwrap().port();
     drop(listener);
     format!("http://127.0.0.1:{port}/mcp")
+}
+
+#[tokio::test]
+async fn todo_api_stores_and_merges_params() {
+    let app = router(test_state_with_store().await);
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todos",
+            serde_json::json!({
+                "title": "報價",
+                "params": {"assignee": "wynne", "project": "TOP"}
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = call(app.clone(), get("/api/todos")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let todo = &json["todos"][0];
+    assert_eq!(todo["params"]["assignee"], "wynne");
+    assert_eq!(todo["params"]["project"], "TOP");
+    let id = todo["id"].as_i64().unwrap();
+    let (status, body) = call(
+        app.clone(),
+        patch_json(
+            &format!("/api/todos/{id}"),
+            serde_json::json!({"title": "報價單"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(
+        app.clone(),
+        patch_json(
+            &format!("/api/todos/{id}"),
+            serde_json::json!({"params": {"project": ""}}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(app, get("/api/todos")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["todos"][0]["title"], "報價單");
+    assert_eq!(
+        json["todos"][0]["params"],
+        serde_json::json!({"assignee": "wynne"})
+    );
+}
+
+#[tokio::test]
+async fn todo_api_rejects_long_param_without_writing() {
+    let app = router(test_state_with_store().await);
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todos",
+            serde_json::json!({
+                "title": "報價",
+                "params": {"note": "字".repeat(501)}
+            }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(json["error"].is_string());
+    let (status, listed) = call(app, get("/api/todos")).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let json: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert!(json["todos"].as_array().unwrap().is_empty(), "{listed}");
+}
+
+#[tokio::test]
+async fn suggest_returns_required_param_definition() {
+    let fake = crate::todo_sync::fake::start().await;
+    let suggester = Arc::new(ScriptedSuggester::returning(Ok(serde_json::json!({
+        "create_tool": "create_task",
+        "create_args": {"project_id": "{{param.project_id}}"},
+        "update_tool": null,
+        "update_args": null,
+        "id_path": "id",
+        "status_map": connector_status_map(),
+        "params": [{
+            "name": "project_id",
+            "label": "專案",
+            "description": "",
+            "required": true,
+            "default": null
+        }],
+        "notes": "請確認專案",
+    })
+    .to_string())));
+    let app = router(with_suggester(test_state_with_store().await, suggester));
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors/suggest",
+            serde_json::json!({ "url": &fake.url, "token": "secret-abcd" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["params"][0]["name"], "project_id");
+    assert_eq!(json["params"][0]["required"], true);
+    assert!(json["params"][0]["default"].is_null());
+    assert!(json.get("needs_input").is_none(), "{body}");
+}
+
+#[tokio::test]
+async fn suggest_rejects_param_placeholder_without_definition() {
+    let fake = crate::todo_sync::fake::start().await;
+    let suggester = Arc::new(ScriptedSuggester::returning(Ok(serde_json::json!({
+        "create_tool": "create_task",
+        "create_args": {"owner": "{{param.owner}}"},
+        "update_tool": null,
+        "update_args": null,
+        "id_path": "id",
+        "status_map": connector_status_map(),
+        "params": [],
+        "notes": "",
+    })
+    .to_string())));
+    let app = router(with_suggester(test_state_with_store().await, suggester));
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors/suggest",
+            serde_json::json!({ "url": &fake.url }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(json["error"].as_str().unwrap_or("").contains("param.owner"));
+}
+
+#[tokio::test]
+async fn todo_type_ai_instruction_round_trip_and_limit() {
+    let app = router(test_state_with_store().await);
+    let (status, body) = call(
+        app.clone(),
+        post_json("/api/todo-types", serde_json::json!({"name": "工作"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let instruction = "專案一律填 MIR；指派人要先問使用者";
+    let (status, body) = call(
+        app.clone(),
+        patch_json(
+            &format!("/api/todo-types/{id}"),
+            serde_json::json!({"ai_instruction": instruction}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(app.clone(), get("/api/todo-types")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let work = json["types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["name"] == "工作")
+        .unwrap();
+    assert_eq!(work["ai_instruction"], instruction);
+    let (status, body) = call(
+        app,
+        patch_json(
+            &format!("/api/todo-types/{id}"),
+            serde_json::json!({"ai_instruction": "字".repeat(1001)}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(json["error"].is_string());
+}
+
+#[tokio::test]
+async fn connector_params_round_trip() {
+    let app = router(test_state_with_store().await);
+    let params = serde_json::json!([{
+        "name": "project",
+        "label": "專案",
+        "description": "Notion 專案",
+        "required": true,
+        "default": "MIR"
+    }]);
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors",
+            connector_payload_with(
+                "Notion 工作",
+                "https://mcp.example/notion",
+                "secret-abcd",
+                "create_task",
+                params.clone(),
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let (status, body) = call(app, get("/api/todo-connectors")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["connectors"][0]["params"], params);
+}
+
+#[tokio::test]
+async fn connector_params_reject_invalid_name() {
+    let app = router(test_state_with_store().await);
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors",
+            connector_payload_with(
+                "Notion 工作",
+                "https://mcp.example/notion",
+                "",
+                "create_task",
+                serde_json::json!([{
+                    "name": "Project-ID",
+                    "label": "專案",
+                    "description": "",
+                    "required": false,
+                    "default": null
+                }]),
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(json["error"].is_string());
+}
+
+#[tokio::test]
+async fn connector_params_reject_duplicate_names() {
+    let app = router(test_state_with_store().await);
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors",
+            connector_payload_with(
+                "Notion 工作",
+                "https://mcp.example/notion",
+                "",
+                "create_task",
+                serde_json::json!([
+                    {"name":"project","label":"專案","description":"","required":false,"default":null},
+                    {"name":"project","label":"另一個","description":"","required":false,"default":null}
+                ]),
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn connector_params_reject_more_than_ten() {
+    let app = router(test_state_with_store().await);
+    let params: Vec<_> = (0..11)
+        .map(|i| {
+            serde_json::json!({
+                "name": format!("p{i}"),
+                "label": format!("欄{i}"),
+                "description": "",
+                "required": false,
+                "default": null
+            })
+        })
+        .collect();
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors",
+            connector_payload_with(
+                "Notion 工作",
+                "https://mcp.example/notion",
+                "",
+                "create_task",
+                serde_json::Value::Array(params),
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[tokio::test]
+async fn connector_params_patch_without_params_keeps_them() {
+    let app = router(test_state_with_store().await);
+    let params = serde_json::json!([{
+        "name": "project",
+        "label": "專案",
+        "description": "",
+        "required": false,
+        "default": null
+    }]);
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors",
+            connector_payload_with(
+                "Notion 工作",
+                "https://mcp.example/notion",
+                "",
+                "create_task",
+                params.clone(),
+            ),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let (status, body) = call(
+        app.clone(),
+        patch_json(
+            &format!("/api/todo-connectors/{id}"),
+            serde_json::json!({"name": "Notion 改名"}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (status, body) = call(app, get("/api/todo-connectors")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["connectors"][0]["params"], params);
+    assert_eq!(json["connectors"][0]["name"], "Notion 改名");
+}
+
+#[tokio::test]
+async fn connector_rejects_undefined_param_placeholder() {
+    let app = router(test_state_with_store().await);
+    let mut body = connector_payload_with(
+        "Notion 工作",
+        "https://mcp.example/notion",
+        "",
+        "create_task",
+        serde_json::json!([]),
+    );
+    body["create_args"] = serde_json::json!({"owner": "{{param.owner}}"});
+    let (status, body) = call(app, post_json("/api/todo-connectors", body)).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(json["error"].as_str().unwrap_or("").contains("param.owner"));
+}
+
+#[tokio::test]
+async fn connector_rejects_removing_a_referenced_param() {
+    let app = router(test_state_with_store().await);
+    let mut body = connector_payload_with(
+        "Notion 工作",
+        "https://mcp.example/notion",
+        "",
+        "create_task",
+        serde_json::json!([{
+            "name": "project",
+            "label": "專案",
+            "description": "",
+            "required": false,
+            "default": "MIR"
+        }]),
+    );
+    body["create_args"] = serde_json::json!({"project": "{{param.project}}"});
+    let (status, created) = call(app.clone(), post_json("/api/todo-connectors", body)).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let id = serde_json::from_str::<serde_json::Value>(&created).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    let (status, body) = call(
+        app,
+        patch_json(
+            &format!("/api/todo-connectors/{id}"),
+            serde_json::json!({"params": []}),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        json["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("param.project")
+    );
 }
 
 #[tokio::test]
@@ -8215,7 +8624,7 @@ fn suggestion_json(create_tool: &str, create_args: serde_json::Value) -> String 
         "update_args": {"task_id": "{{external_id}}"},
         "id_path": "id",
         "status_map": connector_status_map(),
-        "needs_input": ["project_id"],
+        "params": [],
         "notes": "請確認專案",
     })
     .to_string()
@@ -8885,6 +9294,7 @@ async fn todo_sync_status_after_partial_failure() {
                 done: Some("已完成".to_string()),
                 cancelled: None,
             },
+            params: Vec::new(),
         })
         .await
         .unwrap();

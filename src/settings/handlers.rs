@@ -1157,6 +1157,13 @@ fn todo_type_error_response(err: TodoTypeError, action: &str) -> Response {
                 crate::db::userdata::TODO_TYPE_NAME_MAX_CHARS
             ),
         ),
+        TodoTypeError::InstructionTooLong => (
+            StatusCode::BAD_REQUEST,
+            format!(
+                "給大腦的說明不可超過 {} 字",
+                crate::db::userdata::TODO_TYPE_INSTRUCTION_MAX_CHARS
+            ),
+        ),
         TodoTypeError::Duplicate => (StatusCode::BAD_REQUEST, "已有同名的類型".to_string()),
         TodoTypeError::NotFound => (StatusCode::NOT_FOUND, "找不到該類型".to_string()),
         TodoTypeError::UnknownConnector => (StatusCode::BAD_REQUEST, "找不到該連接器".to_string()),
@@ -1194,6 +1201,7 @@ async fn list_todo_types(State(state): State<SettingsState>) -> Response {
                     "sort_order": t.sort_order,
                     "todo_count": t.todo_count,
                     "connector_id": t.connector_id,
+                    "ai_instruction": t.ai_instruction,
                 }))
                 .collect::<Vec<_>>(),
         }))
@@ -1232,6 +1240,8 @@ struct UpdateTodoTypeRequest {
     sort_order: Option<i64>,
     #[serde(default, deserialize_with = "optional_connector_id")]
     connector_id: Option<Option<i64>>,
+    #[serde(default)]
+    ai_instruction: Option<String>,
 }
 
 fn optional_connector_id<'de, D>(deserializer: D) -> Result<Option<Option<i64>>, D::Error>
@@ -1254,13 +1264,18 @@ async fn update_todo_type(
         Ok(v) => v,
         Err(err) => return todo_type_bad_body(err),
     };
-    match ud
+    if let Err(err) = ud
         .update_todo_type(id, req.name.as_deref(), req.sort_order, req.connector_id)
         .await
     {
-        Ok(()) => Json(json!({ "ok": true })).into_response(),
-        Err(err) => todo_type_error_response(err, "更新"),
+        return todo_type_error_response(err, "更新");
     }
+    if let Some(instruction) = req.ai_instruction.as_deref()
+        && let Err(err) = ud.set_todo_type_instruction(id, instruction).await
+    {
+        return todo_type_error_response(err, "更新");
+    }
+    Json(json!({ "ok": true })).into_response()
 }
 
 async fn delete_todo_type(
@@ -1623,7 +1638,15 @@ fn todo_json(row: &TodoRow) -> Value {
         "completed_at": row.completed_at,
         "source_type": row.source_type,
         "source": source_value(&row.source),
+        "params": todo_params_value(row.params.as_deref()),
     })
+}
+
+fn todo_params_value(raw: Option<&str>) -> Value {
+    match raw.and_then(|text| serde_json::from_str::<Value>(text).ok()) {
+        Some(Value::Object(map)) => Value::Object(map),
+        _ => Value::Null,
+    }
 }
 
 fn todo_write_response(err: TodoWriteError) -> Response {
@@ -1879,6 +1902,8 @@ struct CreateTodoBody {
     start_at: Option<String>,
     #[serde(default)]
     due_at: Option<String>,
+    #[serde(default)]
+    params: Option<std::collections::HashMap<String, String>>,
 }
 
 async fn create_todo(
@@ -1899,6 +1924,13 @@ async fn create_todo(
     } else {
         (title_text, content_text)
     };
+    let params = match body.params.as_ref() {
+        Some(patch) => match crate::db::userdata::merge_todo_params(None, patch) {
+            Ok(map) => Some(map),
+            Err(message) => return param_limit_error(message),
+        },
+        None => None,
+    };
     let draft = TodoDraft {
         title,
         content,
@@ -1910,9 +1942,24 @@ async fn create_todo(
     };
     let ud = UserDataStore::new(store.pool().clone());
     match ud.create_todo(draft).await {
-        Ok(id) => (StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response(),
+        Ok(id) => {
+            if let Some(params) = params.as_ref()
+                && let Err(err) = ud.replace_todo_params(id, params).await
+            {
+                return todo_write_response(err);
+            }
+            (StatusCode::CREATED, Json(json!({ "ok": true, "id": id }))).into_response()
+        }
         Err(err) => todo_write_response(err),
     }
+}
+
+fn param_limit_error(message: String) -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(json!({ "ok": false, "error": message })),
+    )
+        .into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -1929,6 +1976,8 @@ struct UpdateTodoBody {
     start_at: Option<Value>,
     #[serde(default, deserialize_with = "deserialize_present")]
     due_at: Option<Value>,
+    #[serde(default)]
+    params: Option<std::collections::HashMap<String, String>>,
 }
 
 async fn update_todo_status(
@@ -1963,6 +2012,20 @@ async fn update_todo_status(
         Ok(due_at) => due_at,
         Err(message) => return field_error(message),
     };
+    let ud = UserDataStore::new(store.pool().clone());
+    let merged_params = if let Some(patch) = body.params.as_ref() {
+        let current = match ud.get_todo(id).await {
+            Ok(Some(row)) => row.params,
+            Ok(None) => return todo_write_response(TodoWriteError::NotFound),
+            Err(err) => return todo_write_response(TodoWriteError::Db(err)),
+        };
+        match crate::db::userdata::merge_todo_params(current.as_deref(), patch) {
+            Ok(map) => Some(map),
+            Err(message) => return param_limit_error(message),
+        }
+    } else {
+        None
+    };
     let patch = TodoUpdate {
         title,
         content,
@@ -1979,9 +2042,15 @@ async fn update_todo_status(
         timezone,
         now: chrono::Utc::now(),
     };
-    let ud = UserDataStore::new(store.pool().clone());
     match ud.update_todo(id, patch, &clock).await {
-        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Ok(()) => {
+            if let Some(params) = merged_params.as_ref()
+                && let Err(err) = ud.replace_todo_params(id, params).await
+            {
+                return todo_write_response(err);
+            }
+            Json(json!({ "ok": true })).into_response()
+        }
         Err(err) => todo_write_response(err),
     }
 }

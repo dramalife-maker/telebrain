@@ -109,6 +109,24 @@ function renderTodoTypes() {
         todoTypeButton('todo-type-down', '↓', '下移 ' + type.name, () => moveTodoType(index, 1), index === types.length - 1),
         todoTypeButton('todo-type-delete', '刪除', '刪除 ' + type.name, () => confirmDeleteTodoType(type), false)
       );
+      const instruction = document.createElement('label');
+      instruction.className = 'todo-type-instruction';
+      instruction.textContent = '給大腦的說明';
+      const area = document.createElement('textarea');
+      area.maxLength = 1000;
+      area.value = type.ai_instruction || '';
+      area.setAttribute('aria-label', '給大腦的說明 ' + type.name);
+      area.addEventListener('blur', () => {
+        const next = area.value;
+        if (next === (type.ai_instruction || '')) return;
+        todoTypeRequest('PATCH', '/api/todo-types/' + type.id, { ai_instruction: next })
+          .then(result => {
+            if (result.ok) type.ai_instruction = next;
+          })
+          .catch(() => {});
+      });
+      instruction.appendChild(area);
+      row.appendChild(instruction);
     }
     list.appendChild(row);
   });

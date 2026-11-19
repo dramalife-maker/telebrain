@@ -677,6 +677,12 @@
               <label for="todo-sync-status-cancelled">已取消</label>
               <input id="todo-sync-status-cancelled" type="text" autocomplete="off" placeholder="空白表示不同步">
             </div>
+            <section id="todo-sync-params">
+              <h3>額外參數</h3>
+              <div id="todo-sync-param-rows"></div>
+              <button type="button" id="todo-sync-param-add" class="secondary small">新增參數</button>
+              <p id="todo-sync-param-hint" hidden></p>
+            </section>
             <div class="actions">
               <button type="button" id="todo-sync-preset" class="secondary">套用 notion-reporter 範本</button>
               <button type="button" id="todo-sync-tools" class="secondary">讀取工具清單</button>
@@ -749,6 +755,7 @@
         <select id="todo-editor-type"></select>
         <a id="todo-editor-type-link" href="/?view=settings&amp;section=todo-types" hidden>設定待辦類型</a>
       </div>
+      <div id="todo-editor-params" hidden></div>
       <div class="todo-editor-datetime-group">
         <div class="todo-editor-datetime-row">
           <div class="todo-editor-field">

@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use serde_json::{Map, Number, Value};
 
 /// 帶入範本的待辦欄位。空字串表示該欄位沒有值。
@@ -15,6 +17,8 @@ pub struct TemplateFields {
     pub start_time: String,
     pub todo_id: Option<i64>,
     pub external_id: String,
+    /// 已依待辦值、連接器預設、空白取好的參數值。空字串表示空白。
+    pub param_values: HashMap<String, String>,
 }
 
 impl TemplateFields {
@@ -33,6 +37,7 @@ impl TemplateFields {
             start_time: String::new(),
             todo_id: None,
             external_id: String::new(),
+            param_values: HashMap::new(),
         }
     }
 
@@ -143,20 +148,54 @@ fn status_entry(value: &Value) -> Result<Option<String>, String> {
     }
 }
 
+/// 待辦非空白值優先，其次連接器預設，都沒有則空白。
+pub fn resolve_param_value(todo_value: Option<&str>, default_value: Option<&str>) -> String {
+    fn present(value: Option<&str>) -> Option<&str> {
+        value.map(str::trim).filter(|text| !text.is_empty())
+    }
+    if let Some(value) = present(todo_value) {
+        return value.to_string();
+    }
+    if let Some(value) = present(default_value) {
+        return value.to_string();
+    }
+    String::new()
+}
+
+pub fn validate_template_with_params(
+    template: &Value,
+    kind: TemplateKind,
+    defined: &[&str],
+) -> Result<(), TemplateError> {
+    validate_template(template, kind, ParamAllow::Defined(defined))
+}
+
 pub fn validate_template_value(template: &Value, kind: TemplateKind) -> Result<(), TemplateError> {
+    validate_template(template, kind, ParamAllow::Defined(&[]))
+}
+
+fn validate_template(
+    template: &Value,
+    kind: TemplateKind,
+    params: ParamAllow<'_>,
+) -> Result<(), TemplateError> {
     if !template.is_object() {
         return Err(TemplateError {
             message: "參數範本必須是 JSON 物件".to_string(),
         });
     }
-    validate_node(template, kind)
+    validate_node(template, kind, params)
 }
 
-fn validate_node(value: &Value, kind: TemplateKind) -> Result<(), TemplateError> {
+fn validate_node(
+    value: &Value,
+    kind: TemplateKind,
+    params: ParamAllow<'_>,
+) -> Result<(), TemplateError> {
     match value {
         Value::String(text) => {
             for name in placeholders(text) {
-                if !allowed(kind, &name) {
+                if !allowed(kind, &name, params) {
                     return Err(TemplateError {
                         message: format!("未知的佔位符 {name}"),
                     });
@@ -166,13 +205,13 @@ fn validate_node(value: &Value, kind: TemplateKind) -> Result<(), TemplateError>
         }
         Value::Array(items) => {
             for item in items {
-                validate_node(item, kind)?;
+                validate_node(item, kind, params)?;
             }
             Ok(())
         }
         Value::Object(map) => {
             for item in map.values() {
-                validate_node(item, kind)?;
+                validate_node(item, kind, params)?;
             }
             Ok(())
         }
@@ -186,7 +225,7 @@ pub fn render_template(
     status_map: &StatusMap,
     kind: TemplateKind,
 ) -> Result<Value, TemplateError> {
-    validate_template_value(template, kind)?;
+    validate_template(template, kind, ParamAllow::Any)?;
     match render_node(template, fields, status_map, kind)? {
         Some(value) => Ok(value),
         None => Ok(Value::Object(Map::new())),
@@ -228,7 +267,7 @@ fn render_string(
     kind: TemplateKind,
 ) -> Result<Option<Value>, TemplateError> {
     if let Some(name) = exact_placeholder(text) {
-        if !allowed(kind, name) {
+        if !allowed(kind, name, ParamAllow::Any) {
             return Err(TemplateError {
                 message: format!("未知的佔位符 {name}"),
             });
@@ -262,8 +301,8 @@ fn replace_embedded(
         let after = &rest[start + 2..];
         if let Some(end) = after.find("}}") {
             let name = &after[..end];
-            if is_ident(name) {
-                if !allowed(kind, name) {
+            if is_placeholder_token(name) {
+                if !allowed(kind, name, ParamAllow::Any) {
                     return Err(TemplateError {
                         message: format!("未知的佔位符 {name}"),
                     });
@@ -296,6 +335,12 @@ enum Field<'a> {
 }
 
 fn field_value<'a>(name: &str, fields: &'a TemplateFields, status_map: &'a StatusMap) -> Field<'a> {
+    if let Some(param) = param_name(name) {
+        return match fields.param_values.get(param).map(String::as_str) {
+            Some(value) if !value.is_empty() => Field::Text(value),
+            _ => Field::Empty,
+        };
+    }
     let text = match name {
         "title" => Some(fields.title.as_str()),
         "content" => Some(fields.content.as_str()),
@@ -339,16 +384,45 @@ fn status_slot<'a>(map: &'a StatusMap, status: &str) -> Option<&'a str> {
     slot.as_deref()
 }
 
-fn allowed(kind: TemplateKind, name: &str) -> bool {
+#[derive(Clone, Copy)]
+enum ParamAllow<'a> {
+    Any,
+    Defined(&'a [&'a str]),
+}
+
+fn allowed(kind: TemplateKind, name: &str, params: ParamAllow<'_>) -> bool {
+    if let Some(param) = param_name(name) {
+        return match params {
+            ParamAllow::Any => true,
+            ParamAllow::Defined(defined) => defined.contains(&param),
+        };
+    }
     if CREATE_PLACEHOLDERS.contains(&name) {
         return true;
     }
     kind == TemplateKind::Update && name == "external_id"
 }
 
+/// `param.<name>` 的名稱。名稱規則與連接器參數相同。
+fn param_name(token: &str) -> Option<&str> {
+    let name = token.strip_prefix("param.")?;
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 32 || !bytes[0].is_ascii_lowercase() {
+        return None;
+    }
+    bytes[1..]
+        .iter()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
+        .then_some(name)
+}
+
+fn is_placeholder_token(name: &str) -> bool {
+    is_ident(name) || param_name(name).is_some()
+}
+
 fn exact_placeholder(text: &str) -> Option<&str> {
     let name = text.strip_prefix("{{")?.strip_suffix("}}")?;
-    is_ident(name).then_some(name)
+    is_placeholder_token(name).then_some(name)
 }
 
 fn is_ident(name: &str) -> bool {
@@ -367,7 +441,7 @@ fn placeholders(text: &str) -> Vec<String> {
         let after = &rest[start + 2..];
         if let Some(end) = after.find("}}") {
             let name = &after[..end];
-            if is_ident(name) {
+            if is_placeholder_token(name) {
                 names.push(name.to_string());
             }
             rest = &after[end + 2..];
@@ -483,6 +557,7 @@ mod tests {
             start_time: String::new(),
             todo_id: None,
             external_id: "ext-1".to_string(),
+            param_values: HashMap::new(),
         }
     }
 
@@ -548,6 +623,75 @@ mod tests {
             extract_external_id(Some(&data), "", "results.0.id").unwrap(),
             "abc"
         );
+    }
+
+    #[test]
+    fn param_value_prefers_todo_then_default_then_blank() {
+        assert_eq!(resolve_param_value(Some("TOP"), Some("MIR")), "TOP");
+        assert_eq!(resolve_param_value(None, Some("MIR")), "MIR");
+        assert_eq!(resolve_param_value(Some(""), Some("MIR")), "MIR");
+        assert_eq!(resolve_param_value(None, None), "");
+    }
+
+    #[test]
+    fn param_placeholder_renders_todo_value_and_default() {
+        let mut todo = fields("報價單", "open");
+        todo.param_values
+            .insert("project".to_string(), "TOP".to_string());
+        let overridden = render_template(
+            &json!({"project": "{{param.project}}"}),
+            &todo,
+            &map(),
+            TemplateKind::Create,
+        )
+        .unwrap();
+        assert_eq!(overridden, json!({"project": "TOP"}));
+
+        let mut fallback = fields("報價單", "open");
+        fallback
+            .param_values
+            .insert("project".to_string(), "MIR".to_string());
+        let rendered = render_template(
+            &json!({
+                "project": "{{param.project}}",
+                "note": "專案 {{param.project}}"
+            }),
+            &fallback,
+            &map(),
+            TemplateKind::Create,
+        )
+        .unwrap();
+        assert_eq!(rendered, json!({"project": "MIR", "note": "專案 MIR"}));
+    }
+
+    #[test]
+    fn param_placeholder_blank_is_null_when_exact_and_empty_when_embedded() {
+        let mut fields = fields("報價單", "open");
+        fields
+            .param_values
+            .insert("project".to_string(), String::new());
+        let rendered = render_template(
+            &json!({
+                "project": "{{param.project}}",
+                "note": "專案 {{param.project}}"
+            }),
+            &fields,
+            &map(),
+            TemplateKind::Create,
+        )
+        .unwrap();
+        assert_eq!(rendered, json!({"project": null, "note": "專案 "}));
+    }
+
+    #[test]
+    fn undefined_param_placeholder_is_rejected() {
+        let err = validate_template_with_params(
+            &json!({"owner": "{{param.owner}}"}),
+            TemplateKind::Create,
+            &[],
+        )
+        .expect_err("未定義的參數佔位符應被拒絕");
+        assert!(err.message.contains("param.owner"), "{}", err.message);
     }
 
     #[test]

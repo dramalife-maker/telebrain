@@ -1,12 +1,14 @@
 //! 連接器與同步設定的資料庫存取。token 只留在資料列，不寫進 log。
 
+use std::collections::HashSet;
+
 use serde_json::Value;
 use sqlx::Row;
 
 use super::userdata::UserDataStore;
 use crate::todo_sync::{
     StatusMap, TemplateError, TemplateKind, parse_status_map, valid_mcp_url,
-    validate_template_value,
+    validate_template_with_params,
 };
 
 #[derive(Debug, Clone)]
@@ -22,6 +24,17 @@ pub struct ConnectorRecord {
     pub update_tool: Option<String>,
     pub update_args: Option<Value>,
     pub status_map: StatusMap,
+    pub params: Vec<ConnectorParam>,
+}
+
+/// 連接器定義的額外參數。`name` 是範本 `{{param.<name>}}` 的名稱。
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ConnectorParam {
+    pub name: String,
+    pub label: String,
+    pub description: String,
+    pub required: bool,
+    pub default: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -36,6 +49,7 @@ pub struct ConnectorWrite {
     pub update_tool: Option<String>,
     pub update_args: Option<Value>,
     pub status_map: StatusMap,
+    pub params: Vec<ConnectorParam>,
 }
 
 #[derive(Debug)]
@@ -74,6 +88,7 @@ pub struct ConnectorInput<'a> {
     pub update_tool: Option<&'a str>,
     pub update_args: Option<&'a Value>,
     pub status_map: &'a Value,
+    pub params: &'a Value,
 }
 
 pub fn normalize_connector(input: ConnectorInput<'_>) -> Result<ConnectorWrite, ConnectorError> {
@@ -92,7 +107,9 @@ pub fn normalize_connector(input: ConnectorInput<'_>) -> Result<ConnectorWrite, 
     if create_tool.is_empty() {
         return Err(ConnectorError::Invalid("新增工具不可為空".to_string()));
     }
-    validate_template_value(input.create_args, TemplateKind::Create)?;
+    let params = normalize_params(input.params).map_err(ConnectorError::Invalid)?;
+    let defined: Vec<&str> = params.iter().map(|param| param.name.as_str()).collect();
+    validate_template_with_params(input.create_args, TemplateKind::Create, &defined)?;
     let update_tool = input
         .update_tool
         .map(str::trim)
@@ -100,7 +117,7 @@ pub fn normalize_connector(input: ConnectorInput<'_>) -> Result<ConnectorWrite, 
         .map(str::to_string);
     let update_args = match (&update_tool, input.update_args) {
         (Some(_), Some(args)) => {
-            validate_template_value(args, TemplateKind::Update)?;
+            validate_template_with_params(args, TemplateKind::Update, &defined)?;
             Some(args.clone())
         }
         (Some(_), None) => {
@@ -127,7 +144,90 @@ pub fn normalize_connector(input: ConnectorInput<'_>) -> Result<ConnectorWrite, 
         update_tool,
         update_args,
         status_map,
+        params,
     })
+}
+
+/// 參數名稱：小寫開頭，之後只允許小寫、數字、底線，最多 32 個字元。
+pub fn valid_param_name(name: &str) -> bool {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.len() > 32 {
+        return false;
+    }
+    if !bytes[0].is_ascii_lowercase() {
+        return false;
+    }
+    bytes[1..]
+        .iter()
+        .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_')
+}
+
+pub fn normalize_params(value: &Value) -> Result<Vec<ConnectorParam>, String> {
+    let items = value
+        .as_array()
+        .ok_or_else(|| "參數定義必須是陣列".to_string())?;
+    if items.len() > 10 {
+        return Err("參數最多 10 個".to_string());
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let obj = item
+            .as_object()
+            .ok_or_else(|| "參數定義必須是物件".to_string())?;
+        let name = obj
+            .get("name")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "參數名稱不正確".to_string())?;
+        if !valid_param_name(name) {
+            return Err("參數名稱格式不正確".to_string());
+        }
+        if !seen.insert(name.to_string()) {
+            return Err("參數名稱重複".to_string());
+        }
+        let label = obj
+            .get("label")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "參數顯示名稱不正確".to_string())?;
+        let label = label.trim();
+        if !(1..=40).contains(&label.chars().count()) {
+            return Err("參數顯示名稱需為 1 到 40 個字".to_string());
+        }
+        let description = obj
+            .get("description")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "參數說明不正確".to_string())?;
+        if description.chars().count() > 200 {
+            return Err("參數說明最多 200 個字".to_string());
+        }
+        let required = obj
+            .get("required")
+            .and_then(Value::as_bool)
+            .ok_or_else(|| "參數是否必填必須是布林值".to_string())?;
+        let default = match obj.get("default") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(text)) => {
+                if text.chars().count() > 500 {
+                    return Err("參數預設值最多 500 個字".to_string());
+                }
+                let trimmed = text.trim();
+                if trimmed.is_empty() {
+                    None
+                } else {
+                    Some(trimmed.to_string())
+                }
+            }
+            Some(_) => return Err("參數預設值必須是字串或 null".to_string()),
+        };
+        out.push(ConnectorParam {
+            name: name.to_string(),
+            label: label.to_string(),
+            description: description.to_string(),
+            required,
+            default,
+        });
+    }
+    Ok(out)
 }
 
 fn json_text(value: &Value) -> String {
@@ -158,6 +258,9 @@ fn record_from_row(row: sqlx::sqlite::SqliteRow) -> Result<ConnectorRecord, Conn
         .map_err(|err| ConnectorError::Invalid(format!("更新參數範本無法解析：{err}")))?;
     let status_value: Value = serde_json::from_str(&status_map)
         .map_err(|err| ConnectorError::Invalid(format!("狀態對應無法解析：{err}")))?;
+    let params_text: String = row.get("params");
+    let params: Vec<ConnectorParam> = serde_json::from_str(&params_text)
+        .map_err(|err| ConnectorError::Invalid(format!("參數定義無法解析：{err}")))?;
     Ok(ConnectorRecord {
         id: row.get("id"),
         name: row.get("name"),
@@ -170,14 +273,20 @@ fn record_from_row(row: sqlx::sqlite::SqliteRow) -> Result<ConnectorRecord, Conn
         update_tool: row.get("update_tool"),
         update_args,
         status_map: parse_status_map(&status_value).map_err(ConnectorError::Invalid)?,
+        params,
     })
+}
+
+fn params_json(params: &[ConnectorParam]) -> String {
+    json_text(&serde_json::to_value(params).unwrap_or(Value::Array(Vec::new())))
 }
 
 impl UserDataStore {
     pub async fn list_connectors(&self) -> Result<Vec<ConnectorRecord>, ConnectorError> {
         let rows = sqlx::query(
             "SELECT id, name, enabled, url, token, create_tool, create_args, \
-             id_path, update_tool, update_args, status_map FROM todo_connectors ORDER BY id",
+             id_path, update_tool, update_args, status_map, params \
+             FROM todo_connectors ORDER BY id",
         )
         .fetch_all(self.pool())
         .await?;
@@ -187,7 +296,8 @@ impl UserDataStore {
     pub async fn get_connector(&self, id: i64) -> Result<Option<ConnectorRecord>, ConnectorError> {
         let row = sqlx::query(
             "SELECT id, name, enabled, url, token, create_tool, create_args, \
-             id_path, update_tool, update_args, status_map FROM todo_connectors WHERE id = ?",
+             id_path, update_tool, update_args, status_map, params \
+             FROM todo_connectors WHERE id = ?",
         )
         .bind(id)
         .fetch_optional(self.pool())
@@ -198,8 +308,8 @@ impl UserDataStore {
     pub async fn insert_connector(&self, write: &ConnectorWrite) -> Result<i64, ConnectorError> {
         let id = sqlx::query_scalar(
             "INSERT INTO todo_connectors \
-             (name, enabled, url, token, create_tool, create_args, id_path, update_tool, update_args, status_map) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
+             (name, enabled, url, token, create_tool, create_args, id_path, update_tool, update_args, status_map, params) \
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id",
         )
         .bind(&write.name)
         .bind(i64::from(write.enabled))
@@ -211,6 +321,7 @@ impl UserDataStore {
         .bind(&write.update_tool)
         .bind(write.update_args.as_ref().map(json_text))
         .bind(json_text(&write.status_map.to_json()))
+        .bind(params_json(&write.params))
         .fetch_one(self.pool())
         .await
         .map_err(map_write_error)?;
@@ -225,7 +336,7 @@ impl UserDataStore {
         let result = sqlx::query(
             "UPDATE todo_connectors SET name = ?, enabled = ?, url = ?, token = ?, \
              create_tool = ?, create_args = ?, id_path = ?, update_tool = ?, update_args = ?, \
-             status_map = ? WHERE id = ?",
+             status_map = ?, params = ? WHERE id = ?",
         )
         .bind(&write.name)
         .bind(i64::from(write.enabled))
@@ -237,6 +348,7 @@ impl UserDataStore {
         .bind(&write.update_tool)
         .bind(write.update_args.as_ref().map(json_text))
         .bind(json_text(&write.status_map.to_json()))
+        .bind(params_json(&write.params))
         .bind(id)
         .execute(self.pool())
         .await
