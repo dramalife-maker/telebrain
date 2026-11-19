@@ -37,6 +37,7 @@ pub const MAX_ARRAY_ITEMS: usize = 5;
 pub const RETRY_DELAY_SECONDS: i64 = 600;
 pub const MAX_ATTEMPTS: u32 = 3;
 pub const MAX_REEVAL_PER_TICK: usize = 3;
+const PROGRESS_SUMMARY_LIMIT: usize = 200;
 
 /// 建議決策：略過或提出建議。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1067,6 +1068,13 @@ impl AdviceRunner {
                                     self.notice_limit(),
                                 );
                                 self.edit_home_notice(&batch, &text).await;
+                                self.send_progress_ping(
+                                    &batch,
+                                    &result.summary,
+                                    &records,
+                                    inbound_triggers,
+                                )
+                                .await;
                             }
                         }
                         Err(err) => {
@@ -1094,6 +1102,83 @@ impl AdviceRunner {
             .as_ref()
             .map(|chat| chat.max_message_length())
             .unwrap_or(4096)
+    }
+
+    /// 對方 inbound 觸發的 update，回覆原通知一則短訊。送出失敗只記一次 log。
+    async fn send_progress_ping(
+        &self,
+        batch: &AdviceBatchRecord,
+        summary: &str,
+        records: &[InboxRecord],
+        inbound_triggers: bool,
+    ) {
+        if !triggering_records(batch, records, inbound_triggers)
+            .iter()
+            .any(|record| record.direction == Direction::In)
+        {
+            return;
+        }
+        let Some(chat) = &self.chat else {
+            return;
+        };
+        let Some(message_id) = batch.sent_message_id else {
+            tracing::error!(
+                batch_id = batch.id,
+                "inbox advice progress message has no sent message id"
+            );
+            return;
+        };
+        let summary: String = summary.chars().take(PROGRESS_SUMMARY_LIMIT).collect();
+        let text = format!("建議 #{} 有新進展：{summary}", batch.id);
+        let conversation = batch.home_chat_id.to_string();
+        let thread = batch.home_thread_id.map(|id| id.to_string());
+        let reply_to = message_id.to_string();
+        let sent_id = match chat
+            .send(
+                &conversation,
+                &text,
+                thread.as_deref(),
+                Some(&reply_to),
+                MessageFormat::Plain,
+            )
+            .await
+        {
+            Ok(id) => id,
+            Err(err) => {
+                tracing::error!(
+                    batch_id = batch.id,
+                    error = %err,
+                    "inbox advice progress message failed"
+                );
+                return;
+            }
+        };
+        let Some(telegram_message_id) = sent_id.parse::<i64>().ok() else {
+            tracing::error!(
+                batch_id = batch.id,
+                sent_id = %sent_id,
+                "inbox advice progress message id is not a number"
+            );
+            return;
+        };
+        if let Err(err) = crate::inbox::advice_thread::record_discussion_message(
+            &self.pool,
+            batch.id,
+            "brain",
+            &text,
+            "telegram",
+            batch.home_chat_id,
+            batch.home_thread_id,
+            Some(telegram_message_id),
+        )
+        .await
+        {
+            tracing::error!(
+                batch_id = batch.id,
+                error = %err,
+                "inbox advice progress discussion record failed"
+            );
+        }
     }
 
     /// 編輯既有主場通知一次。失敗只記 log；平台回內容未變視為成功。
@@ -3703,10 +3788,22 @@ for line in sys.stdin:
         assert!(triggering.contains("FOLLOW_UP_INBOUND"));
     }
 
+    #[derive(Clone)]
+    struct SentNotice {
+        conversation: String,
+        text: String,
+        thread_id: Option<String>,
+        reply_to: Option<String>,
+        plain: bool,
+    }
+
     struct NoticeChat {
         edits: Mutex<Vec<(String, String, String)>>,
         sends: AtomicUsize,
+        sent: Mutex<Vec<SentNotice>>,
         fail: Mutex<Option<String>>,
+        send_fail: Mutex<Option<String>>,
+        sent_id: Mutex<String>,
     }
 
     impl NoticeChat {
@@ -3714,7 +3811,10 @@ for line in sys.stdin:
             Self {
                 edits: Mutex::new(Vec::new()),
                 sends: AtomicUsize::new(0),
+                sent: Mutex::new(Vec::new()),
                 fail: Mutex::new(None),
+                send_fail: Mutex::new(None),
+                sent_id: Mutex::new("1".into()),
             }
         }
     }
@@ -3738,14 +3838,24 @@ for line in sys.stdin:
         }
         async fn send(
             &self,
-            _: &str,
-            _: &str,
-            _: Option<&str>,
-            _: Option<&str>,
-            _: crate::chat::MessageFormat,
+            conversation_id: &str,
+            text: &str,
+            thread_id: Option<&str>,
+            reply_to_message_id: Option<&str>,
+            format: crate::chat::MessageFormat,
         ) -> Result<String, crate::chat::ChatError> {
             self.sends.fetch_add(1, Ordering::SeqCst);
-            Ok("1".into())
+            self.sent.lock().unwrap().push(SentNotice {
+                conversation: conversation_id.to_string(),
+                text: text.to_string(),
+                thread_id: thread_id.map(str::to_string),
+                reply_to: reply_to_message_id.map(str::to_string),
+                plain: matches!(format, crate::chat::MessageFormat::Plain),
+            });
+            if let Some(err) = self.send_fail.lock().unwrap().clone() {
+                return Err(crate::chat::ChatError::Other(anyhow::anyhow!(err)));
+            }
+            Ok(self.sent_id.lock().unwrap().clone())
         }
         async fn edit(
             &self,
@@ -3938,5 +4048,324 @@ for line in sys.stdin:
             .unwrap()
             .unwrap();
         assert!(saved.resolved_at.is_some());
+    }
+
+    async fn insert_progress_suggestion(pool: &SqlitePool, config: &Config, sent_at: &str) {
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches (
+                id, source_chat_id, source_thread_key, input_snapshot, result_json, status,
+                home_chat_id, home_thread_id, sent_message_id, sent_at, reeval_watermark,
+                reeval_attempts, created_at, updated_at
+            ) VALUES (63, -100, '42', ?, ?, 'sent', ?, ?, 900, ?, 500, 0, ?, ?)",
+        )
+        .bind("[2026-11-16T12:00:00+08:00] from 小美 (ID: 500, inbound): 請改權限")
+        .bind(previous_result())
+        .bind(config.chat.group_id)
+        .bind(config.chat.home_thread_id)
+        .bind(sent_at)
+        .bind(sent_at)
+        .bind(sent_at)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
+    fn update_body(summary: &str) -> String {
+        serde_json::json!({
+            "decision": "update",
+            "summary": summary,
+            "facts": ["廠商補充"],
+            "questions": ["要不要重開？"],
+            "next_step": "確認錯誤碼",
+            "reply_draft": null
+        })
+        .to_string()
+    }
+
+    fn progress_runner(
+        dir: PathBuf,
+        pool: SqlitePool,
+        body: &str,
+        chat: Arc<NoticeChat>,
+    ) -> AdviceRunner {
+        AdviceRunner::new(
+            dir,
+            pool,
+            Arc::new(ReevalAnalyzer::ok(body)),
+            Arc::new(MockDeliverer::new(DeliveryOutcome::Delivered(1))),
+        )
+        .with_chat(chat)
+    }
+
+    #[tokio::test]
+    async fn counterpart_follow_up_sends_progress_reply() {
+        let (dir, store) = temp_env().await;
+        let config = reeval_config();
+        let now = Utc::now();
+        let sent_at = (now - Duration::hours(2))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        insert_progress_suggestion(store.pool(), &config, &sent_at).await;
+        append_record(
+            &dir,
+            &operator_message(510, "42", Direction::In, "錯誤碼 99", now),
+        )
+        .unwrap();
+        let chat = Arc::new(NoticeChat::new());
+        *chat.sent_id.lock().unwrap() = "905".into();
+        progress_runner(
+            dir,
+            store.pool().clone(),
+            &update_body("廠商補充 ErrorCode 99"),
+            chat.clone(),
+        )
+        .tick(now, &config)
+        .await
+        .unwrap();
+        let saved = advice_store::get_batch(store.pool(), 63)
+            .await
+            .unwrap()
+            .unwrap();
+        let edits = chat.edits.lock().unwrap().clone();
+        assert_eq!(edits.len(), 1);
+        assert_eq!(edits[0].0, saved.home_chat_id.to_string());
+        assert_eq!(edits[0].1, "900");
+        let sent = chat.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].conversation, saved.home_chat_id.to_string());
+        assert_eq!(
+            sent[0].thread_id.as_deref(),
+            saved.home_thread_id.map(|id| id.to_string()).as_deref()
+        );
+        assert_eq!(sent[0].reply_to.as_deref(), Some("900"));
+        assert!(sent[0].plain);
+        assert_eq!(sent[0].text, "建議 #63 有新進展：廠商補充 ErrorCode 99");
+        let messages = crate::inbox::advice_thread::list_discussion_messages(store.pool(), 63)
+            .await
+            .unwrap();
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0].role, "brain");
+        assert_eq!(messages[0].via, "telegram");
+        assert_eq!(messages[0].text, sent[0].text);
+        assert_eq!(messages[0].chat_id, saved.home_chat_id);
+        assert_eq!(messages[0].thread_id, saved.home_thread_id);
+        assert_eq!(messages[0].telegram_message_id, Some(905));
+    }
+
+    #[tokio::test]
+    async fn operator_only_update_sends_no_progress() {
+        let (dir, store) = temp_env().await;
+        let config = reeval_config();
+        let now = Utc::now();
+        let sent_at = (now - Duration::hours(2))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        insert_progress_suggestion(store.pool(), &config, &sent_at).await;
+        append_record(
+            &dir,
+            &operator_message(510, "42", Direction::Out, "等我確認", now),
+        )
+        .unwrap();
+        let chat = Arc::new(NoticeChat::new());
+        progress_runner(
+            dir,
+            store.pool().clone(),
+            &update_body("仍待確認"),
+            chat.clone(),
+        )
+        .tick(now, &config)
+        .await
+        .unwrap();
+        assert_eq!(chat.edits.lock().unwrap().len(), 1);
+        assert_eq!(chat.edits.lock().unwrap()[0].1, "900");
+        assert!(chat.sent.lock().unwrap().is_empty());
+        let messages = crate::inbox::advice_thread::list_discussion_messages(store.pool(), 63)
+            .await
+            .unwrap();
+        assert!(messages.is_empty());
+    }
+
+    #[tokio::test]
+    async fn progress_summary_truncates_to_200_chars() {
+        let (dir, store) = temp_env().await;
+        let config = reeval_config();
+        let now = Utc::now();
+        let sent_at = (now - Duration::hours(2))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        insert_progress_suggestion(store.pool(), &config, &sent_at).await;
+        append_record(
+            &dir,
+            &operator_message(510, "42", Direction::In, "補充很長", now),
+        )
+        .unwrap();
+        let summary = format!("{}尾巴", "進".repeat(200));
+        let chat = Arc::new(NoticeChat::new());
+        progress_runner(
+            dir,
+            store.pool().clone(),
+            &update_body(&summary),
+            chat.clone(),
+        )
+        .tick(now, &config)
+        .await
+        .unwrap();
+        let sent = chat.sent.lock().unwrap().clone();
+        assert_eq!(sent.len(), 1);
+        let shown: String = summary.chars().take(200).collect();
+        assert_eq!(sent[0].text, format!("建議 #63 有新進展：{shown}"));
+        assert!(!sent[0].text.contains('尾'));
+    }
+
+    #[tokio::test]
+    async fn progress_send_failure_keeps_update() {
+        let (dir, store) = temp_env().await;
+        let config = reeval_config();
+        let now = Utc::now();
+        let sent_at = (now - Duration::hours(2))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        insert_progress_suggestion(store.pool(), &config, &sent_at).await;
+        append_record(
+            &dir,
+            &operator_message(510, "42", Direction::In, "錯誤碼 99", now),
+        )
+        .unwrap();
+        let chat = Arc::new(NoticeChat::new());
+        *chat.send_fail.lock().unwrap() = Some("network down".into());
+        let logs = Arc::new(std::sync::Mutex::new(String::new()));
+        let writer = logs.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::INFO)
+            .with_ansi(false)
+            .with_writer(move || DuplicateLogWriter(writer.clone()))
+            .finish();
+        let _guard = tracing::subscriber::set_default(subscriber);
+        let runner = progress_runner(
+            dir,
+            store.pool().clone(),
+            &update_body("廠商補充 ErrorCode 99"),
+            chat.clone(),
+        );
+        runner.tick(now, &config).await.unwrap();
+        runner
+            .tick(now + Duration::minutes(10), &config)
+            .await
+            .unwrap();
+        let saved = advice_store::get_batch(store.pool(), 63)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.result_json.unwrap().contains("廠商補充 ErrorCode 99"));
+        assert_eq!(chat.sends.load(Ordering::SeqCst), 1);
+        let messages = crate::inbox::advice_thread::list_discussion_messages(store.pool(), 63)
+            .await
+            .unwrap();
+        assert!(messages.is_empty());
+        let recorded = logs.lock().unwrap().clone();
+        assert_eq!(
+            recorded
+                .matches("inbox advice progress message failed")
+                .count(),
+            1,
+            "{recorded}"
+        );
+    }
+
+    #[tokio::test]
+    async fn resolved_and_separate_send_no_progress() {
+        let (dir, store) = temp_env().await;
+        let config = reeval_config();
+        let now = Utc::now();
+        let sent_at = (now - Duration::hours(2))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        insert_progress_suggestion(store.pool(), &config, &sent_at).await;
+        append_record(
+            &dir,
+            &operator_message(510, "42", Direction::In, "對方補充", now),
+        )
+        .unwrap();
+        append_record(
+            &dir,
+            &operator_message(511, "42", Direction::Out, "我來收尾", now),
+        )
+        .unwrap();
+        let chat = Arc::new(NoticeChat::new());
+        progress_runner(
+            dir.clone(),
+            store.pool().clone(),
+            r#"{"decision":"resolved"}"#,
+            chat.clone(),
+        )
+        .tick(now, &config)
+        .await
+        .unwrap();
+        assert_eq!(chat.edits.lock().unwrap().len(), 1);
+        assert!(chat.sent.lock().unwrap().is_empty());
+
+        let (dir, store) = temp_env().await;
+        insert_progress_suggestion(store.pool(), &config, &sent_at).await;
+        append_record(
+            &dir,
+            &operator_message(510, "42", Direction::In, "另一件事", now),
+        )
+        .unwrap();
+        let chat = Arc::new(NoticeChat::new());
+        progress_runner(
+            dir,
+            store.pool().clone(),
+            r#"{"decision":"separate","summary":"","facts":[],"questions":[],"next_step":"","reply_draft":null}"#,
+            chat.clone(),
+        )
+        .tick(now, &config)
+        .await
+        .unwrap();
+        assert!(chat.sent.lock().unwrap().is_empty());
+        let saved = advice_store::get_batch(store.pool(), 63)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.result_json.unwrap().contains("舊摘要"));
+    }
+
+    #[tokio::test]
+    async fn reply_to_progress_message_resolves_advice() {
+        let (dir, store) = temp_env().await;
+        let config = reeval_config();
+        let now = Utc::now();
+        let sent_at = (now - Duration::hours(2))
+            .format("%Y-%m-%d %H:%M:%S")
+            .to_string();
+        insert_progress_suggestion(store.pool(), &config, &sent_at).await;
+        append_record(
+            &dir,
+            &operator_message(510, "42", Direction::In, "錯誤碼 99", now),
+        )
+        .unwrap();
+        let chat = Arc::new(NoticeChat::new());
+        *chat.sent_id.lock().unwrap() = "905".into();
+        progress_runner(
+            dir,
+            store.pool().clone(),
+            &update_body("廠商補充 ErrorCode 99"),
+            chat,
+        )
+        .tick(now, &config)
+        .await
+        .unwrap();
+        let saved = advice_store::get_batch(store.pool(), 63)
+            .await
+            .unwrap()
+            .unwrap();
+        let resolved = crate::inbox::advice_thread::resolve_advice_for_reply(
+            store.pool(),
+            saved.home_chat_id,
+            saved.home_thread_id,
+            905,
+        )
+        .await
+        .unwrap();
+        assert_eq!(resolved, Some(63));
     }
 }
