@@ -6,7 +6,10 @@ use std::sync::Arc;
 use sqlx::SqlitePool;
 
 use crate::agents::base::McpServerRef;
-use crate::chat::telegram::{AdviceAcceptOutcome, AdvicePressState, InboxActionResult};
+use crate::chat::telegram::{
+    AdviceAcceptOutcome, AdviceCallbackAction, AdviceCallbackReply, AdvicePressState,
+    InboxActionResult, advice_callback_reply, advice_done_reply,
+};
 use crate::config::TodoDestination;
 use crate::db::userdata::UserDataStore;
 use crate::inbox::candidate_store::{self, CandidateRecord, CandidateStatus};
@@ -279,6 +282,62 @@ impl InboxActions {
             return Ok(AdvicePressState::Added { todo_ref });
         }
         Ok(AdvicePressState::Open)
+    }
+
+    /// 建議按鈕必須按在該建議的主場通知上。不符時不加入待辦。
+    pub async fn answer_advice_press(
+        &self,
+        advice_id: i64,
+        action: AdviceCallbackAction,
+        message_chat_id: i64,
+        message_id: i64,
+    ) -> AdviceCallbackReply {
+        let matches = match self
+            .advice_notice_matches(advice_id, message_chat_id, message_id)
+            .await
+        {
+            Ok(matches) => matches,
+            Err(err) => return advice_press_failure(&err.to_string()),
+        };
+        if !matches {
+            return AdviceCallbackReply {
+                text: "這個按鈕已失效".into(),
+                show_alert: false,
+                keyboard: None,
+            };
+        }
+        match action {
+            AdviceCallbackAction::Done => match self.advice_press_state(advice_id).await {
+                Ok(state) => advice_done_reply(advice_id, &state),
+                Err(err) => advice_press_failure(&err.to_string()),
+            },
+            AdviceCallbackAction::Add => match self.accept_advice(advice_id).await {
+                Ok(AdviceAcceptOutcome::Failed { reason }) => advice_press_failure(&reason),
+                Ok(outcome) => advice_callback_reply(advice_id, &outcome),
+                Err(err) => advice_press_failure(&err.to_string()),
+            },
+        }
+    }
+
+    async fn advice_notice_matches(
+        &self,
+        advice_id: i64,
+        message_chat_id: i64,
+        message_id: i64,
+    ) -> Result<bool, sqlx::Error> {
+        let Some(batch) = crate::inbox::advice_store::get_batch(&self.pool, advice_id).await?
+        else {
+            return Ok(false);
+        };
+        Ok(batch.home_chat_id == message_chat_id && batch.sent_message_id == Some(message_id))
+    }
+}
+
+fn advice_press_failure(reason: &str) -> AdviceCallbackReply {
+    AdviceCallbackReply {
+        text: crate::chat::telegram::visible_callback_failure(reason),
+        show_alert: true,
+        keyboard: None,
     }
 }
 
@@ -692,5 +751,110 @@ mod tests {
         assert_eq!(outcome, AdviceAcceptOutcome::Processing);
         let _ = tx.send(());
         let _ = held.await;
+    }
+
+    async fn advice_with_notice(
+        actions: &InboxActions,
+        root: &std::path::Path,
+        id: i64,
+        sent_message_id: i64,
+        source_message_id: i64,
+    ) {
+        append_record(
+            root,
+            &inbound(-1002809753968, Some("10"), source_message_id, "來源"),
+        )
+        .unwrap();
+        insert_sent_advice(
+            actions.pool(),
+            id,
+            -1002809753968,
+            "10",
+            &[source_message_id],
+        )
+        .await;
+        sqlx::query(
+            "UPDATE inbox_advice_batches SET home_chat_id = -100, sent_message_id = ? WHERE id = ?",
+        )
+        .bind(sent_message_id)
+        .bind(id)
+        .execute(actions.pool())
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn forged_advice_callback_does_not_add() {
+        let (root, actions) = setup_test_env().await;
+        advice_with_notice(&actions, &root, 63, 900, 16700).await;
+        advice_with_notice(&actions, &root, 70, 901, 16741).await;
+        let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(actions.pool())
+            .await
+            .unwrap();
+        let reply = actions
+            .answer_advice_press(70, AdviceCallbackAction::Add, -100, 900)
+            .await;
+        assert_eq!(reply.text, "這個按鈕已失效");
+        let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(actions.pool())
+            .await
+            .unwrap();
+        assert_eq!(after, before);
+        let saved = crate::inbox::advice_store::get_batch(actions.pool(), 70)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.todo_ref.is_none());
+    }
+
+    #[tokio::test]
+    async fn allowed_advice_notice_still_adds() {
+        let (root, actions) = setup_test_env().await;
+        advice_with_notice(&actions, &root, 63, 900, 16741).await;
+        let reply = actions
+            .answer_advice_press(63, AdviceCallbackAction::Add, -100, 900)
+            .await;
+        assert!(reply.text.starts_with("已加入待辦 "));
+        let saved = crate::inbox::advice_store::get_batch(actions.pool(), 63)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.todo_ref.is_some());
+    }
+
+    #[tokio::test]
+    async fn sink_error_text_stays_out_of_the_callback_answer() {
+        let db_dir =
+            std::env::temp_dir().join(format!("tb-actions-guard-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&db_dir).unwrap();
+        let store = crate::db::store::Store::connect(&db_dir.join("test.db"))
+            .await
+            .unwrap();
+        let inbox = inbox_root(&db_dir);
+        std::fs::create_dir_all(&inbox).unwrap();
+        let actions = InboxActions::new(
+            inbox.clone(),
+            store.pool().clone(),
+            Arc::new(UserDataStore::new(store.pool().clone())),
+            TodoDestination::McpAgent,
+            db_dir.to_string_lossy().into_owned(),
+            "secret-sink-agent".into(),
+            "fake-mcp".into(),
+            "http://127.0.0.1:9".into(),
+            "fake-token".into(),
+            "instruction".into(),
+        );
+        advice_with_notice(&actions, &inbox, 63, 900, 16741).await;
+        let reply = actions
+            .answer_advice_press(63, AdviceCallbackAction::Add, -100, 900)
+            .await;
+        assert_eq!(reply.text, "加入待辦失敗，請到控制台查看");
+        assert!(!reply.text.contains("secret-sink-agent"));
+        let saved = crate::inbox::advice_store::get_batch(actions.pool(), 63)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.todo_ref.is_none());
     }
 }

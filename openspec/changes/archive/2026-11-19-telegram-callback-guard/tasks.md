@@ -1,0 +1,3 @@
+## 1. 按鈕授權
+
+- [x] 1.1 符合「Telegram button callbacks are authorized」：handle_callback 對所有 callback 先檢查按的人在該訊息聊天的允許名單（同一般訊息規則），不符回固定文字且不執行、不解析 ask；建議 callback 傳入訊息的 chat 與 message id，與建議的 home_chat_id、sent_message_id 比對，不符回 `這個按鈕已失效`；失敗回覆改通用文字、原始錯誤只寫 log。驗證：src/chat/telegram.rs 與相關測試涵蓋四個 scenario 及收件匣候選與 ask callback 的非允許使用者情況（修改前失敗），既有 callback 測試不改期望；`cargo test` 全過、`cargo fmt --check`、`cargo clippy` 無新 warning。

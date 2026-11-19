@@ -593,6 +593,10 @@ pub enum AdviceCallbackAction {
 pub struct AdviceCallback {
     pub advice_id: i64,
     pub action: AdviceCallbackAction,
+    /// 按鈕所在訊息的 chat。由 `handle_callback` 從訊息填入，不是 callback data。
+    pub message_chat_id: i64,
+    /// 按鈕所在訊息的 id。由 `handle_callback` 從訊息填入，不是 callback data。
+    pub message_id: i64,
 }
 
 /// 按下「已加入待辦」時的建議狀態。不觸發加入。
@@ -630,7 +634,45 @@ fn parse_advice_callback(data: &str) -> Option<AdviceCallback> {
         "done" => AdviceCallbackAction::Done,
         _ => return None,
     };
-    Some(AdviceCallback { advice_id, action })
+    Some(AdviceCallback {
+        advice_id,
+        action,
+        message_chat_id: 0,
+        message_id: 0,
+    })
+}
+
+/// 按的人是否在該訊息所屬聊天的允許名單。沒有訊息 chat、chat 不在名單、或使用者不在該 chat，都拒絕。
+fn callback_presser_allowed(
+    allowed_users_by_chat: &HashMap<i64, HashSet<i64>>,
+    chat_id: Option<i64>,
+    user_id: i64,
+) -> bool {
+    let Some(chat_id) = chat_id else {
+        return false;
+    };
+    allowed_users_by_chat
+        .get(&chat_id)
+        .is_some_and(|users| users.contains(&user_id))
+}
+
+/// 允許才回傳路由。拒絕時不回傳 Ask，呼叫端不得解析 ask。
+fn admit_callback(
+    allowed_users_by_chat: &HashMap<i64, HashSet<i64>>,
+    chat_id: Option<i64>,
+    user_id: i64,
+    data: &str,
+) -> Result<CallbackRoute, &'static str> {
+    if !callback_presser_allowed(allowed_users_by_chat, chat_id, user_id) {
+        return Err("你沒有權限操作這個按鈕");
+    }
+    Ok(route_callback_data(data))
+}
+
+/// 給按鈕者看的失敗文字。原始原因只寫 log。
+pub fn visible_callback_failure(reason: &str) -> String {
+    tracing::error!(reason, "callback 動作失敗");
+    "加入待辦失敗，請到控制台查看".into()
 }
 
 fn route_callback_data(data: &str) -> CallbackRoute {
@@ -810,8 +852,26 @@ impl TelegramAdapter {
         let Some(data) = query.data.clone() else {
             return;
         };
+        let located = query
+            .message
+            .as_ref()
+            .and_then(|message| message.regular_message());
+        let chat_id = located.map(|message| message.chat.id.0);
+        let message_id = located.map(|message| message.id.0 as i64);
+        let user_id = query.from.id.0 as i64;
+        let route = match admit_callback(&self.allowed_users_by_chat, chat_id, user_id, &data) {
+            Ok(route) => route,
+            Err(text) => {
+                let _ = self
+                    .bot
+                    .answer_callback_query(query.id.clone())
+                    .text(text)
+                    .await;
+                return;
+            }
+        };
 
-        match route_callback_data(&data) {
+        match route {
             CallbackRoute::Inbox(cb) => {
                 // 專用 handler；絕不動 `pending`（那是 `ask` oneshot 的地盤）。
                 let Some(handler) = self.inbox_handler.get() else {
@@ -819,7 +879,12 @@ impl TelegramAdapter {
                     return;
                 };
                 let result = handler(cb.clone()).await;
-                let (text, show_alert) = inbox_action_answer(&result);
+                let (text, show_alert) = match &result {
+                    InboxActionResult::Failed { reason } => {
+                        (visible_callback_failure(reason), true)
+                    }
+                    other => inbox_action_answer(other),
+                };
                 let mut answer = self.bot.answer_callback_query(query.id.clone()).text(text);
                 if show_alert {
                     answer = answer.show_alert(true);
@@ -860,6 +925,19 @@ impl TelegramAdapter {
                 }
             }
             CallbackRoute::Advice(cb) => {
+                let (Some(message_chat_id), Some(message_id)) = (chat_id, message_id) else {
+                    let _ = self
+                        .bot
+                        .answer_callback_query(query.id.clone())
+                        .text("這個按鈕已失效")
+                        .await;
+                    return;
+                };
+                let cb = AdviceCallback {
+                    message_chat_id,
+                    message_id,
+                    ..cb
+                };
                 let Some(handler) = self.advice_handler.get() else {
                     let _ = self
                         .bot
@@ -1578,6 +1656,85 @@ mod tests {
                 }
                 other => panic!("ask 路由不該變，got {other:?}"),
             }
+        }
+
+        #[test]
+        fn non_allowed_presser_is_rejected_for_advice_inbox_and_ask() {
+            use std::collections::{HashMap, HashSet};
+            let mut allowed = HashMap::new();
+            allowed.insert(-100, HashSet::from([7]));
+            for data in ["advice:add:63", "inbox:add:-100:_:1", "a1b2c3d4e5f6:yes"] {
+                let err = admit_callback(&allowed, Some(-100), 99, data).unwrap_err();
+                assert_eq!(err, "你沒有權限操作這個按鈕");
+            }
+        }
+
+        #[test]
+        fn unknown_chat_presser_is_rejected() {
+            use std::collections::{HashMap, HashSet};
+            let mut allowed = HashMap::new();
+            allowed.insert(-100, HashSet::from([7]));
+            assert_eq!(
+                admit_callback(&allowed, Some(-999), 7, "advice:add:63").unwrap_err(),
+                "你沒有權限操作這個按鈕"
+            );
+            assert_eq!(
+                admit_callback(&allowed, None, 7, "inbox:dismiss:1:_:2").unwrap_err(),
+                "你沒有權限操作這個按鈕"
+            );
+        }
+
+        #[test]
+        fn allowed_presser_keeps_existing_routes() {
+            use std::collections::{HashMap, HashSet};
+            let mut allowed = HashMap::new();
+            allowed.insert(-100, HashSet::from([7]));
+            assert!(matches!(
+                admit_callback(&allowed, Some(-100), 7, "advice:add:63").unwrap(),
+                CallbackRoute::Advice(_)
+            ));
+            assert!(matches!(
+                admit_callback(&allowed, Some(-100), 7, "inbox:add:-100:_:1").unwrap(),
+                CallbackRoute::Inbox(_)
+            ));
+            match admit_callback(&allowed, Some(-100), 7, "a1b2c3d4e5f6:yes").unwrap() {
+                CallbackRoute::Ask { ask_id, choice_id } => {
+                    assert_eq!(ask_id, "a1b2c3d4e5f6");
+                    assert_eq!(choice_id, "yes");
+                }
+                other => panic!("允許的使用者仍走 ask，got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn visible_callback_failure_hides_and_logs_reason() {
+            let reason = "notion token secret-db-url";
+            let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+            let writer_buf = buf.clone();
+            let subscriber = tracing_subscriber::fmt()
+                .with_max_level(tracing::Level::ERROR)
+                .with_ansi(false)
+                .without_time()
+                .with_writer(move || {
+                    struct W(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+                    impl std::io::Write for W {
+                        fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                            self.0.lock().unwrap().extend_from_slice(data);
+                            Ok(data.len())
+                        }
+                        fn flush(&mut self) -> std::io::Result<()> {
+                            Ok(())
+                        }
+                    }
+                    W(writer_buf.clone())
+                })
+                .finish();
+            let text =
+                tracing::subscriber::with_default(subscriber, || visible_callback_failure(reason));
+            assert_eq!(text, "加入待辦失敗，請到控制台查看");
+            assert!(!text.contains("secret-db-url"));
+            let logged = String::from_utf8(buf.lock().unwrap().clone()).unwrap();
+            assert!(logged.contains("secret-db-url"), "{logged}");
         }
 
         #[test]

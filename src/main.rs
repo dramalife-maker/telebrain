@@ -26,8 +26,7 @@ use telebrain::agents::base::{AgentBackend, McpServerRef};
 use telebrain::agents::profiles::get_profile;
 use telebrain::brain::{Brain, BrainOptions};
 use telebrain::chat::telegram::{
-    AdviceCallbackAction, InboxActionResult, InboxCallbackAction, TelegramAdapter,
-    advice_callback_reply, advice_done_reply, run_dispatcher,
+    InboxActionResult, InboxCallbackAction, TelegramAdapter, run_dispatcher,
 };
 use telebrain::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use telebrain::commands::{self, Take, TaskCommand};
@@ -790,30 +789,14 @@ impl App {
             self.chat.set_advice_handler(Arc::new(move |cb| {
                 let actions = advice_actions.clone();
                 Box::pin(async move {
-                    match cb.action {
-                        AdviceCallbackAction::Done => {
-                            match actions.advice_press_state(cb.advice_id).await {
-                                Ok(state) => advice_done_reply(cb.advice_id, &state),
-                                Err(err) => advice_callback_reply(
-                                    cb.advice_id,
-                                    &telebrain::chat::telegram::AdviceAcceptOutcome::Failed {
-                                        reason: err.to_string(),
-                                    },
-                                ),
-                            }
-                        }
-                        AdviceCallbackAction::Add => {
-                            match actions.accept_advice(cb.advice_id).await {
-                                Ok(outcome) => advice_callback_reply(cb.advice_id, &outcome),
-                                Err(err) => advice_callback_reply(
-                                    cb.advice_id,
-                                    &telebrain::chat::telegram::AdviceAcceptOutcome::Failed {
-                                        reason: err.to_string(),
-                                    },
-                                ),
-                            }
-                        }
-                    }
+                    actions
+                        .answer_advice_press(
+                            cb.advice_id,
+                            cb.action,
+                            cb.message_chat_id,
+                            cb.message_id,
+                        )
+                        .await
                 })
             }));
         }
