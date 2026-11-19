@@ -12,14 +12,15 @@ src/static/
 │   ├── shell.css       # 外層 shell 版面、頂部導覽列、頁面操作標題列、狀態膠囊、焦點樣式、按鈕動態偏好過渡
 │   └── pages.css       # 各工具面板專屬樣式（overview, calendar, schedule, data, settings）、工具側欄導覽（nav.side）
 └── js/
-    ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner
+    ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
     │   ├── dom.js      # el, setText, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
-    │   ├── state.js    # 頂層跨工具全域狀態（form, banner, simpleMode, activeTool, POLL_MS, settingsDefaults 等）
-    │   └── banner.js   # showBanner, clearBanner 全域橫幅通知控制
+    │   ├── state.js    # 頂層跨工具全域狀態（form, banner, simpleMode, activeTool, settingsDefaults 等）
+    │   ├── banner.js   # showBanner, clearBanner 全域橫幅通知控制
+    │   └── events.js   # onLiveEvent、EventSource('/api/events')、resync／重連全量重抓、斷線 30 秒保底輪詢
     ├── shell/          # 控制台外層控制、導覽與狀態
     │   ├── url.js      # 視圖解析與 URL 狀態同步（resolveView, currentView, writeView）
     │   ├── page-state.js # 工具載入中（withToolLoading）、讀取失敗重試（showToolError, clearToolError）與狀態容器管理
-    │   ├── status.js   # 系統狀態輪詢、Uptime 格式化、日誌更新、大腦指示器更新
+    │   ├── status.js   # 系統狀態／大腦／收件匣數字重抓、Uptime 格式化、日誌更新
     │   ├── nav.js      # 頂部五大工具切換導覽與快捷跳轉（showTool, data-tool, data-go）
     │   └── drilldown.js # 640px 以下清單／詳情單欄點進去與返回控制（drilldownOpen, drilldownBack, isDrilldownViewport）
     ├── planning/       # 規劃工具
@@ -54,7 +55,7 @@ src/static/
     │   ├── setup.js    # 首次設定兩步驟：token 格式檢查、對話偵測（POST /settings/api/setup/detect）與選取、手動填寫、儲存並啟動與完成畫面（refreshSetupSteps, enterSetupMode, showSetupDone）
     │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、共用確認框（openConfirmDialog）
     │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、套用重啟（runSettingsAction）
-    └── app.js          # 入口腳本，最後載入；啟動初始輪詢與頁面載入（load）
+    └── app.js          # 入口腳本，最後載入；啟動即時事件、初次 refreshShell 與頁面載入（load）
 ```
 
 ## 2. 載入順序規則
@@ -66,9 +67,9 @@ src/static/
 - **不使用模組語法**：所有腳本不得使用 `import`、`export` 陳述式。
 - **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。
-  1. `js/core/` 必須最先載入：包含基礎工具（`el()`）與頂層狀態宣告。
+  1. `js/core/` 必須最先載入：包含基礎工具（`el()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
   2. 各功能工具腳本：頂層程式碼僅能存取 `core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中排程工具腳本依 `rule.js → list.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → detail.js → thread.js` 依序載入。
-  3. `js/app.js` 必須最後載入：觸發初次狀態更新、狀態輪詢以及初始資料載入。
+  3. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。
 - **無行內程式**：`index.html` 不得包含行內 `<style>` 或不含 `src` 的 `<script>` 區塊。
 
 ## 3. Debug 與 Release 建置差異

@@ -7,10 +7,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
+use std::sync::Arc;
 use std::time::Duration;
 
 use sqlx::Row;
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions};
+
+use crate::settings::EventHub;
 
 pub const SCHEMA_SQL: &str = include_str!("schema.sql");
 
@@ -85,17 +88,30 @@ pub struct Store {
 }
 
 impl Store {
+    /// 開啟主資料庫；不安裝 update hook（測試／CLI／暫時讀取用）。
     pub async fn connect(path: impl AsRef<Path>) -> sqlx::Result<Self> {
+        Self::connect_with_events(path, None).await
+    }
+
+    /// 開啟主資料庫；若提供 `events`，以 `after_connect` 為每條連線安裝 update hook。
+    pub async fn connect_with_events(
+        path: impl AsRef<Path>,
+        events: Option<Arc<EventHub>>,
+    ) -> sqlx::Result<Self> {
         let options = SqliteConnectOptions::new()
             .filename(path.as_ref())
             .create_if_missing(true)
             .journal_mode(SqliteJournalMode::Wal)
             .foreign_keys(true)
             .busy_timeout(Duration::from_millis(5000));
-        let pool = SqlitePoolOptions::new()
-            .max_connections(5)
-            .connect_with(options)
-            .await?;
+        let mut pool_opts = SqlitePoolOptions::new().max_connections(5);
+        if let Some(hub) = events {
+            pool_opts = pool_opts.after_connect(move |conn, _meta| {
+                let hub = Arc::clone(&hub);
+                Box::pin(async move { crate::settings::install_update_hook(conn, hub).await })
+            });
+        }
+        let pool = pool_opts.connect_with(options).await?;
         apply_schema(&pool).await?;
         seed_models(&pool).await?;
         let _ = crate::db::settings::import_yaml_if_empty(&pool, path.as_ref()).await?;

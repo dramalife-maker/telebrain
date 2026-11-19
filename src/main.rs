@@ -197,6 +197,8 @@ struct App {
     config: Config,
     chat: Arc<TelegramAdapter>,
     store: Arc<Store>,
+    /// 控制台即時事件中心；與主資料庫 update hook 共用。
+    events: Arc<telebrain::settings::EventHub>,
     brain: Arc<Brain>,
     scheduler: Arc<Scheduler>,
     heartbeat: Arc<telebrain::heartbeat::Heartbeat>,
@@ -322,7 +324,8 @@ async fn run_setup_mode(
 
     // 設定 API 在 setup 模式下也要能讀寫，所以這裡另開一個 Store 專供
     // `settings_pool` 用；`store: None` 只影響記憶／專案等其他 API 的 503 gate。
-    let store = Store::connect(db_path).await?;
+    let events = telebrain::settings::EventHub::new();
+    let store = Store::connect_with_events(db_path, Some(events.clone())).await?;
     let state = telebrain::settings::SettingsState {
         db_path: Arc::new(db_path.to_path_buf()),
         settings_pool: store.pool().clone(),
@@ -341,6 +344,7 @@ async fn run_setup_mode(
         inbox_actions: None,
         advice_discussion_handle: None,
         connector_suggester: None,
+        events: events.clone(),
     };
     let server = tokio::spawn(telebrain::mcp::server::serve_on(
         listener,
@@ -369,6 +373,7 @@ async fn run_setup_mode(
         }
     }
     server.abort();
+    events.shutdown_and_join().await;
     store.close().await;
     Ok(applied)
 }
@@ -504,7 +509,8 @@ async fn drain_session_tasks(session_tasks: &mut tokio::task::JoinSet<()>, timeo
 
 impl App {
     async fn build(config: Config, db_path: &std::path::Path) -> anyhow::Result<Self> {
-        let store = Arc::new(Store::connect(db_path).await?);
+        let events = telebrain::settings::EventHub::new();
+        let store = Arc::new(Store::connect_with_events(db_path, Some(events.clone())).await?);
         let chat = TelegramAdapter::new(
             &config.chat.token,
             config
@@ -710,6 +716,7 @@ impl App {
             config,
             chat,
             store,
+            events,
             brain,
             scheduler,
             heartbeat,
@@ -1258,6 +1265,8 @@ impl App {
             backend.aclose().await;
         }
         let _ = self.chat.stop().await;
+        // 先結束事件背景任務，再關 store：watcher 持有 SettingsState／pool 的 Arc。
+        self.events.shutdown_and_join().await;
         self.store.close().await;
     }
 }
@@ -1477,6 +1486,7 @@ async fn supervise(
             connector_suggester: Some(Arc::new(
                 telebrain::todo_sync::suggest::AcpConnectorSuggester::new(app.config.clone()),
             )),
+            events: app.events.clone(),
         });
         let router = app.mcp_router.clone().merge(settings);
         let previous_pending_apply = AtomicBool::new(false);
@@ -2025,6 +2035,7 @@ mod tests {
             inbox_actions: None,
             advice_discussion_handle: None,
             connector_suggester: None,
+            events: telebrain::settings::EventHub::new(),
         });
         let merged = mcp_router.merge(settings);
 

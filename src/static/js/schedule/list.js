@@ -204,6 +204,10 @@ async function refreshSchedules(options = {}) {
     }
   }
 
+  if (options.preserveDetail) {
+    updateSelectedScheduleButtons();
+    return;
+  }
   if (options.keepSelection && targetId != null && schedulesList.some(s => s.id === targetId)) {
     selectSchedule(targetId, options);
   } else if (targetId != null && filtered.some(s => s.id === targetId)) {

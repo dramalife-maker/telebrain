@@ -1,5 +1,4 @@
 function stopPolls() {
-  if (logsTimer) { clearInterval(logsTimer); logsTimer = null; }
   if (typeof stopAdviceThread === 'function') stopAdviceThread();
 }
 
@@ -135,8 +134,13 @@ async function refreshStatus() {
     }
   }
 
-  setText('shell-runtime', res.mode === 'running' ? '運行中' : '設定模式');
-  el('shell-runtime').dataset.mode = res.mode;
+  if (el('shell-runtime').dataset.liveDown === '1') {
+    setText('shell-runtime', '連線中斷，重新連線中…');
+    el('shell-runtime').dataset.mode = 'offline';
+  } else {
+    setText('shell-runtime', res.mode === 'running' ? '運行中' : '設定模式');
+    el('shell-runtime').dataset.mode = res.mode;
+  }
   if (typeof res.settings_pending_apply === 'boolean' && pendingApply !== res.settings_pending_apply) {
     pendingApply = res.settings_pending_apply;
     updateSettingsState();

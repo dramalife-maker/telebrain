@@ -8,9 +8,13 @@ use axum::Router;
 
 pub use crate::schedule_draft::ScheduleDrafter;
 
+mod events;
 mod handlers;
+mod non_db;
 mod setup_detect;
 mod state;
+
+pub use events::{EventHub, install_update_hook};
 
 pub use state::{
     AdviceDiscussionHandle, ApplyCallback, LoginBackendFactory, PendingUserLogin,
@@ -25,6 +29,7 @@ pub use handlers::router_with_telegram_api;
 /// 設定頁與 API 的 router。掛進既有 MCP axum instance 時要放在 auth
 /// middleware 之外（見 `mcp/server.rs`）。
 pub fn router(state: SettingsState) -> Router {
+    non_db::spawn_for_state(&state);
     handlers::router(state)
 }
 

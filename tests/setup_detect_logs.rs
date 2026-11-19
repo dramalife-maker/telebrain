@@ -83,6 +83,7 @@ async fn setup_state(dir: &std::path::Path) -> SettingsState {
         inbox_actions: None,
         advice_discussion_handle: None,
         connector_suggester: None,
+        events: telebrain::settings::EventHub::new(),
     }
 }
 

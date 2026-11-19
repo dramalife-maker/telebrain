@@ -5,15 +5,21 @@ use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use std::convert::Infallible;
+use std::time::Duration;
+
 use axum::extract::{Path as PathParam, Query, Request, State};
 use axum::http::{StatusCode, header};
 use axum::middleware::{self, Next};
+use axum::response::sse::{Event, KeepAlive, Sse};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
+use futures::stream;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use sqlx::{Row, SqlitePool};
+use tokio::sync::broadcast;
 
 use rust_embed::Embed;
 
@@ -60,6 +66,7 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
         .route("/static/{*path}", get(static_asset))
         .route("/api/status", get(get_status))
         .route("/api/brain", get(get_brain))
+        .route("/api/events", get(get_events))
         .route("/api/todos", get(list_todos).post(create_todo))
         .route("/api/todos/completed", get(list_completed_todos))
         .route("/api/todos/{id}", patch(update_todo_status))
@@ -331,6 +338,47 @@ async fn get_status(State(state): State<SettingsState>) -> Json<Value> {
         "uptime_seconds": state.started_at.elapsed().as_secs(),
         "settings_pending_apply": state.settings_pending_apply.load(Ordering::SeqCst),
     }))
+}
+
+/// SSE 訂閱者計數守衛；連線結束時遞減。
+struct SseSubscriberGuard(Arc<super::EventHub>);
+
+impl Drop for SseSubscriberGuard {
+    fn drop(&mut self) {
+        self.0.remove_subscriber();
+    }
+}
+
+async fn get_events(
+    State(state): State<SettingsState>,
+) -> Result<Sse<impl futures::Stream<Item = Result<Event, Infallible>> + Send>, StatusCode> {
+    if !state.events.try_add_subscriber() {
+        return Err(StatusCode::SERVICE_UNAVAILABLE);
+    }
+    let guard = SseSubscriberGuard(state.events.clone());
+    let rx = state.events.subscribe();
+    let stream = stream::unfold((true, rx, guard), |(first, mut rx, guard)| async move {
+        if first {
+            let event = Event::default().event("hello").data("{}");
+            return Some((Ok::<_, Infallible>(event), (false, rx, guard)));
+        }
+        match rx.recv().await {
+            Ok(topic) => {
+                let event = Event::default().event(topic).data("{}");
+                Some((Ok(event), (false, rx, guard)))
+            }
+            Err(broadcast::error::RecvError::Lagged(_)) => {
+                let event = Event::default().event("resync").data("{}");
+                Some((Ok(event), (false, rx, guard)))
+            }
+            Err(broadcast::error::RecvError::Closed) => None,
+        }
+    });
+    Ok(Sse::new(stream).keep_alive(
+        KeepAlive::new()
+            .interval(Duration::from_secs(25))
+            .text("ping"),
+    ))
 }
 
 async fn get_brain(State(state): State<SettingsState>) -> Response {

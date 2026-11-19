@@ -43,7 +43,6 @@ function showSection(name) {
   }
   if (activeTool === 'settings' && name === 'logs' && !simpleMode) {
     refreshLogs().catch(() => toolLoadFailure('logs'));
-    logsTimer = setInterval(() => refreshLogs().catch(() => toolLoadFailure('logs')), POLL_MS);
   }
   if (activeTool === 'settings') writeView();
   if (name === 'models') {

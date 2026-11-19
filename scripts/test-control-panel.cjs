@@ -35,6 +35,35 @@ async function fixture(browser, options = {}) {
   page.on('pageerror', e => { console.error('PAGE ERROR:', e); errors.push(e.message); });
   if (process.env.DEBUG_PAGE_CONSOLE) page.on('console', m => console.log('PAGE CONSOLE:', m.type(), m.text()));
   page.on('dialog', dialog => { dialogs.push(dialog.message()); dialog.accept(); });
+  await context.addInitScript(({ fallbackMs }) => {
+    if (fallbackMs) window.__LIVE_FALLBACK_MS = fallbackMs;
+    class MockEventSource {
+      constructor(url) {
+        this.url = url;
+        this.readyState = 0;
+        this.onopen = null;
+        this.onerror = null;
+        this._listeners = Object.create(null);
+        window.__tbEventSource = this;
+        this.readyState = 1;
+        Promise.resolve().then(() => {
+          if (typeof this.onopen === 'function') this.onopen(new Event('open'));
+          this._emit('hello', '{}');
+        });
+      }
+      addEventListener(type, fn) {
+        (this._listeners[type] || (this._listeners[type] = [])).push(fn);
+      }
+      _emit(type, data) {
+        const ev = { type, data };
+        for (const fn of this._listeners[type] || []) fn(ev);
+      }
+      close() {
+        this.readyState = 2;
+      }
+    }
+    window.EventSource = MockEventSource;
+  }, { fallbackMs: options.liveFallbackMs || 0 });
   await context.route('http://telebrain.test/**', async route => {
     const request = route.request();
     const url = new URL(request.url());
@@ -80,6 +109,13 @@ async function fixture(browser, options = {}) {
     reads.push(url.pathname);
     let body = { ok: true };
     if (url.pathname === '/settings/api/config') body = { config: options.config || config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' }, secret_hints: { 'chat.token': 'a1B2', 'inbox.user_client_api_hash': 'h1H2', 'inbox.todo_mcp_token': 't1T2' } };
+    if (url.pathname === '/api/events') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'text/event-stream',
+        body: 'event: hello\ndata: {}\n\n',
+      });
+    }
     if (url.pathname === '/api/status') body = { ok: true, mode: 'running', version: 'review fixture', uptime_seconds: 3600, settings_pending_apply: serverPending };
     if (url.pathname === '/api/brain') body = { ok: true, agent: 'cursor', model: 'cursor-model', source: 'session' };
     if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? Array.from({ length: 24 }, (_, i) => ({ id: i + 1, title: '', content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' })) : [] };
@@ -93,8 +129,12 @@ async function fixture(browser, options = {}) {
       const [status, failure] = options.readStatus[url.pathname];
       return route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(failure) });
     }
-    if (url.pathname === '/api/schedules') body.schedules = options.schedules ? [schedule] : [];
-    if (url.pathname === '/api/schedules/1') body.schedule = schedule;
+    if (url.pathname === '/api/schedules') {
+      body.schedules = Array.isArray(options.schedules)
+        ? options.schedules
+        : (options.schedules ? [schedule] : []);
+    }
+    if (url.pathname === '/api/schedules/1') body.schedule = options.scheduleDetail || schedule;
     if (url.pathname === '/api/schedule-templates') body.templates = [];
     if (url.pathname === '/api/inbox') body = options.inbox || { ok: true, enabled: true, pending_count: 0, candidates: [], advice: [] };
     if (url.pathname.startsWith('/api/inbox/advice/') && url.pathname.endsWith('/thread')) {
@@ -1799,9 +1839,11 @@ async function check(name, body) {
       const { context, page, externalRequests } = await fixture(browser);
       await context.route('**/api/status', route => route.abort());
       await page.reload();
+      await page.evaluate(() => window.__emitLiveEvent('status'));
       await page.waitForFunction(() => document.getElementById('shell-runtime').textContent === '無法連線');
       assert(!await page.locator('#runtime-info').isVisible());
       await context.unroute('**/api/status');
+      await page.evaluate(() => window.__emitLiveEvent('status'));
       for (const [agent, model, expected] of [['claude-code', 'sonnet-4.5', '大腦 claude-code · sonnet-4.5'], ['cursor', null, '大腦 cursor · 預設模型'], [null, null, '大腦未就緒']]) {
         await context.route('**/api/brain', route => route.fulfill({ json: { ok: true, agent, model } }));
         await page.evaluate(() => refreshBrain());
@@ -1813,6 +1855,7 @@ async function check(name, body) {
       await other.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
       await modifyField(page, '[id="f-chat.admin_id"]', '456');
       await page.locator('#save').click();
+      await other.evaluate(() => window.__emitLiveEvent('status'));
       await other.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用', { timeout: 6000 });
       assert.deepEqual(externalRequests, [], 'requests must stay on the panel origin');
       await other.emulateMedia({ reducedMotion: 'reduce' });
@@ -3886,11 +3929,13 @@ async function check(name, body) {
       await context.route('**/api/brain', route => fail ? route.abort() : route.fulfill({
         contentType: 'application/json', body: JSON.stringify(snapshot),
       }));
-      await page.waitForFunction(() => document.getElementById('brain-current').textContent === 'kiro / 預設模型');
+      await page.evaluate(async () => { await refreshBrain(); });
+      assert.equal(await page.locator('#brain-current').innerText(), 'kiro / 預設模型');
       assert.equal(await page.evaluate(() => settingsDirty()), false);
       await modifyField(page, '[id="f-brain.agent"]', 'local-choice');
       snapshot = { ok: true, agent: 'cursor', model: 'next-model', source: 'session' };
-      await page.waitForFunction(() => document.getElementById('brain-current').textContent === 'cursor / next-model');
+      await page.evaluate(async () => { await refreshBrain(); });
+      assert.equal(await page.locator('#brain-current').innerText(), 'cursor / next-model');
       assert.equal(await page.locator('[id="f-brain.agent"]').inputValue(), 'local-choice');
       assert.equal(await page.evaluate(() => settingsDirty()), true);
       fail = true;
@@ -3914,6 +3959,108 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('live events: no fixed 3-second status polling while connected', async () => {
+      const { context, page, reads } = await fixture(browser);
+      await page.waitForFunction(() => document.getElementById('shell-runtime')?.textContent === '運行中');
+      const before = reads.filter(p => p === '/api/status').length;
+      await page.waitForTimeout(3500);
+      const after = reads.filter(p => p === '/api/status').length;
+      assert.equal(after, before, 'connected stream must not poll /api/status every 3s');
+      await context.close();
+    });
+
+    await check('live events: inbox topic refreshes badge count', async () => {
+      const inbox = { ok: true, enabled: true, pending_count: 0, candidates: [], advice: [] };
+      const { context, page } = await fixture(browser, { inbox });
+      await page.waitForFunction(() => document.getElementById('inbox-badge')?.hidden === true);
+      inbox.pending_count = 3;
+      await page.evaluate(() => window.__emitLiveEvent('inbox'));
+      await page.waitForFunction(() => document.getElementById('inbox-badge')?.textContent === '3');
+      assert.equal(await page.locator('#inbox-badge').innerText(), '3');
+      await context.close();
+    });
+
+    await check('live events: todos topic refreshes overview list', async () => {
+      const liveTodos = [];
+      const { context, page } = await fixture(browser);
+      await context.route('http://telebrain.test/api/todos**', route => {
+        const url = new URL(route.request().url());
+        if (url.pathname === '/api/todos/completed') {
+          return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, todos: [] }) });
+        }
+        return route.fulfill({
+          contentType: 'application/json',
+          body: JSON.stringify({
+            ok: true,
+            today: '2026-11-06',
+            timezone: 'Asia/Taipei',
+            todos: liveTodos,
+          }),
+        });
+      });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.waitForSelector('#view-overview');
+      liveTodos.push({
+        id: 99, title: '', content: '事件推送待辦', status: 'open',
+        due_at: '2026-11-06', due_date: '2026-11-06'
+      });
+      await page.evaluate(() => window.__emitLiveEvent('todos'));
+      await page.waitForFunction(() => document.body.innerText.includes('事件推送待辦'));
+      assert.match(await page.locator('#view-overview').innerText(), /事件推送待辦/);
+      await context.close();
+    });
+
+    await check('live events: schedules topic refreshes schedule list', async () => {
+      const schedules = [];
+      const { context, page } = await fixture(browser, { schedules });
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.waitForSelector('#schedule-list-empty, #schedule-list-items');
+      schedules.push(schedule);
+      await page.evaluate(() => window.__emitLiveEvent('schedules'));
+      await page.waitForSelector('#schedule-list-items button.schedule-item');
+      assert.match(await page.locator('#schedule-list-items').innerText(), /測試提醒/);
+      await context.close();
+    });
+
+    await check('live events: open todo editor keeps typed values on todos event', async () => {
+      const { context, page } = await fixture(browser, { planning: true });
+      await page.goto('http://telebrain.test/?view=overview');
+      const titleBtn = page.locator('#overview-day-list .todo-row .todo-content').first();
+      await titleBtn.waitFor();
+      await titleBtn.click();
+      const dialog = page.locator('#todo-editor-dialog');
+      await dialog.waitFor({ state: 'visible' });
+      await page.locator('#todo-editor-title-input').fill('編輯中勿覆蓋');
+      await page.evaluate(() => window.__emitLiveEvent('todos'));
+      await page.waitForTimeout(200);
+      assert.equal(await page.locator('#todo-editor-title-input').inputValue(), '編輯中勿覆蓋');
+      assert.equal(await dialog.isVisible(), true);
+      await context.close();
+    });
+
+    await check('live events: disconnect shows banner, fallback polls, reconnect refreshes and stops', async () => {
+      const { context, page, reads } = await fixture(browser, { liveFallbackMs: 200 });
+      await page.waitForFunction(() => document.getElementById('shell-runtime')?.textContent === '運行中');
+      await page.evaluate(() => window.__liveDisconnect());
+      await page.waitForFunction(() => document.getElementById('shell-runtime')?.textContent === '連線中斷，重新連線中…');
+      assert.equal(await page.evaluate(() => window.__liveFallbackActive()), true);
+      const before = reads.filter(p => p === '/api/status').length;
+      await page.waitForTimeout(500);
+      const mid = reads.filter(p => p === '/api/status').length;
+      assert(mid > before, 'fallback poll should refetch while disconnected');
+      await page.evaluate(() => window.__liveReconnect());
+      await page.waitForFunction(() => document.getElementById('shell-runtime')?.textContent === '運行中');
+      assert.equal(await page.evaluate(() => window.__liveFallbackActive()), false);
+      const afterReconnect = reads.filter(p => p === '/api/status').length;
+      await page.waitForTimeout(500);
+      assert.equal(
+        reads.filter(p => p === '/api/status').length,
+        afterReconnect,
+        'fallback poll must stop after reconnect'
+      );
+      await context.close();
+    });
+
     await check('shell polling recovers and logs stop on leaving their section', async () => {
       const { context, page, reads } = await fixture(browser);
       await page.locator('[data-tool="schedule"]').click();
@@ -3925,15 +4072,23 @@ async function check(name, body) {
         new MutationObserver(() => window.runtimeAnnouncements++)
           .observe(document.getElementById('shell-runtime'), { childList: true });
       });
-      await page.waitForTimeout(3200);
+      await page.waitForTimeout(500);
       assert.equal(await page.evaluate(() => window.runtimeAnnouncements), 0);
       await context.route('**/api/status', route => route.fulfill({ status: 500, body: '{}' }));
       await context.route('**/api/brain', route => route.abort());
+      await page.evaluate(() => {
+        window.__emitLiveEvent('status');
+        window.__emitLiveEvent('brain');
+      });
       await page.waitForFunction(() => document.getElementById('shell-runtime').textContent === '無法連線');
       assert.match(await page.locator('#brain-indicator').innerText(), /大腦未就緒/);
       assert(await page.locator('#view-schedule').isVisible());
       await context.unroute('**/api/status');
       await context.unroute('**/api/brain');
+      await page.evaluate(() => {
+        window.__emitLiveEvent('status');
+        window.__emitLiveEvent('brain');
+      });
       await page.waitForFunction(() => document.getElementById('brain-indicator').textContent.includes('cursor-model'));
       await page.locator('[data-tool="settings"]').click();
       await page.locator('[data-section="logs"]').click();
@@ -3942,7 +4097,8 @@ async function check(name, body) {
       assert(reads.includes('/api/logs'));
       await page.locator('[data-section="chat"]').click();
       const count = reads.filter(p => p === '/api/logs').length;
-      await page.waitForTimeout(3200);
+      await page.evaluate(() => window.__emitLiveEvent('logs'));
+      await page.waitForTimeout(100);
       assert.equal(reads.filter(p => p === '/api/logs').length, count);
       await context.close();
     });

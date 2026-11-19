@@ -126,6 +126,7 @@ fn state_of(
         inbox_actions: None,
         advice_discussion_handle: None,
         connector_suggester: None,
+        events: super::EventHub::new(),
     }
 }
 
@@ -269,6 +270,126 @@ async fn api_brain_setup_returns_null() {
         serde_json::from_str::<serde_json::Value>(&body).unwrap(),
         serde_json::json!({"ok": true, "agent": null, "model": null, "source": null})
     );
+}
+
+async fn read_sse_prefix(
+    body: axum::body::Body,
+    needle: &str,
+    timeout: std::time::Duration,
+) -> String {
+    use futures::StreamExt;
+    let mut stream = body.into_data_stream();
+    let mut buf = String::new();
+    let deadline = tokio::time::Instant::now() + timeout;
+    while tokio::time::Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(left, stream.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                buf.push_str(&String::from_utf8_lossy(&chunk));
+                if buf.contains(needle) {
+                    return buf;
+                }
+            }
+            Ok(Some(Err(err))) => panic!("sse body error: {err}"),
+            Ok(None) | Err(_) => break,
+        }
+    }
+    buf
+}
+
+#[tokio::test]
+async fn api_events_stream_starts_with_hello() {
+    let app = router(empty_state().await);
+    let response = app.oneshot(get("/api/events")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let ct = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(ct.starts_with("text/event-stream"), "content-type={ct}");
+    let body = read_sse_prefix(
+        response.into_body(),
+        "event: hello",
+        std::time::Duration::from_secs(2),
+    )
+    .await;
+    assert!(
+        body.contains("event: hello"),
+        "first event must be hello, got: {body:?}"
+    );
+}
+
+#[tokio::test]
+async fn api_events_rejects_foreign_host() {
+    let app = router(empty_state().await);
+    let request = Request::builder()
+        .uri("/api/events")
+        .header("host", "evil.example")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(call(app, request).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn api_events_17th_connection_returns_503() {
+    let app = router(empty_state().await);
+    let mut held = Vec::new();
+    for i in 0..super::events::MAX_SSE_CONNECTIONS {
+        let response = app.clone().oneshot(get("/api/events")).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::OK,
+            "connection {i} should succeed"
+        );
+        held.push(response.into_body());
+    }
+    let response = app.oneshot(get("/api/events")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    drop(held);
+}
+
+#[tokio::test]
+async fn api_events_lagged_sends_resync() {
+    use futures::StreamExt;
+    let state = empty_state().await;
+    let hub = state.events.clone();
+    let app = router(state);
+    let response = app.oneshot(get("/api/events")).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    let mut buf = String::new();
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(left, stream.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                buf.push_str(&String::from_utf8_lossy(&chunk));
+                if buf.contains("event: hello") {
+                    break;
+                }
+            }
+            _ => break,
+        }
+    }
+    assert!(buf.contains("event: hello"), "{buf}");
+    for _ in 0..(super::events::BROADCAST_CAPACITY + 8) {
+        hub.publish_now("todos");
+    }
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+    while tokio::time::Instant::now() < deadline {
+        let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(left, stream.next()).await {
+            Ok(Some(Ok(chunk))) => {
+                buf.push_str(&String::from_utf8_lossy(&chunk));
+                if buf.contains("event: resync") {
+                    return;
+                }
+            }
+            _ => break,
+        }
+    }
+    panic!("expected resync after lag, got: {buf}");
 }
 
 #[tokio::test]
@@ -614,16 +735,21 @@ fn page_html_含五分類且不含禁用文案() {
     let shell_status = asset("js/shell/status.js");
     assert!(
         shell_status.contains("/api/status"),
-        "狀態工具應輪詢 /api/status"
+        "狀態工具應重抓 /api/status"
     );
     assert!(
         shell_status.contains("/api/logs"),
-        "日誌工具應輪詢 /api/logs"
+        "日誌工具應重抓 /api/logs"
     );
-    let core_state = asset("js/core/state.js");
+    let core_events = asset("js/core/events.js");
+    assert!(core_events.contains("30000"), "斷線保底輪詢間隔為 30 秒");
     assert!(
-        core_state.contains("POLL_MS = 3000"),
-        "日誌輪詢間隔不得小於 3 秒"
+        core_events.contains("onLiveEvent"),
+        "前端應提供 onLiveEvent"
+    );
+    assert!(
+        index.contains("js/core/events.js"),
+        "index 應載入 events.js"
     );
 }
 
@@ -2098,6 +2224,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         inbox_actions: None,
         advice_discussion_handle: None,
         connector_suggester: None,
+        events: super::EventHub::new(),
     };
     let (_, body) = call(
         router(ok_state),
@@ -2125,6 +2252,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         inbox_actions: None,
         advice_discussion_handle: None,
         connector_suggester: None,
+        events: super::EventHub::new(),
     };
     let (_, body) = call(
         router(fail_state),
@@ -3943,6 +4071,7 @@ async fn seeded_state_with_mock_login(config: &crate::config::Config) -> Setting
         inbox_actions: None,
         advice_discussion_handle: None,
         connector_suggester: None,
+        events: super::EventHub::new(),
     }
 }
 
@@ -4324,6 +4453,7 @@ async fn pick_from_recent_dialogs_when_connected() {
         inbox_actions: None,
         advice_discussion_handle: None,
         connector_suggester: None,
+        events: super::EventHub::new(),
     };
     let router = router(state);
     let (status, body) = call(router, get("/settings/api/inbox/recent-dialogs")).await;

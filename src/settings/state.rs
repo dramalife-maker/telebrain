@@ -12,6 +12,8 @@ use crate::schedule_draft::ScheduleDrafter;
 use crate::telegram_user::{GrammersLoginBackend, LoginBackend};
 use crate::todo_sync::suggest::ConnectorSuggester;
 
+use super::EventHub;
+
 /// 「套用並重啟」的動作。回傳 Err 的訊息會原樣顯示在設定頁上；
 /// 成功時完整 runtime 已在同一 process 內重建（見 `main.rs`）。
 pub type ApplyCallback = Arc<dyn Fn() -> BoxFuture<'static, Result<(), String>> + Send + Sync>;
@@ -166,4 +168,6 @@ pub struct SettingsState {
     pub advice_discussion_handle: Option<Arc<dyn AdviceDiscussionHandle>>,
     /// 連接器欄位建議。未裝上時建議端點回 503。
     pub connector_suggester: Option<Arc<dyn ConnectorSuggester>>,
+    /// 控制台即時事件中心（SSE）。
+    pub events: Arc<EventHub>,
 }
