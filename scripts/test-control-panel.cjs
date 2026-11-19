@@ -7526,22 +7526,17 @@ async function check(name, body) {
       assert.equal(await page.locator('#settings-effect').textContent(), '● 變更立即生效，不用儲存');
 
       await page.locator('#todo-sync-add').click();
+      assert.equal(await page.locator('#todo-sync-preset').count(), 0);
       await page.locator('#todo-sync-name').fill('客戶同步');
       await page.locator('#todo-sync-url').fill('https://example.test/mcp');
-      const urlBefore = await page.locator('#todo-sync-url').inputValue();
-      await page.locator('#todo-sync-preset').click();
-      assert.equal(await page.locator('#todo-sync-create-tool').inputValue(), 'create_task');
-      assert.equal(await page.locator('#todo-sync-update-tool').inputValue(), 'update_task');
-      assert.equal(await page.locator('#todo-sync-url').inputValue(), urlBefore);
-      assert.match(await page.locator('#todo-sync-create-args').inputValue(), /請填入專案 ID/);
-
+      await page.locator('#todo-sync-create-tool').fill('create_task');
       await page.locator('#todo-sync-create-args').fill('{"name":"{{titel}}"}');
       await page.locator('#todo-sync-save').click();
       await page.locator('#todo-sync-create-error').waitFor({ state: 'visible' });
       assert.match(await page.locator('#todo-sync-create-error').textContent(), /titel/);
       assert.match(await page.locator('#todo-sync-create-args').inputValue(), /\{\{titel\}\}/);
 
-      await page.locator('#todo-sync-preset').click();
+      await page.locator('#todo-sync-create-args').fill('{"name":"{{title}}"}');
       await page.locator('#todo-sync-save').click();
       await page.waitForFunction(() => document.getElementById('settings-summary-todo-sync')?.textContent === '1 個連接器');
 

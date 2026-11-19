@@ -9,30 +9,6 @@ let todoSyncEditingId = null;
 let todoSyncReplaceToken = false;
 let todoSyncTools = [];
 
-const TODO_SYNC_PRESET = {
-  create_tool: 'create_task',
-  update_tool: 'update_task',
-  id_path: 'id',
-  create_args: {
-    project_id: '請填入專案 ID',
-    task_type: 'chore',
-    name: '{{title}}',
-    difficulty: '中',
-    status: '{{status}}',
-    estimated_time: '{{due_date}}',
-    description: '{{content}}',
-  },
-  update_args: {
-    task_id: '{{external_id}}',
-    name: '{{title}}',
-    task_type: 'chore',
-    status: '{{status}}',
-    estimated_time: '{{due_date}}',
-    start_date: '{{start_date}}',
-  },
-  status: { open: '未開始', doing: '進行中', done: '已完成', cancelled: '' },
-};
-
 function todoSyncSummary() {
   const count = todoSyncConnectors.length;
   return count ? count + ' 個連接器' : '尚未設定連接器';
@@ -265,18 +241,6 @@ function openTodoSyncEditor(connector) {
   el('todo-sync-push-result').hidden = true;
   el('todo-sync-tool-list').replaceChildren();
   el('todo-sync-name').focus();
-}
-
-function applyTodoSyncPreset() {
-  el('todo-sync-create-tool').value = TODO_SYNC_PRESET.create_tool;
-  el('todo-sync-update-tool').value = TODO_SYNC_PRESET.update_tool;
-  el('todo-sync-id-path').value = TODO_SYNC_PRESET.id_path;
-  el('todo-sync-create-args').value = JSON.stringify(TODO_SYNC_PRESET.create_args, null, 2);
-  el('todo-sync-update-args').value = JSON.stringify(TODO_SYNC_PRESET.update_args, null, 2);
-  el('todo-sync-status-open').value = TODO_SYNC_PRESET.status.open;
-  el('todo-sync-status-doing').value = TODO_SYNC_PRESET.status.doing;
-  el('todo-sync-status-done').value = TODO_SYNC_PRESET.status.done;
-  el('todo-sync-status-cancelled').value = TODO_SYNC_PRESET.status.cancelled;
 }
 
 function parseTodoSyncJson(id, errorId) {
@@ -579,7 +543,6 @@ if (el('todo-sync-interval')) {
 }
 if (el('todo-sync-add')) el('todo-sync-add').addEventListener('click', () => openTodoSyncEditor(null));
 if (el('todo-sync-run')) el('todo-sync-run').addEventListener('click', () => { runTodoSyncNow(); });
-if (el('todo-sync-preset')) el('todo-sync-preset').addEventListener('click', applyTodoSyncPreset);
 if (el('todo-sync-tools')) el('todo-sync-tools').addEventListener('click', () => { loadTodoSyncTools(); });
 if (el('todo-sync-suggest')) el('todo-sync-suggest').addEventListener('click', () => { suggestTodoSync(); });
 if (el('todo-sync-preview')) el('todo-sync-preview').addEventListener('click', () => { previewTodoSync(); });
