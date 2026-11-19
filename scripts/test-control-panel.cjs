@@ -7660,6 +7660,139 @@ async function check(name, body) {
       await context.close();
     });
 
+    const suggestionBody = {
+      ok: true,
+      create_tool: 'create_task',
+      create_args: { name: '{{title}}', project_id: '' },
+      update_tool: 'update_task',
+      update_args: { task_id: '{{external_id}}' },
+      id_path: 'id',
+      status_map: { open: '未開始', doing: '進行中', done: '已完成', cancelled: null },
+      needs_input: ['project_id'],
+      notes: '請確認專案'
+    };
+
+    async function routeTodoSyncSuggest(context, calls, fulfillSuggest) {
+      await context.route('**/api/todo-connectors**', async route => {
+        const url = new URL(route.request().url());
+        const method = route.request().method();
+        let body = null;
+        if (method !== 'GET') {
+          try { body = route.request().postDataJSON(); } catch (_) {}
+        }
+        calls.push({ path: url.pathname, method, body });
+        if (url.pathname === '/api/todo-connectors' && method === 'GET') {
+          return route.fulfill({ json: { ok: true, connectors: [] } });
+        }
+        if (url.pathname === '/api/todo-connectors/suggest' && method === 'POST') {
+          return fulfillSuggest(route, body);
+        }
+        return route.fulfill({ status: 500, json: { ok: false, error: 'should not be called' } });
+      });
+      await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await context.route('**/api/todo-sync/status', route => route.fulfill({ json: { ok: true, running: false, connectors: [] } }));
+    }
+
+    await check('ai fill writes the suggestion into the connector form without saving', async () => {
+      const calls = [];
+      let releaseSuggest;
+      const gate = new Promise(resolve => { releaseSuggest = resolve; });
+      const { context, page } = await fixture(browser);
+      await routeTodoSyncSuggest(context, calls, async route => {
+        await gate;
+        return route.fulfill({ json: suggestionBody });
+      });
+      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.locator('#todo-sync-add').click();
+      await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
+      await page.locator('#todo-sync-token').fill('secret-abcd');
+      const button = page.locator('#todo-sync-suggest');
+      await button.click();
+      await page.waitForFunction(() => document.getElementById('todo-sync-suggest')?.textContent === 'AI 分析中…');
+      assert.equal(await button.isDisabled(), true);
+      releaseSuggest();
+      await page.waitForFunction(() => document.getElementById('todo-sync-create-tool')?.value === 'create_task');
+      assert.match(await page.locator('#todo-sync-create-args').inputValue(), /\{\{title\}\}/);
+      assert.match(await page.locator('#todo-sync-update-args').inputValue(), /\{\{external_id\}\}/);
+      assert.equal(await page.locator('#todo-sync-update-tool').inputValue(), 'update_task');
+      assert.equal(await page.locator('#todo-sync-id-path').inputValue(), 'id');
+      assert.equal(await page.locator('#todo-sync-status-open').inputValue(), '未開始');
+      assert.equal(await page.locator('#todo-sync-status-cancelled').inputValue(), '');
+      assert.match(await page.locator('#todo-sync-create-needs').textContent(), /project_id 需要你填寫/);
+      assert.equal(await page.locator('#todo-sync-suggest-notes').textContent(), '請確認專案');
+      assert.equal(await page.locator('#todo-sync-suggest-hint').textContent(), '儲存前請先用「試推一筆」確認外部編號路徑');
+      assert.equal(await button.textContent(), '讓 AI 幫我填');
+      assert.equal(await button.isDisabled(), false);
+      const suggestCall = calls.find(call => call.path === '/api/todo-connectors/suggest');
+      assert.ok(suggestCall, 'suggest request was sent');
+      assert.equal(suggestCall.body.url, 'https://mcp.example/notion');
+      assert.equal(suggestCall.body.token, 'secret-abcd');
+      assert.equal(suggestCall.body.id, undefined);
+      assert.equal(calls.some(call => call.path === '/api/todo-connectors' && (call.method === 'POST' || call.method === 'PATCH')), false);
+      assert.equal(await page.locator('#save').isVisible(), false);
+      await context.close();
+    });
+
+    await check('ai fill asks before overwriting filled connector fields', async () => {
+      const calls = [];
+      const { context, page } = await fixture(browser);
+      await routeTodoSyncSuggest(context, calls, route => route.fulfill({ json: suggestionBody }));
+      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.locator('#todo-sync-add').click();
+      await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
+      await page.locator('#todo-sync-create-tool').fill('create_task');
+      await page.locator('#todo-sync-suggest').click();
+      await page.locator('#settings-apply-overlay').waitFor({ state: 'visible' });
+      assert.match(await page.locator('#settings-apply-description').textContent(), /覆蓋/);
+      assert.equal(calls.filter(call => call.path === '/api/todo-connectors/suggest').length, 0);
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(calls.filter(call => call.path === '/api/todo-connectors/suggest').length, 0);
+      assert.equal(await page.locator('#todo-sync-create-tool').inputValue(), 'create_task');
+      await page.locator('#todo-sync-suggest').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('todo-sync-id-path')?.value === 'id');
+      assert.equal(calls.filter(call => call.path === '/api/todo-connectors/suggest').length, 1);
+      await context.close();
+    });
+
+    await check('ai fill error keeps the connector form values', async () => {
+      const calls = [];
+      const { context, page } = await fixture(browser);
+      await routeTodoSyncSuggest(context, calls, route => route.fulfill({
+        status: 502,
+        json: { ok: false, error: '分析失敗' }
+      }));
+      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.locator('#todo-sync-add').click();
+      await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
+      await page.locator('#todo-sync-create-tool').fill('create_task');
+      await page.locator('#todo-sync-status-open').fill('保持');
+      await page.locator('#todo-sync-suggest').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.locator('#todo-sync-editor-error').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#todo-sync-editor-error').textContent(), '分析失敗');
+      assert.equal(await page.locator('#todo-sync-create-tool').inputValue(), 'create_task');
+      assert.equal(await page.locator('#todo-sync-status-open').inputValue(), '保持');
+      assert.equal(await page.locator('#todo-sync-id-path').inputValue(), '');
+      assert.equal(calls.filter(call => call.path === '/api/todo-connectors/suggest').length, 1);
+      assert.equal(calls.some(call => call.path === '/api/todo-connectors' && (call.method === 'POST' || call.method === 'PATCH')), false);
+      await context.close();
+    });
+
+    await check('ai fill with an empty url prompts and sends no request', async () => {
+      const calls = [];
+      const { context, page } = await fixture(browser);
+      await routeTodoSyncSuggest(context, calls, route => route.fulfill({ json: suggestionBody }));
+      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.locator('#todo-sync-add').click();
+      await page.locator('#todo-sync-suggest').click();
+      await page.locator('#todo-sync-editor-error').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#todo-sync-editor-error').textContent(), '請先填寫 MCP 網址');
+      assert.equal(calls.filter(call => call.path === '/api/todo-connectors/suggest').length, 0);
+      await context.close();
+    });
+
     await check('external sync shows last run failure and immediate sync', async () => {
       const connectors = [{ id: 1, name: '客戶同步', enabled: true, url: 'https://example.test/mcp', token_set: false, token_hint: '' }];
       let running = false;

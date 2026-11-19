@@ -5,6 +5,7 @@ pub mod engine;
 #[cfg(test)]
 pub mod fake;
 pub mod http;
+pub mod suggest;
 mod template;
 
 pub use template::{

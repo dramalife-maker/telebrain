@@ -11,7 +11,8 @@ use crate::db::todo_sync::{
 };
 use crate::db::userdata::UserDataStore;
 use crate::settings::SettingsState;
-use crate::todo_sync::client::{call_remote_tool, list_remote_tools};
+use crate::todo_sync::client::{RemoteTool, call_remote_tool, list_remote_tools};
+use crate::todo_sync::suggest::{SUGGEST_TIMEOUT, build_suggest_prompt, parse_suggestion};
 use crate::todo_sync::template::{
     TemplateFields, TemplateKind, extract_external_id, render_template, scrub_secret, split_when,
     token_hint, valid_mcp_url,
@@ -296,39 +297,85 @@ pub async fn probe_connector_tools(
     State(state): State<SettingsState>,
     body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Response {
-    let Some(ud) = store_of(&state) else {
+    let (token, tools) = match listed_tools(&state, body).await {
+        Ok(listed) => listed,
+        Err(response) => return response,
+    };
+    tools_response(&token, Ok(tools))
+}
+
+pub async fn suggest_connector_settings(
+    State(state): State<SettingsState>,
+    body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
+) -> Response {
+    let (token, tools) = match listed_tools(&state, body).await {
+        Ok(listed) => listed,
+        Err(response) => return response,
+    };
+    let Some(suggester) = state.connector_suggester.clone() else {
         return unavailable();
     };
-    let Some(map) = object_body(body) else {
-        return bad_body();
+    let names: Vec<String> = tools.iter().map(|tool| tool.name.clone()).collect();
+    let prompt = build_suggest_prompt(&tools);
+    let analyzed = tokio::time::timeout(SUGGEST_TIMEOUT, suggester.suggest(prompt)).await;
+    match analyzed {
+        Err(_) => analysis_failure(&token, StatusCode::GATEWAY_TIMEOUT, "分析逾時"),
+        Ok(Err(message)) => analysis_failure(&token, StatusCode::BAD_GATEWAY, &message),
+        Ok(Ok(text)) => match parse_suggestion(&text, &names) {
+            Ok(value) => Json(value).into_response(),
+            Err(message) => analysis_failure(&token, StatusCode::BAD_GATEWAY, &message),
+        },
+    }
+}
+
+async fn listed_tools(
+    state: &SettingsState,
+    body: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
+) -> Result<(String, Vec<RemoteTool>), Response> {
+    let Some(ud) = store_of(state) else {
+        return Err(unavailable());
     };
-    let Some(raw_url) = require_str(&map, "url") else {
-        return bad_body();
+    let Some(map) = object_body(body) else {
+        return Err(bad_body());
+    };
+    let (url, token) = resolve_probe_credentials(&ud, &map).await?;
+    match list_remote_tools(&url, &token).await {
+        Ok(tools) => Ok((token, tools)),
+        Err(message) => Err(upstream_error(&token, &message)),
+    }
+}
+
+async fn resolve_probe_credentials(
+    ud: &UserDataStore,
+    map: &serde_json::Map<String, Value>,
+) -> Result<(String, String), Response> {
+    let Some(raw_url) = require_str(map, "url") else {
+        return Err(bad_body());
     };
     let url = raw_url.trim();
     if !valid_mcp_url(url) {
-        return error_response(ConnectorError::Invalid(
+        return Err(error_response(ConnectorError::Invalid(
             "MCP 網址必須是 http 或 https".to_string(),
-        ));
+        )));
     }
     let supplied_token = match map.get("token") {
         None | Some(Value::Null) => None,
         Some(Value::String(text)) => Some(text.as_str()),
-        Some(_) => return bad_body(),
+        Some(_) => return Err(bad_body()),
     };
     let id = match map.get("id") {
         None | Some(Value::Null) => None,
         Some(Value::Number(number)) => match number.as_i64() {
             Some(id) => Some(id),
-            None => return bad_body(),
+            None => return Err(bad_body()),
         },
-        Some(_) => return bad_body(),
+        Some(_) => return Err(bad_body()),
     };
     let stored = match id {
         None => None,
-        Some(id) => match load_connector(&ud, id).await {
+        Some(id) => match load_connector(ud, id).await {
             Ok(row) => Some(row),
-            Err(response) => return response,
+            Err(response) => return Err(response),
         },
     };
     let token = if let Some(text) = supplied_token.filter(|text| !text.is_empty()) {
@@ -338,7 +385,15 @@ pub async fn probe_connector_tools(
     } else {
         String::new()
     };
-    tools_response(&token, list_remote_tools(url, &token).await)
+    Ok((url.to_string(), token))
+}
+
+fn analysis_failure(token: &str, status: StatusCode, message: &str) -> Response {
+    (
+        status,
+        Json(json!({ "ok": false, "error": scrub_secret(message, token) })),
+    )
+        .into_response()
 }
 
 pub async fn list_connector_tools(

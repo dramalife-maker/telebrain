@@ -10,6 +10,7 @@ use sqlx::sqlite::SqlitePool;
 use crate::db::store::Store;
 use crate::schedule_draft::ScheduleDrafter;
 use crate::telegram_user::{GrammersLoginBackend, LoginBackend};
+use crate::todo_sync::suggest::ConnectorSuggester;
 
 /// 「套用並重啟」的動作。回傳 Err 的訊息會原樣顯示在設定頁上；
 /// 成功時完整 runtime 已在同一 process 內重建（見 `main.rs`）。
@@ -163,4 +164,6 @@ pub struct SettingsState {
     pub inbox_actions: Option<Arc<crate::inbox::actions::InboxActions>>,
     /// 建議討論處理 handle；設定模式為 None，討論送出接口此時回 503。
     pub advice_discussion_handle: Option<Arc<dyn AdviceDiscussionHandle>>,
+    /// 連接器欄位建議。未裝上時建議端點回 503。
+    pub connector_suggester: Option<Arc<dyn ConnectorSuggester>>,
 }

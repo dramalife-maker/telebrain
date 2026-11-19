@@ -252,6 +252,12 @@ function openTodoSyncEditor(connector) {
   setTodoSyncError('todo-sync-create-error', '');
   setTodoSyncError('todo-sync-update-error', '');
   setTodoSyncError('todo-sync-editor-error', '');
+  showTodoSyncNeeds('todo-sync-create-needs', []);
+  showTodoSyncNeeds('todo-sync-update-needs', []);
+  el('todo-sync-suggest-notes').textContent = '';
+  el('todo-sync-suggest-notes').hidden = true;
+  el('todo-sync-suggest-hint').textContent = '';
+  el('todo-sync-suggest-hint').hidden = true;
   el('todo-sync-schema').hidden = true;
   el('todo-sync-preview-out').hidden = true;
   el('todo-sync-push-result').hidden = true;
@@ -336,6 +342,113 @@ async function saveTodoSyncEditor() {
   if (creating) todoSyncEditingId = body.id;
   todoSyncReplaceToken = false;
   await refreshTodoSync();
+}
+
+function todoSyncSuggestFilled() {
+  return [
+    'todo-sync-create-tool',
+    'todo-sync-create-args',
+    'todo-sync-update-tool',
+    'todo-sync-update-args',
+    'todo-sync-id-path',
+    'todo-sync-status-open',
+    'todo-sync-status-doing',
+    'todo-sync-status-done',
+    'todo-sync-status-cancelled',
+  ].some(id => el(id).value.trim() !== '');
+}
+
+function confirmTodoSyncOverwrite() {
+  return new Promise(resolve => {
+    if (typeof openConfirmDialog !== 'function') {
+      resolve(false);
+      return;
+    }
+    openConfirmDialog({
+      title: '覆蓋已填的欄位？',
+      body: 'AI 會覆蓋新增工具、參數範本、更新工具、外部編號路徑與狀態對應。',
+      confirmLabel: '覆蓋',
+      onConfirm: () => resolve(true),
+      onCancel: () => resolve(false),
+    });
+  });
+}
+
+function showTodoSyncNeeds(id, names) {
+  const node = el(id);
+  node.replaceChildren();
+  const labels = (Array.isArray(names) ? names : []).filter(name => typeof name === 'string' && name.trim());
+  node.hidden = labels.length === 0;
+  for (const name of labels) {
+    const span = document.createElement('span');
+    span.textContent = name.trim() + ' 需要你填寫';
+    node.appendChild(span);
+  }
+}
+
+function todoSyncStatusValue(value) {
+  return typeof value === 'string' ? value : '';
+}
+
+function applyTodoSyncSuggestion(body) {
+  el('todo-sync-create-tool').value = body.create_tool || '';
+  el('todo-sync-create-args').value = body.create_args ? JSON.stringify(body.create_args, null, 2) : '';
+  el('todo-sync-update-tool').value = body.update_tool || '';
+  el('todo-sync-update-args').value = body.update_args ? JSON.stringify(body.update_args, null, 2) : '';
+  el('todo-sync-id-path').value = body.id_path || '';
+  const status = body.status_map || {};
+  el('todo-sync-status-open').value = todoSyncStatusValue(status.open);
+  el('todo-sync-status-doing').value = todoSyncStatusValue(status.doing);
+  el('todo-sync-status-done').value = todoSyncStatusValue(status.done);
+  el('todo-sync-status-cancelled').value = todoSyncStatusValue(status.cancelled);
+  showTodoSyncNeeds('todo-sync-create-needs', body.needs_input);
+  showTodoSyncNeeds('todo-sync-update-needs', body.needs_input);
+  const notes = el('todo-sync-suggest-notes');
+  notes.textContent = typeof body.notes === 'string' ? body.notes : '';
+  notes.hidden = notes.textContent === '';
+  const hint = el('todo-sync-suggest-hint');
+  hint.textContent = '儲存前請先用「試推一筆」確認外部編號路徑';
+  hint.hidden = false;
+}
+
+async function suggestTodoSync() {
+  const url = el('todo-sync-url').value.trim();
+  if (!url) {
+    setTodoSyncError('todo-sync-editor-error', '請先填寫 MCP 網址');
+    return;
+  }
+  if (todoSyncSuggestFilled()) {
+    const overwrite = await confirmTodoSyncOverwrite();
+    if (!overwrite) return;
+  }
+  const button = el('todo-sync-suggest');
+  setSuggestBusy(button, true);
+  try {
+    const payload = { url };
+    if (todoSyncReplaceToken) {
+      const token = el('todo-sync-token').value;
+      if (token) payload.token = token;
+    }
+    if (todoSyncEditingId != null) payload.id = todoSyncEditingId;
+    const { res, body } = await todoSyncRead('/api/todo-connectors/suggest', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok || body.ok === false) {
+      setTodoSyncError('todo-sync-editor-error', body.error || '無法分析連接器');
+      return;
+    }
+    setTodoSyncError('todo-sync-editor-error', '');
+    applyTodoSyncSuggestion(body);
+  } finally {
+    setSuggestBusy(button, false);
+  }
+}
+
+function setSuggestBusy(button, busy) {
+  button.disabled = busy;
+  button.textContent = busy ? 'AI 分析中…' : '讓 AI 幫我填';
 }
 
 async function loadTodoSyncTools() {
@@ -461,6 +574,7 @@ if (el('todo-sync-add')) el('todo-sync-add').addEventListener('click', () => ope
 if (el('todo-sync-run')) el('todo-sync-run').addEventListener('click', () => { runTodoSyncNow(); });
 if (el('todo-sync-preset')) el('todo-sync-preset').addEventListener('click', applyTodoSyncPreset);
 if (el('todo-sync-tools')) el('todo-sync-tools').addEventListener('click', () => { loadTodoSyncTools(); });
+if (el('todo-sync-suggest')) el('todo-sync-suggest').addEventListener('click', () => { suggestTodoSync(); });
 if (el('todo-sync-preview')) el('todo-sync-preview').addEventListener('click', () => { previewTodoSync(); });
 if (el('todo-sync-push')) el('todo-sync-push').addEventListener('click', confirmTodoSyncPush);
 if (el('todo-sync-save')) el('todo-sync-save').addEventListener('click', () => { saveTodoSyncEditor(); });

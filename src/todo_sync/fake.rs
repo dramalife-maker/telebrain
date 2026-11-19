@@ -77,6 +77,11 @@ impl FakeServer {
         Ok(r#"{"id":"ext-9"}"#.to_string())
     }
 
+    #[tool(description = "更新外部任務")]
+    fn update_task(&self, Parameters(_params): Parameters<CreateParams>) -> String {
+        r#"{"id":"ext-9"}"#.to_string()
+    }
+
     #[tool(description = "回傳不是 JSON 的文字")]
     fn plain(&self) -> String {
         "已建立任務".to_string()

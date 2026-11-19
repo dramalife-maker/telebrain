@@ -340,6 +340,7 @@ async fn run_setup_mode(
         receive_health_provider: telebrain::settings::default_receive_health_provider(),
         inbox_actions: None,
         advice_discussion_handle: None,
+        connector_suggester: None,
     };
     let server = tokio::spawn(telebrain::mcp::server::serve_on(
         listener,
@@ -1459,6 +1460,9 @@ async fn supervise(
             receive_health_provider: app.receive_hub.health_provider(),
             inbox_actions: app.inbox_actions.clone(),
             advice_discussion_handle: Some(discussion_handle),
+            connector_suggester: Some(Arc::new(
+                telebrain::todo_sync::suggest::AcpConnectorSuggester::new(app.config.clone()),
+            )),
         });
         let router = app.mcp_router.clone().merge(settings);
         let previous_pending_apply = AtomicBool::new(false);
@@ -2006,6 +2010,7 @@ mod tests {
             receive_health_provider: telebrain::settings::default_receive_health_provider(),
             inbox_actions: None,
             advice_discussion_handle: None,
+            connector_suggester: None,
         });
         let merged = mcp_router.merge(settings);
 

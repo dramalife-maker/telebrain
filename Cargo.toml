@@ -58,6 +58,7 @@ rust-embed = { version = "8.13.0", features = ["mime-guess"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
+tokio = { version = "1", features = ["test-util"] }
 
 [target."cfg(windows)".dependencies]
 open = "5.4.1"

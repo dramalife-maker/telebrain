@@ -82,6 +82,7 @@ async fn setup_state(dir: &std::path::Path) -> SettingsState {
         receive_health_provider: default_receive_health_provider(),
         inbox_actions: None,
         advice_discussion_handle: None,
+        connector_suggester: None,
     }
 }
 

@@ -646,6 +646,7 @@
               <textarea id="todo-sync-create-args" rows="6"></textarea>
             </div>
             <p id="todo-sync-create-error" class="field-error" role="alert" hidden></p>
+            <p id="todo-sync-create-needs" hidden></p>
             <div class="row">
               <label for="todo-sync-id-path">外部編號路徑</label>
               <input id="todo-sync-id-path" type="text" autocomplete="off">
@@ -659,6 +660,7 @@
               <textarea id="todo-sync-update-args" rows="6"></textarea>
             </div>
             <p id="todo-sync-update-error" class="field-error" role="alert" hidden></p>
+            <p id="todo-sync-update-needs" hidden></p>
             <div class="row">
               <label for="todo-sync-status-open">未開始</label>
               <input id="todo-sync-status-open" type="text" autocomplete="off">
@@ -678,6 +680,7 @@
             <div class="actions">
               <button type="button" id="todo-sync-preset" class="secondary">套用 notion-reporter 範本</button>
               <button type="button" id="todo-sync-tools" class="secondary">讀取工具清單</button>
+              <button type="button" id="todo-sync-suggest" class="secondary">讓 AI 幫我填</button>
               <button type="button" id="todo-sync-preview" class="secondary">預覽參數</button>
               <button type="button" id="todo-sync-push" class="secondary">試推一筆</button>
               <button type="button" id="todo-sync-save">儲存連接器</button>
@@ -686,6 +689,8 @@
             <pre id="todo-sync-schema" class="todo-sync-schema" hidden></pre>
             <pre id="todo-sync-preview-out" class="todo-sync-schema" hidden></pre>
             <p id="todo-sync-push-result" role="status" hidden></p>
+            <p id="todo-sync-suggest-notes" hidden></p>
+            <p id="todo-sync-suggest-hint" hidden></p>
             <p id="todo-sync-editor-error" class="field-error" role="alert" hidden></p>
           </div>
         </section>

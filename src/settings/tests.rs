@@ -1,6 +1,9 @@
 use chrono::TimeZone;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -122,6 +125,7 @@ fn state_of(
         receive_health_provider: super::default_receive_health_provider(),
         inbox_actions: None,
         advice_discussion_handle: None,
+        connector_suggester: None,
     }
 }
 
@@ -2093,6 +2097,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         receive_health_provider: super::default_receive_health_provider(),
         inbox_actions: None,
         advice_discussion_handle: None,
+        connector_suggester: None,
     };
     let (_, body) = call(
         router(ok_state),
@@ -2119,6 +2124,7 @@ async fn apply_回呼成功與失敗都反映於回應() {
         receive_health_provider: super::default_receive_health_provider(),
         inbox_actions: None,
         advice_discussion_handle: None,
+        connector_suggester: None,
     };
     let (_, body) = call(
         router(fail_state),
@@ -3936,6 +3942,7 @@ async fn seeded_state_with_mock_login(config: &crate::config::Config) -> Setting
         receive_health_provider: super::default_receive_health_provider(),
         inbox_actions: None,
         advice_discussion_handle: None,
+        connector_suggester: None,
     }
 }
 
@@ -4316,6 +4323,7 @@ async fn pick_from_recent_dialogs_when_connected() {
         receive_health_provider: super::default_receive_health_provider(),
         inbox_actions: None,
         advice_discussion_handle: None,
+        connector_suggester: None,
     };
     let router = router(state);
     let (status, body) = call(router, get("/settings/api/inbox/recent-dialogs")).await;
@@ -8144,6 +8152,373 @@ async fn probe_tools_unknown_id_is_404() {
         "找不到該連接器"
     );
     assert!(fake.auths.lock().unwrap().is_empty());
+}
+
+struct ScriptedSuggester {
+    result: Mutex<Result<String, String>>,
+    prompts: Mutex<Vec<String>>,
+    hang: bool,
+    entered: AtomicBool,
+}
+
+impl ScriptedSuggester {
+    fn returning(result: Result<String, String>) -> Self {
+        Self {
+            result: Mutex::new(result),
+            prompts: Mutex::new(Vec::new()),
+            hang: false,
+            entered: AtomicBool::new(false),
+        }
+    }
+
+    fn hang() -> Self {
+        Self {
+            result: Mutex::new(Err("不該回傳".into())),
+            prompts: Mutex::new(Vec::new()),
+            hang: true,
+            entered: AtomicBool::new(false),
+        }
+    }
+
+    async fn wait_entered(&self) {
+        while !self.entered.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+    }
+}
+
+#[async_trait]
+impl crate::todo_sync::suggest::ConnectorSuggester for ScriptedSuggester {
+    async fn suggest(&self, prompt: String) -> Result<String, String> {
+        self.prompts.lock().unwrap().push(prompt);
+        self.entered.store(true, Ordering::SeqCst);
+        if self.hang {
+            std::future::pending::<()>().await;
+        }
+        self.result.lock().unwrap().clone()
+    }
+}
+
+fn with_suggester(
+    mut state: SettingsState,
+    suggester: Arc<dyn crate::todo_sync::suggest::ConnectorSuggester>,
+) -> SettingsState {
+    state.connector_suggester = Some(suggester);
+    state
+}
+
+fn suggestion_json(create_tool: &str, create_args: serde_json::Value) -> String {
+    serde_json::json!({
+        "create_tool": create_tool,
+        "create_args": create_args,
+        "update_tool": "update_task",
+        "update_args": {"task_id": "{{external_id}}"},
+        "id_path": "id",
+        "status_map": connector_status_map(),
+        "needs_input": ["project_id"],
+        "notes": "請確認專案",
+    })
+    .to_string()
+}
+
+async fn assert_connectors_empty(app: axum::Router) {
+    let (status, listed) = call(app, get("/api/todo-connectors")).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let json: serde_json::Value = serde_json::from_str(&listed).unwrap();
+    assert_eq!(json["connectors"].as_array().unwrap().len(), 0);
+}
+
+fn no_tool_call(fake: &crate::todo_sync::fake::FakeMcp) {
+    let bodies = fake.bodies.lock().unwrap().clone();
+    assert!(
+        bodies.iter().any(|body| body.contains("tools/list")),
+        "{bodies:?}"
+    );
+    assert!(
+        bodies.iter().all(|body| !body.contains("tools/call")),
+        "{bodies:?}"
+    );
+}
+
+#[tokio::test]
+async fn suggest_from_tool_list_returns_settings_without_saving() {
+    let fake = crate::todo_sync::fake::start().await;
+    let suggester = Arc::new(ScriptedSuggester::returning(Ok(suggestion_json(
+        "create_task",
+        serde_json::json!({"name": "{{title}}"}),
+    ))));
+    let app = router(with_suggester(test_state_with_store().await, suggester));
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors/suggest",
+            serde_json::json!({ "url": &fake.url, "token": "secret-abcd" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["create_tool"], "create_task");
+    assert_eq!(json["update_tool"], "update_task");
+    assert!(!body.contains("secret-abcd"), "{body}");
+    assert_connectors_empty(app).await;
+}
+
+#[tokio::test]
+async fn suggest_unknown_tool_is_rejected() {
+    let fake = crate::todo_sync::fake::start().await;
+    let suggester = Arc::new(ScriptedSuggester::returning(Ok(suggestion_json(
+        "delete_everything",
+        serde_json::json!({"name": "{{title}}"}),
+    ))));
+    let app = router(with_suggester(test_state_with_store().await, suggester));
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors/suggest",
+            serde_json::json!({ "url": &fake.url, "token": "secret-abcd" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(json["error"].is_string(), "{body}");
+    assert!(!body.contains("secret-abcd"), "{body}");
+    assert_connectors_empty(app).await;
+}
+
+#[tokio::test]
+async fn suggest_invalid_template_is_rejected() {
+    let fake = crate::todo_sync::fake::start().await;
+    let suggester = Arc::new(ScriptedSuggester::returning(Ok(suggestion_json(
+        "create_task",
+        serde_json::json!({"name": "{{titel}}"}),
+    ))));
+    let app = router(with_suggester(test_state_with_store().await, suggester));
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors/suggest",
+            serde_json::json!({ "url": &fake.url, "token": "secret-abcd" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert!(
+        json["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("未知的佔位符"),
+        "{body}"
+    );
+    assert!(!body.contains("secret-abcd"), "{body}");
+    assert_connectors_empty(app).await;
+}
+
+#[tokio::test]
+async fn suggest_does_not_call_a_tool() {
+    let fake = crate::todo_sync::fake::start().await;
+    let suggester = Arc::new(ScriptedSuggester::returning(Ok(suggestion_json(
+        "create_task",
+        serde_json::json!({"name": "{{title}}"}),
+    ))));
+    let app = router(with_suggester(test_state_with_store().await, suggester));
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors/suggest",
+            serde_json::json!({ "url": &fake.url, "token": "secret-abcd" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    no_tool_call(&fake);
+}
+
+#[tokio::test]
+async fn suggest_analysis_times_out() {
+    let fake = crate::todo_sync::fake::start().await;
+    let suggester = Arc::new(ScriptedSuggester::hang());
+    let app = router(with_suggester(
+        test_state_with_store().await,
+        suggester.clone(),
+    ));
+    tokio::time::pause();
+    let url = fake.url.clone();
+    let pending = tokio::spawn(async move {
+        call(
+            app,
+            post_json(
+                "/api/todo-connectors/suggest",
+                serde_json::json!({ "url": url, "token": "secret-abcd" }),
+            ),
+        )
+        .await
+    });
+    tokio::pin!(pending);
+    let (status, body) = tokio::select! {
+        result = &mut pending => result.unwrap(),
+        _ = suggester.wait_entered() => {
+            tokio::time::advance(crate::todo_sync::suggest::SUGGEST_TIMEOUT).await;
+            pending.await.unwrap()
+        }
+    };
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT, "{body}");
+    assert!(!body.contains("secret-abcd"), "{body}");
+}
+
+#[tokio::test]
+async fn suggest_rejects_bad_url() {
+    let suggester = Arc::new(ScriptedSuggester::returning(Ok(suggestion_json(
+        "create_task",
+        serde_json::json!({"name": "{{title}}"}),
+    ))));
+    let app = router(with_suggester(
+        test_state_with_store().await,
+        suggester.clone(),
+    ));
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors/suggest",
+            serde_json::json!({ "url": "ftp://mcp.example/notion", "token": "secret-abcd" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["error"].is_string());
+    assert!(!body.contains("secret-abcd"), "{body}");
+    assert!(suggester.prompts.lock().unwrap().is_empty());
+    assert_connectors_empty(app).await;
+}
+
+#[tokio::test]
+async fn suggest_unknown_id_is_404() {
+    let fake = crate::todo_sync::fake::start().await;
+    let suggester = Arc::new(ScriptedSuggester::returning(Ok(suggestion_json(
+        "create_task",
+        serde_json::json!({"name": "{{title}}"}),
+    ))));
+    let app = router(with_suggester(
+        test_state_with_store().await,
+        suggester.clone(),
+    ));
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors/suggest",
+            serde_json::json!({ "url": &fake.url, "id": 999 }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["error"],
+        "找不到該連接器"
+    );
+    assert!(fake.auths.lock().unwrap().is_empty());
+    assert!(suggester.prompts.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn suggest_reuses_stored_token() {
+    let fake = crate::todo_sync::fake::start().await;
+    let suggester = Arc::new(ScriptedSuggester::returning(Ok(suggestion_json(
+        "create_task",
+        serde_json::json!({"name": "{{title}}"}),
+    ))));
+    let app = router(with_suggester(test_state_with_store().await, suggester));
+    let (_, created) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors",
+            connector_payload("沿用建議", &fake.url, "secret-abcd", "create_task"),
+        ),
+    )
+    .await;
+    let id = serde_json::from_str::<serde_json::Value>(&created).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    fake.auths.lock().unwrap().clear();
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors/suggest",
+            serde_json::json!({ "url": &fake.url, "id": id }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let auths = fake.auths.lock().unwrap().clone();
+    assert!(
+        auths.iter().any(|header| header == "Bearer secret-abcd"),
+        "{auths:?}"
+    );
+    assert!(!body.contains("secret-abcd"), "{body}");
+}
+
+#[tokio::test]
+async fn suggest_drops_token_when_url_changes() {
+    let saved = crate::todo_sync::fake::start().await;
+    let other = crate::todo_sync::fake::start().await;
+    let suggester = Arc::new(ScriptedSuggester::returning(Ok(suggestion_json(
+        "create_task",
+        serde_json::json!({"name": "{{title}}"}),
+    ))));
+    let app = router(with_suggester(test_state_with_store().await, suggester));
+    let (_, created) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors",
+            connector_payload("換址建議", &saved.url, "secret-abcd", "create_task"),
+        ),
+    )
+    .await;
+    let id = serde_json::from_str::<serde_json::Value>(&created).unwrap()["id"]
+        .as_i64()
+        .unwrap();
+    saved.auths.lock().unwrap().clear();
+    other.auths.lock().unwrap().clear();
+    let (status, body) = call(
+        app,
+        post_json(
+            "/api/todo-connectors/suggest",
+            serde_json::json!({ "url": &other.url, "id": id }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let auths = other.auths.lock().unwrap().clone();
+    assert!(auths.iter().all(|header| header.is_empty()), "{auths:?}");
+    assert!(!body.contains("secret-abcd"), "{body}");
+    assert!(saved.auths.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn suggest_unreachable_server_is_502() {
+    let suggester = Arc::new(ScriptedSuggester::returning(Ok(suggestion_json(
+        "create_task",
+        serde_json::json!({"name": "{{title}}"}),
+    ))));
+    let app = router(with_suggester(
+        test_state_with_store().await,
+        suggester.clone(),
+    ));
+    let url = closed_port_url().await;
+    let (status, body) = call(
+        app.clone(),
+        post_json(
+            "/api/todo-connectors/suggest",
+            serde_json::json!({ "url": url, "token": "secret-abcd" }),
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert!(serde_json::from_str::<serde_json::Value>(&body).unwrap()["error"].is_string());
+    assert!(!body.contains("secret-abcd"), "{body}");
+    assert!(suggester.prompts.lock().unwrap().is_empty());
+    assert_connectors_empty(app).await;
 }
 
 #[tokio::test]
