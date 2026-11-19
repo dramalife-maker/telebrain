@@ -6,6 +6,30 @@ match `Cargo.toml`.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-11-19
+
+### Added
+
+- 待辦：新增標題、類型、開始與完成時間、來源欄位；轉為進行中時自動填入開始時間；控制台以對話框檢視與編輯待辦，總覽與行事曆列顯示待辦編號，待辦列提供右鍵選單。
+- 設定頁管理待辦類型；行事曆可依待辦類型篩選。
+- 外部同步：設定連接器（含參數、每筆待辦的值與類型說明），依排程把待辦推送到外部服務；儲存前先讀取連接器的工具清單，可請大腦依工具清單建議連接器設定；連接器編輯改在右側抽屜分五步完成。
+- 待辦工具的回覆改為固定確認卡片。
+- 總覽可查看選定日完成的待辦。
+- 收件匣：操作者回覆後重新評估已送出的建議；後續訊息併入未結的建議並略過重複事項；已產生建議的訊息不再出現在摘要候選；對方後續訊息更新建議時通知主聊天；Telegram 建議通知可直接加入待辦；可一次略過所有過期項目。
+
+### Changed
+
+- 移除連接器編輯器中的 notion-reporter 預設。
+- 行事曆圖例移到月曆上方、月份按鈕貼齊月份標題；待辦編輯欄位與設定頁輸入框樣式一致；待辦列控制項與標題第一行對齊。
+
+### Fixed
+
+- 只有允許名單內的使用者可以按 bot 按鈕。
+- 設定 API 只接受 loopback host 的請求。
+- 對方的訊息不再能壓下建議；建議重新評估的水位改為儲存而非解析。
+- 大腦在討論中略過建議時確實生效。
+- 排程詳情重新載入同一筆時不再先清空內容。
+- 按鈕 hover 時文字保持可讀。
 ## [0.8.1] - 2026-11-16
 
 ### Fixed
@@ -237,6 +261,7 @@ match `Cargo.toml`.
   `uninstallerIcon` is not recognized by the pinned tauri-cli 2.10.1
   and needs a CLI upgrade first.
 
-[Unreleased]: https://github.com/dramalife-maker/telebrain/compare/v0.8.1...main
+[Unreleased]: https://github.com/dramalife-maker/telebrain/compare/v0.9.0...main
+[0.9.0]: https://github.com/dramalife-maker/telebrain/compare/v0.8.1...v0.9.0
 [0.8.1]: https://github.com/dramalife-maker/telebrain/compare/v0.8.0...v0.8.1
 [0.8.0]: https://github.com/dramalife-maker/telebrain/compare/v0.7.0...v0.8.0
