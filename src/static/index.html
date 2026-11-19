@@ -618,86 +618,6 @@
           <p id="todo-sync-run-state" role="status"></p>
           <p id="todo-sync-run-error" class="field-error" role="alert" hidden></p>
           <button type="button" id="todo-sync-add" class="secondary">新增連接器</button>
-          <div id="todo-sync-editor" hidden>
-            <div class="row">
-              <label for="todo-sync-name">名稱</label>
-              <input id="todo-sync-name" type="text" autocomplete="off">
-            </div>
-            <div class="row">
-              <label for="todo-sync-enabled">啟用</label>
-              <input id="todo-sync-enabled" type="checkbox">
-            </div>
-            <div class="row">
-              <label for="todo-sync-url">MCP 網址</label>
-              <input id="todo-sync-url" type="url" autocomplete="off">
-            </div>
-            <div class="row">
-              <label for="todo-sync-token">Token</label>
-              <span id="todo-sync-token-note">未設定</span>
-              <button type="button" id="todo-sync-token-replace" class="secondary small">更換 token</button>
-              <input id="todo-sync-token" type="password" autocomplete="off" hidden>
-            </div>
-            <div class="row">
-              <label for="todo-sync-create-tool">新增工具</label>
-              <input id="todo-sync-create-tool" type="text" autocomplete="off">
-            </div>
-            <div class="row">
-              <label for="todo-sync-create-args">新增參數範本</label>
-              <textarea id="todo-sync-create-args" rows="6"></textarea>
-            </div>
-            <p id="todo-sync-create-error" class="field-error" role="alert" hidden></p>
-            <p id="todo-sync-create-needs" hidden></p>
-            <div class="row">
-              <label for="todo-sync-id-path">外部編號路徑</label>
-              <input id="todo-sync-id-path" type="text" autocomplete="off">
-            </div>
-            <div class="row">
-              <label for="todo-sync-update-tool">更新工具</label>
-              <input id="todo-sync-update-tool" type="text" autocomplete="off">
-            </div>
-            <div class="row">
-              <label for="todo-sync-update-args">更新參數範本</label>
-              <textarea id="todo-sync-update-args" rows="6"></textarea>
-            </div>
-            <p id="todo-sync-update-error" class="field-error" role="alert" hidden></p>
-            <p id="todo-sync-update-needs" hidden></p>
-            <div class="row">
-              <label for="todo-sync-status-open">未開始</label>
-              <input id="todo-sync-status-open" type="text" autocomplete="off">
-            </div>
-            <div class="row">
-              <label for="todo-sync-status-doing">進行中</label>
-              <input id="todo-sync-status-doing" type="text" autocomplete="off">
-            </div>
-            <div class="row">
-              <label for="todo-sync-status-done">已完成</label>
-              <input id="todo-sync-status-done" type="text" autocomplete="off">
-            </div>
-            <div class="row">
-              <label for="todo-sync-status-cancelled">已取消</label>
-              <input id="todo-sync-status-cancelled" type="text" autocomplete="off" placeholder="空白表示不同步">
-            </div>
-            <section id="todo-sync-params">
-              <h3>額外參數</h3>
-              <div id="todo-sync-param-rows"></div>
-              <button type="button" id="todo-sync-param-add" class="secondary small">新增參數</button>
-              <p id="todo-sync-param-hint" hidden></p>
-            </section>
-            <div class="actions">
-              <button type="button" id="todo-sync-tools" class="secondary">讀取工具清單</button>
-              <button type="button" id="todo-sync-suggest" class="secondary">讓 AI 幫我填</button>
-              <button type="button" id="todo-sync-preview" class="secondary">預覽參數</button>
-              <button type="button" id="todo-sync-push" class="secondary">試推一筆</button>
-              <button type="button" id="todo-sync-save">儲存連接器</button>
-            </div>
-            <div id="todo-sync-tool-list"></div>
-            <pre id="todo-sync-schema" class="todo-sync-schema" hidden></pre>
-            <pre id="todo-sync-preview-out" class="todo-sync-schema" hidden></pre>
-            <p id="todo-sync-push-result" role="status" hidden></p>
-            <p id="todo-sync-suggest-notes" hidden></p>
-            <p id="todo-sync-suggest-hint" hidden></p>
-            <p id="todo-sync-editor-error" class="field-error" role="alert" hidden></p>
-          </div>
         </section>
       </form>
       <div id="setup-footer" hidden>
@@ -729,6 +649,122 @@
     </div>
   </div>
 </div>
+  <div id="todo-sync-drawer" hidden>
+    <div id="todo-sync-backdrop" class="todo-sync-drawer-backdrop"></div>
+    <div id="todo-sync-editor" role="dialog" aria-modal="true" aria-labelledby="todo-sync-drawer-title">
+      <div class="todo-sync-drawer-head">
+        <h2 id="todo-sync-drawer-title">新增連接器</h2>
+        <button type="button" id="todo-sync-close" aria-label="關閉">關閉</button>
+      </div>
+      <nav id="todo-sync-steps" aria-label="步驟">
+        <button type="button" data-step="1">連線</button>
+        <button type="button" data-step="2">工具</button>
+        <button type="button" data-step="3">狀態</button>
+        <button type="button" data-step="4">參數<span id="todo-sync-step-param-dot" class="todo-sync-step-dot" hidden></span></button>
+        <button type="button" data-step="5">確認</button>
+      </nav>
+      <p id="todo-sync-editor-error" class="field-error" role="alert" hidden></p>
+      <div class="todo-sync-drawer-body">
+        <section data-todo-sync-step="1">
+          <div class="row">
+            <label for="todo-sync-name">名稱</label>
+            <input id="todo-sync-name" type="text" autocomplete="off">
+          </div>
+          <p id="todo-sync-name-error" class="field-error" role="alert" hidden></p>
+          <div class="row">
+            <label for="todo-sync-enabled">啟用</label>
+            <input id="todo-sync-enabled" type="checkbox">
+          </div>
+          <div class="row">
+            <label for="todo-sync-url">MCP 網址</label>
+            <input id="todo-sync-url" type="url" autocomplete="off">
+          </div>
+          <p id="todo-sync-url-error" class="field-error" role="alert" hidden></p>
+          <div class="row">
+            <label for="todo-sync-token">Token</label>
+            <span id="todo-sync-token-note">未設定</span>
+            <button type="button" id="todo-sync-token-replace" class="secondary small">更換 token</button>
+            <input id="todo-sync-token" type="password" autocomplete="off" hidden>
+          </div>
+          <button type="button" id="todo-sync-suggest" class="secondary">讓 AI 幫我填</button>
+        </section>
+        <section data-todo-sync-step="2" hidden>
+          <p id="todo-sync-suggest-notes" hidden></p>
+          <p id="todo-sync-suggest-hint" hidden></p>
+          <button type="button" id="todo-sync-tools" class="secondary">讀取工具清單</button>
+          <div id="todo-sync-tool-list"></div>
+          <pre id="todo-sync-schema" class="todo-sync-schema" hidden></pre>
+          <div class="row">
+            <label for="todo-sync-create-tool">新增工具</label>
+            <input id="todo-sync-create-tool" type="text" autocomplete="off">
+          </div>
+          <div class="row">
+            <label for="todo-sync-create-args">新增參數範本</label>
+            <textarea id="todo-sync-create-args" rows="6"></textarea>
+          </div>
+          <p id="todo-sync-create-error" class="field-error" role="alert" hidden></p>
+          <p id="todo-sync-create-needs" hidden></p>
+          <div class="row">
+            <label for="todo-sync-id-path">外部編號路徑</label>
+            <input id="todo-sync-id-path" type="text" autocomplete="off">
+          </div>
+          <h3 class="todo-sync-step-heading">更新待辦時（選填）</h3>
+          <div class="row">
+            <label for="todo-sync-update-tool">更新工具</label>
+            <input id="todo-sync-update-tool" type="text" autocomplete="off">
+          </div>
+          <div class="row">
+            <label for="todo-sync-update-args">更新參數範本</label>
+            <textarea id="todo-sync-update-args" rows="6"></textarea>
+          </div>
+          <p id="todo-sync-update-error" class="field-error" role="alert" hidden></p>
+          <p id="todo-sync-update-needs" hidden></p>
+        </section>
+        <section data-todo-sync-step="3" hidden>
+          <div class="todo-sync-status-grid">
+            <div class="row">
+              <label for="todo-sync-status-open">未開始</label>
+              <input id="todo-sync-status-open" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="todo-sync-status-doing">進行中</label>
+              <input id="todo-sync-status-doing" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="todo-sync-status-done">已完成</label>
+              <input id="todo-sync-status-done" type="text" autocomplete="off">
+            </div>
+            <div class="row">
+              <label for="todo-sync-status-cancelled">已取消</label>
+              <input id="todo-sync-status-cancelled" type="text" autocomplete="off" placeholder="空白表示不同步">
+            </div>
+          </div>
+        </section>
+        <section data-todo-sync-step="4" hidden>
+          <p id="todo-sync-param-hint" hidden></p>
+          <section id="todo-sync-params">
+            <h3>額外參數</h3>
+            <div id="todo-sync-param-rows"></div>
+            <button type="button" id="todo-sync-param-add" class="secondary small">新增參數</button>
+          </section>
+        </section>
+        <section data-todo-sync-step="5" hidden>
+          <div id="todo-sync-summary"></div>
+          <div class="actions">
+            <button type="button" id="todo-sync-preview" class="secondary">預覽參數</button>
+            <button type="button" id="todo-sync-push" class="secondary">試推一筆</button>
+            <button type="button" id="todo-sync-save">儲存連接器</button>
+          </div>
+          <pre id="todo-sync-preview-out" class="todo-sync-schema" hidden></pre>
+          <p id="todo-sync-push-result" role="status" hidden></p>
+        </section>
+      </div>
+      <div class="todo-sync-drawer-footer">
+        <button type="button" id="todo-sync-back" class="secondary" hidden>上一步</button>
+        <button type="button" id="todo-sync-next">下一步</button>
+      </div>
+    </div>
+  </div>
   <div id="settings-apply-overlay" hidden>
     <div id="settings-apply-dialog" role="alertdialog" aria-modal="true" aria-labelledby="settings-apply-title" aria-describedby="settings-apply-description" tabindex="-1">
       <h2 id="settings-apply-title">套用並重啟 bot？</h2>

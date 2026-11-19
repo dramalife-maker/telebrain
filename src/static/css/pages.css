@@ -2366,6 +2366,32 @@
   @media (max-width: 480px) {
     #todo-editor-dialog .todo-editor-datetime-row { flex-direction: column; gap: 12px; }
   }
+  #todo-sync-drawer { position: fixed; inset: 0; z-index: 180; }
+  #todo-sync-drawer[hidden] { display: none; }
+  .todo-sync-drawer-backdrop { position: absolute; inset: 0; background: var(--dialog-backdrop); }
+  #todo-sync-editor {
+    position: absolute; top: 0; right: 0; bottom: 0; width: min(640px, 100vw); box-sizing: border-box;
+    display: flex; flex-direction: column; background: var(--surface); color: var(--text);
+    border-left: 1px solid var(--border);
+  }
+  .todo-sync-drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 16px 20px; border-bottom: 1px solid var(--border); }
+  .todo-sync-drawer-head h2 { margin: 0; font-size: 17px; }
+  .todo-sync-drawer-body { flex: 1; overflow: auto; padding: 16px 20px 24px; }
+  #todo-sync-steps { display: flex; gap: 4px; padding: 8px 12px; border-bottom: 1px solid var(--border); }
+  #todo-sync-steps button { flex: 1 1 0; min-width: 0; }
+  #todo-sync-steps button[aria-current="step"] { font-weight: 700; }
+  .todo-sync-step-dot { width: 8px; height: 8px; margin-left: 4px; border-radius: 50%; background: var(--danger); display: inline-block; vertical-align: middle; }
+  .todo-sync-step-dot[hidden] { display: none; }
+  .todo-sync-drawer-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--border); }
+  .todo-sync-status-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+  .todo-sync-step-heading { margin: 16px 0 8px; font-size: var(--font-secondary); }
+  .todo-sync-summary-row { display: grid; grid-template-columns: 7em 1fr auto; gap: 8px; align-items: center; margin: 6px 0; }
+  #todo-sync-editor .field-error { margin: 0 0 8px; }
+  @media (max-width: 719px) { #todo-sync-editor { width: 100vw; border-left: 0; } }
+  @media (prefers-reduced-motion: no-preference) {
+    #todo-sync-editor { animation: todo-sync-drawer-in 180ms ease-out; }
+  }
+  @keyframes todo-sync-drawer-in { from { transform: translateX(100%); } to { transform: none; } }
   .todo-sync-schema { margin: 8px 0 0; white-space: pre-wrap; font-size: var(--font-small); }
   .todo-sync-connector, .todo-sync-tool { display: flex; gap: 8px; align-items: center; }
   .todo-sync-connector { flex-wrap: wrap; }

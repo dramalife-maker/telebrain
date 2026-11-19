@@ -50,7 +50,7 @@ src/static/
     │   ├── inbox.js    # 收件匣規則、白名單獨立分組（私訊／群組分頁與最近對話挑選）、個人帳號先讀後改列與 user-client 登入表單
     │   ├── form.js     # 表單資料收集（collect）、填入（fillForm）、欄位驗證錯誤處理（showFieldErrors）
     │   ├── todo-types.js # 待辦類型分組：清單、新增、改名、上下移、刪除確認，立即呼叫 /api/todo-types
-    │   ├── todo-sync.js  # 外部同步分組：間隔、預設連接器、類型對應、連接器編輯、工具清單、預覽與試推
+    │   ├── todo-sync.js  # 外部同步分組：間隔、預設連接器、類型對應、連接器清單，以及右側抽屜裡的五步連接器編輯器
     │   ├── setup.js    # 首次設定兩步驟：token 格式檢查、對話偵測（POST /settings/api/setup/detect）與選取、手動填寫、儲存並啟動與完成畫面（refreshSetupSteps, enterSetupMode, showSetupDone）
     │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、共用確認框（openConfirmDialog）
     │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、套用重啟（runSettingsAction）

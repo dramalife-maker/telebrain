@@ -8,6 +8,11 @@ let todoSyncPollTimer = null;
 let todoSyncEditingId = null;
 let todoSyncReplaceToken = false;
 let todoSyncTools = [];
+let todoSyncDrawerTrigger = null;
+let todoSyncStep = 1;
+let todoSyncVisited = new Set([1]);
+let todoSyncJumpAny = false;
+let todoSyncDirty = false;
 
 function todoSyncSummary() {
   const count = todoSyncConnectors.length;
@@ -200,9 +205,12 @@ function setTodoSyncError(id, message) {
 }
 
 function openTodoSyncEditor(connector) {
-  const editor = el('todo-sync-editor');
-  if (!editor) return;
-  editor.hidden = false;
+  const drawer = el('todo-sync-drawer');
+  if (!drawer) return;
+  todoSyncDrawerTrigger = document.activeElement;
+  drawer.hidden = false;
+  const title = el('todo-sync-drawer-title');
+  if (title) title.textContent = connector ? '編輯連接器：' + connector.name : '新增連接器';
   todoSyncEditingId = connector ? connector.id : null;
   todoSyncReplaceToken = !connector;
   el('todo-sync-name').value = connector ? connector.name : '';
@@ -240,7 +248,154 @@ function openTodoSyncEditor(connector) {
   el('todo-sync-preview-out').hidden = true;
   el('todo-sync-push-result').hidden = true;
   el('todo-sync-tool-list').replaceChildren();
+  setTodoSyncError('todo-sync-name-error', '');
+  setTodoSyncError('todo-sync-url-error', '');
+  todoSyncJumpAny = !!connector;
+  todoSyncVisited = connector ? new Set([1, 2, 3, 4, 5]) : new Set([1]);
+  showTodoSyncStep(1, false);
+  todoSyncDirty = false;
   el('todo-sync-name').focus();
+}
+
+function closeTodoSyncDrawer() {
+  const drawer = el('todo-sync-drawer');
+  if (drawer) drawer.hidden = true;
+  const trigger = todoSyncDrawerTrigger;
+  todoSyncDrawerTrigger = null;
+  if (trigger && trigger.isConnected) trigger.focus();
+}
+
+function requestCloseTodoSyncDrawer() {
+  const drawer = el('todo-sync-drawer');
+  if (!drawer || drawer.hidden) return;
+  if (!todoSyncDirty || typeof openConfirmDialog !== 'function') {
+    closeTodoSyncDrawer();
+    return;
+  }
+  openConfirmDialog({
+    title: '放棄未儲存的變更？',
+    body: '放棄未儲存的變更？',
+    confirmLabel: '放棄',
+    cancelLabel: '取消',
+    onConfirm: () => {
+      todoSyncDirty = false;
+      closeTodoSyncDrawer();
+    },
+  });
+}
+
+function todoSyncStepForSaveError(message) {
+  if (/佔位符|範本/.test(message)) return 2;
+  if (/參數/.test(message)) return 4;
+  if (/名稱|網址/.test(message)) return 1;
+  return 5;
+}
+
+function todoSyncFocusable() {
+  const root = el('todo-sync-editor');
+  if (!root) return [];
+  return [...root.querySelectorAll('a[href], button, input, select, textarea')].filter(node => {
+    if (node.disabled || node.hidden) return false;
+    if (node.closest('[hidden]')) return false;
+    return node.getClientRects().length > 0;
+  });
+}
+
+function onTodoSyncDrawerKeydown(event) {
+  const drawer = el('todo-sync-drawer');
+  if (!drawer || drawer.hidden) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    requestCloseTodoSyncDrawer();
+    return;
+  }
+  if (event.key !== 'Tab') return;
+  const items = todoSyncFocusable();
+  if (!items.length) return;
+  const first = items[0];
+  const last = items[items.length - 1];
+  if (event.shiftKey && document.activeElement === first) {
+    event.preventDefault();
+    last.focus();
+  } else if (!event.shiftKey && document.activeElement === last) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function showTodoSyncStep(step, markVisited) {
+  todoSyncStep = step;
+  if (markVisited) todoSyncVisited.add(step);
+  document.querySelectorAll('[data-todo-sync-step]').forEach(node => {
+    node.hidden = Number(node.dataset.todoSyncStep) !== step;
+  });
+  document.querySelectorAll('#todo-sync-steps button').forEach(button => {
+    const number = Number(button.dataset.step);
+    if (number === step) button.setAttribute('aria-current', 'step');
+    else button.removeAttribute('aria-current');
+    button.disabled = !todoSyncJumpAny && !todoSyncVisited.has(number);
+  });
+  const back = el('todo-sync-back');
+  const next = el('todo-sync-next');
+  if (back) back.hidden = step === 1;
+  if (next) next.hidden = step === 5;
+  if (step === 5) renderTodoSyncSummary();
+}
+
+function todoSyncGoNext() {
+  if (todoSyncStep === 1) {
+    const name = el('todo-sync-name').value.trim();
+    const url = el('todo-sync-url').value.trim();
+    setTodoSyncError('todo-sync-name-error', name ? '' : '必填');
+    setTodoSyncError('todo-sync-url-error', url ? '' : '必填');
+    if (!name || !url) return;
+  }
+  showTodoSyncStep(Math.min(5, todoSyncStep + 1), true);
+}
+
+function todoSyncGoBack() {
+  showTodoSyncStep(Math.max(1, todoSyncStep - 1), false);
+}
+
+function todoSyncGoTo(step) {
+  if (!todoSyncJumpAny && !todoSyncVisited.has(step)) return;
+  showTodoSyncStep(step, false);
+}
+
+function renderTodoSyncSummary() {
+  const root = el('todo-sync-summary');
+  if (!root) return;
+  const params = readTodoSyncParams();
+  const required = params.filter(param => param.required).length;
+  const statusText = id => el(id).value.trim() || '不同步';
+  const rows = [
+    ['名稱', el('todo-sync-name').value.trim() + ' · ' + (el('todo-sync-enabled').checked ? '啟用' : '停用'), 1],
+    ['MCP 網址', el('todo-sync-url').value.trim(), 1],
+    ['新增工具', el('todo-sync-create-tool').value.trim() || '未填', 2],
+    ['更新工具', el('todo-sync-update-tool').value.trim() || '不更新', 2],
+    ['外部編號路徑', el('todo-sync-id-path').value.trim() || '未填', 2],
+    ['未開始', statusText('todo-sync-status-open'), 3],
+    ['進行中', statusText('todo-sync-status-doing'), 3],
+    ['已完成', statusText('todo-sync-status-done'), 3],
+    ['已取消', statusText('todo-sync-status-cancelled'), 3],
+    ['參數', params.length + ' 個，必填 ' + required + ' 個', 4],
+  ];
+  root.replaceChildren();
+  for (const [label, value, step] of rows) {
+    const row = document.createElement('div');
+    row.className = 'todo-sync-summary-row';
+    const term = document.createElement('span');
+    term.textContent = label;
+    const detail = document.createElement('span');
+    detail.textContent = value;
+    const edit = document.createElement('button');
+    edit.type = 'button';
+    edit.className = 'secondary small';
+    edit.textContent = '修改';
+    edit.addEventListener('click', () => todoSyncGoTo(step));
+    row.append(term, detail, edit);
+    root.appendChild(row);
+  }
 }
 
 function parseTodoSyncJson(id, errorId) {
@@ -264,13 +419,19 @@ async function saveTodoSyncEditor() {
   setTodoSyncError('todo-sync-update-error', '');
   setTodoSyncError('todo-sync-editor-error', '');
   const createArgs = parseTodoSyncJson('todo-sync-create-args', 'todo-sync-create-error');
-  if (!createArgs.ok) return;
+  if (!createArgs.ok) {
+    showTodoSyncStep(2, true);
+    return;
+  }
   const updateText = el('todo-sync-update-args').value.trim();
   const updateTool = el('todo-sync-update-tool').value.trim();
   let updateArgs = null;
   if (updateText) {
     const parsed = parseTodoSyncJson('todo-sync-update-args', 'todo-sync-update-error');
-    if (!parsed.ok) return;
+    if (!parsed.ok) {
+      showTodoSyncStep(2, true);
+      return;
+    }
     updateArgs = parsed.value;
   }
   const payload = {
@@ -301,14 +462,25 @@ async function saveTodoSyncEditor() {
     const message = body.error || '無法儲存連接器';
     const named = /佔位符\s+(\S+)/.exec(message);
     const token = named ? named[1] : '';
-    if (token && el('todo-sync-create-args').value.includes(token)) setTodoSyncError('todo-sync-create-error', message);
-    else if (token && el('todo-sync-update-args').value.includes(token)) setTodoSyncError('todo-sync-update-error', message);
-    else setTodoSyncError('todo-sync-editor-error', message);
+    let step = 5;
+    if (token && el('todo-sync-create-args').value.includes(token)) {
+      setTodoSyncError('todo-sync-create-error', message);
+      step = 2;
+    } else if (token && el('todo-sync-update-args').value.includes(token)) {
+      setTodoSyncError('todo-sync-update-error', message);
+      step = 2;
+    } else {
+      setTodoSyncError('todo-sync-editor-error', message);
+      step = todoSyncStepForSaveError(message);
+    }
+    showTodoSyncStep(step, true);
     return;
   }
   if (creating) todoSyncEditingId = body.id;
   todoSyncReplaceToken = false;
+  todoSyncDirty = false;
   await refreshTodoSync();
+  closeTodoSyncDrawer();
 }
 
 function todoSyncSuggestFilled() {
@@ -380,6 +552,8 @@ function applyTodoSyncSuggestion(body) {
   const hint = el('todo-sync-suggest-hint');
   hint.textContent = '儲存前請先用「試推一筆」確認外部編號路徑';
   hint.hidden = false;
+  todoSyncDirty = true;
+  showTodoSyncStep(2, true);
 }
 
 async function suggestTodoSync() {
@@ -531,7 +705,7 @@ function confirmDeleteConnector(connector) {
 
 async function deleteTodoSyncConnector(id) {
   await todoSyncRead('/api/todo-connectors/' + id, { method: 'DELETE' });
-  if (todoSyncEditingId === id) el('todo-sync-editor').hidden = true;
+  if (todoSyncEditingId === id) closeTodoSyncDrawer();
   await refreshTodoSync();
 }
 
@@ -542,6 +716,22 @@ if (el('todo-sync-interval')) {
   });
 }
 if (el('todo-sync-add')) el('todo-sync-add').addEventListener('click', () => openTodoSyncEditor(null));
+if (el('todo-sync-close')) el('todo-sync-close').addEventListener('click', requestCloseTodoSyncDrawer);
+if (el('todo-sync-next')) el('todo-sync-next').addEventListener('click', todoSyncGoNext);
+if (el('todo-sync-back')) el('todo-sync-back').addEventListener('click', todoSyncGoBack);
+if (el('todo-sync-steps')) el('todo-sync-steps').addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button || button.disabled) return;
+  const step = Number(button.dataset.step);
+  if (step) todoSyncGoTo(step);
+});
+if (el('todo-sync-backdrop')) el('todo-sync-backdrop').addEventListener('click', requestCloseTodoSyncDrawer);
+if (el('todo-sync-editor') && !el('todo-sync-editor').dataset.dirtyBound) {
+  el('todo-sync-editor').dataset.dirtyBound = '1';
+  el('todo-sync-editor').addEventListener('input', () => { todoSyncDirty = true; });
+  el('todo-sync-editor').addEventListener('change', () => { todoSyncDirty = true; });
+}
+if (el('todo-sync-editor')) el('todo-sync-editor').addEventListener('keydown', onTodoSyncDrawerKeydown);
 if (el('todo-sync-run')) el('todo-sync-run').addEventListener('click', () => { runTodoSyncNow(); });
 if (el('todo-sync-tools')) el('todo-sync-tools').addEventListener('click', () => { loadTodoSyncTools(); });
 if (el('todo-sync-suggest')) el('todo-sync-suggest').addEventListener('click', () => { suggestTodoSync(); });
@@ -609,6 +799,8 @@ function readTodoSyncParams() {
 
 function setTodoSyncParamHint(missing) {
   const hint = el('todo-sync-param-hint');
+  const dot = el('todo-sync-step-param-dot');
+  if (dot) dot.hidden = !missing;
   if (!hint) return;
   if (!missing) {
     hint.hidden = true;

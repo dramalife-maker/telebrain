@@ -152,7 +152,11 @@ async function renderScheduleDetail(id, options = {}) {
   await loadDetailAuxData();
   if (container.dataset.request !== requestId) return;
 
-  container.innerHTML = '<p class="schedule-loading-msg">載入詳情中…</p>';
+  // 重新載入目前顯示中的同一筆排程時保留既有內容，直到新資料到達
+  const sameSchedule = currentDetailSchedule && String(currentDetailSchedule.id) === String(id);
+  if (!sameSchedule) {
+    container.innerHTML = '<p class="schedule-loading-msg">載入詳情中…</p>';
+  }
   let res;
   try {
     res = await fetch('/api/schedules/' + encodeURIComponent(id));
