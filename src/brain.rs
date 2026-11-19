@@ -2292,6 +2292,7 @@ pub(crate) fn default_brain_briefing_template() -> &'static str {
         "待辦跟排程則直接用對應的 MCP 工具完成。\n",
         "待辦用 mytodo_add：標題寫在 title，細節寫在 content；在聊天中新增時帶上前綴的 chat_id 與 thread。要改內容或期限用 mytodo_update。\n",
         "新增有類型的待辦前先呼叫 mytodo_type_list，依該類型的說明詢問使用者或自行填 params；必填參數沒有預設且推不出來時要先問使用者。\n",
+        "待辦工具回傳卡片時，務必原樣放進 send_message 的 text，省略結尾的【回覆指示】行，最多在卡片後補一句話，不可改寫卡片內容。\n",
         "長期偏好、約束、口頭約定用 memory_add／memory_list／memory_update／memory_remove；\n",
         "那是可審查的長期記憶，不是關閉前摘要，也不要拿來記錄每一則聊天。\n",
         "\n",
@@ -2656,6 +2657,19 @@ mod tests {
         let text = default_brain_briefing_template();
         assert!(text.contains("mytodo_type_list"), "{text}");
         assert!(text.contains("必填"), "{text}");
+    }
+
+    #[test]
+    fn briefing_指示待辦卡片原樣轉貼且最多補一句話() {
+        let text = default_brain_briefing_template();
+        assert!(
+            text.contains("原樣") && text.contains("【回覆指示】") && text.contains("卡片"),
+            "預設 briefing 應含待辦卡片原樣轉貼與省略【回覆指示】指示：{text}"
+        );
+        assert!(
+            text.contains("最多") && text.contains("一句話"),
+            "預設 briefing 應含最多補一句話指示：{text}"
+        );
     }
 
     #[test]

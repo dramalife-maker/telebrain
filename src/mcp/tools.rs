@@ -547,6 +547,51 @@ fn todo_write_message(err: TodoWriteError) -> String {
     }
 }
 
+fn escape_rich_markdown(s: &str) -> String {
+    let mut out = String::with_capacity(s.len() + 8);
+    for c in s.chars() {
+        if matches!(
+            c,
+            '\\' | '*' | '_' | '~' | '`' | '|' | '[' | ']' | '(' | ')' | '<' | '>' | '#'
+        ) {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy)]
+enum TodoCardAction {
+    Add,
+    Update,
+    Start,
+    Complete,
+    Cancel,
+}
+
+impl TodoCardAction {
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Add => "✅",
+            Self::Update => "✏️",
+            Self::Start => "▶️",
+            Self::Complete => "✔️",
+            Self::Cancel => "✖️",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::Add => "新增",
+            Self::Update => "更新",
+            Self::Start => "開始",
+            Self::Complete => "完成",
+            Self::Cancel => "取消",
+        }
+    }
+}
+
 #[tool_router]
 impl Tools {
     #[allow(clippy::too_many_arguments)]
@@ -803,7 +848,10 @@ impl Tools {
                 {
                     return todo_write_message(err);
                 }
-                format!("已新增待辦 #{id}")
+                match self.store.get_todo(id).await {
+                    Ok(Some(row)) => self.todo_confirmation_card(TodoCardAction::Add, &row).await,
+                    _ => format!("已新增待辦 #{id}"),
+                }
             }
             Err(err) => todo_write_message(err),
         }
@@ -883,7 +931,13 @@ impl Tools {
                 {
                     return todo_write_message(err);
                 }
-                format!("待辦 #{} 已更新。", req.todo_id)
+                match self.store.get_todo(req.todo_id).await {
+                    Ok(Some(row)) => {
+                        self.todo_confirmation_card(TodoCardAction::Update, &row)
+                            .await
+                    }
+                    _ => format!("待辦 #{} 已更新。", req.todo_id),
+                }
             }
             Err(TodoWriteError::NotFound) => format!("錯誤：找不到待辦 #{}。", req.todo_id),
             Err(err) => todo_write_message(err),
@@ -892,17 +946,20 @@ impl Tools {
 
     #[tool(description = "把待辦標記成進行中。")]
     async fn mytodo_start(&self, Parameters(req): Parameters<MytodoIdRequest>) -> String {
-        self.set_todo(req.todo_id, "doing", "開始").await
+        self.set_todo(req.todo_id, "doing", TodoCardAction::Start)
+            .await
     }
 
     #[tool(description = "把待辦標記成完成。")]
     async fn mytodo_complete(&self, Parameters(req): Parameters<MytodoIdRequest>) -> String {
-        self.set_todo(req.todo_id, "done", "完成").await
+        self.set_todo(req.todo_id, "done", TodoCardAction::Complete)
+            .await
     }
 
     #[tool(description = "取消待辦（不做了，跟完成不一樣）。")]
     async fn mytodo_cancel(&self, Parameters(req): Parameters<MytodoIdRequest>) -> String {
-        self.set_todo(req.todo_id, "cancelled", "取消").await
+        self.set_todo(req.todo_id, "cancelled", TodoCardAction::Cancel)
+            .await
     }
 
     #[tool(
@@ -1974,13 +2031,135 @@ impl Tools {
         Ok(found.is_some())
     }
 
-    async fn set_todo(&self, todo_id: i64, status: &str, label: &str) -> String {
+    async fn resolve_todo_connector(
+        &self,
+        type_id: Option<i64>,
+    ) -> Option<crate::db::todo_sync::ConnectorRecord> {
+        let connectors = self.store.list_connectors().await.ok()?;
+        let settings = self.store.sync_settings().await.ok()?;
+        let connector_id = match type_id {
+            Some(tid) => {
+                let types = self.store.list_todo_types().await.ok()?;
+                types
+                    .into_iter()
+                    .find(|t| t.id == tid)
+                    .and_then(|t| t.connector_id)
+            }
+            None => settings.default_connector_id,
+        }?;
+        connectors.into_iter().find(|c| c.id == connector_id)
+    }
+
+    async fn todo_confirmation_card(
+        &self,
+        action: TodoCardAction,
+        row: &crate::db::userdata::TodoRow,
+    ) -> String {
+        let mut lines = Vec::new();
+
+        lines.push(format!(
+            "{} 已{}待辦 #{}",
+            action.icon(),
+            action.label(),
+            row.id
+        ));
+        lines.push(escape_rich_markdown(row.display_title()));
+
+        let status_label = match row.status.as_str() {
+            "open" => "未開始",
+            "doing" => "進行中",
+            "done" => "已完成",
+            "cancelled" => "已取消",
+            other => other,
+        };
+        let mut segments = vec![format!("狀態：{status_label}")];
+        if let Some(name) = row
+            .type_name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            segments.push(format!("類型：{name}"));
+        }
+        if let Some(start) = row
+            .start_at
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            segments.push(format!("開始：{start}"));
+        }
+        if let Some(due) = row
+            .due_at
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            segments.push(format!("期限：{due}"));
+        }
+        lines.push(segments.join("｜"));
+
+        if let Some(connector) = self.resolve_todo_connector(row.type_id).await {
+            let stored_params: std::collections::HashMap<String, String> = row
+                .params
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<serde_json::Value>(raw).ok())
+                .and_then(|v| v.as_object().cloned())
+                .map(|map| {
+                    map.into_iter()
+                        .filter_map(|(k, v)| v.as_str().map(|s| (k, s.to_string())))
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let mut param_pairs = Vec::new();
+            let mut missing_labels = Vec::new();
+
+            for param in &connector.params {
+                if let Some(val) = stored_params
+                    .get(&param.name)
+                    .map(String::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    param_pairs.push(format!("{} {}", param.label, escape_rich_markdown(val)));
+                }
+                if param.required {
+                    let resolved = crate::todo_sync::resolve_param_value(
+                        stored_params.get(&param.name).map(String::as_str),
+                        param.default.as_deref(),
+                    );
+                    if resolved.is_empty() {
+                        missing_labels.push(param.label.as_str());
+                    }
+                }
+            }
+
+            if !param_pairs.is_empty() {
+                lines.push(format!("參數：{}", param_pairs.join("、")));
+            }
+            if !missing_labels.is_empty() {
+                lines.push(format!(
+                    "⚠️ 缺少參數：{}（補上後才會同步）",
+                    missing_labels.join("、")
+                ));
+            }
+        }
+
+        lines.push("【回覆指示】把上方卡片原樣傳給使用者，最多在卡片後補一句話。".to_string());
+        lines.join("\n")
+    }
+
+    async fn set_todo(&self, todo_id: i64, status: &str, action: TodoCardAction) -> String {
         let clock = TodoClock {
             timezone: self.timezone.clone(),
             now: chrono::Utc::now(),
         };
         match self.store.set_todo_status(todo_id, status, &clock).await {
-            Ok(true) => format!("待辦 #{todo_id} 已{label}。"),
+            Ok(true) => match self.store.get_todo(todo_id).await {
+                Ok(Some(row)) => self.todo_confirmation_card(action, &row).await,
+                _ => format!("待辦 #{todo_id} 已{}。", action.label()),
+            },
             Ok(false) => match self.store.todo_exists(todo_id).await {
                 Ok(true) => format!("待辦 #{todo_id} 本來就是這個狀態，沒有改動。"),
                 _ => format!("錯誤：找不到待辦 #{todo_id}。"),
@@ -4209,5 +4388,219 @@ mod tests {
             .inbox_advice_adopt_draft(Parameters(InboxAdviceAdoptDraftRequest { advice_id: id }))
             .await;
         assert!(r.starts_with("錯誤"), "{r}");
+    }
+
+    #[tokio::test]
+    async fn todo_card_五個工具成功時回傳卡片且第一行正確() {
+        let t = tools().await;
+        const RELAY: &str = "【回覆指示】把上方卡片原樣傳給使用者，最多在卡片後補一句話。";
+
+        // 1. mytodo_add
+        let added = t.mytodo_add(Parameters(add_req("買菜"))).await;
+        assert!(
+            added.starts_with("✅ 已新增待辦 #1\n買菜\n狀態：未開始"),
+            "actual:\n{added}"
+        );
+        assert!(added.ends_with(RELAY), "actual:\n{added}");
+
+        // 2. mytodo_update
+        let updated = t
+            .mytodo_update(Parameters(MytodoUpdateRequest {
+                todo_id: 1,
+                title: Some("買好菜".into()),
+                content: None,
+                r#type: None,
+                start_at: None,
+                due_at: None,
+                params: None,
+            }))
+            .await;
+        assert!(
+            updated.starts_with("✏️ 已更新待辦 #1\n買好菜\n狀態：未開始"),
+            "actual:\n{updated}"
+        );
+        assert!(updated.ends_with(RELAY), "actual:\n{updated}");
+
+        // 3. mytodo_start
+        let started = t
+            .mytodo_start(Parameters(MytodoIdRequest { todo_id: 1 }))
+            .await;
+        assert!(
+            started.starts_with("▶️ 已開始待辦 #1\n買好菜\n狀態：進行中"),
+            "actual:\n{started}"
+        );
+        assert!(started.ends_with(RELAY), "actual:\n{started}");
+
+        // 4. mytodo_complete
+        let completed = t
+            .mytodo_complete(Parameters(MytodoIdRequest { todo_id: 1 }))
+            .await;
+        assert!(
+            completed.starts_with("✔️ 已完成待辦 #1\n買好菜\n狀態：已完成"),
+            "actual:\n{completed}"
+        );
+        assert!(completed.ends_with(RELAY), "actual:\n{completed}");
+
+        // 5. mytodo_cancel
+        t.mytodo_update(Parameters(MytodoUpdateRequest {
+            todo_id: 1,
+            title: Some("取消這項".into()),
+            content: None,
+            r#type: None,
+            start_at: None,
+            due_at: None,
+            params: None,
+        }))
+        .await;
+        let cancelled = t
+            .mytodo_cancel(Parameters(MytodoIdRequest { todo_id: 1 }))
+            .await;
+        assert!(
+            cancelled.starts_with("✖️ 已取消待辦 #1\n取消這項\n狀態：已取消"),
+            "actual:\n{cancelled}"
+        );
+        assert!(cancelled.ends_with(RELAY), "actual:\n{cancelled}");
+    }
+
+    #[tokio::test]
+    async fn todo_card_空欄位省略() {
+        let t = tools().await;
+        let card = t.mytodo_add(Parameters(add_req("純待辦"))).await;
+        let lines: Vec<&str> = card.lines().collect();
+        assert_eq!(
+            lines,
+            vec![
+                "✅ 已新增待辦 #1",
+                "純待辦",
+                "狀態：未開始",
+                "【回覆指示】把上方卡片原樣傳給使用者，最多在卡片後補一句話。",
+            ],
+            "空欄位應全部省略，只留狀態：\n{card}"
+        );
+    }
+
+    #[tokio::test]
+    async fn todo_card_參數行與缺少參數行() {
+        let t = tools().await;
+        let connector = t
+            .store
+            .insert_connector(&crate::db::todo_sync::ConnectorWrite {
+                name: "TestConn".into(),
+                enabled: true,
+                url: "http://localhost:9999".into(),
+                token: "token".into(),
+                create_tool: "create_task".into(),
+                create_args: serde_json::json!({}),
+                id_path: "id".into(),
+                update_tool: None,
+                update_args: None,
+                status_map: crate::todo_sync::StatusMap {
+                    open: None,
+                    doing: None,
+                    done: None,
+                    cancelled: None,
+                },
+                params: vec![
+                    crate::db::todo_sync::ConnectorParam {
+                        name: "assignee".into(),
+                        label: "指派人".into(),
+                        description: "".into(),
+                        required: true,
+                        default: None,
+                    },
+                    crate::db::todo_sync::ConnectorParam {
+                        name: "priority".into(),
+                        label: "優先級".into(),
+                        description: "".into(),
+                        required: false,
+                        default: None,
+                    },
+                    crate::db::todo_sync::ConnectorParam {
+                        name: "project".into(),
+                        label: "專案".into(),
+                        description: "".into(),
+                        required: true,
+                        default: Some("預設專案".into()),
+                    },
+                ],
+            })
+            .await
+            .unwrap();
+        let type_id = t.store.add_todo_type("工作").await.unwrap();
+        t.store
+            .update_todo_type(type_id, None, None, Some(Some(connector)))
+            .await
+            .unwrap();
+
+        // 案例 A：缺必填參數（assignee 缺值、project 有預設不缺值）且無填參數
+        let mut req_a = add_req("報價單");
+        req_a.r#type = Some("工作".into());
+        let card_a = t.mytodo_add(Parameters(req_a)).await;
+        assert!(
+            card_a.contains("⚠️ 缺少參數：指派人（補上後才會同步）"),
+            "缺必填參數時應警告：\n{card_a}"
+        );
+        assert!(
+            !card_a.lines().any(|l| l.starts_with("參數：")),
+            "未填參數時不應有參數行：\n{card_a}"
+        );
+
+        // 案例 B：補上必填參數與選填參數
+        let card_b = t
+            .mytodo_update(Parameters(MytodoUpdateRequest {
+                todo_id: 1,
+                title: None,
+                content: None,
+                r#type: None,
+                start_at: None,
+                due_at: None,
+                params: Some(std::collections::HashMap::from([
+                    ("assignee".into(), "小明".into()),
+                    ("priority".into(), "高".into()),
+                ])),
+            }))
+            .await;
+        assert!(
+            card_b.contains("參數：指派人 小明、優先級 高"),
+            "有填參數時應顯示參數行：\n{card_b}"
+        );
+        assert!(
+            !card_b.contains("⚠️ 缺少參數"),
+            "必填參數補齊後不應有缺少警告：\n{card_b}"
+        );
+    }
+
+    #[tokio::test]
+    async fn todo_card_標題含_markdown_符號照字面顯示() {
+        let t = tools().await;
+        let card = t.mytodo_add(Parameters(add_req("*急* 報價_v2"))).await;
+        assert!(card.starts_with("✅ 已新增待辦 #1"), "{card}");
+        let lines: Vec<&str> = card.lines().collect();
+        assert_eq!(lines[1], r"\*急\* 報價\_v2");
+        let content = crate::chat::rich_message::resolve_rich_message_content(&card)
+            .expect("resolve_rich_message_content 應成功");
+        match content {
+            crate::chat::rich_message::RichMessageContent::Markdown(text) => {
+                assert!(
+                    text.contains(r"\*急\* 報價\_v2"),
+                    "markdown 應含跳脫後的標題：{text}"
+                );
+                use pulldown_cmark::{Event, Parser, Tag};
+                let has_emphasis = Parser::new(&text)
+                    .any(|ev| matches!(ev, Event::Start(Tag::Emphasis | Tag::Strong)));
+                assert!(!has_emphasis, "跳脫後不應解析出 Emphasis / Strong 格式");
+                let mut rendered = String::new();
+                for ev in Parser::new(&text) {
+                    if let Event::Text(chunk) = ev {
+                        rendered.push_str(&chunk);
+                    }
+                }
+                assert!(
+                    rendered.contains("*急* 報價_v2"),
+                    "markdown 解析後應還原出原始字面標題：{rendered}"
+                );
+            }
+            _ => panic!("預期解析為 Markdown"),
+        }
     }
 }
