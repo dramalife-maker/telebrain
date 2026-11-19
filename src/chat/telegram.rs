@@ -27,8 +27,8 @@ use teloxide::types::{
 use teloxide::{ApiError, RequestError};
 
 use super::{
-    AttachmentDownloader, ChatAdapter, ChatError, Choice, IncomingMessage, MessageFormat,
-    PendingAttachment,
+    AttachmentDownloader, ChatAdapter, ChatButton, ChatError, Choice, IncomingMessage,
+    MessageFormat, PendingAttachment,
 };
 
 pub const TELEGRAM_MESSAGE_LIMIT: usize = 4096;
@@ -317,11 +317,131 @@ pub enum InboxActionResult {
     },
 }
 
+/// 建議「加入待辦」的結局。HTTP 與 Telegram 按鈕共用。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdviceAcceptOutcome {
+    Added {
+        r#ref: String,
+    },
+    AlreadyAdded {
+        r#ref: String,
+    },
+    Processing,
+    InvalidState,
+    NoSource,
+    NotFound,
+    /// 來源列在，但 inbox 紀錄不在。
+    SourceMissing,
+    Failed {
+        reason: String,
+    },
+}
+
 /// `set_inbox_handler` 閉包回傳、由 `handle_callback` await 的 boxed future。
 pub type InboxActionFuture =
     std::pin::Pin<Box<dyn std::future::Future<Output = InboxActionResult> + Send>>;
 
+/// `set_advice_handler` 閉包回傳、由 `handle_callback` await 的 boxed future。
+pub type AdviceActionFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = AdviceCallbackReply> + Send>>;
+
 const CALLBACK_ANSWER_CHAR_LIMIT: usize = 200;
+
+/// 建議通知的 inline 鍵盤。`clear` 為真時回空列表，edit 用來移除按鈕。
+pub fn advice_keyboard(
+    advice_id: i64,
+    todo_ref: Option<&str>,
+    clear: bool,
+) -> Vec<Vec<ChatButton>> {
+    if clear {
+        return Vec::new();
+    }
+    let (text, callback_data) = match todo_ref {
+        Some(todo_ref) => (
+            format!("已加入待辦 {}", format_todo_ref(todo_ref)),
+            format!("advice:done:{advice_id}"),
+        ),
+        None => ("加入待辦".to_string(), format!("advice:add:{advice_id}")),
+    };
+    vec![vec![ChatButton {
+        text,
+        callback_data,
+    }]]
+}
+
+pub fn advice_callback_reply(advice_id: i64, outcome: &AdviceAcceptOutcome) -> AdviceCallbackReply {
+    match outcome {
+        AdviceAcceptOutcome::Added { r#ref } | AdviceAcceptOutcome::AlreadyAdded { r#ref } => {
+            AdviceCallbackReply {
+                text: truncate_callback_answer(&format!("已加入待辦 {}", format_todo_ref(r#ref))),
+                show_alert: false,
+                keyboard: Some(advice_keyboard(advice_id, Some(r#ref), false)),
+            }
+        }
+        AdviceAcceptOutcome::Processing => AdviceCallbackReply {
+            text: "正在加入，請稍候".into(),
+            show_alert: false,
+            keyboard: None,
+        },
+        AdviceAcceptOutcome::InvalidState => AdviceCallbackReply {
+            text: "狀態不符".into(),
+            show_alert: false,
+            keyboard: Some(Vec::new()),
+        },
+        AdviceAcceptOutcome::NoSource => AdviceCallbackReply {
+            text: "沒有可加入的來源訊息".into(),
+            show_alert: false,
+            keyboard: Some(Vec::new()),
+        },
+        AdviceAcceptOutcome::NotFound => AdviceCallbackReply {
+            text: "找不到建議".into(),
+            show_alert: false,
+            keyboard: Some(Vec::new()),
+        },
+        AdviceAcceptOutcome::SourceMissing => AdviceCallbackReply {
+            text: "找不到來源訊息".into(),
+            show_alert: false,
+            keyboard: Some(Vec::new()),
+        },
+        AdviceAcceptOutcome::Failed { reason } => AdviceCallbackReply {
+            text: truncate_callback_answer(&format!("加入失敗：{reason}")),
+            show_alert: true,
+            keyboard: None,
+        },
+    }
+}
+
+pub fn advice_done_reply(advice_id: i64, state: &AdvicePressState) -> AdviceCallbackReply {
+    match state {
+        AdvicePressState::Added { todo_ref } => advice_callback_reply(
+            advice_id,
+            &AdviceAcceptOutcome::AlreadyAdded {
+                r#ref: todo_ref.clone(),
+            },
+        ),
+        AdvicePressState::Open => AdviceCallbackReply {
+            text: "尚未加入待辦".into(),
+            show_alert: false,
+            keyboard: Some(advice_keyboard(advice_id, None, false)),
+        },
+        AdvicePressState::Inactive => {
+            advice_callback_reply(advice_id, &AdviceAcceptOutcome::InvalidState)
+        }
+        AdvicePressState::Missing => {
+            advice_callback_reply(advice_id, &AdviceAcceptOutcome::NotFound)
+        }
+    }
+}
+
+fn advice_buttons_markup(buttons: &[Vec<ChatButton>]) -> InlineKeyboardMarkup {
+    InlineKeyboardMarkup::new(buttons.iter().map(|row| {
+        row.iter()
+            .map(|button| {
+                InlineKeyboardButton::callback(button.text.clone(), button.callback_data.clone())
+            })
+            .collect::<Vec<_>>()
+    }))
+}
 
 /// 純數字 ref 顯示為 `#N`；其餘原樣（例如 URL）。
 fn format_todo_ref(todo_ref: &str) -> String {
@@ -463,16 +583,65 @@ pub fn parse_inbox_callback_data(data: &str) -> Option<InboxCallback> {
     })
 }
 
-/// 一則 callback 該走 inbox handler 還是 `ask` oneshot；純函式，不碰 `pending`／網路。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdviceCallbackAction {
+    Add,
+    Done,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdviceCallback {
+    pub advice_id: i64,
+    pub action: AdviceCallbackAction,
+}
+
+/// 按下「已加入待辦」時的建議狀態。不觸發加入。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdvicePressState {
+    Missing,
+    Inactive,
+    Open,
+    Added { todo_ref: String },
+}
+
+/// callback 回答，以及要不要改鍵盤。`keyboard == None` 表示維持原鍵盤。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdviceCallbackReply {
+    pub text: String,
+    pub show_alert: bool,
+    pub keyboard: Option<Vec<Vec<ChatButton>>>,
+}
+
+/// 一則 callback 該走 inbox、advice 還是 `ask` oneshot；純函式，不碰 `pending`／網路。
+#[derive(Debug)]
 enum CallbackRoute {
     Inbox(InboxCallback),
+    Advice(AdviceCallback),
     Ask { ask_id: String, choice_id: String },
     Unrecognized,
+}
+
+fn parse_advice_callback(data: &str) -> Option<AdviceCallback> {
+    let rest = data.strip_prefix("advice:")?;
+    let (action, id) = rest.split_once(':')?;
+    let advice_id = id.parse().ok()?;
+    let action = match action {
+        "add" => AdviceCallbackAction::Add,
+        "done" => AdviceCallbackAction::Done,
+        _ => return None,
+    };
+    Some(AdviceCallback { advice_id, action })
 }
 
 fn route_callback_data(data: &str) -> CallbackRoute {
     if let Some(cb) = parse_inbox_callback_data(data) {
         return CallbackRoute::Inbox(cb);
+    }
+    if data.starts_with("advice:") {
+        return match parse_advice_callback(data) {
+            Some(cb) => CallbackRoute::Advice(cb),
+            None => CallbackRoute::Unrecognized,
+        };
     }
     match data.split_once(':') {
         Some((a, b)) => CallbackRoute::Ask {
@@ -495,6 +664,8 @@ pub struct TelegramAdapter {
     pending: Mutex<HashMap<String, PendingAsk>>,
     /// 設定後接手 `inbox:` 前綴的 callback；未設定時該類 callback 直接丟棄（仍不動 `pending`）。
     inbox_handler: OnceLock<Arc<dyn Fn(InboxCallback) -> InboxActionFuture + Send + Sync>>,
+    /// 設定後接手 `advice:` 前綴的 callback；未設定時回答收件匣未在執行中。
+    advice_handler: OnceLock<Arc<dyn Fn(AdviceCallback) -> AdviceActionFuture + Send + Sync>>,
 }
 
 /// Bot API 請求總逾時；涵蓋大檔 `sendDocument` 上傳與 `download_file` 下載。
@@ -533,6 +704,7 @@ impl TelegramAdapter {
             inbox_rx: Mutex::new(Some(inbox_rx)),
             pending: Mutex::new(HashMap::new()),
             inbox_handler: OnceLock::new(),
+            advice_handler: OnceLock::new(),
         })
     }
 
@@ -552,6 +724,14 @@ impl TelegramAdapter {
         handler: Arc<dyn Fn(InboxCallback) -> InboxActionFuture + Send + Sync>,
     ) {
         let _ = self.inbox_handler.set(handler);
+    }
+
+    /// 只能設定一次（開機時）；重複呼叫忽略後來的。
+    pub fn set_advice_handler(
+        &self,
+        handler: Arc<dyn Fn(AdviceCallback) -> AdviceActionFuture + Send + Sync>,
+    ) {
+        let _ = self.advice_handler.set(handler);
     }
 
     async fn handle_message(self: &Arc<Self>, msg: Message) {
@@ -676,6 +856,43 @@ impl TelegramAdapter {
                     }
                     Err(err) => {
                         tracing::warn!(error = %err, "inbox 鍵盤編輯失敗");
+                    }
+                }
+            }
+            CallbackRoute::Advice(cb) => {
+                let Some(handler) = self.advice_handler.get() else {
+                    let _ = self
+                        .bot
+                        .answer_callback_query(query.id.clone())
+                        .text("收件匣未在執行中")
+                        .await;
+                    return;
+                };
+                let reply = handler(cb).await;
+                let mut answer = self
+                    .bot
+                    .answer_callback_query(query.id.clone())
+                    .text(reply.text);
+                if reply.show_alert {
+                    answer = answer.show_alert(true);
+                }
+                let _ = answer.await;
+                let Some(keyboard) = reply.keyboard else {
+                    return;
+                };
+                let Some(msg) = query.message.as_ref().and_then(|m| m.regular_message()) else {
+                    return;
+                };
+                match self
+                    .bot
+                    .edit_message_reply_markup(msg.chat.id, msg.id)
+                    .reply_markup(advice_buttons_markup(&keyboard))
+                    .await
+                {
+                    Ok(_) => {}
+                    Err(RequestError::Api(ApiError::MessageNotModified)) => {}
+                    Err(err) => {
+                        tracing::warn!(error = %err, "advice 鍵盤編輯失敗");
                     }
                 }
             }
@@ -879,6 +1096,70 @@ impl ChatAdapter for TelegramAdapter {
             .parse()
             .map_err(|e| ChatError::Other(anyhow::anyhow!("不合法的 message id: {e}")))?;
         let mut req = self.bot.edit_message_text(recipient, MessageId(mid), text);
+        if let Some(parse_mode) = parse_mode_of(format) {
+            req = req.parse_mode(parse_mode);
+        }
+        match req.await {
+            Ok(_) => Ok(()),
+            Err(RequestError::Api(ApiError::MessageNotModified)) => Ok(()),
+            Err(e) => Err(ChatError::Other(e.into())),
+        }
+    }
+
+    async fn send_with_buttons(
+        &self,
+        conversation_id: &str,
+        text: &str,
+        thread_id: Option<&str>,
+        reply_to_message_id: Option<&str>,
+        format: MessageFormat,
+        buttons: &[Vec<ChatButton>],
+    ) -> Result<String, ChatError> {
+        if format.uses_rich_message() {
+            return self
+                .send(
+                    conversation_id,
+                    text,
+                    thread_id,
+                    reply_to_message_id,
+                    format,
+                )
+                .await;
+        }
+        let recipient = recipient_of(conversation_id)?;
+        let mut req = self
+            .bot
+            .send_message(recipient, text)
+            .reply_markup(advice_buttons_markup(buttons));
+        if let Some(tid) = api_message_thread_id(thread_id) {
+            req = req.message_thread_id(ThreadId(MessageId(tid)));
+        }
+        if let Some(parse_mode) = parse_mode_of(format) {
+            req = req.parse_mode(parse_mode);
+        }
+        if let Some(reply_id) = reply_to_message_id.and_then(|s| s.parse::<i32>().ok()) {
+            req = req.reply_parameters(teloxide::types::ReplyParameters::new(MessageId(reply_id)));
+        }
+        let sent = req.await.map_err(|e| ChatError::Other(e.into()))?;
+        Ok(sent.id.0.to_string())
+    }
+
+    async fn edit_with_buttons(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        text: &str,
+        format: MessageFormat,
+        buttons: &[Vec<ChatButton>],
+    ) -> Result<(), ChatError> {
+        let recipient = recipient_of(conversation_id)?;
+        let mid: i32 = message_id
+            .parse()
+            .map_err(|e| ChatError::Other(anyhow::anyhow!("不合法的 message id: {e}")))?;
+        let mut req = self
+            .bot
+            .edit_message_text(recipient, MessageId(mid), text)
+            .reply_markup(advice_buttons_markup(buttons));
         if let Some(parse_mode) = parse_mode_of(format) {
             req = req.parse_mode(parse_mode);
         }
@@ -1246,6 +1527,114 @@ mod tests {
         #[test]
         fn non_inbox_prefixed_data_is_not_parsed_as_inbox_callback() {
             assert!(parse_inbox_callback_data("abc123:choice1").is_none());
+        }
+
+        #[test]
+        fn advice_keyboard_add_button_uses_advice_add_callback() {
+            let rows = advice_keyboard(70, None, false);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].len(), 1);
+            assert_eq!(rows[0][0].text, "加入待辦");
+            assert_eq!(rows[0][0].callback_data, "advice:add:70");
+        }
+
+        #[test]
+        fn advice_keyboard_status_button_formats_numeric_ref() {
+            let rows = advice_keyboard(70, Some("42"), false);
+            assert_eq!(rows[0][0].text, "已加入待辦 #42");
+            assert_eq!(rows[0][0].callback_data, "advice:done:70");
+        }
+
+        #[test]
+        fn advice_keyboard_clear_is_empty() {
+            assert!(advice_keyboard(70, None, true).is_empty());
+            assert!(advice_keyboard(70, Some("42"), true).is_empty());
+        }
+
+        #[test]
+        fn advice_add_callback_routes_to_advice_handler() {
+            match route_callback_data("advice:add:70") {
+                CallbackRoute::Advice(cb) => {
+                    assert_eq!(cb.action, AdviceCallbackAction::Add);
+                    assert_eq!(cb.advice_id, 70);
+                }
+                other => panic!("advice:add:70 應該走 Advice，got {other:?}"),
+            }
+            match route_callback_data("advice:done:70") {
+                CallbackRoute::Advice(cb) => {
+                    assert_eq!(cb.action, AdviceCallbackAction::Done);
+                    assert_eq!(cb.advice_id, 70);
+                }
+                other => panic!("advice:done:70 應該走 Advice，got {other:?}"),
+            }
+            match route_callback_data("inbox:add:111:_:1") {
+                CallbackRoute::Inbox(_) => {}
+                other => panic!("inbox: 不該被 advice 抢走，got {other:?}"),
+            }
+            match route_callback_data("a1b2c3d4e5f6:yes") {
+                CallbackRoute::Ask { ask_id, choice_id } => {
+                    assert_eq!(ask_id, "a1b2c3d4e5f6");
+                    assert_eq!(choice_id, "yes");
+                }
+                other => panic!("ask 路由不該變，got {other:?}"),
+            }
+        }
+
+        #[test]
+        fn advice_callback_reply_maps_outcomes() {
+            let added =
+                advice_callback_reply(70, &AdviceAcceptOutcome::Added { r#ref: "42".into() });
+            assert_eq!(added.text, "已加入待辦 #42");
+            assert!(!added.show_alert);
+            let rows = added.keyboard.clone().expect("status keyboard");
+            assert_eq!(rows[0][0].text, "已加入待辦 #42");
+            assert_eq!(rows[0][0].callback_data, "advice:done:70");
+
+            let already = advice_callback_reply(
+                70,
+                &AdviceAcceptOutcome::AlreadyAdded { r#ref: "42".into() },
+            );
+            assert_eq!(already, added);
+
+            let processing = advice_callback_reply(70, &AdviceAcceptOutcome::Processing);
+            assert_eq!(processing.text, "正在加入，請稍候");
+            assert!(processing.keyboard.is_none());
+
+            let invalid = advice_callback_reply(70, &AdviceAcceptOutcome::InvalidState);
+            assert_eq!(invalid.text, "狀態不符");
+            assert_eq!(invalid.keyboard.as_deref(), Some(&[][..]));
+
+            let missing = advice_callback_reply(70, &AdviceAcceptOutcome::NoSource);
+            assert_eq!(missing.text, "沒有可加入的來源訊息");
+            assert_eq!(missing.keyboard.as_deref(), Some(&[][..]));
+
+            let unknown = advice_callback_reply(70, &AdviceAcceptOutcome::NotFound);
+            assert_eq!(unknown.text, "找不到建議");
+            assert_eq!(unknown.keyboard.as_deref(), Some(&[][..]));
+
+            let reason = "n".repeat(300);
+            let failed = advice_callback_reply(
+                70,
+                &AdviceAcceptOutcome::Failed {
+                    reason: reason.clone(),
+                },
+            );
+            assert!(failed.text.starts_with("加入失敗："));
+            assert!(failed.text.chars().count() <= 200);
+            assert!(failed.text.ends_with('…'));
+            assert!(failed.keyboard.is_none());
+
+            let done = advice_done_reply(
+                70,
+                &AdvicePressState::Added {
+                    todo_ref: "42".into(),
+                },
+            );
+            assert_eq!(done.text, "已加入待辦 #42");
+            assert_eq!(
+                done.keyboard.as_ref().unwrap()[0][0].callback_data,
+                "advice:done:70"
+            );
         }
 
         #[test]

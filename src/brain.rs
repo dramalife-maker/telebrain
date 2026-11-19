@@ -27,7 +27,8 @@ use crate::db::settings::{LoadAgentError, load_enabled_agent};
 use crate::db::store::{Project, SessionRecord, Store};
 use crate::heartbeat::{HeartbeatOutcome, HeartbeatRunner, SkipReason};
 use crate::inbox::advice::{
-    AdviceAnalysisResult, AdviceDeliverer, DeliveryOutcome, format_inbox_advice_notification,
+    AdviceAnalysisResult, AdviceDeliverer, DeliveryOutcome, advice_notice_keyboard,
+    format_inbox_advice_notification,
 };
 use crate::inbox::advice_store::AdviceBatchRecord;
 use crate::mcp::relay::{FILES_ONLY_REPLY, RelayedFile};
@@ -899,15 +900,17 @@ impl Brain {
 
         let max_len = self.chat.max_message_length();
         let notification = format_inbox_advice_notification(batch, suggestion, max_len);
+        let buttons = advice_notice_keyboard(batch);
 
         match self
             .chat
-            .send(
+            .send_with_buttons(
                 &chat_id,
                 &notification,
                 thread_id,
                 None,
                 MessageFormat::Plain,
+                &buttons,
             )
             .await
         {
@@ -3022,6 +3025,7 @@ mod tests {
         edit_ids: Arc<Mutex<Vec<String>>>,
         files: Arc<Mutex<Vec<String>>>,
         sent: Arc<Mutex<Vec<(String, MessageFormat)>>>,
+        sent_buttons: Arc<Mutex<Vec<Vec<Vec<crate::chat::ChatButton>>>>>,
         deleted: Arc<Mutex<Vec<String>>>,
         sent_reply_tos: Arc<Mutex<Vec<Option<String>>>>,
         next_send_id: Arc<Mutex<Option<String>>>,
@@ -3036,6 +3040,7 @@ mod tests {
                 edit_ids: Arc::new(Mutex::new(Vec::new())),
                 files: Arc::new(Mutex::new(Vec::new())),
                 sent: Arc::new(Mutex::new(Vec::new())),
+                sent_buttons: Arc::new(Mutex::new(Vec::new())),
                 deleted: Arc::new(Mutex::new(Vec::new())),
                 sent_reply_tos: Arc::new(Mutex::new(Vec::new())),
                 next_send_id: Arc::new(Mutex::new(None)),
@@ -3080,6 +3085,28 @@ mod tests {
                 .clone()
                 .unwrap_or_else(|| "ph-1".to_string());
             Ok(id)
+        }
+        async fn send_with_buttons(
+            &self,
+            conversation_id: &str,
+            text: &str,
+            thread_id: Option<&str>,
+            reply_to_message_id: Option<&str>,
+            format: MessageFormat,
+            buttons: &[Vec<crate::chat::ChatButton>],
+        ) -> Result<String, crate::chat::ChatError> {
+            self.sent_buttons
+                .lock()
+                .unwrap()
+                .push(buttons.iter().map(|row| row.to_vec()).collect());
+            self.send(
+                conversation_id,
+                text,
+                thread_id,
+                reply_to_message_id,
+                format,
+            )
+            .await
         }
         async fn edit(
             &self,
@@ -4932,6 +4959,45 @@ mod tests {
         assert_eq!(sent.len(), 1);
         assert!(sent[0].0.contains("[Inbox 建議 #"));
         assert!(sent[0].0.contains("提案討論"));
+    }
+
+    #[tokio::test]
+    async fn delivered_notice_has_add_button() {
+        let (chat, brain, _backend, store) = test_brain_full(6, -100, None).await;
+        let s = crate::inbox::advice_store::SourceRef::new(111, None, 1);
+        let b = crate::inbox::advice_store::create_batch(
+            store.pool(),
+            111,
+            "",
+            "snapshot text",
+            -100,
+            None,
+            std::slice::from_ref(&s),
+            s.message_id,
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let batch = crate::inbox::advice_store::get_batch(store.pool(), b)
+            .await
+            .unwrap()
+            .unwrap();
+        let suggestion = AdviceAnalysisResult {
+            decision: crate::inbox::advice::AdviceDecision::Suggest,
+            summary: "提案討論".into(),
+            facts: vec!["已完成初步規劃".into()],
+            questions: vec!["何時可以開始？".into()],
+            next_step: "與運營者確認時程".into(),
+            reply_draft: Some("預計下週一開始".into()),
+            duplicate_of: None,
+        };
+        let outcome = brain.try_deliver_inbox_advice(&batch, &suggestion).await;
+        assert_eq!(outcome, DeliveryOutcome::Delivered(1));
+        let buttons = chat.sent_buttons.lock().unwrap();
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0].len(), 1);
+        assert_eq!(buttons[0][0][0].text, "加入待辦");
+        assert_eq!(buttons[0][0][0].callback_data, format!("advice:add:{b}"));
     }
 
     #[tokio::test]

@@ -39,6 +39,12 @@ pub const MAX_ATTEMPTS: u32 = 3;
 pub const MAX_REEVAL_PER_TICK: usize = 3;
 const PROGRESS_SUMMARY_LIMIT: usize = 200;
 
+/// 主場建議通知的 inline 鍵盤。已略過或已結案為空列表。
+pub fn advice_notice_keyboard(batch: &AdviceBatchRecord) -> Vec<Vec<crate::chat::ChatButton>> {
+    let clear = batch.dismissed_at.is_some() || batch.resolved_at.is_some();
+    crate::chat::telegram::advice_keyboard(batch.id, batch.todo_ref.as_deref(), clear)
+}
+
 /// 建議決策：略過或提出建議。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -1048,7 +1054,9 @@ impl AdviceRunner {
                         .await?
                         {
                             let text = format_resolved_advice_notice(&batch, self.notice_limit());
-                            self.edit_home_notice(&batch, &text).await;
+                            let mut shown = batch.clone();
+                            shown.resolved_at = Some(stamp);
+                            self.edit_home_notice(&shown, &text).await;
                         }
                     }
                     Ok(ReevalOutcome::Update(result)) => match serde_json::to_string(&result) {
@@ -1194,12 +1202,14 @@ impl AdviceRunner {
             return;
         };
         let conversation = batch.home_chat_id.to_string();
+        let buttons = advice_notice_keyboard(batch);
         match chat
-            .edit(
+            .edit_with_buttons(
                 &conversation,
                 &message_id.to_string(),
                 text,
                 MessageFormat::Plain,
+                &buttons,
             )
             .await
         {
@@ -3804,6 +3814,8 @@ for line in sys.stdin:
         fail: Mutex<Option<String>>,
         send_fail: Mutex<Option<String>>,
         sent_id: Mutex<String>,
+        edit_buttons: Mutex<Vec<Vec<Vec<crate::chat::ChatButton>>>>,
+        send_buttons: Mutex<Vec<Vec<Vec<crate::chat::ChatButton>>>>,
     }
 
     impl NoticeChat {
@@ -3815,6 +3827,8 @@ for line in sys.stdin:
                 fail: Mutex::new(None),
                 send_fail: Mutex::new(None),
                 sent_id: Mutex::new("1".into()),
+                edit_buttons: Mutex::new(Vec::new()),
+                send_buttons: Mutex::new(Vec::new()),
             }
         }
     }
@@ -3857,6 +3871,28 @@ for line in sys.stdin:
             }
             Ok(self.sent_id.lock().unwrap().clone())
         }
+        async fn send_with_buttons(
+            &self,
+            conversation_id: &str,
+            text: &str,
+            thread_id: Option<&str>,
+            reply_to_message_id: Option<&str>,
+            format: crate::chat::MessageFormat,
+            buttons: &[Vec<crate::chat::ChatButton>],
+        ) -> Result<String, crate::chat::ChatError> {
+            self.send_buttons
+                .lock()
+                .unwrap()
+                .push(buttons.iter().map(|row| row.to_vec()).collect());
+            self.send(
+                conversation_id,
+                text,
+                thread_id,
+                reply_to_message_id,
+                format,
+            )
+            .await
+        }
         async fn edit(
             &self,
             conversation_id: &str,
@@ -3873,6 +3909,20 @@ for line in sys.stdin:
                 return Err(crate::chat::ChatError::Other(anyhow::anyhow!(err)));
             }
             Ok(())
+        }
+        async fn edit_with_buttons(
+            &self,
+            conversation_id: &str,
+            message_id: &str,
+            text: &str,
+            format: crate::chat::MessageFormat,
+            buttons: &[Vec<crate::chat::ChatButton>],
+        ) -> Result<(), crate::chat::ChatError> {
+            self.edit_buttons
+                .lock()
+                .unwrap()
+                .push(buttons.iter().map(|row| row.to_vec()).collect());
+            self.edit(conversation_id, message_id, text, format).await
         }
         async fn delete_message(&self, _: &str, _: &str) -> Result<(), crate::chat::ChatError> {
             Ok(())
@@ -3947,6 +3997,101 @@ for line in sys.stdin:
         assert!(edits[0].2.contains("確認報價對象"));
         assert!(edits[0].2.contains("報價對象是誰？"));
         assert!(edits[0].2.contains("我再確認對象"));
+    }
+
+    #[tokio::test]
+    async fn updated_notice_keeps_add_button() {
+        let (dir, store) = temp_env().await;
+        let config = reeval_config();
+        let now = Utc::now();
+        titled_suggestion(store.pool(), &config, now).await;
+        append_record(
+            &dir,
+            &operator_message(510, "42", Direction::Out, "等我確認對象", now),
+        )
+        .unwrap();
+        let chat = Arc::new(NoticeChat::new());
+        let analyzer = Arc::new(ReevalAnalyzer::ok(
+            r#"{"decision":"update","summary":"仍待確認","facts":["已回覆待查"],"questions":["報價對象是誰？"],"next_step":"確認報價對象","reply_draft":"我再確認對象"}"#,
+        ));
+        AdviceRunner::new(
+            dir,
+            store.pool().clone(),
+            analyzer,
+            Arc::new(MockDeliverer::new(DeliveryOutcome::Delivered(1))),
+        )
+        .with_chat(chat.clone())
+        .tick(now, &config)
+        .await
+        .unwrap();
+        let buttons = chat.edit_buttons.lock().unwrap().clone();
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0][0][0].text, "加入待辦");
+        assert_eq!(buttons[0][0][0].callback_data, "advice:add:20");
+        assert!(chat.send_buttons.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn resolved_notice_drops_buttons() {
+        let (dir, store) = temp_env().await;
+        let config = reeval_config();
+        let now = Utc::now();
+        titled_suggestion(store.pool(), &config, now).await;
+        append_record(
+            &dir,
+            &operator_message(510, "42", Direction::Out, "改好了", now),
+        )
+        .unwrap();
+        let chat = Arc::new(NoticeChat::new());
+        let analyzer = Arc::new(ReevalAnalyzer::ok(r#"{"decision":"resolved"}"#));
+        AdviceRunner::new(
+            dir,
+            store.pool().clone(),
+            analyzer,
+            Arc::new(MockDeliverer::new(DeliveryOutcome::Delivered(1))),
+        )
+        .with_chat(chat.clone())
+        .tick(now, &config)
+        .await
+        .unwrap();
+        let buttons = chat.edit_buttons.lock().unwrap().clone();
+        assert_eq!(buttons.len(), 1);
+        assert!(buttons[0].is_empty());
+    }
+
+    #[tokio::test]
+    async fn added_notice_shows_status_button() {
+        let (dir, store) = temp_env().await;
+        let config = reeval_config();
+        let now = Utc::now();
+        titled_suggestion(store.pool(), &config, now).await;
+        sqlx::query("UPDATE inbox_advice_batches SET todo_ref = '42' WHERE id = 20")
+            .execute(store.pool())
+            .await
+            .unwrap();
+        append_record(
+            &dir,
+            &operator_message(510, "42", Direction::Out, "等我確認對象", now),
+        )
+        .unwrap();
+        let chat = Arc::new(NoticeChat::new());
+        let analyzer = Arc::new(ReevalAnalyzer::ok(
+            r#"{"decision":"update","summary":"仍待確認","facts":["已回覆待查"],"questions":["報價對象是誰？"],"next_step":"確認報價對象","reply_draft":"我再確認對象"}"#,
+        ));
+        AdviceRunner::new(
+            dir,
+            store.pool().clone(),
+            analyzer,
+            Arc::new(MockDeliverer::new(DeliveryOutcome::Delivered(1))),
+        )
+        .with_chat(chat.clone())
+        .tick(now, &config)
+        .await
+        .unwrap();
+        let buttons = chat.edit_buttons.lock().unwrap().clone();
+        assert_eq!(buttons.len(), 1);
+        assert_eq!(buttons[0][0][0].text, "已加入待辦 #42");
+        assert_eq!(buttons[0][0][0].callback_data, "advice:done:20");
     }
 
     #[tokio::test]
@@ -4140,6 +4285,7 @@ for line in sys.stdin:
         assert_eq!(sent[0].reply_to.as_deref(), Some("900"));
         assert!(sent[0].plain);
         assert_eq!(sent[0].text, "建議 #63 有新進展：廠商補充 ErrorCode 99");
+        assert!(chat.send_buttons.lock().unwrap().is_empty());
         let messages = crate::inbox::advice_thread::list_discussion_messages(store.pool(), 63)
             .await
             .unwrap();

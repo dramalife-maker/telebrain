@@ -6,7 +6,7 @@ use std::sync::Arc;
 use sqlx::SqlitePool;
 
 use crate::agents::base::McpServerRef;
-use crate::chat::telegram::InboxActionResult;
+use crate::chat::telegram::{AdviceAcceptOutcome, AdvicePressState, InboxActionResult};
 use crate::config::TodoDestination;
 use crate::db::userdata::UserDataStore;
 use crate::inbox::candidate_store::{self, CandidateRecord, CandidateStatus};
@@ -219,6 +219,67 @@ impl InboxActions {
 
         RestoreOutcome::Ok
     }
+
+    /// 把建議的最新 inbound 來源加入待辦，並在成功時寫入 `todo_ref`。
+    ///
+    /// 已有 `todo_ref` 回 `AlreadyAdded` 且不再呼叫 sink。sink 失敗不寫 `todo_ref`。
+    pub async fn accept_advice(&self, id: i64) -> Result<AdviceAcceptOutcome, sqlx::Error> {
+        let Some(batch) = crate::inbox::advice_store::get_batch(&self.pool, id).await? else {
+            return Ok(AdviceAcceptOutcome::NotFound);
+        };
+        if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent
+            || batch.dismissed_at.is_some()
+            || batch.resolved_at.is_some()
+        {
+            return Ok(AdviceAcceptOutcome::InvalidState);
+        }
+        if let Some(todo_ref) = batch.todo_ref {
+            return Ok(AdviceAcceptOutcome::AlreadyAdded { r#ref: todo_ref });
+        }
+        let Some(source) = crate::inbox::advice_store::latest_owned_inbound(&self.pool, id).await?
+        else {
+            return Ok(AdviceAcceptOutcome::NoSource);
+        };
+        let thread_id = if source.thread_key.is_empty() {
+            None
+        } else {
+            Some(source.thread_key.as_str())
+        };
+        match self.add(source.chat_id, thread_id, source.message_id).await {
+            InboxActionResult::Added { r#ref } => {
+                let wrote =
+                    crate::inbox::advice_store::set_advice_todo_ref(&self.pool, id, &r#ref).await?;
+                if wrote {
+                    Ok(AdviceAcceptOutcome::Added { r#ref })
+                } else {
+                    Ok(AdviceAcceptOutcome::InvalidState)
+                }
+            }
+            InboxActionResult::Processing => Ok(AdviceAcceptOutcome::Processing),
+            InboxActionResult::Failed { reason } => Ok(AdviceAcceptOutcome::Failed { reason }),
+            InboxActionResult::NotFound => Ok(AdviceAcceptOutcome::SourceMissing),
+            InboxActionResult::AlreadyProcessed | InboxActionResult::Dismissed => {
+                Ok(AdviceAcceptOutcome::InvalidState)
+            }
+        }
+    }
+
+    /// 狀態按鈕只看目前建議，不加入待辦。
+    pub async fn advice_press_state(&self, id: i64) -> Result<AdvicePressState, sqlx::Error> {
+        let Some(batch) = crate::inbox::advice_store::get_batch(&self.pool, id).await? else {
+            return Ok(AdvicePressState::Missing);
+        };
+        if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent
+            || batch.dismissed_at.is_some()
+            || batch.resolved_at.is_some()
+        {
+            return Ok(AdvicePressState::Inactive);
+        }
+        if let Some(todo_ref) = batch.todo_ref {
+            return Ok(AdvicePressState::Added { todo_ref });
+        }
+        Ok(AdvicePressState::Open)
+    }
 }
 
 #[cfg(test)]
@@ -391,5 +452,245 @@ mod tests {
 
         let raw = find_record(&root, 700, None, 303).expect("record found");
         assert_eq!(raw.status.as_deref(), Some("dismissed"));
+    }
+
+    fn inbound(chat_id: i64, thread: Option<&str>, message_id: i64, text: &str) -> InboxRecord {
+        InboxRecord {
+            message_id,
+            chat_id,
+            thread_id: thread.map(str::to_string),
+            direction: Direction::In,
+            from: Some("vendor".into()),
+            date: "2026-11-18T01:00:00Z".into(),
+            chat_title: Some("客戶群".into()),
+            thread_title: thread.map(|_| "權限".into()),
+            text: Some(text.into()),
+            media: None,
+            reply_to: None,
+            status: None,
+        }
+    }
+
+    async fn insert_sent_advice(
+        pool: &SqlitePool,
+        id: i64,
+        chat_id: i64,
+        thread_key: &str,
+        messages: &[i64],
+    ) {
+        sqlx::query(
+            "INSERT INTO inbox_advice_batches (
+                id, source_chat_id, source_thread_key, source_chat_title, source_thread_title,
+                input_snapshot, result_json, status, home_chat_id, sent_at
+            ) VALUES (?, ?, ?, '客戶群', '權限', 'snap', ?, 'sent', -100, datetime('now'))",
+        )
+        .bind(id)
+        .bind(chat_id)
+        .bind(thread_key)
+        .bind(r#"{"summary":"登入","facts":[],"questions":[],"next_step":"看錯誤"}"#)
+        .execute(pool)
+        .await
+        .unwrap();
+        for message_id in messages {
+            sqlx::query(
+                "INSERT INTO inbox_advice_inputs (
+                    batch_id, source_chat_id, source_thread_key, source_message_id
+                ) VALUES (?, ?, ?, ?)",
+            )
+            .bind(id)
+            .bind(chat_id)
+            .bind(thread_key)
+            .bind(message_id)
+            .execute(pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn accept_advice_adds_latest_source_and_persists_ref() {
+        let (root, actions) = setup_test_env().await;
+        append_record(&root, &inbound(-1002809753968, Some("10"), 16728, "較早")).unwrap();
+        append_record(
+            &root,
+            &inbound(-1002809753968, Some("10"), 16741, "最新來源"),
+        )
+        .unwrap();
+        insert_sent_advice(actions.pool(), 70, -1002809753968, "10", &[16728, 16741]).await;
+
+        let outcome = actions.accept_advice(70).await.unwrap();
+        let AdviceAcceptOutcome::Added { r#ref } = outcome else {
+            panic!("expected Added, got {outcome:?}");
+        };
+        assert!(!r#ref.is_empty());
+        let saved = crate::inbox::advice_store::get_batch(actions.pool(), 70)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(saved.todo_ref.as_deref(), Some(r#ref.as_str()));
+        let content: String =
+            sqlx::query_scalar("SELECT content FROM todos ORDER BY id DESC LIMIT 1")
+                .fetch_one(actions.pool())
+                .await
+                .unwrap();
+        assert!(content.contains("id: -1002809753968:10:16741"), "{content}");
+        assert!(
+            !content.contains("id: -1002809753968:10:16728"),
+            "{content}"
+        );
+    }
+
+    #[tokio::test]
+    async fn accept_advice_already_added_does_not_add_again() {
+        let (root, actions) = setup_test_env().await;
+        append_record(
+            &root,
+            &inbound(-1002809753968, Some("10"), 16741, "最新來源"),
+        )
+        .unwrap();
+        insert_sent_advice(actions.pool(), 70, -1002809753968, "10", &[16741]).await;
+        sqlx::query("UPDATE inbox_advice_batches SET todo_ref = '42' WHERE id = 70")
+            .execute(actions.pool())
+            .await
+            .unwrap();
+        let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(actions.pool())
+            .await
+            .unwrap();
+
+        let outcome = actions.accept_advice(70).await.unwrap();
+        assert_eq!(
+            outcome,
+            AdviceAcceptOutcome::AlreadyAdded { r#ref: "42".into() }
+        );
+        let after: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM todos")
+            .fetch_one(actions.pool())
+            .await
+            .unwrap();
+        assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn accept_advice_resolved_is_invalid_state() {
+        let (_root, actions) = setup_test_env().await;
+        insert_sent_advice(actions.pool(), 70, -1002809753968, "10", &[16741]).await;
+        sqlx::query("UPDATE inbox_advice_batches SET resolved_at = datetime('now') WHERE id = 70")
+            .execute(actions.pool())
+            .await
+            .unwrap();
+        let outcome = actions.accept_advice(70).await.unwrap();
+        assert_eq!(outcome, AdviceAcceptOutcome::InvalidState);
+    }
+
+    #[tokio::test]
+    async fn accept_advice_without_source_is_no_source() {
+        let (_root, actions) = setup_test_env().await;
+        insert_sent_advice(actions.pool(), 70, -1002809753968, "10", &[]).await;
+        let outcome = actions.accept_advice(70).await.unwrap();
+        assert_eq!(outcome, AdviceAcceptOutcome::NoSource);
+    }
+
+    #[tokio::test]
+    async fn accept_advice_unknown_is_not_found() {
+        let (_root, actions) = setup_test_env().await;
+        let outcome = actions.accept_advice(999).await.unwrap();
+        assert_eq!(outcome, AdviceAcceptOutcome::NotFound);
+    }
+
+    #[tokio::test]
+    async fn accept_advice_missing_record_is_source_missing() {
+        let (_root, actions) = setup_test_env().await;
+        insert_sent_advice(actions.pool(), 70, -1002809753968, "10", &[16741]).await;
+        let outcome = actions.accept_advice(70).await.unwrap();
+        assert_eq!(outcome, AdviceAcceptOutcome::SourceMissing);
+    }
+
+    #[tokio::test]
+    async fn accept_advice_sink_failure_does_not_write_ref() {
+        let db_dir = std::env::temp_dir().join(format!("tb-actions-fail-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&db_dir).unwrap();
+        let db_path = db_dir.join("test.db");
+        let store = crate::db::store::Store::connect(&db_path).await.unwrap();
+        let userdata = Arc::new(UserDataStore::new(store.pool().clone()));
+        let inbox = inbox_root(&db_dir);
+        std::fs::create_dir_all(&inbox).unwrap();
+        let actions = InboxActions::new(
+            inbox.clone(),
+            store.pool().clone(),
+            userdata,
+            TodoDestination::McpAgent,
+            db_dir.to_string_lossy().into_owned(),
+            "nonexistent-sink-agent".into(),
+            "fake-mcp".into(),
+            "http://127.0.0.1:9".into(),
+            "fake-token".into(),
+            "instruction".into(),
+        );
+        append_record(
+            &inbox,
+            &inbound(-1002809753968, Some("10"), 16741, "最新來源"),
+        )
+        .unwrap();
+        insert_sent_advice(actions.pool(), 70, -1002809753968, "10", &[16741]).await;
+
+        let outcome = actions.accept_advice(70).await.unwrap();
+        let AdviceAcceptOutcome::Failed { reason } = outcome else {
+            panic!("expected Failed, got {outcome:?}");
+        };
+        assert!(!reason.is_empty());
+        let saved = crate::inbox::advice_store::get_batch(actions.pool(), 70)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.todo_ref.is_none());
+    }
+
+    #[tokio::test]
+    async fn accept_advice_while_inflight_is_processing() {
+        use crate::inbox::sink::TodoSink;
+        use async_trait::async_trait;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct HoldSink {
+            calls: AtomicUsize,
+            release: tokio::sync::Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+        }
+
+        #[async_trait]
+        impl TodoSink for HoldSink {
+            async fn add(&self, _: &InboxRecord, _: &str) -> Result<String, String> {
+                self.calls.fetch_add(1, Ordering::SeqCst);
+                if let Some(rx) = self.release.lock().await.take() {
+                    let _ = rx.await;
+                }
+                Ok("held".into())
+            }
+        }
+
+        let (root, actions) = setup_test_env().await;
+        let message_id = 900_000 + (uuid::Uuid::new_v4().as_u128() % 50_000) as i64;
+        let rec = inbound(424242, None, message_id, "處理中");
+        append_record(&root, &rec).unwrap();
+        insert_sent_advice(actions.pool(), 71, 424242, "", &[message_id]).await;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let sink = Arc::new(HoldSink {
+            calls: AtomicUsize::new(0),
+            release: tokio::sync::Mutex::new(Some(rx)),
+        });
+        let held = {
+            let root = root.clone();
+            let rec = rec.clone();
+            let sink = sink.clone();
+            tokio::spawn(async move {
+                crate::inbox::confirm::confirm_add(&root, &rec, "客戶群", "—", sink.as_ref()).await
+            })
+        };
+        while sink.calls.load(Ordering::SeqCst) == 0 {
+            tokio::task::yield_now().await;
+        }
+        let outcome = actions.accept_advice(71).await.unwrap();
+        assert_eq!(outcome, AdviceAcceptOutcome::Processing);
+        let _ = tx.send(());
+        let _ = held.await;
     }
 }

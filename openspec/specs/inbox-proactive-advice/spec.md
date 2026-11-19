@@ -669,3 +669,52 @@ updated: 2026-11-19
 code:
   - src/inbox/advice.rs
 -->
+
+---
+### Requirement: Add to todos from the Telegram Advice notification
+
+When Advice delivers a home notification it SHALL attach one inline button `加入待辦` whose callback data is `advice:add:<advice_id>`. Pressing it SHALL run the same add-to-todo procedure as `POST /api/inbox/advice/{id}/accept`, using the inbound source message with the highest message id owned by that advice, the configured todo destination and content template, and persisting the returned ref as the advice `todo_ref`. On success the callback answer SHALL be `已加入待辦 <ref>` and the keyboard SHALL be replaced by a single status button `已加入待辦 <ref>` with callback data `advice:done:<advice_id>`, where a ref made only of digits is shown as `#<ref>`. When the advice already has a `todo_ref`, pressing either button SHALL answer `已加入待辦 <ref>` and show the status button without adding again. While the same source message is being added the answer SHALL say it is in progress and the keyboard SHALL stay unchanged. When the todo sink fails the answer SHALL contain the error, `todo_ref` SHALL stay null, and the keyboard SHALL stay unchanged. When the advice is dismissed, resolved, unknown, or owns no inbound source, the answer SHALL state that and the keyboard SHALL be removed.
+
+Whenever Advice edits a home notification it SHALL attach the keyboard matching the advice's current state: `加入待辦` when the advice is neither dismissed nor resolved and has no `todo_ref`, the status button when it has a `todo_ref`, and no buttons when it is resolved. Platforms without inline buttons SHALL send and edit the notification text unchanged.
+
+#### Scenario: Add from Telegram
+
+- **GIVEN** advice 70 was delivered with a `加入待辦` button and owns inbound source messages 16728 and 16741
+- **WHEN** the operator presses `加入待辦` and the todo sink returns ref `42`
+- **THEN** the todo is created from message 16741 and advice 70 has `todo_ref` `42`
+- **AND** the callback answer is `已加入待辦 #42` and the keyboard shows only `已加入待辦 #42`
+
+#### Scenario: Already added in the console
+
+- **GIVEN** advice 70 already has `todo_ref` `42` and its Telegram notification still shows `加入待辦`
+- **WHEN** the operator presses `加入待辦`
+- **THEN** no todo is created and the keyboard becomes `已加入待辦 #42`
+
+#### Scenario: Sink failure keeps the button
+
+- **WHEN** the operator presses `加入待辦` for advice 70 and the todo sink fails with `notion 無回應`
+- **THEN** the callback answer contains `notion 無回應`, advice 70 keeps a null `todo_ref`, and the `加入待辦` button remains
+
+#### Scenario: Updated notification keeps the button
+
+- **GIVEN** advice 70 has no `todo_ref`
+- **WHEN** re-evaluation updates advice 70 and its home notification is edited
+- **THEN** the edited notification still carries the `加入待辦` button
+
+#### Scenario: Resolved notification drops the button
+
+- **WHEN** re-evaluation resolves advice 70 and its home notification is edited
+- **THEN** the edited notification carries no buttons
+
+<!-- @trace
+source: advice-telegram-todo-button
+updated: 2026-11-19
+code:
+  - src/brain.rs
+  - src/inbox/actions.rs
+  - src/main.rs
+  - src/settings/handlers.rs
+  - src/chat/telegram.rs
+  - src/chat/mod.rs
+  - src/inbox/advice.rs
+-->

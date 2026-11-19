@@ -3480,107 +3480,51 @@ async fn accept_inbox_advice(
             .into_response();
     }
 
-    let batch = match crate::inbox::advice_store::get_batch(actions.pool(), id).await {
-        Ok(Some(batch)) => batch,
-        Ok(None) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "ok": false, "error": "找不到建議" })),
-            )
-                .into_response();
-        }
-        Err(err) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": err.to_string() })),
-            )
-                .into_response();
-        }
-    };
-    if batch.status != crate::inbox::advice_store::AdviceBatchStatus::Sent
-        || batch.dismissed_at.is_some()
-        || batch.resolved_at.is_some()
-        || batch.todo_ref.is_some()
-    {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({ "ok": false, "error": "狀態不符" })),
-        )
-            .into_response();
-    }
-    let source = match crate::inbox::advice_store::latest_owned_inbound(actions.pool(), id).await {
-        Ok(Some(source)) => source,
-        Ok(None) => {
-            return (
-                StatusCode::BAD_REQUEST,
-                Json(json!({ "ok": false, "error": "沒有可加入的來源訊息" })),
-            )
-                .into_response();
-        }
-        Err(err) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": err.to_string() })),
-            )
-                .into_response();
-        }
-    };
-
-    let pool = actions.pool().clone();
     let actions = actions.clone();
-    let chat_id = source.chat_id;
-    let thread_key = source.thread_key;
-    let message_id = source.message_id;
-    let task = tokio::spawn(async move {
-        let thread_id = if thread_key.is_empty() {
-            None
-        } else {
-            Some(thread_key.as_str())
-        };
-        actions.add(chat_id, thread_id, message_id).await
-    });
+    let task = tokio::spawn(async move { actions.accept_advice(id).await });
 
     match tokio::time::timeout(timeout_dur, task).await {
-        Ok(Ok(result)) => match result {
-            crate::chat::telegram::InboxActionResult::Added { r#ref } => {
-                match crate::inbox::advice_store::set_advice_todo_ref(&pool, id, &r#ref).await {
-                    Ok(true) => {
-                        (StatusCode::OK, Json(json!({ "ok": true, "ref": r#ref }))).into_response()
-                    }
-                    Ok(false) => (
-                        StatusCode::BAD_REQUEST,
-                        Json(json!({ "ok": false, "error": "狀態不符" })),
-                    )
-                        .into_response(),
-                    Err(err) => (
-                        StatusCode::INTERNAL_SERVER_ERROR,
-                        Json(json!({ "ok": false, "error": err.to_string() })),
-                    )
-                        .into_response(),
-                }
+        Ok(Ok(Ok(outcome))) => match outcome {
+            crate::chat::telegram::AdviceAcceptOutcome::Added { r#ref } => {
+                (StatusCode::OK, Json(json!({ "ok": true, "ref": r#ref }))).into_response()
             }
-            crate::chat::telegram::InboxActionResult::Processing => (
-                StatusCode::CONFLICT,
-                Json(json!({ "ok": false, "error": "處理中" })),
-            )
-                .into_response(),
-            crate::chat::telegram::InboxActionResult::Failed { reason } => (
-                StatusCode::BAD_GATEWAY,
-                Json(json!({ "ok": false, "error": reason })),
-            )
-                .into_response(),
-            crate::chat::telegram::InboxActionResult::NotFound => (
-                StatusCode::NOT_FOUND,
-                Json(json!({ "ok": false, "error": "找不到來源訊息" })),
-            )
-                .into_response(),
-            crate::chat::telegram::InboxActionResult::AlreadyProcessed
-            | crate::chat::telegram::InboxActionResult::Dismissed => (
+            crate::chat::telegram::AdviceAcceptOutcome::AlreadyAdded { .. }
+            | crate::chat::telegram::AdviceAcceptOutcome::InvalidState => (
                 StatusCode::BAD_REQUEST,
                 Json(json!({ "ok": false, "error": "狀態不符" })),
             )
                 .into_response(),
+            crate::chat::telegram::AdviceAcceptOutcome::Processing => (
+                StatusCode::CONFLICT,
+                Json(json!({ "ok": false, "error": "處理中" })),
+            )
+                .into_response(),
+            crate::chat::telegram::AdviceAcceptOutcome::NoSource => (
+                StatusCode::BAD_REQUEST,
+                Json(json!({ "ok": false, "error": "沒有可加入的來源訊息" })),
+            )
+                .into_response(),
+            crate::chat::telegram::AdviceAcceptOutcome::NotFound => (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到建議" })),
+            )
+                .into_response(),
+            crate::chat::telegram::AdviceAcceptOutcome::SourceMissing => (
+                StatusCode::NOT_FOUND,
+                Json(json!({ "ok": false, "error": "找不到來源訊息" })),
+            )
+                .into_response(),
+            crate::chat::telegram::AdviceAcceptOutcome::Failed { reason } => (
+                StatusCode::BAD_GATEWAY,
+                Json(json!({ "ok": false, "error": reason })),
+            )
+                .into_response(),
         },
+        Ok(Ok(Err(err))) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": err.to_string() })),
+        )
+            .into_response(),
         Ok(Err(join_err)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({ "ok": false, "error": join_err.to_string() })),

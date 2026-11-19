@@ -98,6 +98,13 @@ pub enum ChatError {
     Other(#[from] anyhow::Error),
 }
 
+/// 一顆 inline 按鈕。沒有按鈕的平台忽略它。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChatButton {
+    pub text: String,
+    pub callback_data: String,
+}
+
 /// 一個聊天平台的最小能力集合。
 #[async_trait]
 pub trait ChatAdapter: Send + Sync {
@@ -135,6 +142,41 @@ pub trait ChatAdapter: Send + Sync {
         text: &str,
         format: MessageFormat,
     ) -> Result<(), ChatError>;
+
+    /// 送出帶 inline 按鈕的訊息。預設忽略按鈕，沿用 `send`。
+    async fn send_with_buttons(
+        &self,
+        conversation_id: &str,
+        text: &str,
+        thread_id: Option<&str>,
+        reply_to_message_id: Option<&str>,
+        format: MessageFormat,
+        buttons: &[Vec<ChatButton>],
+    ) -> Result<String, ChatError> {
+        let _ = buttons;
+        self.send(
+            conversation_id,
+            text,
+            thread_id,
+            reply_to_message_id,
+            format,
+        )
+        .await
+    }
+
+    /// 就地改寫訊息與 inline 按鈕。預設忽略按鈕，沿用 `edit`。
+    /// 空的 `buttons` 在有實作的平台上表示移除按鈕。
+    async fn edit_with_buttons(
+        &self,
+        conversation_id: &str,
+        message_id: &str,
+        text: &str,
+        format: MessageFormat,
+        buttons: &[Vec<ChatButton>],
+    ) -> Result<(), ChatError> {
+        let _ = buttons;
+        self.edit(conversation_id, message_id, text, format).await
+    }
 
     /// 刪除已送出的訊息。
     ///
