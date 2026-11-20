@@ -21,6 +21,18 @@ Go 寫的黑箱測試：只透過 HTTP、MCP、假 Telegram Bot API 與假 agent
 
 未設定 `TELEBRAIN_BIN` 時，需要執行檔的測試以訊息 `TELEBRAIN_BIN is not set` 失敗。
 
+### 驗證 Go 版（`go-rewrite` 分支）
+
+`contract-tests` 是獨立的 Go module，不在根目錄的 `go.work` 內；在有 `go.work` 的分支執行時必須關閉工作區模式（`make contract-test` 已代為設定）：
+
+```powershell
+make build
+cd contract-tests
+$env:GOWORK = "off"
+$env:TELEBRAIN_BIN = "<repo>\telebrain.exe"
+go test ./...
+```
+
 受測執行檔必須讀取 `TELEBRAIN_TELEGRAM_API_URL` 並把 Telegram Bot API 的根網址換成它（由 change `telegram-api-url-override` 提供）。執行檔內找不到這個名稱時，測試拒絕啟動它，避免連到真正的 Telegram。
 
 ## 隔離
