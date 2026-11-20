@@ -62,6 +62,15 @@ go.work                 . 與 ./pkg
 7. CQRS 檔名：查詢用 `get_`／`list_` 前綴，不用 `find_`；跨功能共用的放 `application/common/`。
 8. slog 欄位用 snake_case，ID 類用複數（`todos_id`、`advices_id`）。
 
+### 3.1 版本與 HTTP 慣例
+
+- Go 1.27.1；HTTP 框架為 Fiber v3（`github.com/gofiber/fiber/v3`）。
+- controller 一律透過 `controllers/handler` 的泛型包裝：有 request body 用 `handler.BodyHandler[T]`（解碼失敗回 400），只有回應用 `handler.ResponseHandler[R]`。
+- 錯誤統一由 `controllers/middleware.ErrorHandler` 輸出，handler 只回傳 error。
+- request 與 response 都用命名 struct（共用的放各 controller 的 `dto/`，單一用途可在函式內宣告）；不使用 `fiber.Map` 或 `map[string]any` 組 JSON。
+- 資料庫遷移依 `cmd/rdbms`：每個版本一個 migration（含 `DependsOn`），以 `make`／`migrate` 子命令產生與執行，模板在 `pkg/migration`。
+- Makefile 的 `GOLANGCI_LINT`、`WIRE` 變數預設取 PATH 上的工具，需要時以參數覆寫；工具版本需支援 Go 1.27.1。
+
 ## 4. 相容性約束
 
 Go 版必須讓 `contract-tests/` 不經修改就通過，因此以下對外行為與 Rust 版相同：
