@@ -126,7 +126,7 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	}
 	stop := supervisor.serve(ctx, listener)
 	defer stop()
-	supervisor.State.enterRunning(config.MCP.Port)
+	supervisor.State.enterRunning(config.MCP.Port, config.MCP.Token)
 	slog.InfoContext(ctx, "running mode ready", "address", address, "brain_agent", config.Brain.Agent)
 
 	// 2. 連線 Telegram：驗證 token、問候主場、開始輪詢

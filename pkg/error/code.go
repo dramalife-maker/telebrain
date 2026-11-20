@@ -10,8 +10,9 @@ type ErrorCode int
 
 // Generic errors (1000 ~ 1099).
 const (
-	ErrUnknown  ErrorCode = iota + 1000 // unknown error
-	ErrNotFound                         // resource not found
+	ErrUnknown            ErrorCode = iota + 1000 // unknown error
+	ErrNotFound                                   // resource not found
+	ErrServiceUnavailable                         // service unavailable
 )
 
 // Request errors (4100 ~ 4199).
@@ -44,6 +45,8 @@ func (code ErrorCode) defaultStatus() int {
 		return http.StatusBadRequest
 	case ErrForbiddenHost, ErrCrossOrigin:
 		return http.StatusForbidden
+	case ErrServiceUnavailable:
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}

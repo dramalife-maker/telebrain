@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	_ "time/tzdata" // IANA zone data for hosts without a system zone database
 
 	rdbmscmd "telebrain/cmd/rdbms"
 	servercmd "telebrain/cmd/server"

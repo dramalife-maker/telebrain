@@ -76,12 +76,12 @@ func Test_BodyHandler_ReturnsUnmarshalError_InvalidJSON(t *testing.T) {
 	status, content := post(t, app, `{`)
 
 	var body struct {
-		Errors []struct{ Field, Message string } `json:"errors"`
+		Error string `json:"error"`
 	}
 	if err := json.Unmarshal([]byte(content), &body); err != nil {
 		t.Fatalf("decode %q: %v", content, err)
 	}
-	if status != http.StatusBadRequest || called || len(body.Errors) != 1 || !strings.HasPrefix(body.Errors[0].Message, "內容無法解析：") {
+	if status != http.StatusBadRequest || called || !strings.HasPrefix(body.Error, "內容無法解析：") {
 		t.Fatalf("status=%d called=%v body=%s", status, called, content)
 	}
 }

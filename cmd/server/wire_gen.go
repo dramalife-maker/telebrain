@@ -9,15 +9,27 @@ package servercmd
 import (
 	"context"
 	"github.com/google/wire"
+	query2 "telebrain/application/common/query"
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
+	command2 "telebrain/application/todo/command"
+	query3 "telebrain/application/todo/query"
+	command3 "telebrain/application/todotype/command"
+	query4 "telebrain/application/todotype/query"
+	mcp2 "telebrain/controllers/mcp"
 	"telebrain/controllers/settings"
 	"telebrain/controllers/status"
+	"telebrain/controllers/todo"
+	"telebrain/controllers/todotype"
 	"telebrain/database/repository"
+	"telebrain/domain/event"
 	"telebrain/domain/runtime"
 	settings2 "telebrain/domain/settings"
+	todo2 "telebrain/domain/todo"
 	"telebrain/environment"
 	"telebrain/routers"
+	"telebrain/services/events"
+	"telebrain/services/mcp"
 	"telebrain/services/supervisor"
 )
 
@@ -37,12 +49,38 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	applyConfig := command.NewApplyConfig(applyGate)
 	controller := settings.NewController(getConfig, saveConfig, applyConfig)
 	statusController := status.NewController(state)
-	console := routers.NewConsole(controller, statusController)
+	hub, cleanup2 := provideEventHub()
+	eventsController := provideEventsController(hub)
+	todoRepository := repository.NewTodoRepository(db)
+	createTodo := command2.NewCreateTodo(todoRepository, hub)
+	getTimezone := query2.NewGetTimezone(settingsRepository)
+	v := provideClock()
+	updateTodo := command2.NewUpdateTodo(todoRepository, hub, getTimezone, v)
+	getExternalDestination := query2.NewGetExternalDestination(settingsRepository)
+	listActiveTodos := query3.NewListActiveTodos(todoRepository, getTimezone, getExternalDestination, v)
+	listCompletedTodos := query3.NewListCompletedTodos(todoRepository, getTimezone)
+	todoController := todo.NewController(createTodo, updateTodo, listActiveTodos, listCompletedTodos)
+	todoTypeRepository := repository.NewTodoTypeRepository(db)
+	listTodoTypes := query4.NewListTodoTypes(todoTypeRepository)
+	createTodoType := command3.NewCreateTodoType(todoTypeRepository, hub)
+	updateTodoType := command3.NewUpdateTodoType(todoTypeRepository, hub)
+	deleteTodoType := command3.NewDeleteTodoType(todoTypeRepository, hub)
+	todotypeController := todotype.NewController(listTodoTypes, createTodoType, updateTodoType, deleteTodoType)
+	setTodoStatus := command2.NewSetTodoStatus(todoRepository, hub, getTimezone, v)
+	getTodo := query3.NewGetTodo(todoRepository)
+	listTodosByStatus := query3.NewListTodosByStatus(todoRepository)
+	connectorRepository := repository.NewConnectorRepository(db)
+	getTypeCatalog := query4.NewGetTypeCatalog(todoTypeRepository, connectorRepository)
+	todoTools := mcp.NewTodoTools(createTodo, updateTodo, setTodoStatus, getTodo, listTodosByStatus, getTypeCatalog)
+	handler := mcp.NewHandler(todoTools)
+	mcpController := mcp2.NewController(state, handler)
+	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, mcpController)
 	writer := provideOutput()
 	dependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(dependencies)
 	app := NewApp(supervisorSupervisor)
 	return app, func() {
+		cleanup2()
 		cleanup()
 	}, nil
 }
@@ -52,14 +90,27 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 var (
 	// DatabaseSet provides the SQLite connection and the repositories on it.
 	DatabaseSet = wire.NewSet(
-		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)),
+		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)),
 	)
+
+	// EventSet provides the change-event hub every command publishes to.
+	EventSet = wire.NewSet(
+		provideEventHub, wire.Bind(new(event.Publisher), new(*events.Hub)), provideEventsController,
+	)
+
+	// TodoSet provides the todo and todo type use cases and their controllers.
+	TodoSet = wire.NewSet(
+		provideClock, query2.NewGetTimezone, query2.NewGetExternalDestination, wire.Bind(new(command2.TimezoneProvider), new(*query2.GetTimezone)), wire.Bind(new(query3.TimezoneProvider), new(*query2.GetTimezone)), wire.Bind(new(query3.DestinationProvider), new(*query2.GetExternalDestination)), command2.NewCreateTodo, command2.NewUpdateTodo, command2.NewSetTodoStatus, query3.NewListActiveTodos, query3.NewListCompletedTodos, query3.NewListTodosByStatus, query3.NewGetTodo, command3.NewCreateTodoType, command3.NewUpdateTodoType, command3.NewDeleteTodoType, query4.NewListTodoTypes, query4.NewGetTypeCatalog, todo.NewController, todotype.NewController,
+	)
+
+	// MCPSet provides the MCP todo tools and the guarded endpoint.
+	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewHandler, mcp2.NewController)
 
 	// SettingsSet provides the settings use cases and their controller.
 	SettingsSet = wire.NewSet(query.NewGetConfig, command.NewSaveConfig, command.NewApplyConfig, settings.NewController)
 
 	// RuntimeSet provides the process state, the apply gate and the supervisor.
-	RuntimeSet = wire.NewSet(supervisor.NewState, wire.Bind(new(command.Runtime), new(*supervisor.State)), wire.Bind(new(runtime.StatusProvider), new(*supervisor.State)), supervisor.NewApplyGate, wire.Bind(new(command.Applier), new(*supervisor.ApplyGate)), provideOutput,
+	RuntimeSet = wire.NewSet(supervisor.NewState, wire.Bind(new(command.Runtime), new(*supervisor.State)), wire.Bind(new(runtime.StatusProvider), new(*supervisor.State)), wire.Bind(new(mcp2.TokenProvider), new(*supervisor.State)), supervisor.NewApplyGate, wire.Bind(new(command.Applier), new(*supervisor.ApplyGate)), provideOutput,
 		provideSupervisorDependencies,
 		provideSupervisor,
 	)

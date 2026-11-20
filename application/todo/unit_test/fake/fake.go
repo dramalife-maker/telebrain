@@ -1,0 +1,297 @@
+// Package fake holds in-memory test doubles for the todo application layer.
+package fake
+
+import (
+	"context"
+	"sort"
+	"sync"
+
+	"telebrain/domain/event"
+	"telebrain/domain/todo"
+)
+
+// CompletedNowMarker is the completion time the fake repository stores when asked to set it to now.
+const CompletedNowMarker = "NOW"
+
+// Todos is an in-memory todo.Repository.
+type Todos struct {
+	mutex   sync.Mutex
+	rows    map[int64]todo.Todo
+	lastID  int64
+	Types   map[int64]string
+	Advices map[int64]bool
+	// FailWith makes every write fail with this error when set.
+	FailWith error
+}
+
+var _ todo.Repository = (*Todos)(nil)
+
+// NewTodos creates an empty repository.
+func NewTodos() *Todos {
+	return &Todos{rows: map[int64]todo.Todo{}, Types: map[int64]string{}, Advices: map[int64]bool{}}
+}
+
+// Seed stores a todo as is and returns its id.
+func (repository *Todos) Seed(row todo.Todo) int64 {
+	repository.mutex.Lock()
+	defer repository.mutex.Unlock()
+	repository.lastID++
+	row.ID = repository.lastID
+	repository.rows[row.ID] = row
+	return row.ID
+}
+
+// Create inserts a todo.
+func (repository *Todos) Create(_ context.Context, draft todo.Draft) (int64, error) {
+	if repository.FailWith != nil {
+		return 0, repository.FailWith
+	}
+	return repository.Seed(todo.Todo{
+		Title: draft.Title, Content: draft.Content, Status: todo.StatusOpen, DueAt: draft.DueAt, StartAt: draft.StartAt,
+		TypeID: draft.TypeID, SourceType: draft.SourceType, Source: draft.Source, Params: draft.Params,
+	}), nil
+}
+
+// Get returns a todo.
+func (repository *Todos) Get(_ context.Context, id int64) (todo.Todo, error) {
+	repository.mutex.Lock()
+	defer repository.mutex.Unlock()
+	row, isStored := repository.rows[id]
+	if !isStored {
+		return todo.Todo{}, todo.ErrNotFound
+	}
+	if row.TypeID != nil {
+		name := repository.Types[*row.TypeID]
+		row.TypeName = &name
+	}
+	return row, nil
+}
+
+// Replace rewrites a todo.
+func (repository *Todos) Replace(_ context.Context, id int64, replacement todo.Replacement) error {
+	if repository.FailWith != nil {
+		return repository.FailWith
+	}
+	repository.mutex.Lock()
+	defer repository.mutex.Unlock()
+	row, isStored := repository.rows[id]
+	if !isStored {
+		return todo.ErrNotFound
+	}
+	row.Title, row.Content, row.TypeID, row.StartAt, row.DueAt, row.Status = replacement.Title, replacement.Content, replacement.TypeID, replacement.StartAt, replacement.DueAt, replacement.Status
+	switch replacement.CompletedMode {
+	case todo.CompletedNow:
+		marker := CompletedNowMarker
+		row.CompletedAt = &marker
+	case todo.CompletedClear:
+		row.CompletedAt = nil
+	}
+	if replacement.ReplaceParams {
+		row.Params = replacement.Params
+	}
+	repository.rows[id] = row
+	return nil
+}
+
+func (repository *Todos) sorted(keep func(todo.Todo) bool) []todo.Todo {
+	repository.mutex.Lock()
+	defer repository.mutex.Unlock()
+	var out []todo.Todo
+	for _, row := range repository.rows {
+		if keep(row) {
+			out = append(out, row)
+		}
+	}
+	sort.Slice(out, func(left, right int) bool { return out[left].ID < out[right].ID })
+	return out
+}
+
+// ListByStatus lists todos by id.
+func (repository *Todos) ListByStatus(_ context.Context, status string, _ int) ([]todo.Todo, error) {
+	return repository.sorted(func(row todo.Todo) bool { return status == "" || row.Status == status }), nil
+}
+
+// ListActive lists open and doing todos by id.
+func (repository *Todos) ListActive(_ context.Context, _ int) ([]todo.Todo, error) {
+	return repository.sorted(func(row todo.Todo) bool { return row.Status == todo.StatusOpen || row.Status == todo.StatusDoing }), nil
+}
+
+// ListDoneWithCompletedAt lists done todos with a completion time.
+func (repository *Todos) ListDoneWithCompletedAt(_ context.Context) ([]todo.Todo, error) {
+	return repository.sorted(func(row todo.Todo) bool { return row.Status == todo.StatusDone && row.CompletedAt != nil }), nil
+}
+
+// SetStatus changes the status of a todo.
+func (repository *Todos) SetStatus(_ context.Context, id int64, status string, startAt *string) (bool, error) {
+	if repository.FailWith != nil {
+		return false, repository.FailWith
+	}
+	repository.mutex.Lock()
+	defer repository.mutex.Unlock()
+	row, isStored := repository.rows[id]
+	if !isStored || row.Status == status {
+		return false, nil
+	}
+	row.Status, row.StartAt = status, startAt
+	repository.rows[id] = row
+	return true, nil
+}
+
+// Exists reports whether the todo exists.
+func (repository *Todos) Exists(_ context.Context, id int64) (bool, error) {
+	repository.mutex.Lock()
+	defer repository.mutex.Unlock()
+	_, isStored := repository.rows[id]
+	return isStored, nil
+}
+
+// TypeExists reports whether the todo type exists.
+func (repository *Todos) TypeExists(_ context.Context, typeID int64) (bool, error) {
+	_, isStored := repository.Types[typeID]
+	return isStored, nil
+}
+
+// AdviceExists reports whether the advice exists.
+func (repository *Todos) AdviceExists(_ context.Context, adviceID int64) (bool, error) {
+	return repository.Advices[adviceID], nil
+}
+
+// Publisher records published topics.
+type Publisher struct {
+	mutex  sync.Mutex
+	topics []event.Topic
+}
+
+var _ event.Publisher = (*Publisher)(nil)
+
+// Publish records the topic.
+func (publisher *Publisher) Publish(topic event.Topic) {
+	publisher.mutex.Lock()
+	defer publisher.mutex.Unlock()
+	publisher.topics = append(publisher.topics, topic)
+}
+
+// Topics returns the recorded topics in order.
+func (publisher *Publisher) Topics() []event.Topic {
+	publisher.mutex.Lock()
+	defer publisher.mutex.Unlock()
+	return append([]event.Topic(nil), publisher.topics...)
+}
+
+// Timezone is a fixed timezone provider.
+type Timezone string
+
+// Handle returns the timezone.
+func (timezone Timezone) Handle(context.Context) (string, error) { return string(timezone), nil }
+
+// TypeStore is an in-memory todo.TypeRepository.
+type TypeStore struct {
+	mutex      sync.Mutex
+	rows       []todo.Type
+	lastID     int64
+	Connectors map[int64]bool
+	// FailWith makes every write fail with this error when set.
+	FailWith error
+}
+
+var _ todo.TypeRepository = (*TypeStore)(nil)
+
+// NewTypeStore creates an empty store.
+func NewTypeStore() *TypeStore { return &TypeStore{Connectors: map[int64]bool{}} }
+
+// List returns the types ordered by sort order then id.
+func (store *TypeStore) List(context.Context) ([]todo.Type, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	out := append([]todo.Type(nil), store.rows...)
+	sort.SliceStable(out, func(left, right int) bool {
+		if out[left].SortOrder != out[right].SortOrder {
+			return out[left].SortOrder < out[right].SortOrder
+		}
+		return out[left].ID < out[right].ID
+	})
+	return out, nil
+}
+
+func (store *TypeStore) index(id int64) int {
+	for position, row := range store.rows {
+		if row.ID == id {
+			return position
+		}
+	}
+	return -1
+}
+
+// Add appends a type.
+func (store *TypeStore) Add(_ context.Context, name string) (int64, error) {
+	if store.FailWith != nil {
+		return 0, store.FailWith
+	}
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	for _, row := range store.rows {
+		if row.Name == name {
+			return 0, todo.ErrTypeDuplicate
+		}
+	}
+	store.lastID++
+	store.rows = append(store.rows, todo.Type{ID: store.lastID, Name: name, SortOrder: int64(len(store.rows))})
+	return store.lastID, nil
+}
+
+// SetInstruction stores the instruction.
+func (store *TypeStore) SetInstruction(_ context.Context, id int64, instruction string) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	position := store.index(id)
+	if position < 0 {
+		return todo.ErrTypeNotFound
+	}
+	store.rows[position].AIInstruction = instruction
+	return nil
+}
+
+// Update applies a partial update.
+func (store *TypeStore) Update(_ context.Context, id int64, update todo.TypeUpdate) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	position := store.index(id)
+	if position < 0 {
+		return todo.ErrTypeNotFound
+	}
+	if update.ConnectorID.Set && update.ConnectorID.Value != nil && !store.Connectors[*update.ConnectorID.Value] {
+		return todo.ErrUnknownConnector
+	}
+	if update.Name != nil {
+		store.rows[position].Name = *update.Name
+	}
+	if update.SortOrder != nil {
+		store.rows[position].SortOrder = *update.SortOrder
+	}
+	if update.ConnectorID.Set {
+		store.rows[position].ConnectorID = update.ConnectorID.Value
+	}
+	return nil
+}
+
+// Delete removes a type.
+func (store *TypeStore) Delete(_ context.Context, id int64) (int64, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	position := store.index(id)
+	if position < 0 {
+		return 0, todo.ErrTypeNotFound
+	}
+	store.rows = append(store.rows[:position], store.rows[position+1:]...)
+	return 0, nil
+}
+
+// Connectors is a fixed connector catalog.
+type Connectors todo.ConnectorCatalog
+
+var _ todo.ConnectorReader = Connectors{}
+
+// Catalog returns the catalog.
+func (connectors Connectors) Catalog(context.Context) (todo.ConnectorCatalog, error) {
+	return todo.ConnectorCatalog(connectors), nil
+}

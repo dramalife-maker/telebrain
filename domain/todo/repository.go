@@ -1,0 +1,194 @@
+package todo
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"unicode/utf8"
+)
+
+// CompletedMode says what a write does with completed_at.
+type CompletedMode int
+
+// Completed modes.
+const (
+	// CompletedClear sets completed_at to nothing.
+	CompletedClear CompletedMode = iota
+	// CompletedKeep leaves completed_at as it is.
+	CompletedKeep
+	// CompletedNow sets completed_at to the current UTC time.
+	CompletedNow
+)
+
+// Draft is a validated new todo.
+type Draft struct {
+	Title      string
+	Content    string
+	TypeID     *int64
+	StartAt    *string
+	DueAt      *string
+	SourceType *string
+	Source     *string
+	Params     *string
+}
+
+// Replacement is the full validated state a todo is rewritten to.
+type Replacement struct {
+	Title         string
+	Content       string
+	TypeID        *int64
+	StartAt       *string
+	DueAt         *string
+	Status        string
+	CompletedMode CompletedMode
+	// ReplaceParams tells whether Params replaces the stored parameters.
+	ReplaceParams bool
+	Params        *string
+}
+
+// Repository stores todos.
+type Repository interface {
+	// Create inserts a todo and returns its id.
+	Create(ctx context.Context, draft Draft) (int64, error)
+	// Get returns the todo, or ErrNotFound.
+	Get(ctx context.Context, id int64) (Todo, error)
+	// Replace rewrites a todo, or returns ErrNotFound.
+	Replace(ctx context.Context, id int64, replacement Replacement) error
+	// ListByStatus lists todos with the status (any status when empty), ordered by due time then id.
+	ListByStatus(ctx context.Context, status string, limit int) ([]Todo, error)
+	// ListActive lists open and doing todos, ordered by due time then id.
+	ListActive(ctx context.Context, limit int) ([]Todo, error)
+	// ListDoneWithCompletedAt lists done todos that have a completion time, newest first.
+	ListDoneWithCompletedAt(ctx context.Context) ([]Todo, error)
+	// SetStatus changes the status and start time; it reports false when the todo is missing or already has the status.
+	SetStatus(ctx context.Context, id int64, status string, startAt *string) (bool, error)
+	// Exists reports whether the todo exists.
+	Exists(ctx context.Context, id int64) (bool, error)
+	// TypeExists reports whether the todo type exists.
+	TypeExists(ctx context.Context, typeID int64) (bool, error)
+	// AdviceExists reports whether the inbox advice exists.
+	AdviceExists(ctx context.Context, adviceID int64) (bool, error)
+}
+
+// Todo type limits.
+const (
+	TypeNameMaxChars        = 20
+	TypeInstructionMaxChars = 1000
+)
+
+// Errors a todo type write can fail with.
+var (
+	ErrTypeEmpty          = errors.New("type name is empty")
+	ErrTypeTooLong        = errors.New("type name too long")
+	ErrInstructionTooLong = errors.New("type instruction too long")
+	ErrTypeDuplicate      = errors.New("type name already exists")
+	ErrTypeNotFound       = errors.New("todo type not found")
+	ErrUnknownConnector   = errors.New("unknown connector")
+)
+
+// Type is a todo type with the number of todos that use it.
+type Type struct {
+	ID          int64
+	Name        string
+	SortOrder   int64
+	TodoCount   int64
+	ConnectorID *int64
+	// AIInstruction is the text shown to the brain; empty when none.
+	AIInstruction string
+}
+
+// CleanTypeName trims a type name and checks it is present and at most TypeNameMaxChars characters.
+func CleanTypeName(name string) (string, error) {
+	trimmed := strings.TrimSpace(name)
+	if trimmed == "" {
+		return "", ErrTypeEmpty
+	}
+	if utf8.RuneCountInString(trimmed) > TypeNameMaxChars {
+		return "", ErrTypeTooLong
+	}
+	return trimmed, nil
+}
+
+// CheckInstruction rejects an instruction longer than TypeInstructionMaxChars characters.
+func CheckInstruction(instruction string) error {
+	if utf8.RuneCountInString(instruction) > TypeInstructionMaxChars {
+		return ErrInstructionTooLong
+	}
+	return nil
+}
+
+// OptionalInt64 distinguishes an omitted value (Set false) from null (Set true, Value nil) and a number.
+type OptionalInt64 struct {
+	Set   bool
+	Value *int64
+}
+
+// TypeUpdate is a partial update of a todo type; nil fields are left alone.
+type TypeUpdate struct {
+	Name        *string
+	SortOrder   *int64
+	ConnectorID OptionalInt64
+}
+
+// TypeRepository stores todo types.
+type TypeRepository interface {
+	// List returns the types ordered by sort order then id.
+	List(ctx context.Context) ([]Type, error)
+	// Add appends a type after the last one and returns its id; a name already in use is ErrTypeDuplicate.
+	Add(ctx context.Context, name string) (int64, error)
+	// SetInstruction stores the instruction, or returns ErrTypeNotFound.
+	SetInstruction(ctx context.Context, id int64, instruction string) error
+	// Update applies the changes in one transaction, or returns ErrTypeNotFound, ErrTypeDuplicate or ErrUnknownConnector.
+	Update(ctx context.Context, id int64, update TypeUpdate) error
+	// Delete removes the type, clears it from todos that use it and returns how many todos were cleared.
+	Delete(ctx context.Context, id int64) (int64, error)
+}
+
+// ConnectorParam is a parameter an external connector asks of its todos.
+type ConnectorParam struct {
+	Name        string  `json:"name"`
+	Label       string  `json:"label"`
+	Description string  `json:"description"`
+	Required    bool    `json:"required"`
+	Default     *string `json:"default"`
+}
+
+// Connector is the part of an external todo connector the todo tools show.
+type Connector struct {
+	ID     int64
+	Name   string
+	Params []ConnectorParam
+}
+
+// ConnectorCatalog is every connector and which one todos without a type use.
+type ConnectorCatalog struct {
+	Connectors         []Connector
+	DefaultConnectorID *int64
+}
+
+// Find returns the connector with id.
+func (catalog ConnectorCatalog) Find(id int64) (Connector, bool) {
+	for _, connector := range catalog.Connectors {
+		if connector.ID == id {
+			return connector, true
+		}
+	}
+	return Connector{}, false
+}
+
+// ConnectorReader reads the connectors.
+type ConnectorReader interface {
+	Catalog(ctx context.Context) (ConnectorCatalog, error)
+}
+
+// ResolveParamValue is the stored value, else the default, else empty.
+func ResolveParamValue(stored, fallback *string) string {
+	for _, candidate := range []*string{stored, fallback} {
+		if candidate != nil {
+			if trimmed := strings.TrimSpace(*candidate); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return ""
+}

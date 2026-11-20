@@ -10,6 +10,7 @@ func _() {
 	var x [1]struct{}
 	_ = x[ErrUnknown-1000]
 	_ = x[ErrNotFound-1001]
+	_ = x[ErrServiceUnavailable-1002]
 	_ = x[ErrUnmarshalBody-4100]
 	_ = x[ErrInvalidParameter-4101]
 	_ = x[ErrForbiddenHost-4102]
@@ -19,20 +20,20 @@ func _() {
 }
 
 const (
-	_ErrorCode_name_0 = "unknown errorresource not found"
+	_ErrorCode_name_0 = "unknown errorresource not foundservice unavailable"
 	_ErrorCode_name_1 = "unmarshal body failedinvalid parameterloopback host requiredcross-origin request rejected"
 	_ErrorCode_name_2 = "settings validation failedapply settings failed"
 )
 
 var (
-	_ErrorCode_index_0 = [...]uint8{0, 13, 31}
+	_ErrorCode_index_0 = [...]uint8{0, 13, 31, 50}
 	_ErrorCode_index_1 = [...]uint8{0, 21, 38, 60, 89}
 	_ErrorCode_index_2 = [...]uint8{0, 26, 47}
 )
 
 func (i ErrorCode) String() string {
 	switch {
-	case 1000 <= i && i <= 1001:
+	case 1000 <= i && i <= 1002:
 		i -= 1000
 		return _ErrorCode_name_0[_ErrorCode_index_0[i]:_ErrorCode_index_0[i+1]]
 	case 4100 <= i && i <= 4103:

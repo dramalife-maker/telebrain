@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	"telebrain/cmd/rdbms/migrate"
+	eventsctrl "telebrain/controllers/events"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/environment"
 	"telebrain/routers"
+	"telebrain/services/events"
 	"telebrain/services/supervisor"
 
 	"pkg/rdbms"
@@ -46,4 +49,18 @@ func provideSupervisorDependencies(
 		TelegramBaseURL: string(telegramBaseURL),
 		Output:          output,
 	}
+}
+
+// provideClock returns the wall clock the todo use cases read the time from.
+func provideClock() func() time.Time { return time.Now }
+
+// provideEventHub creates the change-event hub with its default coalescing window and stops it on cleanup.
+func provideEventHub() (*events.Hub, func()) {
+	hub := events.NewHub(events.Options{})
+	return hub, hub.Close
+}
+
+// provideEventsController creates the event stream controller with its default heartbeat.
+func provideEventsController(hub *events.Hub) *eventsctrl.Controller {
+	return eventsctrl.NewController(hub)
 }

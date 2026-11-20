@@ -20,6 +20,7 @@ type State struct {
 	reason     *string
 	startedAt  time.Time
 	boundPort  *uint16
+	mcpToken   string
 	hasPending atomic.Bool
 }
 
@@ -47,6 +48,13 @@ func (state *State) BoundPort() *uint16 {
 	return state.boundPort
 }
 
+// MCPToken returns the bearer token the MCP endpoint accepts, or "" in setup mode.
+func (state *State) MCPToken() string {
+	state.mutex.Lock()
+	defer state.mutex.Unlock()
+	return state.mcpToken
+}
+
 // IsPortAvailable reports whether 127.0.0.1:port can be bound right now.
 func (state *State) IsPortAvailable(port uint16) bool {
 	listener, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))))
@@ -63,12 +71,12 @@ func (state *State) MarkPendingApply() { state.hasPending.Store(true) }
 func (state *State) enterSetup(reason string) {
 	state.mutex.Lock()
 	defer state.mutex.Unlock()
-	state.mode, state.reason, state.boundPort, state.startedAt = entity.ModeSetup, &reason, nil, time.Now()
+	state.mode, state.reason, state.boundPort, state.mcpToken, state.startedAt = entity.ModeSetup, &reason, nil, "", time.Now()
 }
 
-func (state *State) enterRunning(port uint16) {
+func (state *State) enterRunning(port uint16, mcpToken string) {
 	state.mutex.Lock()
 	defer state.mutex.Unlock()
-	state.mode, state.reason, state.boundPort, state.startedAt = entity.ModeRunning, nil, &port, time.Now()
+	state.mode, state.reason, state.boundPort, state.mcpToken, state.startedAt = entity.ModeRunning, nil, &port, mcpToken, time.Now()
 	state.hasPending.Store(false)
 }
