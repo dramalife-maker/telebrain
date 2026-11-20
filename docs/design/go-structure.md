@@ -1,6 +1,6 @@
 # telebrain Go 版資料夾結構
 
-Go 改寫（`go-rewrite` 分支）的資料夾結構與分層規則。結構比照參考專案 `E:\workspace\backend\transaction\crm`（Clean Architecture + DDD + CQRS，Fiber、GORM、Google Wire、cobra、Go Workspace）；程式風格依 `golang-style-guide` skill。現有 Rust 版的模組與職責見 [architecture.md](./architecture.md)，行為以 `openspec/specs/` 與 `contract-tests/` 為準。
+Go 改寫（`go-rewrite` 分支）的資料夾結構與分層規則。結構比照內部參考專案（Clean Architecture + DDD + CQRS，Fiber、GORM、Google Wire、cobra、Go Workspace）；程式風格依 `golang-style-guide` skill。現有 Rust 版的模組與職責見 [architecture.md](./architecture.md)，行為以 `openspec/specs/` 與 `contract-tests/` 為準。
 
 ## 1. 頂層
 
@@ -22,7 +22,7 @@ pkg/                    共用模組（go.work 第二個 module，名稱 pkg）�
 views/                  內嵌的控制台前端（沿用 src/static 的檔案，以 embed 提供）
 contract-tests/         黑箱契約測試（自 main 合併，不在此分支另寫）
 Makefile                init、linter、build、wire、test
-.golangci.yml           linter 設定（比照 crm）
+.golangci.yml           linter 設定（比照參考專案）
 go.work                 . 與 ./pkg
 ```
 
