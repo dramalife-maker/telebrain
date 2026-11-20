@@ -65,6 +65,7 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
         .route("/settings", get(settings_page))
         .route("/static/{*path}", get(static_asset))
         .route("/api/status", get(get_status))
+        .route("/api/changelog", get(get_changelog))
         .route("/api/brain", get(get_brain))
         .route("/api/events", get(get_events))
         .route("/api/todos", get(list_todos).post(create_todo))
@@ -338,6 +339,10 @@ async fn get_status(State(state): State<SettingsState>) -> Json<Value> {
         "uptime_seconds": state.started_at.elapsed().as_secs(),
         "settings_pending_apply": state.settings_pending_apply.load(Ordering::SeqCst),
     }))
+}
+
+async fn get_changelog() -> Json<crate::changelog::ChangelogResponse> {
+    Json(crate::changelog::changelog_payload())
 }
 
 /// SSE 訂閱者計數守衛；連線結束時遞減。

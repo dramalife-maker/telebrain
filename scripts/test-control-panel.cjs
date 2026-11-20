@@ -117,6 +117,24 @@ async function fixture(browser, options = {}) {
       });
     }
     if (url.pathname === '/api/status') body = { ok: true, mode: 'running', version: 'review fixture', uptime_seconds: 3600, settings_pending_apply: serverPending };
+    if (url.pathname === '/api/changelog') {
+      body = options.changelog || {
+        ok: true,
+        current_version: 'review fixture',
+        releases: [
+          {
+            version: 'review fixture',
+            date: '2026-11-19',
+            sections: [{ title: '新增', items: ['含 <b>粗體</b> 與 `todo_ref` 的條目'] }],
+          },
+          {
+            version: '0.8.1',
+            date: '2026-11-16',
+            sections: [{ title: '修正', items: ['舊版修正'] }],
+          },
+        ],
+      };
+    }
     if (url.pathname === '/api/brain') body = { ok: true, agent: 'cursor', model: 'cursor-model', source: 'session' };
     if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? Array.from({ length: 24 }, (_, i) => ({ id: i + 1, title: '', content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' })) : [] };
     if (url.pathname === '/api/calendar') body = { ok: true, items: [], skipped_schedules: 0 };
@@ -1823,16 +1841,118 @@ async function check(name, body) {
       for (const [seconds, text] of cases) {
         await context.route('**/api/status', route => route.fulfill({ json: { ok: true, mode: 'running', version: '0.9.3', uptime_seconds: seconds, settings_pending_apply: false } }));
         await page.evaluate(() => refreshStatus());
-        assert.equal(await page.locator('footer[aria-label="運行資訊"]').innerText(), 'v0.9.3 · 已運行 ' + text);
+        assert.equal(await page.locator('#runtime-info').innerText(), 'v0.9.3 · 已運行 ' + text);
         await context.unroute('**/api/status');
       }
       assert.equal(await page.locator('[role="status"] footer').count(), 0);
       await context.route('**/api/status', route => route.abort());
       await page.evaluate(() => refreshStatus());
-      assert.match(await page.locator('footer[aria-label="運行資訊"]').innerText(), /v0.9.3/);
+      assert.match(await page.locator('#runtime-info').innerText(), /v0.9.3/);
       await page.locator('[data-tool="schedule"]').click();
       assert(!await page.locator('#page-actions').evaluate(e => e.inert));
       await context.close();
+    });
+
+    await check('changelog dialog opens with current version expanded', async () => {
+      const { context, page } = await fixture(browser);
+      await page.waitForSelector('#runtime-info:not([hidden])');
+      await page.locator('#runtime-info').click();
+      await page.waitForSelector('#changelog-overlay:not([hidden])');
+      await page.waitForSelector('#changelog-body details');
+      assert.equal(await page.locator('#changelog-title').innerText(), '更新紀錄');
+      const details = page.locator('#changelog-body details');
+      assert.equal(await details.count(), 2);
+      assert.equal(await details.nth(0).evaluate(el => el.open), true);
+      assert.equal(await details.nth(1).evaluate(el => el.open), false);
+      assert.match(await details.nth(0).locator('summary').innerText(), /vreview fixture · 2026-11-19/);
+      await page.locator('#changelog-close').click();
+      assert.equal(await page.locator('#changelog-overlay').isVisible(), false);
+      assert.equal(await page.evaluate(() => document.activeElement && document.activeElement.id), 'runtime-info');
+      await context.close();
+    });
+
+    await check('changelog item markup stays text and backticks become code', async () => {
+      const { context, page } = await fixture(browser);
+      await page.waitForSelector('#runtime-info:not([hidden])');
+      await page.locator('#runtime-info').click();
+      await page.waitForSelector('#changelog-overlay:not([hidden])');
+      await page.waitForSelector('#changelog-body li');
+      const item = page.locator('#changelog-body li').first();
+      assert.match(await item.innerText(), /<b>粗體<\/b>/);
+      assert.equal(await item.locator('code').innerText(), 'todo_ref');
+      assert.equal(await item.locator('b').count(), 0);
+      await context.close();
+    });
+
+    await check('changelog load failure shows message', async () => {
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/changelog', route => route.abort());
+      await page.waitForSelector('#runtime-info:not([hidden])');
+      await page.locator('#runtime-info').click();
+      await page.waitForFunction(() => document.getElementById('changelog-body')?.textContent === '無法載入更新紀錄');
+      assert.equal(await page.locator('#changelog-body').innerText(), '無法載入更新紀錄');
+      await context.close();
+    });
+
+    await check('changelog unseen dot after upgrade clears when opened', async () => {
+      const { context, page } = await fixture(browser, {
+        changelog: {
+          ok: true,
+          current_version: '0.9.0',
+          releases: [
+            { version: '0.9.0', date: '2026-11-19', sections: [{ title: '新增', items: ['新功能'] }] },
+            { version: '0.8.1', date: '2026-11-16', sections: [{ title: '修正', items: ['舊修正'] }] },
+          ],
+        },
+      });
+      await page.evaluate(() => localStorage.setItem('telebrain.changelog.seenVersion', '0.8.1'));
+      await context.route('**/api/status', route => route.fulfill({
+        json: { ok: true, mode: 'running', version: '0.9.0', uptime_seconds: 60, settings_pending_apply: false },
+      }));
+      await page.evaluate(() => refreshStatus());
+      await page.waitForFunction(() => document.getElementById('runtime-info')?.dataset.unseen === '1');
+      assert.match(await page.locator('#runtime-info').getAttribute('aria-label'), /更新紀錄/);
+      assert.match(await page.locator('#runtime-info').getAttribute('aria-label'), /新/);
+      await page.locator('#runtime-info').click();
+      await page.waitForSelector('#changelog-dialog');
+      assert.equal(await page.locator('#runtime-info').getAttribute('data-unseen'), '0');
+      assert.equal(await page.evaluate(() => localStorage.getItem('telebrain.changelog.seenVersion')), '0.9.0');
+      await page.reload();
+      await page.waitForSelector('#runtime-info:not([hidden])');
+      assert.equal(await page.locator('#runtime-info').getAttribute('data-unseen'), '0');
+      await context.close();
+    });
+
+    await check('changelog dialog screenshots at 1440 and 390', async () => {
+      const shotDir = process.env.CHANGELOG_SHOT_DIR || path.join(os.tmpdir(), 'telebrain-changelog-shots');
+      fs.mkdirSync(shotDir, { recursive: true });
+      for (const [width, height, name] of [[1440, 900, 'changelog-1440.png'], [390, 844, 'changelog-390.png']]) {
+        const { context, page, errors } = await fixture(browser, {
+          changelog: {
+            ok: true,
+            current_version: '0.9.0',
+            releases: [
+              { version: '0.9.0', date: '2026-11-19', sections: [{ title: '新增', items: ['控制台更新紀錄', '含 `todo_ref` 的條目'] }] },
+              { version: '0.8.1', date: '2026-11-16', sections: [{ title: '修正', items: ['舊版修正'] }] },
+            ],
+          },
+        });
+        await page.setViewportSize({ width, height });
+        await page.evaluate(() => localStorage.setItem('telebrain.changelog.seenVersion', '0.8.1'));
+        await context.route('**/api/status', route => route.fulfill({
+          json: { ok: true, mode: 'running', version: '0.9.0', uptime_seconds: 3600, settings_pending_apply: false },
+        }));
+        await page.evaluate(() => refreshStatus());
+        await page.waitForSelector('#runtime-info:not([hidden])');
+        await page.locator('#runtime-info').click();
+        await page.waitForSelector('#changelog-dialog');
+        const dest = path.join(shotDir, name);
+        await page.screenshot({ path: dest, fullPage: false });
+        assert.equal(fs.existsSync(dest), true);
+        assert.equal(errors.length, 0);
+        console.log('SHOT', dest);
+        await context.close();
+      }
     });
 
     await check('console initial failure, brain examples and cross-tab pending state', async () => {

@@ -1,5 +1,6 @@
 pub mod agents;
 pub mod brain;
+pub mod changelog;
 pub mod chat;
 pub mod cli;
 pub mod commands;

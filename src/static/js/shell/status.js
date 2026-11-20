@@ -147,6 +147,7 @@ async function refreshStatus() {
   }
   setText('runtime-info', 'v' + res.version + ' · 已運行 ' + formatUptime(res.uptime_seconds));
   el('runtime-info').hidden = false;
+  if (typeof syncChangelogIndicator === 'function') syncChangelogIndicator(res.version);
   const banner = el('status-reason-banner');
   const reasonEl = el('status-reason');
   if (banner && reasonEl) {

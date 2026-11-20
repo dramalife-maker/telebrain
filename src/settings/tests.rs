@@ -763,10 +763,14 @@ fn page_html_不顯示資料庫路徑() {
 fn page_html_狀態頁含版本已運行與原因() {
     let index = asset("index.html");
     assert!(
-        index.contains("aria-label=\"運行資訊\""),
-        "應有運行資訊標籤"
+        index.contains("aria-label=\"更新紀錄\""),
+        "版本標示應可開啟更新紀錄"
     );
     assert!(index.contains("id=\"runtime-info\""), "應有運行資訊元素");
+    assert!(
+        index.contains("js/shell/changelog.js"),
+        "應載入更新紀錄腳本"
+    );
     assert!(index.contains("id=\"status-reason\""), "應顯示設定模式原因");
     let shell_status = asset("js/shell/status.js");
     assert!(
@@ -1385,6 +1389,43 @@ async fn api_status_running時reason為null() {
         .as_u64()
         .expect("uptime_seconds 應為非負整數");
     let _ = uptime;
+}
+
+#[tokio::test]
+async fn api_changelog_returns_current_version_and_releases() {
+    let router = router(empty_state().await);
+    let (status, body) = call(router, get("/api/changelog")).await;
+    assert_eq!(status, StatusCode::OK, "實際：{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["current_version"], env!("CARGO_PKG_VERSION"));
+    let releases = json["releases"].as_array().expect("releases");
+    assert!(!releases.is_empty());
+    assert!(
+        releases
+            .iter()
+            .all(|r| r["version"].as_str() != Some("Unreleased"))
+    );
+    let first = &releases[0];
+    assert!(first["version"].as_str().is_some());
+    assert!(first["sections"].is_array());
+    let body_text = body.clone();
+    assert!(
+        !body_text.contains("<html"),
+        "response must not include HTML"
+    );
+}
+
+#[tokio::test]
+async fn api_changelog_rejects_cross_origin() {
+    let req = Request::builder()
+        .method("GET")
+        .uri("/api/changelog")
+        .header(header::HOST, "127.0.0.1:8765")
+        .header(header::ORIGIN, "http://evil.example")
+        .body(Body::empty())
+        .unwrap();
+    let (status, _) = call(router(empty_state().await), req).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]
