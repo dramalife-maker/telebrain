@@ -363,15 +363,16 @@ pub async fn record_delivery_success(
     Ok(())
 }
 
-/// 同話題在 tick 前 24 小時內送出、尚未略過、尚未結束、且已有水位的最新 sent 建議。
-pub async fn find_merge_target(
+/// 同話題在 tick 前 24 小時內送出、尚未略過、尚未結束、且已有水位的 sent 建議（話題群組）。
+/// 依 sent_at 由新到舊，最多 5 則。
+pub async fn list_topic_group(
     pool: &SqlitePool,
     chat_id: i64,
     thread_key: &str,
     now: DateTime<Utc>,
-) -> sqlx::Result<Option<AdviceBatchRecord>> {
+) -> sqlx::Result<Vec<AdviceBatchRecord>> {
     let now_text = now.format("%Y-%m-%d %H:%M:%S").to_string();
-    let row = sqlx::query(
+    let rows = sqlx::query(
         "SELECT * FROM inbox_advice_batches \
          WHERE source_chat_id = ? AND source_thread_key = ? \
            AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL \
@@ -379,15 +380,28 @@ pub async fn find_merge_target(
            AND datetime(sent_at) >= datetime(?, '-24 hours') \
            AND datetime(sent_at) <= datetime(?) \
          ORDER BY datetime(sent_at) DESC, id DESC \
-         LIMIT 1",
+         LIMIT 5",
     )
     .bind(chat_id)
     .bind(thread_key)
     .bind(&now_text)
     .bind(&now_text)
-    .fetch_optional(pool)
+    .fetch_all(pool)
     .await?;
-    Ok(row.and_then(row_to_batch))
+    Ok(rows.into_iter().filter_map(row_to_batch).collect())
+}
+
+/// 同話題話題群組中最新的一則；無群組成員時為 None。
+pub async fn find_merge_target(
+    pool: &SqlitePool,
+    chat_id: i64,
+    thread_key: &str,
+    now: DateTime<Utc>,
+) -> sqlx::Result<Option<AdviceBatchRecord>> {
+    Ok(list_topic_group(pool, chat_id, thread_key, now)
+        .await?
+        .into_iter()
+        .next())
 }
 
 /// 初次分析可參考的未結案建議。summary 取自 `result_json`，尚未截斷。
@@ -650,6 +664,319 @@ pub async fn commit_reeval_separate(
     .execute(pool)
     .await?;
     Ok(result.rows_affected() == 1)
+}
+
+/// 群組再判斷成功提交所需的 null 歸屬新建批參數。
+pub struct GroupNullBatch<'a> {
+    pub source_chat_id: i64,
+    pub source_thread_key: &'a str,
+    pub input_snapshot: &'a str,
+    pub home_chat_id: i64,
+    pub home_thread_id: Option<i64>,
+    pub sources: &'a [SourceRef],
+    pub snapshot_max_message_id: i64,
+    pub chat_title: Option<&'a str>,
+    pub thread_title: Option<&'a str>,
+}
+
+/// 單一交易：寫入歸屬、可選新建 pending_analysis、update／resolved、全員水位前進。
+/// 任一成員已略過或結案時整筆作廢，回 false。
+pub async fn commit_group_reeval(
+    pool: &SqlitePool,
+    member_ids: &[i64],
+    watermark: i64,
+    assignments: &[(i64, Option<i64>)],
+    updates: &[(i64, String)],
+    resolutions: &[(i64, String)],
+    null_batch: Option<GroupNullBatch<'_>>,
+) -> sqlx::Result<bool> {
+    let mut tx = pool.begin().await?;
+    for id in member_ids {
+        let open: Option<(i64,)> = sqlx::query_as(
+            "SELECT 1 FROM inbox_advice_batches \
+             WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        if open.is_none() {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+    }
+
+    let mut touched = HashSet::new();
+    for (advice_id, result_json) in updates {
+        let result = sqlx::query(
+            "UPDATE inbox_advice_batches \
+             SET result_json = ?, reeval_watermark = ?, reeval_attempts = 0, \
+                 reeval_next_attempt_at = NULL, last_error = NULL, updated_at = datetime('now') \
+             WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL",
+        )
+        .bind(result_json)
+        .bind(watermark)
+        .bind(advice_id)
+        .execute(&mut *tx)
+        .await?;
+        if result.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        touched.insert(*advice_id);
+    }
+    for (advice_id, resolved_at) in resolutions {
+        let result = sqlx::query(
+            "UPDATE inbox_advice_batches \
+             SET resolved_at = ?, reeval_watermark = ?, reeval_attempts = 0, \
+                 reeval_next_attempt_at = NULL, last_error = NULL, updated_at = datetime('now') \
+             WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL",
+        )
+        .bind(resolved_at)
+        .bind(watermark)
+        .bind(advice_id)
+        .execute(&mut *tx)
+        .await?;
+        if result.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+        touched.insert(*advice_id);
+    }
+
+    for id in member_ids {
+        if touched.contains(id) {
+            continue;
+        }
+        let result = sqlx::query(
+            "UPDATE inbox_advice_batches \
+             SET reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, \
+                 last_error = NULL, updated_at = datetime('now') \
+             WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL",
+        )
+        .bind(watermark)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        if result.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+    }
+
+    for (message_id, advice_id) in assignments {
+        let Some(owner) = advice_id else {
+            continue;
+        };
+        let Some(member) = get_batch_in_tx(&mut tx, *owner).await? else {
+            tx.rollback().await?;
+            return Ok(false);
+        };
+        claim_triggering_inbounds(
+            &mut tx,
+            *owner,
+            &[SourceRef::new(
+                member.source_chat_id,
+                if member.source_thread_key.is_empty() {
+                    None
+                } else {
+                    Some(member.source_thread_key.as_str())
+                },
+                *message_id,
+            )],
+        )
+        .await?;
+    }
+
+    if let Some(batch) = null_batch {
+        for src in batch.sources {
+            let exists: Option<(i64,)> = sqlx::query_as(
+                "SELECT 1 FROM inbox_advice_inputs \
+                 WHERE source_chat_id = ? AND source_thread_key = ? AND source_message_id = ?",
+            )
+            .bind(src.chat_id)
+            .bind(&src.thread_key)
+            .bind(src.message_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            if exists.is_some() {
+                tx.rollback().await?;
+                return Ok(false);
+            }
+        }
+        let batch_id = sqlx::query(
+            "INSERT INTO inbox_advice_batches \
+             (source_chat_id, source_thread_key, input_snapshot, home_chat_id, home_thread_id, \
+              status, analysis_attempts, delivery_attempts, next_attempt_at, reeval_watermark, \
+              source_chat_title, source_thread_title, created_at, updated_at) \
+             VALUES (?, ?, ?, ?, ?, 'pending_analysis', 0, 0, '1970-01-01 00:00:00', ?, ?, ?, \
+                     datetime('now'), datetime('now'))",
+        )
+        .bind(batch.source_chat_id)
+        .bind(batch.source_thread_key)
+        .bind(batch.input_snapshot)
+        .bind(batch.home_chat_id)
+        .bind(batch.home_thread_id)
+        .bind(batch.snapshot_max_message_id)
+        .bind(batch.chat_title)
+        .bind(batch.thread_title)
+        .execute(&mut *tx)
+        .await?
+        .last_insert_rowid();
+        for src in batch.sources {
+            sqlx::query(
+                "INSERT INTO inbox_advice_inputs \
+                 (batch_id, source_chat_id, source_thread_key, source_message_id, created_at) \
+                 VALUES (?, ?, ?, ?, datetime('now'))",
+            )
+            .bind(batch_id)
+            .bind(src.chat_id)
+            .bind(&src.thread_key)
+            .bind(src.message_id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+
+    tx.commit().await?;
+    Ok(true)
+}
+
+async fn get_batch_in_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    batch_id: i64,
+) -> sqlx::Result<Option<AdviceBatchRecord>> {
+    let row = sqlx::query("SELECT * FROM inbox_advice_batches WHERE id = ?")
+        .bind(batch_id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    Ok(row.and_then(row_to_batch))
+}
+
+/// 群組再判斷佔住：所有成員同步 +1；任一不可佔住則整組失敗。
+pub async fn reserve_group_reeval_attempt(
+    pool: &SqlitePool,
+    member_ids: &[i64],
+    now: DateTime<Utc>,
+    retry_delay_seconds: i64,
+) -> sqlx::Result<bool> {
+    if member_ids.is_empty() {
+        return Ok(false);
+    }
+    let now_text = now.format("%Y-%m-%d %H:%M:%S").to_string();
+    let retry_at = (now + Duration::seconds(retry_delay_seconds))
+        .format("%Y-%m-%d %H:%M:%S")
+        .to_string();
+    let mut tx = pool.begin().await?;
+    for id in member_ids {
+        let result = sqlx::query(
+            "UPDATE inbox_advice_batches \
+             SET reeval_attempts = reeval_attempts + 1, reeval_next_attempt_at = ?, \
+                 updated_at = datetime('now') \
+             WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL \
+               AND reeval_attempts < 3 \
+               AND (reeval_next_attempt_at IS NULL OR datetime(reeval_next_attempt_at) <= datetime(?))",
+        )
+        .bind(&retry_at)
+        .bind(id)
+        .bind(&now_text)
+        .execute(&mut *tx)
+        .await?;
+        if result.rows_affected() != 1 {
+            tx.rollback().await?;
+            return Ok(false);
+        }
+    }
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// 群組再判斷失敗。滿 3 次時推進所有成員水位並歸零嘗試次數。
+pub async fn record_group_reeval_failure(
+    pool: &SqlitePool,
+    member_ids: &[i64],
+    error: &str,
+    triggering_message_id: i64,
+) -> sqlx::Result<bool> {
+    if member_ids.is_empty() {
+        return Ok(false);
+    }
+    let attempts: i64 =
+        sqlx::query_scalar("SELECT reeval_attempts FROM inbox_advice_batches WHERE id = ?")
+            .bind(member_ids[0])
+            .fetch_one(pool)
+            .await?;
+    let exhausted = attempts >= 3;
+    if exhausted {
+        tracing::error!(
+            ?member_ids,
+            error,
+            triggering_message_id,
+            "inbox advice group re-evaluation attempt budget exhausted"
+        );
+    } else {
+        tracing::error!(
+            ?member_ids,
+            error,
+            "inbox advice group re-evaluation failed"
+        );
+    }
+    let mut tx = pool.begin().await?;
+    for id in member_ids {
+        if exhausted {
+            sqlx::query(
+                "UPDATE inbox_advice_batches \
+                 SET reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, \
+                     last_error = ?, updated_at = datetime('now') \
+                 WHERE id = ? AND dismissed_at IS NULL AND resolved_at IS NULL",
+            )
+            .bind(triggering_message_id)
+            .bind(error)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        } else {
+            sqlx::query(
+                "UPDATE inbox_advice_batches \
+                 SET last_error = ?, updated_at = datetime('now') \
+                 WHERE id = ? AND dismissed_at IS NULL AND resolved_at IS NULL",
+            )
+            .bind(error)
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(exhausted)
+}
+
+/// 已佔滿 3 次且下次時間已到：推進所有成員水位並歸零，不改建議內容。
+pub async fn advance_exhausted_group_reeval(
+    pool: &SqlitePool,
+    member_ids: &[i64],
+    triggering_message_id: i64,
+) -> sqlx::Result<()> {
+    tracing::error!(
+        ?member_ids,
+        triggering_message_id,
+        "inbox advice group re-evaluation attempt budget exhausted before completion"
+    );
+    let mut tx = pool.begin().await?;
+    for id in member_ids {
+        sqlx::query(
+            "UPDATE inbox_advice_batches \
+             SET reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, \
+                 updated_at = datetime('now') \
+             WHERE id = ? AND status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL \
+               AND reeval_attempts >= 3",
+        )
+        .bind(triggering_message_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    Ok(())
 }
 
 async fn claim_triggering_inbounds(
@@ -1593,7 +1920,7 @@ pub mod tests {
     }
 
     #[tokio::test]
-    async fn merge_target_is_newest_sent_suggestion_within_24_hours() {
+    async fn topic_group_is_newest_five_sent_suggestions_within_24_hours() {
         let store = temp_store().await;
         let pool = store.pool();
         let now = Utc::now();
@@ -1610,10 +1937,10 @@ pub mod tests {
 
         insert_sent_row(pool, 10, "42", &stale, Some(100), None, None).await;
         assert!(
-            find_merge_target(pool, -100, "42", now)
+            list_topic_group(pool, -100, "42", now)
                 .await
                 .unwrap()
-                .is_none()
+                .is_empty()
         );
 
         insert_sent_row(
@@ -1637,19 +1964,42 @@ pub mod tests {
         )
         .await;
         assert!(
-            find_merge_target(pool, -100, "42", now)
+            list_topic_group(pool, -100, "42", now)
                 .await
                 .unwrap()
-                .is_none()
+                .is_empty()
         );
 
         insert_sent_row(pool, 13, "42", &older, Some(400), None, None).await;
         insert_sent_row(pool, 14, "42", &newer, Some(500), None, None).await;
-        let target = find_merge_target(pool, -100, "42", now)
-            .await
-            .unwrap()
-            .expect("newer qualifying suggestion");
-        assert_eq!(target.id, 14);
+        let group = list_topic_group(pool, -100, "42", now).await.unwrap();
+        assert_eq!(group.iter().map(|b| b.id).collect::<Vec<_>>(), vec![14, 13]);
+        assert_eq!(
+            find_merge_target(pool, -100, "42", now)
+                .await
+                .unwrap()
+                .map(|b| b.id),
+            Some(14)
+        );
+
+        for hours in 6..=9 {
+            insert_sent_row(
+                pool,
+                10 + hours,
+                "42",
+                &stamp(hours),
+                Some(100 * hours),
+                None,
+                None,
+            )
+            .await;
+        }
+        let capped = list_topic_group(pool, -100, "42", now).await.unwrap();
+        assert_eq!(capped.len(), 5);
+        assert_eq!(
+            capped.iter().map(|b| b.id).collect::<Vec<_>>(),
+            vec![14, 13, 16, 17, 18]
+        );
 
         let source = SourceRef::new(-100, Some("held"), 1);
         let held = create_batch(
