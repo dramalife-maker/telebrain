@@ -1,6 +1,6 @@
 # telebrain Go 版資料夾結構
 
-Go 改寫（`go-rewrite` 分支）的資料夾結構與分層規則。結構比照參考專案 `E:\workspace\backend\transaction\crm`（Clean Architecture + DDD + CQRS，Fiber、GORM、Google Wire、cobra、Go Workspace）；程式風格依 `golang-style-guide` skill。現有 Rust 版的模組與職責見 [architecture.md](./architecture.md)，行為以 `openspec/specs/` 與 `contract-tests/` 為準。
+Go 改寫（`go-rewrite` 分支）的資料夾結構與分層規則。結構比照內部參考專案（Clean Architecture + DDD + CQRS，Fiber、GORM、Google Wire、cobra、Go Workspace）；程式風格依 `golang-style-guide` skill。現有 Rust 版的模組與職責見 [architecture.md](./architecture.md)，行為以 `openspec/specs/` 與 `contract-tests/` 為準。
 
 ## 1. 頂層
 
@@ -22,7 +22,7 @@ pkg/                    共用模組（go.work 第二個 module，名稱 pkg）�
 views/                  內嵌的控制台前端（沿用 src/static 的檔案，以 embed 提供）
 contract-tests/         黑箱契約測試（自 main 合併，不在此分支另寫）
 Makefile                init、linter、build、wire、test
-.golangci.yml           linter 設定（比照 crm）
+.golangci.yml           linter 設定（比照參考專案）
 go.work                 . 與 ./pkg
 ```
 
@@ -72,7 +72,20 @@ Go 版必須讓 `contract-tests/` 不經修改就通過，因此以下對外行�
 - `.brain/` 目錄與收件匣 JSONL 格式。
 - `TELEBRAIN_TELEGRAM_API_URL` 等測試替換點。
 
-## 5. 待決事項
+## 5. 桌面殼
 
-- 桌面殼：Rust 版以 Tauri 承載系統匣與視窗；Go 版的做法尚未決定。
-- SQLite driver：建議使用純 Go 實作（不需 CGO，Windows 建置較單純），由實作時確認與 GORM 的相容性。
+Go 版以 **Wails v3** 取代 Tauri，與 HTTP 服務在同一個行程：
+
+- 先啟動 HTTP 服務，Wails `WebviewWindow`（WebView2）載入 `http://127.0.0.1:<port>/`；`cmd/server` 仍可不帶 GUI 單獨執行（前景模式 `--console`）。
+- 系統匣使用 Wails `SystemTray`：左鍵開視窗，右鍵選單提供開啟設定與結束。
+- 關閉視窗只隱藏到系統匣、不停止服務；結束時正常關閉 HTTP 服務與背景任務（設逾時）。
+- 單一實例：再次啟動時叫回既有視窗。
+- 進入 setup 模式時自動開啟並聚焦設定視窗。
+- 桌面建置使用 `-ldflags "-H windowsgui"`；安裝程式需檢查並補裝 WebView2。
+- 安裝檔與版本號來源於實作桌面殼時決定（候選：Inno Setup 搭配根目錄 `VERSION`）。
+
+桌面殼排在搬移順序最後，在控制台前端內嵌之後。
+
+## 6. 其他約定
+
+- SQLite driver：使用純 Go 實作（不需 CGO），搭配 GORM。
