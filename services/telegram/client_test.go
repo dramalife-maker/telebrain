@@ -3,9 +3,11 @@ package telegram_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"testing"
@@ -212,5 +214,47 @@ func Test_Poll_ContinuesAfterError_TransientFailure(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("update was never delivered after the transient error")
+	}
+}
+
+// Feature: Telegram 連線
+//
+//	Scenario: 錯誤訊息不含 bot token（go-runtime-skeleton: Running mode status and Telegram connection）
+//	  Given 連不上的 Bot API 位址、無法解析的位址、回報失敗的 Bot API
+//	  When 呼叫 GetMe、SendMessage 與 GetUpdates
+//	  Then 回傳的錯誤字串都不含 token，也取不出帶網址的 *url.Error
+func Test_Client_Errors_OmitToken_Table(t *testing.T) {
+	const token = "123456:SECRETTOKEN"
+	failing := newFakeAPI(t, map[string][]string{"getMe": {`{"ok":false,"description":"Unauthorized"}`}})
+	tests := []struct {
+		name    string
+		baseURL string
+	}{
+		{name: "connection refused", baseURL: "http://127.0.0.1:1"},
+		{name: "unparsable base url", baseURL: "http://[::1"},
+		{name: "api error", baseURL: failing.server.URL},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			client := telegram.NewClient(testCase.baseURL, token)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_, getMeErr := client.GetMe(ctx)
+			sendErr := client.SendMessage(ctx, 1, nil, "x")
+			_, updatesErr := client.GetUpdates(ctx, 0, 0)
+
+			for name, err := range map[string]error{"GetMe": getMeErr, "SendMessage": sendErr, "GetUpdates": updatesErr} {
+				if err == nil {
+					continue
+				}
+				var urlErr *url.Error
+				if strings.Contains(err.Error(), token) || strings.Contains(err.Error(), "SECRETTOKEN") || errors.As(err, &urlErr) {
+					t.Errorf("%s error leaks the token: %v", name, err)
+				}
+			}
+			if getMeErr == nil {
+				t.Fatal("GetMe unexpectedly succeeded")
+			}
+		})
 	}
 }

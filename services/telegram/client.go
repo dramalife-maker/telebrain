@@ -5,10 +5,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strings"
 	"time"
 )
 
@@ -16,6 +19,8 @@ const (
 	pollTimeoutSeconds = 25
 	defaultRetryDelay  = time.Second
 	maxResponseBytes   = 8 * 1024 * 1024
+	// minMaskedTokenLength keeps masking from rewriting short placeholder tokens; real bot tokens are longer.
+	minMaskedTokenLength = 8
 )
 
 // User is a Telegram account.
@@ -109,6 +114,31 @@ func (client *Client) Poll(ctx context.Context, handle func(Update)) {
 	}
 }
 
+// redact turns a transport error into one that never carries the bot token:
+// the request URL of a *url.Error is dropped and any remaining token text is masked.
+func (client *Client) redact(method string, err error) error {
+	var urlErr *url.Error
+	if errors.As(err, &urlErr) {
+		err = urlErr.Err
+	}
+	message := err.Error()
+	if len(client.token) >= minMaskedTokenLength {
+		message = strings.ReplaceAll(message, client.token, "***")
+	}
+	return &redactedError{message: method + ": " + message, cause: err}
+}
+
+// redactedError is an error whose text has the bot token masked.
+type redactedError struct {
+	message string
+	cause   error
+}
+
+func (err *redactedError) Error() string { return err.message }
+
+// Unwrap exposes the URL-free cause so errors.Is still matches context errors.
+func (err *redactedError) Unwrap() error { return err.cause }
+
 type apiResponse struct {
 	OK          bool            `json:"ok"`
 	Result      json.RawMessage `json:"result"`
@@ -128,32 +158,32 @@ func (client *Client) call(ctx context.Context, method string, payload any, targ
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+"/bot"+client.token+"/"+method, body)
 	if err != nil {
-		return fmt.Errorf("%s: build request: %w", method, err)
+		return client.redact(method, fmt.Errorf("build request: %w", err))
 	}
 	request.Header.Set("Content-Type", "application/json")
 
 	// 2. 送出並讀回應
 	response, err := client.httpClient.Do(request)
 	if err != nil {
-		return fmt.Errorf("%s: %w", method, err)
+		return client.redact(method, err)
 	}
 	defer response.Body.Close()
 	content, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
 	if err != nil {
-		return fmt.Errorf("%s: read response: %w", method, err)
+		return client.redact(method, fmt.Errorf("read response: %w", err))
 	}
 
 	// 3. 解析並檢查 ok
 	var decoded apiResponse
 	if err := json.Unmarshal(content, &decoded); err != nil {
-		return fmt.Errorf("%s: decode response (HTTP %d): %w", method, response.StatusCode, err)
+		return client.redact(method, fmt.Errorf("decode response (HTTP %d): %w", response.StatusCode, err))
 	}
 	if !decoded.OK {
-		return fmt.Errorf("%s: telegram error (HTTP %d): %s", method, response.StatusCode, decoded.Description)
+		return client.redact(method, fmt.Errorf("telegram error (HTTP %d): %s", response.StatusCode, decoded.Description))
 	}
 	if target != nil {
 		if err := json.Unmarshal(decoded.Result, target); err != nil {
-			return fmt.Errorf("%s: decode result: %w", method, err)
+			return client.redact(method, fmt.Errorf("decode result: %w", err))
 		}
 	}
 	return nil

@@ -48,3 +48,4 @@ gen/
 # Go build output
 /telebrain
 /telebrain.exe
+/telebrain.exe~

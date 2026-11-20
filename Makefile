@@ -1,8 +1,9 @@
-VERSION := $(shell sed -n 's/^version = "\(.*\)"$$/\1/p' Cargo.toml | head -n 1)
+# 不依賴 sed／grep／head，Git Bash 與 PowerShell 皆可執行。
+VERSION := $(patsubst v%,%,$(shell git describe --tags --abbrev=0))
 GIT_COMMIT := $(shell git rev-parse --short HEAD)
 LDFLAGS := -X main.compileVersion=$(VERSION)-go+$(GIT_COMMIT)
 
-.PHONY: init linter build wire test contract-test list
+.PHONY: init linter build wire test contract-test
 
 init: ## Init project
 	@echo "init project..."
@@ -23,8 +24,7 @@ test: ## Run unit tests of the root and pkg modules
 	go test ./...
 	cd pkg && go test ./...
 
+contract-test: export GOWORK := off
+contract-test: export TELEBRAIN_BIN := $(CURDIR)/telebrain$(shell go env GOEXE)
 contract-test: build ## Run contract tests against the built executable
-	cd contract-tests && GOWORK=off TELEBRAIN_BIN="$(CURDIR)/telebrain$(shell go env GOEXE)" go test -count=1 ./...
-
-list:
-	@grep '^[^#[:space:]].*:' Makefile
+	cd contract-tests && go test -count=1 ./...
