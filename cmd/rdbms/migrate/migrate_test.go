@@ -1,7 +1,8 @@
-package rdbmscmd
+package migrate
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 	"testing"
 	"time"
@@ -45,7 +46,7 @@ func listColumns(ctx context.Context, t *testing.T, db *gorm.DB, table string) m
 func Test_Migrate_CreatesRustTables_EmptyDatabase(t *testing.T) {
 	ctx, db := openTemporaryDatabase(t)
 
-	if err := Migrate(ctx, db); err != nil {
+	if err := Run(ctx, db, io.Discard); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 
@@ -75,14 +76,14 @@ func Test_Migrate_CreatesRustTables_EmptyDatabase(t *testing.T) {
 //	  Then 不報錯且資料保留
 func Test_Migrate_IsIdempotent_KeepsData(t *testing.T) {
 	ctx, db := openTemporaryDatabase(t)
-	if err := Migrate(ctx, db); err != nil {
+	if err := Run(ctx, db, io.Discard); err != nil {
 		t.Fatalf("first Migrate: %v", err)
 	}
 	if err := db.WithContext(ctx).Exec("INSERT INTO app_settings (id, chat_token) VALUES (1, 'kept')").Error; err != nil {
 		t.Fatal(err)
 	}
 
-	if err := Migrate(ctx, db); err != nil {
+	if err := Run(ctx, db, io.Discard); err != nil {
 		t.Fatalf("second Migrate: %v", err)
 	}
 
@@ -115,7 +116,7 @@ func Test_Migrate_UpgradesLegacyTables_AddsAndDropsColumns(t *testing.T) {
 		}
 	}
 
-	if err := Migrate(ctx, db); err != nil {
+	if err := Run(ctx, db, io.Discard); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 

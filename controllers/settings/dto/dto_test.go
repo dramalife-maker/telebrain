@@ -1,0 +1,58 @@
+package dto
+
+import (
+	"encoding/json"
+	"testing"
+)
+
+const baseConfigJSON = `"chat":{"token":"t","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":"t"},"brain":{},"agents":{}`
+
+// Feature: 儲存設定請求
+//
+//	Scenario: 記錄選填欄位是否出現、忽略唯讀的 defaults（go-runtime-skeleton: Settings save validation parity）
+//	  Given 帶或不帶 heartbeat、inbox.advice_enabled 與 defaults 的請求本文
+//	  When 解碼成 SaveConfigRequest
+//	  Then HasHeartbeat 與 HasAdviceEnabled 反映欄位是否存在；defaults 不造成未知欄位錯誤
+func Test_SaveConfigRequest_UnmarshalJSON_RecordsPresence_Table(t *testing.T) {
+	tests := []struct {
+		name                 string
+		body                 string
+		wantHeartbeat        bool
+		wantAdviceEnabled    bool
+		wantHeartbeatMinutes uint64
+	}{
+		{name: "neither field", body: `{` + baseConfigJSON + `}`, wantHeartbeatMinutes: 30},
+		{name: "heartbeat only", body: `{` + baseConfigJSON + `,"heartbeat":{"interval_minutes":5}}`, wantHeartbeat: true, wantHeartbeatMinutes: 5},
+		{name: "advice only", body: `{` + baseConfigJSON + `,"inbox":{"advice_enabled":true}}`, wantAdviceEnabled: true, wantHeartbeatMinutes: 30},
+		{name: "inbox without advice", body: `{` + baseConfigJSON + `,"inbox":{"raw_retention_days":3}}`, wantHeartbeatMinutes: 30},
+		{name: "defaults key is ignored", body: `{` + baseConfigJSON + `,"defaults":{"brain_briefing":"x"}}`, wantHeartbeatMinutes: 30},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			var request SaveConfigRequest
+
+			if err := json.Unmarshal([]byte(testCase.body), &request); err != nil {
+				t.Fatalf("Unmarshal: %v", err)
+			}
+
+			if request.HasHeartbeat != testCase.wantHeartbeat || request.HasAdviceEnabled != testCase.wantAdviceEnabled || request.Config.Heartbeat.IntervalMinutes != testCase.wantHeartbeatMinutes {
+				t.Fatalf("request = %+v", request)
+			}
+		})
+	}
+}
+
+// Feature: 儲存設定請求
+//
+//	Scenario: 不合法的本文回傳錯誤
+//	  Given 不是 JSON 物件或缺必填欄位的本文
+//	  When 解碼成 SaveConfigRequest
+//	  Then 回傳錯誤
+func Test_SaveConfigRequest_UnmarshalJSON_ReturnsError_Table(t *testing.T) {
+	for _, body := range []string{`[]`, `{`, `{}`} {
+		var request SaveConfigRequest
+		if err := json.Unmarshal([]byte(body), &request); err == nil {
+			t.Errorf("body %q was accepted: %+v", body, request)
+		}
+	}
+}

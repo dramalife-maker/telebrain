@@ -83,6 +83,9 @@ func (config Config) validateStructure() error {
 	if !agent.Enabled {
 		return fmt.Errorf("brain.agent = %q 被設成 enabled: false", config.Brain.Agent)
 	}
+	if config.Heartbeat.IntervalMinutes < 1 {
+		return fmt.Errorf("heartbeat.interval_minutes 不得小於 1")
+	}
 	if activeHours := config.Heartbeat.normalizedActiveHours(); activeHours != "" {
 		if err := validateActiveHours(activeHours); err != nil {
 			return fmt.Errorf("heartbeat.active_hours：%w", err)

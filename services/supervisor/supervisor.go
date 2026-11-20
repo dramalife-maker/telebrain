@@ -11,11 +11,12 @@ import (
 	"time"
 
 	"telebrain/application/settings/dto"
+	"telebrain/controllers/middleware"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/routers"
 	"telebrain/services/telegram"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v3"
 )
 
 const (
@@ -91,7 +92,7 @@ func (supervisor *Supervisor) runSetup(ctx context.Context, reason string) error
 		return fmt.Errorf("listen for setup mode: %w", err)
 	}
 	supervisor.State.enterSetup(reason)
-	stop := supervisor.serve(listener)
+	stop := supervisor.serve(ctx, listener)
 	defer stop()
 	url := "http://" + listener.Addr().String() + "/?view=settings"
 	fmt.Fprintf(supervisor.Output, "setup mode: %s (%s)\n", url, reason)
@@ -123,7 +124,7 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	if err != nil {
 		return fmt.Sprintf("listen on %s: %v", address, err), nil
 	}
-	stop := supervisor.serve(listener)
+	stop := supervisor.serve(ctx, listener)
 	defer stop()
 	supervisor.State.enterRunning(config.MCP.Port)
 	slog.InfoContext(ctx, "running mode ready", "address", address, "brain_agent", config.Brain.Agent)
@@ -191,23 +192,26 @@ func (supervisor *Supervisor) probe(ctx context.Context, boundPort *uint16) erro
 	return nil
 }
 
-// serve starts the HTTP server on listener and returns the function that stops it.
-func (supervisor *Supervisor) serve(listener net.Listener) func() {
-	app := fiber.New(fiber.Config{DisableStartupMessage: true})
+// serve starts the HTTP server on listener and returns the function that stops it gracefully.
+// The server also stops when ctx ends.
+func (supervisor *Supervisor) serve(ctx context.Context, listener net.Listener) func() {
+	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	supervisor.Console.Register(app)
+	gracefulCtx, stopServing := context.WithCancel(ctx)
 	serveDone := make(chan struct{})
 	go func() {
 		defer close(serveDone)
-		if err := app.Listener(listener); err != nil {
+		err := app.Listener(listener, fiber.ListenConfig{
+			DisableStartupMessage: true,
+			GracefulContext:       gracefulCtx,
+			ShutdownTimeout:       shutdownTimeout,
+		})
+		if err != nil {
 			slog.Error("http server stopped", "error", err)
 		}
 	}()
 	return func() {
-		ctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
-		defer cancel()
-		if err := app.ShutdownWithContext(ctx); err != nil {
-			slog.Warn("http server shutdown failed", "error", err)
-		}
+		stopServing()
 		<-serveDone
 	}
 }

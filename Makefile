@@ -3,6 +3,10 @@ VERSION := $(patsubst v%,%,$(shell git describe --tags --abbrev=0))
 GIT_COMMIT := $(shell git rev-parse --short HEAD)
 LDFLAGS := -X main.compileVersion=$(VERSION)-go+$(GIT_COMMIT)
 
+# 工具預設取 PATH；其他專案的工具版本較舊時，以 make linter GOLANGCI_LINT=<路徑> 覆寫。
+GOLANGCI_LINT ?= golangci-lint
+WIRE ?= wire
+
 .PHONY: init linter build wire test contract-test
 
 init: ## Init project
@@ -11,14 +15,14 @@ init: ## Init project
 
 linter: ## Linter
 	@echo "linter..."
-	golangci-lint run --timeout 5m ./...
-	cd pkg && golangci-lint run --timeout 5m ./...
+	"$(GOLANGCI_LINT)" run --timeout 5m ./...
+	cd pkg && "$(GOLANGCI_LINT)" run --timeout 5m ./...
 
 build: ## Build exec
 	go build -ldflags "$(LDFLAGS)"
 
 wire: ## Generate wireinject
-	go generate -x -tags wireinject ./cmd/server
+	"$(WIRE)" gen ./cmd/server
 
 test: ## Run unit tests of the root and pkg modules
 	go test ./...

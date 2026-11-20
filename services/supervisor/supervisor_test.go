@@ -18,10 +18,11 @@ import (
 
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
-	rdbmscmd "telebrain/cmd/rdbms"
+	"telebrain/cmd/rdbms/migrate"
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
 	"telebrain/database/repository"
+	settingsdomain "telebrain/domain/settings"
 	"telebrain/routers"
 	"telebrain/services/supervisor"
 
@@ -49,13 +50,33 @@ func (locked *lockedBuffer) String() string {
 	return locked.buffer.String()
 }
 
+// sentMessage is the part of a sendMessage request the tests assert on.
+type sentMessage struct {
+	ChatID int64  `json:"chat_id"`
+	Text   string `json:"text"`
+}
+
+// okBody is the common part of the settings API responses.
+type okBody struct {
+	OK    bool   `json:"ok"`
+	Error string `json:"error"`
+}
+
+// statusBody is the body of GET /api/status.
+type statusBody struct {
+	OK                   bool    `json:"ok"`
+	Mode                 string  `json:"mode"`
+	Reason               *string `json:"reason"`
+	SettingsPendingApply bool    `json:"settings_pending_apply"`
+}
+
 // fakeTelegram records Bot API calls; getUpdates waits briefly and returns nothing.
 type fakeTelegram struct {
 	server *httptest.Server
 
 	mutex   sync.Mutex
 	methods []string
-	sent    []map[string]any
+	sent    []sentMessage
 	getMeOK bool
 }
 
@@ -68,7 +89,7 @@ func newFakeTelegram(t *testing.T, getMeOK bool) *fakeTelegram {
 		fake.mutex.Lock()
 		fake.methods = append(fake.methods, method)
 		if method == "sendMessage" {
-			var body map[string]any
+			var body sentMessage
 			_ = json.Unmarshal(content, &body)
 			fake.sent = append(fake.sent, body)
 		}
@@ -92,10 +113,10 @@ func newFakeTelegram(t *testing.T, getMeOK bool) *fakeTelegram {
 	return fake
 }
 
-func (fake *fakeTelegram) listSent() []map[string]any {
+func (fake *fakeTelegram) listSent() []sentMessage {
 	fake.mutex.Lock()
 	defer fake.mutex.Unlock()
-	return append([]map[string]any(nil), fake.sent...)
+	return append([]sentMessage(nil), fake.sent...)
 }
 
 func (fake *fakeTelegram) countMethod(method string) int {
@@ -127,7 +148,7 @@ func startSupervisor(t *testing.T, telegramURL string) *harness {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := rdbmscmd.Migrate(ctx, db); err != nil {
+	if err := migrate.Run(ctx, db, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -165,7 +186,8 @@ func (harness *harness) waitSetupBase(t *testing.T) string {
 	return ""
 }
 
-func (harness *harness) request(t *testing.T, method, url string, body any) map[string]any {
+// requestJSON sends one request with an optional JSON body and decodes the JSON response into Response.
+func requestJSON[Response any](t *testing.T, harness *harness, method, url string, body any) Response {
 	t.Helper()
 	var reader io.Reader
 	if body != nil {
@@ -182,28 +204,28 @@ func (harness *harness) request(t *testing.T, method, url string, body any) map[
 		t.Fatalf("%s %s: %v", method, url, err)
 	}
 	defer response.Body.Close()
-	var decoded map[string]any
+	var decoded Response
 	_ = json.NewDecoder(response.Body).Decode(&decoded)
 	return decoded
 }
 
-func (harness *harness) waitMode(t *testing.T, base, mode string) map[string]any {
+func (harness *harness) waitMode(t *testing.T, base, mode string) statusBody {
 	t.Helper()
 	deadline := time.Now().Add(waitTimeout)
 	for time.Now().Before(deadline) {
 		request, _ := http.NewRequest(http.MethodGet, base+"/api/status", nil)
 		if response, err := harness.httpClient.Do(request); err == nil {
-			var status map[string]any
+			var status statusBody
 			_ = json.NewDecoder(response.Body).Decode(&status)
 			response.Body.Close()
-			if status["mode"] == mode {
+			if status.Mode == mode {
 				return status
 			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("mode %q not reached at %s; output:\n%s", mode, base, harness.output.String())
-	return nil
+	return statusBody{}
 }
 
 func reservePort(t *testing.T) int {
@@ -216,15 +238,17 @@ func reservePort(t *testing.T) int {
 	return listener.Addr().(*net.TCPAddr).Port
 }
 
-func buildSettingsBody(port int) map[string]any {
-	return map[string]any{
-		"chat": map[string]any{
-			"token": "123456:SUPERVISOR", "group_id": 1001, "admin_id": 1001,
-			"allowed": map[string]any{"1001": map[string]any{"user_ids": []int64{1001}}},
-		},
-		"mcp":    map[string]any{"port": port, "token": "mcp-token"},
-		"agents": map[string]any{"claude-code": map[string]any{"command": "agent"}},
-	}
+// buildSettingsConfig returns a complete configuration that listens on port.
+func buildSettingsConfig(port int) settingsdomain.Config {
+	config := settingsdomain.NewFirstRunConfig()
+	config.Chat.Token = "123456:SUPERVISOR"
+	config.Chat.Allowed = map[int64]settingsdomain.ChatAccess{1001: {UserIDs: []int64{1001}}}
+	config.Chat.GroupID = 1001
+	config.Chat.AdminID = 1001
+	config.MCP.Port = uint16(port)
+	config.MCP.Token = "mcp-token"
+	config.Agents = map[string]settingsdomain.AgentConfig{"claude-code": {Command: "agent", Enabled: true, Profile: settingsdomain.ProfileClaudeCode}}
+	return config
 }
 
 // Feature: 啟動模式切換
@@ -240,14 +264,14 @@ func Test_Supervisor_Run_SwitchesFromSetupToRunning_AfterApply(t *testing.T) {
 
 	setupStatus := harness.waitMode(t, setupBase, "setup")
 	port := reservePort(t)
-	saved := harness.request(t, http.MethodPut, setupBase+"/settings/api/config", buildSettingsBody(port))
-	applied := harness.request(t, http.MethodPost, setupBase+"/settings/api/apply", nil)
+	saved := requestJSON[okBody](t, harness, http.MethodPut, setupBase+"/settings/api/config", buildSettingsConfig(port))
+	applied := requestJSON[okBody](t, harness, http.MethodPost, setupBase+"/settings/api/apply", nil)
 	runningStatus := harness.waitMode(t, "http://127.0.0.1:"+strconv.Itoa(port), "running")
 
-	if setupStatus["settings_pending_apply"] != false || saved["ok"] != true || applied["ok"] != true {
+	if setupStatus.SettingsPendingApply || !saved.OK || !applied.OK {
 		t.Fatalf("setup=%v saved=%v applied=%v", setupStatus, saved, applied)
 	}
-	if runningStatus["ok"] != true || runningStatus["reason"] != nil {
+	if !runningStatus.OK || runningStatus.Reason != nil {
 		t.Fatalf("running status = %v", runningStatus)
 	}
 	deadline := time.Now().Add(waitTimeout)
@@ -255,7 +279,7 @@ func Test_Supervisor_Run_SwitchesFromSetupToRunning_AfterApply(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	sent := telegram.listSent()
-	if telegram.countMethod("getMe") == 0 || len(sent) != 1 || sent[0]["chat_id"] != float64(1001) || !strings.Contains(sent[0]["text"].(string), "claude-code") {
+	if telegram.countMethod("getMe") == 0 || len(sent) != 1 || sent[0].ChatID != 1001 || !strings.Contains(sent[0].Text, "claude-code") {
 		t.Fatalf("telegram calls: getMe=%d sent=%v updates=%d", telegram.countMethod("getMe"), sent, telegram.countMethod("getUpdates"))
 	}
 
@@ -280,9 +304,9 @@ func Test_Supervisor_Run_RejectsApply_NoSettings(t *testing.T) {
 	harness := startSupervisor(t, newFakeTelegram(t, true).server.URL)
 	setupBase := harness.waitSetupBase(t)
 
-	applied := harness.request(t, http.MethodPost, setupBase+"/settings/api/apply", nil)
+	applied := requestJSON[okBody](t, harness, http.MethodPost, setupBase+"/settings/api/apply", nil)
 
-	if applied["ok"] != false || applied["error"] == nil {
+	if applied.OK || applied.Error == "" {
 		t.Fatalf("applied = %v", applied)
 	}
 	harness.waitMode(t, setupBase, "setup")
@@ -297,9 +321,9 @@ func Test_Supervisor_Run_RejectsApply_NoSettings(t *testing.T) {
 func Test_Supervisor_Run_ReturnsError_GetMeFails(t *testing.T) {
 	harness := startSupervisor(t, newFakeTelegram(t, false).server.URL)
 	setupBase := harness.waitSetupBase(t)
-	harness.request(t, http.MethodPut, setupBase+"/settings/api/config", buildSettingsBody(reservePort(t)))
+	requestJSON[okBody](t, harness, http.MethodPut, setupBase+"/settings/api/config", buildSettingsConfig(reservePort(t)))
 
-	harness.request(t, http.MethodPost, setupBase+"/settings/api/apply", nil)
+	requestJSON[okBody](t, harness, http.MethodPost, setupBase+"/settings/api/apply", nil)
 
 	select {
 	case err := <-harness.runResult:

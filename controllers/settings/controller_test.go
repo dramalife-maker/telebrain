@@ -12,10 +12,16 @@ import (
 
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
+	"telebrain/controllers/middleware"
 	settingsctrl "telebrain/controllers/settings"
+	"telebrain/controllers/settings/dto"
+	statusctrl "telebrain/controllers/status"
+	runtimedomain "telebrain/domain/runtime"
 	settingsdomain "telebrain/domain/settings"
+	"telebrain/entity"
+	"telebrain/routers"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v3"
 )
 
 type memoryRepository struct{ result settingsdomain.LoadResult }
@@ -39,6 +45,14 @@ type fakeApplier struct{ err error }
 
 func (applier fakeApplier) Apply(context.Context) error { return applier.err }
 
+// fixedProvider is a StatusProvider that always reports setup mode.
+type fixedProvider struct{}
+
+func (fixedProvider) Snapshot() runtimedomain.Snapshot {
+	return runtimedomain.Snapshot{Mode: entity.ModeSetup}
+}
+
+// newTestApp registers the console routes exactly as the server does.
 func newTestApp(applier fakeApplier) *fiber.App {
 	repository := &memoryRepository{}
 	controller := settingsctrl.NewController(
@@ -46,16 +60,16 @@ func newTestApp(applier fakeApplier) *fiber.App {
 		command.NewSaveConfig(repository, fakeRuntime{}),
 		command.NewApplyConfig(applier),
 	)
-	app := fiber.New(fiber.Config{DisableStartupMessage: true})
-	app.Get("/settings/api/config", controller.Get)
-	app.Put("/settings/api/config", controller.Put)
-	app.Post("/settings/api/apply", controller.Apply)
+	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
+	routers.NewConsole(controller, statusctrl.NewController(fixedProvider{})).Register(app)
 	return app
 }
 
-func sendJSON(t *testing.T, app *fiber.App, method, path, body string) (int, map[string]any) {
+// sendJSON sends one request to app and decodes the JSON response body into Response.
+func sendJSON[Response any](t *testing.T, app *fiber.App, method, path, body string) (int, Response) {
 	t.Helper()
 	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	request.Host = "127.0.0.1:8765"
 	request.Header.Set("Content-Type", "application/json")
 	response, err := app.Test(request)
 	if err != nil {
@@ -63,7 +77,7 @@ func sendJSON(t *testing.T, app *fiber.App, method, path, body string) (int, map
 	}
 	defer response.Body.Close()
 	content, _ := io.ReadAll(response.Body)
-	var decoded map[string]any
+	var decoded Response
 	if err := json.Unmarshal(content, &decoded); err != nil {
 		t.Fatalf("%s %s: decode %q: %v", method, path, content, err)
 	}
@@ -73,6 +87,7 @@ func sendJSON(t *testing.T, app *fiber.App, method, path, body string) (int, map
 const validConfigJSON = `{
   "chat": {"token": "123456:ABCDEFGH", "allowed": {"1001": {"user_ids": [1001]}}, "group_id": 1001, "admin_id": 1001},
   "mcp": {"port": 9100, "token": "__KEEP__"},
+  "brain": {},
   "agents": {"claude-code": {"command": "x"}}
 }`
 
@@ -83,17 +98,13 @@ const validConfigJSON = `{
 //	  When GET /settings/api/config
 //	  Then 回 200，含 ok、source template、notice、遮罩的 config、defaults 與 secret_hints
 func Test_Controller_Get_ReturnsTemplateShape_NoSettings(t *testing.T) {
-	status, body := sendJSON(t, newTestApp(fakeApplier{}), http.MethodGet, "/settings/api/config", "")
+	status, body := sendJSON[dto.GetConfigResponse](t, newTestApp(fakeApplier{}), http.MethodGet, "/settings/api/config", "")
 
-	if status != http.StatusOK || body["ok"] != true || body["source"] != "template" || body["notice"] == nil {
-		t.Fatalf("status=%d body=%v", status, body)
+	if status != http.StatusOK || !body.OK || body.Source != "template" || body.Notice == nil {
+		t.Fatalf("status=%d body=%+v", status, body)
 	}
-	config, _ := body["config"].(map[string]any)
-	mcp, _ := config["mcp"].(map[string]any)
-	defaults, _ := body["defaults"].(map[string]any)
-	hints, _ := body["secret_hints"].(map[string]any)
-	if mcp["token"] != "__KEEP__" || defaults["brain_briefing"] == nil || len(hints) != 3 {
-		t.Fatalf("body = %v", body)
+	if body.Config.MCP.Token != "__KEEP__" || body.Defaults["brain_briefing"] == "" || len(body.SecretHints) != 3 {
+		t.Fatalf("body = %+v", body)
 	}
 }
 
@@ -115,13 +126,13 @@ func Test_Controller_Put_RejectsUnparsableBody_Table(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			status, body := sendJSON(t, newTestApp(fakeApplier{}), http.MethodPut, "/settings/api/config", testCase.body)
+			status, body := sendJSON[dto.ErrorsResponse](t, newTestApp(fakeApplier{}), http.MethodPut, "/settings/api/config", testCase.body)
 
-			errorsList, _ := body["errors"].([]any)
-			first, _ := errorsList[0].(map[string]any)
-			message, _ := first["message"].(string)
-			if status != http.StatusBadRequest || body["ok"] != false || first["field"] != "general" || !strings.HasPrefix(message, "設定內容無法解析") {
-				t.Fatalf("status=%d body=%v", status, body)
+			if status != http.StatusBadRequest || body.OK || len(body.Errors) == 0 {
+				t.Fatalf("status=%d body=%+v", status, body)
+			}
+			if first := body.Errors[0]; first.Field != "general" || !strings.HasPrefix(first.Message, "設定內容無法解析") {
+				t.Fatalf("first error = %+v", first)
 			}
 		})
 	}
@@ -129,16 +140,21 @@ func Test_Controller_Put_RejectsUnparsableBody_Table(t *testing.T) {
 
 // Feature: 設定 API
 //
-//	Scenario: PUT 驗證失敗回報欄位
-//	  Given 缺少 token 與允許聊天的設定
+//	Scenario: PUT 驗證失敗回報欄位（go-runtime-skeleton: Settings save validation parity）
+//	  Given 含必填欄位但 token 為空、沒有允許聊天的設定
 //	  When PUT /settings/api/config
-//	  Then 回 400，errors 列出失敗的欄位
+//	  Then 回 400，errors 依序列出 chat.token、mcp.token 與 general 的失敗
 func Test_Controller_Put_ReturnsFieldErrors_InvalidSettings(t *testing.T) {
-	status, body := sendJSON(t, newTestApp(fakeApplier{}), http.MethodPut, "/settings/api/config", `{"mcp":{"token":"t"}}`)
+	invalid := `{"chat":{"token":"","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":""},"brain":{},"agents":{}}`
 
-	errorsList, _ := body["errors"].([]any)
-	if status != http.StatusBadRequest || body["ok"] != false || len(errorsList) == 0 {
-		t.Fatalf("status=%d body=%v", status, body)
+	status, body := sendJSON[dto.ErrorsResponse](t, newTestApp(fakeApplier{}), http.MethodPut, "/settings/api/config", invalid)
+
+	var fields []string
+	for _, fieldError := range body.Errors {
+		fields = append(fields, fieldError.Field)
+	}
+	if status != http.StatusBadRequest || body.OK || strings.Join(fields, ",") != "chat.token,mcp.token,general" {
+		t.Fatalf("status=%d body=%+v fields=%v", status, body, fields)
 	}
 }
 
@@ -151,17 +167,15 @@ func Test_Controller_Put_ReturnsFieldErrors_InvalidSettings(t *testing.T) {
 func Test_Controller_PutThenGet_ReturnsStoredMasked(t *testing.T) {
 	app := newTestApp(fakeApplier{})
 
-	putStatus, putBody := sendJSON(t, app, http.MethodPut, "/settings/api/config", validConfigJSON)
-	getStatus, getBody := sendJSON(t, app, http.MethodGet, "/settings/api/config", "")
+	putStatus, putBody := sendJSON[dto.OKResponse](t, app, http.MethodPut, "/settings/api/config", validConfigJSON)
+	getStatus, getBody := sendJSON[dto.GetConfigResponse](t, app, http.MethodGet, "/settings/api/config", "")
 
-	if putStatus != http.StatusOK || putBody["ok"] != true {
-		t.Fatalf("put: status=%d body=%v", putStatus, putBody)
+	if putStatus != http.StatusOK || !putBody.OK {
+		t.Fatalf("put: status=%d body=%+v", putStatus, putBody)
 	}
-	config, _ := getBody["config"].(map[string]any)
-	chat, _ := config["chat"].(map[string]any)
-	hints, _ := getBody["secret_hints"].(map[string]any)
-	if getStatus != http.StatusOK || getBody["source"] != "store" || chat["token"] != "__KEEP__" || hints["chat.token"] != "EFGH" {
-		t.Fatalf("get: status=%d body=%v", getStatus, getBody)
+	hint := getBody.SecretHints["chat.token"]
+	if getStatus != http.StatusOK || getBody.Source != "store" || getBody.Config.Chat.Token != "__KEEP__" || hint == nil || *hint != "EFGH" {
+		t.Fatalf("get: status=%d body=%+v", getStatus, getBody)
 	}
 }
 
@@ -183,10 +197,10 @@ func Test_Controller_Apply_ReportsResult_Table(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			status, body := sendJSON(t, newTestApp(testCase.applier), http.MethodPost, "/settings/api/apply", "")
+			status, body := sendJSON[dto.ApplyResponse](t, newTestApp(testCase.applier), http.MethodPost, "/settings/api/apply", "")
 
-			if status != http.StatusOK || body["ok"] != testCase.wantOK || (body["error"] != nil) != testCase.wantError {
-				t.Fatalf("status=%d body=%v", status, body)
+			if status != http.StatusOK || body.OK != testCase.wantOK || (body.Error != "") != testCase.wantError {
+				t.Fatalf("status=%d body=%+v", status, body)
 			}
 		})
 	}

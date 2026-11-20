@@ -3,26 +3,25 @@ package middleware
 
 import (
 	"log/slog"
-	"net/http"
 	"strings"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v3"
 )
 
 // SameOrigin rejects a request unless its Host is a loopback name (127.0.0.1,
 // localhost or [::1], any port, any letter case) and, when an Origin header is
 // present, the Origin authority equals the Host. A missing Host is rejected.
-func SameOrigin(ctx *fiber.Ctx) error {
-	host := string(ctx.Request().Header.Host())
+func SameOrigin(ctx fiber.Ctx) error {
+	host := string(ctx.RequestCtx().Request.Header.Host())
 	if !isLoopbackHost(host) {
 		slog.WarnContext(ctx.Context(), "reject request with non-loopback host", "host", host)
-		return ctx.Status(http.StatusForbidden).SendString("loopback host required")
+		return ctx.Status(fiber.StatusForbidden).SendString("loopback host required")
 	}
-	if origin := ctx.Get(fiber.HeaderOrigin); origin != "" {
+	if origin := ctx.Req().Get(fiber.HeaderOrigin); origin != "" {
 		authority := strings.TrimPrefix(strings.TrimPrefix(origin, "http://"), "https://")
 		if authority != host {
 			slog.WarnContext(ctx.Context(), "reject cross-origin request", "origin", origin, "host", host)
-			return ctx.Status(http.StatusForbidden).SendString("cross-origin request rejected")
+			return ctx.Status(fiber.StatusForbidden).SendString("cross-origin request rejected")
 		}
 	}
 	return ctx.Next()

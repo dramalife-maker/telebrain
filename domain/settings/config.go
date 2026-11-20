@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"reflect"
 	"strings"
 )
 
@@ -38,7 +39,7 @@ func (profile *ProfileName) UnmarshalJSON(data []byte) error {
 		*profile = ProfileName(name)
 		return nil
 	}
-	return fmt.Errorf("unknown agent profile %q", name)
+	return newUnknownVariantError(name, string(ProfileClaudeCode), string(ProfileCursor), string(ProfileKiro), string(ProfileCodex), string(ProfileAgy))
 }
 
 // TodoDestination selects where confirmed inbox todos are written.
@@ -61,7 +62,7 @@ func (destination *TodoDestination) UnmarshalJSON(data []byte) error {
 		*destination = TodoDestination(name)
 		return nil
 	}
-	return fmt.Errorf("unknown todo destination %q", name)
+	return newUnknownVariantError(name, string(TodoDestinationMyTodo), string(TodoDestinationMCPAgent))
 }
 
 // Config is the full runtime configuration; its JSON form is the settings API contract.
@@ -221,11 +222,88 @@ func NormalizeDigestTimes(times []string) []string {
 	return cleaned
 }
 
+// formatExpected lists names the way the Rust implementation's JSON errors do.
+func formatExpected(names []string) string {
+	quoted := make([]string, len(names))
+	for index, name := range names {
+		quoted[index] = "`" + name + "`"
+	}
+	switch len(quoted) {
+	case 1:
+		return quoted[0]
+	case 2:
+		return quoted[0] + " or " + quoted[1]
+	default:
+		return "one of " + strings.Join(quoted, ", ")
+	}
+}
+
+func newUnknownVariantError(value string, variants ...string) error {
+	return fmt.Errorf("unknown variant `%s`, expected %s", value, formatExpected(variants))
+}
+
+// jsonFieldNames returns the JSON field names of the struct target points to, in declaration order.
+func jsonFieldNames(target any) []string {
+	structType := reflect.TypeOf(target).Elem()
+	names := make([]string, 0, structType.NumField())
+	for index := 0; index < structType.NumField(); index++ {
+		if name, _, _ := strings.Cut(structType.Field(index).Tag.Get("json"), ","); name != "" && name != "-" {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// rejectUnknownField fails with "unknown field `x`, expected ..." for the first object key, in input order, that target does not declare.
+func rejectUnknownField(data []byte, target any) error {
+	known := map[string]bool{}
+	names := jsonFieldNames(target)
+	for _, name := range names {
+		known[name] = true
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	if _, err := decoder.Token(); err != nil {
+		return err
+	}
+	for decoder.More() {
+		keyToken, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		key, _ := keyToken.(string)
+		if !known[key] {
+			return fmt.Errorf("unknown field `%s`, expected %s", key, formatExpected(names))
+		}
+		var skipped json.RawMessage
+		if err := decoder.Decode(&skipped); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // decodeStrict decodes data into target rejecting unknown fields.
 func decodeStrict(data []byte, target any) error {
+	if err := rejectUnknownField(data, target); err != nil {
+		return err
+	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.DisallowUnknownFields()
 	return decoder.Decode(target)
+}
+
+// requireFields fails with "missing field `name`" for the first name, in the given order, absent from the JSON object.
+func requireFields(data []byte, names ...string) error {
+	var present map[string]json.RawMessage
+	if err := json.Unmarshal(data, &present); err != nil {
+		return err
+	}
+	for _, name := range names {
+		if _, isPresent := present[name]; !isPresent {
+			return fmt.Errorf("missing field `%s`", name)
+		}
+	}
+	return nil
 }
 
 // UnmarshalJSON decodes strictly, taking defaults for omitted fields.
@@ -236,6 +314,9 @@ func (config *Config) UnmarshalJSON(data []byte) error {
 		Scheduler: newDefaultScheduler(), Inbox: newDefaultInbox(), Heartbeat: newDefaultHeartbeat(),
 	}
 	if err := decodeStrict(data, &decoded); err != nil {
+		return err
+	}
+	if err := requireFields(data, "chat", "mcp", "brain", "agents"); err != nil {
 		return err
 	}
 	*config = Config(decoded)
@@ -249,6 +330,9 @@ func (chat *ChatConfig) UnmarshalJSON(data []byte) error {
 	if err := decodeStrict(data, &decoded); err != nil {
 		return err
 	}
+	if err := requireFields(data, "token", "allowed", "group_id", "admin_id"); err != nil {
+		return err
+	}
 	*chat = ChatConfig(decoded)
 	return nil
 }
@@ -258,6 +342,9 @@ func (mcp *MCPConfig) UnmarshalJSON(data []byte) error {
 	type plain MCPConfig
 	decoded := plain(newDefaultMCP())
 	if err := decodeStrict(data, &decoded); err != nil {
+		return err
+	}
+	if err := requireFields(data, "token"); err != nil {
 		return err
 	}
 	*mcp = MCPConfig(decoded)
@@ -326,6 +413,9 @@ func (access *ChatAccess) UnmarshalJSON(data []byte) error {
 	if err := decodeStrict(data, &decoded); err != nil {
 		return err
 	}
+	if err := requireFields(data, "user_ids"); err != nil {
+		return err
+	}
 	*access = ChatAccess(decoded)
 	return nil
 }
@@ -335,6 +425,9 @@ func (entry *InboxWhitelistEntry) UnmarshalJSON(data []byte) error {
 	type plain InboxWhitelistEntry
 	var decoded plain
 	if err := decodeStrict(data, &decoded); err != nil {
+		return err
+	}
+	if err := requireFields(data, "chat_id"); err != nil {
 		return err
 	}
 	*entry = InboxWhitelistEntry(decoded)

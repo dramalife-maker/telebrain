@@ -47,31 +47,51 @@ func Test_NewFirstRunConfig_MatchesRustTemplate_JSON(t *testing.T) {
 	}
 }
 
+// buildConfigJSON returns a JSON object holding every required section; overrides replace sections.
+func buildConfigJSON(t *testing.T, overrides map[string]any) string {
+	t.Helper()
+	sections := map[string]any{
+		"chat":   map[string]any{"token": "", "allowed": map[string]any{}, "group_id": 0, "admin_id": 0},
+		"mcp":    map[string]any{"token": ""},
+		"brain":  map[string]any{},
+		"agents": map[string]any{},
+	}
+	for name, value := range overrides {
+		sections[name] = value
+	}
+	encoded, err := json.Marshal(sections)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(encoded)
+}
+
 // Feature: 設定 JSON 形狀
 //
-//	Scenario: 解碼嚴格且缺欄位用預設值
-//	  Given 不同的 JSON 內容
+//	Scenario: 解碼嚴格且可省略的欄位用預設值（go-runtime-skeleton: Settings save validation parity）
+//	  Given 含必填欄位、其餘省略或帶錯的 JSON
 //	  When 解碼成 Config
-//	  Then 未知欄位被拒；缺少的欄位取預設值；不合法的列舉被拒
+//	  Then 未知欄位與不合法的列舉被拒；省略的欄位取預設值
 func Test_Config_UnmarshalJSON_StrictWithDefaults_Table(t *testing.T) {
 	tests := []struct {
 		name      string
-		input     string
+		overrides map[string]any
+		raw       string
 		wantError bool
 		check     func(t *testing.T, config Config)
 	}{
 		{
-			name:  "empty object takes every default",
-			input: `{}`,
+			name:      "required sections only takes every default",
+			overrides: nil,
 			check: func(t *testing.T, config Config) {
-				if config.MCP.Port != 8765 || config.Scheduler.Timezone != "Asia/Taipei" || config.Heartbeat.IntervalMinutes != 30 {
+				if config.MCP.Port != 8765 || config.Scheduler.Timezone != "Asia/Taipei" || config.Heartbeat.IntervalMinutes != 30 || config.Chat.Platform != "telegram" {
 					t.Fatalf("defaults not applied: %+v", config)
 				}
 			},
 		},
 		{
-			name:  "agent defaults to enabled claude-code",
-			input: `{"agents":{"a":{"command":"x"}}}`,
+			name:      "agent defaults to enabled claude-code",
+			overrides: map[string]any{"agents": map[string]any{"a": map[string]any{"command": "x"}}},
 			check: func(t *testing.T, config Config) {
 				agent := config.Agents["a"]
 				if !agent.Enabled || agent.Profile != ProfileClaudeCode {
@@ -79,14 +99,17 @@ func Test_Config_UnmarshalJSON_StrictWithDefaults_Table(t *testing.T) {
 				}
 			},
 		},
-		{name: "unknown top-level field", input: `{"extra":1}`, wantError: true},
-		{name: "unknown nested field", input: `{"mcp":{"extra":1}}`, wantError: true},
-		{name: "invalid profile", input: `{"agents":{"a":{"profile":"nope"}}}`, wantError: true},
-		{name: "invalid todo destination", input: `{"inbox":{"todo_destination":"nope"}}`, wantError: true},
-		{name: "port out of range", input: `{"mcp":{"port":70000}}`, wantError: true},
+		{name: "unknown top-level field", overrides: map[string]any{"extra": 1}, wantError: true},
+		{name: "unknown nested field", overrides: map[string]any{"mcp": map[string]any{"token": "", "extra": 1}}, wantError: true},
+		{name: "invalid profile", overrides: map[string]any{"agents": map[string]any{"a": map[string]any{"profile": "nope"}}}, wantError: true},
+		{name: "invalid todo destination", overrides: map[string]any{"inbox": map[string]any{"todo_destination": "nope"}}, wantError: true},
+		{name: "port out of range", overrides: map[string]any{"mcp": map[string]any{"token": "", "port": 70000}}, wantError: true},
 		{
-			name:  "chat ids as object keys",
-			input: `{"chat":{"allowed":{"-100":{"user_ids":[1],"thread_ids":[null,5]}}}}`,
+			name: "chat ids as object keys",
+			overrides: map[string]any{"chat": map[string]any{
+				"token": "", "group_id": 0, "admin_id": 0,
+				"allowed": map[string]any{"-100": map[string]any{"user_ids": []int64{1}, "thread_ids": []any{nil, 5}}},
+			}},
 			check: func(t *testing.T, config Config) {
 				access := config.Chat.Allowed[-100]
 				if len(access.ThreadIDs) != 2 || access.ThreadIDs[0] != nil || *access.ThreadIDs[1] != 5 {
@@ -98,7 +121,7 @@ func Test_Config_UnmarshalJSON_StrictWithDefaults_Table(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			var config Config
-			err := json.Unmarshal([]byte(testCase.input), &config)
+			err := json.Unmarshal([]byte(buildConfigJSON(t, testCase.overrides)), &config)
 
 			if testCase.wantError {
 				if err == nil {
@@ -111,6 +134,114 @@ func Test_Config_UnmarshalJSON_StrictWithDefaults_Table(t *testing.T) {
 			}
 			testCase.check(t, config)
 		})
+	}
+}
+
+// Feature: 設定 JSON 形狀
+//
+//	Scenario: 缺少必填欄位時回報第一個缺漏的欄位（go-runtime-skeleton: Settings save validation parity）
+//	  Given 各區段缺少必填欄位的 JSON
+//	  When 解碼成 Config
+//	  Then 錯誤訊息為「missing field `欄位`」，欄位依宣告順序取第一個缺漏的
+func Test_Config_UnmarshalJSON_ReportsMissingField_Table(t *testing.T) {
+	tests := []struct {
+		name  string
+		raw   string
+		field string
+	}{
+		{name: "no sections", raw: `{}`, field: "chat"},
+		{name: "mcp missing", raw: `{"chat":{"token":"","allowed":{},"group_id":0,"admin_id":0}}`, field: "mcp"},
+		{name: "brain missing", raw: `{"chat":{"token":"","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":""}}`, field: "brain"},
+		{name: "agents missing", raw: `{"chat":{"token":"","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":""},"brain":{}}`, field: "agents"},
+		{name: "chat without fields", raw: `{"chat":{},"mcp":{},"brain":{},"agents":{}}`, field: "token"},
+		{name: "chat without allowed", raw: `{"chat":{"token":"t"},"mcp":{},"brain":{},"agents":{}}`, field: "allowed"},
+		{name: "chat without group id", raw: `{"chat":{"token":"t","allowed":{}},"mcp":{},"brain":{},"agents":{}}`, field: "group_id"},
+		{name: "chat without admin id", raw: `{"chat":{"token":"t","allowed":{},"group_id":1},"mcp":{},"brain":{},"agents":{}}`, field: "admin_id"},
+		{name: "mcp without token", raw: `{"chat":{"token":"t","allowed":{},"group_id":1,"admin_id":1},"mcp":{},"brain":{},"agents":{}}`, field: "token"},
+		{name: "access without user ids", raw: `{"chat":{"token":"t","allowed":{"1":{}},"group_id":1,"admin_id":1},"mcp":{"token":"t"},"brain":{},"agents":{}}`, field: "user_ids"},
+		{name: "whitelist entry without chat id", raw: `{"chat":{"token":"t","allowed":{},"group_id":1,"admin_id":1},"mcp":{"token":"t"},"brain":{},"agents":{},"inbox":{"dm_whitelist":[{}]}}`, field: "chat_id"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			var config Config
+			err := json.Unmarshal([]byte(testCase.raw), &config)
+
+			want := "missing field `" + testCase.field + "`"
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("error = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+// Feature: 設定 JSON 形狀
+//
+//	Scenario: 未知欄位與不合法的列舉使用 Rust 版的錯誤訊息（go-runtime-skeleton: Settings save validation parity）
+//	  Given 帶未知欄位或不合法列舉值的 JSON
+//	  When 解碼成 Config
+//	  Then 錯誤訊息與 Rust 版（serde）相同
+func Test_Config_UnmarshalJSON_UsesRustErrorText_Table(t *testing.T) {
+	tests := []struct {
+		name      string
+		overrides map[string]any
+		want      string
+	}{
+		{
+			name:      "unknown top-level field",
+			overrides: map[string]any{"surprise": 1},
+			want:      "unknown field `surprise`, expected one of `chat`, `mcp`, `brain`, `scheduler`, `inbox`, `heartbeat`, `agents`",
+		},
+		{
+			name:      "unknown mcp field",
+			overrides: map[string]any{"mcp": map[string]any{"token": "", "surprise": 1}},
+			want:      "unknown field `surprise`, expected one of `host`, `port`, `token`",
+		},
+		{
+			name:      "unknown scheduler field",
+			overrides: map[string]any{"scheduler": map[string]any{"surprise": 1}},
+			want:      "unknown field `surprise`, expected one of `poll_interval_seconds`, `max_lateness_minutes`, `timezone`",
+		},
+		{
+			name:      "invalid profile",
+			overrides: map[string]any{"agents": map[string]any{"a": map[string]any{"profile": "nope"}}},
+			want:      "unknown variant `nope`, expected one of `claude-code`, `cursor`, `kiro`, `codex`, `agy`",
+		},
+		{
+			name:      "invalid todo destination",
+			overrides: map[string]any{"inbox": map[string]any{"todo_destination": "nope"}},
+			want:      "unknown variant `nope`, expected `mytodo` or `mcp_agent`",
+		},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			var config Config
+			err := json.Unmarshal([]byte(buildConfigJSON(t, testCase.overrides)), &config)
+
+			if err == nil || err.Error() != testCase.want {
+				t.Fatalf("error = %v, want %q", err, testCase.want)
+			}
+		})
+	}
+}
+
+// Feature: 設定驗證
+//
+//	Scenario: 心跳間隔為 0 時 general 也回報（go-runtime-skeleton: Settings save validation parity）
+//	  Given 心跳間隔為 0 的設定
+//	  When 呼叫 ValidateForSave
+//	  Then 先有 heartbeat.interval_minutes，最後有 general 且訊息與 Rust 版相同
+func Test_Config_ValidateForSave_ReportsHeartbeatIntervalInGeneral(t *testing.T) {
+	config := buildValidConfig()
+	config.Heartbeat.IntervalMinutes = 0
+
+	errors := config.ValidateForSave(SaveOptions{IsPortAvailable: func(uint16) bool { return true }})
+
+	want := []FieldError{
+		{Field: "heartbeat.interval_minutes", Message: "interval_minutes 不得小於 1"},
+		{Field: "general", Message: "heartbeat.interval_minutes 不得小於 1"},
+	}
+	if !reflect.DeepEqual(errors, want) {
+		t.Fatalf("errors = %+v, want %+v", errors, want)
 	}
 }
 

@@ -1,0 +1,14 @@
+package migrate
+
+import "telebrain/cmd/rdbms/migrate/files"
+
+// versions lists every migration in creation order; `rdbms make` appends new entries.
+var versions = []Version{
+	{ID: 1795181508, Func: &files.Migrate1795181508{}, DependsOn: []int64{}},
+	{ID: 1795181509, Func: &files.Migrate1795181509{}, DependsOn: []int64{1795181508}},
+	{ID: 1795181510, Func: &files.Migrate1795181510{}, DependsOn: []int64{1795181508}},
+	{ID: 1795181511, Func: &files.Migrate1795181511{}, DependsOn: []int64{1795181509, 1795181510}},
+	{ID: 1795181512, Func: &files.Migrate1795181512{}, DependsOn: []int64{1795181511}},
+	{ID: 1795181513, Func: &files.Seeder1795181513{}, DependsOn: []int64{1795181509, 1795181512}},
+	{ID: 1795181514, Func: &files.Seeder1795181514{}, DependsOn: []int64{1795181509}},
+}

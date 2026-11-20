@@ -4,8 +4,9 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 
-	rdbmscmd "telebrain/cmd/rdbms"
+	"telebrain/cmd/rdbms/migrate"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/environment"
 	"telebrain/routers"
@@ -22,7 +23,7 @@ func provideDatabase(ctx context.Context, options environment.Options) (*gorm.DB
 	if err != nil {
 		return nil, nil, err
 	}
-	if err := rdbmscmd.Migrate(ctx, db); err != nil {
+	if err := migrate.Run(ctx, db, os.Stdout); err != nil {
 		_ = rdbms.Close(db)
 		return nil, nil, fmt.Errorf("migrate %s: %w", options.DBPath, err)
 	}

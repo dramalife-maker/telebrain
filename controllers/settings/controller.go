@@ -2,21 +2,17 @@
 package settings
 
 import (
-	"encoding/json"
 	"errors"
-	"fmt"
-	"log/slog"
-	"net/http"
 
 	"telebrain/application/settings/command"
-	"telebrain/application/settings/dto"
+	applicationdto "telebrain/application/settings/dto"
 	"telebrain/application/settings/query"
-	settingsdomain "telebrain/domain/settings"
+	"telebrain/controllers/settings/dto"
 
-	"github.com/gofiber/fiber/v2"
+	errorpkg "pkg/error"
+
+	"github.com/gofiber/fiber/v3"
 )
-
-const generalField = "general"
 
 // Controller handles GET/PUT /settings/api/config and POST /settings/api/apply.
 type Controller struct {
@@ -31,83 +27,43 @@ func NewController(getConfig *query.GetConfig, saveConfig *command.SaveConfig, a
 }
 
 // Get returns the stored settings (masked) or the first-run template.
-func (controller *Controller) Get(ctx *fiber.Ctx) error {
-	result, err := controller.getConfig.Handle(ctx.UserContext())
+func (controller *Controller) Get(ctx fiber.Ctx) (dto.GetConfigResponse, error) {
+	result, err := controller.getConfig.Handle(ctx.Context())
 	if err != nil {
-		return respondFieldErrors(ctx, http.StatusInternalServerError, generalField, err.Error())
+		return dto.GetConfigResponse{}, errorpkg.ErrUnknown.Err().WithError(err)
 	}
-	return ctx.JSON(fiber.Map{
-		"ok":           true,
-		"source":       result.Source,
-		"notice":       result.Notice,
-		"config":       result.Config,
-		"defaults":     result.Defaults,
-		"secret_hints": result.SecretHints,
-	})
+	return dto.GetConfigResponse{
+		OK:          true,
+		Source:      result.Source,
+		Notice:      result.Notice,
+		Config:      result.Config,
+		Defaults:    result.Defaults,
+		SecretHints: result.SecretHints,
+	}, nil
 }
 
-// Put validates and stores the settings.
-func (controller *Controller) Put(ctx *fiber.Ctx) error {
-	// 1. 解析請求本文
-	input, err := parseSaveInput(ctx.Body())
-	if err != nil {
-		return respondFieldErrors(ctx, http.StatusBadRequest, generalField, fmt.Sprintf("設定內容無法解析：%v", err))
-	}
-
-	// 2. 儲存並對應錯誤
-	err = controller.saveConfig.Handle(ctx.UserContext(), input)
-	var validationError *dto.ValidationError
+// Put validates and stores the settings; a failed validation is answered with the field errors.
+func (controller *Controller) Put(ctx fiber.Ctx, request dto.SaveConfigRequest) error {
+	err := controller.saveConfig.Handle(ctx.Context(), applicationdto.SaveConfigInput{
+		Config:           request.Config,
+		HasHeartbeat:     request.HasHeartbeat,
+		HasAdviceEnabled: request.HasAdviceEnabled,
+	})
+	var validationError *applicationdto.ValidationError
 	switch {
 	case err == nil:
-		return ctx.JSON(fiber.Map{"ok": true})
+		return ctx.JSON(dto.OKResponse{OK: true})
 	case errors.As(err, &validationError):
-		return ctx.Status(http.StatusBadRequest).JSON(fiber.Map{"ok": false, "errors": validationError.Fields})
+		return ctx.Status(fiber.StatusBadRequest).JSON(dto.ErrorsResponse{OK: false, Errors: validationError.Fields})
 	default:
-		slog.ErrorContext(ctx.UserContext(), "save settings failed", "error", err)
-		return respondFieldErrors(ctx, http.StatusInternalServerError, generalField, err.Error())
+		return errorpkg.ErrUnknown.Err().WithError(err)
 	}
 }
 
-// Apply switches the process to the stored settings.
-func (controller *Controller) Apply(ctx *fiber.Ctx) error {
-	if err := controller.applyConfig.Handle(ctx.UserContext()); err != nil {
-		return ctx.JSON(fiber.Map{"ok": false, "error": err.Error()})
+// Apply switches the process to the stored settings; a rejected apply is still HTTP 200 with ok false.
+func (controller *Controller) Apply(ctx fiber.Ctx) (dto.ApplyResponse, error) {
+	if err := controller.applyConfig.Handle(ctx.Context()); err != nil {
+		return dto.ApplyResponse{OK: false, Error: err.Error()}, nil
 	}
-	return ctx.JSON(fiber.Map{"ok": true})
-}
-
-// parseSaveInput decodes the request body; the read-only "defaults" key is dropped.
-func parseSaveInput(body []byte) (dto.SaveConfigInput, error) {
-	var sections map[string]json.RawMessage
-	if err := json.Unmarshal(body, &sections); err != nil {
-		return dto.SaveConfigInput{}, err
-	}
-	delete(sections, "defaults")
-
-	input := dto.SaveConfigInput{}
-	_, input.HasHeartbeat = sections["heartbeat"]
-	if rawInbox, hasInbox := sections["inbox"]; hasInbox {
-		var inboxFields map[string]json.RawMessage
-		if err := json.Unmarshal(rawInbox, &inboxFields); err == nil {
-			_, input.HasAdviceEnabled = inboxFields["advice_enabled"]
-		}
-	}
-
-	filtered, err := json.Marshal(sections)
-	if err != nil {
-		return dto.SaveConfigInput{}, err
-	}
-	var config settingsdomain.Config
-	if err := json.Unmarshal(filtered, &config); err != nil {
-		return dto.SaveConfigInput{}, err
-	}
-	input.Config = config
-	return input, nil
-}
-
-func respondFieldErrors(ctx *fiber.Ctx, status int, field, message string) error {
-	return ctx.Status(status).JSON(fiber.Map{
-		"ok":     false,
-		"errors": []settingsdomain.FieldError{{Field: field, Message: message}},
-	})
+	return dto.ApplyResponse{OK: true}, nil
 }

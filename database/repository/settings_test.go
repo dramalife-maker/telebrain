@@ -2,12 +2,13 @@ package repository
 
 import (
 	"context"
+	"io"
 	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
-	rdbmscmd "telebrain/cmd/rdbms"
+	"telebrain/cmd/rdbms/migrate"
 	settingsdomain "telebrain/domain/settings"
 
 	"pkg/rdbms"
@@ -22,7 +23,7 @@ func newTemporaryRepository(t *testing.T) (context.Context, *SettingsRepository)
 		t.Fatalf("open database: %v", err)
 	}
 	t.Cleanup(func() { _ = rdbms.Close(db) })
-	if err := rdbmscmd.Migrate(ctx, db); err != nil {
+	if err := migrate.Run(ctx, db, io.Discard); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return ctx, NewSettingsRepository(db)

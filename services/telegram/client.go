@@ -73,18 +73,22 @@ func (client *Client) GetMe(ctx context.Context) (User, error) {
 
 // SendMessage sends text to chatID; a nil threadID targets the General topic.
 func (client *Client) SendMessage(ctx context.Context, chatID int64, threadID *int64, text string) error {
-	payload := map[string]any{"chat_id": chatID, "text": text}
-	if threadID != nil {
-		payload["message_thread_id"] = *threadID
+	type request struct {
+		ChatID   int64  `json:"chat_id"`
+		Text     string `json:"text"`
+		ThreadID *int64 `json:"message_thread_id,omitempty"`
 	}
-	return client.call(ctx, "sendMessage", payload, nil)
+	return client.call(ctx, "sendMessage", request{ChatID: chatID, Text: text, ThreadID: threadID}, nil)
 }
 
 // GetUpdates long-polls for updates with update_id >= offset.
 func (client *Client) GetUpdates(ctx context.Context, offset int64, timeoutSeconds int) ([]Update, error) {
+	type request struct {
+		Offset  int64 `json:"offset"`
+		Timeout int   `json:"timeout"`
+	}
 	var updates []Update
-	payload := map[string]any{"offset": offset, "timeout": timeoutSeconds}
-	if err := client.call(ctx, "getUpdates", payload, &updates); err != nil {
+	if err := client.call(ctx, "getUpdates", request{Offset: offset, Timeout: timeoutSeconds}, &updates); err != nil {
 		return nil, err
 	}
 	return updates, nil

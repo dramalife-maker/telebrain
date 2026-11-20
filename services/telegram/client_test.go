@@ -16,9 +16,17 @@ import (
 	"telebrain/services/telegram"
 )
 
+// requestBody is the part of a Bot API request the tests assert on; ThreadID is nil when the field is absent.
+type requestBody struct {
+	ChatID   int64  `json:"chat_id"`
+	Text     string `json:"text"`
+	ThreadID *int64 `json:"message_thread_id"`
+	Offset   int64  `json:"offset"`
+}
+
 type recordedCall struct {
 	path string
-	body map[string]any
+	body requestBody
 }
 
 // fakeAPI is an httptest Telegram Bot API that replays queued results per method.
@@ -35,7 +43,7 @@ func newFakeAPI(t *testing.T, results map[string][]string) *fakeAPI {
 	api := &fakeAPI{results: results}
 	api.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
 		content, _ := io.ReadAll(request.Body)
-		var body map[string]any
+		var body requestBody
 		_ = json.Unmarshal(content, &body)
 		api.mutex.Lock()
 		api.calls = append(api.calls, recordedCall{path: request.URL.Path, body: body})
@@ -133,8 +141,8 @@ func Test_Client_SendMessage_IncludesThread_Table(t *testing.T) {
 			err := telegram.NewClient(api.server.URL, "t").SendMessage(context.Background(), 1001, testCase.threadID, "hello")
 
 			call := api.listCalls()[0]
-			_, hasThread := call.body["message_thread_id"]
-			if err != nil || call.body["chat_id"] != float64(1001) || call.body["text"] != "hello" || hasThread != testCase.wantThread {
+			hasThread := call.body.ThreadID != nil
+			if err != nil || call.body.ChatID != 1001 || call.body.Text != "hello" || hasThread != testCase.wantThread {
 				t.Fatalf("err=%v call=%+v", err, call)
 			}
 		})
@@ -178,7 +186,7 @@ func Test_Poll_DeliversUpdatesAndAdvancesOffset(t *testing.T) {
 		t.Fatalf("received = %v", received)
 	}
 	calls := api.listCalls()
-	if len(calls) < 2 || calls[1].body["offset"] != float64(12) {
+	if len(calls) < 2 || calls[1].body.Offset != 12 {
 		t.Fatalf("second getUpdates body = %+v", calls)
 	}
 }
