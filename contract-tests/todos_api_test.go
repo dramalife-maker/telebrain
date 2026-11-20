@@ -148,3 +148,41 @@ func Test_ConsoleTodos_Complete_MovesToCompletedList(t *testing.T) {
 		t.Fatalf("reopened todo keeps completed_at: %v", reopened)
 	}
 }
+
+// Feature: 控制台待辦 API
+//
+//	Scenario: 首次設定模式下資料 API 回 503
+//	  Given 尚未設定、停在 setup 模式的實例
+//	  When 讀取與新增待辦、列出與新增待辦類型、查已完成待辦
+//	  Then 每個請求都回 503 與 {"ok":false,"error":…}，且沒有寫入任何資料
+//
+//	對應 openspec daily-planning: Todo list API、Todo write API
+func Test_ConsoleTodos_UnavailableInSetupMode(t *testing.T) {
+	verifies(t, "daily-planning", "Todo list API")
+	verifies(t, "daily-planning", "Todo write API")
+	ctx := harness.NewContext(t, testTimeout)
+	inst := harness.Start(ctx, t, harness.Options{SetupOnly: true})
+
+	tests := []struct {
+		name      string
+		method    string
+		path      string
+		body      map[string]any
+		wantError string
+	}{
+		{name: "list todos", method: http.MethodGet, path: "/api/todos", wantError: "服務未就緒，無法管理待辦"},
+		{name: "create todo", method: http.MethodPost, path: "/api/todos", body: map[string]any{"title": "x"}, wantError: "服務未就緒，無法管理待辦"},
+		{name: "completed todos", method: http.MethodGet, path: "/api/todos/completed?from=2026-01-01&to=2026-01-02", wantError: "服務未就緒，無法管理待辦"},
+		{name: "list todo types", method: http.MethodGet, path: "/api/todo-types", wantError: "服務未就緒，無法管理待辦類型"},
+		{name: "create todo type", method: http.MethodPost, path: "/api/todo-types", body: map[string]any{"name": "工作"}, wantError: "服務未就緒，無法管理待辦類型"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			body := inst.Console.Expect(ctx, t, http.StatusServiceUnavailable, testCase.method, testCase.path, testCase.body).DecodeObject(t)
+
+			if body["ok"] != false || body["error"] != testCase.wantError {
+				t.Fatalf("body = %v, want ok false and error %q", body, testCase.wantError)
+			}
+		})
+	}
+}
