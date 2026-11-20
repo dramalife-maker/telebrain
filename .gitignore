@@ -44,3 +44,7 @@ gen/
 .impeccable/*
 !.impeccable/config.json
 !.impeccable/surfaces/
+
+# Go build output
+/telebrain
+/telebrain.exe

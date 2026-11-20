@@ -1,0 +1,64 @@
+{
+  "chat": {
+    "platform": "telegram",
+    "token": "",
+    "allowed": {},
+    "group_id": 0,
+    "admin_id": 0,
+    "home_thread_id": null
+  },
+  "mcp": {
+    "host": "127.0.0.1",
+    "port": 8765,
+    "token": "__KEEP__"
+  },
+  "brain": {
+    "agent": "claude-code",
+    "model": null,
+    "effort": null,
+    "briefing": null,
+    "operator_salutation": null,
+    "session_reset_after_hours": 6,
+    "doc_download_retention_hours": 168
+  },
+  "scheduler": {
+    "poll_interval_seconds": 30,
+    "max_lateness_minutes": 30,
+    "timezone": "Asia/Taipei"
+  },
+  "inbox": {
+    "digest_times": [
+      "12:30",
+      "20:00"
+    ],
+    "raw_retention_days": 30,
+    "summary_retention_days": 60,
+    "processed_retention_days": 7,
+    "dm_whitelist": [],
+    "group_whitelist": [],
+    "user_client_configured": false,
+    "user_client_api_id": null,
+    "user_client_api_hash": "",
+    "todo_destination": "mytodo",
+    "todo_mcp_name": "",
+    "todo_mcp_url": "",
+    "todo_mcp_token": "",
+    "todo_instruction": "",
+    "advice_enabled": false
+  },
+  "heartbeat": {
+    "enabled": false,
+    "interval_minutes": 30
+  },
+  "agents": {
+    "claude-code": {
+      "command": "claude-agent-acp",
+      "args": null,
+      "model": null,
+      "effort": null,
+      "good_at": "",
+      "enabled": true,
+      "profile": "claude-code"
+    }
+  }
+}

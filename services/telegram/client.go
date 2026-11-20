@@ -1,0 +1,160 @@
+// Package telegram is a minimal Telegram Bot API client: identity check, sending and update polling.
+package telegram
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+)
+
+const (
+	pollTimeoutSeconds = 25
+	defaultRetryDelay  = time.Second
+	maxResponseBytes   = 8 * 1024 * 1024
+)
+
+// User is a Telegram account.
+type User struct {
+	ID       int64  `json:"id"`
+	IsBot    bool   `json:"is_bot"`
+	Username string `json:"username"`
+}
+
+// Chat identifies a conversation.
+type Chat struct {
+	ID int64 `json:"id"`
+}
+
+// Message is a chat message; only the fields the runtime reads are decoded.
+type Message struct {
+	MessageID int64  `json:"message_id"`
+	Chat      Chat   `json:"chat"`
+	From      *User  `json:"from"`
+	Text      string `json:"text"`
+}
+
+// Update is one item of getUpdates.
+type Update struct {
+	UpdateID int64    `json:"update_id"`
+	Message  *Message `json:"message"`
+}
+
+// Client calls the Bot API at BaseURL with a bot token.
+type Client struct {
+	baseURL    string
+	token      string
+	httpClient *http.Client
+	retryDelay time.Duration
+}
+
+// NewClient creates a client; baseURL has no trailing slash.
+func NewClient(baseURL, token string) *Client {
+	return &Client{baseURL: baseURL, token: token, httpClient: &http.Client{}, retryDelay: defaultRetryDelay}
+}
+
+// GetMe validates the token and returns the bot account.
+func (client *Client) GetMe(ctx context.Context) (User, error) {
+	var user User
+	if err := client.call(ctx, "getMe", nil, &user); err != nil {
+		return User{}, err
+	}
+	return user, nil
+}
+
+// SendMessage sends text to chatID; a nil threadID targets the General topic.
+func (client *Client) SendMessage(ctx context.Context, chatID int64, threadID *int64, text string) error {
+	payload := map[string]any{"chat_id": chatID, "text": text}
+	if threadID != nil {
+		payload["message_thread_id"] = *threadID
+	}
+	return client.call(ctx, "sendMessage", payload, nil)
+}
+
+// GetUpdates long-polls for updates with update_id >= offset.
+func (client *Client) GetUpdates(ctx context.Context, offset int64, timeoutSeconds int) ([]Update, error) {
+	var updates []Update
+	payload := map[string]any{"offset": offset, "timeout": timeoutSeconds}
+	if err := client.call(ctx, "getUpdates", payload, &updates); err != nil {
+		return nil, err
+	}
+	return updates, nil
+}
+
+// Poll delivers updates to handle in order until ctx ends; errors are logged and retried.
+func (client *Client) Poll(ctx context.Context, handle func(Update)) {
+	var offset int64
+	for ctx.Err() == nil {
+		updates, err := client.GetUpdates(ctx, offset, pollTimeoutSeconds)
+		if err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			slog.WarnContext(ctx, "telegram polling failed", "error", err)
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(client.retryDelay):
+			}
+			continue
+		}
+		for _, update := range updates {
+			handle(update)
+			offset = update.UpdateID + 1
+		}
+	}
+}
+
+type apiResponse struct {
+	OK          bool            `json:"ok"`
+	Result      json.RawMessage `json:"result"`
+	Description string          `json:"description"`
+}
+
+// call posts a JSON request to /bot<token>/<method> and decodes result into target when it is non-nil.
+func (client *Client) call(ctx context.Context, method string, payload any, target any) error {
+	// 1. 組請求；token 含冒號，路徑直接拼接
+	var body io.Reader
+	if payload != nil {
+		encoded, err := json.Marshal(payload)
+		if err != nil {
+			return fmt.Errorf("%s: marshal request: %w", method, err)
+		}
+		body = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, client.baseURL+"/bot"+client.token+"/"+method, body)
+	if err != nil {
+		return fmt.Errorf("%s: build request: %w", method, err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+
+	// 2. 送出並讀回應
+	response, err := client.httpClient.Do(request)
+	if err != nil {
+		return fmt.Errorf("%s: %w", method, err)
+	}
+	defer response.Body.Close()
+	content, err := io.ReadAll(io.LimitReader(response.Body, maxResponseBytes))
+	if err != nil {
+		return fmt.Errorf("%s: read response: %w", method, err)
+	}
+
+	// 3. 解析並檢查 ok
+	var decoded apiResponse
+	if err := json.Unmarshal(content, &decoded); err != nil {
+		return fmt.Errorf("%s: decode response (HTTP %d): %w", method, response.StatusCode, err)
+	}
+	if !decoded.OK {
+		return fmt.Errorf("%s: telegram error (HTTP %d): %s", method, response.StatusCode, decoded.Description)
+	}
+	if target != nil {
+		if err := json.Unmarshal(decoded.Result, target); err != nil {
+			return fmt.Errorf("%s: decode result: %w", method, err)
+		}
+	}
+	return nil
+}
