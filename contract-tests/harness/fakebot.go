@@ -1,0 +1,372 @@
+package harness
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"mime"
+	"mime/multipart"
+	"net"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+// Identity of the bot account the fake serves.
+const (
+	BotID       = 900001
+	BotUsername = "contract_bot"
+)
+
+// maxLongPollSeconds caps getUpdates waits so tests fail fast when nothing arrives.
+const maxLongPollSeconds = 2
+
+// BotRequest is one Bot API call the bot under test made.
+type BotRequest struct {
+	Method string
+	Params map[string]any
+}
+
+// ChatID returns the chat_id parameter as a string, or "".
+func (request BotRequest) ChatID() string { return formatParam(request.Params["chat_id"]) }
+
+// Text returns the text (or caption) parameter, or "".
+func (request BotRequest) Text() string {
+	if text := formatParam(request.Params["text"]); text != "" {
+		return text
+	}
+	return formatParam(request.Params["caption"])
+}
+
+func formatParam(value any) string {
+	switch typed := value.(type) {
+	case nil:
+		return ""
+	case string:
+		return typed
+	case float64:
+		return strconv.FormatInt(int64(typed), 10)
+	default:
+		return fmt.Sprint(typed)
+	}
+}
+
+// FakeBot is a fake Telegram Bot API served on loopback. Tests inject user
+// updates with SendText and PressButton and inspect what the bot sent.
+type FakeBot struct {
+	server   *http.Server
+	listener net.Listener
+
+	mutex         sync.Mutex
+	updateArrived *sync.Cond
+	queuedUpdates []map[string]any
+	nextUpdateID  int64
+	nextMessageID int64
+	requests      []BotRequest
+	isClosed      bool
+	pollCount     int
+}
+
+// NewFakeBot starts the fake and stops it when the test ends.
+func NewFakeBot(t testing.TB) *FakeBot {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen for fake bot: %v", err)
+	}
+	bot := &FakeBot{listener: listener, nextUpdateID: 1, nextMessageID: 1000}
+	bot.updateArrived = sync.NewCond(&bot.mutex)
+	bot.server = &http.Server{Handler: http.HandlerFunc(bot.serveHTTP), ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = bot.server.Serve(listener) }()
+	t.Cleanup(bot.Close)
+	return bot
+}
+
+// URL is the API base URL to hand to the executable.
+func (bot *FakeBot) URL() string { return "http://" + bot.listener.Addr().String() }
+
+// Close stops the server and releases pending long polls.
+func (bot *FakeBot) Close() {
+	bot.mutex.Lock()
+	bot.isClosed = true
+	bot.updateArrived.Broadcast()
+	bot.mutex.Unlock()
+	_ = bot.server.Close()
+}
+
+// ListRequests returns a copy of every recorded call.
+func (bot *FakeBot) ListRequests() []BotRequest {
+	bot.mutex.Lock()
+	defer bot.mutex.Unlock()
+	return append([]BotRequest(nil), bot.requests...)
+}
+
+// ListRequestsTo returns every recorded call, of any method, addressed to chatID.
+func (bot *FakeBot) ListRequestsTo(chatID int64) []BotRequest {
+	var matching []BotRequest
+	wantChatID := strconv.FormatInt(chatID, 10)
+	for _, request := range bot.ListRequests() {
+		if request.ChatID() == wantChatID {
+			matching = append(matching, request)
+		}
+	}
+	return matching
+}
+
+// ListDelivered returns the texts the bot put in front of chatID: sendMessage
+// calls and editMessageText edits of earlier messages.
+func (bot *FakeBot) ListDelivered(chatID int64) []BotRequest {
+	var delivered []BotRequest
+	for _, request := range bot.ListRequestsTo(chatID) {
+		if request.Method == "sendMessage" || request.Method == "editMessageText" {
+			delivered = append(delivered, request)
+		}
+	}
+	return delivered
+}
+
+// WaitDelivered waits for a delivered text to chatID containing substring.
+func (bot *FakeBot) WaitDelivered(t testing.TB, chatID int64, substring string, timeout time.Duration) BotRequest {
+	t.Helper()
+	var found BotRequest
+	Eventually(t, timeout, fmt.Sprintf("text to %d containing %q", chatID, substring), func() bool {
+		for _, request := range bot.ListDelivered(chatID) {
+			if strings.Contains(request.Text(), substring) {
+				found = request
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+// CountPolls is how many getUpdates calls have arrived.
+func (bot *FakeBot) CountPolls() int {
+	bot.mutex.Lock()
+	defer bot.mutex.Unlock()
+	return bot.pollCount
+}
+
+// SendText injects a text message from userID in chatID and returns its message_id.
+func (bot *FakeBot) SendText(chatID, userID int64, text string) int64 {
+	messageID := bot.allocateMessageID()
+	bot.enqueueUpdate(map[string]any{"message": map[string]any{
+		"message_id": messageID,
+		"date":       time.Now().Unix(),
+		"chat":       buildChat(chatID),
+		"from":       buildUser(userID),
+		"text":       text,
+	}})
+	return messageID
+}
+
+// PressButton injects an inline-button callback for message messageID in chatID.
+func (bot *FakeBot) PressButton(chatID, userID, messageID int64, data string) {
+	bot.enqueueUpdate(map[string]any{"callback_query": map[string]any{
+		"id":            fmt.Sprintf("cb-%d", time.Now().UnixNano()),
+		"from":          buildUser(userID),
+		"chat_instance": "contract",
+		"data":          data,
+		"message": map[string]any{
+			"message_id": messageID,
+			"date":       time.Now().Unix(),
+			"chat":       buildChat(chatID),
+			"from":       buildBotUser(),
+			"text":       "",
+		},
+	}})
+}
+
+func buildChat(chatID int64) map[string]any {
+	chat := map[string]any{"id": chatID}
+	if chatID > 0 {
+		chat["type"] = "private"
+		chat["first_name"] = "User"
+	} else {
+		chat["type"] = "supergroup"
+		chat["title"] = "Group"
+	}
+	return chat
+}
+
+func buildUser(userID int64) map[string]any {
+	return map[string]any{"id": userID, "is_bot": false, "first_name": "User" + strconv.FormatInt(userID, 10)}
+}
+
+func buildBotUser() map[string]any {
+	return map[string]any{"id": BotID, "is_bot": true, "first_name": "Contract Bot", "username": BotUsername}
+}
+
+func (bot *FakeBot) allocateMessageID() int64 {
+	bot.mutex.Lock()
+	defer bot.mutex.Unlock()
+	messageID := bot.nextMessageID
+	bot.nextMessageID++
+	return messageID
+}
+
+func (bot *FakeBot) enqueueUpdate(update map[string]any) {
+	bot.mutex.Lock()
+	defer bot.mutex.Unlock()
+	update["update_id"] = bot.nextUpdateID
+	bot.nextUpdateID++
+	bot.queuedUpdates = append(bot.queuedUpdates, update)
+	bot.updateArrived.Broadcast()
+}
+
+// serveHTTP 處理 /bot<token>/<method>；方法名比對不分首字母大小寫（teloxide 送 PascalCase）。
+func (bot *FakeBot) serveHTTP(writer http.ResponseWriter, request *http.Request) {
+	// 1. 解析路徑與參數
+	segments := strings.Split(strings.Trim(request.URL.Path, "/"), "/")
+	if len(segments) != 2 || !strings.HasPrefix(segments[0], "bot") {
+		http.NotFound(writer, request)
+		return
+	}
+	method := strings.ToLower(segments[1][:1]) + segments[1][1:]
+	params := parseParams(request)
+
+	// 2. getUpdates 走長輪詢
+	if method == "getUpdates" {
+		bot.serveUpdates(writer, params)
+		return
+	}
+
+	// 3. 其餘方法記錄後回應
+	bot.mutex.Lock()
+	bot.requests = append(bot.requests, BotRequest{Method: method, Params: params})
+	bot.mutex.Unlock()
+	writeResult(writer, bot.buildResult(method, params))
+}
+
+// serveUpdates 回傳 offset 之後的更新；沒有更新時等到有更新或逾時。
+func (bot *FakeBot) serveUpdates(writer http.ResponseWriter, params map[string]any) {
+	offset, _ := strconv.ParseInt(formatParam(params["offset"]), 10, 64)
+	timeoutSeconds, _ := strconv.Atoi(formatParam(params["timeout"]))
+	timeoutSeconds = min(timeoutSeconds, maxLongPollSeconds)
+	deadline := time.Now().Add(time.Duration(timeoutSeconds) * time.Second)
+	wakeAtDeadline := time.AfterFunc(time.Until(deadline), func() {
+		bot.mutex.Lock()
+		bot.updateArrived.Broadcast()
+		bot.mutex.Unlock()
+	})
+	defer wakeAtDeadline.Stop()
+
+	bot.mutex.Lock()
+	bot.pollCount++
+	var updates []map[string]any
+	for {
+		if offset > 0 {
+			remaining := bot.queuedUpdates[:0]
+			for _, update := range bot.queuedUpdates {
+				if updateID, _ := update["update_id"].(int64); updateID >= offset {
+					remaining = append(remaining, update)
+				}
+			}
+			bot.queuedUpdates = remaining
+		}
+		updates = append([]map[string]any(nil), bot.queuedUpdates...)
+		if len(updates) > 0 || bot.isClosed || !time.Now().Before(deadline) {
+			break
+		}
+		bot.updateArrived.Wait()
+	}
+	bot.mutex.Unlock()
+	if updates == nil {
+		updates = []map[string]any{}
+	}
+	writeResult(writer, updates)
+}
+
+func (bot *FakeBot) buildResult(method string, params map[string]any) any {
+	switch method {
+	case "getMe":
+		botUser := buildBotUser()
+		botUser["can_join_groups"] = true
+		botUser["can_read_all_group_messages"] = true
+		botUser["supports_inline_queries"] = false
+		botUser["can_connect_to_business"] = false
+		botUser["has_main_web_app"] = false
+		botUser["has_topics_enabled"] = true
+		return botUser
+	case "getChat":
+		chatID, _ := strconv.ParseInt(formatParam(params["chat_id"]), 10, 64)
+		chat := buildChat(chatID)
+		chat["accent_color_id"] = 0
+		chat["max_reaction_count"] = 0
+		chat["accepted_gift_types"] = map[string]any{
+			"unlimited_gifts": false, "limited_gifts": false, "unique_gifts": false, "premium_subscription": false,
+		}
+		return chat
+	case "getWebhookInfo":
+		return map[string]any{"url": "", "has_custom_certificate": false, "pending_update_count": 0}
+	case "getChatMember":
+		return map[string]any{"status": "member", "user": buildBotUser()}
+	}
+	isMessageMethod := strings.HasPrefix(method, "send") || strings.HasPrefix(method, "edit") ||
+		strings.HasPrefix(method, "forward") || strings.HasPrefix(method, "copy")
+	if !isMessageMethod {
+		return true
+	}
+	chatID, _ := strconv.ParseInt(formatParam(params["chat_id"]), 10, 64)
+	message := map[string]any{
+		"message_id": bot.allocateMessageID(),
+		"date":       time.Now().Unix(),
+		"chat":       buildChat(chatID),
+		"from":       buildBotUser(),
+	}
+	if text := formatParam(params["text"]); text != "" {
+		message["text"] = text
+	}
+	return message
+}
+
+func writeResult(writer http.ResponseWriter, result any) {
+	writer.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(writer).Encode(map[string]any{"ok": true, "result": result})
+}
+
+// parseParams decodes a Bot API request in any encoding teloxide may use;
+// file parts of multipart bodies are recorded by file name only.
+func parseParams(request *http.Request) map[string]any {
+	params := map[string]any{}
+	for name, values := range request.URL.Query() {
+		params[name] = values[0]
+	}
+	mediaType, mediaParams, _ := mime.ParseMediaType(request.Header.Get("Content-Type"))
+	switch {
+	case mediaType == "application/json":
+		body, _ := io.ReadAll(request.Body)
+		var decoded map[string]any
+		if json.Unmarshal(body, &decoded) == nil {
+			maps.Copy(params, decoded)
+		}
+	case mediaType == "application/x-www-form-urlencoded":
+		body, _ := io.ReadAll(request.Body)
+		if values, err := url.ParseQuery(string(body)); err == nil {
+			for name, list := range values {
+				params[name] = list[0]
+			}
+		}
+	case strings.HasPrefix(mediaType, "multipart/"):
+		reader := multipart.NewReader(request.Body, mediaParams["boundary"])
+		for {
+			part, err := reader.NextPart()
+			if err != nil {
+				break
+			}
+			content, _ := io.ReadAll(part)
+			if part.FileName() != "" {
+				params[part.FormName()] = "<file:" + part.FileName() + ">"
+			} else {
+				params[part.FormName()] = string(content)
+			}
+		}
+	}
+	return params
+}

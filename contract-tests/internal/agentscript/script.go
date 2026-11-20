@@ -1,0 +1,128 @@
+// Package agentscript defines the script a fake agent follows and the log it
+// writes; the harness and cmd/fakeagent share these types.
+package agentscript
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+)
+
+const (
+	scannerInitialBytes = 64 * 1024
+	scannerMaxBytes     = 8 * 1024 * 1024
+)
+
+// Script lists rules; the first rule whose Match is a substring of the prompt
+// (empty Match matches every prompt) supplies the actions for that prompt.
+type Script struct {
+	Rules []Rule `json:"rules"`
+}
+
+// Rule is one prompt-matching rule.
+type Rule struct {
+	Match   string   `json:"match,omitempty"`
+	Actions []Action `json:"actions"`
+}
+
+// Action is either a streamed text reply or an MCP tool call. String values in
+// Call.Args may contain {{chat_id}}, replaced by the chat id found in the
+// prompt's leading "[chat_id=N thread=T]" tag.
+type Action struct {
+	Reply string `json:"reply,omitempty"`
+	Call  *Call  `json:"call,omitempty"`
+}
+
+// Call is an MCP tools/call made through the server passed at session/new.
+type Call struct {
+	Tool string         `json:"tool"`
+	Args map[string]any `json:"args"`
+}
+
+// SelectRule returns the first rule matching prompt, or nil.
+func (script Script) SelectRule(prompt string) *Rule {
+	for index := range script.Rules {
+		if strings.Contains(prompt, script.Rules[index].Match) {
+			return &script.Rules[index]
+		}
+	}
+	return nil
+}
+
+// Entry kinds written to the log.
+const (
+	KindPrompt     = "prompt"
+	KindToolResult = "tool_result"
+	KindSession    = "session"
+)
+
+// LogEntry is one JSON line in the agent log.
+type LogEntry struct {
+	Kind    string `json:"kind"`
+	Session string `json:"session,omitempty"`
+	Text    string `json:"text,omitempty"`
+	Tool    string `json:"tool,omitempty"`
+	IsError bool   `json:"is_error,omitempty"`
+}
+
+// AppendLog writes one entry to the log file.
+func AppendLog(path string, entry LogEntry) error {
+	line, err := json.Marshal(entry)
+	if err != nil {
+		return fmt.Errorf("marshal log entry: %w", err)
+	}
+	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return fmt.Errorf("open log %s: %w", path, err)
+	}
+	defer file.Close()
+	if _, err := file.Write(append(line, '\n')); err != nil {
+		return fmt.Errorf("write log %s: %w", path, err)
+	}
+	return nil
+}
+
+// ReadLog returns all entries; a missing file yields none.
+func ReadLog(path string) ([]LogEntry, error) {
+	file, err := os.Open(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("open log %s: %w", path, err)
+	}
+	defer file.Close()
+
+	var entries []LogEntry
+	scanner := bufio.NewScanner(file)
+	scanner.Buffer(make([]byte, 0, scannerInitialBytes), scannerMaxBytes)
+	for scanner.Scan() {
+		var entry LogEntry
+		if json.Unmarshal(scanner.Bytes(), &entry) == nil {
+			entries = append(entries, entry)
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, fmt.Errorf("scan log %s: %w", path, err)
+	}
+	return entries, nil
+}
+
+// ReadScript loads a script file; a missing file yields an empty script.
+func ReadScript(path string) (Script, error) {
+	var script Script
+	content, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return script, nil
+	}
+	if err != nil {
+		return script, fmt.Errorf("read script %s: %w", path, err)
+	}
+	if err := json.Unmarshal(content, &script); err != nil {
+		return script, fmt.Errorf("decode script %s: %w", path, err)
+	}
+	return script, nil
+}

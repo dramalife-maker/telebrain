@@ -1,0 +1,447 @@
+package harness
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+const unitTestTimeout = 30 * time.Second
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	Cleanup()
+	os.Exit(code)
+}
+
+// Feature: 受測執行檔路徑
+//
+//	Scenario: 解析 TELEBRAIN_BIN（contract-tests: Contract test suite execution）
+//	  Given 不同的環境變數值
+//	  When 呼叫 ResolveBinPath
+//	  Then 錯誤訊息都點名 TELEBRAIN_BIN；存在的檔案則回傳路徑
+func Test_ResolveBinPath_NamesVariable_Table(t *testing.T) {
+	existingFile := filepath.Join(t.TempDir(), "telebrain")
+	if err := os.WriteFile(existingFile, []byte("x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name      string
+		value     string
+		wantError bool
+	}{
+		{name: "unset", value: "", wantError: true},
+		{name: "missing file", value: filepath.Join(t.TempDir(), "absent.exe"), wantError: true},
+		{name: "directory", value: t.TempDir(), wantError: true},
+		{name: "existing file", value: existingFile, wantError: false},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			got, err := ResolveBinPath(func(string) string { return testCase.value })
+			if !testCase.wantError {
+				if err != nil || got != testCase.value {
+					t.Fatalf("ResolveBinPath = %q, %v", got, err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), "TELEBRAIN_BIN") {
+				t.Fatalf("error %v does not name TELEBRAIN_BIN", err)
+			}
+		})
+	}
+}
+
+// Feature: 假 Bot API 替換點檢查
+//
+//	Scenario: 執行檔必須含替換點名稱（contract-tests: Fake external services）
+//	  Given 含或不含 TELEBRAIN_TELEGRAM_API_URL 字串的檔案
+//	  When 呼叫 CheckTelegramOverride
+//	  Then 缺少時回傳 ErrNoTelegramOverride
+func Test_CheckTelegramOverride_RequiresVariableName_Table(t *testing.T) {
+	directory := t.TempDir()
+	tests := []struct {
+		name    string
+		content string
+		wantErr error
+	}{
+		{name: "without the name", content: "nothing here", wantErr: ErrNoTelegramOverride},
+		{name: "with the name", content: "xx " + EnvTelegramAPI + " yy", wantErr: nil},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			path := filepath.Join(directory, strings.ReplaceAll(testCase.name, " ", "-"))
+			if err := os.WriteFile(path, []byte(testCase.content), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := CheckTelegramOverride(path); err != testCase.wantErr {
+				t.Fatalf("CheckTelegramOverride = %v, want %v", err, testCase.wantErr)
+			}
+		})
+	}
+}
+
+// mcpStub is a minimal MCP server that records tools/call requests.
+type mcpStub struct {
+	server *httptest.Server
+
+	mutex         sync.Mutex
+	toolCalls     []map[string]any
+	authorization []string
+}
+
+func newMCPStub(t *testing.T, isSSEReply bool) *mcpStub {
+	t.Helper()
+	stub := &mcpStub{}
+	stub.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		body, _ := io.ReadAll(request.Body)
+		var message struct {
+			ID     *int64         `json:"id"`
+			Method string         `json:"method"`
+			Params map[string]any `json:"params"`
+		}
+		_ = json.Unmarshal(body, &message)
+		stub.mutex.Lock()
+		stub.authorization = append(stub.authorization, request.Header.Get("Authorization"))
+		stub.mutex.Unlock()
+		if message.ID == nil {
+			writer.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var result any
+		switch message.Method {
+		case "initialize":
+			writer.Header().Set("Mcp-Session-Id", "stub-session")
+			result = map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "serverInfo": map[string]any{"name": "stub", "version": "0"}}
+		case "tools/call":
+			stub.mutex.Lock()
+			stub.toolCalls = append(stub.toolCalls, message.Params)
+			stub.mutex.Unlock()
+			result = map[string]any{"content": []any{map[string]any{"type": "text", "text": "queued"}}}
+		default:
+			result = map[string]any{}
+		}
+		encoded, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": *message.ID, "result": result})
+		if isSSEReply {
+			writer.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprintf(writer, "event: message\ndata: %s\n\n", encoded)
+			return
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write(encoded)
+	}))
+	t.Cleanup(stub.server.Close)
+	return stub
+}
+
+func (stub *mcpStub) listToolCalls() []map[string]any {
+	stub.mutex.Lock()
+	defer stub.mutex.Unlock()
+	return append([]map[string]any(nil), stub.toolCalls...)
+}
+
+// acpPeer drives a fakeagent process the way telebrain's ACP client does.
+type acpPeer struct {
+	stdin         io.WriteCloser
+	stdout        *bufio.Scanner
+	notifications []map[string]any
+	lastRequestID int
+}
+
+func startAgentProcess(t *testing.T, agent *FakeAgent) *acpPeer {
+	t.Helper()
+	command := exec.Command(agent.Command, append(agent.Args(), "--allowedTools", "mcp__*")...)
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := command.Start(); err != nil {
+		t.Fatalf("start fakeagent: %v", err)
+	}
+	peer := &acpPeer{stdin: stdin, stdout: bufio.NewScanner(stdout)}
+	peer.stdout.Buffer(make([]byte, 0, 1<<16), 1<<22)
+	t.Cleanup(func() { _ = stdin.Close(); _ = command.Wait() })
+	return peer
+}
+
+// sendRequest 送出一個請求，回傳對應 id 的 result；途中收到的通知存入 notifications。
+func (peer *acpPeer) sendRequest(t *testing.T, method string, params any) map[string]any {
+	t.Helper()
+	peer.lastRequestID++
+	requestID := peer.lastRequestID
+	encoded, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": requestID, "method": method, "params": params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.stdin.Write(append(encoded, '\n')); err != nil {
+		t.Fatalf("write %s: %v", method, err)
+	}
+	for peer.stdout.Scan() {
+		var message map[string]any
+		if json.Unmarshal(peer.stdout.Bytes(), &message) != nil {
+			continue
+		}
+		if responseID, isResponse := message["id"].(float64); isResponse && int(responseID) == requestID {
+			if message["error"] != nil {
+				t.Fatalf("%s: %v", method, message["error"])
+			}
+			result, _ := message["result"].(map[string]any)
+			return result
+		}
+		if message["method"] != nil {
+			peer.notifications = append(peer.notifications, message)
+		}
+	}
+	t.Fatalf("%s: agent output ended", method)
+	return nil
+}
+
+// Feature: 假 agent
+//
+//	Scenario: 依腳本回覆並呼叫 MCP 工具（contract-tests: Fake external services）
+//	  Given 腳本規則「ping → 回覆文字並呼叫 send_message」與一個 MCP 替身
+//	  When 以 ACP 完成 initialize、session/new、session/prompt
+//	  Then 工具被以展開後的 chat_id 與帶 token 的標頭呼叫，prompt 與工具結果被記錄
+func Test_FakeAgent_FollowsScript_CallsMCPTool(t *testing.T) {
+	tests := []struct {
+		name       string
+		isSSEReply bool
+	}{
+		{name: "json replies", isSSEReply: false},
+		{name: "sse replies", isSSEReply: true},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			stub := newMCPStub(t, testCase.isSSEReply)
+			agent := NewFakeAgent(t, t.TempDir())
+			agent.SetScript(t, Script{Rules: []Rule{{
+				Match: "ping",
+				Actions: []Action{
+					{Reply: "thinking"},
+					{Call: &Call{Tool: "send_message", Args: map[string]any{"chat_id": "{{chat_id}}", "text": "pong"}}},
+				},
+			}}})
+			peer := startAgentProcess(t, agent)
+
+			initialized := peer.sendRequest(t, "initialize", map[string]any{"protocolVersion": 1})
+			if initialized["protocolVersion"] != float64(1) {
+				t.Fatalf("initialize result: %v", initialized)
+			}
+			created := peer.sendRequest(t, "session/new", map[string]any{
+				"cwd": t.TempDir(),
+				"mcpServers": []any{map[string]any{
+					"type": "http", "name": "telebrain", "url": stub.server.URL + "/mcp",
+					"headers": []any{map[string]any{"name": "Authorization", "value": "Bearer tok"}},
+				}},
+			})
+			sessionID, _ := created["sessionId"].(string)
+			if sessionID == "" {
+				t.Fatalf("session/new result: %v", created)
+			}
+			peer.sendRequest(t, "session/set_mode", map[string]any{"sessionId": sessionID, "modeId": "acceptEdits"})
+			finished := peer.sendRequest(t, "session/prompt", map[string]any{
+				"sessionId": sessionID,
+				"prompt":    []any{map[string]any{"type": "text", "text": "[chat_id=77 thread=none]\nping"}},
+			})
+			if finished["stopReason"] != "end_turn" {
+				t.Fatalf("prompt result: %v", finished)
+			}
+
+			toolCalls := stub.listToolCalls()
+			if len(toolCalls) != 1 || toolCalls[0]["name"] != "send_message" {
+				t.Fatalf("mcp calls: %v", toolCalls)
+			}
+			arguments, _ := toolCalls[0]["arguments"].(map[string]any)
+			if arguments["chat_id"] != "77" || arguments["text"] != "pong" {
+				t.Fatalf("tool arguments: %v", arguments)
+			}
+			if stub.authorization[0] != "Bearer tok" {
+				t.Fatalf("authorization header %q", stub.authorization[0])
+			}
+			if len(peer.notifications) != 1 {
+				t.Fatalf("session/update notifications: %v", peer.notifications)
+			}
+			if prompts := agent.ListPrompts(); len(prompts) != 1 || !strings.Contains(prompts[0], "ping") {
+				t.Fatalf("recorded prompts: %v", prompts)
+			}
+			results := agent.ListToolResults("send_message")
+			if len(results) != 1 || results[0].Text != "queued" || results[0].IsError {
+				t.Fatalf("recorded tool results: %v", results)
+			}
+		})
+	}
+}
+
+// Feature: 假 agent
+//
+//	Scenario: 沒有符合的規則（contract-tests: Fake external services）
+//	  Given 只有 Match 為 other 的規則
+//	  When 收到 hello
+//	  Then 不串流文字、回合以 end_turn 結束，prompt 仍被記錄
+func Test_FakeAgent_EndsTurn_NoMatchingRule(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	agent.SetScript(t, Script{Rules: []Rule{{Match: "other"}}})
+	peer := startAgentProcess(t, agent)
+	peer.sendRequest(t, "initialize", map[string]any{"protocolVersion": 1})
+	created := peer.sendRequest(t, "session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+
+	finished := peer.sendRequest(t, "session/prompt", map[string]any{
+		"sessionId": created["sessionId"],
+		"prompt":    []any{map[string]any{"type": "text", "text": "hello"}},
+	})
+
+	if finished["stopReason"] != "end_turn" || len(peer.notifications) != 0 {
+		t.Fatalf("result %v notifications %v", finished, peer.notifications)
+	}
+	if len(agent.ListPrompts()) != 1 {
+		t.Fatalf("prompts: %v", agent.ListPrompts())
+	}
+}
+
+func callBotAPI(ctx context.Context, t *testing.T, bot *FakeBot, method string, body map[string]any) map[string]any {
+	t.Helper()
+	encoded, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, bot.URL()+"/bot123:ABC/"+method, strings.NewReader(string(encoded)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	response, err := http.DefaultClient.Do(request)
+	if err != nil {
+		t.Fatalf("%s: %v", method, err)
+	}
+	defer response.Body.Close()
+	var decoded map[string]any
+	if err := json.NewDecoder(response.Body).Decode(&decoded); err != nil {
+		t.Fatalf("%s: decode: %v", method, err)
+	}
+	if decoded["ok"] != true {
+		t.Fatalf("%s: %v", method, decoded)
+	}
+	return decoded
+}
+
+// Feature: 假 Bot API
+//
+//	Scenario: 記錄請求並提供注入的更新（contract-tests: Fake external services）
+//	  Given 新的假 Bot
+//	  When 呼叫 getMe、注入訊息後 getUpdates、確認 offset、再 sendMessage
+//	  Then getMe 回 bot 身分；更新送出一次；送出的訊息被記錄且只算到目標 chat
+func Test_FakeBot_ServesUpdatesAndRecords_InjectedMessage(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+
+	me, _ := callBotAPI(ctx, t, bot, "getMe", nil)["result"].(map[string]any)
+	if me["is_bot"] != true || me["username"] != BotUsername {
+		t.Fatalf("getMe: %v", me)
+	}
+
+	bot.SendText(1001, 1001, "ping")
+	updates, _ := callBotAPI(ctx, t, bot, "getUpdates", map[string]any{"offset": 0, "timeout": 0})["result"].([]any)
+	if len(updates) != 1 {
+		t.Fatalf("updates: %v", updates)
+	}
+	update, _ := updates[0].(map[string]any)
+	message, _ := update["message"].(map[string]any)
+	sender, _ := message["from"].(map[string]any)
+	if message["text"] != "ping" || sender["id"] != float64(1001) {
+		t.Fatalf("update: %v", update)
+	}
+
+	nextOffset, _ := update["update_id"].(float64)
+	remaining, _ := callBotAPI(ctx, t, bot, "getUpdates", map[string]any{"offset": int64(nextOffset) + 1, "timeout": 0})["result"].([]any)
+	if len(remaining) != 0 {
+		t.Fatalf("confirmed update was served again: %v", remaining)
+	}
+
+	sent, _ := callBotAPI(ctx, t, bot, "sendMessage", map[string]any{"chat_id": 1001, "text": "pong"})["result"].(map[string]any)
+	if sent["text"] != "pong" || sent["message_id"] == nil {
+		t.Fatalf("sendMessage result: %v", sent)
+	}
+	if delivered := bot.ListDelivered(1001); len(delivered) != 1 || delivered[0].Text() != "pong" {
+		t.Fatalf("delivered to 1001: %v", delivered)
+	}
+	if delivered := bot.ListDelivered(2002); len(delivered) != 0 {
+		t.Fatalf("delivered to 2002: %v", delivered)
+	}
+}
+
+// Feature: 假 Bot API
+//
+//	Scenario: 長輪詢在更新到達時立即回應
+//	  Given 一個進行中的 getUpdates（timeout 2 秒）
+//	  When 200ms 後注入一則訊息
+//	  Then 輪詢在逾時前回傳該更新
+func Test_FakeBot_LongPoll_ReturnsWhenUpdateArrives(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+	time.AfterFunc(200*time.Millisecond, func() { bot.SendText(1001, 1001, "late") })
+
+	startedAt := time.Now()
+	updates, _ := callBotAPI(ctx, t, bot, "getUpdates", map[string]any{"offset": 0, "timeout": 2})["result"].([]any)
+
+	if len(updates) != 1 || time.Since(startedAt) > 1500*time.Millisecond {
+		t.Fatalf("got %v after %s", updates, time.Since(startedAt))
+	}
+}
+
+// Feature: 假 Bot API
+//
+//	Scenario: 注入按鈕 callback
+//	  Given 新的假 Bot
+//	  When 呼叫 PressButton
+//	  Then getUpdates 回傳帶 data 與原訊息 id 的 callback_query
+func Test_FakeBot_PressButton_ServesCallbackQuery(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+	bot.PressButton(1001, 1001, 55, "advice:add:3")
+
+	updates, _ := callBotAPI(ctx, t, bot, "getUpdates", map[string]any{"timeout": 0})["result"].([]any)
+
+	update, _ := updates[0].(map[string]any)
+	callback, _ := update["callback_query"].(map[string]any)
+	callbackMessage, _ := callback["message"].(map[string]any)
+	if callback["data"] != "advice:add:3" || callbackMessage["message_id"] != float64(55) {
+		t.Fatalf("callback: %v", callback)
+	}
+}
+
+// Feature: 假 Bot API
+//
+//	Scenario: 已送達文字包含新訊息與編輯（contract-tests: Fake external services）
+//	  Given 對 1001 先 sendMessage 再 editMessageText，另對 2002 編輯一則
+//	  When 查詢 ListDelivered(1001) 與 ListRequestsTo(2002)
+//	  Then 1001 有兩筆且第二筆是編輯後的 pong；2002 有一筆請求
+func Test_FakeBot_ListDelivered_CoversSendAndEdit(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+	callBotAPI(ctx, t, bot, "sendMessage", map[string]any{"chat_id": 1001, "text": "…"})
+	callBotAPI(ctx, t, bot, "editMessageText", map[string]any{"chat_id": 1001, "message_id": 1000, "text": "pong"})
+	callBotAPI(ctx, t, bot, "editMessageText", map[string]any{"chat_id": 2002, "message_id": 1, "text": "other"})
+
+	delivered := bot.ListDelivered(1001)
+
+	if len(delivered) != 2 || delivered[1].Method != "editMessageText" || delivered[1].Text() != "pong" {
+		t.Fatalf("delivered: %v", delivered)
+	}
+	if requests := bot.ListRequestsTo(2002); len(requests) != 1 {
+		t.Fatalf("requests to 2002: %v", requests)
+	}
+}

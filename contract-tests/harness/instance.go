@@ -1,0 +1,328 @@
+package harness
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"telebrain/contract-tests/internal/mcpclient"
+)
+
+const (
+	startTimeout = 45 * time.Second
+	stopTimeout  = 15 * time.Second
+
+	// FakeBotToken is the Bot API token saved into every instance.
+	FakeBotToken = "123456:CONTRACT"
+	// MCPToken is the MCP bearer token saved into every instance.
+	MCPToken = "contract-mcp-token"
+	// DefaultChatID is the allowed chat and DefaultUserID the allowed user and admin.
+	DefaultChatID = int64(1001)
+	DefaultUserID = int64(1001)
+)
+
+var setupURLPattern = regexp.MustCompile(`http://127\.0\.0\.1:(\d+)/\?view=settings`)
+
+// Options configures one instance.
+type Options struct {
+	// Bot and Agent default to fresh fakes.
+	Bot   *FakeBot
+	Agent *FakeAgent
+	// ChatID and UserID default to DefaultChatID and DefaultUserID: the chat is
+	// the only allowed chat; the user is its only allowed user and the admin.
+	ChatID int64
+	UserID int64
+	// MutateConfig edits the config JSON before it is saved.
+	MutateConfig func(config map[string]any)
+}
+
+// Instance is a running telebrain executable with its own directory, database,
+// port and fakes.
+type Instance struct {
+	Dir      string
+	DBPath   string
+	Port     int
+	BaseURL  string
+	MCPToken string
+	ChatID   int64
+	UserID   int64
+
+	Console *Console
+	Bot     *FakeBot
+	Agent   *FakeAgent
+
+	command *exec.Cmd
+	output  *lockedBuffer
+	exited  chan struct{}
+}
+
+type lockedBuffer struct {
+	mutex   sync.Mutex
+	builder strings.Builder
+}
+
+func (buffer *lockedBuffer) Write(content []byte) (int, error) {
+	buffer.mutex.Lock()
+	defer buffer.mutex.Unlock()
+	return buffer.builder.Write(content)
+}
+
+func (buffer *lockedBuffer) String() string {
+	buffer.mutex.Lock()
+	defer buffer.mutex.Unlock()
+	return buffer.builder.String()
+}
+
+// Start launches the executable named by TELEBRAIN_BIN against an empty
+// database, configures it through the settings API and waits until it serves
+// in running mode and has greeted the home chat.
+func Start(ctx context.Context, t *testing.T, opts Options) *Instance {
+	t.Helper()
+
+	// 1. 找出受測執行檔並確認它能指向假 Bot API
+	binPath, err := ResolveBinPath(os.Getenv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckTelegramOverride(binPath); err != nil {
+		t.Fatal(err)
+	}
+
+	// 2. 補預設值並準備暫存目錄與假服務
+	if opts.ChatID == 0 {
+		opts.ChatID = DefaultChatID
+	}
+	if opts.UserID == 0 {
+		opts.UserID = DefaultUserID
+	}
+	if opts.Bot == nil {
+		opts.Bot = NewFakeBot(t)
+	}
+	directory := t.TempDir()
+	if opts.Agent == nil {
+		opts.Agent = NewFakeAgent(t, directory)
+	}
+	homeDirectory := filepath.Join(directory, "home")
+	if err := os.MkdirAll(homeDirectory, 0o755); err != nil {
+		t.Fatalf("create home directory: %v", err)
+	}
+	port := reservePort(t)
+	instance := &Instance{
+		Dir:      directory,
+		DBPath:   filepath.Join(directory, "telebrain.db"),
+		Port:     port,
+		BaseURL:  "http://127.0.0.1:" + strconv.Itoa(port),
+		MCPToken: MCPToken,
+		ChatID:   opts.ChatID,
+		UserID:   opts.UserID,
+		Bot:      opts.Bot,
+		Agent:    opts.Agent,
+		output:   &lockedBuffer{},
+		exited:   make(chan struct{}),
+	}
+
+	// 3. 啟動行程；清理函式在 TempDir 之後註冊，先於目錄刪除執行
+	command := exec.Command(binPath, "--console", instance.DBPath)
+	command.Dir = directory
+	command.Env = buildIsolatedEnv(homeDirectory, opts.Bot.URL())
+	command.Stdout = instance.output
+	command.Stderr = instance.output
+	if err := command.Start(); err != nil {
+		t.Fatalf("start %s: %v", binPath, err)
+	}
+	instance.command = command
+	go func() {
+		_ = command.Wait()
+		close(instance.exited)
+	}()
+	t.Cleanup(func() {
+		instance.Stop()
+		if t.Failed() {
+			instance.dumpDiagnostics(t)
+		}
+	})
+
+	// 4. 以設定 API 進入 running
+	instance.configure(ctx, t, opts)
+	return instance
+}
+
+// Stop kills the executable and waits for it to exit.
+func (instance *Instance) Stop() {
+	if instance.command == nil || instance.command.Process == nil {
+		return
+	}
+	_ = instance.command.Process.Kill()
+	select {
+	case <-instance.exited:
+	case <-time.After(stopTimeout):
+	}
+}
+
+// ReadOutput returns everything the executable has written to stdout and stderr.
+func (instance *Instance) ReadOutput() string { return instance.output.String() }
+
+// NewMCPClient returns an initialized client for the instance's MCP endpoint.
+func (instance *Instance) NewMCPClient(ctx context.Context, t testing.TB) *mcpclient.Client {
+	t.Helper()
+	client := &mcpclient.Client{
+		URL:     instance.BaseURL + "/mcp",
+		Headers: map[string]string{"Authorization": "Bearer " + instance.MCPToken},
+	}
+	if err := client.Initialize(ctx); err != nil {
+		t.Fatalf("mcp initialize: %v", err)
+	}
+	return client
+}
+
+// CallTool calls one MCP tool and returns its text; transport errors fail the test.
+func (instance *Instance) CallTool(ctx context.Context, t testing.TB, client *mcpclient.Client, tool string, arguments map[string]any) string {
+	t.Helper()
+	result, err := client.CallTool(ctx, tool, arguments)
+	if err != nil {
+		t.Fatalf("mcp %s: %v", tool, err)
+	}
+	return result.Text
+}
+
+func (instance *Instance) dumpDiagnostics(t testing.TB) {
+	t.Logf("telebrain output:\n%s", instance.ReadOutput())
+	var summaries []string
+	for _, request := range instance.Bot.ListRequests() {
+		summaries = append(summaries, fmt.Sprintf("%s%v", request.Method, request.Params))
+	}
+	t.Logf("fake bot requests: %s", strings.Join(summaries, ","))
+}
+
+// configure 從 setup 模式用設定 API 完成設定並等到 running。
+func (instance *Instance) configure(ctx context.Context, t *testing.T, opts Options) {
+	t.Helper()
+
+	// 1. 從輸出找出 setup 模式的位址
+	var setupBase string
+	Eventually(t, startTimeout, "setup-mode URL in the output", func() bool {
+		instance.failIfExited(t, "before setup mode")
+		if match := setupURLPattern.FindStringSubmatch(instance.ReadOutput()); match != nil {
+			setupBase = "http://127.0.0.1:" + match[1]
+			return true
+		}
+		return false
+	})
+	setupConsole := &Console{Base: setupBase}
+
+	// 2. 讀範本設定、改成測試設定並儲存
+	template := setupConsole.Expect(ctx, t, http.StatusOK, http.MethodGet, "/settings/api/config", nil).DecodeObject(t)
+	config, isObject := template["config"].(map[string]any)
+	if !isObject {
+		t.Fatalf("GET /settings/api/config has no config object: %v", template)
+	}
+	instance.fillConfig(config, opts)
+	if opts.MutateConfig != nil {
+		opts.MutateConfig(config)
+	}
+	saved := setupConsole.Call(ctx, t, http.MethodPut, "/settings/api/config", config)
+	if saved.Status != http.StatusOK {
+		t.Fatalf("PUT /settings/api/config: HTTP %d: %s", saved.Status, saved.Body)
+	}
+
+	// 3. 套用設定
+	applied := setupConsole.Expect(ctx, t, http.StatusOK, http.MethodPost, "/settings/api/apply", nil).DecodeObject(t)
+	if applied["ok"] != true {
+		t.Fatalf("POST /settings/api/apply: %v", applied)
+	}
+
+	// 4. 等正式 port 回報 running，再等主場收到問候
+	instance.Console = &Console{Base: instance.BaseURL}
+	Eventually(t, startTimeout, "mode running on "+instance.BaseURL, func() bool {
+		instance.failIfExited(t, "while starting")
+		status, err := instance.Console.GetStatus(ctx)
+		return err == nil && status["mode"] == "running"
+	})
+	instance.Bot.WaitDelivered(t, opts.ChatID, "", startTimeout)
+}
+
+// fillConfig 把範本設定改成：單一允許聊天與使用者、本實例的 MCP 與假 agent。
+func (instance *Instance) fillConfig(config map[string]any, opts Options) {
+	config["chat"] = map[string]any{
+		"platform": "telegram",
+		"token":    FakeBotToken,
+		"allowed": map[string]any{
+			strconv.FormatInt(opts.ChatID, 10): map[string]any{"user_ids": []any{opts.UserID}, "require_mention": false},
+		},
+		"group_id":       opts.ChatID,
+		"admin_id":       opts.UserID,
+		"home_thread_id": nil,
+	}
+	config["mcp"] = map[string]any{"host": "127.0.0.1", "port": instance.Port, "token": instance.MCPToken}
+	brain, isObject := config["brain"].(map[string]any)
+	if !isObject {
+		brain = map[string]any{}
+	}
+	brain["agent"] = "fake"
+	config["brain"] = brain
+	config["agents"] = map[string]any{
+		"fake": map[string]any{
+			"command": opts.Agent.Command,
+			"args":    opts.Agent.Args(),
+			"enabled": true,
+			"profile": "claude-code",
+		},
+	}
+}
+
+func (instance *Instance) failIfExited(t *testing.T, phase string) {
+	t.Helper()
+	select {
+	case <-instance.exited:
+		t.Fatalf("executable exited %s:\n%s", phase, instance.ReadOutput())
+	default:
+	}
+}
+
+func reservePort(t testing.TB) int {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve port: %v", err)
+	}
+	defer listener.Close()
+	address, isTCP := listener.Addr().(*net.TCPAddr)
+	if !isTCP {
+		t.Fatalf("unexpected listener address %v", listener.Addr())
+	}
+	return address.Port
+}
+
+// buildIsolatedEnv keeps the parent environment minus anything that could
+// redirect telebrain to real data or non-loopback proxies.
+func buildIsolatedEnv(homeDirectory, botURL string) []string {
+	dropped := map[string]bool{
+		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true, "NO_PROXY": true,
+		"APPDATA": true, "LOCALAPPDATA": true, "HOME": true, "XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true,
+	}
+	var environment []string
+	for _, entry := range os.Environ() {
+		name, _, _ := strings.Cut(entry, "=")
+		upperName := strings.ToUpper(name)
+		if dropped[upperName] || strings.HasPrefix(upperName, "TELEBRAIN_") {
+			continue
+		}
+		environment = append(environment, entry)
+	}
+	return append(environment,
+		"APPDATA="+homeDirectory, "LOCALAPPDATA="+homeDirectory, "HOME="+homeDirectory,
+		"XDG_CONFIG_HOME="+homeDirectory, "XDG_DATA_HOME="+homeDirectory,
+		"NO_PROXY=127.0.0.1,localhost",
+		EnvTelegramAPI+"="+botURL,
+	)
+}
