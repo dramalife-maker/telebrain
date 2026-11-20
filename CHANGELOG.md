@@ -1,10 +1,17 @@
 # Changelog
 
-All notable changes to this project are documented here. Format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.0.0/); version numbers
-match `Cargo.toml`.
+本專案所有值得注意的變更都記錄在這裡。格式依循
+[Keep a Changelog](https://keepachangelog.com/en/1.0.0/)；版本號與 `Cargo.toml` 一致。
 
 ## [Unreleased]
+
+### Added
+
+- 控制台改由後端即時推送變更（SSE），取代每 3 秒輪詢；斷線時頁首提示並改為 30 秒保底輪詢，編輯中的表單不會被覆蓋。
+
+### Fixed
+
+- 同一話題 24 小時內最多 5 則未結案建議整組重新判斷，新訊息由模型指定歸屬，不再對同一件事另開一則建議；新事項立即另開。
 
 ## [0.9.0] - 2026-11-19
 
@@ -30,6 +37,7 @@ match `Cargo.toml`.
 - 大腦在討論中略過建議時確實生效。
 - 排程詳情重新載入同一筆時不再先清空內容。
 - 按鈕 hover 時文字保持可讀。
+
 ## [0.8.1] - 2026-11-16
 
 ### Fixed
@@ -125,141 +133,81 @@ match `Cargo.toml`.
 
 ### Added
 
-- Deferred MCP followups (`followup_add` / `list` / `cancel` /
-  `complete`): after a non-blocking handoff the brain can end the turn
-  while a short-lived agent polls later; progress goes to Telegram, and
-  completion silent-notifies the original brain session (including task
-  topics). Followups are stored separately from `schedules`.
-- Editable brain briefing stored in SQLite, with a Settings control to
-  reload the built-in default template.
-- Operator salutation for hello and briefing (`{{operator}}`), including
-  a greeting emoji on hello.
-- Telegram user-client login and long-lived inbox receive (MTProto), with
-  API credentials persisted after login and inbox data under `.brain`
-  (with legacy path migrate).
-- Optional display labels on inbox / chat whitelist entries.
-- Rich Markdown input for `richMessage` sends; richer foldable / text
-  blocks; prefer Markdown and fall back when blocks are invalid.
-- ACP session timeouts with Windows process-tree cleanup on expiry.
-- Startup purge of daily log files older than 7 days.
-- Agent login-expiry hints and ACP stderr logging when dispatch fails.
+- 延後執行的 MCP followup（`followup_add`／`list`／`cancel`／`complete`）：非阻塞派工後大腦可以先結束這一輪，由短暫的 agent 稍後輪詢；進度送到 Telegram，完成時以靜音通知回報原本的大腦 session（包含任務 topic）。followup 與 `schedules` 分開儲存。
+- 大腦 briefing 改存在 SQLite 並可編輯，設定頁提供重新載入內建預設模板的按鈕。
+- 上線招呼與 briefing 可設定對操作者的稱呼（`{{operator}}`），上線招呼附帶問候表情符號。
+- Telegram 個人帳號（MTProto）登入與長期收件匣接收；登入後保存 API 憑證，收件匣資料放在 `.brain` 底下（並遷移舊路徑）。
+- 收件匣與聊天允許名單可加上選填的顯示名稱。
+- `richMessage` 傳送支援 Rich Markdown 輸入；新增可摺疊、文字等更豐富的區塊；優先使用 Markdown，區塊無效時退回。
+- ACP session 逾時，逾時時在 Windows 上清除整個行程樹。
+- 啟動時清除超過 7 天的每日日誌檔。
+- 派工失敗時提示 agent 登入過期，並記錄 ACP stderr。
 
 ### Changed
 
-- Inbox DM and group whitelist tables merged into one schema.
-- Default brain briefing distinguishes `schedule_add` (timed reminders)
-  from `followup_add` (post-handoff progress tracking) and tells the
-  brain to end the turn instead of polling status in-loop.
+- 收件匣的私訊與群組允許名單合併成同一張表。
+- 預設大腦 briefing 區分 `schedule_add`（定時提醒）與 `followup_add`（派工後的進度追蹤），並要求大腦結束這一輪，而不是在迴圈裡輪詢狀態。
 
 ### Fixed
 
-- Apply-and-restart preflight no longer treats the self-held MCP port as
-  a conflict.
-- `send_message` again accepts `html` in the format allowlist.
-- Settings model catalog loads all cards when switching to the tab.
-- Settings save and list actions stay pinned in sticky headers.
+- 套用並重啟前的預檢不再把自己佔用的 MCP port 當成衝突。
+- `send_message` 的格式允許清單重新接受 `html`。
+- 設定頁切換到模型分頁時，模型目錄會載入全部卡片。
+- 設定頁的儲存與清單操作固定在置頂標頭。
 
 ## [0.4.0] - 2026-09-02
 
 ### Added
 
-- Schedule detail drawer with editable prompt, title, sphere, chat, and
-  agent fields.
-- Built-in MCP datetime tools: `datetime_now`, `datetime_convert`,
-  `datetime_add`.
-- Model catalog on its own Settings tab, with vendor model-list refresh
-  and SQLite-backed profile model cache.
-- Session tab for read-only browsing of the `sessions` table.
-- Desktop project catalog and memory management tools.
-- `send_file` relay and project-scoped document delivery MCP.
-- Optional display labels for allowed chats.
-- Coarse live status on Telegram placeholders during long turns.
-- Version and uptime on the status page; three-field form on first run.
-- In-place long-term memory update via MCP and `/remember` (1200-char
-  per-entry limit).
-- CLI skip-permission flags injected on bypass spawn paths.
-- Forwarded Telegram text prefixed with FYR source labels.
+- 排程詳情抽屜，可編輯提示詞、標題、領域、聊天與 agent 欄位。
+- 內建 MCP 日期時間工具：`datetime_now`、`datetime_convert`、`datetime_add`。
+- 模型目錄獨立成設定分頁，可從供應商更新模型清單，並以 SQLite 快取各 profile 的模型。
+- Session 分頁，可唯讀瀏覽 `sessions` 資料表。
+- 桌面版專案目錄與記憶管理工具。
+- `send_file` 轉送，以及以專案為範圍的文件傳送 MCP。
+- 允許的聊天可加上選填的顯示名稱。
+- 長時間回合中，Telegram 佔位訊息顯示大致的即時狀態。
+- 狀態頁顯示版本與運行時間；首次執行改為三個欄位的表單。
+- 透過 MCP 與 `/remember` 就地更新長期記憶（每則上限 1200 字）。
+- 以 bypass 模式啟動時注入 CLI 的略過權限旗標。
+- 轉寄的 Telegram 文字加上 FYR 來源標示。
 
 ### Changed
 
-- **BREAKING**: runtime configuration now lives in the SQLite database
-  (`app_settings`, `chat_allowed`, `agents` tables), not `config.yaml`.
-  The CLI/tray positional argument is now the database path instead of
-  a config file path (foreground default: cwd-relative `telebrain.db`;
-  tray default: `%APPDATA%\telebrain\telebrain.db`). An existing
-  `config.yaml` next to the database path is imported once into the
-  database on first open when no settings rows exist yet; after that,
-  telebrain only reads SQLite and the YAML file can be deleted.
-- `GET`/`PUT /settings/api/config` read and write the database instead
-  of the config file: `source` is now `store` or `template` (was
-  `file`/`template`), the `config` object no longer has a `database`
-  field, and saving no longer writes a `.bak` backup file.
-- Agent row from SQLite is applied when opening ACP sessions; spawn
-  command and args bind to the CLI profile.
-- Settings UI no longer exposes `mcp.token` or the permission-bypass
-  toggle; project list is a summary list with expand-to-edit.
-- Logs tab renamed to 日誌; tray uses the octopus app icon.
-- Idle streamable HTTP MCP sessions are restored in memory.
+- **破壞性**：執行設定改存在 SQLite 資料庫（`app_settings`、`chat_allowed`、`agents` 資料表），不再使用 `config.yaml`。CLI／系統匣的位置參數改為資料庫路徑而非設定檔路徑（前景模式預設為目前目錄下的 `telebrain.db`；系統匣模式預設為 `%APPDATA%\telebrain\telebrain.db`）。第一次開啟資料庫且尚無設定資料時，會把資料庫路徑旁現有的 `config.yaml` 匯入一次；之後 telebrain 只讀 SQLite，YAML 檔可以刪除。
+- `GET`／`PUT /settings/api/config` 改為讀寫資料庫而非設定檔：`source` 改為 `store` 或 `template`（原為 `file`／`template`），`config` 物件不再有 `database` 欄位，儲存時也不再寫入 `.bak` 備份檔。
+- 開啟 ACP session 時套用 SQLite 中的 agent 設定；啟動指令與參數綁定到 CLI profile。
+- 設定頁不再顯示 `mcp.token` 與略過權限的開關；專案清單改為可展開編輯的摘要清單。
+- 日誌分頁改名為「日誌」；系統匣改用章魚 app 圖示。
+- 閒置的 streamable HTTP MCP session 會在記憶體中恢復。
 
 ### Fixed
 
-- Schedule drawer: title stays fixed while body scrolls; save/close
-  buttons pinned top-right.
-- Vendor model-list CLI output parses correctly on Windows; refresh
-  uses the configured command; `list_models` spawn hides the console
-  window.
-- Project settings tab layout is responsive; tray re-shows the settings
-  window after hide.
+- 排程抽屜：內容捲動時標題保持固定；儲存與關閉按鈕固定在右上角。
+- 在 Windows 上正確解析供應商模型清單的 CLI 輸出；更新時使用設定的指令；`list_models` 啟動時隱藏主控台視窗。
+- 專案設定分頁的版面可隨寬度調整；系統匣在視窗隱藏後能重新顯示設定視窗。
 
 ## [0.3.0] - 2026-08-14
 
 ### Changed
 
-- The desktop window is now an app shell with status and logs views,
-  not just the settings form. Tray and setup-mode windows open
-  `/?view=status` or `/?view=settings` instead of `/settings` only.
-- Closing the desktop window from its title bar hides it to the tray
-  instead of destroying it; the tray's exit item remains the only
-  graceful shutdown path.
-- The tray menu drops the items that opened `config.yaml` in a text
-  editor and the log directory in Explorer — both are now reachable
-  from inside the app shell. Left-clicking the tray icon opens the
-  window; the menu is right-click only.
-- `GET /settings/api/config` returns `ok: true` with a fillable
-  template when the config file is missing or unreadable, instead of
-  `ok: false`, so the settings form stays usable on a fresh install
-  with no YAML present.
+- 桌面視窗改為包含狀態與日誌畫面的 app 外殼，不再只有設定表單。系統匣與設定模式的視窗改為開啟 `/?view=status` 或 `/?view=settings`，不再只開 `/settings`。
+- 從標題列關閉桌面視窗時改為隱藏到系統匣，而不是關閉；系統匣的「結束」仍是唯一的正常關閉方式。
+- 系統匣選單移除「用文字編輯器開啟 `config.yaml`」與「在檔案總管開啟日誌資料夾」兩項，兩者都改在 app 外殼內操作。左鍵點系統匣圖示開啟視窗；選單只在右鍵出現。
+- 設定檔不存在或無法讀取時，`GET /settings/api/config` 改回傳 `ok: true` 與可填寫的範本，而不是 `ok: false`，讓全新安裝、沒有 YAML 時設定表單仍可使用。
 
 ## [0.2.0] - 2026-08-13
 
 ### Changed
 
-- **BREAKING (Windows)**: launching with no flags now starts tray mode.
-  Foreground console mode requires the new `--console` flag. The
-  installed shortcut passes no arguments, so the previous default sent
-  users to a console window telling them to open the settings page
-  instead of the GUI. `--tray` is still accepted.
-- Tray mode's window/tray/event-loop stack now runs on Tauri v2
-  instead of `tao` + `tray-icon` + `muda`. Entering setup mode (config
-  missing/invalid, port conflict, or a runtime startup failure such as
-  an invalid Telegram token) auto-opens and focuses a native settings
-  window instead of showing a `MessageBoxW` dialog. Tray menu gains an
-  「開啟設定頁」item.
-- Windows packaging switches from Inno Setup to the Tauri/NSIS bundler
-  (`scripts/package.ps1`). Installing over an existing Inno-installed
-  version does not upgrade in place — the old install must be removed
-  manually first.
+- **破壞性（Windows）**：不帶參數啟動時改為系統匣模式。前景主控台模式需加上新的 `--console` 旗標。安裝的捷徑不帶參數，先前的預設會把使用者帶到一個要求他們打開設定頁的主控台視窗，而不是圖形介面。`--tray` 仍可使用。
+- 系統匣模式的視窗、系統匣與事件迴圈改用 Tauri v2，取代 `tao`＋`tray-icon`＋`muda`。進入設定模式（設定缺漏或無效、port 衝突，或 Telegram token 無效等執行期啟動失敗）時，自動開啟並聚焦原生設定視窗，而不是顯示 `MessageBoxW` 對話框。系統匣選單新增「開啟設定頁」。
+- Windows 打包由 Inno Setup 改為 Tauri／NSIS 打包（`scripts/package.ps1`）。覆蓋安裝在舊的 Inno 安裝版本上不會原地升級，必須先手動移除舊版。
 
 ### Fixed
 
-- A runtime startup failure after `App::build` succeeds (e.g. an
-  invalid Telegram token) now falls back to setup mode instead of
-  exiting the whole process.
-- The NSIS installer now uses `assets/icon.ico` instead of Tauri's
-  default icon (`installerIcon` is a separate field from the app icon
-  and was never set). The uninstaller icon still uses the default:
-  `uninstallerIcon` is not recognized by the pinned tauri-cli 2.10.1
-  and needs a CLI upgrade first.
+- `App::build` 成功之後的執行期啟動失敗（例如 Telegram token 無效）現在會退回設定模式，而不是結束整個行程。
+- NSIS 安裝程式改用 `assets/icon.ico`，不再使用 Tauri 預設圖示（`installerIcon` 與 app 圖示是不同欄位，先前從未設定）。解除安裝程式仍使用預設圖示：釘選的 tauri-cli 2.10.1 不認得 `uninstallerIcon`，需要先升級 CLI。
 
 [Unreleased]: https://github.com/dramalife-maker/telebrain/compare/v0.9.0...main
 [0.9.0]: https://github.com/dramalife-maker/telebrain/compare/v0.8.1...v0.9.0
