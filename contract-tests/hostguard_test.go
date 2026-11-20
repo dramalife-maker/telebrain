@@ -68,7 +68,7 @@ func Test_HostGuard_AcceptsRequest_LoopbackHost_Table(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			inst.Console.Expect(ctx, t, testCase.wantStatus, http.MethodGet, "/api/todos", nil,
+			inst.Console.Expect(ctx, t, testCase.wantStatus, http.MethodGet, "/api/status", nil,
 				harness.RequestOpts{Host: testCase.host, Origin: testCase.origin})
 		})
 	}
