@@ -7,7 +7,9 @@ use agent_client_protocol::schema::v1::{McpServer, NewSessionRequest, SessionId,
 use agent_client_protocol::{Agent, ConnectionTo};
 use async_trait::async_trait;
 
-use super::advice::{AdviceAnalyzer, build_advice_prompt, build_reeval_prompt};
+use super::advice::{
+    AdviceAnalyzer, build_advice_prompt, build_group_reeval_prompt, build_reeval_prompt,
+};
 use super::advice_store::OpenSuggestion;
 use crate::agents::acp::AcpBackend;
 use crate::agents::base::{
@@ -183,6 +185,15 @@ impl AdviceAnalyzer for AcpAdviceAnalyzer {
         allow_resolved: bool,
     ) -> Result<String, String> {
         self.run_isolated_prompt(&build_reeval_prompt(input_snapshot, allow_resolved))
+            .await
+    }
+
+    async fn reevaluate_group(
+        &self,
+        input_snapshot: &str,
+        allow_resolved: bool,
+    ) -> Result<String, String> {
+        self.run_isolated_prompt(&build_group_reeval_prompt(input_snapshot, allow_resolved))
             .await
     }
 }
