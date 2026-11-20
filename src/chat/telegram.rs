@@ -33,6 +33,29 @@ use super::{
 
 pub const TELEGRAM_MESSAGE_LIMIT: usize = 4096;
 
+/// 啟動時覆寫 Telegram Bot API 基底網址的環境變數名。
+pub const TELEBRAIN_TELEGRAM_API_URL_ENV: &str = "TELEBRAIN_TELEGRAM_API_URL";
+
+/// 解析 `TELEBRAIN_TELEGRAM_API_URL` 的值；必須是 http 或 https。
+pub fn parse_telegram_api_url_override(raw: &str) -> Result<reqwest::Url, anyhow::Error> {
+    let url = reqwest::Url::parse(raw)
+        .map_err(|err| anyhow::anyhow!("{TELEBRAIN_TELEGRAM_API_URL_ENV} 不是合法網址（{err}）"))?;
+    match url.scheme() {
+        "http" | "https" => Ok(url),
+        _ => anyhow::bail!("{TELEBRAIN_TELEGRAM_API_URL_ENV} 必須是 http 或 https 網址"),
+    }
+}
+
+/// 讀取環境變數；未設定或空字串時回傳 `None`。
+pub fn api_url_override_from_env() -> Result<Option<reqwest::Url>, anyhow::Error> {
+    match std::env::var(TELEBRAIN_TELEGRAM_API_URL_ENV) {
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Ok(value) if value.trim().is_empty() => Ok(None),
+        Ok(value) => parse_telegram_api_url_override(&value).map(Some),
+        Err(err) => Err(err.into()),
+    }
+}
+
 struct TelegramAttachmentDownloader {
     bot: Bot,
     file_id: FileId,
@@ -729,9 +752,33 @@ impl TelegramAdapter {
         allowed_users_by_chat: HashMap<i64, Vec<i64>>,
         allowed_thread_ids_by_chat: HashMap<i64, Vec<Option<i32>>>,
     ) -> Arc<Self> {
+        Self::with_api_url_override(
+            token,
+            allowed_users_by_chat,
+            allowed_thread_ids_by_chat,
+            None,
+        )
+    }
+
+    /// `api_url_override` 為 `Some` 時，所有 Bot API 呼叫（含 getMe、檔案、callback、編輯）改打該基底。
+    pub fn with_api_url_override(
+        token: &str,
+        allowed_users_by_chat: HashMap<i64, Vec<i64>>,
+        allowed_thread_ids_by_chat: HashMap<i64, Vec<Option<i32>>>,
+        api_url_override: Option<reqwest::Url>,
+    ) -> Arc<Self> {
+        let mut bot = Bot::with_client(token, bot_http_client());
+        if let Some(url) = api_url_override {
+            let host = url.host_str().unwrap_or("").to_string();
+            tracing::warn!(
+                host = %host,
+                "{TELEBRAIN_TELEGRAM_API_URL_ENV} 覆寫 Bot API 基底"
+            );
+            bot = bot.set_api_url(url);
+        }
         let (inbox_tx, inbox_rx) = mpsc::unbounded_channel();
         Arc::new(Self {
-            bot: Bot::with_client(token, bot_http_client()),
+            bot,
             allowed_users_by_chat: allowed_users_by_chat
                 .into_iter()
                 .map(|(k, v)| (k, v.into_iter().collect()))
@@ -2279,6 +2326,85 @@ mod tests {
             "https://api.telegram.org/bot535362388:AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao/getMe"
         );
         assert_eq!(url.scheme(), "https");
+    }
+
+    mod api_url_override_tests {
+        use super::*;
+        use axum::{Router, body::Body, extract::Request, response::Response, routing::any};
+        use std::sync::Mutex as StdMutex;
+        use tokio::sync::oneshot;
+
+        #[test]
+        fn invalid_override_names_env_var() {
+            let err = parse_telegram_api_url_override("ftp://example").unwrap_err();
+            assert!(
+                err.to_string().contains(TELEBRAIN_TELEGRAM_API_URL_ENV),
+                "error must name {TELEBRAIN_TELEGRAM_API_URL_ENV}: {err}"
+            );
+        }
+
+        #[test]
+        fn unset_keeps_official_api_base() {
+            let adapter = TelegramAdapter::with_api_url_override(
+                "1:token",
+                HashMap::new(),
+                HashMap::new(),
+                None,
+            );
+            assert_eq!(adapter.bot.api_url().as_str(), "https://api.telegram.org/");
+        }
+
+        #[tokio::test]
+        async fn get_me_uses_override_base_url() {
+            let hits: Arc<StdMutex<Vec<String>>> = Arc::new(StdMutex::new(Vec::new()));
+            let hits_handler = hits.clone();
+            let app = Router::new().fallback(any(move |req: Request| {
+                let hits = hits_handler.clone();
+                async move {
+                    hits.lock().unwrap().push(req.uri().path().to_string());
+                    Response::builder()
+                        .header("content-type", "application/json")
+                        .body(Body::from(
+                            r#"{"ok":true,"result":{"id":1,"is_bot":true,"first_name":"t","username":"t_bot","can_join_groups":true,"can_read_all_group_messages":false,"supports_inline_queries":false,"has_main_web_app":false}}"#,
+                        ))
+                        .unwrap()
+                }
+            }));
+            let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+                .await
+                .unwrap();
+            let addr = listener.local_addr().unwrap();
+            let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+            tokio::spawn(async move {
+                axum::serve(listener, app)
+                    .with_graceful_shutdown(async {
+                        let _ = shutdown_rx.await;
+                    })
+                    .await
+                    .unwrap();
+            });
+            let base = reqwest::Url::parse(&format!("http://{addr}")).unwrap();
+            let token = "535362388:AAF7-test-token";
+            let adapter = TelegramAdapter::with_api_url_override(
+                token,
+                HashMap::new(),
+                HashMap::new(),
+                Some(base.clone()),
+            );
+            ChatAdapter::start(adapter.as_ref()).await.unwrap();
+            let _ = shutdown_tx.send(());
+            let recorded = hits.lock().unwrap().clone();
+            assert!(
+                recorded.iter().any(|p| {
+                    p.contains(&format!("bot{token}")) && p.to_ascii_lowercase().ends_with("/getme")
+                }),
+                "fake Bot API must receive getMe; got {recorded:?}"
+            );
+            assert_eq!(
+                adapter.bot.api_url().origin().ascii_serialization(),
+                base.origin().ascii_serialization()
+            );
+        }
     }
 
     mod handle_message_tests {

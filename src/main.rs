@@ -26,7 +26,8 @@ use telebrain::agents::base::{AgentBackend, McpServerRef};
 use telebrain::agents::profiles::get_profile;
 use telebrain::brain::{Brain, BrainOptions};
 use telebrain::chat::telegram::{
-    InboxActionResult, InboxCallbackAction, TelegramAdapter, run_dispatcher,
+    InboxActionResult, InboxCallbackAction, TelegramAdapter, api_url_override_from_env,
+    run_dispatcher,
 };
 use telebrain::chat::{ChatAdapter, IncomingMessage, MessageFormat};
 use telebrain::commands::{self, Take, TaskCommand};
@@ -511,7 +512,7 @@ impl App {
     async fn build(config: Config, db_path: &std::path::Path) -> anyhow::Result<Self> {
         let events = telebrain::settings::EventHub::new();
         let store = Arc::new(Store::connect_with_events(db_path, Some(events.clone())).await?);
-        let chat = TelegramAdapter::new(
+        let chat = TelegramAdapter::with_api_url_override(
             &config.chat.token,
             config
                 .chat
@@ -530,6 +531,7 @@ impl App {
                         .map(|ids| (*id, ids.iter().map(|t| t.map(|v| v as i32)).collect()))
                 })
                 .collect(),
+            api_url_override_from_env()?,
         );
 
         let backends = build_backends(&config)?;
