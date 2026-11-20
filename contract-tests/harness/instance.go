@@ -44,6 +44,9 @@ type Options struct {
 	UserID int64
 	// MutateConfig edits the config JSON before it is saved.
 	MutateConfig func(config map[string]any)
+	// SetupOnly leaves the instance in setup mode: Start returns once the setup
+	// address is known and Console talks to it; nothing is saved or applied.
+	SetupOnly bool
 }
 
 // Instance is a running telebrain executable with its own directory, database,
@@ -219,6 +222,10 @@ func (instance *Instance) configure(ctx context.Context, t *testing.T, opts Opti
 		return false
 	})
 	setupConsole := &Console{Base: setupBase}
+	if opts.SetupOnly {
+		instance.Console = setupConsole
+		return
+	}
 
 	// 2. 讀範本設定、改成測試設定並儲存
 	template := setupConsole.Expect(ctx, t, http.StatusOK, http.MethodGet, "/settings/api/config", nil).DecodeObject(t)
