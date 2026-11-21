@@ -20,3 +20,4 @@
 | 2026-11-21 | [technical-debt: session.tmp not ignored](./2026-11-21/technical-debt.md) | `.gitignore` 需涵蓋 `*.session.tmp`，登入憑證暫存檔不可進 repo |
 | 2026-11-21 | [knowledge-gap: kill process tree before closing stdin](./2026-11-21/knowledge-gap.md) | 關 agent 要先終止行程樹再關 stdin，否則子行程變孤兒無法被 taskkill /T 找到 |
 | 2026-11-21 | [race-condition: background prompt without turn lock](./2026-11-21/race-condition.md) | 背景送給進行中 session 的 prompt 要在回合鎖下以靜默回合送出，並在背景派送避免死鎖 |
+| 2026-11-21 | [typo: ignored source directory left out of commit](./2026-11-21/typo.md) | `logs/` 忽略規則吃掉 `controllers/logs`；commit 後要從 `git archive HEAD` 建置驗證 |

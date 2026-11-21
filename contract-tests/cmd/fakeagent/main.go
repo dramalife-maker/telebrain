@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"telebrain/contract-tests/internal/agentscript"
@@ -25,8 +26,10 @@ const (
 	stdinInitialBytes = 64 * 1024
 	stdinMaxBytes     = 16 * 1024 * 1024
 	toolCallTimeout   = 30 * time.Second
+	permissionTimeout = 15 * time.Second
 
 	errorCodeMethodNotFound = -32601
+	errorCodeInternal       = -32603
 )
 
 var chatTagPattern = regexp.MustCompile(`\[chat_id=(-?\d+)`)
@@ -35,6 +38,8 @@ type rpcRequest struct {
 	ID     json.RawMessage `json:"id,omitempty"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params,omitempty"`
+	Result json.RawMessage `json:"result,omitempty"`
+	Error  json.RawMessage `json:"error,omitempty"`
 }
 
 type mcpServer struct {
@@ -63,17 +68,32 @@ type fakeAgent struct {
 	sessionsMutex sync.Mutex
 	sessions      map[string]*agentSession
 	sessionCount  int
+
+	pendingMutex sync.Mutex
+	pending      map[string]chan rpcRequest
+	nextID       atomic.Int64
 }
 
 func main() {
-	agent := &fakeAgent{sessions: map[string]*agentSession{}, stdout: bufio.NewWriter(os.Stdout)}
+	agent := &fakeAgent{
+		sessions: map[string]*agentSession{},
+		pending:  map[string]chan rpcRequest{},
+		stdout:   bufio.NewWriter(os.Stdout),
+	}
 	agent.parseFlags(os.Args[1:])
 
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, stdinInitialBytes), stdinMaxBytes)
 	for scanner.Scan() {
 		var request rpcRequest
-		if json.Unmarshal(scanner.Bytes(), &request) != nil || request.Method == "" {
+		if json.Unmarshal(scanner.Bytes(), &request) != nil {
+			continue
+		}
+		if request.Method == "" && len(request.ID) > 0 {
+			agent.deliverResponse(request)
+			continue
+		}
+		if request.Method == "" {
 			continue
 		}
 		agent.dispatch(request)
@@ -133,6 +153,16 @@ func (agent *fakeAgent) dispatch(request rpcRequest) {
 	case "session/set_mode":
 		agent.reply(request.ID, map[string]any{})
 	case "session/set_config_option":
+		var params struct {
+			SessionID string `json:"sessionId"`
+			ConfigID  string `json:"configId"`
+			Value     string `json:"value"`
+		}
+		_ = json.Unmarshal(request.Params, &params)
+		agent.appendLog(agentscript.LogEntry{
+			Kind: agentscript.KindConfig, Session: params.SessionID,
+			Tool: params.ConfigID, Text: params.Value,
+		})
 		agent.reply(request.ID, map[string]any{"configOptions": []any{}})
 	case "session/prompt":
 		go agent.handlePrompt(request)
@@ -168,7 +198,6 @@ func (agent *fakeAgent) openSession(sessionID, cwd string, servers []mcpServer) 
 
 // handlePrompt 處理一個 session/prompt：記錄、選規則、依序執行動作、回報結束。
 func (agent *fakeAgent) handlePrompt(request rpcRequest) {
-	// 1. 取出 prompt 文字並記錄
 	var params struct {
 		SessionID string `json:"sessionId"`
 		Prompt    []struct {
@@ -190,13 +219,11 @@ func (agent *fakeAgent) handlePrompt(request rpcRequest) {
 	session := agent.sessions[params.SessionID]
 	agent.sessionsMutex.Unlock()
 
-	// 2. 重新讀腳本並選規則
 	script, err := agentscript.ReadScript(agent.scriptPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fakeagent:", err)
 	}
 
-	// 3. 依序執行規則內的動作
 	if rule := script.SelectRule(promptText); rule != nil {
 		for _, action := range rule.Actions {
 			if action.DelayMs > 0 {
@@ -209,13 +236,15 @@ func (agent *fakeAgent) handlePrompt(request rpcRequest) {
 			if action.Reply != "" {
 				agent.streamText(params.SessionID, action.Reply)
 			}
+			if action.Ask != nil && session != nil {
+				agent.requestPermission(session.id, action.Ask)
+			}
 			if action.Call != nil && session != nil {
 				agent.callTool(session, promptText, action.Call)
 			}
 		}
 	}
 
-	// 4. 結束這個回合
 	agent.reply(request.ID, map[string]any{"stopReason": "end_turn"})
 }
 
@@ -232,6 +261,82 @@ func (agent *fakeAgent) streamText(sessionID, text string) {
 	})
 }
 
+// requestPermission 向 client 送 session/request_permission 並記錄允許／拒絕。
+func (agent *fakeAgent) requestPermission(sessionID string, ask *agentscript.PermissionAsk) {
+	requestID := fmt.Sprintf("perm-%d", agent.nextID.Add(1))
+	responseCh := make(chan rpcRequest, 1)
+	agent.pendingMutex.Lock()
+	agent.pending[requestID] = responseCh
+	agent.pendingMutex.Unlock()
+	defer func() {
+		agent.pendingMutex.Lock()
+		delete(agent.pending, requestID)
+		agent.pendingMutex.Unlock()
+	}()
+
+	agent.send(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      requestID,
+		"method":  "session/request_permission",
+		"params": map[string]any{
+			"sessionId": sessionID,
+			"toolCall": map[string]any{
+				"toolCallId": fmt.Sprintf("tc-%s", requestID),
+				"title":      ask.Title,
+				"kind":       ask.Kind,
+			},
+			"options": []any{
+				map[string]any{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"},
+				map[string]any{"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
+			},
+		},
+	})
+
+	entry := agentscript.LogEntry{
+		Kind: agentscript.KindPermission, Session: sessionID,
+		AskKind: ask.Kind, Title: ask.Title,
+	}
+	select {
+	case response := <-responseCh:
+		entry.IsError = !permissionAllowed(response.Result)
+	case <-time.After(permissionTimeout):
+		entry.IsError = true
+		entry.Text = "permission timed out"
+	}
+	agent.appendLog(entry)
+}
+
+func permissionAllowed(result json.RawMessage) bool {
+	var decoded struct {
+		Outcome struct {
+			Outcome  string `json:"outcome"`
+			OptionID string `json:"optionId"`
+		} `json:"outcome"`
+	}
+	if json.Unmarshal(result, &decoded) != nil {
+		return false
+	}
+	if decoded.Outcome.Outcome != "selected" {
+		return false
+	}
+	id := strings.ToLower(decoded.Outcome.OptionID)
+	return strings.Contains(id, "allow")
+}
+
+func (agent *fakeAgent) deliverResponse(response rpcRequest) {
+	id := strings.Trim(string(response.ID), `"`)
+	agent.pendingMutex.Lock()
+	ch := agent.pending[id]
+	agent.pendingMutex.Unlock()
+	if ch == nil {
+		return
+	}
+	select {
+	case ch <- response:
+	default:
+	}
+}
+
 // callTool 透過 session 的第一個 MCP server 呼叫工具，並把結果寫入紀錄。
 func (agent *fakeAgent) callTool(session *agentSession, promptText string, call *agentscript.Call) {
 	ctx, cancel := context.WithTimeout(context.Background(), toolCallTimeout)
@@ -240,7 +345,6 @@ func (agent *fakeAgent) callTool(session *agentSession, promptText string, call 
 	entry := agentscript.LogEntry{Kind: agentscript.KindToolResult, Session: session.id, Tool: call.Tool}
 	defer func() { agent.appendLog(entry) }()
 
-	// 1. 第一次呼叫時與 MCP server 完成握手
 	if session.mcpClient == nil {
 		if len(session.servers) == 0 {
 			entry.IsError, entry.Text = true, "session has no MCP server"
@@ -259,7 +363,6 @@ func (agent *fakeAgent) callTool(session *agentSession, promptText string, call 
 		session.mcpClient = client
 	}
 
-	// 2. 展開參數樣板並呼叫
 	arguments, isMap := expandPlaceholders(call.Args, extractChatID(promptText)).(map[string]any)
 	if !isMap {
 		arguments = map[string]any{}
@@ -309,8 +412,6 @@ func (agent *fakeAgent) appendLog(entry agentscript.LogEntry) {
 		fmt.Fprintln(os.Stderr, "fakeagent:", err)
 	}
 }
-
-const errorCodeInternal = -32603
 
 // fail 以 JSON-RPC 錯誤結束一個請求。
 func (agent *fakeAgent) fail(id json.RawMessage, message string) {

@@ -17,10 +17,11 @@ import (
 
 // Script and its parts are the fake agent's per-test behavior.
 type (
-	Script = agentscript.Script
-	Rule   = agentscript.Rule
-	Action = agentscript.Action
-	Call   = agentscript.Call
+	Script        = agentscript.Script
+	Rule          = agentscript.Rule
+	Action        = agentscript.Action
+	Call          = agentscript.Call
+	PermissionAsk = agentscript.PermissionAsk
 )
 
 var (
@@ -196,6 +197,63 @@ func (agent *FakeAgent) ListResumes() []string {
 		}
 	}
 	return sessionIDs
+}
+
+// PermissionResult is one session/request_permission exchange the fake agent logged.
+type PermissionResult struct {
+	Session string
+	Kind    string
+	Title   string
+	Allowed bool
+}
+
+// ListPermissions returns permission decisions in order.
+func (agent *FakeAgent) ListPermissions() []PermissionResult {
+	var results []PermissionResult
+	for _, entry := range agent.ReadLog() {
+		if entry.Kind != agentscript.KindPermission {
+			continue
+		}
+		results = append(results, PermissionResult{
+			Session: entry.Session, Kind: entry.AskKind, Title: entry.Title, Allowed: !entry.IsError,
+		})
+	}
+	return results
+}
+
+// WaitPermission waits until a permission ask with the given kind and title is logged.
+func (agent *FakeAgent) WaitPermission(t testing.TB, kind, title string, timeout time.Duration) PermissionResult {
+	t.Helper()
+	var found PermissionResult
+	Eventually(t, timeout, fmt.Sprintf("permission %s %q", kind, title), func() bool {
+		for _, result := range agent.ListPermissions() {
+			if result.Kind == kind && result.Title == title {
+				found = result
+				return true
+			}
+		}
+		return false
+	})
+	return found
+}
+
+// ListConfigs returns session/set_config_option values the agent recorded (Tool=configId, Text=value).
+func (agent *FakeAgent) ListConfigs(configID string) []agentscript.LogEntry {
+	var entries []agentscript.LogEntry
+	for _, entry := range agent.ReadLog() {
+		if entry.Kind == agentscript.KindConfig && (configID == "" || entry.Tool == configID) {
+			entries = append(entries, entry)
+		}
+	}
+	return entries
+}
+
+// PermissionAskRule builds a rule that asks for permission then replies with text.
+func PermissionAskRule(match, kind, title, reply string) Rule {
+	return Rule{Match: match, Actions: []Action{
+		{Ask: &PermissionAsk{Kind: kind, Title: title}},
+		{Reply: reply},
+	}}
 }
 
 // ClearLog truncates the agent log so later assertions ignore earlier traffic.

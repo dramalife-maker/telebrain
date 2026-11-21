@@ -31,15 +31,23 @@ type Rule struct {
 	Actions []Action `json:"actions"`
 }
 
-// Action is a streamed text reply, an MCP tool call, a delay before those
-// steps, or a failure that ends the turn with a JSON-RPC error carrying Fail
-// as its message. String values in Call.Args may contain {{chat_id}}, replaced
-// by the chat id found in the prompt's leading "[chat_id=N thread=T]" tag.
+// Action is a streamed text reply, an MCP tool call, a permission ask, a delay
+// before those steps, or a failure that ends the turn with a JSON-RPC error
+// carrying Fail as its message. String values in Call.Args may contain
+// {{chat_id}}, replaced by the chat id found in the prompt's leading
+// "[chat_id=N thread=T]" tag.
 type Action struct {
-	Reply   string `json:"reply,omitempty"`
-	Call    *Call  `json:"call,omitempty"`
-	Fail    string `json:"fail,omitempty"`
-	DelayMs int    `json:"delay_ms,omitempty"`
+	Reply   string         `json:"reply,omitempty"`
+	Call    *Call          `json:"call,omitempty"`
+	Ask     *PermissionAsk `json:"ask,omitempty"`
+	Fail    string         `json:"fail,omitempty"`
+	DelayMs int            `json:"delay_ms,omitempty"`
+}
+
+// PermissionAsk is a session/request_permission the fake agent sends during a turn.
+type PermissionAsk struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
 }
 
 // Call is an MCP tools/call made through the server passed at session/new.
@@ -65,6 +73,8 @@ const (
 	KindSession    = "session"
 	KindResume     = "resume"
 	KindCancel     = "cancel"
+	KindPermission = "permission"
+	KindConfig     = "config"
 )
 
 // LogEntry is one JSON line in the agent log.
@@ -75,6 +85,9 @@ type LogEntry struct {
 	Tool    string `json:"tool,omitempty"`
 	Cwd     string `json:"cwd,omitempty"`
 	IsError bool   `json:"is_error,omitempty"`
+	// AskKind and Title are set for KindPermission; IsError true means the client rejected.
+	AskKind string `json:"ask_kind,omitempty"`
+	Title   string `json:"title,omitempty"`
 }
 
 // AppendLog writes one entry to the log file.

@@ -153,10 +153,11 @@ func (stub *mcpStub) listToolCalls() []map[string]any {
 
 // acpPeer drives a fakeagent process the way telebrain's ACP client does.
 type acpPeer struct {
-	stdin         io.WriteCloser
-	stdout        *bufio.Scanner
-	notifications []map[string]any
-	lastRequestID int
+	stdin           io.WriteCloser
+	stdout          *bufio.Scanner
+	notifications   []map[string]any
+	lastRequestID   int
+	allowPermission bool // default false; unit tests set true when the script asks
 }
 
 func startAgentProcess(t *testing.T, agent *FakeAgent) *acpPeer {
@@ -225,20 +226,50 @@ func (peer *acpPeer) waitResponse(t *testing.T, method string, params any) map[s
 	if _, err := peer.stdin.Write(append(encoded, '\n')); err != nil {
 		t.Fatalf("write %s: %v", method, err)
 	}
-	for peer.stdout.Scan() {
+	deadline := time.Now().Add(unitTestTimeout)
+	for time.Now().Before(deadline) {
+		if !peer.stdout.Scan() {
+			break
+		}
 		var message map[string]any
 		if json.Unmarshal(peer.stdout.Bytes(), &message) != nil {
 			continue
 		}
-		if responseID, isResponse := message["id"].(float64); isResponse && int(responseID) == requestID {
+		if responseID, isNumber := message["id"].(float64); isNumber && int(responseID) == requestID {
 			return message
 		}
-		if message["method"] != nil {
+		if inboundMethod, hasMethod := message["method"].(string); hasMethod {
+			if message["id"] != nil && inboundMethod == "session/request_permission" {
+				peer.replyPermission(t, message, peer.allowPermission)
+				continue
+			}
 			peer.notifications = append(peer.notifications, message)
+			continue
 		}
 	}
 	t.Fatalf("%s: agent output ended", method)
 	return nil
+}
+
+// replyPermission answers an inbound session/request_permission from the fake agent.
+func (peer *acpPeer) replyPermission(t *testing.T, request map[string]any, allow bool) {
+	t.Helper()
+	optionID := "reject-once"
+	if allow {
+		optionID = "allow-once"
+	}
+	encoded, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0", "id": request["id"],
+		"result": map[string]any{
+			"outcome": map[string]any{"outcome": "selected", "optionId": optionID},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.stdin.Write(append(encoded, '\n')); err != nil {
+		t.Fatalf("reply permission: %v", err)
+	}
 }
 
 // Feature: 假 agent
@@ -785,5 +816,135 @@ func Test_ProjectSpec_Fields(t *testing.T) {
 	spec := ProjectSpec{Name: "alpha", Description: "CRM", Aliases: []string{"crm"}, SystemPrompt: "看 CHANGELOG", Writable: true}
 	if spec.Name != "alpha" || spec.Path != "" || !spec.Writable || spec.SystemPrompt == "" {
 		t.Fatalf("spec = %+v", spec)
+	}
+}
+
+// Feature: 排程輔助
+//
+//	Scenario: ScheduleSpec.asMap 與 ParseScheduleIDFromMCP（contract-tests batch5）
+func Test_ScheduleHelpers_BuildAndParse(t *testing.T) {
+	instance := &Instance{ChatID: 1001}
+	spec := instance.DefaultStaticSchedule("喝水", "記得喝水", "0 9 * * *", true)
+	body := spec.asMap()
+	if body["kind"] != "static" || body["chat_id"] != "1001" || body["prompt"] != "記得喝水" {
+		t.Fatalf("asMap = %v", body)
+	}
+	agent := instance.DefaultAgentSchedule("晨會", "整理晨會", "0 9 * * *", "fake", true)
+	agent.AgentModel = "sonnet"
+	agentBody := agent.asMap()
+	if agentBody["agent_type"] != "fake" || agentBody["agent_model"] != "sonnet" {
+		t.Fatalf("agent asMap = %v", agentBody)
+	}
+	id, ok := ParseScheduleIDFromMCP("已建立排程 #12。\n#12 [personal] static 喝水")
+	if !ok || id != 12 {
+		t.Fatalf("ParseScheduleIDFromMCP = %d %v", id, ok)
+	}
+	rule := AgentScheduleReplyRule("整理晨會", "1001", "晨會好了")
+	if rule.Match != "整理晨會" || rule.Actions[0].Call.Tool != "send_message" {
+		t.Fatalf("rule = %+v", rule)
+	}
+}
+
+// Feature: 排程訊息斷言
+//
+//	Scenario: WaitExactDelivered／CountExactDelivered（contract-tests batch5）
+func Test_FakeBot_ExactDelivered(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+	callBotAPI(ctx, t, bot, "sendMessage", map[string]any{"chat_id": int64(1001), "text": "記得喝水"})
+	callBotAPI(ctx, t, bot, "sendMessage", map[string]any{"chat_id": int64(1001), "text": "其他"})
+	got := bot.WaitExactDelivered(t, 1001, "記得喝水", unitTestTimeout)
+	if got.Text() != "記得喝水" {
+		t.Fatalf("got = %q", got.Text())
+	}
+	if bot.CountExactDelivered(1001, "記得喝水") != 1 {
+		t.Fatalf("count = %d", bot.CountExactDelivered(1001, "記得喝水"))
+	}
+}
+
+// Feature: scheduler 設定輔助
+//
+//	Scenario: SetSchedulerConfig 寫入 timezone 與 poll_interval（contract-tests batch5）
+func Test_SetSchedulerConfig_Mutates(t *testing.T) {
+	config := map[string]any{}
+	SetSchedulerConfig("Asia/Taipei", 1)(config)
+	scheduler := config["scheduler"].(map[string]any)
+	if scheduler["timezone"] != "Asia/Taipei" || scheduler["poll_interval_seconds"] != 1 {
+		t.Fatalf("scheduler = %v", scheduler)
+	}
+}
+
+// Feature: 假 agent 權限詢問
+//
+//	Scenario: 腳本送 session/request_permission 並記錄允許（contract-tests batch6）
+//	  Given 規則「ask → edit 權限」且 peer 允許
+//	  When session/prompt
+//	  Then ListPermissions 含 kind=edit、Allowed=true
+func Test_FakeAgent_PermissionAsk_RecordsAllow(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	agent.SetScript(t, Script{Rules: []Rule{PermissionAskRule("ask", "edit", "Edit file.go", "done")}})
+	peer := startAgentProcess(t, agent)
+	peer.allowPermission = true
+	peer.sendRequest(t, "initialize", map[string]any{"protocolVersion": 1})
+	created := peer.sendRequest(t, "session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+	sessionID, _ := created["sessionId"].(string)
+	finished := peer.sendRequest(t, "session/prompt", map[string]any{
+		"sessionId": sessionID,
+		"prompt":    []any{map[string]any{"type": "text", "text": "ask please"}},
+	})
+	if finished["stopReason"] != "end_turn" {
+		t.Fatalf("prompt result: %v", finished)
+	}
+	got := agent.WaitPermission(t, "edit", "Edit file.go", unitTestTimeout)
+	if !got.Allowed || got.Session != sessionID {
+		t.Fatalf("permission = %+v", got)
+	}
+}
+
+// Feature: 假 agent 權限詢問
+//
+//	Scenario: peer 拒絕時記錄 IsError（contract-tests batch6）
+func Test_FakeAgent_PermissionAsk_RecordsDeny(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	agent.SetScript(t, Script{Rules: []Rule{PermissionAskRule("ask", "execute", "Run ls", "done")}})
+	peer := startAgentProcess(t, agent)
+	peer.allowPermission = false
+	peer.sendRequest(t, "initialize", map[string]any{"protocolVersion": 1})
+	created := peer.sendRequest(t, "session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+	sessionID, _ := created["sessionId"].(string)
+	peer.sendRequest(t, "session/prompt", map[string]any{
+		"sessionId": sessionID,
+		"prompt":    []any{map[string]any{"type": "text", "text": "ask please"}},
+	})
+	got := agent.WaitPermission(t, "execute", "Run ls", unitTestTimeout)
+	if got.Allowed {
+		t.Fatalf("expected deny, got %+v", got)
+	}
+}
+
+// Feature: audit log 觀測
+//
+//	Scenario: AuditLogContains 讀主檔與 WAL（contract-tests batch6）
+func Test_AuditLogContains_ReadsDBFiles(t *testing.T) {
+	directory := t.TempDir()
+	dbPath := filepath.Join(directory, "telebrain.db")
+	if err := os.WriteFile(dbPath, []byte("prefix "+AuditDeniedMarker+" edit secret.txt suffix"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	instance := &Instance{DBPath: dbPath}
+	if !instance.AuditLogContains(AuditDeniedMarker) {
+		t.Fatal("expected marker in db file")
+	}
+	if !instance.AuditDeniedFor("edit", "secret.txt") {
+		t.Fatal("expected denied kind and title")
+	}
+	walPath := dbPath + "-wal"
+	if err := os.WriteFile(walPath, []byte("wal "+AuditDeniedMarker+" execute cmd"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(dbPath)
+	instance2 := &Instance{DBPath: dbPath}
+	if !instance2.AuditLogContains("execute") {
+		t.Fatal("expected marker in wal file")
 	}
 }
