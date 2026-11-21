@@ -92,3 +92,37 @@ Spectra 的 `openspec/` 路徑解析到主工作目錄，與 git worktree 的檔
 - `openspec/changes/`（main）
 - `contract-tests/`（main）
 - `go.work`
+
+---
+
+<tl;dr>
+**何時要想起這則：** 關閉 agent／子行程（ACP、CLI wrapper）並要求連子行程一起結束時。
+**不要做：**
+- 先關 stdin 再殺行程樹。
+- 用只殺主行程的方式（如 `Process.Kill()`）處理會再 spawn 子行程的 agent。
+**要做：**
+- 先終止整個行程樹（Windows `taskkill /F /T /PID`、其他平台對行程群組送 SIGKILL），再關 stdin。
+- 用會再 spawn 子行程的假 agent 寫測試，確認先紅（子行程殘留）再綠。
+**意圖：** 關 agent 不能留下殘留行程。
+</tl;dr>
+
+## 使用者為何希望這樣改（意圖）
+
+Go 版關閉 agent 時，連帶由 agent 啟動的子行程也必須結束，避免殘留行程占用資源或鎖檔（Rust 版有行程樹清理）。
+
+## 問題描述
+
+go-agent-registry 實作行程樹終止時，若先關 stdin，遇到「stdin 結束就退出」的 agent 會先自行結束；它的子行程失去父行程，`taskkill /T` 再也找不到這些子行程，於是殘留。
+
+## 解決方法
+
+kill 順序改成先終止行程樹、再關 stdin。測試 `Test_Backend_HandshakeFailure_TerminatesProcessTree`、`Test_Session_Close_AfterGrace_TerminatesProcessTree` 先紅後綠。go-rewrite c518bbf。
+
+## 避免方法
+
+- 已知限制：Windows 上 agent 自行優雅結束後才留下的孤兒子行程無法追蹤，需 Job Object。
+- 假 agent 的等待不要用 `select{}`：Go 會偵測到全部 goroutine 阻塞而立即退出，測試會假綠。
+
+## 相關檔案
+
+- go-rewrite：`services/agent/acp/`（backend 的行程啟動與終止）

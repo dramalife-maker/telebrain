@@ -18,3 +18,4 @@
 | 2026-11-21 | [race-condition: detail re-render clears DOM](./2026-11-21/race-condition.md) | 重繪同一筆前不可先清空容器，否則 Playwright 會偶發找不到按鈕 |
 | 2026-11-21 | [requirement-misunderstanding: private path in public docs](./2026-11-21/requirement-misunderstanding.md) | repo 文件不寫使用者私人本機路徑或專案名，改用泛稱 |
 | 2026-11-21 | [technical-debt: session.tmp not ignored](./2026-11-21/technical-debt.md) | `.gitignore` 需涵蓋 `*.session.tmp`，登入憑證暫存檔不可進 repo |
+| 2026-11-21 | [knowledge-gap: kill process tree before closing stdin](./2026-11-21/knowledge-gap.md) | 關 agent 要先終止行程樹再關 stdin，否則子行程變孤兒無法被 taskkill /T 找到 |
