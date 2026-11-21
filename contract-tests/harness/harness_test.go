@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -187,6 +188,18 @@ func (peer *acpPeer) sendRequest(t *testing.T, method string, params any) map[st
 	}
 	result, _ := message["result"].(map[string]any)
 	return result
+}
+
+// sendNotification 送出無 id 的 JSON-RPC 通知。
+func (peer *acpPeer) sendNotification(t *testing.T, method string, params any) {
+	t.Helper()
+	encoded, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "method": method, "params": params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.stdin.Write(append(encoded, '\n')); err != nil {
+		t.Fatalf("write %s: %v", method, err)
+	}
 }
 
 // sendRequestExpectError 送出請求並回傳 JSON-RPC error.message。
@@ -651,5 +664,126 @@ func Test_FakeBot_SendTextInThread_ServesThreadId(t *testing.T) {
 	message, _ := update["message"].(map[string]any)
 	if message["message_thread_id"] != float64(42) || message["text"] != "hi" {
 		t.Fatalf("message: %v", message)
+	}
+}
+
+// Feature: 假 Bot API forum topic
+//
+//	Scenario: 建立與關閉 forum topic 並記錄請求（contract-tests batch4）
+func Test_FakeBot_ForumTopic_CreateAndClose(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+
+	created := callBotAPI(ctx, t, bot, "createForumTopic", map[string]any{
+		"chat_id": int64(-1001), "name": "修登入",
+	})
+	result, _ := created["result"].(map[string]any)
+	if result["name"] != "修登入" || result["message_thread_id"] == nil {
+		t.Fatalf("createForumTopic result = %v", result)
+	}
+	topicID := int64(result["message_thread_id"].(float64))
+
+	callBotAPI(ctx, t, bot, "closeForumTopic", map[string]any{
+		"chat_id": int64(-1001), "message_thread_id": topicID,
+	})
+	callBotAPI(ctx, t, bot, "deleteForumTopic", map[string]any{
+		"chat_id": int64(1001), "message_thread_id": topicID,
+	})
+
+	creates := bot.ListRequestsNamed("createForumTopic")
+	if len(creates) != 1 || creates[0].Name() != "修登入" || creates[0].ChatID() != "-1001" {
+		t.Fatalf("creates = %+v", creates)
+	}
+	if closes := bot.ListRequestsNamed("closeForumTopic"); len(closes) != 1 || closes[0].MessageThreadID() != strconv.FormatInt(topicID, 10) {
+		t.Fatalf("closes = %+v", bot.ListRequestsNamed("closeForumTopic"))
+	}
+	if deletes := bot.ListRequestsNamed("deleteForumTopic"); len(deletes) != 1 || deletes[0].ChatID() != "1001" {
+		t.Fatalf("deletes = %+v", bot.ListRequestsNamed("deleteForumTopic"))
+	}
+}
+
+// Feature: 假 Bot API getChat
+//
+//	Scenario: 負數 chat_id 回 is_forum（contract-tests batch4）
+func Test_FakeBot_GetChat_MarksForumForNegativeID(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+	forum := callBotAPI(ctx, t, bot, "getChat", map[string]any{"chat_id": int64(-1001)})
+	chat, _ := forum["result"].(map[string]any)
+	if chat["type"] != "supergroup" || chat["is_forum"] != true {
+		t.Fatalf("forum chat = %v", chat)
+	}
+	private := callBotAPI(ctx, t, bot, "getChat", map[string]any{"chat_id": int64(1001)})
+	privateChat, _ := private["result"].(map[string]any)
+	if privateChat["type"] != "private" || privateChat["is_forum"] != nil {
+		t.Fatalf("private chat = %v", privateChat)
+	}
+}
+
+// Feature: 假 agent 記錄 cwd 與 cancel
+//
+//	Scenario: session/new 記錄 cwd；session/cancel 記錄 cancel（contract-tests batch4）
+func Test_FakeAgent_RecordsCwdAndCancel(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	peer := startAgentProcess(t, agent)
+	peer.sendRequest(t, "initialize", map[string]any{"protocolVersion": 1})
+	cwd := t.TempDir()
+	created := peer.sendRequest(t, "session/new", map[string]any{"cwd": cwd, "mcpServers": []any{}})
+	sessionID, _ := created["sessionId"].(string)
+	peer.sendNotification(t, "session/cancel", map[string]any{"sessionId": sessionID})
+	Eventually(t, unitTestTimeout, "cancel log entry", func() bool {
+		return len(agent.ListCancels()) == 1
+	})
+
+	sessions := agent.ListSessions()
+	if len(sessions) != 1 || sessions[0].Cwd != cwd {
+		t.Fatalf("sessions = %+v, want cwd %q", sessions, cwd)
+	}
+	if cancels := agent.ListCancels(); len(cancels) != 1 || cancels[0] != sessionID {
+		t.Fatalf("cancels = %v", cancels)
+	}
+}
+
+// Feature: 假 agent /task 擷取腳本
+//
+//	Scenario: 規則可回覆 project/title JSON（contract-tests batch4）
+func Test_FakeAgent_ExtractionReply_JSON(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	agent.SetScript(t, Script{Rules: []Rule{{
+		Match:   "從使用者的 /task 說明中抽出",
+		Actions: []Action{{Reply: `{"project":"alpha","title":"修登入"}`}},
+	}}})
+	peer := startAgentProcess(t, agent)
+	peer.sendRequest(t, "initialize", map[string]any{"protocolVersion": 1})
+	created := peer.sendRequest(t, "session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+	peer.notifications = nil
+	finished := peer.sendRequest(t, "session/prompt", map[string]any{
+		"sessionId": created["sessionId"],
+		"prompt": []any{map[string]any{
+			"type": "text",
+			"text": "從使用者的 /task 說明中抽出對應專案與濃縮 topic 標題。\n使用者說明：\n幫 alpha 修登入",
+		}},
+	})
+	if finished["stopReason"] != "end_turn" {
+		t.Fatalf("result = %v", finished)
+	}
+	if len(peer.notifications) != 1 {
+		t.Fatalf("notifications = %v", peer.notifications)
+	}
+	params, _ := peer.notifications[0]["params"].(map[string]any)
+	update, _ := params["update"].(map[string]any)
+	content, _ := update["content"].(map[string]any)
+	if content["text"] != `{"project":"alpha","title":"修登入"}` {
+		t.Fatalf("reply text = %v", content)
+	}
+}
+
+// Feature: harness 專案設定
+//
+//	Scenario: ProjectSpec 欄位可組出啟用專案（contract-tests batch4）
+func Test_ProjectSpec_Fields(t *testing.T) {
+	spec := ProjectSpec{Name: "alpha", Description: "CRM", Aliases: []string{"crm"}, SystemPrompt: "看 CHANGELOG", Writable: true}
+	if spec.Name != "alpha" || spec.Path != "" || !spec.Writable || spec.SystemPrompt == "" {
+		t.Fatalf("spec = %+v", spec)
 	}
 }

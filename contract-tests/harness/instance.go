@@ -33,6 +33,17 @@ const (
 
 var setupURLPattern = regexp.MustCompile(`http://127\.0\.0\.1:(\d+)/\?view=settings`)
 
+// ProjectSpec is an enabled project seeded after the instance reaches running mode.
+// An empty Path creates a temporary directory under the instance directory.
+type ProjectSpec struct {
+	Name         string
+	Path         string
+	Description  string
+	Aliases      []string
+	SystemPrompt string
+	Writable     bool
+}
+
 // Options configures one instance.
 type Options struct {
 	// Bot and Agent default to fresh fakes.
@@ -50,6 +61,8 @@ type Options struct {
 	// AgentNames lists enabled agent keys that all use the same FakeAgent
 	// command and args. The first name is brain.agent. Empty means ["fake"].
 	AgentNames []string
+	// Projects are enabled projects created after the instance is running.
+	Projects []ProjectSpec
 	// MutateConfig edits the config JSON before it is saved.
 	MutateConfig func(config map[string]any)
 	// SetupOnly leaves the instance in setup mode: Start returns once the setup
@@ -291,6 +304,21 @@ func (instance *Instance) configure(ctx context.Context, t *testing.T, opts Opti
 		return err == nil && status["mode"] == "running"
 	})
 	instance.Bot.WaitDelivered(t, opts.ChatID, "", startTimeout)
+
+	// 5. 寫入測試用專案（目錄必須存在）
+	for _, project := range opts.Projects {
+		path := project.Path
+		if path == "" {
+			path = filepath.Join(instance.Dir, "projects", project.Name)
+			if err := os.MkdirAll(path, 0o755); err != nil {
+				t.Fatalf("create project path %s: %v", path, err)
+			}
+		}
+		instance.AddProject(ctx, t, ProjectSpec{
+			Name: project.Name, Path: path, Description: project.Description,
+			Aliases: project.Aliases, SystemPrompt: project.SystemPrompt, Writable: project.Writable,
+		})
+	}
 }
 
 // fillConfig 把範本設定改成：允許的聊天與使用者、本實例的 MCP 與假 agent。

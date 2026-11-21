@@ -48,6 +48,7 @@ type mcpServer struct {
 
 type agentSession struct {
 	id        string
+	cwd       string
 	servers   []mcpServer
 	mcpClient *mcpclient.Client
 }
@@ -108,24 +109,26 @@ func (agent *fakeAgent) dispatch(request rpcRequest) {
 		})
 	case "session/new":
 		var params struct {
+			Cwd        string      `json:"cwd"`
 			MCPServers []mcpServer `json:"mcpServers"`
 		}
 		_ = json.Unmarshal(request.Params, &params)
-		session := agent.openSession("", params.MCPServers)
+		session := agent.openSession("", params.Cwd, params.MCPServers)
 		agent.reply(request.ID, map[string]any{"sessionId": session.id})
 	case "session/resume", "session/load":
 		var params struct {
 			SessionID  string      `json:"sessionId"`
+			Cwd        string      `json:"cwd"`
 			MCPServers []mcpServer `json:"mcpServers"`
 		}
 		_ = json.Unmarshal(request.Params, &params)
-		agent.appendLog(agentscript.LogEntry{Kind: agentscript.KindResume, Session: params.SessionID})
+		agent.appendLog(agentscript.LogEntry{Kind: agentscript.KindResume, Session: params.SessionID, Cwd: params.Cwd})
 		script, _ := agentscript.ReadScript(agent.scriptPath)
 		if script.ResumeFail != "" {
 			agent.fail(request.ID, script.ResumeFail)
 			return
 		}
-		agent.openSession(params.SessionID, params.MCPServers)
+		agent.openSession(params.SessionID, params.Cwd, params.MCPServers)
 		agent.reply(request.ID, map[string]any{})
 	case "session/set_mode":
 		agent.reply(request.ID, map[string]any{})
@@ -134,6 +137,11 @@ func (agent *fakeAgent) dispatch(request rpcRequest) {
 	case "session/prompt":
 		go agent.handlePrompt(request)
 	case "session/cancel":
+		var params struct {
+			SessionID string `json:"sessionId"`
+		}
+		_ = json.Unmarshal(request.Params, &params)
+		agent.appendLog(agentscript.LogEntry{Kind: agentscript.KindCancel, Session: params.SessionID})
 	default:
 		if isRequest {
 			agent.send(map[string]any{
@@ -145,16 +153,16 @@ func (agent *fakeAgent) dispatch(request rpcRequest) {
 }
 
 // openSession 登記一個 session；sessionID 為空時配發新 id。
-func (agent *fakeAgent) openSession(sessionID string, servers []mcpServer) *agentSession {
+func (agent *fakeAgent) openSession(sessionID, cwd string, servers []mcpServer) *agentSession {
 	agent.sessionsMutex.Lock()
 	defer agent.sessionsMutex.Unlock()
 	if sessionID == "" {
 		agent.sessionCount++
 		sessionID = fmt.Sprintf("fake-%d-%d", os.Getpid(), agent.sessionCount)
 	}
-	session := &agentSession{id: sessionID, servers: servers}
+	session := &agentSession{id: sessionID, cwd: cwd, servers: servers}
 	agent.sessions[sessionID] = session
-	agent.appendLog(agentscript.LogEntry{Kind: agentscript.KindSession, Session: sessionID})
+	agent.appendLog(agentscript.LogEntry{Kind: agentscript.KindSession, Session: sessionID, Cwd: cwd})
 	return session
 }
 
@@ -191,6 +199,9 @@ func (agent *fakeAgent) handlePrompt(request rpcRequest) {
 	// 3. 依序執行規則內的動作
 	if rule := script.SelectRule(promptText); rule != nil {
 		for _, action := range rule.Actions {
+			if action.DelayMs > 0 {
+				time.Sleep(time.Duration(action.DelayMs) * time.Millisecond)
+			}
 			if action.Fail != "" {
 				agent.fail(request.ID, action.Fail)
 				return

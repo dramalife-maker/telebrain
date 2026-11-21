@@ -22,7 +22,20 @@ type SavedSession struct {
 	ThreadID     *string
 	ACPSessionID string
 	Agent        string
+	ProjectName  *string
 	Summary      *string
+}
+
+// Project is a projects table row as the console API lists it.
+type Project struct {
+	ID           int64
+	Name         string
+	Path         string
+	Description  string
+	Aliases      []string
+	Writable     bool
+	Enabled      bool
+	SystemPrompt *string
 }
 
 // ListMemories returns every stored memory in id order.
@@ -72,6 +85,7 @@ func (instance *Instance) ListSavedSessions(ctx context.Context, t testing.TB) [
 		ThreadID     *string `json:"thread_id"`
 		ACPSessionID string  `json:"acp_session_id"`
 		Agent        string  `json:"agent"`
+		ProjectName  *string `json:"project_name"`
 		Summary      *string `json:"summary"`
 	}
 	type response struct {
@@ -84,6 +98,55 @@ func (instance *Instance) ListSavedSessions(ctx context.Context, t testing.TB) [
 		sessions = append(sessions, SavedSession(stored))
 	}
 	return sessions
+}
+
+// AddProject creates an enabled project through the console API and returns its id.
+func (instance *Instance) AddProject(ctx context.Context, t testing.TB, project ProjectSpec) int64 {
+	t.Helper()
+	type request struct {
+		Name         string   `json:"name"`
+		Path         string   `json:"path"`
+		Description  string   `json:"description,omitempty"`
+		Aliases      []string `json:"aliases,omitempty"`
+		SystemPrompt string   `json:"system_prompt,omitempty"`
+		Writable     bool     `json:"writable"`
+		Enabled      bool     `json:"enabled"`
+	}
+	type response struct {
+		ID int64 `json:"id"`
+	}
+	var decoded response
+	instance.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/projects", request{
+		Name: project.Name, Path: project.Path, Description: project.Description,
+		Aliases: project.Aliases, SystemPrompt: project.SystemPrompt,
+		Writable: project.Writable, Enabled: true,
+	}).DecodeJSON(t, &decoded)
+	return decoded.ID
+}
+
+// ListProjects returns every project row.
+func (instance *Instance) ListProjects(ctx context.Context, t testing.TB) []Project {
+	t.Helper()
+	type row struct {
+		ID           int64    `json:"id"`
+		Name         string   `json:"name"`
+		Path         string   `json:"path"`
+		Description  string   `json:"description"`
+		Aliases      []string `json:"aliases"`
+		Writable     bool     `json:"writable"`
+		Enabled      bool     `json:"enabled"`
+		SystemPrompt *string  `json:"system_prompt"`
+	}
+	type response struct {
+		Projects []row `json:"projects"`
+	}
+	var decoded response
+	instance.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/projects", nil).DecodeJSON(t, &decoded)
+	projects := make([]Project, 0, len(decoded.Projects))
+	for _, stored := range decoded.Projects {
+		projects = append(projects, Project(stored))
+	}
+	return projects
 }
 
 // ThreadText formats a thread number the way the sessions API reports it.
