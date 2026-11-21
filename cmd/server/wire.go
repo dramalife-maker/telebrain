@@ -7,6 +7,8 @@ package servercmd
 import (
 	"context"
 
+	attachmentcommand "telebrain/application/attachment/command"
+	attachmentquery "telebrain/application/attachment/query"
 	auditcommand "telebrain/application/audit/command"
 	commonquery "telebrain/application/common/query"
 	memorycommand "telebrain/application/memory/command"
@@ -35,6 +37,7 @@ import (
 	todotypectrl "telebrain/controllers/todotype"
 	"telebrain/database/repository"
 	domainagent "telebrain/domain/agent"
+	attachmentdomain "telebrain/domain/attachment"
 	auditdomain "telebrain/domain/audit"
 	"telebrain/domain/event"
 	memorydomain "telebrain/domain/memory"
@@ -50,6 +53,7 @@ import (
 	"telebrain/services/agent"
 	"telebrain/services/brain"
 	"telebrain/services/conversation"
+	"telebrain/services/downloads"
 	"telebrain/services/events"
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
@@ -74,6 +78,8 @@ var (
 		wire.Bind(new(memorydomain.Repository), new(*repository.MemoryRepository)),
 		repository.NewScheduleRepository,
 		wire.Bind(new(scheduledomain.Repository), new(*repository.ScheduleRepository)),
+		repository.NewDownloadRepository,
+		wire.Bind(new(attachmentdomain.Repository), new(*repository.DownloadRepository)),
 		repository.NewAuditRepository,
 		wire.Bind(new(auditdomain.Repository), new(*repository.AuditRepository)),
 		repository.NewProjectRepository,
@@ -139,6 +145,17 @@ var (
 		provideSchedulerDependencies,
 		scheduler.NewService,
 		wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)),
+	)
+
+	// AttachmentSet provides the cleanup of the documents users uploaded and the records the conversation keeps of them.
+	AttachmentSet = wire.NewSet(
+		attachmentquery.NewGetRetention,
+		wire.Bind(new(downloads.RetentionSource), new(*attachmentquery.GetRetention)),
+		attachmentcommand.NewCleanupDownloads,
+		wire.Bind(new(downloads.Cleaner), new(*attachmentcommand.CleanupDownloads)),
+		downloads.NewService,
+		wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)),
+		provideDownloads,
 	)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
@@ -237,6 +254,6 @@ var (
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

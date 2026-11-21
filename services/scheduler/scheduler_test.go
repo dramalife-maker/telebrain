@@ -139,6 +139,7 @@ func (resolver resolver) Resolve(_ context.Context, name string) (agent.Resolved
 type fixture struct {
 	repository *schedulefake.Schedules
 	messenger  *fakeMessenger
+	files      *fakeFiles
 	backend    *fakeBackend
 	replies    *relay.Relay
 	audit      *auditfake.Log
@@ -162,12 +163,16 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	backend := &fakeBackend{}
 	return &fixture{
-		repository: schedulefake.NewSchedules(), messenger: &fakeMessenger{}, backend: backend, replies: relay.New(), audit: auditfake.NewLog(),
+		repository: schedulefake.NewSchedules(), messenger: &fakeMessenger{}, files: &fakeFiles{}, backend: backend, replies: relay.New(), audit: auditfake.NewLog(),
 		now: utc("2026-08-01 01:10"), workdir: t.TempDir(), projects: map[int64]project.Project{}, resolver: resolver{backend: backend, err: map[string]error{}},
 	}
 }
 
-func (f *fixture) scheduler() *scheduler.Scheduler {
+func (f *fixture) scheduler() *scheduler.Scheduler { return f.build(f.files) }
+
+func (f *fixture) schedulerWithoutFiles() *scheduler.Scheduler { return f.build(nil) }
+
+func (f *fixture) build(files chat.FileSender) *scheduler.Scheduler {
 	publisher := &todofake.Publisher{}
 	return scheduler.New(scheduler.Dependencies{
 		Due: schedulequery.NewListDue(f.repository), Get: schedulequery.NewGetSchedule(f.repository),
@@ -175,7 +180,7 @@ func (f *fixture) scheduler() *scheduler.Scheduler {
 		Projects: projectReader{fixture: f}, Audit: auditcommand.NewAddAuditLog(f.audit, func() time.Time { return f.now }), Trim: auditcommand.NewTrimAuditLog(f.audit),
 		Resolver: f.resolver, Replies: f.replies,
 	}, scheduler.Options{
-		Timezone: "Asia/Taipei", PollInterval: time.Second, MaxLateness: 30 * time.Minute, Messenger: f.messenger, Workdir: f.workdir,
+		Timezone: "Asia/Taipei", PollInterval: time.Second, MaxLateness: 30 * time.Minute, Messenger: f.messenger, Files: files, Workdir: f.workdir,
 		MCPServer: agent.MCPServer{Name: "telebrain", URL: "http://127.0.0.1:1/mcp", Token: "t"}, AllowedTitles: []string{"mcp__telebrain__send_message"},
 		Now: func() time.Time { return f.now },
 	})

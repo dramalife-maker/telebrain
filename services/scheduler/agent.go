@@ -109,13 +109,30 @@ func (scheduler *Scheduler) failedWithTranscript(ctx context.Context, row schedu
 	return outcome{failed: true, detail: detail}
 }
 
-// deliverReply sends the reply in the format the agent chose; when the platform refuses that format the text is sent
-// again as plain text under a headline that names the problem.
+// deliverReply sends the text of the reply in the format the agent chose, then its files. When the platform refuses
+// the format the text is sent again as plain text under a headline that names the problem; a file that cannot be
+// sent is named in a notice. The result is the first notice that could not be delivered.
 func (scheduler *Scheduler) deliverReply(ctx context.Context, row schedule.Schedule, reply relay.Reply) error {
-	if strings.TrimSpace(reply.Text) == "" {
-		slog.WarnContext(ctx, "the schedule reply carries only files, which cannot be sent yet", "id", row.ID)
-		return nil
+	var undelivered error
+	if strings.TrimSpace(reply.Text) != "" {
+		undelivered = scheduler.deliverText(ctx, row, reply)
 	}
+	for _, file := range reply.Files {
+		err := scheduler.sendFile(ctx, row, file)
+		if err == nil {
+			continue
+		}
+		slog.WarnContext(ctx, "could not send the file of a schedule", "id", row.ID, "file", displayName(file.Path), "error", err)
+		notice := fmt.Sprintf("⏰ 排程 #%d（%s）檔案送出失敗：%s", row.ID, label(row), displayName(file.Path))
+		if reportErr := scheduler.report(ctx, row, notice); reportErr != nil && undelivered == nil {
+			undelivered = reportErr
+		}
+	}
+	return undelivered
+}
+
+// deliverText sends the text of reply; a refused format is sent again as plain text.
+func (scheduler *Scheduler) deliverText(ctx context.Context, row schedule.Schedule, reply relay.Reply) error {
 	err := scheduler.send(ctx, row, reply.Text, chat.FormatFromLabel(reply.Format))
 	if err == nil {
 		return nil
@@ -123,6 +140,27 @@ func (scheduler *Scheduler) deliverReply(ctx context.Context, row schedule.Sched
 	slog.WarnContext(ctx, "the schedule output was refused, sending it as plain text", "id", row.ID, "format", reply.Format, "error", err)
 	headline := fmt.Sprintf("格式 %s 被 Telegram 拒絕，以純文字重送", reply.Format)
 	return scheduler.report(ctx, row, fmt.Sprintf("⏰ 排程 #%d（%s）%s\n%s", row.ID, label(row), headline, strings.TrimSpace(reply.Text)))
+}
+
+// sendFile uploads a file the agent queued to the chat of the schedule.
+func (scheduler *Scheduler) sendFile(ctx context.Context, row schedule.Schedule, file relay.File) error {
+	if scheduler.options.Files == nil {
+		return errors.New("no file sender is configured")
+	}
+	var thread *string
+	if row.ThreadID != nil {
+		value := strconv.FormatInt(*row.ThreadID, 10)
+		thread = &value
+	}
+	_, err := scheduler.options.Files.SendFile(ctx, chat.SendFileRequest{
+		ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: thread, Path: file.Path, Caption: file.Caption,
+	})
+	return err
+}
+
+// displayName is the last segment of a file path; a notice shows the file name and never the directories.
+func displayName(path string) string {
+	return path[strings.LastIndexAny(path, `/\`)+1:]
 }
 
 // schedulePrompt is the briefing put before the prompt of an agent schedule each time it fires.

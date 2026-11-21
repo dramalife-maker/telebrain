@@ -179,3 +179,18 @@ func apiThreadID(threadID *string) *int64 {
 	}
 	return &parsed
 }
+
+var _ chat.FileSender = (*Messenger)(nil)
+
+// SendFile implements chat.FileSender.
+func (messenger *Messenger) SendFile(ctx context.Context, request chat.SendFileRequest) (string, error) {
+	chatNumber, err := strconv.ParseInt(request.ChatID, 10, 64)
+	if err != nil {
+		return "", fmt.Errorf("不合法的 chat id %q: %w", request.ChatID, err)
+	}
+	sent, err := messenger.client.SendDocument(ctx, chatNumber, apiThreadID(request.ThreadID), request.Path, request.Caption)
+	if err != nil {
+		return "", err
+	}
+	return strconv.FormatInt(sent, 10), nil
+}

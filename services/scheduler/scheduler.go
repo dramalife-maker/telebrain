@@ -81,6 +81,8 @@ type Options struct {
 	PollInterval time.Duration
 	MaxLateness  time.Duration
 	Messenger    chat.Messenger
+	// Files sends the files an agent schedule replies with; without it every such file is reported as not sent.
+	Files chat.FileSender
 	// Workdir is the directory an agent schedule without a project runs in.
 	Workdir string
 	// MCPServer is the server the agent sessions can call; its tools are the allowed ones of the gate.

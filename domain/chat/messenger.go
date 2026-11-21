@@ -23,6 +23,20 @@ type Messenger interface {
 	Delete(ctx context.Context, chatID, messageID string) error
 }
 
+// SendFileRequest is a local file sent to a chat as a document; Caption may be empty.
+type SendFileRequest struct {
+	ChatID   string
+	ThreadID *string
+	Path     string
+	Caption  string
+}
+
+// FileSender sends local files to a chat platform.
+type FileSender interface {
+	// SendFile uploads the file and returns the id of the message that carries it.
+	SendFile(ctx context.Context, request SendFileRequest) (string, error)
+}
+
 // TopicManager opens and ends the topics (forum threads) of a chat.
 type TopicManager interface {
 	// OpenThread creates a topic named title (at most 128 characters) and returns its thread id.

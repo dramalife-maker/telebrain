@@ -109,7 +109,7 @@ func Test_Service_Stop_WhileATurnIsRunning_ClosesSessionsPromptly(t *testing.T) 
 	repository := sessionfake.NewSessions()
 	service := NewService(stuckResolver{&stuckBackend{session}},
 		query.NewGetSession(repository), command.NewUpsertSession(repository, &todofake.Publisher{}, time.Now),
-		relay.New(), nil, nil, MemoryCommands{}, ProjectCommands{}, nil, nil, nil, NewMemoryNotifier(), Workdir(t.TempDir()))
+		relay.New(), nil, nil, MemoryCommands{}, ProjectCommands{}, nil, nil, nil, Downloads{}, NewMemoryNotifier(), Workdir(t.TempDir()))
 	config := settingsdomain.NewFirstRunConfig()
 	config.Chat.AdminID = 7
 	config.Chat.Allowed = map[int64]settingsdomain.ChatAccess{7: {UserIDs: []int64{7}}}

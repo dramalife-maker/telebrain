@@ -55,6 +55,13 @@ type MessageOrigin struct {
 	Chat           *Chat  `json:"chat"`
 }
 
+// Document is a file attached to a message.
+type Document struct {
+	FileID       string `json:"file_id"`
+	FileUniqueID string `json:"file_unique_id"`
+	FileName     string `json:"file_name"`
+}
+
 // ReplyTarget is the message a message replies to.
 type ReplyTarget struct {
 	MessageID int64 `json:"message_id"`
@@ -68,6 +75,9 @@ type Message struct {
 	From            *User          `json:"from"`
 	Text            string         `json:"text"`
 	Entities        []Entity       `json:"entities"`
+	Caption         string         `json:"caption"`
+	CaptionEntities []Entity       `json:"caption_entities"`
+	Document        *Document      `json:"document"`
 	ReplyToMessage  *ReplyTarget   `json:"reply_to_message"`
 	ForwardOrigin   *MessageOrigin `json:"forward_origin"`
 }
@@ -207,12 +217,17 @@ func (client *Client) call(ctx context.Context, method string, payload any, targ
 	}
 
 	// 3. 解析並檢查 ok
+	return client.decode(method, response.StatusCode, content, target)
+}
+
+// decode checks the ok flag of a Bot API response and decodes its result into target when it is non-nil.
+func (client *Client) decode(method string, status int, content []byte, target any) error {
 	var decoded apiResponse
 	if err := json.Unmarshal(content, &decoded); err != nil {
-		return client.redact(method, fmt.Errorf("decode response (HTTP %d): %w", response.StatusCode, err))
+		return client.redact(method, fmt.Errorf("decode response (HTTP %d): %w", status, err))
 	}
 	if !decoded.OK {
-		return client.redact(method, fmt.Errorf("telegram error (HTTP %d): %s", response.StatusCode, decoded.Description))
+		return client.redact(method, fmt.Errorf("telegram error (HTTP %d): %s", status, decoded.Description))
 	}
 	if target != nil {
 		if err := json.Unmarshal(decoded.Result, target); err != nil {

@@ -27,10 +27,11 @@ func NewDispatcher(allowlist *Allowlist, botUsername string, deliver func(chat.I
 	return &Dispatcher{allowlist: allowlist, botUsername: botUsername, deliver: deliver}
 }
 
-// Handle delivers the text message of update when its chat, sender and topic are allowed.
+// Handle delivers the text or document message of update when its chat, sender and topic are allowed; the caption
+// of a document is its text.
 func (dispatcher *Dispatcher) Handle(update Update) {
 	message := update.Message
-	if message == nil || message.Text == "" {
+	if message == nil || (message.Text == "" && message.Document == nil) {
 		return
 	}
 	threadID := IncomingThreadID(message.MessageThreadID)
@@ -39,13 +40,18 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		return
 	}
 
+	text, entities := message.Text, message.Entities
+	if text == "" {
+		text, entities = message.Caption, message.CaptionEntities
+	}
 	incoming := chat.IncomingMessage{
 		ConversationID: strconv.FormatInt(message.Chat.ID, 10),
 		MessageID:      strconv.FormatInt(message.MessageID, 10),
 		SenderID:       strconv.FormatInt(message.From.ID, 10),
-		Text:           applyForwardPrefix(stripLeadingMention(message.Text, dispatcher.botUsername), message.ForwardOrigin),
+		Text:           applyForwardPrefix(stripLeadingMention(text, dispatcher.botUsername), message.ForwardOrigin),
 		ThreadID:       threadID,
-		Mentioned:      dispatcher.isMentioned(message),
+		Mentioned:      dispatcher.isMentioned(text, entities),
+		Attachment:     attachmentOf(message.Document),
 		IsGroup:        message.Chat.Type != privateChat,
 	}
 	if message.ReplyToMessage != nil {
@@ -55,14 +61,26 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 	dispatcher.deliver(incoming)
 }
 
-// isMentioned reports whether a mention entity of message names the bot, ignoring letter case.
-func (dispatcher *Dispatcher) isMentioned(message *Message) bool {
+// attachmentOf is the attachment of a document; a document without a file name is named by its unique file id.
+func attachmentOf(document *Document) *chat.Attachment {
+	if document == nil {
+		return nil
+	}
+	name := document.FileName
+	if name == "" {
+		name = document.FileUniqueID
+	}
+	return &chat.Attachment{FileName: name, FileID: document.FileID}
+}
+
+// isMentioned reports whether a mention entity of text names the bot, ignoring letter case.
+func (dispatcher *Dispatcher) isMentioned(text string, entities []Entity) bool {
 	if dispatcher.botUsername == "" {
 		return false
 	}
 	target := "@" + dispatcher.botUsername
-	units := utf16.Encode([]rune(message.Text))
-	for _, entity := range message.Entities {
+	units := utf16.Encode([]rune(text))
+	for _, entity := range entities {
 		if entity.Type != mentionEntity || entity.Offset < 0 || entity.Length < 0 || entity.Offset+entity.Length > len(units) {
 			continue
 		}

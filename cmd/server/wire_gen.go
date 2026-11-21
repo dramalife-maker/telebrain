@@ -9,6 +9,8 @@ package servercmd
 import (
 	"context"
 	"github.com/google/wire"
+	command9 "telebrain/application/attachment/command"
+	query9 "telebrain/application/attachment/query"
 	command8 "telebrain/application/audit/command"
 	query2 "telebrain/application/common/query"
 	command4 "telebrain/application/memory/command"
@@ -37,6 +39,7 @@ import (
 	"telebrain/controllers/todotype"
 	"telebrain/database/repository"
 	agent2 "telebrain/domain/agent"
+	"telebrain/domain/attachment"
 	"telebrain/domain/audit"
 	"telebrain/domain/event"
 	memory2 "telebrain/domain/memory"
@@ -52,6 +55,7 @@ import (
 	"telebrain/services/agent"
 	"telebrain/services/brain"
 	"telebrain/services/conversation"
+	"telebrain/services/downloads"
 	"telebrain/services/events"
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
@@ -160,13 +164,18 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	trimAuditLog := command8.NewTrimAuditLog(auditRepository)
 	dependencies := provideSchedulerDependencies(listDue, getSchedule, claimSchedule, recordScheduleRun, getProject, addAuditLog, trimAuditLog, resolver, relayRelay)
 	service := scheduler.NewService(dependencies, executor)
+	downloadRepository := repository.NewDownloadRepository(db)
+	getRetention := query9.NewGetRetention(settingsRepository)
+	cleanupDownloads := command9.NewCleanupDownloads(downloadRepository, v)
+	downloadsService := downloads.NewService(getRetention, cleanupDownloads)
+	conversationDownloads := provideDownloads(downloadRepository, downloadsService)
 	workdir, err := provideBrainWorkdir(options)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	conversationService := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, service, memoryNotifier, workdir)
+	conversationService := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, service, conversationDownloads, memoryNotifier, workdir)
 	writer := provideOutput()
 	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, conversationService, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(supervisorDependencies)
@@ -182,7 +191,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 var (
 	// DatabaseSet provides the SQLite connection and the repositories on it.
 	DatabaseSet = wire.NewSet(
-		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
+		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewDownloadRepository, wire.Bind(new(attachment.Repository), new(*repository.DownloadRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
@@ -193,6 +202,9 @@ var (
 
 	// ScheduleSet provides the schedule use cases, their controller, the brain's schedule tools and the scheduler.
 	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), scheduling.NewProjectLookup, wire.Bind(new(schedule2.ProjectLookup), new(*scheduling.ProjectLookup)), command6.NewCreateSchedule, command6.NewEditSchedule, command6.NewReplaceSchedule, command6.NewCancelSchedule, command6.NewDeleteSchedule, command6.NewPauseSchedule, command6.NewResumeSchedule, command6.NewClaimSchedule, command6.NewRecordScheduleRun, query7.NewListSchedules, query7.NewListForTool, query7.NewGetSchedule, query7.NewPreviewRule, query7.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
+
+	// AttachmentSet provides the cleanup of the documents users uploaded and the records the conversation keeps of them.
+	AttachmentSet = wire.NewSet(query9.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query9.GetRetention)), command9.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command9.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
 	ConversationSet = wire.NewSet(query8.NewGetSession, query8.NewListSessions, command7.NewUpsertSession, command7.NewSetSessionSummary, command7.NewDeleteSession, command8.NewAddAuditLog, command8.NewTrimAuditLog, wire.Bind(new(brain.AuditWriter), new(*command8.AddAuditLog)), wire.Bind(new(brain.SessionDeleter), new(*command7.DeleteSession)), session.NewController, wire.Bind(new(brain.SessionReader), new(*query8.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command7.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command7.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))

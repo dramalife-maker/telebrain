@@ -1,0 +1,112 @@
+// Package attachment holds the documents users upload to the bot: where a download is stored, what the agent is told
+// about it and the record that lets the file be cleaned up later.
+package attachment
+
+import (
+	"context"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"time"
+	"unicode"
+)
+
+const (
+	// fallbackName is the stored name of a document whose name has nothing usable.
+	fallbackName = "attachment"
+	// FailureNotice is put before the agent prompt when the download failed.
+	FailureNotice = "[附件下載失敗，agent 看不到這份檔案]\n"
+
+	separators = `/\`
+	// invalidNameCharacters cannot appear in a Windows file name; ":" would address an alternate data stream.
+	invalidNameCharacters = `<>:"|?*`
+	trimmedSuffix         = ". "
+)
+
+// Notice is put before the agent prompt for a document stored as storedName. It names the file relative to the
+// working directory of the session with the backslashes of the Windows host.
+func Notice(storedName string) string {
+	return "[使用者上傳了檔案：.brain\\temp\\" + storedName + "]\n"
+}
+
+// SafeName is the last path segment of name with every character a file name cannot hold replaced by "_" and no
+// trailing dot or space. A name that has nothing left is "attachment".
+func SafeName(name string) string {
+	trimmed := strings.TrimRight(name, separators)
+	last := trimmed[strings.LastIndexAny(trimmed, separators)+1:]
+	cleaned := strings.Map(func(character rune) rune {
+		if unicode.IsControl(character) || strings.ContainsRune(invalidNameCharacters, character) {
+			return '_'
+		}
+		return character
+	}, last)
+	cleaned = strings.TrimRight(cleaned, trimmedSuffix)
+	if cleaned == "" {
+		return fallbackName
+	}
+	return cleaned
+}
+
+// Target is where a downloaded document is stored.
+type Target struct {
+	// Dir is the .brain/temp directory of the working directory.
+	Dir string
+	// Name is the stored file name: the message id, "_" and the safe name.
+	Name string
+	// Path is the absolute path of the file; it is always directly inside Dir.
+	Path string
+}
+
+// NewTarget places the document of the message messageID named originalName under .brain/temp in cwd.
+// messageID must be an integer text, and the resulting path must be a direct child of the directory.
+func NewTarget(cwd, messageID, originalName string) (Target, error) {
+	if messageID == "" || strings.TrimLeft(messageID, "0123456789") != "" {
+		return Target{}, fmt.Errorf("message id %q is not a number", messageID)
+	}
+	root, err := filepath.Abs(cwd)
+	if err != nil {
+		return Target{}, fmt.Errorf("resolve working directory: %w", err)
+	}
+	dir := filepath.Join(root, ".brain", "temp")
+	name := messageID + "_" + SafeName(originalName)
+	path := filepath.Join(dir, name)
+	if filepath.Dir(path) != dir || filepath.Base(path) != name {
+		return Target{}, fmt.Errorf("stored name %q leaves %s", name, dir)
+	}
+	return Target{Dir: dir, Name: name, Path: path}, nil
+}
+
+// Download is the record of a document that was downloaded.
+type Download struct {
+	ID int64
+	// ChatID and ThreadID say where the document was sent; a nil ThreadID is the main conversation.
+	ChatID   int64
+	ThreadID *int64
+	// MessageID is the id of the message that carried the document.
+	MessageID string
+	// FileName is the stored file name, AbsolutePath the file.
+	FileName     string
+	AbsolutePath string
+	// TelegramFileID is the file id of the source document.
+	TelegramFileID string
+	DownloadedAt   time.Time
+	// Deleted is true once the file has been cleaned up; DeletedAt is then set.
+	Deleted   bool
+	DeletedAt *time.Time
+}
+
+// Repository stores the download records.
+type Repository interface {
+	// Add stores a new record; ID and Deleted are ignored.
+	Add(ctx context.Context, download Download) error
+	// Expired lists the records not yet deleted that were downloaded before cutoff, oldest first.
+	Expired(ctx context.Context, cutoff time.Time) ([]Download, error)
+	// MarkDeleted marks the record deleted at the given time.
+	MarkDeleted(ctx context.Context, id int64, at time.Time) error
+}
+
+// Fetcher downloads a document of the chat platform to a local path.
+type Fetcher interface {
+	// Fetch writes the file fileID to path, creating it.
+	Fetch(ctx context.Context, fileID, path string) error
+}

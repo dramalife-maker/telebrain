@@ -77,6 +77,12 @@ type ReplySource interface {
 	Pop(chatID string, threadID *string) (relay.Reply, bool)
 }
 
+// AttachmentReceiver downloads the document of a message into the working directory cwd of its session and returns the
+// notice that goes before the agent prompt.
+type AttachmentReceiver interface {
+	Handle(ctx context.Context, cwd string, message chat.IncomingMessage) string
+}
+
 // Options are the collaborators and settings of a Brain.
 type Options struct {
 	Messenger     chat.Messenger
@@ -92,6 +98,8 @@ type Options struct {
 	ProjectFinder ProjectFinder
 	// ProjectLister lists the projects the /task extraction chooses from.
 	ProjectLister ProjectLister
+	// Attachments downloads the documents users upload; without it a document is handled as its caption alone.
+	Attachments AttachmentReceiver
 	// Topics opens and ends the topics /task and /close work on.
 	Topics chat.TopicManager
 	// SessionDeleter removes the session record of a closed topic.
@@ -139,6 +147,8 @@ func newSlotKey(chatID string, threadID *string) slotKey {
 type slot struct {
 	session  domain.Session
 	openedAt time.Time
+	// cwd is the working directory of the session: the bound project or the brain workdir.
+	cwd string
 	// record is the session record last written for this conversation.
 	record session.Record
 
@@ -178,7 +188,11 @@ func (brain *Brain) Handle(ctx context.Context, message chat.IncomingMessage) er
 	if err != nil {
 		return err
 	}
-	brain.runPrompt(ctx, active, message.ConversationID, message.ThreadID, Tag(message)+message.Text)
+	notice := ""
+	if message.Attachment != nil && brain.options.Attachments != nil {
+		notice = brain.options.Attachments.Handle(ctx, active.cwd, message)
+	}
+	brain.runPrompt(ctx, active, message.ConversationID, message.ThreadID, Tag(message)+notice+message.Text)
 	return nil
 }
 
@@ -283,7 +297,7 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 	if bound != nil {
 		cwd = bound.Path
 	}
-	active := &slot{openedAt: brain.options.Now()}
+	active := &slot{openedAt: brain.options.Now(), cwd: cwd}
 	openOptions := domain.OpenOptions{
 		Cwd: cwd, Mode: domain.ModeAuto, Gate: brain.gateFor(bound),
 		Model: resolved.Model, Effort: resolved.Effort, MCPServers: brain.options.MCPServers,

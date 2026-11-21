@@ -177,7 +177,7 @@ func startSupervisorWith(t *testing.T, telegramURL string, prepare func(*supervi
 		State:           state,
 		Gate:            gate,
 		Console:         console,
-		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir())),
+		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir())),
 		TelegramBaseURL: telegramURL,
 		Output:          output,
 	})

@@ -14,4 +14,14 @@ type IncomingMessage struct {
 	Mentioned bool
 	// IsGroup reports whether the chat is anything but a private chat.
 	IsGroup bool
+	// Attachment is the document the message carries; Text is then its caption.
+	Attachment *Attachment
+}
+
+// Attachment is a document a user uploaded; it is downloaded later with FileID.
+type Attachment struct {
+	// FileName is the name the sender's device gave the file, or the platform's unique file id when it gave none.
+	FileName string
+	// FileID is the platform id the file is downloaded with.
+	FileID string
 }

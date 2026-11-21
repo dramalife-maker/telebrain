@@ -9,17 +9,20 @@ import (
 	"sync"
 	"time"
 
+	attachmentcommand "telebrain/application/attachment/command"
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
 	projectcommand "telebrain/application/project/command"
 	projectquery "telebrain/application/project/query"
 	domain "telebrain/domain/agent"
+	"telebrain/domain/attachment"
 	"telebrain/domain/chat"
 	"telebrain/domain/command"
 	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/brain"
+	"telebrain/services/downloads"
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
 	"telebrain/services/telegram"
@@ -51,6 +54,7 @@ type Service struct {
 	sessionDeleter brain.SessionDeleter
 	audit          brain.AuditWriter
 	scheduler      SchedulerStarter
+	downloads      Downloads
 	notifier       *MemoryNotifier
 	workdir        Workdir
 }
@@ -75,6 +79,20 @@ type ProjectCommands struct {
 	Remove      *projectcommand.RemoveProject
 }
 
+// Downloads are the collaborators of the documents users upload. A service without Records ignores the documents;
+// one without Sweep never cleans the downloaded files.
+type Downloads struct {
+	// Records stores the download records.
+	Records attachment.Repository
+	// Sweep deletes the files whose retention is over.
+	Sweep SweepStarter
+}
+
+// SweepStarter runs the download sweep of the running configuration; the returned function stops it.
+type SweepStarter interface {
+	Start(ctx context.Context, options downloads.Options) (stop func())
+}
+
 // SchedulerStarter runs the scheduler of the running configuration; the returned function stops it.
 type SchedulerStarter interface {
 	Start(ctx context.Context, options scheduler.Options) (stop func())
@@ -93,12 +111,13 @@ func NewService(
 	sessionDeleter brain.SessionDeleter,
 	audit brain.AuditWriter,
 	scheduler SchedulerStarter,
+	downloads Downloads,
 	notifier *MemoryNotifier,
 	workdir Workdir,
 ) *Service {
 	return &Service{
 		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
-		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, notifier: notifier, workdir: workdir,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, notifier: notifier, workdir: workdir,
 	}
 }
 
@@ -126,6 +145,15 @@ func (service *Service) projectLister() brain.ProjectLister {
 	return service.projects.List
 }
 
+// attachmentReceiver downloads the documents of messages through client, or is nil when the service keeps no
+// download records.
+func (service *Service) attachmentReceiver(client *telegram.Client) brain.AttachmentReceiver {
+	if service.downloads.Records == nil {
+		return nil
+	}
+	return attachmentcommand.NewReceiveDocument(telegram.NewFileFetcher(client), service.downloads.Records, time.Now)
+}
+
 // Start polls the bot for updates and gives the allowed messages to a new brain. The returned stop function
 // ends the polling, waits for the running turns and ends the agent sessions; polling also ends with parent.
 func (service *Service) Start(parent context.Context, config settingsdomain.Config, client *telegram.Client, botUsername string) (stop func()) {
@@ -140,7 +168,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		SessionReader: service.sessionReader, SessionWriter: service.sessionWriter, Replies: service.replies,
 		Memories: service.memories, SummaryWriter: service.summaryWriter,
 		Projects: service.projectReader(), ProjectFinder: service.projectFinder(), ProjectLister: service.projectLister(),
-		Topics: messenger, SessionDeleter: service.sessionDeleter,
+		Topics: messenger, SessionDeleter: service.sessionDeleter, Attachments: service.attachmentReceiver(client),
 		Brain: config.Brain, Agents: config.Agents, GroupID: config.Chat.GroupID, HomeThreadID: config.Chat.HomeThreadID,
 		Workdir: string(service.workdir),
 		MCPServers: []domain.MCPServer{{
@@ -156,10 +184,14 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	if service.scheduler != nil {
 		stopScheduler = service.scheduler.Start(ctx, scheduler.Options{
 			Timezone: config.Scheduler.Timezone, PollInterval: time.Duration(config.Scheduler.PollIntervalSeconds) * time.Second,
-			MaxLateness: time.Duration(config.Scheduler.MaxLatenessMinutes) * time.Minute, Messenger: messenger, Workdir: string(service.workdir),
+			MaxLateness: time.Duration(config.Scheduler.MaxLatenessMinutes) * time.Minute, Messenger: messenger, Files: messenger, Workdir: string(service.workdir),
 			MCPServer:     domain.MCPServer{Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token},
 			AllowedTitles: tools,
 		})
+	}
+	stopSweep := func() {}
+	if service.downloads.Sweep != nil {
+		stopSweep = service.downloads.Sweep.Start(ctx, downloads.Options{})
 	}
 	detachNotifier := service.notifier.Attach(conversationBrain)
 	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects)
@@ -201,6 +233,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 			slog.Warn("running turns did not finish before shutdown")
 		}
 		stopScheduler()
+		stopSweep()
 		detachNotifier()
 		service.notifier.Wait()
 		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)

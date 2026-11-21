@@ -20,6 +20,7 @@ import (
 	logsctrl "telebrain/controllers/logs"
 	viewsctrl "telebrain/controllers/views"
 	domainagent "telebrain/domain/agent"
+	attachmentdomain "telebrain/domain/attachment"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/environment"
@@ -121,6 +122,11 @@ func provideSchedulerDependencies(
 	return scheduler.Dependencies{
 		Due: due, Get: get, Claim: claim, Record: record, Projects: projects, Audit: addAudit, Trim: trimAudit, Resolver: resolver, Replies: replies,
 	}
+}
+
+// provideDownloads gathers what the conversation needs to keep and clean the documents users upload.
+func provideDownloads(records attachmentdomain.Repository, sweep conversation.SweepStarter) conversation.Downloads {
+	return conversation.Downloads{Records: records, Sweep: sweep}
 }
 
 // provideProjectCommands gathers the project use cases the brain and the project command run.
