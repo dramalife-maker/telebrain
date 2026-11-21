@@ -20,6 +20,9 @@ const (
 // (empty Match matches every prompt) supplies the actions for that prompt.
 type Script struct {
 	Rules []Rule `json:"rules"`
+	// ResumeFail, when non-empty, makes session/resume and session/load return a
+	// JSON-RPC error with that message instead of restoring the session.
+	ResumeFail string `json:"resume_fail,omitempty"`
 }
 
 // Rule is one prompt-matching rule.
@@ -59,6 +62,7 @@ const (
 	KindPrompt     = "prompt"
 	KindToolResult = "tool_result"
 	KindSession    = "session"
+	KindResume     = "resume"
 )
 
 // LogEntry is one JSON line in the agent log.

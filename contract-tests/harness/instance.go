@@ -44,6 +44,12 @@ type Options struct {
 	UserID int64
 	// OtherUserIDs are further users the chat allows; they are not the admin.
 	OtherUserIDs []int64
+	// ExtraChatIDs are further allowed chats (admin = UserID); used when a test
+	// needs more than one main-chat session in the same instance.
+	ExtraChatIDs []int64
+	// AgentNames lists enabled agent keys that all use the same FakeAgent
+	// command and args. The first name is brain.agent. Empty means ["fake"].
+	AgentNames []string
 	// MutateConfig edits the config JSON before it is saved.
 	MutateConfig func(config map[string]any)
 	// SetupOnly leaves the instance in setup mode: Start returns once the setup
@@ -66,9 +72,12 @@ type Instance struct {
 	Bot     *FakeBot
 	Agent   *FakeAgent
 
-	command *exec.Cmd
-	output  *lockedBuffer
-	exited  chan struct{}
+	binPath       string
+	homeDirectory string
+	botURL        string
+	command       *exec.Cmd
+	output        *lockedBuffer
+	exited        chan struct{}
 }
 
 type lockedBuffer struct {
@@ -123,33 +132,24 @@ func Start(ctx context.Context, t *testing.T, opts Options) *Instance {
 	}
 	port := reservePort(t)
 	instance := &Instance{
-		Dir:      directory,
-		DBPath:   filepath.Join(directory, "telebrain.db"),
-		Port:     port,
-		BaseURL:  "http://127.0.0.1:" + strconv.Itoa(port),
-		MCPToken: MCPToken,
-		ChatID:   opts.ChatID,
-		UserID:   opts.UserID,
-		Bot:      opts.Bot,
-		Agent:    opts.Agent,
-		output:   &lockedBuffer{},
-		exited:   make(chan struct{}),
+		Dir:           directory,
+		DBPath:        filepath.Join(directory, "telebrain.db"),
+		Port:          port,
+		BaseURL:       "http://127.0.0.1:" + strconv.Itoa(port),
+		MCPToken:      MCPToken,
+		ChatID:        opts.ChatID,
+		UserID:        opts.UserID,
+		Bot:           opts.Bot,
+		Agent:         opts.Agent,
+		binPath:       binPath,
+		homeDirectory: homeDirectory,
+		botURL:        opts.Bot.URL(),
+		output:        &lockedBuffer{},
+		exited:        make(chan struct{}),
 	}
 
 	// 3. 啟動行程；清理函式在 TempDir 之後註冊，先於目錄刪除執行
-	command := exec.Command(binPath, "--console", instance.DBPath)
-	command.Dir = directory
-	command.Env = buildIsolatedEnv(homeDirectory, opts.Bot.URL())
-	command.Stdout = instance.output
-	command.Stderr = instance.output
-	if err := command.Start(); err != nil {
-		t.Fatalf("start %s: %v", binPath, err)
-	}
-	instance.command = command
-	go func() {
-		_ = command.Wait()
-		close(instance.exited)
-	}()
+	instance.spawn(t)
 	t.Cleanup(func() {
 		instance.Stop()
 		if t.Failed() {
@@ -160,6 +160,39 @@ func Start(ctx context.Context, t *testing.T, opts Options) *Instance {
 	// 4. 以設定 API 進入 running
 	instance.configure(ctx, t, opts)
 	return instance
+}
+
+// spawn starts the executable process for this instance.
+func (instance *Instance) spawn(t *testing.T) {
+	t.Helper()
+	command := exec.Command(instance.binPath, "--console", instance.DBPath)
+	command.Dir = instance.Dir
+	command.Env = buildIsolatedEnv(instance.homeDirectory, instance.botURL)
+	command.Stdout = instance.output
+	command.Stderr = instance.output
+	if err := command.Start(); err != nil {
+		t.Fatalf("start %s: %v", instance.binPath, err)
+	}
+	instance.command = command
+	instance.exited = make(chan struct{})
+	go func() {
+		_ = command.Wait()
+		close(instance.exited)
+	}()
+}
+
+// Restart stops the executable and starts it again on the same database, bot and
+// agent; waits until the configured port reports running mode.
+func (instance *Instance) Restart(ctx context.Context, t *testing.T) {
+	t.Helper()
+	instance.Stop()
+	instance.output = &lockedBuffer{}
+	instance.spawn(t)
+	Eventually(t, startTimeout, "mode running after restart on "+instance.BaseURL, func() bool {
+		instance.failIfExited(t, "after restart")
+		status, err := instance.Console.GetStatus(ctx)
+		return err == nil && status["mode"] == "running"
+	})
 }
 
 // Stop kills the executable and waits for it to exit.
@@ -260,14 +293,21 @@ func (instance *Instance) configure(ctx context.Context, t *testing.T, opts Opti
 	instance.Bot.WaitDelivered(t, opts.ChatID, "", startTimeout)
 }
 
-// fillConfig 把範本設定改成：單一允許聊天與使用者、本實例的 MCP 與假 agent。
+// fillConfig 把範本設定改成：允許的聊天與使用者、本實例的 MCP 與假 agent。
 func (instance *Instance) fillConfig(config map[string]any, opts Options) {
+	allowed := map[string]any{
+		strconv.FormatInt(opts.ChatID, 10): map[string]any{"user_ids": allowedUserIDs(opts), "require_mention": false},
+	}
+	for _, chatID := range opts.ExtraChatIDs {
+		allowed[strconv.FormatInt(chatID, 10)] = map[string]any{
+			"user_ids":        []any{opts.UserID},
+			"require_mention": false,
+		}
+	}
 	config["chat"] = map[string]any{
-		"platform": "telegram",
-		"token":    FakeBotToken,
-		"allowed": map[string]any{
-			strconv.FormatInt(opts.ChatID, 10): map[string]any{"user_ids": allowedUserIDs(opts), "require_mention": false},
-		},
+		"platform":       "telegram",
+		"token":          FakeBotToken,
+		"allowed":        allowed,
 		"group_id":       opts.ChatID,
 		"admin_id":       opts.UserID,
 		"home_thread_id": nil,
@@ -277,16 +317,22 @@ func (instance *Instance) fillConfig(config map[string]any, opts Options) {
 	if !isObject {
 		brain = map[string]any{}
 	}
-	brain["agent"] = "fake"
+	agentNames := opts.AgentNames
+	if len(agentNames) == 0 {
+		agentNames = []string{"fake"}
+	}
+	brain["agent"] = agentNames[0]
 	config["brain"] = brain
-	config["agents"] = map[string]any{
-		"fake": map[string]any{
+	agents := map[string]any{}
+	for _, name := range agentNames {
+		agents[name] = map[string]any{
 			"command": opts.Agent.Command,
 			"args":    opts.Agent.Args(),
 			"enabled": true,
 			"profile": "claude-code",
-		},
+		}
 	}
+	config["agents"] = agents
 }
 
 // allowedUserIDs lists the admin first, then the other allowed users.

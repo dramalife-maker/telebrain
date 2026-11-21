@@ -119,6 +119,12 @@ func (agent *fakeAgent) dispatch(request rpcRequest) {
 			MCPServers []mcpServer `json:"mcpServers"`
 		}
 		_ = json.Unmarshal(request.Params, &params)
+		agent.appendLog(agentscript.LogEntry{Kind: agentscript.KindResume, Session: params.SessionID})
+		script, _ := agentscript.ReadScript(agent.scriptPath)
+		if script.ResumeFail != "" {
+			agent.fail(request.ID, script.ResumeFail)
+			return
+		}
 		agent.openSession(params.SessionID, params.MCPServers)
 		agent.reply(request.ID, map[string]any{})
 	case "session/set_mode":

@@ -181,6 +181,28 @@ func startAgentProcess(t *testing.T, agent *FakeAgent) *acpPeer {
 // sendRequest 送出一個請求，回傳對應 id 的 result；途中收到的通知存入 notifications。
 func (peer *acpPeer) sendRequest(t *testing.T, method string, params any) map[string]any {
 	t.Helper()
+	message := peer.waitResponse(t, method, params)
+	if message["error"] != nil {
+		t.Fatalf("%s: %v", method, message["error"])
+	}
+	result, _ := message["result"].(map[string]any)
+	return result
+}
+
+// sendRequestExpectError 送出請求並回傳 JSON-RPC error.message。
+func (peer *acpPeer) sendRequestExpectError(t *testing.T, method string, params any) string {
+	t.Helper()
+	message := peer.waitResponse(t, method, params)
+	errorObject, _ := message["error"].(map[string]any)
+	text, _ := errorObject["message"].(string)
+	if text == "" {
+		t.Fatalf("%s: want error, got %v", method, message)
+	}
+	return text
+}
+
+func (peer *acpPeer) waitResponse(t *testing.T, method string, params any) map[string]any {
+	t.Helper()
 	peer.lastRequestID++
 	requestID := peer.lastRequestID
 	encoded, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": requestID, "method": method, "params": params})
@@ -196,11 +218,7 @@ func (peer *acpPeer) sendRequest(t *testing.T, method string, params any) map[st
 			continue
 		}
 		if responseID, isResponse := message["id"].(float64); isResponse && int(responseID) == requestID {
-			if message["error"] != nil {
-				t.Fatalf("%s: %v", method, message["error"])
-			}
-			result, _ := message["result"].(map[string]any)
-			return result
+			return message
 		}
 		if message["method"] != nil {
 			peer.notifications = append(peer.notifications, message)
@@ -283,6 +301,86 @@ func Test_FakeAgent_FollowsScript_CallsMCPTool(t *testing.T) {
 				t.Fatalf("recorded tool results: %v", results)
 			}
 		})
+	}
+}
+
+// Feature: 假 agent session/resume
+//
+//	Scenario: 接受 resume 並記錄 session id（contract-tests batch3）
+//	  Given 空白腳本
+//	  When session/new 再開 session/resume 同一個 id
+//	  Then resume 成功且 ListResumes 含該 id
+func Test_FakeAgent_Resume_RecordsSessionID(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	peer := startAgentProcess(t, agent)
+	peer.sendRequest(t, "initialize", map[string]any{"protocolVersion": 1})
+	created := peer.sendRequest(t, "session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+	sessionID, _ := created["sessionId"].(string)
+	peer.sendRequest(t, "session/resume", map[string]any{"sessionId": sessionID, "cwd": t.TempDir(), "mcpServers": []any{}})
+	if resumes := agent.ListResumes(); len(resumes) != 1 || resumes[0] != sessionID {
+		t.Fatalf("ListResumes = %v, want [%s]", resumes, sessionID)
+	}
+}
+
+// Feature: 假 agent session/resume
+//
+//	Scenario: 腳本拒絕 resume（contract-tests batch3）
+//	  Given ResumeFail 設為 gone
+//	  When session/resume
+//	  Then JSON-RPC 錯誤訊息含 gone，且仍記錄 resume 請求
+func Test_FakeAgent_Resume_RejectsWhenScriptSaysSo(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	agent.SetScript(t, Script{ResumeFail: "gone"})
+	peer := startAgentProcess(t, agent)
+	peer.sendRequest(t, "initialize", map[string]any{"protocolVersion": 1})
+	errorMessage := peer.sendRequestExpectError(t, "session/resume", map[string]any{
+		"sessionId": "stored-1", "cwd": t.TempDir(), "mcpServers": []any{},
+	})
+	if !strings.Contains(errorMessage, "gone") {
+		t.Fatalf("resume error = %q", errorMessage)
+	}
+	if resumes := agent.ListResumes(); len(resumes) != 1 || resumes[0] != "stored-1" {
+		t.Fatalf("ListResumes = %v", resumes)
+	}
+}
+
+// Feature: 假 agent 紀錄
+//
+//	Scenario: ClearLog 清空後 ListResumes 為空（contract-tests batch3）
+func Test_FakeAgent_ClearLog_DropsPriorEntries(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	peer := startAgentProcess(t, agent)
+	peer.sendRequest(t, "initialize", map[string]any{"protocolVersion": 1})
+	peer.sendRequest(t, "session/resume", map[string]any{"sessionId": "x", "cwd": t.TempDir(), "mcpServers": []any{}})
+	if len(agent.ListResumes()) != 1 {
+		t.Fatalf("precondition resumes: %v", agent.ListResumes())
+	}
+	agent.ClearLog(t)
+	if len(agent.ListResumes()) != 0 || len(agent.ListPrompts()) != 0 {
+		t.Fatalf("after ClearLog resumes=%v prompts=%v", agent.ListResumes(), agent.ListPrompts())
+	}
+}
+
+// Feature: harness 多 agent 設定
+//
+//	Scenario: AgentNames 寫入多個 enabled agent，第一個是 brain.agent（contract-tests batch3）
+func Test_FillConfig_WritesMultipleAgents(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	instance := &Instance{Port: 9, MCPToken: "tok", Agent: agent}
+	config := map[string]any{"brain": map[string]any{}}
+	instance.fillConfig(config, Options{
+		ChatID: 1, UserID: 1, Agent: agent, AgentNames: []string{"a1", "a2"}, ExtraChatIDs: []int64{2},
+	})
+	if brain := config["brain"].(map[string]any); brain["agent"] != "a1" {
+		t.Fatalf("brain.agent = %v", brain["agent"])
+	}
+	agents := config["agents"].(map[string]any)
+	if agents["a1"] == nil || agents["a2"] == nil || agents["fake"] != nil {
+		t.Fatalf("agents = %v", agents)
+	}
+	allowed := config["chat"].(map[string]any)["allowed"].(map[string]any)
+	if allowed["1"] == nil || allowed["2"] == nil {
+		t.Fatalf("allowed = %v", allowed)
 	}
 }
 

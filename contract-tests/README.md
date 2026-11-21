@@ -58,10 +58,11 @@ go test ./...
 |---|---|---|
 | 第一批 | `startup_test.go`、`hostguard_test.go`、`todos_api_test.go`、`mcp_todos_test.go`、`events_test.go`、`telegram_test.go` | 啟動、Host 防護、待辦 API、MCP 待辦工具、事件、Telegram 往返與允許名單 |
 | 第二批 | `commands_test.go`、`memory_test.go`、`summary_test.go` | 斜線指令僅限管理員、`/help`、`/reset`、長期記憶（`/remember`、MCP 記憶工具、大小限制、範圍、新 session 注入）、重置摘要 |
+| 第三批 | `session_persistence_test.go`、`agent_switch_test.go`、`memory_notify_test.go` | 重啟後被動 resume、resume 失敗改開新 session、`/agent` 切換與摘要、新增／更新記憶通知主聊天 |
 
-第二批用到的選項與輔助：`harness.Options` 的 `OtherUserIDs`（聊天室允許的非管理員）、`MutateConfig`（例如設定 home thread）、`SetupOnly`；`FakeBot.SendTextInThread`（話題內訊息）；`FakeAgent.ListSessions`／`ListPromptedSessions`（依 session 分組的 prompt，後者略過啟動探測用、沒收到 prompt 的 session）；`Instance.ListMemories`／`AddMemory`／`ListSavedSessions`（以控制台 API 讀寫記憶與 session 紀錄）。
+第二、三批用到的選項與輔助：`harness.Options` 的 `OtherUserIDs`（聊天室允許的非管理員）、`ExtraChatIDs`（多個允許聊天）、`AgentNames`（多個 enabled agent，第一個是 `brain.agent`）、`MutateConfig`（例如設定 home thread）、`SetupOnly`；`FakeBot.SendTextInThread`（話題內訊息）；`FakeAgent.ListSessions`／`ListPromptedSessions`／`ListResumes`／`ClearLog`；腳本欄位 `resume_fail`（拒絕 `session/resume`）；`Instance.Restart`（同一資料庫重啟）、`ListMemories`／`AddMemory`／`ListSavedSessions`。
 
-第二批尚未涵蓋：TTL 到期摘要（需要可縮短的 session 重置時間）、成功 resume 時不重新注入記憶與摘要（需要重啟受測執行檔）、`/agent` 切換摘要、新增記憶時通知進行中的 session。
+尚未涵蓋：TTL 到期摘要（`session_reset_after_hours` 最小 1 小時，黑箱測不了）。
 
 ## 假 agent 腳本
 
