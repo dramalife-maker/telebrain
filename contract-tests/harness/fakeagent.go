@@ -175,6 +175,25 @@ func (agent *FakeAgent) ListToolResults(tool string) []agentscript.LogEntry {
 	return results
 }
 
+// ListResumes returns the session ids the agent was asked to resume, in order.
+func (agent *FakeAgent) ListResumes() []string {
+	var sessionIDs []string
+	for _, entry := range agent.ReadLog() {
+		if entry.Kind == agentscript.KindResume {
+			sessionIDs = append(sessionIDs, entry.Session)
+		}
+	}
+	return sessionIDs
+}
+
+// ClearLog truncates the agent log so later assertions ignore earlier traffic.
+func (agent *FakeAgent) ClearLog(t testing.TB) {
+	t.Helper()
+	if err := os.WriteFile(agent.LogPath, nil, 0o644); err != nil {
+		t.Fatalf("clear agent log: %v", err)
+	}
+}
+
 // WaitPrompt waits for a prompt containing substring and returns it.
 func (agent *FakeAgent) WaitPrompt(t testing.TB, substring string, timeout time.Duration) string {
 	t.Helper()
