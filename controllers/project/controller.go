@@ -87,7 +87,7 @@ func idParameter(ctx fiber.Ctx) (int64, error) {
 // describe maps a list failure to the error the console shows: anything unexpected answers failedMessage.
 func describe(err error, failedMessage string) error {
 	slog.Error(failedMessage, "error", err)
-	return errorpkg.ErrUnknown.Err().WithMessage("%s", failedMessage)
+	return errorpkg.ErrUnknown.Err().WithMessage("%s", failedMessage).WithCause(err)
 }
 
 // describeWrite maps a write failure to the error the console shows: 404 when the project does not exist, 400

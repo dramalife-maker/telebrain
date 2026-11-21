@@ -14,6 +14,7 @@ import (
 // MCP-kind request is refused.
 type ToolGate struct {
 	allowedTitles map[string]struct{}
+	audit         AuditWriter
 }
 
 var _ domain.PermissionGate = (*ToolGate)(nil)
@@ -25,6 +26,12 @@ func NewToolGate(allowed []string) *ToolGate {
 		titles[title] = struct{}{}
 	}
 	return &ToolGate{allowedTitles: titles}
+}
+
+// WithAudit makes the gate record every refused request in the audit log and returns the gate.
+func (gate *ToolGate) WithAudit(audit AuditWriter) *ToolGate {
+	gate.audit = audit
+	return gate
 }
 
 // otherKind is the kind agents report for MCP tools.
@@ -41,7 +48,18 @@ func (gate *ToolGate) Allow(ctx context.Context, ask domain.PermissionAsk) bool 
 		return true
 	}
 	slog.WarnContext(ctx, "brain refused beyond its permission", "kind", ask.Kind, "title", ask.Title)
+	recordRefusal(ctx, gate.audit, ask)
 	return false
+}
+
+// recordRefusal writes the audit log line of a refused request; a failed write is only logged.
+func recordRefusal(ctx context.Context, audit AuditWriter, ask domain.PermissionAsk) {
+	if audit == nil {
+		return
+	}
+	if err := audit.Handle(ctx, fmt.Sprintf("[大腦越權被拒] %s %s", ask.Kind, ask.Title)); err != nil {
+		slog.WarnContext(ctx, "could not write the audit log", "error", err)
+	}
 }
 
 // AuditWriter appends a line to the audit log.
@@ -80,10 +98,6 @@ func (gate *ProjectGate) Allow(ctx context.Context, ask domain.PermissionAsk) bo
 		return true
 	}
 	slog.WarnContext(ctx, "brain refused beyond the project permission", "project", gate.target.Name, "kind", ask.Kind, "title", ask.Title)
-	if gate.audit != nil {
-		if err := gate.audit.Handle(ctx, fmt.Sprintf("[大腦越權被拒] %s %s", ask.Kind, ask.Title)); err != nil {
-			slog.WarnContext(ctx, "could not write the audit log", "error", err)
-		}
-	}
+	recordRefusal(ctx, gate.audit, ask)
 	return false
 }

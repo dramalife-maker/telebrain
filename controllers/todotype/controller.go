@@ -126,7 +126,7 @@ func describe(err error, action string) error {
 	case errors.Is(err, todo.ErrTypeNotFound):
 		return errorpkg.ErrNotFound.Err().WithMessage("找不到該類型")
 	default:
-		return errorpkg.ErrUnknown.Err().WithMessage("%s待辦類型失敗", action).WithError(err)
+		return errorpkg.ErrUnknown.Err().WithMessage("%s待辦類型失敗", action).WithCause(err)
 	}
 }
 

@@ -11,6 +11,8 @@ type Error struct {
 	StatusCode int `json:"-"`
 	ErrorCode  ErrorCode
 	Message    string `json:",omitempty"`
+	// cause is the internal failure behind the error; it is for the log and never part of a response.
+	cause error
 }
 
 // New converts err into an *Error; nil yields a success value.
@@ -57,7 +59,16 @@ func (e Error) Is(target error) bool {
 	return false
 }
 
-// WithError sets the message from err.
+// Unwrap returns the internal cause set by WithCause.
+func (e Error) Unwrap() error { return e.cause }
+
+// WithCause records the internal failure behind the error without changing the message the client sees.
+func (e *Error) WithCause(err error) *Error {
+	e.cause = err
+	return e
+}
+
+// WithError sets the message from err; use it only for an err whose text is meant for the client.
 func (e *Error) WithError(err error) *Error {
 	e.Message = err.Error()
 	return e

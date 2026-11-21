@@ -203,7 +203,7 @@ func describe(err error, failedMessage string) error {
 	case errors.As(err, &rangeError):
 		return invalid(rangeError.Message)
 	default:
-		return errorpkg.ErrUnknown.Err().WithMessage("%s", failedMessage).WithError(err)
+		return errorpkg.ErrUnknown.Err().WithMessage("%s", failedMessage).WithCause(err)
 	}
 }
 

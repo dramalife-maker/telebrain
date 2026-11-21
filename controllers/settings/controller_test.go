@@ -24,13 +24,20 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-type memoryRepository struct{ result settingsdomain.LoadResult }
+type memoryRepository struct {
+	result settingsdomain.LoadResult
+	// loadErr and saveErr make Load and Save fail when set.
+	loadErr, saveErr error
+}
 
 func (repository *memoryRepository) Load(context.Context) (settingsdomain.LoadResult, error) {
-	return repository.result, nil
+	return repository.result, repository.loadErr
 }
 
 func (repository *memoryRepository) Save(_ context.Context, config settingsdomain.Config) error {
+	if repository.saveErr != nil {
+		return repository.saveErr
+	}
 	repository.result = settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}
 	return nil
 }

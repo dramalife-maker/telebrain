@@ -123,6 +123,6 @@ func describe(err error, failedMessage string) error {
 	case errors.Is(err, memory.ErrNotFound):
 		return errorpkg.ErrNotFound.Err().WithMessage("找不到該記憶")
 	default:
-		return errorpkg.ErrUnknown.Err().WithMessage("%s", strings.TrimSpace(failedMessage)).WithError(err)
+		return errorpkg.ErrUnknown.Err().WithMessage("%s", strings.TrimSpace(failedMessage)).WithCause(err)
 	}
 }

@@ -22,7 +22,7 @@ const (
 func ErrorHandler(ctx fiber.Ctx, err error) error {
 	status, message := describeError(err)
 	if status >= fiber.StatusInternalServerError {
-		slog.ErrorContext(ctx.Context(), "request failed", "error", err, "path", ctx.Path())
+		slog.ErrorContext(ctx.Context(), "request failed", "error", err, "cause", errors.Unwrap(err), "path", ctx.Path())
 	}
 	if strings.HasPrefix(ctx.Path(), settingsAPIPrefix) {
 		type fieldError struct {

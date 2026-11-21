@@ -42,7 +42,7 @@ type ListResponse struct {
 func (controller *Controller) List(req *handler.EmptyRequest) (ListResponse, error) {
 	listings, err := controller.listSessions.Handle(req.Ctx.Context())
 	if err != nil {
-		return ListResponse{}, errorpkg.ErrUnknown.Err().WithMessage("列出 session 失敗").WithError(err)
+		return ListResponse{}, errorpkg.ErrUnknown.Err().WithMessage("列出 session 失敗").WithCause(err)
 	}
 	sessions := make([]Session, 0, len(listings))
 	for _, listing := range listings {

@@ -134,7 +134,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		MCPServers: []domain.MCPServer{{
 			Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token,
 		}},
-		Gate: brain.NewToolGate(tools),
+		Gate: brain.NewToolGate(tools).WithAudit(service.audit),
 		ProjectGate: func(target project.Project) domain.PermissionGate {
 			return brain.NewProjectGate(target, tools, service.audit)
 		},

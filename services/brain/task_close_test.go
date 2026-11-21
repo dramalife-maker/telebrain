@@ -78,10 +78,10 @@ const (
 
 // Feature: /task 擷取專案與標題
 //
-//	Scenario: 擷取到啟用的專案時開 topic、以專案路徑開 session 並保存、自動執行帶前綴的原句（go-task-close-topics: Task command parity）
+//	Scenario: 擷取到啟用的專案時開 topic、以專案路徑開 session 並保存、自動執行原句（go-task-close-topics: Task command parity）
 //	  Given 專案 alpha（有預設提示詞）與 agent 回 {"project":"ALPHA","title":"修登入"}
 //	  When OpenTask 收到「幫 alpha 修登入頁」
-//	  Then 用標題「修登入」開 topic 並回固定確認文字；擷取 session 在大腦工作目錄、沒有 MCP、閘門拒絕任何請求、結束後被關閉，且收到含專案清單與原句的擷取提示；任務 session 在專案路徑、先收到 alpha 提示詞再收到帶 thread 前綴的原句；紀錄綁定 alpha
+//	  Then 用標題「修登入」開 topic 並回固定確認文字；擷取 session 在大腦工作目錄、沒有 MCP、閘門拒絕任何請求、結束後被關閉，且收到含專案清單與原句的擷取提示；任務 session 在專案路徑、先收到 alpha 提示詞再收到原句（不加前綴）；紀錄綁定 alpha
 func Test_Brain_OpenTask_ExtractsProjectAndRuns(t *testing.T) {
 	fixture := newProjectFixture(t, nil)
 	fixture.answerExtraction(`好的 {"project": "ALPHA", "title": " 修登入 "} 以上`)
@@ -109,7 +109,7 @@ func Test_Brain_OpenTask_ExtractsProjectAndRuns(t *testing.T) {
 	if len(extraction) != 1 || extraction[0] != wantExtraction {
 		t.Fatalf("extraction prompts = %q", extraction)
 	}
-	if fixture.cwdOf(1) != fixture.alpha.Path || len(task) != 2 || task[0] != alphaPrompt || task[1] != "[chat_id=1001 thread=100]\n"+taskDescription {
+	if fixture.cwdOf(1) != fixture.alpha.Path || len(task) != 2 || task[0] != alphaPrompt || task[1] != taskDescription {
 		t.Fatalf("task session: cwd %q prompts %q", fixture.cwdOf(1), task)
 	}
 	if record.ProjectID == nil || *record.ProjectID != fixture.alpha.ID || record.Agent == nil || *record.Agent != "fake" {
@@ -173,7 +173,7 @@ func Test_Brain_OpenTask_Fallbacks_Table(t *testing.T) {
 			for index := range fixture.sessionCount() {
 				for _, prompt := range promptsOf(fixture.fixture, index) {
 					extracted = extracted || strings.Contains(prompt, extractionMarker)
-					ran = ran || strings.HasPrefix(prompt, "[chat_id=1001 thread=100]")
+					ran = ran || prompt == testCase.description
 				}
 			}
 			if reply != taskReply || len(titles) != 1 || titles[0] != testCase.wantTitle {

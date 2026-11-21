@@ -249,6 +249,9 @@ func (store *TypeStore) SetInstruction(_ context.Context, id int64, instruction 
 
 // Update applies a partial update.
 func (store *TypeStore) Update(_ context.Context, id int64, update todo.TypeUpdate) error {
+	if store.FailWith != nil {
+		return store.FailWith
+	}
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	position := store.index(id)
@@ -272,6 +275,9 @@ func (store *TypeStore) Update(_ context.Context, id int64, update todo.TypeUpda
 
 // Delete removes a type.
 func (store *TypeStore) Delete(_ context.Context, id int64, _ time.Time) (int64, error) {
+	if store.FailWith != nil {
+		return 0, store.FailWith
+	}
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	position := store.index(id)

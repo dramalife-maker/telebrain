@@ -31,7 +31,7 @@ func NewController(getConfig *query.GetConfig, saveConfig *command.SaveConfig, a
 func (controller *Controller) Get(req *handler.EmptyRequest) (dto.GetConfigResponse, error) {
 	result, err := controller.getConfig.Handle(req.Ctx.Context())
 	if err != nil {
-		return dto.GetConfigResponse{}, errorpkg.ErrUnknown.Err().WithError(err)
+		return dto.GetConfigResponse{}, errorpkg.ErrUnknown.Err().WithMessage("讀取設定失敗").WithCause(err)
 	}
 	return dto.GetConfigResponse{
 		OK:          true,
@@ -57,7 +57,7 @@ func (controller *Controller) Put(req *handler.BodyRequest[dto.SaveConfigRequest
 	case errors.As(err, &validationError):
 		return req.Ctx.Status(fiber.StatusBadRequest).JSON(dto.ErrorsResponse{OK: false, Errors: validationError.Fields})
 	default:
-		return errorpkg.ErrUnknown.Err().WithError(err)
+		return errorpkg.ErrUnknown.Err().WithMessage("寫入設定失敗").WithCause(err)
 	}
 }
 

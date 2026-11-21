@@ -96,6 +96,9 @@ func (repository *Sessions) Delete(_ context.Context, chatID string, threadID *s
 
 // List implements session.Repository.
 func (repository *Sessions) List(context.Context) ([]session.Listing, error) {
+	if repository.FailWith != nil {
+		return nil, repository.FailWith
+	}
 	repository.mutex.Lock()
 	defer repository.mutex.Unlock()
 	var listings []session.Listing

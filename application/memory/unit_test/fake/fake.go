@@ -17,6 +17,8 @@ type Memories struct {
 	lastID int64
 	// FailWith makes every write fail with this error when set.
 	FailWith error
+	// FailReads makes ListAll fail with this error when set.
+	FailReads error
 }
 
 var _ memory.Repository = (*Memories)(nil)
@@ -108,5 +110,8 @@ func (repository *Memories) ListVisible(_ context.Context, scope memory.Scope) (
 
 // ListAll implements memory.Repository.
 func (repository *Memories) ListAll(context.Context) ([]memory.Memory, error) {
+	if repository.FailReads != nil {
+		return nil, repository.FailReads
+	}
 	return repository.sorted(func(memory.Memory) bool { return true }), nil
 }
