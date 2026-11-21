@@ -445,3 +445,113 @@ func Test_FakeBot_ListDelivered_CoversSendAndEdit(t *testing.T) {
 		t.Fatalf("requests to 2002: %v", requests)
 	}
 }
+
+// sendRequestExpectingError 送出請求並回傳 error 物件；收到 result 時視為失敗。
+func (peer *acpPeer) sendRequestExpectingError(t *testing.T, method string, params any) map[string]any {
+	t.Helper()
+	peer.lastRequestID++
+	requestID := peer.lastRequestID
+	encoded, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": requestID, "method": method, "params": params})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := peer.stdin.Write(append(encoded, '\n')); err != nil {
+		t.Fatalf("write %s: %v", method, err)
+	}
+	for peer.stdout.Scan() {
+		var message map[string]any
+		if json.Unmarshal(peer.stdout.Bytes(), &message) != nil {
+			continue
+		}
+		if responseID, isResponse := message["id"].(float64); isResponse && int(responseID) == requestID {
+			failure, _ := message["error"].(map[string]any)
+			if failure == nil {
+				t.Fatalf("%s: expected an error, got %v", method, message)
+			}
+			return failure
+		}
+	}
+	t.Fatalf("%s: agent output ended", method)
+	return nil
+}
+
+// Feature: 假 agent
+//
+//	Scenario: 腳本讓回合失敗（contract-tests: Second scenario batch for commands, memory and session summaries）
+//	  Given 規則「summary → fail」與一般規則
+//	  When 先送符合 fail 的 prompt，再送一般 prompt
+//	  Then 第一個回合以 JSON-RPC 錯誤結束且不串流文字；第二個回合正常結束
+func Test_FakeAgent_FailAction_ErrorsTheTurn(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	agent.SetScript(t, Script{Rules: []Rule{
+		{Match: "summary", Actions: []Action{{Fail: "boom"}}},
+		{Match: "", Actions: []Action{{Reply: "ok"}}},
+	}})
+	peer := startAgentProcess(t, agent)
+	peer.sendRequest(t, "initialize", map[string]any{"protocolVersion": 1})
+	created := peer.sendRequest(t, "session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+
+	failure := peer.sendRequestExpectingError(t, "session/prompt", map[string]any{
+		"sessionId": created["sessionId"], "prompt": []any{map[string]any{"type": "text", "text": "summary please"}},
+	})
+	notificationsAfterFailure := len(peer.notifications)
+	finished := peer.sendRequest(t, "session/prompt", map[string]any{
+		"sessionId": created["sessionId"], "prompt": []any{map[string]any{"type": "text", "text": "hello"}},
+	})
+
+	if failure["message"] != "boom" || notificationsAfterFailure != 0 || finished["stopReason"] != "end_turn" {
+		t.Fatalf("failure %v, notifications %d, finished %v", failure, notificationsAfterFailure, finished)
+	}
+}
+
+// Feature: 假 agent 紀錄
+//
+//	Scenario: 依 session 分組的 prompt（contract-tests: Second scenario batch for commands, memory and session summaries）
+//	  Given 同一個假 agent 行程開了兩個有 prompt 的 session，與一個沒收到 prompt 的 session
+//	  When 呼叫 ListSessions 與 ListPromptedSessions
+//	  Then 依開啟順序回傳全部 session，各自帶有依序的 prompt；後者略過沒收到 prompt 的 session
+func Test_FakeAgent_ListSessions_GroupsPromptsBySession(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	peer := startAgentProcess(t, agent)
+	peer.sendRequest(t, "initialize", map[string]any{"protocolVersion": 1})
+	first := peer.sendRequest(t, "session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+	second := peer.sendRequest(t, "session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+	for _, step := range []struct {
+		session any
+		text    string
+	}{{first["sessionId"], "a1"}, {second["sessionId"], "b1"}, {first["sessionId"], "a2"}} {
+		peer.sendRequest(t, "session/prompt", map[string]any{"sessionId": step.session, "prompt": []any{map[string]any{"type": "text", "text": step.text}}})
+	}
+
+	peer.sendRequest(t, "session/new", map[string]any{"cwd": t.TempDir(), "mcpServers": []any{}})
+	sessions := agent.ListSessions()
+	prompted := agent.ListPromptedSessions()
+
+	if len(sessions) != 3 || len(prompted) != 2 || prompted[1].ID != second["sessionId"] {
+		t.Fatalf("sessions: %+v prompted: %+v", sessions, prompted)
+	}
+	if sessions[0].ID != first["sessionId"] || strings.Join(sessions[0].Prompts, ",") != "a1,a2" ||
+		sessions[1].ID != second["sessionId"] || strings.Join(sessions[1].Prompts, ",") != "b1" {
+		t.Fatalf("sessions: %+v", sessions)
+	}
+}
+
+// Feature: 假 Bot API
+//
+//	Scenario: 在話題內送出訊息（contract-tests: Second scenario batch for commands, memory and session summaries）
+//	  Given 新的假 Bot
+//	  When 呼叫 SendTextInThread 指定話題 42
+//	  Then getUpdates 回傳帶 message_thread_id 42 的文字訊息
+func Test_FakeBot_SendTextInThread_ServesThreadId(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+	bot.SendTextInThread(1001, 1001, 42, "hi")
+
+	updates, _ := callBotAPI(ctx, t, bot, "getUpdates", map[string]any{"timeout": 0})["result"].([]any)
+
+	update, _ := updates[0].(map[string]any)
+	message, _ := update["message"].(map[string]any)
+	if message["message_thread_id"] != float64(42) || message["text"] != "hi" {
+		t.Fatalf("message: %v", message)
+	}
+}

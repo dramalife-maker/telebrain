@@ -126,6 +126,44 @@ func (agent *FakeAgent) ListPrompts() []string {
 	return prompts
 }
 
+// AgentSession is one ACP session the fake agent opened and the prompts it received, in order.
+type AgentSession struct {
+	ID      string
+	Prompts []string
+}
+
+// ListSessions returns the sessions in the order they were opened, each with its prompts.
+func (agent *FakeAgent) ListSessions() []AgentSession {
+	var sessions []AgentSession
+	positions := map[string]int{}
+	for _, entry := range agent.ReadLog() {
+		switch entry.Kind {
+		case agentscript.KindSession:
+			if _, isKnown := positions[entry.Session]; !isKnown {
+				positions[entry.Session] = len(sessions)
+				sessions = append(sessions, AgentSession{ID: entry.Session})
+			}
+		case agentscript.KindPrompt:
+			if position, isKnown := positions[entry.Session]; isKnown {
+				sessions[position].Prompts = append(sessions[position].Prompts, entry.Text)
+			}
+		}
+	}
+	return sessions
+}
+
+// ListPromptedSessions returns the sessions that received at least one prompt; a session telebrain
+// opens only to probe the agent at startup is left out.
+func (agent *FakeAgent) ListPromptedSessions() []AgentSession {
+	var prompted []AgentSession
+	for _, session := range agent.ListSessions() {
+		if len(session.Prompts) > 0 {
+			prompted = append(prompted, session)
+		}
+	}
+	return prompted
+}
+
 // ListToolResults returns the results of MCP calls the agent made for tool.
 func (agent *FakeAgent) ListToolResults(tool string) []agentscript.LogEntry {
 	var results []agentscript.LogEntry

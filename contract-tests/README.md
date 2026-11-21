@@ -46,15 +46,26 @@ go test ./...
 
 | 路徑 | 內容 |
 |---|---|
-| `harness/` | 啟動器（`Start`）、控制台 API 與 SSE 客戶端、假 Bot API（`FakeBot`）、假 agent 控制（`FakeAgent`） |
+| `harness/` | 啟動器（`Start`）、控制台 API 與 SSE 客戶端、假 Bot API（`FakeBot`）、假 agent 控制（`FakeAgent`）、讀取記憶與 session 紀錄的輔助（`state.go`） |
 | `cmd/fakeagent/` | ACP（stdio JSON-RPC）假 agent；依腳本回覆文字或呼叫 `session/new` 傳入的 MCP server |
 | `internal/mcpclient/` | MCP Streamable HTTP 客戶端 |
 | `internal/agentscript/` | 假 agent 腳本與紀錄格式 |
 | `*_test.go`（根目錄） | 情境；每個測試以註解與 `verifies` 標出對應的 `openspec/specs` capability 與 Requirement |
 
+### 情境批次
+
+| 批次 | 檔案 | 涵蓋 |
+|---|---|---|
+| 第一批 | `startup_test.go`、`hostguard_test.go`、`todos_api_test.go`、`mcp_todos_test.go`、`events_test.go`、`telegram_test.go` | 啟動、Host 防護、待辦 API、MCP 待辦工具、事件、Telegram 往返與允許名單 |
+| 第二批 | `commands_test.go`、`memory_test.go`、`summary_test.go` | 斜線指令僅限管理員、`/help`、`/reset`、長期記憶（`/remember`、MCP 記憶工具、大小限制、範圍、新 session 注入）、重置摘要 |
+
+第二批用到的選項與輔助：`harness.Options` 的 `OtherUserIDs`（聊天室允許的非管理員）、`MutateConfig`（例如設定 home thread）、`SetupOnly`；`FakeBot.SendTextInThread`（話題內訊息）；`FakeAgent.ListSessions`／`ListPromptedSessions`（依 session 分組的 prompt，後者略過啟動探測用、沒收到 prompt 的 session）；`Instance.ListMemories`／`AddMemory`／`ListSavedSessions`（以控制台 API 讀寫記憶與 session 紀錄）。
+
+第二批尚未涵蓋：TTL 到期摘要（需要可縮短的 session 重置時間）、成功 resume 時不重新注入記憶與摘要（需要重啟受測執行檔）、`/agent` 切換摘要、新增記憶時通知進行中的 session。
+
 ## 假 agent 腳本
 
-腳本是規則清單；第一條 `match`（子字串，空字串＝全部）符合 prompt 的規則提供該回合的動作：`reply` 串流文字，`call` 呼叫 MCP 工具。`call.args` 內字串的 `{{chat_id}}` 換成 prompt 開頭 `[chat_id=N …]` 標籤中的 chat id。每個 prompt 與工具結果寫入 JSONL 紀錄，供 `FakeAgent.Prompts()`、`ToolResults()` 讀取。
+腳本是規則清單；第一條 `match`（子字串，空字串＝全部）符合 prompt 的規則提供該回合的動作：`reply` 串流文字，`call` 呼叫 MCP 工具，`fail` 以該文字為訊息讓這個回合以 JSON-RPC 錯誤結束（用來模擬摘要失敗）。沒有任何動作的規則讓回合以 `end_turn` 結束且不回文字。`call.args` 內字串的 `{{chat_id}}` 換成 prompt 開頭 `[chat_id=N …]` 標籤中的 chat id。每個 session 與 prompt、工具結果寫入 JSONL 紀錄，供 `FakeAgent.ListPrompts()`、`ListToolResults()`、`ListSessions()` 讀取。
 
 ```go
 inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{{

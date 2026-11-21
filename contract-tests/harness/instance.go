@@ -42,6 +42,8 @@ type Options struct {
 	// the only allowed chat; the user is its only allowed user and the admin.
 	ChatID int64
 	UserID int64
+	// OtherUserIDs are further users the chat allows; they are not the admin.
+	OtherUserIDs []int64
 	// MutateConfig edits the config JSON before it is saved.
 	MutateConfig func(config map[string]any)
 	// SetupOnly leaves the instance in setup mode: Start returns once the setup
@@ -264,7 +266,7 @@ func (instance *Instance) fillConfig(config map[string]any, opts Options) {
 		"platform": "telegram",
 		"token":    FakeBotToken,
 		"allowed": map[string]any{
-			strconv.FormatInt(opts.ChatID, 10): map[string]any{"user_ids": []any{opts.UserID}, "require_mention": false},
+			strconv.FormatInt(opts.ChatID, 10): map[string]any{"user_ids": allowedUserIDs(opts), "require_mention": false},
 		},
 		"group_id":       opts.ChatID,
 		"admin_id":       opts.UserID,
@@ -285,6 +287,15 @@ func (instance *Instance) fillConfig(config map[string]any, opts Options) {
 			"profile": "claude-code",
 		},
 	}
+}
+
+// allowedUserIDs lists the admin first, then the other allowed users.
+func allowedUserIDs(opts Options) []any {
+	userIDs := []any{opts.UserID}
+	for _, userID := range opts.OtherUserIDs {
+		userIDs = append(userIDs, userID)
+	}
+	return userIDs
 }
 
 func (instance *Instance) failIfExited(t *testing.T, phase string) {

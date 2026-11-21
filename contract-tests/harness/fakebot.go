@@ -166,6 +166,21 @@ func (bot *FakeBot) SendText(chatID, userID int64, text string) int64 {
 	return messageID
 }
 
+// SendTextInThread injects a text message from userID in topic threadID of chatID and returns its message_id.
+func (bot *FakeBot) SendTextInThread(chatID, userID, threadID int64, text string) int64 {
+	messageID := bot.allocateMessageID()
+	bot.enqueueUpdate(map[string]any{"message": map[string]any{
+		"message_id":        messageID,
+		"message_thread_id": threadID,
+		"is_topic_message":  true,
+		"date":              time.Now().Unix(),
+		"chat":              buildChat(chatID),
+		"from":              buildUser(userID),
+		"text":              text,
+	}})
+	return messageID
+}
+
 // PressButton injects an inline-button callback for message messageID in chatID.
 func (bot *FakeBot) PressButton(chatID, userID, messageID int64, data string) {
 	bot.enqueueUpdate(map[string]any{"callback_query": map[string]any{
