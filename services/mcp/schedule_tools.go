@@ -224,6 +224,9 @@ func (tools *ScheduleTools) Execute(ctx context.Context, arguments ScheduleIDArg
 	return tools.executor.ExecuteNow(ctx, arguments.ScheduleID)
 }
 
+// errorPrefix starts the text of a failed tool call.
+const errorPrefix = "錯誤："
+
 // failureText is the text of a failed call: a rejected input already carries its 「錯誤：」, the rest get it.
 func failureText(err error) string {
 	var (
@@ -233,7 +236,10 @@ func failureText(err error) string {
 	)
 	switch {
 	case errors.As(err, &ruleErr):
-		return ruleErr.Message
+		if strings.HasPrefix(ruleErr.Message, errorPrefix) {
+			return ruleErr.Message
+		}
+		return errorPrefix + ruleErr.Message
 	case errors.As(err, &notFoundErr):
 		return fmt.Sprintf("錯誤：找不到排程 #%d。", notFoundErr.ID)
 	case errors.As(err, &finishedErr):

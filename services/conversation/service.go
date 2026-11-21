@@ -168,7 +168,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		SessionReader: service.sessionReader, SessionWriter: service.sessionWriter, Replies: service.replies,
 		Memories: service.memories, SummaryWriter: service.summaryWriter,
 		Projects: service.projectReader(), ProjectFinder: service.projectFinder(), ProjectLister: service.projectLister(),
-		Topics: messenger, SessionDeleter: service.sessionDeleter, Attachments: service.attachmentReceiver(client),
+		Topics: messenger, Files: messenger, SessionDeleter: service.sessionDeleter, Attachments: service.attachmentReceiver(client),
 		Brain: config.Brain, Agents: config.Agents, GroupID: config.Chat.GroupID, HomeThreadID: config.Chat.HomeThreadID,
 		Workdir: string(service.workdir),
 		MCPServers: []domain.MCPServer{{

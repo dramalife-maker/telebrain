@@ -14,6 +14,7 @@ import (
 	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	"telebrain/domain/schedule"
+	"telebrain/services/brain"
 )
 
 // runAgent runs an agent schedule in a new session that is never resumed and delivers what the agent queued with
@@ -122,8 +123,8 @@ func (scheduler *Scheduler) deliverReply(ctx context.Context, row schedule.Sched
 		if err == nil {
 			continue
 		}
-		slog.WarnContext(ctx, "could not send the file of a schedule", "id", row.ID, "file", displayName(file.Path), "error", err)
-		notice := fmt.Sprintf("⏰ 排程 #%d（%s）檔案送出失敗：%s", row.ID, label(row), displayName(file.Path))
+		slog.WarnContext(ctx, "could not send the file of a schedule", "id", row.ID, "file", brain.FileDisplayName(file.Path), "error", err)
+		notice := fmt.Sprintf("⏰ 排程 #%d（%s）檔案送出失敗：%s", row.ID, label(row), brain.FileDisplayName(file.Path))
 		if reportErr := scheduler.report(ctx, row, notice); reportErr != nil && undelivered == nil {
 			undelivered = reportErr
 		}
@@ -156,11 +157,6 @@ func (scheduler *Scheduler) sendFile(ctx context.Context, row schedule.Schedule,
 		ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: thread, Path: file.Path, Caption: file.Caption,
 	})
 	return err
-}
-
-// displayName is the last segment of a file path; a notice shows the file name and never the directories.
-func displayName(path string) string {
-	return path[strings.LastIndexAny(path, `/\`)+1:]
 }
 
 // schedulePrompt is the briefing put before the prompt of an agent schedule each time it fires.

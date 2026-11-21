@@ -43,7 +43,7 @@ func (command *CreateSchedule) Handle(ctx context.Context, input schedule.NewInp
 		return 0, err
 	}
 	if enforceAllowlist && !chatIsAllowed(settings, input.ChatID) {
-		return 0, rejected("chat_id 不在允許清單內")
+		return 0, rejected(outsideAllowlist)
 	}
 	draft, err := schedule.ValidateNew(ctx, input, settings, command.projects, command.now())
 	if err != nil {
@@ -55,6 +55,35 @@ func (command *CreateSchedule) Handle(ctx context.Context, input schedule.NewInp
 	}
 	command.publisher.Publish(event.TopicSchedules)
 	return id, nil
+}
+
+// outsideAllowlist is the text of a target chat that the settings do not allow.
+const outsideAllowlist = "chat_id 不在允許清單內"
+
+// guardTarget refuses an update that moves the schedule to a target whose chat is not allowed. An update that leaves
+// the chat and the thread as they are is never refused.
+func guardTarget(settings schedule.Settings, row schedule.Schedule, update schedule.Update) error {
+	chatID, thread := row.ChatID, row.ThreadID
+	if update.ChatID != nil {
+		chatID = *update.ChatID
+	}
+	if update.ThreadID.Set {
+		thread = update.ThreadID.Value
+	}
+	if chatID == row.ChatID && sameThread(thread, row.ThreadID) {
+		return nil
+	}
+	if !chatIsAllowed(settings, strconv.FormatInt(chatID, 10)) {
+		return rejected(outsideAllowlist)
+	}
+	return nil
+}
+
+func sameThread(left, right *int64) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
 }
 
 func chatIsAllowed(settings schedule.Settings, chatID string) bool {
@@ -116,6 +145,9 @@ func (command *EditSchedule) Handle(ctx context.Context, input EditInput) (sched
 	}
 	update, err := command.build(ctx, input, *row, settings)
 	if err != nil {
+		return schedule.Schedule{}, err
+	}
+	if err := guardTarget(settings, *row, update); err != nil {
 		return schedule.Schedule{}, err
 	}
 	changed, err := command.repository.Update(ctx, input.ID, update)
@@ -359,6 +391,9 @@ func (command *ReplaceSchedule) Handle(ctx context.Context, input ReplaceInput) 
 		update.Cron, update.IsRecurring, update.NextRun = &cron, input.IsRecurring, &next
 	}
 	if err := command.replaceAgent(ctx, input.Agent, settings, &update); err != nil {
+		return err
+	}
+	if err := guardTarget(settings, *row, update); err != nil {
 		return err
 	}
 	changed, err := command.repository.Update(ctx, input.ID, update)

@@ -31,6 +31,7 @@ const (
 	memoryInjectPrefix  = "以下是使用者的長期記憶（偏好與約定），請遵守：\n"
 	summaryMaxChars     = 4000
 	summaryTimeout      = 45 * time.Second
+	fileFailurePrefix   = "⚠️ 檔案送出失敗："
 	reloadedReply       = "大腦 session 已重載。"
 	reloadFailedPrefix  = "大腦重載失敗："
 
@@ -41,6 +42,8 @@ const (
 	// slotLockAttempts is how often SetSystemPrompt retries when the session it locked has been replaced.
 	slotLockAttempts = 3
 )
+
+var errNoFileSender = errors.New("no file sender is configured")
 
 // SessionReader reads the recorded session of a conversation.
 type SessionReader interface {
@@ -98,6 +101,8 @@ type Options struct {
 	ProjectFinder ProjectFinder
 	// ProjectLister lists the projects the /task extraction chooses from.
 	ProjectLister ProjectLister
+	// Files sends the files an agent reply carries; without it every such file is reported as not sent.
+	Files chat.FileSender
 	// Attachments downloads the documents users upload; without it a document is handled as its caption alone.
 	Attachments AttachmentReceiver
 	// Topics opens and ends the topics /task and /close work on.
@@ -601,6 +606,7 @@ func (brain *Brain) silentTurn(ctx context.Context, active *slot, chatID string,
 type resolvedReply struct {
 	text   string
 	format chat.Format
+	files  []relay.File
 }
 
 func (brain *Brain) runPrompt(ctx context.Context, active *slot, chatID string, threadID *string, text string) {
@@ -637,6 +643,7 @@ func (brain *Brain) runPrompt(ctx context.Context, active *slot, chatID string, 
 
 	// 3. 送出回覆
 	brain.deliver(ctx, chatID, threadID, placeholder, resolved)
+	brain.sendFiles(ctx, chatID, threadID, resolved.files)
 	if isTimedOut {
 		brain.removeSlot(ctx, chatID, threadID)
 		if _, err := brain.ensureSlot(ctx, chatID, threadID, true); err != nil {
@@ -665,7 +672,7 @@ func (brain *Brain) takeReply(chatID string, threadID *string, active *slot) res
 		default:
 			text = noReplyFallback
 		}
-		return resolvedReply{text: text, format: chat.FormatFromLabel(reply.Format)}
+		return resolvedReply{text: text, format: chat.FormatFromLabel(reply.Format), files: reply.Files}
 	}
 	active.mutex.Lock()
 	streamed := strings.TrimSpace(strings.Join(active.streamed, ""))
@@ -674,6 +681,30 @@ func (brain *Brain) takeReply(chatID string, threadID *string, active *slot) res
 		return resolvedReply{text: streamed, format: chat.DetectFormat(streamed)}
 	}
 	return resolvedReply{text: noReplyFallback, format: chat.FormatPlain}
+}
+
+// sendFiles sends the files of a reply one by one after its text; a file that cannot be sent is named in a plain
+// notice that shows only the file name.
+func (brain *Brain) sendFiles(ctx context.Context, chatID string, threadID *string, files []relay.File) {
+	for _, file := range files {
+		err := errNoFileSender
+		if brain.options.Files != nil {
+			_, err = brain.options.Files.SendFile(ctx, chat.SendFileRequest{ChatID: chatID, ThreadID: threadID, Path: file.Path, Caption: file.Caption})
+		}
+		if err == nil {
+			continue
+		}
+		slog.WarnContext(ctx, "could not send a file of the reply", "chat_id", chatID, "file", FileDisplayName(file.Path), "error", err)
+		notice := fileFailurePrefix + FileDisplayName(file.Path)
+		if _, sendErr := brain.options.Messenger.Send(ctx, chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: notice, Format: chat.FormatPlain}); sendErr != nil {
+			slog.WarnContext(ctx, "could not send the file failure notice", "chat_id", chatID, "error", sendErr)
+		}
+	}
+}
+
+// FileDisplayName is the last segment of a file path; a notice shows the file name and never the directories.
+func FileDisplayName(path string) string {
+	return path[strings.LastIndexAny(path, `/\`)+1:]
 }
 
 // deliver edits the placeholder with a plain or html reply; a rich message replaces the placeholder with a new message.
