@@ -25,7 +25,7 @@ config.yaml
 *.db-wal
 *.db-shm
 bash.exe.stackdump
-logs/
+/logs/
 *.session
 *.session.tmp
 .brain/
