@@ -149,5 +149,55 @@ func (instance *Instance) ListProjects(ctx context.Context, t testing.TB) []Proj
 	return projects
 }
 
+// FindProject returns the project named name, or fails the test.
+func (instance *Instance) FindProject(ctx context.Context, t testing.TB, name string) Project {
+	t.Helper()
+	for _, project := range instance.ListProjects(ctx, t) {
+		if project.Name == name {
+			return project
+		}
+	}
+	t.Fatalf("project %q not found in %+v", name, instance.ListProjects(ctx, t))
+	return Project{}
+}
+
+// ProjectWrite is the JSON body for POST/PUT /api/projects.
+type ProjectWrite struct {
+	Name         string   `json:"name"`
+	Path         string   `json:"path"`
+	Description  string   `json:"description,omitempty"`
+	Aliases      []string `json:"aliases,omitempty"`
+	SystemPrompt *string  `json:"system_prompt,omitempty"`
+	Writable     *bool    `json:"writable,omitempty"`
+	Enabled      *bool    `json:"enabled,omitempty"`
+}
+
+// CreateProjectAPI posts to /api/projects and returns the new id and HTTP status.
+func (instance *Instance) CreateProjectAPI(ctx context.Context, t testing.TB, wantStatus int, body ProjectWrite) (int64, Response) {
+	t.Helper()
+	response := instance.Console.Expect(ctx, t, wantStatus, http.MethodPost, "/api/projects", body)
+	if wantStatus != http.StatusOK {
+		return 0, response
+	}
+	type decoded struct {
+		ID int64 `json:"id"`
+	}
+	var result decoded
+	response.DecodeJSON(t, &result)
+	return result.ID, response
+}
+
+// UpdateProjectAPI puts /api/projects/{id}.
+func (instance *Instance) UpdateProjectAPI(ctx context.Context, t testing.TB, id int64, wantStatus int, body ProjectWrite) Response {
+	t.Helper()
+	return instance.Console.Expect(ctx, t, wantStatus, http.MethodPut, "/api/projects/"+strconv.FormatInt(id, 10), body)
+}
+
+// DeleteProjectAPI deletes /api/projects/{id}.
+func (instance *Instance) DeleteProjectAPI(ctx context.Context, t testing.TB, id int64, wantStatus int) Response {
+	t.Helper()
+	return instance.Console.Expect(ctx, t, wantStatus, http.MethodDelete, "/api/projects/"+strconv.FormatInt(id, 10), nil)
+}
+
 // ThreadText formats a thread number the way the sessions API reports it.
 func ThreadText(threadID int64) string { return strconv.FormatInt(threadID, 10) }
