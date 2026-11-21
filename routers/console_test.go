@@ -12,6 +12,7 @@ import (
 	"time"
 
 	logsctrl "telebrain/controllers/logs"
+	"telebrain/controllers/middleware"
 	statusctrl "telebrain/controllers/status"
 	viewsctrl "telebrain/controllers/views"
 	runtimedomain "telebrain/domain/runtime"
@@ -26,8 +27,8 @@ func (fixedProvider) Snapshot() runtimedomain.Snapshot { return runtimedomain.Sn
 
 func newConsoleApp() *fiber.App {
 	files := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}, "js/app.js": {Data: []byte("run()")}}
-	app := fiber.New()
-	routers.NewConsole(nil, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, viewsctrl.NewController(files), logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now), fixedProvider{}).Register(app)
+	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
+	routers.NewConsole(nil, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, viewsctrl.NewController(files), logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now), fixedProvider{}).Register(app)
 	return app
 }
 
@@ -94,5 +95,27 @@ func Test_Console_Logs_Route(t *testing.T) {
 
 	if localResponse.StatusCode != http.StatusOK || !strings.Contains(string(body), `"source":"none"`) || foreignResponse.StatusCode != http.StatusForbidden {
 		t.Fatalf("local %d %s, foreign %d", localResponse.StatusCode, body, foreignResponse.StatusCode)
+	}
+}
+
+// Feature: 專案 API 路由
+//
+//	Scenario: 服務未就緒時 /api/projects 回 503 與固定文字（go-project-system-prompt: Project API parity）
+//	  Given 執行狀態不是 running 的控制台
+//	  When 以 loopback Host 請求 GET /api/projects
+//	  Then 狀態碼 503，內文 error 為「服務未就緒，無法管理專案」
+func Test_Console_Projects_Unavailable_WhenNotRunning(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/api/projects", nil)
+	request.Host = "127.0.0.1:8765"
+
+	response, err := newConsoleApp().Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+
+	if response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "服務未就緒，無法管理專案") {
+		t.Fatalf("status = %d body = %s", response.StatusCode, body)
 	}
 }

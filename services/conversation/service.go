@@ -11,6 +11,8 @@ import (
 
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
+	projectcommand "telebrain/application/project/command"
+	projectquery "telebrain/application/project/query"
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/command"
@@ -43,6 +45,7 @@ type Service struct {
 	memories       brain.MemoryReader
 	summaryWriter  brain.SummaryWriter
 	memoryCommands MemoryCommands
+	projects       ProjectCommands
 	notifier       *MemoryNotifier
 	workdir        Workdir
 }
@@ -55,6 +58,14 @@ type MemoryCommands struct {
 	List   *memoryquery.ListVisibleMemories
 }
 
+// ProjectCommands are the project use cases the brain and the /project command run.
+type ProjectCommands struct {
+	List      *projectquery.ListProjects
+	Find      *projectquery.FindProject
+	Get       *projectquery.GetProject
+	SetPrompt *projectcommand.SetProjectSystemPrompt
+}
+
 // NewService creates the service.
 func NewService(
 	resolver domain.Resolver,
@@ -64,13 +75,30 @@ func NewService(
 	memories brain.MemoryReader,
 	summaryWriter brain.SummaryWriter,
 	memoryCommands MemoryCommands,
+	projects ProjectCommands,
 	notifier *MemoryNotifier,
 	workdir Workdir,
 ) *Service {
 	return &Service{
 		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
-		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, notifier: notifier, workdir: workdir,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, notifier: notifier, workdir: workdir,
 	}
+}
+
+// projectReader is the project reader of the brain, or nil when the service has no project use cases.
+func (service *Service) projectReader() brain.ProjectReader {
+	if service.projects.Get == nil {
+		return nil
+	}
+	return service.projects.Get
+}
+
+// projectFinder is the project finder of the brain, or nil when the service has no project use cases.
+func (service *Service) projectFinder() brain.ProjectFinder {
+	if service.projects.Find == nil {
+		return nil
+	}
+	return service.projects.Find
 }
 
 // Start polls the bot for updates and gives the allowed messages to a new brain. The returned stop function
@@ -86,6 +114,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		Messenger: messenger, Resolver: service.resolver,
 		SessionReader: service.sessionReader, SessionWriter: service.sessionWriter, Replies: service.replies,
 		Memories: service.memories, SummaryWriter: service.summaryWriter,
+		Projects: service.projectReader(), ProjectFinder: service.projectFinder(),
 		Brain: config.Brain, Agents: config.Agents, GroupID: config.Chat.GroupID, HomeThreadID: config.Chat.HomeThreadID,
 		Workdir: string(service.workdir),
 		MCPServers: []domain.MCPServer{{
@@ -95,7 +124,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	})
 
 	detachNotifier := service.notifier.Attach(conversationBrain)
-	commands := NewCommands(conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List)
+	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects)
 	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
 	var turns sync.WaitGroup
 	dispatcher := telegram.NewDispatcher(telegram.NewAllowlist(config.Chat), botUsername, func(message chat.IncomingMessage) {

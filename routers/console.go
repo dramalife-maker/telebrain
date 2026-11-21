@@ -8,6 +8,7 @@ import (
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
 	"telebrain/controllers/middleware"
+	projectctrl "telebrain/controllers/project"
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
@@ -24,6 +25,7 @@ const (
 	todosUnavailableMessage   = "服務未就緒，無法管理待辦"
 	typesUnavailableMessage   = "服務未就緒，無法管理待辦類型"
 	memoryUnavailableMessage  = "服務未就緒，無法管理記憶"
+	projectUnavailableMessage = "服務未就緒，無法管理專案"
 	sessionUnavailableMessage = "服務未就緒，無法瀏覽 session"
 )
 
@@ -35,6 +37,7 @@ type Console struct {
 	todos     *todoctrl.Controller
 	todoTypes *todotypectrl.Controller
 	memories  *memoryctrl.Controller
+	projects  *projectctrl.Controller
 	sessions  *sessionctrl.Controller
 	mcp       *mcpctrl.Controller
 	views     *viewsctrl.Controller
@@ -50,13 +53,14 @@ func NewConsole(
 	todos *todoctrl.Controller,
 	todoTypes *todotypectrl.Controller,
 	memories *memoryctrl.Controller,
+	projects *projectctrl.Controller,
 	sessions *sessionctrl.Controller,
 	mcp *mcpctrl.Controller,
 	views *viewsctrl.Controller,
 	logs *logsctrl.Controller,
 	runtime runtimedomain.StatusProvider,
 ) *Console {
-	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, memories: memories, sessions: sessions, mcp: mcp, views: views, logs: logs, runtime: runtime}
+	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, memories: memories, projects: projects, sessions: sessions, mcp: mcp, views: views, logs: logs, runtime: runtime}
 }
 
 // Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
@@ -94,6 +98,14 @@ func (console *Console) Register(app *fiber.App) {
 			memories.Post("", handler.BodyHandler(console.memories.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			memories.Put("/:id", handler.BodyHandler(console.memories.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			memories.Delete("/:id", handler.ResponseHandler(console.memories.Delete))
+		}
+
+		projects := api.Group("/projects", middleware.RequireRunning(console.runtime, projectUnavailableMessage))
+		{
+			projects.Get("", handler.ResponseHandler(console.projects.List))
+			projects.Post("", handler.BodyHandler(console.projects.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			projects.Put("/:id", handler.BodyHandler(console.projects.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			projects.Delete("/:id", handler.ResponseHandler(console.projects.Delete))
 		}
 
 		api.Get("/sessions", middleware.RequireRunning(console.runtime, sessionUnavailableMessage), handler.ResponseHandler(console.sessions.List))

@@ -17,8 +17,10 @@ func Usage() string { return usage }
 
 // Usage replies of commands that were recognised with the wrong arguments.
 const (
-	ResetUsage    = "用法：/reset"
-	RememberUsage = "用法：/remember add [--global] <文字> | list | update <id> <文字> | remove <id>"
+	ResetUsage = "用法：/reset"
+	// ProjectSystemUsage answers /project system without a name and a text.
+	ProjectSystemUsage = "用法：/project system <名稱> <文字>"
+	RememberUsage      = "用法：/remember add [--global] <文字> | list | update <id> <文字> | remove <id>"
 	// BadQuoteReply answers a command whose quotes are not closed.
 	BadQuoteReply = "指令解析失敗（引號沒對齊？）：引號沒有正確收尾"
 )
@@ -32,6 +34,18 @@ func AgentUsage(names []string) string {
 		available = strings.Join(sorted, ", ")
 	}
 	return "用法：/agent <名稱>\n可用 agent：" + available
+}
+
+// ProjectSwitchUsage answers /project switch with a missing, extra or unknown name: the usage and the enabled
+// projects, sorted.
+func ProjectSwitchUsage(names []string) string {
+	sorted := append([]string(nil), names...)
+	slices.Sort(sorted)
+	available := "（沒有）"
+	if len(sorted) > 0 {
+		available = strings.Join(sorted, ", ")
+	}
+	return "用法：/project switch <名稱>|none\n可用專案：" + available
 }
 
 // UnknownReply answers a verb nobody knows with the help text.
@@ -48,6 +62,12 @@ const (
 	KindRemember
 	// KindAgent is /agent.
 	KindAgent
+	// KindProjectSwitch is /project switch.
+	KindProjectSwitch
+	// KindProjectSystem is /project system.
+	KindProjectSystem
+	// KindSystem is /system.
+	KindSystem
 	// KindUnsupported is a command of the Rust implementation that is not ported yet.
 	KindUnsupported
 	// KindUnknown is a verb no implementation knows.
@@ -81,7 +101,11 @@ type Command struct {
 	Verb     string
 	Remember Remember
 	// Agent is the name /agent was given.
-	Agent   string
+	Agent string
+	// Project is the name /project switch and /project system were given.
+	Project string
+	// Text is the system prompt /system and /project system were given; empty clears it.
+	Text    string
 	IsUsage bool
 }
 
@@ -91,7 +115,7 @@ func LooksLikeCommand(text string) bool {
 }
 
 // unsupportedVerbs are commands the Rust implementation runs that are not ported yet.
-var unsupportedVerbs = map[string]bool{"task": true, "close": true, "system": true, "project": true}
+var unsupportedVerbs = map[string]bool{"task": true, "close": true, "project": true}
 
 // Parse reads a text that LooksLikeCommand.
 func Parse(text string) Command {
@@ -116,10 +140,36 @@ func Parse(text string) Command {
 			return Command{Kind: KindAgent, IsUsage: true}
 		}
 		return Command{Kind: KindAgent, Agent: arguments[0]}
+	case verb == "system":
+		return Command{Kind: KindSystem, Text: strings.TrimSpace(strings.Join(arguments, " "))}
+	case verb == "project":
+		return parseProject(arguments)
 	case unsupportedVerbs[verb]:
 		return Command{Kind: KindUnsupported, Verb: verb}
 	default:
 		return Command{Kind: KindUnknown, Verb: verb}
+	}
+}
+
+// parseProject reads /project switch and /project system; the other /project actions are not ported.
+func parseProject(arguments []string) Command {
+	if len(arguments) == 0 {
+		return Command{Kind: KindUnsupported, Verb: "project"}
+	}
+	rest := arguments[1:]
+	switch strings.ToLower(arguments[0]) {
+	case "switch":
+		if len(rest) != 1 {
+			return Command{Kind: KindProjectSwitch, IsUsage: true}
+		}
+		return Command{Kind: KindProjectSwitch, Project: rest[0]}
+	case "system":
+		if len(rest) < 2 {
+			return Command{Kind: KindProjectSystem, IsUsage: true}
+		}
+		return Command{Kind: KindProjectSystem, Project: rest[0], Text: strings.Join(rest[1:], " ")}
+	default:
+		return Command{Kind: KindUnsupported, Verb: "project"}
 	}
 }
 

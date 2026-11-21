@@ -26,9 +26,9 @@ func (switcher *recordingSwitcher) SwitchAgent(_ context.Context, chatID string,
 func newRunnerWithSwitcher(t *testing.T) (*Commands, *recordingSwitcher) {
 	t.Helper()
 	repository, publisher, switcher := memoryfake.NewMemories(), &todofake.Publisher{}, &recordingSwitcher{}
-	runner := NewCommands(&recordingReloader{}, switcher, []string{"a2", "a1"}, &recordingChanges{},
+	runner := NewCommands(&recordingReloader{}, switcher, nil, []string{"a2", "a1"}, &recordingChanges{},
 		memorycommand.NewAddMemory(repository, publisher, time.Now), memorycommand.NewUpdateMemory(repository, publisher, time.Now),
-		memorycommand.NewRemoveMemory(repository, publisher), memoryquery.NewListVisibleMemories(repository))
+		memorycommand.NewRemoveMemory(repository, publisher), memoryquery.NewListVisibleMemories(repository), ProjectCommands{})
 	return runner, switcher
 }
 

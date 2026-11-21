@@ -10,6 +10,8 @@ import (
 
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
+	projectcommand "telebrain/application/project/command"
+	projectquery "telebrain/application/project/query"
 	"telebrain/cmd/rdbms/migrate"
 	eventsctrl "telebrain/controllers/events"
 	logsctrl "telebrain/controllers/logs"
@@ -96,6 +98,16 @@ func provideBrainWorkdir(options environment.Options) (conversation.Workdir, err
 		return "", fmt.Errorf("create the brain working directory: %w", err)
 	}
 	return conversation.Workdir(directory), nil
+}
+
+// provideProjectCommands gathers the project use cases the brain and the project command run.
+func provideProjectCommands(
+	list *projectquery.ListProjects,
+	find *projectquery.FindProject,
+	get *projectquery.GetProject,
+	setPrompt *projectcommand.SetProjectSystemPrompt,
+) conversation.ProjectCommands {
+	return conversation.ProjectCommands{List: list, Find: find, Get: get, SetPrompt: setPrompt}
 }
 
 // provideMemoryCommands gathers the memory use cases the remember command runs.

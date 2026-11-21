@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
@@ -25,6 +26,13 @@ type Switcher interface {
 	SwitchAgent(ctx context.Context, chatID string, threadID *string, name string) string
 }
 
+// ProjectSession switches the project of a conversation and sets its system prompt; each answers with the text
+// to reply.
+type ProjectSession interface {
+	SwitchProject(ctx context.Context, chatID string, threadID *string, name string) string
+	SetSystemPrompt(ctx context.Context, chatID string, threadID *string, prompt string) string
+}
+
 // MemoryChanges is told about the memories the /remember command adds and updates.
 type MemoryChanges interface {
 	Added(ctx context.Context, content string, scope memory.Scope)
@@ -35,26 +43,33 @@ type MemoryChanges interface {
 type Commands struct {
 	reloader     Reloader
 	switcher     Switcher
+	projectChat  ProjectSession
 	agentNames   []string
 	changes      MemoryChanges
 	addMemory    *memorycommand.AddMemory
 	updateMemory *memorycommand.UpdateMemory
 	removeMemory *memorycommand.RemoveMemory
 	listVisible  *memoryquery.ListVisibleMemories
+	projects     ProjectCommands
 }
 
 // NewCommands creates the runner.
 func NewCommands(
 	reloader Reloader,
 	switcher Switcher,
+	projectChat ProjectSession,
 	agentNames []string,
 	changes MemoryChanges,
 	addMemory *memorycommand.AddMemory,
 	updateMemory *memorycommand.UpdateMemory,
 	removeMemory *memorycommand.RemoveMemory,
 	listVisible *memoryquery.ListVisibleMemories,
+	projects ProjectCommands,
 ) *Commands {
-	return &Commands{reloader: reloader, switcher: switcher, agentNames: agentNames, changes: changes, addMemory: addMemory, updateMemory: updateMemory, removeMemory: removeMemory, listVisible: listVisible}
+	return &Commands{
+		reloader: reloader, switcher: switcher, projectChat: projectChat, agentNames: agentNames, changes: changes,
+		addMemory: addMemory, updateMemory: updateMemory, removeMemory: removeMemory, listVisible: listVisible, projects: projects,
+	}
 }
 
 // Run parses the message text as a slash command and runs it for the conversation the message came from.
@@ -78,6 +93,12 @@ func (commands *Commands) Run(ctx context.Context, message chat.IncomingMessage)
 			return command.AgentUsage(commands.agentNames)
 		}
 		return commands.switcher.SwitchAgent(ctx, message.ConversationID, message.ThreadID, parsed.Agent)
+	case command.KindProjectSwitch:
+		return commands.runProjectSwitch(ctx, message, parsed)
+	case command.KindProjectSystem:
+		return commands.runProjectSystem(ctx, parsed)
+	case command.KindSystem:
+		return commands.projectChat.SetSystemPrompt(ctx, message.ConversationID, message.ThreadID, parsed.Text)
 	case command.KindUnsupported:
 		return fmt.Sprintf("Go 版尚未支援 /%s。", parsed.Verb)
 	case command.KindBadQuote:
@@ -85,6 +106,47 @@ func (commands *Commands) Run(ctx context.Context, message chat.IncomingMessage)
 	default:
 		return command.UnknownReply(parsed.Verb)
 	}
+}
+
+// runProjectSwitch switches to an enabled project by its stored name, or clears the binding with "none"; any other
+// name answers the usage with the enabled projects.
+func (commands *Commands) runProjectSwitch(ctx context.Context, message chat.IncomingMessage, parsed command.Command) string {
+	projects, err := commands.projects.List.Handle(ctx)
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	var names []string
+	for _, enabled := range projects {
+		if enabled.Enabled {
+			names = append(names, enabled.Name)
+		}
+	}
+	if parsed.IsUsage {
+		return command.ProjectSwitchUsage(names)
+	}
+	if strings.EqualFold(parsed.Project, "none") {
+		return commands.projectChat.SwitchProject(ctx, message.ConversationID, message.ThreadID, "none")
+	}
+	for _, name := range names {
+		if strings.EqualFold(name, parsed.Project) {
+			return commands.projectChat.SwitchProject(ctx, message.ConversationID, message.ThreadID, name)
+		}
+	}
+	return command.ProjectSwitchUsage(names)
+}
+
+// runProjectSystem sets or clears the default system prompt of a project; the name is echoed as typed.
+func (commands *Commands) runProjectSystem(ctx context.Context, parsed command.Command) string {
+	if parsed.IsUsage {
+		return command.ProjectSystemUsage
+	}
+	if err := commands.projects.SetPrompt.Handle(ctx, parsed.Project, parsed.Text); err != nil {
+		return "錯誤：" + err.Error()
+	}
+	if strings.TrimSpace(parsed.Text) == "" {
+		return parsed.Project + " 的 project system prompt 已清除。"
+	}
+	return parsed.Project + " 的 project system prompt 已設定。"
 }
 
 func (commands *Commands) runRemember(ctx context.Context, message chat.IncomingMessage, remember command.Remember) string {

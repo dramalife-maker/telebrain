@@ -33,9 +33,9 @@ func newRunner(t *testing.T) (*Commands, *recordingReloader, *memoryfake.Memorie
 	t.Helper()
 	repository, publisher := memoryfake.NewMemories(), &todofake.Publisher{}
 	reloader := &recordingReloader{}
-	runner := NewCommands(reloader, &recordingSwitcher{}, nil, &recordingChanges{},
+	runner := NewCommands(reloader, &recordingSwitcher{}, nil, nil, &recordingChanges{},
 		memorycommand.NewAddMemory(repository, publisher, time.Now), memorycommand.NewUpdateMemory(repository, publisher, time.Now),
-		memorycommand.NewRemoveMemory(repository, publisher), memoryquery.NewListVisibleMemories(repository))
+		memorycommand.NewRemoveMemory(repository, publisher), memoryquery.NewListVisibleMemories(repository), ProjectCommands{})
 	return runner, reloader, repository
 }
 

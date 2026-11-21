@@ -13,6 +13,7 @@ import (
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/memory"
+	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	"telebrain/domain/session"
 	settingsdomain "telebrain/domain/settings"
@@ -32,6 +33,13 @@ const (
 	summaryTimeout      = 45 * time.Second
 	reloadedReply       = "大腦 session 已重載。"
 	reloadFailedPrefix  = "大腦重載失敗："
+
+	noProjectLabel           = "none（已清除專案綁定）"
+	systemPromptUpdatedReply = "system prompt 已更新。"
+	systemPromptClearedReply = "system prompt 已清除。"
+	systemPromptFailedPrefix = "設定 system prompt 失敗："
+	// slotLockAttempts is how often SetSystemPrompt retries when the session it locked has been replaced.
+	slotLockAttempts = 3
 )
 
 // SessionReader reads the recorded session of a conversation.
@@ -54,6 +62,16 @@ type SummaryWriter interface {
 	Handle(ctx context.Context, chatID string, threadID *string, summary string) error
 }
 
+// ProjectReader reads a project by id, enabled or not; a missing project is project.NotFoundID.
+type ProjectReader interface {
+	Handle(ctx context.Context, id int64) (project.Project, error)
+}
+
+// ProjectFinder finds an enabled project by name; a missing or disabled project is project.NotFoundName.
+type ProjectFinder interface {
+	Handle(ctx context.Context, name string) (project.Project, error)
+}
+
 // ReplySource hands out the reply the agent queued for a conversation.
 type ReplySource interface {
 	Pop(chatID string, threadID *string) (relay.Reply, bool)
@@ -68,6 +86,10 @@ type Options struct {
 	Replies       ReplySource
 	Memories      MemoryReader
 	SummaryWriter SummaryWriter
+	// Projects reads the project a session record is bound to; without it every session runs in Workdir.
+	Projects ProjectReader
+	// ProjectFinder finds the project /project switch names.
+	ProjectFinder ProjectFinder
 	Brain         settingsdomain.BrainConfig
 	// Agents are the configured agents the briefing lists.
 	Agents       map[string]settingsdomain.AgentConfig
@@ -197,6 +219,9 @@ type openRequest struct {
 	agent *string
 	// summaryEverywhere gives topic sessions the stored summary too, as the session of an agent switch gets it.
 	summaryEverywhere bool
+	// setProject binds the session to project (nil clears the binding) instead of the recorded binding.
+	setProject bool
+	project    *project.Project
 }
 
 // ensureSlot returns the live session of the conversation: the one in memory while it is young, else one
@@ -240,9 +265,17 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 	if err != nil {
 		return nil, err
 	}
+	bound, err := brain.boundProject(ctx, recorded, request)
+	if err != nil {
+		return nil, err
+	}
+	cwd := brain.options.Workdir
+	if bound != nil {
+		cwd = bound.Path
+	}
 	active := &slot{openedAt: brain.options.Now()}
 	openOptions := domain.OpenOptions{
-		Cwd: brain.options.Workdir, Mode: domain.ModeAuto, Gate: brain.options.Gate,
+		Cwd: cwd, Mode: domain.ModeAuto, Gate: brain.options.Gate,
 		Model: resolved.Model, Effort: resolved.Effort, MCPServers: brain.options.MCPServers,
 		OnEvent: func(event domain.Event) { active.onEvent(context.WithoutCancel(ctx), event) },
 	}
@@ -268,6 +301,12 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 	if recorded != nil {
 		record.ProjectID, record.SystemPrompt = recorded.ProjectID, recorded.SystemPrompt
 	}
+	if request.setProject {
+		record.ProjectID = nil
+		if request.project != nil {
+			record.ProjectID = &request.project.ID
+		}
+	}
 	if err := brain.options.SessionWriter.Handle(ctx, record); err != nil {
 		_ = active.session.Close(ctx)
 		return nil, fmt.Errorf("record session: %w", err)
@@ -279,10 +318,30 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 
 	// 4. 新建的底層 session 先送 system prompt 與開場說明
 	if isNew {
-		brain.introduce(ctx, active, chatID, threadID, recorded, request.summaryEverywhere)
+		brain.introduce(ctx, active, chatID, threadID, recorded, bound, request.summaryEverywhere)
 		brain.syncRecord(ctx, active)
 	}
 	return active, nil
+}
+
+// boundProject is the project the session is opened for: the one the request names, else the one the record is
+// bound to. A bound project that no longer exists, or a brain without project access, gives none.
+func (brain *Brain) boundProject(ctx context.Context, recorded *session.Record, request openRequest) (*project.Project, error) {
+	if request.setProject {
+		return request.project, nil
+	}
+	if recorded == nil || recorded.ProjectID == nil || brain.options.Projects == nil {
+		return nil, nil
+	}
+	found, err := brain.options.Projects.Handle(ctx, *recorded.ProjectID)
+	if project.IsNotFound(err) {
+		slog.WarnContext(ctx, "the bound project no longer exists", "project_id", *recorded.ProjectID)
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read project: %w", err)
+	}
+	return &found, nil
 }
 
 // syncRecord writes the session record again when the session id changed since it was written, as happens
@@ -301,10 +360,13 @@ func (brain *Brain) syncRecord(ctx context.Context, active *slot) {
 	active.record = record
 }
 
-// introduce sends the silent turns a new session starts with: the recorded system prompt, then in the main
-// chat the briefing and the visible memories, then the stored summary in the main chat or, with
-// summaryEverywhere, in any conversation.
-func (brain *Brain) introduce(ctx context.Context, active *slot, chatID string, threadID *string, recorded *session.Record, summaryEverywhere bool) {
+// introduce sends the silent turns a new session starts with: the system prompt of the bound project, then the
+// recorded thread system prompt, then in the main chat the briefing and the visible memories, then the stored
+// summary in the main chat or, with summaryEverywhere, in any conversation.
+func (brain *Brain) introduce(ctx context.Context, active *slot, chatID string, threadID *string, recorded *session.Record, bound *project.Project, summaryEverywhere bool) {
+	if bound != nil && bound.SystemPrompt != nil && *bound.SystemPrompt != "" {
+		_, _ = active.session.Prompt(ctx, *bound.SystemPrompt)
+	}
 	if recorded != nil && recorded.SystemPrompt != nil && *recorded.SystemPrompt != "" {
 		_, _ = active.session.Prompt(ctx, *recorded.SystemPrompt)
 	}
@@ -393,6 +455,78 @@ func (brain *Brain) SwitchAgent(ctx context.Context, chatID string, threadID *st
 		return "切換 agent 失敗：" + err.Error()
 	}
 	return fmt.Sprintf("已切換到 agent %s 並重建 session。", name)
+}
+
+// SwitchProject replaces the session of a conversation with a new one bound to the named enabled project and
+// opened in its directory; "none" in any letter case clears the binding. The agent and the thread system prompt
+// are kept, and no summary is taken. An unknown or disabled name changes nothing.
+func (brain *Brain) SwitchProject(ctx context.Context, chatID string, threadID *string, name string) string {
+	var target *project.Project
+	label := noProjectLabel
+	if !strings.EqualFold(name, "none") {
+		found, err := brain.options.ProjectFinder.Handle(ctx, name)
+		if project.IsNotFound(err) {
+			return fmt.Sprintf("找不到專案 %q。", name)
+		}
+		if err != nil {
+			slog.ErrorContext(ctx, "could not look up the project", "project", name, "error", err)
+			return "切換專案失敗：" + err.Error()
+		}
+		target, label = &found, found.Name
+	}
+	brain.closeLive(ctx, chatID, threadID, false)
+	if _, err := brain.openSlot(ctx, chatID, threadID, openRequest{forceNew: true, setProject: true, project: target}); err != nil {
+		slog.ErrorContext(ctx, "could not switch the project", "chat_id", chatID, "project", name, "error", err)
+		return "切換專案失敗：" + err.Error()
+	}
+	return fmt.Sprintf("已切換到專案 %s 並重建 session。", label)
+}
+
+// SetSystemPrompt stores the thread system prompt of a conversation, opening its session when none is live, and
+// sends a non-empty prompt to the live session at once as a turn nobody sees; an empty prompt clears it and
+// sends nothing.
+func (brain *Brain) SetSystemPrompt(ctx context.Context, chatID string, threadID *string, prompt string) string {
+	active, err := brain.lockSlot(ctx, chatID, threadID)
+	if err != nil {
+		slog.ErrorContext(ctx, "could not open the session for the system prompt", "chat_id", chatID, "error", err)
+		return systemPromptFailedPrefix + err.Error()
+	}
+	defer active.turn.Unlock()
+	brain.syncRecord(ctx, active)
+	record := active.record
+	record.SystemPrompt = nil
+	if prompt != "" {
+		record.SystemPrompt = &prompt
+	}
+	if err := brain.options.SessionWriter.Handle(ctx, record); err != nil {
+		return systemPromptFailedPrefix + err.Error()
+	}
+	active.record = record
+	if prompt == "" {
+		return systemPromptClearedReply
+	}
+	if _, err := brain.silentTurn(ctx, active, chatID, threadID, prompt); err != nil {
+		slog.WarnContext(ctx, "the live session did not take the system prompt", "chat_id", chatID, "error", err)
+	}
+	brain.syncRecord(ctx, active)
+	return systemPromptUpdatedReply
+}
+
+// lockSlot returns the live session of the conversation, opened when needed, with its turn lock held; the caller
+// must unlock it. A session replaced while waiting for the lock is looked up again.
+func (brain *Brain) lockSlot(ctx context.Context, chatID string, threadID *string) (*slot, error) {
+	for range slotLockAttempts {
+		active, err := brain.ensureSlot(ctx, chatID, threadID, false)
+		if err != nil {
+			return nil, err
+		}
+		active.turn.Lock()
+		if brain.getSlot(chatID, threadID) == active {
+			return active, nil
+		}
+		active.turn.Unlock()
+	}
+	return nil, errors.New("the session kept being replaced")
 }
 
 // summarize asks the live session for a continuation summary and stores it. A failed, late or blank

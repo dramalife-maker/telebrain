@@ -10,6 +10,8 @@ import (
 	commonquery "telebrain/application/common/query"
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
+	projectcommand "telebrain/application/project/command"
+	projectquery "telebrain/application/project/query"
 	sessioncommand "telebrain/application/session/command"
 	sessionquery "telebrain/application/session/query"
 	"telebrain/application/settings/command"
@@ -20,6 +22,7 @@ import (
 	todotypequery "telebrain/application/todotype/query"
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
+	projectctrl "telebrain/controllers/project"
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
@@ -29,6 +32,7 @@ import (
 	domainagent "telebrain/domain/agent"
 	"telebrain/domain/event"
 	memorydomain "telebrain/domain/memory"
+	projectdomain "telebrain/domain/project"
 	"telebrain/domain/relay"
 	runtimedomain "telebrain/domain/runtime"
 	"telebrain/domain/session"
@@ -60,6 +64,8 @@ var (
 		wire.Bind(new(tododomain.ConnectorReader), new(*repository.ConnectorRepository)),
 		repository.NewMemoryRepository,
 		wire.Bind(new(memorydomain.Repository), new(*repository.MemoryRepository)),
+		repository.NewProjectRepository,
+		wire.Bind(new(projectdomain.Repository), new(*repository.ProjectRepository)),
 		repository.NewSessionRepository,
 		wire.Bind(new(session.Repository), new(*repository.SessionRepository)),
 	)
@@ -76,6 +82,19 @@ var (
 		wire.Bind(new(memoryctrl.LabelProvider), new(*commonquery.GetChatLabels)),
 		memoryctrl.NewController,
 		provideMemoryCommands,
+	)
+
+	// ProjectSet provides the project use cases and their controller.
+	ProjectSet = wire.NewSet(
+		projectcommand.NewCreateProject,
+		projectcommand.NewUpdateProject,
+		projectcommand.NewDeleteProject,
+		projectcommand.NewSetProjectSystemPrompt,
+		projectquery.NewListProjects,
+		projectquery.NewFindProject,
+		projectquery.NewGetProject,
+		projectctrl.NewController,
+		provideProjectCommands,
 	)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
@@ -168,6 +187,6 @@ var (
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }
