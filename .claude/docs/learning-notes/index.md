@@ -1,0 +1,20 @@
+# Learning Notes
+
+讀碼／改碼前掃一眼。細節在各篇；這裡只列標題與要點。
+
+| Date | Note | Takeaway |
+|------|------|----------|
+| 2026-08-05 | [config-example-comments-minimal](./2026-08-05-config-example-comments-minimal.md) | `config.example.yaml` 註解只寫「是什麼」，不寫行為細節／預設／例外 |
+| 2026-08-20 | [technical-debt: Windows GUI spawn console](./2026-08-20/technical-debt.md) | GUI app spawn 主控台程式需加 `CREATE_NO_WINDOW` flag |
+| 2026-08-20 | [knowledge-gap: Windows process flags](./2026-08-20/knowledge-gap.md) | Windows 平台特性：GUI 應用 spawn 子行程的可見性問題 |
+| 2026-08-20 | [requirement-misunderstanding: API ignores user config](./2026-08-20/requirement-misunderstanding.md) | `/api/models` 刷新時硬編預設命令，忽視使用者在 config.yaml 的實際設定 |
+| 2026-08-20 | [architecture-defect: multiple sources of truth](./2026-08-20/architecture-defect.md) | 配置層與 API 層未耦合，導致命令路徑有多重事實來源 |
+| 2026-08-20 | [typo: view-project panel missing CSS](./2026-08-20/typo.md) | `#view-project` 面板漏加共用 CSS 規則，視窗縮放時版面跑掉 |
+| 2026-09-03 | [requirement-misunderstanding: settings tab list actions](./2026-09-03/requirement-misunderstanding.md) | 改共用儲存 header ≠ 各 tab 列表「新增一列」已可及；要掃齊 sibling tab／panel |
+| 2026-09-03 | [knowledge-gap: viewport height chain for sticky header](./2026-09-03/knowledge-gap.md) | 置頂凍結需 shell 鎖高 + 僅 `.main-body` 捲動，不能只靠 DOM 順序或 `min-height: 100vh` |
+| 2026-11-18 | [requirement-misunderstanding: sync stop between items](./2026-11-18/requirement-misunderstanding.md) | 背景批次的收工要在每一筆外部呼叫前檢查，只等進行中的那一次 |
+| 2026-11-21 | [knowledge-gap: Go net/http error leaks token](./2026-11-21/knowledge-gap.md) | URL 含密鑰時，`*url.Error` 會把 token 帶進錯誤字串；回傳前必須去掉 URL 並遮罩 |
+| 2026-11-21 | [knowledge-gap: Spectra in git worktree](./2026-11-21/knowledge-gap.md) | 在 worktree 執行 spectra 會讀寫 main 的 `openspec/`；契約測試需 `GOWORK=off` |
+| 2026-11-21 | [race-condition: detail re-render clears DOM](./2026-11-21/race-condition.md) | 重繪同一筆前不可先清空容器，否則 Playwright 會偶發找不到按鈕 |
+| 2026-11-21 | [requirement-misunderstanding: private path in public docs](./2026-11-21/requirement-misunderstanding.md) | repo 文件不寫使用者私人本機路徑或專案名，改用泛稱 |
+| 2026-11-21 | [technical-debt: session.tmp not ignored](./2026-11-21/technical-debt.md) | `.gitignore` 需涵蓋 `*.session.tmp`，登入憑證暫存檔不可進 repo |
