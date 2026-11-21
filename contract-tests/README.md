@@ -7,7 +7,7 @@ Go 寫的黑箱測試：只透過 HTTP、MCP、假 Telegram Bot API 與假 agent
 1. 建置受測執行檔（Windows 上 `acp_shim.exe` 必須與 `telebrain.exe` 在同一個 `target/<profile>/` 目錄）：
 
    ```powershell
-   $env:CARGO_TARGET_DIR = "E:\cargo-targets\tb-contract"
+   $env:CARGO_TARGET_DIR = "<target-dir>"
    cargo build --bins
    ```
 
@@ -15,7 +15,7 @@ Go 寫的黑箱測試：只透過 HTTP、MCP、假 Telegram Bot API 與假 agent
 
    ```powershell
    cd contract-tests
-   $env:TELEBRAIN_BIN = "E:\cargo-targets\tb-contract\debug\telebrain.exe"
+   $env:TELEBRAIN_BIN = "<target-dir>\debug\telebrain.exe"
    go test ./...
    ```
 
