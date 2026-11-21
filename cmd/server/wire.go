@@ -13,6 +13,9 @@ import (
 	memoryquery "telebrain/application/memory/query"
 	projectcommand "telebrain/application/project/command"
 	projectquery "telebrain/application/project/query"
+	scheduling "telebrain/application/schedule"
+	schedulecommand "telebrain/application/schedule/command"
+	schedulequery "telebrain/application/schedule/query"
 	sessioncommand "telebrain/application/session/command"
 	sessionquery "telebrain/application/session/query"
 	"telebrain/application/settings/command"
@@ -24,6 +27,7 @@ import (
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
 	projectctrl "telebrain/controllers/project"
+	schedulectrl "telebrain/controllers/schedule"
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
@@ -37,6 +41,7 @@ import (
 	projectdomain "telebrain/domain/project"
 	"telebrain/domain/relay"
 	runtimedomain "telebrain/domain/runtime"
+	scheduledomain "telebrain/domain/schedule"
 	"telebrain/domain/session"
 	settingsdomain "telebrain/domain/settings"
 	tododomain "telebrain/domain/todo"
@@ -47,6 +52,7 @@ import (
 	"telebrain/services/conversation"
 	"telebrain/services/events"
 	"telebrain/services/mcp"
+	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 
 	"github.com/google/wire"
@@ -66,6 +72,8 @@ var (
 		wire.Bind(new(tododomain.ConnectorReader), new(*repository.ConnectorRepository)),
 		repository.NewMemoryRepository,
 		wire.Bind(new(memorydomain.Repository), new(*repository.MemoryRepository)),
+		repository.NewScheduleRepository,
+		wire.Bind(new(scheduledomain.Repository), new(*repository.ScheduleRepository)),
 		repository.NewAuditRepository,
 		wire.Bind(new(auditdomain.Repository), new(*repository.AuditRepository)),
 		repository.NewProjectRepository,
@@ -103,6 +111,36 @@ var (
 		provideProjectCommands,
 	)
 
+	// ScheduleSet provides the schedule use cases, their controller, the brain's schedule tools and the scheduler.
+	ScheduleSet = wire.NewSet(
+		scheduling.NewSettingsReader,
+		wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)),
+		scheduling.NewProjectLookup,
+		wire.Bind(new(scheduledomain.ProjectLookup), new(*scheduling.ProjectLookup)),
+		schedulecommand.NewCreateSchedule,
+		schedulecommand.NewEditSchedule,
+		schedulecommand.NewReplaceSchedule,
+		schedulecommand.NewCancelSchedule,
+		schedulecommand.NewDeleteSchedule,
+		schedulecommand.NewPauseSchedule,
+		schedulecommand.NewResumeSchedule,
+		schedulecommand.NewClaimSchedule,
+		schedulecommand.NewRecordScheduleRun,
+		schedulequery.NewListSchedules,
+		schedulequery.NewListForTool,
+		schedulequery.NewGetSchedule,
+		schedulequery.NewPreviewRule,
+		schedulequery.NewListDue,
+		schedulectrl.NewController,
+		mcp.NewSessionThreads,
+		wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)),
+		scheduler.NewExecutor,
+		wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)),
+		provideSchedulerDependencies,
+		scheduler.NewService,
+		wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)),
+	)
+
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
 	ConversationSet = wire.NewSet(
 		sessionquery.NewGetSession,
@@ -111,6 +149,7 @@ var (
 		sessioncommand.NewSetSessionSummary,
 		sessioncommand.NewDeleteSession,
 		auditcommand.NewAddAuditLog,
+		auditcommand.NewTrimAuditLog,
 		wire.Bind(new(brain.AuditWriter), new(*auditcommand.AddAuditLog)),
 		wire.Bind(new(brain.SessionDeleter), new(*sessioncommand.DeleteSession)),
 		sessionctrl.NewController,
@@ -161,6 +200,7 @@ var (
 		mcp.NewTodoTools,
 		mcp.NewMessageTools,
 		mcp.NewMemoryTools,
+		mcp.NewScheduleTools,
 		mcp.NewHandler,
 		mcpctrl.NewController,
 	)
@@ -197,6 +237,6 @@ var (
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

@@ -9,6 +9,7 @@ import (
 	memoryctrl "telebrain/controllers/memory"
 	"telebrain/controllers/middleware"
 	projectctrl "telebrain/controllers/project"
+	schedulectrl "telebrain/controllers/schedule"
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
@@ -21,12 +22,15 @@ import (
 )
 
 const (
-	requestUnparsableMessage  = "請求無法解析"
-	todosUnavailableMessage   = "服務未就緒，無法管理待辦"
-	typesUnavailableMessage   = "服務未就緒，無法管理待辦類型"
-	memoryUnavailableMessage  = "服務未就緒，無法管理記憶"
-	projectUnavailableMessage = "服務未就緒，無法管理專案"
-	sessionUnavailableMessage = "服務未就緒，無法瀏覽 session"
+	requestUnparsableMessage         = "請求無法解析"
+	todosUnavailableMessage          = "服務未就緒，無法管理待辦"
+	typesUnavailableMessage          = "服務未就緒，無法管理待辦類型"
+	memoryUnavailableMessage         = "服務未就緒，無法管理記憶"
+	projectUnavailableMessage        = "服務未就緒，無法管理專案"
+	sessionUnavailableMessage        = "服務未就緒，無法瀏覽 session"
+	scheduleUnavailableMessage       = "服務未就緒，無法瀏覽排程"
+	scheduleUnparsableMessage        = "排程資料格式錯誤"
+	schedulePreviewUnparsableMessage = "請提供 cron 與 is_recurring"
 )
 
 // Console registers the console, settings and MCP routes.
@@ -38,6 +42,7 @@ type Console struct {
 	todoTypes *todotypectrl.Controller
 	memories  *memoryctrl.Controller
 	projects  *projectctrl.Controller
+	schedules *schedulectrl.Controller
 	sessions  *sessionctrl.Controller
 	mcp       *mcpctrl.Controller
 	views     *viewsctrl.Controller
@@ -54,13 +59,14 @@ func NewConsole(
 	todoTypes *todotypectrl.Controller,
 	memories *memoryctrl.Controller,
 	projects *projectctrl.Controller,
+	schedules *schedulectrl.Controller,
 	sessions *sessionctrl.Controller,
 	mcp *mcpctrl.Controller,
 	views *viewsctrl.Controller,
 	logs *logsctrl.Controller,
 	runtime runtimedomain.StatusProvider,
 ) *Console {
-	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, memories: memories, projects: projects, sessions: sessions, mcp: mcp, views: views, logs: logs, runtime: runtime}
+	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, runtime: runtime}
 }
 
 // Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
@@ -106,6 +112,18 @@ func (console *Console) Register(app *fiber.App) {
 			projects.Post("", handler.BodyHandler(console.projects.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			projects.Put("/:id", handler.BodyHandler(console.projects.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			projects.Delete("/:id", handler.ResponseHandler(console.projects.Delete))
+		}
+
+		schedules := api.Group("/schedules", middleware.RequireRunning(console.runtime, scheduleUnavailableMessage))
+		{
+			schedules.Get("", handler.QueryHandler(console.schedules.List))
+			schedules.Post("", handler.BodyHandler(console.schedules.Create, handler.WithUnmarshalMessage(scheduleUnparsableMessage)))
+			schedules.Post("/preview", handler.BodyHandler(console.schedules.Preview, handler.WithUnmarshalMessage(schedulePreviewUnparsableMessage)))
+			schedules.Get("/:id", handler.ResponseHandler(console.schedules.Get))
+			schedules.Put("/:id", handler.BodyHandler(console.schedules.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			schedules.Delete("/:id", handler.ResponseHandler(console.schedules.Delete))
+			schedules.Post("/:id/pause", handler.ResponseHandler(console.schedules.Pause))
+			schedules.Post("/:id/resume", handler.ResponseHandler(console.schedules.Resume))
 		}
 
 		api.Get("/sessions", middleware.RequireRunning(console.runtime, sessionUnavailableMessage), handler.ResponseHandler(console.sessions.List))

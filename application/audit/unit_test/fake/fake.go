@@ -33,6 +33,18 @@ func (log *Log) Add(_ context.Context, content string, _ time.Time) error {
 	return nil
 }
 
+// Trim implements audit.Repository.
+func (log *Log) Trim(_ context.Context, keep int) (int64, error) {
+	if log.FailWith != nil {
+		return 0, log.FailWith
+	}
+	log.mutex.Lock()
+	defer log.mutex.Unlock()
+	removed := max(len(log.lines)-keep, 0)
+	log.lines = log.lines[removed:]
+	return int64(removed), nil
+}
+
 // Recent implements audit.Repository.
 func (log *Log) Recent(_ context.Context, limit int) ([]string, error) {
 	log.mutex.Lock()

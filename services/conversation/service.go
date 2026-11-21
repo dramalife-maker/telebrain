@@ -21,6 +21,7 @@ import (
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/brain"
 	"telebrain/services/mcp"
+	"telebrain/services/scheduler"
 	"telebrain/services/telegram"
 )
 
@@ -49,6 +50,7 @@ type Service struct {
 	projects       ProjectCommands
 	sessionDeleter brain.SessionDeleter
 	audit          brain.AuditWriter
+	scheduler      SchedulerStarter
 	notifier       *MemoryNotifier
 	workdir        Workdir
 }
@@ -73,6 +75,11 @@ type ProjectCommands struct {
 	Remove      *projectcommand.RemoveProject
 }
 
+// SchedulerStarter runs the scheduler of the running configuration; the returned function stops it.
+type SchedulerStarter interface {
+	Start(ctx context.Context, options scheduler.Options) (stop func())
+}
+
 // NewService creates the service.
 func NewService(
 	resolver domain.Resolver,
@@ -85,12 +92,13 @@ func NewService(
 	projects ProjectCommands,
 	sessionDeleter brain.SessionDeleter,
 	audit brain.AuditWriter,
+	scheduler SchedulerStarter,
 	notifier *MemoryNotifier,
 	workdir Workdir,
 ) *Service {
 	return &Service{
 		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
-		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, notifier: notifier, workdir: workdir,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, notifier: notifier, workdir: workdir,
 	}
 }
 
@@ -144,6 +152,15 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		},
 	})
 
+	stopScheduler := func() {}
+	if service.scheduler != nil {
+		stopScheduler = service.scheduler.Start(ctx, scheduler.Options{
+			Timezone: config.Scheduler.Timezone, PollInterval: time.Duration(config.Scheduler.PollIntervalSeconds) * time.Second,
+			MaxLateness: time.Duration(config.Scheduler.MaxLatenessMinutes) * time.Minute, Messenger: messenger, Workdir: string(service.workdir),
+			MCPServer:     domain.MCPServer{Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token},
+			AllowedTitles: tools,
+		})
+	}
 	detachNotifier := service.notifier.Attach(conversationBrain)
 	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects)
 	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
@@ -183,6 +200,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		case <-time.After(drain):
 			slog.Warn("running turns did not finish before shutdown")
 		}
+		stopScheduler()
 		detachNotifier()
 		service.notifier.Wait()
 		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)

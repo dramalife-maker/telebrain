@@ -8,19 +8,25 @@ import (
 	"path/filepath"
 	"time"
 
+	auditcommand "telebrain/application/audit/command"
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
 	projectcommand "telebrain/application/project/command"
 	projectquery "telebrain/application/project/query"
+	schedulecommand "telebrain/application/schedule/command"
+	schedulequery "telebrain/application/schedule/query"
 	"telebrain/cmd/rdbms/migrate"
 	eventsctrl "telebrain/controllers/events"
 	logsctrl "telebrain/controllers/logs"
 	viewsctrl "telebrain/controllers/views"
+	domainagent "telebrain/domain/agent"
+	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/environment"
 	"telebrain/routers"
 	"telebrain/services/conversation"
 	"telebrain/services/events"
+	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 	"telebrain/views"
 
@@ -98,6 +104,23 @@ func provideBrainWorkdir(options environment.Options) (conversation.Workdir, err
 		return "", fmt.Errorf("create the brain working directory: %w", err)
 	}
 	return conversation.Workdir(directory), nil
+}
+
+// provideSchedulerDependencies gathers the use cases and ports the scheduler runs on.
+func provideSchedulerDependencies(
+	due *schedulequery.ListDue,
+	get *schedulequery.GetSchedule,
+	claim *schedulecommand.ClaimSchedule,
+	record *schedulecommand.RecordScheduleRun,
+	projects *projectquery.GetProject,
+	addAudit *auditcommand.AddAuditLog,
+	trimAudit *auditcommand.TrimAuditLog,
+	resolver domainagent.Resolver,
+	replies *relay.Relay,
+) scheduler.Dependencies {
+	return scheduler.Dependencies{
+		Due: due, Get: get, Claim: claim, Record: record, Projects: projects, Audit: addAudit, Trim: trimAudit, Resolver: resolver, Replies: replies,
+	}
 }
 
 // provideProjectCommands gathers the project use cases the brain and the project command run.

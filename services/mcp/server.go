@@ -15,11 +15,12 @@ import (
 
 // NewHandler returns the Streamable HTTP handler of the todo tools. Every request is answered on its own,
 // so a client keeps working across a restart of the process.
-func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools) http.Handler {
+func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools) http.Handler {
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: ServerName, Version: environment.Version()}, nil)
 	registerTodoTools(server, todos)
 	registerMessageTools(server, messages)
 	registerMemoryTools(server, memories)
+	registerScheduleTools(server, schedules)
 	return sdkmcp.NewStreamableHTTPHandler(
 		func(*http.Request) *sdkmcp.Server { return server },
 		&sdkmcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -35,6 +36,7 @@ func ToolNames() []string {
 		"send_message", "mytodo_add", "mytodo_list", "mytodo_update", "mytodo_type_list",
 		"mytodo_start", "mytodo_complete", "mytodo_cancel",
 		"memory_add", "memory_list", "memory_update", "memory_remove",
+		"schedule_add", "schedule_list", "schedule_get", "schedule_edit", "schedule_remove", "schedule_pause", "schedule_resume", "schedule_execute",
 	}
 }
 
@@ -67,6 +69,50 @@ func registerMemoryTools(server *sdkmcp.Server, tools *MemoryTools) {
 	register(server, "memory_remove",
 		"刪除一筆長期記憶；只能刪呼叫當下 chat/thread 自己的列，不能刪全域或其他 thread。",
 		objectSchema([]string{"memory_id", "chat_id"}, memoryID, chatID, threadID), tools.Remove)
+}
+
+func registerScheduleTools(server *sdkmcp.Server, tools *ScheduleTools) {
+	scheduleID := objectSchema([]string{"schedule_id"}, property{"schedule_id", integerSchema("schedule_list 裡看到的編號。")})
+	register(server, "schedule_add",
+		"建立一個排程。排程觸發時沒有人在線上可以回答權限徵詢，需要人決定的動作會直接被拒絕。要做有風險的事就當場派工。",
+		objectSchema([]string{"title", "kind", "prompt", "cron", "is_recurring", "sphere", "chat_id"},
+			property{"title", stringSchema("排程標題。")},
+			property{"kind", stringSchema("'static'（原封不動送出 prompt）或 'agent'（把 prompt 當指令丟給 agent）。")},
+			property{"prompt", stringSchema("static 時是要送出的原文；agent 時是交給 agent 的指令。")},
+			property{"cron", stringSchema("is_recurring=true 時為 cron 運算式（如 '0 9 * * *'）；false 時為本地時間如 '2026-08-03 09:00'。")},
+			property{"is_recurring", &jsonschema.Schema{Type: "boolean", Description: "true 是週期（cron），false 是一次性。"}},
+			property{"sphere", stringSchema("'personal' 或 'work'。")},
+			property{"chat_id", stringSchema("排程觸發時要回報到哪個 chat；原樣帶入前綴裡的 chat_id，不要自己編。")},
+			property{"project", stringSchema("kind='agent' 時可選；static 時不可填。")},
+			property{"agent_type", stringSchema("kind='agent' 時必填；static 時不可填。")},
+			property{"agent_model", stringSchema("可選，覆蓋該 agent 的預設 model；static 時不可填。")},
+			property{"message_thread_id", stringSchema("結果送到哪個 topic；預設原樣帶入前綴裡的 thread。")},
+		),
+		tools.Add)
+	register(server, "schedule_list", "列出所有排程，含下次觸發時間（UTC）。", objectSchema(nil),
+		func(ctx context.Context, _ struct{}) string { return tools.List(ctx) })
+	register(server, "schedule_get", "查一筆排程的完整內容，含 schedule_list 會截斷掉的完整 prompt。", scheduleID, tools.Get)
+	register(server, "schedule_edit",
+		"修改一個既有排程。只有帶值的參數會被改動，省略的維持原樣。可改 agent_type、agent_model（空字串清掉 model）、project、prompt、cron 等。改完會回報完整的排程內容。",
+		objectSchema([]string{"schedule_id"},
+			property{"schedule_id", integerSchema("schedule_list 裡看到的編號。")},
+			property{"title", stringSchema("新標題。")},
+			property{"kind", stringSchema("'static' 或 'agent'；省略代表不變。")},
+			property{"prompt", stringSchema("新內容。")},
+			property{"cron", stringSchema("新規則；與 is_recurring 搭配。")},
+			property{"is_recurring", &jsonschema.Schema{Type: "boolean", Description: "true 是週期（cron），false 是一次性。"}},
+			property{"sphere", stringSchema("'personal' 或 'work'；省略代表不變。")},
+			property{"chat_id", stringSchema("新的回報 chat。")},
+			property{"project", stringSchema("傳空字串清掉目前綁定的專案；省略代表不變。static 時不可填非空值。")},
+			property{"agent_type", stringSchema("kind='agent' 時可改；必須是 catalog 裡有的 agent。省略代表不變。")},
+			property{"agent_model", stringSchema("覆蓋該 agent 的預設 model；傳空字串清掉（改回 catalog 預設）；省略代表不變。static 時不可填非空值。")},
+			property{"message_thread_id", stringSchema("傳空字串清掉（改送主對話）；省略代表不變。")},
+		),
+		tools.Edit)
+	register(server, "schedule_remove", "取消一個排程（標成 done，不再觸發）。", scheduleID, tools.Remove)
+	register(server, "schedule_pause", "暫停一個排程：保留設定，不再觸發，也不出現在行事曆。用 schedule_resume 恢復；和 schedule_remove（取消，標成 done）不同。", scheduleID, tools.Pause)
+	register(server, "schedule_resume", "恢復暫停中的排程：從現在往後算下一次，不補跑暫停期間錯過的時間。一次性排程的時間已過時會失敗，要先用 schedule_edit 改時間。", scheduleID, tools.Resume)
+	register(server, "schedule_execute", "強制現在執行一次指定排程。不改 next_run／status（多跑一次，不是提前兌現到期）。只對 active 排程有效。", scheduleID, tools.Execute)
 }
 
 func registerMessageTools(server *sdkmcp.Server, tools *MessageTools) {

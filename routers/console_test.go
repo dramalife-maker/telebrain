@@ -28,7 +28,7 @@ func (fixedProvider) Snapshot() runtimedomain.Snapshot { return runtimedomain.Sn
 func newConsoleApp() *fiber.App {
 	files := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}, "js/app.js": {Data: []byte("run()")}}
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
-	routers.NewConsole(nil, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, viewsctrl.NewController(files), logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now), fixedProvider{}).Register(app)
+	routers.NewConsole(nil, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, viewsctrl.NewController(files), logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now), fixedProvider{}).Register(app)
 	return app
 }
 
@@ -116,6 +116,28 @@ func Test_Console_Projects_Unavailable_WhenNotRunning(t *testing.T) {
 	body, _ := io.ReadAll(response.Body)
 
 	if response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "服務未就緒，無法管理專案") {
+		t.Fatalf("status = %d body = %s", response.StatusCode, body)
+	}
+}
+
+// Feature: 排程 API 路由
+//
+//	Scenario: 服務未就緒時 /api/schedules 回 503 與固定文字（go-schedules: Schedule data and tool parity）
+//	  Given 執行狀態不是 running 的控制台
+//	  When 以 loopback Host 請求 GET /api/schedules
+//	  Then 狀態碼 503，內文 error 為「服務未就緒，無法瀏覽排程」
+func Test_Console_Schedules_Unavailable_WhenNotRunning(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/api/schedules", nil)
+	request.Host = "127.0.0.1:8765"
+
+	response, err := newConsoleApp().Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+
+	if response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "服務未就緒，無法瀏覽排程") {
 		t.Fatalf("status = %d body = %s", response.StatusCode, body)
 	}
 }

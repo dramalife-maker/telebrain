@@ -30,6 +30,16 @@ func (repository *AuditRepository) Add(ctx context.Context, content string, at t
 	return nil
 }
 
+// Trim implements audit.Repository.
+func (repository *AuditRepository) Trim(ctx context.Context, keep int) (int64, error) {
+	result := repository.db.WithContext(ctx).Exec(
+		"DELETE FROM audit_log WHERE id <= (SELECT id FROM audit_log ORDER BY id DESC LIMIT 1 OFFSET ?)", keep)
+	if result.Error != nil {
+		return 0, fmt.Errorf("trim audit log: %w", result.Error)
+	}
+	return result.RowsAffected, nil
+}
+
 // Recent implements audit.Repository.
 func (repository *AuditRepository) Recent(ctx context.Context, limit int) ([]string, error) {
 	var contents []string

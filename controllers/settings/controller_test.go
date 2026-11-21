@@ -68,7 +68,7 @@ func newTestApp(applier fakeApplier) *fiber.App {
 		command.NewApplyConfig(applier),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
-	routers.NewConsole(controller, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, fixedProvider{}).Register(app)
+	routers.NewConsole(controller, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fixedProvider{}).Register(app)
 	return app
 }
 

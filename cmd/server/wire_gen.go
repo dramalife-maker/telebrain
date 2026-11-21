@@ -9,14 +9,17 @@ package servercmd
 import (
 	"context"
 	"github.com/google/wire"
-	command7 "telebrain/application/audit/command"
+	command8 "telebrain/application/audit/command"
 	query2 "telebrain/application/common/query"
 	command4 "telebrain/application/memory/command"
 	query5 "telebrain/application/memory/query"
 	command5 "telebrain/application/project/command"
 	query6 "telebrain/application/project/query"
-	command6 "telebrain/application/session/command"
-	query7 "telebrain/application/session/query"
+	"telebrain/application/schedule"
+	command6 "telebrain/application/schedule/command"
+	query7 "telebrain/application/schedule/query"
+	command7 "telebrain/application/session/command"
+	query8 "telebrain/application/session/query"
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
 	command2 "telebrain/application/todo/command"
@@ -26,6 +29,7 @@ import (
 	mcp2 "telebrain/controllers/mcp"
 	"telebrain/controllers/memory"
 	"telebrain/controllers/project"
+	"telebrain/controllers/schedule"
 	"telebrain/controllers/session"
 	"telebrain/controllers/settings"
 	"telebrain/controllers/status"
@@ -39,6 +43,7 @@ import (
 	project2 "telebrain/domain/project"
 	"telebrain/domain/relay"
 	"telebrain/domain/runtime"
+	schedule2 "telebrain/domain/schedule"
 	session2 "telebrain/domain/session"
 	settings2 "telebrain/domain/settings"
 	todo2 "telebrain/domain/todo"
@@ -49,6 +54,7 @@ import (
 	"telebrain/services/conversation"
 	"telebrain/services/events"
 	"telebrain/services/mcp"
+	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 )
 
@@ -97,8 +103,22 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	updateProject := command5.NewUpdateProject(projectRepository, hub)
 	deleteProject := command5.NewDeleteProject(projectRepository, hub)
 	projectController := project.NewController(listProjects, createProject, updateProject, deleteProject)
+	scheduleRepository := repository.NewScheduleRepository(db)
+	listSchedules := query7.NewListSchedules(scheduleRepository)
+	getSchedule := query7.NewGetSchedule(scheduleRepository)
+	settingsReader := scheduling.NewSettingsReader(settingsRepository)
+	previewRule := query7.NewPreviewRule(settingsReader, v)
+	findProject := query6.NewFindProject(projectRepository)
+	getProject := query6.NewGetProject(projectRepository)
+	projectLookup := scheduling.NewProjectLookup(findProject, listProjects, getProject)
+	createSchedule := command6.NewCreateSchedule(scheduleRepository, settingsReader, projectLookup, hub, v)
+	replaceSchedule := command6.NewReplaceSchedule(scheduleRepository, settingsReader, projectLookup, hub, v)
+	deleteSchedule := command6.NewDeleteSchedule(scheduleRepository, hub)
+	pauseSchedule := command6.NewPauseSchedule(scheduleRepository, hub, v)
+	resumeSchedule := command6.NewResumeSchedule(scheduleRepository, settingsReader, hub, v)
+	scheduleController := schedule.NewController(listSchedules, getSchedule, previewRule, createSchedule, replaceSchedule, deleteSchedule, pauseSchedule, resumeSchedule)
 	sessionRepository := repository.NewSessionRepository(db)
-	listSessions := query7.NewListSessions(sessionRepository)
+	listSessions := query8.NewListSessions(sessionRepository)
 	sessionController := session.NewController(listSessions)
 	setTodoStatus := command2.NewSetTodoStatus(todoRepository, hub, v)
 	getTodo := query3.NewGetTodo(todoRepository)
@@ -111,35 +131,45 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	listVisibleMemories := query5.NewListVisibleMemories(memoryRepository)
 	memoryNotifier := conversation.NewMemoryNotifier()
 	memoryTools := mcp.NewMemoryTools(addMemory, updateMemory, removeMemory, listVisibleMemories, memoryNotifier)
-	handler := mcp.NewHandler(todoTools, messageTools, memoryTools)
+	editSchedule := command6.NewEditSchedule(scheduleRepository, settingsReader, projectLookup, hub, v)
+	cancelSchedule := command6.NewCancelSchedule(scheduleRepository, hub)
+	listForTool := query7.NewListForTool(scheduleRepository)
+	sessionThreads := mcp.NewSessionThreads(listSessions)
+	executor := scheduler.NewExecutor()
+	scheduleTools := mcp.NewScheduleTools(createSchedule, editSchedule, cancelSchedule, pauseSchedule, resumeSchedule, listForTool, getSchedule, sessionThreads, executor)
+	handler := mcp.NewHandler(todoTools, messageTools, memoryTools, scheduleTools)
 	mcpController := mcp2.NewController(state, handler)
 	viewsController := provideViews()
 	logsController := provideLogs(options)
-	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, memoryController, projectController, sessionController, mcpController, viewsController, logsController, state)
+	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, state)
 	resolver := agent.NewResolver(settingsRepository)
-	getSession := query7.NewGetSession(sessionRepository)
-	upsertSession := command6.NewUpsertSession(sessionRepository, hub, v)
-	setSessionSummary := command6.NewSetSessionSummary(sessionRepository, hub, v)
+	getSession := query8.NewGetSession(sessionRepository)
+	upsertSession := command7.NewUpsertSession(sessionRepository, hub, v)
+	setSessionSummary := command7.NewSetSessionSummary(sessionRepository, hub, v)
 	memoryCommands := provideMemoryCommands(addMemory, updateMemory, removeMemory, listVisibleMemories)
-	findProject := query6.NewFindProject(projectRepository)
-	getProject := query6.NewGetProject(projectRepository)
 	setProjectSystemPrompt := command5.NewSetProjectSystemPrompt(projectRepository, hub)
 	setProjectWritable := command5.NewSetProjectWritable(projectRepository, hub)
 	removeProject := command5.NewRemoveProject(projectRepository, hub)
 	projectCommands := provideProjectCommands(listProjects, findProject, getProject, setProjectSystemPrompt, createProject, setProjectWritable, removeProject)
-	deleteSession := command6.NewDeleteSession(sessionRepository, hub)
+	deleteSession := command7.NewDeleteSession(sessionRepository, hub)
 	auditRepository := repository.NewAuditRepository(db)
-	addAuditLog := command7.NewAddAuditLog(auditRepository, v)
+	addAuditLog := command8.NewAddAuditLog(auditRepository, v)
+	listDue := query7.NewListDue(scheduleRepository)
+	claimSchedule := command6.NewClaimSchedule(scheduleRepository, hub)
+	recordScheduleRun := command6.NewRecordScheduleRun(scheduleRepository, hub)
+	trimAuditLog := command8.NewTrimAuditLog(auditRepository)
+	dependencies := provideSchedulerDependencies(listDue, getSchedule, claimSchedule, recordScheduleRun, getProject, addAuditLog, trimAuditLog, resolver, relayRelay)
+	service := scheduler.NewService(dependencies, executor)
 	workdir, err := provideBrainWorkdir(options)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	service := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, memoryNotifier, workdir)
+	conversationService := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, service, memoryNotifier, workdir)
 	writer := provideOutput()
-	dependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, service, telegramBaseURL, writer)
-	supervisorSupervisor := provideSupervisor(dependencies)
+	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, conversationService, telegramBaseURL, writer)
+	supervisorSupervisor := provideSupervisor(supervisorDependencies)
 	app := NewApp(supervisorSupervisor, state)
 	return app, func() {
 		cleanup2()
@@ -152,7 +182,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 var (
 	// DatabaseSet provides the SQLite connection and the repositories on it.
 	DatabaseSet = wire.NewSet(
-		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
+		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewScheduleRepository, wire.Bind(new(schedule2.Repository), new(*repository.ScheduleRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
@@ -161,8 +191,11 @@ var (
 	// ProjectSet provides the project use cases and their controller.
 	ProjectSet = wire.NewSet(command5.NewCreateProject, command5.NewUpdateProject, command5.NewDeleteProject, command5.NewSetProjectSystemPrompt, command5.NewSetProjectWritable, command5.NewRemoveProject, query6.NewListProjects, query6.NewFindProject, query6.NewGetProject, project.NewController, provideProjectCommands)
 
+	// ScheduleSet provides the schedule use cases, their controller, the brain's schedule tools and the scheduler.
+	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), scheduling.NewProjectLookup, wire.Bind(new(schedule2.ProjectLookup), new(*scheduling.ProjectLookup)), command6.NewCreateSchedule, command6.NewEditSchedule, command6.NewReplaceSchedule, command6.NewCancelSchedule, command6.NewDeleteSchedule, command6.NewPauseSchedule, command6.NewResumeSchedule, command6.NewClaimSchedule, command6.NewRecordScheduleRun, query7.NewListSchedules, query7.NewListForTool, query7.NewGetSchedule, query7.NewPreviewRule, query7.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
+
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
-	ConversationSet = wire.NewSet(query7.NewGetSession, query7.NewListSessions, command6.NewUpsertSession, command6.NewSetSessionSummary, command6.NewDeleteSession, command7.NewAddAuditLog, wire.Bind(new(brain.AuditWriter), new(*command7.AddAuditLog)), wire.Bind(new(brain.SessionDeleter), new(*command6.DeleteSession)), session.NewController, wire.Bind(new(brain.SessionReader), new(*query7.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command6.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command6.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
+	ConversationSet = wire.NewSet(query8.NewGetSession, query8.NewListSessions, command7.NewUpsertSession, command7.NewSetSessionSummary, command7.NewDeleteSession, command8.NewAddAuditLog, command8.NewTrimAuditLog, wire.Bind(new(brain.AuditWriter), new(*command8.AddAuditLog)), wire.Bind(new(brain.SessionDeleter), new(*command7.DeleteSession)), session.NewController, wire.Bind(new(brain.SessionReader), new(*query8.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command7.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command7.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
 
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(
@@ -175,7 +208,7 @@ var (
 	)
 
 	// MCPSet provides the MCP todo tools and the guarded endpoint.
-	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewMessageTools, mcp.NewMemoryTools, mcp.NewHandler, mcp2.NewController)
+	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewMessageTools, mcp.NewMemoryTools, mcp.NewScheduleTools, mcp.NewHandler, mcp2.NewController)
 
 	// SettingsSet provides the settings use cases and their controller.
 	SettingsSet = wire.NewSet(query.NewGetConfig, command.NewSaveConfig, command.NewApplyConfig, settings.NewController)

@@ -12,4 +12,6 @@ type Repository interface {
 	Add(ctx context.Context, content string, at time.Time) error
 	// Recent returns up to limit lines, the oldest of them first.
 	Recent(ctx context.Context, limit int) ([]string, error)
+	// Trim removes every line but the keep newest and returns how many it removed.
+	Trim(ctx context.Context, keep int) (int64, error)
 }

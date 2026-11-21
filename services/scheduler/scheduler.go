@@ -1,0 +1,327 @@
+// Package scheduler fires the due schedules: a static schedule sends its text, an agent schedule runs a throwaway
+// agent session and delivers what the agent queued with send_message.
+package scheduler
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"regexp"
+	"strconv"
+	"time"
+
+	domain "telebrain/domain/agent"
+	"telebrain/domain/chat"
+	"telebrain/domain/project"
+	"telebrain/domain/relay"
+	"telebrain/domain/schedule"
+	"telebrain/services/brain"
+)
+
+// lastErrorLimit is how many characters of a failure reason are stored.
+const lastErrorLimit = 500
+
+// DueReader lists the schedules that are due.
+type DueReader interface {
+	Handle(ctx context.Context, now time.Time) ([]schedule.Schedule, error)
+}
+
+// ScheduleReader reads one schedule.
+type ScheduleReader interface {
+	Handle(ctx context.Context, id int64) (schedule.Schedule, error)
+}
+
+// Claimer lets one scheduler take a due schedule.
+type Claimer interface {
+	Handle(ctx context.Context, id int64, expectedNext time.Time, advance schedule.Advance) (bool, error)
+}
+
+// RunRecorder stores the outcome of a run.
+type RunRecorder interface {
+	Handle(ctx context.Context, id int64, at time.Time, result string, detail *string) error
+}
+
+// ProjectReader reads a project by id.
+type ProjectReader interface {
+	Handle(ctx context.Context, id int64) (project.Project, error)
+}
+
+// AuditWriter appends a line to the audit log.
+type AuditWriter interface {
+	Handle(ctx context.Context, content string) error
+}
+
+// AuditTrimmer bounds the audit log.
+type AuditTrimmer interface {
+	Handle(ctx context.Context) (int64, error)
+}
+
+// ReplySource hands out the reply an agent queued with send_message.
+type ReplySource interface {
+	Pop(chatID string, threadID *string) (relay.Reply, bool)
+}
+
+// Dependencies are the collaborators of a Scheduler.
+type Dependencies struct {
+	Due      DueReader
+	Get      ScheduleReader
+	Claim    Claimer
+	Record   RunRecorder
+	Projects ProjectReader
+	Audit    AuditWriter
+	Trim     AuditTrimmer
+	Resolver domain.Resolver
+	Replies  ReplySource
+}
+
+// Options are what a running scheduler is configured with.
+type Options struct {
+	Timezone     string
+	PollInterval time.Duration
+	MaxLateness  time.Duration
+	Messenger    chat.Messenger
+	// Workdir is the directory an agent schedule without a project runs in.
+	Workdir string
+	// MCPServer is the server the agent sessions can call; its tools are the allowed ones of the gate.
+	MCPServer     domain.MCPServer
+	AllowedTitles []string
+	// Now is time.Now in production.
+	Now func() time.Time
+}
+
+// Scheduler fires schedules.
+type Scheduler struct {
+	deps    Dependencies
+	options Options
+	gate    func(writable bool) domain.PermissionGate
+}
+
+// New creates a scheduler.
+func New(deps Dependencies, options Options) *Scheduler {
+	if options.Now == nil {
+		options.Now = time.Now
+	}
+	titles := newTitleSet(options.AllowedTitles)
+	return &Scheduler{deps: deps, options: options, gate: func(writable bool) domain.PermissionGate { return newGate(titles, writable) }}
+}
+
+// Run ticks until ctx ends: one tick, then a wait of the poll interval, again and again.
+func (scheduler *Scheduler) Run(ctx context.Context) {
+	interval := max(scheduler.options.PollInterval, time.Second)
+	for {
+		scheduler.Tick(ctx)
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(interval):
+		}
+	}
+}
+
+// Tick fires every due schedule once and trims the audit log. A failure of one schedule does not stop the others;
+// a failure of the tick itself is written to the audit log.
+func (scheduler *Scheduler) Tick(ctx context.Context) {
+	now := scheduler.options.Now()
+	due, err := scheduler.deps.Due.Handle(ctx, now)
+	if err != nil {
+		slog.ErrorContext(ctx, "the scheduler could not list the due schedules", "error", err)
+		scheduler.audit(ctx, fmt.Sprintf("[排程器錯誤] %v", err))
+	}
+	for _, row := range due {
+		scheduler.fire(ctx, row, now)
+	}
+	if _, err := scheduler.deps.Trim.Handle(ctx); err != nil {
+		slog.WarnContext(ctx, "could not trim the audit log", "error", err)
+	}
+}
+
+func (scheduler *Scheduler) audit(ctx context.Context, line string) {
+	if err := scheduler.deps.Audit.Handle(ctx, line); err != nil {
+		slog.WarnContext(ctx, "could not write the audit log", "error", err)
+	}
+}
+
+// fire claims a due schedule and, when it won the claim, runs it. A rule that can no longer be read cancels the
+// schedule; a run later than the allowed lateness is skipped.
+func (scheduler *Scheduler) fire(ctx context.Context, row schedule.Schedule, now time.Time) {
+	if row.NextRun == nil {
+		return
+	}
+	dueAt := *row.NextRun
+	advance, isReadable := scheduler.advance(ctx, row, now)
+	claimed, err := scheduler.deps.Claim.Handle(ctx, row.ID, dueAt, advance)
+	if err != nil {
+		slog.ErrorContext(ctx, "could not claim the schedule", "id", row.ID, "error", err)
+		return
+	}
+	if !claimed || !isReadable {
+		return
+	}
+	slog.InfoContext(ctx, "schedule fires", "id", row.ID, "kind", row.Kind, "due_at", schedule.UTCText(dueAt))
+	if late := now.Sub(dueAt); late > scheduler.options.MaxLateness {
+		_ = scheduler.report(ctx, row, fmt.Sprintf("排程 #%d（%s）錯過了：原定 %s UTC，晚了 %s，這次跳過。下次照常。", row.ID, label(row), schedule.UTCText(dueAt), humanDuration(late)))
+		scheduler.record(ctx, row, now, schedule.ResultSkipped, nil)
+		return
+	}
+	outcome, err := scheduler.execute(ctx, row)
+	scheduler.finish(ctx, row, now, outcome, err)
+}
+
+// advance decides how a claimed schedule moves on: a one-time schedule is done, a recurring one gets its next run,
+// and one whose cron cannot be read is done and written to the audit log (isReadable is false then).
+func (scheduler *Scheduler) advance(ctx context.Context, row schedule.Schedule, now time.Time) (schedule.Advance, bool) {
+	if !row.IsRecurring {
+		return schedule.Advance{IsDone: true}, true
+	}
+	next, isFuture, err := schedule.NextAfter(true, row.Cron, scheduler.options.Timezone, now)
+	if err != nil || !isFuture {
+		reason := "沒有下一次"
+		if err != nil {
+			reason = err.Error()
+		}
+		slog.WarnContext(ctx, "the schedule rule is broken, cancelling it", "id", row.ID, "error", reason)
+		scheduler.audit(ctx, fmt.Sprintf("[排程 #%d 已取消] %s", row.ID, reason))
+		return schedule.Advance{IsDone: true}, false
+	}
+	return schedule.Advance{NextRun: next}, true
+}
+
+// outcome is how a run ended: delivered, or failed after the chat was told.
+type outcome struct {
+	failed bool
+	detail string
+}
+
+func delivered(sent error) outcome {
+	if sent != nil {
+		return outcome{failed: true, detail: "訊息送出失敗：" + redactBotToken(sent.Error())}
+	}
+	return outcome{}
+}
+
+// execute runs one schedule: a static one sends its text, an agent one runs a session.
+func (scheduler *Scheduler) execute(ctx context.Context, row schedule.Schedule) (outcome, error) {
+	if row.Kind == schedule.KindStatic {
+		return delivered(scheduler.report(ctx, row, row.Prompt)), nil
+	}
+	return scheduler.runAgent(ctx, row)
+}
+
+// finish tells the chat about a failed run and records how the run ended.
+func (scheduler *Scheduler) finish(ctx context.Context, row schedule.Schedule, at time.Time, result outcome, err error) {
+	switch {
+	case err != nil:
+		scheduler.reportFailure(ctx, row, err)
+		detail := failureDetail(err)
+		scheduler.record(ctx, row, at, schedule.ResultFailed, &detail)
+	case result.failed:
+		scheduler.record(ctx, row, at, schedule.ResultFailed, &result.detail)
+	default:
+		scheduler.record(ctx, row, at, schedule.ResultOK, nil)
+	}
+}
+
+// record writes the latest run of a schedule; a failure to write is only logged.
+func (scheduler *Scheduler) record(ctx context.Context, row schedule.Schedule, at time.Time, result string, detail *string) {
+	if detail != nil {
+		summary := string([]rune(*detail)[:min(len([]rune(*detail)), lastErrorLimit)])
+		detail = &summary
+	}
+	if err := scheduler.deps.Record.Handle(ctx, row.ID, at, result, detail); err != nil {
+		slog.ErrorContext(ctx, "could not record the run of a schedule", "id", row.ID, "error", err)
+	}
+}
+
+// ExecuteNow runs an active schedule at once, paused or not, without moving its next run or changing its status,
+// and answers with the text the brain reads.
+func (scheduler *Scheduler) ExecuteNow(ctx context.Context, id int64) string {
+	row, err := scheduler.deps.Get.Handle(ctx, id)
+	var missing *schedule.NotFoundError
+	switch {
+	case errors.As(err, &missing):
+		return fmt.Sprintf("錯誤：找不到排程 #%d。", id)
+	case err != nil:
+		return "錯誤：" + err.Error()
+	case row.Status != schedule.StatusActive:
+		return fmt.Sprintf("錯誤：排程 #%d 不是 active（目前 %s）。", id, row.Status)
+	}
+	slog.InfoContext(ctx, "schedule is run by hand", "id", row.ID, "kind", row.Kind)
+	result, err := scheduler.execute(ctx, row)
+	scheduler.finish(ctx, row, scheduler.options.Now(), result, err)
+	if err != nil {
+		var timeout *domain.TimeoutError
+		if errors.As(err, &timeout) {
+			return fmt.Sprintf("錯誤：排程 #%d 執行逾時（%s，超過 %d 秒無活動），已終止並清理底層 process。", row.ID, timeout.Phase, timeout.Seconds)
+		}
+		return fmt.Sprintf("錯誤：排程 #%d 執行失敗：%v", row.ID, err)
+	}
+	return fmt.Sprintf("已執行排程 #%d（%s）。", row.ID, row.Title)
+}
+
+func label(row schedule.Schedule) string {
+	if row.Title == "" {
+		return "#" + strconv.FormatInt(row.ID, 10)
+	}
+	return row.Title
+}
+
+// humanDuration reads a lateness as minutes, hours or days.
+func humanDuration(delta time.Duration) string {
+	minutes := int64(delta / time.Minute)
+	if minutes < 60 {
+		return fmt.Sprintf("%d 分鐘", minutes)
+	}
+	hours := minutes / 60
+	if hours < 24 {
+		return fmt.Sprintf("%d 小時 %d 分鐘", hours, minutes%60)
+	}
+	return fmt.Sprintf("%d 天 %d 小時", hours/24, hours%24)
+}
+
+// failureDetail is the failure notice text and what is stored as the reason: a login hint, then the error.
+func failureDetail(err error) string {
+	text := err.Error()
+	if hint := domain.LoginHint(text); hint != "" {
+		return hint + "\n" + text
+	}
+	return text
+}
+
+var (
+	botTokenInURL = regexp.MustCompile(`bot\d+:[A-Za-z0-9_-]+`)
+	bareBotToken  = regexp.MustCompile(`\d{6,}:[A-Za-z0-9_-]{20,}`)
+)
+
+// redactBotToken hides a bot token a platform error may quote with its request URL.
+func redactBotToken(text string) string {
+	return bareBotToken.ReplaceAllString(botTokenInURL.ReplaceAllString(text, "bot***"), "***")
+}
+
+// send delivers text to the chat of the schedule, cut to the platform limit.
+func (scheduler *Scheduler) send(ctx context.Context, row schedule.Schedule, text string, format chat.Format) error {
+	var thread *string
+	if row.ThreadID != nil {
+		value := strconv.FormatInt(*row.ThreadID, 10)
+		thread = &value
+	}
+	_, err := scheduler.options.Messenger.Send(ctx, chat.SendRequest{
+		ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: thread,
+		Text: brain.Fit(text, scheduler.options.Messenger.MaxMessageLength()), Format: format,
+	})
+	return err
+}
+
+// report sends a plain notice to the chat of the schedule.
+func (scheduler *Scheduler) report(ctx context.Context, row schedule.Schedule, text string) error {
+	err := scheduler.send(ctx, row, text, chat.FormatPlain)
+	if err != nil {
+		slog.ErrorContext(ctx, "could not send the schedule notice", "id", row.ID, "error", err)
+	}
+	return err
+}
+
+func (scheduler *Scheduler) reportFailure(ctx context.Context, row schedule.Schedule, err error) {
+	slog.ErrorContext(ctx, "schedule run failed", "id", row.ID, "error", err)
+	_ = scheduler.report(ctx, row, fmt.Sprintf("排程 #%d（%s）觸發失敗：\n%s", row.ID, label(row), failureDetail(err)))
+}

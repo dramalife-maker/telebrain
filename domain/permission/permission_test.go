@@ -54,3 +54,30 @@ func Test_Allows_Table(t *testing.T) {
 		})
 	}
 }
+
+// Feature: 排程觸發的權限決策
+//
+//	Scenario: 排程觸發時唯讀專案不能寫入也不能執行指令，聊天觸發時唯讀專案可以執行指令；讀取與可寫專案不受觸發影響（go-schedules: Scheduler execution parity）
+//	  Given 聊天與排程兩種觸發、唯讀與可寫專案、讀取寫入執行三種動作
+//	  When 決策
+//	  Then 讀取一律允許；可寫專案一律允許；唯讀專案寫入一律拒絕；唯讀專案執行指令聊天允許、排程拒絕
+func Test_Permits_Table(t *testing.T) {
+	tests := []struct {
+		trigger  permission.Trigger
+		action   permission.Action
+		writable bool
+		want     bool
+	}{
+		{permission.Chat, permission.Read, false, true}, {permission.Schedule, permission.Read, false, true},
+		{permission.Chat, permission.Write, false, false}, {permission.Schedule, permission.Write, false, false},
+		{permission.Chat, permission.Execute, false, true}, {permission.Schedule, permission.Execute, false, false},
+		{permission.Chat, permission.Read, true, true}, {permission.Schedule, permission.Read, true, true},
+		{permission.Chat, permission.Write, true, true}, {permission.Schedule, permission.Write, true, true},
+		{permission.Chat, permission.Execute, true, true}, {permission.Schedule, permission.Execute, true, true},
+	}
+	for _, testCase := range tests {
+		if got := permission.Permits(testCase.trigger, testCase.action, testCase.writable); got != testCase.want {
+			t.Errorf("Permits(trigger %d, action %d, writable %v) = %v, want %v", testCase.trigger, testCase.action, testCase.writable, got, testCase.want)
+		}
+	}
+}
