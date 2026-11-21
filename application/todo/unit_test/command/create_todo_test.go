@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/application/todo/command"
 	"telebrain/application/todo/dto"
@@ -18,7 +19,7 @@ func pointerTo[T any](value T) *T { return &value }
 func newCreate() (*command.CreateTodo, *fake.Todos, *fake.Publisher) {
 	repository := fake.NewTodos()
 	publisher := &fake.Publisher{}
-	return command.NewCreateTodo(repository, publisher), repository, publisher
+	return command.NewCreateTodo(repository, publisher, func() time.Time { return fixedNow }), repository, publisher
 }
 
 // Feature: 新增待辦
@@ -55,7 +56,7 @@ func Test_CreateTodo_Handle_StoresTrimmedFieldsAndSource_Table(t *testing.T) {
 				t.Fatalf("Handle: %v", err)
 			}
 			stored, _ := repository.Get(context.Background(), id)
-			if stored.Title != "買牛奶" || stored.Content != "2L" || stored.DueAt == nil || *stored.DueAt != "2026-12-01" {
+			if stored.Title != "買牛奶" || stored.Content != "2L" || stored.DueAt == nil || stored.DueAt.String() != "2026-12-01" {
 				t.Fatalf("stored = %+v", stored)
 			}
 			if !equalPointers(stored.SourceType, testCase.wantSourceType) || !equalPointers(stored.Source, testCase.wantSource) {

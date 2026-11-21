@@ -278,8 +278,6 @@ func writeMessage(err error, adviceID *int64, todoID int64) string {
 		return "錯誤：日期格式須為 YYYY-MM-DD 或 YYYY-MM-DD HH:MM。"
 	case errors.Is(err, todo.ErrStartAfterDue):
 		return "錯誤：開始時間不可晚於期限。"
-	case errors.Is(err, todo.ErrBadTimezone):
-		return "錯誤：認不得的時區。"
 	case errors.Is(err, todo.ErrUnknownType):
 		return "錯誤：找不到這個類型。"
 	case errors.Is(err, todo.ErrInvalidStatus):
@@ -291,9 +289,9 @@ func writeMessage(err error, adviceID *int64, todoID int64) string {
 	}
 }
 
-// validStatusList is the status names written like a Rust debug list.
+// validStatusList is the status names quoted and joined with 、.
 func validStatusList() string {
-	return `["open", "doing", "done", "cancelled"]`
+	return "'open'、'doing'、'done'、'cancelled'"
 }
 
 // formatTodoLine is one line of mytodo_list.
@@ -303,10 +301,10 @@ func formatTodoLine(row todo.Todo) string {
 		line += fmt.Sprintf(" [類型 %s]", *row.TypeName)
 	}
 	if row.StartAt != nil {
-		line += fmt.Sprintf(" (開始 %s)", *row.StartAt)
+		line += fmt.Sprintf(" (開始 %s)", row.StartAt.String())
 	}
 	if row.DueAt != nil {
-		line += fmt.Sprintf(" (期限 %s)", *row.DueAt)
+		line += fmt.Sprintf(" (期限 %s)", row.DueAt.String())
 	}
 	if row.Params != nil && *row.Params != "" {
 		line += " params=" + *row.Params

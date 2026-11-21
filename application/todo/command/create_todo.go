@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"telebrain/application/todo/dto"
 	"telebrain/domain/event"
@@ -17,11 +18,12 @@ import (
 type CreateTodo struct {
 	repository todo.Repository
 	publisher  event.Publisher
+	now        func() time.Time
 }
 
-// NewCreateTodo creates the command.
-func NewCreateTodo(repository todo.Repository, publisher event.Publisher) *CreateTodo {
-	return &CreateTodo{repository: repository, publisher: publisher}
+// NewCreateTodo creates the command; now is time.Now in production.
+func NewCreateTodo(repository todo.Repository, publisher event.Publisher, now func() time.Time) *CreateTodo {
+	return &CreateTodo{repository: repository, publisher: publisher, now: now}
 }
 
 // Handle returns the id of the new todo. Validation failures are the errors of package todo.
@@ -49,7 +51,7 @@ func (command *CreateTodo) Handle(ctx context.Context, input dto.CreateTodoInput
 	if err != nil {
 		return 0, err
 	}
-	if startAt != nil && dueAt != nil && todo.StartAfterDue(*startAt, *dueAt) {
+	if startAt != nil && dueAt != nil && startAt.After(*dueAt) {
 		return 0, todo.ErrStartAfterDue
 	}
 	if input.TypeID != nil {
@@ -67,7 +69,7 @@ func (command *CreateTodo) Handle(ctx context.Context, input dto.CreateTodoInput
 	// 4. 寫入並發布
 	id, err := command.repository.Create(ctx, todo.Draft{
 		Title: title, Content: strings.TrimSpace(input.Content), TypeID: input.TypeID,
-		StartAt: startAt, DueAt: dueAt, SourceType: sourceType, Source: source, Params: encodedParams,
+		StartAt: startAt, DueAt: dueAt, SourceType: sourceType, Source: source, Params: encodedParams, At: command.now(),
 	})
 	if err != nil {
 		return 0, fmt.Errorf("create todo: %w", err)

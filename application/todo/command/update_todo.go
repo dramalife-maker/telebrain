@@ -12,22 +12,16 @@ import (
 	"telebrain/domain/todo"
 )
 
-// TimezoneProvider returns the timezone local times are written in.
-type TimezoneProvider interface {
-	Handle(ctx context.Context) (string, error)
-}
-
 // UpdateTodo applies a partial update to a todo.
 type UpdateTodo struct {
 	repository todo.Repository
 	publisher  event.Publisher
-	timezone   TimezoneProvider
 	now        func() time.Time
 }
 
 // NewUpdateTodo creates the command; now is time.Now in production.
-func NewUpdateTodo(repository todo.Repository, publisher event.Publisher, timezone TimezoneProvider, now func() time.Time) *UpdateTodo {
-	return &UpdateTodo{repository: repository, publisher: publisher, timezone: timezone, now: now}
+func NewUpdateTodo(repository todo.Repository, publisher event.Publisher, now func() time.Time) *UpdateTodo {
+	return &UpdateTodo{repository: repository, publisher: publisher, now: now}
 }
 
 // Handle validates the whole result of the patch before writing anything.
@@ -103,12 +97,10 @@ func (command *UpdateTodo) buildReplacement(ctx context.Context, current todo.To
 		}
 		status = *input.Status
 	}
-	if startAt != nil && dueAt != nil && todo.StartAfterDue(*startAt, *dueAt) {
+	if startAt != nil && dueAt != nil && startAt.After(*dueAt) {
 		return todo.Replacement{}, todo.ErrStartAfterDue
 	}
-	if startAt, err = command.startFor(ctx, current.Status, status, startAt); err != nil {
-		return todo.Replacement{}, err
-	}
+	startAt = todo.StartWhenBecomingDoing(current.Status, status, startAt, command.now())
 	if typeID != nil {
 		if err := requireType(ctx, command.repository, *typeID); err != nil {
 			return todo.Replacement{}, err
@@ -122,24 +114,12 @@ func (command *UpdateTodo) buildReplacement(ctx context.Context, current todo.To
 		mode = todo.CompletedNow
 	}
 	return todo.Replacement{
-		Title: title, Content: content, TypeID: typeID, StartAt: startAt, DueAt: dueAt, Status: status, CompletedMode: mode,
+		Title: title, Content: content, TypeID: typeID, StartAt: startAt, DueAt: dueAt, Status: status, CompletedMode: mode, At: command.now(),
 	}, nil
 }
 
-// startFor applies the automatic start time when the status becomes doing; the timezone is read only then.
-func (command *UpdateTodo) startFor(ctx context.Context, previous, next string, startAt *string) (*string, error) {
-	if next == todo.StatusDoing && previous != todo.StatusDoing {
-		timezone, err := command.timezone.Handle(ctx)
-		if err != nil {
-			return nil, err
-		}
-		return todo.StartWhenBecomingDoing(previous, next, startAt, todo.Clock{Timezone: timezone, Now: command.now()})
-	}
-	return todo.StartWhenBecomingDoing(previous, next, startAt, todo.Clock{})
-}
-
 // patchedWhen applies an optional start or due patch to the stored value.
-func patchedWhen(current *string, patch todo.OptionalString) (*string, error) {
+func patchedWhen(current *todo.When, patch todo.OptionalString) (*todo.When, error) {
 	if !patch.Set {
 		return current, nil
 	}
@@ -150,13 +130,12 @@ func patchedWhen(current *string, patch todo.OptionalString) (*string, error) {
 type SetTodoStatus struct {
 	repository todo.Repository
 	publisher  event.Publisher
-	timezone   TimezoneProvider
 	now        func() time.Time
 }
 
 // NewSetTodoStatus creates the command; now is time.Now in production.
-func NewSetTodoStatus(repository todo.Repository, publisher event.Publisher, timezone TimezoneProvider, now func() time.Time) *SetTodoStatus {
-	return &SetTodoStatus{repository: repository, publisher: publisher, timezone: timezone, now: now}
+func NewSetTodoStatus(repository todo.Repository, publisher event.Publisher, now func() time.Time) *SetTodoStatus {
+	return &SetTodoStatus{repository: repository, publisher: publisher, now: now}
 }
 
 // Handle reports whether the todo exists and whether its status changed; the todos topic is published only on a change.
@@ -175,12 +154,8 @@ func (command *SetTodoStatus) Handle(ctx context.Context, id int64, status strin
 		return dto.SetStatusResult{Exists: true}, nil
 	}
 
-	update := &UpdateTodo{timezone: command.timezone, now: command.now}
-	startAt, err := update.startFor(ctx, current.Status, status, current.StartAt)
-	if err != nil {
-		return dto.SetStatusResult{Exists: true}, err
-	}
-	changed, err := command.repository.SetStatus(ctx, id, status, startAt)
+	startAt := todo.StartWhenBecomingDoing(current.Status, status, current.StartAt, command.now())
+	changed, err := command.repository.SetStatus(ctx, id, status, startAt, command.now())
 	if err != nil {
 		return dto.SetStatusResult{Exists: true}, fmt.Errorf("set todo status: %w", err)
 	}

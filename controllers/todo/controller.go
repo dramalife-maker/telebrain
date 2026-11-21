@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	"telebrain/application/common/query"
 	"telebrain/application/todo/command"
 	applicationdto "telebrain/application/todo/dto"
 	todoquery "telebrain/application/todo/query"
+	"telebrain/controllers/handler"
 	"telebrain/controllers/todo/dto"
 	"telebrain/domain/todo"
 
@@ -50,8 +50,8 @@ func NewController(
 }
 
 // List returns the open and doing todos.
-func (controller *Controller) List(ctx fiber.Ctx) (dto.ListResponse, error) {
-	result, err := controller.listTodos.Handle(ctx.Context())
+func (controller *Controller) List(req *handler.EmptyRequest) (dto.ListResponse, error) {
+	result, err := controller.listTodos.Handle(req.Ctx.Context())
 	if err != nil {
 		return dto.ListResponse{}, describe(err, listFailedMessage)
 	}
@@ -59,9 +59,9 @@ func (controller *Controller) List(ctx fiber.Ctx) (dto.ListResponse, error) {
 }
 
 // ListCompleted returns the todos completed inside the local date range of the from and to query parameters.
-func (controller *Controller) ListCompleted(ctx fiber.Ctx) (dto.CompletedResponse, error) {
-	result, err := controller.listCompleted.Handle(ctx.Context(), applicationdto.ListCompletedInput{
-		From: strings.TrimSpace(ctx.Query("from")), To: strings.TrimSpace(ctx.Query("to")),
+func (controller *Controller) ListCompleted(req *handler.QueryRequest[dto.CompletedRequest]) (dto.CompletedResponse, error) {
+	result, err := controller.listCompleted.Handle(req.Ctx.Context(), applicationdto.ListCompletedInput{
+		From: strings.TrimSpace(req.Query.From), To: strings.TrimSpace(req.Query.To),
 	})
 	if err != nil {
 		return dto.CompletedResponse{}, describe(err, completedFailedMessage)
@@ -70,34 +70,34 @@ func (controller *Controller) ListCompleted(ctx fiber.Ctx) (dto.CompletedRespons
 }
 
 // Create stores a new manual todo; a body without a title uses its content as the title.
-func (controller *Controller) Create(ctx fiber.Ctx, request dto.CreateRequest) error {
-	title, content := request.Title, request.Content
+func (controller *Controller) Create(req *handler.BodyRequest[dto.CreateRequest]) error {
+	title, content := req.Body.Title, req.Body.Content
 	if strings.TrimSpace(title) == "" {
 		title, content = content, ""
 	}
-	id, err := controller.createTodo.Handle(ctx.Context(), applicationdto.CreateTodoInput{
-		Title: title, Content: content, TypeID: request.TypeID, StartAt: request.StartAt, DueAt: request.DueAt,
-		Params: request.Params, Source: applicationdto.Source{Manual: true},
+	id, err := controller.createTodo.Handle(req.Ctx.Context(), applicationdto.CreateTodoInput{
+		Title: title, Content: content, TypeID: req.Body.TypeID, StartAt: req.Body.StartAt, DueAt: req.Body.DueAt,
+		Params: req.Body.Params, Source: applicationdto.Source{Manual: true},
 	})
 	if err != nil {
 		return describe(err, writeFailedMessage)
 	}
-	return ctx.Status(fiber.StatusCreated).JSON(dto.CreateResponse{OK: true, ID: id})
+	return req.Ctx.Status(fiber.StatusCreated).JSON(dto.CreateResponse{OK: true, ID: id})
 }
 
 // Update applies the fields present in the body to the todo of the id path parameter.
-func (controller *Controller) Update(ctx fiber.Ctx, request dto.UpdateRequest) error {
-	input, err := updateInput(request)
+func (controller *Controller) Update(req *handler.BodyRequest[dto.UpdateRequest]) error {
+	input, err := updateInput(req.Body)
 	if err != nil {
 		return err
 	}
-	if input.ID, err = idParameter(ctx); err != nil {
+	if input.ID, err = idParameter(req.Ctx); err != nil {
 		return err
 	}
-	if err := controller.updateTodo.Handle(ctx.Context(), input); err != nil {
+	if err := controller.updateTodo.Handle(req.Ctx.Context(), input); err != nil {
 		return describe(err, writeFailedMessage)
 	}
-	return ctx.JSON(dto.OKResponse{OK: true})
+	return req.Ctx.JSON(dto.OKResponse{OK: true})
 }
 
 func updateInput(request dto.UpdateRequest) (applicationdto.UpdateTodoInput, error) {
@@ -194,13 +194,11 @@ func describe(err error, failedMessage string) error {
 		return invalid(invalidDateMessage)
 	case errors.Is(err, todo.ErrStartAfterDue):
 		return invalid("開始時間不可晚於期限")
-	case errors.Is(err, todo.ErrBadTimezone):
-		return invalid("認不得的時區")
 	case errors.Is(err, todo.ErrUnknownType):
 		return invalid(unknownTypeMessage)
 	case errors.Is(err, todo.ErrInvalidStatus):
 		return invalid(invalidStatusMessage)
-	case errors.Is(err, todo.ErrParamValueTooLong), errors.Is(err, todo.ErrTooManyParams), query.IsInvalidSettings(err):
+	case errors.Is(err, todo.ErrParamValueTooLong), errors.Is(err, todo.ErrTooManyParams):
 		return invalid(err.Error())
 	case errors.As(err, &rangeError):
 		return invalid(rangeError.Message)

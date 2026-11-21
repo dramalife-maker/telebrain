@@ -48,9 +48,9 @@ func post(t *testing.T, app *fiber.App, body string) (int, string) {
 //	  Then handler 收到解碼後的 struct
 func Test_BodyHandler_PassesDecodedBody_ValidJSON(t *testing.T) {
 	var got sampleBody
-	app := newApp(handler.BodyHandler(func(ctx fiber.Ctx, body sampleBody) error {
-		got = body
-		return ctx.SendStatus(http.StatusNoContent)
+	app := newApp(handler.BodyHandler(func(req *handler.BodyRequest[sampleBody]) error {
+		got = req.Body
+		return req.Ctx.SendStatus(http.StatusNoContent)
 	}))
 
 	status, _ := post(t, app, `{"name":"ada","age":36}`)
@@ -68,7 +68,7 @@ func Test_BodyHandler_PassesDecodedBody_ValidJSON(t *testing.T) {
 //	  Then 狀態 400，錯誤訊息以前綴開頭，且不呼叫 handler
 func Test_BodyHandler_ReturnsUnmarshalError_InvalidJSON(t *testing.T) {
 	called := false
-	app := newApp(handler.BodyHandler(func(fiber.Ctx, sampleBody) error {
+	app := newApp(handler.BodyHandler(func(*handler.BodyRequest[sampleBody]) error {
 		called = true
 		return nil
 	}, handler.WithUnmarshalMessage("內容無法解析")))
@@ -97,9 +97,9 @@ func Test_BodyHandler_Panics_NonStructType_Table(t *testing.T) {
 		name  string
 		build func()
 	}{
-		{name: "string", build: func() { handler.BodyHandler(func(fiber.Ctx, string) error { return nil }) }},
-		{name: "map", build: func() { handler.BodyHandler(func(fiber.Ctx, map[string]any) error { return nil }) }},
-		{name: "pointer", build: func() { handler.BodyHandler(func(fiber.Ctx, *sampleBody) error { return nil }) }},
+		{name: "string", build: func() { handler.BodyHandler(func(*handler.BodyRequest[string]) error { return nil }) }},
+		{name: "map", build: func() { handler.BodyHandler(func(*handler.BodyRequest[map[string]any]) error { return nil }) }},
+		{name: "pointer", build: func() { handler.BodyHandler(func(*handler.BodyRequest[*sampleBody]) error { return nil }) }},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -123,19 +123,19 @@ func Test_BodyHandler_Panics_NonStructType_Table(t *testing.T) {
 func Test_ResponseHandler_WritesResponseOrError_Table(t *testing.T) {
 	tests := []struct {
 		name       string
-		result     func(fiber.Ctx) (sampleBody, error)
+		result     func(*handler.EmptyRequest) (sampleBody, error)
 		wantStatus int
 		wantBody   sampleBody
 	}{
 		{
 			name:       "success writes the response as JSON",
-			result:     func(fiber.Ctx) (sampleBody, error) { return sampleBody{Name: "ada", Age: 36}, nil },
+			result:     func(*handler.EmptyRequest) (sampleBody, error) { return sampleBody{Name: "ada", Age: 36}, nil },
 			wantStatus: http.StatusOK,
 			wantBody:   sampleBody{Name: "ada", Age: 36},
 		},
 		{
 			name:       "error is handled by the error handler",
-			result:     func(fiber.Ctx) (sampleBody, error) { return sampleBody{}, errorpkg.ErrNotFound.Err() },
+			result:     func(*handler.EmptyRequest) (sampleBody, error) { return sampleBody{}, errorpkg.ErrNotFound.Err() },
 			wantStatus: http.StatusNotFound,
 		},
 	}

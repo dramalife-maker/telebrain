@@ -7,6 +7,7 @@ import (
 	"telebrain/application/settings/command"
 	applicationdto "telebrain/application/settings/dto"
 	"telebrain/application/settings/query"
+	"telebrain/controllers/handler"
 	"telebrain/controllers/settings/dto"
 
 	errorpkg "pkg/error"
@@ -27,8 +28,8 @@ func NewController(getConfig *query.GetConfig, saveConfig *command.SaveConfig, a
 }
 
 // Get returns the stored settings (masked) or the first-run template.
-func (controller *Controller) Get(ctx fiber.Ctx) (dto.GetConfigResponse, error) {
-	result, err := controller.getConfig.Handle(ctx.Context())
+func (controller *Controller) Get(req *handler.EmptyRequest) (dto.GetConfigResponse, error) {
+	result, err := controller.getConfig.Handle(req.Ctx.Context())
 	if err != nil {
 		return dto.GetConfigResponse{}, errorpkg.ErrUnknown.Err().WithError(err)
 	}
@@ -43,26 +44,26 @@ func (controller *Controller) Get(ctx fiber.Ctx) (dto.GetConfigResponse, error) 
 }
 
 // Put validates and stores the settings; a failed validation is answered with the field errors.
-func (controller *Controller) Put(ctx fiber.Ctx, request dto.SaveConfigRequest) error {
-	err := controller.saveConfig.Handle(ctx.Context(), applicationdto.SaveConfigInput{
-		Config:           request.Config,
-		HasHeartbeat:     request.HasHeartbeat,
-		HasAdviceEnabled: request.HasAdviceEnabled,
+func (controller *Controller) Put(req *handler.BodyRequest[dto.SaveConfigRequest]) error {
+	err := controller.saveConfig.Handle(req.Ctx.Context(), applicationdto.SaveConfigInput{
+		Config:           req.Body.Config,
+		HasHeartbeat:     req.Body.HasHeartbeat,
+		HasAdviceEnabled: req.Body.HasAdviceEnabled,
 	})
 	var validationError *applicationdto.ValidationError
 	switch {
 	case err == nil:
-		return ctx.JSON(dto.OKResponse{OK: true})
+		return req.Ctx.JSON(dto.OKResponse{OK: true})
 	case errors.As(err, &validationError):
-		return ctx.Status(fiber.StatusBadRequest).JSON(dto.ErrorsResponse{OK: false, Errors: validationError.Fields})
+		return req.Ctx.Status(fiber.StatusBadRequest).JSON(dto.ErrorsResponse{OK: false, Errors: validationError.Fields})
 	default:
 		return errorpkg.ErrUnknown.Err().WithError(err)
 	}
 }
 
 // Apply switches the process to the stored settings; a rejected apply is still HTTP 200 with ok false.
-func (controller *Controller) Apply(ctx fiber.Ctx) (dto.ApplyResponse, error) {
-	if err := controller.applyConfig.Handle(ctx.Context()); err != nil {
+func (controller *Controller) Apply(req *handler.EmptyRequest) (dto.ApplyResponse, error) {
+	if err := controller.applyConfig.Handle(req.Ctx.Context()); err != nil {
 		return dto.ApplyResponse{OK: false, Error: err.Error()}, nil
 	}
 	return dto.ApplyResponse{OK: true}, nil

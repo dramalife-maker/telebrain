@@ -3,7 +3,6 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -69,18 +68,7 @@ func (repository *SettingsRepository) Load(ctx context.Context) (settingsdomain.
 
 // Save overwrites the four settings tables in one transaction.
 func (repository *SettingsRepository) Save(ctx context.Context, config settingsdomain.Config) error {
-	row, err := buildAppSetting(config)
-	if err != nil {
-		return err
-	}
-	chats, err := buildChatAllowed(config)
-	if err != nil {
-		return err
-	}
-	agents, err := buildAgents(config)
-	if err != nil {
-		return err
-	}
+	row, chats, agents := buildAppSetting(config), buildChatAllowed(config), buildAgents(config)
 
 	return repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
@@ -116,54 +104,51 @@ func (repository *SettingsRepository) Save(ctx context.Context, config settingsd
 }
 
 func assembleConfig(row models.AppSetting, chats []models.ChatAllowed, agents []models.Agent, whitelist []models.InboxWhitelist) settingsdomain.Config {
-	var digestTimes []string
-	_ = json.Unmarshal([]byte(row.InboxDigestTimesJSON), &digestTimes)
-
 	config := settingsdomain.Config{
 		Chat: settingsdomain.ChatConfig{
 			Platform:     "telegram",
-			Token:        row.ChatToken,
+			Token:        row.Chat.Token,
 			Allowed:      map[int64]settingsdomain.ChatAccess{},
-			GroupID:      row.ChatGroupID,
-			AdminID:      row.ChatAdminID,
-			HomeThreadID: row.ChatHomeThreadID,
+			GroupID:      row.Chat.GroupID,
+			AdminID:      row.Chat.AdminID,
+			HomeThreadID: row.Chat.HomeThreadID,
 		},
-		MCP: settingsdomain.MCPConfig{Host: row.MCPHost, Port: uint16(row.MCPPort), Token: row.MCPToken},
+		MCP: settingsdomain.MCPConfig{Host: row.MCP.Host, Port: uint16(row.MCP.Port), Token: row.MCP.Token},
 		Brain: settingsdomain.BrainConfig{
-			Agent:                     row.BrainAgent,
-			Model:                     row.BrainModel,
-			Effort:                    row.BrainEffort,
-			Briefing:                  keepNonBlank(row.BrainBriefing),
+			Agent:                     row.Brain.Agent,
+			Model:                     row.Brain.Model,
+			Effort:                    row.Brain.Effort,
+			Briefing:                  keepNonBlank(row.Brain.Briefing),
 			OperatorSalutation:        trimToNil(row.OperatorSalutation),
-			SessionResetAfterHours:    uint64(row.BrainSessionResetAfterHours),
-			DocDownloadRetentionHours: uint64(row.BrainDocDownloadRetentionHours),
+			SessionResetAfterHours:    uint64(row.Brain.SessionResetAfterHours),
+			DocDownloadRetentionHours: uint64(row.Brain.DocDownloadRetentionHours),
 		},
 		Scheduler: settingsdomain.SchedulerConfig{
-			PollIntervalSeconds: uint64(row.SchedulerPollIntervalSeconds),
-			MaxLatenessMinutes:  uint64(row.SchedulerMaxLatenessMinutes),
-			Timezone:            row.SchedulerTimezone,
+			PollIntervalSeconds: uint64(row.Scheduler.PollIntervalSeconds),
+			MaxLatenessMinutes:  uint64(row.Scheduler.MaxLatenessMinutes),
+			Timezone:            row.Scheduler.Timezone,
 		},
 		Inbox: settingsdomain.InboxConfig{
-			DigestTimes:            settingsdomain.NormalizeDigestTimes(digestTimes),
-			RawRetentionDays:       nonNegative(row.InboxRawRetentionDays),
-			SummaryRetentionDays:   nonNegative(row.InboxSummaryRetentionDays),
-			ProcessedRetentionDays: nonNegative(row.InboxProcessedRetentionDays),
+			DigestTimes:            settingsdomain.NormalizeDigestTimes(row.Inbox.DigestTimes.Data),
+			RawRetentionDays:       nonNegative(row.Inbox.RawRetentionDays),
+			SummaryRetentionDays:   nonNegative(row.Inbox.SummaryRetentionDays),
+			ProcessedRetentionDays: nonNegative(row.Inbox.ProcessedRetentionDays),
 			DMWhitelist:            []settingsdomain.InboxWhitelistEntry{},
 			GroupWhitelist:         []settingsdomain.InboxWhitelistEntry{},
-			UserClientConfigured:   row.InboxUserClientConfigured != 0,
-			UserClientAPIID:        positiveInt32(row.InboxUserClientAPIID),
-			UserClientAPIHash:      row.InboxUserClientAPIHash,
-			TodoDestination:        parseTodoDestination(row.InboxTodoDestination),
-			TodoMCPName:            row.InboxTodoMCPName,
-			TodoMCPURL:             row.InboxTodoMCPURL,
-			TodoMCPToken:           row.InboxTodoMCPToken,
-			TodoInstruction:        row.InboxTodoInstruction,
-			AdviceEnabled:          row.InboxAdviceEnabled != 0,
+			UserClientConfigured:   row.Inbox.UserClientConfigured,
+			UserClientAPIID:        positiveInt32(row.Inbox.UserClientAPIID),
+			UserClientAPIHash:      row.Inbox.UserClientAPIHash,
+			TodoDestination:        parseTodoDestination(row.Inbox.TodoDestination),
+			TodoMCPName:            row.Inbox.TodoMCPName,
+			TodoMCPURL:             row.Inbox.TodoMCPURL,
+			TodoMCPToken:           row.Inbox.TodoMCPToken,
+			TodoInstruction:        row.Inbox.TodoInstruction,
+			AdviceEnabled:          row.Inbox.AdviceEnabled,
 		},
 		Heartbeat: settingsdomain.HeartbeatConfig{
-			Enabled:         row.HeartbeatEnabled != 0,
-			IntervalMinutes: uint64(nonNegative(row.HeartbeatIntervalMinutes)),
-			ActiveHours:     trimToNil(row.HeartbeatActiveHours),
+			Enabled:         row.Heartbeat.Enabled,
+			IntervalMinutes: uint64(nonNegative(row.Heartbeat.IntervalMinutes)),
+			ActiveHours:     trimToNil(row.Heartbeat.ActiveHours),
 		},
 		Agents: map[string]settingsdomain.AgentConfig{},
 	}
@@ -185,15 +170,13 @@ func assembleConfig(row models.AppSetting, chats []models.ChatAllowed, agents []
 }
 
 func assembleChatAccess(chat models.ChatAllowed) settingsdomain.ChatAccess {
-	var userIDs []int64
-	_ = json.Unmarshal([]byte(chat.UserIDsJSON), &userIDs)
 	var threadIDs []*int64
-	if chat.ThreadIDsJSON != nil {
-		_ = json.Unmarshal([]byte(*chat.ThreadIDsJSON), &threadIDs)
+	if chat.ThreadIDs != nil {
+		threadIDs = chat.ThreadIDs.Data
 	}
 	return settingsdomain.ChatAccess{
-		UserIDs:        userIDs,
-		RequireMention: chat.RequireMention != 0,
+		UserIDs:        chat.UserIDs.Data,
+		RequireMention: chat.RequireMention,
 		ThreadIDs:      threadIDs,
 		Label:          trimToNil(chat.Label),
 	}
@@ -201,8 +184,8 @@ func assembleChatAccess(chat models.ChatAllowed) settingsdomain.ChatAccess {
 
 func assembleAgent(agent models.Agent) settingsdomain.AgentConfig {
 	var args []string
-	if agent.ArgsJSON != nil {
-		_ = json.Unmarshal([]byte(*agent.ArgsJSON), &args)
+	if agent.Args != nil {
+		args = agent.Args.Data
 	}
 	return settingsdomain.AgentConfig{
 		Command: agent.Command,
@@ -210,84 +193,74 @@ func assembleAgent(agent models.Agent) settingsdomain.AgentConfig {
 		Model:   agent.Model,
 		Effort:  agent.Effort,
 		GoodAt:  agent.GoodAt,
-		Enabled: agent.Enabled != 0,
+		Enabled: agent.Enabled,
 		Profile: parseProfile(agent.Profile),
 	}
 }
 
-func buildAppSetting(config settingsdomain.Config) (models.AppSetting, error) {
-	digestTimes, err := json.Marshal(settingsdomain.NormalizeDigestTimes(config.Inbox.DigestTimes))
-	if err != nil {
-		return models.AppSetting{}, fmt.Errorf("encode digest times: %w", err)
-	}
+func buildAppSetting(config settingsdomain.Config) models.AppSetting {
 	var apiID *int64
 	if config.Inbox.UserClientAPIID != nil {
 		value := int64(*config.Inbox.UserClientAPIID)
 		apiID = &value
 	}
 	return models.AppSetting{
-		ID:                             1,
-		ChatToken:                      config.Chat.Token,
-		ChatGroupID:                    config.Chat.GroupID,
-		ChatAdminID:                    config.Chat.AdminID,
-		ChatHomeThreadID:               config.Chat.HomeThreadID,
-		MCPHost:                        config.MCP.Host,
-		MCPPort:                        int64(config.MCP.Port),
-		MCPToken:                       config.MCP.Token,
-		BrainAgent:                     config.Brain.Agent,
-		BrainModel:                     config.Brain.Model,
-		BrainEffort:                    config.Brain.Effort,
-		BrainBriefing:                  trimToNil(config.Brain.Briefing),
-		OperatorSalutation:             trimToNil(config.Brain.OperatorSalutation),
-		BrainSessionResetAfterHours:    int64(config.Brain.SessionResetAfterHours),
-		BrainDocDownloadRetentionHours: int64(config.Brain.DocDownloadRetentionHours),
-		SchedulerPollIntervalSeconds:   int64(config.Scheduler.PollIntervalSeconds),
-		SchedulerMaxLatenessMinutes:    int64(config.Scheduler.MaxLatenessMinutes),
-		SchedulerTimezone:              config.Scheduler.Timezone,
-		InboxDigestTimesJSON:           string(digestTimes),
-		InboxRawRetentionDays:          int64(config.Inbox.RawRetentionDays),
-		InboxSummaryRetentionDays:      int64(config.Inbox.SummaryRetentionDays),
-		InboxProcessedRetentionDays:    int64(config.Inbox.ProcessedRetentionDays),
-		HeartbeatEnabled:               boolToInt(config.Heartbeat.Enabled),
-		HeartbeatIntervalMinutes:       int64(config.Heartbeat.IntervalMinutes),
-		HeartbeatActiveHours:           trimToNil(config.Heartbeat.ActiveHours),
-		InboxUserClientConfigured:      boolToInt(config.Inbox.UserClientConfigured),
-		InboxUserClientAPIID:           apiID,
-		InboxUserClientAPIHash:         config.Inbox.UserClientAPIHash,
-		InboxTodoDestination:           string(config.Inbox.TodoDestination),
-		InboxTodoMCPName:               config.Inbox.TodoMCPName,
-		InboxTodoMCPURL:                config.Inbox.TodoMCPURL,
-		InboxTodoMCPToken:              config.Inbox.TodoMCPToken,
-		InboxTodoInstruction:           config.Inbox.TodoInstruction,
-		InboxAdviceEnabled:             boolToInt(config.Inbox.AdviceEnabled),
-	}, nil
+		ID: 1,
+		Chat: models.ChatSetting{
+			Token: config.Chat.Token, GroupID: config.Chat.GroupID, AdminID: config.Chat.AdminID, HomeThreadID: config.Chat.HomeThreadID,
+		},
+		MCP: models.MCPSetting{Host: config.MCP.Host, Port: int64(config.MCP.Port), Token: config.MCP.Token},
+		Brain: models.BrainSetting{
+			Agent: config.Brain.Agent, Model: config.Brain.Model, Effort: config.Brain.Effort,
+			Briefing:                  trimToNil(config.Brain.Briefing),
+			SessionResetAfterHours:    int64(config.Brain.SessionResetAfterHours),
+			DocDownloadRetentionHours: int64(config.Brain.DocDownloadRetentionHours),
+		},
+		OperatorSalutation: trimToNil(config.Brain.OperatorSalutation),
+		Scheduler: models.SchedulerSetting{
+			PollIntervalSeconds: int64(config.Scheduler.PollIntervalSeconds),
+			MaxLatenessMinutes:  int64(config.Scheduler.MaxLatenessMinutes),
+			Timezone:            config.Scheduler.Timezone,
+		},
+		Inbox: models.InboxSetting{
+			DigestTimes:            models.JSON[[]string]{Data: settingsdomain.NormalizeDigestTimes(config.Inbox.DigestTimes)},
+			RawRetentionDays:       int64(config.Inbox.RawRetentionDays),
+			SummaryRetentionDays:   int64(config.Inbox.SummaryRetentionDays),
+			ProcessedRetentionDays: int64(config.Inbox.ProcessedRetentionDays),
+			UserClientConfigured:   config.Inbox.UserClientConfigured,
+			UserClientAPIID:        apiID,
+			UserClientAPIHash:      config.Inbox.UserClientAPIHash,
+			TodoDestination:        string(config.Inbox.TodoDestination),
+			TodoMCPName:            config.Inbox.TodoMCPName,
+			TodoMCPURL:             config.Inbox.TodoMCPURL,
+			TodoMCPToken:           config.Inbox.TodoMCPToken,
+			TodoInstruction:        config.Inbox.TodoInstruction,
+			AdviceEnabled:          config.Inbox.AdviceEnabled,
+		},
+		Heartbeat: models.HeartbeatSetting{
+			Enabled:         config.Heartbeat.Enabled,
+			IntervalMinutes: int64(config.Heartbeat.IntervalMinutes),
+			ActiveHours:     trimToNil(config.Heartbeat.ActiveHours),
+		},
+	}
 }
 
-func buildChatAllowed(config settingsdomain.Config) ([]models.ChatAllowed, error) {
+func buildChatAllowed(config settingsdomain.Config) []models.ChatAllowed {
 	chats := make([]models.ChatAllowed, 0, len(config.Chat.Allowed))
 	for chatID, access := range config.Chat.Allowed {
-		userIDs, err := json.Marshal(access.UserIDs)
-		if err != nil {
-			return nil, fmt.Errorf("encode user ids of chat %d: %w", chatID, err)
-		}
-		var threadIDs *string
+		var threadIDs *models.JSON[[]*int64]
 		if access.ThreadIDs != nil {
-			encoded, err := json.Marshal(access.ThreadIDs)
-			if err != nil {
-				return nil, fmt.Errorf("encode thread ids of chat %d: %w", chatID, err)
-			}
-			text := string(encoded)
-			threadIDs = &text
+			threadIDs = &models.JSON[[]*int64]{Data: access.ThreadIDs}
 		}
 		chats = append(chats, models.ChatAllowed{
 			ChatID:         chatID,
-			UserIDsJSON:    string(userIDs),
-			RequireMention: boolToInt(access.RequireMention),
-			ThreadIDsJSON:  threadIDs,
+			UserIDs:        models.JSON[[]int64]{Data: access.UserIDs},
+			RequireMention: access.RequireMention,
+			ThreadIDs:      threadIDs,
 			Label:          trimToNil(access.Label),
 		})
 	}
-	return chats, nil
+	return chats
 }
 
 func buildWhitelist(config settingsdomain.Config) []models.InboxWhitelist {
@@ -301,31 +274,26 @@ func buildWhitelist(config settingsdomain.Config) []models.InboxWhitelist {
 	return whitelist
 }
 
-func buildAgents(config settingsdomain.Config) ([]models.Agent, error) {
+func buildAgents(config settingsdomain.Config) []models.Agent {
 	agents := make([]models.Agent, 0, len(config.Agents))
 	for name, agent := range config.Agents {
 		materialized := agent.MaterializeProfileDefaults()
-		var argsJSON *string
+		var args *models.JSON[[]string]
 		if materialized.Args != nil {
-			encoded, err := json.Marshal(materialized.Args)
-			if err != nil {
-				return nil, fmt.Errorf("encode args of agent %q: %w", name, err)
-			}
-			text := string(encoded)
-			argsJSON = &text
+			args = &models.JSON[[]string]{Data: materialized.Args}
 		}
 		agents = append(agents, models.Agent{
-			Name:     name,
-			Profile:  string(materialized.Profile),
-			Command:  materialized.Command,
-			ArgsJSON: argsJSON,
-			Model:    materialized.Model,
-			Effort:   materialized.Effort,
-			GoodAt:   materialized.GoodAt,
-			Enabled:  boolToInt(materialized.Enabled),
+			Name:    name,
+			Profile: string(materialized.Profile),
+			Command: materialized.Command,
+			Args:    args,
+			Model:   materialized.Model,
+			Effort:  materialized.Effort,
+			GoodAt:  materialized.GoodAt,
+			Enabled: materialized.Enabled,
 		})
 	}
-	return agents, nil
+	return agents
 }
 
 func parseProfile(raw string) settingsdomain.ProfileName {
@@ -342,13 +310,6 @@ func parseTodoDestination(raw string) settingsdomain.TodoDestination {
 		return settingsdomain.TodoDestinationMCPAgent
 	}
 	return settingsdomain.TodoDestinationMyTodo
-}
-
-func boolToInt(value bool) int64 {
-	if value {
-		return 1
-	}
-	return 0
 }
 
 func nonNegative(value int64) uint32 {

@@ -33,6 +33,16 @@ func newTodoFixture(t *testing.T) (context.Context, *gorm.DB, *TodoRepository, *
 
 func stringPointer(value string) *string { return &value }
 
+var testNow = time.Date(2026, 11, 20, 2, 0, 0, 0, time.UTC)
+
+func whenOf(text string) *todo.When {
+	when, err := todo.ParseWhen(text)
+	if err != nil {
+		panic(err)
+	}
+	return &when
+}
+
 func int64Pointer(value int64) *int64 { return &value }
 
 // Feature: 待辦儲存
@@ -49,7 +59,7 @@ func Test_TodoRepository_CreateThenGet_RoundtripsDraft(t *testing.T) {
 	}
 
 	id, err := todos.Create(ctx, todo.Draft{
-		Title: "寫報告", Content: "第三章", TypeID: &typeID, DueAt: stringPointer("2026-12-01 09:00"),
+		Title: "寫報告", Content: "第三章", TypeID: &typeID, DueAt: whenOf("2026-12-01 09:00"), At: testNow,
 		SourceType: stringPointer("chat"), Source: stringPointer(`{"chat_id":1}`), Params: stringPointer(`{"a":"1"}`),
 	})
 	if err != nil {
@@ -61,7 +71,7 @@ func Test_TodoRepository_CreateThenGet_RoundtripsDraft(t *testing.T) {
 		t.Fatalf("Get: %v", err)
 	}
 	if got.Title != "寫報告" || got.Content != "第三章" || got.Status != todo.StatusOpen || got.TypeName == nil || *got.TypeName != "工作" ||
-		got.DueAt == nil || *got.DueAt != "2026-12-01 09:00" || got.CompletedAt != nil || got.Params == nil || *got.Params != `{"a":"1"}` {
+		got.DueAt == nil || got.DueAt.String() != "2026-12-01 09:00" || got.CompletedAt != nil || got.Params == nil || *got.Params != `{"a":"1"}` {
 		t.Fatalf("todo = %+v", got)
 	}
 	if _, err := todos.Get(ctx, 999); !errors.Is(err, todo.ErrNotFound) {
@@ -77,8 +87,8 @@ func Test_TodoRepository_CreateThenGet_RoundtripsDraft(t *testing.T) {
 //	  Then 完成時間依序為有值、不變、清空
 func Test_TodoRepository_Replace_AppliesCompletedMode(t *testing.T) {
 	ctx, _, todos, _ := newTodoFixture(t)
-	id, _ := todos.Create(ctx, todo.Draft{Title: "a"})
-	base := todo.Replacement{Title: "a", Status: todo.StatusDone, CompletedMode: todo.CompletedNow}
+	id, _ := todos.Create(ctx, todo.Draft{Title: "a", At: testNow})
+	base := todo.Replacement{Title: "a", Status: todo.StatusDone, CompletedMode: todo.CompletedNow, At: testNow}
 
 	if err := todos.Replace(ctx, id, base); err != nil {
 		t.Fatal(err)
@@ -95,7 +105,7 @@ func Test_TodoRepository_Replace_AppliesCompletedMode(t *testing.T) {
 	}
 	reopened, _ := todos.Get(ctx, id)
 
-	if done.CompletedAt == nil || kept.CompletedAt == nil || *kept.CompletedAt != *done.CompletedAt || reopened.CompletedAt != nil {
+	if done.CompletedAt == nil || kept.CompletedAt == nil || !kept.CompletedAt.Equal(*done.CompletedAt) || reopened.CompletedAt != nil {
 		t.Fatalf("done=%v kept=%v reopened=%v", done.CompletedAt, kept.CompletedAt, reopened.CompletedAt)
 	}
 	if err := todos.Replace(ctx, 999, base); !errors.Is(err, todo.ErrNotFound) {
@@ -111,7 +121,7 @@ func Test_TodoRepository_Replace_AppliesCompletedMode(t *testing.T) {
 //	  Then 第一次參數保留，第二次參數被清空
 func Test_TodoRepository_Replace_ReplacesParamsOnlyWhenAsked(t *testing.T) {
 	ctx, _, todos, _ := newTodoFixture(t)
-	id, _ := todos.Create(ctx, todo.Draft{Title: "a", Params: stringPointer(`{"k":"v"}`)})
+	id, _ := todos.Create(ctx, todo.Draft{Title: "a", Params: stringPointer(`{"k":"v"}`), At: testNow})
 
 	_ = todos.Replace(ctx, id, todo.Replacement{Title: "b", Status: todo.StatusOpen, CompletedMode: todo.CompletedClear})
 	kept, _ := todos.Get(ctx, id)
@@ -131,21 +141,21 @@ func Test_TodoRepository_Replace_ReplacesParamsOnlyWhenAsked(t *testing.T) {
 //	  Then 依期限（沒有期限排最後）再依 id 排序；active 只含 open 與 doing
 func Test_TodoRepository_Lists_OrderAndFilter(t *testing.T) {
 	ctx, _, todos, _ := newTodoFixture(t)
-	create := func(title string, due *string, status string) int64 {
-		id, err := todos.Create(ctx, todo.Draft{Title: title, DueAt: due})
+	create := func(title string, due *todo.When, status string) int64 {
+		id, err := todos.Create(ctx, todo.Draft{Title: title, DueAt: due, At: testNow})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if status != todo.StatusOpen {
-			if err := todos.Replace(ctx, id, todo.Replacement{Title: title, DueAt: due, Status: status, CompletedMode: todo.CompletedNow}); err != nil {
+			if err := todos.Replace(ctx, id, todo.Replacement{Title: title, DueAt: due, Status: status, CompletedMode: todo.CompletedNow, At: testNow}); err != nil {
 				t.Fatal(err)
 			}
 		}
 		return id
 	}
 	noDue := create("no due", nil, todo.StatusOpen)
-	late := create("late", stringPointer("2026-12-31"), todo.StatusOpen)
-	early := create("early", stringPointer("2026-12-01"), todo.StatusDoing)
+	late := create("late", whenOf("2026-12-31"), todo.StatusOpen)
+	early := create("early", whenOf("2026-12-01"), todo.StatusDoing)
 	done := create("done", nil, todo.StatusDone)
 	create("cancelled", nil, todo.StatusCancelled)
 
@@ -184,14 +194,14 @@ func Test_TodoRepository_Lists_OrderAndFilter(t *testing.T) {
 //	  Then 第一次為 true 且寫入開始時間，第二次與第三次為 false
 func Test_TodoRepository_SetStatus_ReportsChange(t *testing.T) {
 	ctx, _, todos, _ := newTodoFixture(t)
-	id, _ := todos.Create(ctx, todo.Draft{Title: "a"})
+	id, _ := todos.Create(ctx, todo.Draft{Title: "a", At: testNow})
 
-	changed, err := todos.SetStatus(ctx, id, todo.StatusDoing, stringPointer("2026-11-06 01:00"))
-	again, _ := todos.SetStatus(ctx, id, todo.StatusDoing, nil)
-	missing, _ := todos.SetStatus(ctx, 999, todo.StatusDoing, nil)
+	changed, err := todos.SetStatus(ctx, id, todo.StatusDoing, whenOf("2026-11-06 01:00"), testNow)
+	again, _ := todos.SetStatus(ctx, id, todo.StatusDoing, nil, testNow)
+	missing, _ := todos.SetStatus(ctx, 999, todo.StatusDoing, nil, testNow)
 	got, _ := todos.Get(ctx, id)
 
-	if err != nil || !changed || again || missing || got.StartAt == nil || *got.StartAt != "2026-11-06 01:00" {
+	if err != nil || !changed || again || missing || got.StartAt == nil || got.StartAt.String() != "2026-11-06 01:00" {
 		t.Fatalf("changed=%v again=%v missing=%v err=%v todo=%+v", changed, again, missing, err, got)
 	}
 }
@@ -214,7 +224,7 @@ func Test_TodoTypeRepository_AddUpdateDelete(t *testing.T) {
 	missingTypeErr := types.Update(ctx, 999, todo.TypeUpdate{})
 	instructionErr := types.SetInstruction(ctx, work, "給大腦的說明")
 	listed, _ := types.List(ctx)
-	cleared, deleteErr := types.Delete(ctx, work)
+	cleared, deleteErr := types.Delete(ctx, work, testNow)
 	got, _ := todos.Get(ctx, todoID)
 
 	if !errors.Is(duplicateErr, todo.ErrTypeDuplicate) || renameErr != nil || !errors.Is(missingConnectorErr, todo.ErrUnknownConnector) ||
@@ -225,7 +235,7 @@ func Test_TodoTypeRepository_AddUpdateDelete(t *testing.T) {
 	if len(listed) != 2 || listed[0].Name != "日常" || listed[1].Name != "工作" || listed[1].TodoCount != 1 || listed[1].AIInstruction != "給大腦的說明" {
 		t.Fatalf("types = %+v", listed)
 	}
-	if _, err := types.Delete(ctx, 999); !errors.Is(err, todo.ErrTypeNotFound) {
+	if _, err := types.Delete(ctx, 999, testNow); !errors.Is(err, todo.ErrTypeNotFound) {
 		t.Fatalf("delete missing error = %v", err)
 	}
 }
@@ -257,5 +267,34 @@ func Test_ConnectorRepository_Catalog_ReadsConnectorsAndDefault(t *testing.T) {
 	if connector.Name != "外部" || len(connector.Params) != 2 || connector.Params[0].Label != "指派人" || !connector.Params[0].Required ||
 		connector.Params[1].Default == nil || *connector.Params[1].Default != "預設" {
 		t.Fatalf("connector = %+v", connector)
+	}
+}
+
+// Feature: 待辦時間儲存
+//
+//	Scenario: 寫入帶時區的文字（go-time-model: Taiwan time only）
+//	  Given 一筆只有日期、一筆帶時間的待辦
+//	  When 讀取資料庫裡的原始文字
+//	  Then 只有日期存 YYYY-MM-DD，帶時間存台灣時間加 +08:00，建立與更新時間也帶 +08:00
+func Test_TodoRepository_StoresTimesWithOffset(t *testing.T) {
+	ctx, db, todos, _ := newTodoFixture(t)
+	dateOnly, _ := todos.Create(ctx, todo.Draft{Title: "date", DueAt: whenOf("2026-12-01"), At: testNow})
+	withClock, _ := todos.Create(ctx, todo.Draft{Title: "clock", DueAt: whenOf("2026-12-01 09:30"), StartAt: whenOf("2026-11-30 08:00"), At: testNow})
+
+	type stored struct{ DueAt, StartAt, CreatedAt, UpdatedAt string }
+	read := func(id int64) stored {
+		var row stored
+		query := `SELECT COALESCE(due_at, '') AS due_at, COALESCE(start_at, '') AS start_at, created_at, updated_at FROM todos WHERE id = ?`
+		if err := db.WithContext(ctx).Raw(query, id).Scan(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
+
+	if row := read(dateOnly); row.DueAt != "2026-12-01" || row.CreatedAt != "2026-11-20 10:00:00+08:00" || row.UpdatedAt != "2026-11-20 10:00:00+08:00" {
+		t.Fatalf("date only row = %+v", row)
+	}
+	if row := read(withClock); row.DueAt != "2026-12-01 09:30:00+08:00" || row.StartAt != "2026-11-30 08:00:00+08:00" {
+		t.Fatalf("row with a clock = %+v", row)
 	}
 }

@@ -8,6 +8,8 @@ import (
 
 	"telebrain/application/todo/dto"
 	"telebrain/domain/todo"
+
+	"pkg/taipei"
 )
 
 const (
@@ -19,14 +21,8 @@ const (
 	MaxCompletedDays = 42
 
 	dateLayout        = "2006-01-02"
-	sqliteTimeLayout  = "2006-01-02 15:04:05"
 	completedTimeOnly = "15:04"
 )
-
-// TimezoneProvider returns the scheduler timezone.
-type TimezoneProvider interface {
-	Handle(ctx context.Context) (string, error)
-}
 
 // DestinationProvider returns the name of the external todo destination, or nil.
 type DestinationProvider interface {
@@ -36,29 +32,20 @@ type DestinationProvider interface {
 // ListActiveTodos lists open and doing todos for the console.
 type ListActiveTodos struct {
 	repository  todo.Repository
-	timezone    TimezoneProvider
 	destination DestinationProvider
 	now         func() time.Time
 }
 
 // NewListActiveTodos creates the query; now is time.Now in production.
-func NewListActiveTodos(repository todo.Repository, timezone TimezoneProvider, destination DestinationProvider, now func() time.Time) *ListActiveTodos {
-	return &ListActiveTodos{repository: repository, timezone: timezone, destination: destination, now: now}
+func NewListActiveTodos(repository todo.Repository, destination DestinationProvider, now func() time.Time) *ListActiveTodos {
+	return &ListActiveTodos{repository: repository, destination: destination, now: now}
 }
 
-// Handle returns the list with the local date, the timezone and the external destination.
+// Handle returns the list with the date in Taiwan and the external destination.
 func (query *ListActiveTodos) Handle(ctx context.Context) (dto.ActiveTodos, error) {
-	timezone, err := query.timezone.Handle(ctx)
-	if err != nil {
-		return dto.ActiveTodos{}, err
-	}
 	destination, err := query.destination.Handle(ctx)
 	if err != nil {
 		return dto.ActiveTodos{}, err
-	}
-	location, err := time.LoadLocation(timezone)
-	if err != nil {
-		return dto.ActiveTodos{}, todo.ErrBadTimezone
 	}
 	todos, err := query.repository.ListActive(ctx, ActiveListLimit+1)
 	if err != nil {
@@ -69,7 +56,7 @@ func (query *ListActiveTodos) Handle(ctx context.Context) (dto.ActiveTodos, erro
 		todos = todos[:ActiveListLimit]
 	}
 	return dto.ActiveTodos{
-		Today: query.now().In(location).Format(dateLayout), Timezone: timezone,
+		Today:               taipei.In(query.now()).Format(dateLayout),
 		ExternalDestination: destination, IsTruncated: isTruncated, Todos: todos,
 	}, nil
 }
@@ -122,12 +109,11 @@ func (query *GetTodo) Handle(ctx context.Context, id int64) (todo.Todo, error) {
 // ListCompletedTodos lists done todos completed within a local date range.
 type ListCompletedTodos struct {
 	repository todo.Repository
-	timezone   TimezoneProvider
 }
 
 // NewListCompletedTodos creates the query.
-func NewListCompletedTodos(repository todo.Repository, timezone TimezoneProvider) *ListCompletedTodos {
-	return &ListCompletedTodos{repository: repository, timezone: timezone}
+func NewListCompletedTodos(repository todo.Repository) *ListCompletedTodos {
+	return &ListCompletedTodos{repository: repository}
 }
 
 // Handle validates the range (at most 42 days) and returns the todos completed inside it, newest first.
@@ -148,14 +134,6 @@ func (query *ListCompletedTodos) Handle(ctx context.Context, input dto.ListCompl
 	if int(to.Sub(from).Hours()/24)+1 > MaxCompletedDays {
 		return nil, &dto.InvalidRangeError{Message: fmt.Sprintf("日期範圍不可超過 %d 天", MaxCompletedDays)}
 	}
-	timezone, err := query.timezone.Handle(ctx)
-	if err != nil {
-		return nil, err
-	}
-	location, err := time.LoadLocation(timezone)
-	if err != nil {
-		return nil, &dto.InvalidRangeError{Message: fmt.Sprintf("認不得的時區 %q", timezone)}
-	}
 
 	// 2. 取出已完成並依本地日期篩選
 	rows, err := query.repository.ListDoneWithCompletedAt(ctx)
@@ -167,11 +145,7 @@ func (query *ListCompletedTodos) Handle(ctx context.Context, input dto.ListCompl
 		if row.CompletedAt == nil {
 			continue
 		}
-		utc, err := time.ParseInLocation(sqliteTimeLayout, *row.CompletedAt, time.UTC)
-		if err != nil {
-			continue
-		}
-		local := utc.In(location)
+		local := taipei.In(*row.CompletedAt)
 		date, _ := time.Parse(dateLayout, local.Format(dateLayout))
 		if date.Before(from) || date.After(to) {
 			continue

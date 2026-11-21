@@ -12,6 +12,7 @@ import (
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
+	"telebrain/domain/memory"
 	"telebrain/domain/relay"
 	"telebrain/domain/session"
 	settingsdomain "telebrain/domain/settings"
@@ -21,6 +22,16 @@ const (
 	noReplyFallback = "（沒有回應）"
 	errorPrefix     = "大腦出錯：\n"
 	secondsPerHour  = 3600
+
+	// summaryPrompt asks for the continuation summary before a session is closed.
+	summaryPrompt = "[telebrain-session-summary]\n請用簡短繁體中文寫出目前對話的延續摘要，只保留進行中的約定、偏好與未完成事項。\n只輸出摘要本文，不要問候、不要條列標題、不要呼叫任何工具（含 send_message）。"
+	// summaryInjectPrefix and memoryInjectPrefix start the silent turns a new main-chat session receives.
+	summaryInjectPrefix = "以下是先前對話的延續摘要，請接續：\n"
+	memoryInjectPrefix  = "以下是使用者的長期記憶（偏好與約定），請遵守：\n"
+	summaryMaxChars     = 4000
+	summaryTimeout      = 45 * time.Second
+	reloadedReply       = "大腦 session 已重載。"
+	reloadFailedPrefix  = "大腦重載失敗："
 )
 
 // SessionReader reads the recorded session of a conversation.
@@ -31,6 +42,16 @@ type SessionReader interface {
 // SessionWriter records the session of a conversation.
 type SessionWriter interface {
 	Handle(ctx context.Context, record session.Record) error
+}
+
+// MemoryReader lists the memories a conversation sees.
+type MemoryReader interface {
+	Handle(ctx context.Context, viewer memory.Scope) ([]memory.Memory, error)
+}
+
+// SummaryWriter stores the continuation summary of a conversation.
+type SummaryWriter interface {
+	Handle(ctx context.Context, chatID string, threadID *string, summary string) error
 }
 
 // ReplySource hands out the reply the agent queued for a conversation.
@@ -45,6 +66,8 @@ type Options struct {
 	SessionReader SessionReader
 	SessionWriter SessionWriter
 	Replies       ReplySource
+	Memories      MemoryReader
+	SummaryWriter SummaryWriter
 	Brain         settingsdomain.BrainConfig
 	// Agents are the configured agents the briefing lists.
 	Agents       map[string]settingsdomain.AgentConfig
@@ -235,14 +258,90 @@ func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *str
 	return active, nil
 }
 
-// introduce sends the layers a new session starts with: the recorded system prompt, then the briefing in the main chat.
+// introduce sends the silent turns a new session starts with: the recorded system prompt, then in the main
+// chat the briefing, the visible memories and the stored summary.
 func (brain *Brain) introduce(ctx context.Context, active *slot, chatID string, threadID *string, recorded *session.Record) {
 	if recorded != nil && recorded.SystemPrompt != nil && *recorded.SystemPrompt != "" {
 		_, _ = active.session.Prompt(ctx, *recorded.SystemPrompt)
 	}
-	if brain.isMainChat(chatID, threadID) {
-		briefing := Briefing(brain.options.Brain.Briefing, brain.options.Agents, brain.options.Brain.OperatorSalutation)
-		_, _ = active.session.Prompt(ctx, briefing)
+	if !brain.isMainChat(chatID, threadID) {
+		return
+	}
+	briefing := Briefing(brain.options.Brain.Briefing, brain.options.Agents, brain.options.Brain.OperatorSalutation)
+	_, _ = active.session.Prompt(ctx, briefing)
+	brain.injectMemories(ctx, active, chatID, threadID)
+	if recorded != nil && recorded.Summary != nil && *recorded.Summary != "" {
+		_, _ = active.session.Prompt(ctx, summaryInjectPrefix+*recorded.Summary)
+	}
+}
+
+// injectMemories gives the session the memories the conversation sees; nothing is sent when there are none.
+func (brain *Brain) injectMemories(ctx context.Context, active *slot, chatID string, threadID *string) {
+	if brain.options.Memories == nil {
+		return
+	}
+	memories, err := brain.options.Memories.Handle(ctx, memory.Scope{ChatID: &chatID, ThreadID: threadID})
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the long-term memories", "error", err)
+		return
+	}
+	if len(memories) == 0 {
+		return
+	}
+	_, _ = active.session.Prompt(ctx, memoryInjectPrefix+memory.FormatList(memories))
+}
+
+// Reload ends the session of a conversation and opens a new one with a fresh briefing, as /reset asks.
+// A running turn is cancelled first; in the main chat the session is asked for a continuation summary before
+// it is closed. The result is the text to answer the user with.
+func (brain *Brain) Reload(ctx context.Context, chatID string, threadID *string) string {
+	if active := brain.getSlot(chatID, threadID); active != nil {
+		if !active.turn.TryLock() {
+			if err := active.session.Cancel(ctx); err != nil {
+				slog.WarnContext(ctx, "could not cancel the running turn", "chat_id", chatID, "error", err)
+			}
+			active.turn.Lock()
+		}
+		if brain.isMainChat(chatID, threadID) {
+			brain.summarize(ctx, active, chatID, threadID)
+		}
+		brain.removeSlot(ctx, chatID, threadID)
+		active.turn.Unlock()
+	}
+	if _, err := brain.ensureSlot(ctx, chatID, threadID, true); err != nil {
+		slog.ErrorContext(ctx, "could not reload the session", "chat_id", chatID, "error", err)
+		return reloadFailedPrefix + err.Error()
+	}
+	return reloadedReply
+}
+
+// summarize asks the live session for a continuation summary and stores it. A failed, late or blank
+// summary leaves the stored one alone, and a reply the turn queued with send_message is discarded.
+func (brain *Brain) summarize(ctx context.Context, active *slot, chatID string, threadID *string) {
+	active.mutex.Lock()
+	active.streamed, active.isStreaming = nil, true
+	active.mutex.Unlock()
+	turnCtx, cancel := context.WithTimeout(ctx, summaryTimeout)
+	_, err := active.session.Prompt(turnCtx, summaryPrompt)
+	cancel()
+	active.mutex.Lock()
+	summary := strings.TrimSpace(strings.Join(active.streamed, ""))
+	active.streamed, active.isStreaming = nil, false
+	active.mutex.Unlock()
+	brain.options.Replies.Pop(chatID, threadID)
+
+	if err != nil {
+		slog.WarnContext(ctx, "summary turn failed, keeping the stored summary", "chat_id", chatID, "error", err)
+		return
+	}
+	if summary == "" || brain.options.SummaryWriter == nil {
+		return
+	}
+	if runes := []rune(summary); len(runes) > summaryMaxChars {
+		summary = string(runes[:summaryMaxChars])
+	}
+	if err := brain.options.SummaryWriter.Handle(ctx, chatID, threadID, summary); err != nil {
+		slog.WarnContext(ctx, "could not store the summary", "chat_id", chatID, "error", err)
 	}
 }
 

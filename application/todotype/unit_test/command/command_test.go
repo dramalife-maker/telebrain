@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/application/todo/unit_test/fake"
 	"telebrain/application/todotype/command"
@@ -85,7 +86,7 @@ func Test_UpdateTodoType_Handle_AppliesFields_AndRejectsInvalid(t *testing.T) {
 func Test_DeleteTodoType_Handle_PublishesOnSuccess(t *testing.T) {
 	store, publisher := fake.NewTypeStore(), &fake.Publisher{}
 	id, _ := store.Add(context.Background(), "工作")
-	handler := command.NewDeleteTodoType(store, publisher)
+	handler := command.NewDeleteTodoType(store, publisher, time.Now)
 
 	_, firstErr := handler.Handle(context.Background(), id)
 	_, secondErr := handler.Handle(context.Background(), id)

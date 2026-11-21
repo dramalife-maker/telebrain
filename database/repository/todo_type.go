@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"time"
 
 	"telebrain/database/models"
 	"telebrain/domain/todo"
@@ -109,13 +110,13 @@ func (repository *TodoTypeRepository) Update(ctx context.Context, id int64, upda
 }
 
 // Delete removes the type, clears it from todos that use it and returns how many todos were cleared.
-func (repository *TodoTypeRepository) Delete(ctx context.Context, id int64) (int64, error) {
+func (repository *TodoTypeRepository) Delete(ctx context.Context, id int64, at time.Time) (int64, error) {
 	var cleared int64
 	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := requireRow(tx, "todo_types", id, todo.ErrTypeNotFound); err != nil {
 			return err
 		}
-		result := tx.Exec("UPDATE todos SET type_id = NULL, updated_at = datetime('now') WHERE type_id = ?", id)
+		result := tx.Exec("UPDATE todos SET type_id = NULL, updated_at = ? WHERE type_id = ?", models.Time{Time: at}, id)
 		if result.Error != nil {
 			return fmt.Errorf("clear todo type %d from todos: %w", id, result.Error)
 		}

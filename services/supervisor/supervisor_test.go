@@ -160,7 +160,7 @@ func startSupervisor(t *testing.T, telegramURL string) *harness {
 	console := routers.NewConsole(
 		settingsctrl.NewController(query.NewGetConfig(settingsRepository), command.NewSaveConfig(settingsRepository, state), command.NewApplyConfig(gate)),
 		statusctrl.NewController(state),
-		nil, nil, nil, nil, state,
+		nil, nil, nil, nil, nil, nil, nil, state,
 	)
 	output := &lockedBuffer{}
 	instance := supervisor.New(supervisor.Dependencies{
@@ -168,7 +168,7 @@ func startSupervisor(t *testing.T, telegramURL string) *harness {
 		State:           state,
 		Gate:            gate,
 		Console:         console,
-		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), conversation.Workdir(t.TempDir())),
+		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.Workdir(t.TempDir())),
 		TelegramBaseURL: telegramURL,
 		Output:          output,
 	})

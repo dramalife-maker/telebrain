@@ -5,12 +5,15 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
+	"strconv"
 	"sync"
 	"time"
 
+	memorycommand "telebrain/application/memory/command"
+	memoryquery "telebrain/application/memory/query"
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
+	"telebrain/domain/command"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/brain"
@@ -31,11 +34,22 @@ type Workdir string
 
 // Service runs the brain for the saved configuration.
 type Service struct {
-	resolver      domain.Resolver
-	sessionReader brain.SessionReader
-	sessionWriter brain.SessionWriter
-	replies       *relay.Relay
-	workdir       Workdir
+	resolver       domain.Resolver
+	sessionReader  brain.SessionReader
+	sessionWriter  brain.SessionWriter
+	replies        *relay.Relay
+	memories       brain.MemoryReader
+	summaryWriter  brain.SummaryWriter
+	memoryCommands MemoryCommands
+	workdir        Workdir
+}
+
+// MemoryCommands are the memory use cases the /remember command runs.
+type MemoryCommands struct {
+	Add    *memorycommand.AddMemory
+	Update *memorycommand.UpdateMemory
+	Remove *memorycommand.RemoveMemory
+	List   *memoryquery.ListVisibleMemories
 }
 
 // NewService creates the service.
@@ -44,9 +58,15 @@ func NewService(
 	sessionReader brain.SessionReader,
 	sessionWriter brain.SessionWriter,
 	replies *relay.Relay,
+	memories brain.MemoryReader,
+	summaryWriter brain.SummaryWriter,
+	memoryCommands MemoryCommands,
 	workdir Workdir,
 ) *Service {
-	return &Service{resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies, workdir: workdir}
+	return &Service{
+		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, workdir: workdir,
+	}
 }
 
 // Start polls the bot for updates and gives the allowed messages to a new brain. The returned stop function
@@ -61,6 +81,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	conversationBrain := brain.New(brain.Options{
 		Messenger: messenger, Resolver: service.resolver,
 		SessionReader: service.sessionReader, SessionWriter: service.sessionWriter, Replies: service.replies,
+		Memories: service.memories, SummaryWriter: service.summaryWriter,
 		Brain: config.Brain, Agents: config.Agents, GroupID: config.Chat.GroupID, HomeThreadID: config.Chat.HomeThreadID,
 		Workdir: string(service.workdir),
 		MCPServers: []domain.MCPServer{{
@@ -69,6 +90,8 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		Gate: brain.NewToolGate(tools),
 	})
 
+	commands := NewCommands(conversationBrain, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List)
+	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
 	var turns sync.WaitGroup
 	dispatcher := telegram.NewDispatcher(telegram.NewAllowlist(config.Chat), botUsername, func(message chat.IncomingMessage) {
 		requireMention := false
@@ -78,7 +101,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		turns.Add(1)
 		go func() {
 			defer turns.Done()
-			route(context.WithoutCancel(ctx), conversationBrain, messenger, requireMention, message)
+			route(context.WithoutCancel(ctx), conversationBrain, commands, messenger, adminID, requireMention, message)
 		}()
 	})
 	polling := make(chan struct{})
@@ -120,11 +143,29 @@ type MessageHandler interface {
 	Handle(ctx context.Context, message chat.IncomingMessage) error
 }
 
-// route gives a message to handler. Slash commands are ignored, as are group messages that do not mention
-// the bot where a mention is required; a failure is reported in the chat of the message.
-func route(ctx context.Context, handler MessageHandler, messenger chat.Messenger, requireMention bool, message chat.IncomingMessage) {
-	if strings.HasPrefix(strings.TrimLeft(message.Text, " \t\r\n"), commandPrefix) {
-		slog.InfoContext(ctx, "ignored a slash command", "chat_id", message.ConversationID)
+// CommandRunner runs a slash command and answers with the text to reply with.
+type CommandRunner interface {
+	Run(ctx context.Context, message chat.IncomingMessage) string
+}
+
+// route runs a slash command of the admin and replies with its result; a command of anyone else is dropped.
+// Any other message goes to handler, except a group message that does not mention the bot where a mention
+// is required. A failure of handler is reported in the chat of the message.
+func route(
+	ctx context.Context,
+	handler MessageHandler,
+	runner CommandRunner,
+	messenger chat.Messenger,
+	adminID string,
+	requireMention bool,
+	message chat.IncomingMessage,
+) {
+	if command.LooksLikeCommand(message.Text) {
+		if message.SenderID != adminID {
+			slog.WarnContext(ctx, "dropped a slash command of a user who is not the admin", "chat_id", message.ConversationID, "sender", message.SenderID)
+			return
+		}
+		reply(ctx, messenger, message, runner.Run(ctx, message))
 		return
 	}
 	if message.IsGroup && !message.Mentioned && requireMention {
@@ -133,11 +174,14 @@ func route(ctx context.Context, handler MessageHandler, messenger chat.Messenger
 	}
 	if err := handler.Handle(ctx, message); err != nil {
 		slog.ErrorContext(ctx, "could not handle the message", "chat_id", message.ConversationID, "error", err)
-		_, sendErr := messenger.Send(ctx, chat.SendRequest{
-			ChatID: message.ConversationID, ThreadID: message.ThreadID, Text: handleFailure + err.Error(), Format: chat.FormatPlain,
-		})
-		if sendErr != nil {
-			slog.WarnContext(ctx, "could not report the failure", "error", sendErr)
-		}
+		reply(ctx, messenger, message, handleFailure+err.Error())
+	}
+}
+
+// reply sends text to the conversation of message.
+func reply(ctx context.Context, messenger chat.Messenger, message chat.IncomingMessage, text string) {
+	_, err := messenger.Send(ctx, chat.SendRequest{ChatID: message.ConversationID, ThreadID: message.ThreadID, Text: text, Format: chat.FormatPlain})
+	if err != nil {
+		slog.WarnContext(ctx, "could not send a reply", "chat_id", message.ConversationID, "error", err)
 	}
 }

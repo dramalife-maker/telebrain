@@ -8,14 +8,18 @@ import (
 	"path/filepath"
 	"time"
 
+	memorycommand "telebrain/application/memory/command"
+	memoryquery "telebrain/application/memory/query"
 	"telebrain/cmd/rdbms/migrate"
 	eventsctrl "telebrain/controllers/events"
+	viewsctrl "telebrain/controllers/views"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/environment"
 	"telebrain/routers"
 	"telebrain/services/conversation"
 	"telebrain/services/events"
 	"telebrain/services/supervisor"
+	"telebrain/views"
 
 	"pkg/rdbms"
 
@@ -55,6 +59,9 @@ func provideSupervisorDependencies(
 	}
 }
 
+// provideViews serves the embedded console front end.
+func provideViews() *viewsctrl.Controller { return viewsctrl.NewController(views.FS) }
+
 // provideClock returns the wall clock the todo use cases read the time from.
 func provideClock() func() time.Time { return time.Now }
 
@@ -82,4 +89,14 @@ func provideBrainWorkdir(options environment.Options) (conversation.Workdir, err
 		return "", fmt.Errorf("create the brain working directory: %w", err)
 	}
 	return conversation.Workdir(directory), nil
+}
+
+// provideMemoryCommands gathers the memory use cases the remember command runs.
+func provideMemoryCommands(
+	add *memorycommand.AddMemory,
+	update *memorycommand.UpdateMemory,
+	remove *memorycommand.RemoveMemory,
+	list *memoryquery.ListVisibleMemories,
+) conversation.MemoryCommands {
+	return conversation.MemoryCommands{Add: add, Update: update, Remove: remove, List: list}
 }

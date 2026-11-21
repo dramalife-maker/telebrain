@@ -184,7 +184,7 @@ func Test_Migrate_RejectsLegacyWhitelists_ChatInBothTables(t *testing.T) {
 //	Scenario: 舊 todos 約束放寬到 doing（go-runtime-skeleton: Data migrations and seed parity）
 //	  Given todos 的 CHECK 只允許 open、done、cancelled，且有兩筆待辦
 //	  When Migrate 兩次
-//	  Then 可寫入 doing，兩筆原資料不變（done 的補上完成時間），新欄位可用
+//	  Then 可寫入 doing，兩筆原資料保留（時間改成 +08:00，done 的補上完成時間），新欄位可用
 func Test_Migrate_RelaxesTodosConstraint_PreservesRows(t *testing.T) {
 	ctx, db := openTemporaryDatabase(t)
 	execAll(ctx, t, db,
@@ -212,10 +212,10 @@ func Test_Migrate_RelaxesTodosConstraint_PreservesRows(t *testing.T) {
 	if err := db.WithContext(ctx).Raw("SELECT id, content, status, due_at, created_at, completed_at, title FROM todos WHERE id IN (1, 2) ORDER BY id").Scan(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 || rows[0].Content != "milk" || rows[0].Status != "open" || rows[0].DueAt == nil || *rows[0].DueAt != "2026-12-01" || rows[0].CreatedAt != "2026-11-01 10:00:00" {
+	if len(rows) != 2 || rows[0].Content != "milk" || rows[0].Status != "open" || rows[0].DueAt == nil || *rows[0].DueAt != "2026-12-01" || rows[0].CreatedAt != "2026-11-01 18:00:00+08:00" {
 		t.Fatalf("todo 1 = %+v", rows)
 	}
-	if rows[1].Content != "report" || rows[1].Status != "done" || rows[1].CompletedAt == nil || *rows[1].CompletedAt != "2026-11-03 09:30:00" || rows[1].Title != "" {
+	if rows[1].Content != "report" || rows[1].Status != "done" || rows[1].CompletedAt == nil || *rows[1].CompletedAt != "2026-11-03 17:30:00+08:00" || rows[1].Title != "" {
 		t.Fatalf("todo 2 = %+v", rows[1])
 	}
 }
@@ -250,5 +250,58 @@ func Test_Migrate_SkipsTodosRebuild_DoingAlreadyAllowed(t *testing.T) {
 	}
 	if !reflect.DeepEqual(before, after) || params != `{"a":"b"}` {
 		t.Fatalf("todos was rebuilt or lost data:\nbefore=%s\nafter=%s\nparams=%s", before, after, params)
+	}
+}
+
+// Feature: 資料遷移
+//
+//	Scenario: 舊的不帶時區時間文字改寫成台灣時間加 +08:00（go-time-model: Taiwan time only）
+//	  Given todos、memories、sessions 各有一筆不帶時區的 UTC 文字，todos 的 due_at/start_at 有日期、本地分鐘與本地秒三種寫法
+//	  When 直接執行兩次時間遷移
+//	  Then UTC 文字轉成台灣時間加 +08:00；due_at/start_at 的本地時間補上 +08:00，只有日期的不變；已帶 +08:00 的不變；NULL 保持 NULL
+func Test_Migrate_RewritesTimesWithOffset_LegacyText(t *testing.T) {
+	ctx, db := openTemporaryDatabase(t)
+	if err := Run(ctx, db, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	execAll(ctx, t, db,
+		`INSERT INTO todos (id, title, content, status, due_at, start_at, completed_at, created_at, updated_at) VALUES
+			(1, 'a', '', 'done', '2026-12-01', '2026-12-01 09:30', '2026-11-21 02:44:00', '2026-11-20 16:00:00', '2026-11-21 02:44:00'),
+			(2, 'b', '', 'open', '2026-12-02 14:15:30', NULL, NULL, '2026-11-21 10:44:00+08:00', '2026-11-21 10:44:00+08:00')`,
+		`INSERT INTO memories (content, created_at, updated_at) VALUES ('m', '2026-11-21 02:44:00', '2026-11-21 02:44:00')`,
+		`INSERT INTO sessions (chat_id, acp_session_id, agent, updated_at) VALUES ('1', 'a', 'x', '2026-11-21 02:44:00')`,
+	)
+
+	for run := 0; run < 2; run++ {
+		if err := (&files.Migrate1795181515{}).Up(db.WithContext(ctx)); err != nil {
+			t.Fatalf("time migration run %d: %v", run, err)
+		}
+	}
+
+	var first, second struct{ DueAt, StartAt, CompletedAt, CreatedAt, UpdatedAt *string }
+	if err := db.WithContext(ctx).Raw("SELECT due_at, start_at, completed_at, created_at, updated_at FROM todos WHERE id = 1").Scan(&first).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithContext(ctx).Raw("SELECT due_at, start_at, completed_at, created_at, updated_at FROM todos WHERE id = 2").Scan(&second).Error; err != nil {
+		t.Fatal(err)
+	}
+	var memoryStamp, sessionStamp string
+	if err := db.WithContext(ctx).Raw("SELECT created_at FROM memories").Scan(&memoryStamp).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithContext(ctx).Raw("SELECT updated_at FROM sessions").Scan(&sessionStamp).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	got := []string{
+		*first.DueAt, *first.StartAt, *first.CompletedAt, *first.CreatedAt, *first.UpdatedAt,
+		*second.DueAt, *second.CreatedAt, *second.UpdatedAt, memoryStamp, sessionStamp,
+	}
+	want := []string{
+		"2026-12-01", "2026-12-01 09:30:00+08:00", "2026-11-21 10:44:00+08:00", "2026-11-21 00:00:00+08:00", "2026-11-21 10:44:00+08:00",
+		"2026-12-02 14:15:30+08:00", "2026-11-21 10:44:00+08:00", "2026-11-21 10:44:00+08:00", "2026-11-21 10:44:00+08:00", "2026-11-21 10:44:00+08:00",
+	}
+	if !reflect.DeepEqual(got, want) || second.StartAt != nil || second.CompletedAt != nil {
+		t.Fatalf("got %v\nwant %v\nsecond = %+v", got, want, second)
 	}
 }

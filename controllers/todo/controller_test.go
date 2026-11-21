@@ -27,22 +27,29 @@ func (noDestination) Handle(context.Context) (*string, error) { return nil, nil 
 
 var fixedNow = time.Date(2026, 11, 5, 17, 0, 0, 0, time.UTC)
 
+func whenOf(text string) *todo.When {
+	when, err := todo.ParseWhen(text)
+	if err != nil {
+		panic(err)
+	}
+	return &when
+}
+
 func newApp(t *testing.T) (*fiber.App, *fake.Todos) {
 	t.Helper()
 	todos, publisher := fake.NewTodos(), &fake.Publisher{}
 	todos.Types[1] = "工作"
-	timezone := fake.Timezone("Asia/Taipei")
 	clock := func() time.Time { return fixedNow }
 	controller := todoctrl.NewController(
-		todocommand.NewCreateTodo(todos, publisher),
-		todocommand.NewUpdateTodo(todos, publisher, timezone, clock),
-		todoquery.NewListActiveTodos(todos, timezone, noDestination{}, clock),
-		todoquery.NewListCompletedTodos(todos, timezone),
+		todocommand.NewCreateTodo(todos, publisher, clock),
+		todocommand.NewUpdateTodo(todos, publisher, clock),
+		todoquery.NewListActiveTodos(todos, noDestination{}, clock),
+		todoquery.NewListCompletedTodos(todos),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/todos", handler.ResponseHandler(controller.List))
 	app.Post("/api/todos", handler.BodyHandler(controller.Create, handler.WithUnmarshalMessage("請求無法解析")))
-	app.Get("/api/todos/completed", handler.ResponseHandler(controller.ListCompleted))
+	app.Get("/api/todos/completed", handler.QueryHandler(controller.ListCompleted))
 	app.Patch("/api/todos/:id", handler.BodyHandler(controller.Update, handler.WithUnmarshalMessage("請求無法解析")))
 	return app, todos
 }
@@ -138,8 +145,8 @@ func Test_Controller_Update_Table(t *testing.T) {
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
 			app, todos := newApp(t)
-			typeID, due := int64(1), "2026-12-01"
-			todos.Seed(todo.Todo{Title: "既有", Status: todo.StatusOpen, TypeID: &typeID, DueAt: &due})
+			typeID, due := int64(1), whenOf("2026-12-01")
+			todos.Seed(todo.Todo{Title: "既有", Status: todo.StatusOpen, TypeID: &typeID, DueAt: due})
 
 			status, body := send(t, app, http.MethodPatch, testCase.path, testCase.body)
 
@@ -158,11 +165,11 @@ func Test_Controller_Update_Table(t *testing.T) {
 //	  Then 回傳 today、timezone、truncated 與該待辦的完整欄位
 func Test_Controller_List_ShapesTodo(t *testing.T) {
 	app, todos := newApp(t)
-	typeID, typeName, start, due := int64(1), "工作", "2026-12-01 09:00", "2026-12-02"
+	typeID, typeName, start, due := int64(1), "工作", whenOf("2026-12-01 09:00"), whenOf("2026-12-02")
 	sourceType, source, params := "manual", "{}", `{"a":"b"}`
 	todos.Seed(todo.Todo{
 		Title: " 標題 ", Content: "內文", Status: todo.StatusDoing, TypeID: &typeID, TypeName: &typeName,
-		StartAt: &start, DueAt: &due, SourceType: &sourceType, Source: &source, Params: &params,
+		StartAt: start, DueAt: due, SourceType: &sourceType, Source: &source, Params: &params,
 	})
 	todos.Seed(todo.Todo{Title: "  ", Status: todo.StatusOpen})
 

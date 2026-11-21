@@ -67,11 +67,11 @@ func buildCard(action cardAction, row todo.Todo, connector *todo.Connector) stri
 	if name := trimmed(row.TypeName); name != "" {
 		segments = append(segments, "類型："+name)
 	}
-	if start := trimmed(row.StartAt); start != "" {
-		segments = append(segments, "開始："+start)
+	if row.StartAt != nil {
+		segments = append(segments, "開始："+row.StartAt.String())
 	}
-	if due := trimmed(row.DueAt); due != "" {
-		segments = append(segments, "期限："+due)
+	if row.DueAt != nil {
+		segments = append(segments, "期限："+row.DueAt.String())
 	}
 	lines = append(lines, strings.Join(segments, "｜"))
 	if connector != nil {

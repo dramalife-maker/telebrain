@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"telebrain/database/models"
 	"telebrain/domain/todo"
@@ -22,18 +23,45 @@ type todoRow struct {
 	Title       string
 	Content     string
 	Status      string
-	DueAt       *string
-	StartAt     *string
+	DueAt       *models.When
+	StartAt     *models.When
 	TypeID      *int64
 	TypeName    *string
-	CompletedAt *string
+	CompletedAt *models.Time
 	SourceType  *string
 	Source      *string
 	Params      *string
 }
 
 func (row todoRow) toDomain() todo.Todo {
-	return todo.Todo(row)
+	return todo.Todo{
+		ID: row.ID, Title: row.Title, Content: row.Content, Status: row.Status,
+		DueAt: whenToDomain(row.DueAt), StartAt: whenToDomain(row.StartAt), TypeID: row.TypeID, TypeName: row.TypeName,
+		CompletedAt: timeToDomain(row.CompletedAt), SourceType: row.SourceType, Source: row.Source, Params: row.Params,
+	}
+}
+
+func whenToDomain(stored *models.When) *todo.When {
+	if stored == nil || stored.Time.IsZero() {
+		return nil
+	}
+	when := todo.NewWhen(stored.Time, stored.HasClock)
+	return &when
+}
+
+func whenToModel(when *todo.When) *models.When {
+	if when == nil {
+		return nil
+	}
+	return &models.When{Time: when.Time(), HasClock: when.HasClock()}
+}
+
+func timeToDomain(stored *models.Time) *time.Time {
+	if stored == nil || stored.IsZero() {
+		return nil
+	}
+	instant := stored.Time
+	return &instant
 }
 
 // TodoRepository stores todos in the todos table.
@@ -52,8 +80,9 @@ func NewTodoRepository(db *gorm.DB) *TodoRepository {
 func (repository *TodoRepository) Create(ctx context.Context, draft todo.Draft) (int64, error) {
 	row := models.Todo{
 		Title: draft.Title, Content: draft.Content, Status: todo.StatusOpen,
-		DueAt: draft.DueAt, StartAt: draft.StartAt, TypeID: draft.TypeID,
+		DueAt: whenToModel(draft.DueAt), StartAt: whenToModel(draft.StartAt), TypeID: draft.TypeID,
 		SourceType: draft.SourceType, Source: draft.Source, Params: draft.Params,
+		CreatedAt: models.Time{Time: draft.At}, UpdatedAt: models.Time{Time: draft.At},
 	}
 	if err := repository.db.WithContext(ctx).Create(&row).Error; err != nil {
 		return 0, fmt.Errorf("insert todo: %w", err)
@@ -76,10 +105,10 @@ func (repository *TodoRepository) Get(ctx context.Context, id int64) (todo.Todo,
 // Replace rewrites a todo, or returns todo.ErrNotFound.
 func (repository *TodoRepository) Replace(ctx context.Context, id int64, replacement todo.Replacement) error {
 	statement := `UPDATE todos SET title = ?, content = ?, type_id = ?, start_at = ?, due_at = ?, status = ?,
-		completed_at = CASE ? WHEN 'keep' THEN completed_at WHEN 'now' THEN datetime('now') ELSE NULL END,
-		updated_at = datetime('now')`
-	arguments := []any{replacement.Title, replacement.Content, replacement.TypeID, replacement.StartAt, replacement.DueAt,
-		replacement.Status, completedModeName(replacement.CompletedMode)}
+		completed_at = CASE ? WHEN 'keep' THEN completed_at WHEN 'now' THEN ? ELSE NULL END, updated_at = ?`
+	at := models.Time{Time: replacement.At}
+	arguments := []any{replacement.Title, replacement.Content, replacement.TypeID, whenToModel(replacement.StartAt), whenToModel(replacement.DueAt),
+		replacement.Status, completedModeName(replacement.CompletedMode), at, at}
 	if replacement.ReplaceParams {
 		statement += ", params = ?"
 		arguments = append(arguments, replacement.Params)
@@ -136,14 +165,15 @@ func (repository *TodoRepository) ListActive(ctx context.Context, limit int) ([]
 // ListDoneWithCompletedAt lists done todos that have a completion time, newest first.
 func (repository *TodoRepository) ListDoneWithCompletedAt(ctx context.Context) ([]todo.Todo, error) {
 	return repository.list(ctx, "completed", todoSelect+`WHERE t.status = 'done' AND t.completed_at IS NOT NULL AND trim(t.completed_at) != ''
-		ORDER BY t.completed_at DESC, t.id DESC`)
+		ORDER BY datetime(t.completed_at) DESC, t.id DESC`)
 }
 
 // SetStatus changes the status and start time; it reports false when the todo is missing or already has the status.
-func (repository *TodoRepository) SetStatus(ctx context.Context, id int64, status string, startAt *string) (bool, error) {
+func (repository *TodoRepository) SetStatus(ctx context.Context, id int64, status string, startAt *todo.When, at time.Time) (bool, error) {
+	stamp := models.Time{Time: at}
 	result := repository.db.WithContext(ctx).Exec(`UPDATE todos SET status = ?, start_at = ?,
-		completed_at = CASE WHEN ? = 'done' THEN datetime('now') ELSE NULL END, updated_at = datetime('now')
-		WHERE id = ? AND status != ?`, status, startAt, status, id, status)
+		completed_at = CASE WHEN ? = 'done' THEN ? ELSE NULL END, updated_at = ?
+		WHERE id = ? AND status != ?`, status, whenToModel(startAt), status, stamp, stamp, id, status)
 	if result.Error != nil {
 		return false, fmt.Errorf("set todo %d status: %w", id, result.Error)
 	}

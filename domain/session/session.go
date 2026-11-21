@@ -1,7 +1,10 @@
 // Package session holds the record that lets a conversation resume its agent session.
 package session
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Record is the agent session of one conversation: a chat with an optional topic (nil is the main conversation).
 type Record struct {
@@ -14,10 +17,25 @@ type Record struct {
 	Summary      *string
 }
 
+// Listing is a session row with the name of its project, as the console shows it; UpdatedAt is the stored text.
+type Listing struct {
+	ChatID       string
+	ThreadID     *string
+	ACPSessionID string
+	Agent        string
+	ProjectName  *string
+	Summary      *string
+	UpdatedAt    time.Time
+}
+
 // Repository stores session records, one per chat and topic.
 type Repository interface {
 	// Get returns the record, or nil when the conversation has none.
 	Get(ctx context.Context, chatID string, threadID *string) (*Record, error)
-	// Upsert writes the session id, agent, project and system prompt of a conversation, keeping its summary.
-	Upsert(ctx context.Context, record Record) error
+	// Upsert writes the session id, agent, project and system prompt of a conversation, keeping its summary; at is the update time.
+	Upsert(ctx context.Context, record Record, at time.Time) error
+	// SetSummary stores the continuation summary of a conversation; an empty text clears it.
+	SetSummary(ctx context.Context, chatID string, threadID *string, summary string, at time.Time) error
+	// List returns every session, the most recently updated first.
+	List(ctx context.Context) ([]Listing, error)
 }

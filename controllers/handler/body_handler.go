@@ -23,12 +23,12 @@ func WithUnmarshalMessage(message string) Option {
 	return func(opts *options) { opts.unmarshalMessage = message }
 }
 
-// BodyHandler decodes the JSON request body into a T and passes it to handle. A body that cannot be
-// decoded is returned as errorpkg.ErrUnmarshalBody. T must be a struct type; BodyHandler panics
-// when it is created with any other type.
-func BodyHandler[T any](handle func(fiber.Ctx, T) error, opts ...Option) fiber.Handler {
-	if kind := reflect.TypeFor[T]().Kind(); kind != reflect.Struct {
-		panic(fmt.Sprintf("BodyHandler only accepts struct type, got %s", reflect.TypeFor[T]()))
+// BodyHandler decodes the JSON request body into B and passes a BodyRequest to handle. A body that
+// cannot be decoded is returned as errorpkg.ErrUnmarshalBody. B must be a struct type; BodyHandler
+// panics when it is created with any other type.
+func BodyHandler[B any](handle func(*BodyRequest[B]) error, opts ...Option) fiber.Handler {
+	if kind := reflect.TypeFor[B]().Kind(); kind != reflect.Struct {
+		panic(fmt.Sprintf("BodyHandler only accepts struct type, got %s", reflect.TypeFor[B]()))
 	}
 	settings := options{unmarshalMessage: errorpkg.ErrUnmarshalBody.String()}
 	for _, opt := range opts {
@@ -36,10 +36,10 @@ func BodyHandler[T any](handle func(fiber.Ctx, T) error, opts ...Option) fiber.H
 	}
 
 	return func(ctx fiber.Ctx) error {
-		var body T
-		if err := json.Unmarshal(ctx.Req().Body(), &body); err != nil {
+		request := &BodyRequest[B]{Ctx: ctx}
+		if err := json.Unmarshal(ctx.Req().Body(), &request.Body); err != nil {
 			return errorpkg.ErrUnmarshalBody.Err().WithMessage("%s：%v", settings.unmarshalMessage, err)
 		}
-		return handle(ctx, body)
+		return handle(request)
 	}
 }

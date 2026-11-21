@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/application/todo/unit_test/fake"
 	todotypecommand "telebrain/application/todotype/command"
@@ -25,7 +26,7 @@ func newApp(t *testing.T) *fiber.App {
 		todotypequery.NewListTodoTypes(store),
 		todotypecommand.NewCreateTodoType(store, publisher),
 		todotypecommand.NewUpdateTodoType(store, publisher),
-		todotypecommand.NewDeleteTodoType(store, publisher),
+		todotypecommand.NewDeleteTodoType(store, publisher, time.Now),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/todo-types", handler.ResponseHandler(controller.List))

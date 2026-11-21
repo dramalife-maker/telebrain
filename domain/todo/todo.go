@@ -31,7 +31,6 @@ var (
 	ErrTitleTooLong  = errors.New("title too long")
 	ErrBadDate       = errors.New("bad date")
 	ErrStartAfterDue = errors.New("start after due")
-	ErrBadTimezone   = errors.New("bad timezone")
 	ErrUnknownType   = errors.New("unknown todo type")
 	ErrInvalidStatus = errors.New("invalid status")
 	ErrNotFound      = errors.New("todo not found")
@@ -47,15 +46,16 @@ var (
 
 // Todo is a stored todo with the name of its type.
 type Todo struct {
-	ID          int64
-	Title       string
-	Content     string
-	Status      string
-	DueAt       *string
-	StartAt     *string
-	TypeID      *int64
-	TypeName    *string
-	CompletedAt *string
+	ID       int64
+	Title    string
+	Content  string
+	Status   string
+	DueAt    *When
+	StartAt  *When
+	TypeID   *int64
+	TypeName *string
+	// CompletedAt is the time the todo was completed.
+	CompletedAt *time.Time
 	SourceType  *string
 	// Source is a JSON text identifying where the todo came from.
 	Source *string
@@ -86,12 +86,6 @@ type OptionalString struct {
 	Value *string
 }
 
-// Clock is the instant and zone used to fill a start time.
-type Clock struct {
-	Timezone string
-	Now      time.Time
-}
-
 // CleanTitle trims a title and checks it is present and at most TitleMaxChars characters.
 func CleanTitle(title string) (string, error) {
 	trimmed := strings.TrimSpace(title)
@@ -102,84 +96,6 @@ func CleanTitle(title string) (string, error) {
 		return "", ErrTitleTooLong
 	}
 	return trimmed, nil
-}
-
-const (
-	dateLayout     = "2006-01-02"
-	dateTimeLayout = "2006-01-02 15:04"
-)
-
-// NormalizeWhen trims a start or due value; blank means unscheduled (nil) and anything that is
-// neither YYYY-MM-DD nor YYYY-MM-DD HH:MM of a real date is ErrBadDate.
-func NormalizeWhen(value *string) (*string, error) {
-	if value == nil {
-		return nil, nil
-	}
-	trimmed := strings.TrimSpace(*value)
-	if trimmed == "" {
-		return nil, nil
-	}
-	if !IsValidWhen(trimmed) {
-		return nil, ErrBadDate
-	}
-	return &trimmed, nil
-}
-
-// IsValidWhen reports whether value is YYYY-MM-DD or YYYY-MM-DD HH:MM of a real date.
-func IsValidWhen(value string) bool {
-	if _, err := time.Parse(dateLayout, value); err == nil {
-		return true
-	}
-	_, err := time.Parse(dateTimeLayout, value)
-	return err == nil
-}
-
-// SplitWhen returns the date and the optional time of a valid value, and nil, nil otherwise.
-func SplitWhen(value string) (date, clock *string) {
-	trimmed := strings.TrimSpace(value)
-	if parsed, err := time.Parse(dateLayout, trimmed); err == nil {
-		formatted := parsed.Format(dateLayout)
-		return &formatted, nil
-	}
-	if parsed, err := time.Parse(dateTimeLayout, trimmed); err == nil {
-		formattedDate, formattedTime := parsed.Format(dateLayout), parsed.Format("15:04")
-		return &formattedDate, &formattedTime
-	}
-	return nil, nil
-}
-
-// StartAfterDue reports whether start is later than due; without a time on either side only the dates are compared.
-func StartAfterDue(start, due string) bool {
-	startDate, startTime := SplitWhen(start)
-	dueDate, dueTime := SplitWhen(due)
-	if startDate == nil || dueDate == nil {
-		return false
-	}
-	if *startDate != *dueDate {
-		return *startDate > *dueDate
-	}
-	if startTime == nil || dueTime == nil {
-		return false
-	}
-	return *startTime > *dueTime
-}
-
-// StartWhenBecomingDoing returns the start time to store: the local minute of clock when the todo
-// becomes doing from another status and has no start time, otherwise start unchanged.
-func StartWhenBecomingDoing(previousStatus, nextStatus string, start *string, clock Clock) (*string, error) {
-	isEmpty := start == nil || strings.TrimSpace(*start) == ""
-	if nextStatus == StatusDoing && previousStatus != StatusDoing && isEmpty {
-		location, err := time.LoadLocation(clock.Timezone)
-		if err != nil {
-			return nil, ErrBadTimezone
-		}
-		minute := clock.Now.In(location).Format(dateTimeLayout)
-		return &minute, nil
-	}
-	if isEmpty {
-		return nil, nil
-	}
-	return start, nil
 }
 
 // MergeParams applies patch to the stored parameters JSON: an empty value removes the key.

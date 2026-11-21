@@ -8,6 +8,8 @@ import (
 	"context"
 
 	commonquery "telebrain/application/common/query"
+	memorycommand "telebrain/application/memory/command"
+	memoryquery "telebrain/application/memory/query"
 	sessioncommand "telebrain/application/session/command"
 	sessionquery "telebrain/application/session/query"
 	"telebrain/application/settings/command"
@@ -17,6 +19,8 @@ import (
 	todotypecommand "telebrain/application/todotype/command"
 	todotypequery "telebrain/application/todotype/query"
 	mcpctrl "telebrain/controllers/mcp"
+	memoryctrl "telebrain/controllers/memory"
+	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
 	todoctrl "telebrain/controllers/todo"
@@ -24,6 +28,7 @@ import (
 	"telebrain/database/repository"
 	domainagent "telebrain/domain/agent"
 	"telebrain/domain/event"
+	memorydomain "telebrain/domain/memory"
 	"telebrain/domain/relay"
 	runtimedomain "telebrain/domain/runtime"
 	"telebrain/domain/session"
@@ -53,16 +58,36 @@ var (
 		wire.Bind(new(tododomain.TypeRepository), new(*repository.TodoTypeRepository)),
 		repository.NewConnectorRepository,
 		wire.Bind(new(tododomain.ConnectorReader), new(*repository.ConnectorRepository)),
+		repository.NewMemoryRepository,
+		wire.Bind(new(memorydomain.Repository), new(*repository.MemoryRepository)),
 		repository.NewSessionRepository,
 		wire.Bind(new(session.Repository), new(*repository.SessionRepository)),
+	)
+
+	// MemorySet provides the long-term memory use cases and their controller.
+	MemorySet = wire.NewSet(
+		memorycommand.NewAddMemory,
+		memorycommand.NewUpdateMemory,
+		memorycommand.NewRemoveMemory,
+		memoryquery.NewListVisibleMemories,
+		wire.Bind(new(brain.MemoryReader), new(*memoryquery.ListVisibleMemories)),
+		memoryquery.NewListAllMemories,
+		commonquery.NewGetChatLabels,
+		wire.Bind(new(memoryctrl.LabelProvider), new(*commonquery.GetChatLabels)),
+		memoryctrl.NewController,
+		provideMemoryCommands,
 	)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
 	ConversationSet = wire.NewSet(
 		sessionquery.NewGetSession,
+		sessionquery.NewListSessions,
 		sessioncommand.NewUpsertSession,
+		sessioncommand.NewSetSessionSummary,
+		sessionctrl.NewController,
 		wire.Bind(new(brain.SessionReader), new(*sessionquery.GetSession)),
 		wire.Bind(new(brain.SessionWriter), new(*sessioncommand.UpsertSession)),
+		wire.Bind(new(brain.SummaryWriter), new(*sessioncommand.SetSessionSummary)),
 		agent.NewResolver,
 		wire.Bind(new(domainagent.Resolver), new(*agent.Resolver)),
 		relay.New,
@@ -82,10 +107,7 @@ var (
 	// TodoSet provides the todo and todo type use cases and their controllers.
 	TodoSet = wire.NewSet(
 		provideClock,
-		commonquery.NewGetTimezone,
 		commonquery.NewGetExternalDestination,
-		wire.Bind(new(todocommand.TimezoneProvider), new(*commonquery.GetTimezone)),
-		wire.Bind(new(todoquery.TimezoneProvider), new(*commonquery.GetTimezone)),
 		wire.Bind(new(todoquery.DestinationProvider), new(*commonquery.GetExternalDestination)),
 		todocommand.NewCreateTodo,
 		todocommand.NewUpdateTodo,
@@ -107,6 +129,7 @@ var (
 	MCPSet = wire.NewSet(
 		mcp.NewTodoTools,
 		mcp.NewMessageTools,
+		mcp.NewMemoryTools,
 		mcp.NewHandler,
 		mcpctrl.NewController,
 	)
@@ -135,12 +158,13 @@ var (
 	// RouteSet provides the HTTP routes.
 	RouteSet = wire.NewSet(
 		statusctrl.NewController,
+		provideViews,
 		routers.NewConsole,
 	)
 )
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

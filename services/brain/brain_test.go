@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	memoryquery "telebrain/application/memory/query"
+	memoryfake "telebrain/application/memory/unit_test/fake"
 	"telebrain/application/session/unit_test/fake"
 	"telebrain/domain/agent"
 	"telebrain/domain/chat"
@@ -30,6 +32,10 @@ func (fake *fakeSession) ID() string { return fake.id }
 func (fake *fakeSession) Prompt(ctx context.Context, text string) (agent.Finished, error) {
 	fake.backend.mutex.Lock()
 	fake.backend.prompts = append(fake.backend.prompts, text)
+	if fake.backend.perSession == nil {
+		fake.backend.perSession = map[*fakeSession][]string{}
+	}
+	fake.backend.perSession[fake] = append(fake.backend.perSession[fake], text)
 	script := fake.backend.script
 	fake.backend.mutex.Unlock()
 	if script != nil {
@@ -40,7 +46,15 @@ func (fake *fakeSession) Prompt(ctx context.Context, text string) (agent.Finishe
 	return agent.Finished{StopReason: "end_turn"}, nil
 }
 
-func (fake *fakeSession) Cancel(context.Context) error { return nil }
+func (fake *fakeSession) Cancel(context.Context) error {
+	fake.backend.mutex.Lock()
+	onCancel := fake.backend.onCancel
+	fake.backend.mutex.Unlock()
+	if onCancel != nil {
+		onCancel()
+	}
+	return nil
+}
 
 func (fake *fakeSession) Close(context.Context) error {
 	fake.backend.mutex.Lock()
@@ -57,6 +71,9 @@ type fakeBackend struct {
 	resumed  []string
 	sessions []*fakeSession
 	script   func(ctx context.Context, session *fakeSession, text string) error
+	onCancel func()
+	// perSession holds the prompts of each session.
+	perSession map[*fakeSession][]string
 }
 
 func (backend *fakeBackend) Open(_ context.Context, options agent.OpenOptions) (agent.Session, error) {
@@ -143,7 +160,13 @@ func (messenger *fakeMessenger) operations() []operation {
 type sessionWriter struct{ repository *fake.Sessions }
 
 func (writer sessionWriter) Handle(ctx context.Context, record session.Record) error {
-	return writer.repository.Upsert(ctx, record)
+	return writer.repository.Upsert(ctx, record, time.Now())
+}
+
+type summaryWriter struct{ repository *fake.Sessions }
+
+func (writer summaryWriter) Handle(ctx context.Context, chatID string, threadID *string, summary string) error {
+	return writer.repository.SetSummary(ctx, chatID, threadID, summary, time.Now())
 }
 
 type sessionReader struct{ repository *fake.Sessions }
@@ -159,19 +182,20 @@ type fixture struct {
 	messenger *fakeMessenger
 	relay     *relay.Relay
 	sessions  *fake.Sessions
+	memories  *memoryfake.Memories
 	now       time.Time
 }
 
 func newFixture(t *testing.T, mutate func(*brain.Options)) *fixture {
 	t.Helper()
 	result := &fixture{
-		backend: &fakeBackend{}, messenger: &fakeMessenger{}, relay: relay.New(), sessions: fake.NewSessions(), now: time.Now(),
+		backend: &fakeBackend{}, messenger: &fakeMessenger{}, relay: relay.New(), sessions: fake.NewSessions(), memories: memoryfake.NewMemories(), now: time.Now(),
 	}
 	result.resolver = &fixedResolver{backend: result.backend}
 	options := brain.Options{
 		Messenger: result.messenger, Resolver: result.resolver,
 		SessionReader: sessionReader{result.sessions}, SessionWriter: sessionWriter{result.sessions},
-		Replies: result.relay,
+		Replies: result.relay, Memories: memoryquery.NewListVisibleMemories(result.memories), SummaryWriter: summaryWriter{result.sessions},
 		Brain:   settingsdomain.BrainConfig{Agent: "fake", SessionResetAfterHours: 6},
 		Agents:  map[string]settingsdomain.AgentConfig{"fake": {Enabled: true, GoodAt: "測試"}},
 		GroupID: 1001, Workdir: t.TempDir(),
@@ -261,7 +285,7 @@ func Test_Brain_Handle_ReusesSession(t *testing.T) {
 func Test_Brain_Handle_ResumesRecordedSession(t *testing.T) {
 	fixture := newFixture(t, nil)
 	fixture.queueReply("好", "plain")
-	_ = fixture.sessions.Upsert(t.Context(), session.Record{ChatID: "1001", ACPSessionID: "acp-old", Agent: "other"})
+	_ = fixture.sessions.Upsert(t.Context(), session.Record{ChatID: "1001", ACPSessionID: "acp-old", Agent: "other"}, time.Now())
 
 	_ = fixture.brain.Handle(t.Context(), message("ping"))
 
@@ -459,4 +483,22 @@ func Test_ToolGate_Allow_Table(t *testing.T) {
 			}
 		})
 	}
+}
+
+// brainOptions lets a test mutate the options a fixture builds the brain with.
+type brainOptions = brain.Options
+
+func chatMessage(text string, threadID *string) chat.IncomingMessage {
+	return chat.IncomingMessage{ConversationID: "1001", MessageID: "5", SenderID: "7", Text: text, ThreadID: threadID}
+}
+
+// promptsOf returns the prompts the index-th agent session received.
+func promptsOf(fixture *fixture, index int) []string {
+	fixture.backend.mutex.Lock()
+	defer fixture.backend.mutex.Unlock()
+	if index >= len(fixture.backend.sessions) {
+		return nil
+	}
+	target := fixture.backend.sessions[index]
+	return append([]string(nil), fixture.backend.perSession[target]...)
 }

@@ -5,20 +5,25 @@ import (
 	eventsctrl "telebrain/controllers/events"
 	"telebrain/controllers/handler"
 	mcpctrl "telebrain/controllers/mcp"
+	memoryctrl "telebrain/controllers/memory"
 	"telebrain/controllers/middleware"
+	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
 	todoctrl "telebrain/controllers/todo"
 	todotypectrl "telebrain/controllers/todotype"
+	viewsctrl "telebrain/controllers/views"
 	runtimedomain "telebrain/domain/runtime"
 
 	"github.com/gofiber/fiber/v3"
 )
 
 const (
-	requestUnparsableMessage = "請求無法解析"
-	todosUnavailableMessage  = "服務未就緒，無法管理待辦"
-	typesUnavailableMessage  = "服務未就緒，無法管理待辦類型"
+	requestUnparsableMessage  = "請求無法解析"
+	todosUnavailableMessage   = "服務未就緒，無法管理待辦"
+	typesUnavailableMessage   = "服務未就緒，無法管理待辦類型"
+	memoryUnavailableMessage  = "服務未就緒，無法管理記憶"
+	sessionUnavailableMessage = "服務未就緒，無法瀏覽 session"
 )
 
 // Console registers the console, settings and MCP routes.
@@ -28,7 +33,10 @@ type Console struct {
 	events    *eventsctrl.Controller
 	todos     *todoctrl.Controller
 	todoTypes *todotypectrl.Controller
+	memories  *memoryctrl.Controller
+	sessions  *sessionctrl.Controller
 	mcp       *mcpctrl.Controller
+	views     *viewsctrl.Controller
 	runtime   runtimedomain.StatusProvider
 }
 
@@ -39,31 +47,52 @@ func NewConsole(
 	events *eventsctrl.Controller,
 	todos *todoctrl.Controller,
 	todoTypes *todotypectrl.Controller,
+	memories *memoryctrl.Controller,
+	sessions *sessionctrl.Controller,
 	mcp *mcpctrl.Controller,
+	views *viewsctrl.Controller,
 	runtime runtimedomain.StatusProvider,
 ) *Console {
-	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, mcp: mcp, runtime: runtime}
+	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, memories: memories, sessions: sessions, mcp: mcp, views: views, runtime: runtime}
 }
 
-// Register installs every route on app; the same-origin guard covers /api and /settings/api, and /mcp
-// carries its own token check.
+// Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
+// and /mcp carries its own token check.
 func (console *Console) Register(app *fiber.App) {
+	app.Get("/", middleware.SameOrigin, console.views.Page)
+	app.Get("/settings", middleware.SameOrigin, console.views.Page)
+	app.Get("/static/*", middleware.SameOrigin, console.views.Asset)
+
 	api := app.Group("/api", middleware.SameOrigin)
 	{
 		api.Get("/status", handler.ResponseHandler(console.status.Get))
 		api.Get("/events", console.events.Get)
 
 		todos := api.Group("/todos", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
-		todos.Get("", handler.ResponseHandler(console.todos.List))
-		todos.Post("", handler.BodyHandler(console.todos.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
-		todos.Get("/completed", handler.ResponseHandler(console.todos.ListCompleted))
-		todos.Patch("/:id", handler.BodyHandler(console.todos.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		{
+			todos.Get("", handler.ResponseHandler(console.todos.List))
+			todos.Post("", handler.BodyHandler(console.todos.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			todos.Get("/completed", handler.QueryHandler(console.todos.ListCompleted))
+			todos.Patch("/:id", handler.BodyHandler(console.todos.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		}
 
 		todoTypes := api.Group("/todo-types", middleware.RequireRunning(console.runtime, typesUnavailableMessage))
-		todoTypes.Get("", handler.ResponseHandler(console.todoTypes.List))
-		todoTypes.Post("", handler.BodyHandler(console.todoTypes.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
-		todoTypes.Patch("/:id", handler.BodyHandler(console.todoTypes.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
-		todoTypes.Delete("/:id", handler.ResponseHandler(console.todoTypes.Delete))
+		{
+			todoTypes.Get("", handler.ResponseHandler(console.todoTypes.List))
+			todoTypes.Post("", handler.BodyHandler(console.todoTypes.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			todoTypes.Patch("/:id", handler.BodyHandler(console.todoTypes.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			todoTypes.Delete("/:id", handler.ResponseHandler(console.todoTypes.Delete))
+		}
+
+		memories := api.Group("/memories", middleware.RequireRunning(console.runtime, memoryUnavailableMessage))
+		{
+			memories.Get("", handler.ResponseHandler(console.memories.List))
+			memories.Post("", handler.BodyHandler(console.memories.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			memories.Put("/:id", handler.BodyHandler(console.memories.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			memories.Delete("/:id", handler.ResponseHandler(console.memories.Delete))
+		}
+
+		api.Get("/sessions", middleware.RequireRunning(console.runtime, sessionUnavailableMessage), handler.ResponseHandler(console.sessions.List))
 	}
 
 	settings := app.Group("/settings/api", middleware.SameOrigin)

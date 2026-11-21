@@ -25,6 +25,14 @@ type toolsFixture struct {
 }
 
 // newToolsFixture builds the tools on in-memory fakes; the type "工作" has id 1 and routes to connector 5.
+func whenOf(text string) *todo.When {
+	when, err := todo.ParseWhen(text)
+	if err != nil {
+		panic(err)
+	}
+	return &when
+}
+
 func newToolsFixture(t *testing.T, connectors todo.ConnectorCatalog) toolsFixture {
 	t.Helper()
 	todos, types, publisher := fake.NewTodos(), fake.NewTypeStore(), &fake.Publisher{}
@@ -33,12 +41,11 @@ func newToolsFixture(t *testing.T, connectors todo.ConnectorCatalog) toolsFixtur
 		t.Fatal(err)
 	}
 	todos.Types[typeID] = "工作"
-	timezone := fake.Timezone("Asia/Taipei")
 	clock := func() time.Time { return fixedNow }
 	tools := NewTodoTools(
-		todocommand.NewCreateTodo(todos, publisher),
-		todocommand.NewUpdateTodo(todos, publisher, timezone, clock),
-		todocommand.NewSetTodoStatus(todos, publisher, timezone, clock),
+		todocommand.NewCreateTodo(todos, publisher, clock),
+		todocommand.NewUpdateTodo(todos, publisher, clock),
+		todocommand.NewSetTodoStatus(todos, publisher, clock),
 		todoquery.NewGetTodo(todos),
 		todoquery.NewListTodosByStatus(todos),
 		typequery.NewGetTypeCatalog(types, fake.Connectors(connectors)),
@@ -101,7 +108,7 @@ func Test_TodoTools_Add_ReportsErrors_Table(t *testing.T) {
 	}
 
 	noTypes := newToolsFixture(t, todo.ConnectorCatalog{})
-	if _, err := noTypes.types.Delete(context.Background(), 1); err != nil {
+	if _, err := noTypes.types.Delete(context.Background(), 1, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if got := noTypes.tools.Add(context.Background(), AddArguments{Title: "x", Type: pointerTo("私人")}); got != "錯誤：沒有類型「私人」。目前沒有設定任何類型。" {
@@ -200,7 +207,7 @@ func Test_TodoTools_ChangeStatus_Sequence(t *testing.T) {
 //	  Then 預設只含 open 與 doing；一行一筆；不合法狀態與空清單有固定文字
 func Test_TodoTools_List_FiltersAndFormats(t *testing.T) {
 	fixture := newToolsFixture(t, todo.ConnectorCatalog{})
-	fixture.todos.Seed(todo.Todo{Title: "甲", Status: todo.StatusOpen, TypeName: pointerTo("工作"), StartAt: pointerTo("2026-12-01 09:00"), DueAt: pointerTo("2026-12-02"), Params: pointerTo(`{"a":"b"}`)})
+	fixture.todos.Seed(todo.Todo{Title: "甲", Status: todo.StatusOpen, TypeName: pointerTo("工作"), StartAt: whenOf("2026-12-01 09:00"), DueAt: whenOf("2026-12-02"), Params: pointerTo(`{"a":"b"}`)})
 	fixture.todos.Seed(todo.Todo{Title: "乙", Status: todo.StatusDoing})
 	fixture.todos.Seed(todo.Todo{Title: "丙", Status: todo.StatusDone})
 
@@ -214,7 +221,7 @@ func Test_TodoTools_List_FiltersAndFormats(t *testing.T) {
 	if active != wantActive || done != "#3 [done] 丙" || strings.Count(all, "\n") != 2 {
 		t.Fatalf("active:\n%s\ndone: %s\nall:\n%s", active, done, all)
 	}
-	if invalid != `錯誤：status 只能是 'active'、["open", "doing", "done", "cancelled"] 或 'all'。` || cancelled != "沒有符合的待辦。" {
+	if invalid != `錯誤：status 只能是 'active'、'open'、'doing'、'done'、'cancelled' 或 'all'。` || cancelled != "沒有符合的待辦。" {
 		t.Fatalf("invalid = %q, cancelled = %q", invalid, cancelled)
 	}
 }

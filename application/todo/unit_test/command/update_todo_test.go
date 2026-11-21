@@ -19,11 +19,19 @@ var fixedNow = time.Date(2026, 11, 5, 17, 0, 0, 0, time.UTC)
 func newUpdate() (*command.UpdateTodo, *fake.Todos, *fake.Publisher) {
 	repository := fake.NewTodos()
 	publisher := &fake.Publisher{}
-	return command.NewUpdateTodo(repository, publisher, fake.Timezone("Asia/Taipei"), func() time.Time { return fixedNow }), repository, publisher
+	return command.NewUpdateTodo(repository, publisher, func() time.Time { return fixedNow }), repository, publisher
+}
+
+func mustWhen(text string) *todo.When {
+	when, err := todo.ParseWhen(text)
+	if err != nil {
+		panic(err)
+	}
+	return &when
 }
 
 func seedOpen(repository *fake.Todos) int64 {
-	return repository.Seed(todo.Todo{Title: "原標題", Content: "原內文", Status: todo.StatusOpen, DueAt: pointerTo("2026-12-10")})
+	return repository.Seed(todo.Todo{Title: "原標題", Content: "原內文", Status: todo.StatusOpen, DueAt: mustWhen("2026-12-10")})
 }
 
 // Feature: 更新待辦
@@ -42,7 +50,7 @@ func Test_UpdateTodo_Handle_AppliesPartialPatch_Table(t *testing.T) {
 			name:  "title only",
 			input: dto.UpdateTodoInput{Title: pointerTo("  新標題  ")},
 			check: func(t *testing.T, got todo.Todo) {
-				if got.Title != "新標題" || got.Content != "原內文" || got.DueAt == nil || *got.DueAt != "2026-12-10" {
+				if got.Title != "新標題" || got.Content != "原內文" || got.DueAt == nil || got.DueAt.String() != "2026-12-10" {
 					t.Fatalf("todo = %+v", got)
 				}
 			},
@@ -60,7 +68,7 @@ func Test_UpdateTodo_Handle_AppliesPartialPatch_Table(t *testing.T) {
 			name:  "due cleared and start set",
 			input: dto.UpdateTodoInput{DueAt: todo.OptionalString{Set: true}, StartAt: todo.OptionalString{Set: true, Value: pointerTo("2026-12-01")}},
 			check: func(t *testing.T, got todo.Todo) {
-				if got.DueAt != nil || got.StartAt == nil || *got.StartAt != "2026-12-01" {
+				if got.DueAt != nil || got.StartAt == nil || got.StartAt.String() != "2026-12-01" {
 					t.Fatalf("todo = %+v", got)
 				}
 			},
@@ -108,13 +116,13 @@ func Test_UpdateTodo_Handle_ManagesStartAndCompletion(t *testing.T) {
 	doneAgain := update(todo.StatusDone)
 	reopened := update(todo.StatusOpen)
 
-	if doing.StartAt == nil || *doing.StartAt != "2026-11-06 01:00" || doing.CompletedAt != nil {
+	if doing.StartAt == nil || doing.StartAt.String() != "2026-11-06 01:00" || doing.CompletedAt != nil {
 		t.Fatalf("doing = %+v", doing)
 	}
 	if done.CompletedAt == nil || doneAgain.CompletedAt == nil || reopened.CompletedAt != nil {
 		t.Fatalf("done=%v again=%v reopened=%v", done.CompletedAt, doneAgain.CompletedAt, reopened.CompletedAt)
 	}
-	if reopened.StartAt == nil || *reopened.StartAt != "2026-11-06 01:00" {
+	if reopened.StartAt == nil || reopened.StartAt.String() != "2026-11-06 01:00" {
 		t.Fatalf("leaving doing must keep the start time: %+v", reopened)
 	}
 }
@@ -185,7 +193,7 @@ func Test_UpdateTodo_Handle_MergesParams(t *testing.T) {
 func Test_SetTodoStatus_Handle_ReportsChange(t *testing.T) {
 	repository := fake.NewTodos()
 	publisher := &fake.Publisher{}
-	handler := command.NewSetTodoStatus(repository, publisher, fake.Timezone("Asia/Taipei"), func() time.Time { return fixedNow })
+	handler := command.NewSetTodoStatus(repository, publisher, func() time.Time { return fixedNow })
 	id := seedOpen(repository)
 
 	first, firstErr := handler.Handle(context.Background(), id, todo.StatusDoing)
@@ -199,7 +207,7 @@ func Test_SetTodoStatus_Handle_ReportsChange(t *testing.T) {
 	if !first.Exists || !first.Changed || second.Changed || !second.Exists || missing.Exists || missing.Changed {
 		t.Fatalf("first=%+v second=%+v missing=%+v", first, second, missing)
 	}
-	if got.StartAt == nil || *got.StartAt != "2026-11-06 01:00" || len(publisher.Topics()) != 1 {
+	if got.StartAt == nil || got.StartAt.String() != "2026-11-06 01:00" || len(publisher.Topics()) != 1 {
 		t.Fatalf("todo=%+v published=%v", got, publisher.Topics())
 	}
 	if _, err := handler.Handle(context.Background(), id, "bogus"); !errors.Is(err, todo.ErrInvalidStatus) {
@@ -222,7 +230,7 @@ func Test_TodoWrites_Fail_WithoutPublishing(t *testing.T) {
 	repository, publisher := fake.NewTodos(), &fake.Publisher{}
 	statusID := seedOpen(repository)
 	repository.FailWith = errors.New("disk full")
-	setStatus := command.NewSetTodoStatus(repository, publisher, fake.Timezone("UTC"), func() time.Time { return fixedNow })
+	setStatus := command.NewSetTodoStatus(repository, publisher, func() time.Time { return fixedNow })
 	_, statusErr := setStatus.Handle(context.Background(), statusID, todo.StatusDone)
 
 	if updateErr == nil || statusErr == nil || len(updatePublisher.Topics()) != 0 || len(publisher.Topics()) != 0 {

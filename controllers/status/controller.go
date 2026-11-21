@@ -2,11 +2,10 @@
 package status
 
 import (
+	"telebrain/controllers/handler"
 	runtimedomain "telebrain/domain/runtime"
 	"telebrain/entity"
 	"telebrain/environment"
-
-	"github.com/gofiber/fiber/v3"
 )
 
 // Controller reports the runtime mode.
@@ -30,7 +29,7 @@ type Response struct {
 }
 
 // Get returns the mode, version and uptime.
-func (controller *Controller) Get(fiber.Ctx) (Response, error) {
+func (controller *Controller) Get(*handler.EmptyRequest) (Response, error) {
 	snapshot := controller.provider.Snapshot()
 	return Response{
 		OK:                   true,

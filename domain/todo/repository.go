@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
@@ -16,7 +17,7 @@ const (
 	CompletedClear CompletedMode = iota
 	// CompletedKeep leaves completed_at as it is.
 	CompletedKeep
-	// CompletedNow sets completed_at to the current UTC time.
+	// CompletedNow sets completed_at to the time of the write.
 	CompletedNow
 )
 
@@ -25,11 +26,13 @@ type Draft struct {
 	Title      string
 	Content    string
 	TypeID     *int64
-	StartAt    *string
-	DueAt      *string
+	StartAt    *When
+	DueAt      *When
 	SourceType *string
 	Source     *string
 	Params     *string
+	// At is the time of the write; it becomes created_at and updated_at.
+	At time.Time
 }
 
 // Replacement is the full validated state a todo is rewritten to.
@@ -37,13 +40,15 @@ type Replacement struct {
 	Title         string
 	Content       string
 	TypeID        *int64
-	StartAt       *string
-	DueAt         *string
+	StartAt       *When
+	DueAt         *When
 	Status        string
 	CompletedMode CompletedMode
 	// ReplaceParams tells whether Params replaces the stored parameters.
 	ReplaceParams bool
 	Params        *string
+	// At is the time of the write; it becomes updated_at, and completed_at for CompletedNow.
+	At time.Time
 }
 
 // Repository stores todos.
@@ -61,7 +66,7 @@ type Repository interface {
 	// ListDoneWithCompletedAt lists done todos that have a completion time, newest first.
 	ListDoneWithCompletedAt(ctx context.Context) ([]Todo, error)
 	// SetStatus changes the status and start time; it reports false when the todo is missing or already has the status.
-	SetStatus(ctx context.Context, id int64, status string, startAt *string) (bool, error)
+	SetStatus(ctx context.Context, id int64, status string, startAt *When, at time.Time) (bool, error)
 	// Exists reports whether the todo exists.
 	Exists(ctx context.Context, id int64) (bool, error)
 	// TypeExists reports whether the todo type exists.
@@ -141,7 +146,7 @@ type TypeRepository interface {
 	// Update applies the changes in one transaction, or returns ErrTypeNotFound, ErrTypeDuplicate or ErrUnknownConnector.
 	Update(ctx context.Context, id int64, update TypeUpdate) error
 	// Delete removes the type, clears it from todos that use it and returns how many todos were cleared.
-	Delete(ctx context.Context, id int64) (int64, error)
+	Delete(ctx context.Context, id int64, at time.Time) (int64, error)
 }
 
 // ConnectorParam is a parameter an external connector asks of its todos.

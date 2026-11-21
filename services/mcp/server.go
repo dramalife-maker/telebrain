@@ -15,10 +15,11 @@ import (
 
 // NewHandler returns the Streamable HTTP handler of the todo tools. Every request is answered on its own,
 // so a client keeps working across a restart of the process.
-func NewHandler(todos *TodoTools, messages *MessageTools) http.Handler {
+func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools) http.Handler {
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: ServerName, Version: environment.Version()}, nil)
 	registerTodoTools(server, todos)
 	registerMessageTools(server, messages)
+	registerMemoryTools(server, memories)
 	return sdkmcp.NewStreamableHTTPHandler(
 		func(*http.Request) *sdkmcp.Server { return server },
 		&sdkmcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -33,6 +34,7 @@ func ToolNames() []string {
 	return []string{
 		"send_message", "mytodo_add", "mytodo_list", "mytodo_update", "mytodo_type_list",
 		"mytodo_start", "mytodo_complete", "mytodo_cancel",
+		"memory_add", "memory_list", "memory_update", "memory_remove",
 	}
 }
 
@@ -46,6 +48,25 @@ func PermissionTitles(tool string) []string {
 		"@" + ServerName + "/" + tool,
 		tool,
 	}
+}
+
+func registerMemoryTools(server *sdkmcp.Server, tools *MemoryTools) {
+	chatID := property{"chat_id", stringSchema("呼叫當下的 chat_id；原樣帶入使用者訊息前綴裡的 chat_id。")}
+	threadID := property{"thread_id", stringSchema("呼叫當下的 topic；一般對話省略或傳 null。")}
+	memoryID := property{"memory_id", integerSchema("記憶編號。")}
+	register(server, "memory_add",
+		"新增一筆長期記憶（偏好、約束、約定），綁定呼叫當下的 chat/thread。不要用來記錄普通聊天內容；要改內容用 memory_update，要刪除用 memory_remove。全域記憶只能由使用者用 /remember add --global 寫入。",
+		objectSchema([]string{"content", "chat_id"}, property{"content", stringSchema("要長期記住的偏好、約束或約定（不是聊天逐則紀錄）。")}, chatID, threadID),
+		tools.Add)
+	register(server, "memory_list", "列出可見的長期記憶（全域 + 呼叫當下 chat/thread）。",
+		objectSchema([]string{"chat_id"}, chatID, threadID), tools.List)
+	register(server, "memory_update",
+		"更新一筆長期記憶的內容；只能改呼叫當下 chat/thread 自己的列，不能改全域或其他 thread，也不改 scope。",
+		objectSchema([]string{"memory_id", "content", "chat_id"}, memoryID, property{"content", stringSchema("覆寫後的內容；不改 scope。")}, chatID, threadID),
+		tools.Update)
+	register(server, "memory_remove",
+		"刪除一筆長期記憶；只能刪呼叫當下 chat/thread 自己的列，不能刪全域或其他 thread。",
+		objectSchema([]string{"memory_id", "chat_id"}, memoryID, chatID, threadID), tools.Remove)
 }
 
 func registerMessageTools(server *sdkmcp.Server, tools *MessageTools) {

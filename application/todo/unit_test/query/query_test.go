@@ -20,22 +20,27 @@ func (provider destination) Handle(context.Context) (*string, error) { return pr
 
 func pointerTo[T any](value T) *T { return &value }
 
+func instantOf(year int, month time.Month, day, hour, minute int) *time.Time {
+	instant := time.Date(year, month, day, hour, minute, 0, 0, time.UTC)
+	return &instant
+}
+
 // Feature: 待辦清單查詢
 //
-//	Scenario: 控制台清單帶本地今天、時區與外部目的地（go-todos-mcp-events: Todo and todo type API parity）
-//	  Given 時鐘 2026-11-05 17:00 UTC、Asia/Taipei、外部目的地「外部待辦」與 open、doing、done 各一筆
+//	Scenario: 控制台清單帶台灣的今天與外部目的地（go-time-model: Taiwan time only）
+//	  Given 時鐘 2026-11-05 17:00 UTC、外部目的地「外部待辦」與 open、doing、done 各一筆
 //	  When 呼叫 ListActiveTodos
-//	  Then today 為 2026-11-06、timezone 與目的地帶出，只含 open 與 doing，沒有被截斷
+//	  Then today 為 2026-11-06、目的地帶出，只含 open 與 doing，沒有被截斷
 func Test_ListActiveTodos_Handle_ReportsLocalToday(t *testing.T) {
 	repository := fake.NewTodos()
 	repository.Seed(todo.Todo{Title: "a", Status: todo.StatusOpen})
 	repository.Seed(todo.Todo{Title: "b", Status: todo.StatusDoing})
 	repository.Seed(todo.Todo{Title: "c", Status: todo.StatusDone})
-	handler := query.NewListActiveTodos(repository, fake.Timezone("Asia/Taipei"), destination{name: pointerTo("外部待辦")}, func() time.Time { return fixedNow })
+	handler := query.NewListActiveTodos(repository, destination{name: pointerTo("外部待辦")}, func() time.Time { return fixedNow })
 
 	result, err := handler.Handle(context.Background())
 
-	if err != nil || result.Today != "2026-11-06" || result.Timezone != "Asia/Taipei" || result.ExternalDestination == nil ||
+	if err != nil || result.Today != "2026-11-06" || result.ExternalDestination == nil ||
 		*result.ExternalDestination != "外部待辦" || len(result.Todos) != 2 || result.IsTruncated {
 		t.Fatalf("result = %+v, err = %v", result, err)
 	}
@@ -52,7 +57,7 @@ func Test_ListActiveTodos_Handle_TruncatesAtLimit(t *testing.T) {
 	for range 501 {
 		repository.Seed(todo.Todo{Title: "x", Status: todo.StatusOpen})
 	}
-	handler := query.NewListActiveTodos(repository, fake.Timezone("UTC"), destination{}, func() time.Time { return fixedNow })
+	handler := query.NewListActiveTodos(repository, destination{}, func() time.Time { return fixedNow })
 
 	result, err := handler.Handle(context.Background())
 
@@ -69,10 +74,10 @@ func Test_ListActiveTodos_Handle_TruncatesAtLimit(t *testing.T) {
 //	  Then 只回第一筆，完成日期 2026-11-06、時間 01:30
 func Test_ListCompletedTodos_Handle_FiltersByLocalDate(t *testing.T) {
 	repository := fake.NewTodos()
-	repository.Seed(todo.Todo{Title: "in range", Status: todo.StatusDone, CompletedAt: pointerTo("2026-11-05 17:30:00")})
-	repository.Seed(todo.Todo{Title: "out of range", Status: todo.StatusDone, CompletedAt: pointerTo("2026-11-01 00:00:00")})
-	repository.Seed(todo.Todo{Title: "garbled time", Status: todo.StatusDone, CompletedAt: pointerTo("not a time")})
-	handler := query.NewListCompletedTodos(repository, fake.Timezone("Asia/Taipei"))
+	repository.Seed(todo.Todo{Title: "in range", Status: todo.StatusDone, CompletedAt: instantOf(2026, 11, 5, 17, 30)})
+	repository.Seed(todo.Todo{Title: "out of range", Status: todo.StatusDone, CompletedAt: instantOf(2026, 11, 1, 0, 0)})
+	repository.Seed(todo.Todo{Title: "never completed", Status: todo.StatusDone})
+	handler := query.NewListCompletedTodos(repository)
 
 	result, err := handler.Handle(context.Background(), dto.ListCompletedInput{From: "2026-11-06", To: "2026-11-06"})
 
@@ -91,18 +96,16 @@ func Test_ListCompletedTodos_Handle_RejectsBadRange_Table(t *testing.T) {
 	tests := []struct {
 		name        string
 		input       dto.ListCompletedInput
-		timezone    string
 		wantMessage string
 	}{
-		{name: "bad from", input: dto.ListCompletedInput{From: "x", To: "2026-11-06"}, timezone: "UTC", wantMessage: "from 須為 YYYY-MM-DD"},
-		{name: "bad to", input: dto.ListCompletedInput{From: "2026-11-06", To: "y"}, timezone: "UTC", wantMessage: "to 須為 YYYY-MM-DD"},
-		{name: "from after to", input: dto.ListCompletedInput{From: "2026-11-07", To: "2026-11-06"}, timezone: "UTC", wantMessage: "from 不可晚於 to"},
-		{name: "43 days", input: dto.ListCompletedInput{From: "2026-10-01", To: "2026-11-12"}, timezone: "UTC", wantMessage: "日期範圍不可超過 42 天"},
-		{name: "unknown timezone", input: dto.ListCompletedInput{From: "2026-11-06", To: "2026-11-06"}, timezone: "Nowhere/City", wantMessage: `認不得的時區 "Nowhere/City"`},
+		{name: "bad from", input: dto.ListCompletedInput{From: "x", To: "2026-11-06"}, wantMessage: "from 須為 YYYY-MM-DD"},
+		{name: "bad to", input: dto.ListCompletedInput{From: "2026-11-06", To: "y"}, wantMessage: "to 須為 YYYY-MM-DD"},
+		{name: "from after to", input: dto.ListCompletedInput{From: "2026-11-07", To: "2026-11-06"}, wantMessage: "from 不可晚於 to"},
+		{name: "43 days", input: dto.ListCompletedInput{From: "2026-10-01", To: "2026-11-12"}, wantMessage: "日期範圍不可超過 42 天"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			handler := query.NewListCompletedTodos(fake.NewTodos(), fake.Timezone(testCase.timezone))
+			handler := query.NewListCompletedTodos(fake.NewTodos())
 
 			_, err := handler.Handle(context.Background(), testCase.input)
 
@@ -112,7 +115,7 @@ func Test_ListCompletedTodos_Handle_RejectsBadRange_Table(t *testing.T) {
 			}
 		})
 	}
-	handler := query.NewListCompletedTodos(fake.NewTodos(), fake.Timezone("UTC"))
+	handler := query.NewListCompletedTodos(fake.NewTodos())
 	if _, err := handler.Handle(context.Background(), dto.ListCompletedInput{From: "2026-11-01", To: "2026-12-12"}); err != nil {
 		t.Fatalf("42 days must be accepted: %v", err)
 	}

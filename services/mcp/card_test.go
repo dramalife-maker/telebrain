@@ -89,7 +89,7 @@ func Test_BuildCard_ActionHeaders_Table(t *testing.T) {
 func Test_BuildCard_StatusLineSegments(t *testing.T) {
 	row := todo.Todo{
 		ID: 2, Title: " ", Content: "*內文*", Status: todo.StatusDoing,
-		TypeName: pointerTo("工作"), StartAt: pointerTo("2026-12-01 09:00"), DueAt: pointerTo("2026-12-02"),
+		TypeName: pointerTo("工作"), StartAt: whenOf("2026-12-01 09:00"), DueAt: whenOf("2026-12-02"),
 	}
 
 	card := buildCard(actionStart, row, nil)

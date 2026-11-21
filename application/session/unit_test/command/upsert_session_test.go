@@ -3,10 +3,12 @@ package command_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"telebrain/application/session/command"
 	"telebrain/application/session/query"
 	"telebrain/application/session/unit_test/fake"
+	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/domain/session"
 )
 
@@ -29,14 +31,42 @@ func Test_UpsertSession_Handle_ValidatesAndStores_Table(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			repository := fake.NewSessions()
+			repository, publisher := fake.NewSessions(), &todofake.Publisher{}
 
-			err := command.NewUpsertSession(repository).Handle(context.Background(), testCase.record)
+			err := command.NewUpsertSession(repository, publisher, time.Now).Handle(context.Background(), testCase.record)
 			stored, getErr := query.NewGetSession(repository).Handle(context.Background(), testCase.record.ChatID, nil)
 
 			if (err != nil) != testCase.wantErr || getErr != nil || (stored != nil) == testCase.wantErr {
 				t.Fatalf("err=%v getErr=%v stored=%+v", err, getErr, stored)
 			}
+			if wantPublished := !testCase.wantErr; (len(publisher.Topics()) == 1) != wantPublished {
+				t.Fatalf("published %v, want a sessions event only on success", publisher.Topics())
+			}
 		})
+	}
+}
+
+// Feature: 對話 session 摘要
+//
+//	Scenario: 寫入與清除摘要並發布 sessions，列出 session（go-commands-memory: Reset summary parity）
+//	  Given 一筆主聊天 session
+//	  When 寫入摘要、再以空文字清除、列出
+//	  Then 每次寫入都發布 sessions；摘要在紀錄中被寫入與清除；列表含該 session
+func Test_SetSessionSummary_Handle_PublishesAndStores(t *testing.T) {
+	repository, publisher := fake.NewSessions(), &todofake.Publisher{}
+	_ = command.NewUpsertSession(repository, publisher, time.Now).Handle(context.Background(), session.Record{ChatID: "1001", ACPSessionID: "acp-1", Agent: "claude-code"})
+	handler := command.NewSetSessionSummary(repository, publisher, time.Now)
+
+	setErr := handler.Handle(context.Background(), "1001", nil, "摘要")
+	stored, _ := query.NewGetSession(repository).Handle(context.Background(), "1001", nil)
+	clearErr := handler.Handle(context.Background(), "1001", nil, "")
+	cleared, _ := query.NewGetSession(repository).Handle(context.Background(), "1001", nil)
+	listed, listErr := query.NewListSessions(repository).Handle(context.Background())
+
+	if setErr != nil || clearErr != nil || stored.Summary == nil || *stored.Summary != "摘要" || cleared.Summary != nil {
+		t.Fatalf("set=%v clear=%v stored=%+v cleared=%+v", setErr, clearErr, stored, cleared)
+	}
+	if len(publisher.Topics()) != 3 || listErr != nil || len(listed) != 1 || listed[0].ACPSessionID != "acp-1" {
+		t.Fatalf("published %v, listed %+v (%v)", publisher.Topics(), listed, listErr)
 	}
 }

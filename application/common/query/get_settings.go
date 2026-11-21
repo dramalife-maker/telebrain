@@ -3,55 +3,12 @@ package query
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	settingsdomain "telebrain/domain/settings"
 )
-
-// DefaultTimezone is used while no settings are stored.
-const DefaultTimezone = "UTC"
-
-// InvalidSettingsError reports stored settings that cannot be used.
-type InvalidSettingsError struct {
-	Reason string
-}
-
-// Error implements error.
-func (err *InvalidSettingsError) Error() string { return "設定無效：" + err.Reason }
-
-// IsInvalidSettings reports whether err is an InvalidSettingsError.
-func IsInvalidSettings(err error) bool {
-	var invalid *InvalidSettingsError
-	return errors.As(err, &invalid)
-}
-
-// GetTimezone returns the scheduler timezone of the stored settings.
-type GetTimezone struct {
-	repository settingsdomain.Repository
-}
-
-// NewGetTimezone creates the query.
-func NewGetTimezone(repository settingsdomain.Repository) *GetTimezone {
-	return &GetTimezone{repository: repository}
-}
-
-// Handle returns UTC when no settings exist and *InvalidSettingsError when the stored ones are unusable.
-func (query *GetTimezone) Handle(ctx context.Context) (string, error) {
-	result, err := query.repository.Load(ctx)
-	if err != nil {
-		return "", fmt.Errorf("load settings: %w", err)
-	}
-	switch result.State {
-	case settingsdomain.LoadStateLoaded:
-		return result.Config.Scheduler.Timezone, nil
-	case settingsdomain.LoadStateInvalid:
-		return "", &InvalidSettingsError{Reason: result.Reason}
-	default:
-		return DefaultTimezone, nil
-	}
-}
 
 // GetExternalDestination returns the name of the external todo destination of the inbox, or nil.
 type GetExternalDestination struct {
@@ -77,4 +34,32 @@ func (query *GetExternalDestination) Handle(ctx context.Context) (*string, error
 		return nil, nil
 	}
 	return &name, nil
+}
+
+// GetChatLabels returns the display labels of the allowed chats.
+type GetChatLabels struct {
+	repository settingsdomain.Repository
+}
+
+// NewGetChatLabels creates the query.
+func NewGetChatLabels(repository settingsdomain.Repository) *GetChatLabels {
+	return &GetChatLabels{repository: repository}
+}
+
+// Handle returns the non-blank label of each allowed chat by chat id; no labels while the settings are unusable.
+func (query *GetChatLabels) Handle(ctx context.Context) (map[string]string, error) {
+	result, err := query.repository.Load(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load settings: %w", err)
+	}
+	labels := map[string]string{}
+	if result.State != settingsdomain.LoadStateLoaded {
+		return labels, nil
+	}
+	for chatID, access := range result.Config.Chat.Allowed {
+		if access.Label != nil && strings.TrimSpace(*access.Label) != "" {
+			labels[strconv.FormatInt(chatID, 10)] = *access.Label
+		}
+	}
+	return labels, nil
 }

@@ -5,13 +5,11 @@ import (
 	"context"
 	"sort"
 	"sync"
+	"time"
 
 	"telebrain/domain/event"
 	"telebrain/domain/todo"
 )
-
-// CompletedNowMarker is the completion time the fake repository stores when asked to set it to now.
-const CompletedNowMarker = "NOW"
 
 // Todos is an in-memory todo.Repository.
 type Todos struct {
@@ -81,8 +79,8 @@ func (repository *Todos) Replace(_ context.Context, id int64, replacement todo.R
 	row.Title, row.Content, row.TypeID, row.StartAt, row.DueAt, row.Status = replacement.Title, replacement.Content, replacement.TypeID, replacement.StartAt, replacement.DueAt, replacement.Status
 	switch replacement.CompletedMode {
 	case todo.CompletedNow:
-		marker := CompletedNowMarker
-		row.CompletedAt = &marker
+		completedAt := replacement.At
+		row.CompletedAt = &completedAt
 	case todo.CompletedClear:
 		row.CompletedAt = nil
 	}
@@ -122,7 +120,7 @@ func (repository *Todos) ListDoneWithCompletedAt(_ context.Context) ([]todo.Todo
 }
 
 // SetStatus changes the status of a todo.
-func (repository *Todos) SetStatus(_ context.Context, id int64, status string, startAt *string) (bool, error) {
+func (repository *Todos) SetStatus(_ context.Context, id int64, status string, startAt *todo.When, at time.Time) (bool, error) {
 	if repository.FailWith != nil {
 		return false, repository.FailWith
 	}
@@ -133,6 +131,10 @@ func (repository *Todos) SetStatus(_ context.Context, id int64, status string, s
 		return false, nil
 	}
 	row.Status, row.StartAt = status, startAt
+	row.CompletedAt = nil
+	if status == todo.StatusDone {
+		row.CompletedAt = &at
+	}
 	repository.rows[id] = row
 	return true, nil
 }
@@ -177,12 +179,6 @@ func (publisher *Publisher) Topics() []event.Topic {
 	defer publisher.mutex.Unlock()
 	return append([]event.Topic(nil), publisher.topics...)
 }
-
-// Timezone is a fixed timezone provider.
-type Timezone string
-
-// Handle returns the timezone.
-func (timezone Timezone) Handle(context.Context) (string, error) { return string(timezone), nil }
 
 // TypeStore is an in-memory todo.TypeRepository.
 type TypeStore struct {
@@ -275,7 +271,7 @@ func (store *TypeStore) Update(_ context.Context, id int64, update todo.TypeUpda
 }
 
 // Delete removes a type.
-func (store *TypeStore) Delete(_ context.Context, id int64) (int64, error) {
+func (store *TypeStore) Delete(_ context.Context, id int64, _ time.Time) (int64, error) {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()
 	position := store.index(id)

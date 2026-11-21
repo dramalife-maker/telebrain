@@ -9,6 +9,7 @@ import (
 	"telebrain/application/todotype/command"
 	applicationdto "telebrain/application/todotype/dto"
 	"telebrain/application/todotype/query"
+	"telebrain/controllers/handler"
 	"telebrain/controllers/todotype/dto"
 	"telebrain/domain/todo"
 
@@ -38,8 +39,8 @@ func NewController(
 }
 
 // List returns the types in display order.
-func (controller *Controller) List(ctx fiber.Ctx) (dto.ListResponse, error) {
-	types, err := controller.listTypes.Handle(ctx.Context())
+func (controller *Controller) List(req *handler.EmptyRequest) (dto.ListResponse, error) {
+	types, err := controller.listTypes.Handle(req.Ctx.Context())
 	if err != nil {
 		return dto.ListResponse{}, describe(err, "讀取")
 	}
@@ -47,40 +48,40 @@ func (controller *Controller) List(ctx fiber.Ctx) (dto.ListResponse, error) {
 }
 
 // Create adds a type.
-func (controller *Controller) Create(ctx fiber.Ctx, request dto.CreateRequest) error {
-	id, err := controller.createType.Handle(ctx.Context(), request.Name)
+func (controller *Controller) Create(req *handler.BodyRequest[dto.CreateRequest]) error {
+	id, err := controller.createType.Handle(req.Ctx.Context(), req.Body.Name)
 	if err != nil {
 		return describe(err, "新增")
 	}
-	return ctx.Status(fiber.StatusCreated).JSON(dto.CreateResponse{OK: true, ID: id})
+	return req.Ctx.Status(fiber.StatusCreated).JSON(dto.CreateResponse{OK: true, ID: id})
 }
 
 // Update applies the fields present in the body to the type of the id path parameter.
-func (controller *Controller) Update(ctx fiber.Ctx, request dto.UpdateRequest) error {
-	id, err := idParameter(ctx)
+func (controller *Controller) Update(req *handler.BodyRequest[dto.UpdateRequest]) error {
+	id, err := idParameter(req.Ctx)
 	if err != nil {
 		return err
 	}
-	connectorID, err := optionalConnectorID(request.ConnectorID)
+	connectorID, err := optionalConnectorID(req.Body.ConnectorID)
 	if err != nil {
 		return err
 	}
-	err = controller.updateType.Handle(ctx.Context(), applicationdto.UpdateTodoTypeInput{
-		ID: id, Name: request.Name, SortOrder: request.SortOrder, ConnectorID: connectorID, Instruction: request.AIInstruction,
+	err = controller.updateType.Handle(req.Ctx.Context(), applicationdto.UpdateTodoTypeInput{
+		ID: id, Name: req.Body.Name, SortOrder: req.Body.SortOrder, ConnectorID: connectorID, Instruction: req.Body.AIInstruction,
 	})
 	if err != nil {
 		return describe(err, "更新")
 	}
-	return ctx.JSON(dto.OKResponse{OK: true})
+	return req.Ctx.JSON(dto.OKResponse{OK: true})
 }
 
 // Delete removes the type of the id path parameter and clears it from the todos that used it.
-func (controller *Controller) Delete(ctx fiber.Ctx) (dto.DeleteResponse, error) {
-	id, err := idParameter(ctx)
+func (controller *Controller) Delete(req *handler.EmptyRequest) (dto.DeleteResponse, error) {
+	id, err := idParameter(req.Ctx)
 	if err != nil {
 		return dto.DeleteResponse{}, err
 	}
-	cleared, err := controller.deleteType.Handle(ctx.Context(), id)
+	cleared, err := controller.deleteType.Handle(req.Ctx.Context(), id)
 	if err != nil {
 		return dto.DeleteResponse{}, describe(err, "刪除")
 	}

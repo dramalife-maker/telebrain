@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"telebrain/application/todotype/dto"
 	"telebrain/domain/event"
@@ -91,16 +92,17 @@ func (command *UpdateTodoType) Handle(ctx context.Context, input dto.UpdateTodoT
 type DeleteTodoType struct {
 	repository todo.TypeRepository
 	publisher  event.Publisher
+	now        func() time.Time
 }
 
-// NewDeleteTodoType creates the command.
-func NewDeleteTodoType(repository todo.TypeRepository, publisher event.Publisher) *DeleteTodoType {
-	return &DeleteTodoType{repository: repository, publisher: publisher}
+// NewDeleteTodoType creates the command; now is time.Now in production.
+func NewDeleteTodoType(repository todo.TypeRepository, publisher event.Publisher, now func() time.Time) *DeleteTodoType {
+	return &DeleteTodoType{repository: repository, publisher: publisher, now: now}
 }
 
 // Handle removes the type and returns how many todos lost it; a missing type is todo.ErrTypeNotFound.
 func (command *DeleteTodoType) Handle(ctx context.Context, id int64) (int64, error) {
-	cleared, err := command.repository.Delete(ctx, id)
+	cleared, err := command.repository.Delete(ctx, id, command.now())
 	if err != nil {
 		return 0, wrapTypeError("delete todo type", err)
 	}

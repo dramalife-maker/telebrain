@@ -10,8 +10,10 @@ import (
 	"context"
 	"github.com/google/wire"
 	query2 "telebrain/application/common/query"
-	command4 "telebrain/application/session/command"
-	query5 "telebrain/application/session/query"
+	command4 "telebrain/application/memory/command"
+	query5 "telebrain/application/memory/query"
+	command5 "telebrain/application/session/command"
+	query6 "telebrain/application/session/query"
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
 	command2 "telebrain/application/todo/command"
@@ -19,6 +21,8 @@ import (
 	command3 "telebrain/application/todotype/command"
 	query4 "telebrain/application/todotype/query"
 	mcp2 "telebrain/controllers/mcp"
+	"telebrain/controllers/memory"
+	"telebrain/controllers/session"
 	"telebrain/controllers/settings"
 	"telebrain/controllers/status"
 	"telebrain/controllers/todo"
@@ -26,9 +30,10 @@ import (
 	"telebrain/database/repository"
 	agent2 "telebrain/domain/agent"
 	"telebrain/domain/event"
+	memory2 "telebrain/domain/memory"
 	"telebrain/domain/relay"
 	"telebrain/domain/runtime"
-	"telebrain/domain/session"
+	session2 "telebrain/domain/session"
 	settings2 "telebrain/domain/settings"
 	todo2 "telebrain/domain/todo"
 	"telebrain/environment"
@@ -60,21 +65,30 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	hub, cleanup2 := provideEventHub()
 	eventsController := provideEventsController(hub)
 	todoRepository := repository.NewTodoRepository(db)
-	createTodo := command2.NewCreateTodo(todoRepository, hub)
-	getTimezone := query2.NewGetTimezone(settingsRepository)
 	v := provideClock()
-	updateTodo := command2.NewUpdateTodo(todoRepository, hub, getTimezone, v)
+	createTodo := command2.NewCreateTodo(todoRepository, hub, v)
+	updateTodo := command2.NewUpdateTodo(todoRepository, hub, v)
 	getExternalDestination := query2.NewGetExternalDestination(settingsRepository)
-	listActiveTodos := query3.NewListActiveTodos(todoRepository, getTimezone, getExternalDestination, v)
-	listCompletedTodos := query3.NewListCompletedTodos(todoRepository, getTimezone)
+	listActiveTodos := query3.NewListActiveTodos(todoRepository, getExternalDestination, v)
+	listCompletedTodos := query3.NewListCompletedTodos(todoRepository)
 	todoController := todo.NewController(createTodo, updateTodo, listActiveTodos, listCompletedTodos)
 	todoTypeRepository := repository.NewTodoTypeRepository(db)
 	listTodoTypes := query4.NewListTodoTypes(todoTypeRepository)
 	createTodoType := command3.NewCreateTodoType(todoTypeRepository, hub)
 	updateTodoType := command3.NewUpdateTodoType(todoTypeRepository, hub)
-	deleteTodoType := command3.NewDeleteTodoType(todoTypeRepository, hub)
+	deleteTodoType := command3.NewDeleteTodoType(todoTypeRepository, hub, v)
 	todotypeController := todotype.NewController(listTodoTypes, createTodoType, updateTodoType, deleteTodoType)
-	setTodoStatus := command2.NewSetTodoStatus(todoRepository, hub, getTimezone, v)
+	memoryRepository := repository.NewMemoryRepository(db)
+	listAllMemories := query5.NewListAllMemories(memoryRepository)
+	getChatLabels := query2.NewGetChatLabels(settingsRepository)
+	addMemory := command4.NewAddMemory(memoryRepository, hub, v)
+	updateMemory := command4.NewUpdateMemory(memoryRepository, hub, v)
+	removeMemory := command4.NewRemoveMemory(memoryRepository, hub)
+	memoryController := memory.NewController(listAllMemories, getChatLabels, addMemory, updateMemory, removeMemory)
+	sessionRepository := repository.NewSessionRepository(db)
+	listSessions := query6.NewListSessions(sessionRepository)
+	sessionController := session.NewController(listSessions)
+	setTodoStatus := command2.NewSetTodoStatus(todoRepository, hub, v)
 	getTodo := query3.NewGetTodo(todoRepository)
 	listTodosByStatus := query3.NewListTodosByStatus(todoRepository)
 	connectorRepository := repository.NewConnectorRepository(db)
@@ -82,20 +96,24 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	todoTools := mcp.NewTodoTools(createTodo, updateTodo, setTodoStatus, getTodo, listTodosByStatus, getTypeCatalog)
 	relayRelay := relay.New()
 	messageTools := mcp.NewMessageTools(relayRelay)
-	handler := mcp.NewHandler(todoTools, messageTools)
+	listVisibleMemories := query5.NewListVisibleMemories(memoryRepository)
+	memoryTools := mcp.NewMemoryTools(addMemory, updateMemory, removeMemory, listVisibleMemories)
+	handler := mcp.NewHandler(todoTools, messageTools, memoryTools)
 	mcpController := mcp2.NewController(state, handler)
-	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, mcpController, state)
+	viewsController := provideViews()
+	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, memoryController, sessionController, mcpController, viewsController, state)
 	resolver := agent.NewResolver(settingsRepository)
-	sessionRepository := repository.NewSessionRepository(db)
-	getSession := query5.NewGetSession(sessionRepository)
-	upsertSession := command4.NewUpsertSession(sessionRepository)
+	getSession := query6.NewGetSession(sessionRepository)
+	upsertSession := command5.NewUpsertSession(sessionRepository, hub, v)
+	setSessionSummary := command5.NewSetSessionSummary(sessionRepository, hub, v)
+	memoryCommands := provideMemoryCommands(addMemory, updateMemory, removeMemory, listVisibleMemories)
 	workdir, err := provideBrainWorkdir(options)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	service := conversation.NewService(resolver, getSession, upsertSession, relayRelay, workdir)
+	service := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, workdir)
 	writer := provideOutput()
 	dependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, service, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(dependencies)
@@ -111,11 +129,14 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 var (
 	// DatabaseSet provides the SQLite connection and the repositories on it.
 	DatabaseSet = wire.NewSet(
-		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewSessionRepository, wire.Bind(new(session.Repository), new(*repository.SessionRepository)),
+		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
 	)
 
+	// MemorySet provides the long-term memory use cases and their controller.
+	MemorySet = wire.NewSet(command4.NewAddMemory, command4.NewUpdateMemory, command4.NewRemoveMemory, query5.NewListVisibleMemories, wire.Bind(new(brain.MemoryReader), new(*query5.ListVisibleMemories)), query5.NewListAllMemories, query2.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query2.GetChatLabels)), memory.NewController, provideMemoryCommands)
+
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
-	ConversationSet = wire.NewSet(query5.NewGetSession, command4.NewUpsertSession, wire.Bind(new(brain.SessionReader), new(*query5.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command4.UpsertSession)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
+	ConversationSet = wire.NewSet(query6.NewGetSession, query6.NewListSessions, command5.NewUpsertSession, command5.NewSetSessionSummary, session.NewController, wire.Bind(new(brain.SessionReader), new(*query6.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command5.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command5.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
 
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(
@@ -124,11 +145,11 @@ var (
 
 	// TodoSet provides the todo and todo type use cases and their controllers.
 	TodoSet = wire.NewSet(
-		provideClock, query2.NewGetTimezone, query2.NewGetExternalDestination, wire.Bind(new(command2.TimezoneProvider), new(*query2.GetTimezone)), wire.Bind(new(query3.TimezoneProvider), new(*query2.GetTimezone)), wire.Bind(new(query3.DestinationProvider), new(*query2.GetExternalDestination)), command2.NewCreateTodo, command2.NewUpdateTodo, command2.NewSetTodoStatus, query3.NewListActiveTodos, query3.NewListCompletedTodos, query3.NewListTodosByStatus, query3.NewGetTodo, command3.NewCreateTodoType, command3.NewUpdateTodoType, command3.NewDeleteTodoType, query4.NewListTodoTypes, query4.NewGetTypeCatalog, todo.NewController, todotype.NewController,
+		provideClock, query2.NewGetExternalDestination, wire.Bind(new(query3.DestinationProvider), new(*query2.GetExternalDestination)), command2.NewCreateTodo, command2.NewUpdateTodo, command2.NewSetTodoStatus, query3.NewListActiveTodos, query3.NewListCompletedTodos, query3.NewListTodosByStatus, query3.NewGetTodo, command3.NewCreateTodoType, command3.NewUpdateTodoType, command3.NewDeleteTodoType, query4.NewListTodoTypes, query4.NewGetTypeCatalog, todo.NewController, todotype.NewController,
 	)
 
 	// MCPSet provides the MCP todo tools and the guarded endpoint.
-	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewMessageTools, mcp.NewHandler, mcp2.NewController)
+	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewMessageTools, mcp.NewMemoryTools, mcp.NewHandler, mcp2.NewController)
 
 	// SettingsSet provides the settings use cases and their controller.
 	SettingsSet = wire.NewSet(query.NewGetConfig, command.NewSaveConfig, command.NewApplyConfig, settings.NewController)
@@ -140,5 +161,5 @@ var (
 	)
 
 	// RouteSet provides the HTTP routes.
-	RouteSet = wire.NewSet(status.NewController, routers.NewConsole)
+	RouteSet = wire.NewSet(status.NewController, provideViews, routers.NewConsole)
 )

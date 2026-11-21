@@ -1,12 +1,15 @@
-// Package dto holds the JSON bodies of the todo API.
+// Package dto holds the request and response types of the todo API.
 package dto
 
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	applicationdto "telebrain/application/todo/dto"
 	"telebrain/domain/todo"
+
+	"pkg/taipei"
 )
 
 // TypeRef is the todo type a todo belongs to.
@@ -36,13 +39,13 @@ type Todo struct {
 
 // NewTodo converts a stored todo.
 func NewTodo(row todo.Todo) Todo {
-	dueDate, dueTime := splitWhen(row.DueAt)
-	startDate, startTime := splitWhen(row.StartAt)
+	dueAt, dueDate, dueTime := whenParts(row.DueAt)
+	startAt, startDate, startTime := whenParts(row.StartAt)
 	result := Todo{
 		ID: row.ID, Content: row.Content, Status: row.Status,
-		DueAt: row.DueAt, DueDate: dueDate, DueTime: dueTime,
-		StartAt: row.StartAt, StartDate: startDate, StartTime: startTime,
-		CompletedAt: row.CompletedAt, SourceType: row.SourceType,
+		DueAt: dueAt, DueDate: dueDate, DueTime: dueTime,
+		StartAt: startAt, StartDate: startDate, StartTime: startTime,
+		CompletedAt: completedText(row.CompletedAt), SourceType: row.SourceType,
 		Source: sourceValue(row.Source), Params: paramsValue(row.Params),
 	}
 	if title := strings.TrimSpace(row.Title); title != "" {
@@ -54,11 +57,25 @@ func NewTodo(row todo.Todo) Todo {
 	return result
 }
 
-func splitWhen(value *string) (date, clock *string) {
-	if value == nil {
-		return nil, nil
+// offsetLayout is Taiwan time with its offset.
+const offsetLayout = "2006-01-02 15:04:05-07:00"
+
+// whenParts is the text, the date and the time of day of a start or due; all nil when unscheduled.
+func whenParts(when *todo.When) (text, date, clock *string) {
+	if when == nil {
+		return nil, nil, nil
 	}
-	return todo.SplitWhen(*value)
+	whenText, dateText := when.String(), when.Date()
+	return &whenText, &dateText, when.Clock()
+}
+
+// completedText is the completion time as Taiwan time with its +08:00 offset.
+func completedText(completedAt *time.Time) *string {
+	if completedAt == nil {
+		return nil
+	}
+	text := taipei.In(*completedAt).Format(offsetLayout)
+	return &text
 }
 
 // sourceValue is the stored source JSON, the stored text as a JSON string when it is not JSON, or null.
@@ -110,9 +127,15 @@ func NewListResponse(list applicationdto.ActiveTodos) ListResponse {
 		todos = append(todos, NewTodo(row))
 	}
 	return ListResponse{
-		OK: true, Today: list.Today, Timezone: list.Timezone,
+		OK: true, Today: list.Today, Timezone: taipei.Name,
 		ExternalDestination: list.ExternalDestination, Truncated: list.IsTruncated, Todos: todos,
 	}
+}
+
+// CompletedRequest is the query of GET /api/todos/completed.
+type CompletedRequest struct {
+	From string `query:"from"`
+	To   string `query:"to"`
 }
 
 // CompletedResponse is the body of GET /api/todos/completed.
