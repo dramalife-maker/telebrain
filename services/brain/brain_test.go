@@ -250,7 +250,7 @@ func Test_Brain_Handle_RoundTrip(t *testing.T) {
 		t.Fatalf("operations = %+v", operations)
 	}
 	record, _ := fixture.sessions.Get(t.Context(), "1001", nil)
-	if record == nil || record.ACPSessionID != "acp-1" || record.Agent != "fake" {
+	if record == nil || record.AgentSessionID != "acp-1" || record.Agent == nil || *record.Agent != "fake" {
 		t.Fatalf("record = %+v", record)
 	}
 	if got := fixture.backend.sessions[0].options.MCPServers; len(got) != 1 || got[0].Token != "t" {
@@ -285,7 +285,7 @@ func Test_Brain_Handle_ReusesSession(t *testing.T) {
 func Test_Brain_Handle_ResumesRecordedSession(t *testing.T) {
 	fixture := newFixture(t, nil)
 	fixture.queueReply("好", "plain")
-	_ = fixture.sessions.Upsert(t.Context(), session.Record{ChatID: "1001", ACPSessionID: "acp-old", Agent: "other"}, time.Now())
+	_ = fixture.sessions.Upsert(t.Context(), session.Record{ChatID: "1001", AgentSessionID: "acp-old", Agent: stringPointer("other")}, time.Now())
 
 	_ = fixture.brain.Handle(t.Context(), message("ping"))
 

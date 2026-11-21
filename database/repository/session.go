@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"telebrain/database/models"
@@ -11,7 +12,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// SessionRepository stores the sessions table.
+// SessionRepository stores the sessions table; chat and topic ids are INTEGER columns and decimal text at this boundary.
 type SessionRepository struct {
 	db *gorm.DB
 }
@@ -24,21 +25,54 @@ func NewSessionRepository(db *gorm.DB) *SessionRepository {
 }
 
 type sessionRow struct {
-	ChatID       string
-	ThreadID     *string
-	ACPSessionID string `gorm:"column:acp_session_id"`
-	Agent        string
-	ProjectID    *int64
-	SystemPrompt *string
-	Summary      *string
+	ChatID         int64
+	ThreadID       *int64
+	AgentSessionID string
+	Agent          *string
+	ProjectID      *int64
+	SystemPrompt   *string
+	Summary        *string
+}
+
+// parseChatID reads a decimal chat id.
+func parseChatID(text string) (int64, error) {
+	value, err := strconv.ParseInt(text, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("chat id %q is not an integer", text)
+	}
+	return value, nil
+}
+
+// parseThreadID reads an optional decimal topic id; nil is the main conversation.
+func parseThreadID(text *string) (*int64, error) {
+	if text == nil {
+		return nil, nil
+	}
+	value, err := strconv.ParseInt(*text, 10, 64)
+	if err != nil {
+		return nil, fmt.Errorf("thread id %q is not an integer", *text)
+	}
+	return &value, nil
+}
+
+func formatThreadID(value *int64) *string {
+	if value == nil {
+		return nil
+	}
+	text := strconv.FormatInt(*value, 10)
+	return &text
 }
 
 // Get implements session.Repository.
 func (repository *SessionRepository) Get(ctx context.Context, chatID string, threadID *string) (*session.Record, error) {
+	chat, thread, err := parseConversation(chatID, threadID)
+	if err != nil {
+		return nil, err
+	}
 	var rows []sessionRow
-	err := repository.db.WithContext(ctx).Raw(
-		"SELECT chat_id, thread_id, acp_session_id, agent, project_id, system_prompt, summary "+
-			"FROM sessions WHERE chat_id = ? AND thread_id IS ?", chatID, threadID,
+	err = repository.db.WithContext(ctx).Raw(
+		"SELECT chat_id, thread_id, agent_session_id, agent, project_id, system_prompt, summary "+
+			"FROM sessions WHERE chat_id = ? AND thread_id IS ?", chat, thread,
 	).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("read session: %w", err)
@@ -48,19 +82,35 @@ func (repository *SessionRepository) Get(ctx context.Context, chatID string, thr
 	}
 	row := rows[0]
 	return &session.Record{
-		ChatID: row.ChatID, ThreadID: row.ThreadID, ACPSessionID: row.ACPSessionID, Agent: row.Agent,
+		ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: formatThreadID(row.ThreadID), AgentSessionID: row.AgentSessionID, Agent: row.Agent,
 		ProjectID: row.ProjectID, SystemPrompt: row.SystemPrompt, Summary: row.Summary,
 	}, nil
 }
 
+func parseConversation(chatID string, threadID *string) (int64, *int64, error) {
+	chat, err := parseChatID(chatID)
+	if err != nil {
+		return 0, nil, err
+	}
+	thread, err := parseThreadID(threadID)
+	if err != nil {
+		return 0, nil, err
+	}
+	return chat, thread, nil
+}
+
 // Upsert implements session.Repository.
 func (repository *SessionRepository) Upsert(ctx context.Context, record session.Record, at time.Time) error {
+	chat, thread, err := parseConversation(record.ChatID, record.ThreadID)
+	if err != nil {
+		return fmt.Errorf("write session: %w", err)
+	}
 	stamp := models.Time{Time: at}
-	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err = repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		update := tx.Exec(
-			"UPDATE sessions SET acp_session_id = ?, agent = ?, project_id = ?, system_prompt = ?, updated_at = ? "+
+			"UPDATE sessions SET agent_session_id = ?, agent = ?, project_id = ?, system_prompt = ?, updated_at = ? "+
 				"WHERE chat_id = ? AND thread_id IS ?",
-			record.ACPSessionID, record.Agent, record.ProjectID, record.SystemPrompt, stamp, record.ChatID, record.ThreadID,
+			record.AgentSessionID, record.Agent, record.ProjectID, record.SystemPrompt, stamp, chat, thread,
 		)
 		if update.Error != nil {
 			return update.Error
@@ -69,8 +119,8 @@ func (repository *SessionRepository) Upsert(ctx context.Context, record session.
 			return nil
 		}
 		return tx.Exec(
-			"INSERT INTO sessions (chat_id, thread_id, acp_session_id, agent, project_id, system_prompt, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-			record.ChatID, record.ThreadID, record.ACPSessionID, record.Agent, record.ProjectID, record.SystemPrompt, stamp,
+			"INSERT INTO sessions (chat_id, thread_id, agent_session_id, agent, project_id, system_prompt, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+			chat, thread, record.AgentSessionID, record.Agent, record.ProjectID, record.SystemPrompt, stamp,
 		).Error
 	})
 	if err != nil {
@@ -81,12 +131,16 @@ func (repository *SessionRepository) Upsert(ctx context.Context, record session.
 
 // SetSummary implements session.Repository.
 func (repository *SessionRepository) SetSummary(ctx context.Context, chatID string, threadID *string, summary string, at time.Time) error {
+	chat, thread, err := parseConversation(chatID, threadID)
+	if err != nil {
+		return fmt.Errorf("write session summary: %w", err)
+	}
 	var value *string
 	if summary != "" {
 		value = &summary
 	}
-	err := repository.db.WithContext(ctx).Exec(
-		"UPDATE sessions SET summary = ?, updated_at = ? WHERE chat_id = ? AND thread_id IS ?", value, models.Time{Time: at}, chatID, threadID,
+	err = repository.db.WithContext(ctx).Exec(
+		"UPDATE sessions SET summary = ?, updated_at = ? WHERE chat_id = ? AND thread_id IS ?", value, models.Time{Time: at}, chat, thread,
 	).Error
 	if err != nil {
 		return fmt.Errorf("write session summary: %w", err)
@@ -95,20 +149,20 @@ func (repository *SessionRepository) SetSummary(ctx context.Context, chatID stri
 }
 
 type sessionListingRow struct {
-	ChatID       string
-	ThreadID     *string
-	ACPSessionID string `gorm:"column:acp_session_id"`
-	Agent        string
-	ProjectName  *string
-	Summary      *string
-	UpdatedAt    models.Time
+	ChatID         int64
+	ThreadID       *int64
+	AgentSessionID string
+	Agent          *string
+	ProjectName    *string
+	Summary        *string
+	UpdatedAt      models.Time
 }
 
 // List implements session.Repository.
 func (repository *SessionRepository) List(ctx context.Context) ([]session.Listing, error) {
 	var rows []sessionListingRow
 	err := repository.db.WithContext(ctx).Raw(
-		"SELECT s.chat_id, s.thread_id, s.acp_session_id, s.agent, p.name AS project_name, s.summary, s.updated_at " +
+		"SELECT s.chat_id, s.thread_id, s.agent_session_id, s.agent, p.name AS project_name, s.summary, s.updated_at " +
 			"FROM sessions s LEFT JOIN projects p ON p.id = s.project_id ORDER BY datetime(s.updated_at) DESC",
 	).Scan(&rows).Error
 	if err != nil {
@@ -117,7 +171,7 @@ func (repository *SessionRepository) List(ctx context.Context) ([]session.Listin
 	listings := make([]session.Listing, 0, len(rows))
 	for _, row := range rows {
 		listings = append(listings, session.Listing{
-			ChatID: row.ChatID, ThreadID: row.ThreadID, ACPSessionID: row.ACPSessionID, Agent: row.Agent,
+			ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: formatThreadID(row.ThreadID), AgentSessionID: row.AgentSessionID, Agent: row.Agent,
 			ProjectName: row.ProjectName, Summary: row.Summary, UpdatedAt: row.UpdatedAt.Time,
 		})
 	}

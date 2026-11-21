@@ -24,10 +24,11 @@ func Test_UpsertSession_Handle_ValidatesAndStores_Table(t *testing.T) {
 		record  session.Record
 		wantErr bool
 	}{
-		{name: "complete", record: session.Record{ChatID: "1001", ACPSessionID: "acp-1", Agent: "claude-code"}},
-		{name: "blank session id", record: session.Record{ChatID: "1001", ACPSessionID: " ", Agent: "claude-code"}, wantErr: true},
-		{name: "blank agent", record: session.Record{ChatID: "1001", ACPSessionID: "acp-1"}, wantErr: true},
-		{name: "blank chat", record: session.Record{ACPSessionID: "acp-1", Agent: "claude-code"}, wantErr: true},
+		{name: "complete", record: session.Record{ChatID: "1001", AgentSessionID: "acp-1", Agent: agentPointer("claude-code")}},
+		{name: "blank session id", record: session.Record{ChatID: "1001", AgentSessionID: " ", Agent: agentPointer("claude-code")}, wantErr: true},
+		{name: "blank agent", record: session.Record{ChatID: "1001", AgentSessionID: "acp-1"}, wantErr: true},
+		{name: "blank agent text", record: session.Record{ChatID: "1001", AgentSessionID: "acp-1", Agent: agentPointer(" ")}, wantErr: true},
+		{name: "blank chat", record: session.Record{AgentSessionID: "acp-1", Agent: agentPointer("claude-code")}, wantErr: true},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -54,7 +55,7 @@ func Test_UpsertSession_Handle_ValidatesAndStores_Table(t *testing.T) {
 //	  Then 每次寫入都發布 sessions；摘要在紀錄中被寫入與清除；列表含該 session
 func Test_SetSessionSummary_Handle_PublishesAndStores(t *testing.T) {
 	repository, publisher := fake.NewSessions(), &todofake.Publisher{}
-	_ = command.NewUpsertSession(repository, publisher, time.Now).Handle(context.Background(), session.Record{ChatID: "1001", ACPSessionID: "acp-1", Agent: "claude-code"})
+	_ = command.NewUpsertSession(repository, publisher, time.Now).Handle(context.Background(), session.Record{ChatID: "1001", AgentSessionID: "acp-1", Agent: agentPointer("claude-code")})
 	handler := command.NewSetSessionSummary(repository, publisher, time.Now)
 
 	setErr := handler.Handle(context.Background(), "1001", nil, "摘要")
@@ -66,7 +67,9 @@ func Test_SetSessionSummary_Handle_PublishesAndStores(t *testing.T) {
 	if setErr != nil || clearErr != nil || stored.Summary == nil || *stored.Summary != "摘要" || cleared.Summary != nil {
 		t.Fatalf("set=%v clear=%v stored=%+v cleared=%+v", setErr, clearErr, stored, cleared)
 	}
-	if len(publisher.Topics()) != 3 || listErr != nil || len(listed) != 1 || listed[0].ACPSessionID != "acp-1" {
+	if len(publisher.Topics()) != 3 || listErr != nil || len(listed) != 1 || listed[0].AgentSessionID != "acp-1" {
 		t.Fatalf("published %v, listed %+v (%v)", publisher.Topics(), listed, listErr)
 	}
 }
+
+func agentPointer(name string) *string { return &name }

@@ -89,7 +89,7 @@ func (repository *Sessions) List(context.Context) ([]session.Listing, error) {
 	var listings []session.Listing
 	for _, row := range repository.rows {
 		listings = append(listings, session.Listing{
-			ChatID: row.ChatID, ThreadID: row.ThreadID, ACPSessionID: row.ACPSessionID, Agent: row.Agent, Summary: row.Summary,
+			ChatID: row.ChatID, ThreadID: row.ThreadID, AgentSessionID: row.AgentSessionID, Agent: row.Agent, Summary: row.Summary,
 			UpdatedAt: repository.times[key(row.ChatID, row.ThreadID)],
 		})
 	}

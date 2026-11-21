@@ -91,15 +91,7 @@ func (repository *SettingsRepository) Save(ctx context.Context, config settingsd
 				return fmt.Errorf("write inbox_whitelist: %w", err)
 			}
 		}
-		if err := tx.Where("1 = 1").Delete(&models.Agent{}).Error; err != nil {
-			return fmt.Errorf("clear agents: %w", err)
-		}
-		if len(agents) > 0 {
-			if err := tx.Create(&agents).Error; err != nil {
-				return fmt.Errorf("write agents: %w", err)
-			}
-		}
-		return nil
+		return saveAgents(tx, agents)
 	})
 }
 
@@ -345,4 +337,26 @@ func keepNonBlank(value *string) *string {
 		return nil
 	}
 	return value
+}
+
+// saveAgents upserts the given agents by name and deletes the stored agents that are not among them, so an agent
+// present before and after a save keeps its row and the sessions that reference it.
+func saveAgents(tx *gorm.DB, agents []models.Agent) error {
+	if len(agents) > 0 {
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, UpdateAll: true}).Create(&agents).Error; err != nil {
+			return fmt.Errorf("write agents: %w", err)
+		}
+	}
+	names := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		names = append(names, agent.Name)
+	}
+	removed := tx.Where("1 = 1")
+	if len(names) > 0 {
+		removed = tx.Where("name NOT IN ?", names)
+	}
+	if err := removed.Delete(&models.Agent{}).Error; err != nil {
+		return fmt.Errorf("remove agents: %w", err)
+	}
+	return nil
 }

@@ -334,7 +334,7 @@ func Test_Brain_Reload_UpdatesRecordKeepingSummary(t *testing.T) {
 	fixture.brain.Reload(t.Context(), "1001", nil)
 
 	after, _ := fixture.sessions.Get(t.Context(), "1001", nil)
-	if after.ACPSessionID == before.ACPSessionID || after.Summary == nil || *after.Summary != "新摘要" {
+	if after.AgentSessionID == before.AgentSessionID || after.Summary == nil || *after.Summary != "新摘要" {
 		t.Fatalf("before %+v after %+v", before, after)
 	}
 }

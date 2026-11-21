@@ -26,7 +26,7 @@ type Session struct {
 	ChatID       string  `json:"chat_id"`
 	ThreadID     *string `json:"thread_id"`
 	ACPSessionID string  `json:"acp_session_id"`
-	Agent        string  `json:"agent"`
+	Agent        *string `json:"agent"`
 	ProjectName  *string `json:"project_name"`
 	Summary      *string `json:"summary"`
 	UpdatedAt    string  `json:"updated_at"`
@@ -47,7 +47,7 @@ func (controller *Controller) List(req *handler.EmptyRequest) (ListResponse, err
 	sessions := make([]Session, 0, len(listings))
 	for _, listing := range listings {
 		sessions = append(sessions, Session{
-			ChatID: listing.ChatID, ThreadID: listing.ThreadID, ACPSessionID: listing.ACPSessionID, Agent: listing.Agent,
+			ChatID: listing.ChatID, ThreadID: listing.ThreadID, ACPSessionID: listing.AgentSessionID, Agent: listing.Agent,
 			ProjectName: listing.ProjectName, Summary: listing.Summary, UpdatedAt: updatedText(listing.UpdatedAt),
 		})
 	}

@@ -25,6 +25,9 @@ func newSessionFixture(t *testing.T) (context.Context, *SessionRepository) {
 	if err := migrate.Run(ctx, db, io.Discard); err != nil {
 		t.Fatal(err)
 	}
+	if err := db.WithContext(ctx).Exec("INSERT INTO agents (name, profile) VALUES ('claude-code', 'claude-code'), ('other', 'cursor')").Error; err != nil {
+		t.Fatal(err)
+	}
 	return ctx, NewSessionRepository(db)
 }
 
@@ -38,22 +41,22 @@ func Test_SessionRepository_UpsertThenGet(t *testing.T) {
 	ctx, repository := newSessionFixture(t)
 	topic := "42"
 
-	if err := repository.Upsert(ctx, session.Record{ChatID: "1001", ACPSessionID: "acp-1", Agent: "claude-code"}, time.Now()); err != nil {
+	if err := repository.Upsert(ctx, session.Record{ChatID: "1001", AgentSessionID: "acp-1", Agent: stringPointer("claude-code")}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.Upsert(ctx, session.Record{ChatID: "1001", ThreadID: &topic, ACPSessionID: "acp-topic", Agent: "claude-code"}, time.Now()); err != nil {
+	if err := repository.Upsert(ctx, session.Record{ChatID: "1001", ThreadID: &topic, AgentSessionID: "acp-topic", Agent: stringPointer("claude-code")}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := repository.Upsert(ctx, session.Record{ChatID: "1001", ACPSessionID: "acp-2", Agent: "other", SystemPrompt: stringPointer("hi")}, time.Now()); err != nil {
+	if err := repository.Upsert(ctx, session.Record{ChatID: "1001", AgentSessionID: "acp-2", Agent: stringPointer("other"), SystemPrompt: stringPointer("hi")}, time.Now()); err != nil {
 		t.Fatal(err)
 	}
 
 	main, err := repository.Get(ctx, "1001", nil)
-	if err != nil || main == nil || main.ACPSessionID != "acp-2" || main.Agent != "other" || main.ThreadID != nil || main.SystemPrompt == nil || *main.SystemPrompt != "hi" {
+	if err != nil || main == nil || main.AgentSessionID != "acp-2" || main.Agent == nil || *main.Agent != "other" || main.ThreadID != nil || main.SystemPrompt == nil || *main.SystemPrompt != "hi" {
 		t.Fatalf("main = %+v err = %v", main, err)
 	}
 	other, err := repository.Get(ctx, "1001", &topic)
-	if err != nil || other == nil || other.ACPSessionID != "acp-topic" || other.ThreadID == nil || *other.ThreadID != "42" {
+	if err != nil || other == nil || other.AgentSessionID != "acp-topic" || other.ThreadID == nil || *other.ThreadID != "42" {
 		t.Fatalf("topic = %+v err = %v", other, err)
 	}
 	none, err := repository.Get(ctx, "9999", nil)
@@ -71,18 +74,18 @@ func Test_SessionRepository_UpsertThenGet(t *testing.T) {
 func Test_SessionRepository_SummaryAndList(t *testing.T) {
 	ctx, repository := newSessionFixture(t)
 	topic := "42"
-	_ = repository.Upsert(ctx, session.Record{ChatID: "1001", ACPSessionID: "acp-1", Agent: "claude-code"}, time.Now())
-	_ = repository.Upsert(ctx, session.Record{ChatID: "1001", ThreadID: &topic, ACPSessionID: "acp-t", Agent: "claude-code"}, time.Now())
+	_ = repository.Upsert(ctx, session.Record{ChatID: "1001", AgentSessionID: "acp-1", Agent: stringPointer("claude-code")}, time.Now())
+	_ = repository.Upsert(ctx, session.Record{ChatID: "1001", ThreadID: &topic, AgentSessionID: "acp-t", Agent: stringPointer("claude-code")}, time.Now())
 
 	if err := repository.SetSummary(ctx, "1001", nil, "上次在談報價", time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	_ = repository.Upsert(ctx, session.Record{ChatID: "1001", ACPSessionID: "acp-2", Agent: "claude-code"}, time.Now())
+	_ = repository.Upsert(ctx, session.Record{ChatID: "1001", AgentSessionID: "acp-2", Agent: stringPointer("claude-code")}, time.Now())
 	main, _ := repository.Get(ctx, "1001", nil)
 	other, _ := repository.Get(ctx, "1001", &topic)
 	listed, listErr := repository.List(ctx)
 
-	if main.Summary == nil || *main.Summary != "上次在談報價" || main.ACPSessionID != "acp-2" || other.Summary != nil {
+	if main.Summary == nil || *main.Summary != "上次在談報價" || main.AgentSessionID != "acp-2" || other.Summary != nil {
 		t.Fatalf("main = %+v, topic = %+v", main, other)
 	}
 	if listErr != nil || len(listed) != 2 {
@@ -106,17 +109,17 @@ func Test_SessionRepository_StoresUpdateTimeWithOffset(t *testing.T) {
 	ctx, repository := newSessionFixture(t)
 	older := time.Date(2026, 11, 20, 2, 0, 0, 0, time.UTC)
 	newer := older.Add(time.Hour)
-	_ = repository.Upsert(ctx, session.Record{ChatID: "older", ACPSessionID: "a", Agent: "x"}, older)
-	_ = repository.Upsert(ctx, session.Record{ChatID: "newer", ACPSessionID: "b", Agent: "x"}, newer)
+	_ = repository.Upsert(ctx, session.Record{ChatID: "10", AgentSessionID: "a", Agent: stringPointer("claude-code")}, older)
+	_ = repository.Upsert(ctx, session.Record{ChatID: "20", AgentSessionID: "b", Agent: stringPointer("claude-code")}, newer)
 
 	var stored string
-	rawErr := repository.db.WithContext(ctx).Raw("SELECT updated_at FROM sessions WHERE chat_id = 'newer'").Scan(&stored).Error
+	rawErr := repository.db.WithContext(ctx).Raw("SELECT updated_at FROM sessions WHERE chat_id = 20").Scan(&stored).Error
 	listed, listErr := repository.List(ctx)
 
 	if rawErr != nil || stored != "2026-11-20 11:00:00+08:00" {
 		t.Fatalf("stored = %q, err = %v", stored, rawErr)
 	}
-	if listErr != nil || len(listed) != 2 || listed[0].ChatID != "newer" || !listed[0].UpdatedAt.Equal(newer) {
+	if listErr != nil || len(listed) != 2 || listed[0].ChatID != "20" || !listed[0].UpdatedAt.Equal(newer) {
 		t.Fatalf("listed = %+v err = %v", listed, listErr)
 	}
 }

@@ -269,7 +269,7 @@ func Test_Migrate_RewritesTimesWithOffset_LegacyText(t *testing.T) {
 			(1, 'a', '', 'done', '2026-12-01', '2026-12-01 09:30', '2026-11-21 02:44:00', '2026-11-20 16:00:00', '2026-11-21 02:44:00'),
 			(2, 'b', '', 'open', '2026-12-02 14:15:30', NULL, NULL, '2026-11-21 10:44:00+08:00', '2026-11-21 10:44:00+08:00')`,
 		`INSERT INTO memories (content, created_at, updated_at) VALUES ('m', '2026-11-21 02:44:00', '2026-11-21 02:44:00')`,
-		`INSERT INTO sessions (chat_id, acp_session_id, agent, updated_at) VALUES ('1', 'a', 'x', '2026-11-21 02:44:00')`,
+		`INSERT INTO sessions (chat_id, agent_session_id, updated_at) VALUES (1, 'a', '2026-11-21 02:44:00')`,
 	)
 
 	for run := 0; run < 2; run++ {

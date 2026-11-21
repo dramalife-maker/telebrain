@@ -208,8 +208,10 @@ func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *str
 		return nil, fmt.Errorf("read session record: %w", err)
 	}
 	agentName := brain.options.Brain.Agent
-	if recorded != nil {
-		agentName = recorded.Agent
+	// 紀錄的 agent 為 NULL 時，舊的 agent session id 沒有對應的 agent 可恢復
+	canResume := recorded != nil && recorded.Agent != nil
+	if canResume {
+		agentName = *recorded.Agent
 	}
 	resolved, err := brain.options.Resolver.Resolve(ctx, agentName)
 	if err != nil {
@@ -222,8 +224,8 @@ func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *str
 		OnEvent: func(event domain.Event) { active.onEvent(context.WithoutCancel(ctx), event) },
 	}
 	isNew := true
-	if recorded != nil && !forceNew {
-		resumed, resumeErr := resolved.Backend.Resume(ctx, recorded.ACPSessionID, openOptions)
+	if canResume && !forceNew {
+		resumed, resumeErr := resolved.Backend.Resume(ctx, recorded.AgentSessionID, openOptions)
 		if resumeErr == nil {
 			active.session, isNew = resumed, false
 		} else {
@@ -239,7 +241,7 @@ func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *str
 	}
 
 	// 3. 記錄 session 並登記
-	record := session.Record{ChatID: chatID, ThreadID: threadID, ACPSessionID: active.session.ID(), Agent: agentName}
+	record := session.Record{ChatID: chatID, ThreadID: threadID, AgentSessionID: active.session.ID(), Agent: &agentName}
 	if recorded != nil {
 		record.ProjectID, record.SystemPrompt = recorded.ProjectID, recorded.SystemPrompt
 	}
