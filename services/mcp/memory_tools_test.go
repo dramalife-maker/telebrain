@@ -19,8 +19,16 @@ func newMemoryTools() (*MemoryTools, *fake.Memories, *todofake.Publisher) {
 	repository, publisher := fake.NewMemories(), &todofake.Publisher{}
 	return NewMemoryTools(
 		command.NewAddMemory(repository, publisher, time.Now), command.NewUpdateMemory(repository, publisher, time.Now),
-		command.NewRemoveMemory(repository, publisher), query.NewListVisibleMemories(repository),
+		command.NewRemoveMemory(repository, publisher), query.NewListVisibleMemories(repository), &recordingNotifier{},
 	), repository, publisher
+}
+
+func newMemoryToolsWithNotifier() (*MemoryTools, *recordingNotifier) {
+	repository, publisher, notifier := fake.NewMemories(), &todofake.Publisher{}, &recordingNotifier{}
+	return NewMemoryTools(
+		command.NewAddMemory(repository, publisher, time.Now), command.NewUpdateMemory(repository, publisher, time.Now),
+		command.NewRemoveMemory(repository, publisher), query.NewListVisibleMemories(repository), notifier,
+	), notifier
 }
 
 func memoryScope(chatID, threadID string) memory.Scope {

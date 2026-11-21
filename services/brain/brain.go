@@ -189,16 +189,34 @@ func (brain *Brain) isMainChat(chatID string, threadID *string) bool {
 	}
 }
 
+// openRequest says how a session is opened.
+type openRequest struct {
+	// forceNew skips the resume and replaces a live session.
+	forceNew bool
+	// agent names the agent to open instead of the recorded or default one.
+	agent *string
+	// summaryEverywhere gives topic sessions the stored summary too, as the session of an agent switch gets it.
+	summaryEverywhere bool
+}
+
 // ensureSlot returns the live session of the conversation: the one in memory while it is young, else one
 // resumed from the recorded id, else a new one. forceNew skips the resume.
 func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *string, forceNew bool) (*slot, error) {
+	return brain.openSlot(ctx, chatID, threadID, openRequest{forceNew: forceNew})
+}
+
+func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *string, request openRequest) (*slot, error) {
+	forceNew := request.forceNew
+	// 到期的 session 必須在取得 ensureMutex 之前收掉
+	if existing := brain.getSlot(chatID, threadID); existing != nil && !forceNew && brain.isExpired(existing) {
+		brain.closeSlot(ctx, existing, chatID, threadID, brain.isMainChat(chatID, threadID))
+	}
 	brain.ensureMutex.Lock()
 	defer brain.ensureMutex.Unlock()
 
 	// 1. 沿用記憶體裡還沒過期的 session
 	if existing := brain.getSlot(chatID, threadID); existing != nil {
-		lifetime := time.Duration(brain.options.Brain.SessionResetAfterHours) * secondsPerHour * time.Second
-		if !forceNew && brain.options.Now().Sub(existing.openedAt) <= lifetime {
+		if !forceNew && !brain.isExpired(existing) {
 			return existing, nil
 		}
 		brain.removeSlot(ctx, chatID, threadID)
@@ -215,6 +233,9 @@ func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *str
 	}
 	// 紀錄的 agent 為 NULL 或 session id 為空時，沒有可恢復的 agent session
 	canResume := recorded != nil && recorded.Agent != nil && recorded.AgentSessionID != ""
+	if request.agent != nil {
+		agentName = *request.agent
+	}
 	resolved, err := brain.options.Resolver.Resolve(ctx, agentName)
 	if err != nil {
 		return nil, err
@@ -258,7 +279,7 @@ func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *str
 
 	// 4. 新建的底層 session 先送 system prompt 與開場說明
 	if isNew {
-		brain.introduce(ctx, active, chatID, threadID, recorded)
+		brain.introduce(ctx, active, chatID, threadID, recorded, request.summaryEverywhere)
 		brain.syncRecord(ctx, active)
 	}
 	return active, nil
@@ -281,18 +302,19 @@ func (brain *Brain) syncRecord(ctx context.Context, active *slot) {
 }
 
 // introduce sends the silent turns a new session starts with: the recorded system prompt, then in the main
-// chat the briefing, the visible memories and the stored summary.
-func (brain *Brain) introduce(ctx context.Context, active *slot, chatID string, threadID *string, recorded *session.Record) {
+// chat the briefing and the visible memories, then the stored summary in the main chat or, with
+// summaryEverywhere, in any conversation.
+func (brain *Brain) introduce(ctx context.Context, active *slot, chatID string, threadID *string, recorded *session.Record, summaryEverywhere bool) {
 	if recorded != nil && recorded.SystemPrompt != nil && *recorded.SystemPrompt != "" {
 		_, _ = active.session.Prompt(ctx, *recorded.SystemPrompt)
 	}
-	if !brain.isMainChat(chatID, threadID) {
-		return
+	isMain := brain.isMainChat(chatID, threadID)
+	if isMain {
+		briefing := Briefing(brain.options.Brain.Briefing, brain.options.Agents, brain.options.Brain.OperatorSalutation)
+		_, _ = active.session.Prompt(ctx, briefing)
+		brain.injectMemories(ctx, active, chatID, threadID)
 	}
-	briefing := Briefing(brain.options.Brain.Briefing, brain.options.Agents, brain.options.Brain.OperatorSalutation)
-	_, _ = active.session.Prompt(ctx, briefing)
-	brain.injectMemories(ctx, active, chatID, threadID)
-	if recorded != nil && recorded.Summary != nil && *recorded.Summary != "" {
+	if (isMain || summaryEverywhere) && recorded != nil && recorded.Summary != nil && *recorded.Summary != "" {
 		_, _ = active.session.Prompt(ctx, summaryInjectPrefix+*recorded.Summary)
 	}
 }
@@ -317,24 +339,60 @@ func (brain *Brain) injectMemories(ctx context.Context, active *slot, chatID str
 // A running turn is cancelled first; in the main chat the session is asked for a continuation summary before
 // it is closed. The result is the text to answer the user with.
 func (brain *Brain) Reload(ctx context.Context, chatID string, threadID *string) string {
-	if active := brain.getSlot(chatID, threadID); active != nil {
-		if !active.turn.TryLock() {
-			if err := active.session.Cancel(ctx); err != nil {
-				slog.WarnContext(ctx, "could not cancel the running turn", "chat_id", chatID, "error", err)
-			}
-			active.turn.Lock()
-		}
-		if brain.isMainChat(chatID, threadID) {
-			brain.summarize(ctx, active, chatID, threadID)
-		}
-		brain.removeSlot(ctx, chatID, threadID)
-		active.turn.Unlock()
-	}
+	brain.closeLive(ctx, chatID, threadID, brain.isMainChat(chatID, threadID))
 	if _, err := brain.ensureSlot(ctx, chatID, threadID, true); err != nil {
 		slog.ErrorContext(ctx, "could not reload the session", "chat_id", chatID, "error", err)
 		return reloadFailedPrefix + err.Error()
 	}
 	return reloadedReply
+}
+
+// isExpired reports whether the session has been open longer than session_reset_after_hours.
+func (brain *Brain) isExpired(active *slot) bool {
+	lifetime := time.Duration(brain.options.Brain.SessionResetAfterHours) * secondsPerHour * time.Second
+	return brain.options.Now().Sub(active.openedAt) > lifetime
+}
+
+// closeLive ends the live session of a conversation after cancelling its running turn; with withSummary it is
+// asked for a continuation summary first.
+func (brain *Brain) closeLive(ctx context.Context, chatID string, threadID *string, withSummary bool) {
+	if active := brain.getSlot(chatID, threadID); active != nil {
+		brain.closeSlot(ctx, active, chatID, threadID, withSummary)
+	}
+}
+
+// closeSlot ends active as closeLive does; it does nothing when the conversation has meanwhile been given
+// another session.
+func (brain *Brain) closeSlot(ctx context.Context, active *slot, chatID string, threadID *string, withSummary bool) {
+	if !active.turn.TryLock() {
+		if err := active.session.Cancel(ctx); err != nil {
+			slog.WarnContext(ctx, "could not cancel the running turn", "chat_id", chatID, "error", err)
+		}
+		active.turn.Lock()
+	}
+	defer active.turn.Unlock()
+	if brain.getSlot(chatID, threadID) != active {
+		return
+	}
+	if withSummary {
+		brain.summarize(ctx, active, chatID, threadID)
+	}
+	brain.removeSlot(ctx, chatID, threadID)
+}
+
+// SwitchAgent replaces the session of a conversation with a new one of the named enabled agent, keeping the
+// project binding and system prompt of the record. Any live session, in the main chat or a topic, is asked for
+// a summary first, and the new session receives it. An unknown or disabled name changes nothing.
+func (brain *Brain) SwitchAgent(ctx context.Context, chatID string, threadID *string, name string) string {
+	if agent, isConfigured := brain.options.Agents[name]; !isConfigured || !agent.Enabled {
+		return fmt.Sprintf("找不到 agent %q。", name)
+	}
+	brain.closeLive(ctx, chatID, threadID, true)
+	if _, err := brain.openSlot(ctx, chatID, threadID, openRequest{forceNew: true, agent: &name, summaryEverywhere: true}); err != nil {
+		slog.ErrorContext(ctx, "could not switch the agent", "chat_id", chatID, "agent", name, "error", err)
+		return "切換 agent 失敗：" + err.Error()
+	}
+	return fmt.Sprintf("已切換到 agent %s 並重建 session。", name)
 }
 
 // summarize asks the live session for a continuation summary and stores it. A failed, late or blank

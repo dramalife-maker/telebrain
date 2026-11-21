@@ -168,7 +168,7 @@ func startSupervisor(t *testing.T, telegramURL string) *harness {
 		State:           state,
 		Gate:            gate,
 		Console:         console,
-		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.Workdir(t.TempDir())),
+		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir())),
 		TelegramBaseURL: telegramURL,
 		Output:          output,
 	})

@@ -13,6 +13,12 @@ import (
 
 const emptyChatIDMessage = "錯誤：chat_id 不能是空的。"
 
+// MemoryNotifier tells the live main-chat sessions about a memory that was added or updated.
+type MemoryNotifier interface {
+	Added(ctx context.Context, content string, scope memory.Scope)
+	Updated(ctx context.Context, content string, scope memory.Scope)
+}
+
 // MemoryTools are the memory_* tools. Every method answers with the text the brain reads, errors included;
 // the brain only ever reaches the memories of the chat and thread it names.
 type MemoryTools struct {
@@ -20,6 +26,7 @@ type MemoryTools struct {
 	updateMemory *command.UpdateMemory
 	removeMemory *command.RemoveMemory
 	listVisible  *query.ListVisibleMemories
+	notifier     MemoryNotifier
 }
 
 // NewMemoryTools creates the tools.
@@ -28,8 +35,9 @@ func NewMemoryTools(
 	updateMemory *command.UpdateMemory,
 	removeMemory *command.RemoveMemory,
 	listVisible *query.ListVisibleMemories,
+	notifier MemoryNotifier,
 ) *MemoryTools {
-	return &MemoryTools{addMemory: addMemory, updateMemory: updateMemory, removeMemory: removeMemory, listVisible: listVisible}
+	return &MemoryTools{addMemory: addMemory, updateMemory: updateMemory, removeMemory: removeMemory, listVisible: listVisible, notifier: notifier}
 }
 
 // MemoryAddArguments are the arguments of memory_add.
@@ -83,6 +91,7 @@ func (tools *MemoryTools) Add(ctx context.Context, arguments MemoryAddArguments)
 	if err != nil {
 		return memoryWriteMessage(err, "memory_remove")
 	}
+	tools.notifier.Added(ctx, stored.Content, stored.Scope)
 	return fmt.Sprintf("已新增長期記憶 #%d：%s", stored.ID, stored.Content)
 }
 
@@ -114,6 +123,7 @@ func (tools *MemoryTools) Update(ctx context.Context, arguments MemoryUpdateArgu
 	if err != nil {
 		return memoryWriteMessage(err, "memory_remove", arguments.MemoryID)
 	}
+	tools.notifier.Updated(ctx, updated.Content, updated.Scope)
 	return fmt.Sprintf("已更新長期記憶 #%d：%s", arguments.MemoryID, updated.Content)
 }
 

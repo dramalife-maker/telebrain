@@ -41,6 +41,7 @@ type Service struct {
 	memories       brain.MemoryReader
 	summaryWriter  brain.SummaryWriter
 	memoryCommands MemoryCommands
+	notifier       *MemoryNotifier
 	workdir        Workdir
 }
 
@@ -61,11 +62,12 @@ func NewService(
 	memories brain.MemoryReader,
 	summaryWriter brain.SummaryWriter,
 	memoryCommands MemoryCommands,
+	notifier *MemoryNotifier,
 	workdir Workdir,
 ) *Service {
 	return &Service{
 		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
-		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, workdir: workdir,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, notifier: notifier, workdir: workdir,
 	}
 }
 
@@ -90,7 +92,8 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		Gate: brain.NewToolGate(tools),
 	})
 
-	commands := NewCommands(conversationBrain, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List)
+	detachNotifier := service.notifier.Attach(conversationBrain)
+	commands := NewCommands(conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List)
 	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
 	var turns sync.WaitGroup
 	dispatcher := telegram.NewDispatcher(telegram.NewAllowlist(config.Chat), botUsername, func(message chat.IncomingMessage) {
@@ -123,6 +126,8 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		case <-time.After(drainTimeout):
 			slog.Warn("running turns did not finish before shutdown")
 		}
+		detachNotifier()
+		service.notifier.Wait()
 		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 		defer cancel()
 		conversationBrain.Close(closeCtx)
@@ -184,4 +189,15 @@ func reply(ctx context.Context, messenger chat.Messenger, message chat.IncomingM
 	if err != nil {
 		slog.WarnContext(ctx, "could not send a reply", "chat_id", message.ConversationID, "error", err)
 	}
+}
+
+// enabledAgentNames are the names of the enabled agents.
+func enabledAgentNames(agents map[string]settingsdomain.AgentConfig) []string {
+	names := make([]string, 0, len(agents))
+	for name, agent := range agents {
+		if agent.Enabled {
+			names = append(names, name)
+		}
+	}
+	return names
 }

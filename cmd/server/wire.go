@@ -93,6 +93,8 @@ var (
 		relay.New,
 		wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)),
 		provideBrainWorkdir,
+		conversation.NewMemoryNotifier,
+		wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)),
 		conversation.NewService,
 		wire.Bind(new(supervisor.Conversation), new(*conversation.Service)),
 	)

@@ -97,7 +97,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	relayRelay := relay.New()
 	messageTools := mcp.NewMessageTools(relayRelay)
 	listVisibleMemories := query5.NewListVisibleMemories(memoryRepository)
-	memoryTools := mcp.NewMemoryTools(addMemory, updateMemory, removeMemory, listVisibleMemories)
+	memoryNotifier := conversation.NewMemoryNotifier()
+	memoryTools := mcp.NewMemoryTools(addMemory, updateMemory, removeMemory, listVisibleMemories, memoryNotifier)
 	handler := mcp.NewHandler(todoTools, messageTools, memoryTools)
 	mcpController := mcp2.NewController(state, handler)
 	viewsController := provideViews()
@@ -113,7 +114,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 		cleanup()
 		return nil, nil, err
 	}
-	service := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, workdir)
+	service := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, memoryNotifier, workdir)
 	writer := provideOutput()
 	dependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, service, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(dependencies)
@@ -136,7 +137,7 @@ var (
 	MemorySet = wire.NewSet(command4.NewAddMemory, command4.NewUpdateMemory, command4.NewRemoveMemory, query5.NewListVisibleMemories, wire.Bind(new(brain.MemoryReader), new(*query5.ListVisibleMemories)), query5.NewListAllMemories, query2.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query2.GetChatLabels)), memory.NewController, provideMemoryCommands)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
-	ConversationSet = wire.NewSet(query6.NewGetSession, query6.NewListSessions, command5.NewUpsertSession, command5.NewSetSessionSummary, session.NewController, wire.Bind(new(brain.SessionReader), new(*query6.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command5.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command5.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
+	ConversationSet = wire.NewSet(query6.NewGetSession, query6.NewListSessions, command5.NewUpsertSession, command5.NewSetSessionSummary, session.NewController, wire.Bind(new(brain.SessionReader), new(*query6.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command5.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command5.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
 
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(

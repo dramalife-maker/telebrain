@@ -3,6 +3,7 @@ package command
 
 import (
 	_ "embed"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -22,6 +23,17 @@ const (
 	BadQuoteReply = "指令解析失敗（引號沒對齊？）：引號沒有正確收尾"
 )
 
+// AgentUsage answers /agent with a missing, extra or unknown name: the usage and the enabled agents, sorted.
+func AgentUsage(names []string) string {
+	sorted := append([]string(nil), names...)
+	slices.Sort(sorted)
+	available := "（沒有）"
+	if len(sorted) > 0 {
+		available = strings.Join(sorted, ", ")
+	}
+	return "用法：/agent <名稱>\n可用 agent：" + available
+}
+
 // UnknownReply answers a verb nobody knows with the help text.
 func UnknownReply(verb string) string { return "不認得的指令 /" + verb + "。\n\n" + usage }
 
@@ -34,6 +46,8 @@ const (
 	KindHelp Kind = iota + 1
 	KindReset
 	KindRemember
+	// KindAgent is /agent.
+	KindAgent
 	// KindUnsupported is a command of the Rust implementation that is not ported yet.
 	KindUnsupported
 	// KindUnknown is a verb no implementation knows.
@@ -66,7 +80,9 @@ type Command struct {
 	Kind     Kind
 	Verb     string
 	Remember Remember
-	IsUsage  bool
+	// Agent is the name /agent was given.
+	Agent   string
+	IsUsage bool
 }
 
 // LooksLikeCommand reports whether text starts with a slash once leading whitespace is removed.
@@ -75,7 +91,7 @@ func LooksLikeCommand(text string) bool {
 }
 
 // unsupportedVerbs are commands the Rust implementation runs that are not ported yet.
-var unsupportedVerbs = map[string]bool{"task": true, "close": true, "agent": true, "system": true, "project": true}
+var unsupportedVerbs = map[string]bool{"task": true, "close": true, "system": true, "project": true}
 
 // Parse reads a text that LooksLikeCommand.
 func Parse(text string) Command {
@@ -95,6 +111,11 @@ func Parse(text string) Command {
 		return Command{Kind: KindReset, IsUsage: len(arguments) > 0}
 	case verb == "remember":
 		return parseRemember(arguments)
+	case verb == "agent":
+		if len(arguments) != 1 {
+			return Command{Kind: KindAgent, IsUsage: true}
+		}
+		return Command{Kind: KindAgent, Agent: arguments[0]}
 	case unsupportedVerbs[verb]:
 		return Command{Kind: KindUnsupported, Verb: verb}
 	default:

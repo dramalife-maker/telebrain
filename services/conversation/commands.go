@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
@@ -19,9 +20,23 @@ type Reloader interface {
 	Reload(ctx context.Context, chatID string, threadID *string) string
 }
 
+// Switcher replaces the agent of a conversation and answers with the text to reply.
+type Switcher interface {
+	SwitchAgent(ctx context.Context, chatID string, threadID *string, name string) string
+}
+
+// MemoryChanges is told about the memories the /remember command adds and updates.
+type MemoryChanges interface {
+	Added(ctx context.Context, content string, scope memory.Scope)
+	Updated(ctx context.Context, content string, scope memory.Scope)
+}
+
 // Commands runs the slash commands of the admin and returns the text to reply with.
 type Commands struct {
 	reloader     Reloader
+	switcher     Switcher
+	agentNames   []string
+	changes      MemoryChanges
 	addMemory    *memorycommand.AddMemory
 	updateMemory *memorycommand.UpdateMemory
 	removeMemory *memorycommand.RemoveMemory
@@ -31,12 +46,15 @@ type Commands struct {
 // NewCommands creates the runner.
 func NewCommands(
 	reloader Reloader,
+	switcher Switcher,
+	agentNames []string,
+	changes MemoryChanges,
 	addMemory *memorycommand.AddMemory,
 	updateMemory *memorycommand.UpdateMemory,
 	removeMemory *memorycommand.RemoveMemory,
 	listVisible *memoryquery.ListVisibleMemories,
 ) *Commands {
-	return &Commands{reloader: reloader, addMemory: addMemory, updateMemory: updateMemory, removeMemory: removeMemory, listVisible: listVisible}
+	return &Commands{reloader: reloader, switcher: switcher, agentNames: agentNames, changes: changes, addMemory: addMemory, updateMemory: updateMemory, removeMemory: removeMemory, listVisible: listVisible}
 }
 
 // Run parses the message text as a slash command and runs it for the conversation the message came from.
@@ -55,6 +73,11 @@ func (commands *Commands) Run(ctx context.Context, message chat.IncomingMessage)
 			return command.RememberUsage
 		}
 		return commands.runRemember(ctx, message, parsed.Remember)
+	case command.KindAgent:
+		if parsed.IsUsage || !slices.Contains(commands.agentNames, parsed.Agent) {
+			return command.AgentUsage(commands.agentNames)
+		}
+		return commands.switcher.SwitchAgent(ctx, message.ConversationID, message.ThreadID, parsed.Agent)
 	case command.KindUnsupported:
 		return fmt.Sprintf("Go 版尚未支援 /%s。", parsed.Verb)
 	case command.KindBadQuote:
@@ -76,6 +99,7 @@ func (commands *Commands) runRemember(ctx context.Context, message chat.Incoming
 		if err != nil {
 			return rememberFailure(err)
 		}
+		commands.changes.Added(ctx, stored.Content, stored.Scope)
 		return fmt.Sprintf("已新增長期記憶 #%d：%s", stored.ID, stored.Content)
 	case command.ActionList:
 		memories, err := commands.listVisible.Handle(ctx, viewer)
@@ -96,6 +120,7 @@ func (commands *Commands) runRemember(ctx context.Context, message chat.Incoming
 			}
 			return rememberFailure(err)
 		}
+		commands.changes.Updated(ctx, updated.Content, updated.Scope)
 		return fmt.Sprintf("已更新長期記憶 #%d：%s", remember.ID, updated.Content)
 	default:
 		removed, err := commands.removeMemory.Handle(ctx, remember.ID, viewer, memory.AccessVisible)

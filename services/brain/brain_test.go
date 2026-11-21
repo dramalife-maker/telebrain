@@ -85,6 +85,8 @@ type fakeBackend struct {
 	perSession map[*fakeSession][]string
 	// lateID makes new sessions start without an id and take this one after their first turn.
 	lateID string
+	// resumeErr makes every Resume fail with it.
+	resumeErr error
 }
 
 func (backend *fakeBackend) Open(_ context.Context, options agent.OpenOptions) (agent.Session, error) {
@@ -103,6 +105,9 @@ func (backend *fakeBackend) Resume(_ context.Context, id string, options agent.O
 	backend.mutex.Lock()
 	defer backend.mutex.Unlock()
 	backend.resumed = append(backend.resumed, id)
+	if backend.resumeErr != nil {
+		return nil, backend.resumeErr
+	}
 	resumed := &fakeSession{id: id, backend: backend, options: options}
 	backend.sessions = append(backend.sessions, resumed)
 	return resumed, nil
