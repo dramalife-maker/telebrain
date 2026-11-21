@@ -16,6 +16,7 @@ import (
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/command"
+	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/brain"
@@ -46,6 +47,8 @@ type Service struct {
 	summaryWriter  brain.SummaryWriter
 	memoryCommands MemoryCommands
 	projects       ProjectCommands
+	sessionDeleter brain.SessionDeleter
+	audit          brain.AuditWriter
 	notifier       *MemoryNotifier
 	workdir        Workdir
 }
@@ -76,12 +79,14 @@ func NewService(
 	summaryWriter brain.SummaryWriter,
 	memoryCommands MemoryCommands,
 	projects ProjectCommands,
+	sessionDeleter brain.SessionDeleter,
+	audit brain.AuditWriter,
 	notifier *MemoryNotifier,
 	workdir Workdir,
 ) *Service {
 	return &Service{
 		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
-		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, notifier: notifier, workdir: workdir,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, notifier: notifier, workdir: workdir,
 	}
 }
 
@@ -101,6 +106,14 @@ func (service *Service) projectFinder() brain.ProjectFinder {
 	return service.projects.Find
 }
 
+// projectLister is the project lister of the brain, or nil when the service has no project use cases.
+func (service *Service) projectLister() brain.ProjectLister {
+	if service.projects.List == nil {
+		return nil
+	}
+	return service.projects.List
+}
+
 // Start polls the bot for updates and gives the allowed messages to a new brain. The returned stop function
 // ends the polling, waits for the running turns and ends the agent sessions; polling also ends with parent.
 func (service *Service) Start(parent context.Context, config settingsdomain.Config, client *telegram.Client, botUsername string) (stop func()) {
@@ -114,17 +127,21 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		Messenger: messenger, Resolver: service.resolver,
 		SessionReader: service.sessionReader, SessionWriter: service.sessionWriter, Replies: service.replies,
 		Memories: service.memories, SummaryWriter: service.summaryWriter,
-		Projects: service.projectReader(), ProjectFinder: service.projectFinder(),
+		Projects: service.projectReader(), ProjectFinder: service.projectFinder(), ProjectLister: service.projectLister(),
+		Topics: messenger, SessionDeleter: service.sessionDeleter,
 		Brain: config.Brain, Agents: config.Agents, GroupID: config.Chat.GroupID, HomeThreadID: config.Chat.HomeThreadID,
 		Workdir: string(service.workdir),
 		MCPServers: []domain.MCPServer{{
 			Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token,
 		}},
 		Gate: brain.NewToolGate(tools),
+		ProjectGate: func(target project.Project) domain.PermissionGate {
+			return brain.NewProjectGate(target, tools, service.audit)
+		},
 	})
 
 	detachNotifier := service.notifier.Attach(conversationBrain)
-	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects)
+	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects)
 	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
 	var turns sync.WaitGroup
 	dispatcher := telegram.NewDispatcher(telegram.NewAllowlist(config.Chat), botUsername, func(message chat.IncomingMessage) {
@@ -154,6 +171,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		drained := make(chan struct{})
 		go func() {
 			turns.Wait()
+			conversationBrain.Wait()
 			close(drained)
 		}()
 		select {

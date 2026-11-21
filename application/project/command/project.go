@@ -121,10 +121,14 @@ func NewSetProjectSystemPrompt(repository project.Repository, publisher event.Pu
 	return &SetProjectSystemPrompt{repository: repository, publisher: publisher}
 }
 
-// Handle stores the trimmed prompt of the project called name; a blank prompt clears it and an unknown name is
+// Handle stores the prompt of the project called name as it is; an empty prompt clears it and an unknown name is
 // project.NotFoundName.
 func (command *SetProjectSystemPrompt) Handle(ctx context.Context, name string, prompt string) error {
-	if err := command.repository.SetSystemPrompt(ctx, name, cleanPrompt(&prompt)); err != nil {
+	var value *string
+	if prompt != "" {
+		value = &prompt
+	}
+	if err := command.repository.SetSystemPrompt(ctx, name, value); err != nil {
 		return wrap(err, "set project system prompt")
 	}
 	command.publisher.Publish(event.TopicProjects)

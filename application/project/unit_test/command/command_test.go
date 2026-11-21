@@ -83,10 +83,10 @@ func Test_UpdateAndDeleteProject_Handle(t *testing.T) {
 
 // Feature: 專案預設提示詞
 //
-//	Scenario: 設定、清除與找不到專案（go-project-system-prompt: Project switch and system prompts）
+//	Scenario: 設定、清除與找不到專案，文字照原樣儲存不去空白（go-project-system-prompt: Project switch and system prompts）
 //	  Given 一個專案 alpha
-//	  When 設定「  先讀 README  」、設定空白、設定不存在的專案
-//	  Then 先存去空白的文字、空白清除（nil），不存在的專案回找不到；成功時發布 projects
+//	  When 設定「  先讀 README  」、設定空字串、設定不存在的專案
+//	  Then 先照原樣存「  先讀 README  」、空字串清除（nil），不存在的專案回找不到；成功時發布 projects
 func Test_SetProjectSystemPrompt_Handle(t *testing.T) {
 	repository, publisher := fake.NewProjects(), &todofake.Publisher{}
 	_, _ = repository.Create(context.Background(), project.Draft{Name: "alpha", Path: "p"}, time.Now())
@@ -94,11 +94,11 @@ func Test_SetProjectSystemPrompt_Handle(t *testing.T) {
 
 	setErr := set.Handle(context.Background(), "ALPHA", "  先讀 README  ")
 	withText, _ := repository.Find(context.Background(), "alpha")
-	clearErr := set.Handle(context.Background(), "alpha", "   ")
+	clearErr := set.Handle(context.Background(), "alpha", "")
 	cleared, _ := repository.Find(context.Background(), "alpha")
 	missing := set.Handle(context.Background(), "ghost", "x")
 
-	if setErr != nil || withText.SystemPrompt == nil || *withText.SystemPrompt != "先讀 README" {
+	if setErr != nil || withText.SystemPrompt == nil || *withText.SystemPrompt != "  先讀 README  " {
 		t.Fatalf("set: %v %+v", setErr, withText)
 	}
 	if clearErr != nil || cleared.SystemPrompt != nil || !project.IsNotFound(missing) {

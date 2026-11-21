@@ -88,9 +88,15 @@ type Options struct {
 	SummaryWriter SummaryWriter
 	// Projects reads the project a session record is bound to; without it every session runs in Workdir.
 	Projects ProjectReader
-	// ProjectFinder finds the project /project switch names.
+	// ProjectFinder finds the project /project switch names and the /task extraction answers with.
 	ProjectFinder ProjectFinder
-	Brain         settingsdomain.BrainConfig
+	// ProjectLister lists the projects the /task extraction chooses from.
+	ProjectLister ProjectLister
+	// Topics opens and ends the topics /task and /close work on.
+	Topics chat.TopicManager
+	// SessionDeleter removes the session record of a closed topic.
+	SessionDeleter SessionDeleter
+	Brain          settingsdomain.BrainConfig
 	// Agents are the configured agents the briefing lists.
 	Agents       map[string]settingsdomain.AgentConfig
 	GroupID      int64
@@ -99,6 +105,8 @@ type Options struct {
 	Workdir    string
 	MCPServers []domain.MCPServer
 	Gate       domain.PermissionGate
+	// ProjectGate makes the gate of a session bound to a project; without it every session uses Gate.
+	ProjectGate func(project.Project) domain.PermissionGate
 	// Now is time.Now in production.
 	Now func() time.Time
 }
@@ -107,6 +115,8 @@ type Options struct {
 type Brain struct {
 	options Options
 
+	// background counts the turns OpenTask runs after it has answered.
+	background  sync.WaitGroup
 	ensureMutex sync.Mutex
 	slotsMutex  sync.Mutex
 	slots       map[slotKey]*slot
@@ -275,7 +285,7 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 	}
 	active := &slot{openedAt: brain.options.Now()}
 	openOptions := domain.OpenOptions{
-		Cwd: cwd, Mode: domain.ModeAuto, Gate: brain.options.Gate,
+		Cwd: cwd, Mode: domain.ModeAuto, Gate: brain.gateFor(bound),
 		Model: resolved.Model, Effort: resolved.Effort, MCPServers: brain.options.MCPServers,
 		OnEvent: func(event domain.Event) { active.onEvent(context.WithoutCancel(ctx), event) },
 	}
@@ -342,6 +352,14 @@ func (brain *Brain) boundProject(ctx context.Context, recorded *session.Record, 
 		return nil, fmt.Errorf("read project: %w", err)
 	}
 	return &found, nil
+}
+
+// gateFor is the permission gate of a session bound to the project, or the brain's gate when it has none.
+func (brain *Brain) gateFor(bound *project.Project) domain.PermissionGate {
+	if bound != nil && brain.options.ProjectGate != nil {
+		return brain.options.ProjectGate(*bound)
+	}
+	return brain.options.Gate
 }
 
 // syncRecord writes the session record again when the session id changed since it was written, as happens

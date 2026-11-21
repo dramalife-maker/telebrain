@@ -22,3 +22,11 @@ type Messenger interface {
 	// Delete removes a message.
 	Delete(ctx context.Context, chatID, messageID string) error
 }
+
+// TopicManager opens and ends the topics (forum threads) of a chat.
+type TopicManager interface {
+	// OpenThread creates a topic named title (at most 128 characters) and returns its thread id.
+	OpenThread(ctx context.Context, chatID, title string) (string, error)
+	// CloseThread ends a topic: a private chat deletes it, a forum supergroup closes it.
+	CloseThread(ctx context.Context, chatID, threadID string) error
+}

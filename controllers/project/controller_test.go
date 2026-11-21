@@ -1,6 +1,7 @@
 package project_test
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +20,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func newApp() (*fiber.App, *todofake.Publisher) {
+func newApp() (*fiber.App, *todofake.Publisher, *fake.Projects) {
 	repository, publisher := fake.NewProjects(), &todofake.Publisher{}
 	controller := projectctrl.NewController(
 		query.NewListProjects(repository),
@@ -32,7 +33,7 @@ func newApp() (*fiber.App, *todofake.Publisher) {
 	app.Post("/api/projects", handler.BodyHandler(controller.Create, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Put("/api/projects/:id", handler.BodyHandler(controller.Update, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Delete("/api/projects/:id", handler.ResponseHandler(controller.Delete))
-	return app, publisher
+	return app, publisher, repository
 }
 
 func send(t *testing.T, app *fiber.App, method, path, body string) (int, string) {
@@ -57,7 +58,7 @@ func jsonString(value string) string { return `"` + strings.ReplaceAll(value, `\
 //	  When 新增（未給 writable/enabled）、列出、以全部欄位更新、再列出、刪除、再列出
 //	  Then 新增回 {ok,id}；預設唯讀且啟用、aliases 為 []、system_prompt 為 null；更新後欄位改變、提示詞去空白；刪除後列表為空；每次寫入發布 projects
 func Test_Controller_ProjectLifecycle(t *testing.T) {
-	app, publisher := newApp()
+	app, publisher, _ := newApp()
 	directory := t.TempDir()
 	path := jsonString(directory)
 
@@ -117,7 +118,7 @@ func Test_Controller_ProjectWrites_Reject_Table(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			app, publisher := newApp()
+			app, publisher, _ := newApp()
 			if status, _ := send(t, app, http.MethodPost, "/api/projects", `{"name":"alpha","path":`+path+`}`); status != http.StatusOK {
 				t.Fatalf("seed status = %d", status)
 			}
@@ -126,6 +127,41 @@ func Test_Controller_ProjectWrites_Reject_Table(t *testing.T) {
 			status, body := send(t, app, testCase.method, testCase.path, testCase.body)
 
 			if status != testCase.wantStatus || !strings.HasPrefix(body, `{"ok":false,"error":"`) || !strings.Contains(body, testCase.wantError) || len(publisher.Topics()) != seeded {
+				t.Fatalf("status = %d body = %s", status, body)
+			}
+		})
+	}
+}
+
+// Feature: 控制台專案 API
+//
+//	Scenario: 儲存層失敗時寫入回 400 與失敗文字，列出回 500「列出專案失敗」（go-project-system-prompt: Project API parity）
+//	  Given 儲存層每次呼叫都失敗
+//	  When 新增、更新、刪除與列出專案
+//	  Then 新增、更新、刪除回 400 且 error 含失敗文字；列出回 500 且 error 為「列出專案失敗」
+func Test_Controller_StoreFailure_Table(t *testing.T) {
+	path := jsonString(t.TempDir())
+	tests := []struct {
+		name       string
+		method     string
+		path       string
+		body       string
+		wantStatus int
+		wantError  string
+	}{
+		{name: "create", method: http.MethodPost, path: "/api/projects", body: `{"name":"a","path":` + path + `}`, wantStatus: 400, wantError: "disk is gone"},
+		{name: "update", method: http.MethodPut, path: "/api/projects/1", body: `{"name":"a","path":` + path + `}`, wantStatus: 400, wantError: "disk is gone"},
+		{name: "delete", method: http.MethodDelete, path: "/api/projects/1", wantStatus: 400, wantError: "disk is gone"},
+		{name: "list", method: http.MethodGet, path: "/api/projects", wantStatus: 500, wantError: "列出專案失敗"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			app, publisher, repository := newApp()
+			repository.FailWith = errors.New("disk is gone")
+
+			status, body := send(t, app, testCase.method, testCase.path, testCase.body)
+
+			if status != testCase.wantStatus || !strings.HasPrefix(body, `{"ok":false,"error":"`) || !strings.Contains(body, testCase.wantError) || len(publisher.Topics()) != 0 {
 				t.Fatalf("status = %d body = %s", status, body)
 			}
 		})

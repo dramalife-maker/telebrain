@@ -129,6 +129,18 @@ func (repository *SessionRepository) Upsert(ctx context.Context, record session.
 	return nil
 }
 
+// Delete implements session.Repository.
+func (repository *SessionRepository) Delete(ctx context.Context, chatID string, threadID *string) error {
+	chat, thread, err := parseConversation(chatID, threadID)
+	if err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	if err := repository.db.WithContext(ctx).Exec("DELETE FROM sessions WHERE chat_id = ? AND thread_id IS ?", chat, thread).Error; err != nil {
+		return fmt.Errorf("delete session: %w", err)
+	}
+	return nil
+}
+
 // SetSummary implements session.Repository.
 func (repository *SessionRepository) SetSummary(ctx context.Context, chatID string, threadID *string, summary string, at time.Time) error {
 	chat, thread, err := parseConversation(chatID, threadID)

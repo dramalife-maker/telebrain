@@ -32,7 +32,7 @@ func (recorder *recordingChanges) Updated(_ context.Context, content string, sco
 func newRunnerWithChanges(t *testing.T) (*Commands, *recordingChanges) {
 	t.Helper()
 	repository, publisher, changes := memoryfake.NewMemories(), &todofake.Publisher{}, &recordingChanges{}
-	runner := NewCommands(&recordingReloader{}, &recordingSwitcher{}, nil, nil, changes,
+	runner := NewCommands(&recordingReloader{}, &recordingSwitcher{}, nil, nil, nil, changes,
 		memorycommand.NewAddMemory(repository, publisher, time.Now), memorycommand.NewUpdateMemory(repository, publisher, time.Now),
 		memorycommand.NewRemoveMemory(repository, publisher), memoryquery.NewListVisibleMemories(repository), ProjectCommands{})
 	return runner, changes

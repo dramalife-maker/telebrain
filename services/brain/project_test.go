@@ -9,6 +9,7 @@ import (
 
 	projectquery "telebrain/application/project/query"
 	projectfake "telebrain/application/project/unit_test/fake"
+	"telebrain/domain/agent"
 	"telebrain/domain/project"
 	"telebrain/domain/session"
 	"telebrain/services/brain"
@@ -22,18 +23,21 @@ const (
 
 type projectFixture struct {
 	*fixture
-	projects *projectfake.Projects
-	workdir  string
-	alpha    project.Project
-	beta     project.Project
+	topics    *recordingTopics
+	audit     *recordingAudit
+	deleteErr error
+	projects  *projectfake.Projects
+	workdir   string
+	alpha     project.Project
+	beta      project.Project
 }
 
 // newProjectFixture builds a brain with the projects alpha, beta (both enabled, with default prompts) and off (disabled).
 func newProjectFixture(t *testing.T, mutate func(*brain.Options)) *projectFixture {
 	t.Helper()
 	projects := projectfake.NewProjects()
-	create := func(name, prompt string, enabled bool) project.Project {
-		draft := project.Draft{Name: name, Path: t.TempDir(), Enabled: enabled}
+	create := func(name, prompt string, enabled, writable bool) project.Project {
+		draft := project.Draft{Name: name, Path: t.TempDir(), Enabled: enabled, Writable: writable}
 		if prompt != "" {
 			draft.SystemPrompt = &prompt
 		}
@@ -43,19 +47,35 @@ func newProjectFixture(t *testing.T, mutate func(*brain.Options)) *projectFixtur
 		}
 		return project.Project{ID: id, Name: name, Path: draft.Path, Enabled: enabled, SystemPrompt: draft.SystemPrompt}
 	}
-	result := &projectFixture{projects: projects, workdir: t.TempDir()}
-	result.alpha, result.beta = create("alpha", alphaPrompt, true), create("beta", betaPrompt, true)
-	create("off", "", false)
+	result := &projectFixture{projects: projects, workdir: t.TempDir(), topics: &recordingTopics{}, audit: &recordingAudit{}}
+	result.alpha, result.beta = create("alpha", alphaPrompt, true, false), create("beta", betaPrompt, true, true)
+	create("off", "", false, false)
 	result.fixture = newFixture(t, func(options *brain.Options) {
 		withCursor(options)
 		options.Workdir = result.workdir
 		options.Projects = projectquery.NewGetProject(projects)
 		options.ProjectFinder = projectquery.NewFindProject(projects)
+		options.ProjectLister = projectquery.NewListProjects(projects)
+		options.Topics = result.topics
+		options.ProjectGate = func(target project.Project) agent.PermissionGate {
+			return brain.NewProjectGate(target, []string{sendMessageTitle}, result.audit)
+		}
+		options.SessionDeleter = sessionDeleter{result}
 		if mutate != nil {
 			mutate(options)
 		}
 	})
 	return result
+}
+
+// sessionDeleter deletes session records from the fixture, or fails with its deleteErr.
+type sessionDeleter struct{ fixture *projectFixture }
+
+func (deleter sessionDeleter) Handle(ctx context.Context, chatID string, threadID *string) error {
+	if deleter.fixture.deleteErr != nil {
+		return deleter.fixture.deleteErr
+	}
+	return deleter.fixture.sessions.Delete(ctx, chatID, threadID)
 }
 
 func (fixture *projectFixture) cwdOf(index int) string {

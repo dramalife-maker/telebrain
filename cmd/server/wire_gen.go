@@ -9,6 +9,7 @@ package servercmd
 import (
 	"context"
 	"github.com/google/wire"
+	command7 "telebrain/application/audit/command"
 	query2 "telebrain/application/common/query"
 	command4 "telebrain/application/memory/command"
 	query5 "telebrain/application/memory/query"
@@ -32,6 +33,7 @@ import (
 	"telebrain/controllers/todotype"
 	"telebrain/database/repository"
 	agent2 "telebrain/domain/agent"
+	"telebrain/domain/audit"
 	"telebrain/domain/event"
 	memory2 "telebrain/domain/memory"
 	project2 "telebrain/domain/project"
@@ -123,13 +125,16 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	getProject := query6.NewGetProject(projectRepository)
 	setProjectSystemPrompt := command5.NewSetProjectSystemPrompt(projectRepository, hub)
 	projectCommands := provideProjectCommands(listProjects, findProject, getProject, setProjectSystemPrompt)
+	deleteSession := command6.NewDeleteSession(sessionRepository, hub)
+	auditRepository := repository.NewAuditRepository(db)
+	addAuditLog := command7.NewAddAuditLog(auditRepository, v)
 	workdir, err := provideBrainWorkdir(options)
 	if err != nil {
 		cleanup2()
 		cleanup()
 		return nil, nil, err
 	}
-	service := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, memoryNotifier, workdir)
+	service := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, memoryNotifier, workdir)
 	writer := provideOutput()
 	dependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, service, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(dependencies)
@@ -145,7 +150,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 var (
 	// DatabaseSet provides the SQLite connection and the repositories on it.
 	DatabaseSet = wire.NewSet(
-		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
+		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewMemoryRepository, wire.Bind(new(memory2.Repository), new(*repository.MemoryRepository)), repository.NewAuditRepository, wire.Bind(new(audit.Repository), new(*repository.AuditRepository)), repository.NewProjectRepository, wire.Bind(new(project2.Repository), new(*repository.ProjectRepository)), repository.NewSessionRepository, wire.Bind(new(session2.Repository), new(*repository.SessionRepository)),
 	)
 
 	// MemorySet provides the long-term memory use cases and their controller.
@@ -155,7 +160,7 @@ var (
 	ProjectSet = wire.NewSet(command5.NewCreateProject, command5.NewUpdateProject, command5.NewDeleteProject, command5.NewSetProjectSystemPrompt, query6.NewListProjects, query6.NewFindProject, query6.NewGetProject, project.NewController, provideProjectCommands)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
-	ConversationSet = wire.NewSet(query7.NewGetSession, query7.NewListSessions, command6.NewUpsertSession, command6.NewSetSessionSummary, session.NewController, wire.Bind(new(brain.SessionReader), new(*query7.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command6.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command6.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
+	ConversationSet = wire.NewSet(query7.NewGetSession, query7.NewListSessions, command6.NewUpsertSession, command6.NewSetSessionSummary, command6.NewDeleteSession, command7.NewAddAuditLog, wire.Bind(new(brain.AuditWriter), new(*command7.AddAuditLog)), wire.Bind(new(brain.SessionDeleter), new(*command6.DeleteSession)), session.NewController, wire.Bind(new(brain.SessionReader), new(*query7.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command6.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command6.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
 
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(

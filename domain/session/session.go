@@ -37,6 +37,8 @@ type Repository interface {
 	Upsert(ctx context.Context, record Record, at time.Time) error
 	// SetSummary stores the continuation summary of a conversation; an empty text clears it.
 	SetSummary(ctx context.Context, chatID string, threadID *string, summary string, at time.Time) error
+	// Delete removes the record of a conversation; a conversation without a record is not an error.
+	Delete(ctx context.Context, chatID string, threadID *string) error
 	// List returns every session, the most recently updated first.
 	List(ctx context.Context) ([]Listing, error)
 }

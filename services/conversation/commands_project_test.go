@@ -45,7 +45,7 @@ func newProjectRunner(t *testing.T) (*Commands, *recordingProjectSession, *proje
 		}
 	}
 	memories := memoryfake.NewMemories()
-	runner := NewCommands(&recordingReloader{}, &recordingSwitcher{}, session, nil, &recordingChanges{},
+	runner := NewCommands(&recordingReloader{}, &recordingSwitcher{}, session, nil, nil, &recordingChanges{},
 		memorycommand.NewAddMemory(memories, publisher, time.Now), memorycommand.NewUpdateMemory(memories, publisher, time.Now),
 		memorycommand.NewRemoveMemory(memories, publisher), memoryquery.NewListVisibleMemories(memories),
 		ProjectCommands{List: projectquery.NewListProjects(projects), SetPrompt: projectcommand.NewSetProjectSystemPrompt(projects, publisher)})

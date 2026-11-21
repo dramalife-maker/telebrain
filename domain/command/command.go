@@ -18,6 +18,10 @@ func Usage() string { return usage }
 // Usage replies of commands that were recognised with the wrong arguments.
 const (
 	ResetUsage = "用法：/reset"
+	// CloseUsage answers /close with arguments or outside a topic.
+	CloseUsage = "用法：/close（必須在非 home 的 topic 內下，無參數）"
+	// CloseHomeRejected answers /close in the home thread.
+	CloseHomeRejected = "不可關閉主場（General／home thread）。"
 	// ProjectSystemUsage answers /project system without a name and a text.
 	ProjectSystemUsage = "用法：/project system <名稱> <文字>"
 	RememberUsage      = "用法：/remember add [--global] <文字> | list | update <id> <文字> | remove <id>"
@@ -34,6 +38,17 @@ func AgentUsage(names []string) string {
 		available = strings.Join(sorted, ", ")
 	}
 	return "用法：/agent <名稱>\n可用 agent：" + available
+}
+
+// TaskUsage answers /task with an unknown, disabled or missing agent name: the usage and the enabled agents, sorted.
+func TaskUsage(names []string) string {
+	sorted := append([]string(nil), names...)
+	slices.Sort(sorted)
+	available := "（沒有）"
+	if len(sorted) > 0 {
+		available = strings.Join(sorted, ", ")
+	}
+	return "用法：/task [--agent <名稱>] [說明]（開在目前這個聊天）\n可用 agent：" + available
 }
 
 // ProjectSwitchUsage answers /project switch with a missing, extra or unknown name: the usage and the enabled
@@ -68,6 +83,10 @@ const (
 	KindProjectSystem
 	// KindSystem is /system.
 	KindSystem
+	// KindClose is /close.
+	KindClose
+	// KindTask is /task.
+	KindTask
 	// KindUnsupported is a command of the Rust implementation that is not ported yet.
 	KindUnsupported
 	// KindUnknown is a verb no implementation knows.
@@ -100,11 +119,11 @@ type Command struct {
 	Kind     Kind
 	Verb     string
 	Remember Remember
-	// Agent is the name /agent was given.
+	// Agent is the name /agent and /task --agent were given.
 	Agent string
 	// Project is the name /project switch and /project system were given.
 	Project string
-	// Text is the system prompt /system and /project system were given; empty clears it.
+	// Text is the system prompt /system and /project system were given (empty clears it), or the description /task was given.
 	Text    string
 	IsUsage bool
 }
@@ -115,7 +134,7 @@ func LooksLikeCommand(text string) bool {
 }
 
 // unsupportedVerbs are commands the Rust implementation runs that are not ported yet.
-var unsupportedVerbs = map[string]bool{"task": true, "close": true, "project": true}
+var unsupportedVerbs = map[string]bool{"project": true}
 
 // Parse reads a text that LooksLikeCommand.
 func Parse(text string) Command {
@@ -140,6 +159,10 @@ func Parse(text string) Command {
 			return Command{Kind: KindAgent, IsUsage: true}
 		}
 		return Command{Kind: KindAgent, Agent: arguments[0]}
+	case verb == "close":
+		return Command{Kind: KindClose, IsUsage: len(arguments) > 0}
+	case verb == "task":
+		return parseTask(arguments)
 	case verb == "system":
 		return Command{Kind: KindSystem, Text: strings.TrimSpace(strings.Join(arguments, " "))}
 	case verb == "project":
@@ -149,6 +172,35 @@ func Parse(text string) Command {
 	default:
 		return Command{Kind: KindUnknown, Verb: verb}
 	}
+}
+
+// parseTask reads /task [--agent <name>] [description]; --agent must follow /task directly, anywhere else it is
+// description text. Whether the agent exists is for the caller to check.
+func parseTask(arguments []string) Command {
+	task := Command{Kind: KindTask}
+	if len(arguments) > 0 && isAgentFlag(arguments[0]) {
+		if len(arguments) < 2 {
+			return Command{Kind: KindTask, IsUsage: true}
+		}
+		task.Agent = arguments[1]
+		arguments = arguments[2:]
+	}
+	task.Text = strings.TrimSpace(strings.Join(arguments, " "))
+	return task
+}
+
+// isAgentFlag accepts --agent and -agent, also when a phone keyboard turned the dashes into an em dash, an en dash
+// or a minus sign.
+func isAgentFlag(token string) bool {
+	normalized := strings.Map(func(character rune) rune {
+		switch character {
+		case '\u2014', '\u2013', '\u2212':
+			return '-'
+		default:
+			return character
+		}
+	}, token)
+	return normalized == "--agent" || normalized == "-agent"
 }
 
 // parseProject reads /project switch and /project system; the other /project actions are not ported.

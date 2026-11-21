@@ -33,7 +33,7 @@ func newRunner(t *testing.T) (*Commands, *recordingReloader, *memoryfake.Memorie
 	t.Helper()
 	repository, publisher := memoryfake.NewMemories(), &todofake.Publisher{}
 	reloader := &recordingReloader{}
-	runner := NewCommands(reloader, &recordingSwitcher{}, nil, nil, &recordingChanges{},
+	runner := NewCommands(reloader, &recordingSwitcher{}, nil, nil, nil, &recordingChanges{},
 		memorycommand.NewAddMemory(repository, publisher, time.Now), memorycommand.NewUpdateMemory(repository, publisher, time.Now),
 		memorycommand.NewRemoveMemory(repository, publisher), memoryquery.NewListVisibleMemories(repository), ProjectCommands{})
 	return runner, reloader, repository
@@ -156,17 +156,17 @@ func Test_Commands_Remember_ErrorsAndUsage(t *testing.T) {
 //
 //	Scenario: 還沒搬過來與不認得的指令（go-commands-memory: Slash command parity）
 //	  Given 一個指令執行器
-//	  When 送出 /task、不認得的 /whatever、引號沒收尾的指令
-//	  Then /task 回尚未支援的說明；不認得的回 Rust 版的「不認得的指令」加說明；引號錯誤回解析失敗文字
+//	  When 送出 /project list、不認得的 /whatever、引號沒收尾的指令
+//	  Then /project list 回尚未支援的說明；不認得的回 Rust 版的「不認得的指令」加說明；引號錯誤回解析失敗文字
 func Test_Commands_UnsupportedUnknownAndBadQuote(t *testing.T) {
 	runner, _, _ := newRunner(t)
 
-	task := runner.Run(t.Context(), topicMessage("/task 做事", ""))
+	unsupported := runner.Run(t.Context(), topicMessage("/project list", ""))
 	unknown := runner.Run(t.Context(), topicMessage("/whatever", ""))
 	badQuote := runner.Run(t.Context(), topicMessage(`/remember add "oops`, ""))
 
-	if task != "Go 版尚未支援 /task。" || unknown != command.UnknownReply("whatever") || badQuote != command.BadQuoteReply {
-		t.Fatalf("replies: %q %q %q", task, unknown, badQuote)
+	if unsupported != "Go 版尚未支援 /project。" || unknown != command.UnknownReply("whatever") || badQuote != command.BadQuoteReply {
+		t.Fatalf("replies: %q %q %q", unsupported, unknown, badQuote)
 	}
 }
 

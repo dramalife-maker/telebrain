@@ -87,11 +87,16 @@ type fakeBackend struct {
 	lateID string
 	// resumeErr makes every Resume fail with it.
 	resumeErr error
+	// openErr makes every Open fail with it.
+	openErr error
 }
 
 func (backend *fakeBackend) Open(_ context.Context, options agent.OpenOptions) (agent.Session, error) {
 	backend.mutex.Lock()
 	defer backend.mutex.Unlock()
+	if backend.openErr != nil {
+		return nil, backend.openErr
+	}
 	backend.opened++
 	opened := &fakeSession{id: "acp-" + string(rune('0'+backend.opened)), backend: backend, options: options}
 	if backend.lateID != "" {

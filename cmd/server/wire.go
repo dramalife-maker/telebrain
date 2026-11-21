@@ -7,6 +7,7 @@ package servercmd
 import (
 	"context"
 
+	auditcommand "telebrain/application/audit/command"
 	commonquery "telebrain/application/common/query"
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
@@ -30,6 +31,7 @@ import (
 	todotypectrl "telebrain/controllers/todotype"
 	"telebrain/database/repository"
 	domainagent "telebrain/domain/agent"
+	auditdomain "telebrain/domain/audit"
 	"telebrain/domain/event"
 	memorydomain "telebrain/domain/memory"
 	projectdomain "telebrain/domain/project"
@@ -64,6 +66,8 @@ var (
 		wire.Bind(new(tododomain.ConnectorReader), new(*repository.ConnectorRepository)),
 		repository.NewMemoryRepository,
 		wire.Bind(new(memorydomain.Repository), new(*repository.MemoryRepository)),
+		repository.NewAuditRepository,
+		wire.Bind(new(auditdomain.Repository), new(*repository.AuditRepository)),
 		repository.NewProjectRepository,
 		wire.Bind(new(projectdomain.Repository), new(*repository.ProjectRepository)),
 		repository.NewSessionRepository,
@@ -103,6 +107,10 @@ var (
 		sessionquery.NewListSessions,
 		sessioncommand.NewUpsertSession,
 		sessioncommand.NewSetSessionSummary,
+		sessioncommand.NewDeleteSession,
+		auditcommand.NewAddAuditLog,
+		wire.Bind(new(brain.AuditWriter), new(*auditcommand.AddAuditLog)),
+		wire.Bind(new(brain.SessionDeleter), new(*sessioncommand.DeleteSession)),
 		sessionctrl.NewController,
 		wire.Bind(new(brain.SessionReader), new(*sessionquery.GetSession)),
 		wire.Bind(new(brain.SessionWriter), new(*sessioncommand.UpsertSession)),

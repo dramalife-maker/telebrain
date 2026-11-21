@@ -82,6 +82,18 @@ func (repository *Sessions) SetSummary(_ context.Context, chatID string, threadI
 	return nil
 }
 
+// Delete implements session.Repository.
+func (repository *Sessions) Delete(_ context.Context, chatID string, threadID *string) error {
+	if repository.FailWith != nil {
+		return repository.FailWith
+	}
+	repository.mutex.Lock()
+	defer repository.mutex.Unlock()
+	delete(repository.rows, key(chatID, threadID))
+	delete(repository.times, key(chatID, threadID))
+	return nil
+}
+
 // List implements session.Repository.
 func (repository *Sessions) List(context.Context) ([]session.Listing, error) {
 	repository.mutex.Lock()

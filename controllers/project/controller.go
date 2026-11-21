@@ -2,7 +2,7 @@
 package project
 
 import (
-	"errors"
+	"log/slog"
 	"strconv"
 
 	"telebrain/application/project/command"
@@ -47,7 +47,7 @@ func (controller *Controller) List(req *handler.EmptyRequest) (dto.ListResponse,
 func (controller *Controller) Create(req *handler.BodyRequest[dto.WriteRequest]) error {
 	id, err := controller.createProject.Handle(req.Ctx.Context(), req.Body.Draft())
 	if err != nil {
-		return describe(err, "新增專案失敗")
+		return describeWrite(err)
 	}
 	return req.Ctx.JSON(dto.CreateResponse{OK: true, ID: id})
 }
@@ -59,7 +59,7 @@ func (controller *Controller) Update(req *handler.BodyRequest[dto.WriteRequest])
 		return err
 	}
 	if err := controller.updateProject.Handle(req.Ctx.Context(), id, req.Body.Draft()); err != nil {
-		return describe(err, "更新專案失敗")
+		return describeWrite(err)
 	}
 	return req.Ctx.JSON(dto.OKResponse{OK: true})
 }
@@ -71,7 +71,7 @@ func (controller *Controller) Delete(req *handler.EmptyRequest) (dto.OKResponse,
 		return dto.OKResponse{}, err
 	}
 	if err := controller.deleteProject.Handle(req.Ctx.Context(), id); err != nil {
-		return dto.OKResponse{}, describe(err, "刪除專案失敗")
+		return dto.OKResponse{}, describeWrite(err)
 	}
 	return dto.OKResponse{OK: true}, nil
 }
@@ -84,16 +84,17 @@ func idParameter(ctx fiber.Ctx) (int64, error) {
 	return id, nil
 }
 
-// describe maps an application failure to the error the console shows: a project failure keeps its own text
-// (404 when the project does not exist, 400 otherwise); anything else answers failedMessage.
+// describe maps a list failure to the error the console shows: anything unexpected answers failedMessage.
 func describe(err error, failedMessage string) error {
-	var projectErr *project.Error
-	switch {
-	case project.IsNotFound(err):
+	slog.Error(failedMessage, "error", err)
+	return errorpkg.ErrUnknown.Err().WithMessage("%s", failedMessage)
+}
+
+// describeWrite maps a write failure to the error the console shows: 404 when the project does not exist, 400
+// with the failure text otherwise, unexpected failures included.
+func describeWrite(err error) error {
+	if project.IsNotFound(err) {
 		return errorpkg.ErrNotFound.Err().WithMessage("%s", err.Error())
-	case errors.As(err, &projectErr):
-		return errorpkg.ErrInvalidParameter.Err().WithMessage("%s", err.Error())
-	default:
-		return errorpkg.ErrUnknown.Err().WithMessage("%s", failedMessage).WithError(err)
 	}
+	return errorpkg.ErrInvalidParameter.Err().WithMessage("%s", err.Error())
 }
