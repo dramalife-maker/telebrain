@@ -318,23 +318,16 @@ tests:
 ---
 ### Requirement: An agent removed or disabled before resume falls back to the brain's default agent
 
-When a `(chat_id, thread_id)` session is resumed and its `sessions` row references an `agent` value that no longer matches any `enabled: true` key in `config.agents`, the system SHALL fall back to the brain's default agent, backend, model, and effort for that resume, and SHALL NOT block or error the triggering message.
+When a `(chat_id, thread_id)` session is resumed and its `sessions` row references an `agent` value that no longer exists in the configured agents, the system SHALL fall back to the brain's default agent, backend, model, and effort for that resume, and SHALL NOT block or error the triggering message. When the referenced agent still exists but is disabled, the system SHALL reply with an error naming that agent as disabled and SHALL NOT open or resume a session for the triggering message.
 
-#### Scenario: The persisted agent was removed or disabled before resume
+#### Scenario: The persisted agent was removed before resume
 
-- **WHEN** a message arrives for a `(chat_id, thread_id)` whose `sessions` row references an `agent` that no longer matches any `enabled: true` key in `config.agents`
+- **WHEN** a message arrives for a `(chat_id, thread_id)` whose `sessions` row references an `agent` that no longer exists in the configured agents
 - **THEN** the system resumes the session using the brain's default agent, backend, model, and effort
 - **AND** the triggering message is still processed without an error reply
 
-<!-- @trace
-source: task-agent-flag
-updated: 2026-08-06
-code:
-  - src/telebrain/commands.py
-  - src/telebrain/brain.py
-  - src/telebrain/__main__.py
-tests:
-  - tests/test_main.py
-  - tests/test_commands.py
-  - tests/test_brain.py
--->
+#### Scenario: The persisted agent was disabled before resume
+
+- **WHEN** a message arrives for a `(chat_id, thread_id)` whose `sessions` row references agent `a2`, which exists but is disabled
+- **THEN** the system replies with an error stating that agent `a2` is disabled
+- **AND** no session is opened or resumed for that message
