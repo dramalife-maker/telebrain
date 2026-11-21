@@ -107,6 +107,7 @@ func (backend *Backend) start(ctx context.Context, resumeID string, options doma
 	if err := command.Start(); err != nil {
 		return nil, fmt.Errorf("start agent %q: %w", backend.command, err)
 	}
+	proc.Started(command)
 	go logLines(stderr)
 
 	// 2. 建立連線並完成握手
@@ -311,6 +312,7 @@ func (active *session) Close(context.Context) error {
 		}()
 		select {
 		case <-exited:
+			proc.TerminateTree(active.command)
 		case <-time.After(active.backend.closeGrace):
 			proc.TerminateTree(active.command)
 			<-exited

@@ -12,6 +12,7 @@ import (
 	memoryquery "telebrain/application/memory/query"
 	"telebrain/cmd/rdbms/migrate"
 	eventsctrl "telebrain/controllers/events"
+	logsctrl "telebrain/controllers/logs"
 	viewsctrl "telebrain/controllers/views"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/environment"
@@ -22,6 +23,7 @@ import (
 	"telebrain/views"
 
 	"pkg/rdbms"
+	"pkg/taipei"
 
 	"gorm.io/gorm"
 )
@@ -57,6 +59,11 @@ func provideSupervisorDependencies(
 		TelegramBaseURL: string(telegramBaseURL),
 		Output:          output,
 	}
+}
+
+// provideLogs reads the log files beside the database.
+func provideLogs(options environment.Options) *logsctrl.Controller {
+	return logsctrl.NewController(environment.LogsDirectory(options.DBPath), taipei.Now)
 }
 
 // provideViews serves the embedded console front end.

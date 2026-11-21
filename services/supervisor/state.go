@@ -21,6 +21,8 @@ type State struct {
 	startedAt  time.Time
 	boundPort  *uint16
 	mcpToken   string
+	address    string
+	onSetup    func(url string)
 	hasPending atomic.Bool
 }
 
@@ -65,18 +67,46 @@ func (state *State) IsPortAvailable(port uint16) bool {
 	return true
 }
 
+// BaseURL is the http address the console is served at, or "" before the first mode has started.
+func (state *State) BaseURL() string {
+	state.mutex.Lock()
+	defer state.mutex.Unlock()
+	if state.address == "" {
+		return ""
+	}
+	return "http://" + state.address
+}
+
+// OnSetup registers the function that is told the settings URL each time the process enters setup mode.
+func (state *State) OnSetup(listener func(url string)) {
+	state.mutex.Lock()
+	defer state.mutex.Unlock()
+	state.onSetup = listener
+}
+
+func (state *State) announceSetup(url string) {
+	state.mutex.Lock()
+	listener := state.onSetup
+	state.mutex.Unlock()
+	if listener != nil {
+		listener(url)
+	}
+}
+
 // MarkPendingApply records that saved settings are not applied yet.
 func (state *State) MarkPendingApply() { state.hasPending.Store(true) }
 
-func (state *State) enterSetup(reason string) {
+func (state *State) enterSetup(reason, address string) {
 	state.mutex.Lock()
 	defer state.mutex.Unlock()
 	state.mode, state.reason, state.boundPort, state.mcpToken, state.startedAt = entity.ModeSetup, &reason, nil, "", time.Now()
+	state.address = address
 }
 
 func (state *State) enterRunning(port uint16, mcpToken string) {
 	state.mutex.Lock()
 	defer state.mutex.Unlock()
 	state.mode, state.reason, state.boundPort, state.mcpToken, state.startedAt = entity.ModeRunning, nil, &port, mcpToken, time.Now()
+	state.address = net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
 	state.hasPending.Store(false)
 }

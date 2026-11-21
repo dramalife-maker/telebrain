@@ -14,12 +14,16 @@ type TelegramBaseURL string
 // App is the assembled server.
 type App struct {
 	supervisor *supervisor.Supervisor
+	state      *supervisor.State
 }
 
-// NewApp wraps the supervisor.
-func NewApp(supervisorInstance *supervisor.Supervisor) *App {
-	return &App{supervisor: supervisorInstance}
+// NewApp wraps the supervisor and the runtime state it maintains.
+func NewApp(supervisorInstance *supervisor.Supervisor, state *supervisor.State) *App {
+	return &App{supervisor: supervisorInstance, state: state}
 }
+
+// State is the runtime state: the mode and the address the console is served at.
+func (app *App) State() *supervisor.State { return app.state }
 
 // Run serves until ctx ends or the running mode cannot start.
 func (app *App) Run(ctx context.Context) error {

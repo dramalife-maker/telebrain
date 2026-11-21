@@ -143,6 +143,12 @@ type harness struct {
 
 func startSupervisor(t *testing.T, telegramURL string) *harness {
 	t.Helper()
+	return startSupervisorWith(t, telegramURL, nil)
+}
+
+// startSupervisorWith starts the supervisor after prepare has been given the state, before the first mode is chosen.
+func startSupervisorWith(t *testing.T, telegramURL string, prepare func(*supervisor.State)) *harness {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*waitTimeout)
 	t.Cleanup(cancel)
 	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "supervisor.db"))
@@ -156,11 +162,14 @@ func startSupervisor(t *testing.T, telegramURL string) *harness {
 
 	settingsRepository := repository.NewSettingsRepository(db)
 	state := supervisor.NewState()
+	if prepare != nil {
+		prepare(state)
+	}
 	gate := supervisor.NewApplyGate()
 	console := routers.NewConsole(
 		settingsctrl.NewController(query.NewGetConfig(settingsRepository), command.NewSaveConfig(settingsRepository, state), command.NewApplyConfig(gate)),
 		statusctrl.NewController(state),
-		nil, nil, nil, nil, nil, nil, nil, state,
+		nil, nil, nil, nil, nil, nil, nil, nil, state,
 	)
 	output := &lockedBuffer{}
 	instance := supervisor.New(supervisor.Dependencies{
@@ -336,5 +345,39 @@ func Test_Supervisor_Run_ReturnsError_GetMeFails(t *testing.T) {
 		}
 	case <-time.After(waitTimeout):
 		t.Fatal("Run did not stop after getMe failed")
+	}
+}
+
+// Feature: 啟動模式切換
+//
+//	Scenario: 進入 setup 模式時通知監聽者，狀態提供目前的網址（go-desktop-shell: Tray-mode logs and failures）
+//	  Given 登記了 setup 監聽者的狀態與空資料庫
+//	  When 啟動並進入 setup 模式，之後套用設定進入 running
+//	  Then 監聽者收到該次 setup 位址（帶 ?view=settings）；setup 時狀態網址是同一個主機與 port 的根路徑；running 時網址是設定的 port
+func Test_Supervisor_SetupMode_AnnouncesItsURL(t *testing.T) {
+	telegram := newFakeTelegram(t, true)
+	announced := make(chan string, 4)
+	harness := startSupervisorWith(t, telegram.server.URL, func(state *supervisor.State) {
+		state.OnSetup(func(url string) { announced <- url })
+	})
+	setupBase := harness.waitSetupBase(t)
+
+	var url string
+	select {
+	case url = <-announced:
+	case <-time.After(waitTimeout):
+		t.Fatal("setup mode was not announced")
+	}
+	setupStateURL := harness.state.BaseURL()
+	port := reservePort(t)
+	_ = requestJSON[okBody](t, harness, http.MethodPut, setupBase+"/settings/api/config", buildSettingsConfig(port))
+	_ = requestJSON[okBody](t, harness, http.MethodPost, setupBase+"/settings/api/apply", nil)
+	_ = harness.waitMode(t, "http://127.0.0.1:"+strconv.Itoa(port), "running")
+
+	if url != setupBase+"/?view=settings" || setupStateURL != setupBase {
+		t.Fatalf("announced %q, state URL %q, want base %q", url, setupStateURL, setupBase)
+	}
+	if got := harness.state.BaseURL(); got != "http://127.0.0.1:"+strconv.Itoa(port) {
+		t.Fatalf("running URL = %q", got)
 	}
 }

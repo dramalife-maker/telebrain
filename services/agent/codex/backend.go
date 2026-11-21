@@ -185,6 +185,7 @@ func (active *session) Prompt(ctx context.Context, text string) (domain.Finished
 	if err := command.Start(); err != nil {
 		return domain.Finished{}, fmt.Errorf("start codex %q: %w", active.backend.command, err)
 	}
+	proc.Started(command)
 	_ = stdin.Close()
 
 	active.startTurn(command)
@@ -203,6 +204,7 @@ func (active *session) Prompt(ctx context.Context, text string) (domain.Finished
 		current.handle(scanner.Bytes())
 	}
 	_ = command.Wait()
+	proc.TerminateTree(command)
 	silence.Stop()
 	stopContext()
 	wasCancelled := active.endTurn()

@@ -33,7 +33,7 @@ var root = &cobra.Command{
 
 func init() {
 	root.PersistentFlags().Bool("console", false, "run in the foreground (always the case in this implementation)")
-	root.PersistentFlags().Bool("tray", false, "accepted for compatibility; ignored")
+	root.PersistentFlags().Bool("tray", false, "run as a Windows system tray resident app")
 	root.AddCommand(servercmd.Command)
 	root.AddCommand(rdbmscmd.Command)
 }

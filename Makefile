@@ -7,7 +7,7 @@ LDFLAGS := -X main.compileVersion=$(VERSION)-go+$(GIT_COMMIT)
 GOLANGCI_LINT ?= golangci-lint
 WIRE ?= wire
 
-.PHONY: init linter build wire test contract-test
+.PHONY: init linter build build-desktop wire test contract-test
 
 init: ## Init project
 	@echo "init project..."
@@ -20,6 +20,9 @@ linter: ## Linter
 
 build: ## Build exec
 	go build -ldflags "$(LDFLAGS)"
+
+build-desktop: ## Build the Windows tray executable (no console window)
+	go build -ldflags "-H windowsgui $(LDFLAGS)" -o telebrain-desktop.exe
 
 wire: ## Generate wireinject
 	"$(WIRE)" gen ./cmd/server

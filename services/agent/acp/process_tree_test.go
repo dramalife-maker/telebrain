@@ -88,3 +88,38 @@ func Test_Session_Close_AfterGrace_TerminatesProcessTree(t *testing.T) {
 	}
 	waitGone(t, agentPID, childPID)
 }
+
+// Feature: agent 行程終止
+//
+//	Scenario: 回合進行中關閉 session，agent 與子行程都結束且 Prompt 返回（go-desktop-shell: Graceful shutdown from tray）
+//	  Given 會啟動子行程、收到 prompt 後不回應的假 agent，寬限時間很短
+//	  When 回合進行中呼叫 Close
+//	  Then Close 與進行中的 Prompt 都返回，agent 行程與子行程都已不在執行
+func Test_Session_Close_DuringATurn_EndsTheTreeAndTheTurn(t *testing.T) {
+	pidFile := filepath.Join(t.TempDir(), "pids")
+	t.Setenv(fakePIDFileEnv, pidFile)
+	backend, _ := newBackend(t, modeSilentTurn, acp.WithCloseGrace(300*time.Millisecond))
+	session, err := backend.Open(t.Context(), domain.OpenOptions{Cwd: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	agentPID, childPID := readProcessIDs(t, pidFile)
+	turnEnded := make(chan error, 1)
+	go func() {
+		_, promptErr := session.Prompt(t.Context(), "work")
+		turnEnded <- promptErr
+	}()
+	time.Sleep(200 * time.Millisecond)
+
+	closeErr := session.Close(t.Context())
+
+	select {
+	case <-turnEnded:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the running turn did not end")
+	}
+	if closeErr != nil {
+		t.Fatalf("Close = %v", closeErr)
+	}
+	waitGone(t, agentPID, childPID)
+}

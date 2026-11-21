@@ -1,4 +1,4 @@
-// Package servercmd starts the telebrain server in the foreground.
+// Package servercmd starts the telebrain server in the foreground or as the Windows tray resident app.
 package servercmd
 
 import (
@@ -7,13 +7,19 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"telebrain/environment"
+	"telebrain/services/desktop"
 
 	"github.com/spf13/cobra"
 )
 
-const defaultDBPath = "telebrain.db"
+const (
+	defaultDBPath = "telebrain.db"
+	// shutdownTimeout bounds how long the foreground and the tray exit wait for the server to stop.
+	shutdownTimeout = 30 * time.Second
+)
 
 // Command starts the server; its flags and arguments are also accepted by the root command.
 var Command = &cobra.Command{
@@ -23,29 +29,56 @@ var Command = &cobra.Command{
 	RunE:  Run,
 }
 
-// Run starts the server with the optional db path argument and stops on SIGINT or SIGTERM.
+// Run starts the server with the optional db path argument; with --tray it runs as the tray resident app,
+// otherwise it stops on SIGINT or SIGTERM.
 func Run(command *cobra.Command, arguments []string) error {
-	// 1. 解析啟動選項
-	options := environment.Options{DBPath: defaultDBPath}
-	if len(arguments) > 0 {
-		options.DBPath = arguments[0]
-	}
-	telegramBaseURL, err := initialize()
+	isTray, _ := command.Flags().GetBool("tray")
+	selected, err := resolveStartup(isTray, arguments, os.Getenv("APPDATA"))
 	if err != nil {
 		return err
 	}
+	if selected.Tray {
+		return runTray(ensureContext(command), selected)
+	}
+	return runForeground(ensureContext(command), environment.Options{DBPath: selected.DBPath})
+}
 
-	// 2. 以訊號結束的 context
-	ctx, stop := signal.NotifyContext(ensureContext(command), os.Interrupt, syscall.SIGTERM)
+// runForeground serves until SIGINT or SIGTERM, then stops through the same shutdown as the tray exit.
+func runForeground(parent context.Context, options environment.Options) error {
+	useLogWriter(os.Stdout)
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	// 3. 組裝並執行
-	app, cleanup, err := InitializeApp(ctx, options, TelegramBaseURL(telegramBaseURL))
+	lifecycle := desktop.StartLifecycle(ctx, func(runCtx context.Context) error { return serve(runCtx, options) })
+	select {
+	case <-lifecycle.Done():
+		return lifecycle.Err()
+	case <-ctx.Done():
+		return lifecycle.Shutdown(shutdownTimeout)
+	}
+}
+
+// serve assembles the server and runs it until ctx ends.
+func serve(ctx context.Context, options environment.Options) error {
+	app, cleanup, err := assemble(ctx, options)
 	if err != nil {
-		return fmt.Errorf("assemble server: %w", err)
+		return err
 	}
 	defer cleanup()
 	return app.Run(ctx)
+}
+
+// assemble opens the database and builds the server; cleanup releases what it holds.
+func assemble(ctx context.Context, options environment.Options) (*App, func(), error) {
+	telegramBaseURL, err := resolveTelegramBaseURL()
+	if err != nil {
+		return nil, nil, err
+	}
+	app, cleanup, err := InitializeApp(ctx, options, TelegramBaseURL(telegramBaseURL))
+	if err != nil {
+		return nil, nil, fmt.Errorf("assemble server: %w", err)
+	}
+	return app, cleanup, nil
 }
 
 // ensureContext returns the command context, or Background when the command ran without one.

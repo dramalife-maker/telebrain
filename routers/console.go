@@ -4,6 +4,7 @@ package routers
 import (
 	eventsctrl "telebrain/controllers/events"
 	"telebrain/controllers/handler"
+	logsctrl "telebrain/controllers/logs"
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
 	"telebrain/controllers/middleware"
@@ -37,6 +38,7 @@ type Console struct {
 	sessions  *sessionctrl.Controller
 	mcp       *mcpctrl.Controller
 	views     *viewsctrl.Controller
+	logs      *logsctrl.Controller
 	runtime   runtimedomain.StatusProvider
 }
 
@@ -51,9 +53,10 @@ func NewConsole(
 	sessions *sessionctrl.Controller,
 	mcp *mcpctrl.Controller,
 	views *viewsctrl.Controller,
+	logs *logsctrl.Controller,
 	runtime runtimedomain.StatusProvider,
 ) *Console {
-	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, memories: memories, sessions: sessions, mcp: mcp, views: views, runtime: runtime}
+	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, memories: memories, sessions: sessions, mcp: mcp, views: views, logs: logs, runtime: runtime}
 }
 
 // Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
@@ -67,6 +70,7 @@ func (console *Console) Register(app *fiber.App) {
 	{
 		api.Get("/status", handler.ResponseHandler(console.status.Get))
 		api.Get("/events", console.events.Get)
+		api.Get("/logs", handler.ResponseHandler(console.logs.Get))
 
 		todos := api.Group("/todos", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
 		{

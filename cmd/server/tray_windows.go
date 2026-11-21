@@ -1,0 +1,185 @@
+//go:build windows
+
+package servercmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"telebrain/assets"
+	"telebrain/environment"
+	"telebrain/services/desktop"
+)
+
+const (
+	dialogTitle     = "telebrain"
+	notReadyMessage = "介面尚未就緒，請稍後再試。"
+	// logRetainDays is how many days of daily log files the tray mode keeps.
+	logRetainDays = 7
+	webviewFolder = "webview"
+)
+
+// runTray runs the system tray resident mode: the server in the background, the tray icon and its window in the
+// foreground. It returns when the operator exits from the tray, when the server cannot continue, or at once when
+// another instance is already running.
+func runTray(parent context.Context, selected startup) error {
+	desktop.FreeConsole()
+	logs, err := openTrayLogs(selected.DBPath)
+	if err != nil {
+		return failTray(err)
+	}
+	defer logs.Close()
+	useLogWriter(logs)
+
+	instance, err := desktop.AcquireSingleInstance(desktop.SingleInstanceName)
+	if errors.Is(err, desktop.ErrAlreadyRunning) {
+		return nil
+	}
+	if err != nil {
+		return failTray(err)
+	}
+	defer instance.Release()
+
+	ctx, stop := signal.NotifyContext(parent, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	app, cleanup, err := assemble(ctx, environment.Options{DBPath: selected.DBPath})
+	if err != nil {
+		return failTray(err)
+	}
+
+	tray, err := newTray(selected.DBPath, app)
+	if err != nil {
+		cleanup()
+		return failTray(err)
+	}
+	tray.start(ctx, app, cleanup)
+	go tray.showWhenAsked(instance.Shown())
+	runErr := tray.shell.Run()
+	shutdownErr := tray.shutdown()
+	return errors.Join(runErr, tray.failure(), shutdownErr)
+}
+
+// failTray tells the operator that tray mode cannot go on and returns err so the process exits with a non-zero code.
+func failTray(err error) error {
+	slog.Error("tray mode cannot start", "error", err)
+	desktop.ShowMessage(dialogTitle, err.Error(), true)
+	return err
+}
+
+// openTrayLogs opens today's log file beside the database and removes the log files that have expired.
+func openTrayLogs(dbPath string) (*desktop.DailyLog, error) {
+	directory := environment.LogsDirectory(dbPath)
+	logs, err := desktop.OpenDailyLog(directory, time.Now)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := desktop.PurgeOldLogs(directory, time.Now(), logRetainDays); err != nil {
+		slog.Warn("could not remove the expired log files", "error", err)
+	}
+	return logs, nil
+}
+
+// tray ties the Wails shell to the server's lifecycle.
+type tray struct {
+	shell     *desktop.Shell
+	console   *desktop.Console
+	autoStart *desktop.AutoStart
+
+	lifecycle *desktop.Lifecycle
+	exiting   atomic.Bool
+	cause     atomic.Pointer[error]
+}
+
+func newTray(dbPath string, app *App) (*tray, error) {
+	icon, err := assets.TrayIcon()
+	if err != nil {
+		return nil, err
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("find the executable: %w", err)
+	}
+	instance := &tray{autoStart: desktop.NewAutoStart(desktop.NewRunKey(desktop.RunKeyPath), executable)}
+	enabled, err := instance.autoStart.Enabled()
+	if err != nil {
+		slog.Warn("could not read the auto-start setting", "error", err)
+	}
+	instance.shell, err = desktop.NewShell(desktop.ShellOptions{
+		Icon:            icon,
+		UserDataPath:    filepath.Join(filepath.Dir(dbPath), webviewFolder),
+		AutoStart:       enabled,
+		ToggleAutoStart: instance.autoStart.Set,
+		OpenWindow:      func() { go instance.openWindow() },
+		Exit:            func() { go instance.exit() },
+		ReportError:     func(message string) { desktop.ShowMessage(dialogTitle, message, true) },
+	})
+	if err != nil {
+		return nil, err
+	}
+	instance.console = desktop.NewConsole(instance.shell.Windows(), app.State().BaseURL)
+	app.State().OnSetup(instance.console.SetupEntered)
+	return instance, nil
+}
+
+// start runs the server in the background; an unexpected end of the server ends the tray too.
+func (tray *tray) start(ctx context.Context, app *App, cleanup func()) {
+	tray.lifecycle = desktop.StartLifecycle(ctx, func(runCtx context.Context) error {
+		defer cleanup()
+		return app.Run(runCtx)
+	})
+	go func() {
+		<-tray.lifecycle.Done()
+		if tray.exiting.Load() {
+			return
+		}
+		if err := tray.lifecycle.Err(); err != nil {
+			slog.Error("the server stopped", "error", err)
+			tray.cause.Store(&err)
+			desktop.ShowMessage(dialogTitle, err.Error(), true)
+		}
+		tray.shell.Quit()
+	}()
+}
+
+// showWhenAsked shows the window each time a later launch asks for it.
+func (tray *tray) showWhenAsked(requests <-chan struct{}) {
+	for range requests {
+		tray.openWindow()
+	}
+}
+
+func (tray *tray) openWindow() {
+	if err := tray.console.OpenStatus(); err != nil {
+		desktop.ShowMessage(dialogTitle, notReadyMessage, false)
+	}
+}
+
+// exit stops the server through the shutdown that Ctrl+C uses, then ends the tray.
+func (tray *tray) exit() {
+	if err := tray.shutdown(); err != nil {
+		slog.Error("shutdown did not finish cleanly", "error", err)
+	}
+	tray.shell.Quit()
+}
+
+// shutdown stops the server and waits for it, bounded by the shutdown timeout.
+func (tray *tray) shutdown() error {
+	tray.exiting.Store(true)
+	return tray.lifecycle.Shutdown(shutdownTimeout)
+}
+
+// failure is the error that ended the server on its own, if any.
+func (tray *tray) failure() error {
+	if cause := tray.cause.Load(); cause != nil {
+		return *cause
+	}
+	return nil
+}

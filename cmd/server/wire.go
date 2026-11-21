@@ -161,6 +161,7 @@ var (
 	RouteSet = wire.NewSet(
 		statusctrl.NewController,
 		provideViews,
+		provideLogs,
 		routers.NewConsole,
 	)
 )

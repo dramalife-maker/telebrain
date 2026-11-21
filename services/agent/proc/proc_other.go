@@ -12,6 +12,9 @@ func Configure(command *exec.Cmd) {
 	command.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
+// Started needs no step after the start: the process group made by Configure holds the whole tree.
+func Started(*exec.Cmd) {}
+
 // TerminateTree ends the process group of command; a process that is already gone is not an error.
 func TerminateTree(command *exec.Cmd) {
 	if command.Process == nil {

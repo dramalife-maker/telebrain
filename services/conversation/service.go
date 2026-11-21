@@ -22,11 +22,13 @@ import (
 )
 
 const (
-	drainTimeout  = 60 * time.Second
-	mcpHost       = "127.0.0.1"
-	handleFailure = "處理這則訊息時出錯："
-	commandPrefix = "/"
-	closeTimeout  = 10 * time.Second
+	drainTimeout = 60 * time.Second
+	// exitDrainTimeout is how long running turns may finish when the whole process is ending.
+	exitDrainTimeout = 3 * time.Second
+	mcpHost          = "127.0.0.1"
+	handleFailure    = "處理這則訊息時出錯："
+	commandPrefix    = "/"
+	closeTimeout     = 10 * time.Second
 )
 
 // Workdir is the empty directory agent sessions run in.
@@ -114,6 +116,10 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	}()
 
 	return func() {
+		drain := drainTimeout
+		if parent.Err() != nil {
+			drain = exitDrainTimeout
+		}
 		cancel()
 		<-polling
 		drained := make(chan struct{})
@@ -123,7 +129,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		}()
 		select {
 		case <-drained:
-		case <-time.After(drainTimeout):
+		case <-time.After(drain):
 			slog.Warn("running turns did not finish before shutdown")
 		}
 		detachNotifier()

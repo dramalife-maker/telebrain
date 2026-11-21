@@ -102,7 +102,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	handler := mcp.NewHandler(todoTools, messageTools, memoryTools)
 	mcpController := mcp2.NewController(state, handler)
 	viewsController := provideViews()
-	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, memoryController, sessionController, mcpController, viewsController, state)
+	logsController := provideLogs(options)
+	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, memoryController, sessionController, mcpController, viewsController, logsController, state)
 	resolver := agent.NewResolver(settingsRepository)
 	getSession := query6.NewGetSession(sessionRepository)
 	upsertSession := command5.NewUpsertSession(sessionRepository, hub, v)
@@ -118,7 +119,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	writer := provideOutput()
 	dependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, service, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(dependencies)
-	app := NewApp(supervisorSupervisor)
+	app := NewApp(supervisorSupervisor, state)
 	return app, func() {
 		cleanup2()
 		cleanup()
@@ -162,5 +163,7 @@ var (
 	)
 
 	// RouteSet provides the HTTP routes.
-	RouteSet = wire.NewSet(status.NewController, provideViews, routers.NewConsole)
+	RouteSet = wire.NewSet(status.NewController, provideViews,
+		provideLogs, routers.NewConsole,
+	)
 )

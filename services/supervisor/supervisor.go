@@ -99,12 +99,13 @@ func (supervisor *Supervisor) runSetup(ctx context.Context, reason string) error
 	if err != nil {
 		return fmt.Errorf("listen for setup mode: %w", err)
 	}
-	supervisor.State.enterSetup(reason)
+	supervisor.State.enterSetup(reason, listener.Addr().String())
 	stop := supervisor.serve(ctx, listener)
 	defer stop()
 	url := "http://" + listener.Addr().String() + "/?view=settings"
 	fmt.Fprintf(supervisor.Output, "setup mode: %s (%s)\n", url, reason)
 	slog.WarnContext(ctx, "entered setup mode", "url", url, "reason", reason)
+	supervisor.State.announceSetup(url)
 
 	// 2. 等套用請求；設定可用才回覆成功並離開
 	for {

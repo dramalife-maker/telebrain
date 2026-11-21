@@ -1,11 +1,17 @@
 package routers_test
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	logsctrl "telebrain/controllers/logs"
 	statusctrl "telebrain/controllers/status"
 	viewsctrl "telebrain/controllers/views"
 	runtimedomain "telebrain/domain/runtime"
@@ -21,7 +27,7 @@ func (fixedProvider) Snapshot() runtimedomain.Snapshot { return runtimedomain.Sn
 func newConsoleApp() *fiber.App {
 	files := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}, "js/app.js": {Data: []byte("run()")}}
 	app := fiber.New()
-	routers.NewConsole(nil, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, viewsctrl.NewController(files), fixedProvider{}).Register(app)
+	routers.NewConsole(nil, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, viewsctrl.NewController(files), logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now), fixedProvider{}).Register(app)
 	return app
 }
 
@@ -61,5 +67,32 @@ func Test_Console_ServesViews_SameOriginOnly(t *testing.T) {
 				t.Fatalf("status = %d, want %d", response.StatusCode, testCase.wantStatus)
 			}
 		})
+	}
+}
+
+// Feature: 紀錄 API 路由
+//
+//	Scenario: /api/logs 只接受同源請求並回紀錄說明（go-desktop-shell: Tray-mode logs and failures）
+//	  Given 沒有日誌目錄的控制台
+//	  When 以 loopback Host 請求 /api/logs，再以外部 Origin 請求
+//	  Then 前者 200 且 source 為 none；後者 403
+func Test_Console_Logs_Route(t *testing.T) {
+	local := httptest.NewRequest(http.MethodGet, "/api/logs", nil)
+	local.Host = "127.0.0.1:8765"
+	foreign := httptest.NewRequest(http.MethodGet, "/api/logs", nil)
+	foreign.Host = "127.0.0.1:8765"
+	foreign.Header.Set("Origin", "http://evil.com")
+
+	localResponse, localErr := newConsoleApp().Test(local)
+	foreignResponse, foreignErr := newConsoleApp().Test(foreign)
+	if localErr != nil || foreignErr != nil {
+		t.Fatal(localErr, foreignErr)
+	}
+	defer localResponse.Body.Close()
+	defer foreignResponse.Body.Close()
+	body, _ := io.ReadAll(localResponse.Body)
+
+	if localResponse.StatusCode != http.StatusOK || !strings.Contains(string(body), `"source":"none"`) || foreignResponse.StatusCode != http.StatusForbidden {
+		t.Fatalf("local %d %s, foreign %d", localResponse.StatusCode, body, foreignResponse.StatusCode)
 	}
 }
