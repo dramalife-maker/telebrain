@@ -185,6 +185,10 @@ func (agent *fakeAgent) handlePrompt(request rpcRequest) {
 	// 3. 依序執行規則內的動作
 	if rule := script.SelectRule(promptText); rule != nil {
 		for _, action := range rule.Actions {
+			if action.Fail != "" {
+				agent.fail(request.ID, action.Fail)
+				return
+			}
 			if action.Reply != "" {
 				agent.streamText(params.SessionID, action.Reply)
 			}
@@ -287,6 +291,16 @@ func (agent *fakeAgent) appendLog(entry agentscript.LogEntry) {
 	if err := agentscript.AppendLog(agent.logPath, entry); err != nil {
 		fmt.Fprintln(os.Stderr, "fakeagent:", err)
 	}
+}
+
+const errorCodeInternal = -32603
+
+// fail 以 JSON-RPC 錯誤結束一個請求。
+func (agent *fakeAgent) fail(id json.RawMessage, message string) {
+	agent.send(map[string]any{
+		"jsonrpc": "2.0", "id": id,
+		"error": map[string]any{"code": errorCodeInternal, "message": message},
+	})
 }
 
 func (agent *fakeAgent) reply(id json.RawMessage, result any) {

@@ -28,12 +28,14 @@ type Rule struct {
 	Actions []Action `json:"actions"`
 }
 
-// Action is either a streamed text reply or an MCP tool call. String values in
+// Action is a streamed text reply, an MCP tool call, or a failure that ends the
+// turn with a JSON-RPC error carrying Fail as its message. String values in
 // Call.Args may contain {{chat_id}}, replaced by the chat id found in the
 // prompt's leading "[chat_id=N thread=T]" tag.
 type Action struct {
 	Reply string `json:"reply,omitempty"`
 	Call  *Call  `json:"call,omitempty"`
+	Fail  string `json:"fail,omitempty"`
 }
 
 // Call is an MCP tools/call made through the server passed at session/new.
