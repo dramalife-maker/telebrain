@@ -398,18 +398,7 @@ func (brain *Brain) SwitchAgent(ctx context.Context, chatID string, threadID *st
 // summarize asks the live session for a continuation summary and stores it. A failed, late or blank
 // summary leaves the stored one alone, and a reply the turn queued with send_message is discarded.
 func (brain *Brain) summarize(ctx context.Context, active *slot, chatID string, threadID *string) {
-	active.mutex.Lock()
-	active.streamed, active.isStreaming = nil, true
-	active.mutex.Unlock()
-	turnCtx, cancel := context.WithTimeout(ctx, summaryTimeout)
-	_, err := active.session.Prompt(turnCtx, summaryPrompt)
-	cancel()
-	active.mutex.Lock()
-	summary := strings.TrimSpace(strings.Join(active.streamed, ""))
-	active.streamed, active.isStreaming = nil, false
-	active.mutex.Unlock()
-	brain.options.Replies.Pop(chatID, threadID)
-
+	summary, err := brain.silentTurn(ctx, active, chatID, threadID, summaryPrompt)
 	if err != nil {
 		slog.WarnContext(ctx, "summary turn failed, keeping the stored summary", "chat_id", chatID, "error", err)
 		return
@@ -423,6 +412,23 @@ func (brain *Brain) summarize(ctx context.Context, active *slot, chatID string, 
 	if err := brain.options.SummaryWriter.Handle(ctx, chatID, threadID, summary); err != nil {
 		slog.WarnContext(ctx, "could not store the summary", "chat_id", chatID, "error", err)
 	}
+}
+
+// silentTurn prompts the session with text for a turn nobody sees: the caller must hold the turn lock of active.
+// The streamed text is returned, not delivered, and a reply the turn queued with send_message is discarded.
+func (brain *Brain) silentTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string) (string, error) {
+	active.mutex.Lock()
+	active.streamed, active.isStreaming = nil, true
+	active.mutex.Unlock()
+	turnCtx, cancel := context.WithTimeout(ctx, summaryTimeout)
+	_, err := active.session.Prompt(turnCtx, text)
+	cancel()
+	active.mutex.Lock()
+	streamed := strings.TrimSpace(strings.Join(active.streamed, ""))
+	active.streamed, active.isStreaming = nil, false
+	active.mutex.Unlock()
+	brain.options.Replies.Pop(chatID, threadID)
+	return streamed, err
 }
 
 // resolvedReply is what a turn delivers.
