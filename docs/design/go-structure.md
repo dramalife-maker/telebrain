@@ -77,7 +77,7 @@ Go 版必須讓 `contract-tests/` 不經修改就通過，因此以下對外行�
 
 - 單一 HTTP listener，綁 `127.0.0.1`，port 為 `mcp.port`；MCP 端點與控制台共用。
 - 所有 `/api/*`、`/settings/api/*` 的路徑、JSON 欄位與狀態碼。
-- 讀寫同一份 SQLite schema（既有資料庫可直接沿用）。
+- 能開啟 Rust 版的既有資料庫並以 migration 升級；升級是單向的，升級後的資料庫不能再給 Rust 版開。Go 版必須使用從 Rust 版複製出來的資料庫，不可指向 Rust 版正在使用的 `telebrain.db`。
 - `.brain/` 目錄與收件匣 JSONL 格式。
 - `TELEBRAIN_TELEGRAM_API_URL` 等測試替換點。
 
