@@ -56,8 +56,6 @@ func Test_Parse_Table(t *testing.T) {
 		{name: "remember without action", text: "/remember", want: command.Command{Kind: command.KindRemember, IsUsage: true}},
 		{name: "remember unknown action", text: "/remember nonsense", want: command.Command{Kind: command.KindRemember, IsUsage: true}},
 		{name: "remember action in capitals", text: "/remember LIST", want: command.Command{Kind: command.KindRemember, Remember: command.Remember{Action: command.ActionList}}},
-		{name: "project list is not ported", text: "/project list", want: command.Command{Kind: command.KindUnsupported, Verb: "project"}},
-		{name: "bare project is not ported", text: "/project", want: command.Command{Kind: command.KindUnsupported, Verb: "project"}},
 		{name: "project switch", text: "/project switch alpha", want: command.Command{Kind: command.KindProjectSwitch, Project: "alpha"}},
 		{name: "project switch in capitals with bot name", text: "/Project@my_bot SWITCH Alpha", want: command.Command{Kind: command.KindProjectSwitch, Project: "Alpha"}},
 		{name: "project switch none", text: "/project switch none", want: command.Command{Kind: command.KindProjectSwitch, Project: "none"}},

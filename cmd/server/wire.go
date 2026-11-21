@@ -94,6 +94,8 @@ var (
 		projectcommand.NewUpdateProject,
 		projectcommand.NewDeleteProject,
 		projectcommand.NewSetProjectSystemPrompt,
+		projectcommand.NewSetProjectWritable,
+		projectcommand.NewRemoveProject,
 		projectquery.NewListProjects,
 		projectquery.NewFindProject,
 		projectquery.NewGetProject,

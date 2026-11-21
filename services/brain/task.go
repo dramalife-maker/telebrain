@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	domain "telebrain/domain/agent"
+	"telebrain/domain/chat"
 	"telebrain/domain/command"
 	"telebrain/domain/project"
 )
@@ -46,8 +47,8 @@ func (brain *Brain) Wait() { brain.background.Wait() }
 
 // OpenTask opens a topic in the chat for a /task, titled by the extraction (the description when the extraction
 // finds nothing), opens its session bound to the matched project and the given agent (nil is the brain's default
-// agent), and runs the description, sent as it was typed, there in the background. The result is the text to
-// answer the user with.
+// agent), and runs the description, sent as it was typed, there in the background once the reply to the command has
+// been sent (see chat.AfterReply). The result is the text to answer the user with.
 func (brain *Brain) OpenTask(ctx context.Context, chatID, description string, agent *string) string {
 	matched, title := brain.extractTask(ctx, description)
 	threadID, err := brain.options.Topics.OpenThread(ctx, chatID, title)
@@ -62,10 +63,12 @@ func (brain *Brain) OpenTask(ctx context.Context, chatID, description string, ag
 	}
 	if strings.TrimSpace(description) != "" {
 		brain.background.Add(1)
-		go func() {
-			defer brain.background.Done()
-			brain.runPrompt(context.WithoutCancel(ctx), active, chatID, &threadID, description)
-		}()
+		chat.AfterReply(ctx, func() {
+			go func() {
+				defer brain.background.Done()
+				brain.runPrompt(context.WithoutCancel(ctx), active, chatID, &threadID, description)
+			}()
+		})
 	}
 	shown := brain.options.Brain.Agent
 	if agent != nil {

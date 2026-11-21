@@ -81,6 +81,8 @@ type Repository interface {
 	Update(ctx context.Context, id int64, draft Draft) error
 	// Delete removes a project; a missing id is NotFoundID.
 	Delete(ctx context.Context, id int64) error
+	// SetWritable switches the writable flag of the project called name regardless of letter case; a missing name is NotFoundName.
+	SetWritable(ctx context.Context, name string, writable bool) error
 	// SetSystemPrompt stores or clears (nil) the default system prompt of the project called name; a missing name is NotFoundName.
 	SetSystemPrompt(ctx context.Context, name string, prompt *string) error
 }

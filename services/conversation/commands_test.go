@@ -156,17 +156,17 @@ func Test_Commands_Remember_ErrorsAndUsage(t *testing.T) {
 //
 //	Scenario: 還沒搬過來與不認得的指令（go-commands-memory: Slash command parity）
 //	  Given 一個指令執行器
-//	  When 送出 /project list、不認得的 /whatever、引號沒收尾的指令
-//	  Then /project list 回尚未支援的說明；不認得的回 Rust 版的「不認得的指令」加說明；引號錯誤回解析失敗文字
+//	  When 送出 /project frob、不認得的 /whatever、引號沒收尾的指令
+//	  Then /project frob 回不認得的動作；不認得的回 Rust 版的「不認得的指令」加說明；引號錯誤回解析失敗文字
 func Test_Commands_UnsupportedUnknownAndBadQuote(t *testing.T) {
 	runner, _, _ := newRunner(t)
 
-	unsupported := runner.Run(t.Context(), topicMessage("/project list", ""))
+	unknownAction := runner.Run(t.Context(), topicMessage("/project frob", ""))
 	unknown := runner.Run(t.Context(), topicMessage("/whatever", ""))
 	badQuote := runner.Run(t.Context(), topicMessage(`/remember add "oops`, ""))
 
-	if unsupported != "Go 版尚未支援 /project。" || unknown != command.UnknownReply("whatever") || badQuote != command.BadQuoteReply {
-		t.Fatalf("replies: %q %q %q", unsupported, unknown, badQuote)
+	if unknownAction != "不認得的動作 \"frob\"。\n\n"+command.Usage() || unknown != command.UnknownReply("whatever") || badQuote != command.BadQuoteReply {
+		t.Fatalf("replies: %q %q %q", unknownAction, unknown, badQuote)
 	}
 }
 

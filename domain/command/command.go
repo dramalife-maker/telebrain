@@ -22,6 +22,10 @@ const (
 	CloseUsage = "用法：/close（必須在非 home 的 topic 內下，無參數）"
 	// CloseHomeRejected answers /close in the home thread.
 	CloseHomeRejected = "不可關閉主場（General／home thread）。"
+	// ProjectAddUsage, ProjectWritableUsage and ProjectRemoveUsage answer the /project actions given wrong arguments.
+	ProjectAddUsage      = "用法：/project add <名稱> <路徑> [--writable]"
+	ProjectWritableUsage = "用法：/project writable <名稱> on|off"
+	ProjectRemoveUsage   = "用法：/project remove <名稱>"
 	// ProjectSystemUsage answers /project system without a name and a text.
 	ProjectSystemUsage = "用法：/project system <名稱> <文字>"
 	RememberUsage      = "用法：/remember add [--global] <文字> | list | update <id> <文字> | remove <id>"
@@ -87,8 +91,16 @@ const (
 	KindClose
 	// KindTask is /task.
 	KindTask
-	// KindUnsupported is a command of the Rust implementation that is not ported yet.
-	KindUnsupported
+	// KindProjectList is /project list.
+	KindProjectList
+	// KindProjectAdd is /project add.
+	KindProjectAdd
+	// KindProjectWritable is /project writable.
+	KindProjectWritable
+	// KindProjectRemove is /project remove.
+	KindProjectRemove
+	// KindProjectUnknown is /project with an action nobody knows; Text is the action in lower case.
+	KindProjectUnknown
 	// KindUnknown is a verb no implementation knows.
 	KindUnknown
 	// KindBadQuote is a command whose quotes are not closed.
@@ -121,8 +133,12 @@ type Command struct {
 	Remember Remember
 	// Agent is the name /agent and /task --agent were given.
 	Agent string
-	// Project is the name /project switch and /project system were given.
+	// Project is the name the /project actions were given.
 	Project string
+	// Path is the directory /project add was given.
+	Path string
+	// Writable is the --writable flag of /project add, or on of /project writable.
+	Writable bool
 	// Text is the system prompt /system and /project system were given (empty clears it), or the description /task was given.
 	Text    string
 	IsUsage bool
@@ -132,9 +148,6 @@ type Command struct {
 func LooksLikeCommand(text string) bool {
 	return strings.HasPrefix(strings.TrimLeftFunc(text, unicode.IsSpace), "/")
 }
-
-// unsupportedVerbs are commands the Rust implementation runs that are not ported yet.
-var unsupportedVerbs = map[string]bool{"project": true}
 
 // Parse reads a text that LooksLikeCommand.
 func Parse(text string) Command {
@@ -147,28 +160,26 @@ func Parse(text string) Command {
 	}
 	verb := verbOf(tokens[0])
 	arguments := tokens[1:]
-	switch {
-	case verb == "help" || verb == "start":
+	switch verb {
+	case "help", "start":
 		return Command{Kind: KindHelp}
-	case verb == "reset":
+	case "reset":
 		return Command{Kind: KindReset, IsUsage: len(arguments) > 0}
-	case verb == "remember":
+	case "remember":
 		return parseRemember(arguments)
-	case verb == "agent":
+	case "agent":
 		if len(arguments) != 1 {
 			return Command{Kind: KindAgent, IsUsage: true}
 		}
 		return Command{Kind: KindAgent, Agent: arguments[0]}
-	case verb == "close":
+	case "close":
 		return Command{Kind: KindClose, IsUsage: len(arguments) > 0}
-	case verb == "task":
+	case "task":
 		return parseTask(arguments)
-	case verb == "system":
+	case "system":
 		return Command{Kind: KindSystem, Text: strings.TrimSpace(strings.Join(arguments, " "))}
-	case verb == "project":
+	case "project":
 		return parseProject(arguments)
-	case unsupportedVerbs[verb]:
-		return Command{Kind: KindUnsupported, Verb: verb}
 	default:
 		return Command{Kind: KindUnknown, Verb: verb}
 	}
@@ -203,13 +214,27 @@ func isAgentFlag(token string) bool {
 	return normalized == "--agent" || normalized == "-agent"
 }
 
-// parseProject reads /project switch and /project system; the other /project actions are not ported.
+// parseProject reads the /project actions; a bare /project is the help.
 func parseProject(arguments []string) Command {
 	if len(arguments) == 0 {
-		return Command{Kind: KindUnsupported, Verb: "project"}
+		return Command{Kind: KindHelp}
 	}
-	rest := arguments[1:]
-	switch strings.ToLower(arguments[0]) {
+	action, rest := strings.ToLower(arguments[0]), arguments[1:]
+	switch action {
+	case "list":
+		return Command{Kind: KindProjectList}
+	case "add":
+		return parseProjectAdd(rest)
+	case "writable":
+		if len(rest) != 2 || (strings.ToLower(rest[1]) != "on" && strings.ToLower(rest[1]) != "off") {
+			return Command{Kind: KindProjectWritable, IsUsage: true}
+		}
+		return Command{Kind: KindProjectWritable, Project: rest[0], Writable: strings.ToLower(rest[1]) == "on"}
+	case "remove":
+		if len(rest) != 1 {
+			return Command{Kind: KindProjectRemove, IsUsage: true}
+		}
+		return Command{Kind: KindProjectRemove, Project: rest[0]}
 	case "switch":
 		if len(rest) != 1 {
 			return Command{Kind: KindProjectSwitch, IsUsage: true}
@@ -221,8 +246,26 @@ func parseProject(arguments []string) Command {
 		}
 		return Command{Kind: KindProjectSystem, Project: rest[0], Text: strings.Join(rest[1:], " ")}
 	default:
-		return Command{Kind: KindUnsupported, Verb: "project"}
+		return Command{Kind: KindProjectUnknown, Text: action}
 	}
+}
+
+// parseProjectAdd reads <name> <path> [--writable]: the flag may stand anywhere and the path is the words after
+// the name joined by spaces.
+func parseProjectAdd(arguments []string) Command {
+	writable := false
+	var words []string
+	for _, argument := range arguments {
+		if argument == "--writable" {
+			writable = true
+			continue
+		}
+		words = append(words, argument)
+	}
+	if len(words) < 2 {
+		return Command{Kind: KindProjectAdd, IsUsage: true}
+	}
+	return Command{Kind: KindProjectAdd, Project: words[0], Path: strings.Join(words[1:], " "), Writable: writable}
 }
 
 func usageOfRemember() Command { return Command{Kind: KindRemember, IsUsage: true} }

@@ -12,9 +12,14 @@ import (
 	"telebrain/domain/chat"
 	"telebrain/domain/command"
 	"telebrain/domain/memory"
+	"telebrain/domain/project"
 )
 
-const rememberRemoveHint = "/remember remove"
+const (
+	rememberRemoveHint = "/remember remove"
+	// writableResetHint follows a /project writable reply: a brain that remembers the old permission needs /reset.
+	writableResetHint = "\n若大腦還記得舊權限，打 /reset 清脈絡。"
+)
 
 // Reloader reloads the agent session of a conversation and answers with the text to reply.
 type Reloader interface {
@@ -115,8 +120,8 @@ func (commands *Commands) Run(ctx context.Context, message chat.IncomingMessage)
 		return commands.runProjectSystem(ctx, parsed)
 	case command.KindSystem:
 		return commands.projectChat.SetSystemPrompt(ctx, message.ConversationID, message.ThreadID, parsed.Text)
-	case command.KindUnsupported:
-		return fmt.Sprintf("Go 版尚未支援 /%s。", parsed.Verb)
+	case command.KindProjectList, command.KindProjectAdd, command.KindProjectWritable, command.KindProjectRemove, command.KindProjectUnknown:
+		return commands.runProjectManagement(ctx, parsed)
 	case command.KindBadQuote:
 		return command.BadQuoteReply
 	default:
@@ -161,6 +166,68 @@ func (commands *Commands) runProjectSwitch(ctx context.Context, message chat.Inc
 		}
 	}
 	return command.ProjectSwitchUsage(names)
+}
+
+// runProjectManagement runs /project list, add, writable and remove; a failed write answers 「錯誤：…」.
+func (commands *Commands) runProjectManagement(ctx context.Context, parsed command.Command) string {
+	switch parsed.Kind {
+	case command.KindProjectList:
+		listed, err := commands.projects.List.Handle(ctx)
+		if err != nil {
+			return "錯誤：" + err.Error()
+		}
+		return project.Listing(listed)
+	case command.KindProjectAdd:
+		return commands.addProject(ctx, parsed)
+	case command.KindProjectWritable:
+		if parsed.IsUsage {
+			return command.ProjectWritableUsage
+		}
+		if err := commands.projects.SetWritable.Handle(ctx, parsed.Project, parsed.Writable); err != nil {
+			return "錯誤：" + err.Error()
+		}
+		if parsed.Writable {
+			return parsed.Project + " 現在可寫——agent 在這個專案裡可以改檔並執行任意指令。" + writableResetHint
+		}
+		return parsed.Project + " 現在唯讀。" + writableResetHint
+	case command.KindProjectRemove:
+		if parsed.IsUsage {
+			return command.ProjectRemoveUsage
+		}
+		if err := commands.projects.Remove.Handle(ctx, parsed.Project); err != nil {
+			return "錯誤：" + err.Error()
+		}
+		return "已移除 " + parsed.Project + "。相關的排程下次觸發時會自動停用。"
+	default:
+		return fmt.Sprintf("不認得的動作 %q。\n\n%s", parsed.Text, command.Usage())
+	}
+}
+
+// addProject registers an enabled project with no description; it is read-only unless --writable was given.
+func (commands *Commands) addProject(ctx context.Context, parsed command.Command) string {
+	if parsed.IsUsage {
+		return command.ProjectAddUsage
+	}
+	draft := project.Draft{Name: parsed.Project, Path: parsed.Path, Writable: parsed.Writable, Enabled: true}
+	if _, err := commands.projects.Create.Handle(ctx, draft); err != nil {
+		return "錯誤：" + err.Error()
+	}
+	// the stored path is the resolved one
+	stored, err := commands.projects.List.Handle(ctx)
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	path := parsed.Path
+	for _, listed := range stored {
+		if strings.EqualFold(listed.Name, strings.TrimSpace(parsed.Project)) {
+			path = listed.Path
+		}
+	}
+	mode := "  唯讀：agent 只能讀跟分析。要放開用 `project writable`。"
+	if parsed.Writable {
+		mode = "  可寫：agent 可以改檔也可以跑任意指令。"
+	}
+	return fmt.Sprintf("已註冊 %s → %s\n%s", strings.TrimSpace(parsed.Project), path, mode)
 }
 
 // runProjectSystem sets or clears the default system prompt of a project; the name is echoed as typed.

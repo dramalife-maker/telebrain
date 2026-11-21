@@ -135,6 +135,54 @@ func (command *SetProjectSystemPrompt) Handle(ctx context.Context, name string, 
 	return nil
 }
 
+// SetProjectWritable switches the writable flag of a project.
+type SetProjectWritable struct {
+	repository project.Repository
+	publisher  event.Publisher
+}
+
+// NewSetProjectWritable creates the command.
+func NewSetProjectWritable(repository project.Repository, publisher event.Publisher) *SetProjectWritable {
+	return &SetProjectWritable{repository: repository, publisher: publisher}
+}
+
+// Handle sets the writable flag of the project called name; an unknown name is project.NotFoundName.
+func (command *SetProjectWritable) Handle(ctx context.Context, name string, writable bool) error {
+	if err := command.repository.SetWritable(ctx, name, writable); err != nil {
+		return wrap(err, "set project writable")
+	}
+	command.publisher.Publish(event.TopicProjects)
+	return nil
+}
+
+// RemoveProject removes a project by its name.
+type RemoveProject struct {
+	repository project.Repository
+	publisher  event.Publisher
+}
+
+// NewRemoveProject creates the command.
+func NewRemoveProject(repository project.Repository, publisher event.Publisher) *RemoveProject {
+	return &RemoveProject{repository: repository, publisher: publisher}
+}
+
+// Handle removes the project called name, enabled or not, as DeleteProject removes it by id; an unknown name is
+// project.NotFoundName.
+func (command *RemoveProject) Handle(ctx context.Context, name string) error {
+	found, err := command.repository.Find(ctx, name)
+	if err != nil {
+		return fmt.Errorf("find project: %w", err)
+	}
+	if found == nil {
+		return project.NotFoundName(name)
+	}
+	if err := command.repository.Delete(ctx, found.ID); err != nil {
+		return wrap(err, "remove project")
+	}
+	command.publisher.Publish(event.TopicProjects)
+	return nil
+}
+
 // wrap adds context to an unexpected failure; a project.Error is kept as it is because its text is shown to the user.
 func wrap(err error, action string) error {
 	var projectErr *project.Error

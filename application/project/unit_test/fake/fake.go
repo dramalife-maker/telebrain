@@ -125,6 +125,23 @@ func (repository *Projects) Delete(_ context.Context, id int64) error {
 	return nil
 }
 
+// SetWritable implements project.Repository.
+func (repository *Projects) SetWritable(_ context.Context, name string, writable bool) error {
+	if repository.FailWith != nil {
+		return repository.FailWith
+	}
+	repository.mutex.Lock()
+	defer repository.mutex.Unlock()
+	for id, row := range repository.rows {
+		if strings.EqualFold(row.Name, name) {
+			row.Writable = writable
+			repository.rows[id] = row
+			return nil
+		}
+	}
+	return project.NotFoundName(name)
+}
+
 // SetSystemPrompt implements project.Repository.
 func (repository *Projects) SetSystemPrompt(_ context.Context, name string, prompt *string) error {
 	if repository.FailWith != nil {

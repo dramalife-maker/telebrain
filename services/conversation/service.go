@@ -67,6 +67,10 @@ type ProjectCommands struct {
 	Find      *projectquery.FindProject
 	Get       *projectquery.GetProject
 	SetPrompt *projectcommand.SetProjectSystemPrompt
+	Create    *projectcommand.CreateProject
+	// SetWritable and Remove serve /project writable and /project remove.
+	SetWritable *projectcommand.SetProjectWritable
+	Remove      *projectcommand.RemoveProject
 }
 
 // NewService creates the service.
@@ -223,7 +227,9 @@ func route(
 			slog.WarnContext(ctx, "dropped a slash command of a user who is not the admin", "chat_id", message.ConversationID, "sender", message.SenderID)
 			return
 		}
-		reply(ctx, messenger, message, runner.Run(ctx, message))
+		commandCtx, release := chat.WithAfterReply(ctx)
+		reply(commandCtx, messenger, message, runner.Run(commandCtx, message))
+		release()
 		return
 	}
 	if message.IsGroup && !message.Mentioned && requireMention {

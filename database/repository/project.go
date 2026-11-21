@@ -95,6 +95,18 @@ func (repository *ProjectRepository) Delete(ctx context.Context, id int64) error
 	return nil
 }
 
+// SetWritable implements project.Repository.
+func (repository *ProjectRepository) SetWritable(ctx context.Context, name string, writable bool) error {
+	result := repository.db.WithContext(ctx).Model(&models.Project{}).Where("lower(name) = lower(?)", name).Update("writable", writable)
+	if result.Error != nil {
+		return fmt.Errorf("set project writable: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return project.NotFoundName(name)
+	}
+	return nil
+}
+
 // SetSystemPrompt implements project.Repository.
 func (repository *ProjectRepository) SetSystemPrompt(ctx context.Context, name string, prompt *string) error {
 	result := repository.db.WithContext(ctx).Model(&models.Project{}).Where("lower(name) = lower(?)", name).
