@@ -25,9 +25,15 @@ type fakeSession struct {
 	backend *fakeBackend
 	options agent.OpenOptions
 	closed  bool
+	// pendingID becomes the session id once the first turn has run.
+	pendingID string
 }
 
-func (fake *fakeSession) ID() string { return fake.id }
+func (fake *fakeSession) ID() string {
+	fake.backend.mutex.Lock()
+	defer fake.backend.mutex.Unlock()
+	return fake.id
+}
 
 func (fake *fakeSession) Prompt(ctx context.Context, text string) (agent.Finished, error) {
 	fake.backend.mutex.Lock()
@@ -36,6 +42,9 @@ func (fake *fakeSession) Prompt(ctx context.Context, text string) (agent.Finishe
 		fake.backend.perSession = map[*fakeSession][]string{}
 	}
 	fake.backend.perSession[fake] = append(fake.backend.perSession[fake], text)
+	if fake.pendingID != "" {
+		fake.id, fake.pendingID = fake.pendingID, ""
+	}
 	script := fake.backend.script
 	fake.backend.mutex.Unlock()
 	if script != nil {
@@ -74,6 +83,8 @@ type fakeBackend struct {
 	onCancel func()
 	// perSession holds the prompts of each session.
 	perSession map[*fakeSession][]string
+	// lateID makes new sessions start without an id and take this one after their first turn.
+	lateID string
 }
 
 func (backend *fakeBackend) Open(_ context.Context, options agent.OpenOptions) (agent.Session, error) {
@@ -81,6 +92,9 @@ func (backend *fakeBackend) Open(_ context.Context, options agent.OpenOptions) (
 	defer backend.mutex.Unlock()
 	backend.opened++
 	opened := &fakeSession{id: "acp-" + string(rune('0'+backend.opened)), backend: backend, options: options}
+	if backend.lateID != "" {
+		opened.id, opened.pendingID = "", backend.lateID
+	}
 	backend.sessions = append(backend.sessions, opened)
 	return opened, nil
 }

@@ -9,6 +9,7 @@ import (
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/agent"
 	"telebrain/services/agent/acp"
+	"telebrain/services/agent/codex"
 )
 
 type storedSettings struct {
@@ -35,10 +36,9 @@ func loaded(agents map[string]settingsdomain.AgentConfig) storedSettings {
 func Test_Resolver_Resolve_Table(t *testing.T) {
 	model, effort := "opus", "high"
 	agents := map[string]settingsdomain.AgentConfig{
-		"on":        {Enabled: true, Profile: settingsdomain.ProfileClaudeCode, Command: "fake-agent", Model: &model, Effort: &effort},
-		"off":       {Enabled: false, Profile: settingsdomain.ProfileClaudeCode},
-		"unsupport": {Enabled: true, Profile: settingsdomain.ProfileCodex},
-		"kiro":      {Enabled: true, Profile: settingsdomain.ProfileKiro},
+		"on":   {Enabled: true, Profile: settingsdomain.ProfileClaudeCode, Command: "fake-agent", Model: &model, Effort: &effort},
+		"off":  {Enabled: false, Profile: settingsdomain.ProfileClaudeCode},
+		"kiro": {Enabled: true, Profile: settingsdomain.ProfileKiro},
 	}
 	tests := []struct {
 		name      string
@@ -49,7 +49,6 @@ func Test_Resolver_Resolve_Table(t *testing.T) {
 		{name: "enabled", settings: loaded(agents), agentName: "on"},
 		{name: "disabled", settings: loaded(agents), agentName: "off", wantError: `agent "off" 已停用`},
 		{name: "missing", settings: loaded(agents), agentName: "nope", wantError: `找不到 agent "nope"`},
-		{name: "unsupported profile", settings: loaded(agents), agentName: "unsupport", wantError: `agent profile "codex" 尚未支援`},
 		{name: "kiro is not registered", settings: loaded(agents), agentName: "kiro", wantError: `agent profile "kiro" 尚未支援`},
 		{name: "settings unreadable", settings: storedSettings{err: errors.New("disk")}, agentName: "on", wantError: "load settings: disk"},
 		{name: "not configured yet", settings: storedSettings{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}}, agentName: "on", wantError: `找不到 agent "on"`},
@@ -121,5 +120,23 @@ func Test_Resolver_Resolve_UsesProfileDefaults_Table(t *testing.T) {
 				t.Fatalf("backend = %+v err = %v, want %q", resolved.Backend, err, testCase.want)
 			}
 		})
+	}
+}
+
+// Feature: agent 解析
+//
+//	Scenario: codex agent 解析成 codex 後端，指令預設為 codex（go-codex-headless: Codex is a registered agent profile）
+//	  Given 啟用的 codex agent，沒填指令，model 是 gpt-5
+//	  When 依名稱解析
+//	  Then 得到 codex 後端與 model gpt-5，指令列是 codex 且沒有額外參數
+func Test_Resolver_Resolve_CodexProfile(t *testing.T) {
+	model := "gpt-5"
+	settings := loaded(map[string]settingsdomain.AgentConfig{"reviewer": {Enabled: true, Profile: settingsdomain.ProfileCodex, Model: &model}})
+
+	resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "reviewer")
+
+	backend, isCodex := resolved.Backend.(*codex.Backend)
+	if err != nil || !isCodex || strings.Join(backend.CommandLine(), " ") != "codex" || resolved.Model == nil || *resolved.Model != "gpt-5" {
+		t.Fatalf("resolved = %+v err = %v", resolved, err)
 	}
 }

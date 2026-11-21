@@ -4,6 +4,7 @@ import (
 	domain "telebrain/domain/agent"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/agent/acp"
+	"telebrain/services/agent/codex"
 )
 
 // backendFactory builds the backend of an agent that runs command with the base arguments args.
@@ -16,6 +17,9 @@ func newRegistry() map[settingsdomain.ProfileName]backendFactory {
 		settingsdomain.ProfileClaudeCode: acpBackend(acp.ClaudeCodeProfile{}),
 		settingsdomain.ProfileCursor:     acpBackend(acp.CursorProfile{}),
 		settingsdomain.ProfileAgy:        acpBackend(acp.AgyProfile{}),
+		settingsdomain.ProfileCodex: func(command string, args []string) domain.Backend {
+			return codex.NewBackend(command, args)
+		},
 	}
 }
 

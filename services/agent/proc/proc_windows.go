@@ -1,6 +1,6 @@
 //go:build windows
 
-package acp
+package proc
 
 import (
 	"os/exec"
@@ -16,13 +16,13 @@ const (
 	createNewProcessGroup = 0x00000200
 )
 
-// configureProcess starts command in a new process group without a console window.
-func configureProcess(command *exec.Cmd) {
+// Configure starts command in a new process group without a console window.
+func Configure(command *exec.Cmd) {
 	command.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNoWindow | createNewProcessGroup}
 }
 
-// terminateTree ends the process of command and all of its child processes; a process that is already gone is not an error.
-func terminateTree(command *exec.Cmd) {
+// TerminateTree ends the process of command and all of its child processes; a process that is already gone is not an error.
+func TerminateTree(command *exec.Cmd) {
 	if command.Process == nil {
 		return
 	}
@@ -33,8 +33,8 @@ func terminateTree(command *exec.Cmd) {
 	}
 }
 
-// resolveCommand finds the .cmd or .exe launcher of a bare command name.
-func resolveCommand(command string) string {
+// ResolveCommand finds the .cmd or .exe launcher of a bare command name.
+func ResolveCommand(command string) string {
 	lower := strings.ToLower(command)
 	for _, suffix := range []string{".exe", ".cmd", ".bat"} {
 		if strings.HasSuffix(lower, suffix) {

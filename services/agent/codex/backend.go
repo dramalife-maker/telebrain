@@ -1,0 +1,221 @@
+// Package codex runs the codex CLI as an agent through its non-interactive exec mode: one process per turn.
+package codex
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	domain "telebrain/domain/agent"
+	"telebrain/services/agent/proc"
+)
+
+const (
+	stopEndTurn          = "end_turn"
+	stopCancelled        = "cancelled"
+	defaultPromptTimeout = 600 * time.Second
+	missingCompletion    = "codex stream ended without turn.completed"
+	maxJSONLLineBytes    = 16 * 1024 * 1024
+	initialLineCapacity  = 64 * 1024
+)
+
+// Option customizes a Backend.
+type Option func(*Backend)
+
+// WithPromptTimeout sets how long a turn may stay silent before its process tree is ended.
+func WithPromptTimeout(timeout time.Duration) Option {
+	return func(backend *Backend) { backend.promptTimeout = timeout }
+}
+
+// Backend runs one codex exec process per prompt.
+type Backend struct {
+	command       string
+	args          []string
+	promptTimeout time.Duration
+}
+
+var _ domain.Backend = (*Backend)(nil)
+
+// NewBackend creates a backend that runs command with the base arguments args before the exec subcommand.
+func NewBackend(command string, args []string, options ...Option) *Backend {
+	backend := &Backend{command: command, args: args, promptTimeout: defaultPromptTimeout}
+	for _, option := range options {
+		option(backend)
+	}
+	return backend
+}
+
+// CommandLine is the command followed by the base arguments, as configured.
+func (backend *Backend) CommandLine() []string {
+	return append([]string{backend.command}, backend.args...)
+}
+
+// Open implements domain.Backend; the session has no id until its first turn reports a thread.
+func (backend *Backend) Open(_ context.Context, options domain.OpenOptions) (domain.Session, error) {
+	return &session{backend: backend, options: options}, nil
+}
+
+// Resume implements domain.Backend; an empty id has nothing to continue and opens a new session.
+func (backend *Backend) Resume(ctx context.Context, id string, options domain.OpenOptions) (domain.Session, error) {
+	if id == "" {
+		return backend.Open(ctx, options)
+	}
+	return &session{backend: backend, options: options, threadID: id}, nil
+}
+
+// session is one codex thread; every prompt is its own process.
+type session struct {
+	backend *Backend
+	options domain.OpenOptions
+
+	turnMutex sync.Mutex
+	idMutex   sync.Mutex
+	threadID  string
+
+	stateMutex sync.Mutex
+	running    *exec.Cmd
+	cancelled  bool
+}
+
+var _ domain.Session = (*session)(nil)
+
+// ID implements domain.Session; it is empty until the first turn has reported its thread id.
+func (active *session) ID() string {
+	active.idMutex.Lock()
+	defer active.idMutex.Unlock()
+	return active.threadID
+}
+
+func (active *session) setThreadID(id string) {
+	active.idMutex.Lock()
+	defer active.idMutex.Unlock()
+	active.threadID = id
+}
+
+// Cancel implements domain.Session: it ends the process tree of the running turn, which then finishes as cancelled.
+func (active *session) Cancel(context.Context) error {
+	active.stateMutex.Lock()
+	defer active.stateMutex.Unlock()
+	if active.running != nil {
+		active.cancelled = true
+		proc.TerminateTree(active.running)
+	}
+	return nil
+}
+
+// startTurn records the process that is running and clears the cancel flag of the previous turn.
+func (active *session) startTurn(command *exec.Cmd) {
+	active.stateMutex.Lock()
+	defer active.stateMutex.Unlock()
+	active.running, active.cancelled = command, false
+}
+
+// endTurn forgets the running process and says whether Cancel ended it.
+func (active *session) endTurn() bool {
+	active.stateMutex.Lock()
+	defer active.stateMutex.Unlock()
+	active.running = nil
+	return active.cancelled
+}
+
+// Close implements domain.Session; there is no process between turns.
+func (active *session) Close(context.Context) error { return nil }
+
+// commandArgs is the argument list of one turn: a new session passes -C, a continued one resumes by thread id.
+func (active *session) commandArgs(prompt string) []string {
+	args := append([]string(nil), active.backend.args...)
+	threadID := active.ID()
+	if threadID == "" {
+		args = append(args, "exec")
+	} else {
+		args = append(args, "exec", "resume", threadID)
+	}
+	args = append(args, "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox")
+	if threadID == "" && active.options.Cwd != "" {
+		args = append(args, "-C", active.options.Cwd)
+	}
+	if active.options.Model != nil {
+		args = append(args, "-m", *active.options.Model)
+	}
+	if active.options.Effort != nil {
+		args = append(args, "-c", "model_reasoning_effort="+*active.options.Effort)
+	}
+	args = append(args, mcpOverrides(active.options.MCPServers)...)
+	return append(args, prompt)
+}
+
+// environment is the current environment without TERM, plus the tokens of the MCP servers.
+func environment(servers []domain.MCPServer) []string {
+	var kept []string
+	for _, entry := range os.Environ() {
+		if !strings.HasPrefix(entry, "TERM=") {
+			kept = append(kept, entry)
+		}
+	}
+	return append(kept, mcpEnvironment(servers)...)
+}
+
+// Prompt implements domain.Session: it runs one codex process and reads its JSONL output until it ends.
+func (active *session) Prompt(ctx context.Context, text string) (domain.Finished, error) {
+	active.turnMutex.Lock()
+	defer active.turnMutex.Unlock()
+
+	command := exec.Command(proc.ResolveCommand(active.backend.command), active.commandArgs(text)...)
+	command.Dir = active.options.Cwd
+	command.Env = environment(active.options.MCPServers)
+	proc.Configure(command)
+	var stderr bytes.Buffer
+	command.Stderr = &stderr
+	stdin, err := command.StdinPipe()
+	if err != nil {
+		return domain.Finished{}, fmt.Errorf("codex stdin: %w", err)
+	}
+	stdout, err := command.StdoutPipe()
+	if err != nil {
+		return domain.Finished{}, fmt.Errorf("codex stdout: %w", err)
+	}
+	if err := command.Start(); err != nil {
+		return domain.Finished{}, fmt.Errorf("start codex %q: %w", active.backend.command, err)
+	}
+	_ = stdin.Close()
+
+	active.startTurn(command)
+	var timedOut atomic.Bool
+	silence := time.AfterFunc(active.backend.promptTimeout, func() {
+		timedOut.Store(true)
+		proc.TerminateTree(command)
+	})
+	stopContext := context.AfterFunc(ctx, func() { proc.TerminateTree(command) })
+
+	current := newTurn(active.options.OnEvent, active.setThreadID)
+	scanner := bufio.NewScanner(stdout)
+	scanner.Buffer(make([]byte, 0, initialLineCapacity), maxJSONLLineBytes)
+	for scanner.Scan() {
+		silence.Reset(active.backend.promptTimeout)
+		current.handle(scanner.Bytes())
+	}
+	_ = command.Wait()
+	silence.Stop()
+	stopContext()
+	wasCancelled := active.endTurn()
+
+	switch {
+	case current.completed:
+		return domain.Finished{StopReason: stopEndTurn}, nil
+	case wasCancelled:
+		return domain.Finished{StopReason: stopCancelled}, nil
+	case ctx.Err() != nil:
+		return domain.Finished{}, ctx.Err()
+	case timedOut.Load():
+		return domain.Finished{}, &domain.TimeoutError{Phase: domain.PhasePrompt, Seconds: max(1, int(active.backend.promptTimeout.Seconds()))}
+	}
+	return domain.Finished{}, errors.New(current.errorText(stderr.String()))
+}

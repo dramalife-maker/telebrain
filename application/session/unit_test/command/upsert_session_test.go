@@ -25,7 +25,7 @@ func Test_UpsertSession_Handle_ValidatesAndStores_Table(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "complete", record: session.Record{ChatID: "1001", AgentSessionID: "acp-1", Agent: agentPointer("claude-code")}},
-		{name: "blank session id", record: session.Record{ChatID: "1001", AgentSessionID: " ", Agent: agentPointer("claude-code")}, wantErr: true},
+		{name: "empty session id", record: session.Record{ChatID: "1001", AgentSessionID: "", Agent: agentPointer("codex")}},
 		{name: "blank agent", record: session.Record{ChatID: "1001", AgentSessionID: "acp-1"}, wantErr: true},
 		{name: "blank agent text", record: session.Record{ChatID: "1001", AgentSessionID: "acp-1", Agent: agentPointer(" ")}, wantErr: true},
 		{name: "blank chat", record: session.Record{AgentSessionID: "acp-1", Agent: agentPointer("claude-code")}, wantErr: true},

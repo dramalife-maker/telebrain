@@ -107,6 +107,8 @@ func newSlotKey(chatID string, threadID *string) slotKey {
 type slot struct {
 	session  domain.Session
 	openedAt time.Time
+	// record is the session record last written for this conversation.
+	record session.Record
 
 	turn sync.Mutex
 
@@ -208,11 +210,11 @@ func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *str
 		return nil, fmt.Errorf("read session record: %w", err)
 	}
 	agentName := brain.options.Brain.Agent
-	// 紀錄的 agent 為 NULL 時，舊的 agent session id 沒有對應的 agent 可恢復
-	canResume := recorded != nil && recorded.Agent != nil
-	if canResume {
+	if recorded != nil && recorded.Agent != nil {
 		agentName = *recorded.Agent
 	}
+	// 紀錄的 agent 為 NULL 或 session id 為空時，沒有可恢復的 agent session
+	canResume := recorded != nil && recorded.Agent != nil && recorded.AgentSessionID != ""
 	resolved, err := brain.options.Resolver.Resolve(ctx, agentName)
 	if err != nil {
 		return nil, err
@@ -249,6 +251,7 @@ func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *str
 		_ = active.session.Close(ctx)
 		return nil, fmt.Errorf("record session: %w", err)
 	}
+	active.record = record
 	brain.slotsMutex.Lock()
 	brain.slots[newSlotKey(chatID, threadID)] = active
 	brain.slotsMutex.Unlock()
@@ -256,8 +259,25 @@ func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *str
 	// 4. 新建的底層 session 先送 system prompt 與開場說明
 	if isNew {
 		brain.introduce(ctx, active, chatID, threadID, recorded)
+		brain.syncRecord(ctx, active)
 	}
 	return active, nil
+}
+
+// syncRecord writes the session record again when the session id changed since it was written, as happens
+// after the first turn of an agent that reports its id late.
+func (brain *Brain) syncRecord(ctx context.Context, active *slot) {
+	id := active.session.ID()
+	if id == "" || id == active.record.AgentSessionID {
+		return
+	}
+	record := active.record
+	record.AgentSessionID = id
+	if err := brain.options.SessionWriter.Handle(ctx, record); err != nil {
+		slog.WarnContext(ctx, "could not record the session id", "chat_id", record.ChatID, "error", err)
+		return
+	}
+	active.record = record
 }
 
 // introduce sends the silent turns a new session starts with: the recorded system prompt, then in the main
@@ -370,6 +390,7 @@ func (brain *Brain) runPrompt(ctx context.Context, active *slot, chatID string, 
 
 	// 2. 跑一輪並決定回覆
 	_, promptErr := active.session.Prompt(ctx, text)
+	brain.syncRecord(ctx, active)
 	var resolved resolvedReply
 	var timeout *domain.TimeoutError
 	isTimedOut := errors.As(promptErr, &timeout) && timeout.Phase == domain.PhasePrompt

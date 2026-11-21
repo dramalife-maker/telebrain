@@ -14,6 +14,7 @@ import (
 	"time"
 
 	domain "telebrain/domain/agent"
+	"telebrain/services/agent/proc"
 )
 
 const (
@@ -88,8 +89,8 @@ func (backend *Backend) Resume(ctx context.Context, id string, options domain.Op
 
 func (backend *Backend) start(ctx context.Context, resumeID string, options domain.OpenOptions) (domain.Session, error) {
 	// 1. 啟動 agent 行程
-	command := exec.Command(resolveCommand(backend.command), backend.profile.SpawnArgs(backend.args, options.Mode)...)
-	configureProcess(command)
+	command := exec.Command(proc.ResolveCommand(backend.command), backend.profile.SpawnArgs(backend.args, options.Mode)...)
+	proc.Configure(command)
 	stdin, err := command.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("agent stdin: %w", err)
@@ -311,7 +312,7 @@ func (active *session) Close(context.Context) error {
 		select {
 		case <-exited:
 		case <-time.After(active.backend.closeGrace):
-			terminateTree(active.command)
+			proc.TerminateTree(active.command)
 			<-exited
 		}
 	})
@@ -321,7 +322,7 @@ func (active *session) Close(context.Context) error {
 // kill ends the agent process tree and then closes its input; the tree must be ended before the input closes.
 func (active *session) kill() {
 	active.closeOnce.Do(func() {
-		terminateTree(active.command)
+		proc.TerminateTree(active.command)
 		_ = active.stdin.Close()
 		_ = active.command.Wait()
 	})
