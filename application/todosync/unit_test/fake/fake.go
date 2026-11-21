@@ -1,0 +1,181 @@
+// Package fake holds in-memory test doubles for the todo sync application layer.
+package fake
+
+import (
+	"context"
+	"sort"
+	"sync"
+	"time"
+
+	"telebrain/domain/todosync"
+)
+
+// Connectors is an in-memory todosync.ConnectorStore and todosync.SettingsStore.
+type Connectors struct {
+	mutex    sync.Mutex
+	rows     map[int64]todosync.Connector
+	lastID   int64
+	settings todosync.Settings
+	// SaveSettingsError makes SaveSettings fail with this error when set.
+	SaveSettingsError error
+}
+
+var (
+	_ todosync.ConnectorStore = (*Connectors)(nil)
+	_ todosync.SettingsStore  = (*Connectors)(nil)
+)
+
+// NewConnectors creates an empty store whose interval is the default.
+func NewConnectors() *Connectors {
+	return &Connectors{rows: map[int64]todosync.Connector{}, settings: todosync.Settings{IntervalHours: todosync.DefaultIntervalHours}}
+}
+
+// List implements todosync.ConnectorStore.
+func (store *Connectors) List(context.Context) ([]todosync.Connector, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	listed := make([]todosync.Connector, 0, len(store.rows))
+	for _, row := range store.rows {
+		listed = append(listed, row)
+	}
+	sort.Slice(listed, func(left, right int) bool { return listed[left].ID < listed[right].ID })
+	return listed, nil
+}
+
+// Get implements todosync.ConnectorStore.
+func (store *Connectors) Get(_ context.Context, id int64) (todosync.Connector, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	row, found := store.rows[id]
+	if !found {
+		return todosync.Connector{}, todosync.ErrNotFound
+	}
+	return row, nil
+}
+
+// Add implements todosync.ConnectorStore.
+func (store *Connectors) Add(_ context.Context, connector todosync.Connector) (int64, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	for _, row := range store.rows {
+		if row.Name == connector.Name {
+			return 0, &todosync.InvalidError{Message: "已有同名的連接器"}
+		}
+	}
+	store.lastID++
+	connector.ID = store.lastID
+	store.rows[connector.ID] = connector
+	return connector.ID, nil
+}
+
+// Replace implements todosync.ConnectorStore.
+func (store *Connectors) Replace(_ context.Context, id int64, connector todosync.Connector) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	if _, found := store.rows[id]; !found {
+		return todosync.ErrNotFound
+	}
+	connector.ID = id
+	store.rows[id] = connector
+	return nil
+}
+
+// Delete implements todosync.ConnectorStore.
+func (store *Connectors) Delete(_ context.Context, id int64) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	if _, found := store.rows[id]; !found {
+		return todosync.ErrNotFound
+	}
+	delete(store.rows, id)
+	if store.settings.DefaultConnectorID != nil && *store.settings.DefaultConnectorID == id {
+		store.settings.DefaultConnectorID = nil
+	}
+	return nil
+}
+
+// Settings implements todosync.SettingsStore.
+func (store *Connectors) Settings(context.Context) (todosync.Settings, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	return store.settings, nil
+}
+
+// SaveSettings implements todosync.SettingsStore; a default connector that does not exist is refused.
+func (store *Connectors) SaveSettings(_ context.Context, settings todosync.Settings) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	if store.SaveSettingsError != nil {
+		return store.SaveSettingsError
+	}
+	if settings.DefaultConnectorID != nil {
+		if _, found := store.rows[*settings.DefaultConnectorID]; !found {
+			return &todosync.InvalidError{Message: todosync.ErrNotFound.Error()}
+		}
+	}
+	store.settings = settings
+	return nil
+}
+
+// RemoteCall is one call a Remote received.
+type RemoteCall struct {
+	Method, URL, Token, Tool string
+	Arguments                map[string]any
+}
+
+// Remote is a todosync.Remote that records its calls and answers from fixed values.
+type Remote struct {
+	mutex sync.Mutex
+	calls []RemoteCall
+	// Tools is what ListTools returns; ListError and CallError make the calls fail.
+	Tools     []todosync.RemoteTool
+	ListError error
+	CallError error
+	// Result is what CallTool returns.
+	Result todosync.ToolResult
+}
+
+var _ todosync.Remote = (*Remote)(nil)
+
+// ListTools implements todosync.Remote.
+func (remote *Remote) ListTools(_ context.Context, url, token string) ([]todosync.RemoteTool, error) {
+	remote.mutex.Lock()
+	defer remote.mutex.Unlock()
+	remote.calls = append(remote.calls, RemoteCall{Method: "list", URL: url, Token: token})
+	return remote.Tools, remote.ListError
+}
+
+// CallTool implements todosync.Remote.
+func (remote *Remote) CallTool(_ context.Context, url, token, name string, arguments map[string]any) (todosync.ToolResult, error) {
+	remote.mutex.Lock()
+	defer remote.mutex.Unlock()
+	remote.calls = append(remote.calls, RemoteCall{Method: "call", URL: url, Token: token, Tool: name, Arguments: arguments})
+	return remote.Result, remote.CallError
+}
+
+// Calls returns the calls in order.
+func (remote *Remote) Calls() []RemoteCall {
+	remote.mutex.Lock()
+	defer remote.mutex.Unlock()
+	return append([]RemoteCall(nil), remote.calls...)
+}
+
+// Links is a todosync.LinkStore that only serves the status: the runs and the pending counts are fixed.
+type Links struct {
+	todosync.LinkStore
+	RunRows      map[int64]todosync.Run
+	PendingCount map[int64]int64
+}
+
+// Runs implements todosync.LinkStore.
+func (links *Links) Runs(context.Context) (map[int64]todosync.Run, error) { return links.RunRows, nil }
+
+// Pending implements todosync.LinkStore.
+func (links *Links) Pending(context.Context) (map[int64]int64, error) {
+	return links.PendingCount, nil
+}
+
+// At builds a time in the given offset in hours east of UTC.
+func At(year int, month time.Month, day, hour, minute, offset int) time.Time {
+	return time.Date(year, month, day, hour, minute, 0, 0, time.FixedZone("test", offset*3600))
+}

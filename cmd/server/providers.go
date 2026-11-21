@@ -21,14 +21,18 @@ import (
 	viewsctrl "telebrain/controllers/views"
 	domainagent "telebrain/domain/agent"
 	attachmentdomain "telebrain/domain/attachment"
+	"telebrain/domain/event"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
+	tododomain "telebrain/domain/todo"
+	todosyncdomain "telebrain/domain/todosync"
 	"telebrain/environment"
 	"telebrain/routers"
 	"telebrain/services/conversation"
 	"telebrain/services/events"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
+	todosyncservice "telebrain/services/todosync"
 	"telebrain/views"
 
 	"pkg/rdbms"
@@ -122,6 +126,21 @@ func provideSchedulerDependencies(
 	return scheduler.Dependencies{
 		Due: due, Get: get, Claim: claim, Record: record, Projects: projects, Audit: addAudit, Trim: trimAudit, Resolver: resolver, Replies: replies,
 	}
+}
+
+// provideRemote creates the client of the external MCP servers.
+func provideRemote() *todosyncservice.Remote { return todosyncservice.NewRemote(0) }
+
+// provideTodoSyncDependencies gathers the ports the todo sync engine runs on.
+func provideTodoSyncDependencies(
+	connectors todosyncdomain.ConnectorStore,
+	settings todosyncdomain.SettingsStore,
+	types tododomain.TypeRepository,
+	links todosyncdomain.LinkStore,
+	remote *todosyncservice.Remote,
+	publisher event.Publisher,
+) todosyncservice.Dependencies {
+	return todosyncservice.Dependencies{Connectors: connectors, Settings: settings, Types: types, Links: links, Remote: remote, Publisher: publisher}
 }
 
 // provideDownloads gathers what the conversation needs to keep and clean the documents users upload.

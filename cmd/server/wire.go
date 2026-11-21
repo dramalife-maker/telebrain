@@ -24,6 +24,8 @@ import (
 	"telebrain/application/settings/query"
 	todocommand "telebrain/application/todo/command"
 	todoquery "telebrain/application/todo/query"
+	todosynccommand "telebrain/application/todosync/command"
+	todosyncquery "telebrain/application/todosync/query"
 	todotypecommand "telebrain/application/todotype/command"
 	todotypequery "telebrain/application/todotype/query"
 	mcpctrl "telebrain/controllers/mcp"
@@ -34,6 +36,7 @@ import (
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
 	todoctrl "telebrain/controllers/todo"
+	todosyncctrl "telebrain/controllers/todosync"
 	todotypectrl "telebrain/controllers/todotype"
 	"telebrain/database/repository"
 	domainagent "telebrain/domain/agent"
@@ -48,6 +51,7 @@ import (
 	"telebrain/domain/session"
 	settingsdomain "telebrain/domain/settings"
 	tododomain "telebrain/domain/todo"
+	todosyncdomain "telebrain/domain/todosync"
 	"telebrain/environment"
 	"telebrain/routers"
 	"telebrain/services/agent"
@@ -58,6 +62,7 @@ import (
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
+	todosyncservice "telebrain/services/todosync"
 
 	"github.com/google/wire"
 )
@@ -78,6 +83,10 @@ var (
 		wire.Bind(new(memorydomain.Repository), new(*repository.MemoryRepository)),
 		repository.NewScheduleRepository,
 		wire.Bind(new(scheduledomain.Repository), new(*repository.ScheduleRepository)),
+		repository.NewSyncRepository,
+		wire.Bind(new(todosyncdomain.ConnectorStore), new(*repository.SyncRepository)),
+		wire.Bind(new(todosyncdomain.SettingsStore), new(*repository.SyncRepository)),
+		wire.Bind(new(todosyncdomain.LinkStore), new(*repository.SyncRepository)),
 		repository.NewDownloadRepository,
 		wire.Bind(new(attachmentdomain.Repository), new(*repository.DownloadRepository)),
 		repository.NewAuditRepository,
@@ -145,6 +154,32 @@ var (
 		provideSchedulerDependencies,
 		scheduler.NewService,
 		wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)),
+	)
+
+	// TodoSyncSet provides the todo connectors, the sync settings and status, and the sync service.
+	TodoSyncSet = wire.NewSet(
+		todosynccommand.NewCreateConnector,
+		todosynccommand.NewUpdateConnector,
+		todosynccommand.NewDeleteConnector,
+		todosynccommand.NewSaveSettings,
+		todosyncquery.NewListConnectors,
+		todosyncquery.NewProbeTools,
+		todosyncquery.NewListConnectorTools,
+		todosyncquery.NewPreviewConnector,
+		todosyncquery.NewTestPush,
+		todosyncquery.NewGetSettings,
+		todosyncquery.NewGetStatus,
+		todosyncquery.NewSchedulerTimezone,
+		wire.Bind(new(todosyncquery.TimezoneSource), new(*todosyncquery.SchedulerTimezone)),
+		todosyncservice.NewRunner,
+		wire.Bind(new(todosyncdomain.Trigger), new(*todosyncservice.Runner)),
+		wire.Bind(new(todosyncquery.RunState), new(*todosyncservice.Runner)),
+		provideRemote,
+		wire.Bind(new(todosyncdomain.Remote), new(*todosyncservice.Remote)),
+		provideTodoSyncDependencies,
+		todosyncservice.NewService,
+		wire.Bind(new(conversation.SyncStarter), new(*todosyncservice.Service)),
+		todosyncctrl.NewController,
 	)
 
 	// AttachmentSet provides the cleanup of the documents users uploaded and the records the conversation keeps of them.
@@ -254,6 +289,6 @@ var (
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

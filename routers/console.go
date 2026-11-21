@@ -14,6 +14,7 @@ import (
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
 	todoctrl "telebrain/controllers/todo"
+	todosyncctrl "telebrain/controllers/todosync"
 	todotypectrl "telebrain/controllers/todotype"
 	viewsctrl "telebrain/controllers/views"
 	runtimedomain "telebrain/domain/runtime"
@@ -25,6 +26,7 @@ const (
 	requestUnparsableMessage         = "請求無法解析"
 	todosUnavailableMessage          = "服務未就緒，無法管理待辦"
 	typesUnavailableMessage          = "服務未就緒，無法管理待辦類型"
+	syncUnavailableMessage           = "服務未就緒，無法管理外部同步"
 	memoryUnavailableMessage         = "服務未就緒，無法管理記憶"
 	projectUnavailableMessage        = "服務未就緒，無法管理專案"
 	sessionUnavailableMessage        = "服務未就緒，無法瀏覽 session"
@@ -40,6 +42,7 @@ type Console struct {
 	events    *eventsctrl.Controller
 	todos     *todoctrl.Controller
 	todoTypes *todotypectrl.Controller
+	todoSync  *todosyncctrl.Controller
 	memories  *memoryctrl.Controller
 	projects  *projectctrl.Controller
 	schedules *schedulectrl.Controller
@@ -57,6 +60,7 @@ func NewConsole(
 	events *eventsctrl.Controller,
 	todos *todoctrl.Controller,
 	todoTypes *todotypectrl.Controller,
+	todoSync *todosyncctrl.Controller,
 	memories *memoryctrl.Controller,
 	projects *projectctrl.Controller,
 	schedules *schedulectrl.Controller,
@@ -66,7 +70,7 @@ func NewConsole(
 	logs *logsctrl.Controller,
 	runtime runtimedomain.StatusProvider,
 ) *Console {
-	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, runtime: runtime}
+	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, runtime: runtime}
 }
 
 // Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
@@ -96,6 +100,26 @@ func (console *Console) Register(app *fiber.App) {
 			todoTypes.Post("", handler.BodyHandler(console.todoTypes.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			todoTypes.Patch("/:id", handler.BodyHandler(console.todoTypes.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			todoTypes.Delete("/:id", handler.ResponseHandler(console.todoTypes.Delete))
+		}
+
+		connectors := api.Group("/todo-connectors", middleware.RequireRunning(console.runtime, syncUnavailableMessage))
+		{
+			connectors.Get("", handler.EmptyHandler(console.todoSync.List))
+			connectors.Post("", handler.BodyHandler(console.todoSync.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			connectors.Post("/tools", handler.BodyHandler(console.todoSync.ProbeTools, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			connectors.Patch("/:id", handler.BodyHandler(console.todoSync.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			connectors.Delete("/:id", handler.EmptyHandler(console.todoSync.Delete))
+			connectors.Post("/:id/tools", handler.EmptyHandler(console.todoSync.Tools))
+			connectors.Post("/:id/preview", handler.EmptyHandler(console.todoSync.Preview))
+			connectors.Post("/:id/test-push", handler.EmptyHandler(console.todoSync.TestPush))
+		}
+
+		todoSync := api.Group("/todo-sync", middleware.RequireRunning(console.runtime, syncUnavailableMessage))
+		{
+			todoSync.Get("/settings", handler.EmptyHandler(console.todoSync.GetSettings))
+			todoSync.Patch("/settings", handler.BodyHandler(console.todoSync.PatchSettings, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			todoSync.Get("/status", handler.EmptyHandler(console.todoSync.Status))
+			todoSync.Post("/run", handler.EmptyHandler(console.todoSync.Run))
 		}
 
 		memories := api.Group("/memories", middleware.RequireRunning(console.runtime, memoryUnavailableMessage))
