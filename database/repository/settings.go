@@ -31,10 +31,22 @@ func NewSettingsRepository(db *gorm.DB) *SettingsRepository {
 	return &SettingsRepository{db: db}
 }
 
-// Load assembles the stored settings and classifies them as empty, loaded or invalid.
+// Load assembles the stored settings and classifies them as empty, loaded or invalid; the four tables are read in
+// one transaction so a concurrent Save is seen entirely or not at all.
 func (repository *SettingsRepository) Load(ctx context.Context) (settingsdomain.LoadResult, error) {
-	session := repository.db.WithContext(ctx)
+	var result settingsdomain.LoadResult
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		loaded, err := loadSettings(tx)
+		result = loaded
+		return err
+	})
+	if err != nil {
+		return settingsdomain.LoadResult{}, err
+	}
+	return result, nil
+}
 
+func loadSettings(session *gorm.DB) (settingsdomain.LoadResult, error) {
 	// 1. 讀 app_settings；沒有資料列代表尚未設定
 	var row models.AppSetting
 	if err := session.Where("id = ?", 1).Take(&row).Error; err != nil {

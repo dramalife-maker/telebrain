@@ -10,7 +10,12 @@ import (
 	"gorm.io/gorm/logger"
 )
 
-const connectionPragmas = "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)"
+// connectionPragmas is applied to every pooled connection: transactions begin with BEGIN IMMEDIATE so a transaction
+// that reads before it writes waits for a concurrent writer within busy_timeout instead of failing with SQLITE_BUSY.
+const connectionPragmas = "?_txlock=immediate&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=foreign_keys(1)"
+
+// maxOpenConnections bounds the pool; code inside a transaction must use the transaction handle, never the pool.
+const maxOpenConnections = 4
 
 // Open opens (creating when missing) the SQLite file at path.
 func Open(ctx context.Context, path string) (*gorm.DB, error) {
@@ -24,6 +29,7 @@ func Open(ctx context.Context, path string) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get sql.DB: %w", err)
 	}
+	sqlDB.SetMaxOpenConns(maxOpenConnections)
 	if err := sqlDB.PingContext(ctx); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("ping sqlite %s: %w", path, err)

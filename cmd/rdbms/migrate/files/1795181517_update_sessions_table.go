@@ -20,10 +20,11 @@ const integerText = `(trim(%[1]s) != '' AND ltrim(%[1]s, '-') != '' AND ltrim(%[
 	AND length(%[1]s) - length(ltrim(%[1]s, '-')) <= 1)`
 
 // Up rebuilds sessions in one transaction: integer chat_id and thread_id, an id primary key, a unique
-// (chat_id, ifnull(thread_id, 0)) index, agent_session_id, and an agent that references agents(name) and
-// is NULL when the agent is unknown. A sessions table that already has agent_session_id is left alone; a
-// chat_id or thread_id that is not an integer fails the migration and leaves the old table untouched. Of
-// rows that collide on the conversation key only the most recently updated one is kept.
+// (chat_id, ifnull(thread_id, 0)) index, agent_session_id, an agent that references agents(name) and is NULL
+// when the agent is unknown, and a project_id that is NULL when it names no project. A sessions table that
+// already has agent_session_id is left alone; a chat_id or thread_id that is not an integer fails the migration
+// and leaves the old table untouched. Of rows that collide on the conversation key only the most recently
+// updated one is kept.
 func (*Migrate1795181517) Up(db *gorm.DB) error {
 	hasNewColumn, err := hasColumn(db, "sessions", "agent_session_id")
 	if err != nil {
@@ -52,7 +53,7 @@ func (*Migrate1795181517) Up(db *gorm.DB) error {
 			`INSERT INTO sessions_new (chat_id, thread_id, agent_session_id, agent, project_id, system_prompt, summary, updated_at)
 			 SELECT CAST(s.chat_id AS INTEGER), CAST(s.thread_id AS INTEGER), s.acp_session_id,
 			        CASE WHEN s.agent IN (SELECT name FROM agents) THEN s.agent END,
-			        s.project_id, s.system_prompt, s.summary, s.updated_at
+			        CASE WHEN s.project_id IN (SELECT id FROM projects) THEN s.project_id END, s.system_prompt, s.summary, s.updated_at
 			 FROM sessions s
 			 WHERE s.rowid = (
 			     SELECT c.rowid FROM sessions c

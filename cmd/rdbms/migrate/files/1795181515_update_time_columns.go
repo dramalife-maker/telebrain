@@ -11,7 +11,7 @@ type Migrate1795181515 struct {
 }
 
 // instantColumns hold instants; text without an offset is UTC.
-var instantColumns = []struct{ table, column string }{
+var instantColumns = []instantColumn{
 	{"todos", "completed_at"},
 	{"todos", "created_at"},
 	{"todos", "updated_at"},
@@ -30,16 +30,8 @@ func (*Migrate1795181515) GetDescription() string {
 
 // Up rewrites the time text of the tables the Go side reads to Taiwan time with +08:00; it is safe to run repeatedly.
 func (*Migrate1795181515) Up(db *gorm.DB) error {
-	for _, target := range instantColumns {
-		statement := fmt.Sprintf(
-			`UPDATE %[1]s SET %[2]s = strftime('%%Y-%%m-%%d %%H:%%M:%%S', %[2]s, '+8 hours') || '+08:00'
-			 WHERE %[2]s IS NOT NULL AND %[2]s != '' AND %[2]s NOT LIKE '%%+08:00'
-			   AND strftime('%%Y-%%m-%%d %%H:%%M:%%S', %[2]s, '+8 hours') IS NOT NULL`,
-			target.table, target.column,
-		)
-		if err := db.Exec(statement).Error; err != nil {
-			return fmt.Errorf("rewrite %s.%s: %w", target.table, target.column, err)
-		}
+	if err := rewriteInstants(db, instantColumns); err != nil {
+		return err
 	}
 	for _, column := range wallClockColumns {
 		statement := fmt.Sprintf(

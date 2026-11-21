@@ -79,37 +79,80 @@ func Test_Run_AppliesInDependencyOrder_RecordsVersions(t *testing.T) {
 	}
 }
 
+// failingThenFixed is a migration that writes a row and then fails until fixed is set.
+type failingThenFixed struct{ fixed *bool }
+
+func (failingThenFixed) GetDescription() string { return "step flaky" }
+
+func (migrator failingThenFixed) Up(db *gorm.DB) error {
+	if err := db.Exec("CREATE TABLE flaky (id INTEGER)").Error; err != nil {
+		return err
+	}
+	if !*migrator.fixed {
+		return errors.New("disk full")
+	}
+	return nil
+}
+
 // Feature: 版本化遷移
 //
-//	Scenario: 失敗的版本留下 dirty 紀錄並中止，之後需人工處理
-//	  Given 第二個版本會失敗
-//	  When Run 兩次
-//	  Then 第一次回傳含版本與原因的錯誤，後續版本不執行，紀錄為 dirty 並帶錯誤文字；第二次直接要求人工處理且不重跑
-func Test_Run_StopsOnFailure_KeepsDirtyRecord(t *testing.T) {
+//	Scenario: 失敗的版本整個回滾、不留紀錄，修好後重跑成功（go-db-hardening: Failed migrations can be retried）
+//	  Given 第二個版本會先建表再失敗
+//	  When Run 一次後修好再 Run
+//	  Then 第一次回傳含版本與原因的錯誤，後續版本不執行；第一個版本有紀錄、失敗的版本沒有紀錄也沒留下資料表；第二次成功套用失敗的版本與後續版本
+func Test_Run_FailureRollsBack_LeavesNoRecord_RetrySucceeds(t *testing.T) {
 	ctx, db := openTemporaryDatabase(t)
 	var calls []string
+	fixed := false
 	list := []Version{
 		newVersion(1, "ok", &calls, nil),
-		newVersion(2, "broken", &calls, errors.New("disk full"), 1),
+		{ID: 2, Func: failingThenFixed{fixed: &fixed}, DependsOn: []int64{1}},
 		newVersion(3, "after", &calls, nil, 2),
 	}
 
 	firstErr := runVersions(ctx, db, &bytes.Buffer{}, list)
-	callsAfterFirst := slices.Clone(calls)
+	recordsAfterFailure := listRecords(t, db)
+	tableAfterFailure := hasTable(ctx, t, db, "flaky")
+	fixed = true
 	secondErr := runVersions(ctx, db, &bytes.Buffer{}, list)
 
 	if firstErr == nil || !strings.Contains(firstErr.Error(), "disk full") || !strings.Contains(firstErr.Error(), "2:") {
 		t.Fatalf("first error = %v", firstErr)
 	}
-	if !slices.Equal(callsAfterFirst, []string{"ok", "broken"}) || !slices.Equal(calls, callsAfterFirst) {
-		t.Fatalf("calls = %v (after first run %v)", calls, callsAfterFirst)
+	if len(recordsAfterFailure) != 1 || recordsAfterFailure[0].ID != 1 || tableAfterFailure {
+		t.Fatalf("after the failure: records %+v, flaky table %v", recordsAfterFailure, tableAfterFailure)
 	}
 	records := listRecords(t, db)
-	if len(records) != 2 || !records[1].Dirty || records[1].Log != "disk full" || records[0].Dirty {
-		t.Fatalf("records = %+v", records)
+	if secondErr != nil || len(records) != 3 || records[1].ID != 2 || records[1].Dirty || !hasTable(ctx, t, db, "flaky") {
+		t.Fatalf("second run: %v, records %+v", secondErr, records)
 	}
-	if secondErr == nil || !strings.Contains(secondErr.Error(), "manually") {
-		t.Fatalf("second error = %v", secondErr)
+	if !slices.Equal(calls, []string{"ok", "after"}) {
+		t.Fatalf("calls = %v", calls)
+	}
+}
+
+// Feature: 版本化遷移
+//
+//	Scenario: 舊版留下的 dirty 紀錄仍要人工處理（go-db-hardening: Failed migrations can be retried）
+//	  Given schema_migrations 已有版本 2 的 dirty 紀錄
+//	  When Run
+//	  Then 回傳要求人工處理的錯誤（含紀錄的原因），且不執行該版本與後續版本
+func Test_Run_ExistingDirtyRecord_NeedsManualFix(t *testing.T) {
+	ctx, db := openTemporaryDatabase(t)
+	var calls []string
+	list := []Version{newVersion(1, "ok", &calls, nil), newVersion(2, "broken", &calls, nil, 1), newVersion(3, "after", &calls, nil, 2)}
+	if err := runVersions(ctx, db, &bytes.Buffer{}, list[:1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.WithContext(ctx).Exec("INSERT INTO schema_migrations (id, dirty, description, log) VALUES (2, 1, 'step broken', 'half done')").Error; err != nil {
+		t.Fatal(err)
+	}
+	calls = nil
+
+	err := runVersions(ctx, db, &bytes.Buffer{}, list)
+
+	if err == nil || !strings.Contains(err.Error(), "manually") || !strings.Contains(err.Error(), "half done") || len(calls) != 0 {
+		t.Fatalf("err = %v, calls = %v", err, calls)
 	}
 }
 

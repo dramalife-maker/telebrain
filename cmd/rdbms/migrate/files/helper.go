@@ -51,6 +51,26 @@ func dropColumnIfExists(db *gorm.DB, table, column string) error {
 	return nil
 }
 
+// instantColumn is a text column that holds an instant.
+type instantColumn struct{ table, column string }
+
+// rewriteInstants rewrites the text of the columns to Taiwan time with +08:00; text without an offset is UTC.
+// Empty, NULL, unparsable and already converted text is left alone, so it is safe to run repeatedly.
+func rewriteInstants(db *gorm.DB, columns []instantColumn) error {
+	for _, target := range columns {
+		statement := fmt.Sprintf(
+			`UPDATE %[1]s SET %[2]s = strftime('%%Y-%%m-%%d %%H:%%M:%%S', %[2]s, '+8 hours') || '+08:00'
+			 WHERE %[2]s IS NOT NULL AND %[2]s != '' AND %[2]s NOT LIKE '%%+08:00'
+			   AND strftime('%%Y-%%m-%%d %%H:%%M:%%S', %[2]s, '+8 hours') IS NOT NULL`,
+			target.table, target.column,
+		)
+		if err := db.Exec(statement).Error; err != nil {
+			return fmt.Errorf("rewrite %s.%s: %w", target.table, target.column, err)
+		}
+	}
+	return nil
+}
+
 func tableExists(db *gorm.DB, name string) (bool, error) {
 	var count int64
 	err := db.Raw("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = ?", name).Scan(&count).Error

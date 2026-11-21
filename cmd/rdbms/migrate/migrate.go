@@ -45,8 +45,9 @@ func (version Version) Migrated(db *gorm.DB) (Version, bool, error) {
 }
 
 // Run applies every version in versions that is not recorded as migrated yet and reports each
-// one on out. A version runs only after the versions it depends on; a failed version stays
-// recorded as dirty and stops the run, and a dirty record found later needs a manual fix.
+// one on out. A version runs only after the versions it depends on, and its Up and its record are written in one
+// transaction: a failed version rolls back, leaves no record and stops the run, so the next run retries it. A
+// dirty record left by an earlier runner needs a manual fix.
 func Run(ctx context.Context, db *gorm.DB, out io.Writer) error {
 	return runVersions(ctx, db, out, versions)
 }
@@ -125,21 +126,18 @@ func applyVersion(db *gorm.DB, out io.Writer, version Version) error {
 		return nil
 	}
 
-	// 2. 先記為失敗，執行成功再更新
-	version.Dirty = true
-	if err := db.Create(&version).Error; err != nil {
-		return fmt.Errorf("%d: '%s' record migration: %w", version.ID, version.Description, err)
-	}
-	upErr := version.Func.Up(db)
-	update := Version{Dirty: upErr != nil}
-	if upErr != nil {
-		update.Log = upErr.Error()
-	}
-	if err := db.Model(&Version{}).Select("Dirty", "Log").Where("id = ?", version.ID).Updates(&update).Error; err != nil {
-		return fmt.Errorf("%d: '%s' update migration record: %w", version.ID, version.Description, err)
-	}
-	if upErr != nil {
-		return fmt.Errorf("%d: '%s' migrate failed: %w", version.ID, version.Description, upErr)
+	// 2. Up 與紀錄同一個交易；失敗整個回滾，不留紀錄
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := version.Func.Up(tx); err != nil {
+			return fmt.Errorf("%d: '%s' migrate failed: %w", version.ID, version.Description, err)
+		}
+		if err := tx.Create(&version).Error; err != nil {
+			return fmt.Errorf("%d: '%s' record migration: %w", version.ID, version.Description, err)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	fmt.Fprintf(out, "%d: '%s' migrated\n", version.ID, version.Description)
 	return nil

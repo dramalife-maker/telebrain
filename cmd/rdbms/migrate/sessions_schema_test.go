@@ -214,3 +214,42 @@ func Test_Migrate_Sessions_EnforcesUniquenessAndAgentReference(t *testing.T) {
 		t.Fatalf("rows = %+v", rows)
 	}
 }
+
+// Feature: sessions 資料表
+//
+//	Scenario: 指向已刪除專案的 project_id 改為 NULL，其他欄位與有效的專案綁定保留（go-db-hardening: Session rebuild tolerates orphan projects）
+//	  Given 專案 1 存在；舊 sessions 有綁專案 1、綁已刪除專案 99、沒有專案的三列
+//	  When 執行 sessions 遷移
+//	  Then 遷移成功；綁專案 1 的列保留專案，孤兒列的 project_id 為 NULL 且其他欄位不變，沒有專案的列仍是 NULL；foreign_key_check 無輸出
+func Test_Migrate_RebuildsSessions_OrphanProjectBecomesNull(t *testing.T) {
+	fixture := migratedWithLegacySessions(t, `INSERT INTO sessions (chat_id, thread_id, acp_session_id, agent, project_id, summary) VALUES
+		('1', NULL, 'a', 'cursor', 1, 'S1'),
+		('2', NULL, 'b', 'cursor', 99, 'S2'),
+		('3', NULL, 'c', 'cursor', NULL, 'S3')`)
+	execAll(fixture.ctx, t, fixture.db, `INSERT INTO projects (id, name, path) VALUES (1, 'alpha', '/a')`)
+
+	err := fixture.upSessions()
+
+	var rows []struct {
+		ChatID         int64
+		AgentSessionID string
+		ProjectID      *int64
+		Summary        *string
+	}
+	if listErr := fixture.db.WithContext(fixture.ctx).Raw("SELECT chat_id, agent_session_id, project_id, summary FROM sessions ORDER BY chat_id").Scan(&rows).Error; listErr != nil {
+		t.Fatal(listErr)
+	}
+	var violations []map[string]any
+	if checkErr := fixture.db.WithContext(fixture.ctx).Raw("PRAGMA foreign_key_check").Scan(&violations).Error; checkErr != nil {
+		t.Fatal(checkErr)
+	}
+	if err != nil || len(rows) != 3 || len(violations) != 0 {
+		t.Fatalf("err %v, rows %+v, violations %v", err, rows, violations)
+	}
+	if rows[0].ProjectID == nil || *rows[0].ProjectID != 1 || rows[1].ProjectID != nil || rows[2].ProjectID != nil {
+		t.Fatalf("project ids = %v %v %v", rows[0].ProjectID, rows[1].ProjectID, rows[2].ProjectID)
+	}
+	if rows[1].AgentSessionID != "b" || rows[1].Summary == nil || *rows[1].Summary != "S2" {
+		t.Fatalf("orphan row = %+v", rows[1])
+	}
+}

@@ -3,10 +3,6 @@
 -- 兩個 writer（D15）：MCP server 寫 todos / schedules / projects，
 -- telebrain 寫 sessions / audit_log 與 schedules.next_run。所以要 WAL。
 
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
-PRAGMA busy_timeout = 5000;
-
 CREATE TABLE IF NOT EXISTS todos (
     id          INTEGER PRIMARY KEY,
     title       TEXT    NOT NULL DEFAULT '',
