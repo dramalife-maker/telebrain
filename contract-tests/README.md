@@ -60,10 +60,11 @@ go test ./...
 | 第二批 | `commands_test.go`、`memory_test.go`、`summary_test.go` | 斜線指令僅限管理員、`/help`、`/reset`、長期記憶（`/remember`、MCP 記憶工具、大小限制、範圍、新 session 注入）、重置摘要 |
 | 第三批 | `session_persistence_test.go`、`agent_switch_test.go`、`memory_notify_test.go` | 重啟後被動 resume、resume 失敗改開新 session、`/agent` 切換與摘要、新增／更新記憶通知主聊天 |
 | 第四批 | `close_topic_test.go`、`project_system_test.go`、`task_routing_test.go` | `/close`、`/project` 切換與專案 system prompt、`/system`、`/task` 專案抽取與 `--agent` |
+| 第五批 | `schedule_data_test.go`、`schedule_exec_test.go` | 排程建立驗證、下次執行／預覽、摘要與刪除篩選、`schedule_execute` 靜態／agent 執行、暫停恢復與 once 生命週期 |
 
-第二到四批用到的選項與輔助：`harness.Options` 的 `OtherUserIDs`（聊天室允許的非管理員）、`ExtraChatIDs`（多個允許聊天）、`AgentNames`（多個 enabled agent，第一個是 `brain.agent`）、`Projects`（啟用專案，空 `Path` 時在實例目錄下建暫存路徑）、`MutateConfig`（例如設定 home thread）、`SetupOnly`；`FakeBot.SendTextInThread`（話題內訊息）、`ListRequestsNamed`／`WaitRequestNamed`（forum topic 建立／關閉）；`FakeAgent.ListSessions`（含 `Cwd`）／`ListPromptedSessions`／`ListResumes`／`ListCancels`／`ClearLog`；腳本欄位 `resume_fail`（拒絕 `session/resume`）、`delay_ms`（延遲動作以模擬忙碌回合）；`Instance.Restart`、`ListMemories`／`AddMemory`／`ListSavedSessions`（含 `ProjectName`）／`AddProject`／`ListProjects`。
+第二到五批用到的選項與輔助：`harness.Options` 的 `OtherUserIDs`（聊天室允許的非管理員）、`ExtraChatIDs`（多個允許聊天）、`AgentNames`（多個 enabled agent，第一個是 `brain.agent`）、`Projects`（啟用專案，空 `Path` 時在實例目錄下建暫存路徑）、`MutateConfig`（例如設定 home thread、`SetSchedulerConfig` 縮短 `poll_interval_seconds`）、`SetupOnly`；`FakeBot.SendTextInThread`／`WaitExactDelivered`／`CountExactDelivered`；`FakeAgent.ListSessions`（含 `Cwd`）／`ListPromptedSessions`／`ListResumes`／`ListCancels`／`ClearLog`；腳本欄位 `resume_fail`、`delay_ms`；`Instance.Restart`、`ListMemories`／`AddMemory`／`ListSavedSessions`／`AddProject`／`ListProjects`；排程輔助（`CreateSchedule`／`ListSchedules`／`MCPSchedule*`／`PreviewSchedule`／`AgentScheduleReplyRule`）。
 
-尚未涵蓋：TTL 到期摘要（`session_reset_after_hours` 最小 1 小時，黑箱測不了）；`task-project-routing` 的專案 writable 閘門與 resume 時重推 cwd／agent。
+尚未涵蓋：TTL 到期摘要（`session_reset_after_hours` 最小 1 小時，黑箱測不了）；`task-project-routing` 的專案 writable 閘門與 resume 時重推 cwd／agent；`schedule-management` 的 `schedule_execute`／agent 觸發逾時（預設 idle timeout 遠超過 90 秒，無法在單一測試時限內驗證）；「Schedule draft from a sentence」「Panel edits the schedule rule and kind」（proposal Non-Goals）。依時間觸發的 once 觸發／暫停不觸發／過期恢復，以 `poll_interval_seconds=1` 對齊下一個整分，單一測試等待上限 90 秒。
 
 ## 假 agent 腳本
 

@@ -787,3 +787,58 @@ func Test_ProjectSpec_Fields(t *testing.T) {
 		t.Fatalf("spec = %+v", spec)
 	}
 }
+
+// Feature: 排程輔助
+//
+//	Scenario: ScheduleSpec.asMap 與 ParseScheduleIDFromMCP（contract-tests batch5）
+func Test_ScheduleHelpers_BuildAndParse(t *testing.T) {
+	instance := &Instance{ChatID: 1001}
+	spec := instance.DefaultStaticSchedule("喝水", "記得喝水", "0 9 * * *", true)
+	body := spec.asMap()
+	if body["kind"] != "static" || body["chat_id"] != "1001" || body["prompt"] != "記得喝水" {
+		t.Fatalf("asMap = %v", body)
+	}
+	agent := instance.DefaultAgentSchedule("晨會", "整理晨會", "0 9 * * *", "fake", true)
+	agent.AgentModel = "sonnet"
+	agentBody := agent.asMap()
+	if agentBody["agent_type"] != "fake" || agentBody["agent_model"] != "sonnet" {
+		t.Fatalf("agent asMap = %v", agentBody)
+	}
+	id, ok := ParseScheduleIDFromMCP("已建立排程 #12。\n#12 [personal] static 喝水")
+	if !ok || id != 12 {
+		t.Fatalf("ParseScheduleIDFromMCP = %d %v", id, ok)
+	}
+	rule := AgentScheduleReplyRule("整理晨會", "1001", "晨會好了")
+	if rule.Match != "整理晨會" || rule.Actions[0].Call.Tool != "send_message" {
+		t.Fatalf("rule = %+v", rule)
+	}
+}
+
+// Feature: 排程訊息斷言
+//
+//	Scenario: WaitExactDelivered／CountExactDelivered（contract-tests batch5）
+func Test_FakeBot_ExactDelivered(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+	callBotAPI(ctx, t, bot, "sendMessage", map[string]any{"chat_id": int64(1001), "text": "記得喝水"})
+	callBotAPI(ctx, t, bot, "sendMessage", map[string]any{"chat_id": int64(1001), "text": "其他"})
+	got := bot.WaitExactDelivered(t, 1001, "記得喝水", unitTestTimeout)
+	if got.Text() != "記得喝水" {
+		t.Fatalf("got = %q", got.Text())
+	}
+	if bot.CountExactDelivered(1001, "記得喝水") != 1 {
+		t.Fatalf("count = %d", bot.CountExactDelivered(1001, "記得喝水"))
+	}
+}
+
+// Feature: scheduler 設定輔助
+//
+//	Scenario: SetSchedulerConfig 寫入 timezone 與 poll_interval（contract-tests batch5）
+func Test_SetSchedulerConfig_Mutates(t *testing.T) {
+	config := map[string]any{}
+	SetSchedulerConfig("Asia/Taipei", 1)(config)
+	scheduler := config["scheduler"].(map[string]any)
+	if scheduler["timezone"] != "Asia/Taipei" || scheduler["poll_interval_seconds"] != 1 {
+		t.Fatalf("scheduler = %v", scheduler)
+	}
+}
