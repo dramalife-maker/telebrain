@@ -64,6 +64,17 @@ func formatParam(value any) string {
 	}
 }
 
+// FakeFile is one document the fake Bot API serves through getFile and /file/.
+type FakeFile struct {
+	FileID       string
+	FileUniqueID string
+	FilePath     string
+	Content      []byte
+	FileName     string
+	FailGetFile  bool
+	FailDownload bool
+}
+
 // FakeBot is a fake Telegram Bot API served on loopback. Tests inject user
 // updates with SendText and PressButton and inspect what the bot sent.
 type FakeBot struct {
@@ -79,6 +90,8 @@ type FakeBot struct {
 	requests      []BotRequest
 	isClosed      bool
 	pollCount     int
+	files         map[string]*FakeFile
+	nextFileSeq   int64
 }
 
 // NewFakeBot starts the fake and stops it when the test ends.
@@ -88,7 +101,10 @@ func NewFakeBot(t testing.TB) *FakeBot {
 	if err != nil {
 		t.Fatalf("listen for fake bot: %v", err)
 	}
-	bot := &FakeBot{listener: listener, nextUpdateID: 1, nextMessageID: 1000, nextTopicID: 5000}
+	bot := &FakeBot{
+		listener: listener, nextUpdateID: 1, nextMessageID: 1000, nextTopicID: 5000,
+		files: map[string]*FakeFile{}, nextFileSeq: 1,
+	}
 	bot.updateArrived = sync.NewCond(&bot.mutex)
 	bot.server = &http.Server{Handler: http.HandlerFunc(bot.serveHTTP), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = bot.server.Serve(listener) }()
@@ -235,6 +251,70 @@ func (bot *FakeBot) PressButton(chatID, userID, messageID int64, data string) {
 	}})
 }
 
+// RegisterFile stores content under a new file_id for getFile / download.
+func (bot *FakeBot) RegisterFile(t testing.TB, fileName string, content []byte) *FakeFile {
+	t.Helper()
+	bot.mutex.Lock()
+	defer bot.mutex.Unlock()
+	seq := bot.nextFileSeq
+	bot.nextFileSeq++
+	fileID := fmt.Sprintf("file-%d", seq)
+	uniqueID := fmt.Sprintf("uniq-%d", seq)
+	stored := &FakeFile{
+		FileID: fileID, FileUniqueID: uniqueID,
+		FilePath: fmt.Sprintf("documents/%s", fileID),
+		Content:  append([]byte(nil), content...),
+		FileName: fileName,
+	}
+	bot.files[fileID] = stored
+	return stored
+}
+
+// SendDocument injects a document message; an empty fileName omits file_name.
+// threadID 0 means no topic. Returns the message_id.
+func (bot *FakeBot) SendDocument(chatID, userID, threadID int64, file *FakeFile, caption string) int64 {
+	messageID := bot.allocateMessageID()
+	document := map[string]any{
+		"file_id": file.FileID, "file_unique_id": file.FileUniqueID,
+		"file_size": len(file.Content),
+	}
+	if file.FileName != "" {
+		document["file_name"] = file.FileName
+	}
+	message := map[string]any{
+		"message_id": messageID,
+		"date":       time.Now().Unix(),
+		"chat":       buildChat(chatID),
+		"from":       buildUser(userID),
+		"document":   document,
+	}
+	if caption != "" {
+		message["caption"] = caption
+	}
+	if threadID != 0 {
+		message["message_thread_id"] = threadID
+		message["is_topic_message"] = true
+	}
+	bot.enqueueUpdate(map[string]any{"message": message})
+	return messageID
+}
+
+// SendPhoto injects a photo-only message (no text) for discard scenarios.
+func (bot *FakeBot) SendPhoto(chatID, userID int64) int64 {
+	messageID := bot.allocateMessageID()
+	bot.enqueueUpdate(map[string]any{"message": map[string]any{
+		"message_id": messageID,
+		"date":       time.Now().Unix(),
+		"chat":       buildChat(chatID),
+		"from":       buildUser(userID),
+		"photo": []any{map[string]any{
+			"file_id": "photo-1", "file_unique_id": "photo-u1",
+			"width": 100, "height": 100, "file_size": 10,
+		}},
+	}})
+	return messageID
+}
+
 func buildChat(chatID int64) map[string]any {
 	chat := map[string]any{"id": chatID}
 	if chatID > 0 {
@@ -272,10 +352,14 @@ func (bot *FakeBot) enqueueUpdate(update map[string]any) {
 	bot.updateArrived.Broadcast()
 }
 
-// serveHTTP 處理 /bot<token>/<method>；方法名比對不分首字母大小寫（teloxide 送 PascalCase）。
+// serveHTTP 處理 /bot<token>/<method> 與 /file/bot<token>/<path>；方法名比對不分首字母大小寫（teloxide 送 PascalCase）。
 func (bot *FakeBot) serveHTTP(writer http.ResponseWriter, request *http.Request) {
-	// 1. 解析路徑與參數
-	segments := strings.Split(strings.Trim(request.URL.Path, "/"), "/")
+	path := strings.Trim(request.URL.Path, "/")
+	segments := strings.Split(path, "/")
+	if len(segments) >= 3 && segments[0] == "file" && strings.HasPrefix(segments[1], "bot") {
+		bot.serveFileDownload(writer, strings.Join(segments[2:], "/"))
+		return
+	}
 	if len(segments) != 2 || !strings.HasPrefix(segments[0], "bot") {
 		http.NotFound(writer, request)
 		return
@@ -283,17 +367,56 @@ func (bot *FakeBot) serveHTTP(writer http.ResponseWriter, request *http.Request)
 	method := strings.ToLower(segments[1][:1]) + segments[1][1:]
 	params := parseParams(request)
 
-	// 2. getUpdates 走長輪詢
 	if method == "getUpdates" {
 		bot.serveUpdates(writer, params)
 		return
 	}
 
-	// 3. 其餘方法記錄後回應
 	bot.mutex.Lock()
 	bot.requests = append(bot.requests, BotRequest{Method: method, Params: params})
+	if method == "getFile" {
+		fileID := formatParam(params["file_id"])
+		file := bot.files[fileID]
+		bot.mutex.Unlock()
+		if file == nil || file.FailGetFile {
+			writeAPIError(writer, 400, "file not found")
+			return
+		}
+		writeResult(writer, map[string]any{
+			"file_id": file.FileID, "file_unique_id": file.FileUniqueID,
+			"file_size": len(file.Content), "file_path": file.FilePath,
+		})
+		return
+	}
 	bot.mutex.Unlock()
 	writeResult(writer, bot.buildResult(method, params))
+}
+
+func (bot *FakeBot) serveFileDownload(writer http.ResponseWriter, filePath string) {
+	bot.mutex.Lock()
+	bot.requests = append(bot.requests, BotRequest{Method: "downloadFile", Params: map[string]any{"file_path": filePath}})
+	var file *FakeFile
+	for _, candidate := range bot.files {
+		if candidate.FilePath == filePath {
+			file = candidate
+			break
+		}
+	}
+	bot.mutex.Unlock()
+	if file == nil || file.FailDownload {
+		http.Error(writer, "not found", http.StatusNotFound)
+		return
+	}
+	writer.Header().Set("Content-Type", "application/octet-stream")
+	_, _ = writer.Write(file.Content)
+}
+
+func writeAPIError(writer http.ResponseWriter, code int, description string) {
+	writer.Header().Set("Content-Type", "application/json")
+	writer.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(writer).Encode(map[string]any{
+		"ok": false, "error_code": code, "description": description,
+	})
 }
 
 // serveUpdates 回傳 offset 之後的更新；沒有更新時等到有更新或逾時。

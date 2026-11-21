@@ -16,6 +16,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"telebrain/contract-tests/internal/mcpclient"
 )
 
 const unitTestTimeout = 30 * time.Second
@@ -946,5 +948,60 @@ func Test_AuditLogContains_ReadsDBFiles(t *testing.T) {
 	instance2 := &Instance{DBPath: dbPath}
 	if !instance2.AuditLogContains("execute") {
 		t.Fatal("expected marker in wal file")
+	}
+}
+
+// Feature: 假 Bot getFile／下載
+//
+//	Scenario: getFile 回傳 path，再下載內容（contract-tests batch7）
+func Test_FakeBot_GetFileAndDownload(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+	file := bot.RegisterFile(t, "report.pdf", []byte("%PDF-report"))
+	got := callBotAPI(ctx, t, bot, "getFile", map[string]any{"file_id": file.FileID})
+	result, _ := got["result"].(map[string]any)
+	if result["file_path"] != file.FilePath {
+		t.Fatalf("getFile = %v", got)
+	}
+	resp, err := http.Get(bot.URL() + "/file/botTOKEN/" + file.FilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if string(body) != "%PDF-report" {
+		t.Fatalf("download = %q", body)
+	}
+	if len(bot.ListRequestsNamed("getFile")) != 1 || len(bot.ListRequestsNamed("downloadFile")) != 1 {
+		t.Fatalf("requests = %+v", bot.ListRequests())
+	}
+}
+
+// Feature: 假外部 MCP
+//
+//	Scenario: 記錄 tools/call 並依腳本回傳（contract-tests batch7）
+func Test_FakeMCP_RecordsCallsAndScripts(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	mcp := NewFakeMCP(t)
+	mcp.SetScripts([]MCPToolScript{{Match: "create_task", ResultJSON: map[string]any{"id": "EXT-9"}}})
+	mcp.RequireAuth("secret-token")
+	client := &mcpclient.Client{
+		URL:     mcp.URL(),
+		Headers: map[string]string{"Authorization": "Bearer secret-token"},
+	}
+	if err := client.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	tools, err := client.ListTools(ctx)
+	if err != nil || len(tools) == 0 {
+		t.Fatalf("ListTools = %v, %v", tools, err)
+	}
+	result, err := client.CallTool(ctx, "create_task", map[string]any{"name": "報價"})
+	if err != nil || !strings.Contains(result.Text, "EXT-9") {
+		t.Fatalf("CallTool = %+v, %v", result, err)
+	}
+	call := mcp.WaitCall(t, "create_task", unitTestTimeout)
+	if call.Arguments["name"] != "報價" {
+		t.Fatalf("args = %+v", call.Arguments)
 	}
 }
