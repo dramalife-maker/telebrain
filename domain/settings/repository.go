@@ -45,7 +45,7 @@ func ProfileDefaults(profile ProfileName) (string, []string) {
 	case ProfileCodex:
 		return "codex", []string{}
 	case ProfileAgy:
-		return "agy-acp", []string{}
+		return "agy", []string{"acp"}
 	default:
 		return "claude-agent-acp", []string{"--allowedTools", "mcp__*"}
 	}

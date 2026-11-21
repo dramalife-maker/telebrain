@@ -1,12 +1,14 @@
-package agent_test
+package acp_test
 
 import (
 	"bufio"
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
+	"time"
 )
 
 // Environment variables that turn the test binary into a fake ACP agent.
@@ -16,6 +18,12 @@ const (
 	modeNormal     = "normal"
 	modeSilentInit = "silent-init"
 	modeSilentTurn = "silent-turn"
+	// modeIgnoreClose keeps running after the input stream closes.
+	modeIgnoreClose = "ignore-close"
+	// modeSleep is a process that only waits; the fake agent starts it as its child.
+	modeSleep = "sleep"
+	// fakePIDFileEnv names a file; when set the fake agent starts a child process and writes both process ids to it.
+	fakePIDFileEnv = "TELEBRAIN_TEST_ACP_PID_FILE"
 )
 
 type fakeMessage struct {
@@ -27,6 +35,13 @@ type fakeMessage struct {
 
 // runFakeAgent serves ACP over stdio the way the contract tests' fake agent does, until stdin closes.
 func runFakeAgent(mode string) {
+	if mode == modeSleep {
+		time.Sleep(time.Hour)
+		return
+	}
+	if pidFile := os.Getenv(fakePIDFileEnv); pidFile != "" {
+		startChild(pidFile)
+	}
 	var writeMutex sync.Mutex
 	send := func(message map[string]any) {
 		message["jsonrpc"] = "2.0"
@@ -108,4 +123,17 @@ func runFakeAgent(mode string) {
 			}(message)
 		}
 	}
+	if mode == modeIgnoreClose {
+		time.Sleep(time.Hour)
+	}
+}
+
+// startChild starts the sleeping child process and writes "<agent pid> <child pid>" to pidFile.
+func startChild(pidFile string) {
+	child := exec.Command(os.Args[0])
+	child.Env = append(os.Environ(), fakeAgentEnv+"="+modeSleep, fakePIDFileEnv+"=")
+	if err := child.Start(); err != nil {
+		return
+	}
+	_ = os.WriteFile(pidFile, []byte(fmt.Sprintf("%d %d", os.Getpid(), child.Process.Pid)), 0o600)
 }

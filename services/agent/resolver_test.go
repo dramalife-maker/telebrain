@@ -3,10 +3,12 @@ package agent_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/agent"
+	"telebrain/services/agent/acp"
 )
 
 type storedSettings struct {
@@ -36,6 +38,7 @@ func Test_Resolver_Resolve_Table(t *testing.T) {
 		"on":        {Enabled: true, Profile: settingsdomain.ProfileClaudeCode, Command: "fake-agent", Model: &model, Effort: &effort},
 		"off":       {Enabled: false, Profile: settingsdomain.ProfileClaudeCode},
 		"unsupport": {Enabled: true, Profile: settingsdomain.ProfileCodex},
+		"kiro":      {Enabled: true, Profile: settingsdomain.ProfileKiro},
 	}
 	tests := []struct {
 		name      string
@@ -47,6 +50,7 @@ func Test_Resolver_Resolve_Table(t *testing.T) {
 		{name: "disabled", settings: loaded(agents), agentName: "off", wantError: `agent "off" 已停用`},
 		{name: "missing", settings: loaded(agents), agentName: "nope", wantError: `找不到 agent "nope"`},
 		{name: "unsupported profile", settings: loaded(agents), agentName: "unsupport", wantError: `agent profile "codex" 尚未支援`},
+		{name: "kiro is not registered", settings: loaded(agents), agentName: "kiro", wantError: `agent profile "kiro" 尚未支援`},
 		{name: "settings unreadable", settings: storedSettings{err: errors.New("disk")}, agentName: "on", wantError: "load settings: disk"},
 		{name: "not configured yet", settings: storedSettings{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}}, agentName: "on", wantError: `找不到 agent "on"`},
 	}
@@ -62,6 +66,59 @@ func Test_Resolver_Resolve_Table(t *testing.T) {
 			}
 			if err != nil || resolved.Backend == nil || resolved.Model == nil || *resolved.Model != "opus" || resolved.Effort == nil || *resolved.Effort != "high" {
 				t.Fatalf("resolved = %+v err = %v", resolved, err)
+			}
+		})
+	}
+}
+
+// Feature: agent 解析
+//
+//	Scenario: claude-code、cursor、agy 都解析成 backend 並帶 model 與 effort（go-agent-registry: Agent backends are resolved through a registry）
+//	  Given 啟用的 claude-code、cursor、agy agent，各帶 model 與 effort
+//	  When 依名稱解析
+//	  Then 每個都得到 backend 與該 agent 的 model、effort
+func Test_Resolver_Resolve_RegisteredProfiles_Table(t *testing.T) {
+	model, effort := "m1", "high"
+	for _, profile := range []settingsdomain.ProfileName{settingsdomain.ProfileClaudeCode, settingsdomain.ProfileCursor, settingsdomain.ProfileAgy} {
+		t.Run(string(profile), func(t *testing.T) {
+			settings := loaded(map[string]settingsdomain.AgentConfig{
+				"worker": {Enabled: true, Profile: profile, Model: &model, Effort: &effort},
+			})
+
+			resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "worker")
+
+			if err != nil || resolved.Backend == nil || resolved.Model == nil || *resolved.Model != "m1" || resolved.Effort == nil || *resolved.Effort != "high" {
+				t.Fatalf("resolved = %+v err = %v", resolved, err)
+			}
+		})
+	}
+}
+
+// Feature: agent 解析
+//
+//	Scenario: 空的指令與參數使用 profile 預設（go-agent-registry: Agent backends are resolved through a registry、Profile defaults have a single source）
+//	  Given 指令與參數都沒填的 cursor、agy、claude-code agent，與指令與參數都有填的 cursor agent
+//	  When 解析並讀 backend 的指令列
+//	  Then 沒填的使用預設（agent acp、agy acp、claude-agent-acp --allowedTools mcp__*），有填的使用填寫的值
+func Test_Resolver_Resolve_UsesProfileDefaults_Table(t *testing.T) {
+	custom := []string{"--custom"}
+	tests := []struct {
+		name   string
+		config settingsdomain.AgentConfig
+		want   string
+	}{
+		{name: "cursor default", config: settingsdomain.AgentConfig{Enabled: true, Profile: settingsdomain.ProfileCursor}, want: "agent acp"},
+		{name: "agy default", config: settingsdomain.AgentConfig{Enabled: true, Profile: settingsdomain.ProfileAgy}, want: "agy acp"},
+		{name: "claude default", config: settingsdomain.AgentConfig{Enabled: true, Profile: settingsdomain.ProfileClaudeCode}, want: "claude-agent-acp --allowedTools mcp__*"},
+		{name: "explicit", config: settingsdomain.AgentConfig{Enabled: true, Profile: settingsdomain.ProfileCursor, Command: "my-agent", Args: custom}, want: "my-agent --custom"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			resolved, err := agent.NewResolver(loaded(map[string]settingsdomain.AgentConfig{"worker": testCase.config})).Resolve(t.Context(), "worker")
+
+			backend, isACP := resolved.Backend.(*acp.Backend)
+			if err != nil || !isACP || strings.Join(backend.CommandLine(), " ") != testCase.want {
+				t.Fatalf("backend = %+v err = %v, want %q", resolved.Backend, err, testCase.want)
 			}
 		})
 	}

@@ -1,4 +1,4 @@
-package agent_test
+package acp_test
 
 import (
 	"context"
@@ -11,8 +11,7 @@ import (
 	"time"
 
 	domain "telebrain/domain/agent"
-	settingsdomain "telebrain/domain/settings"
-	"telebrain/services/agent"
+	"telebrain/services/agent/acp"
 )
 
 func TestMain(m *testing.M) {
@@ -51,12 +50,12 @@ func (gate *fixedGate) Allow(_ context.Context, ask domain.PermissionAsk) bool {
 }
 
 // newBackend points a backend at the test binary running as the fake agent in mode.
-func newBackend(t *testing.T, mode string, options ...agent.Option) (*agent.Backend, string) {
+func newBackend(t *testing.T, mode string, options ...acp.Option) (*acp.Backend, string) {
 	t.Helper()
 	t.Setenv(fakeAgentEnv, mode)
 	capturePath := filepath.Join(t.TempDir(), "capture.log")
 	t.Setenv(fakeCaptureEnv, capturePath)
-	return agent.NewBackend(os.Args[0], nil, agent.ClaudeCodeProfile{}, options...), capturePath
+	return acp.NewBackend(os.Args[0], nil, acp.ClaudeCodeProfile{}, options...), capturePath
 }
 
 func openOptions(recorder *eventRecorder, gate domain.PermissionGate) domain.OpenOptions {
@@ -179,7 +178,7 @@ func Test_Backend_Prompt_AnswersPermissionAsks(t *testing.T) {
 //	  Then 各回傳 *TimeoutError，階段分別為初始化握手與 prompt 執行
 func Test_Backend_Timeouts_ReportPhase(t *testing.T) {
 	t.Run("initialization", func(t *testing.T) {
-		backend, _ := newBackend(t, modeSilentInit, agent.WithTimeouts(time.Second, time.Minute))
+		backend, _ := newBackend(t, modeSilentInit, acp.WithTimeouts(time.Second, time.Minute))
 
 		_, err := backend.Open(t.Context(), openOptions(&eventRecorder{}, &fixedGate{}))
 
@@ -189,7 +188,7 @@ func Test_Backend_Timeouts_ReportPhase(t *testing.T) {
 		}
 	})
 	t.Run("prompt", func(t *testing.T) {
-		backend, _ := newBackend(t, modeSilentTurn, agent.WithTimeouts(time.Minute, time.Second))
+		backend, _ := newBackend(t, modeSilentTurn, acp.WithTimeouts(time.Minute, time.Second))
 		session, err := backend.Open(t.Context(), openOptions(&eventRecorder{}, &fixedGate{}))
 		if err != nil {
 			t.Fatal(err)
@@ -245,14 +244,11 @@ func Test_ClaudeCodeProfile_SpawnArgs_Table(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			got := strings.Join(agent.ClaudeCodeProfile{}.SpawnArgs(testCase.base, testCase.mode), " ")
+			got := strings.Join(acp.ClaudeCodeProfile{}.SpawnArgs(testCase.base, testCase.mode), " ")
 
 			if got != testCase.want {
 				t.Fatalf("SpawnArgs = %q, want %q", got, testCase.want)
 			}
 		})
-	}
-	if _, err := agent.ProfileFor(settingsdomain.ProfileCodex); err == nil {
-		t.Fatal("an unported profile must be an error")
 	}
 }

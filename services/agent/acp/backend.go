@@ -1,5 +1,5 @@
 // Package agent runs agent CLIs that speak the Agent Client Protocol over stdio.
-package agent
+package acp
 
 import (
 	"context"
@@ -19,7 +19,7 @@ import (
 const (
 	defaultInitTimeout   = 60 * time.Second
 	defaultPromptTimeout = 600 * time.Second
-	closeGrace           = 5 * time.Second
+	defaultCloseGrace    = 5 * time.Second
 	protocolVersion      = 1
 
 	methodInitialize       = "initialize"
@@ -42,6 +42,11 @@ func WithTimeouts(initialization, prompt time.Duration) Option {
 	}
 }
 
+// WithCloseGrace sets how long Close waits for the agent to leave after its input closes before it ends the process tree.
+func WithCloseGrace(grace time.Duration) Option {
+	return func(backend *Backend) { backend.closeGrace = grace }
+}
+
 // Backend starts one agent process per session.
 type Backend struct {
 	command       string
@@ -49,6 +54,7 @@ type Backend struct {
 	profile       Profile
 	initTimeout   time.Duration
 	promptTimeout time.Duration
+	closeGrace    time.Duration
 }
 
 var _ domain.Backend = (*Backend)(nil)
@@ -57,12 +63,17 @@ var _ domain.Backend = (*Backend)(nil)
 func NewBackend(command string, args []string, profile Profile, options ...Option) *Backend {
 	backend := &Backend{
 		command: command, args: args, profile: profile,
-		initTimeout: defaultInitTimeout, promptTimeout: defaultPromptTimeout,
+		initTimeout: defaultInitTimeout, promptTimeout: defaultPromptTimeout, closeGrace: defaultCloseGrace,
 	}
 	for _, option := range options {
 		option(backend)
 	}
 	return backend
+}
+
+// CommandLine is the command followed by the base arguments, as configured.
+func (backend *Backend) CommandLine() []string {
+	return append([]string{backend.command}, backend.args...)
 }
 
 // Open implements domain.Backend.
@@ -78,7 +89,7 @@ func (backend *Backend) Resume(ctx context.Context, id string, options domain.Op
 func (backend *Backend) start(ctx context.Context, resumeID string, options domain.OpenOptions) (domain.Session, error) {
 	// 1. 啟動 agent 行程
 	command := exec.Command(resolveCommand(backend.command), backend.profile.SpawnArgs(backend.args, options.Mode)...)
-	hideWindow(command)
+	configureProcess(command)
 	stdin, err := command.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("agent stdin: %w", err)
@@ -153,12 +164,6 @@ type mcpServerParam struct {
 	Headers []mcpHeader `json:"headers"`
 }
 
-type sessionParams struct {
-	SessionID  string           `json:"sessionId,omitempty"`
-	Cwd        string           `json:"cwd"`
-	MCPServers []mcpServerParam `json:"mcpServers"`
-}
-
 type fileCapabilities struct {
 	ReadTextFile  bool `json:"readTextFile"`
 	WriteTextFile bool `json:"writeTextFile"`
@@ -189,12 +194,17 @@ type configOptionParams struct {
 	Value     string `json:"value"`
 }
 
-// handshake initializes the connection, opens or resumes the session and applies mode, model and effort.
+// handshake initializes the connection, authenticates, opens or resumes the session and applies mode, model and effort;
+// every agent specific step belongs to the profile.
 func (active *session) handshake(ctx context.Context, resumeID string) (string, error) {
+	profile := active.backend.profile
 	if err := active.conn.call(ctx, methodInitialize, initializeParams{ProtocolVersion: protocolVersion}, nil); err != nil {
 		return "", fmt.Errorf("initialize agent: %w", err)
 	}
-	params := sessionParams{Cwd: active.options.Cwd, MCPServers: mcpPayload(active.options.MCPServers)}
+	if err := profile.Authenticate(ctx, active.conn); err != nil {
+		return "", fmt.Errorf("authenticate agent: %w", err)
+	}
+	params := SessionParams{Cwd: active.options.Cwd, MCPServers: mcpPayload(active.options.MCPServers)}
 	id := resumeID
 	if resumeID == "" {
 		var result sessionIDResult
@@ -202,27 +212,14 @@ func (active *session) handshake(ctx context.Context, resumeID string) (string, 
 			return "", fmt.Errorf("open agent session: %w", err)
 		}
 		id = result.SessionID
-	} else {
-		params.SessionID = resumeID
-		if err := active.conn.call(ctx, active.backend.profile.ResumeMethod(), params, nil); err != nil {
-			return "", fmt.Errorf("resume agent session: %w", err)
-		}
+	} else if err := profile.Resume(ctx, active.conn, resumeID, params); err != nil {
+		return "", err
 	}
-	modeParams := setModeParams{SessionID: id, ModeID: active.backend.profile.ModeID(active.options.Mode)}
-	if err := active.conn.call(ctx, methodSetMode, modeParams, nil); err != nil {
-		return "", fmt.Errorf("set agent mode: %w", err)
+	if err := profile.ApplyMode(ctx, active.conn, id, active.options.Mode); err != nil {
+		return "", err
 	}
-	for _, option := range []struct {
-		name  string
-		value *string
-	}{{"model", active.options.Model}, {"effort", active.options.Effort}} {
-		if option.value == nil {
-			continue
-		}
-		optionParams := configOptionParams{SessionID: id, ConfigID: option.name, Value: *option.value}
-		if err := active.conn.call(ctx, methodSetConfigOption, optionParams, nil); err != nil {
-			return "", fmt.Errorf("set agent %s: %w", option.name, err)
-		}
+	if err := profile.ApplyModelEffort(ctx, active.conn, id, active.options.Model, active.options.Effort); err != nil {
+		return "", err
 	}
 	return id, nil
 }
@@ -313,19 +310,19 @@ func (active *session) Close(context.Context) error {
 		}()
 		select {
 		case <-exited:
-		case <-time.After(closeGrace):
-			_ = active.command.Process.Kill()
+		case <-time.After(active.backend.closeGrace):
+			terminateTree(active.command)
 			<-exited
 		}
 	})
 	return nil
 }
 
-// kill stops the agent process without waiting for it to leave on its own.
+// kill ends the agent process tree and then closes its input; the tree must be ended before the input closes.
 func (active *session) kill() {
 	active.closeOnce.Do(func() {
+		terminateTree(active.command)
 		_ = active.stdin.Close()
-		_ = active.command.Process.Kill()
 		_ = active.command.Wait()
 	})
 }
