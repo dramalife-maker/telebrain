@@ -25,22 +25,51 @@ const (
 
 // User is a Telegram account.
 type User struct {
-	ID       int64  `json:"id"`
-	IsBot    bool   `json:"is_bot"`
-	Username string `json:"username"`
+	ID        int64  `json:"id"`
+	IsBot     bool   `json:"is_bot"`
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Username  string `json:"username"`
 }
 
 // Chat identifies a conversation.
 type Chat struct {
-	ID int64 `json:"id"`
+	ID    int64  `json:"id"`
+	Type  string `json:"type"`
+	Title string `json:"title"`
+}
+
+// Entity is a typed span of a message text; Offset and Length count UTF-16 code units.
+type Entity struct {
+	Type   string `json:"type"`
+	Offset int    `json:"offset"`
+	Length int    `json:"length"`
+}
+
+// MessageOrigin is where a forwarded message came from.
+type MessageOrigin struct {
+	Type           string `json:"type"`
+	SenderUser     *User  `json:"sender_user"`
+	SenderUserName string `json:"sender_user_name"`
+	SenderChat     *Chat  `json:"sender_chat"`
+	Chat           *Chat  `json:"chat"`
+}
+
+// ReplyTarget is the message a message replies to.
+type ReplyTarget struct {
+	MessageID int64 `json:"message_id"`
 }
 
 // Message is a chat message; only the fields the runtime reads are decoded.
 type Message struct {
-	MessageID int64  `json:"message_id"`
-	Chat      Chat   `json:"chat"`
-	From      *User  `json:"from"`
-	Text      string `json:"text"`
+	MessageID       int64          `json:"message_id"`
+	MessageThreadID *int64         `json:"message_thread_id"`
+	Chat            Chat           `json:"chat"`
+	From            *User          `json:"from"`
+	Text            string         `json:"text"`
+	Entities        []Entity       `json:"entities"`
+	ReplyToMessage  *ReplyTarget   `json:"reply_to_message"`
+	ForwardOrigin   *MessageOrigin `json:"forward_origin"`
 }
 
 // Update is one item of getUpdates.

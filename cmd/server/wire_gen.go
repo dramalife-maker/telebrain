@@ -10,6 +10,8 @@ import (
 	"context"
 	"github.com/google/wire"
 	query2 "telebrain/application/common/query"
+	command4 "telebrain/application/session/command"
+	query5 "telebrain/application/session/query"
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
 	command2 "telebrain/application/todo/command"
@@ -22,12 +24,18 @@ import (
 	"telebrain/controllers/todo"
 	"telebrain/controllers/todotype"
 	"telebrain/database/repository"
+	agent2 "telebrain/domain/agent"
 	"telebrain/domain/event"
+	"telebrain/domain/relay"
 	"telebrain/domain/runtime"
+	"telebrain/domain/session"
 	settings2 "telebrain/domain/settings"
 	todo2 "telebrain/domain/todo"
 	"telebrain/environment"
 	"telebrain/routers"
+	"telebrain/services/agent"
+	"telebrain/services/brain"
+	"telebrain/services/conversation"
 	"telebrain/services/events"
 	"telebrain/services/mcp"
 	"telebrain/services/supervisor"
@@ -72,11 +80,24 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	connectorRepository := repository.NewConnectorRepository(db)
 	getTypeCatalog := query4.NewGetTypeCatalog(todoTypeRepository, connectorRepository)
 	todoTools := mcp.NewTodoTools(createTodo, updateTodo, setTodoStatus, getTodo, listTodosByStatus, getTypeCatalog)
-	handler := mcp.NewHandler(todoTools)
+	relayRelay := relay.New()
+	messageTools := mcp.NewMessageTools(relayRelay)
+	handler := mcp.NewHandler(todoTools, messageTools)
 	mcpController := mcp2.NewController(state, handler)
-	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, mcpController)
+	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, mcpController, state)
+	resolver := agent.NewResolver(settingsRepository)
+	sessionRepository := repository.NewSessionRepository(db)
+	getSession := query5.NewGetSession(sessionRepository)
+	upsertSession := command4.NewUpsertSession(sessionRepository)
+	workdir, err := provideBrainWorkdir(options)
+	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	service := conversation.NewService(resolver, getSession, upsertSession, relayRelay, workdir)
 	writer := provideOutput()
-	dependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, telegramBaseURL, writer)
+	dependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, service, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(dependencies)
 	app := NewApp(supervisorSupervisor)
 	return app, func() {
@@ -90,8 +111,11 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 var (
 	// DatabaseSet provides the SQLite connection and the repositories on it.
 	DatabaseSet = wire.NewSet(
-		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)),
+		provideDatabase, repository.NewSettingsRepository, wire.Bind(new(settings2.Repository), new(*repository.SettingsRepository)), repository.NewTodoRepository, wire.Bind(new(todo2.Repository), new(*repository.TodoRepository)), repository.NewTodoTypeRepository, wire.Bind(new(todo2.TypeRepository), new(*repository.TodoTypeRepository)), repository.NewConnectorRepository, wire.Bind(new(todo2.ConnectorReader), new(*repository.ConnectorRepository)), repository.NewSessionRepository, wire.Bind(new(session.Repository), new(*repository.SessionRepository)),
 	)
+
+	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
+	ConversationSet = wire.NewSet(query5.NewGetSession, command4.NewUpsertSession, wire.Bind(new(brain.SessionReader), new(*query5.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command4.UpsertSession)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
 
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(
@@ -104,7 +128,7 @@ var (
 	)
 
 	// MCPSet provides the MCP todo tools and the guarded endpoint.
-	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewHandler, mcp2.NewController)
+	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewMessageTools, mcp.NewHandler, mcp2.NewController)
 
 	// SettingsSet provides the settings use cases and their controller.
 	SettingsSet = wire.NewSet(query.NewGetConfig, command.NewSaveConfig, command.NewApplyConfig, settings.NewController)

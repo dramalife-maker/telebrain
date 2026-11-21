@@ -15,13 +15,49 @@ import (
 
 // NewHandler returns the Streamable HTTP handler of the todo tools. Every request is answered on its own,
 // so a client keeps working across a restart of the process.
-func NewHandler(tools *TodoTools) http.Handler {
-	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "telebrain", Version: environment.Version()}, nil)
-	registerTodoTools(server, tools)
+func NewHandler(todos *TodoTools, messages *MessageTools) http.Handler {
+	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: ServerName, Version: environment.Version()}, nil)
+	registerTodoTools(server, todos)
+	registerMessageTools(server, messages)
 	return sdkmcp.NewStreamableHTTPHandler(
 		func(*http.Request) *sdkmcp.Server { return server },
 		&sdkmcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
 	)
+}
+
+// ServerName is the name sessions know the MCP server by.
+const ServerName = "telebrain"
+
+// ToolNames are the tools the server provides.
+func ToolNames() []string {
+	return []string{
+		"send_message", "mytodo_add", "mytodo_list", "mytodo_update", "mytodo_type_list",
+		"mytodo_start", "mytodo_complete", "mytodo_cancel",
+	}
+}
+
+// PermissionTitles are the titles agent CLIs show when they ask to call a tool of the server.
+func PermissionTitles(tool string) []string {
+	return []string{
+		"mcp__" + ServerName + "__" + tool,
+		ServerName + "-" + tool + ": " + tool,
+		ServerName + "-" + tool,
+		"Running: @" + ServerName + "/" + tool,
+		"@" + ServerName + "/" + tool,
+		tool,
+	}
+}
+
+func registerMessageTools(server *sdkmcp.Server, tools *MessageTools) {
+	register(server, "send_message",
+		"送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。format 可選 plain／html／richMessage；需要粗斜體／標題／表格／<details> 等用 richMessage + Telegram Rich Markdown。整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。",
+		objectSchema([]string{"chat_id", "text"},
+			property{"chat_id", stringSchema("目標 chat；原樣帶入使用者訊息前綴裡的 chat_id。")},
+			property{"text", stringSchema("回覆內容。")},
+			property{"thread_id", stringSchema("目標 topic；一般對話省略或傳 null。")},
+			property{"format", stringSchema("'plain'、'html' 或 'richMessage'（'markdown' 為別名）；省略時自動偵測 Markdown，每次獨立判斷。需要粗斜體／標題／表格等格式時用 format=richMessage + Telegram Rich Markdown。整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。")},
+		),
+		tools.Send)
 }
 
 func registerTodoTools(server *sdkmcp.Server, tools *TodoTools) {

@@ -1,0 +1,343 @@
+package brain
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	domain "telebrain/domain/agent"
+	"telebrain/domain/chat"
+	"telebrain/domain/relay"
+	"telebrain/domain/session"
+	settingsdomain "telebrain/domain/settings"
+)
+
+const (
+	noReplyFallback = "（沒有回應）"
+	errorPrefix     = "大腦出錯：\n"
+	secondsPerHour  = 3600
+)
+
+// SessionReader reads the recorded session of a conversation.
+type SessionReader interface {
+	Handle(ctx context.Context, chatID string, threadID *string) (*session.Record, error)
+}
+
+// SessionWriter records the session of a conversation.
+type SessionWriter interface {
+	Handle(ctx context.Context, record session.Record) error
+}
+
+// ReplySource hands out the reply the agent queued for a conversation.
+type ReplySource interface {
+	Pop(chatID string, threadID *string) (relay.Reply, bool)
+}
+
+// Options are the collaborators and settings of a Brain.
+type Options struct {
+	Messenger     chat.Messenger
+	Resolver      domain.Resolver
+	SessionReader SessionReader
+	SessionWriter SessionWriter
+	Replies       ReplySource
+	Brain         settingsdomain.BrainConfig
+	// Agents are the configured agents the briefing lists.
+	Agents       map[string]settingsdomain.AgentConfig
+	GroupID      int64
+	HomeThreadID *int64
+	// Workdir is the working directory of the sessions: an empty directory that is not a repository.
+	Workdir    string
+	MCPServers []domain.MCPServer
+	Gate       domain.PermissionGate
+	// Now is time.Now in production.
+	Now func() time.Time
+}
+
+// Brain hands user messages to agent sessions, one per conversation.
+type Brain struct {
+	options Options
+
+	ensureMutex sync.Mutex
+	slotsMutex  sync.Mutex
+	slots       map[slotKey]*slot
+}
+
+type slotKey struct {
+	chatID    string
+	threadID  string
+	hasThread bool
+}
+
+func newSlotKey(chatID string, threadID *string) slotKey {
+	if threadID == nil {
+		return slotKey{chatID: chatID}
+	}
+	return slotKey{chatID: chatID, threadID: *threadID, hasThread: true}
+}
+
+// slot is the live agent session of a conversation; a turn holds turn for its whole length.
+type slot struct {
+	session  domain.Session
+	openedAt time.Time
+
+	turn sync.Mutex
+
+	mutex       sync.Mutex
+	streamed    []string
+	isStreaming bool
+	live        *liveStatus
+}
+
+// onEvent collects the text of the running turn and feeds the placeholder status.
+func (active *slot) onEvent(ctx context.Context, event domain.Event) {
+	active.mutex.Lock()
+	if event.Kind == domain.EventText && event.Text != "" && active.isStreaming {
+		active.streamed = append(active.streamed, event.Text)
+	}
+	live := active.live
+	active.mutex.Unlock()
+	if live != nil {
+		live.onEvent(ctx, event)
+	}
+}
+
+// New creates the brain.
+func New(options Options) *Brain {
+	if options.Now == nil {
+		options.Now = time.Now
+	}
+	return &Brain{options: options, slots: map[slotKey]*slot{}}
+}
+
+// Handle gives the message to the agent session of its conversation and delivers the reply.
+// The reply is edited into a placeholder message sent when the turn starts.
+func (brain *Brain) Handle(ctx context.Context, message chat.IncomingMessage) error {
+	active, err := brain.ensureSlot(ctx, message.ConversationID, message.ThreadID, false)
+	if err != nil {
+		return err
+	}
+	brain.runPrompt(ctx, active, message.ConversationID, message.ThreadID, Tag(message)+message.Text)
+	return nil
+}
+
+// Close ends every live session.
+func (brain *Brain) Close(ctx context.Context) {
+	brain.slotsMutex.Lock()
+	slots := brain.slots
+	brain.slots = map[slotKey]*slot{}
+	brain.slotsMutex.Unlock()
+	for _, active := range slots {
+		_ = active.session.Close(ctx)
+	}
+}
+
+func (brain *Brain) getSlot(chatID string, threadID *string) *slot {
+	brain.slotsMutex.Lock()
+	defer brain.slotsMutex.Unlock()
+	return brain.slots[newSlotKey(chatID, threadID)]
+}
+
+func (brain *Brain) removeSlot(ctx context.Context, chatID string, threadID *string) {
+	brain.slotsMutex.Lock()
+	active := brain.slots[newSlotKey(chatID, threadID)]
+	delete(brain.slots, newSlotKey(chatID, threadID))
+	brain.slotsMutex.Unlock()
+	if active != nil {
+		_ = active.session.Close(ctx)
+	}
+}
+
+// isMainChat is the conversation the briefing is sent in: the home topic of the group, or any chat without topics.
+func (brain *Brain) isMainChat(chatID string, threadID *string) bool {
+	group := strconv.FormatInt(brain.options.GroupID, 10)
+	home := brain.options.HomeThreadID
+	switch {
+	case home != nil && chatID == group:
+		return threadID != nil && *threadID == strconv.FormatInt(*home, 10)
+	default:
+		return threadID == nil
+	}
+}
+
+// ensureSlot returns the live session of the conversation: the one in memory while it is young, else one
+// resumed from the recorded id, else a new one. forceNew skips the resume.
+func (brain *Brain) ensureSlot(ctx context.Context, chatID string, threadID *string, forceNew bool) (*slot, error) {
+	brain.ensureMutex.Lock()
+	defer brain.ensureMutex.Unlock()
+
+	// 1. 沿用記憶體裡還沒過期的 session
+	if existing := brain.getSlot(chatID, threadID); existing != nil {
+		lifetime := time.Duration(brain.options.Brain.SessionResetAfterHours) * secondsPerHour * time.Second
+		if !forceNew && brain.options.Now().Sub(existing.openedAt) <= lifetime {
+			return existing, nil
+		}
+		brain.removeSlot(ctx, chatID, threadID)
+	}
+
+	// 2. 解析 agent；有記錄且未強制重開時先試恢復
+	recorded, err := brain.options.SessionReader.Handle(ctx, chatID, threadID)
+	if err != nil {
+		return nil, fmt.Errorf("read session record: %w", err)
+	}
+	agentName := brain.options.Brain.Agent
+	if recorded != nil {
+		agentName = recorded.Agent
+	}
+	resolved, err := brain.options.Resolver.Resolve(ctx, agentName)
+	if err != nil {
+		return nil, err
+	}
+	active := &slot{openedAt: brain.options.Now()}
+	openOptions := domain.OpenOptions{
+		Cwd: brain.options.Workdir, Mode: domain.ModeAuto, Gate: brain.options.Gate,
+		Model: resolved.Model, Effort: resolved.Effort, MCPServers: brain.options.MCPServers,
+		OnEvent: func(event domain.Event) { active.onEvent(context.WithoutCancel(ctx), event) },
+	}
+	isNew := true
+	if recorded != nil && !forceNew {
+		resumed, resumeErr := resolved.Backend.Resume(ctx, recorded.ACPSessionID, openOptions)
+		if resumeErr == nil {
+			active.session, isNew = resumed, false
+		} else {
+			slog.WarnContext(ctx, "resume failed, opening a new session", "chat_id", chatID, "error", resumeErr)
+		}
+	}
+	if active.session == nil {
+		opened, openErr := resolved.Backend.Open(ctx, openOptions)
+		if openErr != nil {
+			return nil, openErr
+		}
+		active.session = opened
+	}
+
+	// 3. 記錄 session 並登記
+	record := session.Record{ChatID: chatID, ThreadID: threadID, ACPSessionID: active.session.ID(), Agent: agentName}
+	if recorded != nil {
+		record.ProjectID, record.SystemPrompt = recorded.ProjectID, recorded.SystemPrompt
+	}
+	if err := brain.options.SessionWriter.Handle(ctx, record); err != nil {
+		_ = active.session.Close(ctx)
+		return nil, fmt.Errorf("record session: %w", err)
+	}
+	brain.slotsMutex.Lock()
+	brain.slots[newSlotKey(chatID, threadID)] = active
+	brain.slotsMutex.Unlock()
+
+	// 4. 新建的底層 session 先送 system prompt 與開場說明
+	if isNew {
+		brain.introduce(ctx, active, chatID, threadID, recorded)
+	}
+	return active, nil
+}
+
+// introduce sends the layers a new session starts with: the recorded system prompt, then the briefing in the main chat.
+func (brain *Brain) introduce(ctx context.Context, active *slot, chatID string, threadID *string, recorded *session.Record) {
+	if recorded != nil && recorded.SystemPrompt != nil && *recorded.SystemPrompt != "" {
+		_, _ = active.session.Prompt(ctx, *recorded.SystemPrompt)
+	}
+	if brain.isMainChat(chatID, threadID) {
+		briefing := Briefing(brain.options.Brain.Briefing, brain.options.Agents, brain.options.Brain.OperatorSalutation)
+		_, _ = active.session.Prompt(ctx, briefing)
+	}
+}
+
+// resolvedReply is what a turn delivers.
+type resolvedReply struct {
+	text   string
+	format chat.Format
+}
+
+func (brain *Brain) runPrompt(ctx context.Context, active *slot, chatID string, threadID *string, text string) {
+	active.turn.Lock()
+	defer active.turn.Unlock()
+
+	// 1. 佔位訊息
+	placeholder, err := brain.options.Messenger.Send(ctx, chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: labelInitial, Format: chat.FormatPlain})
+	if err != nil {
+		slog.WarnContext(ctx, "could not send the placeholder", "error", err)
+		return
+	}
+	live := startLiveStatus(ctx, brain.options.Messenger, chatID, placeholder)
+	active.mutex.Lock()
+	active.live, active.streamed, active.isStreaming = live, nil, true
+	active.mutex.Unlock()
+
+	// 2. 跑一輪並決定回覆
+	_, promptErr := active.session.Prompt(ctx, text)
+	var resolved resolvedReply
+	var timeout *domain.TimeoutError
+	isTimedOut := errors.As(promptErr, &timeout) && timeout.Phase == domain.PhasePrompt
+	if promptErr != nil {
+		slog.ErrorContext(ctx, "agent turn failed", "chat_id", chatID, "error", promptErr)
+		resolved = errorReply(promptErr)
+	} else {
+		resolved = brain.takeReply(chatID, threadID, active)
+	}
+	live.close()
+	active.mutex.Lock()
+	active.live, active.isStreaming = nil, false
+	active.mutex.Unlock()
+
+	// 3. 送出回覆
+	brain.deliver(ctx, chatID, threadID, placeholder, resolved)
+	if isTimedOut {
+		brain.removeSlot(ctx, chatID, threadID)
+		if _, err := brain.ensureSlot(ctx, chatID, threadID, true); err != nil {
+			slog.ErrorContext(ctx, "could not reopen the session after a timeout", "chat_id", chatID, "error", err)
+		}
+	}
+}
+
+func errorReply(err error) resolvedReply {
+	text := err.Error()
+	hint := ""
+	if line := domain.LoginHint(text); line != "" {
+		hint = line + "\n"
+	}
+	return resolvedReply{text: errorPrefix + hint + text, format: chat.FormatPlain}
+}
+
+// takeReply prefers the reply the agent queued with send_message, then the streamed text, then a fixed notice.
+func (brain *Brain) takeReply(chatID string, threadID *string, active *slot) resolvedReply {
+	if reply, isFound := brain.options.Replies.Pop(chatID, threadID); isFound {
+		text := reply.Text
+		switch {
+		case text != "":
+		case len(reply.Files) > 0:
+			text = relay.FilesOnlyReply
+		default:
+			text = noReplyFallback
+		}
+		return resolvedReply{text: text, format: chat.FormatFromLabel(reply.Format)}
+	}
+	active.mutex.Lock()
+	streamed := strings.TrimSpace(strings.Join(active.streamed, ""))
+	active.mutex.Unlock()
+	if streamed != "" {
+		return resolvedReply{text: streamed, format: chat.DetectFormat(streamed)}
+	}
+	return resolvedReply{text: noReplyFallback, format: chat.FormatPlain}
+}
+
+// deliver edits the placeholder with a plain or html reply; a rich message replaces the placeholder with a new message.
+func (brain *Brain) deliver(ctx context.Context, chatID string, threadID *string, placeholder string, reply resolvedReply) {
+	messenger := brain.options.Messenger
+	if reply.format == chat.FormatRichMessage {
+		if err := messenger.Delete(ctx, chatID, placeholder); err != nil {
+			slog.WarnContext(ctx, "could not delete the placeholder", "error", err)
+		}
+		if _, err := messenger.Send(ctx, chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: reply.text, Format: chat.FormatRichMessage}); err != nil {
+			slog.WarnContext(ctx, "could not send the rich message", "error", err)
+		}
+		return
+	}
+	fitted := Fit(reply.text, messenger.MaxMessageLength())
+	if err := messenger.Edit(ctx, chatID, placeholder, fitted, reply.format); err != nil {
+		slog.WarnContext(ctx, "could not edit the placeholder", "error", err)
+	}
+}

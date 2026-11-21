@@ -1,0 +1,152 @@
+// Package relay keeps the reply the agent queued with send_message until the brain collects it.
+package relay
+
+import (
+	"strings"
+	"sync"
+)
+
+const (
+	// MaxEntries is how many replies a Relay keeps before dropping the oldest.
+	MaxEntries = 256
+	// FilesOnlyReply is the text of a reply that carries only files.
+	FilesOnlyReply = "已傳送檔案"
+
+	formatPlain       = "plain"
+	formatHTML        = "html"
+	formatRichMessage = "richMessage"
+	formatMarkdown    = "markdown"
+)
+
+// File is a local file queued for the reply.
+type File struct {
+	Path    string
+	Caption string
+}
+
+// Reply is a queued reply; Format is "plain", "html" or "richMessage".
+type Reply struct {
+	Text   string
+	Format string
+	Files  []File
+}
+
+// NormalizeFormat returns the canonical send_message format: "markdown" is "richMessage" and an unknown value is not valid.
+func NormalizeFormat(format string) (string, bool) {
+	switch format {
+	case formatPlain, formatHTML, formatRichMessage:
+		return format, true
+	case formatMarkdown:
+		return formatRichMessage, true
+	default:
+		return "", false
+	}
+}
+
+// NormalizeThreadID turns blank, "none", "null" (any case) and the General topic "1" into nil, the main conversation.
+func NormalizeThreadID(threadID *string) *string {
+	if threadID == nil {
+		return nil
+	}
+	text := strings.TrimSpace(*threadID)
+	if text == "" || strings.EqualFold(text, "none") || strings.EqualFold(text, "null") || text == "1" {
+		return nil
+	}
+	return &text
+}
+
+type key struct {
+	chatID    string
+	threadID  string
+	hasThread bool
+}
+
+func newKey(chatID string, threadID *string) key {
+	normalized := NormalizeThreadID(threadID)
+	if normalized == nil {
+		return key{chatID: chatID}
+	}
+	return key{chatID: chatID, threadID: *normalized, hasThread: true}
+}
+
+type entry struct {
+	key   key
+	reply Reply
+}
+
+// Relay is an in-memory queue of at most one reply per conversation.
+type Relay struct {
+	mutex    sync.Mutex
+	capacity int
+	entries  []entry
+}
+
+// New creates a relay with room for MaxEntries replies.
+func New() *Relay { return NewWithCapacity(MaxEntries) }
+
+// NewWithCapacity creates a relay with room for capacity replies.
+func NewWithCapacity(capacity int) *Relay { return &Relay{capacity: capacity} }
+
+// Put queues text for the conversation, replacing an earlier reply of it but keeping its files.
+func (relay *Relay) Put(chatID string, threadID *string, text, format string) {
+	target := newKey(chatID, threadID)
+	relay.mutex.Lock()
+	defer relay.mutex.Unlock()
+	var files []File
+	if position := relay.find(target); position >= 0 {
+		files = relay.entries[position].reply.Files
+		relay.entries = append(relay.entries[:position], relay.entries[position+1:]...)
+	}
+	relay.push(entry{key: target, reply: Reply{Text: text, Format: format, Files: files}})
+}
+
+// AppendFile queues a file for the conversation's reply.
+func (relay *Relay) AppendFile(chatID string, threadID *string, path, caption string) {
+	target := newKey(chatID, threadID)
+	relay.mutex.Lock()
+	defer relay.mutex.Unlock()
+	file := File{Path: path, Caption: caption}
+	if position := relay.find(target); position >= 0 {
+		relay.entries[position].reply.Files = append(relay.entries[position].reply.Files, file)
+		return
+	}
+	relay.push(entry{key: target, reply: Reply{Format: formatPlain, Files: []File{file}}})
+}
+
+// Pop removes and returns the conversation's reply; when it has none, the newest reply of the same chat.
+func (relay *Relay) Pop(chatID string, threadID *string) (Reply, bool) {
+	target := newKey(chatID, threadID)
+	relay.mutex.Lock()
+	defer relay.mutex.Unlock()
+	position := relay.find(target)
+	if position < 0 {
+		for index := len(relay.entries) - 1; index >= 0; index-- {
+			if relay.entries[index].key.chatID == chatID {
+				position = index
+				break
+			}
+		}
+	}
+	if position < 0 {
+		return Reply{}, false
+	}
+	reply := relay.entries[position].reply
+	relay.entries = append(relay.entries[:position], relay.entries[position+1:]...)
+	return reply, true
+}
+
+func (relay *Relay) find(target key) int {
+	for position, stored := range relay.entries {
+		if stored.key == target {
+			return position
+		}
+	}
+	return -1
+}
+
+func (relay *Relay) push(stored entry) {
+	if len(relay.entries) >= relay.capacity {
+		relay.entries = relay.entries[1:]
+	}
+	relay.entries = append(relay.entries, stored)
+}

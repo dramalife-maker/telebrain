@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"telebrain/domain/relay"
 	"telebrain/domain/todo"
 )
 
@@ -32,12 +33,12 @@ func post(t *testing.T, handler http.Handler, body string) string {
 
 // Feature: MCP 待辦工具端點
 //
-//	Scenario: 列出七個待辦工具（go-todos-mcp-events: MCP todo tools parity）
+//	Scenario: 列出待辦工具與 send_message（go-todos-mcp-events: MCP todo tools parity）
 //	  Given 組好待辦工具的 MCP handler
 //	  When 送出 tools/list
-//	  Then 回傳 mytodo_add、list、update、start、complete、cancel、type_list 七個工具
+//	  Then 回傳 send_message 與 mytodo_add、list、update、start、complete、cancel、type_list
 func Test_Handler_ListsTodoTools(t *testing.T) {
-	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()))
 
 	body := post(t, handler, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 
@@ -56,7 +57,7 @@ func Test_Handler_ListsTodoTools(t *testing.T) {
 		names = append(names, tool.Name)
 	}
 	slices.Sort(names)
-	want := []string{"mytodo_add", "mytodo_cancel", "mytodo_complete", "mytodo_list", "mytodo_start", "mytodo_type_list", "mytodo_update"}
+	want := []string{"mytodo_add", "mytodo_cancel", "mytodo_complete", "mytodo_list", "mytodo_start", "mytodo_type_list", "mytodo_update", "send_message"}
 	if !slices.Equal(names, want) {
 		t.Fatalf("tools = %v, want %v", names, want)
 	}
@@ -70,7 +71,7 @@ func Test_Handler_ListsTodoTools(t *testing.T) {
 //	  Then 前者回傳確認卡；後者回傳 isError 的結果
 func Test_Handler_CallsTool_WithNumericChatID(t *testing.T) {
 	fixture := newToolsFixture(t, todo.ConnectorCatalog{})
-	handler := NewHandler(fixture.tools)
+	handler := NewHandler(fixture.tools, NewMessageTools(relay.New()))
 
 	added := post(t, handler, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mytodo_add","arguments":{"title":"買菜","chat_id":-1001}}}`)
 	broken := post(t, handler, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mytodo_complete","arguments":{"todo_id":"x"}}}`)

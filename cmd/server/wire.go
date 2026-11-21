@@ -8,6 +8,8 @@ import (
 	"context"
 
 	commonquery "telebrain/application/common/query"
+	sessioncommand "telebrain/application/session/command"
+	sessionquery "telebrain/application/session/query"
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
 	todocommand "telebrain/application/todo/command"
@@ -20,12 +22,18 @@ import (
 	todoctrl "telebrain/controllers/todo"
 	todotypectrl "telebrain/controllers/todotype"
 	"telebrain/database/repository"
+	domainagent "telebrain/domain/agent"
 	"telebrain/domain/event"
+	"telebrain/domain/relay"
 	runtimedomain "telebrain/domain/runtime"
+	"telebrain/domain/session"
 	settingsdomain "telebrain/domain/settings"
 	tododomain "telebrain/domain/todo"
 	"telebrain/environment"
 	"telebrain/routers"
+	"telebrain/services/agent"
+	"telebrain/services/brain"
+	"telebrain/services/conversation"
 	"telebrain/services/events"
 	"telebrain/services/mcp"
 	"telebrain/services/supervisor"
@@ -45,6 +53,23 @@ var (
 		wire.Bind(new(tododomain.TypeRepository), new(*repository.TodoTypeRepository)),
 		repository.NewConnectorRepository,
 		wire.Bind(new(tododomain.ConnectorReader), new(*repository.ConnectorRepository)),
+		repository.NewSessionRepository,
+		wire.Bind(new(session.Repository), new(*repository.SessionRepository)),
+	)
+
+	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
+	ConversationSet = wire.NewSet(
+		sessionquery.NewGetSession,
+		sessioncommand.NewUpsertSession,
+		wire.Bind(new(brain.SessionReader), new(*sessionquery.GetSession)),
+		wire.Bind(new(brain.SessionWriter), new(*sessioncommand.UpsertSession)),
+		agent.NewResolver,
+		wire.Bind(new(domainagent.Resolver), new(*agent.Resolver)),
+		relay.New,
+		wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)),
+		provideBrainWorkdir,
+		conversation.NewService,
+		wire.Bind(new(supervisor.Conversation), new(*conversation.Service)),
 	)
 
 	// EventSet provides the change-event hub every command publishes to.
@@ -81,6 +106,7 @@ var (
 	// MCPSet provides the MCP todo tools and the guarded endpoint.
 	MCPSet = wire.NewSet(
 		mcp.NewTodoTools,
+		mcp.NewMessageTools,
 		mcp.NewHandler,
 		mcpctrl.NewController,
 	)
@@ -115,6 +141,6 @@ var (
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

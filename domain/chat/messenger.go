@@ -1,0 +1,24 @@
+package chat
+
+import "context"
+
+// SendRequest is a new message; ThreadID nil is the main conversation of the chat.
+type SendRequest struct {
+	ChatID           string
+	ThreadID         *string
+	ReplyToMessageID *string
+	Text             string
+	Format           Format
+}
+
+// Messenger writes messages to a chat platform.
+type Messenger interface {
+	// MaxMessageLength is the longest text the platform accepts in one message.
+	MaxMessageLength() int
+	// Send posts a new message and returns its id.
+	Send(ctx context.Context, request SendRequest) (string, error)
+	// Edit replaces the text of a plain or html message; an unchanged text is not an error.
+	Edit(ctx context.Context, chatID, messageID, text string, format Format) error
+	// Delete removes a message.
+	Delete(ctx context.Context, chatID, messageID string) error
+}

@@ -26,12 +26,20 @@ const (
 	shutdownTimeout = 10 * time.Second
 )
 
+// Conversation serves the chat of a running configuration.
+type Conversation interface {
+	// Start begins polling for messages; the returned function ends the polling and the running turns.
+	Start(ctx context.Context, config settingsdomain.Config, client *telegram.Client, botUsername string) (stop func())
+}
+
 // Dependencies are the collaborators of a Supervisor.
 type Dependencies struct {
 	Repository settingsdomain.Repository
 	State      *State
 	Gate       *ApplyGate
 	Console    *routers.Console
+	// Conversation connects the allowed Telegram messages to the brain in running mode.
+	Conversation Conversation
 	// TelegramBaseURL is the Bot API base URL without a trailing slash.
 	TelegramBaseURL string
 	// Output receives the setup-mode URL line.
@@ -130,12 +138,12 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	slog.InfoContext(ctx, "running mode ready", "address", address, "brain_agent", config.Brain.Agent)
 
 	// 2. 連線 Telegram：驗證 token、問候主場、開始輪詢
-	pollCtx, stopPolling := context.WithCancel(ctx)
-	defer stopPolling()
 	client := telegram.NewClient(supervisor.TelegramBaseURL, config.Chat.Token)
-	if err := supervisor.startTelegram(pollCtx, client, config); err != nil {
+	stopConversation, err := supervisor.startTelegram(ctx, client, config)
+	if err != nil {
 		return "", err
 	}
+	defer stopConversation()
 
 	// 3. 等套用請求或結束
 	for {
@@ -154,22 +162,18 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	}
 }
 
-func (supervisor *Supervisor) startTelegram(ctx context.Context, client *telegram.Client, config settingsdomain.Config) error {
+func (supervisor *Supervisor) startTelegram(ctx context.Context, client *telegram.Client, config settingsdomain.Config) (func(), error) {
 	me, err := client.GetMe(ctx)
 	if err != nil {
-		return fmt.Errorf("telegram getMe: %w", err)
+		return nil, fmt.Errorf("telegram getMe: %w", err)
 	}
 	slog.InfoContext(ctx, "telegram bot verified", "bot_username", me.Username)
 
 	greeting := fmt.Sprintf("👋 Hi, I'm back。我目前使用：%s", config.Brain.Agent)
 	if err := client.SendMessage(ctx, config.Chat.GroupID, config.Chat.HomeThreadID, greeting); err != nil {
-		return fmt.Errorf("telegram hello: %w", err)
+		return nil, fmt.Errorf("telegram hello: %w", err)
 	}
-
-	go client.Poll(ctx, func(update telegram.Update) {
-		slog.DebugContext(ctx, "telegram update received", "update_id", update.UpdateID)
-	})
-	return nil
+	return supervisor.Conversation.Start(ctx, config, client, me.Username), nil
 }
 
 // probe checks that the stored settings can start the running mode; boundPort is exempt from the availability check.

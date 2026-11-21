@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"time"
 
 	"telebrain/cmd/rdbms/migrate"
@@ -12,6 +13,7 @@ import (
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/environment"
 	"telebrain/routers"
+	"telebrain/services/conversation"
 	"telebrain/services/events"
 	"telebrain/services/supervisor"
 
@@ -38,6 +40,7 @@ func provideSupervisorDependencies(
 	state *supervisor.State,
 	gate *supervisor.ApplyGate,
 	console *routers.Console,
+	conversationService supervisor.Conversation,
 	telegramBaseURL TelegramBaseURL,
 	output io.Writer,
 ) supervisor.Dependencies {
@@ -46,6 +49,7 @@ func provideSupervisorDependencies(
 		State:           state,
 		Gate:            gate,
 		Console:         console,
+		Conversation:    conversationService,
 		TelegramBaseURL: string(telegramBaseURL),
 		Output:          output,
 	}
@@ -63,4 +67,19 @@ func provideEventHub() (*events.Hub, func()) {
 // provideEventsController creates the event stream controller with its default heartbeat.
 func provideEventsController(hub *events.Hub) *eventsctrl.Controller {
 	return eventsctrl.NewController(hub)
+}
+
+const brainWorkdirName = ".brain"
+
+// provideBrainWorkdir creates the empty directory next to the database that agent sessions run in.
+func provideBrainWorkdir(options environment.Options) (conversation.Workdir, error) {
+	database, err := filepath.Abs(options.DBPath)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", options.DBPath, err)
+	}
+	directory := filepath.Join(filepath.Dir(database), brainWorkdirName)
+	if err := os.MkdirAll(directory, 0o750); err != nil {
+		return "", fmt.Errorf("create the brain working directory: %w", err)
+	}
+	return conversation.Workdir(directory), nil
 }
