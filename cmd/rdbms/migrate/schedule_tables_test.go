@@ -2,7 +2,6 @@ package migrate
 
 import (
 	"context"
-	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -16,11 +15,7 @@ import (
 // the way the Rust implementation wrote them.
 func migratedBeforeScheduleTables(t *testing.T) (context.Context, *gorm.DB) {
 	t.Helper()
-	ctx, db := openTemporaryDatabase(t)
-	if err := runVersions(ctx, db, io.Discard, versions[:len(versions)-1]); err != nil {
-		t.Fatal(err)
-	}
-	return ctx, db
+	return migratedBefore(t, scheduleTablesVersion)
 }
 
 // execWithoutForeignKeys runs statements on one connection with foreign key enforcement off, the way rows that

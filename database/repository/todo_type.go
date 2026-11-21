@@ -102,7 +102,7 @@ func (repository *TodoTypeRepository) Update(ctx context.Context, id int64, upda
 				}
 			}
 			if err := tx.Model(&models.TodoType{}).Where("id = ?", id).Update("connector_id", update.ConnectorID.Value).Error; err != nil {
-				return fmt.Errorf("set todo type %d connector: %w", id, err)
+				return fmt.Errorf("set todo type %d connector: %w", id, translateForeignKey(err, todo.ErrUnknownConnector))
 			}
 		}
 		return nil

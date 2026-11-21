@@ -175,7 +175,7 @@ func (repository *SessionRepository) List(ctx context.Context) ([]session.Listin
 	var rows []sessionListingRow
 	err := repository.db.WithContext(ctx).Raw(
 		"SELECT s.chat_id, s.thread_id, s.agent_session_id, s.agent, p.name AS project_name, s.summary, s.updated_at " +
-			"FROM sessions s LEFT JOIN projects p ON p.id = s.project_id ORDER BY datetime(s.updated_at) DESC",
+			"FROM sessions s LEFT JOIN projects p ON p.id = s.project_id ORDER BY s.updated_at DESC",
 	).Scan(&rows).Error
 	if err != nil {
 		return nil, fmt.Errorf("list sessions: %w", err)

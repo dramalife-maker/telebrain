@@ -17,6 +17,8 @@ const (
 	ActiveListLimit = 500
 	// StatusListLimit is how many todos the brain tools list.
 	StatusListLimit = 50
+	// CompletedListLimit is how many of the newest done todos the completed list reads before it filters by date.
+	CompletedListLimit = 5000
 	// MaxCompletedDays is the longest date range of the completed list.
 	MaxCompletedDays = 42
 
@@ -136,7 +138,7 @@ func (query *ListCompletedTodos) Handle(ctx context.Context, input dto.ListCompl
 	}
 
 	// 2. 取出已完成並依本地日期篩選
-	rows, err := query.repository.ListDoneWithCompletedAt(ctx)
+	rows, err := query.repository.ListDoneWithCompletedAt(ctx, CompletedListLimit)
 	if err != nil {
 		return nil, fmt.Errorf("list completed todos: %w", err)
 	}

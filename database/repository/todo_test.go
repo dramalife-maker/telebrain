@@ -162,7 +162,7 @@ func Test_TodoRepository_Lists_OrderAndFilter(t *testing.T) {
 	active, _ := todos.ListActive(ctx, 50)
 	open, _ := todos.ListByStatus(ctx, todo.StatusOpen, 50)
 	all, _ := todos.ListByStatus(ctx, "", 50)
-	completed, _ := todos.ListDoneWithCompletedAt(ctx)
+	completed, _ := todos.ListDoneWithCompletedAt(ctx, 50)
 
 	ids := func(list []todo.Todo) []int64 {
 		var out []int64

@@ -60,7 +60,12 @@ func runVersions(ctx context.Context, db *gorm.DB, out io.Writer, list []Version
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
 
-	// 2. 依相依順序逐輪執行
+	// 2. 有未套用的版本時先備份
+	if err := backupBeforeApplying(ctx, db, list); err != nil {
+		return err
+	}
+
+	// 3. 依相依順序逐輪執行
 	var (
 		pending = slices.Clone(list)
 		done    = make(map[int64]bool, len(list))

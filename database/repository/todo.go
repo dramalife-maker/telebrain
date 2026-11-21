@@ -85,7 +85,7 @@ func (repository *TodoRepository) Create(ctx context.Context, draft todo.Draft) 
 		CreatedAt: models.Time{Time: draft.At}, UpdatedAt: models.Time{Time: draft.At},
 	}
 	if err := repository.db.WithContext(ctx).Create(&row).Error; err != nil {
-		return 0, fmt.Errorf("insert todo: %w", err)
+		return 0, fmt.Errorf("insert todo: %w", translateForeignKey(err, todo.ErrTypeNotFound))
 	}
 	return row.ID, nil
 }
@@ -118,7 +118,7 @@ func (repository *TodoRepository) Replace(ctx context.Context, id int64, replace
 
 	result := repository.db.WithContext(ctx).Exec(statement, arguments...)
 	if result.Error != nil {
-		return fmt.Errorf("update todo %d: %w", id, result.Error)
+		return fmt.Errorf("update todo %d: %w", id, translateForeignKey(result.Error, todo.ErrTypeNotFound))
 	}
 	if result.RowsAffected == 0 {
 		return todo.ErrNotFound
@@ -162,10 +162,12 @@ func (repository *TodoRepository) ListActive(ctx context.Context, limit int) ([]
 	return repository.list(ctx, "active", todoSelect+"WHERE t.status IN ('open', 'doing')"+todoOrder, limit)
 }
 
-// ListDoneWithCompletedAt lists done todos that have a completion time, newest first.
-func (repository *TodoRepository) ListDoneWithCompletedAt(ctx context.Context) ([]todo.Todo, error) {
-	return repository.list(ctx, "completed", todoSelect+`WHERE t.status = 'done' AND t.completed_at IS NOT NULL AND trim(t.completed_at) != ''
-		ORDER BY datetime(t.completed_at) DESC, t.id DESC`)
+// completedSelect lists the done todos with a completion time, newest first; it is the query of idx_todos_completed.
+const completedSelect = todoSelect + `WHERE t.status = 'done' AND t.completed_at IS NOT NULL ORDER BY t.completed_at DESC, t.id DESC LIMIT ?`
+
+// ListDoneWithCompletedAt lists at most limit done todos that have a completion time, newest first.
+func (repository *TodoRepository) ListDoneWithCompletedAt(ctx context.Context, limit int) ([]todo.Todo, error) {
+	return repository.list(ctx, "completed", completedSelect, limit)
 }
 
 // SetStatus changes the status and start time; it reports false when the todo is missing or already has the status.

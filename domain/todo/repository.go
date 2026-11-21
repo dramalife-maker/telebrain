@@ -63,8 +63,8 @@ type Repository interface {
 	ListByStatus(ctx context.Context, status string, limit int) ([]Todo, error)
 	// ListActive lists open and doing todos, ordered by due time then id.
 	ListActive(ctx context.Context, limit int) ([]Todo, error)
-	// ListDoneWithCompletedAt lists done todos that have a completion time, newest first.
-	ListDoneWithCompletedAt(ctx context.Context) ([]Todo, error)
+	// ListDoneWithCompletedAt lists at most limit done todos that have a completion time, newest first.
+	ListDoneWithCompletedAt(ctx context.Context, limit int) ([]Todo, error)
 	// SetStatus changes the status and start time; it reports false when the todo is missing or already has the status.
 	SetStatus(ctx context.Context, id int64, status string, startAt *When, at time.Time) (bool, error)
 	// Exists reports whether the todo exists.

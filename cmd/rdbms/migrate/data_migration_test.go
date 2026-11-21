@@ -260,10 +260,7 @@ func Test_Migrate_SkipsTodosRebuild_DoingAlreadyAllowed(t *testing.T) {
 //	  When 直接執行兩次時間遷移
 //	  Then UTC 文字轉成台灣時間加 +08:00；due_at/start_at 的本地時間補上 +08:00，只有日期的不變；已帶 +08:00 的不變；NULL 保持 NULL
 func Test_Migrate_RewritesTimesWithOffset_LegacyText(t *testing.T) {
-	ctx, db := openTemporaryDatabase(t)
-	if err := Run(ctx, db, io.Discard); err != nil {
-		t.Fatal(err)
-	}
+	ctx, db := migratedBefore(t, todoTablesVersion)
 	execAll(ctx, t, db,
 		`INSERT INTO todos (id, title, content, status, due_at, start_at, completed_at, created_at, updated_at) VALUES
 			(1, 'a', '', 'done', '2026-12-01', '2026-12-01 09:30', '2026-11-21 02:44:00', '2026-11-20 16:00:00', '2026-11-21 02:44:00'),

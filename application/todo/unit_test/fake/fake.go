@@ -115,8 +115,12 @@ func (repository *Todos) ListActive(_ context.Context, _ int) ([]todo.Todo, erro
 }
 
 // ListDoneWithCompletedAt lists done todos with a completion time.
-func (repository *Todos) ListDoneWithCompletedAt(_ context.Context) ([]todo.Todo, error) {
-	return repository.sorted(func(row todo.Todo) bool { return row.Status == todo.StatusDone && row.CompletedAt != nil }), nil
+func (repository *Todos) ListDoneWithCompletedAt(_ context.Context, limit int) ([]todo.Todo, error) {
+	rows := repository.sorted(func(row todo.Todo) bool { return row.Status == todo.StatusDone && row.CompletedAt != nil })
+	if len(rows) > limit {
+		rows = rows[:limit]
+	}
+	return rows, nil
 }
 
 // SetStatus changes the status of a todo.
