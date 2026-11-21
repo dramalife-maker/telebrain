@@ -31,14 +31,15 @@ type Rule struct {
 	Actions []Action `json:"actions"`
 }
 
-// Action is a streamed text reply, an MCP tool call, or a failure that ends the
-// turn with a JSON-RPC error carrying Fail as its message. String values in
-// Call.Args may contain {{chat_id}}, replaced by the chat id found in the
-// prompt's leading "[chat_id=N thread=T]" tag.
+// Action is a streamed text reply, an MCP tool call, a delay before those
+// steps, or a failure that ends the turn with a JSON-RPC error carrying Fail
+// as its message. String values in Call.Args may contain {{chat_id}}, replaced
+// by the chat id found in the prompt's leading "[chat_id=N thread=T]" tag.
 type Action struct {
-	Reply string `json:"reply,omitempty"`
-	Call  *Call  `json:"call,omitempty"`
-	Fail  string `json:"fail,omitempty"`
+	Reply   string `json:"reply,omitempty"`
+	Call    *Call  `json:"call,omitempty"`
+	Fail    string `json:"fail,omitempty"`
+	DelayMs int    `json:"delay_ms,omitempty"`
 }
 
 // Call is an MCP tools/call made through the server passed at session/new.
@@ -63,6 +64,7 @@ const (
 	KindToolResult = "tool_result"
 	KindSession    = "session"
 	KindResume     = "resume"
+	KindCancel     = "cancel"
 )
 
 // LogEntry is one JSON line in the agent log.
@@ -71,6 +73,7 @@ type LogEntry struct {
 	Session string `json:"session,omitempty"`
 	Text    string `json:"text,omitempty"`
 	Tool    string `json:"tool,omitempty"`
+	Cwd     string `json:"cwd,omitempty"`
 	IsError bool   `json:"is_error,omitempty"`
 }
 

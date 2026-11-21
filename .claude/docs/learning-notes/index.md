@@ -19,3 +19,4 @@
 | 2026-11-21 | [requirement-misunderstanding: private path in public docs](./2026-11-21/requirement-misunderstanding.md) | repo 文件不寫使用者私人本機路徑或專案名，改用泛稱 |
 | 2026-11-21 | [technical-debt: session.tmp not ignored](./2026-11-21/technical-debt.md) | `.gitignore` 需涵蓋 `*.session.tmp`，登入憑證暫存檔不可進 repo |
 | 2026-11-21 | [knowledge-gap: kill process tree before closing stdin](./2026-11-21/knowledge-gap.md) | 關 agent 要先終止行程樹再關 stdin，否則子行程變孤兒無法被 taskkill /T 找到 |
+| 2026-11-21 | [race-condition: background prompt without turn lock](./2026-11-21/race-condition.md) | 背景送給進行中 session 的 prompt 要在回合鎖下以靜默回合送出，並在背景派送避免死鎖 |

@@ -45,3 +45,38 @@ commit：`3512842`。
 
 - `src/static/js/schedule/detail.js`（`renderScheduleDetail`、`handleTogglePause`）
 - 使用 `#schedule-action-pause` 的 Playwright 測試
+
+---
+
+<tl;dr>
+**何時要想起這則：** 從背景（MCP 工具、通知、排程）對進行中的 agent session 送 prompt 時。
+**不要做：**
+- 不拿 session 的回合鎖就直接 `session.Prompt`。
+- 在 agent 自己的回合內同步呼叫會等回合鎖的方法（會死鎖）。
+**要做：**
+- 背景 prompt 一律在回合鎖下以「靜默回合」送出：重置串流、結束後丟棄串流文字與該 chat/thread 的 relay。
+- 呼叫端用 goroutine 派送，讓工具呼叫立即返回、通知等回合結束再送。
+- 測試兩件事：使用者回合中觸發不會混進回覆；回合內觸發不死鎖。
+**意圖：** 系統內部的通知不能混進使用者看到的回覆或送到 Telegram。
+</tl;dr>
+
+## 使用者為何希望這樣改（意圖）
+
+記憶通知是給大腦的靜默資訊，使用者不應在 Telegram 看到它，也不能打斷或汙染正在進行的回覆。
+
+## 問題描述
+
+go-agent-switch-notify 的記憶通知對進行中的主聊天 session 直接呼叫 `Prompt`，沒拿該 slot 的回合鎖。使用者回合進行中時，通知回合與使用者回合並行，agent 對通知的回應可能串進使用者的串流回覆、送到 Telegram，或讓 relay 錯配。自動安全審查（security-guidance hook）在 commit 後標出。
+
+## 解決方法
+
+抽出 `silentTurn`（呼叫端必須持有回合鎖；重置 streamed、結束後丟棄串流並 Pop relay），summarize 與記憶通知共用；通知由 `MemoryNotifier` 在背景派送。新增測試：使用者回合中觸發通知不混入回覆（先紅後綠）、agent 回合內呼叫 memory_add 不死鎖。go-rewrite 6717fb7。
+
+## 避免方法
+
+- 任何「非使用者觸發」的 prompt 都要走同一個靜默回合入口。
+- 假 agent 腳本的觸發條件要夠精確（例：`[chat_id=1001`），避免 briefing 文字也命中而測錯回合。
+
+## 相關檔案
+
+- go-rewrite：`services/brain/brain.go`、`services/brain/memory_notice.go`、`services/brain/memory_notice_turn_test.go`

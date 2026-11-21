@@ -35,6 +35,14 @@ type BotRequest struct {
 // ChatID returns the chat_id parameter as a string, or "".
 func (request BotRequest) ChatID() string { return formatParam(request.Params["chat_id"]) }
 
+// MessageThreadID returns the message_thread_id parameter as a string, or "".
+func (request BotRequest) MessageThreadID() string {
+	return formatParam(request.Params["message_thread_id"])
+}
+
+// Name returns the name parameter (forum topic title), or "".
+func (request BotRequest) Name() string { return formatParam(request.Params["name"]) }
+
 // Text returns the text (or caption) parameter, or "".
 func (request BotRequest) Text() string {
 	if text := formatParam(request.Params["text"]); text != "" {
@@ -67,6 +75,7 @@ type FakeBot struct {
 	queuedUpdates []map[string]any
 	nextUpdateID  int64
 	nextMessageID int64
+	nextTopicID   int64
 	requests      []BotRequest
 	isClosed      bool
 	pollCount     int
@@ -79,7 +88,7 @@ func NewFakeBot(t testing.TB) *FakeBot {
 	if err != nil {
 		t.Fatalf("listen for fake bot: %v", err)
 	}
-	bot := &FakeBot{listener: listener, nextUpdateID: 1, nextMessageID: 1000}
+	bot := &FakeBot{listener: listener, nextUpdateID: 1, nextMessageID: 1000, nextTopicID: 5000}
 	bot.updateArrived = sync.NewCond(&bot.mutex)
 	bot.server = &http.Server{Handler: http.HandlerFunc(bot.serveHTTP), ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = bot.server.Serve(listener) }()
@@ -151,6 +160,34 @@ func (bot *FakeBot) CountPolls() int {
 	bot.mutex.Lock()
 	defer bot.mutex.Unlock()
 	return bot.pollCount
+}
+
+// ListRequestsNamed returns every recorded call whose method equals method.
+func (bot *FakeBot) ListRequestsNamed(method string) []BotRequest {
+	var matching []BotRequest
+	for _, request := range bot.ListRequests() {
+		if request.Method == method {
+			matching = append(matching, request)
+		}
+	}
+	return matching
+}
+
+// WaitRequestNamed waits for a recorded call of method addressed to chatID.
+func (bot *FakeBot) WaitRequestNamed(t testing.TB, method string, chatID int64, timeout time.Duration) BotRequest {
+	t.Helper()
+	var found BotRequest
+	wantChatID := strconv.FormatInt(chatID, 10)
+	Eventually(t, timeout, fmt.Sprintf("%s for chat %d", method, chatID), func() bool {
+		for _, request := range bot.ListRequestsNamed(method) {
+			if request.ChatID() == wantChatID {
+				found = request
+				return true
+			}
+		}
+		return false
+	})
+	return found
 }
 
 // SendText injects a text message from userID in chatID and returns its message_id.
@@ -312,6 +349,9 @@ func (bot *FakeBot) buildResult(method string, params map[string]any) any {
 	case "getChat":
 		chatID, _ := strconv.ParseInt(formatParam(params["chat_id"]), 10, 64)
 		chat := buildChat(chatID)
+		if chatID < 0 {
+			chat["is_forum"] = true
+		}
 		chat["accent_color_id"] = 0
 		chat["max_reaction_count"] = 0
 		chat["accepted_gift_types"] = map[string]any{
@@ -321,7 +361,18 @@ func (bot *FakeBot) buildResult(method string, params map[string]any) any {
 	case "getWebhookInfo":
 		return map[string]any{"url": "", "has_custom_certificate": false, "pending_update_count": 0}
 	case "getChatMember":
-		return map[string]any{"status": "member", "user": buildBotUser()}
+		// creator：forum 開機檢查視為可管理 topics；私聊路徑不看此欄。
+		return map[string]any{"status": "creator", "user": buildBotUser(), "is_anonymous": false}
+	case "createForumTopic":
+		bot.mutex.Lock()
+		topicID := bot.nextTopicID
+		bot.nextTopicID++
+		bot.mutex.Unlock()
+		return map[string]any{
+			"message_thread_id": topicID,
+			"name":              formatParam(params["name"]),
+			"icon_color":        7322096,
+		}
 	}
 	isMessageMethod := strings.HasPrefix(method, "send") || strings.HasPrefix(method, "edit") ||
 		strings.HasPrefix(method, "forward") || strings.HasPrefix(method, "copy")

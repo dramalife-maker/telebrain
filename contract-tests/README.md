@@ -7,7 +7,7 @@ Go 寫的黑箱測試：只透過 HTTP、MCP、假 Telegram Bot API 與假 agent
 1. 建置受測執行檔（Windows 上 `acp_shim.exe` 必須與 `telebrain.exe` 在同一個 `target/<profile>/` 目錄）：
 
    ```powershell
-   $env:CARGO_TARGET_DIR = "E:\cargo-targets\tb-contract"
+   $env:CARGO_TARGET_DIR = "<target-dir>"
    cargo build --bins
    ```
 
@@ -15,7 +15,7 @@ Go 寫的黑箱測試：只透過 HTTP、MCP、假 Telegram Bot API 與假 agent
 
    ```powershell
    cd contract-tests
-   $env:TELEBRAIN_BIN = "E:\cargo-targets\tb-contract\debug\telebrain.exe"
+   $env:TELEBRAIN_BIN = "<target-dir>\debug\telebrain.exe"
    go test ./...
    ```
 
@@ -59,14 +59,15 @@ go test ./...
 | 第一批 | `startup_test.go`、`hostguard_test.go`、`todos_api_test.go`、`mcp_todos_test.go`、`events_test.go`、`telegram_test.go` | 啟動、Host 防護、待辦 API、MCP 待辦工具、事件、Telegram 往返與允許名單 |
 | 第二批 | `commands_test.go`、`memory_test.go`、`summary_test.go` | 斜線指令僅限管理員、`/help`、`/reset`、長期記憶（`/remember`、MCP 記憶工具、大小限制、範圍、新 session 注入）、重置摘要 |
 | 第三批 | `session_persistence_test.go`、`agent_switch_test.go`、`memory_notify_test.go` | 重啟後被動 resume、resume 失敗改開新 session、`/agent` 切換與摘要、新增／更新記憶通知主聊天 |
+| 第四批 | `close_topic_test.go`、`project_system_test.go`、`task_routing_test.go` | `/close`、`/project` 切換與專案 system prompt、`/system`、`/task` 專案抽取與 `--agent` |
 
-第二、三批用到的選項與輔助：`harness.Options` 的 `OtherUserIDs`（聊天室允許的非管理員）、`ExtraChatIDs`（多個允許聊天）、`AgentNames`（多個 enabled agent，第一個是 `brain.agent`）、`MutateConfig`（例如設定 home thread）、`SetupOnly`；`FakeBot.SendTextInThread`（話題內訊息）；`FakeAgent.ListSessions`／`ListPromptedSessions`／`ListResumes`／`ClearLog`；腳本欄位 `resume_fail`（拒絕 `session/resume`）；`Instance.Restart`（同一資料庫重啟）、`ListMemories`／`AddMemory`／`ListSavedSessions`。
+第二到四批用到的選項與輔助：`harness.Options` 的 `OtherUserIDs`（聊天室允許的非管理員）、`ExtraChatIDs`（多個允許聊天）、`AgentNames`（多個 enabled agent，第一個是 `brain.agent`）、`Projects`（啟用專案，空 `Path` 時在實例目錄下建暫存路徑）、`MutateConfig`（例如設定 home thread）、`SetupOnly`；`FakeBot.SendTextInThread`（話題內訊息）、`ListRequestsNamed`／`WaitRequestNamed`（forum topic 建立／關閉）；`FakeAgent.ListSessions`（含 `Cwd`）／`ListPromptedSessions`／`ListResumes`／`ListCancels`／`ClearLog`；腳本欄位 `resume_fail`（拒絕 `session/resume`）、`delay_ms`（延遲動作以模擬忙碌回合）；`Instance.Restart`、`ListMemories`／`AddMemory`／`ListSavedSessions`（含 `ProjectName`）／`AddProject`／`ListProjects`。
 
-尚未涵蓋：TTL 到期摘要（`session_reset_after_hours` 最小 1 小時，黑箱測不了）。
+尚未涵蓋：TTL 到期摘要（`session_reset_after_hours` 最小 1 小時，黑箱測不了）；`task-project-routing` 的專案 writable 閘門與 resume 時重推 cwd／agent。
 
 ## 假 agent 腳本
 
-腳本是規則清單；第一條 `match`（子字串，空字串＝全部）符合 prompt 的規則提供該回合的動作：`reply` 串流文字，`call` 呼叫 MCP 工具，`fail` 以該文字為訊息讓這個回合以 JSON-RPC 錯誤結束（用來模擬摘要失敗）。沒有任何動作的規則讓回合以 `end_turn` 結束且不回文字。`call.args` 內字串的 `{{chat_id}}` 換成 prompt 開頭 `[chat_id=N …]` 標籤中的 chat id。每個 session 與 prompt、工具結果寫入 JSONL 紀錄，供 `FakeAgent.ListPrompts()`、`ListToolResults()`、`ListSessions()` 讀取。
+腳本是規則清單；第一條 `match`（子字串，空字串＝全部）符合 prompt 的規則提供該回合的動作：`reply` 串流文字，`call` 呼叫 MCP 工具，`delay_ms` 先等待再執行後續動作，`fail` 以該文字為訊息讓這個回合以 JSON-RPC 錯誤結束（用來模擬摘要失敗）。沒有任何動作的規則讓回合以 `end_turn` 結束且不回文字。`call.args` 內字串的 `{{chat_id}}` 換成 prompt 開頭 `[chat_id=N …]` 標籤中的 chat id。每個 session（含 `cwd`）與 prompt、工具結果、cancel 寫入 JSONL 紀錄，供 `FakeAgent.ListPrompts()`、`ListToolResults()`、`ListSessions()`、`ListCancels()` 讀取。
 
 ```go
 inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{{

@@ -129,6 +129,7 @@ func (agent *FakeAgent) ListPrompts() []string {
 // AgentSession is one ACP session the fake agent opened and the prompts it received, in order.
 type AgentSession struct {
 	ID      string
+	Cwd     string
 	Prompts []string
 }
 
@@ -141,7 +142,7 @@ func (agent *FakeAgent) ListSessions() []AgentSession {
 		case agentscript.KindSession:
 			if _, isKnown := positions[entry.Session]; !isKnown {
 				positions[entry.Session] = len(sessions)
-				sessions = append(sessions, AgentSession{ID: entry.Session})
+				sessions = append(sessions, AgentSession{ID: entry.Session, Cwd: entry.Cwd})
 			}
 		case agentscript.KindPrompt:
 			if position, isKnown := positions[entry.Session]; isKnown {
@@ -150,6 +151,17 @@ func (agent *FakeAgent) ListSessions() []AgentSession {
 		}
 	}
 	return sessions
+}
+
+// ListCancels returns the session ids that received session/cancel, in order.
+func (agent *FakeAgent) ListCancels() []string {
+	var sessionIDs []string
+	for _, entry := range agent.ReadLog() {
+		if entry.Kind == agentscript.KindCancel {
+			sessionIDs = append(sessionIDs, entry.Session)
+		}
+	}
+	return sessionIDs
 }
 
 // ListPromptedSessions returns the sessions that received at least one prompt; a session telebrain
