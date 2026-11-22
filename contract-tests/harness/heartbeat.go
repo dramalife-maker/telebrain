@@ -1,7 +1,9 @@
 package harness
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -258,4 +260,18 @@ func FollowupProgressRule(chatID int64, text string) Rule {
 			},
 		}},
 	}
+}
+
+// TriggerHeartbeatTick POSTs /test/tick/heartbeat and returns the JSON outcome.
+func (instance *Instance) TriggerHeartbeatTick(ctx context.Context, t testing.TB) map[string]any {
+	t.Helper()
+	resp := instance.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, HeartbeatTickPath, nil)
+	return resp.DecodeObject(t)
+}
+
+// TriggerAdviceTick POSTs /test/tick/advice and returns the JSON outcome.
+func (instance *Instance) TriggerAdviceTick(ctx context.Context, t testing.TB) map[string]any {
+	t.Helper()
+	resp := instance.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, AdviceTickPath, nil)
+	return resp.DecodeObject(t)
 }

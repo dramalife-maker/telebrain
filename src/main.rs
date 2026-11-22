@@ -1492,7 +1492,19 @@ async fn supervise(
             )),
             events: app.events.clone(),
         });
-        let router = app.mcp_router.clone().merge(settings);
+        let mut router = app.mcp_router.clone().merge(settings);
+        if telebrain::test_ticks::enabled() {
+            tracing::warn!(
+                env = telebrain::test_ticks::TELEBRAIN_TEST_TICK_TRIGGERS_ENV,
+                "已啟用測試用 tick 觸發路由（僅契約測試）"
+            );
+            router = router.merge(telebrain::test_ticks::router(
+                app.heartbeat.clone(),
+                app.digest_deps.advice_runner.clone(),
+                app.store.clone(),
+                app.data_dir.clone(),
+            ));
+        }
         let previous_pending_apply = AtomicBool::new(false);
         let on_ready = |url: &str| {
             let previous = take_pending_apply(&settings_pending_apply);

@@ -18,6 +18,15 @@ const EnvBin = "TELEBRAIN_BIN"
 // EnvTelegramAPI is read by the executable to replace the Telegram Bot API base URL.
 const EnvTelegramAPI = "TELEBRAIN_TELEGRAM_API_URL"
 
+// EnvTestTickTriggers enables POST /test/tick/heartbeat and /test/tick/advice.
+const EnvTestTickTriggers = "TELEBRAIN_TEST_TICK_TRIGGERS"
+
+// HeartbeatTickPath is the same-origin POST that runs one heartbeat tick.
+const HeartbeatTickPath = "/test/tick/heartbeat"
+
+// AdviceTickPath is the same-origin POST that runs one proactive-advice tick.
+const AdviceTickPath = "/test/tick/advice"
+
 // ErrNoTelegramOverride reports an executable that cannot be pointed at the fake Bot API.
 var ErrNoTelegramOverride = errors.New("executable does not contain " + EnvTelegramAPI + "; refusing to start it because it would contact the real Telegram API")
 

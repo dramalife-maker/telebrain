@@ -48,6 +48,14 @@ pub enum TickOutcome {
     Ran(HeartbeatOutcome),
 }
 
+/// [`Heartbeat::tick_now`] 的結果：含設定／時區無法使用的情況。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TickNowResult {
+    Ok(TickOutcome),
+    ConfigUnavailable,
+    TimezoneInvalid,
+}
+
 /// 檔案不存在／只有空白，或每行都是標題、空白行、空的清單項目。
 pub fn is_empty_checklist(content: &str) -> bool {
     content.lines().all(|line| {
@@ -110,28 +118,31 @@ impl Heartbeat {
         let mut ticker = new_ticker(period);
         loop {
             ticker.tick().await;
-            let Ok(LoadOutcome::Loaded(config)) = load(&self.pool).await else {
-                tracing::warn!("心跳：讀取設定失敗，略過本次 tick");
-                continue;
-            };
-            let outcome = match config.scheduler.timezone.parse::<chrono_tz::Tz>() {
-                Ok(tz) => Some(self.tick(&config.heartbeat, tz, Utc::now()).await),
-                Err(_) => {
-                    tracing::warn!(
-                        timezone = %config.scheduler.timezone,
-                        "心跳：scheduler.timezone 無法解析，略過本次 tick"
-                    );
-                    None
+            match self.tick_now().await {
+                TickNowResult::Ok(outcome) => tracing::debug!(?outcome, "心跳 tick"),
+                TickNowResult::ConfigUnavailable => {
+                    tracing::warn!("心跳：讀取設定失敗，略過本次 tick");
                 }
-            };
-            if let Some(outcome) = outcome {
-                tracing::debug!(?outcome, "心跳 tick");
+                TickNowResult::TimezoneInvalid => {
+                    tracing::warn!("心跳：scheduler.timezone 無法解析，略過本次 tick");
+                }
             }
-            let wanted = interval_period(&config.heartbeat);
+            let wanted = self.current_period().await;
             if wanted != period {
                 period = wanted;
                 ticker = new_ticker(period);
             }
+        }
+    }
+
+    /// 重讀設定並執行單次 tick（背景計時器與測試觸發路由共用）。
+    pub async fn tick_now(&self) -> TickNowResult {
+        let Ok(LoadOutcome::Loaded(config)) = load(&self.pool).await else {
+            return TickNowResult::ConfigUnavailable;
+        };
+        match config.scheduler.timezone.parse::<chrono_tz::Tz>() {
+            Ok(tz) => TickNowResult::Ok(self.tick(&config.heartbeat, tz, Utc::now()).await),
+            Err(_) => TickNowResult::TimezoneInvalid,
         }
     }
 
