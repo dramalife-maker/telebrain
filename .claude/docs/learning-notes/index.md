@@ -22,3 +22,4 @@
 | 2026-11-21 | [race-condition: background prompt without turn lock](./2026-11-21/race-condition.md) | 背景送給進行中 session 的 prompt 要在回合鎖下以靜默回合送出，並在背景派送避免死鎖 |
 | 2026-11-21 | [typo: ignored source directory left out of commit](./2026-11-21/typo.md) | `logs/` 忽略規則吃掉 `controllers/logs`；commit 後要從 `git archive HEAD` 建置驗證 |
 | 2026-11-23 | [knowledge-gap: verify security tests by disabling the guard](./2026-11-23/knowledge-gap.md) | 安全測試要暫時讓防護函式直接回傳原值，確認測試會失敗；乾淨建置 go-rewrite 不可設 `GOWORK=off` |
+| 2026-11-23 | [race-condition: reply before delivery is recorded](./2026-11-23/race-condition.md) | 先送後記的通知，回覆可能早於記錄；查回覆對象前要等送達記錄完成 |
