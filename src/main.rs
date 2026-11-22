@@ -533,6 +533,8 @@ impl App {
                 .collect(),
             api_url_override_from_env()?,
         );
+        // 啟動時驗證；有值時收訊改走 feed（見 telegram_user::spawn_receive_if_ready）。
+        let _inbox_test_feed = telebrain::inbox::inbox_test_feed_url_from_env()?;
 
         let backends = build_backends(&config)?;
         let brain_agent = config.brain.agent.clone();

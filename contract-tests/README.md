@@ -35,6 +35,54 @@ go test ./...
 
 受測執行檔必須讀取 `TELEBRAIN_TELEGRAM_API_URL` 並把 Telegram Bot API 的根網址換成它（由 change `telegram-api-url-override` 提供）。執行檔內找不到這個名稱時，測試拒絕啟動它，避免連到真正的 Telegram。
 
+### 收件匣測試 feed（`TELEBRAIN_INBOX_TEST_FEED_URL`）
+
+收件匣契約測試（第八批起）不連 MTProto：設定 `TELEBRAIN_INBOX_TEST_FEED_URL` 為假 feed 的基底（僅 `http`／`https`；須綁 loopback）後，收訊改長輪詢該基底。未設定時行為不變。此變數不出現在設定頁、API 回應或資料庫。
+
+協定（路徑相對 feed 基底；欄位對齊 Rust `ObservedMessage`／`OperatorIdentity`）：
+
+| 方法／路徑 | 用途 |
+|---|---|
+| `GET /v1/operator` | 回傳操作者身分 |
+| `GET /v1/updates?offset=<int>&timeout=<secs>` | 長輪詢觀測訊息；`offset` 由客戶端記住上次的 `next_offset` |
+
+`GET /v1/operator` 回應 JSON：
+
+```json
+{ "user_id": 42, "username": "alice" }
+```
+
+`username` 可省略或為 `null`。客戶端會用它補上群組訊息文字裡的 `@username` → `mentions_operator`。
+
+`GET /v1/updates` 回應 JSON：
+
+```json
+{
+  "messages": [
+    {
+      "message_id": 1,
+      "chat_id": -100777,
+      "is_group": true,
+      "outgoing": false,
+      "from": "同事",
+      "date": "2026-11-22T03:00:00+08:00",
+      "chat_title": "工作群",
+      "thread_id": null,
+      "thread_title": null,
+      "text": "明天開會",
+      "media_kind": null,
+      "media_file_name": null,
+      "reply_to": null,
+      "mentions_operator": true,
+      "replies_to_operator": false
+    }
+  ],
+  "next_offset": 1
+}
+```
+
+`messages` 可為空陣列（長輪詢逾時仍回 200）。feed 模式下沒有 live user client：最近對話清單與過大文件 MTProto 路徑回報不可用。
+
 ## 隔離
 
 - 每個測試啟動自己的執行檔，使用 `t.TempDir()` 內的空資料庫與工作目錄，結束時終止行程並刪除目錄。
@@ -63,10 +111,11 @@ go test ./...
 | 第五批 | `schedule_data_test.go`、`schedule_exec_test.go` | 排程建立驗證、下次執行／預覽、摘要與刪除篩選、`schedule_execute` 靜態／agent 執行、暫停恢復與 once 生命週期 |
 | 第六批 | `permission_gate_test.go`、`resume_rederive_test.go`、`project_catalog_test.go` | 專案 writable 閘門（read／edit／execute、MCP 白名單）、resume 重推 cwd／agent／model、`/api/projects` CRUD、`/project list/add/writable/remove` |
 | 第七批 | `document_test.go`、`todo_connectors_test.go`、`todo_sync_test.go`、`batch7_helpers_test.go` | Telegram 文件上傳與通知、`.brain/temp` 紀錄與保留設定、todo connector CRUD／參數／`{{param.x}}`、todo sync 推送與缺參數暫停；harness：`FakeBot` getFile／檔案下載、`FakeMCP`（僅綁 127.0.0.1） |
+| 第八批 | `inbox_capture_test.go`、`inbox_digest_test.go`、`inbox_api_test.go`、`batch8_helpers_test.go` | 收件匣擷取（假 feed、白名單／mention、JSONL、標籤、媒體 metadata、FYR 前綴）、digest（MCP 立即觸發、確認回呼、排程讀寫、分類器嚴格解析）、`/api/inbox` 列表與 accept／dismiss／restore；harness：`FakeInboxFeed`、`EnableInbox*`、`Classifier*Rule` |
 
-第二到七批用到的選項與輔助：`harness.Options` 的 `OtherUserIDs`（聊天室允許的非管理員）、`ExtraChatIDs`（多個允許聊天）、`AgentNames`（多個 enabled agent，第一個是 `brain.agent`）、`Projects`（啟用專案，空 `Path` 時在實例目錄下建暫存路徑）、`MutateConfig`（例如設定 home thread、`SetSchedulerConfig` 縮短 `poll_interval_seconds`、文件保留小時）、`SetupOnly`；`FakeBot.SendTextInThread`／`SendDocument`／`RegisterFile`／`WaitExactDelivered`／`CountExactDelivered`；`FakeAgent.ListSessions`（含 `Cwd`）／`ListPromptedSessions`／`ListResumes`／`ListCancels`／`ListPermissions`／`ListConfigs`／`ClearLog`；腳本欄位 `resume_fail`、`delay_ms`、`ask`（`session/request_permission`）；`Instance.Restart`、`ListMemories`／`AddMemory`／`ListSavedSessions`／`AddProject`／`ListProjects`／`CreateProjectAPI`／`UpdateProjectAPI`／`DeleteProjectAPI`／`AuditLogContains`；排程輔助（`CreateSchedule`／`ListSchedules`／`MCPSchedule*`／`PreviewSchedule`／`AgentScheduleReplyRule`）；`harness.NewFakeMCP`（Streamable HTTP tools/list｜call，token 僅測試內使用）。
+第二到八批用到的選項與輔助：`harness.Options` 的 `OtherUserIDs`、`ExtraChatIDs`、`AgentNames`、`Projects`、`MutateConfig`、`InboxFeed`（`TELEBRAIN_INBOX_TEST_FEED_URL`）、`SetupOnly`；`FakeBot.SendTextInThread`／`SendDocument`／`SendForwardedText`／`RegisterFile`／`WaitExactDelivered`／`CountExactDelivered`；`FakeAgent` session／permission／config 紀錄與腳本；`Instance.Restart`、記憶／專案／排程／audit 輔助；`harness.NewFakeMCP`；`harness.NewFakeInboxFeed`／`EnableInbox`／`ReadChatJSONL`／`WaitChatJSONL`／`ClassifierYesRule`。
 
-尚未涵蓋：TTL 到期摘要（`session_reset_after_hours` 最小 1 小時，黑箱測不了）；`schedule-management` 的 `schedule_execute`／agent 觸發逾時（預設 idle timeout 遠超過 90 秒，無法在單一測試時限內驗證）；「Schedule draft from a sentence」「Panel edits the schedule rule and kind」（proposal Non-Goals）。依時間觸發的 once 觸發／暫停不觸發／過期恢復，以 `poll_interval_seconds=1` 對齊下一個整分，單一測試等待上限 90 秒。停用 persisted agent 後 resume：Rust 回 `agent "…" 已停用`（spec 要求靜默退回預設 agent）。`doc-download-cleanup` 的 Retention-Based Cleanup／Idempotent Missing-File：檔案清理輪詢固定 86400 秒且無手動觸發 API，單一測試無法在 90 秒內等到掃過，略過；改以 audit 紀錄路徑與 `/api/config` 可設 `document_retention_hours` 覆蓋可測部分。超大附件 MTProto／AI 建議參數／面板編輯 connector（proposal Non-Goals）不測。
+尚未涵蓋：TTL 到期摘要（`session_reset_after_hours` 最小 1 小時，黑箱測不了）；`schedule-management` 的 `schedule_execute`／agent 觸發逾時（預設 idle timeout 遠超過 90 秒，無法在單一測試時限內驗證）；「Schedule draft from a sentence」「Panel edits the schedule rule and kind」（proposal Non-Goals）。依時間觸發的 once 觸發／暫停不觸發／過期恢復，以 `poll_interval_seconds=1` 對齊下一個整分，單一測試等待上限 90 秒。停用 persisted agent 後 resume：Rust 回 `agent "…" 已停用`（spec 要求靜默退回預設 agent）。`doc-download-cleanup` 的 Retention-Based Cleanup／Idempotent Missing-File：檔案清理輪詢固定 86400 秒且無手動觸發 API，單一測試無法在 90 秒內等到掃過，略過。超大附件 MTProto／AI 建議參數／面板編輯 connector（proposal Non-Goals）不測。第八批略過：inbox 原始列／摘要依保留天數清除（需把系統時鐘或檔案日期推到保留窗外，無法在 90 秒內決定性驗證）；digest 排程到點自動觸發（改以 MCP `inbox_schedule_*` 讀寫＋`inbox_digest_run` 立即觸發）；MTProto 補聊天／topic 名稱、最近對話清單、過大文件（feed 模式無 live user client）；`inbox-proactive-advice`／`inbox-advice-thread`／`inbox-todo-destination`（proposal 下一批）；建議 `sent_at` 回填遷移。
 
 ## 假 agent 腳本
 

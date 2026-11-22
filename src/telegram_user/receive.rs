@@ -19,7 +19,6 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::config::InboxConfig;
-use crate::inbox::gate::inbox_active;
 use crate::inbox::mention::group_message_eligible;
 use crate::inbox::record::{Direction, InboxRecord, MediaMeta, normalize_thread_id};
 use crate::inbox::store::{AppendOutcome, append_record};
@@ -30,30 +29,41 @@ use crate::telegram_user::supervision::{
 };
 
 /// 已授權 user；mention／outbound 判定以此為準，不硬編碼 bot id。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct OperatorIdentity {
     pub user_id: i64,
+    #[serde(default)]
     pub username: Option<String>,
 }
 
 /// 可測試的訊息觀測形狀（由 grammers Update 映射而來）。
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ObservedMessage {
     pub message_id: i64,
     pub chat_id: i64,
     pub is_group: bool,
     pub outgoing: bool,
+    #[serde(default)]
     pub from: Option<String>,
     /// RFC3339。
     pub date: String,
+    #[serde(default)]
     pub chat_title: Option<String>,
+    #[serde(default)]
     pub thread_id: Option<i32>,
+    #[serde(default)]
     pub thread_title: Option<String>,
+    #[serde(default)]
     pub text: Option<String>,
+    #[serde(default)]
     pub media_kind: Option<String>,
+    #[serde(default)]
     pub media_file_name: Option<String>,
+    #[serde(default)]
     pub reply_to: Option<i64>,
+    #[serde(default)]
     pub mentions_operator: bool,
+    #[serde(default)]
     pub replies_to_operator: bool,
 }
 
@@ -113,9 +123,27 @@ pub const RECEIVE_UPDATE_IDLE_TIMEOUT: Duration = Duration::from_secs(300);
 pub const RECEIVE_RECONNECT_BACKOFF: Duration = Duration::from_secs(1);
 
 /// 有效 session 且 api 憑證齊全時才啟動收訊。
+///
+/// feed 覆寫啟用時：不要求 session 檔與 API 憑證，但仍要求 `user_client_configured`。
 pub fn should_start_receive(config: &InboxConfig, session_file: impl AsRef<Path>) -> bool {
-    if !inbox_active(config, session_file) {
+    should_start_receive_with_feed(
+        config,
+        session_file,
+        crate::inbox::test_feed::inbox_test_feed_configured(),
+    )
+}
+
+/// 與 [`should_start_receive`] 相同，但由呼叫端傳入是否處於 feed 覆寫。
+pub fn should_start_receive_with_feed(
+    config: &InboxConfig,
+    session_file: impl AsRef<Path>,
+    feed_override: bool,
+) -> bool {
+    if !crate::inbox::gate::inbox_active_with_feed(config, &session_file, feed_override) {
         return false;
+    }
+    if feed_override {
+        return true;
     }
     let Some(api_id) = config.user_client_api_id else {
         return false;
@@ -172,7 +200,24 @@ pub fn try_append_observed(
     inbox_root: impl AsRef<Path>,
     msg: &ObservedMessage,
 ) -> bool {
-    if !inbox_active(config, session_file) {
+    try_append_observed_with_feed(
+        config,
+        session_file,
+        inbox_root,
+        msg,
+        crate::inbox::test_feed::inbox_test_feed_configured(),
+    )
+}
+
+/// 與 [`try_append_observed`] 相同，但由呼叫端傳入是否處於 feed 覆寫。
+pub fn try_append_observed_with_feed(
+    config: &InboxConfig,
+    session_file: impl AsRef<Path>,
+    inbox_root: impl AsRef<Path>,
+    msg: &ObservedMessage,
+    feed_override: bool,
+) -> bool {
+    if !crate::inbox::gate::inbox_active_with_feed(config, session_file, feed_override) {
         return false;
     }
     let Some(record) = map_observed_to_record(msg) else {
@@ -682,7 +727,8 @@ where
         queue_capacity,
         idle_timeout,
     } = tuning;
-    if !should_start_receive(&load_config(), &session_file) {
+    let feed_override = crate::inbox::test_feed::inbox_test_feed_configured();
+    if !should_start_receive_with_feed(&load_config(), &session_file, feed_override) {
         return ReceiveLoopEnd::ShutdownOrInactive;
     }
 
@@ -739,7 +785,7 @@ where
             break;
         }
         let config = load_config();
-        if !should_start_receive(&config, &session_file) {
+        if !should_start_receive_with_feed(&config, &session_file, feed_override) {
             end = ReceiveLoopEnd::ShutdownOrInactive;
             break;
         }
@@ -1067,7 +1113,7 @@ pub async fn run_receive_outer_loop<S, Conn, Fut, L, P, K>(
     }
 }
 
-/// 有有效 session 時 spawn 收訊；回傳 handle（無 session 時 `None`）。
+/// 有有效 session（或 feed 覆寫）時 spawn 收訊；回傳 handle（未就緒時 `None`）。
 pub fn spawn_receive_if_ready<L, P, K>(
     config: &InboxConfig,
     deps: ReceiveDeps<L, P, K>,
@@ -1079,6 +1125,19 @@ where
 {
     if !should_start_receive(config, &deps.session_file) {
         return None;
+    }
+    if let Ok(Some(feed_url)) = crate::inbox::inbox_test_feed_url_from_env() {
+        return Some(tokio::spawn(async move {
+            run_receive_outer_loop(
+                move || {
+                    let url = feed_url.clone();
+                    async move { Ok(crate::telegram_user::test_feed::FeedUpdateSource::new(url)) }
+                },
+                deps,
+                RECEIVE_RECONNECT_BACKOFF,
+            )
+            .await;
+        }));
     }
     let api_id = config.user_client_api_id?;
     let api_hash = config.user_client_api_hash.clone();
@@ -1463,11 +1522,23 @@ mod tests {
         let data = temp_data_dir();
         let session = session_file_path(&data);
         let mut config = active_config(vec![], vec![]);
-        assert!(!should_start_receive(&config, &session));
+        assert!(!should_start_receive_with_feed(&config, &session, false));
         write_session_file_for_tests(&session);
-        assert!(should_start_receive(&config, &session));
+        assert!(should_start_receive_with_feed(&config, &session, false));
         config.user_client_api_hash.clear();
-        assert!(!should_start_receive(&config, &session));
+        assert!(!should_start_receive_with_feed(&config, &session, false));
+    }
+
+    #[test]
+    fn feed_override_starts_without_session_or_api_creds() {
+        let data = temp_data_dir();
+        let session = session_file_path(&data);
+        let mut config = active_config(vec![], vec![]);
+        config.user_client_api_id = None;
+        config.user_client_api_hash.clear();
+        assert!(should_start_receive_with_feed(&config, &session, true));
+        config.user_client_configured = false;
+        assert!(!should_start_receive_with_feed(&config, &session, true));
     }
 
     #[test]

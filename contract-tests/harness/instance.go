@@ -65,6 +65,8 @@ type Options struct {
 	Projects []ProjectSpec
 	// MutateConfig edits the config JSON before it is saved.
 	MutateConfig func(config map[string]any)
+	// InboxFeed when set is wired as TELEBRAIN_INBOX_TEST_FEED_URL (loopback).
+	InboxFeed *FakeInboxFeed
 	// SetupOnly leaves the instance in setup mode: Start returns once the setup
 	// address is known and Console talks to it; nothing is saved or applied.
 	SetupOnly bool
@@ -84,10 +86,12 @@ type Instance struct {
 	Console *Console
 	Bot     *FakeBot
 	Agent   *FakeAgent
+	Feed    *FakeInboxFeed
 
 	binPath       string
 	homeDirectory string
 	botURL        string
+	feedURL       string
 	command       *exec.Cmd
 	output        *lockedBuffer
 	exited        chan struct{}
@@ -144,6 +148,10 @@ func Start(ctx context.Context, t *testing.T, opts Options) *Instance {
 		t.Fatalf("create home directory: %v", err)
 	}
 	port := reservePort(t)
+	feedURL := ""
+	if opts.InboxFeed != nil {
+		feedURL = opts.InboxFeed.URL()
+	}
 	instance := &Instance{
 		Dir:           directory,
 		DBPath:        filepath.Join(directory, "telebrain.db"),
@@ -154,9 +162,11 @@ func Start(ctx context.Context, t *testing.T, opts Options) *Instance {
 		UserID:        opts.UserID,
 		Bot:           opts.Bot,
 		Agent:         opts.Agent,
+		Feed:          opts.InboxFeed,
 		binPath:       binPath,
 		homeDirectory: homeDirectory,
 		botURL:        opts.Bot.URL(),
+		feedURL:       feedURL,
 		output:        &lockedBuffer{},
 		exited:        make(chan struct{}),
 	}
@@ -180,7 +190,7 @@ func (instance *Instance) spawn(t *testing.T) {
 	t.Helper()
 	command := exec.Command(instance.binPath, "--console", instance.DBPath)
 	command.Dir = instance.Dir
-	command.Env = buildIsolatedEnv(instance.homeDirectory, instance.botURL)
+	command.Env = buildIsolatedEnv(instance.homeDirectory, instance.botURL, instance.feedURL)
 	command.Stdout = instance.output
 	command.Stderr = instance.output
 	if err := command.Start(); err != nil {
@@ -397,7 +407,7 @@ func reservePort(t testing.TB) int {
 
 // buildIsolatedEnv keeps the parent environment minus anything that could
 // redirect telebrain to real data or non-loopback proxies.
-func buildIsolatedEnv(homeDirectory, botURL string) []string {
+func buildIsolatedEnv(homeDirectory, botURL, feedURL string) []string {
 	dropped := map[string]bool{
 		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true, "NO_PROXY": true,
 		"APPDATA": true, "LOCALAPPDATA": true, "HOME": true, "XDG_CONFIG_HOME": true, "XDG_DATA_HOME": true,
@@ -411,10 +421,14 @@ func buildIsolatedEnv(homeDirectory, botURL string) []string {
 		}
 		environment = append(environment, entry)
 	}
-	return append(environment,
+	environment = append(environment,
 		"APPDATA="+homeDirectory, "LOCALAPPDATA="+homeDirectory, "HOME="+homeDirectory,
 		"XDG_CONFIG_HOME="+homeDirectory, "XDG_DATA_HOME="+homeDirectory,
 		"NO_PROXY=127.0.0.1,localhost",
 		EnvTelegramAPI+"="+botURL,
 	)
+	if feedURL != "" {
+		environment = append(environment, EnvInboxFeed+"="+feedURL)
+	}
+	return environment
 }
