@@ -1,0 +1,185 @@
+package userclient
+
+import (
+	"strings"
+	"time"
+
+	"telebrain/domain/userclient"
+
+	"github.com/gotd/td/tg"
+)
+
+// dateLayout is RFC 3339 with a numeric offset, "+00:00" for UTC.
+const dateLayout = "2006-01-02T15:04:05-07:00"
+
+// channelIDOffset turns a channel id into its Bot API dialog id: -100 followed by the id.
+const channelIDOffset = 1_000_000_000_000
+
+// peer is who or where a message belongs to.
+type peer struct {
+	// id is the Bot API dialog id: the user id, minus the chat id, or minus 100 followed by the channel id.
+	id      int64
+	isGroup bool
+	name    string
+}
+
+func (entities entityNames) peerOf(class tg.PeerClass) (peer, bool) {
+	switch typed := class.(type) {
+	case *tg.PeerUser:
+		return peer{id: typed.UserID, name: entities.userName(typed.UserID)}, true
+	case *tg.PeerChat:
+		return peer{id: -typed.ChatID, isGroup: true, name: entities.chatTitle(typed.ChatID)}, true
+	case *tg.PeerChannel:
+		return peer{id: -(channelIDOffset + typed.ChannelID), isGroup: true, name: entities.channelTitle(typed.ChannelID)}, true
+	default:
+		return peer{}, false
+	}
+}
+
+// entityNames resolves the names a message update carries along.
+type entityNames tg.Entities
+
+func (entities entityNames) userName(id int64) string {
+	user, found := entities.Users[id]
+	if !found {
+		return ""
+	}
+	if name := strings.TrimSpace(user.FirstName + " " + user.LastName); name != "" {
+		return name
+	}
+	return user.Username
+}
+
+func (entities entityNames) chatTitle(id int64) string {
+	if chat, found := entities.Chats[id]; found {
+		return chat.Title
+	}
+	return ""
+}
+
+func (entities entityNames) channelTitle(id int64) string {
+	if channel, found := entities.Channels[id]; found {
+		return channel.Title
+	}
+	return ""
+}
+
+func optional(text string) *string {
+	if text == "" {
+		return nil
+	}
+	return &text
+}
+
+// observe turns a message update into the message the inbox sees. A message without a usable peer is not observed.
+func observe(message *tg.Message, entities tg.Entities, operator userclient.Operator) (userclient.Observed, bool) {
+	names := entityNames(entities)
+	where, found := names.peerOf(message.PeerID)
+	if !found {
+		return userclient.Observed{}, false
+	}
+	sender, hasSender := message.GetFromID()
+	if !hasSender && !message.Out {
+		sender, hasSender = message.PeerID, true
+	}
+	var senderID int64
+	var senderName string
+	if hasSender {
+		if who, isPeer := names.peerOf(sender); isPeer {
+			senderID, senderName = who.id, who.name
+		}
+	}
+	outgoing := message.Out || (senderID != 0 && senderID == operator.UserID)
+
+	observed := userclient.Observed{
+		MessageID: int64(message.ID), ChatID: where.id, IsGroup: where.isGroup, Outgoing: outgoing,
+		Date: time.Unix(int64(message.Date), 0).UTC().Format(dateLayout), ChatTitle: optional(where.name),
+	}
+	if outgoing {
+		observed.From = operator.Username
+		if observed.From == nil {
+			observed.From = optional(senderName)
+		}
+	} else {
+		observed.From = optional(senderName)
+	}
+	if text := strings.TrimSpace(message.Message); text != "" {
+		observed.Text = &text
+	}
+	observed.MediaKind, observed.MediaFileName = mediaOf(message.Media)
+	if header, hasHeader := message.GetReplyTo(); hasHeader {
+		observed.ReplyTo, observed.ThreadID = repliesOf(header)
+	}
+	mentioned := message.Mentioned
+	if operator.Username != nil && *operator.Username != "" {
+		mentioned = mentioned || strings.Contains(strings.ToLower(message.Message), strings.ToLower("@"+*operator.Username))
+	}
+	observed.MentionsOperator = !outgoing && mentioned
+	return observed, true
+}
+
+// repliesOf reads the reply target and the forum topic from a reply header: a topic message names its topic by the top
+// message of the thread, or by the replied message of a first-level reply.
+func repliesOf(class tg.MessageReplyHeaderClass) (replyTo *int64, thread *int32) {
+	header, isHeader := class.(*tg.MessageReplyHeader)
+	if !isHeader {
+		return nil, nil
+	}
+	target, hasTarget := header.GetReplyToMsgID()
+	top, hasTop := header.GetReplyToTopID()
+	if hasTarget {
+		id := int64(target)
+		replyTo = &id
+	}
+	if header.ForumTopic || hasTop {
+		topic := int32(top)
+		if !hasTop {
+			topic = int32(target)
+		}
+		if hasTop || hasTarget {
+			thread = &topic
+		}
+	}
+	return replyTo, thread
+}
+
+// mediaOf names the kind of media of a message and the file name of a document.
+func mediaOf(media tg.MessageMediaClass) (kind, fileName *string) {
+	named := func(text string) *string { return &text }
+	switch typed := media.(type) {
+	case nil, *tg.MessageMediaEmpty:
+		return nil, nil
+	case *tg.MessageMediaPhoto:
+		return named("photo"), nil
+	case *tg.MessageMediaDocument:
+		document, isDocument := typed.Document.(*tg.Document)
+		if !isDocument {
+			return named("document"), nil
+		}
+		for _, attribute := range document.Attributes {
+			if _, isSticker := attribute.(*tg.DocumentAttributeSticker); isSticker {
+				return named("sticker"), nil
+			}
+		}
+		for _, attribute := range document.Attributes {
+			if filename, hasName := attribute.(*tg.DocumentAttributeFilename); hasName {
+				return named("document"), optional(filename.FileName)
+			}
+		}
+		return named("document"), nil
+	case *tg.MessageMediaContact:
+		return named("contact"), nil
+	case *tg.MessageMediaPoll:
+		return named("poll"), nil
+	case *tg.MessageMediaGeo, *tg.MessageMediaGeoLive:
+		return named("geo"), nil
+	case *tg.MessageMediaDice:
+		return named("dice"), nil
+	case *tg.MessageMediaVenue:
+		return named("venue"), nil
+	case *tg.MessageMediaWebPage:
+		return named("webpage"), nil
+	default:
+		return named("other"), nil
+	}
+}

@@ -28,6 +28,7 @@ bash.exe.stackdump
 /logs/
 *.session
 *.session.tmp
+telegram_user.session*
 .brain/
 
 # Rust

@@ -15,6 +15,8 @@ import (
 	projectquery "telebrain/application/project/query"
 	schedulecommand "telebrain/application/schedule/command"
 	schedulequery "telebrain/application/schedule/query"
+	userclientcommand "telebrain/application/userclient/command"
+	userclientquery "telebrain/application/userclient/query"
 	"telebrain/cmd/rdbms/migrate"
 	eventsctrl "telebrain/controllers/events"
 	logsctrl "telebrain/controllers/logs"
@@ -26,6 +28,7 @@ import (
 	settingsdomain "telebrain/domain/settings"
 	tododomain "telebrain/domain/todo"
 	todosyncdomain "telebrain/domain/todosync"
+	userclientdomain "telebrain/domain/userclient"
 	"telebrain/environment"
 	"telebrain/routers"
 	"telebrain/services/conversation"
@@ -33,6 +36,7 @@ import (
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 	todosyncservice "telebrain/services/todosync"
+	userclientservice "telebrain/services/userclient"
 	"telebrain/views"
 
 	"pkg/rdbms"
@@ -61,6 +65,7 @@ func provideSupervisorDependencies(
 	console *routers.Console,
 	conversationService supervisor.Conversation,
 	sync supervisor.SyncStarter,
+	userClient supervisor.UserClientStarter,
 	telegramBaseURL TelegramBaseURL,
 	output io.Writer,
 ) supervisor.Dependencies {
@@ -71,8 +76,38 @@ func provideSupervisorDependencies(
 		Console:         console,
 		Conversation:    conversationService,
 		Sync:            sync,
+		UserClient:      userClient,
 		TelegramBaseURL: string(telegramBaseURL),
 		Output:          output,
+	}
+}
+
+// provideLoginFactory creates the MTProto side of each user-account login.
+func provideLoginFactory() userclientdomain.LoginFactory { return userclientservice.NewLogin }
+
+// provideUserClientSession is where a login saves the account session, beside the database.
+func provideUserClientSession(options environment.Options, settings settingsdomain.Repository, pending *userclientdomain.Pending) userclientcommand.Session {
+	return userclientcommand.Session{Path: userclientservice.SessionPath(options.DBPath), Settings: settings, Pending: pending}
+}
+
+// provideUserClientSource is what the user-client status and the recent dialogs are read from.
+func provideUserClientSource(options environment.Options, settings settingsdomain.Repository, pending *userclientdomain.Pending, hub *userclientdomain.Hub) userclientquery.Source {
+	return userclientquery.Source{
+		SessionPath: userclientservice.SessionPath(options.DBPath), Settings: settings, Sessions: userclientservice.SessionFiles{}, Pending: pending, Hub: hub,
+	}
+}
+
+// provideUserClientService creates the receive task of the user account; the messages it observes go to the log.
+func provideUserClientService(options environment.Options, settings settingsdomain.Repository, hub *userclientdomain.Hub, disable *userclientcommand.DisableUserClient) *userclientservice.Service {
+	path := userclientservice.SessionPath(options.DBPath)
+	return &userclientservice.Service{
+		Connect:     userclientservice.NewConnector(path, userclientservice.SettingsCredentials(settings)),
+		Consumer:    userclientservice.LogConsumer{},
+		Hub:         hub,
+		Settings:    settings,
+		Sessions:    userclientservice.SessionFiles{},
+		SessionPath: path,
+		Disabler:    disable,
 	}
 }
 

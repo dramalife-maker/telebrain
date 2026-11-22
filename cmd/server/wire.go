@@ -28,6 +28,8 @@ import (
 	todosyncquery "telebrain/application/todosync/query"
 	todotypecommand "telebrain/application/todotype/command"
 	todotypequery "telebrain/application/todotype/query"
+	userclientcommand "telebrain/application/userclient/command"
+	userclientquery "telebrain/application/userclient/query"
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
 	projectctrl "telebrain/controllers/project"
@@ -38,6 +40,7 @@ import (
 	todoctrl "telebrain/controllers/todo"
 	todosyncctrl "telebrain/controllers/todosync"
 	todotypectrl "telebrain/controllers/todotype"
+	userclientctrl "telebrain/controllers/userclient"
 	"telebrain/database/repository"
 	domainagent "telebrain/domain/agent"
 	attachmentdomain "telebrain/domain/attachment"
@@ -52,6 +55,7 @@ import (
 	settingsdomain "telebrain/domain/settings"
 	tododomain "telebrain/domain/todo"
 	todosyncdomain "telebrain/domain/todosync"
+	userclientdomain "telebrain/domain/userclient"
 	"telebrain/environment"
 	"telebrain/routers"
 	"telebrain/services/agent"
@@ -63,6 +67,7 @@ import (
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 	todosyncservice "telebrain/services/todosync"
+	userclientservice "telebrain/services/userclient"
 
 	"github.com/google/wire"
 )
@@ -265,6 +270,24 @@ var (
 		settingsctrl.NewController,
 	)
 
+	// UserClientSet provides the Telegram user account: the login, the status, the dialogs and the receive task.
+	UserClientSet = wire.NewSet(
+		userclientdomain.NewPending,
+		userclientdomain.NewHub,
+		provideLoginFactory,
+		provideUserClientSession,
+		provideUserClientSource,
+		userclientcommand.NewStartLogin,
+		userclientcommand.NewSubmitCode,
+		userclientcommand.NewSubmitPassword,
+		userclientcommand.NewDisableUserClient,
+		userclientquery.NewGetStatus,
+		userclientquery.NewListDialogs,
+		provideUserClientService,
+		wire.Bind(new(supervisor.UserClientStarter), new(*userclientservice.Service)),
+		userclientctrl.NewController,
+	)
+
 	// RuntimeSet provides the process state, the apply gate and the supervisor.
 	RuntimeSet = wire.NewSet(
 		supervisor.NewState,
@@ -289,6 +312,6 @@ var (
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, RuntimeSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

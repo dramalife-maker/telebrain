@@ -44,7 +44,7 @@ func Test_Controller_StoreFailure_ShowsFixedMessage_Table(t *testing.T) {
 				command.NewApplyConfig(fakeApplier{}),
 			)
 			app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
-			routers.NewConsole(controller, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fixedProvider{}).Register(app)
+			routers.NewConsole(controller, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, fixedProvider{}).Register(app)
 			request := httptest.NewRequest(testCase.method, "/settings/api/config", strings.NewReader(testCase.body))
 			request.Host = "127.0.0.1:8765"
 			request.Header.Set("Content-Type", "application/json")

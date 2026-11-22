@@ -9,9 +9,9 @@ package servercmd
 import (
 	"context"
 	"github.com/google/wire"
-	command10 "telebrain/application/attachment/command"
-	query10 "telebrain/application/attachment/query"
-	command9 "telebrain/application/audit/command"
+	command11 "telebrain/application/attachment/command"
+	query11 "telebrain/application/attachment/query"
+	command10 "telebrain/application/audit/command"
 	query2 "telebrain/application/common/query"
 	command5 "telebrain/application/memory/command"
 	query6 "telebrain/application/memory/query"
@@ -20,7 +20,7 @@ import (
 	"telebrain/application/schedule"
 	command7 "telebrain/application/schedule/command"
 	query8 "telebrain/application/schedule/query"
-	command8 "telebrain/application/session/command"
+	command9 "telebrain/application/session/command"
 	query9 "telebrain/application/session/query"
 	"telebrain/application/settings/command"
 	"telebrain/application/settings/query"
@@ -30,6 +30,8 @@ import (
 	query5 "telebrain/application/todosync/query"
 	command3 "telebrain/application/todotype/command"
 	query4 "telebrain/application/todotype/query"
+	command8 "telebrain/application/userclient/command"
+	query10 "telebrain/application/userclient/query"
 	mcp2 "telebrain/controllers/mcp"
 	"telebrain/controllers/memory"
 	"telebrain/controllers/project"
@@ -40,6 +42,7 @@ import (
 	"telebrain/controllers/todo"
 	todosync2 "telebrain/controllers/todosync"
 	"telebrain/controllers/todotype"
+	userclient2 "telebrain/controllers/userclient"
 	"telebrain/database/repository"
 	agent2 "telebrain/domain/agent"
 	"telebrain/domain/attachment"
@@ -54,6 +57,7 @@ import (
 	settings2 "telebrain/domain/settings"
 	todo2 "telebrain/domain/todo"
 	todosync3 "telebrain/domain/todosync"
+	"telebrain/domain/userclient"
 	"telebrain/environment"
 	"telebrain/routers"
 	"telebrain/services/agent"
@@ -65,6 +69,7 @@ import (
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 	"telebrain/services/todosync"
+	userclient3 "telebrain/services/userclient"
 )
 
 // Injectors from wire.go:
@@ -166,28 +171,39 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	mcpController := mcp2.NewController(state, handler)
 	viewsController := provideViews()
 	logsController := provideLogs(options)
-	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, state)
+	pending := userclient.NewPending()
+	userclientHub := userclient.NewHub()
+	source := provideUserClientSource(options, settingsRepository, pending, userclientHub)
+	queryGetStatus := query10.NewGetStatus(source)
+	listDialogs := query10.NewListDialogs(source)
+	commandSession := provideUserClientSession(options, settingsRepository, pending)
+	loginFactory := provideLoginFactory()
+	startLogin := command8.NewStartLogin(commandSession, loginFactory)
+	submitCode := command8.NewSubmitCode(commandSession)
+	submitPassword := command8.NewSubmitPassword(commandSession)
+	userclientController := userclient2.NewController(queryGetStatus, listDialogs, startLogin, submitCode, submitPassword)
+	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, state)
 	resolver := agent.NewResolver(settingsRepository)
 	getSession := query9.NewGetSession(sessionRepository)
-	upsertSession := command8.NewUpsertSession(sessionRepository, hub, v)
-	setSessionSummary := command8.NewSetSessionSummary(sessionRepository, hub, v)
+	upsertSession := command9.NewUpsertSession(sessionRepository, hub, v)
+	setSessionSummary := command9.NewSetSessionSummary(sessionRepository, hub, v)
 	memoryCommands := provideMemoryCommands(addMemory, updateMemory, removeMemory, listVisibleMemories)
 	setProjectSystemPrompt := command6.NewSetProjectSystemPrompt(projectRepository, hub)
 	setProjectWritable := command6.NewSetProjectWritable(projectRepository, hub)
 	removeProject := command6.NewRemoveProject(projectRepository, hub)
 	projectCommands := provideProjectCommands(listProjects, findProject, getProject, setProjectSystemPrompt, createProject, setProjectWritable, removeProject)
-	deleteSession := command8.NewDeleteSession(sessionRepository, hub)
+	deleteSession := command9.NewDeleteSession(sessionRepository, hub)
 	auditRepository := repository.NewAuditRepository(db)
-	addAuditLog := command9.NewAddAuditLog(auditRepository, v)
+	addAuditLog := command10.NewAddAuditLog(auditRepository, v)
 	listDue := query8.NewListDue(scheduleRepository)
 	claimSchedule := command7.NewClaimSchedule(scheduleRepository, hub)
 	recordScheduleRun := command7.NewRecordScheduleRun(scheduleRepository, hub)
-	trimAuditLog := command9.NewTrimAuditLog(auditRepository)
+	trimAuditLog := command10.NewTrimAuditLog(auditRepository)
 	dependencies := provideSchedulerDependencies(listDue, getSchedule, claimSchedule, recordScheduleRun, getProject, addAuditLog, trimAuditLog, resolver, relayRelay)
 	service := scheduler.NewService(dependencies, executor)
 	downloadRepository := repository.NewDownloadRepository(db)
-	getRetention := query10.NewGetRetention(settingsRepository)
-	cleanupDownloads := command10.NewCleanupDownloads(downloadRepository, v)
+	getRetention := query11.NewGetRetention(settingsRepository)
+	cleanupDownloads := command11.NewCleanupDownloads(downloadRepository, v)
 	downloadsService := downloads.NewService(getRetention, cleanupDownloads)
 	conversationDownloads := provideDownloads(downloadRepository, downloadsService)
 	workdir, err := provideBrainWorkdir(options)
@@ -199,8 +215,10 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	conversationService := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, service, conversationDownloads, memoryNotifier, workdir)
 	todosyncDependencies := provideTodoSyncDependencies(syncRepository, syncRepository, todoTypeRepository, syncRepository, remote, hub)
 	todosyncService := todosync.NewService(todosyncDependencies, runner)
+	disableUserClient := command8.NewDisableUserClient(settingsRepository)
+	userclientService := provideUserClientService(options, settingsRepository, userclientHub, disableUserClient)
 	writer := provideOutput()
-	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, conversationService, todosyncService, telegramBaseURL, writer)
+	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, conversationService, todosyncService, userclientService, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(supervisorDependencies)
 	app := NewApp(supervisorSupervisor, state)
 	return app, func() {
@@ -230,10 +248,10 @@ var (
 	TodoSyncSet = wire.NewSet(command4.NewCreateConnector, command4.NewUpdateConnector, command4.NewDeleteConnector, command4.NewSaveSettings, query5.NewListConnectors, query5.NewProbeTools, query5.NewListConnectorTools, query5.NewPreviewConnector, query5.NewTestPush, query5.NewGetSettings, query5.NewGetStatus, query5.NewSchedulerTimezone, wire.Bind(new(query5.TimezoneSource), new(*query5.SchedulerTimezone)), todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query5.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
 
 	// AttachmentSet provides the cleanup of the documents users uploaded and the records the conversation keeps of them.
-	AttachmentSet = wire.NewSet(query10.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query10.GetRetention)), command10.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command10.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)
+	AttachmentSet = wire.NewSet(query11.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query11.GetRetention)), command11.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command11.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
-	ConversationSet = wire.NewSet(query9.NewGetSession, query9.NewListSessions, command8.NewUpsertSession, command8.NewSetSessionSummary, command8.NewDeleteSession, command9.NewAddAuditLog, command9.NewTrimAuditLog, wire.Bind(new(brain.AuditWriter), new(*command9.AddAuditLog)), wire.Bind(new(brain.SessionDeleter), new(*command8.DeleteSession)), session.NewController, wire.Bind(new(brain.SessionReader), new(*query9.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command8.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command8.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
+	ConversationSet = wire.NewSet(query9.NewGetSession, query9.NewListSessions, command9.NewUpsertSession, command9.NewSetSessionSummary, command9.NewDeleteSession, command10.NewAddAuditLog, command10.NewTrimAuditLog, wire.Bind(new(brain.AuditWriter), new(*command10.AddAuditLog)), wire.Bind(new(brain.SessionDeleter), new(*command9.DeleteSession)), session.NewController, wire.Bind(new(brain.SessionReader), new(*query9.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command9.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command9.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
 
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(
@@ -250,6 +268,12 @@ var (
 
 	// SettingsSet provides the settings use cases and their controller.
 	SettingsSet = wire.NewSet(query.NewGetConfig, command.NewSaveConfig, command.NewApplyConfig, settings.NewController)
+
+	// UserClientSet provides the Telegram user account: the login, the status, the dialogs and the receive task.
+	UserClientSet = wire.NewSet(userclient.NewPending, userclient.NewHub, provideLoginFactory,
+		provideUserClientSession,
+		provideUserClientSource, command8.NewStartLogin, command8.NewSubmitCode, command8.NewSubmitPassword, command8.NewDisableUserClient, query10.NewGetStatus, query10.NewListDialogs, provideUserClientService, wire.Bind(new(supervisor.UserClientStarter), new(*userclient3.Service)), userclient2.NewController,
+	)
 
 	// RuntimeSet provides the process state, the apply gate and the supervisor.
 	RuntimeSet = wire.NewSet(supervisor.NewState, wire.Bind(new(command.Runtime), new(*supervisor.State)), wire.Bind(new(runtime.StatusProvider), new(*supervisor.State)), wire.Bind(new(mcp2.TokenProvider), new(*supervisor.State)), supervisor.NewApplyGate, wire.Bind(new(command.Applier), new(*supervisor.ApplyGate)), provideOutput,

@@ -13,6 +13,7 @@ import (
 	"telebrain/application/settings/dto"
 	"telebrain/controllers/middleware"
 	settingsdomain "telebrain/domain/settings"
+	userclientdomain "telebrain/domain/userclient"
 	"telebrain/routers"
 	"telebrain/services/telegram"
 	todosyncservice "telebrain/services/todosync"
@@ -39,6 +40,12 @@ type SyncStarter interface {
 	Start(ctx context.Context, options todosyncservice.Options) (stop func())
 }
 
+// UserClientStarter runs the receive task of the Telegram user account of a running configuration; alert is raised once
+// when the account session is lost, and the returned function stops the task and waits for it.
+type UserClientStarter interface {
+	Start(ctx context.Context, alert func(ctx context.Context)) (stop func())
+}
+
 // Dependencies are the collaborators of a Supervisor.
 type Dependencies struct {
 	Repository settingsdomain.Repository
@@ -49,6 +56,8 @@ type Dependencies struct {
 	Conversation Conversation
 	// Sync, when set, runs next to the conversation for as long as running mode lasts, whether or not Telegram connects.
 	Sync SyncStarter
+	// UserClient, when set, receives the messages of the user account once the bot is connected.
+	UserClient UserClientStarter
 	// TelegramBaseURL is the Bot API base URL without a trailing slash.
 	TelegramBaseURL string
 	// Output receives the setup-mode URL line.
@@ -160,7 +169,16 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	}
 	defer stopConversation()
 
-	// 4. 等套用請求或結束
+	// 4. 使用者帳號收訊；失效告警送主場
+	if supervisor.UserClient != nil {
+		defer supervisor.UserClient.Start(ctx, func(ctx context.Context) {
+			if err := client.SendMessage(ctx, config.Chat.GroupID, config.Chat.HomeThreadID, userclientdomain.AlertSessionLost); err != nil {
+				slog.WarnContext(ctx, "could not send the user client session alert", "error", err)
+			}
+		})()
+	}
+
+	// 5. 等套用請求或結束
 	for {
 		select {
 		case <-ctx.Done():

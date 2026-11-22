@@ -16,6 +16,7 @@ import (
 	todoctrl "telebrain/controllers/todo"
 	todosyncctrl "telebrain/controllers/todosync"
 	todotypectrl "telebrain/controllers/todotype"
+	userclientctrl "telebrain/controllers/userclient"
 	viewsctrl "telebrain/controllers/views"
 	runtimedomain "telebrain/domain/runtime"
 
@@ -37,20 +38,21 @@ const (
 
 // Console registers the console, settings and MCP routes.
 type Console struct {
-	settings  *settingsctrl.Controller
-	status    *statusctrl.Controller
-	events    *eventsctrl.Controller
-	todos     *todoctrl.Controller
-	todoTypes *todotypectrl.Controller
-	todoSync  *todosyncctrl.Controller
-	memories  *memoryctrl.Controller
-	projects  *projectctrl.Controller
-	schedules *schedulectrl.Controller
-	sessions  *sessionctrl.Controller
-	mcp       *mcpctrl.Controller
-	views     *viewsctrl.Controller
-	logs      *logsctrl.Controller
-	runtime   runtimedomain.StatusProvider
+	settings   *settingsctrl.Controller
+	status     *statusctrl.Controller
+	events     *eventsctrl.Controller
+	todos      *todoctrl.Controller
+	todoTypes  *todotypectrl.Controller
+	todoSync   *todosyncctrl.Controller
+	memories   *memoryctrl.Controller
+	projects   *projectctrl.Controller
+	schedules  *schedulectrl.Controller
+	sessions   *sessionctrl.Controller
+	mcp        *mcpctrl.Controller
+	views      *viewsctrl.Controller
+	logs       *logsctrl.Controller
+	userClient *userclientctrl.Controller
+	runtime    runtimedomain.StatusProvider
 }
 
 // NewConsole creates the route set.
@@ -68,9 +70,10 @@ func NewConsole(
 	mcp *mcpctrl.Controller,
 	views *viewsctrl.Controller,
 	logs *logsctrl.Controller,
+	userClient *userclientctrl.Controller,
 	runtime runtimedomain.StatusProvider,
 ) *Console {
-	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, runtime: runtime}
+	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, runtime: runtime}
 }
 
 // Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
@@ -158,6 +161,12 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Get("/config", handler.ResponseHandler(console.settings.Get))
 		settings.Put("/config", handler.BodyHandler(console.settings.Put, handler.WithUnmarshalMessage("設定內容無法解析")))
 		settings.Post("/apply", handler.ResponseHandler(console.settings.Apply))
+
+		settings.Get("/user-client/status", handler.ResponseHandler(console.userClient.Status))
+		settings.Post("/user-client/start", handler.BodyHandler(console.userClient.Start, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Post("/user-client/code", handler.BodyHandler(console.userClient.Code, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Post("/user-client/password", handler.BodyHandler(console.userClient.Password, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Get("/inbox/recent-dialogs", handler.ResponseHandler(console.userClient.RecentDialogs))
 	}
 
 	app.All("/mcp", console.mcp.Serve)
