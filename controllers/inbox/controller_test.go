@@ -72,6 +72,7 @@ type fixture struct {
 	settings   *fake.Settings
 	runtime    *modeFake
 	sink       *sinkFake
+	port       *portFake
 	controller *controller.Controller
 	now        time.Time
 }
@@ -97,6 +98,7 @@ func newFixture(t *testing.T) *fixture {
 		settings:   &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}},
 		runtime:    &modeFake{mode: entity.ModeRunning},
 		sink:       &sinkFake{reference: "12"},
+		port:       &portFake{},
 		now:        time.Date(2026, 11, 22, 14, 20, 0, 0, taipei),
 	}
 	clock := func() time.Time { return f.now }
@@ -109,6 +111,10 @@ func newFixture(t *testing.T) *fixture {
 		command.NewAcceptAdvice(f.advice, f.repository, recordsFake{}, add, clock),
 		command.NewDismissAdvice(f.advice, clock),
 		command.NewRestoreAdvice(f.advice, clock),
+		command.NewGetAdviceThread(f.advice, f.port),
+		command.NewSendAdviceMessage(f.advice, f.port, clock),
+		command.NewAdoptAdviceDraft(f.advice, clock),
+		command.NewDiscardAdviceProposal(f.advice, clock),
 		f.runtime,
 	)
 	f.app = fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
@@ -119,6 +125,10 @@ func newFixture(t *testing.T) *fixture {
 	f.app.Post("/api/inbox/advice/:id/accept", handler.EmptyHandler(f.controller.AcceptAdvice))
 	f.app.Post("/api/inbox/advice/:id/dismiss", handler.EmptyHandler(f.controller.DismissAdvice))
 	f.app.Post("/api/inbox/advice/:id/restore", handler.EmptyHandler(f.controller.RestoreAdvice))
+	f.app.Get("/api/inbox/advice/:id/thread", handler.EmptyHandler(f.controller.Thread))
+	f.app.Post("/api/inbox/advice/:id/messages", handler.EmptyHandler(f.controller.SendMessage))
+	f.app.Post("/api/inbox/advice/:id/proposal/adopt", handler.EmptyHandler(f.controller.AdoptProposal))
+	f.app.Post("/api/inbox/advice/:id/proposal/discard", handler.EmptyHandler(f.controller.DiscardProposal))
 	return f
 }
 
@@ -137,7 +147,12 @@ func (f *fixture) seed(t *testing.T, createdAt time.Time, messageIDs ...int64) {
 
 func (f *fixture) call(t *testing.T, method, path string) (int, map[string]any) {
 	t.Helper()
-	response, err := f.app.Test(httptest.NewRequest(method, path, strings.NewReader("")), fiber.TestConfig{Timeout: 5 * time.Second})
+	return f.callWith(t, method, path, "")
+}
+
+func (f *fixture) callWith(t *testing.T, method, path, body string) (int, map[string]any) {
+	t.Helper()
+	response, err := f.app.Test(httptest.NewRequest(method, path, strings.NewReader(body)), fiber.TestConfig{Timeout: 5 * time.Second})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -357,5 +372,83 @@ func Test_AdviceActions_StatusCodes(t *testing.T) {
 	item, _ := advice[0].(map[string]any)
 	if len(advice) != 1 || item["todo_ref"] != "12" || f.sink.calls != 2 {
 		t.Fatalf("advice %v, sink calls %d", advice, f.sink.calls)
+	}
+}
+
+// portFake is the running brain of the discussion.
+type portFake struct {
+	busy    bool
+	down    bool
+	replies []string
+	queued  []string
+}
+
+func (port *portFake) Busy(int64, *int64) bool { return port.busy }
+
+func (port *portFake) SendReply(_ context.Context, _ int64, _ *int64, _ int64, text string) (int64, error) {
+	if port.down {
+		return 0, domain.ErrDiscussionUnavailable
+	}
+	port.replies = append(port.replies, text)
+	return 7000 + int64(len(port.replies)), nil
+}
+
+func (port *portFake) Enqueue(_ int64, _ *int64, _ int64, text string) error {
+	port.queued = append(port.queued, text)
+	return nil
+}
+
+// Feature: 收件匣 API
+//
+//	Scenario: 討論 API：送出訊息回 202 帶訊息 id，討論串列出訊息、提議、答覆、草稿與 busy；提議採用與捨棄；各種拒絕的狀態碼與文字（go-inbox-advice-thread: Advice discussion parity）
+//	  Given 一則已送出的建議、一個可運作的大腦
+//	  When 讀討論串、送出訊息（正常、空白、不是 JSON、大腦未執行、不存在的建議）、寫入提議後採用、再採用、捨棄
+//	  Then 討論串一開始 messages 為空、proposal 為 null、answers 為 {}、busy 為 false；送出回 202 與 message_id 7001，之後 messages 有一則 user／console；空白 400「訊息文字須介於 1 到 4000 字元」；壞 JSON 400「無效的請求內容」；大腦未執行 503「建議討論服務未在執行中」；不存在 404「找不到建議」；採用後 reply_draft 為新草稿、proposal 為 null；再採用 400「無待處理的草稿提議」；捨棄沒有提議 400；busy 反映大腦
+func Test_AdviceThread_API(t *testing.T) {
+	f := newFixture(t)
+	id := f.sentAdvice(t)
+	base := "/api/inbox/advice/" + itoa(id)
+
+	_, empty := f.call(t, http.MethodGet, base+"/thread")
+	sentStatus, sentBody := f.callWith(t, http.MethodPost, base+"/messages", `{"text":" 舊版週五可以先給 "}`)
+	blankStatus, blankBody := f.callWith(t, http.MethodPost, base+"/messages", `{"text":"   "}`)
+	badStatus, badBody := f.callWith(t, http.MethodPost, base+"/messages", `not json`)
+	f.port.down = true
+	downStatus, downBody := f.callWith(t, http.MethodPost, base+"/messages", `{"text":"hi"}`)
+	f.port.down = false
+	missingStatus, missingBody := f.callWith(t, http.MethodPost, "/api/inbox/advice/999/messages", `{"text":"hi"}`)
+	proposal := `{"reply_draft":"B","created_at":"2026-11-22T14:00:00+08:00"}`
+	if ok, err := f.advice.SetProposal(t.Context(), id, &proposal, nil, f.now); err != nil || !ok {
+		t.Fatalf("propose: %v %v", ok, err)
+	}
+	f.port.busy = true
+	_, withProposal := f.call(t, http.MethodGet, base+"/thread")
+	adoptStatus, _ := f.call(t, http.MethodPost, base+"/proposal/adopt")
+	adoptAgainStatus, adoptAgainBody := f.call(t, http.MethodPost, base+"/proposal/adopt")
+	discardStatus, discardBody := f.call(t, http.MethodPost, base+"/proposal/discard")
+	_, adopted := f.call(t, http.MethodGet, base+"/thread")
+	notFoundStatus, _ := f.call(t, http.MethodGet, "/api/inbox/advice/999/thread")
+
+	messages, _ := adopted["messages"].([]any)
+	first, _ := messages[0].(map[string]any)
+	if empty["ok"] != true || len(empty["messages"].([]any)) != 0 || empty["proposal"] != nil || len(empty["answers"].(map[string]any)) != 0 || empty["busy"] != false || empty["reply_draft"] != "請問細部範圍？" {
+		t.Fatalf("empty thread = %v", empty)
+	}
+	if sentStatus != 202 || sentBody["message_id"] != float64(7001) || first["role"] != "user" || first["via"] != "console" || first["text"] != "舊版週五可以先給" || first["created_at"] == nil {
+		t.Fatalf("sent %d %v, message %v", sentStatus, sentBody, first)
+	}
+	if blankStatus != 400 || blankBody["error"] != "訊息文字須介於 1 到 4000 字元" || badStatus != 400 || badBody["error"] != "無效的請求內容" ||
+		downStatus != 503 || downBody["error"] != "建議討論服務未在執行中" || missingStatus != 404 || missingBody["error"] != "找不到建議" {
+		t.Fatalf("refusals: %d %v / %d %v / %d %v / %d %v", blankStatus, blankBody, badStatus, badBody, downStatus, downBody, missingStatus, missingBody)
+	}
+	draft, _ := withProposal["proposal"].(map[string]any)
+	if draft["reply_draft"] != "B" || withProposal["busy"] != true || adopted["proposal"] != nil || adopted["reply_draft"] != "B" {
+		t.Fatalf("with proposal %v, adopted %v", withProposal, adopted)
+	}
+	if adoptStatus != 200 || adoptAgainStatus != 400 || adoptAgainBody["error"] != "無待處理的草稿提議" || discardStatus != 400 || discardBody["error"] != "無待處理的草稿提議" || notFoundStatus != 404 {
+		t.Fatalf("proposal actions: %d / %d %v / %d %v / %d", adoptStatus, adoptAgainStatus, adoptAgainBody, discardStatus, discardBody, notFoundStatus)
+	}
+	if len(f.port.queued) != 1 || f.port.queued[0] != "舊版週五可以先給" {
+		t.Fatalf("queued %q", f.port.queued)
 	}
 }

@@ -58,6 +58,7 @@ type Service struct {
 	notifier       *MemoryNotifier
 	workdir        Workdir
 	buttons        ButtonHandler
+	discussion     *Discussion
 }
 
 // MemoryCommands are the memory use cases the /remember command runs.
@@ -121,11 +122,20 @@ func NewService(
 	notifier *MemoryNotifier,
 	workdir Workdir,
 	buttons ButtonHandler,
+	discussion *Discussion,
 ) *Service {
 	return &Service{
 		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
-		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, notifier: notifier, workdir: workdir, buttons: buttons,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, notifier: notifier, workdir: workdir, buttons: buttons, discussion: discussion,
 	}
+}
+
+// adviceDiscussion is how the brain finds the advice a reply belongs to, or nil without the advice discussion.
+func (service *Service) adviceDiscussion() brain.AdviceDiscussion {
+	if service.discussion == nil || service.discussion.Advice == nil {
+		return nil
+	}
+	return service.discussion.Advice
 }
 
 // projectReader is the project reader of the brain, or nil when the service has no project use cases.
@@ -181,6 +191,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		MCPServers: []domain.MCPServer{{
 			Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token,
 		}},
+		Advice: service.adviceDiscussion(), Audit: service.audit,
 		Gate: brain.NewToolGate(tools).WithAudit(service.audit),
 		ProjectGate: func(target project.Project) domain.PermissionGate {
 			return brain.NewProjectGate(target, tools, service.audit)
@@ -205,17 +216,24 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
 	var turns sync.WaitGroup
 	allowlist := telegram.NewAllowlist(config.Chat)
-	dispatcher := telegram.NewDispatcher(allowlist, botUsername, func(message chat.IncomingMessage) {
-		requireMention := false
-		if access, isAllowed := allowedAccess(config, message.ConversationID); isAllowed {
-			requireMention = access.RequireMention
-		}
+	handle := func(message chat.IncomingMessage, requireMention bool) {
 		turns.Add(1)
 		go func() {
 			defer turns.Done()
 			route(context.WithoutCancel(ctx), conversationBrain, commands, messenger, adminID, requireMention, message)
 		}()
+	}
+	dispatcher := telegram.NewDispatcher(allowlist, botUsername, func(message chat.IncomingMessage) {
+		requireMention := false
+		if access, isAllowed := allowedAccess(config, message.ConversationID); isAllowed {
+			requireMention = access.RequireMention
+		}
+		handle(message, requireMention)
 	})
+	detachDiscussion := func() {}
+	if service.discussion != nil {
+		detachDiscussion = service.discussion.attach(runningBrain{brain: conversationBrain, client: client, deliver: func(message chat.IncomingMessage) { handle(message, false) }})
+	}
 	if service.buttons != nil {
 		dispatcher.OnCallback(func(query telegram.CallbackQuery) {
 			turns.Add(1)
@@ -249,6 +267,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		case <-time.After(drain):
 			slog.Warn("running turns did not finish before shutdown")
 		}
+		detachDiscussion()
 		stopScheduler()
 		stopSweep()
 		detachNotifier()

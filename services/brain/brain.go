@@ -120,6 +120,10 @@ type Options struct {
 	Gate       domain.PermissionGate
 	// ProjectGate makes the gate of a session bound to a project; without it every session uses Gate.
 	ProjectGate func(project.Project) domain.PermissionGate
+	// Advice connects the brain to the discussion of inbox advice; without it a reply to an advice is an ordinary message.
+	Advice AdviceDiscussion
+	// Audit records the requests an advice discussion turn refuses.
+	Audit AuditWriter
 	// Now is time.Now in production.
 	Now func() time.Time
 }
@@ -133,6 +137,9 @@ type Brain struct {
 	ensureMutex sync.Mutex
 	slotsMutex  sync.Mutex
 	slots       map[slotKey]*slot
+	// turns are the advice discussion turns that are running, by conversation.
+	turnsMutex sync.Mutex
+	turns      map[slotKey]adviceTurn
 }
 
 type slotKey struct {
@@ -152,6 +159,8 @@ func newSlotKey(chatID string, threadID *string) slotKey {
 type slot struct {
 	session  domain.Session
 	openedAt time.Time
+	// gated is true when the backend of the session declares that it enforces the permission gate.
+	gated bool
 	// cwd is the working directory of the session: the bound project or the brain workdir.
 	cwd string
 	// record is the session record last written for this conversation.
@@ -183,7 +192,7 @@ func New(options Options) *Brain {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	return &Brain{options: options, slots: map[slotKey]*slot{}}
+	return &Brain{options: options, slots: map[slotKey]*slot{}, turns: map[slotKey]adviceTurn{}}
 }
 
 // Handle gives the message to the agent session of its conversation and delivers the reply.
@@ -197,7 +206,11 @@ func (brain *Brain) Handle(ctx context.Context, message chat.IncomingMessage) er
 	if message.Attachment != nil && brain.options.Attachments != nil {
 		notice = brain.options.Attachments.Handle(ctx, active.cwd, message)
 	}
-	brain.runPrompt(ctx, active, message.ConversationID, message.ThreadID, Tag(message)+notice+message.Text)
+	turn, adviceNote, err := brain.adviceTurnFor(ctx, active, message)
+	if err != nil {
+		return err
+	}
+	brain.runTurn(ctx, active, message.ConversationID, message.ThreadID, Tag(message)+notice+adviceNote+message.Text, turn)
 	return nil
 }
 
@@ -302,9 +315,9 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 	if bound != nil {
 		cwd = bound.Path
 	}
-	active := &slot{openedAt: brain.options.Now(), cwd: cwd}
+	active := &slot{openedAt: brain.options.Now(), cwd: cwd, gated: domain.RequireGated(agentName, resolved) == nil}
 	openOptions := domain.OpenOptions{
-		Cwd: cwd, Mode: domain.ModeAuto, Gate: brain.gateFor(bound),
+		Cwd: cwd, Mode: domain.ModeAuto, Gate: brain.gateFor(bound, newSlotKey(chatID, threadID)),
 		Model: resolved.Model, Effort: resolved.Effort, MCPServers: brain.options.MCPServers,
 		OnEvent: func(event domain.Event) { active.onEvent(context.WithoutCancel(ctx), event) },
 	}
@@ -373,12 +386,17 @@ func (brain *Brain) boundProject(ctx context.Context, recorded *session.Record, 
 	return &found, nil
 }
 
-// gateFor is the permission gate of a session bound to the project, or the brain's gate when it has none.
-func (brain *Brain) gateFor(bound *project.Project) domain.PermissionGate {
-	if bound != nil && brain.options.ProjectGate != nil {
+// gateFor is the permission gate of a session bound to the project, or the brain's gate when it has none; with the
+// advice discussion the latter also limits the turns that discuss an advice to reading the projects.
+func (brain *Brain) gateFor(bound *project.Project, key slotKey) domain.PermissionGate {
+	switch {
+	case bound != nil && brain.options.ProjectGate != nil:
 		return brain.options.ProjectGate(*bound)
+	case brain.options.Advice != nil && brain.options.Gate != nil:
+		return &adviceReadGate{base: brain.options.Gate, brain: brain, key: key}
+	default:
+		return brain.options.Gate
 	}
-	return brain.options.Gate
 }
 
 // syncRecord writes the session record again when the session id changed since it was written, as happens
@@ -610,13 +628,26 @@ type resolvedReply struct {
 }
 
 func (brain *Brain) runPrompt(ctx context.Context, active *slot, chatID string, threadID *string, text string) {
+	brain.runTurn(ctx, active, chatID, threadID, text, nil)
+}
+
+// runTurn runs one turn. A turn that discusses an advice replies to the message that started it, may only read the
+// projects, and leaves its reply in the discussion.
+func (brain *Brain) runTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string, turn *adviceTurn) {
 	active.turn.Lock()
 	defer active.turn.Unlock()
 
 	// 1. 佔位訊息
-	placeholder, err := brain.options.Messenger.Send(ctx, chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: labelInitial, Format: chat.FormatPlain})
+	request := chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: labelInitial, Format: chat.FormatPlain}
+	if turn != nil {
+		request.ReplyToMessageID = &turn.replyTo
+	}
+	placeholder, err := brain.options.Messenger.Send(ctx, request)
 	if err != nil {
 		slog.WarnContext(ctx, "could not send the placeholder", "error", err)
+		if turn != nil {
+			brain.options.Advice.RecordReply(ctx, turn.adviceID, "送出佔位訊息失敗："+err.Error(), chatID, threadID, nil)
+		}
 		return
 	}
 	live := startLiveStatus(ctx, brain.options.Messenger, chatID, placeholder)
@@ -625,7 +656,12 @@ func (brain *Brain) runPrompt(ctx context.Context, active *slot, chatID string, 
 	active.mutex.Unlock()
 
 	// 2. 跑一輪並決定回覆
+	endTurn := func() {}
+	if turn != nil {
+		endTurn = brain.beginAdviceTurn(chatID, threadID, *turn)
+	}
 	_, promptErr := active.session.Prompt(ctx, text)
+	endTurn()
 	brain.syncRecord(ctx, active)
 	var resolved resolvedReply
 	var timeout *domain.TimeoutError
@@ -642,7 +678,14 @@ func (brain *Brain) runPrompt(ctx context.Context, active *slot, chatID string, 
 	active.mutex.Unlock()
 
 	// 3. 送出回覆
-	brain.deliver(ctx, chatID, threadID, placeholder, resolved)
+	finalID := brain.deliver(ctx, chatID, threadID, placeholder, resolved)
+	if turn != nil {
+		var recorded *int64
+		if number, parseErr := strconv.ParseInt(finalID, 10, 64); parseErr == nil {
+			recorded = &number
+		}
+		brain.options.Advice.RecordReply(ctx, turn.adviceID, resolved.text, chatID, threadID, recorded)
+	}
 	brain.sendFiles(ctx, chatID, threadID, resolved.files)
 	if isTimedOut {
 		brain.removeSlot(ctx, chatID, threadID)
@@ -708,19 +751,23 @@ func FileDisplayName(path string) string {
 }
 
 // deliver edits the placeholder with a plain or html reply; a rich message replaces the placeholder with a new message.
-func (brain *Brain) deliver(ctx context.Context, chatID string, threadID *string, placeholder string, reply resolvedReply) {
+// It returns the id of the message that holds the reply, or "" when a rich message could not be sent.
+func (brain *Brain) deliver(ctx context.Context, chatID string, threadID *string, placeholder string, reply resolvedReply) string {
 	messenger := brain.options.Messenger
 	if reply.format == chat.FormatRichMessage {
 		if err := messenger.Delete(ctx, chatID, placeholder); err != nil {
 			slog.WarnContext(ctx, "could not delete the placeholder", "error", err)
 		}
-		if _, err := messenger.Send(ctx, chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: reply.text, Format: chat.FormatRichMessage}); err != nil {
+		sent, err := messenger.Send(ctx, chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: reply.text, Format: chat.FormatRichMessage})
+		if err != nil {
 			slog.WarnContext(ctx, "could not send the rich message", "error", err)
+			return ""
 		}
-		return
+		return sent
 	}
 	fitted := Fit(reply.text, messenger.MaxMessageLength())
 	if err := messenger.Edit(ctx, chatID, placeholder, fitted, reply.format); err != nil {
 		slog.WarnContext(ctx, "could not edit the placeholder", "error", err)
 	}
+	return placeholder
 }

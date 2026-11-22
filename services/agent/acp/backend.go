@@ -60,6 +60,10 @@ type Backend struct {
 
 var _ domain.Backend = (*Backend)(nil)
 
+// EnforcesPermissionGate implements domain.GateAware: an ACP session asks the permission gate before it runs a tool, with
+// every profile.
+func (backend *Backend) EnforcesPermissionGate() bool { return true }
+
 // NewBackend creates a backend that runs command with the base arguments args.
 func NewBackend(command string, args []string, profile Profile, options ...Option) *Backend {
 	backend := &Backend{
@@ -370,9 +374,11 @@ type permissionOption struct {
 
 type permissionParams struct {
 	ToolCall struct {
-		ToolCallID string `json:"toolCallId"`
-		Title      string `json:"title"`
-		Kind       string `json:"kind"`
+		ToolCallID string          `json:"toolCallId"`
+		Title      string          `json:"title"`
+		Kind       string          `json:"kind"`
+		Locations  json.RawMessage `json:"locations"`
+		RawInput   json.RawMessage `json:"rawInput"`
 	} `json:"toolCall"`
 	Options []permissionOption `json:"options"`
 }
@@ -400,7 +406,10 @@ func (active *session) handleRequest(ctx context.Context, method string, params 
 	}
 	allowed := false
 	if active.options.Gate != nil {
-		allowed = active.options.Gate.Allow(ctx, domain.PermissionAsk{Kind: permissionKind(decoded.ToolCall.Kind), Title: title})
+		access := accessOf(decoded.ToolCall.Locations, decoded.ToolCall.RawInput)
+		allowed = active.options.Gate.Allow(ctx, domain.PermissionAsk{
+			Kind: permissionKind(decoded.ToolCall.Kind), Title: title, Paths: access.paths, PathsUnsafe: access.unsafe, Command: access.command,
+		})
 	}
 	return permissionResult{Outcome: pickOutcome(decoded.Options, allowed)}, nil
 }

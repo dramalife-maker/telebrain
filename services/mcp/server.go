@@ -39,6 +39,7 @@ func ToolNames() []string {
 		"memory_add", "memory_list", "memory_update", "memory_remove",
 		"schedule_add", "schedule_list", "schedule_get", "schedule_edit", "schedule_remove", "schedule_pause", "schedule_resume", "schedule_execute",
 		"inbox_schedule_get", "inbox_schedule_set", "inbox_summary_get", "inbox_digest_run",
+		"inbox_advice_propose", "inbox_advice_adopt_draft", "inbox_advice_dismiss",
 	}
 }
 
@@ -73,6 +74,22 @@ func registerInboxTools(server *sdkmcp.Server, tools *InboxTools) {
 		tools.SummaryGet)
 	register(server, "inbox_digest_run", "立即執行一次 inbox digest，走與排程相同的分析／summary／確認清單管線，不受 digest_times 是否到期約束。視窗為「上次成功結束→現在」；成功才推進 last_digest_end。用於測試或不想等排程時刻。",
 		objectSchema(nil), func(ctx context.Context, _ struct{}) string { return tools.DigestRun(ctx) })
+	if tools.advice == nil {
+		return
+	}
+	adviceID := property{"advice_id", integerSchema("建議編號。")}
+	register(server, "inbox_advice_propose", "為 Inbox 主動建議提議新回覆草稿或標記已回答的問題。advice_id 為建議編號；reply_draft 可選；answers 可選（列表，每項包含從 0 起算的問題序號 index 與回答 answer）。兩者至少需提供一項。",
+		objectSchema([]string{"advice_id"}, adviceID,
+			property{"reply_draft", stringSchema("覆寫待處理提議的回覆草稿。")},
+			property{"answers", &jsonschema.Schema{Type: "array", Description: "合併進已回答問題的回答清單。", Items: &jsonschema.Schema{
+				Type: "object", Required: []string{"index", "answer"},
+				Properties: map[string]*jsonschema.Schema{"index": integerSchema("從 0 起算的問題序號。"), "answer": stringSchema("回答。")},
+			}}}),
+		tools.advice.AdvicePropose)
+	register(server, "inbox_advice_adopt_draft", "採用 Inbox 主動建議的大腦草稿提議，將提議中的回覆草稿寫入建議並清除待處理提議。",
+		objectSchema([]string{"advice_id"}, adviceID), tools.advice.AdviceAdoptDraft)
+	register(server, "inbox_advice_dismiss", "略過收件匣中的主動建議。僅在使用者明確要求略過、不處理或不用記待辦時呼叫。",
+		objectSchema([]string{"advice_id"}, adviceID), tools.advice.AdviceDismiss)
 }
 
 func registerMemoryTools(server *sdkmcp.Server, tools *MemoryTools) {

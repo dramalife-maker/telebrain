@@ -347,14 +347,19 @@ func (repository *InboxAdviceRepository) ListActive(ctx context.Context) ([]inbo
 	return repository.list(ctx, `SELECT * FROM inbox_advice_batches WHERE `+openPredicate+` ORDER BY sent_at DESC, id DESC`)
 }
 
-// FindByDelivery implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) FindByDelivery(ctx context.Context, homeChatID int64, homeThreadID *int64, sentMessageID int64) (inbox.AdviceBatch, bool, error) {
-	found, err := repository.list(ctx, `SELECT * FROM inbox_advice_batches
-		WHERE home_chat_id = ? AND ifnull(home_thread_id, 0) = ifnull(?, 0) AND sent_message_id = ? AND status = 'sent' LIMIT 1`, homeChatID, homeThreadID, sentMessageID)
-	if err != nil || len(found) == 0 {
-		return inbox.AdviceBatch{}, false, err
+// ResolveReply implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ResolveReply(ctx context.Context, chatID, messageID int64) (int64, bool, error) {
+	var ids []int64
+	err := repository.db.WithContext(ctx).Raw(`SELECT id FROM inbox_advice_batches WHERE home_chat_id = ? AND sent_message_id = ? AND status = 'sent' LIMIT 1`,
+		chatID, messageID).Scan(&ids).Error
+	if err == nil && len(ids) == 0 {
+		err = repository.db.WithContext(ctx).Raw(`SELECT advice_id FROM inbox_advice_messages WHERE chat_id = ? AND telegram_message_id = ? LIMIT 1`,
+			chatID, messageID).Scan(&ids).Error
 	}
-	return found[0], true, nil
+	if err != nil || len(ids) == 0 {
+		return 0, false, err
+	}
+	return ids[0], true, nil
 }
 
 // ReserveReeval implements inbox.AdviceRepository.
@@ -654,14 +659,70 @@ func (repository *InboxAdviceRepository) actionResult(ctx context.Context, id in
 }
 
 // RecordDiscussionMessage implements inbox.AdviceRepository.
-func (repository *InboxAdviceRepository) RecordDiscussionMessage(ctx context.Context, message inbox.AdviceDiscussionMessage, now time.Time) error {
-	err := repository.db.WithContext(ctx).Exec(`INSERT INTO inbox_advice_messages (advice_id, role, text, via, chat_id, thread_id, telegram_message_id, created_at)
+func (repository *InboxAdviceRepository) RecordDiscussionMessage(ctx context.Context, message inbox.AdviceDiscussionMessage, now time.Time) (bool, error) {
+	result := repository.db.WithContext(ctx).Exec(`INSERT INTO inbox_advice_messages (advice_id, role, text, via, chat_id, thread_id, telegram_message_id, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, message.AdviceID, message.Role, message.Text, message.Via, message.ChatID,
-		message.ThreadID, message.TelegramMessageID, stamp(now)).Error
-	if err != nil {
-		return fmt.Errorf("record advice message: %w", err)
+		message.ThreadID, message.TelegramMessageID, stamp(now))
+	if result.Error != nil {
+		return false, fmt.Errorf("record advice message: %w", result.Error)
 	}
-	return nil
+	return result.RowsAffected == 1, nil
+}
+
+// ListDiscussion implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ListDiscussion(ctx context.Context, adviceID int64) ([]inbox.AdviceDiscussionEntry, error) {
+	var rows []struct {
+		ID                int64
+		AdviceID          int64
+		Role              string
+		Text              string
+		Via               string
+		ChatID            int64
+		ThreadID          *int64
+		TelegramMessageID *int64
+		CreatedAt         models.Time
+	}
+	err := repository.db.WithContext(ctx).Raw(`SELECT id, advice_id, role, text, via, chat_id, thread_id, telegram_message_id, created_at
+		FROM inbox_advice_messages WHERE advice_id = ? ORDER BY id ASC`, adviceID).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("list advice discussion: %w", err)
+	}
+	entries := make([]inbox.AdviceDiscussionEntry, 0, len(rows))
+	for _, row := range rows {
+		entries = append(entries, inbox.AdviceDiscussionEntry{
+			ID: row.ID, AdviceID: row.AdviceID, Role: row.Role, Text: row.Text, Via: row.Via, ChatID: row.ChatID, ThreadID: row.ThreadID,
+			TelegramMessageID: row.TelegramMessageID, CreatedAt: row.CreatedAt.Time,
+		})
+	}
+	return entries, nil
+}
+
+// LastTelegramMessageID implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) LastTelegramMessageID(ctx context.Context, adviceID int64) (int64, bool, error) {
+	var ids []int64
+	err := repository.db.WithContext(ctx).Raw(`SELECT telegram_message_id FROM inbox_advice_messages
+		WHERE advice_id = ? AND telegram_message_id IS NOT NULL ORDER BY id DESC LIMIT 1`, adviceID).Scan(&ids).Error
+	if err != nil || len(ids) == 0 {
+		return 0, false, err
+	}
+	return ids[0], true, nil
+}
+
+// SetProposal implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) SetProposal(ctx context.Context, id int64, proposalJSON, answersJSON *string, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET proposal_json = ?, answers_json = ?, updated_at = ? WHERE id = ? AND status = 'sent'`,
+		proposalJSON, answersJSON, stamp(now), id)
+}
+
+// AdoptDraft implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) AdoptDraft(ctx context.Context, id int64, resultJSON string, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET result_json = ?, proposal_json = NULL, updated_at = ?
+		WHERE id = ? AND status = 'sent' AND proposal_json IS NOT NULL`, resultJSON, stamp(now), id)
+}
+
+// ClearProposal implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ClearProposal(ctx context.Context, id int64, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET proposal_json = NULL, updated_at = ? WHERE id = ? AND proposal_json IS NOT NULL`, stamp(now), id)
 }
 
 // trimmedOrNil is the text without surrounding blanks; nil for missing or blank text.

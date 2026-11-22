@@ -376,7 +376,7 @@ func (runner *AdviceRunner) sendProgressPing(ctx context.Context, batch domain.A
 		slog.ErrorContext(ctx, "inbox advice progress message failed", "batch", batch.ID, "error", err)
 		return
 	}
-	err = runner.Repo.RecordDiscussionMessage(ctx, domain.AdviceDiscussionMessage{
+	_, err = runner.Repo.RecordDiscussionMessage(ctx, domain.AdviceDiscussionMessage{
 		AdviceID: batch.ID, Role: "brain", Text: text, Via: "telegram", ChatID: batch.HomeChatID, ThreadID: batch.HomeThreadID, TelegramMessageID: &sentID,
 	}, runner.Now())
 	if err != nil {

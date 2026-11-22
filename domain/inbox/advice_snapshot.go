@@ -40,8 +40,9 @@ func compareRecords(a, b *Record) int {
 	return cmp.Compare(a.MessageID, b.MessageID)
 }
 
-// FormatLine is the snapshot line "[date] from sender (ID: n, inbound|outbound): text". The sender is cut at 128
-// runes. Text longer than maxTextLen runes is cut there and followed by " [TRUNCATED]".
+// FormatLine is the snapshot line "[date] from sender (ID: n, inbound|outbound): text". Sender and text pass through
+// sanitizeUntrustedField, so a line is one line and holds no angle bracket. The sender is cut at 128 runes. Text
+// longer than maxTextLen runes is cut there and followed by " [TRUNCATED]".
 func (r Record) FormatLine(maxTextLen int) string {
 	direction := "inbound"
 	if r.Direction == Out {
@@ -49,11 +50,11 @@ func (r Record) FormatLine(maxTextLen int) string {
 	}
 	sender := "unknown"
 	if r.From != nil {
-		sender = *r.From
+		sender = sanitizeUntrustedField(*r.From)
 	}
 	text := ""
 	if r.Text != nil {
-		text = *r.Text
+		text = sanitizeUntrustedField(*r.Text)
 	}
 	if runeCount(text) > maxTextLen {
 		text = takeRunes(text, maxTextLen) + " [TRUNCATED]"
@@ -93,6 +94,15 @@ func SnapshotFromAnchorRecords(anchors []*Record) (snapshot string, sources []So
 		sources = append(sources, record.SourceRef())
 	}
 	return strings.Join(lines, "\n"), sources, maxMessageID
+}
+
+// sanitizeSnapshot removes the angle brackets of a stored snapshot and keeps its line breaks.
+func sanitizeSnapshot(snapshot string) string {
+	lines := strings.Split(snapshot, "\n")
+	for index, line := range lines {
+		lines[index] = sanitizeUntrustedField(line)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // SameTopic reports whether the record belongs to the chat and topic the advice came from.
@@ -259,14 +269,14 @@ func (batch AdviceBatch) BuildReevalInput(records []Record, inboundTriggers bool
 	}
 
 	var lines []snapshotLine
-	for line := range strings.SplitSeq(batch.InputSnapshot, "\n") {
+	for line := range strings.SplitSeq(sanitizeSnapshot(batch.InputSnapshot), "\n") {
 		if line != "" {
 			lines = append(lines, snapshotLine{text: line, anchor: SnapshotLineIsInboundAnchor(line)})
 		}
 	}
 	result := ""
 	if batch.ResultJSON != nil {
-		result = *batch.ResultJSON
+		result = sanitizeUntrustedField(*batch.ResultJSON)
 	}
 	triggeringText := triggering.String()
 	tooLong := func(lines []snapshotLine, truncated bool) bool {

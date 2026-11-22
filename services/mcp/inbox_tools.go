@@ -25,6 +25,8 @@ type InboxTools struct {
 	settings  settingsdomain.Repository
 	digest    DigestRunner
 	summaries SummaryReader
+	// advice serves the inbox_advice_* tools; nil offers none.
+	advice *AdviceTools
 }
 
 // NewInboxTools creates the tools; digest may be nil, then inbox_digest_run says it is not ready.

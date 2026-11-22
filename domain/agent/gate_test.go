@@ -26,10 +26,10 @@ func (gatedBackend) EnforcesPermissionGate() bool { return true }
 
 // Feature: 不可信內容只交給尊重權限閘門的後端
 //
-//	Scenario: 後端不尊重權限閘門時被拒絕，錯誤點名 agent 並說明原因；沒有宣告的後端與明確尊重的後端放行（go-inbox-advice: Untrusted inbox content never reaches an ungated agent）
+//	Scenario: 後端沒有明確宣告尊重權限閘門就被拒絕，錯誤點名 agent 並說明原因；只有明確宣告的後端放行（go-inbox-advice-thread: Backends are untrusted unless they declare gate enforcement）
 //	  Given 宣告不尊重閘門的後端、宣告尊重的後端、沒有宣告的後端
 //	  When 檢查是否可處理不可信內容
-//	  Then 第一個回 ErrUngatedAgent 且訊息含 agent 名稱與「不可信」；其餘沒有錯誤
+//	  Then 宣告不尊重與沒有宣告的都回 ErrUngatedAgent 且訊息含 agent 名稱；宣告尊重的沒有錯誤
 func Test_RequireGated(t *testing.T) {
 	bypassed := agent.RequireGated("codex-main", agent.Resolved{Backend: bypassBackend{}})
 	enforced := agent.RequireGated("claude", agent.Resolved{Backend: gatedBackend{}})
@@ -38,8 +38,11 @@ func Test_RequireGated(t *testing.T) {
 	if bypassed == nil || !strings.Contains(bypassed.Error(), `"codex-main"`) || !strings.Contains(bypassed.Error(), "不可信") || !errorsIs(bypassed, agent.ErrUngatedAgent) {
 		t.Fatalf("bypass error = %v", bypassed)
 	}
-	if enforced != nil || undeclared != nil {
-		t.Fatalf("gated errors: %v / %v", enforced, undeclared)
+	if enforced != nil {
+		t.Fatalf("a backend that declares the gate is refused: %v", enforced)
+	}
+	if undeclared == nil || !errorsIs(undeclared, agent.ErrUngatedAgent) || !strings.Contains(undeclared.Error(), `"claude"`) {
+		t.Fatalf("a backend that declares nothing is trusted: %v", undeclared)
 	}
 }
 

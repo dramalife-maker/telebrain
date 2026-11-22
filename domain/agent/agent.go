@@ -46,6 +46,11 @@ type EventSink func(Event)
 type PermissionAsk struct {
 	Kind  string
 	Title string
+	// Paths are the files the tool names, without repeats; PathsUnsafe is true when a path field was malformed or a
+	// glob or file name pattern can leave its path. Command is the command a tool runs.
+	Paths       []string
+	PathsUnsafe bool
+	Command     string
 }
 
 // PermissionGate decides whether the agent may run the tool of an ask.

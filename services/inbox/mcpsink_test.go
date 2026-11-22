@@ -41,6 +41,9 @@ func (backend *sinkBackend) Open(_ context.Context, options agent.OpenOptions) (
 	return &sinkSession{backend: backend}, nil
 }
 
+// EnforcesPermissionGate declares the sink backend as one that asks the permission gate.
+func (backend *sinkBackend) EnforcesPermissionGate() bool { return true }
+
 func (backend *sinkBackend) Resume(context.Context, string, agent.OpenOptions) (agent.Session, error) {
 	return nil, errors.New("not used")
 }

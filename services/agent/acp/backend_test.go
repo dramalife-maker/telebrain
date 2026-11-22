@@ -252,3 +252,17 @@ func Test_ClaudeCodeProfile_SpawnArgs_Table(t *testing.T) {
 		})
 	}
 }
+
+// Feature: 不可信內容只交給尊重權限閘門的後端
+//
+//	Scenario: ACP 後端明確宣告尊重權限閘門，不可信內容的檢查放行（go-inbox-advice-thread: Backends are untrusted unless they declare gate enforcement）
+//	  Given 一個 ACP 後端
+//	  When 檢查它是否可處理不可信內容
+//	  Then 沒有錯誤
+func Test_Backend_DeclaresPermissionGateEnforcement(t *testing.T) {
+	backend := acp.NewBackend("agent", nil, nil)
+
+	if err := domain.RequireGated("claude", domain.Resolved{Backend: backend}); err != nil {
+		t.Fatalf("the ACP backend is refused: %v", err)
+	}
+}

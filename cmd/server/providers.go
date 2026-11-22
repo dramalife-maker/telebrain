@@ -38,6 +38,7 @@ import (
 	"telebrain/services/conversation"
 	"telebrain/services/events"
 	inboxservice "telebrain/services/inbox"
+	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 	todosyncservice "telebrain/services/todosync"
@@ -158,6 +159,20 @@ func provideAdviceRunner(advice inboxdomain.AdviceRepository, store *inboxservic
 // provideTestTicks serves the routes that run one advice tick on demand when they are enabled.
 func provideTestTicks(enabled TestTickTriggers, runner *inboxservice.AdviceRunner, settings settingsdomain.Repository, runtime runtimedomain.StatusProvider) *testticksctrl.Controller {
 	return testticksctrl.NewController(enabled.Enabled, runner, settings, runtime)
+}
+
+// provideInboxTools serves the inbox_* tools of the brain, with the advice discussion tools.
+func provideInboxTools(
+	settings settingsdomain.Repository, digest mcp.DigestRunner, summaries mcp.SummaryReader,
+	propose *inboxcommand.ProposeAdvice, adopt *inboxcommand.AdoptAdviceDraft, dismiss *inboxcommand.DismissAdvice,
+) *mcp.InboxTools {
+	return mcp.NewInboxTools(settings, digest, summaries).WithAdvice(mcp.AdviceTools{Propose: propose, Adopt: adopt, Dismiss: dismiss})
+}
+
+// provideDiscussion is the running brain as the advice discussion sees it; the brain finds the advice a reply belongs
+// to through the repository.
+func provideDiscussion(advice inboxdomain.AdviceRepository, now func() time.Time) *conversation.Discussion {
+	return &conversation.Discussion{Advice: &inboxservice.Discussion{Repo: advice, Now: now}}
 }
 
 // provideInboxTitles resolves chat titles from the dialogs of the user client.

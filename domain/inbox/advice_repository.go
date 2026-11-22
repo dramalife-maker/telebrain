@@ -70,6 +70,19 @@ type AdviceDiscussionMessage struct {
 	TelegramMessageID *int64
 }
 
+// AdviceDiscussionEntry is a stored message of the discussion of an advice.
+type AdviceDiscussionEntry struct {
+	ID                int64
+	AdviceID          int64
+	Role              string
+	Text              string
+	Via               string
+	ChatID            int64
+	ThreadID          *int64
+	TelegramMessageID *int64
+	CreatedAt         time.Time
+}
+
 // AdviceRepository stores the advice batches. Every state change is one conditional statement: a write whose
 // precondition no longer holds changes nothing and reports false.
 type AdviceRepository interface {
@@ -119,8 +132,9 @@ type AdviceRepository interface {
 	ListOpenSent(ctx context.Context) ([]AdviceBatch, error)
 	// ListActive returns the open batches, newest first.
 	ListActive(ctx context.Context) ([]AdviceBatch, error)
-	// FindByDelivery returns the sent batch whose notice is the given home message.
-	FindByDelivery(ctx context.Context, homeChatID int64, homeThreadID *int64, sentMessageID int64) (AdviceBatch, bool, error)
+	// ResolveReply returns the advice a Telegram message of a chat belongs to: the one whose home notice it is, else the
+	// one whose discussion holds it. The topic plays no part.
+	ResolveReply(ctx context.Context, chatID, messageID int64) (adviceID int64, found bool, err error)
 
 	ReserveReeval(ctx context.Context, id int64, now time.Time, retryDelay time.Duration) (bool, error)
 	AdvanceExhaustedReeval(ctx context.Context, id int64, watermark int64, now time.Time) error
@@ -147,6 +161,17 @@ type AdviceRepository interface {
 	// Dismiss and Restore return ErrAdviceNotFound or ErrAdviceInvalidState.
 	Dismiss(ctx context.Context, id int64, now time.Time) error
 	Restore(ctx context.Context, id int64, now time.Time) error
-	// RecordDiscussionMessage appends a message to the discussion of an advice.
-	RecordDiscussionMessage(ctx context.Context, message AdviceDiscussionMessage, now time.Time) error
+	// RecordDiscussionMessage appends a message to the discussion of an advice; a message with a Telegram message id that
+	// the chat already has is not recorded again and recorded is false.
+	RecordDiscussionMessage(ctx context.Context, message AdviceDiscussionMessage, now time.Time) (recorded bool, err error)
+	// ListDiscussion returns the discussion of an advice, oldest first.
+	ListDiscussion(ctx context.Context, adviceID int64) ([]AdviceDiscussionEntry, error)
+	// LastTelegramMessageID returns the Telegram message id of the newest discussion message that has one.
+	LastTelegramMessageID(ctx context.Context, adviceID int64) (messageID int64, found bool, err error)
+	// SetProposal replaces the draft proposal and the answers of an advice that was delivered; false otherwise.
+	SetProposal(ctx context.Context, id int64, proposalJSON, answersJSON *string, now time.Time) (bool, error)
+	// AdoptDraft stores the result with the adopted draft and clears the proposal of a delivered advice that has one.
+	AdoptDraft(ctx context.Context, id int64, resultJSON string, now time.Time) (bool, error)
+	// ClearProposal drops the proposal of an advice that has one; false otherwise.
+	ClearProposal(ctx context.Context, id int64, now time.Time) (bool, error)
 }

@@ -685,3 +685,42 @@ func Test_Service_Start_RetriesTheBatchAPreviousRunLeftReserved(t *testing.T) {
 		t.Fatal("the reserved batch was not retried at the start")
 	}
 }
+
+// undeclaredBackend runs scripted turns but says nothing about the permission gate.
+type undeclaredBackend struct{ inner *scriptedBackend }
+
+func (backend undeclaredBackend) Open(ctx context.Context, options agent.OpenOptions) (agent.Session, error) {
+	return backend.inner.Open(ctx, options)
+}
+
+func (backend undeclaredBackend) Resume(ctx context.Context, id string, options agent.OpenOptions) (agent.Session, error) {
+	return backend.inner.Resume(ctx, id, options)
+}
+
+// Feature: 主動建議分析 agent
+//
+//	Scenario: 後端沒有宣告尊重權限閘門時，分析、重新評估與群組重新評估、分類器都被拒絕且沒有啟動行程（go-inbox-advice-thread: Backends are untrusted unless they declare gate enforcement）
+//	  Given 沒有宣告任何閘門行為的後端
+//	  When 做初次分析、單則與群組重新評估、分類
+//	  Then 都回 ErrUngatedAgent；沒有開任何 session
+func Test_UntrustedTurns_RefuseABackendThatDeclaresNothing(t *testing.T) {
+	backend := &scriptedBackend{answers: []string{suggestJSON}}
+	resolver := &resolverFake{backend: undeclaredBackend{backend}}
+	name := func(context.Context) (string, error) { return "newagent", nil }
+	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: resolver, AgentName: name}
+	classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: name}
+
+	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil)
+	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true)
+	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true)
+	_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
+
+	for _, err := range []error{analyzeErr, reevaluateErr, groupErr, classifyErr} {
+		if !errors.Is(err, agent.ErrUngatedAgent) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if len(backend.opens) != 0 || len(backend.prompts) != 0 {
+		t.Fatalf("opens %d, prompts %d", len(backend.opens), len(backend.prompts))
+	}
+}

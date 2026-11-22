@@ -142,6 +142,7 @@ type operation struct {
 	text      string
 	format    chat.Format
 	threadID  *string
+	replyTo   *string
 }
 
 type fakeMessenger struct {
@@ -157,7 +158,7 @@ func (messenger *fakeMessenger) Send(_ context.Context, request chat.SendRequest
 	defer messenger.mutex.Unlock()
 	messenger.next++
 	id := string(rune('0' + messenger.next))
-	messenger.log = append(messenger.log, operation{kind: "send", chatID: request.ChatID, messageID: id, text: request.Text, format: request.Format, threadID: request.ThreadID})
+	messenger.log = append(messenger.log, operation{kind: "send", chatID: request.ChatID, messageID: id, text: request.Text, format: request.Format, threadID: request.ThreadID, replyTo: request.ReplyToMessageID})
 	return id, nil
 }
 

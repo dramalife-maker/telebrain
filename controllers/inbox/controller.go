@@ -3,6 +3,7 @@ package inbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -47,6 +48,10 @@ type Controller struct {
 	acceptAdvice  *command.AcceptAdvice
 	dismissAdvice *command.DismissAdvice
 	restoreAdvice *command.RestoreAdvice
+	thread        *command.GetAdviceThread
+	send          *command.SendAdviceMessage
+	adopt         *command.AdoptAdviceDraft
+	discard       *command.DiscardAdviceProposal
 	runtime       runtimedomain.StatusProvider
 	// AcceptTimeout bounds an accept; zero is DefaultAcceptTimeout.
 	AcceptTimeout time.Duration
@@ -57,11 +62,13 @@ func NewController(
 	list *query.ListInbox,
 	add *command.AddCandidate, dismiss *command.DismissCandidate, restore *command.RestoreCandidate,
 	acceptAdvice *command.AcceptAdvice, dismissAdvice *command.DismissAdvice, restoreAdvice *command.RestoreAdvice,
+	thread *command.GetAdviceThread, send *command.SendAdviceMessage, adopt *command.AdoptAdviceDraft, discard *command.DiscardAdviceProposal,
 	runtime runtimedomain.StatusProvider,
 ) *Controller {
 	return &Controller{
 		list: list, add: add, dismiss: dismiss, restore: restore,
-		acceptAdvice: acceptAdvice, dismissAdvice: dismissAdvice, restoreAdvice: restoreAdvice, runtime: runtime,
+		acceptAdvice: acceptAdvice, dismissAdvice: dismissAdvice, restoreAdvice: restoreAdvice,
+		thread: thread, send: send, adopt: adopt, discard: discard, runtime: runtime,
 	}
 }
 
@@ -364,6 +371,132 @@ func (controller *Controller) adviceAction(req *handler.EmptyRequest, act func(c
 		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
 	case errors.Is(err, domain.ErrAdviceInvalidState):
 		return refuse(ctx, fiber.StatusBadRequest, textAdviceState)
+	default:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+}
+
+// Texts of the discussion answers.
+const (
+	textBadRequest   = "無效的請求內容"
+	textNotSent      = "建議狀態非 sent"
+	textNoProposal   = "無待處理的草稿提議"
+	textBadProposal  = "提議格式無效"
+	textNoDraft      = "提議無 reply_draft"
+	textTelegramSend = "Telegram 訊息送出失敗"
+)
+
+// MessageResponse is one message of the discussion of an advice.
+type MessageResponse struct {
+	ID        int64  `json:"id"`
+	Role      string `json:"role"`
+	Text      string `json:"text"`
+	Via       string `json:"via"`
+	CreatedAt string `json:"created_at"`
+}
+
+// Thread is GET /api/inbox/advice/{id}/thread: the discussion with the pending proposal, the answers and the draft.
+func (controller *Controller) Thread(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	}
+	thread, err := controller.thread.Handle(ctx.Context(), id)
+	switch {
+	case errors.Is(err, domain.ErrAdviceNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	case err != nil:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+	messages := make([]MessageResponse, 0, len(thread.Messages))
+	for _, entry := range thread.Messages {
+		messages = append(messages, MessageResponse{ID: entry.ID, Role: entry.Role, Text: entry.Text, Via: entry.Via, CreatedAt: utcText(entry.CreatedAt)})
+	}
+	return ctx.JSON(struct {
+		OK         bool              `json:"ok"`
+		Messages   []MessageResponse `json:"messages"`
+		Proposal   json.RawMessage   `json:"proposal"`
+		Answers    json.RawMessage   `json:"answers"`
+		ReplyDraft *string           `json:"reply_draft"`
+		Busy       bool              `json:"busy"`
+	}{true, messages, nullable(thread.Proposal), thread.Answers, thread.ReplyDraft, thread.Busy})
+}
+
+// nullable is the JSON null for a missing value.
+func nullable(raw json.RawMessage) json.RawMessage {
+	if len(raw) == 0 {
+		return json.RawMessage("null")
+	}
+	return raw
+}
+
+// SendMessage is POST /api/inbox/advice/{id}/messages: the operator's message to the discussion; the answer is 202 once
+// it is sent to Telegram and queued for the brain.
+func (controller *Controller) SendMessage(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	var body struct {
+		Text *string `json:"text"`
+	}
+	if err := json.Unmarshal(ctx.Req().Body(), &body); err != nil || body.Text == nil {
+		return refuse(ctx, fiber.StatusBadRequest, textBadRequest)
+	}
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	}
+	sent, err := controller.send.Handle(ctx.Context(), id, *body.Text)
+	var notSent *domain.NotSentError
+	switch {
+	case err == nil:
+		return ctx.Status(fiber.StatusAccepted).JSON(fiber.Map{"ok": true, "message_id": sent})
+	case errors.Is(err, domain.ErrMessageLength):
+		return refuse(ctx, fiber.StatusBadRequest, domain.ErrMessageLength.Error())
+	case errors.Is(err, domain.ErrDiscussionUnavailable):
+		return refuse(ctx, fiber.StatusServiceUnavailable, domain.ErrDiscussionUnavailable.Error())
+	case errors.Is(err, domain.ErrAdviceNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	case errors.As(err, &notSent):
+		return refuse(ctx, fiber.StatusBadRequest, textNotSent)
+	case errors.Is(err, domain.ErrNoReplyTarget):
+		return refuse(ctx, fiber.StatusBadRequest, domain.ErrNoReplyTarget.Error())
+	case errors.Is(err, domain.ErrTelegramSend):
+		return refuse(ctx, fiber.StatusBadGateway, textTelegramSend)
+	default:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+}
+
+// AdoptProposal is POST /api/inbox/advice/{id}/proposal/adopt.
+func (controller *Controller) AdoptProposal(req *handler.EmptyRequest) error {
+	return controller.proposalAction(req, controller.adopt.Handle)
+}
+
+// DiscardProposal is POST /api/inbox/advice/{id}/proposal/discard.
+func (controller *Controller) DiscardProposal(req *handler.EmptyRequest) error {
+	return controller.proposalAction(req, controller.discard.Handle)
+}
+
+func (controller *Controller) proposalAction(req *handler.EmptyRequest, act func(ctx context.Context, id int64) error) error {
+	ctx := req.Ctx
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	}
+	var notSent *domain.NotSentError
+	switch err := act(ctx.Context(), id); {
+	case err == nil:
+		return ctx.JSON(fiber.Map{"ok": true})
+	case errors.Is(err, domain.ErrAdviceNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	case errors.As(err, &notSent):
+		return refuse(ctx, fiber.StatusBadRequest, textNotSent)
+	case errors.Is(err, domain.ErrNoProposal):
+		return refuse(ctx, fiber.StatusBadRequest, textNoProposal)
+	case errors.Is(err, domain.ErrProposalFormat):
+		return refuse(ctx, fiber.StatusBadRequest, textBadProposal)
+	case errors.Is(err, domain.ErrProposalNoDraft):
+		return refuse(ctx, fiber.StatusBadRequest, textNoDraft)
 	default:
 		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
 	}
