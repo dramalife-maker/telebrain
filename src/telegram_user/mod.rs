@@ -5,6 +5,7 @@ pub mod grammers_login;
 pub mod receive;
 pub mod session_store;
 pub mod supervision;
+pub mod test_feed;
 
 pub use auth::{
     LoginBackend, LoginBackendKind, LoginError, LoginStep, MockLoginBackend, SignInOutcome,
@@ -14,9 +15,10 @@ pub use grammers_login::{ERR_INVALID_CODE, ERR_SIGN_UP_REQUIRED, GrammersLoginBa
 pub use receive::{
     BotUserIdProvider, DialogSnapshot, LiveMtprotoClient, MtprotoDocumentFetch, ObservedMessage,
     OperatorIdentity, ReceiveDeps, ReceiveHub, ReceiveLoopFlags, should_start_receive,
-    spawn_receive_if_ready, try_append_observed,
+    should_start_receive_with_feed, spawn_receive_if_ready, try_append_observed,
 };
 pub use supervision::{
     DEFAULT_FAILURE_BUDGET, SessionSupervisor, SupervisionEvent, disable_inbox_for_relogin,
     should_alert,
 };
+pub use test_feed::FeedUpdateSource;

@@ -35,6 +35,54 @@ go test ./...
 
 受測執行檔必須讀取 `TELEBRAIN_TELEGRAM_API_URL` 並把 Telegram Bot API 的根網址換成它（由 change `telegram-api-url-override` 提供）。執行檔內找不到這個名稱時，測試拒絕啟動它，避免連到真正的 Telegram。
 
+### 收件匣測試 feed（`TELEBRAIN_INBOX_TEST_FEED_URL`）
+
+收件匣契約測試（第八批起）不連 MTProto：設定 `TELEBRAIN_INBOX_TEST_FEED_URL` 為假 feed 的基底（僅 `http`／`https`；須綁 loopback）後，收訊改長輪詢該基底。未設定時行為不變。此變數不出現在設定頁、API 回應或資料庫。
+
+協定（路徑相對 feed 基底；欄位對齊 Rust `ObservedMessage`／`OperatorIdentity`）：
+
+| 方法／路徑 | 用途 |
+|---|---|
+| `GET /v1/operator` | 回傳操作者身分 |
+| `GET /v1/updates?offset=<int>&timeout=<secs>` | 長輪詢觀測訊息；`offset` 由客戶端記住上次的 `next_offset` |
+
+`GET /v1/operator` 回應 JSON：
+
+```json
+{ "user_id": 42, "username": "alice" }
+```
+
+`username` 可省略或為 `null`。客戶端會用它補上群組訊息文字裡的 `@username` → `mentions_operator`。
+
+`GET /v1/updates` 回應 JSON：
+
+```json
+{
+  "messages": [
+    {
+      "message_id": 1,
+      "chat_id": -100777,
+      "is_group": true,
+      "outgoing": false,
+      "from": "同事",
+      "date": "2026-11-22T03:00:00+08:00",
+      "chat_title": "工作群",
+      "thread_id": null,
+      "thread_title": null,
+      "text": "明天開會",
+      "media_kind": null,
+      "media_file_name": null,
+      "reply_to": null,
+      "mentions_operator": true,
+      "replies_to_operator": false
+    }
+  ],
+  "next_offset": 1
+}
+```
+
+`messages` 可為空陣列（長輪詢逾時仍回 200）。feed 模式下沒有 live user client：最近對話清單與過大文件 MTProto 路徑回報不可用。
+
 ## 隔離
 
 - 每個測試啟動自己的執行檔，使用 `t.TempDir()` 內的空資料庫與工作目錄，結束時終止行程並刪除目錄。

@@ -18,8 +18,30 @@ pub fn is_grammers_session_file(path: impl AsRef<Path>) -> bool {
 }
 
 /// 設定旗標為真且本機有 grammers 可開 session 時，inbox 擷取／digest 才啟用。
+///
+/// `TELEBRAIN_INBOX_TEST_FEED_URL` 已設定時：不要求 session 檔，但仍要求
+/// `user_client_configured`。
 pub fn inbox_active(config: &InboxConfig, session_file: impl AsRef<Path>) -> bool {
-    config.user_client_configured && is_grammers_session_file(session_file)
+    inbox_active_with_feed(
+        config,
+        session_file,
+        crate::inbox::test_feed::inbox_test_feed_configured(),
+    )
+}
+
+/// 與 [`inbox_active`] 相同，但由呼叫端傳入是否處於 feed 覆寫。
+pub fn inbox_active_with_feed(
+    config: &InboxConfig,
+    session_file: impl AsRef<Path>,
+    feed_override: bool,
+) -> bool {
+    if !config.user_client_configured {
+        return false;
+    }
+    if feed_override {
+        return true;
+    }
+    is_grammers_session_file(session_file)
 }
 
 /// 測試用：寫入通過 [`is_grammers_session_file`] 的 session 檔。
@@ -83,6 +105,30 @@ mod tests {
             user_client_configured: true,
             ..InboxConfig::default()
         };
-        assert!(!inbox_active(&config, &path));
+        assert!(!inbox_active_with_feed(&config, &path, false));
+    }
+
+    #[test]
+    fn feed_override_enables_without_session() {
+        let missing = std::env::temp_dir().join(format!(
+            "telebrain-feed-no-session-{}",
+            uuid::Uuid::new_v4()
+        ));
+        let config = InboxConfig {
+            user_client_configured: true,
+            ..InboxConfig::default()
+        };
+        assert!(inbox_active_with_feed(&config, &missing, true));
+    }
+
+    #[test]
+    fn feed_override_still_requires_user_client_configured() {
+        let missing =
+            std::env::temp_dir().join(format!("telebrain-feed-flag-off-{}", uuid::Uuid::new_v4()));
+        let config = InboxConfig {
+            user_client_configured: false,
+            ..InboxConfig::default()
+        };
+        assert!(!inbox_active_with_feed(&config, &missing, true));
     }
 }
