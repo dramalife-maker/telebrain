@@ -27,3 +27,27 @@ func Test_ScheduleTools_Edit_TargetOutsideTheAllowlist_IsRejected(t *testing.T) 
 		t.Fatalf("moved %q, stored %+v", moved, stored)
 	}
 }
+
+// Feature: MCP 排程工具
+//
+//	Scenario: schedule_add 建立到允許清單外的聊天被拒絕且沒有寫入，主場聊天可以建立（go-schedule-add-guard: Brain-created schedules respect the allow-list）
+//	  Given 允許清單只有聊天 1001
+//	  When schedule_add 建立到聊天 3003、再建立到聊天 1001
+//	  Then 第一次回「錯誤：chat_id 不在允許清單內」且沒有排程；第二次成功並存下
+func Test_ScheduleTools_Add_RespectsTheAllowlist(t *testing.T) {
+	fixture := newScheduleFixture(nil)
+	outside := staticArguments()
+	outside.ChatID = "3003"
+
+	rejected := fixture.tools.Add(t.Context(), outside)
+	stored, _ := fixture.repository.List(t.Context())
+	accepted := fixture.tools.Add(t.Context(), staticArguments())
+	afterAccepted, _ := fixture.repository.List(t.Context())
+
+	if rejected != "錯誤：chat_id 不在允許清單內" || len(stored) != 0 {
+		t.Fatalf("rejected %q, stored %d", rejected, len(stored))
+	}
+	if !strings.HasPrefix(accepted, "已建立排程 #1") || len(afterAccepted) != 1 || afterAccepted[0].ChatID != 1001 {
+		t.Fatalf("accepted %q, stored %+v", accepted, afterAccepted)
+	}
+}

@@ -51,7 +51,7 @@ func (f *fixture) create() *command.CreateSchedule {
 func (f *fixture) seed(t *testing.T) int64 {
 	t.Helper()
 	input := schedule.NewInput{Title: "晨會", Kind: "static", Prompt: "喝水", Cron: "0 9 * * *", IsRecurring: true, Sphere: "personal", ChatID: "1001"}
-	id, err := f.create().Handle(t.Context(), input, false)
+	id, err := f.create().Handle(t.Context(), input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,9 +61,9 @@ func (f *fixture) seed(t *testing.T) int64 {
 
 // Feature: 建立排程
 //
-//	Scenario: 驗證通過才寫入並發布 schedules；主控台要求聊天在允許清單內；設定未就緒回對應錯誤（go-schedules: Shared schedule creation validation）
+//	Scenario: 驗證通過才寫入並發布 schedules；聊天必須在允許清單內；設定未就緒回對應錯誤（go-schedules: Shared schedule creation validation）
 //	  Given 允許的聊天 1001、可用的 agent、固定的現在時間
-//	  When 建立合法排程、在允許清單外的聊天（主控台模式）、壞的規則、設定未完成、設定無效
+//	  When 建立合法排程、在允許清單外的聊天、壞的規則、設定未完成、設定無效
 //	  Then 合法的得到 id 並發布一次；清單外回「chat_id 不在允許清單內」；壞規則回「錯誤：…」；設定錯誤原樣回傳；失敗時沒有寫入也沒有發布
 func Test_CreateSchedule_Handle(t *testing.T) {
 	f := newFixture()
@@ -73,26 +73,25 @@ func Test_CreateSchedule_Handle(t *testing.T) {
 	bad := valid
 	bad.Cron = "61 9 * * *"
 
-	id, err := f.create().Handle(t.Context(), valid, true)
+	id, err := f.create().Handle(t.Context(), valid)
 	published := len(f.publisher.Topics())
-	_, outsideErr := f.create().Handle(t.Context(), outside, true)
-	_, mcpOutsideID := f.create().Handle(t.Context(), outside, false)
-	_, badErr := f.create().Handle(t.Context(), bad, false)
+	_, outsideErr := f.create().Handle(t.Context(), outside)
+	_, badErr := f.create().Handle(t.Context(), bad)
 	stored, _ := f.repository.List(t.Context())
 
 	if err != nil || id != 1 || published != 1 || f.publisher.Topics()[0] != event.TopicSchedules {
 		t.Fatalf("create: id %d err %v published %v", id, err, f.publisher.Topics())
 	}
-	if outsideErr == nil || outsideErr.Error() != "chat_id 不在允許清單內" || mcpOutsideID != nil {
-		t.Fatalf("outside %v, without the allowlist %v", outsideErr, mcpOutsideID)
+	if outsideErr == nil || outsideErr.Error() != "chat_id 不在允許清單內" {
+		t.Fatalf("outside %v", outsideErr)
 	}
-	if badErr == nil || !strings.HasPrefix(badErr.Error(), "錯誤：cron 規格看不懂：") || len(stored) != 2 {
+	if badErr == nil || !strings.HasPrefix(badErr.Error(), "錯誤：cron 規格看不懂：") || len(stored) != 1 {
 		t.Fatalf("bad %v, stored %d", badErr, len(stored))
 	}
 	f.source = fake.Settings{Err: scheduling.ErrSetupIncomplete}
-	_, setupErr := f.create().Handle(t.Context(), valid, true)
+	_, setupErr := f.create().Handle(t.Context(), valid)
 	f.source = fake.Settings{Err: &scheduling.InvalidSettingsError{Reason: "壞掉"}}
-	_, invalidErr := f.create().Handle(t.Context(), valid, true)
+	_, invalidErr := f.create().Handle(t.Context(), valid)
 	if !errors.Is(setupErr, scheduling.ErrSetupIncomplete) || invalidErr == nil || invalidErr.Error() != "設定無效：壞掉" {
 		t.Fatalf("setup %v, invalid %v", setupErr, invalidErr)
 	}

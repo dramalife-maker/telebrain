@@ -33,16 +33,15 @@ func NewCreateSchedule(repository schedule.Repository, settings scheduling.Setti
 	return &CreateSchedule{repository: repository, settings: settings, projects: projects, publisher: publisher, now: now}
 }
 
-// Handle validates the input as the Rust implementation does and stores it. With enforceAllowlist the chat must be
-// one of the allowed chats of the settings, as the console requires; the brain's tool does not. Settings that are
-// not usable are scheduling.ErrSetupIncomplete or an *scheduling.InvalidSettingsError and a rejected input a
-// *schedule.RuleError.
-func (command *CreateSchedule) Handle(ctx context.Context, input schedule.NewInput, enforceAllowlist bool) (int64, error) {
+// Handle validates the input as the Rust implementation does and stores it. The chat must be one of the allowed
+// chats of the settings, whoever creates the schedule. Settings that are not usable are scheduling.ErrSetupIncomplete
+// or an *scheduling.InvalidSettingsError and a rejected input a *schedule.RuleError.
+func (command *CreateSchedule) Handle(ctx context.Context, input schedule.NewInput) (int64, error) {
 	settings, err := command.settings.Handle(ctx)
 	if err != nil {
 		return 0, err
 	}
-	if enforceAllowlist && !chatIsAllowed(settings, input.ChatID) {
+	if !chatIsAllowed(settings, input.ChatID) {
 		return 0, rejected(outsideAllowlist)
 	}
 	draft, err := schedule.ValidateNew(ctx, input, settings, command.projects, command.now())

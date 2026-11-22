@@ -75,7 +75,7 @@ func (controller *Controller) Get(req *handler.EmptyRequest) (dto.GetResponse, e
 
 // Create validates and stores a schedule; the chat must be one the settings allow.
 func (controller *Controller) Create(req *handler.BodyRequest[dto.CreateRequest]) error {
-	id, err := controller.createSchedule.Handle(req.Ctx.Context(), req.Body.NewInput(), true)
+	id, err := controller.createSchedule.Handle(req.Ctx.Context(), req.Body.NewInput())
 	if err != nil {
 		return failure(err, "建立排程失敗")
 	}

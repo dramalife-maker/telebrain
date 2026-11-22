@@ -111,7 +111,7 @@ func (tools *ScheduleTools) Add(ctx context.Context, arguments ScheduleAddArgume
 			input.ThreadID = &thread
 		}
 	}
-	id, err := tools.create.Handle(ctx, input, false)
+	id, err := tools.create.Handle(ctx, input)
 	if err != nil {
 		return failureText(err)
 	}
