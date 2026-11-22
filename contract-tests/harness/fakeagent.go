@@ -256,6 +256,14 @@ func PermissionAskRule(match, kind, title, reply string) Rule {
 	}}
 }
 
+// PermissionAskPathRule asks for permission with rawInput.file_path set to path.
+func PermissionAskPathRule(match, kind, path, reply string) Rule {
+	return Rule{Match: match, Actions: []Action{
+		{Ask: &PermissionAsk{Kind: kind, Title: path, Path: path}},
+		{Reply: reply},
+	}}
+}
+
 // ClearLog truncates the agent log so later assertions ignore earlier traffic.
 func (agent *FakeAgent) ClearLog(t testing.TB) {
 	t.Helper()

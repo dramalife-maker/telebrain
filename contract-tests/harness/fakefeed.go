@@ -134,13 +134,23 @@ func (feed *FakeInboxFeed) serveUpdates(writer http.ResponseWriter, request *htt
 		if wait > 200*time.Millisecond {
 			wait = 200 * time.Millisecond
 		}
-		time.Sleep(wait)
+		timer := time.NewTimer(wait)
+		defer timer.Stop()
+		select {
+		case <-request.Context().Done():
+			writeJSON(writer, map[string]any{"messages": []ObservedMessage{}, "next_offset": next})
+			return
+		case <-timer.C:
+		}
 		feed.mutex.Lock()
 		batch = append([]ObservedMessage(nil), feed.queue...)
 		feed.queue = nil
 		next = feed.offset + int64(len(batch))
 		feed.offset = next
 		feed.mutex.Unlock()
+	}
+	if batch == nil {
+		batch = []ObservedMessage{}
 	}
 	writeJSON(writer, map[string]any{
 		"messages":    batch,
@@ -149,15 +159,23 @@ func (feed *FakeInboxFeed) serveUpdates(writer http.ResponseWriter, request *htt
 }
 
 func writeJSON(writer http.ResponseWriter, value any) {
+	payload, err := json.Marshal(value)
+	if err != nil {
+		http.Error(writer, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	writer.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(writer).Encode(value)
+	writer.Header().Set("Content-Length", strconv.Itoa(len(payload)))
+	_, _ = writer.Write(payload)
 }
 
 // ObservedText builds a minimal inbound text ObservedMessage.
+// Date is ObservedMessageTime(now); pair with DigestTimesForForceWindow so the
+// forced digest window always includes the message regardless of wall-clock hour.
 func ObservedText(messageID, chatID int64, isGroup bool, text string, mentions bool) ObservedMessage {
 	from := "同事"
 	title := "工作群"
-	date := "2026-11-22T03:00:00+08:00"
+	date := ObservedMessageTime(time.Now()).Format(time.RFC3339)
 	msg := ObservedMessage{
 		MessageID: messageID, ChatID: chatID, IsGroup: isGroup,
 		From: &from, Date: date, Text: &text, MentionsOperator: mentions,
@@ -165,6 +183,15 @@ func ObservedText(messageID, chatID int64, isGroup bool, text string, mentions b
 	if isGroup {
 		msg.ChatTitle = &title
 	}
+	return msg
+}
+
+// ObservedOutgoing builds an operator outbound text ObservedMessage.
+func ObservedOutgoing(messageID, chatID int64, isGroup bool, text string) ObservedMessage {
+	msg := ObservedText(messageID, chatID, isGroup, text, false)
+	msg.Outgoing = true
+	from := "alice"
+	msg.From = &from
 	return msg
 }
 

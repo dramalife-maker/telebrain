@@ -221,6 +221,24 @@ func (bot *FakeBot) SendText(chatID, userID int64, text string) int64 {
 	return messageID
 }
 
+// SendTextReply injects a text message that replies to replyToMessageID.
+func (bot *FakeBot) SendTextReply(chatID, userID, replyToMessageID int64, text string) int64 {
+	messageID := bot.allocateMessageID()
+	bot.enqueueUpdate(map[string]any{"message": map[string]any{
+		"message_id": messageID,
+		"date":       time.Now().Unix(),
+		"chat":       buildChat(chatID),
+		"from":       buildUser(userID),
+		"text":       text,
+		"reply_to_message": map[string]any{
+			"message_id": replyToMessageID,
+			"date":       time.Now().Unix(),
+			"chat":       buildChat(chatID),
+		},
+	}})
+	return messageID
+}
+
 // SendTextInThread injects a text message from userID in topic threadID of chatID and returns its message_id.
 func (bot *FakeBot) SendTextInThread(chatID, userID, threadID int64, text string) int64 {
 	messageID := bot.allocateMessageID()

@@ -1045,6 +1045,87 @@ func Test_EnableInbox_MutatesConfig(t *testing.T) {
 	if dm[0]["chat_id"] != int64(111) || dm[0]["label"] != "小美" {
 		t.Fatalf("dm = %v", dm)
 	}
+	times, ok := inbox["digest_times"].([]any)
+	if !ok || len(times) != 1 {
+		t.Fatalf("digest_times = %v, want one HH:MM from DigestTimesForForceWindow", inbox["digest_times"])
+	}
+	slot, _ := times[0].(string)
+	if len(slot) != 5 || slot[2] != ':' {
+		t.Fatalf("digest_times[0] = %q, want HH:MM", slot)
+	}
+}
+
+// Feature: digest 視窗與訊息時間不依賴牆鐘小時
+//
+//	Scenario: 固定「現在＝12:31」時，新 digest_times 讓訊息落在視窗內；舊 12:30／20:00 則落在外面
+func Test_DigestWindow_MessageInsideForceWindow_At1231(t *testing.T) {
+	loc := InboxSchedulerLoc()
+	now := time.Date(2026, 11, 22, 12, 31, 0, 0, loc)
+	msg := ObservedMessageTime(now)
+	times := DigestTimesForForceWindow(now)
+	if len(times) != 1 || times[0] != "09:31" {
+		t.Fatalf("DigestTimesForForceWindow(12:31) = %v, want [09:31]", times)
+	}
+	prevNew := PreviousDigestSlotStart(now)
+	if !msg.After(prevNew) {
+		t.Fatalf("message %s must be after new window start %s", msg.Format(time.RFC3339), prevNew.Format(time.RFC3339))
+	}
+	// Old EnableInbox fixture: digest_times 12:30／20:00 → previous slot at 12:31 is 12:30.
+	prevOld := time.Date(2026, 11, 22, 12, 30, 0, 0, loc)
+	if !msg.Before(prevOld) {
+		t.Fatalf("old fixture at 12:31: message %s must be before window start %s", msg.Format(time.RFC3339), prevOld.Format(time.RFC3339))
+	}
+}
+
+// Feature: 主動建議腳本與讀取輔助（contract-tests batch9）
+func Test_AdviceScriptRules_AndHelpers(t *testing.T) {
+	suggest := AdviceSuggestRule()
+	if suggest.Match != adviceAnalyzeMatch || !strings.Contains(suggest.Actions[0].Reply, `"decision":"suggest"`) {
+		t.Fatalf("suggest = %+v", suggest)
+	}
+	skip := AdviceSkipRule()
+	if !strings.Contains(skip.Actions[0].Reply, `"decision":"skip"`) {
+		t.Fatalf("skip = %+v", skip)
+	}
+	dup := AdviceDuplicateRule(20)
+	if !strings.Contains(dup.Actions[0].Reply, `"duplicate_of":20`) {
+		t.Fatalf("dup = %+v", dup)
+	}
+	reeval := ReevalResolvedRule()
+	if reeval.Match != adviceReevalMatch || !strings.Contains(reeval.Actions[0].Reply, `"decision":"resolved"`) {
+		t.Fatalf("reeval = %+v", reeval)
+	}
+	group := GroupReevalUpdateRule(1275841, 96, "廠商補充 ErrorCode 99")
+	if group.Match != adviceGroupMatch || !strings.Contains(group.Actions[0].Reply, `"message_id":1275841`) {
+		t.Fatalf("group = %+v", group)
+	}
+	ref := McpAgentRefRule("https://notion.example/p1")
+	if ref.Match != mcpAgentSinkMatch || !strings.Contains(ref.Actions[0].Reply, "REF: https://notion.example/p1") {
+		t.Fatalf("ref = %+v", ref)
+	}
+	out := ObservedOutgoing(510, -100, true, "已回覆對方")
+	if !out.Outgoing || out.Text == nil || *out.Text != "已回覆對方" {
+		t.Fatalf("outgoing = %+v", out)
+	}
+	config := map[string]any{}
+	EnableInboxAdvice([]int64{111}, []int64{-100777})(config)
+	inbox := config["inbox"].(map[string]any)
+	if inbox["advice_enabled"] != true {
+		t.Fatalf("advice_enabled = %v", inbox["advice_enabled"])
+	}
+	EnableTodoDestinationMcpAgent("notion", "http://127.0.0.1:9/", "tok", "寫進收件匣")(config)
+	if inbox["todo_destination"] != "mcp_agent" || inbox["todo_mcp_name"] != "notion" {
+		t.Fatalf("todo dest = %v", inbox)
+	}
+	listing := map[string]any{
+		"advice": []any{
+			map[string]any{"id": float64(20), "summary": "摘要"},
+		},
+	}
+	items := ReadAdviceList(t, listing)
+	if len(items) != 1 || items[0]["id"] != float64(20) {
+		t.Fatalf("ReadAdviceList = %v", items)
+	}
 }
 
 // Feature: 假外部 MCP
