@@ -80,6 +80,8 @@ type fakeTelegram struct {
 	methods []string
 	sent    []sentMessage
 	getMeOK bool
+	// holdGetMe, when set, makes getMe wait until it is closed.
+	holdGetMe chan struct{}
 }
 
 func newFakeTelegram(t *testing.T, getMeOK bool) *fakeTelegram {
@@ -99,6 +101,13 @@ func newFakeTelegram(t *testing.T, getMeOK bool) *fakeTelegram {
 		writer.Header().Set("Content-Type", "application/json")
 		switch method {
 		case "getMe":
+			if fake.holdGetMe != nil {
+				select {
+				case <-fake.holdGetMe:
+				case <-request.Context().Done():
+					return
+				}
+			}
 			if !fake.getMeOK {
 				_, _ = writer.Write([]byte(`{"ok":false,"error_code":401,"description":"Unauthorized"}`))
 				return
@@ -149,6 +158,12 @@ func startSupervisor(t *testing.T, telegramURL string) *harness {
 // startSupervisorWith starts the supervisor after prepare has been given the state, before the first mode is chosen.
 func startSupervisorWith(t *testing.T, telegramURL string, prepare func(*supervisor.State)) *harness {
 	t.Helper()
+	return startSupervisorSync(t, telegramURL, prepare, nil)
+}
+
+// startSupervisorSync is startSupervisorWith with a todo sync starter, which the supervisor starts in running mode.
+func startSupervisorSync(t *testing.T, telegramURL string, prepare func(*supervisor.State), sync supervisor.SyncStarter) *harness {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*waitTimeout)
 	t.Cleanup(cancel)
 	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "supervisor.db"))
@@ -177,7 +192,8 @@ func startSupervisorWith(t *testing.T, telegramURL string, prepare func(*supervi
 		State:           state,
 		Gate:            gate,
 		Console:         console,
-		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, nil, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir())),
+		Sync:            sync,
+		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir())),
 		TelegramBaseURL: telegramURL,
 		Output:          output,
 	})

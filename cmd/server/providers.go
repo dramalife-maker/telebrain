@@ -60,6 +60,7 @@ func provideSupervisorDependencies(
 	gate *supervisor.ApplyGate,
 	console *routers.Console,
 	conversationService supervisor.Conversation,
+	sync supervisor.SyncStarter,
 	telegramBaseURL TelegramBaseURL,
 	output io.Writer,
 ) supervisor.Dependencies {
@@ -69,6 +70,7 @@ func provideSupervisorDependencies(
 		Gate:            gate,
 		Console:         console,
 		Conversation:    conversationService,
+		Sync:            sync,
 		TelegramBaseURL: string(telegramBaseURL),
 		Output:          output,
 	}

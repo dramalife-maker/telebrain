@@ -178,7 +178,7 @@ var (
 		wire.Bind(new(todosyncdomain.Remote), new(*todosyncservice.Remote)),
 		provideTodoSyncDependencies,
 		todosyncservice.NewService,
-		wire.Bind(new(conversation.SyncStarter), new(*todosyncservice.Service)),
+		wire.Bind(new(supervisor.SyncStarter), new(*todosyncservice.Service)),
 		todosyncctrl.NewController,
 	)
 

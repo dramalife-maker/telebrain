@@ -15,6 +15,7 @@ import (
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/routers"
 	"telebrain/services/telegram"
+	todosyncservice "telebrain/services/todosync"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -32,6 +33,12 @@ type Conversation interface {
 	Start(ctx context.Context, config settingsdomain.Config, client *telegram.Client, botUsername string) (stop func())
 }
 
+// SyncStarter runs the todo sync loop of a running configuration; the returned function stops it and waits for the
+// run in progress.
+type SyncStarter interface {
+	Start(ctx context.Context, options todosyncservice.Options) (stop func())
+}
+
 // Dependencies are the collaborators of a Supervisor.
 type Dependencies struct {
 	Repository settingsdomain.Repository
@@ -40,6 +47,8 @@ type Dependencies struct {
 	Console    *routers.Console
 	// Conversation connects the allowed Telegram messages to the brain in running mode.
 	Conversation Conversation
+	// Sync, when set, runs next to the conversation for as long as running mode lasts, whether or not Telegram connects.
+	Sync SyncStarter
 	// TelegramBaseURL is the Bot API base URL without a trailing slash.
 	TelegramBaseURL string
 	// Output receives the setup-mode URL line.
@@ -138,7 +147,12 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	supervisor.State.enterRunning(config.MCP.Port, config.MCP.Token)
 	slog.InfoContext(ctx, "running mode ready", "address", address, "brain_agent", config.Brain.Agent)
 
-	// 2. 連線 Telegram：驗證 token、問候主場、開始輪詢
+	// 2. 待辦同步與 Telegram 無關，running 模式一開始就啟動
+	if supervisor.Sync != nil {
+		defer supervisor.Sync.Start(ctx, todosyncservice.Options{})()
+	}
+
+	// 3. 連線 Telegram：驗證 token、問候主場、開始輪詢
 	client := telegram.NewClient(supervisor.TelegramBaseURL, config.Chat.Token)
 	stopConversation, err := supervisor.startTelegram(ctx, client, config)
 	if err != nil {
@@ -146,7 +160,7 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	}
 	defer stopConversation()
 
-	// 3. 等套用請求或結束
+	// 4. 等套用請求或結束
 	for {
 		select {
 		case <-ctx.Done():

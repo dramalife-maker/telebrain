@@ -26,7 +26,6 @@ import (
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
 	"telebrain/services/telegram"
-	todosyncservice "telebrain/services/todosync"
 )
 
 const (
@@ -56,7 +55,6 @@ type Service struct {
 	audit          brain.AuditWriter
 	scheduler      SchedulerStarter
 	downloads      Downloads
-	sync           SyncStarter
 	notifier       *MemoryNotifier
 	workdir        Workdir
 }
@@ -95,11 +93,6 @@ type SweepStarter interface {
 	Start(ctx context.Context, options downloads.Options) (stop func())
 }
 
-// SyncStarter runs the todo sync loop of the running configuration; the returned function stops it.
-type SyncStarter interface {
-	Start(ctx context.Context, options todosyncservice.Options) (stop func())
-}
-
 // SchedulerStarter runs the scheduler of the running configuration; the returned function stops it.
 type SchedulerStarter interface {
 	Start(ctx context.Context, options scheduler.Options) (stop func())
@@ -119,13 +112,12 @@ func NewService(
 	audit brain.AuditWriter,
 	scheduler SchedulerStarter,
 	downloads Downloads,
-	sync SyncStarter,
 	notifier *MemoryNotifier,
 	workdir Workdir,
 ) *Service {
 	return &Service{
 		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
-		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, sync: sync, notifier: notifier, workdir: workdir,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, notifier: notifier, workdir: workdir,
 	}
 }
 
@@ -197,10 +189,6 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 			AllowedTitles: tools,
 		})
 	}
-	stopSync := func() {}
-	if service.sync != nil {
-		stopSync = service.sync.Start(ctx, todosyncservice.Options{})
-	}
 	stopSweep := func() {}
 	if service.downloads.Sweep != nil {
 		stopSweep = service.downloads.Sweep.Start(ctx, downloads.Options{})
@@ -246,7 +234,6 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		}
 		stopScheduler()
 		stopSweep()
-		stopSync()
 		detachNotifier()
 		service.notifier.Wait()
 		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
