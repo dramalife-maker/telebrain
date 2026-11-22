@@ -118,6 +118,10 @@ type BotAnswerer interface {
 type Buttons struct {
 	Add     Adder
 	Dismiss Dismisser
+	// Advice and AdviceAccept answer the buttons under the notices of advice; without them those presses are answered as
+	// not running.
+	Advice       AdviceReader
+	AdviceAccept AdviceAcceptor
 }
 
 // reply is the answer to a press: the toast, whether it is a pop-up, and the label that replaces the pressed row ("" keeps it).
@@ -141,6 +145,14 @@ func (buttons *Buttons) Handle(ctx context.Context, bot BotAnswerer, allowlist *
 	}
 	if query.Message == nil || !allowlist.AdmitPresser(chatID, query.From.ID) {
 		answer(ctx, bot, query.ID, answerNotAllowed, false)
+		return
+	}
+	if strings.HasPrefix(query.Data, adviceDataPrefix) {
+		if action, id, valid := parseAdviceData(query.Data); valid {
+			buttons.handleAdvice(ctx, bot, query, action, id)
+			return
+		}
+		answer(ctx, bot, query.ID, "", false)
 		return
 	}
 	press, isInbox := ParseButtonData(query.Data)

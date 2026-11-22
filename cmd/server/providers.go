@@ -21,12 +21,14 @@ import (
 	"telebrain/cmd/rdbms/migrate"
 	eventsctrl "telebrain/controllers/events"
 	logsctrl "telebrain/controllers/logs"
+	testticksctrl "telebrain/controllers/testticks"
 	viewsctrl "telebrain/controllers/views"
 	domainagent "telebrain/domain/agent"
 	attachmentdomain "telebrain/domain/attachment"
 	"telebrain/domain/event"
 	inboxdomain "telebrain/domain/inbox"
 	"telebrain/domain/relay"
+	runtimedomain "telebrain/domain/runtime"
 	settingsdomain "telebrain/domain/settings"
 	tododomain "telebrain/domain/todo"
 	todosyncdomain "telebrain/domain/todosync"
@@ -134,6 +136,30 @@ func provideInboxClassifier(resolver domainagent.Resolver, settings settingsdoma
 	}
 }
 
+// provideAdviceAnalyzer runs the advice turns on the agent the brain runs on.
+func provideAdviceAnalyzer(resolver domainagent.Resolver, settings settingsdomain.Repository) *inboxservice.AgentAdviceAnalyzer {
+	return &inboxservice.AgentAdviceAnalyzer{
+		Resolver: resolver,
+		AgentName: func(ctx context.Context) (string, error) {
+			result, err := settings.Load(ctx)
+			if err != nil {
+				return "", err
+			}
+			return result.Config.Brain.Agent, nil
+		},
+	}
+}
+
+// provideAdviceRunner assembles the proactive advice; the bot it delivers through is attached when the bot is connected.
+func provideAdviceRunner(advice inboxdomain.AdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, now func() time.Time) *inboxservice.AdviceRunner {
+	return &inboxservice.AdviceRunner{Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Now: now}
+}
+
+// provideTestTicks serves the routes that run one advice tick on demand when they are enabled.
+func provideTestTicks(enabled TestTickTriggers, runner *inboxservice.AdviceRunner, settings settingsdomain.Repository, runtime runtimedomain.StatusProvider) *testticksctrl.Controller {
+	return testticksctrl.NewController(enabled.Enabled, runner, settings, runtime)
+}
+
 // provideInboxTitles resolves chat titles from the dialogs of the user client.
 func provideInboxTitles(hub *userclientdomain.Hub) inboxservice.Titles {
 	return inboxservice.HubTitles{Hub: hub}
@@ -142,6 +168,7 @@ func provideInboxTitles(hub *userclientdomain.Hub) inboxservice.Titles {
 // provideDigest assembles the inbox digest; the bot it reports to is attached when the bot is connected.
 func provideDigest(
 	store *inboxservice.Store,
+	surfaced inboxservice.SurfacedSources,
 	root inboxservice.Root,
 	candidates inboxdomain.CandidateRepository,
 	processed inboxdomain.ProcessedRepository,
@@ -154,18 +181,18 @@ func provideDigest(
 ) *inboxservice.Digest {
 	return &inboxservice.Digest{
 		Store: store, Root: root, Candidates: candidates, Processed: processed, State: state, Settings: settings,
-		Classifier: classifier, Titles: titles, Gate: gate, Now: now,
+		Classifier: classifier, Surfaced: surfaced, Titles: titles, Gate: gate, Now: now,
 	}
 }
 
 // provideInboxService runs the digest in the background of a running configuration.
-func provideInboxService(digest *inboxservice.Digest, root inboxservice.Root, state inboxdomain.DigestStateRepository) *inboxservice.Service {
-	return &inboxservice.Service{Digest: digest, Root: root, State: state}
+func provideInboxService(digest *inboxservice.Digest, root inboxservice.Root, state inboxdomain.DigestStateRepository, advice *inboxservice.AdviceRunner) *inboxservice.Service {
+	return &inboxservice.Service{Digest: digest, Root: root, State: state, Advice: advice}
 }
 
 // provideInboxButtons answers the presses of the confirmation buttons.
-func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate) *inboxservice.Buttons {
-	return &inboxservice.Buttons{Add: add, Dismiss: dismiss}
+func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, accept *inboxcommand.AcceptAdvice, advice inboxdomain.AdviceRepository) *inboxservice.Buttons {
+	return &inboxservice.Buttons{Add: add, Dismiss: dismiss, Advice: advice, AdviceAccept: accept}
 }
 
 // provideUserClientService creates the receive task of the user account: over MTProto, or over the inbox test feed when

@@ -1,0 +1,179 @@
+package command
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"telebrain/domain/inbox"
+)
+
+// AdviceOutcome is how an accept of an advice ended.
+type AdviceOutcome int
+
+// Outcomes of AcceptAdvice.
+const (
+	// AdviceAdded is a source added to the todos now; Ref is its reference.
+	AdviceAdded AdviceOutcome = iota
+	// AdviceAlreadyAdded is an advice whose source is already a todo; Ref is its reference.
+	AdviceAlreadyAdded
+	// AdviceProcessing is an add of the source that is still in progress.
+	AdviceProcessing
+	// AdviceInvalidState is an advice that is not open, or whose source was set aside.
+	AdviceInvalidState
+	// AdviceNoSource is an advice that owns no inbound message.
+	AdviceNoSource
+	// AdviceNotFound is an advice that does not exist.
+	AdviceNotFound
+	// AdviceSourceMissing is a source message that is no longer in the chat file.
+	AdviceSourceMissing
+	// AdviceFailed is a destination that refused or failed; Reason says why and the advice has no todo.
+	AdviceFailed
+)
+
+// AdviceAccepted is the result of AcceptAdvice.
+type AdviceAccepted struct {
+	Outcome AdviceOutcome
+	Ref     string
+	Reason  string
+}
+
+// AcceptAdvice adds the newest inbound message an advice owns to the todos and records the todo on the advice.
+type AcceptAdvice struct {
+	advice     inbox.AdviceRepository
+	candidates inbox.CandidateRepository
+	records    inbox.RecordFinder
+	add        *AddCandidate
+	now        func() time.Time
+}
+
+// NewAcceptAdvice creates the command; now is time.Now in production.
+func NewAcceptAdvice(advice inbox.AdviceRepository, candidates inbox.CandidateRepository, records inbox.RecordFinder, add *AddCandidate, now func() time.Time) *AcceptAdvice {
+	return &AcceptAdvice{advice: advice, candidates: candidates, records: records, add: add, now: now}
+}
+
+// Handle adds the source of the advice. A source without a candidate gets one from its raw message first. The error is a
+// database failure; every other end is an outcome.
+func (command *AcceptAdvice) Handle(ctx context.Context, id int64) (AdviceAccepted, error) {
+	advice, err := command.advice.Get(ctx, id)
+	switch {
+	case errors.Is(err, inbox.ErrAdviceNotFound):
+		return AdviceAccepted{Outcome: AdviceNotFound}, nil
+	case err != nil:
+		return AdviceAccepted{}, err
+	case !advice.Open():
+		return AdviceAccepted{Outcome: AdviceInvalidState}, nil
+	case advice.TodoRef != nil:
+		return AdviceAccepted{Outcome: AdviceAlreadyAdded, Ref: *advice.TodoRef}, nil
+	}
+	source, owned, err := command.advice.LatestOwnedInbound(ctx, id)
+	if err != nil {
+		return AdviceAccepted{}, err
+	}
+	if !owned {
+		return AdviceAccepted{Outcome: AdviceNoSource}, nil
+	}
+	candidate, found, err := command.candidateOf(ctx, source)
+	if err != nil {
+		return AdviceAccepted{}, err
+	}
+	if !found {
+		return AdviceAccepted{Outcome: AdviceSourceMissing}, nil
+	}
+	reference, err := command.add.Handle(ctx, candidate.ID)
+	var sinkErr *inbox.SinkError
+	switch {
+	case err == nil:
+		return command.record(ctx, id, reference, AdviceAdded)
+	case errors.As(err, &sinkErr):
+		return AdviceAccepted{Outcome: AdviceFailed, Reason: sinkErr.Reason}, nil
+	case errors.Is(err, inbox.ErrProcessing), errors.Is(err, inbox.ErrClaimLost):
+		return AdviceAccepted{Outcome: AdviceProcessing}, nil
+	case errors.Is(err, inbox.ErrRecordNotFound), errors.Is(err, inbox.ErrCandidateNotFound):
+		return AdviceAccepted{Outcome: AdviceSourceMissing}, nil
+	case errors.Is(err, inbox.ErrAlreadyProcessed):
+		return command.adopt(ctx, id, source)
+	default:
+		slog.ErrorContext(ctx, "could not add the source of an advice", "advice", id, "error", err)
+		return AdviceAccepted{Outcome: AdviceFailed, Reason: err.Error()}, nil
+	}
+}
+
+// candidateOf returns the candidate of the source, made from its raw message when there is none; found is false when
+// the message is no longer in the chat file.
+func (command *AcceptAdvice) candidateOf(ctx context.Context, source inbox.SourceRef) (inbox.Candidate, bool, error) {
+	candidate, err := command.candidates.FindByKey(ctx, source.ChatID, source.ThreadKey, source.MessageID)
+	if err == nil {
+		return candidate, true, nil
+	}
+	if !errors.Is(err, inbox.ErrCandidateNotFound) {
+		return inbox.Candidate{}, false, err
+	}
+	var thread *string
+	if source.ThreadKey != "" {
+		thread = &source.ThreadKey
+	}
+	record, found, err := command.records.Find(source.ChatID, thread, source.MessageID)
+	if err != nil || !found {
+		return inbox.Candidate{}, false, err
+	}
+	candidate, err = command.candidates.Ensure(ctx, inbox.NewCandidateOf(record, chatTitleOf(record)), command.now())
+	return candidate, err == nil, err
+}
+
+// record writes the todo of an add onto the advice; an advice that closed in the meantime has no todo.
+func (command *AcceptAdvice) record(ctx context.Context, id int64, reference string, outcome AdviceOutcome) (AdviceAccepted, error) {
+	written, err := command.advice.SetTodoRef(ctx, id, reference, command.now())
+	if err != nil {
+		return AdviceAccepted{}, err
+	}
+	if !written {
+		return AdviceAccepted{Outcome: AdviceInvalidState}, nil
+	}
+	return AdviceAccepted{Outcome: outcome, Ref: reference}, nil
+}
+
+// adopt takes the todo of a source that was already added from the digest as the todo of the advice.
+func (command *AcceptAdvice) adopt(ctx context.Context, id int64, source inbox.SourceRef) (AdviceAccepted, error) {
+	candidate, err := command.candidates.FindByKey(ctx, source.ChatID, source.ThreadKey, source.MessageID)
+	if err != nil {
+		return AdviceAccepted{}, err
+	}
+	if candidate.TodoRef == nil {
+		return AdviceAccepted{Outcome: AdviceInvalidState}, nil
+	}
+	return command.record(ctx, id, *candidate.TodoRef, AdviceAlreadyAdded)
+}
+
+// DismissAdvice sets an open advice aside.
+type DismissAdvice struct {
+	advice inbox.AdviceRepository
+	now    func() time.Time
+}
+
+// NewDismissAdvice creates the command.
+func NewDismissAdvice(advice inbox.AdviceRepository, now func() time.Time) *DismissAdvice {
+	return &DismissAdvice{advice: advice, now: now}
+}
+
+// Handle dismisses the advice; inbox.ErrAdviceNotFound or inbox.ErrAdviceInvalidState otherwise.
+func (command *DismissAdvice) Handle(ctx context.Context, id int64) error {
+	return command.advice.Dismiss(ctx, id, command.now())
+}
+
+// RestoreAdvice brings a dismissed advice back.
+type RestoreAdvice struct {
+	advice inbox.AdviceRepository
+	now    func() time.Time
+}
+
+// NewRestoreAdvice creates the command.
+func NewRestoreAdvice(advice inbox.AdviceRepository, now func() time.Time) *RestoreAdvice {
+	return &RestoreAdvice{advice: advice, now: now}
+}
+
+// Handle restores the advice; inbox.ErrAdviceNotFound or inbox.ErrAdviceInvalidState otherwise.
+func (command *RestoreAdvice) Handle(ctx context.Context, id int64) error {
+	return command.advice.Restore(ctx, id, command.now())
+}

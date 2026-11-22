@@ -1,0 +1,687 @@
+package inbox_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"telebrain/application/userclient/unit_test/fake"
+	"telebrain/cmd/rdbms/migrate"
+	"telebrain/database/repository"
+	"telebrain/domain/agent"
+	domain "telebrain/domain/inbox"
+	settingsdomain "telebrain/domain/settings"
+	"telebrain/services/inbox"
+	"telebrain/services/telegram"
+
+	"pkg/rdbms"
+)
+
+const (
+	suggestJSON  = `{"decision":"suggest","duplicate_of":null,"summary":"對方請確認範圍","facts":["來源有請求"],"questions":["範圍是什麼？"],"next_step":"回覆釐清","reply_draft":"請問細部範圍？"}`
+	skipJSON     = `{"decision":"skip","duplicate_of":null,"summary":"","facts":[],"questions":[],"next_step":"","reply_draft":null}`
+	adviceChatID = int64(-100777)
+	homeChatID   = int64(1001)
+)
+
+// adviceScript is an analyzer that answers each kind of turn from a function and counts the turns.
+type adviceScript struct {
+	mutex     sync.Mutex
+	analyze   func(ctx context.Context, snapshot string, open []domain.OpenSuggestion) (string, error)
+	reevaluat func(ctx context.Context, input string, allowResolved bool) (string, error)
+	group     func(ctx context.Context, input string, allowResolved bool) (string, error)
+	analyzed  int
+	grouped   int
+	singled   int
+	prompts   []string
+}
+
+func (script *adviceScript) Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion) (string, error) {
+	script.mutex.Lock()
+	script.analyzed++
+	script.prompts = append(script.prompts, domain.BuildAdvicePrompt(snapshot, open))
+	call := script.analyze
+	script.mutex.Unlock()
+	return call(ctx, snapshot, open)
+}
+
+func (script *adviceScript) Reevaluate(ctx context.Context, input string, allowResolved bool) (string, error) {
+	script.mutex.Lock()
+	script.singled++
+	call := script.reevaluat
+	script.mutex.Unlock()
+	return call(ctx, input, allowResolved)
+}
+
+func (script *adviceScript) ReevaluateGroup(ctx context.Context, input string, allowResolved bool) (string, error) {
+	script.mutex.Lock()
+	script.grouped++
+	call := script.group
+	script.mutex.Unlock()
+	return call(ctx, input, allowResolved)
+}
+
+func (script *adviceScript) counts() (analyzed, grouped, singled int) {
+	script.mutex.Lock()
+	defer script.mutex.Unlock()
+	return script.analyzed, script.grouped, script.singled
+}
+
+type sentNotice struct {
+	chatID   int64
+	threadID *int64
+	replyTo  int64
+	id       int64
+	text     string
+	keyboard telegram.InlineKeyboardMarkup
+}
+
+// adviceChat is the bot: it records every message and edit.
+type adviceChat struct {
+	mutex   sync.Mutex
+	nextID  int64
+	sent    []sentNotice
+	edits   []sentNotice
+	replies []sentNotice
+	failure error
+}
+
+func (chat *adviceChat) SendInlineKeyboard(_ context.Context, chatID int64, threadID *int64, text string, keyboard telegram.InlineKeyboardMarkup) (int64, error) {
+	chat.mutex.Lock()
+	defer chat.mutex.Unlock()
+	if chat.failure != nil {
+		return 0, chat.failure
+	}
+	chat.nextID++
+	chat.sent = append(chat.sent, sentNotice{chatID: chatID, threadID: threadID, id: 900 + chat.nextID, text: text, keyboard: keyboard})
+	return 900 + chat.nextID, nil
+}
+
+func (chat *adviceChat) EditMessageText(_ context.Context, chatID, messageID int64, text string, keyboard telegram.InlineKeyboardMarkup) error {
+	chat.mutex.Lock()
+	defer chat.mutex.Unlock()
+	chat.edits = append(chat.edits, sentNotice{chatID: chatID, id: messageID, text: text, keyboard: keyboard})
+	return nil
+}
+
+func (chat *adviceChat) SendReply(_ context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error) {
+	chat.mutex.Lock()
+	defer chat.mutex.Unlock()
+	chat.nextID++
+	chat.replies = append(chat.replies, sentNotice{chatID: chatID, threadID: threadID, replyTo: replyTo, id: 900 + chat.nextID, text: text})
+	return 900 + chat.nextID, nil
+}
+
+func (chat *adviceChat) notices() []sentNotice {
+	chat.mutex.Lock()
+	defer chat.mutex.Unlock()
+	return append([]sentNotice(nil), chat.sent...)
+}
+
+type adviceFixture struct {
+	repository *repository.InboxAdviceRepository
+	store      *inbox.Store
+	runner     *inbox.AdviceRunner
+	script     *adviceScript
+	chat       *adviceChat
+	config     settingsdomain.Config
+	now        time.Time
+}
+
+func newAdviceFixture(t *testing.T) *adviceFixture {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	t.Cleanup(cancel)
+	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "advice.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rdbms.Close(db) })
+	if err := migrate.Run(ctx, db, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	config := settingsdomain.NewFirstRunConfig()
+	config.Chat.GroupID = homeChatID
+	config.Inbox.UserClientConfigured = true
+	config.Inbox.AdviceEnabled = true
+	config.Inbox.GroupWhitelist = []settingsdomain.InboxWhitelistEntry{{ChatID: adviceChatID}}
+	fixture := &adviceFixture{
+		repository: repository.NewInboxAdviceRepository(db),
+		store:      inbox.NewStore(inbox.Root(t.TempDir())),
+		script:     &adviceScript{},
+		chat:       &adviceChat{},
+		config:     config,
+		now:        at("2026-11-22 14:00:00"),
+	}
+	fixture.script.analyze = func(context.Context, string, []domain.OpenSuggestion) (string, error) { return suggestJSON, nil }
+	fixture.script.reevaluat = func(context.Context, string, bool) (string, error) {
+		return "", errors.New("unexpected single re-evaluation")
+	}
+	fixture.script.group = func(context.Context, string, bool) (string, error) {
+		return "", errors.New("unexpected group re-evaluation")
+	}
+	fixture.runner = &inbox.AdviceRunner{
+		Repo: fixture.repository, Store: fixture.store, Analyzer: fixture.script,
+		Gate: inbox.Gate{Sessions: fake.Sessions{}, FeedOverride: true}, Now: func() time.Time { return fixture.now },
+	}
+	fixture.runner.Attach(fixture.chat)
+	return fixture
+}
+
+// capture stores a message of the whitelisted chat dated minutesAgo before the fixture clock.
+func (fixture *adviceFixture) capture(t *testing.T, direction domain.Direction, id int64, minutesAgo int, text string) {
+	t.Helper()
+	date := fixture.now.Add(-time.Duration(minutesAgo) * time.Minute).Format(time.RFC3339)
+	record := domain.Record{MessageID: id, ChatID: adviceChatID, Direction: direction, From: str("alice"), Date: date, ChatTitle: str("工作群"), Text: str(text)}
+	if _, err := fixture.store.Append(record); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (fixture *adviceFixture) tick(t *testing.T) int {
+	t.Helper()
+	delivered, err := fixture.runner.Tick(t.Context(), fixture.config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return delivered
+}
+
+func (fixture *adviceFixture) active(t *testing.T) []domain.AdviceBatch {
+	t.Helper()
+	batches, err := fixture.repository.ListActive(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return batches
+}
+
+// delivered runs a tick that analyzes and delivers one advice for message 500 and returns it.
+func (fixture *adviceFixture) delivered(t *testing.T) domain.AdviceBatch {
+	t.Helper()
+	fixture.capture(t, domain.In, 500, 30, "@alice 請確認活動名單範圍")
+	if fixture.tick(t) != 1 {
+		t.Fatal("the first tick did not deliver")
+	}
+	batches := fixture.active(t)
+	if len(batches) != 1 {
+		t.Fatalf("active advice = %d", len(batches))
+	}
+	return batches[0]
+}
+
+// Feature: 主動建議
+//
+//	Scenario: 分析一次、送到主場一次，來源標籤與按鈕帶上，第二次 tick 不重送（go-inbox-advice: Proactive advice parity）
+//	  Given 白名單群組的一則請求，建議已啟用
+//	  When tick 兩次
+//	  Then 主場只收到一則通知：文字含「Inbox 建議 #」「來源：」「工作群」，按鈕為 advice:add:<id>，送到主場聊天；分析只跑一次；批次為 sent，帶訊息 id
+func Test_AdviceRunner_DeliversOnceToTheHome(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	fixture.capture(t, domain.In, 500, 30, "@alice 請確認活動名單範圍")
+
+	first := fixture.tick(t)
+	second := fixture.tick(t)
+
+	notices := fixture.chat.notices()
+	analyzed, _, _ := fixture.script.counts()
+	active := fixture.active(t)
+	if first != 1 || second != 0 || len(notices) != 1 || analyzed != 1 || len(active) != 1 {
+		t.Fatalf("delivered %d then %d, notices %d, analyzed %d, active %d", first, second, len(notices), analyzed, len(active))
+	}
+	notice := notices[0]
+	if !strings.Contains(notice.text, "Inbox 建議 #") || !strings.Contains(notice.text, "來源：") || !strings.Contains(notice.text, "工作群") || notice.chatID != homeChatID {
+		t.Fatalf("notice = %+v", notice)
+	}
+	wantData := fmt.Sprintf("advice:add:%d", active[0].ID)
+	if got := notice.keyboard.InlineKeyboard; len(got) != 1 || got[0][0].CallbackData != wantData {
+		t.Fatalf("keyboard = %+v, want %s", got, wantData)
+	}
+	if active[0].Status != domain.AdviceSent || active[0].SentMessageID == nil || *active[0].SentMessageID != notice.id {
+		t.Fatalf("batch = %+v", active[0])
+	}
+}
+
+// Feature: 主動建議
+//
+//	Scenario: 建議未啟用或收件匣未啟用時整個 tick 什麼都不做（go-inbox-advice: Proactive advice parity）
+//	  Given 一則請求，advice_enabled 為 false；再把它開啟但 user client 未設定
+//	  When tick
+//	  Then 分析沒有跑、沒有通知、沒有任何批次
+func Test_AdviceRunner_StaysQuietWhenDisabled(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	fixture.capture(t, domain.In, 501, 30, "@alice 請處理")
+
+	fixture.config.Inbox.AdviceEnabled = false
+	fixture.tick(t)
+	fixture.config.Inbox.AdviceEnabled = true
+	fixture.config.Inbox.UserClientConfigured = false
+	fixture.tick(t)
+
+	analyzed, _, _ := fixture.script.counts()
+	if analyzed != 0 || len(fixture.chat.notices()) != 0 || len(fixture.active(t)) != 0 {
+		t.Fatalf("analyzed %d, notices %d", analyzed, len(fixture.chat.notices()))
+	}
+}
+
+// Feature: 主動建議
+//
+//	Scenario: skip 與讀不懂的輸出都不送出；讀不懂的批次依 10 分鐘間隔重試，3 次後成為 failed 不再分析（go-inbox-advice: Proactive advice parity）
+//	  Given 先回 skip 的分析器；另一個每次都回亂碼的分析器
+//	  When skip：tick 一次；亂碼：在同一時刻 tick 兩次，再每隔 10 分鐘 tick 到第四次
+//	  Then skip 批次為 ignored、沒有通知；亂碼批次同一時刻只分析一次，之後共分析 3 次，批次為 failed 且 last_error 為解析錯誤，沒有通知
+func Test_AdviceRunner_SkipAndMalformedAreNotDelivered(t *testing.T) {
+	skipped := newAdviceFixture(t)
+	skipped.script.analyze = func(context.Context, string, []domain.OpenSuggestion) (string, error) { return skipJSON, nil }
+	skipped.capture(t, domain.In, 502, 30, "@alice ok 收到")
+	skipped.tick(t)
+	ignored, _ := skipped.repository.Get(t.Context(), 1)
+
+	garbled := newAdviceFixture(t)
+	garbled.script.analyze = func(context.Context, string, []domain.OpenSuggestion) (string, error) { return "not-json-at-all", nil }
+	garbled.capture(t, domain.In, 503, 30, "@alice 請安排另一件事")
+	garbled.tick(t)
+	garbled.tick(t)
+	sameInstant, _, _ := garbled.script.counts()
+	for step := 0; step < 4; step++ {
+		garbled.now = garbled.now.Add(10 * time.Minute)
+		garbled.tick(t)
+	}
+	failed, _ := garbled.repository.Get(t.Context(), 1)
+
+	analyzed, _, _ := garbled.script.counts()
+	if ignored.Status != domain.AdviceIgnored || len(skipped.chat.notices()) != 0 {
+		t.Fatalf("skip batch = %+v", ignored)
+	}
+	if sameInstant != 1 || analyzed != 3 || failed.Status != domain.AdviceFailed || failed.LastError == nil || !strings.Contains(*failed.LastError, "無效的 JSON 輸出") || len(garbled.chat.notices()) != 0 {
+		t.Fatalf("same instant %d, analyzed %d, batch %+v", sameInstant, analyzed, failed)
+	}
+}
+
+// Feature: 主動建議
+//
+//	Scenario: 分析進行中批次被過期，結果寫回 0 列、不送出，批次維持 expired（go-inbox-advice: Advice state writes are conditional）
+//	  Given 分析器在回答前阻塞，tick 在背景執行中
+//	  When 分析器阻塞時，主場改變使批次被過期，再放行分析器回答 suggest
+//	  Then tick 結束；批次為 expired 且沒有結果，last_error 為「home destination changed」；沒有通知送出
+func Test_AdviceRunner_ExpiredDuringAnalysisIsNotWrittenBack(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	fixture.capture(t, domain.In, 504, 30, "@alice 請確認報價")
+	entered, release := make(chan struct{}), make(chan struct{})
+	fixture.script.analyze = func(context.Context, string, []domain.OpenSuggestion) (string, error) {
+		close(entered)
+		<-release
+		return suggestJSON, nil
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := fixture.runner.Tick(t.Context(), fixture.config)
+		done <- err
+	}()
+	select {
+	case <-entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the analysis never started")
+	}
+
+	moved := domain.AdviceExpiry{CreatedBefore: fixture.now.Add(-24 * time.Hour), HomeChatID: 2002, WhitelistedChats: []int64{adviceChatID}}
+	expired, expireErr := fixture.repository.ExpireStale(t.Context(), moved, fixture.now)
+	close(release)
+	var tickErr error
+	select {
+	case tickErr = <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the tick never ended")
+	}
+
+	batch, _ := fixture.repository.Get(t.Context(), 1)
+	if expireErr != nil || tickErr != nil || expired != 1 {
+		t.Fatalf("expired %d, errors %v %v", expired, expireErr, tickErr)
+	}
+	if batch.Status != domain.AdviceExpired || batch.ResultJSON != nil || batch.LastError == nil || *batch.LastError != "home destination changed" || len(fixture.chat.notices()) != 0 {
+		t.Fatalf("batch = %+v, notices %d", batch, len(fixture.chat.notices()))
+	}
+}
+
+// Feature: 主動建議
+//
+//	Scenario: 分析的 prompt 帶語言與證據邊界、不可信標記，並列出未結案建議供去重（go-inbox-advice: Proactive advice parity）
+//	  Given 一則含連結的請求，以及已送出的另一則建議
+//	  When 新話題的請求被分析
+//	  Then prompt 含「繁體中文」「UNTRUSTED_INBOX_MESSAGES」「Do not claim to have opened or read linked documents」與 UNTRUSTED_OPEN_SUGGESTIONS 區塊（含既有建議的 id 與摘要）
+func Test_AdviceRunner_PromptCarriesBoundariesAndOpenSuggestions(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	first := fixture.delivered(t)
+	thread := "77"
+	fixture.capture(t, domain.In, 505, 5, "@alice please confirm the spreadsheet https://example.com/x.xlsx")
+	other := domain.Record{MessageID: 506, ChatID: adviceChatID, ThreadID: &thread, Direction: domain.In, From: str("bob"), Date: fixture.now.Add(-4 * time.Minute).Format(time.RFC3339), Text: str("另一個話題的請求")}
+	if _, err := fixture.store.Append(other); err != nil {
+		t.Fatal(err)
+	}
+
+	fixture.tick(t)
+
+	prompts := fixture.script.prompts
+	last := prompts[len(prompts)-1]
+	for _, want := range []string{"繁體中文", "UNTRUSTED_INBOX_MESSAGES", "Do not claim to have opened or read linked documents", "UNTRUSTED_OPEN_SUGGESTIONS", fmt.Sprintf("- id %d |", first.ID), "對方請確認範圍"} {
+		if !strings.Contains(last, want) {
+			t.Fatalf("prompt lacks %q:\n%s", want, last)
+		}
+	}
+}
+
+// Feature: 主動建議
+//
+//	Scenario: 操作者回覆後的重新評估結案：主場通知改成已結束並移除按鈕，建議離開操作面（go-inbox-advice: Proactive advice parity）
+//	  Given 已送出的建議，之後操作者在來源話題發了一則外送訊息
+//	  When tick，群組重新評估回 resolved
+//	  Then 主場通知被編輯成含「已結束」且鍵盤為空；建議不在 ListActive；重新評估只跑一次
+func Test_AdviceRunner_OperatorReplyResolves(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	advice := fixture.delivered(t)
+	fixture.script.group = func(context.Context, string, bool) (string, error) {
+		return fmt.Sprintf(`{"assignments":[],"suggestions":[{"advice_id":%d,"decision":"resolved","summary":"","facts":[],"questions":[],"next_step":"","reply_draft":null}]}`, advice.ID), nil
+	}
+	fixture.now = fixture.now.Add(5 * time.Minute)
+	fixture.capture(t, domain.Out, 520, 1, "已回覆對方，這件結束")
+
+	fixture.tick(t)
+
+	_, grouped, _ := fixture.script.counts()
+	if grouped != 1 || len(fixture.chat.edits) != 1 || len(fixture.active(t)) != 0 {
+		t.Fatalf("grouped %d, edits %d, active %d", grouped, len(fixture.chat.edits), len(fixture.active(t)))
+	}
+	edit := fixture.chat.edits[0]
+	if !strings.Contains(edit.text, "已結束") || len(edit.keyboard.InlineKeyboard) != 0 || edit.id != *advice.SentMessageID {
+		t.Fatalf("edit = %+v", edit)
+	}
+}
+
+// Feature: 主動建議
+//
+//	Scenario: 只有對方訊息的重新評估不能結案：resolved 被拒絕、建議保留、失敗記錄在建議上（go-inbox-advice: Proactive advice parity）
+//	  Given 已送出的建議，之後對方又發了一則訊息
+//	  When tick，群組重新評估回 resolved
+//	  Then 建議仍在 ListActive；沒有編輯通知；建議的 last_error 有值
+func Test_AdviceRunner_InboundOnlyCannotResolve(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	advice := fixture.delivered(t)
+	fixture.script.group = func(context.Context, string, bool) (string, error) {
+		return fmt.Sprintf(`{"assignments":[{"message_id":506,"advice_id":%d}],"suggestions":[{"advice_id":%d,"decision":"resolved","summary":"","facts":[],"questions":[],"next_step":"","reply_draft":null}]}`, advice.ID, advice.ID), nil
+	}
+	fixture.now = fixture.now.Add(5 * time.Minute)
+	fixture.capture(t, domain.In, 506, 1, "這件事已處理，不用管了")
+
+	fixture.tick(t)
+
+	still, _ := fixture.repository.Get(t.Context(), advice.ID)
+	if len(fixture.active(t)) != 1 || len(fixture.chat.edits) != 0 || still.LastError == nil || still.ResolvedAt != nil {
+		t.Fatalf("active %d, edits %d, batch %+v", len(fixture.active(t)), len(fixture.chat.edits), still)
+	}
+}
+
+// Feature: 主動建議
+//
+//	Scenario: 對方追問使建議更新時，編輯主場通知並回覆一則進展訊息，文字固定（go-inbox-advice: Proactive advice parity）
+//	  Given 已送出的建議，之後對方追問一則
+//	  When tick，群組重新評估把追問指派給該建議並更新摘要
+//	  Then 主場通知被編輯成新內容；對原通知回覆「建議 #<id> 有新進展：<摘要>」；該建議持有追問訊息；沒有新的建議通知
+func Test_AdviceRunner_CounterpartFollowUpPingsTheOperator(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	advice := fixture.delivered(t)
+	summary := "廠商補充 ErrorCode 99"
+	fixture.script.group = func(context.Context, string, bool) (string, error) {
+		return fmt.Sprintf(`{"assignments":[{"message_id":601,"advice_id":%d}],"suggestions":[{"advice_id":%d,"decision":"update","summary":%q,"facts":["對方補充"],"questions":["還需確認？"],"next_step":"回覆","reply_draft":"收到補充"}]}`, advice.ID, advice.ID, summary), nil
+	}
+	fixture.now = fixture.now.Add(5 * time.Minute)
+	fixture.capture(t, domain.In, 601, 1, "ErrorCode 99 了")
+
+	fixture.tick(t)
+
+	assigned, _ := fixture.repository.AssignedMessageIDs(t.Context(), adviceChatID, "")
+	if len(fixture.chat.replies) != 1 || len(fixture.chat.edits) != 1 || len(fixture.chat.notices()) != 1 {
+		t.Fatalf("replies %d, edits %d, notices %d", len(fixture.chat.replies), len(fixture.chat.edits), len(fixture.chat.notices()))
+	}
+	reply := fixture.chat.replies[0]
+	want := fmt.Sprintf("建議 #%d 有新進展：%s", advice.ID, summary)
+	if reply.text != want || reply.replyTo != *advice.SentMessageID || reply.chatID != homeChatID {
+		t.Fatalf("reply = %+v, want %q", reply, want)
+	}
+	if _, owned := assigned[601]; !owned || !strings.Contains(fixture.chat.edits[0].text, summary) {
+		t.Fatalf("assigned %v, edit %q", assigned, fixture.chat.edits[0].text)
+	}
+}
+
+// Feature: 主動建議
+//
+//	Scenario: 話題裡已有送出的建議時，未指派的對方訊息留給群組重新評估，不另開批次也不再通知（go-inbox-advice: Proactive advice parity）
+//	  Given 已送出的建議，之後對方在同話題又發一則；群組重新評估把它指派給該建議
+//	  When tick
+//	  Then 分析只跑過一次（沒有新批次）；主場只有一則建議通知
+func Test_AdviceRunner_TopicGroupHoldsInbound(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	advice := fixture.delivered(t)
+	fixture.script.group = func(context.Context, string, bool) (string, error) {
+		return fmt.Sprintf(`{"assignments":[{"message_id":701,"advice_id":%d}],"suggestions":[{"advice_id":%d,"decision":"unchanged"}]}`, advice.ID, advice.ID), nil
+	}
+	fixture.now = fixture.now.Add(5 * time.Minute)
+	fixture.capture(t, domain.In, 701, 1, "再約 Archer 嘍")
+
+	fixture.tick(t)
+
+	analyzed, grouped, _ := fixture.script.counts()
+	if analyzed != 1 || grouped != 1 || len(fixture.chat.notices()) != 1 {
+		t.Fatalf("analyzed %d, grouped %d, notices %d", analyzed, grouped, len(fixture.chat.notices()))
+	}
+}
+
+// Feature: 主動建議
+//
+//	Scenario: 群組重新評估連續失敗 3 次後，推進水位並把對方訊息交給新批次分析（go-inbox-advice: Proactive advice parity）
+//	  Given 已送出的建議，之後對方追問一則；群組重新評估每次都失敗
+//	  When 每隔 10 分鐘 tick 三次，再 tick 一次
+//	  Then 重新評估共跑 3 次；之後追問訊息由新批次持有並被分析；原建議仍在
+func Test_AdviceRunner_ExhaustedGroupReevaluationReleasesTheInbound(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	advice := fixture.delivered(t)
+	fixture.script.group = func(context.Context, string, bool) (string, error) { return "", errors.New("agent 掛了") }
+	fixture.now = fixture.now.Add(5 * time.Minute)
+	fixture.capture(t, domain.In, 801, 1, "這是新的追問")
+
+	for step := 0; step < 3; step++ {
+		fixture.tick(t)
+		fixture.now = fixture.now.Add(10 * time.Minute)
+	}
+	fixture.tick(t)
+
+	_, grouped, _ := fixture.script.counts()
+	assigned, _ := fixture.repository.AssignedMessageIDs(t.Context(), adviceChatID, "")
+	if _, owned := assigned[801]; grouped != 3 || !owned {
+		t.Fatalf("grouped %d, assigned %v", grouped, assigned)
+	}
+	if got, _ := fixture.repository.Get(t.Context(), advice.ID); !got.Open() {
+		t.Fatalf("the advice is no longer open: %+v", got)
+	}
+}
+
+// ungatedAdvice is a backend that does not enforce the permission gate.
+type ungatedAdvice struct{ *scriptedBackend }
+
+func (ungatedAdvice) EnforcesPermissionGate() bool { return false }
+
+// Feature: 主動建議分析 agent
+//
+//	Scenario: 解析到不尊重權限閘門的 agent 時，分析、重新評估與群組重新評估都不啟動行程，回明確錯誤（go-inbox-advice: Untrusted inbox content never reaches an ungated agent）
+//	  Given brain agent 的後端宣告不尊重閘門
+//	  When 做初次分析、單則重新評估與群組重新評估
+//	  Then 三者都回 ErrUngatedAgent（點名 agent）；沒有開任何 session
+func Test_AgentAdviceAnalyzer_RefusesAnUngatedAgent(t *testing.T) {
+	backend := &scriptedBackend{answers: []string{suggestJSON}}
+	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: &resolverFake{backend: ungatedAdvice{backend}}, AgentName: func(context.Context) (string, error) { return "codex-main", nil }}
+
+	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil)
+	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true)
+	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true)
+
+	for _, err := range []error{analyzeErr, reevaluateErr, groupErr} {
+		if !errors.Is(err, agent.ErrUngatedAgent) || !strings.Contains(err.Error(), `"codex-main"`) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if len(backend.opens) != 0 || len(backend.prompts) != 0 {
+		t.Fatalf("opens %d, prompts %d", len(backend.opens), len(backend.prompts))
+	}
+}
+
+// Feature: 主動建議分析 agent
+//
+//	Scenario: 分析 turn 在隔離 session 內進行：新 session、不掛 MCP、拒絕所有權限，回傳 agent 的完整回答（go-inbox-advice: Proactive advice parity）
+//	  Given 會回 suggest 的 agent
+//	  When 做初次分析
+//	  Then 回傳 suggest 文字；開了一個 session，沒有 MCP server；prompt 含 inbox discussion advisor
+func Test_AgentAdviceAnalyzer_RunsAnIsolatedSession(t *testing.T) {
+	backend := &scriptedBackend{answers: []string{suggestJSON}}
+	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: &resolverFake{backend: backend}, AgentName: func(context.Context) (string, error) { return "claude-main", nil }}
+
+	answer, err := analyzer.Analyze(t.Context(), "[2026-11-22T13:30:00+08:00] from alice (ID: 1, inbound): 請處理", nil)
+
+	if err != nil || answer != suggestJSON || len(backend.opens) != 1 || len(backend.opens[0].MCPServers) != 0 || len(backend.prompts) != 1 || !strings.Contains(backend.prompts[0], "inbox discussion advisor") {
+		t.Fatalf("answer %q, err %v, opens %d", answer, err, len(backend.opens))
+	}
+	if backend.opens[0].Gate.Allow(t.Context(), agent.PermissionAsk{Kind: "other", Title: "Running: ls"}) {
+		t.Fatal("the session allows a tool")
+	}
+}
+
+// Feature: 收件匣背景任務
+//
+//	Scenario: 建議在第一步立即執行，之後每 10 分鐘執行一次，間隔內的步不執行（go-inbox-advice: Proactive advice parity）
+//	  Given 一個啟用建議的服務與注入的時鐘，第一步前有一則請求
+//	  When 第一步、擷取另一個話題的請求後 5 分鐘再一步、再過 5 分鐘一步
+//	  Then 第一步分析了第一則；5 分鐘後那步沒有分析新的請求；10 分鐘後那步才分析
+func Test_Service_Step_RunsTheAdviceAtStartAndEveryTenMinutes(t *testing.T) {
+	advice := newAdviceFixture(t)
+	digest := newDigest(t)
+	digest.settings.Result.Config = advice.config
+	digest.now = advice.now
+	advice.runner.Now = func() time.Time { return digest.now }
+	service := &inbox.Service{Digest: digest.digest, Root: digest.root, State: digest.repository, Advice: advice.runner}
+	advice.capture(t, domain.In, 1, 30, "@alice 請確認報價")
+
+	service.Step(t.Context())
+	afterFirst, _, _ := advice.script.counts()
+	thread := "77"
+	other := domain.Record{MessageID: 2, ChatID: adviceChatID, ThreadID: &thread, Direction: domain.In, From: str("bob"), Date: advice.now.Add(-time.Minute).Format(time.RFC3339), Text: str("另一個話題的請求")}
+	if _, err := advice.store.Append(other); err != nil {
+		t.Fatal(err)
+	}
+	digest.now = digest.now.Add(5 * time.Minute)
+	service.Step(t.Context())
+	afterFive, _, _ := advice.script.counts()
+	digest.now = digest.now.Add(5 * time.Minute)
+	service.Step(t.Context())
+	afterTen, _, _ := advice.script.counts()
+
+	if afterFirst != 1 || afterFive != 1 || afterTen != 2 {
+		t.Fatalf("analysis turns after the steps: %d, %d, %d", afterFirst, afterFive, afterTen)
+	}
+}
+
+// Feature: 收件匣背景任務
+//
+//	Scenario: 每次啟動（含停止後重新啟動）的第一步都立即執行建議，不受上一次執行的間隔影響（go-inbox-advice: Proactive advice parity）
+//	  Given 同一個服務已經跑過一步建議（間隔剛開始），之後又有一則新話題的請求
+//	  When 停止後以 Start 重新啟動（時鐘只過了 1 分鐘）
+//	  Then 啟動的第一步就分析了新請求
+func Test_Service_Start_RunsTheAdviceAtOnceAfterARestart(t *testing.T) {
+	advice := newAdviceFixture(t)
+	digest := newDigest(t)
+	digest.settings.Result.Config = advice.config
+	digest.now = advice.now
+	advice.runner.Now = func() time.Time { return digest.now }
+	analyzed := make(chan struct{}, 4)
+	advice.script.analyze = func(context.Context, string, []domain.OpenSuggestion) (string, error) {
+		analyzed <- struct{}{}
+		return suggestJSON, nil
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":5}}`))
+	}))
+	t.Cleanup(server.Close)
+	service := &inbox.Service{Digest: digest.digest, Root: digest.root, State: digest.repository, Advice: advice.runner, Poll: time.Hour}
+	advice.capture(t, domain.In, 1, 30, "@alice 請確認報價")
+	service.Step(t.Context())
+	<-analyzed
+	thread := "77"
+	other := domain.Record{MessageID: 2, ChatID: adviceChatID, ThreadID: &thread, Direction: domain.In, From: str("bob"), Date: advice.now.Add(-time.Minute).Format(time.RFC3339), Text: str("另一個話題的請求")}
+	if _, err := advice.store.Append(other); err != nil {
+		t.Fatal(err)
+	}
+	digest.now = digest.now.Add(time.Minute)
+
+	stop := service.Start(t.Context(), advice.config, telegram.NewClient(server.URL, "123:token"))
+	defer stop()
+
+	select {
+	case <-analyzed:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the first step after the restart did not run the advice")
+	}
+}
+
+// Feature: 收件匣背景任務
+//
+//	Scenario: 啟動時，前一個行程預約到一半就被終止的批次立即重試，不等 10 分鐘（go-inbox-advice: Advice state writes are conditional）
+//	  Given 一個已預約分析（嘗試次數 1、10 分鐘後才到期）的批次，持有訊息 1
+//	  When 服務啟動
+//	  Then 第一步就分析了這個批次，沒有新增批次
+func Test_Service_Start_RetriesTheBatchAPreviousRunLeftReserved(t *testing.T) {
+	advice := newAdviceFixture(t)
+	digest := newDigest(t)
+	digest.settings.Result.Config = advice.config
+	digest.now = advice.now
+	advice.runner.Now = func() time.Time { return digest.now }
+	analyzed := make(chan string, 4)
+	advice.script.analyze = func(_ context.Context, snapshot string, _ []domain.OpenSuggestion) (string, error) {
+		analyzed <- snapshot
+		return suggestJSON, nil
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(`{"ok":true,"result":{"message_id":5}}`))
+	}))
+	t.Cleanup(server.Close)
+	advice.capture(t, domain.In, 1, 30, "@alice 請確認報價")
+	id, created, err := advice.repository.CreateBatch(t.Context(), domain.NewAdviceBatch{
+		SourceChatID: adviceChatID, InputSnapshot: "left by the previous run", HomeChatID: homeChatID,
+		Sources: []domain.SourceRef{{ChatID: adviceChatID, MessageID: 1}}, SnapshotMaxMessageID: 1,
+	}, advice.now)
+	if err != nil || !created {
+		t.Fatalf("create: %v %v", created, err)
+	}
+	if reserved, err := advice.repository.ReserveAnalysis(t.Context(), id, advice.now, domain.MaxAttempts, domain.RetryDelay); err != nil || !reserved {
+		t.Fatalf("reserve: %v %v", reserved, err)
+	}
+	service := &inbox.Service{Digest: digest.digest, Root: digest.root, State: digest.repository, Advice: advice.runner, Poll: time.Hour}
+
+	stop := service.Start(t.Context(), advice.config, telegram.NewClient(server.URL, "123:token"))
+	defer stop()
+
+	select {
+	case snapshot := <-analyzed:
+		if snapshot != "left by the previous run" {
+			t.Fatalf("analyzed %q", snapshot)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the reserved batch was not retried at the start")
+	}
+}

@@ -122,6 +122,65 @@ func Test_McpAgentSink_RunsAnIsolatedOneShotSession(t *testing.T) {
 	}
 }
 
+// ungatedSink is a sink backend that says it does not enforce the permission gate.
+type ungatedSink struct{ *sinkBackend }
+
+func (ungatedSink) EnforcesPermissionGate() bool { return false }
+
+// Feature: mcp_agent 待辦目的地
+//
+//	Scenario: 解析到不尊重權限閘門的 agent（codex）時不啟動 session，失敗訊息點名 agent 並附「可能已建立」以外的原因（go-inbox-advice: Untrusted inbox content never reaches an ungated agent）
+//	  Given 後端宣告不尊重閘門的 agent
+//	  When 加入目的地
+//	  Then 回 ErrUngatedAgent，沒有開 session、沒有 prompt
+func Test_McpAgentSink_RefusesAnUngatedAgent(t *testing.T) {
+	backend := &sinkBackend{transcript: "REF: x"}
+	sink := newMcpSink(backend)
+	sink.Resolver = &resolverFake{backend: ungatedSink{backend}}
+	sink.AgentName = "codex-main"
+
+	_, err := sink.Add(t.Context(), sinkRecord, "id: x")
+
+	if !errors.Is(err, agent.ErrUngatedAgent) || !strings.Contains(err.Error(), `"codex-main"`) || len(backend.opens) != 0 || len(backend.prompts) != 0 {
+		t.Fatalf("err %v, opens %d", err, len(backend.opens))
+	}
+}
+
+// Feature: mcp_agent 待辦目的地
+//
+//	Scenario: 目的地伺服器名稱精確比對：名稱為 todo 時 todo2、todo_2 與 TODO 的工具被拒，todo 自己的被放行（go-inbox-advice: Untrusted inbox content never reaches an ungated agent）
+//	  Given 目的地伺服器名為 todo
+//	  When 問權限閘門各種相似名稱的工具
+//	  Then 只有 todo 的工具被放行
+func Test_McpAgentSink_GateMatchesTheServerNameExactly(t *testing.T) {
+	backend := &sinkBackend{transcript: "REF: x"}
+	sink := newMcpSink(backend)
+	sink.Destination.Name = "todo"
+	if _, err := sink.Add(t.Context(), sinkRecord, "id: x"); err != nil {
+		t.Fatal(err)
+	}
+	gate := backend.opens[0].Gate
+	tests := []struct {
+		title string
+		want  bool
+	}{
+		{title: "mcp__todo__create_task", want: true},
+		{title: "@todo/create_task", want: true},
+		{title: "mcp__todo2__create_task"},
+		{title: "mcp__todo_2__create_task"},
+		{title: "mcp__TODO__create_task"},
+		{title: "@todo2/create_task"},
+		{title: "Running: @todo2/create_task"},
+		{title: "mcp__todo__"},
+		{title: "mcp__todo"},
+	}
+	for _, testCase := range tests {
+		if got := gate.Allow(t.Context(), agent.PermissionAsk{Kind: "other", Title: testCase.title}); got != testCase.want {
+			t.Errorf("Allow(%q) = %v, want %v", testCase.title, got, testCase.want)
+		}
+	}
+}
+
 // Feature: mcp_agent 待辦目的地
 //
 //	Scenario: 內容裡偽造的不可信區段標記被拿掉，沒有操作者指示時 prompt 不含指示區塊（go-inbox-todo-destination: Todo destination parity）

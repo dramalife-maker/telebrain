@@ -25,6 +25,11 @@ type Titles interface {
 	ThreadTitle(chatID int64, threadID string) (string, bool)
 }
 
+// SurfacedSources lists the messages that a ready or sent advice owns.
+type SurfacedSources interface {
+	SurfacedSources(ctx context.Context) (map[domain.SourceRef]struct{}, error)
+}
+
 // Confirmer sends the confirmation list of a digest to the bot home.
 type Confirmer interface {
 	Send(ctx context.Context, list domain.ConfirmList) error
@@ -57,8 +62,10 @@ type Digest struct {
 	State      domain.DigestStateRepository
 	Settings   settingsdomain.Repository
 	Classifier Classifier
-	Titles     Titles
-	Confirm    Confirmer
+	// Surfaced lists the sources a suggestion owns; the digest does not make them candidates. Nil means none.
+	Surfaced SurfacedSources
+	Titles   Titles
+	Confirm  Confirmer
 	// Notify tells the bot home that the analysis failed.
 	Notify func(ctx context.Context, text string) error
 	// Gate says whether the inbox is active.
@@ -214,7 +221,8 @@ func (digest *Digest) run(ctx context.Context, window domain.DigestWindow, confi
 	if err != nil {
 		return Ran, err
 	}
-	candidates, err := digest.selectCandidates(ctx, records, processed)
+	surfaced := digest.surfaced(ctx)
+	candidates, err := digest.selectCandidates(ctx, records, processed, surfaced)
 	if err != nil {
 		slog.WarnContext(ctx, "inbox digest analysis failed", "error", err)
 		if digest.Notify != nil {
@@ -252,12 +260,28 @@ func (digest *Digest) run(ctx context.Context, window domain.DigestWindow, confi
 	return Ran, nil
 }
 
+// surfaced is the sources a suggestion owns; a source that cannot be read leaves every message eligible.
+func (digest *Digest) surfaced(ctx context.Context) map[domain.SourceRef]struct{} {
+	if digest.Surfaced == nil {
+		return nil
+	}
+	surfaced, err := digest.Surfaced.SurfacedSources(ctx)
+	if err != nil {
+		slog.ErrorContext(ctx, "could not read the sources a suggestion owns", "error", err)
+		return nil
+	}
+	return surfaced
+}
+
 // selectCandidates picks the incoming messages of the window that were not processed, were not answered later in the
-// same chat and topic, and that the classifier calls a request or a task.
-func (digest *Digest) selectCandidates(ctx context.Context, records []domain.Record, processed domain.ProcessedSet) ([]domain.Record, error) {
+// same chat and topic, that no suggestion owns, and that the classifier calls a request or a task.
+func (digest *Digest) selectCandidates(ctx context.Context, records []domain.Record, processed domain.ProcessedSet, surfaced map[domain.SourceRef]struct{}) ([]domain.Record, error) {
 	var selected []domain.Record
 	for _, record := range records {
 		if record.Direction != domain.In || processed.Has(record) || answeredLater(records, record) {
+			continue
+		}
+		if _, owned := surfaced[record.SourceRef()]; owned {
 			continue
 		}
 		isRequest, err := digest.Classifier.IsRequestOrTask(ctx, record)

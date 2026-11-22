@@ -14,6 +14,7 @@ import (
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
+	testticksctrl "telebrain/controllers/testticks"
 	todoctrl "telebrain/controllers/todo"
 	todosyncctrl "telebrain/controllers/todosync"
 	todotypectrl "telebrain/controllers/todotype"
@@ -54,6 +55,7 @@ type Console struct {
 	logs       *logsctrl.Controller
 	userClient *userclientctrl.Controller
 	inbox      *inboxctrl.Controller
+	ticks      *testticksctrl.Controller
 	runtime    runtimedomain.StatusProvider
 }
 
@@ -74,14 +76,19 @@ func NewConsole(
 	logs *logsctrl.Controller,
 	userClient *userclientctrl.Controller,
 	inbox *inboxctrl.Controller,
+	ticks *testticksctrl.Controller,
 	runtime runtimedomain.StatusProvider,
 ) *Console {
-	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, inbox: inbox, runtime: runtime}
+	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, inbox: inbox, ticks: ticks, runtime: runtime}
 }
 
 // Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
 // and /mcp carries its own token check.
 func (console *Console) Register(app *fiber.App) {
+	if console.ticks != nil && console.ticks.Enabled {
+		app.Post(testticksctrl.AdvicePath, middleware.SameOrigin, handler.ResponseHandler(console.ticks.Advice))
+	}
+
 	app.Get("/", middleware.SameOrigin, console.views.Page)
 	app.Get("/settings", middleware.SameOrigin, console.views.Page)
 	app.Get("/static/*", middleware.SameOrigin, console.views.Asset)
@@ -96,6 +103,9 @@ func (console *Console) Register(app *fiber.App) {
 		api.Post("/inbox/candidates/:id/accept", handler.EmptyHandler(console.inbox.Accept))
 		api.Post("/inbox/candidates/:id/dismiss", handler.EmptyHandler(console.inbox.Dismiss))
 		api.Post("/inbox/candidates/:id/restore", handler.EmptyHandler(console.inbox.Restore))
+		api.Post("/inbox/advice/:id/accept", handler.EmptyHandler(console.inbox.AcceptAdvice))
+		api.Post("/inbox/advice/:id/dismiss", handler.EmptyHandler(console.inbox.DismissAdvice))
+		api.Post("/inbox/advice/:id/restore", handler.EmptyHandler(console.inbox.RestoreAdvice))
 
 		todos := api.Group("/todos", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
 		{

@@ -1,0 +1,152 @@
+package inbox
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// Errors of the advice actions.
+var (
+	// ErrAdviceNotFound is an action on an advice that does not exist.
+	ErrAdviceNotFound = errors.New("advice not found")
+	// ErrAdviceInvalidState is an action on an advice that is not delivered, or already dismissed or resolved.
+	ErrAdviceInvalidState = errors.New("advice is not open")
+)
+
+// NewAdviceBatch is the advice batch a run creates; its Sources own the messages the batch covers.
+type NewAdviceBatch struct {
+	SourceChatID    int64
+	SourceThreadKey string
+	ChatTitle       *string
+	ThreadTitle     *string
+	InputSnapshot   string
+	HomeChatID      int64
+	HomeThreadID    *int64
+	// Sources are the inbound messages the batch owns; a message is owned by one batch.
+	Sources []SourceRef
+	// SnapshotMaxMessageID is the largest message id written into the snapshot, anchors and context alike.
+	SnapshotMaxMessageID int64
+}
+
+// AdviceExpiry names what makes an undelivered batch obsolete.
+type AdviceExpiry struct {
+	// CreatedBefore expires batches created earlier than this instant.
+	CreatedBefore time.Time
+	HomeChatID    int64
+	HomeThreadID  *int64
+	// WhitelistedChats are the chats a batch may still come from.
+	WhitelistedChats []int64
+}
+
+// GroupMemberUpdate is the new result of one member of a topic group.
+type GroupMemberUpdate struct {
+	AdviceID   int64
+	ResultJSON string
+}
+
+// GroupCommit is the outcome of a topic group re-evaluation, written in one transaction.
+type GroupCommit struct {
+	MemberIDs []int64
+	// Watermark is the largest triggering message id; every member moves to it.
+	Watermark   int64
+	Assignments []GroupAssignment
+	Updates     []GroupMemberUpdate
+	// Resolutions are the members that end, at ResolvedAt.
+	Resolutions []int64
+	ResolvedAt  time.Time
+	// NewBatch holds the inbound messages assigned to no member.
+	NewBatch *NewAdviceBatch
+}
+
+// AdviceDiscussionMessage is a message of the discussion of an advice.
+type AdviceDiscussionMessage struct {
+	AdviceID          int64
+	Role              string
+	Text              string
+	Via               string
+	ChatID            int64
+	ThreadID          *int64
+	TelegramMessageID *int64
+}
+
+// AdviceRepository stores the advice batches. Every state change is one conditional statement: a write whose
+// precondition no longer holds changes nothing and reports false.
+type AdviceRepository interface {
+	// CreateBatch inserts a pending_analysis batch and the ownership of its sources; created is false and nothing
+	// is written when a source already belongs to a batch.
+	CreateBatch(ctx context.Context, batch NewAdviceBatch, now time.Time) (id int64, created bool, err error)
+	// AssignedMessageIDs returns the messages of a topic that belong to a batch.
+	AssignedMessageIDs(ctx context.Context, chatID int64, threadKey string) (map[int64]struct{}, error)
+	// Get returns a batch; ErrAdviceNotFound when there is none.
+	Get(ctx context.Context, id int64) (AdviceBatch, error)
+
+	// RecordSkip ends an analysis that found nothing to advise.
+	RecordSkip(ctx context.Context, id int64, now time.Time) (bool, error)
+	// RecordSuccess stores the result of an analysis and makes the batch ready.
+	RecordSuccess(ctx context.Context, id int64, resultJSON string, now time.Time) (bool, error)
+	// RecordAnalysisFailure returns the batch to pending_analysis, or fails it once its attempts are spent.
+	RecordAnalysisFailure(ctx context.Context, id int64, message string, maxAttempts int, now time.Time) (bool, error)
+	// ReserveAnalysis takes one analysis attempt; an exhausted batch becomes failed.
+	ReserveAnalysis(ctx context.Context, id int64, now time.Time, maxAttempts int, retryDelay time.Duration) (bool, error)
+	// ReserveDelivery takes one delivery attempt; an exhausted batch becomes failed.
+	ReserveDelivery(ctx context.Context, id int64, now time.Time, maxAttempts int, retryDelay time.Duration) (bool, error)
+	// RecordDeliverySuccess marks a batch sent; a batch that expired while the message was going out is sent too.
+	RecordDeliverySuccess(ctx context.Context, id int64, sentMessageID int64, now time.Time) (bool, error)
+	// RecordDeliveryFailure returns the batch to ready, or fails it once its attempts are spent.
+	RecordDeliveryFailure(ctx context.Context, id int64, message string, maxAttempts int, now time.Time) (bool, error)
+	// RecordDeliveryBusy gives back the delivery attempt of a batch whose home was busy.
+	RecordDeliveryBusy(ctx context.Context, id int64, now time.Time) error
+	// ReleaseReservations makes the batches whose attempt a previous process reserved due again; the attempts stay
+	// counted. It returns how many it released.
+	ReleaseReservations(ctx context.Context, now time.Time) (int64, error)
+	// Expire ends an undelivered batch.
+	Expire(ctx context.Context, id int64, reason string, now time.Time) (bool, error)
+	// ExpireStale ends every undelivered batch the rule makes obsolete and returns how many.
+	ExpireStale(ctx context.Context, rule AdviceExpiry, now time.Time) (int64, error)
+	// Prune deletes the finished batches created at or before cutoff.
+	Prune(ctx context.Context, cutoff time.Time) (int64, error)
+
+	LoadDueAnalysis(ctx context.Context, now time.Time, limit int) ([]AdviceBatch, error)
+	LoadDueDelivery(ctx context.Context, now time.Time, limit int) ([]AdviceBatch, error)
+	// ListTopicGroup returns the open batches of a topic delivered in the 24 hours before now, newest first, at most 5.
+	ListTopicGroup(ctx context.Context, chatID int64, threadKey string, now time.Time) ([]AdviceBatch, error)
+	// ListOpenSuggestions returns at most 10 batches an analysis may refer to.
+	ListOpenSuggestions(ctx context.Context, now time.Time) ([]OpenSuggestion, error)
+	// TopicHasUnsent reports whether a topic has a batch that is pending_analysis or ready.
+	TopicHasUnsent(ctx context.Context, chatID int64, threadKey string) (bool, error)
+	// ListOpenSent returns the open batches that have a watermark, oldest first.
+	ListOpenSent(ctx context.Context) ([]AdviceBatch, error)
+	// ListActive returns the open batches, newest first.
+	ListActive(ctx context.Context) ([]AdviceBatch, error)
+	// FindByDelivery returns the sent batch whose notice is the given home message.
+	FindByDelivery(ctx context.Context, homeChatID int64, homeThreadID *int64, sentMessageID int64) (AdviceBatch, bool, error)
+
+	ReserveReeval(ctx context.Context, id int64, now time.Time, retryDelay time.Duration) (bool, error)
+	AdvanceExhaustedReeval(ctx context.Context, id int64, watermark int64, now time.Time) error
+	// RecordReevalFailure notes a failed re-evaluation; exhausted is true when the attempts were spent and the watermark moved.
+	RecordReevalFailure(ctx context.Context, id int64, message string, watermark int64, now time.Time) (exhausted bool, err error)
+	// CommitReevalResolved, CommitReevalUpdate and CommitReevalSeparate report false when the batch is no longer open.
+	CommitReevalResolved(ctx context.Context, id int64, resolvedAt time.Time, watermark int64, inbound []SourceRef) (bool, error)
+	CommitReevalUpdate(ctx context.Context, id int64, resultJSON string, watermark int64, inbound []SourceRef, now time.Time) (bool, error)
+	CommitReevalSeparate(ctx context.Context, id int64, watermark int64, now time.Time) (bool, error)
+	ReserveGroupReeval(ctx context.Context, memberIDs []int64, now time.Time, retryDelay time.Duration) (bool, error)
+	RecordGroupReevalFailure(ctx context.Context, memberIDs []int64, message string, watermark int64, now time.Time) (exhausted bool, err error)
+	AdvanceExhaustedGroupReeval(ctx context.Context, memberIDs []int64, watermark int64, now time.Time) error
+	// CommitGroupReeval writes a group outcome atomically; false when a member is no longer open or a new batch's source is owned.
+	CommitGroupReeval(ctx context.Context, commit GroupCommit, now time.Time) (bool, error)
+
+	// SetSourceTitles fills the source titles that are still blank.
+	SetSourceTitles(ctx context.Context, id int64, chat, topic *string, now time.Time) error
+	// SetTodoRef records the todo of an open advice that has none; false otherwise.
+	SetTodoRef(ctx context.Context, id int64, todoRef string, now time.Time) (bool, error)
+	// SurfacedSources returns the sources owned by a ready or sent batch, dismissed and resolved ones included.
+	SurfacedSources(ctx context.Context) (map[SourceRef]struct{}, error)
+	// LatestOwnedInbound returns the owned inbound message with the largest id; false when the batch owns none.
+	LatestOwnedInbound(ctx context.Context, id int64) (SourceRef, bool, error)
+	// Dismiss and Restore return ErrAdviceNotFound or ErrAdviceInvalidState.
+	Dismiss(ctx context.Context, id int64, now time.Time) error
+	Restore(ctx context.Context, id int64, now time.Time) error
+	// RecordDiscussionMessage appends a message to the discussion of an advice.
+	RecordDiscussionMessage(ctx context.Context, message AdviceDiscussionMessage, now time.Time) error
+}

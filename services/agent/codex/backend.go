@@ -53,6 +53,10 @@ func NewBackend(command string, args []string, options ...Option) *Backend {
 	return backend
 }
 
+// EnforcesPermissionGate implements domain.GateAware: codex always runs with approvals and sandbox bypassed, so the
+// permission gate never sees a tool.
+func (backend *Backend) EnforcesPermissionGate() bool { return false }
+
 // CommandLine is the command followed by the base arguments, as configured.
 func (backend *Backend) CommandLine() []string {
 	return append([]string{backend.command}, backend.args...)

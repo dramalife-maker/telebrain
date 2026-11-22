@@ -103,6 +103,22 @@ const upsertCandidate = `INSERT INTO inbox_candidates
 		label = excluded.label, chat_title = excluded.chat_title, thread_title = excluded.thread_title,
 		message_date = excluded.message_date, text = excluded.text, updated_at = excluded.updated_at`
 
+const ensureCandidate = `INSERT INTO inbox_candidates
+	(chat_id, thread_key, message_id, label, chat_title, thread_title, message_date, text, status, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?)
+	ON CONFLICT (chat_id, thread_key, message_id) DO NOTHING`
+
+// Ensure implements inbox.CandidateRepository.
+func (repository *InboxCandidateRepository) Ensure(ctx context.Context, found inbox.NewCandidate, now time.Time) (inbox.Candidate, error) {
+	candidate := found.Normalized()
+	err := repository.db.WithContext(ctx).Exec(ensureCandidate, candidate.ChatID, candidate.ThreadKey, candidate.MessageID, candidate.Label, candidate.ChatTitle,
+		candidate.ThreadTitle, optionalStamp(candidate.MessageDate), candidate.Text, stamp(now), stamp(now)).Error
+	if err != nil {
+		return inbox.Candidate{}, fmt.Errorf("ensure inbox candidate %d/%d: %w", candidate.ChatID, candidate.MessageID, err)
+	}
+	return repository.FindByKey(ctx, candidate.ChatID, candidate.ThreadKey, candidate.MessageID)
+}
+
 const saveWatermark = `INSERT INTO inbox_digest_state (id, last_end) VALUES (1, ?)
 	ON CONFLICT (id) DO UPDATE SET last_end = excluded.last_end`
 

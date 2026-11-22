@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	domain "telebrain/domain/agent"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/agent"
 	"telebrain/services/agent/acp"
@@ -138,5 +139,27 @@ func Test_Resolver_Resolve_CodexProfile(t *testing.T) {
 	backend, isCodex := resolved.Backend.(*codex.Backend)
 	if err != nil || !isCodex || strings.Join(backend.CommandLine(), " ") != "codex" || resolved.Model == nil || *resolved.Model != "gpt-5" {
 		t.Fatalf("resolved = %+v err = %v", resolved, err)
+	}
+}
+
+// Feature: agent 解析
+//
+//	Scenario: codex 後端一律 bypass 權限，被標為不尊重閘門；ACP 後端放行（go-inbox-advice: Untrusted inbox content never reaches an ungated agent）
+//	  Given 啟用的 codex agent 與 claude-code agent
+//	  When 解析後檢查能否處理不可信內容
+//	  Then codex 回 ErrUngatedAgent 且錯誤點名該 agent；claude-code 沒有錯誤
+func Test_Resolver_CodexIsNotGated(t *testing.T) {
+	agents := map[string]settingsdomain.AgentConfig{
+		"codex-main": {Enabled: true, Profile: settingsdomain.ProfileCodex, Command: "codex"},
+		"claude":     {Enabled: true, Profile: settingsdomain.ProfileClaudeCode, Command: "fake-agent"},
+	}
+	resolver := agent.NewResolver(loaded(agents))
+
+	codexResolved, codexErr := resolver.Resolve(t.Context(), "codex-main")
+	claudeResolved, claudeErr := resolver.Resolve(t.Context(), "claude")
+
+	ungated := domain.RequireGated("codex-main", codexResolved)
+	if codexErr != nil || claudeErr != nil || !errors.Is(ungated, domain.ErrUngatedAgent) || !strings.Contains(ungated.Error(), `"codex-main"`) || domain.RequireGated("claude", claudeResolved) != nil {
+		t.Fatalf("codex %v / claude %v, ungated %v", codexErr, claudeErr, ungated)
 	}
 }

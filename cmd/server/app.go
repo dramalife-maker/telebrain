@@ -15,6 +15,9 @@ type TelegramBaseURL string
 // InboxFeedURL is the base URL of the inbox test feed that replaces the MTProto receive; URL is nil when none is set.
 type InboxFeedURL struct{ URL *url.URL }
 
+// TestTickTriggers says whether the routes that run one background tick on demand are registered.
+type TestTickTriggers struct{ Enabled bool }
+
 // App is the assembled server.
 type App struct {
 	supervisor *supervisor.Supervisor

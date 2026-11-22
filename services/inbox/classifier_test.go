@@ -114,6 +114,29 @@ func Test_AgentClassifier_AsksOnceInAFreshSession(t *testing.T) {
 	}
 }
 
+// ungatedScripted is a scripted backend that says it does not enforce the permission gate.
+type ungatedScripted struct{ *scriptedBackend }
+
+func (ungatedScripted) EnforcesPermissionGate() bool { return false }
+
+// Feature: 請求分類器
+//
+//	Scenario: 解析到不尊重權限閘門的 agent（codex）時不啟動任何行程，回明確錯誤（go-inbox-advice: Untrusted inbox content never reaches an ungated agent）
+//	  Given brain agent 的後端宣告不尊重閘門
+//	  When 判定訊息
+//	  Then 回 ErrUngatedAgent（點名 agent）；沒有開任何 session
+func Test_AgentClassifier_RefusesAnUngatedAgent(t *testing.T) {
+	backend := &scriptedBackend{answers: []string{"yes"}}
+	resolver := &resolverFake{backend: ungatedScripted{backend}}
+	classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: func(context.Context) (string, error) { return "codex-main", nil }}
+
+	_, err := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
+
+	if !errors.Is(err, agent.ErrUngatedAgent) || !strings.Contains(err.Error(), `"codex-main"`) || len(backend.opens) != 0 || len(backend.prompts) != 0 {
+		t.Fatalf("err %v, opens %d", err, len(backend.opens))
+	}
+}
+
 // Feature: 請求分類器
 //
 //	Scenario: 回答讀不懂就再問一次，第二次讀懂就用它，兩次都讀不懂才失敗；session 本身失敗不重問（go-inbox-candidates: Digest and inbox API parity）

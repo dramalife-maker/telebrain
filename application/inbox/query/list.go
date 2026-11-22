@@ -3,6 +3,7 @@ package query
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -16,15 +17,26 @@ type ListedCandidate struct {
 	Expired bool
 }
 
+// ListedAdvice is a delivered advice that is neither dismissed nor resolved, with its suggestion and whether it is old
+// enough to count as expired.
+type ListedAdvice struct {
+	inbox.AdviceBatch
+	// Suggestion is the structured suggestion; the zero value when the stored result cannot be read.
+	Suggestion inbox.AdviceAnalysisResult
+	Expired    bool
+}
+
 // Listing is what the inbox panel shows.
 type Listing struct {
 	// Enabled is false while the inbox is not configured; the rest is then empty.
 	Enabled      bool
 	LastDigestAt *time.Time
 	NextDigestAt *time.Time
-	// PendingCount counts the listed candidates that are not expired.
+	// PendingCount counts the listed candidates and advice that are not expired.
 	PendingCount int
-	Candidates   []ListedCandidate
+	// Candidates are the pending candidates no advice owns.
+	Candidates []ListedCandidate
+	Advice     []ListedAdvice
 }
 
 // ListInbox lists the pending candidates and the digest times.
@@ -32,12 +44,13 @@ type ListInbox struct {
 	settings   settingsdomain.Repository
 	candidates inbox.CandidateRepository
 	state      inbox.DigestStateRepository
+	advice     inbox.AdviceRepository
 	now        func() time.Time
 }
 
 // NewListInbox creates the query; now is time.Now in production.
-func NewListInbox(settings settingsdomain.Repository, candidates inbox.CandidateRepository, state inbox.DigestStateRepository, now func() time.Time) *ListInbox {
-	return &ListInbox{settings: settings, candidates: candidates, state: state, now: now}
+func NewListInbox(settings settingsdomain.Repository, candidates inbox.CandidateRepository, state inbox.DigestStateRepository, advice inbox.AdviceRepository, now func() time.Time) *ListInbox {
+	return &ListInbox{settings: settings, candidates: candidates, state: state, advice: advice, now: now}
 }
 
 // Enabled reports whether the settings configure the user client the inbox is fed from.
@@ -71,10 +84,33 @@ func (query *ListInbox) Handle(ctx context.Context) (Listing, error) {
 	if err != nil {
 		return Listing{}, err
 	}
+	surfaced, err := query.advice.SurfacedSources(ctx)
+	if err != nil {
+		return Listing{}, err
+	}
 	for _, candidate := range pending {
+		if _, owned := surfaced[inbox.SourceRef{ChatID: candidate.ChatID, ThreadKey: candidate.ThreadKey, MessageID: candidate.MessageID}]; owned {
+			continue
+		}
 		expired := now.Sub(candidate.CreatedAt) > inbox.ExpiredAfter
 		listing.Candidates = append(listing.Candidates, ListedCandidate{Candidate: candidate, Expired: expired})
 		if !expired {
+			listing.PendingCount++
+		}
+	}
+	active, err := query.advice.ListActive(ctx)
+	if err != nil {
+		return Listing{}, err
+	}
+	for _, batch := range active {
+		listed := ListedAdvice{AdviceBatch: batch, Expired: batch.SentAt != nil && now.Sub(*batch.SentAt) > inbox.ExpiredAfter}
+		if batch.ResultJSON != nil {
+			if err := json.Unmarshal([]byte(*batch.ResultJSON), &listed.Suggestion); err != nil {
+				listed.Suggestion = inbox.AdviceAnalysisResult{}
+			}
+		}
+		listing.Advice = append(listing.Advice, listed)
+		if !listed.Expired {
 			listing.PendingCount++
 		}
 	}

@@ -80,6 +80,21 @@ type NewCandidate struct {
 	Text        string
 }
 
+// NewCandidateOf is the candidate of a captured message; chatTitle names its chat in the label.
+func NewCandidateOf(record Record, chatTitle string) NewCandidate {
+	found := NewCandidate{
+		ChatID: record.ChatID, ThreadKey: record.ThreadKey(), MessageID: record.MessageID, Label: CandidateLabel(record, chatTitle),
+		ChatTitle: &chatTitle, ThreadTitle: record.ThreadTitle,
+	}
+	if record.Text != nil {
+		found.Text = *record.Text
+	}
+	if at, err := time.Parse(time.RFC3339, record.Date); err == nil {
+		found.MessageDate = &at
+	}
+	return found
+}
+
 // Normalized is the candidate with the text cut to 500 characters and blank titles removed.
 func (candidate NewCandidate) Normalized() NewCandidate {
 	candidate.Text = truncateText(candidate.Text, maxCandidateText)
@@ -120,6 +135,9 @@ type DigestRun struct {
 type CandidateRepository interface {
 	// Get returns a candidate; ErrCandidateNotFound when there is none.
 	Get(ctx context.Context, id int64) (Candidate, error)
+	// Ensure returns the candidate of a message, inserting it as pending when there is none; an existing candidate is
+	// returned as it is.
+	Ensure(ctx context.Context, candidate NewCandidate, now time.Time) (Candidate, error)
 	// FindByKey returns the candidate of a message; ErrCandidateNotFound when there is none.
 	FindByKey(ctx context.Context, chatID int64, threadKey string, messageID int64) (Candidate, error)
 	// ListPending returns the pending candidates, newest first.

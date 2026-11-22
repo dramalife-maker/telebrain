@@ -126,3 +126,38 @@ func Test_Allowlist_AdmitPresser(t *testing.T) {
 }
 
 func ptr(value int64) *int64 { return &value }
+
+// Feature: 行內鍵盤與按鈕回呼
+//
+//	Scenario: 編輯帶鍵盤的訊息與回覆某則訊息；編輯結果「內容未變」不算錯（go-inbox-advice: Telegram add-to-todo from the Advice notice）
+//	  Given 會回 message_id 的 Bot API
+//	  When 編輯訊息文字與鍵盤（含清空鍵盤）、在 topic 內回覆訊息 9
+//	  Then editMessageText 帶 chat_id、message_id、text 與 reply_markup；清空時 inline_keyboard 為空陣列；sendMessage 帶 reply_parameters.message_id=9 與 message_thread_id，回傳 message_id；Bot API 回「message is not modified」時 EditMessageText 不回錯
+func Test_Client_EditMessageTextAndReply(t *testing.T) {
+	api := newInlineAPI(t, map[string]string{"sendMessage": `{"ok":true,"result":{"message_id":78}}`})
+	client := telegram.NewClient(api.server.URL, "token")
+	thread := int64(5)
+	keyboard := telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{{{Text: "加入待辦", CallbackData: "advice:add:3"}}}}
+
+	editErr := client.EditMessageText(t.Context(), -100777, 77, "新的內容", keyboard)
+	clearErr := client.EditMessageText(t.Context(), -100777, 77, "結束", telegram.InlineKeyboardMarkup{})
+	replyID, replyErr := client.SendReply(t.Context(), -100777, &thread, 9, "建議 #3 有新進展")
+	api.result["editMessageText"] = `{"ok":false,"error_code":400,"description":"Bad Request: message is not modified"}`
+	unchangedErr := client.EditMessageText(t.Context(), -100777, 77, "新的內容", keyboard)
+
+	edits := api.calls("editMessageText")
+	markup := func(call map[string]any) []any {
+		return call["reply_markup"].(map[string]any)["inline_keyboard"].([]any)
+	}
+	reply := api.calls("sendMessage")[0]
+	if editErr != nil || clearErr != nil || replyErr != nil || unchangedErr != nil || replyID != 78 || len(edits) != 3 {
+		t.Fatalf("errors %v %v %v %v, reply id %d, edits %d", editErr, clearErr, replyErr, unchangedErr, replyID, len(edits))
+	}
+	if edits[0]["text"] != "新的內容" || edits[0]["message_id"] != float64(77) || len(markup(edits[0])) != 1 || len(markup(edits[1])) != 0 {
+		t.Fatalf("edits = %v", edits)
+	}
+	parameters, _ := reply["reply_parameters"].(map[string]any)
+	if reply["text"] != "建議 #3 有新進展" || reply["message_thread_id"] != float64(5) || parameters["message_id"] != float64(9) {
+		t.Fatalf("reply = %v", reply)
+	}
+}

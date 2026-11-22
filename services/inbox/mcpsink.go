@@ -52,16 +52,29 @@ var _ domain.TodoSink = (*McpAgentSink)(nil)
 func (sink *McpAgentSink) Add(ctx context.Context, _ domain.Record, content string) (string, error) {
 	reference, err := sink.write(ctx, content)
 	if err != nil {
-		redacted := errors.New(Redact(err.Error(), sink.Destination.Token))
+		redacted := &redactedError{text: Redact(err.Error(), sink.Destination.Token), cause: err}
 		slog.WarnContext(ctx, "the todo destination refused an inbox item", "server", sink.Destination.Name, "error", redacted)
 		return "", redacted
 	}
 	return reference, nil
 }
 
+// redactedError is an error whose text has the destination token replaced; the cause stays reachable for errors.Is.
+type redactedError struct {
+	text  string
+	cause error
+}
+
+func (err *redactedError) Error() string { return err.text }
+
+func (err *redactedError) Unwrap() error { return err.cause }
+
 func (sink *McpAgentSink) write(ctx context.Context, content string) (string, error) {
 	resolved, err := sink.Resolver.Resolve(ctx, sink.AgentName)
 	if err != nil {
+		return "", err
+	}
+	if err := agent.RequireGated(sink.AgentName, resolved); err != nil {
 		return "", err
 	}
 	directory, err := os.MkdirTemp("", "telebrain-sink-")

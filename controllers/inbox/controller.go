@@ -4,6 +4,7 @@ package inbox
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"time"
 
@@ -25,6 +26,10 @@ const (
 	textProcessing       = "處理中"
 	textTimedOut         = "逾時"
 	textNotDismissed     = "只有已略過的候選可以復原"
+	textAdviceNotFound   = "找不到建議"
+	textAdviceState      = "狀態不符"
+	textNoSource         = "沒有可加入的來源訊息"
+	textSourceMissing    = "找不到來源訊息"
 )
 
 // DefaultAcceptTimeout is how long an accept waits for the todo destination.
@@ -33,20 +38,65 @@ const DefaultAcceptTimeout = 120 * time.Second
 // sqliteLayout is how the console reads a time: UTC without an offset.
 const sqliteLayout = "2006-01-02 15:04:05"
 
-// Controller handles GET /api/inbox and /api/inbox/candidates/{id}/{accept,dismiss,restore}.
+// Controller handles GET /api/inbox and /api/inbox/{candidates,advice}/{id}/{accept,dismiss,restore}.
 type Controller struct {
-	list    *query.ListInbox
-	add     *command.AddCandidate
-	dismiss *command.DismissCandidate
-	restore *command.RestoreCandidate
-	runtime runtimedomain.StatusProvider
+	list          *query.ListInbox
+	add           *command.AddCandidate
+	dismiss       *command.DismissCandidate
+	restore       *command.RestoreCandidate
+	acceptAdvice  *command.AcceptAdvice
+	dismissAdvice *command.DismissAdvice
+	restoreAdvice *command.RestoreAdvice
+	runtime       runtimedomain.StatusProvider
 	// AcceptTimeout bounds an accept; zero is DefaultAcceptTimeout.
 	AcceptTimeout time.Duration
 }
 
 // NewController creates the controller.
-func NewController(list *query.ListInbox, add *command.AddCandidate, dismiss *command.DismissCandidate, restore *command.RestoreCandidate, runtime runtimedomain.StatusProvider) *Controller {
-	return &Controller{list: list, add: add, dismiss: dismiss, restore: restore, runtime: runtime}
+func NewController(
+	list *query.ListInbox,
+	add *command.AddCandidate, dismiss *command.DismissCandidate, restore *command.RestoreCandidate,
+	acceptAdvice *command.AcceptAdvice, dismissAdvice *command.DismissAdvice, restoreAdvice *command.RestoreAdvice,
+	runtime runtimedomain.StatusProvider,
+) *Controller {
+	return &Controller{
+		list: list, add: add, dismiss: dismiss, restore: restore,
+		acceptAdvice: acceptAdvice, dismissAdvice: dismissAdvice, restoreAdvice: restoreAdvice, runtime: runtime,
+	}
+}
+
+// AdviceResponse is one delivered advice of the listing.
+type AdviceResponse struct {
+	ID          int64    `json:"id"`
+	ChatTitle   string   `json:"chat_title"`
+	ThreadTitle *string  `json:"thread_title"`
+	Summary     string   `json:"summary"`
+	Facts       []string `json:"facts"`
+	NextStep    string   `json:"next_step"`
+	Questions   []string `json:"questions"`
+	ReplyDraft  *string  `json:"reply_draft"`
+	SentAt      *string  `json:"sent_at"`
+	TodoRef     *string  `json:"todo_ref"`
+	Expired     bool     `json:"expired"`
+}
+
+func adviceResponse(listed query.ListedAdvice) AdviceResponse {
+	chatTitle := fmt.Sprintf("Chat %d", listed.SourceChatID)
+	if listed.SourceChatTitle != nil {
+		chatTitle = *listed.SourceChatTitle
+	}
+	return AdviceResponse{
+		ID: listed.ID, ChatTitle: chatTitle, ThreadTitle: listed.SourceThreadTitle, Summary: listed.Suggestion.Summary,
+		Facts: nonNil(listed.Suggestion.Facts), NextStep: listed.Suggestion.NextStep, Questions: nonNil(listed.Suggestion.Questions),
+		ReplyDraft: listed.Suggestion.ReplyDraft, SentAt: optionalUTC(listed.SentAt), TodoRef: listed.TodoRef, Expired: listed.Expired,
+	}
+}
+
+func nonNil(items []string) []string {
+	if items == nil {
+		return []string{}
+	}
+	return items
 }
 
 // CandidateResponse is one pending candidate of the listing.
@@ -99,14 +149,18 @@ func (controller *Controller) List(req *handler.EmptyRequest) (any, error) {
 		}
 		candidates = append(candidates, item)
 	}
+	advice := make([]AdviceResponse, 0, len(listing.Advice))
+	for _, listed := range listing.Advice {
+		advice = append(advice, adviceResponse(listed))
+	}
 	return struct {
 		OK           bool                `json:"ok"`
 		LastDigestAt *string             `json:"last_digest_at"`
 		NextDigestAt *string             `json:"next_digest_at"`
 		PendingCount int                 `json:"pending_count"`
 		Candidates   []CandidateResponse `json:"candidates"`
-		Advice       []struct{}          `json:"advice"`
-	}{true, optionalUTC(listing.LastDigestAt), optionalUTC(listing.NextDigestAt), listing.PendingCount, candidates, []struct{}{}}, nil
+		Advice       []AdviceResponse    `json:"advice"`
+	}{true, optionalUTC(listing.LastDigestAt), optionalUTC(listing.NextDigestAt), listing.PendingCount, candidates, advice}, nil
 }
 
 func refuse(ctx fiber.Ctx, status int, message string) error {
@@ -224,6 +278,92 @@ func (controller *Controller) Restore(req *handler.EmptyRequest) error {
 		return refuse(ctx, fiber.StatusNotFound, textNotFound)
 	case errors.Is(err, domain.ErrNotDismissed):
 		return refuse(ctx, fiber.StatusBadRequest, textNotDismissed)
+	default:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+}
+
+// AcceptAdvice adds the newest source of an advice to the todos; it waits at most AcceptTimeout for the destination,
+// which keeps working.
+func (controller *Controller) AcceptAdvice(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	if ok, err := controller.ready(ctx); !ok {
+		return err
+	}
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	}
+	type outcome struct {
+		accepted command.AdviceAccepted
+		err      error
+	}
+	finished := make(chan outcome, 1)
+	background := context.WithoutCancel(ctx.Context())
+	go func() {
+		accepted, err := controller.acceptAdvice.Handle(background, id)
+		finished <- outcome{accepted, err}
+	}()
+	timeout := controller.AcceptTimeout
+	if timeout <= 0 {
+		timeout = DefaultAcceptTimeout
+	}
+	select {
+	case result := <-finished:
+		return answerAcceptAdvice(ctx, result.accepted, result.err)
+	case <-time.After(timeout):
+		return refuse(ctx, fiber.StatusGatewayTimeout, textTimedOut)
+	}
+}
+
+func answerAcceptAdvice(ctx fiber.Ctx, accepted command.AdviceAccepted, err error) error {
+	if err != nil {
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+	switch accepted.Outcome {
+	case command.AdviceAdded:
+		return ctx.JSON(fiber.Map{"ok": true, "ref": accepted.Ref})
+	case command.AdviceAlreadyAdded, command.AdviceInvalidState:
+		return refuse(ctx, fiber.StatusBadRequest, textAdviceState)
+	case command.AdviceProcessing:
+		return refuse(ctx, fiber.StatusConflict, textProcessing)
+	case command.AdviceNoSource:
+		return refuse(ctx, fiber.StatusBadRequest, textNoSource)
+	case command.AdviceNotFound:
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	case command.AdviceSourceMissing:
+		return refuse(ctx, fiber.StatusNotFound, textSourceMissing)
+	default:
+		return refuse(ctx, fiber.StatusBadGateway, accepted.Reason)
+	}
+}
+
+// DismissAdvice sets an open advice aside.
+func (controller *Controller) DismissAdvice(req *handler.EmptyRequest) error {
+	return controller.adviceAction(req, controller.dismissAdvice.Handle)
+}
+
+// RestoreAdvice brings a dismissed advice back.
+func (controller *Controller) RestoreAdvice(req *handler.EmptyRequest) error {
+	return controller.adviceAction(req, controller.restoreAdvice.Handle)
+}
+
+func (controller *Controller) adviceAction(req *handler.EmptyRequest, act func(ctx context.Context, id int64) error) error {
+	ctx := req.Ctx
+	if ok, err := controller.ready(ctx); !ok {
+		return err
+	}
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	}
+	switch err := act(ctx.Context(), id); {
+	case err == nil:
+		return ctx.JSON(fiber.Map{"ok": true})
+	case errors.Is(err, domain.ErrAdviceNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textAdviceNotFound)
+	case errors.Is(err, domain.ErrAdviceInvalidState):
+		return refuse(ctx, fiber.StatusBadRequest, textAdviceState)
 	default:
 		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
 	}

@@ -4,6 +4,7 @@ package servercmd
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -78,7 +79,11 @@ func assemble(ctx context.Context, options environment.Options) (*App, func(), e
 	if err != nil {
 		return nil, nil, err
 	}
-	app, cleanup, err := InitializeApp(ctx, options, TelegramBaseURL(telegramBaseURL), InboxFeedURL{URL: inboxFeed})
+	tickTriggers := environment.ResolveTestTickTriggers(os.Getenv)
+	if tickTriggers {
+		slog.Warn(environment.EnvTestTickTriggers + " 開啟測試用 tick 觸發路由")
+	}
+	app, cleanup, err := InitializeApp(ctx, options, TelegramBaseURL(telegramBaseURL), InboxFeedURL{URL: inboxFeed}, TestTickTriggers{Enabled: tickTriggers})
 	if err != nil {
 		return nil, nil, fmt.Errorf("assemble server: %w", err)
 	}

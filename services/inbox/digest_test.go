@@ -415,3 +415,30 @@ func Test_Digest_RetentionUsesTheInjectedClock(t *testing.T) {
 		t.Fatalf("retain %v, kept %v, summary %v, old candidate %v", retainErr, kept, summaryErr, staleErr)
 	}
 }
+
+// surfacedFake is the set of sources a suggestion owns.
+type surfacedFake map[domain.SourceRef]struct{}
+
+func (fake surfacedFake) SurfacedSources(context.Context) (map[domain.SourceRef]struct{}, error) {
+	return fake, nil
+}
+
+// Feature: 收件匣 digest
+//
+//	Scenario: 建議持有的來源不會成為候選，也不會被問分類器（go-inbox-advice: The digest excludes advice-owned sources）
+//	  Given 視窗內同一話題的兩則請求，其中訊息 1 由建議持有
+//	  When 執行 digest
+//	  Then 只有訊息 2 成為候選；分類器只被問過訊息 2 的文字
+func Test_Digest_ExcludesTheSourcesASuggestionOwns(t *testing.T) {
+	fixture := newDigest(t)
+	fixture.capture(t, domain.In, -100777, str("42"), 1, "2026-11-22T13:00:00+08:00", "請安排下週簡報")
+	fixture.capture(t, domain.In, -100777, str("42"), 2, "2026-11-22T13:05:00+08:00", "請處理合約")
+	fixture.digest.Surfaced = surfacedFake{{ChatID: -100777, ThreadKey: "42", MessageID: 1}: {}}
+
+	fixture.digest.RunNow(t.Context())
+
+	pending, _ := fixture.repository.ListPending(t.Context())
+	if len(pending) != 1 || pending[0].MessageID != 2 || len(fixture.classifier.asked) != 1 || fixture.classifier.asked[0] != "請處理合約" {
+		t.Fatalf("pending %+v, asked %v", pending, fixture.classifier.asked)
+	}
+}

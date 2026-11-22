@@ -301,6 +301,9 @@ var (
 		inboxservice.NewStore,
 		provideInboxCapture,
 		repository.NewInboxCandidateRepository,
+		repository.NewInboxAdviceRepository,
+		wire.Bind(new(inboxdomain.AdviceRepository), new(*repository.InboxAdviceRepository)),
+		wire.Bind(new(inboxservice.SurfacedSources), new(*repository.InboxAdviceRepository)),
 		wire.Bind(new(inboxdomain.CandidateRepository), new(*repository.InboxCandidateRepository)),
 		wire.Bind(new(inboxdomain.DigestStateRepository), new(*repository.InboxCandidateRepository)),
 		wire.Bind(new(inboxdomain.ProcessedRepository), new(*repository.InboxCandidateRepository)),
@@ -311,11 +314,18 @@ var (
 		inboxcommand.NewAddCandidate,
 		inboxcommand.NewDismissCandidate,
 		inboxcommand.NewRestoreCandidate,
+		inboxcommand.NewAcceptAdvice,
+		inboxcommand.NewDismissAdvice,
+		inboxcommand.NewRestoreAdvice,
 		inboxquery.NewListInbox,
 		provideInboxGate,
 		provideInboxClassifier,
 		wire.Bind(new(inboxservice.Classifier), new(*inboxservice.AgentClassifier)),
 		provideInboxTitles,
+		provideAdviceAnalyzer,
+		wire.Bind(new(inboxservice.AdviceAnalyzer), new(*inboxservice.AgentAdviceAnalyzer)),
+		provideAdviceRunner,
+		provideTestTicks,
 		provideDigest,
 		wire.Bind(new(mcp.DigestRunner), new(*inboxservice.Digest)),
 		inboxservice.NewSummaries,
@@ -351,7 +361,7 @@ var (
 )
 
 // InitializeApp assembles the server for the given startup options.
-func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL, inboxFeed InboxFeedURL) (*App, func(), error) {
+func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL, inboxFeed InboxFeedURL, tickTriggers TestTickTriggers) (*App, func(), error) {
 	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, InboxSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -44,6 +42,9 @@ func (classifier *AgentClassifier) IsRequestOrTask(ctx context.Context, record d
 	if err != nil {
 		return false, err
 	}
+	if err := agent.RequireGated(name, resolved); err != nil {
+		return false, err
+	}
 	answer, err := classifier.ask(ctx, resolved, record)
 	if errors.Is(err, errUnreadable) {
 		answer, err = classifier.ask(ctx, resolved, record)
@@ -65,41 +66,15 @@ type denyAll struct{}
 func (denyAll) Allow(context.Context, agent.PermissionAsk) bool { return false }
 
 func (classifier *AgentClassifier) ask(ctx context.Context, resolved agent.Resolved, record domain.Record) (bool, error) {
-	directory, err := os.MkdirTemp("", "telebrain-classifier-")
-	if err != nil {
-		return false, fmt.Errorf("create the classifier directory: %w", err)
-	}
-	defer os.RemoveAll(directory)
-
-	var mutex sync.Mutex
-	var chunks []string
-	session, err := resolved.Backend.Open(ctx, agent.OpenOptions{
-		Cwd: directory, Mode: agent.ModeAuto, Gate: denyAll{}, Model: resolved.Model, Effort: resolved.Effort,
-		OnEvent: func(event agent.Event) {
-			if event.Kind == agent.EventText {
-				mutex.Lock()
-				chunks = append(chunks, event.Text)
-				mutex.Unlock()
-			}
-		},
-	})
-	if err != nil {
-		return false, err
-	}
 	timeout := classifier.Timeout
 	if timeout <= 0 {
 		timeout = DefaultClassifierTimeout
 	}
-	turnCtx, cancel := context.WithTimeout(ctx, timeout)
-	_, promptErr := session.Prompt(turnCtx, classifyPrompt(record))
-	cancel()
-	_ = session.Close(context.WithoutCancel(ctx))
-	if promptErr != nil {
-		return false, promptErr
+	answer, err := isolatedTurn{DirectoryPrefix: "telebrain-classifier-", Timeout: timeout}.run(ctx, resolved, classifyPrompt(record))
+	if err != nil {
+		return false, err
 	}
-	mutex.Lock()
-	defer mutex.Unlock()
-	return parseYesNo(strings.Join(chunks, ""))
+	return parseYesNo(answer)
 }
 
 func isAnswerWrapper(character rune) bool {

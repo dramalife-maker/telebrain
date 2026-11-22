@@ -67,6 +67,7 @@ func (recordsFake) Find(chatID int64, threadID *string, messageID int64) (domain
 
 type fixture struct {
 	app        *fiber.App
+	advice     *repository.InboxAdviceRepository
 	repository *repository.InboxCandidateRepository
 	settings   *fake.Settings
 	runtime    *modeFake
@@ -91,6 +92,7 @@ func newFixture(t *testing.T) *fixture {
 	config.Scheduler.Timezone = "Asia/Taipei"
 	config.Inbox.UserClientConfigured = true
 	f := &fixture{
+		advice:     repository.NewInboxAdviceRepository(db),
 		repository: repository.NewInboxCandidateRepository(db),
 		settings:   &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}},
 		runtime:    &modeFake{mode: entity.ModeRunning},
@@ -98,11 +100,15 @@ func newFixture(t *testing.T) *fixture {
 		now:        time.Date(2026, 11, 22, 14, 20, 0, 0, taipei),
 	}
 	clock := func() time.Time { return f.now }
+	add := command.NewAddCandidate(f.repository, recordsFake{}, f.sink, clock)
 	f.controller = controller.NewController(
-		query.NewListInbox(f.settings, f.repository, f.repository, clock),
-		command.NewAddCandidate(f.repository, recordsFake{}, f.sink, clock),
+		query.NewListInbox(f.settings, f.repository, f.repository, f.advice, clock),
+		add,
 		command.NewDismissCandidate(f.repository, clock),
 		command.NewRestoreCandidate(f.repository, clock),
+		command.NewAcceptAdvice(f.advice, f.repository, recordsFake{}, add, clock),
+		command.NewDismissAdvice(f.advice, clock),
+		command.NewRestoreAdvice(f.advice, clock),
 		f.runtime,
 	)
 	f.app = fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
@@ -110,6 +116,9 @@ func newFixture(t *testing.T) *fixture {
 	f.app.Post("/api/inbox/candidates/:id/accept", handler.EmptyHandler(f.controller.Accept))
 	f.app.Post("/api/inbox/candidates/:id/dismiss", handler.EmptyHandler(f.controller.Dismiss))
 	f.app.Post("/api/inbox/candidates/:id/restore", handler.EmptyHandler(f.controller.Restore))
+	f.app.Post("/api/inbox/advice/:id/accept", handler.EmptyHandler(f.controller.AcceptAdvice))
+	f.app.Post("/api/inbox/advice/:id/dismiss", handler.EmptyHandler(f.controller.DismissAdvice))
+	f.app.Post("/api/inbox/advice/:id/restore", handler.EmptyHandler(f.controller.RestoreAdvice))
 	return f
 }
 
@@ -261,3 +270,92 @@ func Test_Accept_TimeoutKeepsTheAddRunning(t *testing.T) {
 }
 
 func itoa(id int64) string { return strconv.FormatInt(id, 10) }
+
+// sentAdvice stores an advice that owns message 7 of the chat and is delivered as message 900.
+func (f *fixture) sentAdvice(t *testing.T) int64 {
+	t.Helper()
+	title := "工作群"
+	id, created, err := f.advice.CreateBatch(t.Context(), domain.NewAdviceBatch{
+		SourceChatID: -100777, SourceThreadKey: "42", ChatTitle: &title, InputSnapshot: "snapshot", HomeChatID: 1001,
+		Sources: []domain.SourceRef{{ChatID: -100777, ThreadKey: "42", MessageID: 7}}, SnapshotMaxMessageID: 7,
+	}, f.now)
+	if err != nil || !created {
+		t.Fatalf("create advice: %v %v", created, err)
+	}
+	result := `{"decision":"suggest","summary":"對方請確認範圍","facts":["來源有請求"],"questions":["範圍是什麼？"],"next_step":"回覆釐清","reply_draft":"請問細部範圍？"}`
+	for _, step := range []func() (bool, error){
+		func() (bool, error) { return f.advice.ReserveAnalysis(t.Context(), id, f.now, 3, 10*time.Minute) },
+		func() (bool, error) { return f.advice.RecordSuccess(t.Context(), id, result, f.now) },
+		func() (bool, error) { return f.advice.ReserveDelivery(t.Context(), id, f.now, 3, 10*time.Minute) },
+		func() (bool, error) { return f.advice.RecordDeliverySuccess(t.Context(), id, 900, f.now) },
+	} {
+		if ok, err := step(); err != nil || !ok {
+			t.Fatalf("prepare advice: %v %v", ok, err)
+		}
+	}
+	return id
+}
+
+// Feature: 收件匣 API
+//
+//	Scenario: GET /api/inbox 列出已送出的建議與它的結構化內容；建議持有來源的候選不列出（go-inbox-advice: The digest excludes advice-owned sources）
+//	  Given 一則已送出的建議持有訊息 7，另有訊息 7 與 8 的候選
+//	  When GET /api/inbox
+//	  Then advice 有一筆：id／chat_title／thread_title／summary／facts／next_step／questions／reply_draft／sent_at（UTC）／todo_ref／expired；只列出訊息 8 的候選；pending_count 為 2
+func Test_List_IncludesAdviceAndHidesItsSources(t *testing.T) {
+	f := newFixture(t)
+	f.seed(t, f.now, 7, 8)
+	id := f.sentAdvice(t)
+
+	status, body := f.call(t, http.MethodGet, "/api/inbox")
+
+	advice, _ := body["advice"].([]any)
+	candidates, _ := body["candidates"].([]any)
+	if status != 200 || len(advice) != 1 || len(candidates) != 1 || body["pending_count"] != float64(2) {
+		t.Fatalf("list %d %v", status, body)
+	}
+	item, _ := advice[0].(map[string]any)
+	facts, _ := item["facts"].([]any)
+	if item["id"] != float64(id) || item["chat_title"] != "工作群" || item["thread_title"] != nil || item["summary"] != "對方請確認範圍" || item["next_step"] != "回覆釐清" || len(facts) != 1 ||
+		item["reply_draft"] != "請問細部範圍？" || item["sent_at"] != "2026-11-22 06:20:00" || item["todo_ref"] != nil || item["expired"] != false {
+		t.Fatalf("advice %v", item)
+	}
+}
+
+// Feature: 收件匣 API
+//
+//	Scenario: 建議動作的狀態碼與文字：加入待辦 200 並寫回 ref、再加入 400「狀態不符」、sink 失敗 502 且 todo_ref 仍空、略過／復原 200、不存在 404、未啟用 503（go-inbox-advice: Telegram add-to-todo from the Advice notice）
+//	  Given 一則已送出的建議與可編排的 sink
+//	  When 加入待辦（先失敗、再成功、再一次）、略過、再略過、復原、對不存在的建議動作、在 setup 模式動作
+//	  Then 依序 502／200 帶 ref 12／400；略過 200，再略過 400；復原 200；不存在 404「找不到建議」；setup 模式 503「收件匣未在執行中」；列表中的 todo_ref 為 12
+func Test_AdviceActions_StatusCodes(t *testing.T) {
+	f := newFixture(t)
+	id := f.sentAdvice(t)
+	path := "/api/inbox/advice/" + itoa(id)
+
+	f.sink.failure = errors.New("notion 無回應")
+	failStatus, failBody := f.call(t, http.MethodPost, path+"/accept")
+	f.sink.failure = nil
+	okStatus, okBody := f.call(t, http.MethodPost, path+"/accept")
+	againStatus, againBody := f.call(t, http.MethodPost, path+"/accept")
+	dismissStatus, _ := f.call(t, http.MethodPost, path+"/dismiss")
+	dismissAgainStatus, dismissAgainBody := f.call(t, http.MethodPost, path+"/dismiss")
+	restoreStatus, _ := f.call(t, http.MethodPost, path+"/restore")
+	missingStatus, missingBody := f.call(t, http.MethodPost, "/api/inbox/advice/999/dismiss")
+	f.runtime.mode = entity.ModeSetup
+	setupStatus, setupBody := f.call(t, http.MethodPost, path+"/accept")
+	f.runtime.mode = entity.ModeRunning
+	_, listing := f.call(t, http.MethodGet, "/api/inbox")
+
+	if failStatus != 502 || failBody["error"] != "notion 無回應" || okStatus != 200 || okBody["ref"] != "12" || againStatus != 400 || againBody["error"] != "狀態不符" {
+		t.Fatalf("accept: %d %v / %d %v / %d %v", failStatus, failBody, okStatus, okBody, againStatus, againBody)
+	}
+	if dismissStatus != 200 || dismissAgainStatus != 400 || dismissAgainBody["error"] != "狀態不符" || restoreStatus != 200 || missingStatus != 404 || missingBody["error"] != "找不到建議" || setupStatus != 503 || setupBody["error"] != "收件匣未在執行中" {
+		t.Fatalf("dismiss: %d / %d %v / restore %d / %d %v / %d %v", dismissStatus, dismissAgainStatus, dismissAgainBody, restoreStatus, missingStatus, missingBody, setupStatus, setupBody)
+	}
+	advice, _ := listing["advice"].([]any)
+	item, _ := advice[0].(map[string]any)
+	if len(advice) != 1 || item["todo_ref"] != "12" || f.sink.calls != 2 {
+		t.Fatalf("advice %v, sink calls %d", advice, f.sink.calls)
+	}
+}
