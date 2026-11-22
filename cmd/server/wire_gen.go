@@ -65,6 +65,7 @@ import (
 	"telebrain/services/conversation"
 	"telebrain/services/downloads"
 	"telebrain/services/events"
+	"telebrain/services/inbox"
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
@@ -75,7 +76,7 @@ import (
 // Injectors from wire.go:
 
 // InitializeApp assembles the server for the given startup options.
-func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL) (*App, func(), error) {
+func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL, inboxFeed InboxFeedURL) (*App, func(), error) {
 	db, cleanup, err := provideDatabase(ctx, options)
 	if err != nil {
 		return nil, nil, err
@@ -216,7 +217,10 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	todosyncDependencies := provideTodoSyncDependencies(syncRepository, syncRepository, todoTypeRepository, syncRepository, remote, hub)
 	todosyncService := todosync.NewService(todosyncDependencies, runner)
 	disableUserClient := command8.NewDisableUserClient(settingsRepository)
-	userclientService := provideUserClientService(options, settingsRepository, userclientHub, disableUserClient)
+	root := provideInboxRoot(workdir)
+	store := inbox.NewStore(root)
+	capture := provideInboxCapture(options, settingsRepository, store, inboxFeed)
+	userclientService := provideUserClientService(options, settingsRepository, userclientHub, disableUserClient, capture, inboxFeed)
 	writer := provideOutput()
 	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, conversationService, todosyncService, userclientService, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(supervisorDependencies)
@@ -272,7 +276,8 @@ var (
 	// UserClientSet provides the Telegram user account: the login, the status, the dialogs and the receive task.
 	UserClientSet = wire.NewSet(userclient.NewPending, userclient.NewHub, provideLoginFactory,
 		provideUserClientSession,
-		provideUserClientSource, command8.NewStartLogin, command8.NewSubmitCode, command8.NewSubmitPassword, command8.NewDisableUserClient, query10.NewGetStatus, query10.NewListDialogs, provideUserClientService, wire.Bind(new(supervisor.UserClientStarter), new(*userclient3.Service)), userclient2.NewController,
+		provideUserClientSource, command8.NewStartLogin, command8.NewSubmitCode, command8.NewSubmitPassword, command8.NewDisableUserClient, query10.NewGetStatus, query10.NewListDialogs, provideInboxRoot, inbox.NewStore, provideInboxCapture,
+		provideUserClientService, wire.Bind(new(supervisor.UserClientStarter), new(*userclient3.Service)), userclient2.NewController,
 	)
 
 	// RuntimeSet provides the process state, the apply gate and the supervisor.

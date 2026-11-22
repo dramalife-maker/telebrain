@@ -74,7 +74,11 @@ func assemble(ctx context.Context, options environment.Options) (*App, func(), e
 	if err != nil {
 		return nil, nil, err
 	}
-	app, cleanup, err := InitializeApp(ctx, options, TelegramBaseURL(telegramBaseURL))
+	inboxFeed, err := environment.ResolveInboxTestFeedURL(os.Getenv)
+	if err != nil {
+		return nil, nil, err
+	}
+	app, cleanup, err := InitializeApp(ctx, options, TelegramBaseURL(telegramBaseURL), InboxFeedURL{URL: inboxFeed})
 	if err != nil {
 		return nil, nil, fmt.Errorf("assemble server: %w", err)
 	}

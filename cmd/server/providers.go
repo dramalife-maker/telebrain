@@ -33,6 +33,7 @@ import (
 	"telebrain/routers"
 	"telebrain/services/conversation"
 	"telebrain/services/events"
+	inboxservice "telebrain/services/inbox"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 	todosyncservice "telebrain/services/todosync"
@@ -97,17 +98,43 @@ func provideUserClientSource(options environment.Options, settings settingsdomai
 	}
 }
 
-// provideUserClientService creates the receive task of the user account; the messages it observes go to the log.
-func provideUserClientService(options environment.Options, settings settingsdomain.Repository, hub *userclientdomain.Hub, disable *userclientcommand.DisableUserClient) *userclientservice.Service {
+// provideInboxRoot is the inbox directory under the brain working directory.
+func provideInboxRoot(workdir conversation.Workdir) inboxservice.Root {
+	return inboxservice.Root(filepath.Join(string(workdir), "inbox"))
+}
+
+// provideInboxCapture creates the consumer that stores the messages the inbox listens to.
+func provideInboxCapture(options environment.Options, settings settingsdomain.Repository, store *inboxservice.Store, feed InboxFeedURL) *inboxservice.Capture {
+	return &inboxservice.Capture{
+		Settings: settings, Sessions: userclientservice.SessionFiles{}, SessionPath: userclientservice.SessionPath(options.DBPath),
+		FeedOverride: feed.URL != nil, Store: store,
+	}
+}
+
+// provideUserClientService creates the receive task of the user account: over MTProto, or over the inbox test feed when
+// one is set. Every observed message is logged and offered to the inbox capture.
+func provideUserClientService(
+	options environment.Options,
+	settings settingsdomain.Repository,
+	hub *userclientdomain.Hub,
+	disable *userclientcommand.DisableUserClient,
+	capture *inboxservice.Capture,
+	feed InboxFeedURL,
+) *userclientservice.Service {
 	path := userclientservice.SessionPath(options.DBPath)
+	connect := userclientservice.NewConnector(path, userclientservice.SettingsCredentials(settings))
+	if feed.URL != nil {
+		connect = inboxservice.NewFeedConnector(feed.URL, inboxservice.FeedOptions{})
+	}
 	return &userclientservice.Service{
-		Connect:     userclientservice.NewConnector(path, userclientservice.SettingsCredentials(settings)),
-		Consumer:    userclientservice.LogConsumer{},
-		Hub:         hub,
-		Settings:    settings,
-		Sessions:    userclientservice.SessionFiles{},
-		SessionPath: path,
-		Disabler:    disable,
+		Connect:      connect,
+		Consumer:     userclientservice.Consumers{userclientservice.LogConsumer{}, capture},
+		Hub:          hub,
+		Settings:     settings,
+		Sessions:     userclientservice.SessionFiles{},
+		SessionPath:  path,
+		Disabler:     disable,
+		FeedOverride: feed.URL != nil,
 	}
 }
 

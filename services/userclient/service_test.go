@@ -125,3 +125,55 @@ func Test_SettingsCredentials(t *testing.T) {
 		t.Fatalf("credentials %d %q %v, missing %v", id, hash, err, missing)
 	}
 }
+
+// Feature: 使用者帳號收訊服務
+//
+//	Scenario: 一則觀測訊息依序交給每個下游（go-inbox-capture: Inbox capture parity）
+//	  Given 兩個記錄用的下游
+//	  When 觀測一則訊息
+//	  Then 兩個下游各收到一次，且順序與清單一致
+func Test_Consumers_HandEveryMessageToEachConsumerInOrder(t *testing.T) {
+	var order []string
+	named := func(name string) userclient.Consumer {
+		return consumerFunc(func(context.Context, userclient.Observed) { order = append(order, name) })
+	}
+
+	service.Consumers{named("log"), named("capture")}.Observe(t.Context(), userclient.Observed{MessageID: 1})
+
+	if len(order) != 2 || order[0] != "log" || order[1] != "capture" {
+		t.Fatalf("order %v", order)
+	}
+}
+
+type consumerFunc func(context.Context, userclient.Observed)
+
+func (handle consumerFunc) Observe(ctx context.Context, message userclient.Observed) {
+	handle(ctx, message)
+}
+
+// Feature: 使用者帳號收訊服務
+//
+//	Scenario: 測試 feed 模式下沒有 session 也收訊，但 user_client_configured 為假時不收訊（go-inbox-capture: Inbox test feed parity）
+//	  Given feed 覆寫；已設定但沒有有效 session；未設定
+//	  When Start
+//	  Then 前者收到訊息；後者不連線
+func Test_Service_FeedOverride_NeedsNoSession(t *testing.T) {
+	settings, sessions := configured(false)
+	record := &recorder{}
+	running := newService(settings, sessions, &connections{results: []any{&fakeSource{script: []step{message(1)}}}}, record, &disabler{})
+	running.FeedOverride = true
+	stop := running.Start(t.Context(), func(context.Context) {})
+	waitUntil(t, "the message", func() bool { return len(record.seen()) == 1 })
+	stop()
+
+	off, offSessions := configured(false)
+	off.Result.Config.Inbox.UserClientConfigured = false
+	list := &connections{}
+	disabledRunning := newService(off, offSessions, list, &recorder{}, &disabler{})
+	disabledRunning.FeedOverride = true
+	disabledRunning.Start(t.Context(), func(context.Context) {})()
+
+	if list.count() != 0 {
+		t.Fatalf("connected %d times while not configured", list.count())
+	}
+}

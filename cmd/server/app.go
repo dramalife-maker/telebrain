@@ -3,6 +3,7 @@ package servercmd
 import (
 	"context"
 	"io"
+	"net/url"
 	"os"
 
 	"telebrain/services/supervisor"
@@ -10,6 +11,9 @@ import (
 
 // TelegramBaseURL is the Telegram Bot API base URL without a trailing slash.
 type TelegramBaseURL string
+
+// InboxFeedURL is the base URL of the inbox test feed that replaces the MTProto receive; URL is nil when none is set.
+type InboxFeedURL struct{ URL *url.URL }
 
 // App is the assembled server.
 type App struct {

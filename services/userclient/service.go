@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"sync"
 
+	"telebrain/domain/inbox"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/domain/userclient"
 )
@@ -20,11 +21,11 @@ func SettingsCredentials(settings settingsdomain.Repository) Credentials {
 		if err != nil {
 			return 0, "", err
 		}
-		inbox := result.Config.Inbox
-		if result.State != settingsdomain.LoadStateLoaded || inbox.UserClientAPIID == nil || inbox.UserClientAPIHash == "" {
+		settingsInbox := result.Config.Inbox
+		if result.State != settingsdomain.LoadStateLoaded || settingsInbox.UserClientAPIID == nil || settingsInbox.UserClientAPIHash == "" {
 			return 0, "", errNoCredentials
 		}
-		return *inbox.UserClientAPIID, inbox.UserClientAPIHash, nil
+		return *settingsInbox.UserClientAPIID, settingsInbox.UserClientAPIHash, nil
 	}
 }
 
@@ -45,7 +46,9 @@ type Service struct {
 	Sessions    SessionChecker
 	SessionPath string
 	Disabler    Disabler
-	Options     Options
+	// FeedOverride stands the inbox test feed in for the MTProto session: the receive task then needs no session file.
+	FeedOverride bool
+	Options      Options
 }
 
 // Start runs the receive task until stop is called; alert is raised once when the session is lost. The task ends by
@@ -71,10 +74,15 @@ func (service *Service) Start(ctx context.Context, alert func(ctx context.Contex
 	}
 }
 
-// ready reports whether the settings configure the user client and the session file can be reopened.
+// ready reports whether the settings configure the user client and the session file can be reopened, or the test feed
+// stands in for it.
 func (service *Service) ready(ctx context.Context) bool {
 	result, err := service.Settings.Load(ctx)
-	return err == nil && result.State == settingsdomain.LoadStateLoaded && result.Config.Inbox.UserClientConfigured && service.Sessions.Valid(service.SessionPath)
+	if err != nil || result.State != settingsdomain.LoadStateLoaded {
+		return false
+	}
+	sessionValid := !service.FeedOverride && service.Sessions.Valid(service.SessionPath)
+	return inbox.Active(result.Config.Inbox.UserClientConfigured, sessionValid, service.FeedOverride)
 }
 
 // LogConsumer writes every observed message to the log: where it came from, never its text.

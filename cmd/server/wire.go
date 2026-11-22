@@ -63,6 +63,7 @@ import (
 	"telebrain/services/conversation"
 	"telebrain/services/downloads"
 	"telebrain/services/events"
+	inboxservice "telebrain/services/inbox"
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
@@ -283,6 +284,9 @@ var (
 		userclientcommand.NewDisableUserClient,
 		userclientquery.NewGetStatus,
 		userclientquery.NewListDialogs,
+		provideInboxRoot,
+		inboxservice.NewStore,
+		provideInboxCapture,
 		provideUserClientService,
 		wire.Bind(new(supervisor.UserClientStarter), new(*userclientservice.Service)),
 		userclientctrl.NewController,
@@ -311,7 +315,7 @@ var (
 )
 
 // InitializeApp assembles the server for the given startup options.
-func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL) (*App, func(), error) {
+func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL, inboxFeed InboxFeedURL) (*App, func(), error) {
 	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }
