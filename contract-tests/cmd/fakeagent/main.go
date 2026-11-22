@@ -274,17 +274,22 @@ func (agent *fakeAgent) requestPermission(sessionID string, ask *agentscript.Per
 		agent.pendingMutex.Unlock()
 	}()
 
+	toolCall := map[string]any{
+		"toolCallId": fmt.Sprintf("tc-%s", requestID),
+		"title":      ask.Title,
+		"kind":       ask.Kind,
+	}
+	if ask.Path != "" {
+		toolCall["rawInput"] = map[string]any{"file_path": ask.Path}
+		toolCall["locations"] = []any{map[string]any{"path": ask.Path}}
+	}
 	agent.send(map[string]any{
 		"jsonrpc": "2.0",
 		"id":      requestID,
 		"method":  "session/request_permission",
 		"params": map[string]any{
 			"sessionId": sessionID,
-			"toolCall": map[string]any{
-				"toolCallId": fmt.Sprintf("tc-%s", requestID),
-				"title":      ask.Title,
-				"kind":       ask.Kind,
-			},
+			"toolCall":  toolCall,
 			"options": []any{
 				map[string]any{"optionId": "allow-once", "name": "Allow", "kind": "allow_once"},
 				map[string]any{"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},

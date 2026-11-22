@@ -48,6 +48,8 @@ type Action struct {
 type PermissionAsk struct {
 	Kind  string `json:"kind"`
 	Title string `json:"title"`
+	// Path when set is sent as rawInput.file_path and locations[0].path for AdviceReadGate.
+	Path string `json:"path,omitempty"`
 }
 
 // Call is an MCP tools/call made through the server passed at session/new.
