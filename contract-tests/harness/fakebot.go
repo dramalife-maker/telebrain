@@ -26,12 +26,29 @@ const (
 // maxLongPollSeconds caps getUpdates waits so tests fail fast when nothing arrives.
 const maxLongPollSeconds = 2
 
+// SentFilePart is one multipart file field from an outbound Bot API call.
+type SentFilePart struct {
+	FileName string
+	Content  []byte
+}
+
+// SentDocument is one sendDocument call the bot under test made.
+type SentDocument struct {
+	ChatID   int64
+	FileName string
+	Caption  string
+	Content  []byte
+	Request  BotRequest
+}
+
 // BotRequest is one Bot API call the bot under test made.
 type BotRequest struct {
 	Method string
 	Params map[string]any
 	// ResultMessageID is the message_id returned for send*/edit* calls; 0 otherwise.
 	ResultMessageID int64
+	// FileParts maps multipart form field names to uploaded file bytes.
+	FileParts map[string]SentFilePart
 }
 
 // ChatID returns the chat_id parameter as a string, or "".
@@ -204,6 +221,51 @@ func (bot *FakeBot) WaitRequestNamed(t testing.TB, method string, chatID int64, 
 			}
 		}
 		return false
+	})
+	return found
+}
+
+// ListSentDocuments returns outbound sendDocument calls for chatID (0 = all chats).
+func (bot *FakeBot) ListSentDocuments(chatID int64) []SentDocument {
+	want := ""
+	if chatID != 0 {
+		want = strconv.FormatInt(chatID, 10)
+	}
+	var docs []SentDocument
+	for _, request := range bot.ListRequestsNamed("sendDocument") {
+		if want != "" && request.ChatID() != want {
+			continue
+		}
+		part := request.FileParts["document"]
+		if part.FileName == "" {
+			for _, candidate := range request.FileParts {
+				part = candidate
+				break
+			}
+		}
+		parsedChat, _ := strconv.ParseInt(request.ChatID(), 10, 64)
+		docs = append(docs, SentDocument{
+			ChatID:   parsedChat,
+			FileName: part.FileName,
+			Caption:  request.Text(),
+			Content:  append([]byte(nil), part.Content...),
+			Request:  request,
+		})
+	}
+	return docs
+}
+
+// WaitSentDocument waits for a sendDocument to chatID.
+func (bot *FakeBot) WaitSentDocument(t testing.TB, chatID int64, timeout time.Duration) SentDocument {
+	t.Helper()
+	var found SentDocument
+	Eventually(t, timeout, "sendDocument to "+strconv.FormatInt(chatID, 10), func() bool {
+		docs := bot.ListSentDocuments(chatID)
+		if len(docs) == 0 {
+			return false
+		}
+		found = docs[len(docs)-1]
+		return true
 	})
 	return found
 }
@@ -409,7 +471,7 @@ func (bot *FakeBot) serveHTTP(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	method := strings.ToLower(segments[1][:1]) + segments[1][1:]
-	params := parseParams(request)
+	params, fileParts := parseParams(request)
 
 	if method == "getUpdates" {
 		bot.serveUpdates(writer, params)
@@ -418,7 +480,7 @@ func (bot *FakeBot) serveHTTP(writer http.ResponseWriter, request *http.Request)
 
 	bot.mutex.Lock()
 	index := len(bot.requests)
-	bot.requests = append(bot.requests, BotRequest{Method: method, Params: params})
+	bot.requests = append(bot.requests, BotRequest{Method: method, Params: params, FileParts: fileParts})
 	if method == "getFile" {
 		fileID := formatParam(params["file_id"])
 		file := bot.files[fileID]
@@ -577,8 +639,9 @@ func writeResult(writer http.ResponseWriter, result any) {
 
 // parseParams decodes a Bot API request in any encoding teloxide may use;
 // file parts of multipart bodies are recorded by file name only.
-func parseParams(request *http.Request) map[string]any {
+func parseParams(request *http.Request) (map[string]any, map[string]SentFilePart) {
 	params := map[string]any{}
+	fileParts := map[string]SentFilePart{}
 	for name, values := range request.URL.Query() {
 		params[name] = values[0]
 	}
@@ -607,10 +670,14 @@ func parseParams(request *http.Request) map[string]any {
 			content, _ := io.ReadAll(part)
 			if part.FileName() != "" {
 				params[part.FormName()] = "<file:" + part.FileName() + ">"
+				fileParts[part.FormName()] = SentFilePart{
+					FileName: part.FileName(),
+					Content:  content,
+				}
 			} else {
 				params[part.FormName()] = string(content)
 			}
 		}
 	}
-	return params
+	return params, fileParts
 }

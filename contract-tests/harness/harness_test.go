@@ -2,10 +2,12 @@ package harness
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1154,5 +1156,144 @@ func Test_FakeMCP_RecordsCallsAndScripts(t *testing.T) {
 	call := mcp.WaitCall(t, "create_task", unitTestTimeout)
 	if call.Arguments["name"] != "報價" {
 		t.Fatalf("args = %+v", call.Arguments)
+	}
+}
+
+// Feature: 心跳／活躍時段／HEARTBEAT.md／追蹤到期／送檔（contract-tests batch10）
+//
+//	Scenario: 固定「現在＝12:31」的活躍時段覆蓋與排除計算
+func Test_ActiveHours_AroundAndExcluding_At1231(t *testing.T) {
+	loc := InboxSchedulerLoc()
+	now := time.Date(2026, 11, 22, 12, 31, 0, 0, loc)
+	around := ActiveHoursAround(now, time.Hour, time.Hour)
+	if around != "11:31-13:31" {
+		t.Fatalf("ActiveHoursAround(12:31) = %q, want 11:31-13:31", around)
+	}
+	inside, err := ActiveHoursContains(around, "12:31")
+	if err != nil || !inside {
+		t.Fatalf("12:31 inside %s: %v, %v", around, inside, err)
+	}
+	excluding := ActiveHoursExcluding(now)
+	if excluding != "15:31-16:31" {
+		t.Fatalf("ActiveHoursExcluding(12:31) = %q, want 15:31-16:31", excluding)
+	}
+	outside, err := ActiveHoursContains(excluding, "12:31")
+	if err != nil || outside {
+		t.Fatalf("12:31 must be outside %s: %v, %v", excluding, outside, err)
+	}
+	cases := []struct {
+		window, local string
+		want          bool
+	}{
+		{"08:00-23:00", "08:00", true},
+		{"08:00-23:00", "23:00", false},
+		{"22:00-06:00", "22:00", true},
+		{"22:00-06:00", "06:00", false},
+		{"22:00-06:00", "12:00", false},
+		{"22:00-06:00", "23:30", true},
+		{"22:00-06:00", "05:59", true},
+	}
+	for _, tc := range cases {
+		got, err := ActiveHoursContains(tc.window, tc.local)
+		if err != nil || got != tc.want {
+			t.Fatalf("%s @ %s = %v, %v; want %v", tc.window, tc.local, got, err, tc.want)
+		}
+	}
+	if _, err := ActiveHoursContains("09:00-09:00", "09:00"); err == nil {
+		t.Fatal("equal start/end must error")
+	}
+}
+
+func Test_EnableHeartbeat_AndWriteHeartbeatMD(t *testing.T) {
+	config := map[string]any{}
+	ComposeConfig(
+		SetSchedulerConfig("Asia/Taipei", 1),
+		EnableHeartbeat(1, "11:00-13:00"),
+	)(config)
+	hb := config["heartbeat"].(map[string]any)
+	if hb["enabled"] != true || hb["interval_minutes"] != 1 || hb["active_hours"] != "11:00-13:00" {
+		t.Fatalf("heartbeat = %v", hb)
+	}
+	dir := t.TempDir()
+	WriteHeartbeatMD(t, dir, "# Heartbeat\n- check mail\n")
+	got := ReadHeartbeatMD(t, dir)
+	if !strings.Contains(got, "- check mail") {
+		t.Fatalf("HEARTBEAT.md = %q", got)
+	}
+	ok := HeartbeatOKRule()
+	if ok.Match != HeartbeatPromptMarker || ok.Actions[0].Reply != "HEARTBEAT_OK" {
+		t.Fatalf("HeartbeatOKRule = %+v", ok)
+	}
+}
+
+func Test_ForceFollowupDue_UpdatesNextRun(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "t.db")
+	schema := `CREATE TABLE followups (
+  id INTEGER PRIMARY KEY,
+  title TEXT NOT NULL,
+  prompt TEXT NOT NULL,
+  chat_id TEXT NOT NULL,
+  message_thread_id TEXT,
+  agent_type TEXT NOT NULL,
+  agent_model TEXT,
+  project_id INTEGER,
+  next_run TEXT NOT NULL,
+  interval_seconds INTEGER NOT NULL DEFAULT 300,
+  attempt_count INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active',
+  result_summary TEXT,
+  brain_notified INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+INSERT INTO followups (id, title, prompt, chat_id, agent_type, next_run, interval_seconds)
+VALUES (1, 't', 'p', '1001', 'fake', '2099-01-01 00:00:00', 60);`
+	if out, err := exec.Command("sqlite3", dbPath, schema).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 create: %v\n%s", err, out)
+	}
+	inst := &Instance{DBPath: dbPath}
+	if got := FollowupNextRun(t, inst, 1); got != "2099-01-01 00:00:00" {
+		t.Fatalf("before = %q", got)
+	}
+	ForceFollowupDue(t, inst, 1)
+	if got := FollowupNextRun(t, inst, 1); got != "1970-01-01 00:00:00" {
+		t.Fatalf("after ForceFollowupDue = %q", got)
+	}
+	id, err := ParseFollowupID("已建立 followup #42。\n#42 t")
+	if err != nil || id != 42 {
+		t.Fatalf("ParseFollowupID = %d, %v", id, err)
+	}
+}
+
+func Test_FakeBot_ListSentDocuments_CapturesMultipart(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	bot := NewFakeBot(t)
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	_ = writer.WriteField("chat_id", "1001")
+	_ = writer.WriteField("caption", "報告")
+	part, err := writer.CreateFormFile("document", "out.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := part.Write([]byte("%PDF-contract")); err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, bot.URL()+"/bot123:ABC/sendDocument", &body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	docs := bot.ListSentDocuments(1001)
+	if len(docs) != 1 || docs[0].FileName != "out.pdf" || string(docs[0].Content) != "%PDF-contract" || docs[0].Caption != "報告" {
+		t.Fatalf("docs = %+v", docs)
 	}
 }
