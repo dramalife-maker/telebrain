@@ -1,0 +1,95 @@
+package supervisor_test
+
+import (
+	"context"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	settingsdomain "telebrain/domain/settings"
+	"telebrain/services/telegram"
+)
+
+// recordingInbox is an InboxStarter that records its starts and stops and the home it was given.
+type recordingInbox struct {
+	mutex  sync.Mutex
+	events []string
+	groups []int64
+	client *telegram.Client
+}
+
+func (starter *recordingInbox) Start(_ context.Context, config settingsdomain.Config, client *telegram.Client) func() {
+	starter.mutex.Lock()
+	defer starter.mutex.Unlock()
+	starter.events = append(starter.events, "start")
+	starter.groups = append(starter.groups, config.Chat.GroupID)
+	starter.client = client
+	return func() {
+		starter.mutex.Lock()
+		defer starter.mutex.Unlock()
+		starter.events = append(starter.events, "stop")
+	}
+}
+
+func (starter *recordingInbox) snapshot() string {
+	starter.mutex.Lock()
+	defer starter.mutex.Unlock()
+	return strings.Join(starter.events, ",")
+}
+
+func (starter *recordingInbox) waitFor(t *testing.T, want string) {
+	t.Helper()
+	deadline := time.Now().Add(waitTimeout)
+	for time.Now().Before(deadline) {
+		if starter.snapshot() == want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("inbox events %q, want %q", starter.snapshot(), want)
+}
+
+// Feature: 收件匣 digest 由 supervisor 管理
+//
+//	Scenario: Telegram 連上後啟動 digest 並帶著 bot client 與目前設定，套用設定時先停再啟，取消時停止；Telegram 連不上時不啟動（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 執行中的 supervisor 與 inbox 啟動器；另一個 getMe 失敗的 supervisor
+//	  When 進入 running、再 apply 一次、取消；另一個設定並 apply
+//	  Then 事件依序為 start、stop、start、stop，啟動時拿到 bot client 與設定的主場群組；getMe 失敗的那個從未啟動
+func Test_Supervisor_StartsTheInboxAfterTelegram(t *testing.T) {
+	starter := &recordingInbox{}
+	instance := startSupervisorFull(t, newFakeTelegram(t, true).server.URL, nil, nil, nil, starter)
+	base := startRunning(t, instance)
+	starter.waitFor(t, "start")
+
+	requestJSON[okBody](t, instance, http.MethodPost, base+"/settings/api/apply", nil)
+	starter.waitFor(t, "start,stop,start")
+	instance.cancel()
+	select {
+	case err := <-instance.runResult:
+		if err != nil {
+			t.Fatalf("Run returned %v", err)
+		}
+	case <-time.After(waitTimeout):
+		t.Fatal("Run did not stop")
+	}
+	starter.waitFor(t, "start,stop,start,stop")
+
+	failing := &recordingInbox{}
+	rejected := startSupervisorFull(t, newFakeTelegram(t, false).server.URL, nil, nil, nil, failing)
+	setupBase := rejected.waitSetupBase(t)
+	requestJSON[okBody](t, rejected, http.MethodPut, setupBase+"/settings/api/config", buildSettingsConfig(reservePort(t)))
+	requestJSON[okBody](t, rejected, http.MethodPost, setupBase+"/settings/api/apply", nil)
+	select {
+	case <-rejected.runResult:
+	case <-time.After(waitTimeout):
+		t.Fatal("Run did not stop after getMe failed")
+	}
+
+	starter.mutex.Lock()
+	defer starter.mutex.Unlock()
+	if starter.client == nil || len(starter.groups) != 2 || failing.snapshot() != "" {
+		t.Fatalf("client %v, groups %v, failing starter events %q", starter.client, starter.groups, failing.snapshot())
+	}
+}

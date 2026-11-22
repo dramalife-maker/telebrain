@@ -46,6 +46,12 @@ type UserClientStarter interface {
 	Start(ctx context.Context, alert func(ctx context.Context)) (stop func())
 }
 
+// InboxStarter runs the inbox digest of a running configuration once the bot is connected; the returned function stops
+// it and waits for the run in progress.
+type InboxStarter interface {
+	Start(ctx context.Context, config settingsdomain.Config, client *telegram.Client) (stop func())
+}
+
 // Dependencies are the collaborators of a Supervisor.
 type Dependencies struct {
 	Repository settingsdomain.Repository
@@ -58,6 +64,8 @@ type Dependencies struct {
 	Sync SyncStarter
 	// UserClient, when set, receives the messages of the user account once the bot is connected.
 	UserClient UserClientStarter
+	// Inbox, when set, runs the inbox digest and sends its confirmation lists to the home chat.
+	Inbox InboxStarter
 	// TelegramBaseURL is the Bot API base URL without a trailing slash.
 	TelegramBaseURL string
 	// Output receives the setup-mode URL line.
@@ -178,7 +186,12 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 		})()
 	}
 
-	// 5. 等套用請求或結束
+	// 5. 收件匣 digest；確認清單與失敗通知送主場
+	if supervisor.Inbox != nil {
+		defer supervisor.Inbox.Start(ctx, config, client)()
+	}
+
+	// 6. 等套用請求或結束
 	for {
 		select {
 		case <-ctx.Done():

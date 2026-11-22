@@ -90,7 +90,7 @@ func requireType(ctx context.Context, repository todo.Repository, typeID int64) 
 }
 
 // resolveSource returns the source_type and source texts of a todo; a manual source wins over an
-// advice, which wins over a chat.
+// advice, which wins over an inbox candidate, which wins over a chat.
 func resolveSource(ctx context.Context, repository todo.Repository, source dto.Source) (*string, *string, error) {
 	switch {
 	case source.Manual:
@@ -110,6 +110,17 @@ func resolveSource(ctx context.Context, repository todo.Repository, source dto.S
 			return nil, nil, fmt.Errorf("encode advice source: %w", err)
 		}
 		return textPointer(dto.SourceInboxAdvice), textPointer(string(detail)), nil
+	}
+	if source.InboxCandidate != nil {
+		detail, err := json.Marshal(struct {
+			ChatID    int64   `json:"chat_id"`
+			ThreadID  *string `json:"thread_id"`
+			MessageID int64   `json:"message_id"`
+		}{source.InboxCandidate.ChatID, source.InboxCandidate.ThreadID, source.InboxCandidate.MessageID})
+		if err != nil {
+			return nil, nil, fmt.Errorf("encode inbox candidate source: %w", err)
+		}
+		return textPointer(dto.SourceInboxCandidate), textPointer(string(detail)), nil
 	}
 	chatID := strings.TrimSpace(source.ChatID)
 	if chatID == "" {

@@ -10,17 +10,29 @@ const (
 	SourceManual      = "manual"
 	SourceChat        = "chat"
 	SourceInboxAdvice = "inbox_advice"
+	// SourceInboxCandidate is a todo made from a message of the inbox digest.
+	SourceInboxCandidate = "inbox_candidate"
 )
 
 // ManualSourceDetail is the source text stored for console-created todos.
 const ManualSourceDetail = "{}"
 
-// Source says where a new todo came from. At most one kind applies, in this order: Manual, AdviceID, ChatID.
+// InboxCandidateSource is the message of an inbox candidate a todo was made from.
+type InboxCandidateSource struct {
+	ChatID int64
+	// ThreadID is the forum topic as a decimal string; nil outside topics.
+	ThreadID  *string
+	MessageID int64
+}
+
+// Source says where a new todo came from. At most one kind applies, in this order: Manual, AdviceID, InboxCandidate, ChatID.
 type Source struct {
 	// Manual marks a todo written from the console.
 	Manual bool
 	// AdviceID references an inbox advice that must exist.
 	AdviceID *int64
+	// InboxCandidate is the digest candidate the todo was added from.
+	InboxCandidate *InboxCandidateSource
 	// ChatID and ThreadID identify the chat a todo was created in; both are trimmed, blank counts as absent.
 	ChatID   string
 	ThreadID string

@@ -9,7 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -229,6 +231,76 @@ func (store *Store) Read(chatID int64) ([]domain.Record, error) {
 	state.mutex.Lock()
 	defer state.mutex.Unlock()
 	return readRecords(path)
+}
+
+// Chats lists the chats that have a file, in ascending id order.
+func (store *Store) Chats() ([]int64, error) {
+	entries, err := os.ReadDir(filepath.Join(store.root, "chats"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("list the chat files: %w", err)
+	}
+	var chats []int64
+	for _, entry := range entries {
+		name, isJSONL := strings.CutSuffix(entry.Name(), ".jsonl")
+		if entry.IsDir() || !isJSONL {
+			continue
+		}
+		if id, parseErr := strconv.ParseInt(name, 10, 64); parseErr == nil {
+			chats = append(chats, id)
+		}
+	}
+	slices.Sort(chats)
+	return chats, nil
+}
+
+// Window returns the records of every chat dated in (start, end], oldest first; a record whose date cannot be read is
+// left out.
+func (store *Store) Window(start, end time.Time) ([]domain.Record, error) {
+	chats, err := store.Chats()
+	if err != nil {
+		return nil, err
+	}
+	type dated struct {
+		record domain.Record
+		at     time.Time
+	}
+	var found []dated
+	for _, chat := range chats {
+		records, err := store.Read(chat)
+		if err != nil {
+			return nil, err
+		}
+		for _, record := range records {
+			at, parseErr := time.Parse(time.RFC3339, record.Date)
+			if parseErr == nil && at.After(start) && !at.After(end) {
+				found = append(found, dated{record: record, at: at})
+			}
+		}
+	}
+	slices.SortStableFunc(found, func(left, right dated) int { return left.at.Compare(right.at) })
+	window := make([]domain.Record, 0, len(found))
+	for _, entry := range found {
+		window = append(window, entry.record)
+	}
+	return window, nil
+}
+
+// Find returns the record of a message of a chat; found is false when the file has no such record.
+func (store *Store) Find(chatID int64, threadID *string, messageID int64) (domain.Record, bool, error) {
+	records, err := store.Read(chatID)
+	if err != nil {
+		return domain.Record{}, false, err
+	}
+	want := identityOf(domain.Record{ThreadID: threadID, MessageID: messageID})
+	for _, record := range records {
+		if identityOf(record) == want {
+			return record, true, nil
+		}
+	}
+	return domain.Record{}, false, nil
 }
 
 // readRecords reads every well-formed line of the file at path; blank and malformed lines are skipped.

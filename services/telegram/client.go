@@ -80,12 +80,20 @@ type Message struct {
 	Document        *Document      `json:"document"`
 	ReplyToMessage  *ReplyTarget   `json:"reply_to_message"`
 	ForwardOrigin   *MessageOrigin `json:"forward_origin"`
+	// ReplyMarkup is the inline keyboard under the message.
+	ReplyMarkup *InlineKeyboardMarkup `json:"reply_markup"`
+}
+
+// sentMessage is the part of a sent message the callers read.
+type sentMessage struct {
+	MessageID int64 `json:"message_id"`
 }
 
 // Update is one item of getUpdates.
 type Update struct {
-	UpdateID int64    `json:"update_id"`
-	Message  *Message `json:"message"`
+	UpdateID      int64          `json:"update_id"`
+	Message       *Message       `json:"message"`
+	CallbackQuery *CallbackQuery `json:"callback_query"`
 }
 
 // Client calls the Bot API at BaseURL with a bot token.

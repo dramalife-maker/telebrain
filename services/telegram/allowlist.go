@@ -65,6 +65,17 @@ func (allowlist *Allowlist) Admit(chatID, senderID int64, threadID *string) bool
 	return isAllowedThread
 }
 
+// AdmitPresser reports whether userID may press the buttons of a message in chatID: any allowed user of an allowed chat,
+// whatever the topic.
+func (allowlist *Allowlist) AdmitPresser(chatID, userID int64) bool {
+	access, isAllowedChat := allowlist.chats[chatID]
+	if !isAllowedChat {
+		return false
+	}
+	_, isAllowedUser := access.users[userID]
+	return isAllowedUser
+}
+
 func threadKey(threadID *string) string {
 	if threadID == nil {
 		return ""

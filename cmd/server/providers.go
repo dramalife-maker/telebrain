@@ -9,6 +9,7 @@ import (
 	"time"
 
 	auditcommand "telebrain/application/audit/command"
+	inboxcommand "telebrain/application/inbox/command"
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
 	projectcommand "telebrain/application/project/command"
@@ -24,6 +25,7 @@ import (
 	domainagent "telebrain/domain/agent"
 	attachmentdomain "telebrain/domain/attachment"
 	"telebrain/domain/event"
+	inboxdomain "telebrain/domain/inbox"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	tododomain "telebrain/domain/todo"
@@ -67,6 +69,7 @@ func provideSupervisorDependencies(
 	conversationService supervisor.Conversation,
 	sync supervisor.SyncStarter,
 	userClient supervisor.UserClientStarter,
+	inbox supervisor.InboxStarter,
 	telegramBaseURL TelegramBaseURL,
 	output io.Writer,
 ) supervisor.Dependencies {
@@ -78,6 +81,7 @@ func provideSupervisorDependencies(
 		Conversation:    conversationService,
 		Sync:            sync,
 		UserClient:      userClient,
+		Inbox:           inbox,
 		TelegramBaseURL: string(telegramBaseURL),
 		Output:          output,
 	}
@@ -109,6 +113,59 @@ func provideInboxCapture(options environment.Options, settings settingsdomain.Re
 		Settings: settings, Sessions: userclientservice.SessionFiles{}, SessionPath: userclientservice.SessionPath(options.DBPath),
 		FeedOverride: feed.URL != nil, Store: store,
 	}
+}
+
+// provideInboxGate decides whether the inbox is active for a configuration.
+func provideInboxGate(options environment.Options, feed InboxFeedURL) inboxservice.Gate {
+	return inboxservice.Gate{Sessions: userclientservice.SessionFiles{}, SessionPath: userclientservice.SessionPath(options.DBPath), FeedOverride: feed.URL != nil}
+}
+
+// provideInboxClassifier asks the agent the brain runs on whether a message is a request.
+func provideInboxClassifier(resolver domainagent.Resolver, settings settingsdomain.Repository) *inboxservice.AgentClassifier {
+	return &inboxservice.AgentClassifier{
+		Resolver: resolver,
+		AgentName: func(ctx context.Context) (string, error) {
+			result, err := settings.Load(ctx)
+			if err != nil {
+				return "", err
+			}
+			return result.Config.Brain.Agent, nil
+		},
+	}
+}
+
+// provideInboxTitles resolves chat titles from the dialogs of the user client.
+func provideInboxTitles(hub *userclientdomain.Hub) inboxservice.Titles {
+	return inboxservice.HubTitles{Hub: hub}
+}
+
+// provideDigest assembles the inbox digest; the bot it reports to is attached when the bot is connected.
+func provideDigest(
+	store *inboxservice.Store,
+	root inboxservice.Root,
+	candidates inboxdomain.CandidateRepository,
+	processed inboxdomain.ProcessedRepository,
+	state inboxdomain.DigestStateRepository,
+	settings settingsdomain.Repository,
+	classifier inboxservice.Classifier,
+	titles inboxservice.Titles,
+	gate inboxservice.Gate,
+	now func() time.Time,
+) *inboxservice.Digest {
+	return &inboxservice.Digest{
+		Store: store, Root: root, Candidates: candidates, Processed: processed, State: state, Settings: settings,
+		Classifier: classifier, Titles: titles, Gate: gate, Now: now,
+	}
+}
+
+// provideInboxService runs the digest in the background of a running configuration.
+func provideInboxService(digest *inboxservice.Digest, root inboxservice.Root, state inboxdomain.DigestStateRepository) *inboxservice.Service {
+	return &inboxservice.Service{Digest: digest, Root: root, State: state}
+}
+
+// provideInboxButtons answers the presses of the confirmation buttons.
+func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate) *inboxservice.Buttons {
+	return &inboxservice.Buttons{Add: add, Dismiss: dismiss}
 }
 
 // provideUserClientService creates the receive task of the user account: over MTProto, or over the inbox test feed when

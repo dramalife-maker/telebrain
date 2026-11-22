@@ -1,0 +1,144 @@
+package inbox_test
+
+import (
+	"errors"
+	"testing"
+	"time"
+
+	"telebrain/domain/inbox"
+)
+
+var taipei = time.FixedZone("+08", 8*3600)
+
+func local(value string) time.Time {
+	parsed, err := time.ParseInLocation("2006-01-02 15:04:05", value, taipei)
+	if err != nil {
+		panic(err)
+	}
+	return parsed
+}
+
+func localPointer(value string) *time.Time {
+	parsed := local(value)
+	return &parsed
+}
+
+var defaultTimes = []string{"12:30", "20:00"}
+
+// Feature: 收件匣 digest 視窗
+//
+//	Scenario: 到期的 digest 視窗：沒有上次紀錄時只看今天已過的最早時刻，有上次紀錄時補最早尚未完成的時刻；沒到期回 nil（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 預設時刻 12:30、20:00，時區 Asia/Taipei，各種 now 與上次結束時間
+//	  When 計算到期視窗
+//	  Then 視窗起訖與 period_id 依 Rust 規則：起點是上次結束或前一個時刻，period_id 為 結束日-起 HHmm-迄 HHmm
+func Test_DueWindow_Table(t *testing.T) {
+	tests := []struct {
+		name      string
+		now       string
+		last      *time.Time
+		wantStart string
+		wantEnd   string
+		wantID    string
+		wantNone  bool
+	}{
+		{name: "first run after the noon slot", now: "2026-11-22 13:00:00", wantStart: "2026-11-21 20:00:00", wantEnd: "2026-11-22 12:30:00", wantID: "20261122-2000-1230"},
+		{name: "first run before any slot of the day", now: "2026-11-22 09:00:00", wantNone: true},
+		{name: "caught up from the last end", now: "2026-11-22 21:00:00", last: localPointer("2026-11-22 12:30:00"), wantStart: "2026-11-22 12:30:00", wantEnd: "2026-11-22 20:00:00", wantID: "20261122-1230-2000"},
+		{name: "oldest missed slot first", now: "2026-11-23 13:00:00", last: localPointer("2026-11-22 12:30:00"), wantStart: "2026-11-22 12:30:00", wantEnd: "2026-11-22 20:00:00", wantID: "20261122-1230-2000"},
+		{name: "nothing after the last end yet", now: "2026-11-22 15:00:00", last: localPointer("2026-11-22 12:30:00"), wantNone: true},
+		{name: "exactly on the slot", now: "2026-11-22 12:30:00", wantStart: "2026-11-21 20:00:00", wantEnd: "2026-11-22 12:30:00", wantID: "20261122-2000-1230"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			window, err := inbox.DueWindow(local(testCase.now), "Asia/Taipei", defaultTimes, testCase.last)
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			if testCase.wantNone {
+				if window != nil {
+					t.Fatalf("window = %+v, want none", window)
+				}
+				return
+			}
+			if window == nil || !window.Start.Equal(local(testCase.wantStart)) || !window.End.Equal(local(testCase.wantEnd)) || window.PeriodID != testCase.wantID {
+				t.Fatalf("window = %+v, want %s → %s (%s)", window, testCase.wantStart, testCase.wantEnd, testCase.wantID)
+			}
+		})
+	}
+}
+
+// Feature: 收件匣 digest 視窗
+//
+//	Scenario: 強制視窗：結束於現在；起點是上次結束，沒有上次時是現在之前的最近一個時刻（嚴格早於，沒有則前一天最後一個時刻）；現在不晚於上次結束時失敗（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 預設時刻與不同的 now 和上次結束時間
+//	  When 計算強制視窗
+//	  Then 起訖、period_id 與錯誤如上
+func Test_ForceWindow_Table(t *testing.T) {
+	tests := []struct {
+		name      string
+		now       string
+		last      *time.Time
+		wantStart string
+		wantID    string
+		wantErr   error
+	}{
+		{name: "after the noon slot", now: "2026-11-22 14:20:00", wantStart: "2026-11-22 12:30:00", wantID: "20261122-1230-1420"},
+		{name: "before the first slot", now: "2026-11-22 03:30:00", wantStart: "2026-11-21 20:00:00", wantID: "20261122-2000-0330"},
+		{name: "exactly on a slot starts at the previous one", now: "2026-11-22 12:30:00", wantStart: "2026-11-21 20:00:00", wantID: "20261122-2000-1230"},
+		{name: "seconds past a slot", now: "2026-11-22 12:30:30", wantStart: "2026-11-22 12:30:00", wantID: "20261122-1230-1230"},
+		{name: "from the last end", now: "2026-11-22 14:20:00", last: localPointer("2026-11-22 09:00:00"), wantStart: "2026-11-22 09:00:00", wantID: "20261122-0900-1420"},
+		{name: "clock behind the last end", now: "2026-11-22 08:00:00", last: localPointer("2026-11-22 09:00:00"), wantErr: inbox.ErrNotAfterLast},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			window, err := inbox.ForceWindow(local(testCase.now), "Asia/Taipei", defaultTimes, testCase.last)
+
+			if !errors.Is(err, testCase.wantErr) {
+				t.Fatalf("err = %v, want %v", err, testCase.wantErr)
+			}
+			if testCase.wantErr == nil && (!window.Start.Equal(local(testCase.wantStart)) || !window.End.Equal(local(testCase.now)) || window.PeriodID != testCase.wantID) {
+				t.Fatalf("window = %+v, want start %s (%s)", window, testCase.wantStart, testCase.wantID)
+			}
+		})
+	}
+}
+
+// Feature: 收件匣 digest 視窗
+//
+//	Scenario: 無法辨識的時區與沒有合法時刻回錯誤；時刻可寫 H:MM，重複與非法的項目被忽略（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 不存在的時區；只有非法項目的時刻列表；含重複與非法項目的列表
+//	  When 計算視窗
+//	  Then 前兩者回 ErrBadTimezone、ErrNoValidTimes；後者以 9:00 與 18:00 兩個時刻運算
+func Test_Window_InvalidConfiguration(t *testing.T) {
+	now := local("2026-11-22 14:00:00")
+
+	_, zoneErr := inbox.DueWindow(now, "Mars/Base", defaultTimes, nil)
+	_, timesErr := inbox.ForceWindow(now, "Asia/Taipei", []string{"25:00", "noon", ""}, nil)
+	window, err := inbox.ForceWindow(now, "Asia/Taipei", []string{" 9:00", "18:00", "9:00", "x"}, nil)
+
+	if !errors.Is(zoneErr, inbox.ErrBadTimezone) || !errors.Is(timesErr, inbox.ErrNoValidTimes) || err != nil || !window.Start.Equal(local("2026-11-22 09:00:00")) {
+		t.Fatalf("errors %v / %v / %v, window %+v", zoneErr, timesErr, err, window)
+	}
+}
+
+// Feature: 收件匣 digest 視窗
+//
+//	Scenario: 下一次 digest 時刻：今天尚未到的最早時刻，否則明天最早的；沒有設定或時區錯誤為 nil（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 預設時刻與不同的 now
+//	  When 計算下一次時刻
+//	  Then 12:30、20:00、隔天 12:30；無效設定為 nil
+func Test_NextDigestTime(t *testing.T) {
+	morning := inbox.NextDigestTime(local("2026-11-22 09:00:00"), "Asia/Taipei", defaultTimes)
+	evening := inbox.NextDigestTime(local("2026-11-22 13:00:00"), "Asia/Taipei", defaultTimes)
+	tomorrow := inbox.NextDigestTime(local("2026-11-22 21:00:00"), "Asia/Taipei", defaultTimes)
+	onTheSlot := inbox.NextDigestTime(local("2026-11-22 12:30:00"), "Asia/Taipei", defaultTimes)
+
+	if morning == nil || !morning.Equal(local("2026-11-22 12:30:00")) || evening == nil || !evening.Equal(local("2026-11-22 20:00:00")) ||
+		tomorrow == nil || !tomorrow.Equal(local("2026-11-23 12:30:00")) || onTheSlot == nil || !onTheSlot.Equal(local("2026-11-22 20:00:00")) {
+		t.Fatalf("next: %v %v %v %v", morning, evening, tomorrow, onTheSlot)
+	}
+	if inbox.NextDigestTime(local("2026-11-22 09:00:00"), "Mars/Base", defaultTimes) != nil || inbox.NextDigestTime(local("2026-11-22 09:00:00"), "Asia/Taipei", []string{"x"}) != nil {
+		t.Fatal("invalid configuration gave a next time")
+	}
+}

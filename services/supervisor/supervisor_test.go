@@ -168,7 +168,7 @@ func startSupervisorSync(t *testing.T, telegramURL string, prepare func(*supervi
 }
 
 // startSupervisorFull is startSupervisorSync with a user-client starter, which the supervisor starts once the bot is connected.
-func startSupervisorFull(t *testing.T, telegramURL string, prepare func(*supervisor.State), sync supervisor.SyncStarter, userClient supervisor.UserClientStarter) *harness {
+func startSupervisorFull(t *testing.T, telegramURL string, prepare func(*supervisor.State), sync supervisor.SyncStarter, userClient supervisor.UserClientStarter, inbox ...supervisor.InboxStarter) *harness {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*waitTimeout)
 	t.Cleanup(cancel)
@@ -190,7 +190,7 @@ func startSupervisorFull(t *testing.T, telegramURL string, prepare func(*supervi
 	console := routers.NewConsole(
 		settingsctrl.NewController(query.NewGetConfig(settingsRepository), command.NewSaveConfig(settingsRepository, state), command.NewApplyConfig(gate)),
 		statusctrl.NewController(state),
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, state,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, state,
 	)
 	output := &lockedBuffer{}
 	instance := supervisor.New(supervisor.Dependencies{
@@ -200,13 +200,21 @@ func startSupervisorFull(t *testing.T, telegramURL string, prepare func(*supervi
 		Console:         console,
 		Sync:            sync,
 		UserClient:      userClient,
-		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir())),
+		Inbox:           firstInbox(inbox),
+		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir()), nil),
 		TelegramBaseURL: telegramURL,
 		Output:          output,
 	})
 	runResult := make(chan error, 1)
 	go func() { runResult <- instance.Run(ctx) }()
 	return &harness{output: output, state: state, cancel: cancel, runResult: runResult, httpClient: &http.Client{Timeout: 10 * time.Second}}
+}
+
+func firstInbox(starters []supervisor.InboxStarter) supervisor.InboxStarter {
+	if len(starters) == 0 {
+		return nil
+	}
+	return starters[0]
 }
 
 func (harness *harness) waitSetupBase(t *testing.T) string {

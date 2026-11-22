@@ -4,6 +4,7 @@ package routers
 import (
 	eventsctrl "telebrain/controllers/events"
 	"telebrain/controllers/handler"
+	inboxctrl "telebrain/controllers/inbox"
 	logsctrl "telebrain/controllers/logs"
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
@@ -52,6 +53,7 @@ type Console struct {
 	views      *viewsctrl.Controller
 	logs       *logsctrl.Controller
 	userClient *userclientctrl.Controller
+	inbox      *inboxctrl.Controller
 	runtime    runtimedomain.StatusProvider
 }
 
@@ -71,9 +73,10 @@ func NewConsole(
 	views *viewsctrl.Controller,
 	logs *logsctrl.Controller,
 	userClient *userclientctrl.Controller,
+	inbox *inboxctrl.Controller,
 	runtime runtimedomain.StatusProvider,
 ) *Console {
-	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, runtime: runtime}
+	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, inbox: inbox, runtime: runtime}
 }
 
 // Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
@@ -88,6 +91,11 @@ func (console *Console) Register(app *fiber.App) {
 		api.Get("/status", handler.ResponseHandler(console.status.Get))
 		api.Get("/events", console.events.Get)
 		api.Get("/logs", handler.ResponseHandler(console.logs.Get))
+
+		api.Get("/inbox", handler.ResponseHandler(console.inbox.List))
+		api.Post("/inbox/candidates/:id/accept", handler.EmptyHandler(console.inbox.Accept))
+		api.Post("/inbox/candidates/:id/dismiss", handler.EmptyHandler(console.inbox.Dismiss))
+		api.Post("/inbox/candidates/:id/restore", handler.EmptyHandler(console.inbox.Restore))
 
 		todos := api.Group("/todos", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
 		{

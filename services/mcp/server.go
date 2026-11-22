@@ -15,12 +15,13 @@ import (
 
 // NewHandler returns the Streamable HTTP handler of the todo tools. Every request is answered on its own,
 // so a client keeps working across a restart of the process.
-func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools) http.Handler {
+func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools, inbox *InboxTools) http.Handler {
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: ServerName, Version: environment.Version()}, nil)
 	registerTodoTools(server, todos)
 	registerMessageTools(server, messages)
 	registerMemoryTools(server, memories)
 	registerScheduleTools(server, schedules)
+	registerInboxTools(server, inbox)
 	return sdkmcp.NewStreamableHTTPHandler(
 		func(*http.Request) *sdkmcp.Server { return server },
 		&sdkmcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -37,6 +38,7 @@ func ToolNames() []string {
 		"mytodo_start", "mytodo_complete", "mytodo_cancel",
 		"memory_add", "memory_list", "memory_update", "memory_remove",
 		"schedule_add", "schedule_list", "schedule_get", "schedule_edit", "schedule_remove", "schedule_pause", "schedule_resume", "schedule_execute",
+		"inbox_schedule_get", "inbox_schedule_set", "inbox_summary_get", "inbox_digest_run",
 	}
 }
 
@@ -50,6 +52,27 @@ func PermissionTitles(tool string) []string {
 		"@" + ServerName + "/" + tool,
 		tool,
 	}
+}
+
+// registerInboxTools adds the inbox_* tools; a handler without inbox tools does not offer them.
+func registerInboxTools(server *sdkmcp.Server, tools *InboxTools) {
+	if tools == nil {
+		return
+	}
+	register(server, "inbox_schedule_get", "讀取 inbox digest 的觸發時刻列表（與設定頁同一 SQLite 真相）。", objectSchema(nil),
+		func(ctx context.Context, _ struct{}) string { return tools.ScheduleGet(ctx) })
+	register(server, "inbox_schedule_set", "設定 inbox digest 觸發時刻列表（HH:MM），寫入 SQLite；後續排程立即採用。",
+		objectSchema([]string{"times"}, property{"times", &jsonschema.Schema{Type: "array", Items: stringSchema("HH:MM"),
+			Description: "Digest 觸發時刻列表，每項 HH:MM（scheduler_timezone）。空列表會正規化成預設 12:30／20:00。"}}),
+		tools.ScheduleSet)
+	register(server, "inbox_summary_get", "讀取指定 chat／thread／period 的 inbox digest summary（Markdown 正文）。找不到會清楚說明。不會自動加進目前對話。",
+		objectSchema([]string{"chat_id", "period_id"},
+			property{"chat_id", integerSchema("來源聊天的 chat_id。")},
+			property{"thread_id", stringSchema("DM／forum General 傳 null 或省略；forum topic 傳該 thread 的 id 字串。")},
+			property{"period_id", stringSchema("{YYYYMMDD}-{HHmm}-{HHmm}，與 digest 產出的 period_id 一致。")}),
+		tools.SummaryGet)
+	register(server, "inbox_digest_run", "立即執行一次 inbox digest，走與排程相同的分析／summary／確認清單管線，不受 digest_times 是否到期約束。視窗為「上次成功結束→現在」；成功才推進 last_digest_end。用於測試或不想等排程時刻。",
+		objectSchema(nil), func(ctx context.Context, _ struct{}) string { return tools.DigestRun(ctx) })
 }
 
 func registerMemoryTools(server *sdkmcp.Server, tools *MemoryTools) {

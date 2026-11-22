@@ -55,10 +55,6 @@ type sendRichMessageRequest struct {
 	ReplyParameters *replyParameters `json:"reply_parameters,omitempty"`
 }
 
-type sentMessage struct {
-	MessageID int64 `json:"message_id"`
-}
-
 // Send implements chat.Messenger.
 func (messenger *Messenger) Send(ctx context.Context, request chat.SendRequest) (string, error) {
 	chatID, err := strconv.ParseInt(request.ChatID, 10, 64)

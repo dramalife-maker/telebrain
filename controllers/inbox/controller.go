@@ -1,0 +1,230 @@
+// Package inbox serves the inbox listing and the candidate actions of the console.
+package inbox
+
+import (
+	"context"
+	"errors"
+	"strconv"
+	"time"
+
+	"telebrain/application/inbox/command"
+	"telebrain/application/inbox/query"
+	"telebrain/controllers/handler"
+	domain "telebrain/domain/inbox"
+	runtimedomain "telebrain/domain/runtime"
+	"telebrain/entity"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+// Texts of the failed answers.
+const (
+	textNotRunning       = "收件匣未在執行中"
+	textNotFound         = "找不到候選"
+	textAlreadyProcessed = "這則已處理過"
+	textProcessing       = "處理中"
+	textTimedOut         = "逾時"
+	textNotDismissed     = "只有已略過的候選可以復原"
+)
+
+// DefaultAcceptTimeout is how long an accept waits for the todo destination.
+const DefaultAcceptTimeout = 120 * time.Second
+
+// sqliteLayout is how the console reads a time: UTC without an offset.
+const sqliteLayout = "2006-01-02 15:04:05"
+
+// Controller handles GET /api/inbox and /api/inbox/candidates/{id}/{accept,dismiss,restore}.
+type Controller struct {
+	list    *query.ListInbox
+	add     *command.AddCandidate
+	dismiss *command.DismissCandidate
+	restore *command.RestoreCandidate
+	runtime runtimedomain.StatusProvider
+	// AcceptTimeout bounds an accept; zero is DefaultAcceptTimeout.
+	AcceptTimeout time.Duration
+}
+
+// NewController creates the controller.
+func NewController(list *query.ListInbox, add *command.AddCandidate, dismiss *command.DismissCandidate, restore *command.RestoreCandidate, runtime runtimedomain.StatusProvider) *Controller {
+	return &Controller{list: list, add: add, dismiss: dismiss, restore: restore, runtime: runtime}
+}
+
+// CandidateResponse is one pending candidate of the listing.
+type CandidateResponse struct {
+	ID          int64   `json:"id"`
+	ChatID      int64   `json:"chat_id"`
+	ThreadID    *string `json:"thread_id"`
+	MessageID   int64   `json:"message_id"`
+	Label       string  `json:"label"`
+	ChatTitle   *string `json:"chat_title"`
+	ThreadTitle *string `json:"thread_title"`
+	MessageDate *string `json:"message_date"`
+	Text        string  `json:"text"`
+	CreatedAt   string  `json:"created_at"`
+	Expired     bool    `json:"expired"`
+}
+
+func utcText(at time.Time) string { return at.UTC().Format(sqliteLayout) }
+
+func optionalUTC(at *time.Time) *string {
+	if at == nil {
+		return nil
+	}
+	text := utcText(*at)
+	return &text
+}
+
+// List is the inbox panel's listing, or {ok: true, enabled: false} while the inbox is not running or configured.
+func (controller *Controller) List(req *handler.EmptyRequest) (any, error) {
+	disabled := func() (any, error) { return fiber.Map{"ok": true, "enabled": false}, nil }
+	if controller.runtime.Snapshot().Mode != entity.ModeRunning {
+		return disabled()
+	}
+	listing, err := controller.list.Handle(req.Ctx.Context())
+	if err != nil {
+		return nil, err
+	}
+	if !listing.Enabled {
+		return disabled()
+	}
+	candidates := make([]CandidateResponse, 0, len(listing.Candidates))
+	for _, candidate := range listing.Candidates {
+		item := CandidateResponse{
+			ID: candidate.ID, ChatID: candidate.ChatID, ThreadID: candidate.Thread(), MessageID: candidate.MessageID, Label: candidate.Label,
+			ChatTitle: candidate.ChatTitle, ThreadTitle: candidate.ThreadTitle, Text: candidate.Text, CreatedAt: utcText(candidate.CreatedAt), Expired: candidate.Expired,
+		}
+		if candidate.MessageDate != nil {
+			date := candidate.MessageDate.Format(time.RFC3339)
+			item.MessageDate = &date
+		}
+		candidates = append(candidates, item)
+	}
+	return struct {
+		OK           bool                `json:"ok"`
+		LastDigestAt *string             `json:"last_digest_at"`
+		NextDigestAt *string             `json:"next_digest_at"`
+		PendingCount int                 `json:"pending_count"`
+		Candidates   []CandidateResponse `json:"candidates"`
+		Advice       []struct{}          `json:"advice"`
+	}{true, optionalUTC(listing.LastDigestAt), optionalUTC(listing.NextDigestAt), listing.PendingCount, candidates, []struct{}{}}, nil
+}
+
+func refuse(ctx fiber.Ctx, status int, message string) error {
+	return ctx.Status(status).JSON(fiber.Map{"ok": false, "error": message})
+}
+
+// ready answers 503 and reports false while the inbox is not running or not configured.
+func (controller *Controller) ready(ctx fiber.Ctx) (bool, error) {
+	if controller.runtime.Snapshot().Mode != entity.ModeRunning {
+		return false, refuse(ctx, fiber.StatusServiceUnavailable, textNotRunning)
+	}
+	enabled, err := controller.list.Enabled(ctx.Context())
+	if err != nil {
+		return false, refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+	if !enabled {
+		return false, refuse(ctx, fiber.StatusServiceUnavailable, textNotRunning)
+	}
+	return true, nil
+}
+
+func candidateID(ctx fiber.Ctx) (int64, bool) {
+	id, err := strconv.ParseInt(ctx.Params("id"), 10, 64)
+	return id, err == nil
+}
+
+// Accept adds a candidate to the todos; it waits at most AcceptTimeout for the destination, which keeps working.
+func (controller *Controller) Accept(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	if ok, err := controller.ready(ctx); !ok {
+		return err
+	}
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textNotFound)
+	}
+	type outcome struct {
+		reference string
+		err       error
+	}
+	finished := make(chan outcome, 1)
+	background := context.WithoutCancel(ctx.Context())
+	go func() {
+		reference, err := controller.add.Handle(background, id)
+		finished <- outcome{reference, err}
+	}()
+	timeout := controller.AcceptTimeout
+	if timeout <= 0 {
+		timeout = DefaultAcceptTimeout
+	}
+	select {
+	case result := <-finished:
+		return answerAccept(ctx, result.reference, result.err)
+	case <-time.After(timeout):
+		return refuse(ctx, fiber.StatusGatewayTimeout, textTimedOut)
+	}
+}
+
+func answerAccept(ctx fiber.Ctx, reference string, err error) error {
+	var sinkErr *domain.SinkError
+	switch {
+	case err == nil:
+		return ctx.JSON(fiber.Map{"ok": true, "ref": reference})
+	case errors.As(err, &sinkErr):
+		return refuse(ctx, fiber.StatusBadGateway, sinkErr.Reason)
+	case errors.Is(err, domain.ErrProcessing), errors.Is(err, domain.ErrClaimLost):
+		return refuse(ctx, fiber.StatusConflict, textProcessing)
+	case errors.Is(err, domain.ErrAlreadyProcessed):
+		return refuse(ctx, fiber.StatusBadRequest, textAlreadyProcessed)
+	case errors.Is(err, domain.ErrCandidateNotFound), errors.Is(err, domain.ErrRecordNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textNotFound)
+	default:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+}
+
+// Dismiss sets a pending candidate aside; it is refused while an add of the candidate is in progress.
+func (controller *Controller) Dismiss(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	if ok, err := controller.ready(ctx); !ok {
+		return err
+	}
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textNotFound)
+	}
+	switch err := controller.dismiss.Handle(ctx.Context(), id); {
+	case err == nil:
+		return ctx.JSON(fiber.Map{"ok": true})
+	case errors.Is(err, domain.ErrAlreadyProcessed):
+		return refuse(ctx, fiber.StatusBadRequest, textAlreadyProcessed)
+	case errors.Is(err, domain.ErrProcessing):
+		return refuse(ctx, fiber.StatusConflict, textProcessing)
+	case errors.Is(err, domain.ErrCandidateNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textNotFound)
+	default:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+}
+
+// Restore brings a dismissed candidate back to pending.
+func (controller *Controller) Restore(req *handler.EmptyRequest) error {
+	ctx := req.Ctx
+	if ok, err := controller.ready(ctx); !ok {
+		return err
+	}
+	id, valid := candidateID(ctx)
+	if !valid {
+		return refuse(ctx, fiber.StatusNotFound, textNotFound)
+	}
+	switch err := controller.restore.Handle(ctx.Context(), id); {
+	case err == nil:
+		return ctx.JSON(fiber.Map{"ok": true})
+	case errors.Is(err, domain.ErrCandidateNotFound):
+		return refuse(ctx, fiber.StatusNotFound, textNotFound)
+	case errors.Is(err, domain.ErrNotDismissed):
+		return refuse(ctx, fiber.StatusBadRequest, textNotDismissed)
+	default:
+		return refuse(ctx, fiber.StatusInternalServerError, err.Error())
+	}
+}

@@ -57,6 +57,7 @@ type Service struct {
 	downloads      Downloads
 	notifier       *MemoryNotifier
 	workdir        Workdir
+	buttons        ButtonHandler
 }
 
 // MemoryCommands are the memory use cases the /remember command runs.
@@ -98,7 +99,12 @@ type SchedulerStarter interface {
 	Start(ctx context.Context, options scheduler.Options) (stop func())
 }
 
-// NewService creates the service.
+// ButtonHandler answers the presses of the inline buttons of the bot's messages.
+type ButtonHandler interface {
+	HandleButtonPress(ctx context.Context, bot *telegram.Client, allowlist *telegram.Allowlist, query telegram.CallbackQuery)
+}
+
+// NewService creates the service; buttons may be nil, then button presses are ignored.
 func NewService(
 	resolver domain.Resolver,
 	sessionReader brain.SessionReader,
@@ -114,10 +120,11 @@ func NewService(
 	downloads Downloads,
 	notifier *MemoryNotifier,
 	workdir Workdir,
+	buttons ButtonHandler,
 ) *Service {
 	return &Service{
 		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
-		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, notifier: notifier, workdir: workdir,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, notifier: notifier, workdir: workdir, buttons: buttons,
 	}
 }
 
@@ -197,7 +204,8 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects)
 	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
 	var turns sync.WaitGroup
-	dispatcher := telegram.NewDispatcher(telegram.NewAllowlist(config.Chat), botUsername, func(message chat.IncomingMessage) {
+	allowlist := telegram.NewAllowlist(config.Chat)
+	dispatcher := telegram.NewDispatcher(allowlist, botUsername, func(message chat.IncomingMessage) {
 		requireMention := false
 		if access, isAllowed := allowedAccess(config, message.ConversationID); isAllowed {
 			requireMention = access.RequireMention
@@ -208,6 +216,15 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 			route(context.WithoutCancel(ctx), conversationBrain, commands, messenger, adminID, requireMention, message)
 		}()
 	})
+	if service.buttons != nil {
+		dispatcher.OnCallback(func(query telegram.CallbackQuery) {
+			turns.Add(1)
+			go func() {
+				defer turns.Done()
+				service.buttons.HandleButtonPress(context.WithoutCancel(ctx), client, allowlist, query)
+			}()
+		})
+	}
 	polling := make(chan struct{})
 	go func() {
 		defer close(polling)

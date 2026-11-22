@@ -28,7 +28,7 @@ func (fixedProvider) Snapshot() runtimedomain.Snapshot { return runtimedomain.Sn
 func newConsoleApp() *fiber.App {
 	files := fstest.MapFS{"index.html": {Data: []byte("<html></html>")}, "js/app.js": {Data: []byte("run()")}}
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
-	routers.NewConsole(nil, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, viewsctrl.NewController(files), logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now), nil, fixedProvider{}).Register(app)
+	routers.NewConsole(nil, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, viewsctrl.NewController(files), logsctrl.NewController(filepath.Join(os.TempDir(), "telebrain-no-such-logs"), time.Now), nil, nil, fixedProvider{}).Register(app)
 	return app
 }
 

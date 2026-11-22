@@ -1,0 +1,169 @@
+package inbox
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// ClaimLease is how long a claimed candidate stays reserved for the add that claimed it; it is longer than the longest
+// call to a todo destination.
+const ClaimLease = 5 * time.Minute
+
+// ExpiredAfter is the age after which a pending candidate is shown as expired and no longer counted.
+const ExpiredAfter = 7 * 24 * time.Hour
+
+// maxCandidateText is the longest candidate text in characters.
+const maxCandidateText = 500
+
+// CandidateStatus is the processing state of a candidate.
+type CandidateStatus string
+
+// Candidate states.
+const (
+	Pending   CandidateStatus = "pending"
+	Captured  CandidateStatus = "captured"
+	Dismissed CandidateStatus = "dismissed"
+)
+
+// Errors of the candidate actions.
+var (
+	// ErrCandidateNotFound is an action on a candidate that does not exist.
+	ErrCandidateNotFound = errors.New("candidate not found")
+	// ErrAlreadyProcessed is an action on a candidate that is no longer pending.
+	ErrAlreadyProcessed = errors.New("candidate already processed")
+	// ErrProcessing is an action on a candidate whose add is in progress.
+	ErrProcessing = errors.New("candidate is being processed")
+	// ErrNotDismissed is a restore of a candidate that is not dismissed.
+	ErrNotDismissed = errors.New("candidate is not dismissed")
+	// ErrClaimLost is the end of an add whose claim expired and was taken by another add.
+	ErrClaimLost = errors.New("candidate claim was lost")
+)
+
+// Candidate is a message the digest proposed to add to the todos.
+type Candidate struct {
+	ID     int64
+	ChatID int64
+	// ThreadKey is the forum topic as a decimal string, "" outside topics.
+	ThreadKey   string
+	MessageID   int64
+	Label       string
+	ChatTitle   *string
+	ThreadTitle *string
+	MessageDate *time.Time
+	Text        string
+	Status      CandidateStatus
+	TodoRef     *string
+	// ClaimedAt is the start of the add in progress; only a pending candidate has one.
+	ClaimedAt *time.Time
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// Thread is the topic of the candidate; nil outside topics.
+func (candidate Candidate) Thread() *string {
+	if candidate.ThreadKey == "" {
+		return nil
+	}
+	return &candidate.ThreadKey
+}
+
+// NewCandidate is a candidate a digest run found.
+type NewCandidate struct {
+	ChatID      int64
+	ThreadKey   string
+	MessageID   int64
+	Label       string
+	ChatTitle   *string
+	ThreadTitle *string
+	MessageDate *time.Time
+	Text        string
+}
+
+// Normalized is the candidate with the text cut to 500 characters and blank titles removed.
+func (candidate NewCandidate) Normalized() NewCandidate {
+	candidate.Text = truncateText(candidate.Text, maxCandidateText)
+	candidate.ChatTitle = nonBlank(candidate.ChatTitle)
+	candidate.ThreadTitle = nonBlank(candidate.ThreadTitle)
+	return candidate
+}
+
+func truncateText(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit])
+}
+
+func nonBlank(text *string) *string {
+	if text == nil {
+		return nil
+	}
+	trimmed := trimBlank(*text)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}
+
+// DigestRun is what a finished digest run records.
+type DigestRun struct {
+	Candidates []NewCandidate
+	// End is the new watermark: the end of the window the run covered.
+	End time.Time
+	// At is when the run records its result.
+	At time.Time
+}
+
+// CandidateRepository stores the candidates and the digest watermark.
+type CandidateRepository interface {
+	// Get returns a candidate; ErrCandidateNotFound when there is none.
+	Get(ctx context.Context, id int64) (Candidate, error)
+	// FindByKey returns the candidate of a message; ErrCandidateNotFound when there is none.
+	FindByKey(ctx context.Context, chatID int64, threadKey string, messageID int64) (Candidate, error)
+	// ListPending returns the pending candidates, newest first.
+	ListPending(ctx context.Context) ([]Candidate, error)
+	// SaveDigest upserts the candidates and moves the watermark to the end of the window in one transaction. An
+	// existing candidate keeps its status, todo reference, claim and creation time.
+	SaveDigest(ctx context.Context, run DigestRun) error
+	// Claim reserves a pending candidate for an add and returns the claim time that identifies the claim. It fails
+	// with ErrCandidateNotFound, ErrAlreadyProcessed, or ErrProcessing while another claim is live.
+	Claim(ctx context.Context, id int64, now time.Time) (time.Time, error)
+	// Complete ends the claim of an add that succeeded: the candidate becomes captured with the todo reference. It
+	// fails with ErrClaimLost when the claim is no longer the one given.
+	Complete(ctx context.Context, id int64, claim time.Time, todoRef string, now time.Time) error
+	// Release gives up the claim of an add that failed; the candidate stays pending. It does nothing when the claim
+	// is no longer the one given.
+	Release(ctx context.Context, id int64, claim time.Time) error
+	// Dismiss turns a pending candidate without a live claim into dismissed; the errors are those of Claim.
+	Dismiss(ctx context.Context, id int64, now time.Time) error
+	// Restore turns a dismissed candidate back into pending; ErrCandidateNotFound or ErrNotDismissed otherwise.
+	Restore(ctx context.Context, id int64, now time.Time) error
+	// DeleteProcessedBefore deletes the captured and dismissed candidates last updated before cutoff.
+	DeleteProcessedBefore(ctx context.Context, cutoff time.Time) (int64, error)
+}
+
+// DigestStateRepository stores the digest watermark.
+type DigestStateRepository interface {
+	// LastEnd is the end of the last digest, or nil when there was none.
+	LastEnd(ctx context.Context) (*time.Time, error)
+	// ImportOnce stores the watermark the first time it is called and reports whether it did; later calls change
+	// nothing.
+	ImportOnce(ctx context.Context, lastEnd *time.Time) (bool, error)
+}
+
+// ConfirmEntry is one candidate of a confirmation list.
+type ConfirmEntry struct {
+	ChatID    int64
+	ThreadID  *string
+	MessageID int64
+	// Text is the numbered entry text of the list message.
+	Text string
+}
+
+// ConfirmList is the message the digest sends to the home chat: a header and one entry per candidate.
+type ConfirmList struct {
+	Header  string
+	Entries []ConfirmEntry
+}

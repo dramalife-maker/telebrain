@@ -3,9 +3,12 @@ package inbox_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	domain "telebrain/domain/inbox"
 	"telebrain/services/inbox"
@@ -106,6 +109,64 @@ func Test_Store_ConcurrentDuplicatesWriteOnce(t *testing.T) {
 	rows, _ := store.Read(111)
 	if count != 1 || len(rows) != 1 {
 		t.Fatalf("written %d times, %d rows", count, len(rows))
+	}
+}
+
+// Feature: 收件匣 JSONL 儲存
+//
+//	Scenario: 依 (chat, thread, message) 找出原始訊息；topic 不同或訊息不存在時找不到，沒有檔案也不是錯誤（go-inbox-candidates: Candidate actions are claimed）
+//	  Given 已寫入 (無 thread, 5)、(thread 42, 5)
+//	  When 找 (無 thread, 5)、(thread 42, 5)、(thread 7, 5)、(無 thread, 6)、沒有檔案的聊天
+//	  Then 前兩個各找到自己的紀錄（thread 欄位不同）；其餘 found 為 false 且沒有錯誤
+func Test_Store_FindsByIdentity(t *testing.T) {
+	store := inbox.NewStore(inbox.Root(t.TempDir()))
+	_, _ = store.Append(record(111, nil, 5))
+	_, _ = store.Append(record(111, str("42"), 5))
+
+	plain, plainFound, plainErr := store.Find(111, nil, 5)
+	topic, topicFound, topicErr := store.Find(111, str("42"), 5)
+	_, otherTopic, _ := store.Find(111, str("7"), 5)
+	_, otherMessage, _ := store.Find(111, nil, 6)
+	_, noFile, noFileErr := store.Find(404, nil, 5)
+
+	if plainErr != nil || !plainFound || plain.ThreadID != nil || topicErr != nil || !topicFound || topic.ThreadID == nil || *topic.ThreadID != "42" || otherTopic || otherMessage || noFile || noFileErr != nil {
+		t.Fatalf("find: %+v %v %v / %+v %v %v / %v %v %v %v", plain, plainFound, plainErr, topic, topicFound, topicErr, otherTopic, otherMessage, noFile, noFileErr)
+	}
+}
+
+// Feature: 收件匣 JSONL 儲存
+//
+//	Scenario: 視窗取出所有聊天在 (起, 迄] 內的紀錄，依時間排序；日期壞掉的不算；列出有檔案的聊天（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 兩個聊天各有紀錄：邊界上的起點與迄點、視窗內、視窗外、日期壞掉
+//	  When 取視窗 (12:00, 13:00] 與列出聊天
+//	  Then 起點那筆不含、迄點那筆含；結果依時間升冪（跨聊天）；壞日期與視窗外不含；聊天依 id 升冪
+func Test_Store_WindowAndChats(t *testing.T) {
+	store := inbox.NewStore(inbox.Root(t.TempDir()))
+	dated := func(chat int64, id int64, date string) domain.Record {
+		return domain.Record{MessageID: id, ChatID: chat, Direction: domain.In, Date: date, Text: str("m")}
+	}
+	for _, row := range []domain.Record{
+		dated(222, 1, "2026-11-22T12:00:00+08:00"), dated(222, 2, "2026-11-22T12:40:00+08:00"), dated(222, 3, "2026-11-22T13:00:00+08:00"),
+		dated(111, 1, "2026-11-22T12:20:00+08:00"), dated(111, 2, "2026-11-22T11:59:59+08:00"), dated(111, 3, "2026-11-22T13:00:01+08:00"), dated(111, 4, "garbled"),
+		dated(111, 5, "2026-11-22T04:30:00Z"),
+	} {
+		if _, err := store.Append(row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := time.Date(2026, 11, 22, 12, 0, 0, 0, time.FixedZone("+08", 8*3600))
+
+	window, err := store.Window(start, start.Add(time.Hour))
+	chats, chatsErr := store.Chats()
+	empty, emptyErr := inbox.NewStore(inbox.Root(t.TempDir())).Chats()
+
+	var got []string
+	for _, record := range window {
+		got = append(got, strconv.FormatInt(record.ChatID, 10)+"/"+strconv.FormatInt(record.MessageID, 10))
+	}
+	want := []string{"111/1", "111/5", "222/2", "222/3"}
+	if err != nil || chatsErr != nil || emptyErr != nil || !slices.Equal(got, want) || !slices.Equal(chats, []int64{111, 222}) || len(empty) != 0 {
+		t.Fatalf("window %v (%v), chats %v (%v), empty %v (%v)", got, err, chats, chatsErr, empty, emptyErr)
 	}
 }
 

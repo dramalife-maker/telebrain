@@ -1,0 +1,128 @@
+package telegram_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	settingsdomain "telebrain/domain/settings"
+	"telebrain/services/telegram"
+)
+
+// inlineAPI is a Bot API fake that keeps the raw JSON of every request.
+type inlineAPI struct {
+	server *httptest.Server
+	mutex  sync.Mutex
+	bodies map[string][]map[string]any
+	result map[string]string
+}
+
+func newInlineAPI(t *testing.T, result map[string]string) *inlineAPI {
+	t.Helper()
+	api := &inlineAPI{bodies: map[string][]map[string]any{}, result: result}
+	api.server = httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, request *http.Request) {
+		content, _ := io.ReadAll(request.Body)
+		var body map[string]any
+		_ = json.Unmarshal(content, &body)
+		method := request.URL.Path[strings.LastIndex(request.URL.Path, "/")+1:]
+		api.mutex.Lock()
+		api.bodies[method] = append(api.bodies[method], body)
+		response := api.result[method]
+		api.mutex.Unlock()
+		if response == "" {
+			response = `{"ok":true,"result":true}`
+		}
+		writer.Header().Set("Content-Type", "application/json")
+		_, _ = writer.Write([]byte(response))
+	}))
+	t.Cleanup(api.server.Close)
+	return api
+}
+
+func (api *inlineAPI) calls(method string) []map[string]any {
+	api.mutex.Lock()
+	defer api.mutex.Unlock()
+	return append([]map[string]any(nil), api.bodies[method]...)
+}
+
+// Feature: 行內鍵盤與按鈕回呼
+//
+//	Scenario: 送出帶行內鍵盤的訊息並取得 message_id；回答 callback；編輯鍵盤時「內容未變」不算錯（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 會回 message_id 的 Bot API
+//	  When 在 topic 內送出帶兩顆按鈕的訊息、回答 callback（附文字與 show_alert）、編輯鍵盤
+//	  Then 請求帶 chat_id、message_thread_id、reply_markup.inline_keyboard 與 callback_data；回傳 message_id 為 77；answerCallbackQuery 帶 callback_query_id、text、show_alert；editMessageReplyMarkup 帶 chat_id、message_id 與新鍵盤；Bot API 回「message is not modified」時 EditReplyMarkup 不回錯
+func Test_Client_InlineKeyboardCalls(t *testing.T) {
+	api := newInlineAPI(t, map[string]string{"sendMessage": `{"ok":true,"result":{"message_id":77}}`})
+	client := telegram.NewClient(api.server.URL, "token")
+	thread := int64(5)
+	keyboard := telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{{{Text: "進 todo", CallbackData: "inbox:add:1:_:2"}, {Text: "略過", CallbackData: "inbox:dismiss:1:_:2"}}}}
+
+	messageID, sendErr := client.SendInlineKeyboard(t.Context(), -100777, &thread, "Inbox 待確認", keyboard)
+	answerErr := client.AnswerCallbackQuery(t.Context(), "cb-1", "已略過", true)
+	editErr := client.EditReplyMarkup(t.Context(), -100777, 77, telegram.InlineKeyboardMarkup{InlineKeyboard: [][]telegram.InlineKeyboardButton{{{Text: "⏭ 已略過", CallbackData: "inbox:done:1:_:2"}}}})
+	api.result["editMessageReplyMarkup"] = `{"ok":false,"error_code":400,"description":"Bad Request: message is not modified"}`
+	unchangedErr := client.EditReplyMarkup(t.Context(), -100777, 77, keyboard)
+
+	sent := api.calls("sendMessage")[0]
+	markup, _ := sent["reply_markup"].(map[string]any)
+	rows, _ := markup["inline_keyboard"].([]any)
+	firstRow, _ := rows[0].([]any)
+	firstButton, _ := firstRow[0].(map[string]any)
+	answered := api.calls("answerCallbackQuery")[0]
+	edited := api.calls("editMessageReplyMarkup")[0]
+	if sendErr != nil || messageID != 77 || sent["chat_id"] != float64(-100777) || sent["message_thread_id"] != float64(5) || sent["text"] != "Inbox 待確認" || len(firstRow) != 2 || firstButton["callback_data"] != "inbox:add:1:_:2" || firstButton["text"] != "進 todo" {
+		t.Fatalf("send: %v %d %v", sendErr, messageID, sent)
+	}
+	if answerErr != nil || answered["callback_query_id"] != "cb-1" || answered["text"] != "已略過" || answered["show_alert"] != true {
+		t.Fatalf("answer: %v %v", answerErr, answered)
+	}
+	if editErr != nil || edited["chat_id"] != float64(-100777) || edited["message_id"] != float64(77) || edited["reply_markup"] == nil || unchangedErr != nil {
+		t.Fatalf("edit: %v %v, unchanged %v", editErr, edited, unchangedErr)
+	}
+}
+
+// Feature: 行內鍵盤與按鈕回呼
+//
+//	Scenario: getUpdates 的 callback_query 解碼出按鈕資料、按的人、所在訊息與鍵盤（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 一個含 callback_query 的 update
+//	  When 解碼並交給 Dispatcher
+//	  Then Dispatcher 的 callback 處理收到 data、from.id、message.chat.id、message.message_id 與目前的鍵盤；一般訊息不走 callback；沒有設定 callback 處理時 callback_query 被丟棄
+func Test_Dispatcher_RoutesCallbackQueries(t *testing.T) {
+	raw := `{"update_id":9,"callback_query":{"id":"cb-9","from":{"id":42},"data":"inbox:add:-100777:42:9001","message":{"message_id":77,"chat":{"id":-100777,"type":"supergroup"},"reply_markup":{"inline_keyboard":[[{"text":"進 todo","callback_data":"inbox:add:-100777:42:9001"}]]}}}}`
+	var update telegram.Update
+	if err := json.Unmarshal([]byte(raw), &update); err != nil {
+		t.Fatal(err)
+	}
+	var got []telegram.CallbackQuery
+	withHandler := telegram.NewDispatcher(telegram.NewAllowlist(settingsdomain.ChatConfig{}), "bot", nil)
+	withHandler.OnCallback(func(query telegram.CallbackQuery) { got = append(got, query) })
+	withoutHandler := telegram.NewDispatcher(telegram.NewAllowlist(settingsdomain.ChatConfig{}), "bot", nil)
+
+	withHandler.Handle(update)
+	withoutHandler.Handle(update)
+
+	if len(got) != 1 || got[0].ID != "cb-9" || got[0].Data != "inbox:add:-100777:42:9001" || got[0].From.ID != 42 || got[0].Message == nil || got[0].Message.Chat.ID != -100777 || got[0].Message.MessageID != 77 ||
+		got[0].Message.ReplyMarkup == nil || got[0].Message.ReplyMarkup.InlineKeyboard[0][0].CallbackData != "inbox:add:-100777:42:9001" {
+		t.Fatalf("callbacks %+v", got)
+	}
+}
+
+// Feature: 行內鍵盤與按鈕回呼
+//
+//	Scenario: 按按鈕的人只要在該聊天的允許使用者名單內，不看 topic 限制（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 聊天 -100777 允許使用者 42，且限制在 topic 7
+//	  When 檢查不同的人與聊天
+//	  Then 42 在 -100777 可以，43 不行，42 在其他聊天不行
+func Test_Allowlist_AdmitPresser(t *testing.T) {
+	allowlist := telegram.NewAllowlist(settingsdomain.ChatConfig{Allowed: map[int64]settingsdomain.ChatAccess{-100777: {UserIDs: []int64{42}, ThreadIDs: []*int64{ptr(7)}}}})
+
+	if !allowlist.AdmitPresser(-100777, 42) || allowlist.AdmitPresser(-100777, 43) || allowlist.AdmitPresser(-100888, 42) {
+		t.Fatal("presser admission")
+	}
+}
+
+func ptr(value int64) *int64 { return &value }

@@ -11,6 +11,8 @@ import (
 	attachmentquery "telebrain/application/attachment/query"
 	auditcommand "telebrain/application/audit/command"
 	commonquery "telebrain/application/common/query"
+	inboxcommand "telebrain/application/inbox/command"
+	inboxquery "telebrain/application/inbox/query"
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
 	projectcommand "telebrain/application/project/command"
@@ -30,6 +32,7 @@ import (
 	todotypequery "telebrain/application/todotype/query"
 	userclientcommand "telebrain/application/userclient/command"
 	userclientquery "telebrain/application/userclient/query"
+	inboxctrl "telebrain/controllers/inbox"
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
 	projectctrl "telebrain/controllers/project"
@@ -46,6 +49,7 @@ import (
 	attachmentdomain "telebrain/domain/attachment"
 	auditdomain "telebrain/domain/audit"
 	"telebrain/domain/event"
+	inboxdomain "telebrain/domain/inbox"
 	memorydomain "telebrain/domain/memory"
 	projectdomain "telebrain/domain/project"
 	"telebrain/domain/relay"
@@ -284,12 +288,42 @@ var (
 		userclientcommand.NewDisableUserClient,
 		userclientquery.NewGetStatus,
 		userclientquery.NewListDialogs,
-		provideInboxRoot,
-		inboxservice.NewStore,
-		provideInboxCapture,
 		provideUserClientService,
 		wire.Bind(new(supervisor.UserClientStarter), new(*userclientservice.Service)),
 		userclientctrl.NewController,
+	)
+
+	// InboxSet provides the inbox: the candidates, the digest and its background task, the todo destination, the console
+	// listing and the confirmation buttons.
+	InboxSet = wire.NewSet(
+		provideInboxRoot,
+		inboxservice.NewStore,
+		provideInboxCapture,
+		repository.NewInboxCandidateRepository,
+		wire.Bind(new(inboxdomain.CandidateRepository), new(*repository.InboxCandidateRepository)),
+		wire.Bind(new(inboxdomain.DigestStateRepository), new(*repository.InboxCandidateRepository)),
+		wire.Bind(new(inboxdomain.ProcessedRepository), new(*repository.InboxCandidateRepository)),
+		wire.Bind(new(inboxdomain.RecordFinder), new(*inboxservice.Store)),
+		inboxservice.NewMytodoSink,
+		wire.Bind(new(inboxdomain.TodoSink), new(*inboxservice.MytodoSink)),
+		inboxcommand.NewAddCandidate,
+		inboxcommand.NewDismissCandidate,
+		inboxcommand.NewRestoreCandidate,
+		inboxquery.NewListInbox,
+		provideInboxGate,
+		provideInboxClassifier,
+		wire.Bind(new(inboxservice.Classifier), new(*inboxservice.AgentClassifier)),
+		provideInboxTitles,
+		provideDigest,
+		wire.Bind(new(mcp.DigestRunner), new(*inboxservice.Digest)),
+		inboxservice.NewSummaries,
+		wire.Bind(new(mcp.SummaryReader), new(*inboxservice.Summaries)),
+		mcp.NewInboxTools,
+		provideInboxService,
+		wire.Bind(new(supervisor.InboxStarter), new(*inboxservice.Service)),
+		provideInboxButtons,
+		wire.Bind(new(conversation.ButtonHandler), new(*inboxservice.Buttons)),
+		inboxctrl.NewController,
 	)
 
 	// RuntimeSet provides the process state, the apply gate and the supervisor.
@@ -316,6 +350,6 @@ var (
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL, inboxFeed InboxFeedURL) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, RuntimeSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, InboxSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

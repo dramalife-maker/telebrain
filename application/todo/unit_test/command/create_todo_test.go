@@ -41,6 +41,8 @@ func Test_CreateTodo_Handle_StoresTrimmedFieldsAndSource_Table(t *testing.T) {
 		{name: "chat with numeric id and thread", source: dto.Source{ChatID: " 1001 ", ThreadID: "42"}, wantSourceType: pointerTo("chat"), wantSource: pointerTo(`{"chat_id":1001,"thread_id":"42"}`)},
 		{name: "chat without thread", source: dto.Source{ChatID: "1001"}, wantSourceType: pointerTo("chat"), wantSource: pointerTo(`{"chat_id":1001,"thread_id":null}`)},
 		{name: "chat with a non numeric id", source: dto.Source{ChatID: "abc"}, wantSourceType: pointerTo("chat"), wantSource: pointerTo(`{"chat_id":"abc","thread_id":null}`)},
+		{name: "inbox candidate in a topic", source: dto.Source{InboxCandidate: &dto.InboxCandidateSource{ChatID: -100777, ThreadID: pointerTo("42"), MessageID: 9001}}, wantSourceType: pointerTo("inbox_candidate"), wantSource: pointerTo(`{"chat_id":-100777,"thread_id":"42","message_id":9001}`)},
+		{name: "inbox candidate in a direct chat wins over chat", source: dto.Source{InboxCandidate: &dto.InboxCandidateSource{ChatID: 111, MessageID: 5}, ChatID: "1001"}, wantSourceType: pointerTo("inbox_candidate"), wantSource: pointerTo(`{"chat_id":111,"thread_id":null,"message_id":5}`)},
 		{name: "advice wins over chat", source: dto.Source{AdviceID: pointerTo(int64(7)), ChatID: "1001"}, advices: map[int64]bool{7: true}, wantSourceType: pointerTo("inbox_advice"), wantSource: pointerTo(`{"advice_id":7}`)},
 	}
 	for _, testCase := range tests {

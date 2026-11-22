@@ -20,6 +20,7 @@ type Dispatcher struct {
 	allowlist   *Allowlist
 	botUsername string
 	deliver     func(chat.IncomingMessage)
+	callback    func(CallbackQuery)
 }
 
 // NewDispatcher creates the dispatcher; botUsername is the bot's username without "@".
@@ -27,9 +28,18 @@ func NewDispatcher(allowlist *Allowlist, botUsername string, deliver func(chat.I
 	return &Dispatcher{allowlist: allowlist, botUsername: botUsername, deliver: deliver}
 }
 
+// OnCallback sets who takes the inline button presses; presses are dropped until it is set.
+func (dispatcher *Dispatcher) OnCallback(handle func(CallbackQuery)) { dispatcher.callback = handle }
+
 // Handle delivers the text or document message of update when its chat, sender and topic are allowed; the caption
-// of a document is its text.
+// of a document is its text. A button press goes to the callback handler, which checks who pressed it.
 func (dispatcher *Dispatcher) Handle(update Update) {
+	if update.CallbackQuery != nil {
+		if dispatcher.callback != nil {
+			dispatcher.callback(*update.CallbackQuery)
+		}
+		return
+	}
 	message := update.Message
 	if message == nil || (message.Text == "" && message.Document == nil) {
 		return

@@ -181,6 +181,31 @@ func Test_Status_FieldsAndNoSecrets(t *testing.T) {
 	}
 }
 
+// Feature: 使用者帳號狀態（測試 feed 模式）
+//
+//	Scenario: feed 取代 MTProto 時沒有 session 檔：狀態 connected 為假但 user_client_configured 與 receive_active 如實回報，最近對話清單為空（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 已設定、沒有有效 session、收訊任務在 feed 上運作中（hub 標示 receive_active、有進度），沒有對話快照
+//	  When GET status 與 recent-dialogs
+//	  Then connected 為假、user_client_configured 為真、receive_active 為真、last_update_at 有值；recent-dialogs 為 connected=false 與空陣列
+func Test_Status_InFeedMode(t *testing.T) {
+	f := newFixture(t)
+	config := settingsdomain.NewFirstRunConfig()
+	config.Inbox.UserClientConfigured = true
+	f.settings.Result = settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}
+	f.sessions.IsValid = false
+	f.hub.SetReceiveActive(true)
+	f.hub.NoteProgress(time.Date(2026, 11, 22, 8, 0, 0, 0, time.UTC))
+
+	_, status := f.call(t, http.MethodGet, "/settings/api/user-client/status", "")
+	_, dialogs := f.call(t, http.MethodGet, "/settings/api/inbox/recent-dialogs", "")
+
+	list, _ := dialogs["dialogs"].([]any)
+	if status["connected"] != false || status["user_client_configured"] != true || status["receive_active"] != true || status["last_update_at"] != "2026-11-22T08:00:00+00:00" ||
+		dialogs["connected"] != false || len(list) != 0 {
+		t.Fatalf("status %v, dialogs %v", status, dialogs)
+	}
+}
+
 // Feature: 最近對話 API
 //
 //	Scenario: 已連線時列出對話，未連線時回空清單與 connected=false（go-user-client: Recent dialogs are listed）
