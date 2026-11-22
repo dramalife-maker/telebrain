@@ -59,7 +59,7 @@ func (gate *adviceReadGate) Allow(ctx context.Context, ask domain.PermissionAsk)
 	if !active {
 		return gate.base.Allow(ctx, ask)
 	}
-	if allower, isAllower := gate.base.(titleAllower); isAllower && allower.allowsTitle(ask.Title) {
+	if allower, isAllower := gate.base.(titleAllower); isAllower && isPlainToolCall(ask) && allower.allowsTitle(ask.Title) {
 		return gate.base.Allow(ctx, ask)
 	}
 	if (ask.Kind == "read" || ask.Kind == "search") && pathsInsideRoots(ask, turn.roots) {
@@ -74,6 +74,12 @@ func (gate *adviceReadGate) Allow(ctx context.Context, ask domain.PermissionAsk)
 		}
 	}
 	return false
+}
+
+// isPlainToolCall reports whether the ask is a call of a tool of the other kind that runs no command and names no
+// path; only such an ask is allowed by its title.
+func isPlainToolCall(ask domain.PermissionAsk) bool {
+	return ask.Kind == "other" && ask.Command == "" && len(ask.Paths) == 0 && !ask.PathsUnsafe
 }
 
 // askDetail is what an ask reaches for in an audit line: the command, else the paths, else the title.

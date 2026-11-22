@@ -171,8 +171,8 @@ func provideInboxTools(
 
 // provideDiscussion is the running brain as the advice discussion sees it; the brain finds the advice a reply belongs
 // to through the repository.
-func provideDiscussion(advice inboxdomain.AdviceRepository, now func() time.Time) *conversation.Discussion {
-	return &conversation.Discussion{Advice: &inboxservice.Discussion{Repo: advice, Now: now}}
+func provideDiscussion(advice inboxdomain.AdviceRepository, runner *inboxservice.AdviceRunner, now func() time.Time) *conversation.Discussion {
+	return &conversation.Discussion{Advice: &inboxservice.Discussion{Repo: advice, Delivery: runner, Now: now}}
 }
 
 // provideInboxTitles resolves chat titles from the dialogs of the user client.

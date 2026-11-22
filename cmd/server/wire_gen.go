@@ -193,7 +193,10 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	adoptAdviceDraft := command8.NewAdoptAdviceDraft(inboxAdviceRepository, v)
 	dismissAdvice := command8.NewDismissAdvice(inboxAdviceRepository, v)
 	inboxTools := provideInboxTools(settingsRepository, digest, summaries, proposeAdvice, adoptAdviceDraft, dismissAdvice)
-	handler := mcp.NewHandler(todoTools, messageTools, memoryTools, scheduleTools, inboxTools)
+	projectProposalRepository := repository.NewProjectProposalRepository(db)
+	proposeProject := command6.NewProposeProject(projectRepository, projectProposalRepository, v)
+	generalTools := mcp.NewGeneralTools(settingsRepository, listProjects, proposeProject, relayRelay, v)
+	handler := mcp.NewHandler(todoTools, messageTools, memoryTools, scheduleTools, inboxTools, generalTools)
 	mcpController := mcp2.NewController(state, handler)
 	viewsController := provideViews()
 	logsController := provideLogs(options)
@@ -215,13 +218,13 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	restoreCandidate := command8.NewRestoreCandidate(inboxCandidateRepository, v)
 	acceptAdvice := command8.NewAcceptAdvice(inboxAdviceRepository, inboxCandidateRepository, store, addCandidate, v)
 	restoreAdvice := command8.NewRestoreAdvice(inboxAdviceRepository, v)
-	discussion := provideDiscussion(inboxAdviceRepository, v)
+	agentAdviceAnalyzer := provideAdviceAnalyzer(resolver, settingsRepository)
+	adviceRunner := provideAdviceRunner(inboxAdviceRepository, store, agentAdviceAnalyzer, gate, v)
+	discussion := provideDiscussion(inboxAdviceRepository, adviceRunner, v)
 	getAdviceThread := command8.NewGetAdviceThread(inboxAdviceRepository, discussion)
 	sendAdviceMessage := command8.NewSendAdviceMessage(inboxAdviceRepository, discussion, v)
 	discardAdviceProposal := command8.NewDiscardAdviceProposal(inboxAdviceRepository, v)
 	inboxController := inbox2.NewController(listInbox, addCandidate, dismissCandidate, restoreCandidate, acceptAdvice, dismissAdvice, restoreAdvice, getAdviceThread, sendAdviceMessage, adoptAdviceDraft, discardAdviceProposal, state)
-	agentAdviceAnalyzer := provideAdviceAnalyzer(resolver, settingsRepository)
-	adviceRunner := provideAdviceRunner(inboxAdviceRepository, store, agentAdviceAnalyzer, gate, v)
 	testticksController := provideTestTicks(tickTriggers, adviceRunner, settingsRepository, state)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, state)
 	getSession := query9.NewGetSession(sessionRepository)
@@ -276,7 +279,7 @@ var (
 	MemorySet = wire.NewSet(command5.NewAddMemory, command5.NewUpdateMemory, command5.NewRemoveMemory, query6.NewListVisibleMemories, wire.Bind(new(brain.MemoryReader), new(*query6.ListVisibleMemories)), query6.NewListAllMemories, query2.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query2.GetChatLabels)), memory.NewController, provideMemoryCommands)
 
 	// ProjectSet provides the project use cases and their controller.
-	ProjectSet = wire.NewSet(command6.NewCreateProject, command6.NewUpdateProject, command6.NewDeleteProject, command6.NewSetProjectSystemPrompt, command6.NewSetProjectWritable, command6.NewRemoveProject, query7.NewListProjects, query7.NewFindProject, query7.NewGetProject, project.NewController, provideProjectCommands)
+	ProjectSet = wire.NewSet(command6.NewCreateProject, command6.NewUpdateProject, command6.NewDeleteProject, command6.NewSetProjectSystemPrompt, command6.NewSetProjectWritable, command6.NewRemoveProject, query7.NewListProjects, repository.NewProjectProposalRepository, wire.Bind(new(project2.ProposalRepository), new(*repository.ProjectProposalRepository)), command6.NewProposeProject, wire.Bind(new(mcp.ProjectLister), new(*query7.ListProjects)), wire.Bind(new(mcp.ProjectProposer), new(*command6.ProposeProject)), query7.NewFindProject, query7.NewGetProject, project.NewController, provideProjectCommands)
 
 	// ScheduleSet provides the schedule use cases, their controller, the brain's schedule tools and the scheduler.
 	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), scheduling.NewProjectLookup, wire.Bind(new(schedule2.ProjectLookup), new(*scheduling.ProjectLookup)), command7.NewCreateSchedule, command7.NewEditSchedule, command7.NewReplaceSchedule, command7.NewCancelSchedule, command7.NewDeleteSchedule, command7.NewPauseSchedule, command7.NewResumeSchedule, command7.NewClaimSchedule, command7.NewRecordScheduleRun, query8.NewListSchedules, query8.NewListForTool, query8.NewGetSchedule, query8.NewPreviewRule, query8.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
@@ -288,7 +291,7 @@ var (
 	AttachmentSet = wire.NewSet(query12.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query12.GetRetention)), command12.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command12.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
-	ConversationSet = wire.NewSet(query9.NewGetSession, query9.NewListSessions, command10.NewUpsertSession, command10.NewSetSessionSummary, command10.NewDeleteSession, command11.NewAddAuditLog, command11.NewTrimAuditLog, wire.Bind(new(brain.AuditWriter), new(*command11.AddAuditLog)), wire.Bind(new(brain.SessionDeleter), new(*command10.DeleteSession)), session.NewController, wire.Bind(new(brain.SessionReader), new(*query9.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command10.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command10.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
+	ConversationSet = wire.NewSet(query9.NewGetSession, query9.NewListSessions, command10.NewUpsertSession, command10.NewSetSessionSummary, command10.NewDeleteSession, command11.NewAddAuditLog, command11.NewTrimAuditLog, wire.Bind(new(brain.AuditWriter), new(*command11.AddAuditLog)), wire.Bind(new(brain.SessionDeleter), new(*command10.DeleteSession)), session.NewController, wire.Bind(new(brain.SessionReader), new(*query9.GetSession)), wire.Bind(new(brain.SessionWriter), new(*command10.UpsertSession)), wire.Bind(new(brain.SummaryWriter), new(*command10.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), wire.Bind(new(mcp.FileQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
 
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(
@@ -301,7 +304,7 @@ var (
 	)
 
 	// MCPSet provides the MCP todo tools and the guarded endpoint.
-	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewMessageTools, mcp.NewMemoryTools, mcp.NewScheduleTools, mcp.NewHandler, mcp2.NewController)
+	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewMessageTools, mcp.NewMemoryTools, mcp.NewScheduleTools, mcp.NewGeneralTools, mcp.NewHandler, mcp2.NewController)
 
 	// SettingsSet provides the settings use cases and their controller.
 	SettingsSet = wire.NewSet(query.NewGetConfig, command.NewSaveConfig, command.NewApplyConfig, settings.NewController)

@@ -51,6 +51,15 @@ type AdviceRunner struct {
 
 	mutex sync.Mutex
 	chat  AdviceChat
+	// delivering is held from the moment a notice is sent until the delivery is recorded.
+	delivering sync.Mutex
+}
+
+// AwaitDelivery returns once no notice is between its send and the record of its delivery; a reply to a notice must not
+// look for the advice before that.
+func (runner *AdviceRunner) AwaitDelivery() {
+	runner.delivering.Lock()
+	runner.delivering.Unlock() //nolint:staticcheck // waits for the delivery in flight, and holds nothing
 }
 
 // Attach sets the bot the advice delivers through and returns the function that takes it away. Without a bot a tick
@@ -279,6 +288,8 @@ func (runner *AdviceRunner) deliverBatch(ctx context.Context, setup adviceSetup,
 	if err != nil || !reserved {
 		return false, err
 	}
+	runner.delivering.Lock()
+	defer runner.delivering.Unlock()
 	text := domain.FormatInboxAdviceNotification(batch, suggestion, noticeLimit)
 	messageID, err := runner.chat.SendInlineKeyboard(ctx, batch.HomeChatID, batch.HomeThreadID, text, adviceKeyboard(batch))
 	if err != nil {

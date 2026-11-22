@@ -43,6 +43,9 @@ type Error struct {
 
 func (err *Error) Error() string { return err.message }
 
+// NewError is a refusal whose text the brain reads.
+func NewError(message string) *Error { return &Error{message: message} }
+
 // ErrEmptyName is a project without a name.
 var ErrEmptyName = &Error{message: "name 不能是空的。"}
 

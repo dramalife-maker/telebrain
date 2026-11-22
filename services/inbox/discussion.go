@@ -15,6 +15,8 @@ import (
 // of its discussion, belongs to that advice.
 type Discussion struct {
 	Repo domain.AdviceRepository
+	// Delivery lets a reply wait for the notice it replies to to be recorded as delivered; nil waits for nothing.
+	Delivery interface{ AwaitDelivery() }
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 }
@@ -29,6 +31,9 @@ func (discussion *Discussion) Resolve(ctx context.Context, message chat.Incoming
 	chatID, chatErr := strconv.ParseInt(message.ConversationID, 10, 64)
 	if replyErr != nil || chatErr != nil {
 		return domain.AdviceBatch{}, false
+	}
+	if discussion.Delivery != nil {
+		discussion.Delivery.AwaitDelivery()
 	}
 	id, found, err := discussion.Repo.ResolveReply(ctx, chatID, replyTo)
 	if err != nil || !found {

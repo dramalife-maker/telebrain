@@ -57,6 +57,11 @@ func accessOf(locations, rawInput json.RawMessage) toolAccess {
 			add(path)
 		}
 	}
+	for key, value := range input {
+		if !knownField(key) && holdsPath(value) {
+			access.unsafe = true
+		}
+	}
 	var patterns []string
 	if glob, isText := text(input["glob"]); isText {
 		patterns = append(patterns, glob)
@@ -78,6 +83,52 @@ func accessOf(locations, rawInput json.RawMessage) toolAccess {
 		}
 	}
 	return access
+}
+
+// knownField reports whether a field of the raw input has its own reading above: the path fields, the patterns and the
+// command.
+func knownField(key string) bool {
+	switch key {
+	case "file_path", "path", "Path", "glob", "pattern", "output_mode", "command", "CommandLine":
+		return true
+	}
+	return false
+}
+
+// holdsPath reports whether a JSON value is, or holds, a text that looks like a path.
+func holdsPath(raw json.RawMessage) bool {
+	var value any
+	if json.Unmarshal(raw, &value) != nil {
+		return false
+	}
+	return valueHoldsPath(value)
+}
+
+func valueHoldsPath(value any) bool {
+	switch typed := value.(type) {
+	case string:
+		return looksLikePath(typed)
+	case []any:
+		for _, item := range typed {
+			if valueHoldsPath(item) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, item := range typed {
+			if valueHoldsPath(item) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// looksLikePath reports whether text names a place in the file system: it has a path separator, starts at the home
+// directory or climbs with .., or starts with a drive letter.
+func looksLikePath(text string) bool {
+	hasDrive := len(text) >= 2 && text[1] == ':' && (text[0]|0x20 >= 'a' && text[0]|0x20 <= 'z')
+	return strings.ContainsAny(text, `/\`) || strings.HasPrefix(text, "~") || text == ".." || hasDrive
 }
 
 func present(raw json.RawMessage) bool {

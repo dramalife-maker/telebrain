@@ -271,3 +271,47 @@ func Test_Brain_Busy(t *testing.T) {
 		t.Fatalf("busy: none %v, during %v, after %v", none, during, after)
 	}
 }
+
+// Feature: 建議討論
+//
+//	Scenario: 討論回合只有種類為 other、沒有指令也沒有路徑的詢問才依標題放行（go-mcp-tools: Advice read gate checks the kind before the title）
+//	  Given 討論回合進行中，標題在白名單上
+//	  When agent 徵詢：標題相同但帶指令、標題相同但帶路徑、標題相同但路徑不安全、標題相同但種類是 execute、標題相同種類 other 且乾淨、不在白名單的標題
+//	  Then 只有乾淨的白名單標題放行；其餘被拒並寫稽核；回合外同樣的帶指令詢問回到一般閘門的規則
+func Test_Brain_AdviceTurn_AllowsATitleOnlyForAPlainToolCall(t *testing.T) {
+	root := t.TempDir()
+	audit := &auditFake{}
+	fixture := newGatedFixture(t, discussed(), root, audit)
+	const allowed = "mcp__telebrain__send_message"
+	decisions := map[string]bool{}
+	var sessionGate agent.PermissionGate
+	fixture.backend.script = func(ctx context.Context, active *fakeSession, prompt string) error {
+		if !strings.Contains(prompt, "[外部參考：") {
+			return nil
+		}
+		gate := active.options.Gate
+		decisions["command"] = gate.Allow(ctx, agent.PermissionAsk{Kind: "other", Title: allowed, Command: "rm -rf /"})
+		decisions["paths"] = gate.Allow(ctx, agent.PermissionAsk{Kind: "other", Title: allowed, Paths: []string{filepath.Join(root, "a.txt")}})
+		decisions["unsafe paths"] = gate.Allow(ctx, agent.PermissionAsk{Kind: "other", Title: allowed, PathsUnsafe: true})
+		decisions["execute kind"] = gate.Allow(ctx, agent.PermissionAsk{Kind: "execute", Title: allowed})
+		decisions["plain"] = gate.Allow(ctx, agent.PermissionAsk{Kind: "other", Title: allowed})
+		decisions["unlisted"] = gate.Allow(ctx, agent.PermissionAsk{Kind: "other", Title: "mcp__evil__run"})
+		sessionGate = gate
+		return nil
+	}
+
+	err := fixture.brain.Handle(t.Context(), replyMessage("補一句"))
+	outsideTurn := sessionGate.Allow(t.Context(), agent.PermissionAsk{Kind: "other", Title: allowed, Command: "ls"})
+
+	want := map[string]bool{"command": false, "paths": false, "unsafe paths": false, "execute kind": false, "plain": true, "unlisted": false}
+	for name, allow := range want {
+		if decisions[name] != allow {
+			t.Errorf("%s: allowed = %v, want %v", name, decisions[name], allow)
+		}
+	}
+	audit.mutex.Lock()
+	defer audit.mutex.Unlock()
+	if err != nil || !outsideTurn || len(audit.lines) != 5 {
+		t.Fatalf("err %v, outside the turn %v, audit %q", err, outsideTurn, audit.lines)
+	}
+}

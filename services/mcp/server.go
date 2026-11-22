@@ -15,13 +15,14 @@ import (
 
 // NewHandler returns the Streamable HTTP handler of the todo tools. Every request is answered on its own,
 // so a client keeps working across a restart of the process.
-func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools, inbox *InboxTools) http.Handler {
+func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools, inbox *InboxTools, general *GeneralTools) http.Handler {
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: ServerName, Version: environment.Version()}, nil)
 	registerTodoTools(server, todos)
 	registerMessageTools(server, messages)
 	registerMemoryTools(server, memories)
 	registerScheduleTools(server, schedules)
 	registerInboxTools(server, inbox)
+	registerGeneralTools(server, general)
 	return sdkmcp.NewStreamableHTTPHandler(
 		func(*http.Request) *sdkmcp.Server { return server },
 		&sdkmcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -40,6 +41,7 @@ func ToolNames() []string {
 		"schedule_add", "schedule_list", "schedule_get", "schedule_edit", "schedule_remove", "schedule_pause", "schedule_resume", "schedule_execute",
 		"inbox_schedule_get", "inbox_schedule_set", "inbox_summary_get", "inbox_digest_run",
 		"inbox_advice_propose", "inbox_advice_adopt_draft", "inbox_advice_dismiss",
+		"project_list", "project_propose", "send_file", "datetime_now", "datetime_convert", "datetime_add",
 	}
 }
 
@@ -53,6 +55,46 @@ func PermissionTitles(tool string) []string {
 		"@" + ServerName + "/" + tool,
 		tool,
 	}
+}
+
+// registerGeneralTools adds the datetime_*, project_* and send_file tools; a handler without them does not offer them.
+func registerGeneralTools(server *sdkmcp.Server, tools *GeneralTools) {
+	if tools == nil {
+		return
+	}
+	register(server, "datetime_now", "取得目前日期時間與所在時區（telebrain 設定的時區，不是 UTC）。使用者講相對時間（今天/明天/下週/幾分鐘後等）時，先呼叫這個換算成絕對時間再操作。",
+		objectSchema(nil), func(ctx context.Context, _ struct{}) string { return tools.DatetimeNow(ctx) })
+	register(server, "datetime_convert", "把一個日期時間字串從一個 IANA 時區轉換到另一個。日期時間格式須為 'YYYY-MM-DD HH:MM:SS'（例如 '2026-08-25 14:30:00'），時區須為合法 IANA 名稱（例如 'Asia/Taipei'、'America/New_York'）。",
+		objectSchema([]string{"date_time", "from_zone", "to_zone"},
+			property{"date_time", stringSchema("要轉換的日期時間字串，格式 'YYYY-MM-DD HH:MM:SS'。")},
+			property{"from_zone", stringSchema("date_time 所在的 IANA 時區，例如 'Asia/Taipei'。")},
+			property{"to_zone", stringSchema("要轉換到的 IANA 時區，例如 'America/New_York'。")}),
+		tools.DatetimeConvert)
+	register(server, "datetime_add", "調整一個日期時間字串：加減天／小時／分鐘／月／年（皆可為負數）。日期時間格式須為 'YYYY-MM-DD HH:MM:SS'。月／年用日曆加法，先套用再套用天／小時／分鐘。",
+		objectSchema([]string{"date_time"},
+			property{"date_time", stringSchema("要調整的日期時間字串，格式 'YYYY-MM-DD HH:MM:SS'。")},
+			property{"days", integerSchema("要加減的天數，可為負數。")},
+			property{"hours", integerSchema("要加減的小時數，可為負數。")},
+			property{"minutes", integerSchema("要加減的分鐘數，可為負數。")},
+			property{"months", integerSchema("要加減的月數，可為負數；用日曆加法。")},
+			property{"years", integerSchema("要加減的年數，可為負數。")}),
+		tools.DatetimeAdd)
+	register(server, "project_list", "列出可以派工的專案。只有列在這裡的專案 agent 碰得到。要加新專案用 project_propose。",
+		objectSchema(nil), func(ctx context.Context, _ struct{}) string { return tools.ProjectList(ctx) })
+	register(server, "project_propose", "提議註冊一個新專案，等使用者在聊天軟體上按確認。只能註冊成唯讀；不會直接生效。",
+		objectSchema([]string{"name", "path", "reason"},
+			property{"name", stringSchema("之後在對話裡叫它的名字。")},
+			property{"path", stringSchema("專案目錄的路徑，要是這台機器上實際存在的目錄。")},
+			property{"reason", stringSchema("為什麼要加，會原樣顯示給使用者看。")},
+			property{"description", stringSchema("可選；專案的簡短描述。")}),
+		tools.ProjectPropose)
+	register(server, "send_file", "送出本機檔案給使用者（Telegram document）。路徑必須在已註冊且啟用的專案內。",
+		objectSchema([]string{"chat_id", "path"},
+			property{"chat_id", stringSchema("目標 chat；原樣帶入使用者訊息前綴裡的 chat_id。")},
+			property{"path", stringSchema("本機檔案的絕對路徑；必須在已啟用專案目錄內。")},
+			property{"thread_id", stringSchema("目標 topic；一般對話省略或傳 null。")},
+			property{"caption", stringSchema("可選；Telegram document caption，超過 1024 字元會截斷。")}),
+		tools.SendFile)
 }
 
 // registerInboxTools adds the inbox_* tools; a handler without inbox tools does not offer them.

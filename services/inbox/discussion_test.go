@@ -1,11 +1,14 @@
 package inbox_test
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"telebrain/domain/chat"
+	domain "telebrain/domain/inbox"
 	"telebrain/services/inbox"
+	"telebrain/services/telegram"
 )
 
 func replyTo(id string, thread *string, messageID, text string) chat.IncomingMessage {
@@ -66,5 +69,64 @@ func Test_Discussion_IgnoresOtherReplies(t *testing.T) {
 	messages, _ := fixture.repository.ListDiscussion(t.Context(), open.ID)
 	if unrelated || closed || notNumber || none || len(messages) != 0 {
 		t.Fatalf("found %v %v %v %v, messages %+v", unrelated, closed, notNumber, none, messages)
+	}
+}
+
+// blockingChat holds SendInlineKeyboard until released, so a test decides when a notice is "in flight".
+type blockingChat struct {
+	*adviceChat
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (chat *blockingChat) SendInlineKeyboard(ctx context.Context, chatID int64, threadID *int64, text string, keyboard telegram.InlineKeyboardMarkup) (int64, error) {
+	close(chat.entered)
+	<-chat.release
+	return chat.adviceChat.SendInlineKeyboard(ctx, chatID, threadID, text, keyboard)
+}
+
+// Feature: 建議討論
+//
+//	Scenario: 使用者在通知送出、送達還沒記錄之前就回覆時，回覆等送達記錄完才找建議，不會漏掉（go-inbox-advice-thread: Discussion messages are recorded once）
+//	  Given 通知已送到 Telegram 但送達尚未記錄（送出被卡住）
+//	  When 此時使用者回覆那則通知，再放行送出
+//	  Then 回覆在送達記錄之後才解析：找得到建議，且建議已是 sent
+func Test_Discussion_ReplyWaitsForTheDeliveryInFlight(t *testing.T) {
+	fixture := newAdviceFixture(t)
+	chat := &blockingChat{adviceChat: fixture.chat, entered: make(chan struct{}), release: make(chan struct{})}
+	fixture.runner.Attach(chat)
+	fixture.capture(t, domain.In, 500, 30, "@alice 請確認活動名單範圍")
+	discussion := &inbox.Discussion{Repo: fixture.repository, Delivery: fixture.runner, Now: func() time.Time { return fixture.now }}
+	ticked := make(chan struct{})
+	go func() {
+		_, _ = fixture.runner.Tick(t.Context(), fixture.config)
+		close(ticked)
+	}()
+	select {
+	case <-chat.entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the notice was never sent")
+	}
+	type outcome struct {
+		advice domain.AdviceBatch
+		found  bool
+	}
+	resolved := make(chan outcome, 1)
+	go func() {
+		advice, found := discussion.Resolve(t.Context(), replyTo("901", nil, "5000", "補一句"))
+		resolved <- outcome{advice, found}
+	}()
+	select {
+	case early := <-resolved:
+		t.Fatalf("the reply was resolved before the delivery was recorded: %+v", early)
+	case <-time.After(200 * time.Millisecond):
+	}
+
+	close(chat.release)
+	got := <-resolved
+	<-ticked
+
+	if !got.found || got.advice.Status != domain.AdviceSent {
+		t.Fatalf("found %v, advice %+v", got.found, got.advice)
 	}
 }
