@@ -1,6 +1,6 @@
 # Go 版 Test_Task_ExtractionFallback 偶發失敗
 
-- 狀態：根因已查明；helper 修正在 `contract-tests-helper-race`（`commandReply` 只取同 thread 的第一個 `sendMessage`）
+- 狀態：已解決（main 7a897ab，`contract-tests-helper-race`）
 - 症狀：
   - go-schedules 時五號的基線跑過一次失敗；go-schedule-add-guard 時五號第一輪又失敗一次。
   - 單跑都無法重現：五號 25 次、15 次，pm2 20 次，皆 0 失敗。
@@ -16,7 +16,7 @@
   - 下一個指令的快照如果剛好落在這兩個請求之間，就會讀到上一回合的編輯。
 - 重現方式：10 份同時跑、每份 `-count=8`，約 80 次失敗 6 次。讓 Go 的最終編輯延後 60 ms，就 5/5 必失敗。
 - 改動：交給 main 的 `contract-tests-helper-race`（一號），改成取同 thread 的第一個 `sendMessage`。
-- 預期：Go 整套連跑 5 次 0 失敗，Rust 照樣通過。
+- 預期：決定性時序測試在舊 helper 下必紅、新 helper 下必綠，Rust 與 Go 都通過。
 - 實際：`contract-tests-helper-race` 後以決定性測試為證（不以連跑次數）：
   - 測試：`Test_CommandReplyTextAfter_IgnoresBackgroundEdit`（另：`…_NoThread`）
   - 舊 helper（快照後第一個 `sendMessage|editMessageText`）→ `commandReplyTextAfter = "（沒有回應）", want "已開啟任務話題 #"` → FAIL
