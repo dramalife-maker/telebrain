@@ -19,6 +19,12 @@ type TodoSink interface {
 	Add(ctx context.Context, record Record, content string) (reference string, err error)
 }
 
+// TodoFinder finds the todo an inbox message was already added as.
+type TodoFinder interface {
+	// FindInboxTodo returns the id of the oldest todo made from the message; found is false when there is none.
+	FindInboxTodo(ctx context.Context, chatID int64, threadID *string, messageID int64) (id int64, found bool, err error)
+}
+
 // RecordFinder finds a raw message in the chat files.
 type RecordFinder interface {
 	// Find returns the record of a message; found is false when it is not in the file.

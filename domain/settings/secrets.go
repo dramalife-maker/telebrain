@@ -41,6 +41,15 @@ func (config *Config) KeepMaskedSecrets(original Config) {
 	}
 }
 
+// ClearUnusedDestination empties the MCP name, URL and token of the todo destination when the destination is not
+// mcp_agent, so a token that is no longer used is not kept.
+func (config *Config) ClearUnusedDestination() {
+	if config.Inbox.TodoDestination == TodoDestinationMCPAgent {
+		return
+	}
+	config.Inbox.TodoMCPName, config.Inbox.TodoMCPURL, config.Inbox.TodoMCPToken = "", "", ""
+}
+
 // SecretHints returns the last four characters of each client-visible secret
 // that has at least eight characters; the others map to nil.
 func (config Config) SecretHints() map[string]*string {
