@@ -977,6 +977,76 @@ func Test_FakeBot_GetFileAndDownload(t *testing.T) {
 	}
 }
 
+// Feature: 假 inbox feed
+//
+//	Scenario: operator 與 updates 依腳本回傳（contract-tests batch8）
+func Test_FakeInboxFeed_OperatorAndUpdates(t *testing.T) {
+	ctx := NewContext(t, unitTestTimeout)
+	feed := NewFakeInboxFeed(t)
+	feed.SetOperator(99, "bob")
+	msg := ObservedText(1, -100777, true, "@bob 開會", true)
+	feed.Push(msg)
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, feed.URL()+"v1/operator", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var op FeedOperator
+	if err := json.NewDecoder(resp.Body).Decode(&op); err != nil {
+		t.Fatal(err)
+	}
+	if op.UserID != 99 || op.Username == nil || *op.Username != "bob" {
+		t.Fatalf("operator = %+v", op)
+	}
+
+	updReq, err := http.NewRequestWithContext(ctx, http.MethodGet, feed.URL()+"v1/updates?offset=0&timeout=1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updResp, err := http.DefaultClient.Do(updReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer updResp.Body.Close()
+	var body struct {
+		Messages   []ObservedMessage `json:"messages"`
+		NextOffset int64             `json:"next_offset"`
+	}
+	if err := json.NewDecoder(updResp.Body).Decode(&body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Messages) != 1 || body.Messages[0].ChatID != -100777 || body.NextOffset != 1 {
+		t.Fatalf("updates = %+v", body)
+	}
+	if feed.PollCount() < 1 {
+		t.Fatal("expected at least one poll")
+	}
+}
+
+// Feature: 收件匣設定輔助
+//
+//	Scenario: EnableInbox 寫入 user_client_configured 與白名單
+func Test_EnableInbox_MutatesConfig(t *testing.T) {
+	config := map[string]any{}
+	EnableInboxLabeled(
+		[]map[string]any{{"chat_id": int64(111), "label": "小美"}},
+		[]map[string]any{{"chat_id": int64(-100777)}},
+	)(config)
+	inbox := config["inbox"].(map[string]any)
+	if inbox["user_client_configured"] != true || inbox["advice_enabled"] != false {
+		t.Fatalf("inbox = %v", inbox)
+	}
+	dm := inbox["dm_whitelist"].([]map[string]any)
+	if dm[0]["chat_id"] != int64(111) || dm[0]["label"] != "小美" {
+		t.Fatalf("dm = %v", dm)
+	}
+}
+
 // Feature: 假外部 MCP
 //
 //	Scenario: 記錄 tools/call 並依腳本回傳（contract-tests batch7）

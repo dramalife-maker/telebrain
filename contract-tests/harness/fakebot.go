@@ -30,6 +30,8 @@ const maxLongPollSeconds = 2
 type BotRequest struct {
 	Method string
 	Params map[string]any
+	// ResultMessageID is the message_id returned for send*/edit* calls; 0 otherwise.
+	ResultMessageID int64
 }
 
 // ChatID returns the chat_id parameter as a string, or "".
@@ -234,6 +236,30 @@ func (bot *FakeBot) SendTextInThread(chatID, userID, threadID int64, text string
 	return messageID
 }
 
+// SendForwardedText injects a text message with forward_origin (FYR prefix path).
+func (bot *FakeBot) SendForwardedText(chatID, userID int64, text, forwardName string) int64 {
+	messageID := bot.allocateMessageID()
+	message := map[string]any{
+		"message_id": messageID,
+		"date":       time.Now().Unix(),
+		"chat":       buildChat(chatID),
+		"from":       buildUser(userID),
+		"text":       text,
+		"forward_origin": map[string]any{
+			"type": "user",
+			"date": time.Now().Unix(),
+			"sender_user": map[string]any{
+				"id":            int64(3003),
+				"is_bot":        false,
+				"first_name":    forwardName,
+				"language_code": "zh-hant",
+			},
+		},
+	}
+	bot.enqueueUpdate(map[string]any{"message": message})
+	return messageID
+}
+
 // PressButton injects an inline-button callback for message messageID in chatID.
 func (bot *FakeBot) PressButton(chatID, userID, messageID int64, data string) {
 	bot.enqueueUpdate(map[string]any{"callback_query": map[string]any{
@@ -373,6 +399,7 @@ func (bot *FakeBot) serveHTTP(writer http.ResponseWriter, request *http.Request)
 	}
 
 	bot.mutex.Lock()
+	index := len(bot.requests)
 	bot.requests = append(bot.requests, BotRequest{Method: method, Params: params})
 	if method == "getFile" {
 		fileID := formatParam(params["file_id"])
@@ -389,7 +416,17 @@ func (bot *FakeBot) serveHTTP(writer http.ResponseWriter, request *http.Request)
 		return
 	}
 	bot.mutex.Unlock()
-	writeResult(writer, bot.buildResult(method, params))
+	result := bot.buildResult(method, params)
+	if message, ok := result.(map[string]any); ok {
+		if id, ok := message["message_id"].(int64); ok {
+			bot.mutex.Lock()
+			if index < len(bot.requests) {
+				bot.requests[index].ResultMessageID = id
+			}
+			bot.mutex.Unlock()
+		}
+	}
+	writeResult(writer, result)
 }
 
 func (bot *FakeBot) serveFileDownload(writer http.ResponseWriter, filePath string) {
