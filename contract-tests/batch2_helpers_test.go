@@ -2,6 +2,7 @@ package contracttests
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -61,16 +62,37 @@ func say(inst *harness.Instance, userID, threadID int64, text string) {
 	inst.Bot.SendTextInThread(inst.ChatID, userID, threadID, text)
 }
 
+// commandReplyTextAfter returns the first sendMessage text to chatID+threadID in after.
+// editMessageText from an earlier background turn must not count as the command reply.
+func commandReplyTextAfter(after []harness.BotRequest, chatID, threadID int64) string {
+	wantChat := strconv.FormatInt(chatID, 10)
+	wantThread := ""
+	if threadID != 0 {
+		wantThread = strconv.FormatInt(threadID, 10)
+	}
+	for _, request := range after {
+		if request.Method != "sendMessage" {
+			continue
+		}
+		if request.ChatID() != wantChat || request.MessageThreadID() != wantThread {
+			continue
+		}
+		return request.Text()
+	}
+	return ""
+}
+
 // commandReply sends a slash command as the admin and returns the one text the bot answers it with.
 func commandReply(t *testing.T, inst *harness.Instance, threadID int64, command string) string {
 	t.Helper()
-	before := len(inst.Bot.ListDelivered(inst.ChatID))
+	before := len(inst.Bot.ListRequests())
 	say(inst, inst.UserID, threadID, command)
+	var text string
 	harness.Eventually(t, eventTimeout, "a reply to "+command, func() bool {
-		return len(inst.Bot.ListDelivered(inst.ChatID)) > before
+		text = commandReplyTextAfter(inst.Bot.ListRequests()[before:], inst.ChatID, threadID)
+		return text != ""
 	})
-	delivered := inst.Bot.ListDelivered(inst.ChatID)
-	return delivered[before].Text()
+	return text
 }
 
 // converse sends ping as the admin and waits until the agent's pong has been delivered one more time.
