@@ -557,3 +557,33 @@ tests:
   - contract-tests/project_tools_test.go
   - contract-tests/send_file_test.go
 -->
+
+---
+### Requirement: Timer-driven scenarios use tick triggers
+
+Contract tests for heartbeat and proactive advice SHALL drive ticks through the test tick trigger routes instead of waiting for background timers: positive scenarios SHALL assert right after the triggered tick returns, and negative scenarios SHALL assert on the returned skip outcome together with the absence of side effects. These tests SHALL keep passing against the Rust executable, and none of them SHALL wait for a background timer interval.
+
+#### Scenario: Negative heartbeat scenario without waiting
+
+- **GIVEN** heartbeat is disabled
+- **WHEN** the test triggers one heartbeat tick
+- **THEN** the tick reports a skip and the fake agent and fake Bot API received nothing, without the test waiting for any interval
+
+<!-- @trace
+source: test-tick-triggers
+updated: 2026-11-22
+code:
+  - contract-tests/README.md
+  - contract-tests/harness/bin.go
+  - contract-tests/harness/heartbeat.go
+  - contract-tests/harness/instance.go
+  - src/heartbeat.rs
+  - src/lib.rs
+  - src/main.rs
+  - src/settings/handlers.rs
+  - src/settings/mod.rs
+tests:
+  - contract-tests/heartbeat_test.go
+  - contract-tests/inbox_advice_test.go
+  - src/test_ticks.rs
+-->

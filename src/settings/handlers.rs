@@ -213,7 +213,7 @@ pub fn router_with_telegram_api(state: SettingsState, api_url: reqwest::Url) -> 
 
 /// 設定 API 的請求檢查。Host 必須是 127.0.0.1、localhost 或 [::1]，可帶 port，不分大小寫；缺 Host 拒絕。
 /// 帶了 Origin 時，Origin 的 authority 必須與 Host 相同。
-async fn same_origin_guard(req: Request, next: Next) -> Response {
+pub(crate) async fn same_origin_guard(req: Request, next: Next) -> Response {
     let Some(host) = req
         .headers()
         .get(header::HOST)

@@ -23,6 +23,7 @@ pub mod schedules;
 pub mod sessions;
 pub mod settings;
 pub mod telegram_user;
+pub mod test_ticks;
 pub mod todo_sync;
 
 #[cfg(windows)]

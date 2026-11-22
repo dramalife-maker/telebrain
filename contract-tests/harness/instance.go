@@ -426,6 +426,7 @@ func buildIsolatedEnv(homeDirectory, botURL, feedURL string) []string {
 		"XDG_CONFIG_HOME="+homeDirectory, "XDG_DATA_HOME="+homeDirectory,
 		"NO_PROXY=127.0.0.1,localhost",
 		EnvTelegramAPI+"="+botURL,
+		EnvTestTickTriggers+"=1",
 	)
 	if feedURL != "" {
 		environment = append(environment, EnvInboxFeed+"="+feedURL)

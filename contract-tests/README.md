@@ -35,6 +35,26 @@ go test ./...
 
 受測執行檔必須讀取 `TELEBRAIN_TELEGRAM_API_URL` 並把 Telegram Bot API 的根網址換成它（由 change `telegram-api-url-override` 提供）。執行檔內找不到這個名稱時，測試拒絕啟動它，避免連到真正的 Telegram。
 
+### 測試用 tick 觸發（`TELEBRAIN_TEST_TICK_TRIGGERS`）
+
+契約測試 harness 會設定 `TELEBRAIN_TEST_TICK_TRIGGERS=1`。此時執行檔註冊兩條同源 POST 路由，同步跑完一輪背景 tick 後才回應（與計時器同一函式）。未設定或非 `1` 時兩條路徑皆 404；啟用時啟動日誌記一次警告。不出現在設定頁／API／資料庫。
+
+| 方法／路徑 | 用途 |
+|---|---|
+| `POST /test/tick/heartbeat` | 執行一次心跳 tick |
+| `POST /test/tick/advice` | 執行一次主動建議 tick |
+
+心跳回應 JSON 例：
+
+```json
+{ "status": "ran", "outcome": "silent" }
+{ "status": "skipped", "reason": "disabled" }
+{ "status": "skipped", "reason": "outside_active_hours" }
+{ "status": "skipped", "reason": "empty_checklist" }
+```
+
+`outcome` 另有 `delivered`／`failed`／`busy`。建議回應例：`{"status":"ran","batches":1}` 或 `{"status":"skipped","reason":"advice_disabled"}`。
+
 ### 收件匣測試 feed（`TELEBRAIN_INBOX_TEST_FEED_URL`）
 
 收件匣契約測試（第八批起）不連 MTProto：設定 `TELEBRAIN_INBOX_TEST_FEED_URL` 為假 feed 的基底（僅 `http`／`https`；須綁 loopback）後，收訊改長輪詢該基底。未設定時行為不變。此變數不出現在設定頁、API 回應或資料庫。
@@ -117,7 +137,7 @@ go test ./...
 
 第二到十批用到的選項與輔助：`harness.Options` 的 `OtherUserIDs`、`ExtraChatIDs`、`AgentNames`、`Projects`、`MutateConfig`、`InboxFeed`（`TELEBRAIN_INBOX_TEST_FEED_URL`）、`SetupOnly`；`FakeBot.SendTextInThread`／`SendDocument`／`SendForwardedText`／`SendTextReply`／`RegisterFile`／`WaitExactDelivered`／`CountExactDelivered`；`FakeAgent` session／permission／config 紀錄與腳本；`Instance.Restart`、記憶／專案／排程／audit 輔助；`harness.NewFakeMCP`；`harness.NewFakeInboxFeed`／`EnableInbox`／`EnableInboxAdvice`／`ReadChatJSONL`／`WaitChatJSONL`／`ClassifierYesRule`／`Advice*Rule`。
 
-尚未涵蓋：TTL 到期摘要（`session_reset_after_hours` 最小 1 小時，黑箱測不了）；`schedule-management` 的 `schedule_execute`／agent 觸發逾時（預設 idle timeout 遠超過 90 秒，無法在單一測試時限內驗證）；「Schedule draft from a sentence」「Panel edits the schedule rule and kind」（proposal Non-Goals）。依時間觸發的 once 觸發／暫停不觸發／過期恢復，以 `poll_interval_seconds=1` 對齊下一個整分，單一測試等待上限 90 秒。停用 persisted agent 後 resume：Rust 回 `agent "…" 已停用`（spec 要求靜默退回預設 agent）。`doc-download-cleanup` 的 Retention-Based Cleanup／Idempotent Missing-File：檔案清理輪詢固定 86400 秒且無手動觸發 API，單一測試無法在 90 秒內等到掃過，略過。超大附件 MTProto／AI 建議參數／面板編輯 connector（proposal Non-Goals）不測。第八批略過：inbox 原始列／摘要依保留天數清除（需把系統時鐘或檔案日期推到保留窗外，無法在 90 秒內決定性驗證）；digest 排程到點自動觸發（改以 MCP `inbox_schedule_*` 讀寫＋`inbox_digest_run` 立即觸發）；MTProto 補聊天／topic 名稱、最近對話清單、過大文件（feed 模式無 live user client）；建議 `sent_at` 回填遷移。第九批略過：Advice 固定 10 分鐘 tick／重試間隔與 24h 到期／30 天 prune（以 Restart 強制下一輪 tick；耗盡三次重試需 ≥30 分鐘，略過）；Busy session 不耗 delivery 次數；「Bounded topic lookup」MTProto（proposal Non-Goals）；分析／送達「持久化 sent 狀態反覆失敗」內部 DB 故障注入；工具限制到達 adapter 的 `_meta.claudeCode.options` 細節（假 agent 不還原該 meta）；mcp_agent sink 60 秒逾時（單一測試時限邊界）；digest 候選 accept 的 in-flight 雙按（改以 advice accept／todo_ref 驗證 sink）。建議 tick 驅動方式：擷取後 `Restart`（runtime 首次 advice tick 立即執行；同行程下一輪需等 10 分鐘）。第十批略過：心跳「錯過的 tick 不補發」（需暫停行程多個週期，黑箱難決定性驗證）；失敗後「下一輪 tick 正常」（`interval_minutes` 下限 1 → 兩輪 ≥120 秒）；`HEARTBEAT_OK` 剩餘字元 300／301 邊界與附檔不靜默（以靜默／實質回覆主路徑覆蓋）；heartbeat 工具「路徑未設定」錯誤（正式實例啟動時路徑已注入）；followup 連續 24 次未完成後 abandoned（需 ≥24 次到期，遠超 90 秒）；task topic 的 followup silent notify（改以主對話 complete／busy-drain 覆蓋）；活躍時段 overnight 邊界以 harness 固定「現在」單元測試覆蓋，契約測用 `ActiveHoursAround`／`Excluding` 對齊測試開始時間。心跳首次 tick 在一個完整 `interval_minutes` 之後（最短 60 秒）。讓 followup 立即到期：`ForceFollowupDue`（需 PATH 上有 `sqlite3`）。
+尚未涵蓋：TTL 到期摘要（`session_reset_after_hours` 最小 1 小時，黑箱測不了）；`schedule-management` 的 `schedule_execute`／agent 觸發逾時（預設 idle timeout 遠超過 90 秒，無法在單一測試時限內驗證）；「Schedule draft from a sentence」「Panel edits the schedule rule and kind」（proposal Non-Goals）。依時間觸發的 once 觸發／暫停不觸發／過期恢復，以 `poll_interval_seconds=1` 對齊下一個整分，單一測試等待上限 90 秒。停用 persisted agent 後 resume：Rust 回 `agent "…" 已停用`（spec 要求靜默退回預設 agent）。`doc-download-cleanup` 的 Retention-Based Cleanup／Idempotent Missing-File：檔案清理輪詢固定 86400 秒且無手動觸發 API，單一測試無法在 90 秒內等到掃過，略過。超大附件 MTProto／AI 建議參數／面板編輯 connector（proposal Non-Goals）不測。第八批略過：inbox 原始列／摘要依保留天數清除（需把系統時鐘或檔案日期推到保留窗外，無法在 90 秒內決定性驗證）；digest 排程到點自動觸發（改以 MCP `inbox_schedule_*` 讀寫＋`inbox_digest_run` 立即觸發）；MTProto 補聊天／topic 名稱、最近對話清單、過大文件（feed 模式無 live user client）；建議 `sent_at` 回填遷移。第九批略過：Advice 固定 10 分鐘 tick／重試間隔與 24h 到期／30 天 prune（以 Restart 強制下一輪 tick；耗盡三次重試需 ≥30 分鐘，略過）；Busy session 不耗 delivery 次數；「Bounded topic lookup」MTProto（proposal Non-Goals）；分析／送達「持久化 sent 狀態反覆失敗」內部 DB 故障注入；工具限制到達 adapter 的 `_meta.claudeCode.options` 細節（假 agent 不還原該 meta）；mcp_agent sink 60 秒逾時（單一測試時限邊界）；digest 候選 accept 的 in-flight 雙按（改以 advice accept／todo_ref 驗證 sink）。建議 tick 驅動方式：多數情況擷取後 `Restart`；`Test_Inbox_Advice_SkipAndMalformedNotDelivered`／`DisabledStaysQuiet` 與第十批心跳改走 `TELEBRAIN_TEST_TICK_TRIGGERS` 觸發路由（不需等間隔）。第十批略過：心跳「錯過的 tick 不補發」（需暫停行程多個週期）；失敗後「下一輪 tick 正常」（背景間隔仍 ≥1 分鐘）；`HEARTBEAT_OK` 300／301／附檔邊界；heartbeat 工具「路徑未設定」；followup×24 abandoned；task topic silent notify；overnight 以 harness 固定「現在」單元測覆蓋。讓 followup 立即到期：`ForceFollowupDue`（需 PATH 上有 `sqlite3`）。
 
 ## 假 agent 腳本
 

@@ -56,14 +56,12 @@ func Test_Inbox_Advice_DisabledStaysQuiet(t *testing.T) {
 	}})
 	feed.Push(harness.ObservedText(501, inboxGroupID, true, "@alice 請處理", true))
 	inst.WaitChatJSONL(t, inboxGroupID, 1, eventTimeout)
-	forceAdviceTick(ctx, t, inst)
-
-	deadline := time.Now().Add(45 * time.Second)
-	for time.Now().Before(deadline) {
-		if inst.CountAdviceNotices(inst.ChatID) > 0 {
-			t.Fatal("advice delivered while disabled")
-		}
-		time.Sleep(500 * time.Millisecond)
+	result := inst.TriggerAdviceTick(ctx, t)
+	if result["status"] != "skipped" || result["reason"] != "advice_disabled" {
+		t.Fatalf("advice tick = %v", result)
+	}
+	if inst.CountAdviceNotices(inst.ChatID) > 0 {
+		t.Fatal("advice delivered while disabled")
 	}
 	if len(listAdvice(ctx, t, inst)) != 0 {
 		t.Fatal("advice listed while disabled")
@@ -97,15 +95,14 @@ func Test_Inbox_Advice_SkipAndMalformedNotDelivered(t *testing.T) {
 		harness.ClassifierYesRule(),
 		pingRule(),
 	}})
-	captureThenAdviceTick(ctx, t, inst, feed, inboxGroupID,
-		harness.ObservedText(502, inboxGroupID, true, "@alice ok 收到", true),
-	)
-	deadline := time.Now().Add(45 * time.Second)
-	for time.Now().Before(deadline) {
-		if inst.CountAdviceNotices(inst.ChatID) > 0 {
-			t.Fatal("skip decision delivered a notice")
-		}
-		time.Sleep(500 * time.Millisecond)
+	feed.Push(harness.ObservedText(502, inboxGroupID, true, "@alice ok 收到", true))
+	inst.WaitChatJSONL(t, inboxGroupID, 1, eventTimeout)
+	skipTick := inst.TriggerAdviceTick(ctx, t)
+	if skipTick["status"] != "ran" {
+		t.Fatalf("skip advice tick = %v", skipTick)
+	}
+	if inst.CountAdviceNotices(inst.ChatID) > 0 {
+		t.Fatal("skip decision delivered a notice")
 	}
 
 	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{
@@ -113,15 +110,15 @@ func Test_Inbox_Advice_SkipAndMalformedNotDelivered(t *testing.T) {
 		harness.ClassifierYesRule(),
 		pingRule(),
 	}})
-	captureThenAdviceTick(ctx, t, inst, feed, inboxGroupID,
-		harness.ObservedText(503, inboxGroupID, true, "@alice 請安排另一件事", true),
-	)
-	deadline = time.Now().Add(45 * time.Second)
-	for time.Now().Before(deadline) {
-		if inst.CountAdviceNotices(inst.ChatID) > 0 {
-			t.Fatal("malformed analysis delivered a notice")
-		}
-		time.Sleep(500 * time.Millisecond)
+	before := chatJSONLCount(t, inst, inboxGroupID)
+	feed.Push(harness.ObservedText(503, inboxGroupID, true, "@alice 請安排另一件事", true))
+	inst.WaitChatJSONL(t, inboxGroupID, before+1, eventTimeout)
+	badTick := inst.TriggerAdviceTick(ctx, t)
+	if badTick["status"] != "ran" {
+		t.Fatalf("malformed advice tick = %v", badTick)
+	}
+	if inst.CountAdviceNotices(inst.ChatID) > 0 {
+		t.Fatal("malformed analysis delivered a notice")
 	}
 }
 

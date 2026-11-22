@@ -26,6 +26,8 @@ pub use state::{
 #[doc(hidden)]
 pub use handlers::router_with_telegram_api;
 
+pub(crate) use handlers::same_origin_guard;
+
 /// 設定頁與 API 的 router。掛進既有 MCP axum instance 時要放在 auth
 /// middleware 之外（見 `mcp/server.rs`）。
 pub fn router(state: SettingsState) -> Router {
