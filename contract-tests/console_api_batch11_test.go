@@ -44,8 +44,8 @@ func Test_Calendar_API_TodosSchedulesAndLimits(t *testing.T) {
 	paused := inst.CreateSchedule(ctx, t, inst.DefaultStaticSchedule("暫停的七點", "暫停", "0 7 * * 1-5", true))
 	inst.PauseSchedule(ctx, t, paused.ID)
 	_ = weekday
-	harness.ExecSQL(t, inst, `INSERT INTO schedules (title, kind, prompt, cron, is_recurring, next_run, status, chat_id, sphere)
-VALUES ('壞的', 'static', 'x', 'not-a-cron', 1, '2020-01-01 00:00:00', 'active', '`+itoa(inst.ChatID)+`', 'personal');`)
+	broken := inst.CreateSchedule(ctx, t, inst.DefaultStaticSchedule("壞的", "x", "0 7 * * *", true))
+	harness.ExecSQL(t, inst, "UPDATE schedules SET cron='not-a-cron' WHERE id="+itoa(broken.ID)+";")
 
 	body := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet,
 		"/api/calendar?from="+today+"&to="+last41, nil).DecodeObject(t)
