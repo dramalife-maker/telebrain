@@ -22,7 +22,11 @@ Go 版所有時間都存 `+08:00`，CHECK 會擋掉無時區文字，這是刻�
 
 main 497110a：`ForceFollowupDue` 依該列現在的格式寫入 epoch，並新增 `IsFollowupEpoch`。go-rewrite 移除 1795392400 與兼容讀取（cf62983），再 merge main（5caf3fd）。
 
+第二次：`Test_Calendar_API_TodosSchedulesAndLimits` 用 `ExecSQL` 直接 INSERT 一筆 `next_run='2020-01-01 00:00:00'` 的排程，被 Go 的 CHECK 擋下。main b4534c6 改成先用 API 建立排程，再用 UPDATE 只改 `cron`，`next_run` 維持受測執行檔自己寫的格式。
+
 ## 避免方法
+
+- harness 要製造異常資料時，先用 API 建立正常的列，再用 UPDATE 只改要弄壞的欄位；不要直接 INSERT 時間欄位。
 
 新增會直接寫 DB 的 harness 輔助時，要在兩版執行檔上都跑過，不能只在 Rust 版跑綠。
 
