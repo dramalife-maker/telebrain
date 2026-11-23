@@ -1297,3 +1297,90 @@ func Test_FakeBot_ListSentDocuments_CapturesMultipart(t *testing.T) {
 		t.Fatalf("docs = %+v", docs)
 	}
 }
+
+// Feature: harness batch11 helpers
+//
+//	Scenario: AgentProfile 寫入 agents.*.profile
+func Test_FillConfig_WritesAgentProfile(t *testing.T) {
+	agent := NewFakeAgent(t, t.TempDir())
+	instance := &Instance{Port: 9, MCPToken: "tok", Agent: agent}
+	config := map[string]any{"brain": map[string]any{}}
+	instance.fillConfig(config, Options{
+		ChatID: 1, UserID: 1, Agent: agent, AgentNames: []string{"kiro"}, AgentProfile: "kiro",
+	})
+	agents := config["agents"].(map[string]any)
+	row := agents["kiro"].(map[string]any)
+	if row["profile"] != "kiro" {
+		t.Fatalf("profile = %v", row["profile"])
+	}
+	if brain := config["brain"].(map[string]any); brain["agent"] != "kiro" {
+		t.Fatalf("brain.agent = %v", brain["agent"])
+	}
+}
+
+func Test_ScheduleDraftAndSuggestRules_MatchMarkers(t *testing.T) {
+	draft := ScheduleDraftReplyRule(`{"title":"寫週報"}`)
+	if draft.Match != ScheduleDraftPromptMarker || draft.Actions[0].Reply == "" {
+		t.Fatalf("draft rule = %+v", draft)
+	}
+	decline := ScheduleDraftDeclineRule("看不出時間")
+	if !strings.Contains(decline.Actions[0].Reply, "看不出時間") {
+		t.Fatalf("decline = %+v", decline)
+	}
+	suggest := ConnectorSuggestReplyRule(DefaultConnectorSuggestion())
+	if suggest.Match != ConnectorSuggestPromptMarker {
+		t.Fatalf("suggest match = %q", suggest.Match)
+	}
+	if !strings.Contains(suggest.Actions[0].Reply, `"create_tool":"create_task"`) {
+		t.Fatalf("suggestion = %s", suggest.Actions[0].Reply)
+	}
+}
+
+func Test_KiroToolTitle_AndDateHelpers(t *testing.T) {
+	if got := KiroToolTitle("telebrain", "project_list"); got != "Running: @telebrain/project_list" {
+		t.Fatalf("title = %q", got)
+	}
+	next, err := AddDays("2026-11-22", 1)
+	if err != nil || next != "2026-11-23" {
+		t.Fatalf("AddDays = %q %v", next, err)
+	}
+	friday, err := NextWeekdayOnOrAfter("2026-11-22", time.Friday) // Sunday
+	if err != nil || friday != "2026-11-27" {
+		t.Fatalf("NextWeekday Friday = %q %v", friday, err)
+	}
+}
+
+func Test_SeedCLIModels_WritesRows(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "t.db")
+	schema := `CREATE TABLE agent_models (
+  profile TEXT NOT NULL, model_id TEXT NOT NULL, label TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL, fetched_at TEXT NOT NULL DEFAULT (datetime('now')),
+  enabled INTEGER NOT NULL DEFAULT 1, PRIMARY KEY (profile, model_id)
+);`
+	if out, err := exec.Command("sqlite3", dbPath, schema).CombinedOutput(); err != nil {
+		t.Fatalf("sqlite3 create: %v\n%s", err, out)
+	}
+	inst := &Instance{DBPath: dbPath}
+	inst.SeedCLIModels(t, "kiro", []ModelSeed{
+		{ID: "model-a", Label: "A", Enabled: false},
+		{ID: "model-b", Label: "B", Enabled: true},
+	})
+	out := ExecSQL(t, inst, `SELECT model_id||'|'||label||'|'||enabled||'|'||source FROM agent_models WHERE profile='kiro' ORDER BY model_id;`)
+	if !strings.Contains(out, "model-a|A|0|cli") || !strings.Contains(string(mustReadAllModels(t, dbPath)), "model-b|B|1|cli") {
+		// Prefer listing both rows via a second query for clarity.
+		all := ExecSQL(t, inst, `SELECT group_concat(model_id||'|'||label||'|'||enabled||'|'||source, ';') FROM agent_models WHERE profile='kiro';`)
+		if !strings.Contains(all, "model-a|A|0|cli") || !strings.Contains(all, "model-b|B|1|cli") {
+			t.Fatalf("rows = %q (first=%q)", all, out)
+		}
+	}
+}
+
+func mustReadAllModels(t *testing.T, dbPath string) string {
+	t.Helper()
+	out, err := exec.Command("sqlite3", dbPath, `SELECT group_concat(model_id||'|'||label||'|'||enabled||'|'||source, ';') FROM agent_models;`).CombinedOutput()
+	if err != nil {
+		t.Fatalf("read models: %v\n%s", err, out)
+	}
+	return string(out)
+}

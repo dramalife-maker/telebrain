@@ -61,6 +61,8 @@ type Options struct {
 	// AgentNames lists enabled agent keys that all use the same FakeAgent
 	// command and args. The first name is brain.agent. Empty means ["fake"].
 	AgentNames []string
+	// AgentProfile is written into every seeded agent. Empty means "claude-code".
+	AgentProfile string
 	// Projects are enabled projects created after the instance is running.
 	Projects []ProjectSpec
 	// MutateConfig edits the config JSON before it is saved.
@@ -359,6 +361,10 @@ func (instance *Instance) fillConfig(config map[string]any, opts Options) {
 	if len(agentNames) == 0 {
 		agentNames = []string{"fake"}
 	}
+	profile := opts.AgentProfile
+	if profile == "" {
+		profile = "claude-code"
+	}
 	brain["agent"] = agentNames[0]
 	config["brain"] = brain
 	agents := map[string]any{}
@@ -367,7 +373,7 @@ func (instance *Instance) fillConfig(config map[string]any, opts Options) {
 			"command": opts.Agent.Command,
 			"args":    opts.Agent.Args(),
 			"enabled": true,
-			"profile": "claude-code",
+			"profile": profile,
 		}
 	}
 	config["agents"] = agents
