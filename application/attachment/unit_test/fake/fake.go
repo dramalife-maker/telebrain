@@ -110,3 +110,41 @@ func (fetcher *Fetcher) Fetched() []string {
 	defer fetcher.mutex.Unlock()
 	return append([]string(nil), fetcher.fetched...)
 }
+
+// Fallback is an attachment.Fallback that writes canned content.
+type Fallback struct {
+	mutex sync.Mutex
+	// Content is what FetchMessage writes.
+	Content string
+	// FailWith makes every FetchMessage fail with this error when set.
+	FailWith error
+	calls    []FallbackCall
+}
+
+// FallbackCall is one FetchMessage call.
+type FallbackCall struct {
+	ChatID    int64
+	IsGroup   bool
+	MessageID int64
+	Path      string
+}
+
+var _ attachment.Fallback = (*Fallback)(nil)
+
+// FetchMessage implements attachment.Fallback.
+func (fallback *Fallback) FetchMessage(_ context.Context, chatID int64, isGroup bool, messageID int64, path string) error {
+	fallback.mutex.Lock()
+	fallback.calls = append(fallback.calls, FallbackCall{ChatID: chatID, IsGroup: isGroup, MessageID: messageID, Path: path})
+	fallback.mutex.Unlock()
+	if fallback.FailWith != nil {
+		return fallback.FailWith
+	}
+	return os.WriteFile(path, []byte(fallback.Content), 0o600)
+}
+
+// Calls lists the FetchMessage calls.
+func (fallback *Fallback) Calls() []FallbackCall {
+	fallback.mutex.Lock()
+	defer fallback.mutex.Unlock()
+	return append([]FallbackCall(nil), fallback.calls...)
+}

@@ -214,6 +214,9 @@ func (supervisor *Supervisor) startTelegram(ctx context.Context, client *telegra
 		return nil, fmt.Errorf("telegram getMe: %w", err)
 	}
 	slog.InfoContext(ctx, "telegram bot verified", "bot_username", me.Username)
+	if _, err := client.Preflight(ctx, config.Chat.GroupID, me); err != nil {
+		return nil, fmt.Errorf("telegram preflight: %w", err)
+	}
 
 	greeting := fmt.Sprintf("👋 Hi, I'm back。我目前使用：%s", config.Brain.Agent)
 	if err := client.SendMessage(ctx, config.Chat.GroupID, config.Chat.HomeThreadID, greeting); err != nil {

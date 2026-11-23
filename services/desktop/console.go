@@ -1,6 +1,9 @@
 package desktop
 
-import "errors"
+import (
+	"errors"
+	"fmt"
+)
 
 // ErrNotReady means the service has not told its address yet, so there is no page to open.
 var ErrNotReady = errors.New("the console is not ready yet")
@@ -25,6 +28,19 @@ func (console *Console) OpenStatus() error {
 		return ErrNotReady
 	}
 	console.windows.Open(base + statusPath)
+	return nil
+}
+
+// OpenBrowser has launch open the status page of the running service in the system browser; the address is the one the
+// service serves at now, in setup mode too. A launch that fails is the error, with the reason.
+func (console *Console) OpenBrowser(launch func(url string) error) error {
+	base := console.baseURL()
+	if base == "" {
+		return ErrNotReady
+	}
+	if err := launch(base + statusPath); err != nil {
+		return fmt.Errorf("無法開啟瀏覽器：%w", err)
+	}
 	return nil
 }
 

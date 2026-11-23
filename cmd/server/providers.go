@@ -193,8 +193,8 @@ func provideAwaitingAdvice(advice *repository.InboxAdviceRepository, runner *inb
 }
 
 // provideAdviceRunner assembles the proactive advice; the bot it delivers through is attached when the bot is connected.
-func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, now func() time.Time) *inboxservice.AdviceRunner {
-	return &inboxservice.AdviceRunner{Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Now: now}
+func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, now func() time.Time) *inboxservice.AdviceRunner {
+	return &inboxservice.AdviceRunner{Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Topics: userclientservice.TopicTitles{Hub: hub}, Now: now}
 }
 
 // provideTestTicks serves the routes that run one advice tick on demand when they are enabled.
@@ -370,8 +370,8 @@ func provideTodoSyncDependencies(
 }
 
 // provideDownloads gathers what the conversation needs to keep and clean the documents users upload.
-func provideDownloads(records attachmentdomain.Repository, sweep conversation.SweepStarter) conversation.Downloads {
-	return conversation.Downloads{Records: records, Sweep: sweep}
+func provideDownloads(records attachmentdomain.Repository, sweep conversation.SweepStarter, hub *userclientdomain.Hub) conversation.Downloads {
+	return conversation.Downloads{Records: records, Sweep: sweep, Oversized: userclientservice.DocumentFallback{Hub: hub}}
 }
 
 // provideProjectCommands gathers the project use cases the brain and the project command run.

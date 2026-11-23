@@ -1,6 +1,8 @@
 package attachment_test
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -135,5 +137,32 @@ func Test_Notice_Text(t *testing.T) {
 	}
 	if failure != "[附件下載失敗，agent 看不到這份檔案]\n" {
 		t.Fatalf("failure notice %q", failure)
+	}
+}
+
+// Feature: 附件下載失敗原因
+//
+//	Scenario: 只有 Bot API 說檔案過大才算過大，大小寫與包裝不影響（go-remaining-parity: Oversized documents fall back to the user client）
+//	  Given 各種下載錯誤
+//	  When 判斷是否為過大
+//	  Then 含 file is too big（不分大小寫、可被包裝）為真；其他錯誤與 nil 為假
+func Test_IsTooBig_Table(t *testing.T) {
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"bot api text", errors.New("getFile: telegram error (HTTP 400): Bad Request: file is too big"), true},
+		{"upper case", errors.New("FILE IS TOO BIG"), true},
+		{"wrapped", fmt.Errorf("download: %w", errors.New("file is too big")), true},
+		{"another error", errors.New("HTTP 502"), false},
+		{"no error", nil, false},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			if got := attachment.IsTooBig(testCase.err); got != testCase.want {
+				t.Fatalf("IsTooBig = %v, want %v", got, testCase.want)
+			}
+		})
 	}
 }

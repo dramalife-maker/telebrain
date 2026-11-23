@@ -147,3 +147,91 @@ func Test_ReceiveDocument_MaliciousNames_StayInTempDirectory_Table(t *testing.T)
 		})
 	}
 }
+
+func newReceiveWithFallback(fetchError error, fallback *fake.Fallback) (*command.ReceiveDocument, *fake.Fetcher, *fake.Downloads) {
+	receive, fetcher, downloads := newReceive(nil)
+	fetcher.FailWith = fetchError
+	if fallback != nil {
+		receive = receive.WithFallback(fallback)
+	}
+	return receive, fetcher, downloads
+}
+
+// Feature: 文件附件下載
+//
+//	Scenario: Bot API 說檔案過大且有 user client 時，改抓同一則訊息並寫到原本的路徑（go-remaining-parity: Oversized documents fall back to the user client）
+//	  Given Bot API 回報 file is too big；fallback 回傳文件內容；群組 -1001 話題 55 的訊息 12345
+//	  When 處理文件訊息
+//	  Then fallback 以 chat -1001、群組、訊息 12345 與 <cwd>/.brain/temp/12345_big.zip 被呼叫；檔案內容正確；回成功通知；doc_downloads 多一筆
+func Test_ReceiveDocument_TooBig_FallsBackToTheUserClient(t *testing.T) {
+	cwd := t.TempDir()
+	fallback := &fake.Fallback{Content: "BIG"}
+	receive, fetcher, downloads := newReceiveWithFallback(errors.New("getFile: telegram error (HTTP 400): Bad Request: file is too big"), fallback)
+	thread := "55"
+	message := document("12345", "big.zip", "F1", &thread)
+	message.ConversationID, message.IsGroup = "-1001", true
+
+	notice := receive.Handle(t.Context(), cwd, message)
+
+	wantPath := filepath.Join(cwd, ".brain", "temp", "12345_big.zip")
+	content, readErr := os.ReadFile(wantPath)
+	calls := downloads.Rows()
+	if notice != attachment.Notice("12345_big.zip") || readErr != nil || string(content) != "BIG" || len(calls) != 1 || calls[0].AbsolutePath != wantPath {
+		t.Fatalf("notice %q, content %q (%v), rows %+v", notice, content, readErr, calls)
+	}
+	if want := (fake.FallbackCall{ChatID: -1001, IsGroup: true, MessageID: 12345, Path: wantPath}); len(fallback.Calls()) != 1 || fallback.Calls()[0] != want || len(fetcher.Fetched()) != 1 {
+		t.Fatalf("fallback calls %+v, fetched %v", fallback.Calls(), fetcher.Fetched())
+	}
+}
+
+// Feature: 文件附件下載
+//
+//	Scenario: 私聊的過大文件以 isGroup=false 交給 fallback（go-remaining-parity: Oversized documents fall back to the user client）
+//	  Given Bot API 回報 file is too big；私聊 1001 的訊息 7
+//	  When 處理文件訊息
+//	  Then fallback 以 chat 1001、非群組、訊息 7 被呼叫
+func Test_ReceiveDocument_TooBig_PrivateChatIsNotAGroup(t *testing.T) {
+	fallback := &fake.Fallback{Content: "x"}
+	receive, _, _ := newReceiveWithFallback(errors.New("file is too big"), fallback)
+
+	receive.Handle(t.Context(), t.TempDir(), document("7", "a.bin", "F1", nil))
+
+	calls := fallback.Calls()
+	if len(calls) != 1 || calls[0].ChatID != 1001 || calls[0].IsGroup || calls[0].MessageID != 7 {
+		t.Fatalf("calls %+v", calls)
+	}
+}
+
+// Feature: 文件附件下載
+//
+//	Scenario: 沒有 user client、fallback 失敗、或不是檔案過大時，維持原本的失敗通知（go-remaining-parity: Oversized documents fall back to the user client）
+//	  Given 下載失敗的原因與 fallback 各種組合
+//	  When 處理文件訊息
+//	  Then 過大但無 fallback、過大但 fallback 失敗、非過大的錯誤都回失敗通知且沒有紀錄；非過大的錯誤不呼叫 fallback
+func Test_ReceiveDocument_FallbackNotUsedOrFailed_KeepsTheFailureNotice(t *testing.T) {
+	tests := []struct {
+		name         string
+		fetchError   error
+		fallback     *fake.Fallback
+		wantFallback int
+	}{
+		{name: "too big without a user client", fetchError: errors.New("file is too big")},
+		{name: "too big and the fetch fails", fetchError: errors.New("file is too big"), fallback: &fake.Fallback{FailWith: errors.New("peer unknown")}, wantFallback: 1},
+		{name: "another error", fetchError: errors.New("HTTP 502"), fallback: &fake.Fallback{Content: "x"}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			receive, _, downloads := newReceiveWithFallback(testCase.fetchError, testCase.fallback)
+
+			notice := receive.Handle(t.Context(), t.TempDir(), document("7", "a.bin", "F1", nil))
+
+			calls := 0
+			if testCase.fallback != nil {
+				calls = len(testCase.fallback.Calls())
+			}
+			if notice != attachment.FailureNotice || len(downloads.Rows()) != 0 || calls != testCase.wantFallback {
+				t.Fatalf("notice %q, rows %v, fallback calls %d", notice, downloads.Rows(), calls)
+			}
+		})
+	}
+}

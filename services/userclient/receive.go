@@ -134,7 +134,11 @@ func (receiver *Receiver) exhaust(ctx context.Context) {
 func (receiver *Receiver) receive(ctx context.Context, source userclient.Source, options Options) end {
 	hub := receiver.Hub
 	hub.SetReceiveActive(true)
+	if live, isLive := source.(userclient.Live); isLive {
+		hub.SetLive(live)
+	}
 	defer func() {
+		hub.SetLive(nil)
 		hub.SetReceiveActive(false)
 		hub.ClearDialogs()
 	}()

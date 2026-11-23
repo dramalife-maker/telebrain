@@ -17,6 +17,7 @@ const directoryMode = 0o755
 // ReceiveDocument downloads the document of a message into .brain/temp of the working directory of its session.
 type ReceiveDocument struct {
 	fetcher    attachment.Fetcher
+	fallback   attachment.Fallback
 	repository attachment.Repository
 	now        func() time.Time
 }
@@ -24,6 +25,12 @@ type ReceiveDocument struct {
 // NewReceiveDocument creates the command; now is time.Now in production.
 func NewReceiveDocument(fetcher attachment.Fetcher, repository attachment.Repository, now func() time.Time) *ReceiveDocument {
 	return &ReceiveDocument{fetcher: fetcher, repository: repository, now: now}
+}
+
+// WithFallback sets how a document the platform refuses for its size is fetched instead; without one that download fails.
+func (command *ReceiveDocument) WithFallback(fallback attachment.Fallback) *ReceiveDocument {
+	command.fallback = fallback
+	return command
 }
 
 // Handle downloads the document of message into the temp directory under cwd, records the download and returns the
@@ -42,12 +49,32 @@ func (command *ReceiveDocument) Handle(ctx context.Context, cwd string, message 
 		slog.WarnContext(ctx, "could not create the attachment directory", "chat_id", message.ConversationID, "error", err)
 		return attachment.FailureNotice
 	}
-	if err := command.fetcher.Fetch(ctx, message.Attachment.FileID, target.Path); err != nil {
+	if err := command.fetch(ctx, message, target.Path); err != nil {
 		slog.WarnContext(ctx, "could not download the attachment", "chat_id", message.ConversationID, "error", err)
 		return attachment.FailureNotice
 	}
 	command.record(ctx, target, message)
 	return attachment.Notice(target.Name)
+}
+
+// fetch downloads the document to path; one the platform refuses for its size goes through the fallback when there is
+// one, and the refusal is the error when the fallback fails too.
+func (command *ReceiveDocument) fetch(ctx context.Context, message chat.IncomingMessage, path string) error {
+	err := command.fetcher.Fetch(ctx, message.Attachment.FileID, path)
+	if err == nil || command.fallback == nil || !attachment.IsTooBig(err) {
+		return err
+	}
+	chatID, chatErr := strconv.ParseInt(message.ConversationID, 10, 64)
+	messageID, messageErr := strconv.ParseInt(message.MessageID, 10, 64)
+	if chatErr != nil || messageErr != nil {
+		return err
+	}
+	if fallbackErr := command.fallback.FetchMessage(ctx, chatID, message.IsGroup, messageID, path); fallbackErr != nil {
+		slog.WarnContext(ctx, "the user client could not fetch the oversized attachment", "chat_id", message.ConversationID, "error", fallbackErr)
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
 }
 
 // record writes the download record; a failure is logged because the file is stored either way.

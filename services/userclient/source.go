@@ -41,6 +41,7 @@ type source struct {
 	identified chan struct{}
 	operator   atomic.Pointer[userclient.Operator]
 	identity   error
+	peers      peerBook
 }
 
 func open(ctx context.Context, sessionPath string, apiID int32, apiHash string) (*source, error) {
@@ -95,6 +96,7 @@ func (opened *source) deliver(ctx context.Context, entities tg.Entities, class t
 	if !isMessage || operator == nil {
 		return
 	}
+	opened.peers.remember(entities)
 	observed, ok := observe(message, entities, *operator)
 	if !ok {
 		return
@@ -137,7 +139,9 @@ func (opened *source) Dialogs(ctx context.Context) ([]userclient.Dialog, error) 
 	default:
 		return nil, nil
 	}
-	return dialogList(dialogs, namesOf(users, chats)), nil
+	entities := namesOf(users, chats)
+	opened.peers.remember(entities)
+	return dialogList(dialogs, entities), nil
 }
 
 func (opened *source) Next(ctx context.Context, idleLimit time.Duration) (userclient.Item, error) {

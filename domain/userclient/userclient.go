@@ -130,5 +130,15 @@ type Source interface {
 	Close()
 }
 
+// Live is the connection of the user account while the receive task runs, as the parts beside the task use it. Dialog ids
+// are Bot API dialog ids.
+type Live interface {
+	// FetchDocument writes the document of message messageID in dialog dialogID to path, creating it.
+	FetchDocument(ctx context.Context, dialogID, messageID int64, path string) error
+	// TopicTitle returns the title of forum topic topicID in dialog dialogID; found is false when the dialog has no
+	// usable title for that topic.
+	TopicTitle(ctx context.Context, dialogID int64, topicID int) (title string, found bool, err error)
+}
+
 // Connect opens a Source on the saved session.
 type Connect func(ctx context.Context) (Source, error)

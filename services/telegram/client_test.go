@@ -266,3 +266,26 @@ func Test_Client_Errors_OmitToken_Table(t *testing.T) {
 		})
 	}
 }
+
+// Feature: Telegram 連線
+//
+//	Scenario: getMe 成功後記住 bot 帳號的 id，之前是 0（go-remaining-parity: Oversized documents fall back to the user client）
+//	  Given 回應 bot 身分的 Bot API
+//	  When 呼叫 GetMe 前後讀 BotUserID
+//	  Then 之前為 0、之後為 900001；getMe 失敗不改變它
+func Test_Client_BotUserID_IsKnownAfterGetMe(t *testing.T) {
+	api := newFakeAPI(t, map[string][]string{"getMe": {
+		`{"ok":true,"result":{"id":900001,"is_bot":true,"first_name":"B","username":"contract_bot"}}`,
+		`{"ok":false,"description":"Unauthorized"}`,
+	}})
+	client := telegram.NewClient(api.server.URL, "123:TOKEN")
+	before := client.BotUserID()
+
+	_, firstErr := client.GetMe(context.Background())
+	afterFirst := client.BotUserID()
+	_, secondErr := client.GetMe(context.Background())
+
+	if before != 0 || firstErr != nil || afterFirst != 900001 || secondErr == nil || client.BotUserID() != 900001 {
+		t.Fatalf("before %d, first %v after %d, second %v now %d", before, firstErr, afterFirst, secondErr, client.BotUserID())
+	}
+}

@@ -18,9 +18,10 @@ const (
 	windowMinWide = 800
 	windowMinHigh = 600
 
-	openWindowLabel = "開啟視窗"
-	autoStartLabel  = "登入時自動啟動"
-	exitLabel       = "結束"
+	openWindowLabel  = "開啟視窗"
+	openBrowserLabel = "在瀏覽器開啟"
+	autoStartLabel   = "登入時自動啟動"
+	exitLabel        = "結束"
 )
 
 // ShellOptions are what the tray reports to and asks of the rest of the program.
@@ -35,6 +36,8 @@ type ShellOptions struct {
 	ToggleAutoStart func(enabled bool) error
 	// OpenWindow runs on a left click and for the open-window item.
 	OpenWindow func()
+	// OpenBrowser runs for the open-in-browser item.
+	OpenBrowser func()
 	// Exit runs for the exit item.
 	Exit func()
 	// ReportError tells the operator that an action failed.
@@ -66,6 +69,7 @@ func NewShell(options ShellOptions) (*Shell, error) {
 
 	menu := app.NewMenu()
 	menu.Add(openWindowLabel).OnClick(func(*application.Context) { options.OpenWindow() })
+	menu.Add(openBrowserLabel).OnClick(func(*application.Context) { options.OpenBrowser() })
 	menu.AddCheckbox(autoStartLabel, options.AutoStart).OnClick(func(clicked *application.Context) {
 		item := clicked.ClickedMenuItem()
 		if err := options.ToggleAutoStart(item.Checked()); err != nil {

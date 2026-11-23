@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"telebrain/domain/attachment"
 	"telebrain/domain/chat"
 	"telebrain/services/telegram"
 )
@@ -165,5 +166,35 @@ func Test_Messenger_SendFile_MissingFile(t *testing.T) {
 
 	if err == nil || len(api.forms) != 0 {
 		t.Fatalf("err %v, forms %v", err, api.forms)
+	}
+}
+
+// Feature: Telegram 檔案下載
+//
+//	Scenario: Bot API 說檔案過大時，下載的錯誤被認得是過大，其他失敗不是（go-remaining-parity: Oversized documents fall back to the user client）
+//	  Given getFile 回 file is too big 的 Bot API，另一個 getFile 回其他錯誤
+//	  When 各下載一次
+//	  Then 前者的錯誤 attachment.IsTooBig 為真且沒有留下檔案；後者為假
+func Test_Client_DownloadFile_RecognizesATooBigFile(t *testing.T) {
+	tests := []struct {
+		name    string
+		getFile string
+		want    bool
+	}{
+		{name: "too big", getFile: `{"ok":false,"error_code":400,"description":"Bad Request: file is too big"}`, want: true},
+		{name: "another error", getFile: `{"ok":false,"error_code":400,"description":"Bad Request: wrong file_id"}`},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			api := newFileAPI(t, testCase.getFile, http.StatusOK)
+			destination := filepath.Join(t.TempDir(), "big.zip")
+
+			err := telegram.NewClient(api.server.URL, fileToken).DownloadFile(context.Background(), "F1", destination)
+
+			_, statErr := os.Stat(destination)
+			if err == nil || attachment.IsTooBig(err) != testCase.want || !os.IsNotExist(statErr) {
+				t.Fatalf("err %v, too big %v, want %v, stat %v", err, attachment.IsTooBig(err), testCase.want, statErr)
+			}
+		})
 	}
 }

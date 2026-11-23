@@ -93,3 +93,37 @@ func Test_Supervisor_StartsTheInboxAfterTelegram(t *testing.T) {
 		t.Fatalf("client %v, groups %v, failing starter events %q", starter.client, starter.groups, failing.snapshot())
 	}
 }
+
+// Feature: 啟動預檢
+//
+//	Scenario: forum 群組裡 bot 不是管理員時啟動中止：不問候、不啟動 digest、Run 結束；非 forum 群組只警告、照常啟動（go-remaining-parity: Group id preflight and browser launch parity）
+//	  Given group_id 是 forum 而 bot 只是一般成員的 Telegram；另一個 group_id 是非 forum 群組的 Telegram
+//	  When 進入 running
+//	  Then 前者 Run 結束、沒有 sendMessage、digest 從未啟動；後者照常啟動並送出問候
+func Test_Supervisor_Preflight_AbortsOnAForumWithoutRights(t *testing.T) {
+	denied := newFakeTelegram(t, true)
+	denied.getChat = `{"ok":true,"result":{"id":-1001,"type":"supergroup","is_forum":true}}`
+	denied.getChatMember = `{"ok":true,"result":{"status":"member"}}`
+	blockedInbox := &recordingInbox{}
+	rejected := startSupervisorFull(t, denied.server.URL, nil, nil, nil, blockedInbox)
+	setupBase := rejected.waitSetupBase(t)
+	requestJSON[okBody](t, rejected, http.MethodPut, setupBase+"/settings/api/config", buildSettingsConfig(reservePort(t)))
+	requestJSON[okBody](t, rejected, http.MethodPost, setupBase+"/settings/api/apply", nil)
+	select {
+	case <-rejected.runResult:
+	case <-time.After(waitTimeout):
+		t.Fatal("Run did not stop after the preflight failed")
+	}
+
+	plain := newFakeTelegram(t, true)
+	plain.getChat = `{"ok":true,"result":{"id":-100,"type":"supergroup"}}`
+	plain.getChatMember = `{"ok":true,"result":{"status":"member"}}`
+	startedInbox := &recordingInbox{}
+	running := startSupervisorFull(t, plain.server.URL, nil, nil, nil, startedInbox)
+	startRunning(t, running)
+	startedInbox.waitFor(t, "start")
+
+	if denied.countMethod("sendMessage") != 0 || blockedInbox.snapshot() != "" || plain.countMethod("sendMessage") == 0 {
+		t.Fatalf("denied sends %d, blocked inbox %q, plain sends %d", denied.countMethod("sendMessage"), blockedInbox.snapshot(), plain.countMethod("sendMessage"))
+	}
+}

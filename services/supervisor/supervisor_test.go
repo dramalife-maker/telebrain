@@ -82,6 +82,8 @@ type fakeTelegram struct {
 	getMeOK bool
 	// holdGetMe, when set, makes getMe wait until it is closed.
 	holdGetMe chan struct{}
+	// getChat and getChatMember, when set, are the results of those methods.
+	getChat, getChatMember string
 }
 
 func newFakeTelegram(t *testing.T, getMeOK bool) *fakeTelegram {
@@ -113,6 +115,15 @@ func newFakeTelegram(t *testing.T, getMeOK bool) *fakeTelegram {
 				return
 			}
 			_, _ = writer.Write([]byte(`{"ok":true,"result":{"id":900001,"is_bot":true,"first_name":"B","username":"contract_bot"}}`))
+		case "getChat", "getChatMember":
+			answer := fake.getChat
+			if method == "getChatMember" {
+				answer = fake.getChatMember
+			}
+			if answer == "" {
+				answer = `{"ok":true,"result":{"message_id":1}}`
+			}
+			_, _ = writer.Write([]byte(answer))
 		case "getUpdates":
 			time.Sleep(200 * time.Millisecond)
 			_, _ = writer.Write([]byte(`{"ok":true,"result":[]}`))

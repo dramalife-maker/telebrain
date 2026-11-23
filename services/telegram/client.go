@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -30,6 +31,8 @@ type User struct {
 	FirstName string `json:"first_name"`
 	LastName  string `json:"last_name"`
 	Username  string `json:"username"`
+	// HasTopicsEnabled is the topics mode of a bot account; getMe reports it.
+	HasTopicsEnabled bool `json:"has_topics_enabled"`
 }
 
 // Chat identifies a conversation.
@@ -37,6 +40,8 @@ type Chat struct {
 	ID    int64  `json:"id"`
 	Type  string `json:"type"`
 	Title string `json:"title"`
+	// IsForum is a supergroup with Topics turned on; only getChat reports it.
+	IsForum bool `json:"is_forum"`
 }
 
 // Entity is a typed span of a message text; Offset and Length count UTF-16 code units.
@@ -102,6 +107,7 @@ type Client struct {
 	token      string
 	httpClient *http.Client
 	retryDelay time.Duration
+	botUserID  atomic.Int64
 }
 
 // NewClient creates a client; baseURL has no trailing slash.
@@ -115,8 +121,12 @@ func (client *Client) GetMe(ctx context.Context) (User, error) {
 	if err := client.call(ctx, "getMe", nil, &user); err != nil {
 		return User{}, err
 	}
+	client.botUserID.Store(user.ID)
 	return user, nil
 }
+
+// BotUserID is the id of the bot account once GetMe has succeeded, 0 before.
+func (client *Client) BotUserID() int64 { return client.botUserID.Load() }
 
 // SendMessage sends text to chatID; a nil threadID targets the General topic.
 func (client *Client) SendMessage(ctx context.Context, chatID int64, threadID *int64, text string) error {

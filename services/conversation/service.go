@@ -90,6 +90,14 @@ type Downloads struct {
 	Records attachment.Repository
 	// Sweep deletes the files whose retention is over.
 	Sweep SweepStarter
+	// Oversized fetches the documents the bot API refuses for their size through the user account; without it those
+	// downloads fail.
+	Oversized OversizedFallback
+}
+
+// OversizedFallback gives the fallback of a bot account, whose id botUserID reports (0 before it is known).
+type OversizedFallback interface {
+	For(botUserID func() int64) attachment.Fallback
 }
 
 // SweepStarter runs the download sweep of the running configuration; the returned function stops it.
@@ -172,7 +180,11 @@ func (service *Service) attachmentReceiver(client *telegram.Client) brain.Attach
 	if service.downloads.Records == nil {
 		return nil
 	}
-	return attachmentcommand.NewReceiveDocument(telegram.NewFileFetcher(client), service.downloads.Records, time.Now)
+	receive := attachmentcommand.NewReceiveDocument(telegram.NewFileFetcher(client), service.downloads.Records, time.Now)
+	if service.downloads.Oversized != nil {
+		receive = receive.WithFallback(service.downloads.Oversized.For(client.BotUserID))
+	}
+	return receive
 }
 
 // Start polls the bot for updates and gives the allowed messages to a new brain. The returned stop function

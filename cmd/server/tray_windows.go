@@ -118,6 +118,7 @@ func newTray(dbPath string, app *App) (*tray, error) {
 		AutoStart:       enabled,
 		ToggleAutoStart: instance.autoStart.Set,
 		OpenWindow:      func() { go instance.openWindow() },
+		OpenBrowser:     func() { go instance.openBrowser() },
 		Exit:            func() { go instance.exit() },
 		ReportError:     func(message string) { desktop.ShowMessage(dialogTitle, message, true) },
 	})
@@ -159,6 +160,19 @@ func (tray *tray) showWhenAsked(requests <-chan struct{}) {
 func (tray *tray) openWindow() {
 	if err := tray.console.OpenStatus(); err != nil {
 		desktop.ShowMessage(dialogTitle, notReadyMessage, false)
+	}
+}
+
+// openBrowser opens the console in the system browser; a service that is not ready or a browser that does not start is
+// shown to the operator and the tray keeps running.
+func (tray *tray) openBrowser() {
+	err := tray.console.OpenBrowser(desktop.LaunchBrowser)
+	switch {
+	case errors.Is(err, desktop.ErrNotReady):
+		desktop.ShowMessage(dialogTitle, notReadyMessage, false)
+	case err != nil:
+		slog.Error("could not open the browser", "error", err)
+		desktop.ShowMessage(dialogTitle, err.Error(), true)
 	}
 }
 

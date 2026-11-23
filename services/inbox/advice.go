@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"slices"
+	"strconv"
 	"sync"
 	"time"
 
@@ -37,6 +38,11 @@ type AdviceChat interface {
 	SendReply(ctx context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error)
 }
 
+// TopicLookup finds the title of a forum topic through the user client; found is false when it cannot be named.
+type TopicLookup interface {
+	TopicTitle(ctx context.Context, chatID int64, topicID int) (title string, found bool)
+}
+
 // AdviceRunner is the proactive advice of the inbox: it selects the unanswered inbound messages of the whitelisted
 // chats, has them analyzed, delivers the suggestions to the home, and re-evaluates delivered suggestions when new
 // messages arrive. One Tick does every stage once.
@@ -46,6 +52,8 @@ type AdviceRunner struct {
 	Analyzer AdviceAnalyzer
 	// Gate says whether the inbox is active.
 	Gate Gate
+	// Topics names the topic of a batch that has no topic title when it is delivered; nil leaves the label as it is.
+	Topics TopicLookup
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 
@@ -257,6 +265,30 @@ func (runner *AdviceRunner) deliver(ctx context.Context, setup adviceSetup, now 
 	return delivered, nil
 }
 
+// withTopicTitle gives a batch of a topic without a title the title the user client reports, and stores it; a title that
+// cannot be found leaves the batch as it is.
+func (runner *AdviceRunner) withTopicTitle(ctx context.Context, batch domain.AdviceBatch, now time.Time) domain.AdviceBatch {
+	if runner.Topics == nil || batch.SourceThreadKey == "" {
+		return batch
+	}
+	if _, named := domain.DisplayTitle(batch.SourceThreadTitle); named {
+		return batch
+	}
+	topicID, err := strconv.Atoi(batch.SourceThreadKey)
+	if err != nil {
+		return batch
+	}
+	title, found := runner.Topics.TopicTitle(ctx, batch.SourceChatID, topicID)
+	if !found {
+		return batch
+	}
+	if err := runner.Repo.SetSourceTitles(ctx, batch.ID, nil, &title, now); err != nil {
+		slog.WarnContext(ctx, "could not store the topic title of an advice", "batch", batch.ID, "error", err)
+	}
+	batch.SourceThreadTitle = &title
+	return batch
+}
+
 func sameHomeThread(left, right *int64) bool {
 	if left == nil || right == nil {
 		return left == right
@@ -284,6 +316,7 @@ func (runner *AdviceRunner) deliverBatch(ctx context.Context, setup adviceSetup,
 	if runner.chat == nil {
 		return false, nil
 	}
+	batch = runner.withTopicTitle(ctx, batch, now)
 	reserved, err := runner.Repo.ReserveDelivery(ctx, batch.ID, now, domain.MaxAttempts, domain.RetryDelay)
 	if err != nil || !reserved {
 		return false, err

@@ -110,3 +110,18 @@ type Fetcher interface {
 	// Fetch writes the file fileID to path, creating it.
 	Fetch(ctx context.Context, fileID, path string) error
 }
+
+// Fallback fetches the document of a message through the user account, for a document the bot API refused.
+type Fallback interface {
+	// FetchMessage writes the document of message messageID in chat chatID to path, creating it; isGroup is false for a
+	// private chat.
+	FetchMessage(ctx context.Context, chatID int64, isGroup bool, messageID int64, path string) error
+}
+
+// tooBigText is what the bot API says about a file it will not hand out.
+const tooBigText = "file is too big"
+
+// IsTooBig reports whether err is the refusal of the bot API to download a file for its size.
+func IsTooBig(err error) bool {
+	return err != nil && strings.Contains(strings.ToLower(err.Error()), tooBigText)
+}
