@@ -182,10 +182,10 @@ func Test_Followup_Incomplete_Reschedules(t *testing.T) {
 
 	harness.Eventually(t, followupTimeout, "attempt_count advanced", func() bool {
 		listed := inst.CallTool(ctx, t, client, "followup_list", nil)
-		return strings.Contains(listed, "retry") && !strings.Contains(listed, "1970-01-01")
+		return strings.Contains(listed, "retry") && !harness.IsFollowupEpoch(harness.FollowupNextRun(t, inst, id))
 	})
 	next := harness.FollowupNextRun(t, inst, id)
-	if next == "1970-01-01 00:00:00" {
+	if harness.IsFollowupEpoch(next) {
 		t.Fatalf("next_run still forced epoch: %q", next)
 	}
 }

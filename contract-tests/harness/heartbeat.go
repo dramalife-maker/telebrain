@@ -156,11 +156,28 @@ func ReadHeartbeatMD(t testing.TB, instanceDir string) string {
 	return string(data)
 }
 
-// ForceFollowupDue sets followups.next_run for id to the Unix epoch so the next scheduler poll selects it.
+// The Unix epoch as followups.next_run text: UTC text without an offset (the Rust implementation) and Taiwan time
+// with +08:00 (the Go implementation). Both are the same instant.
+const (
+	followupEpochUTC    = "1970-01-01 00:00:00"
+	followupEpochTaiwan = "1970-01-01 08:00:00+08:00"
+)
+
+// IsFollowupEpoch reports whether next is the followup next_run ForceFollowupDue writes, in either text format.
+func IsFollowupEpoch(next string) bool {
+	return next == followupEpochUTC || next == followupEpochTaiwan
+}
+
+// ForceFollowupDue sets followups.next_run for id to the Unix epoch so the next scheduler poll selects it, in the
+// text format the row has now: +08:00 when it ends with +08:00, UTC text otherwise.
 // Requires sqlite3 on PATH (WAL-safe with busy_timeout).
 func ForceFollowupDue(t testing.TB, instance *Instance, id int64) {
 	t.Helper()
-	sql := fmt.Sprintf("UPDATE followups SET next_run='1970-01-01 00:00:00' WHERE id=%d;", id)
+	epoch := followupEpochUTC
+	if strings.HasSuffix(FollowupNextRun(t, instance, id), "+08:00") {
+		epoch = followupEpochTaiwan
+	}
+	sql := fmt.Sprintf("UPDATE followups SET next_run='%s' WHERE id=%d;", epoch, id)
 	out, err := exec.Command("sqlite3", "-cmd", "PRAGMA busy_timeout=5000;", instance.DBPath, sql).CombinedOutput()
 	if err != nil {
 		t.Fatalf("ForceFollowupDue id=%d: %v\n%s", id, err, out)
