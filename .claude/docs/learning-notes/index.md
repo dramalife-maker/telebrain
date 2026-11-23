@@ -23,3 +23,4 @@
 | 2026-11-21 | [typo: ignored source directory left out of commit](./2026-11-21/typo.md) | `logs/` 忽略規則吃掉 `controllers/logs`；commit 後要從 `git archive HEAD` 建置驗證 |
 | 2026-11-23 | [knowledge-gap: verify security tests by disabling the guard](./2026-11-23/knowledge-gap.md) | 安全測試要暫時讓防護函式直接回傳原值，確認測試會失敗；乾淨建置 go-rewrite 不可設 `GOWORK=off` |
 | 2026-11-23 | [race-condition: reply before delivery is recorded](./2026-11-23/race-condition.md) | 先送後記的通知，回覆可能早於記錄；查回覆對象前要等送達記錄完成 |
+| 2026-11-23 | [technical-debt: harness writes one implementation's format](./2026-11-23/technical-debt.md) | 契約 harness 直接寫 DB 時要照該列現有格式寫入；不可為測試放寬 Go schema |
