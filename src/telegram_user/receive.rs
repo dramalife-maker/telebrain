@@ -348,19 +348,19 @@ fn media_meta(media: Option<&Media>) -> (Option<String>, Option<String>) {
 
 /// Bot API `chat_id`／`is_group` 對應大檔 MTProto fallback 要抓的 peer。
 ///
-/// 群組／超群對 bot 與 user client 是同一個 dialog id，直接轉換；私聊的 Bot API
-/// `chat_id`（=對方 user id）不是 user client 看到的對話 peer，改用 `bot_user_id`
-/// （操作者的 user client 看到的對話對象是 bot 帳號本身）。無 `bot_user_id` 時回 `None`。
+/// 只有頻道／超級群組的 message id 在 bot 與 user client 之間共用，才回傳 peer；
+/// 私聊與一般群組的 message id 是每個帳號各自編號，用 Bot API 的 id 抓會拿到
+/// user client 其他對話的訊息，一律回 `None`（fallback 不執行）。
 pub fn oversized_fetch_peer_id(
     chat_id: i64,
     is_group: bool,
-    bot_user_id: Option<i64>,
+    _bot_user_id: Option<i64>,
 ) -> Option<PeerId> {
-    if is_group {
-        PeerId::from_bot_api_dialog_id(chat_id)
-    } else {
-        PeerId::from_bot_api_dialog_id(bot_user_id?)
+    if !is_group {
+        return None;
     }
+    let peer = PeerId::from_bot_api_dialog_id(chat_id)?;
+    (peer.kind() == PeerKind::Channel).then_some(peer)
 }
 
 /// 收訊迴圈公開給大檔 MTProto fallback 的活連線；`session` 供 peer_ref 查快取。
@@ -572,8 +572,10 @@ impl crate::brain::OversizedDocumentFetch for MtprotoDocumentFetch {
             .hub
             .live_client()
             .ok_or_else(|| anyhow::anyhow!("收訊未就緒：無可用的 user-client Client"))?;
-        let peer_id = oversized_fetch_peer_id(chat_id, is_group, (self.bot_user_id)())
-            .ok_or_else(|| anyhow::anyhow!("chat_id {chat_id} 無法對應到 MTProto peer"))?;
+        let peer_id =
+            oversized_fetch_peer_id(chat_id, is_group, (self.bot_user_id)()).ok_or_else(|| {
+                anyhow::anyhow!("chat_id {chat_id} 不是頻道或超級群組，不以 message id 抓取")
+            })?;
         let peer_ref = match live.session.peer_ref(peer_id).await {
             Ok(Some(peer_ref)) => peer_ref,
             _ => peer_id.to_ambient_ref(),
@@ -585,6 +587,7 @@ impl crate::brain::OversizedDocumentFetch for MtprotoDocumentFetch {
             .into_iter()
             .next()
             .flatten()
+            .filter(|m| m.peer_id() == peer_id)
             .and_then(|m| m.media())
             .filter(|m| matches!(m, Media::Document(_)))
             .ok_or_else(|| anyhow::anyhow!("訊息 {message_id} 不存在或不是 document"))?;
@@ -1320,20 +1323,23 @@ mod tests {
     }
 
     #[test]
-    fn oversized_fetch_peer_id_群組用_chat_id_本身() {
-        let peer = oversized_fetch_peer_id(-100, true, Some(999)).unwrap();
-        assert_eq!(peer, PeerId::from_bot_api_dialog_id(-100).unwrap());
+    fn oversized_fetch_peer_id_超級群組用_chat_id_本身() {
+        let peer = oversized_fetch_peer_id(-1001234567890, true, Some(999)).unwrap();
+        assert_eq!(
+            peer,
+            PeerId::from_bot_api_dialog_id(-1001234567890).unwrap()
+        );
+        assert_eq!(peer.kind(), PeerKind::Channel);
     }
 
     #[test]
-    fn oversized_fetch_peer_id_私聊用_bot_user_id_而非_chat_id() {
-        let peer = oversized_fetch_peer_id(555, false, Some(42)).unwrap();
-        assert_eq!(peer, PeerId::from_bot_api_dialog_id(42).unwrap());
-        assert_ne!(peer, PeerId::from_bot_api_dialog_id(555).unwrap());
+    fn oversized_fetch_peer_id_一般群組回_none() {
+        assert!(oversized_fetch_peer_id(-100, true, Some(999)).is_none());
     }
 
     #[test]
-    fn oversized_fetch_peer_id_私聊無_bot_user_id_時回_none() {
+    fn oversized_fetch_peer_id_私聊回_none() {
+        assert!(oversized_fetch_peer_id(555, false, Some(42)).is_none());
         assert!(oversized_fetch_peer_id(555, false, None).is_none());
     }
 
