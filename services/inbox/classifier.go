@@ -10,6 +10,7 @@ import (
 
 	"telebrain/domain/agent"
 	domain "telebrain/domain/inbox"
+	agentservice "telebrain/services/agent"
 )
 
 // DefaultClassifierTimeout is how long one classification turn may run.
@@ -61,16 +62,12 @@ func classifyPrompt(record domain.Record) string {
 		"只回答 yes 或 no，不要其他文字。\n\n訊息內容：\n" + text
 }
 
-type denyAll struct{}
-
-func (denyAll) Allow(context.Context, agent.PermissionAsk) bool { return false }
-
 func (classifier *AgentClassifier) ask(ctx context.Context, resolved agent.Resolved, record domain.Record) (bool, error) {
 	timeout := classifier.Timeout
 	if timeout <= 0 {
 		timeout = DefaultClassifierTimeout
 	}
-	answer, err := isolatedTurn{DirectoryPrefix: "telebrain-classifier-", Timeout: timeout}.run(ctx, resolved, classifyPrompt(record))
+	answer, err := agentservice.IsolatedTurn{DirectoryPrefix: "telebrain-classifier-", Timeout: timeout}.Run(ctx, resolved, classifyPrompt(record))
 	if err != nil {
 		return false, err
 	}

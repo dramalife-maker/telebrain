@@ -18,6 +18,8 @@ import (
 	projectquery "telebrain/application/project/query"
 	schedulecommand "telebrain/application/schedule/command"
 	schedulequery "telebrain/application/schedule/query"
+	appscheduledraft "telebrain/application/scheduledraft"
+	todosyncquery "telebrain/application/todosync/query"
 	userclientcommand "telebrain/application/userclient/command"
 	userclientquery "telebrain/application/userclient/query"
 	"telebrain/cmd/rdbms/migrate"
@@ -29,6 +31,7 @@ import (
 	logsctrl "telebrain/controllers/logs"
 	modelsctrl "telebrain/controllers/models"
 	portcheckctrl "telebrain/controllers/portcheck"
+	scheduledraftctrl "telebrain/controllers/scheduledraft"
 	testticksctrl "telebrain/controllers/testticks"
 	viewsctrl "telebrain/controllers/views"
 	"telebrain/database/repository"
@@ -50,6 +53,7 @@ import (
 	"telebrain/services/heartbeat"
 	inboxservice "telebrain/services/inbox"
 	"telebrain/services/mcp"
+	scheduledraftservice "telebrain/services/scheduledraft"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 	todosyncservice "telebrain/services/todosync"
@@ -168,8 +172,18 @@ func provideChangelogController() *changelogctrl.Controller {
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller) routers.Extras {
-	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller) routers.Extras {
+	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft}
+}
+
+// provideScheduleDrafter asks the agent of the brain for a schedule draft.
+func provideScheduleDrafter(resolver domainagent.Resolver) appscheduledraft.Drafter {
+	return scheduledraftservice.AgentDrafter{Resolver: resolver}
+}
+
+// provideConnectorSuggester asks the agent of the brain, in a session without tools, for connector settings.
+func provideConnectorSuggester(resolver domainagent.Resolver, settings settingsdomain.Repository) todosyncquery.Suggester {
+	return todosyncservice.AgentSuggester{Resolver: resolver, Settings: settings}
 }
 
 // provideAwaitingAdvice is the advice repository of every reader of delivered advice; it waits for the delivery in

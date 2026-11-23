@@ -5,10 +5,12 @@ import (
 	"encoding/hex"
 	"strings"
 	"sync"
+
+	settingsdomain "telebrain/domain/settings"
 )
 
 // RunTokenPrefix starts every run token; a bearer token with it is never the token of the resident brain.
-const RunTokenPrefix = "telebrain-run-"
+const RunTokenPrefix = settingsdomain.ReservedTokenPrefix
 
 const runTokenBytes = 32
 

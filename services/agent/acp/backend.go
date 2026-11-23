@@ -60,9 +60,14 @@ type Backend struct {
 
 var _ domain.Backend = (*Backend)(nil)
 
-// EnforcesPermissionGate implements domain.GateAware: an ACP session asks the permission gate before it runs a tool, with
-// every profile.
-func (backend *Backend) EnforcesPermissionGate() bool { return true }
+// EnforcesPermissionGate implements domain.GateAware: an ACP session asks the permission gate before it runs a tool,
+// unless its profile is a GateEnforcer that says otherwise.
+func (backend *Backend) EnforcesPermissionGate() bool {
+	if enforcer, declares := backend.profile.(GateEnforcer); declares {
+		return enforcer.EnforcesPermissionGate()
+	}
+	return true
+}
 
 // NewBackend creates a backend that runs command with the base arguments args.
 func NewBackend(command string, args []string, profile Profile, options ...Option) *Backend {
@@ -93,7 +98,11 @@ func (backend *Backend) Resume(ctx context.Context, id string, options domain.Op
 
 func (backend *Backend) start(ctx context.Context, resumeID string, options domain.OpenOptions) (domain.Session, error) {
 	// 1. 啟動 agent 行程
-	command := exec.Command(proc.ResolveCommand(backend.command), backend.profile.SpawnArgs(backend.args, options.Mode)...)
+	args := backend.profile.SpawnArgs(backend.args, options.Mode)
+	if spawner, takesModel := backend.profile.(ModelSpawner); takesModel {
+		args = spawner.SpawnModelArgs(args, options.Model, options.Effort)
+	}
+	command := exec.Command(proc.ResolveCommand(backend.command), args...)
 	proc.Configure(command)
 	stdin, err := command.StdinPipe()
 	if err != nil {

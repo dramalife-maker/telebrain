@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	todofake "telebrain/application/todo/unit_test/fake"
 	"telebrain/application/todosync/command"
@@ -34,6 +35,18 @@ type zone string
 
 func (name zone) Timezone(context.Context) string { return string(name) }
 
+// scriptedSuggester answers every analysis with the same text, or fails; it remembers how often it was asked.
+type scriptedSuggester struct {
+	answer  string
+	failure error
+	asked   int
+}
+
+func (fake *scriptedSuggester) Suggest(context.Context, string) (string, error) {
+	fake.asked++
+	return fake.answer, fake.failure
+}
+
 type harness struct {
 	app       *fiber.App
 	store     *fake.Connectors
@@ -41,21 +54,24 @@ type harness struct {
 	todos     *todofake.Todos
 	publisher *todofake.Publisher
 	trigger   *stubTrigger
+	suggester *scriptedSuggester
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
-	store, remote, todos, publisher, trigger := fake.NewConnectors(), &fake.Remote{}, todofake.NewTodos(), &todofake.Publisher{}, &stubTrigger{}
+	store, remote, todos, publisher, trigger, suggester := fake.NewConnectors(), &fake.Remote{}, todofake.NewTodos(), &todofake.Publisher{}, &stubTrigger{}, &scriptedSuggester{}
 	links := &fake.Links{}
 	controller := todosyncctrl.NewController(
 		query.NewListConnectors(store), command.NewCreateConnector(store, publisher), command.NewUpdateConnector(store, publisher), command.NewDeleteConnector(store, publisher),
 		query.NewProbeTools(store, remote), query.NewListConnectorTools(store, remote), query.NewPreviewConnector(store, todos), query.NewTestPush(store, remote),
 		query.NewGetSettings(store), command.NewSaveSettings(store, publisher), query.NewGetStatus(store, links, trigger, zone("Asia/Taipei")), trigger,
+		query.NewSuggestConnector(query.NewProbeTools(store, remote), suggester),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/todo-connectors", handler.EmptyHandler(controller.List))
 	app.Post("/api/todo-connectors", handler.BodyHandler(controller.Create, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Post("/api/todo-connectors/tools", handler.BodyHandler(controller.ProbeTools, handler.WithUnmarshalMessage("請求無法解析")))
+	app.Post("/api/todo-connectors/suggest", handler.BodyHandler(controller.Suggest, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Patch("/api/todo-connectors/:id", handler.BodyHandler(controller.Update, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Delete("/api/todo-connectors/:id", handler.EmptyHandler(controller.Delete))
 	app.Post("/api/todo-connectors/:id/tools", handler.EmptyHandler(controller.Tools))
@@ -65,7 +81,7 @@ func newHarness(t *testing.T) *harness {
 	app.Patch("/api/todo-sync/settings", handler.BodyHandler(controller.PatchSettings, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Get("/api/todo-sync/status", handler.EmptyHandler(controller.Status))
 	app.Post("/api/todo-sync/run", handler.EmptyHandler(controller.Run))
-	return &harness{app: app, store: store, remote: remote, todos: todos, publisher: publisher, trigger: trigger}
+	return &harness{app: app, store: store, remote: remote, todos: todos, publisher: publisher, trigger: trigger, suggester: suggester}
 }
 
 func (h *harness) send(t *testing.T, method, path, body string) (int, string) {
@@ -353,4 +369,83 @@ func Test_Controller_StatusAndRun(t *testing.T) {
 	if accepted != http.StatusAccepted || acceptedBody != `{"ok":true}` || busy != http.StatusConflict || busyBody != `{"error":"正在同步","ok":false}` && busyBody != `{"ok":false,"error":"正在同步"}` || notReady != http.StatusServiceUnavailable {
 		t.Fatalf("run: %d %s, busy %d %s, not ready %d", accepted, acceptedBody, busy, busyBody, notReady)
 	}
+}
+
+const suggestionAnswer = `{"create_tool":"create_task","create_args":{"name":"{{title}}"},"update_tool":null,"update_args":null,"id_path":"id","status_map":{"open":null,"doing":null,"done":null,"cancelled":null},"params":[],"notes":"確認專案"}`
+
+// Feature: 連接器 API
+//
+//	Scenario: POST /api/todo-connectors/suggest 讀外部伺服器的工具清單、回 agent 的建議，不存任何連接器；工具名稱不在清單內、agent 失敗回 502，分析逾時回 504，網址或本文不合法回 400，伺服器讀不到回 502（go-draft-suggest-kiro: Schedule draft and connector suggestion parity）
+//	  Given 伺服器列出 create_task 與 update_task；agent 回答合法建議
+//	  When 建議；agent 改回清單外的工具；agent 失敗；agent 逾時；網址不是 http；缺網址；伺服器讀不到
+//	  Then 200 帶 ok、create_tool、update_tool 為 null、status_map 四個鍵、params 為空陣列、notes；連接器列表仍是空的；其餘依序 502、502、504、400、400、502
+func Test_Controller_Suggest(t *testing.T) {
+	h := newHarness(t)
+	h.remote.Tools = []todosync.RemoteTool{{Name: "create_task", InputSchema: map[string]any{}}, {Name: "update_task", InputSchema: map[string]any{}}}
+	body := `{"url":"http://z.example/mcp","token":"typed"}`
+	h.suggester.answer = suggestionAnswer
+
+	status, ok := h.send(t, http.MethodPost, "/api/todo-connectors/suggest", body)
+	_, listed := h.send(t, http.MethodGet, "/api/todo-connectors", "")
+	h.suggester.answer = strings.Replace(suggestionAnswer, "create_task", "delete_everything", 1)
+	unknown, _ := h.send(t, http.MethodPost, "/api/todo-connectors/suggest", body)
+	h.suggester.failure = errors.New("agent exploded")
+	failed, _ := h.send(t, http.MethodPost, "/api/todo-connectors/suggest", body)
+	h.suggester.failure = context.DeadlineExceeded
+	h.suggester.answer = suggestionAnswer
+	ftp, _ := h.send(t, http.MethodPost, "/api/todo-connectors/suggest", `{"url":"ftp://x"}`)
+	noURL, _ := h.send(t, http.MethodPost, "/api/todo-connectors/suggest", `{"token":"x"}`)
+	h.remote.ListError = errors.New("refused for typed")
+	h.suggester.failure = nil
+	unreachable, unreachableBody := h.send(t, http.MethodPost, "/api/todo-connectors/suggest", body)
+
+	suggestion := decodeObject(t, ok)
+	statuses, _ := suggestion["status_map"].(map[string]any)
+	params, isList := suggestion["params"].([]any)
+	if status != http.StatusOK || suggestion["ok"] != true || suggestion["create_tool"] != "create_task" || suggestion["update_tool"] != nil || len(statuses) != 4 || !isList || len(params) != 0 || suggestion["notes"] != "確認專案" {
+		t.Fatalf("suggest: %d %s", status, ok)
+	}
+	if strings.TrimSpace(listed) != `{"connectors":[],"ok":true}` && strings.TrimSpace(listed) != `{"ok":true,"connectors":[]}` {
+		t.Fatalf("listed = %s", listed)
+	}
+	if unknown != http.StatusBadGateway || failed != http.StatusBadGateway || ftp != http.StatusBadRequest || noURL != http.StatusBadRequest || unreachable != http.StatusBadGateway || strings.Contains(unreachableBody, "typed") {
+		t.Fatalf("unknown %d, failed %d, ftp %d, no url %d, unreachable %d %s", unknown, failed, ftp, noURL, unreachable, unreachableBody)
+	}
+}
+
+// Feature: 連接器 API
+//
+//	Scenario: 分析逾時回 504 與「分析逾時」（go-draft-suggest-kiro: Schedule draft and connector suggestion parity）
+//	  Given 伺服器讀得到；agent 在逾時前沒回答
+//	  When 建議
+//	  Then 504，error 為「分析逾時」
+func Test_Controller_Suggest_TimesOut(t *testing.T) {
+	h := newHarness(t)
+	h.remote.Tools = []todosync.RemoteTool{{Name: "create_task", InputSchema: map[string]any{}}}
+	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
+	slow := &slowSuggester{}
+	controller := todosyncctrl.NewController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
+		query.NewSuggestConnector(query.NewProbeTools(h.store, h.remote), slow).WithTimeout(20*time.Millisecond))
+	app.Post("/api/todo-connectors/suggest", handler.BodyHandler(controller.Suggest, handler.WithUnmarshalMessage("請求無法解析")))
+	request := httptest.NewRequest(http.MethodPost, "/api/todo-connectors/suggest", strings.NewReader(`{"url":"http://z.example/mcp"}`))
+	request.Header.Set("Content-Type", "application/json")
+
+	response, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	content, _ := io.ReadAll(response.Body)
+
+	if response.StatusCode != http.StatusGatewayTimeout || decodeObject(t, string(content))["error"] != "分析逾時" {
+		t.Fatalf("status %d %s", response.StatusCode, content)
+	}
+}
+
+// slowSuggester never answers before its context ends.
+type slowSuggester struct{}
+
+func (slowSuggester) Suggest(ctx context.Context, _ string) (string, error) {
+	<-ctx.Done()
+	return "", ctx.Err()
 }

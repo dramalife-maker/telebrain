@@ -39,6 +39,7 @@ type Controller struct {
 	saveConfig *command.SaveSettings
 	status     *query.GetStatus
 	trigger    todosync.Trigger
+	suggest    *query.SuggestConnector
 }
 
 // NewController creates the controller.
@@ -55,10 +56,11 @@ func NewController(
 	saveConfig *command.SaveSettings,
 	status *query.GetStatus,
 	trigger todosync.Trigger,
+	suggest *query.SuggestConnector,
 ) *Controller {
 	return &Controller{
 		list: list, create: create, update: update, remove: remove, probe: probe, tools: tools, preview: preview, testPush: testPush,
-		settings: settings, saveConfig: saveConfig, status: status, trigger: trigger,
+		settings: settings, saveConfig: saveConfig, status: status, trigger: trigger, suggest: suggest,
 	}
 }
 
@@ -157,6 +159,7 @@ func idParameter(ctx fiber.Ctx) (int64, error) {
 func describe(err error) error {
 	var invalid *todosync.InvalidError
 	var upstream *query.UpstreamError
+	var analysis *query.AnalysisError
 	switch {
 	case errors.As(err, &invalid):
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("%s", invalid.Message)
@@ -164,6 +167,14 @@ func describe(err error) error {
 		return errorpkg.ErrNotFound.Err().WithMessage("%s", todosync.ErrNotFound.Error())
 	case errors.Is(err, todo.ErrNotFound):
 		return errorpkg.ErrNotFound.Err().WithMessage(missingTodo)
+	case errors.As(err, &analysis) && analysis.TimedOut:
+		failure := errorpkg.ErrUnknown.Err().WithMessage("%s", analysis.Message)
+		failure.StatusCode = http.StatusGatewayTimeout
+		return failure
+	case errors.As(err, &analysis):
+		failure := errorpkg.ErrUnknown.Err().WithMessage("%s", analysis.Message)
+		failure.StatusCode = http.StatusBadGateway
+		return failure
 	case errors.As(err, &upstream):
 		failure := errorpkg.ErrUnknown.Err().WithMessage("%s", upstream.Message)
 		failure.StatusCode = http.StatusBadGateway
@@ -332,31 +343,58 @@ func toolsResponse(tools []todosync.RemoteTool) fiber.Map {
 	return fiber.Map{"ok": true, "tools": listed}
 }
 
-// ProbeTools lists the tools of a server that is not saved as a connector yet.
-func (controller *Controller) ProbeTools(req *handler.BodyRequest[Object]) error {
-	body := req.Body
+// probeOf reads the server to look at from the body of a probe or a suggestion: its url, the token entered and the id of
+// the connector being edited.
+func probeOf(body Object) (query.Probe, error) {
 	url, found, ok := body.text("url")
 	if !found || !ok {
-		return badBody()
+		return query.Probe{}, badBody()
 	}
 	probe := query.Probe{URL: url}
 	if raw, present := body.fields["token"]; present && !isNull(raw) {
 		token, _, valid := body.text("token")
 		if !valid {
-			return badBody()
+			return query.Probe{}, badBody()
 		}
 		probe.Token = &token
 	}
 	identifier, valid := body.integer("id")
 	if !valid {
-		return badBody()
+		return query.Probe{}, badBody()
 	}
 	probe.ID = identifier.Value
+	return probe, nil
+}
+
+// ProbeTools lists the tools of a server that is not saved as a connector yet.
+func (controller *Controller) ProbeTools(req *handler.BodyRequest[Object]) error {
+	probe, err := probeOf(req.Body)
+	if err != nil {
+		return err
+	}
 	tools, err := controller.probe.Handle(req.Ctx.Context(), probe)
 	if err != nil {
 		return describe(err)
 	}
 	return req.Ctx.JSON(toolsResponse(tools))
+}
+
+// Suggest has an agent propose the settings of a connector for the tools of a server that is not saved yet; it saves
+// nothing.
+func (controller *Controller) Suggest(req *handler.BodyRequest[Object]) error {
+	probe, err := probeOf(req.Body)
+	if err != nil {
+		return err
+	}
+	suggestion, err := controller.suggest.Handle(req.Ctx.Context(), probe)
+	if err != nil {
+		return describe(err)
+	}
+	return req.Ctx.JSON(fiber.Map{
+		"ok": true, "create_tool": suggestion.CreateTool, "create_args": suggestion.CreateArgs,
+		"update_tool": suggestion.UpdateTool, "update_args": suggestion.UpdateArgs, "id_path": suggestion.IDPath,
+		"status_map": suggestion.StatusMap.JSON(), "params": suggestion.Params, "notes": suggestion.Notes,
+	})
 }
 
 // Tools lists the tools of the server of the connector of the id path parameter.

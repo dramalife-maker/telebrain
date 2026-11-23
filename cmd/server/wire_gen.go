@@ -27,6 +27,7 @@ import (
 	"telebrain/application/schedule"
 	command7 "telebrain/application/schedule/command"
 	query8 "telebrain/application/schedule/query"
+	"telebrain/application/scheduledraft"
 	command11 "telebrain/application/session/command"
 	query9 "telebrain/application/session/query"
 	"telebrain/application/settings/command"
@@ -49,6 +50,7 @@ import (
 	"telebrain/controllers/portcheck"
 	"telebrain/controllers/project"
 	"telebrain/controllers/schedule"
+	scheduledraft2 "telebrain/controllers/scheduledraft"
 	"telebrain/controllers/session"
 	"telebrain/controllers/settings"
 	"telebrain/controllers/status"
@@ -137,7 +139,10 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	runner := todosync.NewRunner()
 	schedulerTimezone := query5.NewSchedulerTimezone(settingsRepository)
 	getStatus := query5.NewGetStatus(syncRepository, syncRepository, runner, schedulerTimezone)
-	todosyncController := todosync2.NewController(listConnectors, createConnector, updateConnector, deleteConnector, probeTools, listConnectorTools, previewConnector, testPush, getSettings, saveSettings, getStatus, runner)
+	resolver := agent.NewResolver(settingsRepository)
+	suggester := provideConnectorSuggester(resolver, settingsRepository)
+	suggestConnector := query5.NewSuggestConnector(probeTools, suggester)
+	todosyncController := todosync2.NewController(listConnectors, createConnector, updateConnector, deleteConnector, probeTools, listConnectorTools, previewConnector, testPush, getSettings, saveSettings, getStatus, runner, suggestConnector)
 	memoryRepository := repository.NewMemoryRepository(db)
 	listAllMemories := query6.NewListAllMemories(memoryRepository)
 	getChatLabels := query2.NewGetChatLabels(settingsRepository)
@@ -196,7 +201,6 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	store := inbox.NewStore(root)
 	inboxAdviceRepository := repository.NewInboxAdviceRepository(db)
 	inboxCandidateRepository := repository.NewInboxCandidateRepository(db)
-	resolver := agent.NewResolver(settingsRepository)
 	agentClassifier := provideInboxClassifier(resolver, settingsRepository)
 	userclientHub := userclient.NewHub()
 	titles := provideInboxTitles(userclientHub)
@@ -261,7 +265,10 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	getBrainInfo := query14.NewGetBrainInfo(settingsRepository, getSession)
 	brainController := brain.NewController(getBrainInfo, state)
 	portcheckController := portcheck.NewController(state)
-	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController)
+	drafter := provideScheduleDrafter(resolver)
+	draftSchedule := scheduledraft.NewDraftSchedule(settingsRepository, settingsReader, projectLookup, drafter, v)
+	scheduledraftController := scheduledraft2.NewController(draftSchedule)
+	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, extras, state)
 	upsertSession := command11.NewUpsertSession(sessionRepository, hub, v)
 	setSessionSummary := command11.NewSetSessionSummary(sessionRepository, hub, v)
@@ -328,7 +335,7 @@ var (
 	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), scheduling.NewProjectLookup, wire.Bind(new(schedule2.ProjectLookup), new(*scheduling.ProjectLookup)), command7.NewCreateSchedule, command7.NewEditSchedule, command7.NewReplaceSchedule, command7.NewCancelSchedule, command7.NewDeleteSchedule, command7.NewPauseSchedule, command7.NewResumeSchedule, command7.NewClaimSchedule, command7.NewRecordScheduleRun, query8.NewListSchedules, query8.NewListForTool, query8.NewGetSchedule, query8.NewPreviewRule, query8.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
 
 	// TodoSyncSet provides the todo connectors, the sync settings and status, and the sync service.
-	TodoSyncSet = wire.NewSet(command4.NewCreateConnector, command4.NewUpdateConnector, command4.NewDeleteConnector, command4.NewSaveSettings, query5.NewListConnectors, query5.NewProbeTools, query5.NewListConnectorTools, query5.NewPreviewConnector, query5.NewTestPush, query5.NewGetSettings, query5.NewGetStatus, query5.NewSchedulerTimezone, wire.Bind(new(query5.TimezoneSource), new(*query5.SchedulerTimezone)), todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query5.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
+	TodoSyncSet = wire.NewSet(command4.NewCreateConnector, command4.NewUpdateConnector, command4.NewDeleteConnector, command4.NewSaveSettings, query5.NewListConnectors, query5.NewProbeTools, wire.Bind(new(query5.ToolLister), new(*query5.ProbeTools)), provideConnectorSuggester, query5.NewSuggestConnector, query5.NewListConnectorTools, query5.NewPreviewConnector, query5.NewTestPush, query5.NewGetSettings, query5.NewGetStatus, query5.NewSchedulerTimezone, wire.Bind(new(query5.TimezoneSource), new(*query5.SchedulerTimezone)), todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query5.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
 
 	// AttachmentSet provides the cleanup of the documents users uploaded and the records the conversation keeps of them.
 	AttachmentSet = wire.NewSet(query15.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query15.GetRetention)), command13.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command13.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)
@@ -379,7 +386,9 @@ var (
 	)
 
 	// ConsoleSet provides the calendar, changelog, model catalog, brain information and port check of the console.
-	ConsoleSet = wire.NewSet(query13.NewGetCalendar, calendar.NewController, provideChangelogController, modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query14.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideConsoleExtras)
+	ConsoleSet = wire.NewSet(
+		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query13.NewGetCalendar, calendar.NewController, provideChangelogController, modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query14.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideConsoleExtras,
+	)
 
 	// RouteSet provides the HTTP routes.
 	RouteSet = wire.NewSet(status.NewController, provideViews,

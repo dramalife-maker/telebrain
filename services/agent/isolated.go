@@ -1,4 +1,4 @@
-package inbox
+package agent
 
 import (
 	"context"
@@ -8,12 +8,13 @@ import (
 	"sync"
 	"time"
 
-	"telebrain/domain/agent"
+	domain "telebrain/domain/agent"
 )
 
-// isolatedTurn is one prompt of an agent in a new session in a temporary directory, with no MCP server and every
-// permission refused; the session is closed again afterwards. The agent must honor the permission gate.
-type isolatedTurn struct {
+// IsolatedTurn is one prompt of an agent in a new session in a temporary directory, with no MCP server and every
+// permission refused; the session is closed again afterwards. A caller whose prompt carries text of someone else must
+// first check domain.RequireGated.
+type IsolatedTurn struct {
 	// DirectoryPrefix names the temporary directory.
 	DirectoryPrefix string
 	Timeout         time.Duration
@@ -22,8 +23,13 @@ type isolatedTurn struct {
 	OpenFailed, PromptFailed string
 }
 
-// run sends prompt and returns the text the agent answered.
-func (turn isolatedTurn) run(ctx context.Context, resolved agent.Resolved, prompt string) (string, error) {
+// refuseAll is the permission gate of an isolated turn.
+type refuseAll struct{}
+
+func (refuseAll) Allow(context.Context, domain.PermissionAsk) bool { return false }
+
+// Run sends prompt and returns the text the agent answered.
+func (turn IsolatedTurn) Run(ctx context.Context, resolved domain.Resolved, prompt string) (string, error) {
 	directory, err := os.MkdirTemp("", turn.DirectoryPrefix)
 	if err != nil {
 		return "", fmt.Errorf("create the %s directory: %w", turn.DirectoryPrefix, err)
@@ -32,10 +38,10 @@ func (turn isolatedTurn) run(ctx context.Context, resolved agent.Resolved, promp
 
 	var mutex sync.Mutex
 	var chunks []string
-	session, err := resolved.Backend.Open(ctx, agent.OpenOptions{
-		Cwd: directory, Mode: agent.ModeAuto, Gate: denyAll{}, Model: resolved.Model, Effort: resolved.Effort,
-		OnEvent: func(event agent.Event) {
-			if event.Kind == agent.EventText {
+	session, err := resolved.Backend.Open(ctx, domain.OpenOptions{
+		Cwd: directory, Mode: domain.ModeAuto, Gate: refuseAll{}, Model: resolved.Model, Effort: resolved.Effort,
+		OnEvent: func(event domain.Event) {
+			if event.Kind == domain.EventText {
 				mutex.Lock()
 				chunks = append(chunks, event.Text)
 				mutex.Unlock()

@@ -17,6 +17,7 @@ import (
 	portcheckctrl "telebrain/controllers/portcheck"
 	projectctrl "telebrain/controllers/project"
 	schedulectrl "telebrain/controllers/schedule"
+	scheduledraftctrl "telebrain/controllers/scheduledraft"
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
@@ -48,12 +49,13 @@ const (
 
 // Extras are the controllers of the console routes that need nothing of the others; a nil one is not served.
 type Extras struct {
-	Followups *followupctrl.Controller
-	Calendar  *calendarctrl.Controller
-	Changelog *changelogctrl.Controller
-	Models    *modelsctrl.Controller
-	Brain     *brainctrl.Controller
-	PortCheck *portcheckctrl.Controller
+	Followups     *followupctrl.Controller
+	Calendar      *calendarctrl.Controller
+	Changelog     *changelogctrl.Controller
+	Models        *modelsctrl.Controller
+	Brain         *brainctrl.Controller
+	PortCheck     *portcheckctrl.Controller
+	ScheduleDraft *scheduledraftctrl.Controller
 }
 
 // Console registers the console, settings and MCP routes.
@@ -153,6 +155,7 @@ func (console *Console) Register(app *fiber.App) {
 			connectors.Get("", handler.EmptyHandler(console.todoSync.List))
 			connectors.Post("", handler.BodyHandler(console.todoSync.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			connectors.Post("/tools", handler.BodyHandler(console.todoSync.ProbeTools, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			connectors.Post("/suggest", handler.BodyHandler(console.todoSync.Suggest, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			connectors.Patch("/:id", handler.BodyHandler(console.todoSync.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			connectors.Delete("/:id", handler.EmptyHandler(console.todoSync.Delete))
 			connectors.Post("/:id/tools", handler.EmptyHandler(console.todoSync.Tools))
@@ -202,6 +205,8 @@ func (console *Console) Register(app *fiber.App) {
 			models.Get("", handler.QueryHandler(console.extras.Models.List))
 			models.Put("/toggle", handler.BodyHandler(console.extras.Models.Toggle, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		}
+
+		api.Post("/schedules/draft", middleware.RequireRunning(console.runtime, scheduleUnavailableMessage), handler.BodyHandler(console.extras.ScheduleDraft.Post, handler.WithUnmarshalMessage("請提供 sentence")))
 
 		schedules := api.Group("/schedules", middleware.RequireRunning(console.runtime, scheduleUnavailableMessage))
 		{

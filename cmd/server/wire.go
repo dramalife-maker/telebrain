@@ -25,6 +25,7 @@ import (
 	scheduling "telebrain/application/schedule"
 	schedulecommand "telebrain/application/schedule/command"
 	schedulequery "telebrain/application/schedule/query"
+	appscheduledraft "telebrain/application/scheduledraft"
 	sessioncommand "telebrain/application/session/command"
 	sessionquery "telebrain/application/session/query"
 	"telebrain/application/settings/command"
@@ -47,6 +48,7 @@ import (
 	portcheckctrl "telebrain/controllers/portcheck"
 	projectctrl "telebrain/controllers/project"
 	schedulectrl "telebrain/controllers/schedule"
+	scheduledraftctrl "telebrain/controllers/scheduledraft"
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
 	statusctrl "telebrain/controllers/status"
@@ -197,6 +199,9 @@ var (
 		todosynccommand.NewSaveSettings,
 		todosyncquery.NewListConnectors,
 		todosyncquery.NewProbeTools,
+		wire.Bind(new(todosyncquery.ToolLister), new(*todosyncquery.ProbeTools)),
+		provideConnectorSuggester,
+		todosyncquery.NewSuggestConnector,
 		todosyncquery.NewListConnectorTools,
 		todosyncquery.NewPreviewConnector,
 		todosyncquery.NewTestPush,
@@ -412,6 +417,9 @@ var (
 
 	// ConsoleSet provides the calendar, changelog, model catalog, brain information and port check of the console.
 	ConsoleSet = wire.NewSet(
+		provideScheduleDrafter,
+		appscheduledraft.NewDraftSchedule,
+		scheduledraftctrl.NewController,
 		calendarquery.NewGetCalendar,
 		calendarctrl.NewController,
 		provideChangelogController,

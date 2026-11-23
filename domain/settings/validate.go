@@ -21,6 +21,9 @@ type SaveOptions struct {
 	BoundPort *uint16
 }
 
+// ReservedTokenPrefix starts the run tokens of the short-lived agents; the MCP token of the settings must not.
+const ReservedTokenPrefix = "telebrain-run-"
+
 // ValidateForSave checks required fields, ranges, structure and port availability.
 func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 	var errors []FieldError
@@ -33,6 +36,7 @@ func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 	check("chat.token", strings.TrimSpace(config.Chat.Token) == "", "Telegram bot token 不得為空")
 	check("chat.token", config.Chat.Token == SecretMask, SecretMask+" 為遮罩保留值，不得作為 token")
 	check("mcp.token", strings.TrimSpace(config.MCP.Token) == "", "MCP token 不得為空")
+	check("mcp.token", strings.HasPrefix(strings.TrimSpace(config.MCP.Token), ReservedTokenPrefix), "MCP token 不得以 "+ReservedTokenPrefix+" 開頭（保留給短命 agent 的執行 token）")
 	check("mcp.port", config.MCP.Port == 0, "port 不得為 0（0 表示由 OS 指派，不適用於固定服務）")
 	check("scheduler.poll_interval_seconds", config.Scheduler.PollIntervalSeconds == 0, "poll_interval_seconds 不得為 0")
 	check("scheduler.max_lateness_minutes", config.Scheduler.MaxLatenessMinutes == 0, "max_lateness_minutes 不得為 0")

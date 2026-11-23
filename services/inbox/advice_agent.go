@@ -6,6 +6,7 @@ import (
 
 	"telebrain/domain/agent"
 	domain "telebrain/domain/inbox"
+	agentservice "telebrain/services/agent"
 )
 
 // DefaultAdviceTimeout is how long one analysis or re-evaluation turn may run; it is shorter than the retry delay.
@@ -65,8 +66,8 @@ func (analyzer *AgentAdviceAnalyzer) run(ctx context.Context, prompt string) (st
 	if timeout <= 0 {
 		timeout = DefaultAdviceTimeout
 	}
-	return isolatedTurn{
+	return agentservice.IsolatedTurn{
 		DirectoryPrefix: "telebrain-advice-", Timeout: timeout,
 		OpenFailed: "開啟 ACP 分析 session 失敗：", PromptFailed: "ACP 分析推論失敗：",
-	}.run(ctx, resolved, prompt)
+	}.Run(ctx, resolved, prompt)
 }

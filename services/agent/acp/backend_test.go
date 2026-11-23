@@ -255,14 +255,29 @@ func Test_ClaudeCodeProfile_SpawnArgs_Table(t *testing.T) {
 
 // Feature: 不可信內容只交給尊重權限閘門的後端
 //
-//	Scenario: ACP 後端明確宣告尊重權限閘門，不可信內容的檢查放行（go-inbox-advice-thread: Backends are untrusted unless they declare gate enforcement）
-//	  Given 一個 ACP 後端
+//	Scenario: ACP 後端依 profile 宣告是否尊重權限閘門；kiro 帶 --trust-all-tools，不可信內容的檢查拒絕（go-inbox-advice-thread: Backends are untrusted unless they declare gate enforcement；go-draft-suggest-kiro: Kiro brain parity）
+//	  Given 沒有 profile、claude-code profile、kiro profile 的 ACP 後端
 //	  When 檢查它是否可處理不可信內容
-//	  Then 沒有錯誤
+//	  Then 前兩者沒有錯誤；kiro 回 ErrUngatedAgent
 func Test_Backend_DeclaresPermissionGateEnforcement(t *testing.T) {
-	backend := acp.NewBackend("agent", nil, nil)
+	tests := []struct {
+		name    string
+		profile acp.Profile
+		refused bool
+	}{
+		{name: "no profile", profile: nil},
+		{name: "claude code", profile: acp.ClaudeCodeProfile{}},
+		{name: "kiro trusts all tools", profile: acp.KiroProfile{}, refused: true},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			backend := acp.NewBackend("agent", nil, testCase.profile)
 
-	if err := domain.RequireGated("claude", domain.Resolved{Backend: backend}); err != nil {
-		t.Fatalf("the ACP backend is refused: %v", err)
+			err := domain.RequireGated("agent", domain.Resolved{Backend: backend})
+
+			if refused := errors.Is(err, domain.ErrUngatedAgent); refused != testCase.refused || (err != nil) != testCase.refused {
+				t.Fatalf("err = %v, want refused = %v", err, testCase.refused)
+			}
+		})
 	}
 }

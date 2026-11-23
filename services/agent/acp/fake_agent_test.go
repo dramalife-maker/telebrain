@@ -65,6 +65,7 @@ func runFakeAgent(mode string) {
 		defer file.Close()
 		fmt.Fprintln(file, entry)
 	}
+	capture("argv " + strings.Join(os.Args[1:], " "))
 	permissionReplies := make(chan json.RawMessage, 1)
 
 	scanner := bufio.NewScanner(os.Stdin)
