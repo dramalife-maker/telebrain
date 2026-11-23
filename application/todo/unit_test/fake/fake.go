@@ -123,6 +123,13 @@ func (repository *Todos) ListDoneWithCompletedAt(_ context.Context, limit int) (
 	return rows, nil
 }
 
+// ListDoneDueBetween lists the done todos due from through to by id.
+func (repository *Todos) ListDoneDueBetween(_ context.Context, from, to string) ([]todo.Todo, error) {
+	return repository.sorted(func(row todo.Todo) bool {
+		return row.Status == todo.StatusDone && row.DueAt != nil && row.DueAt.Date() >= from && row.DueAt.Date() <= to
+	}), nil
+}
+
 // SetStatus changes the status of a todo.
 func (repository *Todos) SetStatus(_ context.Context, id int64, status string, startAt *todo.When, at time.Time) (bool, error) {
 	if repository.FailWith != nil {

@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed" // the CHANGELOG file is embedded as a string
 	"fmt"
 	"os"
 	_ "time/tzdata" // IANA zone data for hosts without a system zone database
@@ -17,6 +18,9 @@ import (
 // compileVersion is injected with -ldflags "-X main.compileVersion=...".
 var compileVersion string
 
+//go:embed CHANGELOG.md
+var changelog string
+
 var root = &cobra.Command{
 	Use:           "telebrain [--console] [db]",
 	Short:         "telebrain assistant; without a subcommand it runs the server in the foreground",
@@ -26,6 +30,7 @@ var root = &cobra.Command{
 	SilenceErrors: true,
 	PersistentPreRunE: func(*cobra.Command, []string) error {
 		environment.SetCompileVersion(compileVersion)
+		environment.SetChangelog(changelog)
 		return nil
 	},
 	RunE: servercmd.Run,

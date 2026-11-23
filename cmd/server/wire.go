@@ -10,6 +10,8 @@ import (
 	attachmentcommand "telebrain/application/attachment/command"
 	attachmentquery "telebrain/application/attachment/query"
 	auditcommand "telebrain/application/audit/command"
+	brainquery "telebrain/application/brain/query"
+	calendarquery "telebrain/application/calendar/query"
 	commonquery "telebrain/application/common/query"
 	followupcommand "telebrain/application/followup/command"
 	followupquery "telebrain/application/followup/query"
@@ -17,6 +19,7 @@ import (
 	inboxquery "telebrain/application/inbox/query"
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
+	modelcatalogapp "telebrain/application/modelcatalog"
 	projectcommand "telebrain/application/project/command"
 	projectquery "telebrain/application/project/query"
 	scheduling "telebrain/application/schedule"
@@ -34,10 +37,14 @@ import (
 	todotypequery "telebrain/application/todotype/query"
 	userclientcommand "telebrain/application/userclient/command"
 	userclientquery "telebrain/application/userclient/query"
+	brainctrl "telebrain/controllers/brain"
+	calendarctrl "telebrain/controllers/calendar"
 	followupctrl "telebrain/controllers/followup"
 	inboxctrl "telebrain/controllers/inbox"
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
+	modelsctrl "telebrain/controllers/models"
+	portcheckctrl "telebrain/controllers/portcheck"
 	projectctrl "telebrain/controllers/project"
 	schedulectrl "telebrain/controllers/schedule"
 	sessionctrl "telebrain/controllers/session"
@@ -55,6 +62,7 @@ import (
 	followupdomain "telebrain/domain/followup"
 	inboxdomain "telebrain/domain/inbox"
 	memorydomain "telebrain/domain/memory"
+	modelcatalogdomain "telebrain/domain/modelcatalog"
 	projectdomain "telebrain/domain/project"
 	"telebrain/domain/relay"
 	runtimedomain "telebrain/domain/runtime"
@@ -100,6 +108,8 @@ var (
 		repository.NewScheduleRepository,
 		wire.Bind(new(scheduledomain.Repository), new(*repository.ScheduleRepository)),
 		repository.NewFollowupRepository,
+		repository.NewModelCatalogRepository,
+		wire.Bind(new(modelcatalogdomain.Repository), new(*repository.ModelCatalogRepository)),
 		wire.Bind(new(followupdomain.Repository), new(*repository.FollowupRepository)),
 		repository.NewSyncRepository,
 		wire.Bind(new(todosyncdomain.ConnectorStore), new(*repository.SyncRepository)),
@@ -245,6 +255,7 @@ var (
 		wire.Bind(new(brain.SessionDeleter), new(*sessioncommand.DeleteSession)),
 		sessionctrl.NewController,
 		wire.Bind(new(brain.SessionReader), new(*sessionquery.GetSession)),
+		wire.Bind(new(brainquery.SessionReader), new(*sessionquery.GetSession)),
 		wire.Bind(new(brain.SessionWriter), new(*sessioncommand.UpsertSession)),
 		wire.Bind(new(brain.SummaryWriter), new(*sessioncommand.SetSessionSummary)),
 		agent.NewResolver,
@@ -338,7 +349,8 @@ var (
 		provideInboxCapture,
 		repository.NewInboxCandidateRepository,
 		repository.NewInboxAdviceRepository,
-		wire.Bind(new(inboxdomain.AdviceRepository), new(*repository.InboxAdviceRepository)),
+		provideAwaitingAdvice,
+		wire.Bind(new(inboxdomain.AdviceRepository), new(*inboxservice.AwaitingAdvice)),
 		wire.Bind(new(inboxservice.SurfacedSources), new(*repository.InboxAdviceRepository)),
 		wire.Bind(new(inboxdomain.CandidateRepository), new(*repository.InboxCandidateRepository)),
 		wire.Bind(new(inboxdomain.DigestStateRepository), new(*repository.InboxCandidateRepository)),
@@ -387,11 +399,26 @@ var (
 		wire.Bind(new(command.Runtime), new(*supervisor.State)),
 		wire.Bind(new(runtimedomain.StatusProvider), new(*supervisor.State)),
 		wire.Bind(new(mcpctrl.TokenProvider), new(*supervisor.State)),
+		wire.Bind(new(portcheckctrl.Ports), new(*supervisor.State)),
 		supervisor.NewApplyGate,
 		wire.Bind(new(command.Applier), new(*supervisor.ApplyGate)),
 		provideOutput,
 		provideSupervisorDependencies,
 		provideSupervisor,
+	)
+
+	// ConsoleSet provides the calendar, changelog, model catalog, brain information and port check of the console.
+	ConsoleSet = wire.NewSet(
+		calendarquery.NewGetCalendar,
+		calendarctrl.NewController,
+		provideChangelogController,
+		modelcatalogapp.NewListModels,
+		modelcatalogapp.NewToggleModel,
+		modelsctrl.NewController,
+		brainquery.NewGetBrainInfo,
+		brainctrl.NewController,
+		portcheckctrl.NewController,
+		provideConsoleExtras,
 	)
 
 	// RouteSet provides the HTTP routes.
@@ -405,6 +432,6 @@ var (
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL, inboxFeed InboxFeedURL, tickTriggers TestTickTriggers) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, FollowupSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, InboxSet, RuntimeSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, FollowupSet, ConsoleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, InboxSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

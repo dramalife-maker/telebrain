@@ -190,7 +190,7 @@ func startSupervisorFull(t *testing.T, telegramURL string, prepare func(*supervi
 	console := routers.NewConsole(
 		settingsctrl.NewController(query.NewGetConfig(settingsRepository), command.NewSaveConfig(settingsRepository, state), command.NewApplyConfig(gate)),
 		statusctrl.NewController(state),
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, state,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{}, state,
 	)
 	output := &lockedBuffer{}
 	instance := supervisor.New(supervisor.Dependencies{

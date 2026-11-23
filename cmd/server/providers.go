@@ -21,10 +21,17 @@ import (
 	userclientcommand "telebrain/application/userclient/command"
 	userclientquery "telebrain/application/userclient/query"
 	"telebrain/cmd/rdbms/migrate"
+	brainctrl "telebrain/controllers/brain"
+	calendarctrl "telebrain/controllers/calendar"
+	changelogctrl "telebrain/controllers/changelog"
 	eventsctrl "telebrain/controllers/events"
+	followupctrl "telebrain/controllers/followup"
 	logsctrl "telebrain/controllers/logs"
+	modelsctrl "telebrain/controllers/models"
+	portcheckctrl "telebrain/controllers/portcheck"
 	testticksctrl "telebrain/controllers/testticks"
 	viewsctrl "telebrain/controllers/views"
+	"telebrain/database/repository"
 	domainagent "telebrain/domain/agent"
 	attachmentdomain "telebrain/domain/attachment"
 	"telebrain/domain/event"
@@ -155,8 +162,24 @@ func provideAdviceAnalyzer(resolver domainagent.Resolver, settings settingsdomai
 	}
 }
 
+// provideChangelogController serves the release notes embedded in the executable.
+func provideChangelogController() *changelogctrl.Controller {
+	return changelogctrl.NewController(environment.Version, environment.Changelog)
+}
+
+// provideConsoleExtras gathers the controllers of the console routes that stand alone.
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller) routers.Extras {
+	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports}
+}
+
+// provideAwaitingAdvice is the advice repository of every reader of delivered advice; it waits for the delivery in
+// flight of the runner, which itself works on the repository underneath.
+func provideAwaitingAdvice(advice *repository.InboxAdviceRepository, runner *inboxservice.AdviceRunner) *inboxservice.AwaitingAdvice {
+	return &inboxservice.AwaitingAdvice{AdviceRepository: advice, Delivery: runner}
+}
+
 // provideAdviceRunner assembles the proactive advice; the bot it delivers through is attached when the bot is connected.
-func provideAdviceRunner(advice inboxdomain.AdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, now func() time.Time) *inboxservice.AdviceRunner {
+func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, now func() time.Time) *inboxservice.AdviceRunner {
 	return &inboxservice.AdviceRunner{Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Now: now}
 }
 

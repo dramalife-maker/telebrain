@@ -24,6 +24,14 @@ func SetCompileVersion(version string) {
 // Version returns the build version reported by GET /api/status.
 func Version() string { return compileVersion }
 
+var changelog string
+
+// SetChangelog records the text of the CHANGELOG file embedded at build time.
+func SetChangelog(text string) { changelog = text }
+
+// Changelog returns the CHANGELOG text embedded at build time; empty when none was recorded.
+func Changelog() string { return changelog }
+
 // Options are the startup options from the command line.
 type Options struct {
 	// DBPath is the SQLite file the process uses.

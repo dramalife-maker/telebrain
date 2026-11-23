@@ -2,6 +2,9 @@
 package routers
 
 import (
+	brainctrl "telebrain/controllers/brain"
+	calendarctrl "telebrain/controllers/calendar"
+	changelogctrl "telebrain/controllers/changelog"
 	eventsctrl "telebrain/controllers/events"
 	followupctrl "telebrain/controllers/followup"
 	"telebrain/controllers/handler"
@@ -10,6 +13,8 @@ import (
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
 	"telebrain/controllers/middleware"
+	modelsctrl "telebrain/controllers/models"
+	portcheckctrl "telebrain/controllers/portcheck"
 	projectctrl "telebrain/controllers/project"
 	schedulectrl "telebrain/controllers/schedule"
 	sessionctrl "telebrain/controllers/session"
@@ -36,9 +41,20 @@ const (
 	sessionUnavailableMessage        = "服務未就緒，無法瀏覽 session"
 	scheduleUnavailableMessage       = "服務未就緒，無法瀏覽排程"
 	followupsUnavailableMessage      = "服務未就緒，無法讀取進行中工作"
+	modelsUnavailableMessage         = "服務未就緒"
 	scheduleUnparsableMessage        = "排程資料格式錯誤"
 	schedulePreviewUnparsableMessage = "請提供 cron 與 is_recurring"
 )
+
+// Extras are the controllers of the console routes that need nothing of the others; a nil one is not served.
+type Extras struct {
+	Followups *followupctrl.Controller
+	Calendar  *calendarctrl.Controller
+	Changelog *changelogctrl.Controller
+	Models    *modelsctrl.Controller
+	Brain     *brainctrl.Controller
+	PortCheck *portcheckctrl.Controller
+}
 
 // Console registers the console, settings and MCP routes.
 type Console struct {
@@ -58,7 +74,7 @@ type Console struct {
 	userClient *userclientctrl.Controller
 	inbox      *inboxctrl.Controller
 	ticks      *testticksctrl.Controller
-	followups  *followupctrl.Controller
+	extras     Extras
 	runtime    runtimedomain.StatusProvider
 }
 
@@ -80,10 +96,10 @@ func NewConsole(
 	userClient *userclientctrl.Controller,
 	inbox *inboxctrl.Controller,
 	ticks *testticksctrl.Controller,
-	followups *followupctrl.Controller,
+	extras Extras,
 	runtime runtimedomain.StatusProvider,
 ) *Console {
-	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, inbox: inbox, ticks: ticks, followups: followups, runtime: runtime}
+	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, inbox: inbox, ticks: ticks, extras: extras, runtime: runtime}
 }
 
 // Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
@@ -170,7 +186,21 @@ func (console *Console) Register(app *fiber.App) {
 
 		followups := api.Group("/followups", middleware.RequireRunning(console.runtime, followupsUnavailableMessage))
 		{
-			followups.Get("", handler.ResponseHandler(console.followups.List))
+			followups.Get("", handler.ResponseHandler(console.extras.Followups.List))
+		}
+
+		calendar := api.Group("/calendar", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
+		{
+			calendar.Get("", handler.QueryHandler(console.extras.Calendar.Get))
+		}
+
+		api.Get("/changelog", handler.ResponseHandler(console.extras.Changelog.Get))
+		api.Get("/brain", handler.ResponseHandler(console.extras.Brain.Get))
+
+		models := api.Group("/models", middleware.RequireRunning(console.runtime, modelsUnavailableMessage))
+		{
+			models.Get("", handler.QueryHandler(console.extras.Models.List))
+			models.Put("/toggle", handler.BodyHandler(console.extras.Models.Toggle, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		}
 
 		schedules := api.Group("/schedules", middleware.RequireRunning(console.runtime, scheduleUnavailableMessage))
@@ -193,6 +223,7 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Get("/config", handler.ResponseHandler(console.settings.Get))
 		settings.Put("/config", handler.BodyHandler(console.settings.Put, handler.WithUnmarshalMessage("設定內容無法解析")))
 		settings.Post("/apply", handler.ResponseHandler(console.settings.Apply))
+		settings.Post("/check-port", handler.BodyHandler(console.extras.PortCheck.Check, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 
 		settings.Get("/user-client/status", handler.ResponseHandler(console.userClient.Status))
 		settings.Post("/user-client/start", handler.BodyHandler(console.userClient.Start, handler.WithUnmarshalMessage(requestUnparsableMessage)))

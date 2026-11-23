@@ -67,6 +67,15 @@ func (state *State) IsPortAvailable(port uint16) bool {
 	return true
 }
 
+// IsServedPort reports whether port is the port the console is served at; it is never free for another listener, and a
+// check of it must not count that against it.
+func (state *State) IsServedPort(port uint16) bool {
+	state.mutex.Lock()
+	defer state.mutex.Unlock()
+	_, text, err := net.SplitHostPort(state.address)
+	return err == nil && text == strconv.Itoa(int(port))
+}
+
 // BaseURL is the http address the console is served at, or "" before the first mode has started.
 func (state *State) BaseURL() string {
 	state.mutex.Lock()

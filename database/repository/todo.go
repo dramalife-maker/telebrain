@@ -170,6 +170,11 @@ func (repository *TodoRepository) ListDoneWithCompletedAt(ctx context.Context, l
 	return repository.list(ctx, "completed", completedSelect, limit)
 }
 
+// ListDoneDueBetween lists the done todos whose due day (YYYY-MM-DD) is from through to, by due time then id.
+func (repository *TodoRepository) ListDoneDueBetween(ctx context.Context, from, to string) ([]todo.Todo, error) {
+	return repository.list(ctx, "done in range", todoSelect+"WHERE t.status = 'done' AND t.due_at IS NOT NULL AND substr(t.due_at, 1, 10) >= ? AND substr(t.due_at, 1, 10) <= ? ORDER BY t.due_at, t.id", from, to)
+}
+
 // SetStatus changes the status and start time; it reports false when the todo is missing or already has the status.
 func (repository *TodoRepository) SetStatus(ctx context.Context, id int64, status string, startAt *todo.When, at time.Time) (bool, error) {
 	stamp := models.Time{Time: at}
