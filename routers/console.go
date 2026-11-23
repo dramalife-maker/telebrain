@@ -3,6 +3,7 @@ package routers
 
 import (
 	eventsctrl "telebrain/controllers/events"
+	followupctrl "telebrain/controllers/followup"
 	"telebrain/controllers/handler"
 	inboxctrl "telebrain/controllers/inbox"
 	logsctrl "telebrain/controllers/logs"
@@ -34,6 +35,7 @@ const (
 	projectUnavailableMessage        = "服務未就緒，無法管理專案"
 	sessionUnavailableMessage        = "服務未就緒，無法瀏覽 session"
 	scheduleUnavailableMessage       = "服務未就緒，無法瀏覽排程"
+	followupsUnavailableMessage      = "服務未就緒，無法讀取進行中工作"
 	scheduleUnparsableMessage        = "排程資料格式錯誤"
 	schedulePreviewUnparsableMessage = "請提供 cron 與 is_recurring"
 )
@@ -56,6 +58,7 @@ type Console struct {
 	userClient *userclientctrl.Controller
 	inbox      *inboxctrl.Controller
 	ticks      *testticksctrl.Controller
+	followups  *followupctrl.Controller
 	runtime    runtimedomain.StatusProvider
 }
 
@@ -77,9 +80,10 @@ func NewConsole(
 	userClient *userclientctrl.Controller,
 	inbox *inboxctrl.Controller,
 	ticks *testticksctrl.Controller,
+	followups *followupctrl.Controller,
 	runtime runtimedomain.StatusProvider,
 ) *Console {
-	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, inbox: inbox, ticks: ticks, runtime: runtime}
+	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, inbox: inbox, ticks: ticks, followups: followups, runtime: runtime}
 }
 
 // Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
@@ -87,6 +91,7 @@ func NewConsole(
 func (console *Console) Register(app *fiber.App) {
 	if console.ticks != nil && console.ticks.Enabled {
 		app.Post(testticksctrl.AdvicePath, middleware.SameOrigin, handler.ResponseHandler(console.ticks.Advice))
+		app.Post(testticksctrl.HeartbeatPath, middleware.SameOrigin, handler.ResponseHandler(console.ticks.Heartbeat))
 	}
 
 	app.Get("/", middleware.SameOrigin, console.views.Page)
@@ -161,6 +166,11 @@ func (console *Console) Register(app *fiber.App) {
 			projects.Post("", handler.BodyHandler(console.projects.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			projects.Put("/:id", handler.BodyHandler(console.projects.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			projects.Delete("/:id", handler.ResponseHandler(console.projects.Delete))
+		}
+
+		followups := api.Group("/followups", middleware.RequireRunning(console.runtime, followupsUnavailableMessage))
+		{
+			followups.Get("", handler.ResponseHandler(console.followups.List))
 		}
 
 		schedules := api.Group("/schedules", middleware.RequireRunning(console.runtime, scheduleUnavailableMessage))

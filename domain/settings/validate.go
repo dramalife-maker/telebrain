@@ -145,19 +145,50 @@ func (heartbeat HeartbeatConfig) normalizedActiveHours() string {
 	return strings.TrimSpace(*heartbeat.ActiveHours)
 }
 
-// validateActiveHours accepts HH:MM-HH:MM with different start and end.
-func validateActiveHours(value string) error {
+// ActiveHours is a window of the day, [Start, End) in minutes after midnight; Start after End means the window
+// crosses midnight.
+type ActiveHours struct {
+	Start, End int
+}
+
+// ParseActiveHours reads HH:MM-HH:MM with different start and end.
+func ParseActiveHours(value string) (ActiveHours, error) {
 	startText, endText, hasSeparator := strings.Cut(value, "-")
 	if !hasSeparator {
-		return fmt.Errorf("%q 不是 HH:MM-HH:MM 格式", value)
+		return ActiveHours{}, fmt.Errorf("%q 不是 HH:MM-HH:MM 格式", value)
 	}
 	start, startErr := time.Parse("15:04", strings.TrimSpace(startText))
 	end, endErr := time.Parse("15:04", strings.TrimSpace(endText))
 	if startErr != nil || endErr != nil {
-		return fmt.Errorf("%q 不是 HH:MM-HH:MM 格式", value)
+		return ActiveHours{}, fmt.Errorf("%q 不是 HH:MM-HH:MM 格式", value)
 	}
 	if start.Equal(end) {
-		return fmt.Errorf("%q 的起訖時間不得相同", value)
+		return ActiveHours{}, fmt.Errorf("%q 的起訖時間不得相同", value)
 	}
-	return nil
+	return ActiveHours{Start: start.Hour()*60 + start.Minute(), End: end.Hour()*60 + end.Minute()}, nil
+}
+
+// Contains reports whether the clock reading of moment, in its own zone, is inside the window.
+func (hours ActiveHours) Contains(moment time.Time) bool {
+	at := moment.Hour()*60 + moment.Minute()
+	if hours.Start < hours.End {
+		return hours.Start <= at && at < hours.End
+	}
+	return at >= hours.Start || at < hours.End
+}
+
+// ActiveWindow is the active hours of the heartbeat; false when none are set or they cannot be read.
+func (heartbeat HeartbeatConfig) ActiveWindow() (ActiveHours, bool) {
+	value := heartbeat.normalizedActiveHours()
+	if value == "" {
+		return ActiveHours{}, false
+	}
+	hours, err := ParseActiveHours(value)
+	return hours, err == nil
+}
+
+// validateActiveHours accepts HH:MM-HH:MM with different start and end.
+func validateActiveHours(value string) error {
+	_, err := ParseActiveHours(value)
+	return err
 }

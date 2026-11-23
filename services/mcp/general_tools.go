@@ -55,6 +55,8 @@ type GeneralTools struct {
 	propose  ProjectProposer
 	files    FileQueue
 	now      func() time.Time
+	// checklist is the path of HEARTBEAT.md; empty offers no heartbeat tools.
+	checklist string
 }
 
 // NewGeneralTools creates the tools; now is time.Now in production.
@@ -283,8 +285,18 @@ func (tools *GeneralTools) SendFile(ctx context.Context, arguments SendFileArgum
 	return "已排入檔案。"
 }
 
-// sendablePath is the real path of a regular file of at most 50 MiB that lies inside an enabled project.
+// sendablePath is the real path of a regular file of at most 50 MiB that lies inside an enabled project. A path
+// outside every enabled project is refused before the file is looked at, so the answer does not tell whether a file
+// outside the projects exists.
 func (tools *GeneralTools) sendablePath(ctx context.Context, path string) (string, error) {
+	listed, err := tools.projects.Handle(ctx)
+	if err != nil {
+		return "", err
+	}
+	located, err := locatePath(path)
+	if err != nil || !withinProject(listed, located) {
+		return "", errors.New("路徑不在任何已啟用的專案內。")
+	}
 	resolved, err := resolveExisting(path)
 	if err != nil {
 		return "", errors.New("無法解析路徑；請傳絕對路徑。")
@@ -298,22 +310,58 @@ func (tools *GeneralTools) sendablePath(ctx context.Context, path string) (strin
 	case info.Size() > maxSendFileBytes:
 		return "", errors.New("檔案超過 50 MiB。")
 	}
-	listed, err := tools.projects.Handle(ctx)
+	return resolved, nil
+}
+
+// withinProject reports whether path is an enabled project directory or lies below one.
+func withinProject(listed []project.Project, path string) bool {
+	for _, entry := range listed {
+		root, err := project.ResolvePath(entry.Path)
+		if entry.Enabled && err == nil && (root == path || strictlyInside(root, path)) {
+			return true
+		}
+	}
+	return false
+}
+
+// locatePath is the absolute path with the symbolic links resolved as far as the path exists; the part that does not
+// exist is kept as written.
+func locatePath(path string) (string, error) {
+	absolute, err := absolutePath(path)
 	if err != nil {
 		return "", err
 	}
-	for _, entry := range listed {
-		root, rootErr := project.ResolvePath(entry.Path)
-		if entry.Enabled && rootErr == nil && strictlyInside(root, resolved) {
-			return resolved, nil
+	existing, missing := absolute, ""
+	for {
+		resolved, err := filepath.EvalSymlinks(existing)
+		if err == nil {
+			return strings.TrimPrefix(filepath.Join(resolved, missing), `\\?\`), nil
 		}
+		parent := filepath.Dir(existing)
+		if parent == existing {
+			return absolute, nil
+		}
+		missing = filepath.Join(filepath.Base(existing), missing)
+		existing = parent
 	}
-	return "", errors.New("路徑不在任何已啟用的專案內。")
 }
 
 // resolveExisting is the absolute path of an existing file with symbolic links resolved; a leading ~ is the home
 // directory.
 func resolveExisting(path string) (string, error) {
+	absolute, err := absolutePath(path)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := filepath.EvalSymlinks(absolute)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimPrefix(resolved, `\\?\`), nil
+}
+
+// absolutePath is the absolute form of path; a leading ~ is the home directory.
+func absolutePath(path string) (string, error) {
 	if rest, isHome := strings.CutPrefix(path, "~"); isHome && (rest == "" || rest[0] == '/' || rest[0] == '\\') {
 		home := os.Getenv("HOME")
 		if home == "" {
@@ -323,15 +371,7 @@ func resolveExisting(path string) (string, error) {
 			path = home + rest
 		}
 	}
-	absolute, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(absolute)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimPrefix(resolved, `\\?\`), nil
+	return filepath.Abs(path)
 }
 
 // strictlyInside reports whether path lies below root; root itself is not inside.

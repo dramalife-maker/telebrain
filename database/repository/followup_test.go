@@ -1,0 +1,162 @@
+package repository
+
+import (
+	"context"
+	"io"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"telebrain/cmd/rdbms/migrate"
+	"telebrain/domain/followup"
+
+	"pkg/rdbms"
+)
+
+func newFollowupFixture(t *testing.T) (context.Context, *FollowupRepository) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	t.Cleanup(cancel)
+	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "followup.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = rdbms.Close(db) })
+	if err := migrate.Run(ctx, db, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	return ctx, NewFollowupRepository(db)
+}
+
+func followupDraft(title, next string) followup.Draft {
+	return followup.Draft{Title: title, Prompt: "查 " + title, ChatID: -1002346896729, AgentType: "fake", NextRun: at(next), IntervalSeconds: 60}
+}
+
+// Feature: 交辦追蹤儲存
+//
+//	Scenario: 寫入的欄位完整讀回，新追蹤是 active、未嘗試、未通知，時間以 +08:00 儲存（go-heartbeat-followups: Followup parity）
+//	  Given 一筆帶 thread、專案欄位空白與 model 的追蹤
+//	  When 寫入並讀回
+//	  Then 欄位相同；status active、attempt_count 0、brain_notified false；資料庫裡的 next_run 是帶 +08:00 的文字；不存在的 id 回 nil
+func Test_FollowupRepository_AddAndGet(t *testing.T) {
+	ctx, repository := newFollowupFixture(t)
+	thread, model := int64(1348), "opus"
+	draft := followupDraft("CI", "2026-08-03 01:00")
+	draft.ThreadID, draft.AgentModel = &thread, &model
+
+	id, err := repository.Add(ctx, draft, at("2026-08-01 00:00"))
+	got, getErr := repository.Get(ctx, id)
+	missing, missingErr := repository.Get(ctx, 999)
+
+	var stored string
+	if scanErr := repository.db.WithContext(ctx).Raw("SELECT next_run FROM followups WHERE id = ?", id).Scan(&stored).Error; scanErr != nil {
+		t.Fatal(scanErr)
+	}
+	if err != nil || getErr != nil || missingErr != nil || missing != nil || got == nil {
+		t.Fatalf("add %v, get %v %v, missing %v %v", err, got, getErr, missing, missingErr)
+	}
+	if got.Title != "CI" || got.Prompt != "查 CI" || got.ChatID != -1002346896729 || *got.ThreadID != 1348 || *got.AgentModel != "opus" || got.ProjectID != nil ||
+		got.IntervalSeconds != 60 || got.AttemptCount != 0 || got.Status != "active" || got.BrainNotified || got.ResultSummary != nil || !got.NextRun.Equal(at("2026-08-03 01:00")) {
+		t.Fatalf("followup = %+v", got)
+	}
+	if stored != "2026-08-03 09:00:00+08:00" {
+		t.Fatalf("stored next_run = %q", stored)
+	}
+}
+
+// Feature: 交辦追蹤儲存
+//
+//	Scenario: 到期只含 active 且 next_run 不晚於現在的追蹤；被外部工具強制成 Unix epoch 的也讀得到（go-heartbeat-followups: Followup parity）
+//	  Given 現在 2026-08-01 01:10 UTC：到期的、未到期的、已完成的、被寫成 1970-01-01 08:00:00+08:00 的各一筆
+//	  When 查到期
+//	  Then 依 id 回到期的與 1970 那筆，1970 那筆的時間是 UTC 的 Unix epoch
+func Test_FollowupRepository_Due(t *testing.T) {
+	ctx, repository := newFollowupFixture(t)
+	due, _ := repository.Add(ctx, followupDraft("due", "2026-08-01 01:00"), at("2026-08-01 00:00"))
+	_, _ = repository.Add(ctx, followupDraft("later", "2026-08-02 01:00"), at("2026-08-01 00:00"))
+	finished, _ := repository.Add(ctx, followupDraft("finished", "2026-08-01 01:00"), at("2026-08-01 00:00"))
+	forced, _ := repository.Add(ctx, followupDraft("forced", "2099-01-01 00:00"), at("2026-08-01 00:00"))
+	if _, err := repository.Cancel(ctx, finished); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.db.WithContext(ctx).Exec("UPDATE followups SET next_run = '1970-01-01 08:00:00+08:00' WHERE id = ?", forced).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	rows, err := repository.Due(ctx, at("2026-08-01 01:10"))
+
+	if err != nil || len(rows) != 2 || rows[0].ID != due || rows[1].ID != forced || !rows[1].NextRun.Equal(time.Unix(0, 0)) {
+		t.Fatalf("due %+v, %v", rows, err)
+	}
+}
+
+// Feature: 交辦追蹤儲存
+//
+//	Scenario: 認領是條件式更新：只有看到相同 next_run 的第一個呼叫者拿到，次數加一並移到下次；沒認領到的回 nil（go-heartbeat-followups: Followup parity）
+//	  Given 一筆 next_run 為 01:00 的追蹤
+//	  When 兩個呼叫者都以 01:00 認領，之後再以過期的 01:00 認領一次，最後以 epoch 強制到期的追蹤用 epoch 認領
+//	  Then 第一個拿到 attempt_count 1 與新的 next_run；第二個與過期的回 nil；epoch 那筆可被認領
+func Test_FollowupRepository_ClaimOnce(t *testing.T) {
+	ctx, repository := newFollowupFixture(t)
+	id, _ := repository.Add(ctx, followupDraft("CI", "2026-08-01 01:00"), at("2026-08-01 00:00"))
+	forced, _ := repository.Add(ctx, followupDraft("forced", "2099-01-01 00:00"), at("2026-08-01 00:00"))
+	if err := repository.db.WithContext(ctx).Exec("UPDATE followups SET next_run = '1970-01-01 08:00:00+08:00' WHERE id = ?", forced).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	first, firstErr := repository.Claim(ctx, id, at("2026-08-01 01:00"), at("2026-08-01 01:11"))
+	second, secondErr := repository.Claim(ctx, id, at("2026-08-01 01:00"), at("2026-08-01 01:12"))
+	stale, staleErr := repository.Claim(ctx, id, at("2026-08-01 01:00"), at("2026-08-01 01:13"))
+	epoch, epochErr := repository.Claim(ctx, forced, time.Unix(0, 0), at("2026-08-01 01:14"))
+
+	if firstErr != nil || secondErr != nil || staleErr != nil || epochErr != nil {
+		t.Fatalf("errors %v %v %v %v", firstErr, secondErr, staleErr, epochErr)
+	}
+	if first == nil || first.AttemptCount != 1 || !first.NextRun.Equal(at("2026-08-01 01:11")) || second != nil || stale != nil {
+		t.Fatalf("first %+v, second %v, stale %v", first, second, stale)
+	}
+	if epoch == nil || epoch.AttemptCount != 1 || !epoch.NextRun.Equal(at("2026-08-01 01:14")) {
+		t.Fatalf("epoch = %+v", epoch)
+	}
+}
+
+// Feature: 交辦追蹤儲存
+//
+//	Scenario: 完成、取消與放棄只作用在 active 的追蹤，完成後等待通知 brain 直到標記（go-heartbeat-followups: Followup parity）
+//	  Given 四筆 active 追蹤，其中一筆已用到 24 次
+//	  When 完成第一筆（兩次）、取消第二筆、對第三筆與用滿的第四筆放棄、再標記第一筆已通知
+//	  Then 第一筆第一次回完成列、第二次回 nil；取消的不能再取消也不能完成；只有用滿的被放棄；待通知清單在標記前只有第一筆、標記後為空且不會重複標記
+func Test_FollowupRepository_Lifecycle(t *testing.T) {
+	ctx, repository := newFollowupFixture(t)
+	var ids []int64
+	for _, title := range []string{"a", "b", "c", "d"} {
+		id, _ := repository.Add(ctx, followupDraft(title, "2026-08-01 01:00"), at("2026-08-01 00:00"))
+		ids = append(ids, id)
+	}
+	if err := repository.db.WithContext(ctx).Exec("UPDATE followups SET attempt_count = ? WHERE id = ?", followup.MaxAttempts, ids[3]).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	done, _ := repository.Complete(ctx, ids[0], "好了")
+	again, _ := repository.Complete(ctx, ids[0], "又好了")
+	cancelled, _ := repository.Cancel(ctx, ids[1])
+	cancelledAgain, _ := repository.Cancel(ctx, ids[1])
+	completeCancelled, _ := repository.Complete(ctx, ids[1], "x")
+	earlyAbandon, _ := repository.AbandonAtLimit(ctx, ids[2])
+	abandoned, _ := repository.AbandonAtLimit(ctx, ids[3])
+	pending, _ := repository.PendingNotices(ctx)
+	marked, _ := repository.MarkNotified(ctx, ids[0])
+	markedAgain, _ := repository.MarkNotified(ctx, ids[0])
+	afterMark, _ := repository.PendingNotices(ctx)
+	last, _ := repository.Get(ctx, ids[3])
+
+	if done == nil || done.Status != "done" || *done.ResultSummary != "好了" || done.BrainNotified || again != nil {
+		t.Fatalf("done %+v, again %v", done, again)
+	}
+	if !cancelled || cancelledAgain || completeCancelled != nil || earlyAbandon || !abandoned || last.Status != "abandoned" {
+		t.Fatalf("cancel %v %v, complete %v, abandon %v %v, last %+v", cancelled, cancelledAgain, completeCancelled, earlyAbandon, abandoned, last)
+	}
+	if len(pending) != 1 || pending[0].ID != ids[0] || !marked || markedAgain || len(afterMark) != 0 {
+		t.Fatalf("pending %+v, marked %v %v, after %+v", pending, marked, markedAgain, afterMark)
+	}
+}

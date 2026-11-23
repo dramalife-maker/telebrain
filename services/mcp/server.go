@@ -15,7 +15,7 @@ import (
 
 // NewHandler returns the Streamable HTTP handler of the todo tools. Every request is answered on its own,
 // so a client keeps working across a restart of the process.
-func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools, inbox *InboxTools, general *GeneralTools) http.Handler {
+func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools, inbox *InboxTools, general *GeneralTools, followups *FollowupTools) http.Handler {
 	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: ServerName, Version: environment.Version()}, nil)
 	registerTodoTools(server, todos)
 	registerMessageTools(server, messages)
@@ -23,6 +23,7 @@ func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools,
 	registerScheduleTools(server, schedules)
 	registerInboxTools(server, inbox)
 	registerGeneralTools(server, general)
+	registerFollowupTools(server, followups)
 	return sdkmcp.NewStreamableHTTPHandler(
 		func(*http.Request) *sdkmcp.Server { return server },
 		&sdkmcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
@@ -42,6 +43,8 @@ func ToolNames() []string {
 		"inbox_schedule_get", "inbox_schedule_set", "inbox_summary_get", "inbox_digest_run",
 		"inbox_advice_propose", "inbox_advice_adopt_draft", "inbox_advice_dismiss",
 		"project_list", "project_propose", "send_file", "datetime_now", "datetime_convert", "datetime_add",
+		"heartbeat_list", "heartbeat_add", "heartbeat_remove",
+		"followup_add", "followup_list", "followup_cancel", "followup_complete",
 	}
 }
 
@@ -95,6 +98,46 @@ func registerGeneralTools(server *sdkmcp.Server, tools *GeneralTools) {
 			property{"thread_id", stringSchema("目標 topic；一般對話省略或傳 null。")},
 			property{"caption", stringSchema("可選；Telegram document caption，超過 1024 字元會截斷。")}),
 		tools.SendFile)
+	if tools.checklist == "" {
+		return
+	}
+	register(server, "heartbeat_list", "列出心跳清單（HEARTBEAT.md）的項目，附編號。心跳會定時喚醒你逐項檢查這些事。",
+		objectSchema(nil), func(ctx context.Context, _ struct{}) string { return tools.HeartbeatList(ctx) })
+	register(server, "heartbeat_add", "把一件沒有固定時間點、需要持續留意或定期自查的事加進心跳清單。有固定時間點的事用 schedule_add。重複的項目不會再加。",
+		objectSchema([]string{"text"}, property{"text", stringSchema("要加入清單的一項事情，一句話。")}), tools.HeartbeatAdd)
+	register(server, "heartbeat_remove", "從心跳清單移除一項（不再持續留意）。item 傳 heartbeat_list 的編號，或與項目完全相同的文字。",
+		objectSchema([]string{"item"}, property{"item", stringSchema("heartbeat_list 的編號，或與項目完全相同的文字。")}), tools.HeartbeatRemove)
+}
+
+// registerFollowupTools adds the followup_* tools; a handler without them does not offer them.
+func registerFollowupTools(server *sdkmcp.Server, tools *FollowupTools) {
+	if tools == nil {
+		return
+	}
+	followupID := objectSchema([]string{"followup_id"}, property{"followup_id", integerSchema("followup_list 裡看到的編號。")})
+	register(server, "followup_add",
+		"建立一個交辦後進度追蹤（followup）。用於非阻塞 MCP 交辦後稍後查進度；不是使用者時間提醒——那種用 schedule_add。預設約 5 分鐘後第一次查詢。",
+		objectSchema([]string{"title", "prompt", "chat_id", "agent_type"},
+			property{"title", stringSchema("追蹤標題。")},
+			property{"prompt", stringSchema("自足的查詢指引（須含外部 session／job id 等）；執行時會附上 followup id。")},
+			property{"chat_id", stringSchema("回報目標 chat；原樣帶入前綴裡的 chat_id。")},
+			property{"agent_type", stringSchema("catalog 內的 agent 名稱。")},
+			property{"message_thread_id", stringSchema("回報目標 topic；一般對話省略或傳 null。")},
+			property{"interval_seconds", integerSchema("再查間隔秒數；省略為 300，下限 60。")},
+			property{"project", stringSchema("可選專案名稱。")},
+			property{"agent_model", stringSchema("可選，覆蓋該 agent 的預設 model。")},
+		),
+		tools.Add)
+	register(server, "followup_list", "列出 followup（交辦後進度追蹤），不含排程。", objectSchema(nil),
+		func(ctx context.Context, _ struct{}) string { return tools.List(ctx) })
+	register(server, "followup_cancel", "取消一個尚在追蹤的 followup，之後不會再觸發。", followupID, tools.Cancel)
+	register(server, "followup_complete",
+		"標記 followup 已完成並寫入最終結果摘要。僅短命 followup agent 在判定完成時呼叫；會觸發最終回報與原 brain session 通知佇列。",
+		objectSchema([]string{"followup_id", "result_summary"},
+			property{"followup_id", integerSchema("followup_list 裡看到的編號。")},
+			property{"result_summary", stringSchema("最終結果摘要；會 silent 注入原 brain session。")},
+		),
+		tools.Complete)
 }
 
 // registerInboxTools adds the inbox_* tools; a handler without inbox tools does not offer them.

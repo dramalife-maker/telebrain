@@ -73,6 +73,8 @@ type Dependencies struct {
 	Trim     AuditTrimmer
 	Resolver domain.Resolver
 	Replies  ReplySource
+	// Followups are the use cases the due followups run on; without them no followup runs.
+	Followups FollowupDependencies
 }
 
 // Options are what a running scheduler is configured with.
@@ -133,6 +135,7 @@ func (scheduler *Scheduler) Tick(ctx context.Context) {
 	for _, row := range due {
 		scheduler.fire(ctx, row, now)
 	}
+	scheduler.tickFollowups(ctx, now)
 	if _, err := scheduler.deps.Trim.Handle(ctx); err != nil {
 		slog.WarnContext(ctx, "could not trim the audit log", "error", err)
 	}
@@ -302,16 +305,25 @@ func redactBotToken(text string) string {
 
 // send delivers text to the chat of the schedule, cut to the platform limit.
 func (scheduler *Scheduler) send(ctx context.Context, row schedule.Schedule, text string, format chat.Format) error {
-	var thread *string
-	if row.ThreadID != nil {
-		value := strconv.FormatInt(*row.ThreadID, 10)
-		thread = &value
-	}
+	return scheduler.sendTo(ctx, row.ChatID, row.ThreadID, text, format)
+}
+
+// sendTo delivers text to a chat and thread, cut to the platform limit.
+func (scheduler *Scheduler) sendTo(ctx context.Context, chatID int64, threadID *int64, text string, format chat.Format) error {
 	_, err := scheduler.options.Messenger.Send(ctx, chat.SendRequest{
-		ChatID: strconv.FormatInt(row.ChatID, 10), ThreadID: thread,
+		ChatID: strconv.FormatInt(chatID, 10), ThreadID: threadText(threadID),
 		Text: brain.Fit(text, scheduler.options.Messenger.MaxMessageLength()), Format: format,
 	})
 	return err
+}
+
+// threadText is the thread identifier as the chat platform takes it, or nil for the main conversation.
+func threadText(threadID *int64) *string {
+	if threadID == nil {
+		return nil
+	}
+	value := strconv.FormatInt(*threadID, 10)
+	return &value
 }
 
 // report sends a plain notice to the chat of the schedule.

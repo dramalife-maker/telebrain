@@ -11,6 +11,8 @@ import (
 	attachmentquery "telebrain/application/attachment/query"
 	auditcommand "telebrain/application/audit/command"
 	commonquery "telebrain/application/common/query"
+	followupcommand "telebrain/application/followup/command"
+	followupquery "telebrain/application/followup/query"
 	inboxcommand "telebrain/application/inbox/command"
 	inboxquery "telebrain/application/inbox/query"
 	memorycommand "telebrain/application/memory/command"
@@ -32,6 +34,7 @@ import (
 	todotypequery "telebrain/application/todotype/query"
 	userclientcommand "telebrain/application/userclient/command"
 	userclientquery "telebrain/application/userclient/query"
+	followupctrl "telebrain/controllers/followup"
 	inboxctrl "telebrain/controllers/inbox"
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
@@ -49,6 +52,7 @@ import (
 	attachmentdomain "telebrain/domain/attachment"
 	auditdomain "telebrain/domain/audit"
 	"telebrain/domain/event"
+	followupdomain "telebrain/domain/followup"
 	inboxdomain "telebrain/domain/inbox"
 	memorydomain "telebrain/domain/memory"
 	projectdomain "telebrain/domain/project"
@@ -67,6 +71,7 @@ import (
 	"telebrain/services/conversation"
 	"telebrain/services/downloads"
 	"telebrain/services/events"
+	"telebrain/services/heartbeat"
 	inboxservice "telebrain/services/inbox"
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
@@ -94,6 +99,8 @@ var (
 		wire.Bind(new(memorydomain.Repository), new(*repository.MemoryRepository)),
 		repository.NewScheduleRepository,
 		wire.Bind(new(scheduledomain.Repository), new(*repository.ScheduleRepository)),
+		repository.NewFollowupRepository,
+		wire.Bind(new(followupdomain.Repository), new(*repository.FollowupRepository)),
 		repository.NewSyncRepository,
 		wire.Bind(new(todosyncdomain.ConnectorStore), new(*repository.SyncRepository)),
 		wire.Bind(new(todosyncdomain.SettingsStore), new(*repository.SyncRepository)),
@@ -209,6 +216,22 @@ var (
 		provideDownloads,
 	)
 
+	// FollowupSet provides the followup use cases, the brain's followup tools and the console list.
+	FollowupSet = wire.NewSet(
+		followupcommand.NewCreateFollowup,
+		followupcommand.NewCancelFollowup,
+		followupcommand.NewCompleteFollowup,
+		followupcommand.NewClaimFollowup,
+		followupcommand.NewAbandonFollowup,
+		followupcommand.NewMarkFollowupNotified,
+		followupquery.NewListFollowups,
+		followupquery.NewGetFollowup,
+		followupquery.NewListDueFollowups,
+		followupquery.NewListPendingNotices,
+		mcp.NewFollowupTools,
+		followupctrl.NewController,
+	)
+
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
 	ConversationSet = wire.NewSet(
 		sessionquery.NewGetSession,
@@ -229,10 +252,16 @@ var (
 		relay.New,
 		wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)),
 		wire.Bind(new(mcp.FileQueue), new(*relay.Relay)),
+		wire.Bind(new(followupcommand.ReplyQueue), new(*relay.Relay)),
 		provideBrainWorkdir,
+		conversation.NewFollowupNotifier,
+		wire.Bind(new(followupdomain.Notifier), new(*conversation.FollowupNotifier)),
+		provideFollowupSetup,
 		conversation.NewMemoryNotifier,
 		wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)),
 		conversation.NewService,
+		heartbeat.NewHandle,
+		provideHeartbeatSetup,
 		wire.Bind(new(supervisor.Conversation), new(*conversation.Service)),
 	)
 
@@ -270,7 +299,7 @@ var (
 		mcp.NewMessageTools,
 		mcp.NewMemoryTools,
 		mcp.NewScheduleTools,
-		mcp.NewGeneralTools,
+		provideGeneralTools,
 		mcp.NewHandler,
 		mcpctrl.NewController,
 	)
@@ -376,6 +405,6 @@ var (
 
 // InitializeApp assembles the server for the given startup options.
 func InitializeApp(ctx context.Context, options environment.Options, telegramBaseURL TelegramBaseURL, inboxFeed InboxFeedURL, tickTriggers TestTickTriggers) (*App, func(), error) {
-	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, InboxSet, RuntimeSet, RouteSet, NewApp)
+	wire.Build(DatabaseSet, EventSet, TodoSet, MemorySet, ProjectSet, ScheduleSet, FollowupSet, TodoSyncSet, AttachmentSet, ConversationSet, MCPSet, SettingsSet, UserClientSet, InboxSet, RuntimeSet, RouteSet, NewApp)
 	return nil, nil, nil
 }

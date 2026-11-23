@@ -38,7 +38,7 @@ func post(t *testing.T, handler http.Handler, body string) string {
 //	  When 送出 tools/list
 //	  Then 回傳 send_message 與 mytodo_add、list、update、start、complete、cancel、type_list
 func Test_Handler_ListsTodoTools(t *testing.T) {
-	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, nil)
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, nil, nil)
 
 	body := post(t, handler, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
 
@@ -71,7 +71,7 @@ func Test_Handler_ListsTodoTools(t *testing.T) {
 //	  Then 前者回傳確認卡；後者回傳 isError 的結果
 func Test_Handler_CallsTool_WithNumericChatID(t *testing.T) {
 	fixture := newToolsFixture(t, todo.ConnectorCatalog{})
-	handler := NewHandler(fixture.tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, nil)
+	handler := NewHandler(fixture.tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, nil, nil)
 
 	added := post(t, handler, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"mytodo_add","arguments":{"title":"買菜","chat_id":-1001}}}`)
 	broken := post(t, handler, `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mytodo_complete","arguments":{"todo_id":"x"}}}`)

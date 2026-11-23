@@ -190,7 +190,7 @@ func startSupervisorFull(t *testing.T, telegramURL string, prepare func(*supervi
 	console := routers.NewConsole(
 		settingsctrl.NewController(query.NewGetConfig(settingsRepository), command.NewSaveConfig(settingsRepository, state), command.NewApplyConfig(gate)),
 		statusctrl.NewController(state),
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, state,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, state,
 	)
 	output := &lockedBuffer{}
 	instance := supervisor.New(supervisor.Dependencies{
@@ -201,7 +201,7 @@ func startSupervisorFull(t *testing.T, telegramURL string, prepare func(*supervi
 		Sync:            sync,
 		UserClient:      userClient,
 		Inbox:           firstInbox(inbox),
-		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir()), nil, nil),
+		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir()), nil, nil, conversation.HeartbeatSetup{}, conversation.FollowupSetup{}),
 		TelegramBaseURL: telegramURL,
 		Output:          output,
 	})

@@ -9,6 +9,8 @@ import (
 	"time"
 
 	auditcommand "telebrain/application/audit/command"
+	followupcommand "telebrain/application/followup/command"
+	followupquery "telebrain/application/followup/query"
 	inboxcommand "telebrain/application/inbox/command"
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
@@ -35,8 +37,10 @@ import (
 	userclientdomain "telebrain/domain/userclient"
 	"telebrain/environment"
 	"telebrain/routers"
+	"telebrain/services/brain"
 	"telebrain/services/conversation"
 	"telebrain/services/events"
+	"telebrain/services/heartbeat"
 	inboxservice "telebrain/services/inbox"
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
@@ -157,8 +161,19 @@ func provideAdviceRunner(advice inboxdomain.AdviceRepository, store *inboxservic
 }
 
 // provideTestTicks serves the routes that run one advice tick on demand when they are enabled.
-func provideTestTicks(enabled TestTickTriggers, runner *inboxservice.AdviceRunner, settings settingsdomain.Repository, runtime runtimedomain.StatusProvider) *testticksctrl.Controller {
-	return testticksctrl.NewController(enabled.Enabled, runner, settings, runtime)
+func provideTestTicks(enabled TestTickTriggers, runner *inboxservice.AdviceRunner, beat *heartbeat.Handle, settings settingsdomain.Repository, runtime runtimedomain.StatusProvider) *testticksctrl.Controller {
+	return testticksctrl.NewController(enabled.Enabled, runner, beat, settings, runtime)
+}
+
+// provideHeartbeatSetup is what the conversation service runs the heartbeat with.
+func provideHeartbeatSetup(settings settingsdomain.Repository, handle *heartbeat.Handle) conversation.HeartbeatSetup {
+	return conversation.HeartbeatSetup{Settings: settings, Handle: handle}
+}
+
+// provideGeneralTools serves the datetime, project, send_file and heartbeat tools; the heartbeat checklist lives in the
+// brain working directory.
+func provideGeneralTools(settings settingsdomain.Repository, projects mcp.ProjectLister, propose mcp.ProjectProposer, files mcp.FileQueue, now func() time.Time, workdir conversation.Workdir) *mcp.GeneralTools {
+	return mcp.NewGeneralTools(settings, projects, propose, files, now).WithHeartbeat(string(workdir))
 }
 
 // provideInboxTools serves the inbox_* tools of the brain, with the advice discussion tools.
@@ -285,10 +300,20 @@ func provideSchedulerDependencies(
 	trimAudit *auditcommand.TrimAuditLog,
 	resolver domainagent.Resolver,
 	replies *relay.Relay,
+	followupDue *followupquery.ListDueFollowups,
+	followupGet *followupquery.GetFollowup,
+	followupClaim *followupcommand.ClaimFollowup,
+	followupAbandon *followupcommand.AbandonFollowup,
 ) scheduler.Dependencies {
 	return scheduler.Dependencies{
 		Due: due, Get: get, Claim: claim, Record: record, Projects: projects, Audit: addAudit, Trim: trimAudit, Resolver: resolver, Replies: replies,
+		Followups: scheduler.FollowupDependencies{Due: followupDue, Get: followupGet, Claim: followupClaim, Abandon: followupAbandon},
 	}
+}
+
+// provideFollowupSetup is what the conversation service tells the brain the results of finished followups with.
+func provideFollowupSetup(pending *followupquery.ListPendingNotices, marker *followupcommand.MarkFollowupNotified, notifier *conversation.FollowupNotifier) conversation.FollowupSetup {
+	return conversation.FollowupSetup{Notices: brain.FollowupNotices{Pending: pending, Marker: marker}, Notifier: notifier}
 }
 
 // provideRemote creates the client of the external MCP servers.

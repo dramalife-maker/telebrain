@@ -59,6 +59,8 @@ type Service struct {
 	workdir        Workdir
 	buttons        ButtonHandler
 	discussion     *Discussion
+	heartbeat      HeartbeatSetup
+	followups      FollowupSetup
 }
 
 // MemoryCommands are the memory use cases the /remember command runs.
@@ -123,10 +125,12 @@ func NewService(
 	workdir Workdir,
 	buttons ButtonHandler,
 	discussion *Discussion,
+	heartbeat HeartbeatSetup,
+	followups FollowupSetup,
 ) *Service {
 	return &Service{
 		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
-		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, notifier: notifier, workdir: workdir, buttons: buttons, discussion: discussion,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, notifier: notifier, workdir: workdir, buttons: buttons, discussion: discussion, heartbeat: heartbeat, followups: followups,
 	}
 }
 
@@ -191,7 +195,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		MCPServers: []domain.MCPServer{{
 			Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token,
 		}},
-		Advice: service.adviceDiscussion(), Audit: service.audit,
+		Advice: service.adviceDiscussion(), Audit: service.audit, Followups: service.followups.Notices,
 		Gate: brain.NewToolGate(tools).WithAudit(service.audit),
 		ProjectGate: func(target project.Project) domain.PermissionGate {
 			return brain.NewProjectGate(target, tools, service.audit)
@@ -212,6 +216,10 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		stopSweep = service.downloads.Sweep.Start(ctx, downloads.Options{})
 	}
 	detachNotifier := service.notifier.Attach(conversationBrain)
+	detachFollowups := func() {}
+	if service.followups.Notifier != nil {
+		detachFollowups = service.followups.Notifier.Attach(conversationBrain)
+	}
 	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects)
 	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
 	var turns sync.WaitGroup
@@ -230,6 +238,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		}
 		handle(message, requireMention)
 	})
+	stopHeartbeat := service.startHeartbeat(ctx, conversationBrain)
 	detachDiscussion := func() {}
 	if service.discussion != nil {
 		detachDiscussion = service.discussion.attach(runningBrain{brain: conversationBrain, client: client, deliver: func(message chat.IncomingMessage) { handle(message, false) }})
@@ -268,9 +277,11 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 			slog.Warn("running turns did not finish before shutdown")
 		}
 		detachDiscussion()
+		stopHeartbeat()
 		stopScheduler()
 		stopSweep()
 		detachNotifier()
+		detachFollowups()
 		service.notifier.Wait()
 		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
 		defer cancel()

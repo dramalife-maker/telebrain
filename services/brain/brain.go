@@ -124,6 +124,8 @@ type Options struct {
 	Advice AdviceDiscussion
 	// Audit records the requests an advice discussion turn refuses.
 	Audit AuditWriter
+	// Followups gives the sessions the results of finished followups.
+	Followups FollowupNotices
 	// Now is time.Now in production.
 	Now func() time.Time
 }
@@ -636,6 +638,7 @@ func (brain *Brain) runPrompt(ctx context.Context, active *slot, chatID string, 
 func (brain *Brain) runTurn(ctx context.Context, active *slot, chatID string, threadID *string, text string, turn *adviceTurn) {
 	active.turn.Lock()
 	defer active.turn.Unlock()
+	brain.drainFollowups(ctx, active, chatID, threadID)
 
 	// 1. 佔位訊息
 	request := chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: labelInitial, Format: chat.FormatPlain}

@@ -15,6 +15,7 @@ import (
 	"telebrain/controllers/handler"
 	"telebrain/controllers/middleware"
 	"telebrain/controllers/testticks"
+	"telebrain/domain/heartbeat"
 	runtimedomain "telebrain/domain/runtime"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/entity"
@@ -74,15 +75,15 @@ func settingsOf(adviceEnabled bool) *fake.Settings {
 func Test_Controller_Advice(t *testing.T) {
 	advice := &adviceFake{active: true, delivered: 2}
 	runtime := &modeFake{mode: entity.ModeRunning}
-	controller := testticks.NewController(true, advice, settingsOf(true), runtime)
+	controller := testticks.NewController(true, advice, nil, settingsOf(true), runtime)
 
 	ran := answer(t, controller)
-	disabled := answer(t, testticks.NewController(true, advice, settingsOf(false), runtime))
-	inactive := answer(t, testticks.NewController(true, &adviceFake{}, settingsOf(true), runtime))
-	unreadable := answer(t, testticks.NewController(true, advice, &fake.Settings{LoadError: errors.New("database is locked")}, runtime))
+	disabled := answer(t, testticks.NewController(true, advice, nil, settingsOf(false), runtime))
+	inactive := answer(t, testticks.NewController(true, &adviceFake{}, nil, settingsOf(true), runtime))
+	unreadable := answer(t, testticks.NewController(true, advice, nil, &fake.Settings{LoadError: errors.New("database is locked")}, runtime))
 	failing := &adviceFake{active: true, failure: errors.New("the database is locked")}
-	failed := answer(t, testticks.NewController(true, failing, settingsOf(true), runtime))
-	setup := answer(t, testticks.NewController(true, advice, settingsOf(true), &modeFake{mode: entity.ModeSetup}))
+	failed := answer(t, testticks.NewController(true, failing, nil, settingsOf(true), runtime))
+	setup := answer(t, testticks.NewController(true, advice, nil, settingsOf(true), &modeFake{mode: entity.ModeSetup}))
 
 	if ran["status"] != "ran" || ran["batches"] != float64(2) {
 		t.Fatalf("ran = %v", ran)
@@ -95,5 +96,71 @@ func Test_Controller_Advice(t *testing.T) {
 	}
 	if setup["status"] != "skipped" || setup["reason"] != "advice_runner_unavailable" || advice.ticks != 1 || failing.ticks != 1 {
 		t.Fatalf("setup %v, ticks %d %d", setup, advice.ticks, failing.ticks)
+	}
+}
+
+type heartbeatFake struct {
+	result  heartbeat.Result
+	running bool
+}
+
+func (beat heartbeatFake) TickNow(context.Context) (heartbeat.Result, bool) {
+	return beat.result, beat.running
+}
+
+func answerHeartbeat(t *testing.T, beat testticks.Heartbeat) map[string]any {
+	t.Helper()
+	controller := testticks.NewController(true, &adviceFake{}, beat, settingsOf(true), &modeFake{mode: entity.ModeRunning})
+	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
+	app.Post(testticks.HeartbeatPath, handler.ResponseHandler(controller.Heartbeat))
+	response, err := app.Test(httptest.NewRequest(http.MethodPost, testticks.HeartbeatPath, strings.NewReader("")), fiber.TestConfig{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	raw, _ := io.ReadAll(response.Body)
+	decoded := map[string]any{}
+	if err := json.Unmarshal(raw, &decoded); err != nil || response.StatusCode != http.StatusOK {
+		t.Fatalf("status %d body %q: %v", response.StatusCode, raw, err)
+	}
+	return decoded
+}
+
+// Feature: 測試用 tick 觸發
+//
+//	Scenario: 心跳路由把一次 tick 的結果轉成固定的狀態與原因：略過的原因（停用、時段外、清單空、時區壞）、跑過的回合結果（silent、delivered、failed、busy）、設定讀不到與心跳未執行；狀態碼一律 200（go-heartbeat-followups: Heartbeat parity）
+//	  Given 可編排結果的心跳
+//	  When 逐一觸發
+//	  Then skipped＋disabled／outside_active_hours／empty_checklist／timezone_invalid；ran＋silent／delivered／failed／busy；error＋config_unavailable；沒有心跳時 skipped＋heartbeat_unavailable
+func Test_Controller_Heartbeat(t *testing.T) {
+	ticked := func(tick heartbeat.TickOutcome, turn heartbeat.Outcome) heartbeatFake {
+		return heartbeatFake{running: true, result: heartbeat.Result{Status: heartbeat.Ticked, Tick: tick, Turn: turn}}
+	}
+	cases := []struct {
+		name   string
+		beat   heartbeatFake
+		status string
+		detail string
+	}{
+		{"disabled", ticked(heartbeat.Disabled, 0), "skipped", "disabled"},
+		{"outside the hours", ticked(heartbeat.OutsideActiveHours, 0), "skipped", "outside_active_hours"},
+		{"empty checklist", ticked(heartbeat.EmptyChecklist, 0), "skipped", "empty_checklist"},
+		{"silent", ticked(heartbeat.Ran, heartbeat.Silent), "ran", "silent"},
+		{"delivered", ticked(heartbeat.Ran, heartbeat.Delivered), "ran", "delivered"},
+		{"failed", ticked(heartbeat.Ran, heartbeat.Failed), "ran", "failed"},
+		{"busy", ticked(heartbeat.Ran, heartbeat.Busy), "ran", "busy"},
+		{"bad zone", heartbeatFake{running: true, result: heartbeat.Result{Status: heartbeat.TimezoneInvalid}}, "skipped", "timezone_invalid"},
+		{"no settings", heartbeatFake{running: true, result: heartbeat.Result{Status: heartbeat.ConfigUnavailable}}, "error", "config_unavailable"},
+		{"not running", heartbeatFake{}, "skipped", "heartbeat_unavailable"},
+	}
+	for _, testCase := range cases {
+		got := answerHeartbeat(t, testCase.beat)
+		key := "reason"
+		if testCase.status == "ran" {
+			key = "outcome"
+		}
+		if got["status"] != testCase.status || got[key] != testCase.detail {
+			t.Errorf("%s: %v", testCase.name, got)
+		}
 	}
 }

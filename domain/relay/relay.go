@@ -100,6 +100,18 @@ func (relay *Relay) Put(chatID string, threadID *string, text, format string) {
 	relay.push(entry{key: target, reply: Reply{Text: text, Format: format, Files: files}})
 }
 
+// PutIfAbsent queues text for the conversation only when it has no queued reply, and reports whether it did.
+func (relay *Relay) PutIfAbsent(chatID string, threadID *string, text, format string) bool {
+	target := newKey(chatID, threadID)
+	relay.mutex.Lock()
+	defer relay.mutex.Unlock()
+	if relay.find(target) >= 0 {
+		return false
+	}
+	relay.push(entry{key: target, reply: Reply{Text: text, Format: format}})
+	return true
+}
+
 // AppendFile queues a file for the conversation's reply.
 func (relay *Relay) AppendFile(chatID string, threadID *string, path, caption string) {
 	target := newKey(chatID, threadID)
