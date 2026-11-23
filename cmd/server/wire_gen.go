@@ -168,6 +168,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	sessionRepository := repository.NewSessionRepository(db)
 	listSessions := query9.NewListSessions(sessionRepository)
 	sessionController := session.NewController(listSessions)
+	runRegistry := mcp.NewRunRegistry()
 	setTodoStatus := command2.NewSetTodoStatus(todoRepository, hub, v)
 	getTodo := query3.NewGetTodo(todoRepository)
 	listTodosByStatus := query3.NewListTodosByStatus(todoRepository)
@@ -219,8 +220,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	followupNotifier := conversation.NewFollowupNotifier()
 	completeFollowup := command9.NewCompleteFollowup(followupRepository, relayRelay, followupNotifier)
 	followupTools := mcp.NewFollowupTools(createFollowup, listFollowups, cancelFollowup, completeFollowup, sessionThreads)
-	handler := mcp.NewHandler(todoTools, messageTools, memoryTools, scheduleTools, inboxTools, generalTools, followupTools)
-	mcpController := mcp2.NewController(state, handler)
+	handler := mcp.NewHandler(todoTools, messageTools, memoryTools, scheduleTools, inboxTools, generalTools, followupTools, runRegistry)
+	mcpController := mcp2.NewController(state, runRegistry, handler)
 	viewsController := provideViews()
 	logsController := provideLogs(options)
 	pending := userclient.NewPending()
@@ -280,7 +281,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	getFollowup := query10.NewGetFollowup(followupRepository)
 	claimFollowup := command9.NewClaimFollowup(followupRepository)
 	abandonFollowup := command9.NewAbandonFollowup(followupRepository)
-	dependencies := provideSchedulerDependencies(listDue, getSchedule, claimSchedule, recordScheduleRun, getProject, addAuditLog, trimAuditLog, resolver, relayRelay, listDueFollowups, getFollowup, claimFollowup, abandonFollowup)
+	dependencies := provideSchedulerDependencies(listDue, getSchedule, claimSchedule, recordScheduleRun, getProject, addAuditLog, trimAuditLog, resolver, relayRelay, runRegistry, listDueFollowups, getFollowup, claimFollowup, abandonFollowup)
 	service := scheduler.NewService(dependencies, executor)
 	downloadRepository := repository.NewDownloadRepository(db)
 	getRetention := query15.NewGetRetention(settingsRepository)
@@ -349,7 +350,7 @@ var (
 	)
 
 	// MCPSet provides the MCP todo tools and the guarded endpoint.
-	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewMessageTools, mcp.NewMemoryTools, mcp.NewScheduleTools, provideGeneralTools, mcp.NewHandler, mcp2.NewController)
+	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewMessageTools, mcp.NewMemoryTools, mcp.NewScheduleTools, mcp.NewRunRegistry, wire.Bind(new(mcp2.RunTokens), new(*mcp.RunRegistry)), wire.Bind(new(scheduler.RunTokens), new(*mcp.RunRegistry)), provideGeneralTools, mcp.NewHandler, mcp2.NewController)
 
 	// SettingsSet provides the settings use cases and their controller.
 	SettingsSet = wire.NewSet(query.NewGetConfig, command.NewSaveConfig, command.NewApplyConfig, settings.NewController)

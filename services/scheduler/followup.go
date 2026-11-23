@@ -131,11 +131,19 @@ func (scheduler *Scheduler) runFollowupAgent(ctx context.Context, row followup.F
 		model = row.AgentModel
 	}
 
+	if scheduler.deps.Runs == nil {
+		return errors.New(errNoRunCredentials)
+	}
+	token, endRun := scheduler.deps.Runs.BeginFollowup(row.ID)
+	defer endRun()
+	server := scheduler.options.MCPServer
+	server.Token = token
+
 	var mutex sync.Mutex
 	var transcript []string
 	session, err := resolved.Backend.Open(ctx, domain.OpenOptions{
-		Cwd: cwd, Mode: domain.ModeAuto, Gate: scheduler.gate(writable), Model: model, Effort: resolved.Effort,
-		MCPServers: []domain.MCPServer{scheduler.options.MCPServer},
+		Cwd: cwd, Mode: domain.ModeAuto, Gate: scheduler.followupGate(writable), Model: model, Effort: resolved.Effort,
+		MCPServers: []domain.MCPServer{server},
 		OnEvent: func(event domain.Event) {
 			if event.Kind == domain.EventText {
 				mutex.Lock()

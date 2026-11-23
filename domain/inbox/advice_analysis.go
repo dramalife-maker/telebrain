@@ -7,8 +7,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
 	"unicode/utf8"
+
+	"telebrain/domain/untrusted"
 )
 
 // Limits of one advice run.
@@ -355,21 +356,8 @@ func BuildAdvicePrompt(inputSnapshot string, open []OpenSuggestion) string {
 	return advicePromptHead + renderOpenSuggestions(open) + "<UNTRUSTED_INBOX_MESSAGES>\n" + inputSnapshot + "\n</UNTRUSTED_INBOX_MESSAGES>"
 }
 
-// sanitizeUntrustedField drops angle brackets and turns control characters, U+2028 and U+2029 into spaces.
-func sanitizeUntrustedField(text string) string {
-	var out strings.Builder
-	out.Grow(len(text))
-	for _, char := range text {
-		switch {
-		case char == '<' || char == '>':
-		case char == ' ' || char == ' ' || unicode.IsControl(char):
-			out.WriteByte(' ')
-		default:
-			out.WriteRune(char)
-		}
-	}
-	return out.String()
-}
+// sanitizeUntrustedField is untrusted.Sanitize: angle brackets dropped, control characters turned into spaces.
+func sanitizeUntrustedField(text string) string { return untrusted.Sanitize(text) }
 
 // openSuggestionSummaryChars is the rune limit of a summary in the open suggestion block.
 const openSuggestionSummaryChars = 200

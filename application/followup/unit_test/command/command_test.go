@@ -18,7 +18,7 @@ import (
 var now = time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 
 func create(repository *fake.Followups) *followupcommand.CreateFollowup {
-	settings := schedulefake.Settings{Value: schedule.Settings{Agents: []string{"a2", "fake"}}}
+	settings := schedulefake.Settings{Value: schedule.Settings{Agents: []string{"a2", "fake"}, AllowedChats: []int64{-100}}}
 	projects := schedulefake.Projects{Enabled: map[string]int64{"alpha": 7}}
 	return followupcommand.NewCreateFollowup(repository, settings, projects, func() time.Time { return now })
 }
@@ -61,7 +61,7 @@ func Test_CreateFollowup(t *testing.T) {
 		{"agent", func(input *followupcommand.NewInput) { input.AgentType = "" }, "agent_type 不能是空的。"},
 		{"unknown agent", func(input *followupcommand.NewInput) { input.AgentType = "ghost" }, `沒有 "ghost" 這個 agent。可用的是：["a2", "fake"]`},
 		{"interval", func(input *followupcommand.NewInput) { short := int64(59); input.IntervalSeconds = &short }, "interval_seconds 下限為 60。"},
-		{"chat text", func(input *followupcommand.NewInput) { input.ChatID = "abc" }, "chat_id 必須是整數。"},
+		{"chat text", func(input *followupcommand.NewInput) { input.ChatID = "abc" }, "chat_id 不在允許清單內"},
 		{"thread text", func(input *followupcommand.NewInput) { bad := "x"; input.ThreadID = &bad }, "message_thread_id 必須是整數。"},
 	}
 	for _, testCase := range rejections {
@@ -127,3 +127,25 @@ func Test_CompleteFollowup(t *testing.T) {
 }
 
 func ptr(text string) *string { return &text }
+
+// Feature: 交辦追蹤
+//
+//	Scenario: 目標聊天不在允許清單內的追蹤被拒，沒有寫入；允許的聊天照常建立（go-short-lived-agent-hardening: Followups respect the chat allow-list）
+//	  Given 允許清單只有聊天 -100
+//	  When 建立目標為 -100 與 -200 的追蹤
+//	  Then -100 成功；-200 回 RuleError「chat_id 不在允許清單內」，儲存裡只有一筆
+func Test_CreateFollowup_RefusesAChatOutsideTheAllowList(t *testing.T) {
+	repository := fake.NewFollowups()
+	command := create(repository)
+	outside := valid()
+	outside.ChatID = "-200"
+
+	_, allowedErr := command.Handle(t.Context(), valid())
+	_, outsideErr := command.Handle(t.Context(), outside)
+
+	var rule *followup.RuleError
+	rows, _ := repository.List(t.Context(), 10)
+	if allowedErr != nil || !errors.As(outsideErr, &rule) || rule.Message != "chat_id 不在允許清單內" || len(rows) != 1 {
+		t.Fatalf("allowed %v, outside %v, stored %d", allowedErr, outsideErr, len(rows))
+	}
+}

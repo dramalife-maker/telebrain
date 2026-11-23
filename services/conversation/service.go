@@ -207,8 +207,9 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		stopScheduler = service.scheduler.Start(ctx, scheduler.Options{
 			Timezone: config.Scheduler.Timezone, PollInterval: time.Duration(config.Scheduler.PollIntervalSeconds) * time.Second,
 			MaxLateness: time.Duration(config.Scheduler.MaxLatenessMinutes) * time.Minute, Messenger: messenger, Files: messenger, Workdir: string(service.workdir),
-			MCPServer:     domain.MCPServer{Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token},
-			AllowedTitles: tools,
+			MCPServer:      domain.MCPServer{Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token},
+			AllowedTitles:  permissionTitles(mcp.ShortLivedTools(false)),
+			FollowupTitles: permissionTitles(mcp.ShortLivedTools(true)),
 		})
 	}
 	stopSweep := func() {}
@@ -357,4 +358,13 @@ func enabledAgentNames(agents map[string]settingsdomain.AgentConfig) []string {
 		}
 	}
 	return names
+}
+
+// permissionTitles are the titles agent CLIs show when they ask to call one of the tools.
+func permissionTitles(tools []string) []string {
+	var titles []string
+	for _, tool := range tools {
+		titles = append(titles, mcp.PermissionTitles(tool)...)
+	}
+	return titles
 }

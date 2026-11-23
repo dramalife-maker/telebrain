@@ -19,6 +19,9 @@ import (
 	"telebrain/services/brain"
 )
 
+// errNoRunCredentials is why no agent runs when the scheduler has no way to issue the credential of a run.
+const errNoRunCredentials = "未設定短命 agent 的執行憑證"
+
 // lastErrorLimit is how many characters of a failure reason are stored.
 const lastErrorLimit = 500
 
@@ -57,6 +60,14 @@ type AuditTrimmer interface {
 	Handle(ctx context.Context) (int64, error)
 }
 
+// RunTokens issues the credentials of short-lived agent runs; *mcp.RunRegistry implements it.
+type RunTokens interface {
+	// BeginScheduled issues the token of a scheduled agent run; end revokes it.
+	BeginScheduled() (token string, end func())
+	// BeginFollowup issues the token of the run of a followup; end revokes it.
+	BeginFollowup(id int64) (token string, end func())
+}
+
 // ReplySource hands out the reply an agent queued with send_message.
 type ReplySource interface {
 	Pop(chatID string, threadID *string) (relay.Reply, bool)
@@ -73,6 +84,8 @@ type Dependencies struct {
 	Trim     AuditTrimmer
 	Resolver domain.Resolver
 	Replies  ReplySource
+	// Runs issues the credential a short-lived agent session connects to the MCP server with; without it no agent runs.
+	Runs RunTokens
 	// Followups are the use cases the due followups run on; without them no followup runs.
 	Followups FollowupDependencies
 }
@@ -87,9 +100,11 @@ type Options struct {
 	Files chat.FileSender
 	// Workdir is the directory an agent schedule without a project runs in.
 	Workdir string
-	// MCPServer is the server the agent sessions can call; its tools are the allowed ones of the gate.
-	MCPServer     domain.MCPServer
-	AllowedTitles []string
+	// MCPServer is the server the agent sessions call; each run connects with the token of its own run, and the tools the
+	// server offers it are the ones of its gate: AllowedTitles for a schedule, FollowupTitles for a followup.
+	MCPServer      domain.MCPServer
+	AllowedTitles  []string
+	FollowupTitles []string
 	// Now is time.Now in production.
 	Now func() time.Time
 }
@@ -99,6 +114,8 @@ type Scheduler struct {
 	deps    Dependencies
 	options Options
 	gate    func(writable bool) domain.PermissionGate
+	// followupGate is the gate of a followup run.
+	followupGate func(writable bool) domain.PermissionGate
 }
 
 // New creates a scheduler.
@@ -106,8 +123,11 @@ func New(deps Dependencies, options Options) *Scheduler {
 	if options.Now == nil {
 		options.Now = time.Now
 	}
-	titles := newTitleSet(options.AllowedTitles)
-	return &Scheduler{deps: deps, options: options, gate: func(writable bool) domain.PermissionGate { return newGate(titles, writable) }}
+	titles, followupTitles := newTitleSet(options.AllowedTitles), newTitleSet(options.FollowupTitles)
+	return &Scheduler{deps: deps, options: options,
+		gate:         func(writable bool) domain.PermissionGate { return newGate(titles, writable) },
+		followupGate: func(writable bool) domain.PermissionGate { return newGate(followupTitles, writable) },
+	}
 }
 
 // Run ticks until ctx ends: one tick, then a wait of the poll interval, again and again.

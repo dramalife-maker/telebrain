@@ -142,6 +142,7 @@ func (resolver resolver) Resolve(_ context.Context, name string) (agent.Resolved
 type fixture struct {
 	repository *schedulefake.Schedules
 	followups  *followupfake.Followups
+	runs       *fakeRuns
 	messenger  *fakeMessenger
 	files      *fakeFiles
 	backend    *fakeBackend
@@ -167,7 +168,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	backend := &fakeBackend{}
 	return &fixture{
-		repository: schedulefake.NewSchedules(), followups: followupfake.NewFollowups(), messenger: &fakeMessenger{}, files: &fakeFiles{}, backend: backend, replies: relay.New(), audit: auditfake.NewLog(),
+		repository: schedulefake.NewSchedules(), followups: followupfake.NewFollowups(), runs: &fakeRuns{}, messenger: &fakeMessenger{}, files: &fakeFiles{}, backend: backend, replies: relay.New(), audit: auditfake.NewLog(),
 		now: utc("2026-08-01 01:10"), workdir: t.TempDir(), projects: map[int64]project.Project{}, resolver: resolver{backend: backend, err: map[string]error{}},
 	}
 }
@@ -182,14 +183,14 @@ func (f *fixture) build(files chat.FileSender) *scheduler.Scheduler {
 		Due: schedulequery.NewListDue(f.repository), Get: schedulequery.NewGetSchedule(f.repository),
 		Claim: schedulecommand.NewClaimSchedule(f.repository, publisher), Record: schedulecommand.NewRecordScheduleRun(f.repository, publisher),
 		Projects: projectReader{fixture: f}, Audit: auditcommand.NewAddAuditLog(f.audit, func() time.Time { return f.now }), Trim: auditcommand.NewTrimAuditLog(f.audit),
-		Resolver: f.resolver, Replies: f.replies,
+		Resolver: f.resolver, Replies: f.replies, Runs: f.runTokens(),
 		Followups: scheduler.FollowupDependencies{
 			Due: followupquery.NewListDueFollowups(f.followups), Get: followupquery.NewGetFollowup(f.followups),
 			Claim: followupcommand.NewClaimFollowup(f.followups), Abandon: followupcommand.NewAbandonFollowup(f.followups),
 		},
 	}, scheduler.Options{
 		Timezone: "Asia/Taipei", PollInterval: time.Second, MaxLateness: 30 * time.Minute, Messenger: f.messenger, Files: files, Workdir: f.workdir,
-		MCPServer: agent.MCPServer{Name: "telebrain", URL: "http://127.0.0.1:1/mcp", Token: "t"}, AllowedTitles: []string{"mcp__telebrain__send_message"},
+		MCPServer: agent.MCPServer{Name: "telebrain", URL: "http://127.0.0.1:1/mcp", Token: "t"}, AllowedTitles: []string{"mcp__telebrain__send_message"}, FollowupTitles: []string{"mcp__telebrain__send_message", "mcp__telebrain__followup_complete"},
 		Now: func() time.Time { return f.now },
 	})
 }
@@ -636,7 +637,7 @@ func Test_Service_StartsTicksAndStops(t *testing.T) {
 		Due: schedulequery.NewListDue(f.repository), Get: schedulequery.NewGetSchedule(f.repository),
 		Claim: schedulecommand.NewClaimSchedule(f.repository, publisher), Record: schedulecommand.NewRecordScheduleRun(f.repository, publisher),
 		Projects: projectReader{fixture: f}, Audit: auditcommand.NewAddAuditLog(f.audit, time.Now), Trim: auditcommand.NewTrimAuditLog(f.audit),
-		Resolver: f.resolver, Replies: f.replies,
+		Resolver: f.resolver, Replies: f.replies, Runs: f.runTokens(),
 	}, executor)
 	before := executor.ExecuteNow(t.Context(), 1)
 

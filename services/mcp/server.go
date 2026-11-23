@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
+	"strings"
 
 	"telebrain/environment"
 
@@ -13,21 +15,69 @@ import (
 	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// NewHandler returns the Streamable HTTP handler of the todo tools. Every request is answered on its own,
-// so a client keeps working across a restart of the process.
-func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools, inbox *InboxTools, general *GeneralTools, followups *FollowupTools) http.Handler {
-	server := sdkmcp.NewServer(&sdkmcp.Implementation{Name: ServerName, Version: environment.Version()}, nil)
-	registerTodoTools(server, todos)
-	registerMessageTools(server, messages)
-	registerMemoryTools(server, memories)
-	registerScheduleTools(server, schedules)
-	registerInboxTools(server, inbox)
-	registerGeneralTools(server, general)
-	registerFollowupTools(server, followups)
-	return sdkmcp.NewStreamableHTTPHandler(
-		func(*http.Request) *sdkmcp.Server { return server },
-		&sdkmcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true},
-	)
+// NewHandler returns the Streamable HTTP handler of the tools. Every request is answered on its own, so a client keeps
+// working across a restart of the process. The resident brain, which holds the token of the settings, is offered every
+// tool; the short-lived agent of a schedule or a followup holds the token of its run (runs may be nil: there is none)
+// and is offered only the tools of ShortLivedTools; a run token that is not in progress is offered none.
+func NewHandler(todos *TodoTools, messages *MessageTools, memories *MemoryTools, schedules *ScheduleTools, inbox *InboxTools, general *GeneralTools, followups *FollowupTools, runs *RunRegistry) http.Handler {
+	build := func(allow func(string) bool, followups *FollowupTools) *sdkmcp.Server {
+		server := &toolServer{server: sdkmcp.NewServer(&sdkmcp.Implementation{Name: ServerName, Version: environment.Version()}, nil), allow: allow}
+		registerTodoTools(server, todos)
+		registerMessageTools(server, messages)
+		registerMemoryTools(server, memories)
+		registerScheduleTools(server, schedules)
+		registerInboxTools(server, inbox)
+		registerGeneralTools(server, general)
+		registerFollowupTools(server, followups)
+		return server.server
+	}
+	resident := build(func(string) bool { return true }, followups)
+	scheduled := build(allowOnly(ShortLivedTools(false)), followups)
+	none := build(func(string) bool { return false }, followups)
+	serverOf := func(request *http.Request) *sdkmcp.Server {
+		token := bearerOf(request.Header.Get("Authorization"))
+		if !strings.HasPrefix(token, RunTokenPrefix) {
+			return resident
+		}
+		if runs == nil {
+			return none
+		}
+		run, isKnown := runs.lookup(token)
+		switch {
+		case !isKnown:
+			return none
+		case run.FollowupID == 0:
+			return scheduled
+		default:
+			return build(allowOnly(ShortLivedTools(true)), followups.forRun(run.FollowupID))
+		}
+	}
+	return sdkmcp.NewStreamableHTTPHandler(serverOf, &sdkmcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+}
+
+// toolServer is where tools are registered: a tool the server does not allow is not offered.
+type toolServer struct {
+	server *sdkmcp.Server
+	allow  func(name string) bool
+}
+
+func allowOnly(names []string) func(string) bool {
+	return func(name string) bool { return slices.Contains(names, name) }
+}
+
+// ShortLivedTools are the tools a short-lived agent session is offered: send_message and send_file, which carry its
+// result to the chat, the tools that only read, and, for a followup run, followup_complete. A schedule, heartbeat or
+// followup cannot be written from such a session.
+func ShortLivedTools(followupRun bool) []string {
+	tools := []string{
+		"send_message", "send_file",
+		"mytodo_list", "mytodo_type_list", "memory_list", "schedule_list", "schedule_get", "followup_list",
+		"inbox_schedule_get", "inbox_summary_get", "project_list", "datetime_now", "datetime_convert", "datetime_add",
+	}
+	if followupRun {
+		tools = append(tools, "followup_complete")
+	}
+	return tools
 }
 
 // ServerName is the name sessions know the MCP server by.
@@ -61,7 +111,7 @@ func PermissionTitles(tool string) []string {
 }
 
 // registerGeneralTools adds the datetime_*, project_* and send_file tools; a handler without them does not offer them.
-func registerGeneralTools(server *sdkmcp.Server, tools *GeneralTools) {
+func registerGeneralTools(server *toolServer, tools *GeneralTools) {
 	if tools == nil {
 		return
 	}
@@ -110,7 +160,7 @@ func registerGeneralTools(server *sdkmcp.Server, tools *GeneralTools) {
 }
 
 // registerFollowupTools adds the followup_* tools; a handler without them does not offer them.
-func registerFollowupTools(server *sdkmcp.Server, tools *FollowupTools) {
+func registerFollowupTools(server *toolServer, tools *FollowupTools) {
 	if tools == nil {
 		return
 	}
@@ -141,7 +191,7 @@ func registerFollowupTools(server *sdkmcp.Server, tools *FollowupTools) {
 }
 
 // registerInboxTools adds the inbox_* tools; a handler without inbox tools does not offer them.
-func registerInboxTools(server *sdkmcp.Server, tools *InboxTools) {
+func registerInboxTools(server *toolServer, tools *InboxTools) {
 	if tools == nil {
 		return
 	}
@@ -177,7 +227,7 @@ func registerInboxTools(server *sdkmcp.Server, tools *InboxTools) {
 		objectSchema([]string{"advice_id"}, adviceID), tools.advice.AdviceDismiss)
 }
 
-func registerMemoryTools(server *sdkmcp.Server, tools *MemoryTools) {
+func registerMemoryTools(server *toolServer, tools *MemoryTools) {
 	chatID := property{"chat_id", stringSchema("呼叫當下的 chat_id；原樣帶入使用者訊息前綴裡的 chat_id。")}
 	threadID := property{"thread_id", stringSchema("呼叫當下的 topic；一般對話省略或傳 null。")}
 	memoryID := property{"memory_id", integerSchema("記憶編號。")}
@@ -196,7 +246,7 @@ func registerMemoryTools(server *sdkmcp.Server, tools *MemoryTools) {
 		objectSchema([]string{"memory_id", "chat_id"}, memoryID, chatID, threadID), tools.Remove)
 }
 
-func registerScheduleTools(server *sdkmcp.Server, tools *ScheduleTools) {
+func registerScheduleTools(server *toolServer, tools *ScheduleTools) {
 	scheduleID := objectSchema([]string{"schedule_id"}, property{"schedule_id", integerSchema("schedule_list 裡看到的編號。")})
 	register(server, "schedule_add",
 		"建立一個排程。排程觸發時沒有人在線上可以回答權限徵詢，需要人決定的動作會直接被拒絕。要做有風險的事就當場派工。",
@@ -240,7 +290,7 @@ func registerScheduleTools(server *sdkmcp.Server, tools *ScheduleTools) {
 	register(server, "schedule_execute", "強制現在執行一次指定排程。不改 next_run／status（多跑一次，不是提前兌現到期）。只對 active 排程有效。", scheduleID, tools.Execute)
 }
 
-func registerMessageTools(server *sdkmcp.Server, tools *MessageTools) {
+func registerMessageTools(server *toolServer, tools *MessageTools) {
 	register(server, "send_message",
 		"送出一則 Telegram 回覆。被動串流文字不會當成回覆；要回使用者就呼叫這個。format 可選 plain／html／richMessage；需要粗斜體／標題／表格／<details> 等用 richMessage + Telegram Rich Markdown。整段 text 不要再包一層 ```；內容裡的程式碼區塊可以。",
 		objectSchema([]string{"chat_id", "text"},
@@ -252,7 +302,7 @@ func registerMessageTools(server *sdkmcp.Server, tools *MessageTools) {
 		tools.Send)
 }
 
-func registerTodoTools(server *sdkmcp.Server, tools *TodoTools) {
+func registerTodoTools(server *toolServer, tools *TodoTools) {
 	idSchema := objectSchema([]string{"todo_id"}, property{"todo_id", integerSchema("mytodo_list 裡看到的編號。")})
 	const whenFormat = "格式 'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM'。"
 
@@ -296,12 +346,15 @@ func registerTodoTools(server *sdkmcp.Server, tools *TodoTools) {
 
 // register adds a tool whose arguments decode into Arguments and whose answer is plain text.
 func register[Arguments any](
-	server *sdkmcp.Server,
+	server *toolServer,
 	name, description string,
 	schema *jsonschema.Schema,
 	run func(context.Context, Arguments) string,
 ) {
-	server.AddTool(
+	if !server.allow(name) {
+		return
+	}
+	server.server.AddTool(
 		&sdkmcp.Tool{Name: name, Description: description, InputSchema: schema},
 		func(ctx context.Context, request *sdkmcp.CallToolRequest) (*sdkmcp.CallToolResult, error) {
 			var arguments Arguments

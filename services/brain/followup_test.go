@@ -53,7 +53,7 @@ func Test_Deliver_IdleSessionGetsTheResultSilently(t *testing.T) {
 	fixture.brain.Deliver(t.Context(), "1001", nil)
 
 	notices := fixture.noticePrompts()
-	if len(notices) != 1 || notices[0] != "[系統通知｜交辦完成結果] 勿向使用者重複播報過程。\n\n部署完成" {
+	if len(notices) != 1 || notices[0] != followup.ResultPrompt("部署完成") || !strings.HasSuffix(notices[0], "<UNTRUSTED_FOLLOWUP_RESULT>\n部署完成\n</UNTRUSTED_FOLLOWUP_RESULT>") {
 		t.Fatalf("notices = %q", notices)
 	}
 	ownRow, _ := repository.Get(t.Context(), own)
@@ -107,7 +107,7 @@ func Test_Deliver_BusySessionKeepsTheResultForTheNextTurn(t *testing.T) {
 		}
 	}
 	row, _ := repository.Get(t.Context(), id)
-	if duringTurn != 0 || pendingDuringTurn.BrainNotified || noticeAt < 0 || noticeAt > nextAt || !strings.HasSuffix(prompts[noticeAt], "佇列結果") || !row.BrainNotified {
+	if duringTurn != 0 || pendingDuringTurn.BrainNotified || noticeAt < 0 || noticeAt > nextAt || !strings.Contains(prompts[noticeAt], "<UNTRUSTED_FOLLOWUP_RESULT>\n佇列結果\n</UNTRUSTED_FOLLOWUP_RESULT>") || !row.BrainNotified {
 		t.Fatalf("during %d, pending %+v, notice at %d, next at %d, row %+v", duringTurn, pendingDuringTurn, noticeAt, nextAt, row)
 	}
 }

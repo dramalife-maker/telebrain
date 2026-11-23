@@ -45,11 +45,19 @@ func (scheduler *Scheduler) runAgent(ctx context.Context, row schedule.Schedule)
 		model = row.AgentModel
 	}
 
+	if scheduler.deps.Runs == nil {
+		return outcome{}, errors.New(errNoRunCredentials)
+	}
+	token, endRun := scheduler.deps.Runs.BeginScheduled()
+	defer endRun()
+	server := scheduler.options.MCPServer
+	server.Token = token
+
 	var mutex sync.Mutex
 	var transcript []string
 	session, err := resolved.Backend.Open(ctx, domain.OpenOptions{
 		Cwd: cwd, Mode: domain.ModeAuto, Gate: scheduler.gate(writable), Model: model, Effort: resolved.Effort,
-		MCPServers: []domain.MCPServer{scheduler.options.MCPServer},
+		MCPServers: []domain.MCPServer{server},
 		OnEvent: func(event domain.Event) {
 			if event.Kind == domain.EventText {
 				mutex.Lock()

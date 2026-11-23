@@ -18,6 +18,8 @@ type FollowupTools struct {
 	cancel   *followupcommand.CancelFollowup
 	complete *followupcommand.CompleteFollowup
 	threads  ThreadResolver
+	// runID is the followup a short-lived agent session works on; 0 for the resident brain.
+	runID int64
 }
 
 // NewFollowupTools creates the tools; threads may be nil.
@@ -110,8 +112,25 @@ func (tools *FollowupTools) Cancel(ctx context.Context, arguments FollowupIDArgu
 	return fmt.Sprintf("followup #%d 已取消。", arguments.FollowupID)
 }
 
-// Complete finishes an active followup with its final result.
+// forRun is the tools as the short-lived agent of followup id sees them: followup_complete finishes that followup only.
+func (tools *FollowupTools) forRun(id int64) *FollowupTools {
+	if tools == nil {
+		return nil
+	}
+	bound := *tools
+	bound.runID = id
+	return &bound
+}
+
+// Complete finishes the followup the session runs for with its final result. Only the short-lived agent of a followup
+// can finish a followup, and only its own; the resident brain and the agent of another followup are refused.
 func (tools *FollowupTools) Complete(ctx context.Context, arguments FollowupCompleteArguments) string {
+	switch {
+	case tools.runID == 0:
+		return "錯誤：followup_complete 只給 followup 的執行 agent 使用。"
+	case arguments.FollowupID != tools.runID:
+		return fmt.Sprintf("錯誤：followup #%d 不是這次執行的 followup（#%d）。", arguments.FollowupID, tools.runID)
+	}
 	row, err := tools.complete.Handle(ctx, arguments.FollowupID, arguments.ResultSummary)
 	switch {
 	case err != nil:

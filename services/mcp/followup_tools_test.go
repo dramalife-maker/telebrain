@@ -28,7 +28,7 @@ type followupFixture struct {
 func newFollowupFixture(threads ThreadResolver) *followupFixture {
 	repository, replies, notifier := followupfake.NewFollowups(), relay.New(), &quietNotifier{}
 	now := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
-	settings := schedulefake.Settings{Value: schedule.Settings{Agents: []string{"fake"}}}
+	settings := schedulefake.Settings{Value: schedule.Settings{Agents: []string{"fake"}, AllowedChats: []int64{1001}}}
 	tools := NewFollowupTools(
 		followupcommand.NewCreateFollowup(repository, settings, schedulefake.Projects{}, func() time.Time { return now }),
 		followupquery.NewListFollowups(repository), followupcommand.NewCancelFollowup(repository),
@@ -72,21 +72,22 @@ func Test_FollowupTools_AddListCancel(t *testing.T) {
 //	Scenario: followup_complete 存下結果、排進回覆並通知 brain；只對 active 有效，空結果被拒（go-heartbeat-followups: Followup parity）
 //	  Given 一筆 active 追蹤
 //	  When 以空白結果完成、以結果完成、再完成一次、完成不存在的編號
-//	  Then 「錯誤：result_summary 不能是空的。」；「followup #1 已完成。」加摘要含 [done] 與 result=…；通知了一次、回覆是結果；再完成與不存在都回「錯誤：找不到可完成的 active followup #…。」
+//	  Then 「錯誤：result_summary 不能是空的。」；「followup #1 已完成。」加摘要含 [done] 與 result=…；通知了一次、回覆是結果；再完成回「錯誤：找不到可完成的 active followup #1。」，別筆（#9）回「錯誤：followup #9 不是這次執行的 followup（#1）。」
 func Test_FollowupTools_Complete(t *testing.T) {
 	fixture := newFollowupFixture(nil)
 	fixture.tools.Add(t.Context(), followupArguments())
+	run := fixture.tools.forRun(1)
 
-	blank := fixture.tools.Complete(t.Context(), FollowupCompleteArguments{FollowupID: 1, ResultSummary: " "})
-	done := fixture.tools.Complete(t.Context(), FollowupCompleteArguments{FollowupID: 1, ResultSummary: "部署完成"})
-	again := fixture.tools.Complete(t.Context(), FollowupCompleteArguments{FollowupID: 1, ResultSummary: "再一次"})
-	missing := fixture.tools.Complete(t.Context(), FollowupCompleteArguments{FollowupID: 9, ResultSummary: "x"})
+	blank := run.Complete(t.Context(), FollowupCompleteArguments{FollowupID: 1, ResultSummary: " "})
+	done := run.Complete(t.Context(), FollowupCompleteArguments{FollowupID: 1, ResultSummary: "部署完成"})
+	again := run.Complete(t.Context(), FollowupCompleteArguments{FollowupID: 1, ResultSummary: "再一次"})
+	missing := run.Complete(t.Context(), FollowupCompleteArguments{FollowupID: 9, ResultSummary: "x"})
 
 	reply, _ := fixture.replies.Pop("1001", nil)
 	if blank != "錯誤：result_summary 不能是空的。" || !strings.HasPrefix(done, "followup #1 已完成。\n#1 [done] 查 CI") || !strings.HasSuffix(done, " · result=部署完成") {
 		t.Fatalf("blank %q, done %q", blank, done)
 	}
-	if again != "錯誤：找不到可完成的 active followup #1。" || missing != "錯誤：找不到可完成的 active followup #9。" || fixture.notifier.delivered != 1 || reply.Text != "部署完成" {
+	if again != "錯誤：找不到可完成的 active followup #1。" || missing != "錯誤：followup #9 不是這次執行的 followup（#1）。" || fixture.notifier.delivered != 1 || reply.Text != "部署完成" {
 		t.Fatalf("again %q, missing %q, delivered %d, reply %q", again, missing, fixture.notifier.delivered, reply.Text)
 	}
 }

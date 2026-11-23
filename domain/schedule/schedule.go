@@ -155,6 +155,19 @@ type Settings struct {
 	MaxLateness      time.Duration
 }
 
+// OutsideAllowlist is the text of a target chat that the settings do not allow.
+const OutsideAllowlist = "chat_id 不在允許清單內"
+
+// AllowsChat reports whether the chat, written as a decimal number, is one of the allowed chats.
+func (settings Settings) AllowsChat(chatID string) bool {
+	for _, allowed := range settings.AllowedChats {
+		if strconv.FormatInt(allowed, 10) == chatID {
+			return true
+		}
+	}
+	return false
+}
+
 // ProjectLookup finds the projects a schedule can run in.
 type ProjectLookup interface {
 	// Find returns the id of the enabled project called name.

@@ -41,8 +41,8 @@ func (command *CreateSchedule) Handle(ctx context.Context, input schedule.NewInp
 	if err != nil {
 		return 0, err
 	}
-	if !chatIsAllowed(settings, input.ChatID) {
-		return 0, rejected(outsideAllowlist)
+	if !settings.AllowsChat(input.ChatID) {
+		return 0, rejected(schedule.OutsideAllowlist)
 	}
 	draft, err := schedule.ValidateNew(ctx, input, settings, command.projects, command.now())
 	if err != nil {
@@ -55,9 +55,6 @@ func (command *CreateSchedule) Handle(ctx context.Context, input schedule.NewInp
 	command.publisher.Publish(event.TopicSchedules)
 	return id, nil
 }
-
-// outsideAllowlist is the text of a target chat that the settings do not allow.
-const outsideAllowlist = "chat_id 不在允許清單內"
 
 // guardTarget refuses an update that moves the schedule to a target whose chat is not allowed. An update that leaves
 // the chat and the thread as they are is never refused.
@@ -72,8 +69,8 @@ func guardTarget(settings schedule.Settings, row schedule.Schedule, update sched
 	if chatID == row.ChatID && sameThread(thread, row.ThreadID) {
 		return nil
 	}
-	if !chatIsAllowed(settings, strconv.FormatInt(chatID, 10)) {
-		return rejected(outsideAllowlist)
+	if !settings.AllowsChat(strconv.FormatInt(chatID, 10)) {
+		return rejected(schedule.OutsideAllowlist)
 	}
 	return nil
 }
@@ -83,15 +80,6 @@ func sameThread(left, right *int64) bool {
 		return left == right
 	}
 	return *left == *right
-}
-
-func chatIsAllowed(settings schedule.Settings, chatID string) bool {
-	for _, allowed := range settings.AllowedChats {
-		if strconv.FormatInt(allowed, 10) == chatID {
-			return true
-		}
-	}
-	return false
 }
 
 // EditInput is the brain's schedule_edit: only the fields that are set change; an empty project, agent model or
