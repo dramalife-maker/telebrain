@@ -1247,7 +1247,8 @@ func Test_ForceFollowupDue_UpdatesNextRun(t *testing.T) {
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 INSERT INTO followups (id, title, prompt, chat_id, agent_type, next_run, interval_seconds)
-VALUES (1, 't', 'p', '1001', 'fake', '2099-01-01 00:00:00', 60);`
+VALUES (1, 't', 'p', '1001', 'fake', '2099-01-01 00:00:00', 60),
+       (2, 't', 'p', '1001', 'fake', '2099-01-01 08:00:00+08:00', 60);`
 	if out, err := exec.Command("sqlite3", dbPath, schema).CombinedOutput(); err != nil {
 		t.Fatalf("sqlite3 create: %v\n%s", err, out)
 	}
@@ -1256,8 +1257,15 @@ VALUES (1, 't', 'p', '1001', 'fake', '2099-01-01 00:00:00', 60);`
 		t.Fatalf("before = %q", got)
 	}
 	ForceFollowupDue(t, inst, 1)
-	if got := FollowupNextRun(t, inst, 1); got != "1970-01-01 00:00:00" {
-		t.Fatalf("after ForceFollowupDue = %q", got)
+	ForceFollowupDue(t, inst, 2)
+	if got := FollowupNextRun(t, inst, 1); got != "1970-01-01 00:00:00" || !IsFollowupEpoch(got) {
+		t.Fatalf("UTC text after ForceFollowupDue = %q", got)
+	}
+	if got := FollowupNextRun(t, inst, 2); got != "1970-01-01 08:00:00+08:00" || !IsFollowupEpoch(got) {
+		t.Fatalf("+08:00 text after ForceFollowupDue = %q", got)
+	}
+	if IsFollowupEpoch("2099-01-01 00:00:00") || IsFollowupEpoch("2026-08-01 09:00:00+08:00") || IsFollowupEpoch("") {
+		t.Fatal("IsFollowupEpoch accepted a time that is not the epoch")
 	}
 	id, err := ParseFollowupID("已建立 followup #42。\n#42 t")
 	if err != nil || id != 42 {
