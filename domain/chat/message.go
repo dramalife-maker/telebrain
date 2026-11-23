@@ -1,6 +1,8 @@
 // Package chat holds the chat-platform neutral message model.
 package chat
 
+import "time"
+
 // IncomingMessage is a message an allowed sender wrote to the bot.
 // ConversationID is the platform chat id; a nil ThreadID is the main conversation of the chat.
 type IncomingMessage struct {
@@ -14,6 +16,8 @@ type IncomingMessage struct {
 	Mentioned bool
 	// IsGroup reports whether the chat is anything but a private chat.
 	IsGroup bool
+	// SentAt is when the platform says the message was sent; zero when it did not say.
+	SentAt time.Time
 	// Attachment is the document the message carries; Text is then its caption.
 	Attachment *Attachment
 }
@@ -24,4 +28,8 @@ type Attachment struct {
 	FileName string
 	// FileID is the platform id the file is downloaded with.
 	FileID string
+	// OriginalName is the name the sender gave the file, empty when there was none (FileName is then an id).
+	OriginalName string
+	// Size is the size of the file in bytes, 0 when the platform did not say.
+	Size int64
 }

@@ -111,11 +111,30 @@ type Fetcher interface {
 	Fetch(ctx context.Context, fileID, path string) error
 }
 
+// Source is what the bot API says about the message that carried a document: enough to find the same message again
+// through the user account.
+type Source struct {
+	ChatID int64
+	// IsGroup is false for a private chat.
+	IsGroup bool
+	// MessageID is the id the bot API gave the message; the user account numbers the messages of a private chat or a
+	// basic group by itself, so it names the message only in a channel or a supergroup.
+	MessageID int64
+	// SenderID is the user id of the sender.
+	SenderID int64
+	// SentAt is when the message was sent; zero when unknown.
+	SentAt time.Time
+	// FileName is the name the sender gave the file, empty when there was none.
+	FileName string
+	// Size is the size of the file in bytes, 0 when unknown.
+	Size int64
+}
+
 // Fallback fetches the document of a message through the user account, for a document the bot API refused.
 type Fallback interface {
-	// FetchMessage writes the document of message messageID in chat chatID to path, creating it; isGroup is false for a
-	// private chat.
-	FetchMessage(ctx context.Context, chatID int64, isGroup bool, messageID int64, path string) error
+	// FetchMessage writes the document of the message to path, creating it. It fails rather than write a document it
+	// cannot show to be the one of the message.
+	FetchMessage(ctx context.Context, source Source, path string) error
 }
 
 // tooBigText is what the bot API says about a file it will not hand out.

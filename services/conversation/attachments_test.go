@@ -46,7 +46,7 @@ func Test_Service_AttachmentReceiver_UsesTheOversizedFallback(t *testing.T) {
 	if _, err := client.GetMe(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	message := chat.IncomingMessage{ConversationID: "-1001", MessageID: "5", IsGroup: true, Attachment: &chat.Attachment{FileName: "big.zip", FileID: "F1"}}
+	message := chat.IncomingMessage{ConversationID: "-1001", MessageID: "5", SenderID: "7", IsGroup: true, Attachment: &chat.Attachment{FileName: "big.zip", FileID: "F1"}}
 	tests := []struct {
 		name       string
 		oversized  OversizedFallback

@@ -9,7 +9,7 @@ import (
 
 type liveStub struct{}
 
-func (liveStub) FetchDocument(context.Context, int64, int64, string) error { return nil }
+func (liveStub) FetchDocument(context.Context, userclient.DocumentRef, string) error { return nil }
 func (liveStub) TopicTitle(context.Context, int64, int) (string, bool, error) {
 	return "", false, nil
 }

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"telebrain/domain/attachment"
 	"telebrain/domain/userclient"
 	service "telebrain/services/userclient"
 )
@@ -15,6 +16,7 @@ import (
 type fakeLive struct {
 	mutex     sync.Mutex
 	documents []documentCall
+	refs      []userclient.DocumentRef
 	topics    []topicCall
 	// fail is the error of every call when set.
 	fail error
@@ -34,10 +36,11 @@ type topicCall struct {
 	topicID  int
 }
 
-func (live *fakeLive) FetchDocument(_ context.Context, dialogID, messageID int64, path string) error {
+func (live *fakeLive) FetchDocument(_ context.Context, ref userclient.DocumentRef, path string) error {
 	live.mutex.Lock()
 	defer live.mutex.Unlock()
-	live.documents = append(live.documents, documentCall{dialogID, messageID, path})
+	live.documents = append(live.documents, documentCall{ref.DialogID, ref.MessageID, path})
+	live.refs = append(live.refs, ref)
 	return live.fail
 }
 
@@ -147,7 +150,7 @@ func Test_DocumentFallback_PicksThePeer(t *testing.T) {
 			botID := testCase.botID
 			fallback := service.DocumentFallback{Hub: hub}.For(func() int64 { return botID })
 
-			err := fallback.FetchMessage(t.Context(), testCase.chatID, testCase.isGroup, 9, "x.bin")
+			err := fallback.FetchMessage(t.Context(), attachment.Source{ChatID: testCase.chatID, IsGroup: testCase.isGroup, MessageID: 9}, "x.bin")
 
 			calls := live.documentCalls()
 			if (err != nil) != testCase.wantErr || len(calls) != len(testCase.want) || (len(calls) == 1 && calls[0] != testCase.want[0]) {
@@ -220,5 +223,25 @@ func Test_TopicTitles_GivesUpAfterTheTimeout(t *testing.T) {
 
 	if found || title != "" || time.Since(started) > 5*time.Second {
 		t.Fatalf("title %q found %v after %v", title, found, time.Since(started))
+	}
+}
+
+// Feature: 過大文件改走 MTProto
+//
+//	Scenario: 寄件人、傳送時間、檔名與大小原樣交給活連線，供它找回同一則訊息（go-remaining-parity: Fallback only fetches a document proven to be the same message）
+//	  Given 活連線與一則寄件人 7、檔名 a.pdf、大小 3000000000 的群組來源
+//	  When 抓取
+//	  Then 活連線拿到同樣的寄件人、時間、檔名與大小，以及該 dialog 與訊息 id
+func Test_DocumentFallback_PassesWhatIdentifiesTheMessage(t *testing.T) {
+	hub, live := userclient.NewHub(), &fakeLive{}
+	hub.SetLive(live)
+	sentAt := time.Date(2026, 11, 24, 2, 0, 0, 0, time.UTC)
+	source := attachment.Source{ChatID: -1001, IsGroup: true, MessageID: 9, SenderID: 7, SentAt: sentAt, FileName: "a.pdf", Size: 3_000_000_000}
+
+	err := service.DocumentFallback{Hub: hub}.For(func() int64 { return 42 }).FetchMessage(t.Context(), source, "x.bin")
+
+	want := userclient.DocumentRef{DialogID: -1001, MessageID: 9, SenderID: 7, SentAt: sentAt, FileName: "a.pdf", Size: 3_000_000_000}
+	if err != nil || len(live.refs) != 1 || live.refs[0] != want {
+		t.Fatalf("err %v, refs %+v, want %+v", err, live.refs, want)
 	}
 }

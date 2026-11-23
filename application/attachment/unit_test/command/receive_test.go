@@ -18,7 +18,7 @@ var downloadedAt = time.Date(2026, 11, 22, 3, 0, 0, 0, time.FixedZone("CST", 8*3
 
 func document(messageID, name, fileID string, thread *string) chat.IncomingMessage {
 	return chat.IncomingMessage{
-		ConversationID: "1001", MessageID: messageID, ThreadID: thread, Text: "幫我看",
+		ConversationID: "1001", MessageID: messageID, SenderID: "7", ThreadID: thread, Text: "幫我看",
 		Attachment: &chat.Attachment{FileName: name, FileID: fileID},
 	}
 }
@@ -162,7 +162,7 @@ func newReceiveWithFallback(fetchError error, fallback *fake.Fallback) (*command
 //	Scenario: Bot API 說檔案過大且有 user client 時，改抓同一則訊息並寫到原本的路徑（go-remaining-parity: Oversized documents fall back to the user client）
 //	  Given Bot API 回報 file is too big；fallback 回傳文件內容；群組 -1001 話題 55 的訊息 12345
 //	  When 處理文件訊息
-//	  Then fallback 以 chat -1001、群組、訊息 12345 與 <cwd>/.brain/temp/12345_big.zip 被呼叫；檔案內容正確；回成功通知；doc_downloads 多一筆
+//	  Then fallback 以 chat -1001、群組、訊息 12345、寄件人 7、傳送時間、原檔名與大小，加上 <cwd>/.brain/temp/12345_big.zip 被呼叫；檔案內容正確；回成功通知；doc_downloads 多一筆
 func Test_ReceiveDocument_TooBig_FallsBackToTheUserClient(t *testing.T) {
 	cwd := t.TempDir()
 	fallback := &fake.Fallback{Content: "BIG"}
@@ -170,6 +170,8 @@ func Test_ReceiveDocument_TooBig_FallsBackToTheUserClient(t *testing.T) {
 	thread := "55"
 	message := document("12345", "big.zip", "F1", &thread)
 	message.ConversationID, message.IsGroup = "-1001", true
+	message.SentAt = time.Date(2026, 11, 24, 2, 0, 0, 0, time.UTC)
+	message.Attachment.OriginalName, message.Attachment.Size = "big.zip", 3_000_000_000
 
 	notice := receive.Handle(t.Context(), cwd, message)
 
@@ -179,7 +181,10 @@ func Test_ReceiveDocument_TooBig_FallsBackToTheUserClient(t *testing.T) {
 	if notice != attachment.Notice("12345_big.zip") || readErr != nil || string(content) != "BIG" || len(calls) != 1 || calls[0].AbsolutePath != wantPath {
 		t.Fatalf("notice %q, content %q (%v), rows %+v", notice, content, readErr, calls)
 	}
-	if want := (fake.FallbackCall{ChatID: -1001, IsGroup: true, MessageID: 12345, Path: wantPath}); len(fallback.Calls()) != 1 || fallback.Calls()[0] != want || len(fetcher.Fetched()) != 1 {
+	want := fake.FallbackCall{Path: wantPath, Source: attachment.Source{
+		ChatID: -1001, IsGroup: true, MessageID: 12345, SenderID: 7, SentAt: message.SentAt, FileName: "big.zip", Size: 3_000_000_000,
+	}}
+	if len(fallback.Calls()) != 1 || fallback.Calls()[0] != want || len(fetcher.Fetched()) != 1 {
 		t.Fatalf("fallback calls %+v, fetched %v", fallback.Calls(), fetcher.Fetched())
 	}
 }
@@ -197,7 +202,7 @@ func Test_ReceiveDocument_TooBig_PrivateChatIsNotAGroup(t *testing.T) {
 	receive.Handle(t.Context(), t.TempDir(), document("7", "a.bin", "F1", nil))
 
 	calls := fallback.Calls()
-	if len(calls) != 1 || calls[0].ChatID != 1001 || calls[0].IsGroup || calls[0].MessageID != 7 {
+	if len(calls) != 1 || calls[0].Source.ChatID != 1001 || calls[0].Source.IsGroup || calls[0].Source.MessageID != 7 {
 		t.Fatalf("calls %+v", calls)
 	}
 }

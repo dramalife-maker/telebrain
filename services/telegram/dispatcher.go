@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf16"
 
 	"telebrain/domain/chat"
@@ -64,6 +65,9 @@ func (dispatcher *Dispatcher) Handle(update Update) {
 		Attachment:     attachmentOf(message.Document),
 		IsGroup:        message.Chat.Type != privateChat,
 	}
+	if message.Date > 0 {
+		incoming.SentAt = time.Unix(message.Date, 0)
+	}
 	if message.ReplyToMessage != nil {
 		replyTo := strconv.FormatInt(message.ReplyToMessage.MessageID, 10)
 		incoming.ReplyToMessageID = &replyTo
@@ -80,7 +84,7 @@ func attachmentOf(document *Document) *chat.Attachment {
 	if name == "" {
 		name = document.FileUniqueID
 	}
-	return &chat.Attachment{FileName: name, FileID: document.FileID}
+	return &chat.Attachment{FileName: name, FileID: document.FileID, OriginalName: document.FileName, Size: document.FileSize}
 }
 
 // isMentioned reports whether a mention entity of text names the bot, ignoring letter case.

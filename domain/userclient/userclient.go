@@ -130,11 +130,27 @@ type Source interface {
 	Close()
 }
 
+// DocumentRef says which document of a dialog is wanted, as the bot API described the message that carried it.
+type DocumentRef struct {
+	// DialogID is the Bot API dialog id of the conversation.
+	DialogID int64
+	// MessageID is the id the bot API gave the message; it names the message only in a channel or a supergroup, where
+	// the ids are shared by all accounts.
+	MessageID int64
+	// SenderID, SentAt, FileName and Size recognize the message in a private chat or a basic group, where the user
+	// account numbers the messages by itself. A zero SentAt, an empty FileName or a zero Size cannot match.
+	SenderID int64
+	SentAt   time.Time
+	FileName string
+	Size     int64
+}
+
 // Live is the connection of the user account while the receive task runs, as the parts beside the task use it. Dialog ids
 // are Bot API dialog ids.
 type Live interface {
-	// FetchDocument writes the document of message messageID in dialog dialogID to path, creating it.
-	FetchDocument(ctx context.Context, dialogID, messageID int64, path string) error
+	// FetchDocument writes the document ref names to path, creating it. It fails rather than write a document it cannot
+	// show to belong to that dialog and to be the one the ref describes.
+	FetchDocument(ctx context.Context, ref DocumentRef, path string) error
 	// TopicTitle returns the title of forum topic topicID in dialog dialogID; found is false when the dialog has no
 	// usable title for that topic.
 	TopicTitle(ctx context.Context, dialogID int64, topicID int) (title string, found bool, err error)

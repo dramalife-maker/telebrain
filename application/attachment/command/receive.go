@@ -66,10 +66,15 @@ func (command *ReceiveDocument) fetch(ctx context.Context, message chat.Incoming
 	}
 	chatID, chatErr := strconv.ParseInt(message.ConversationID, 10, 64)
 	messageID, messageErr := strconv.ParseInt(message.MessageID, 10, 64)
-	if chatErr != nil || messageErr != nil {
+	senderID, senderErr := strconv.ParseInt(message.SenderID, 10, 64)
+	if chatErr != nil || messageErr != nil || senderErr != nil {
 		return err
 	}
-	if fallbackErr := command.fallback.FetchMessage(ctx, chatID, message.IsGroup, messageID, path); fallbackErr != nil {
+	source := attachment.Source{
+		ChatID: chatID, IsGroup: message.IsGroup, MessageID: messageID, SenderID: senderID, SentAt: message.SentAt,
+		FileName: message.Attachment.OriginalName, Size: message.Attachment.Size,
+	}
+	if fallbackErr := command.fallback.FetchMessage(ctx, source, path); fallbackErr != nil {
 		slog.WarnContext(ctx, "the user client could not fetch the oversized attachment", "chat_id", message.ConversationID, "error", fallbackErr)
 		_ = os.Remove(path)
 		return err

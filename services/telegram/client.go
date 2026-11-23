@@ -65,6 +65,7 @@ type Document struct {
 	FileID       string `json:"file_id"`
 	FileUniqueID string `json:"file_unique_id"`
 	FileName     string `json:"file_name"`
+	FileSize     int64  `json:"file_size"`
 }
 
 // ReplyTarget is the message a message replies to.
@@ -75,6 +76,7 @@ type ReplyTarget struct {
 // Message is a chat message; only the fields the runtime reads are decoded.
 type Message struct {
 	MessageID       int64          `json:"message_id"`
+	Date            int64          `json:"date"`
 	MessageThreadID *int64         `json:"message_thread_id"`
 	Chat            Chat           `json:"chat"`
 	From            *User          `json:"from"`

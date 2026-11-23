@@ -7,9 +7,11 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"telebrain/domain/userclient"
 
+	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/downloader"
 	"github.com/gotd/td/tg"
 )
@@ -58,57 +60,188 @@ func (book *peerBook) peer(dialogID int64) tg.InputPeerClass {
 	}
 }
 
-// FetchDocument implements userclient.Live: it reads message messageID of the dialog and downloads its document to
-// path. A download that fails leaves no file.
-func (opened *source) FetchDocument(ctx context.Context, dialogID, messageID int64, path string) error {
-	peer := opened.peers.peer(dialogID)
-	id := []tg.InputMessageClass{&tg.InputMessageID{ID: int(messageID)}}
-	var (
-		response tg.MessagesMessagesClass
-		err      error
-	)
-	if channel, isChannel := peer.(*tg.InputPeerChannel); isChannel {
-		response, err = opened.client.API().ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{
-			Channel: &tg.InputChannel{ChannelID: channel.ChannelID, AccessHash: channel.AccessHash}, ID: id,
-		})
-	} else {
-		response, err = opened.client.API().MessagesGetMessages(ctx, id)
-	}
-	if err != nil {
-		return fmt.Errorf("get message %d: %w", messageID, err)
-	}
-	document, err := documentOf(response, int(messageID))
+const (
+	// matchTolerance is how far apart the bot API and the user account may date the same message.
+	matchTolerance = 2 * time.Second
+	// historyLimit is how many messages of a dialog are read to find a document that cannot be fetched by id.
+	historyLimit = 30
+)
+
+// messageAPI is what the document fetch needs of the user account.
+type messageAPI interface {
+	// channelMessage reads message id of a channel or supergroup.
+	channelMessage(ctx context.Context, channel *tg.InputChannel, id int) (tg.MessagesMessagesClass, error)
+	// history reads the messages of a peer sent before offsetDate, newest first.
+	history(ctx context.Context, peer tg.InputPeerClass, offsetDate, limit int) (tg.MessagesMessagesClass, error)
+	// download writes the document to path.
+	download(ctx context.Context, document *tg.Document, path string) error
+}
+
+// documentFetcher finds the document a DocumentRef describes and downloads it, only when it can show the message to be
+// the one of that dialog.
+type documentFetcher struct {
+	api   messageAPI
+	peers *peerBook
+	// selfID is the user id of the account itself, 0 while unknown.
+	selfID func() int64
+}
+
+// fetch downloads the document of ref to path. A channel or supergroup is read by the message id, which all accounts
+// share. A private chat and a basic group number their messages per account, so the document is looked for among the
+// latest messages of the dialog, by sender, time, file name and size; no match is an error.
+func (fetcher documentFetcher) fetch(ctx context.Context, ref userclient.DocumentRef, path string) error {
+	document, err := fetcher.find(ctx, ref)
 	if err != nil {
 		return err
 	}
-	if _, err := downloader.NewDownloader().Download(opened.client.API(), document.AsInputDocumentFileLocation("")).ToPath(ctx, path); err != nil {
+	if err := fetcher.api.download(ctx, document, path); err != nil {
 		_ = os.Remove(path)
-		return fmt.Errorf("download message %d: %w", messageID, err)
+		return fmt.Errorf("download the document: %w", err)
 	}
 	return nil
 }
 
-// documentOf is the document of message id in response.
-func documentOf(response tg.MessagesMessagesClass, id int) (*tg.Document, error) {
-	modified, isModified := response.AsModified()
-	if !isModified {
-		return nil, errors.New("the user client got no messages")
+func (fetcher documentFetcher) find(ctx context.Context, ref userclient.DocumentRef) (*tg.Document, error) {
+	peer := fetcher.peers.peer(ref.DialogID)
+	if channel, isChannel := peer.(*tg.InputPeerChannel); isChannel {
+		response, err := fetcher.api.channelMessage(ctx, &tg.InputChannel{ChannelID: channel.ChannelID, AccessHash: channel.AccessHash}, int(ref.MessageID))
+		if err != nil {
+			return nil, fmt.Errorf("get message %d: %w", ref.MessageID, err)
+		}
+		for _, message := range messagesIn(response) {
+			if message.ID != int(ref.MessageID) || !inDialog(message.PeerID, ref.DialogID) {
+				continue
+			}
+			if document, found := documentIn(message); found {
+				return document, nil
+			}
+		}
+		return nil, fmt.Errorf("message %d is not a document of dialog %d", ref.MessageID, ref.DialogID)
 	}
-	for _, class := range modified.GetMessages() {
-		message, isMessage := class.(*tg.Message)
-		if !isMessage || message.ID != id {
+	if ref.SentAt.IsZero() || ref.FileName == "" || ref.Size <= 0 {
+		return nil, errors.New("the message cannot be recognized without its time, file name and size")
+	}
+	offset := int(ref.SentAt.Add(matchTolerance + time.Second).Unix())
+	response, err := fetcher.api.history(ctx, peer, offset, historyLimit)
+	if err != nil {
+		return nil, fmt.Errorf("read the messages of dialog %d: %w", ref.DialogID, err)
+	}
+	var (
+		best     *tg.Document
+		bestDiff time.Duration
+	)
+	for _, message := range messagesIn(response) {
+		if !inDialog(message.PeerID, ref.DialogID) {
 			continue
 		}
-		media, isDocument := message.Media.(*tg.MessageMediaDocument)
-		if !isDocument {
-			break
+		document, found := documentIn(message)
+		if !found || !fetcher.sentBy(message, ref.SenderID) || fileNameOf(document) != ref.FileName || document.Size != ref.Size {
+			continue
 		}
-		if document, found := media.Document.(*tg.Document); found {
-			return document, nil
+		diff := time.Unix(int64(message.Date), 0).Sub(ref.SentAt).Abs()
+		if diff > matchTolerance {
+			continue
 		}
-		break
+		if best == nil || diff < bestDiff {
+			best, bestDiff = document, diff
+		}
 	}
-	return nil, fmt.Errorf("message %d does not exist or has no document", id)
+	if best == nil {
+		return nil, fmt.Errorf("no message of dialog %d matches the document", ref.DialogID)
+	}
+	return best, nil
+}
+
+// sentBy reports whether message was sent by user senderID: by its from id, else by the account itself for an outgoing
+// message, else by the other side of a private chat.
+func (fetcher documentFetcher) sentBy(message *tg.Message, senderID int64) bool {
+	if message.FromID != nil {
+		user, isUser := message.FromID.(*tg.PeerUser)
+		return isUser && user.UserID == senderID
+	}
+	if message.Out {
+		return fetcher.selfID() != 0 && fetcher.selfID() == senderID
+	}
+	user, isUser := message.PeerID.(*tg.PeerUser)
+	return isUser && user.UserID == senderID
+}
+
+// inDialog reports whether peer is the conversation of the Bot API dialog id.
+func inDialog(peer tg.PeerClass, dialogID int64) bool {
+	switch typed := peer.(type) {
+	case *tg.PeerUser:
+		return typed.UserID == dialogID
+	case *tg.PeerChat:
+		return -typed.ChatID == dialogID
+	case *tg.PeerChannel:
+		return -(channelIDOffset + typed.ChannelID) == dialogID
+	default:
+		return false
+	}
+}
+
+// messagesIn lists the messages of a response; a response without messages has none.
+func messagesIn(response tg.MessagesMessagesClass) []*tg.Message {
+	modified, isModified := response.AsModified()
+	if !isModified {
+		return nil
+	}
+	var messages []*tg.Message
+	for _, class := range modified.GetMessages() {
+		if message, isMessage := class.(*tg.Message); isMessage {
+			messages = append(messages, message)
+		}
+	}
+	return messages
+}
+
+// documentIn is the document a message carries.
+func documentIn(message *tg.Message) (*tg.Document, bool) {
+	media, isDocument := message.Media.(*tg.MessageMediaDocument)
+	if !isDocument {
+		return nil, false
+	}
+	document, found := media.Document.(*tg.Document)
+	return document, found
+}
+
+// fileNameOf is the file name a document declares, empty when it declares none.
+func fileNameOf(document *tg.Document) string {
+	for _, attribute := range document.Attributes {
+		if name, isName := attribute.(*tg.DocumentAttributeFilename); isName {
+			return name.FileName
+		}
+	}
+	return ""
+}
+
+// FetchDocument implements userclient.Live.
+func (opened *source) FetchDocument(ctx context.Context, ref userclient.DocumentRef, path string) error {
+	return documentFetcher{api: gotdMessages{client: opened.client}, peers: &opened.peers, selfID: opened.selfID}.fetch(ctx, ref, path)
+}
+
+// selfID is the user id of the account, 0 before it is known.
+func (opened *source) selfID() int64 {
+	if operator := opened.operator.Load(); operator != nil {
+		return operator.UserID
+	}
+	return 0
+}
+
+// gotdMessages is the messageAPI over a gotd client.
+type gotdMessages struct{ client *telegram.Client }
+
+func (api gotdMessages) channelMessage(ctx context.Context, channel *tg.InputChannel, id int) (tg.MessagesMessagesClass, error) {
+	return api.client.API().ChannelsGetMessages(ctx, &tg.ChannelsGetMessagesRequest{Channel: channel, ID: []tg.InputMessageClass{&tg.InputMessageID{ID: id}}})
+}
+
+func (api gotdMessages) history(ctx context.Context, peer tg.InputPeerClass, offsetDate, limit int) (tg.MessagesMessagesClass, error) {
+	return api.client.API().MessagesGetHistory(ctx, &tg.MessagesGetHistoryRequest{Peer: peer, OffsetDate: offsetDate, Limit: limit})
+}
+
+func (api gotdMessages) download(ctx context.Context, document *tg.Document, path string) error {
+	_, err := downloader.NewDownloader().Download(api.client.API(), document.AsInputDocumentFileLocation("")).ToPath(ctx, path)
+	return err
 }
 
 // TopicTitle implements userclient.Live with messages.getForumTopicsById for the one topic.

@@ -123,18 +123,16 @@ type Fallback struct {
 
 // FallbackCall is one FetchMessage call.
 type FallbackCall struct {
-	ChatID    int64
-	IsGroup   bool
-	MessageID int64
-	Path      string
+	Source attachment.Source
+	Path   string
 }
 
 var _ attachment.Fallback = (*Fallback)(nil)
 
 // FetchMessage implements attachment.Fallback.
-func (fallback *Fallback) FetchMessage(_ context.Context, chatID int64, isGroup bool, messageID int64, path string) error {
+func (fallback *Fallback) FetchMessage(_ context.Context, source attachment.Source, path string) error {
 	fallback.mutex.Lock()
-	fallback.calls = append(fallback.calls, FallbackCall{ChatID: chatID, IsGroup: isGroup, MessageID: messageID, Path: path})
+	fallback.calls = append(fallback.calls, FallbackCall{Source: source, Path: path})
 	fallback.mutex.Unlock()
 	if fallback.FailWith != nil {
 		return fallback.FailWith

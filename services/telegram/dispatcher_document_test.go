@@ -69,3 +69,28 @@ func Test_Dispatcher_Handle_DocumentCaptionMention(t *testing.T) {
 		t.Fatalf("delivered = %+v", delivered)
 	}
 }
+
+// Feature: Telegram 文件訊息
+//
+//	Scenario: 訊息的傳送時間、檔案原名與大小帶進訊息，供過大文件在 user client 找回同一則（go-remaining-parity: Fallback only fetches a document proven to be the same message）
+//	  Given 使用者 7 傳 date 1700000000、file_name report.pdf、file_size 3000000000 的文件；另一則沒有 file_name 與 date
+//	  When 處理兩則
+//	  Then 前者 SentAt 是該時間、附件的原名與大小是 report.pdf 與 3000000000；後者沒有 SentAt，原名空、大小 0
+func Test_Dispatcher_Handle_CarriesWhatIdentifiesTheDocument(t *testing.T) {
+	var delivered []chat.IncomingMessage
+	dispatcher := newDispatcher(t, func(message chat.IncomingMessage) { delivered = append(delivered, message) })
+
+	dispatcher.Handle(decodeUpdate(t, `{"update_id":1,"message":{"message_id":10,"date":1700000000,`+documentChat+`,"from":{"id":7},"document":{"file_id":"F1","file_unique_id":"U1","file_name":"report.pdf","file_size":3000000000}}}`))
+	dispatcher.Handle(decodeUpdate(t, `{"update_id":2,"message":{"message_id":11,`+documentChat+`,"from":{"id":7},"document":{"file_id":"F2","file_unique_id":"U2"}}}`))
+
+	if len(delivered) != 2 {
+		t.Fatalf("delivered %d", len(delivered))
+	}
+	first, second := delivered[0], delivered[1]
+	if first.SentAt.Unix() != 1700000000 || first.Attachment.OriginalName != "report.pdf" || first.Attachment.Size != 3000000000 {
+		t.Fatalf("first = %+v attachment %+v", first, first.Attachment)
+	}
+	if !second.SentAt.IsZero() || second.Attachment.OriginalName != "" || second.Attachment.Size != 0 {
+		t.Fatalf("second = %+v attachment %+v", second, second.Attachment)
+	}
+}

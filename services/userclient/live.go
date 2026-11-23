@@ -35,19 +35,21 @@ type botFallback struct {
 
 // FetchMessage implements attachment.Fallback. A group message is read from the chat itself; the user account sees a
 // private chat of the bot as its dialog with the bot account, not as the chat id of the other person.
-func (fallback botFallback) FetchMessage(ctx context.Context, chatID int64, isGroup bool, messageID int64, path string) error {
+func (fallback botFallback) FetchMessage(ctx context.Context, source attachment.Source, path string) error {
 	live := fallback.hub.Live()
 	if live == nil {
 		return errNoLive
 	}
-	dialogID := chatID
-	if !isGroup {
+	dialogID := source.ChatID
+	if !source.IsGroup {
 		dialogID = fallback.botUserID()
 		if dialogID == 0 {
 			return errNoBotUserID
 		}
 	}
-	return live.FetchDocument(ctx, dialogID, messageID, path)
+	return live.FetchDocument(ctx, userclient.DocumentRef{
+		DialogID: dialogID, MessageID: source.MessageID, SenderID: source.SenderID, SentAt: source.SentAt, FileName: source.FileName, Size: source.Size,
+	}, path)
 }
 
 // TopicTitles looks up forum topic titles through the live connection of the user account and remembers the ones it
