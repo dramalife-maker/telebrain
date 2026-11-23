@@ -6903,17 +6903,43 @@ async fn inbox_api_hides_resolved_advice_and_shows_updated_content() {
         "reply_draft": "舊草稿"
     })
     .to_string();
+    // sent_at 以執行當下回推：1 小時前仍在 7 天期限內，8 天前已過期。
+    let fmt = "%Y-%m-%d %H:%M:%S";
+    let recent_at = (chrono::Utc::now() - chrono::Duration::hours(1))
+        .format(fmt)
+        .to_string();
+    let stale_at = (chrono::Utc::now() - chrono::Duration::days(8))
+        .format(fmt)
+        .to_string();
     sqlx::query(
         "INSERT INTO inbox_advice_batches (
             id, source_chat_id, source_thread_key, source_chat_title, source_thread_title,
             input_snapshot, result_json, status, home_chat_id, sent_message_id, sent_at,
             created_at, updated_at
         ) VALUES (
-            20, -100, '42', '客戶群', '報價', 'snap', ?, 'sent', -100, 9001,
-            '2026-11-16 08:00:00', '2026-11-16 08:00:00', '2026-11-16 08:00:00'
+            20, -100, '42', '客戶群', '報價', 'snap', ?, 'sent', -100, 9001, ?, ?, ?
         )",
     )
     .bind(&updated)
+    .bind(&recent_at)
+    .bind(&recent_at)
+    .bind(&recent_at)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO inbox_advice_batches (
+            id, source_chat_id, source_thread_key, source_chat_title, source_thread_title,
+            input_snapshot, result_json, status, home_chat_id, sent_message_id, sent_at,
+            created_at, updated_at
+        ) VALUES (
+            22, -100, '77', '舊群', NULL, 'snap', ?, 'sent', -100, 9003, ?, ?, ?
+        )",
+    )
+    .bind(&updated)
+    .bind(&stale_at)
+    .bind(&stale_at)
+    .bind(&stale_at)
     .execute(&pool)
     .await
     .unwrap();
@@ -6935,10 +6961,22 @@ async fn inbox_api_hides_resolved_advice_and_shows_updated_content() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let json: serde_json::Value = serde_json::from_str(&body).unwrap();
     let advice = json["advice"].as_array().unwrap();
-    assert_eq!(advice.len(), 1);
-    assert_eq!(advice[0]["id"], 20);
-    assert_eq!(advice[0]["next_step"], "確認報價對象");
-    assert_eq!(advice[0]["sent_at"], "2026-11-16 08:00:00");
+    let recent = advice
+        .iter()
+        .find(|a| a["id"] == 20)
+        .expect("advice 20 listed");
+    assert!(
+        advice.iter().all(|a| a["id"] != 21),
+        "resolved advice 21 must be hidden: {advice:?}"
+    );
+    assert_eq!(recent["next_step"], "確認報價對象");
+    assert_eq!(recent["sent_at"], recent_at.as_str());
+    assert_eq!(recent["expired"], false);
+    let stale = advice.iter().find(|a| a["id"] == 22);
+    assert!(
+        stale.is_none_or(|a| a["expired"] == true),
+        "advice sent 8 days ago must be expired or hidden: {stale:?}"
+    );
     assert_eq!(json["pending_count"], 1);
 }
 
