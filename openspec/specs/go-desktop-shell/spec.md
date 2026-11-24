@@ -1,0 +1,193 @@
+# go-desktop-shell Specification
+
+## Purpose
+
+Requires the Go reimplementation to provide a Windows system-tray resident mode, built with Wails v3 in the same process as the HTTP service, that behaves like the Rust `windows-tray-mode` capability except that a second launch brings back the existing window.
+
+## Requirements
+
+### Requirement: Tray mode activation
+
+The Go executable SHALL accept a `--tray` flag that starts the HTTP service and then a Wails v3 system tray in the same process, with no console window attached. Without `--tray` the executable SHALL behave as the existing foreground mode. A positional database path SHALL take precedence over the tray-mode default `%APPDATA%\telebrain\telebrain.db`.
+
+#### Scenario: Tray mode with default database
+
+- **WHEN** the executable runs with `--tray` and no database path
+- **THEN** it opens `%APPDATA%\telebrain\telebrain.db`, shows the tray icon and writes logs to files instead of stdout
+
+#### Scenario: Foreground mode unchanged
+
+- **WHEN** the executable runs without `--tray`
+- **THEN** no tray icon or window is created and the contract tests keep passing
+
+
+<!-- @trace
+source: go-desktop-shell
+updated: 2026-11-24
+code:
+  - contract-tests/README.md
+  - contract-tests/cmd/fakeagent/main.go
+  - contract-tests/harness/fakeagent.go
+  - contract-tests/harness/fakebot.go
+  - contract-tests/harness/instance.go
+  - contract-tests/harness/state.go
+  - contract-tests/internal/agentscript/script.go
+tests:
+  - contract-tests/batch4_helpers_test.go
+  - contract-tests/close_topic_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/project_system_test.go
+  - contract-tests/task_routing_test.go
+-->
+
+---
+### Requirement: Tray menu and window
+
+The tray icon SHALL be the application octopus icon. Right-click SHALL show a menu with exactly: open window, a checkable auto-start-on-login item, and exit. Left-click and the open-window item SHALL show a single native window navigated to `http://127.0.0.1:<port>/?view=status` and give it focus. Closing the window from its title bar SHALL hide it without stopping the process; showing it again SHALL reuse the same window, navigate it to the current URL when it differs, and focus it, never creating a second window.
+
+#### Scenario: Close hides and reopen reuses
+
+- **GIVEN** the window is visible
+- **WHEN** the operator closes it from the title bar and then left-clicks the tray icon
+- **THEN** the process is still running and the same window is shown and focused
+
+
+<!-- @trace
+source: go-desktop-shell
+updated: 2026-11-24
+code:
+  - contract-tests/README.md
+  - contract-tests/cmd/fakeagent/main.go
+  - contract-tests/harness/fakeagent.go
+  - contract-tests/harness/fakebot.go
+  - contract-tests/harness/instance.go
+  - contract-tests/harness/state.go
+  - contract-tests/internal/agentscript/script.go
+tests:
+  - contract-tests/batch4_helpers_test.go
+  - contract-tests/close_topic_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/project_system_test.go
+  - contract-tests/task_routing_test.go
+-->
+
+---
+### Requirement: Single instance brings back the window
+
+Tray mode SHALL hold a named mutex. When a second `--tray` launch finds the mutex held, it SHALL ask the running instance to show and focus its window, then exit with code zero without starting another HTTP service. After a forced kill the next launch SHALL start normally.
+
+#### Scenario: Second launch
+
+- **GIVEN** a tray instance is running with its window hidden
+- **WHEN** the operator launches `--tray` again
+- **THEN** the running instance's window is shown and focused and the new process exits
+
+
+<!-- @trace
+source: go-desktop-shell
+updated: 2026-11-24
+code:
+  - contract-tests/README.md
+  - contract-tests/cmd/fakeagent/main.go
+  - contract-tests/harness/fakeagent.go
+  - contract-tests/harness/fakebot.go
+  - contract-tests/harness/instance.go
+  - contract-tests/harness/state.go
+  - contract-tests/internal/agentscript/script.go
+tests:
+  - contract-tests/batch4_helpers_test.go
+  - contract-tests/close_topic_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/project_system_test.go
+  - contract-tests/task_routing_test.go
+-->
+
+---
+### Requirement: Graceful shutdown from tray
+
+The tray exit item SHALL run the same shutdown path as Ctrl+C in foreground mode: stop Telegram polling and background tasks, close brain sessions and agent processes, stop the HTTP service, then exit, bounded by a timeout.
+
+#### Scenario: Exit while a turn is running
+
+- **WHEN** the operator selects exit while an agent turn is in flight
+- **THEN** the agent process tree is terminated and the HTTP port is released before the process exits
+
+
+<!-- @trace
+source: go-desktop-shell
+updated: 2026-11-24
+code:
+  - contract-tests/README.md
+  - contract-tests/cmd/fakeagent/main.go
+  - contract-tests/harness/fakeagent.go
+  - contract-tests/harness/fakebot.go
+  - contract-tests/harness/instance.go
+  - contract-tests/harness/state.go
+  - contract-tests/internal/agentscript/script.go
+tests:
+  - contract-tests/batch4_helpers_test.go
+  - contract-tests/close_topic_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/project_system_test.go
+  - contract-tests/task_routing_test.go
+-->
+
+---
+### Requirement: Tray-mode logs and failures
+
+Tray mode SHALL write logs to daily-rotated files in a `logs/` directory beside the database file. When the directory cannot be created, or when an irrecoverable failure occurs outside setup mode, tray mode SHALL show an error dialog and exit with a non-zero code. When the application enters setup mode for any reason, tray mode SHALL open and focus the window at `?view=settings` without a dialog and SHALL NOT exit.
+
+#### Scenario: Setup mode opens settings
+
+- **GIVEN** the database has no loadable settings
+- **WHEN** tray mode starts
+- **THEN** the window opens at `?view=settings`, no dialog is shown and the process keeps running
+
+
+<!-- @trace
+source: go-desktop-shell
+updated: 2026-11-24
+code:
+  - contract-tests/README.md
+  - contract-tests/cmd/fakeagent/main.go
+  - contract-tests/harness/fakeagent.go
+  - contract-tests/harness/fakebot.go
+  - contract-tests/harness/instance.go
+  - contract-tests/harness/state.go
+  - contract-tests/internal/agentscript/script.go
+tests:
+  - contract-tests/batch4_helpers_test.go
+  - contract-tests/close_topic_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/project_system_test.go
+  - contract-tests/task_routing_test.go
+-->
+
+---
+### Requirement: Auto-start on login
+
+The auto-start item SHALL write or remove the per-user value `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\telebrain` containing the quoted current executable path followed by `--tray`, without administrator rights. Its check state SHALL reflect the registry value at startup and toggling SHALL apply immediately.
+
+#### Scenario: Toggle auto-start
+
+- **WHEN** the operator checks and then unchecks the item
+- **THEN** the registry value is written with the executable path and `--tray`, then removed
+
+<!-- @trace
+source: go-desktop-shell
+updated: 2026-11-24
+code:
+  - contract-tests/README.md
+  - contract-tests/cmd/fakeagent/main.go
+  - contract-tests/harness/fakeagent.go
+  - contract-tests/harness/fakebot.go
+  - contract-tests/harness/instance.go
+  - contract-tests/harness/state.go
+  - contract-tests/internal/agentscript/script.go
+tests:
+  - contract-tests/batch4_helpers_test.go
+  - contract-tests/close_topic_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/project_system_test.go
+  - contract-tests/task_routing_test.go
+-->
