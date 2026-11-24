@@ -7,9 +7,9 @@
         "rule": "cream-palette",
         "value": "*",
         "files": [
-          "src/static/css/tokens.css",
-          "src/static/css/shell.css",
-          "src/static/css/pages.css"
+          "views/css/tokens.css",
+          "views/css/shell.css",
+          "views/css/pages.css"
         ],
         "createdAt": "2026-11-08T01:50:00.000Z",
         "reason": "console design settled in docs/design/console.md (2026-11): neutral off-white background #F7F7F5 from the shared tokens"

@@ -1,5 +1,7 @@
 # 控制台改版：實作差距盤點
 
+> 歷史文件：2026-11-07 針對已移除的 Rust 實作所做的盤點，檔案路徑（`src/…`）屬於當時的專案；對應的前端現在在 `views/`。
+
 依 `docs/design/console.md` 與 `docs/design/mockups/`，對照目前 `src/static/`、`src/settings/handlers.rs`、`src/db/schema.sql`（2026-11-07 盤點）。
 標記：✅ 已有，只需換前端 ｜ 🟡 部分有，要補欄位或接口 ｜ 🔴 沒有，需新增後端 ｜ ❓ 需作者決定
 

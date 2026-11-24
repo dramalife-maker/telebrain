@@ -1,11 +1,11 @@
 # 控制台前端架構（Frontend Architecture）
 
-控制台前端靜態資源位於 `src/static/`，以 `rust-embed` 提供給內建 axum 伺服器，路徑為 `/static/*`，根路徑 `/` 與 `/settings` 回傳 `index.html`。
+控制台前端靜態資源位於 `views/`，以 Go 的 `embed` 內嵌（`views/views.go`），由 `controllers/views` 提供，路徑為 `/static/*`，根路徑 `/` 與 `/settings` 回傳 `index.html`。
 
 ## 1. 檔案結構
 
 ```text
-src/static/
+views/
 ├── index.html          # 控制台單頁應用 HTML 結構與 script/style 載入表
 ├── css/
 │   ├── tokens.css      # 色彩、狀態色票、圓角、字級、等寬字型等 CSS 自訂屬性與全域 body 基礎設定
@@ -73,22 +73,12 @@ src/static/
   3. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。
 - **無行內程式**：`index.html` 不得包含行內 `<style>` 或不含 `src` 的 `<script>` 區塊。
 
-## 3. Debug 與 Release 建置差異
+## 3. 內嵌與建置
 
-靜態檔案透過 `rust-embed` crate 提供（`#[folder = "src/static/"]`）：
+`views/views.go` 以 `//go:embed index.html css js` 在編譯期把檔案內嵌進執行檔，執行時不讀磁碟：
 
-- **Debug 建置（`cargo build` / `cargo run`）**：
-  `rust-embed` 預設直接從原始碼磁碟路徑（`src/static/`）讀取檔案。修改 HTML、CSS 或 JS 後，重新整理瀏覽器即可直接生效，無需重新編譯 Rust 執行檔。
-- **Release 建置（`cargo build --release`）**：
-  編譯期由 `rust-embed` 將 `src/static/` 下所有檔案內嵌至二進位執行檔內。執行時完全不存取磁碟檔案，對前端檔案的修改不會影響執行中的二進位檔。
-- **檔案變更觸發重編**：
-  `build.rs` 包含 `println!("cargo:rerun-if-changed=src/static");`，當 `src/static/` 有檔案新增、刪除或修改時，release 建置會自動重新編譯內嵌資源。
+- 修改 HTML、CSS 或 JS 後必須重新建置（`go run .` 或 `make build`）才會生效；執行中的執行檔不受檔案變更影響。
+- 執行檔自帶前端檔案，可以複製到任何機器獨立執行，不依賴原始碼目錄。
+- 新增頂層資料夾或檔案時，要同步更新 `views/views.go` 的 `//go:embed` 清單。
 
-## 4. Debug 執行檔限制
-
-- **磁碟路徑依賴**：
-  Debug 模式下編譯出的執行檔（`target/debug/telebrain.exe`）依賴建置時原始碼目錄 `src/static/` 的絕對路徑。
-- **搬移限制**：
-  若將 debug 執行檔複製或移動至其他機器，或移動至原始碼路徑不存在的環境，要求靜態資源時會因找不到磁碟檔案失敗：根路徑 `/` 與 `/settings` 會回傳 HTTP 500，而靜態資源路由 `/static/*` 會回傳 HTTP 404。
-- **正式發布要求**：
-  獨立分發、部署或安裝為系統服務時，必須使用 `cargo build --release` 產生的二進位檔。
+前端的瀏覽器回歸測試是 `scripts/test-views.cjs`（需要可解析的 Playwright 套件；`PLAYWRIGHT_MODULE`、`CHROMIUM_EXECUTABLE`、`UI_REVIEW_DIR` 可指定套件、Chromium 與截圖目錄）。

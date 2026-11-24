@@ -1,5 +1,7 @@
 # telebrain Rust 重寫 — 設計文件
 
+> **歷史文件**：這份文件記錄已移除的 Rust 實作的設計與里程碑。目前的實作是 Go，架構見 [design/architecture.md](./design/architecture.md) 與 [design/go-structure.md](./design/go-structure.md)；以下的指令、路徑與模組名稱屬於當時的 Rust 專案，不再適用。
+
 平行實作專案，跑在 git worktree `feat/rust`。目標不是完全 1:1 移植——多數行為（config.yaml 形狀、指令集語法、DB schema、權限模型）原樣保留，但 **agent backend 的 profile 差異（claude-code／cursor／kiro 的 ACP 協定差異）要重新設計成 trait 多型，不能在主流程裡用 if／match 依 profile 欄位分支**，這是這次重寫唯一刻意的行為/架構重設計點。
 
 不進 Spectra／openspec——這是平行的實作專案，不是對現有 Python spec 的 delta change，用 delta spec 格式表達會非常肥腫。這份文件是重寫期間的持久參考。

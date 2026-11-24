@@ -1,55 +1,58 @@
 # telebrain 系統架構
 
-本文描述 telebrain 目前（v0.9.0 之後）的整體架構：行程組成、模組職責、背景任務、資料與主要流程。各功能的需求細節以 `openspec/specs/` 為準；控制台前端的檔案結構與載入規則見 [frontend.md](./frontend.md)，控制台畫面設計見 [console.md](./console.md)。
+本文描述 telebrain 的整體架構：行程組成、模組職責、背景任務、資料與主要流程。各功能的需求細節以 `openspec/specs/` 為準；程式碼的資料夾結構與分層規則見 [go-structure.md](./go-structure.md)；控制台前端的檔案結構與載入規則見 [frontend.md](./frontend.md)，控制台畫面設計見 [console.md](./console.md)。
 
 ## 1. 概覽
 
-- 單一 Rust 執行檔、單一 SQLite 檔（預設 `telebrain.db`，WAL 模式）。所有功能在同一個行程內，以 tokio 背景任務並行執行。
-- 對外只開一個 HTTP listener，固定綁 `127.0.0.1`，port 為設定的 `mcp.port`（預設 8765）。同一個 router 同時提供：
+- 單一 Go 執行檔、單一 SQLite 檔（預設 `telebrain.db`，WAL 模式，純 Go 驅動，不需 CGO）。所有功能在同一個行程內，以 goroutine 背景任務並行執行。
+- 對外只開一個 HTTP listener，固定綁 `127.0.0.1`，port 為設定的 `mcp.port`（預設 8765）。同一個 Fiber 應用同時提供：
   - 大腦使用的 MCP 端點（Streamable HTTP，需 token）。
   - 控制台頁面、`/api/*`、`/settings/api/*` 與 `/api/events`（SSE）。
-- 執行模式：設定完整時為 running；設定缺漏、無效或啟動失敗時退回 setup 模式，只提供設定頁。桌面版（Windows）由 Tauri 系統匣承載同一個 HTTP 介面；前景模式以 `--console` 啟動。
-- 資料目錄（與資料庫同層）：`.brain/`（`HEARTBEAT.md`、收件匣 JSONL、分類器與待辦 sink 的 agent 工作目錄、暫存檔）、`logs/`（每日日誌，保留 7 天）。
+- 執行模式：設定完整時為 running；設定缺漏、無效或啟動失敗時退回 setup 模式，只提供設定頁（`services/supervisor`）。預設在前景執行；Windows 以 `--tray` 啟動系統匣常駐模式，視窗由 Wails v3（WebView2）承載同一個 HTTP 介面。
+- 資料目錄（與資料庫同層）：`.brain/`（`HEARTBEAT.md`、收件匣 JSONL、分類器與待辦 sink 的 agent 工作目錄、暫存檔）、`logs/`（系統匣模式的每日日誌，保留 7 天）。
 
 ## 2. 外部介面
 
 | 介面 | 方向 | 模組 | 用途 | 可否替換（測試） |
 |---|---|---|---|---|
-| Telegram Bot API | 雙向 | `chat/telegram.rs`（teloxide） | 與操作者對話、主場通知、inline 按鈕 | 目前 API URL 寫死，需新增覆寫設定 |
-| Telegram 個人帳號（MTProto） | 收 | `telegram_user/`（grammers） | 收件匣：收白名單聊天的訊息 | 不替換；測試直接寫入 JSONL 紀錄 |
-| Agent CLI（ACP over stdio） | 雙向 | `agents/` | 大腦與派工 agent（claude-code、codex、cursor、agy、kiro） | 可，`agents` 資料表的 command／args 指向假 agent |
-| 外部 MCP 服務 | 送 | `todo_sync/client.rs`、`inbox/sink.rs` | 待辦推送、收件匣待辦目的地 | 可，連接器 URL 可設定 |
-| 瀏覽器／Tauri WebView | 收 | `settings/`、`static/` | 控制台 | 可，直接打 HTTP |
+| Telegram Bot API | 雙向 | `services/telegram/` | 與操作者對話、主場通知、inline 按鈕 | 可，環境變數 `TELEBRAIN_TELEGRAM_API_URL` 覆寫 API 位址 |
+| Telegram 個人帳號（MTProto） | 收 | `services/userclient/`（gotd/td） | 收件匣：收白名單聊天的訊息；過大文件與話題名稱的查詢 | 可，`TELEBRAIN_INBOX_TEST_FEED_URL` 以測試 feed 取代 |
+| Agent CLI（ACP over stdio；codex 為 `codex exec --json`） | 雙向 | `services/agent/` | 大腦與派工 agent（claude-code、codex、cursor、agy、kiro） | 可，`agents` 資料表的 command／args 指向假 agent |
+| 外部 MCP 服務 | 送 | `services/todosync/`、`services/inbox/` | 待辦推送、收件匣待辦目的地 | 可，連接器 URL 可設定 |
+| 瀏覽器／WebView2 | 收 | `controllers/`、`views/` | 控制台 | 可，直接打 HTTP |
 
 ## 3. 模組地圖
 
-行數為 2026-11-20 量測（含檔內測試）。
-
-| 目錄／檔案 | 行數 | 職責 |
-|---|---|---|
-| `main.rs`、`cli.rs`、`tray/` | 2.5k、0.2k、0.6k | 讀設定、組裝所有元件、啟動與收掉背景任務；setup／running 模式切換；Windows 系統匣 |
-| `config.rs` | 1.3k | 執行設定的型別與驗證（實際存放在 SQLite，見 `db/settings.rs`） |
-| `chat/` | 3.7k | `ChatAdapter` 介面與 Telegram 實作：收發、編輯、按鈕、callback 路由與授權、Rich Message |
-| `brain.rs` | 6.4k | 大腦協調者：把主聊天訊息交給 agent session、轉送回覆、建議討論、briefing、權限閘、送達主動建議 |
-| `agents/` | 2.8k | ACP 客戶端、各 CLI profile、session 開啟與恢復、逾時與行程樹清理 |
-| `mcp/` | 5.5k | 本機 MCP server 與 40 個工具（待辦、排程、followup、記憶、專案、收件匣、送訊息、日期時間、心跳）；回覆 relay |
-| `scheduler.rs`、`schedules.rs`、`schedule_*.rs` | 2.9k＋1.2k | 排程儲存、規則、自然語言建立草稿、範本；到期時開 agent 執行 |
-| `heartbeat.rs` | 0.5k | 定時喚醒主對話 agent，依 `.brain/HEARTBEAT.md` 清單行動 |
-| `followup.rs` | 0.9k | 派工後的延後追蹤，完成時通知原 session |
-| `telegram_user/` | 3.4k | 個人帳號登入、session 保存、長期接收與重連 |
-| `inbox/` | 15.5k | 收件匣：收訊閘門與 JSONL、名稱解析、摘要候選與確認、主動建議（選批、分析、再判斷、群組、去重、通知、討論串）、待辦 sink |
-| `todo_sync/` | 3.9k | 待辦外部同步：連接器 HTTP API、範本渲染與參數、同步引擎、AI 建議設定 |
-| `db/` | 7.6k | schema 與遷移（`ensure_column`）、設定存取、待辦與使用者資料、同步資料 |
-| `settings/` | 15.1k | 控制台 HTTP：路由、同源防護、各 API、事件中心（SSE）、首次設定偵測 |
-| `static/` | 11k | 控制台前端（原生 JS，無打包），見 frontend.md |
-| 其他 | — | `projects.rs`（專案目錄）、`sessions.rs`、`permissions.rs`、`placeholder_status.rs`（長回合即時狀態）、`doc_downloads.rs`（下載暫存清理）、`changelog.rs`、`logging.rs` |
+| 目錄 | 職責 |
+|---|---|
+| `main.go`、`cmd/server/` | cobra 入口；組裝所有元件（Wire）、啟動與收掉背景任務；Windows 系統匣（`tray_windows.go`） |
+| `cmd/rdbms/` | 資料庫遷移（`migrate/`）與建立遷移檔（`make/`） |
+| `environment/` | 啟動旗標、資料庫路徑、日誌目錄與測試用環境變數 |
+| `services/supervisor/` | setup／running 模式切換、啟動 Telegram、使用者帳號接收、收件匣與待辦同步 |
+| `services/telegram/`、`services/conversation/` | Bot API client（收發、編輯、按鈕、檔案、預檢）、dispatcher、授權；對話服務把訊息交給大腦並處理斜線指令 |
+| `services/brain/` | 大腦協調者：把主聊天訊息交給 agent session、轉送回覆、建議討論、briefing、權限閘 |
+| `services/agent/` | ACP 客戶端與各 CLI profile（`acp/`）、codex（`codex/`）、session 開啟與恢復、逾時與行程樹清理 |
+| `services/mcp/` | 本機 MCP server 與工具（待辦、排程、followup、記憶、專案、收件匣、送訊息、日期時間、心跳）；回覆 relay；短命 agent 的 run token |
+| `services/scheduler/`、`services/scheduledraft/` | 到期排程以 agent 執行；自然語言排程草稿 |
+| `services/heartbeat/` | 定時喚醒主對話 agent，依 `.brain/HEARTBEAT.md` 清單行動 |
+| `services/userclient/` | 個人帳號登入、session 保存、長期接收與重連、活連線（文件抓取、話題名稱） |
+| `services/inbox/` | 收件匣：收訊閘門與 JSONL、名稱解析、摘要、主動建議（選批、分析、再判斷、通知、討論串）、待辦 sink |
+| `services/todosync/` | 待辦外部同步：連接器、範本渲染與參數、同步引擎、AI 建議設定 |
+| `services/events/`、`services/downloads/`、`services/desktop/` | 事件中心（SSE）、下載暫存清理、系統匣視窗與日誌 |
+| `controllers/`、`routers/` | 控制台 HTTP：路由、同源防護、各 API |
+| `application/<feature>/` | CQRS 的 command／query；controller 與 service 都經它寫入 |
+| `domain/<feature>/` | Repository 介面與純領域規則 |
+| `database/` | GORM 模型與 repository 實作 |
+| `pkg/` | 共用模組（go.work 第二個 module）：`error`、`rdbms`、`migration`、`taipei` |
+| `views/` | 控制台前端（原生 JS，無打包，以 embed 提供），見 frontend.md |
+| `contract-tests/` | 黑箱契約測試（只經 HTTP、MCP、假 Telegram 與假 agent 驅動編譯好的執行檔） |
 
 ## 4. 執行期
 
 ### 4.1 啟動順序（running 模式）
 
-1. 開啟 SQLite（套用 schema 與欄位遷移、註冊事件 update hook）、載入設定。
-2. 建立 Telegram adapter、收件匣 receive hub、MCP 工具與 relay、大腦、主動建議 runner。
+1. 開啟 SQLite（執行 `cmd/rdbms/migrate` 的遷移、註冊事件 update hook）、載入設定。
+2. 建立 Telegram client、使用者帳號 hub、MCP 工具與 relay、大腦、主動建議 runner（依賴由 Wire 組裝，見 `cmd/server/wire.go`）。
 3. 綁定 HTTP listener，合併 MCP 與控制台路由後開始服務。
 4. 大腦就緒後註冊 Telegram callback 處理器（收件匣按鈕、建議按鈕），啟動背景任務。
 
@@ -81,7 +84,7 @@
 | 記憶與專案 | `memories`、`projects`、`project_proposals` |
 | 收件匣 | `inbox_candidates`、`inbox_advice_batches`、`inbox_advice_inputs`、`inbox_advice_messages` |
 
-schema 定義在 `src/db/schema.sql`；新增欄位一律在 `src/db/store.rs` 以 `ensure_column` 補上，舊資料庫啟動即升級。
+資料表由 `cmd/rdbms/migrate/files/` 的遷移檔建立與演進（每個檔案一個版本，於啟動時依序、在交易內執行），GORM 模型在 `database/models/`。
 
 ### 5.2 檔案
 
@@ -123,7 +126,7 @@ schema 定義在 `src/db/schema.sql`；新增欄位一律在 `src/db/store.rs` �
 
 ### 6.5 控制台
 
-- 所有 API 經 `same_origin_guard`（同源與 loopback Host 檢查）。
+- 所有 API 經 `controllers/middleware` 的同源防護（同源與 loopback Host 檢查）。
 - 前端以 `/api/events` 接收「哪類資料變了」，再用既有 API 重抓；斷線時每 30 秒輪詢保底。
 
 ## 7. 安全邊界
@@ -134,26 +137,10 @@ schema 定義在 `src/db/schema.sql`；新增欄位一律在 `src/db/store.rs` �
 - 大腦讀檔限制在已啟用的專案目錄內（權限閘）。
 - 密鑰（Bot token、MCP token、連接器 token）只存在 SQLite，API 不回傳。
 
-## 8. 可測性與改寫準備
+## 8. 可測性
 
-- 現有測試：Rust 單元與整合測試（約 1250 個，與 Rust 綁定）；`scripts/test-control-panel.cjs`（Playwright，模擬後端 API，只測前端）。
-- 改寫為其他語言前，需要一套從外部介面驅動的黑箱契約測試，對同一份情境同時驗證新舊實作。需要的替換點：
-  - Telegram Bot API URL 可覆寫（目前寫死）。
-  - 假的 agent CLI（ACP over stdio），經 `agents` 設定指定。
-  - 假的外部 MCP 服務（連接器 URL）。
-  - 收件匣以寫入 JSONL 取代個人帳號接收。
-  - 時間相關行為（排程、摘要時間、24 小時視窗）需能注入時鐘或縮短週期。
+- 單元測試與程式碼同目錄：`make test`（根模組與 `pkg`）。
+- 契約測試：`contract-tests/` 以編譯好的執行檔為黑箱，建置與執行方式見該目錄的 README。
+- 前端回歸：`scripts/test-views.cjs`（Playwright，模擬後端 API，只測前端）。
+- 測試用的替換點：Telegram Bot API 位址（`TELEBRAIN_TELEGRAM_API_URL`）、假的 agent CLI（經 `agents` 設定指定）、假的外部 MCP 服務（連接器 URL）、收件匣測試 feed（`TELEBRAIN_INBOX_TEST_FEED_URL`）、時間相關觸發（`TELEBRAIN_TEST_TICK_TRIGGERS=1` 時提供手動觸發路由）。
 - 情境來源：`openspec/specs/` 的 WHEN／THEN 場景。
-
-## 9. 維護熱點
-
-| 檔案 | 行數 | 問題 |
-|---|---|---|
-| `src/settings/tests.rs` | 9.5k | 所有 API 測試集中一檔 |
-| `src/brain.rs` | 6.4k | 對話、建議討論、送達、briefing 混在一起 |
-| `src/inbox/advice.rs` | 5.7k | 選批、分析、再判斷、群組、通知同檔 |
-| `src/mcp/tools.rs` | 4.7k | 40 個工具同檔 |
-| `src/settings/handlers.rs` | 4.4k | 所有 API 路由同檔 |
-| `src/main.rs` | 2.5k | 組裝與生命週期集中 |
-
-多個工人同時修改這些檔案時只能排隊；改寫或拆分時以上表順序評估。

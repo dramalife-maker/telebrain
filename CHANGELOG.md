@@ -1,7 +1,7 @@
 # Changelog
 
 本專案所有值得注意的變更都記錄在這裡。格式依循
-[Keep a Changelog](https://keepachangelog.com/en/1.0.0/)；版本號與 `Cargo.toml` 一致。
+[Keep a Changelog](https://keepachangelog.com/en/1.0.0/)；版本號取自 git tag。
 
 ## [Unreleased]
 

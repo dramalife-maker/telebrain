@@ -6,8 +6,8 @@
 topic 交給 agent CLI。每個 `(chat, topic)` 各有一條 session；回覆靠 agent 呼叫
 `send_message`（可指定 plain/richMessage/html；markdown 為 richMessage 別名）。時間到了它也會自己動。
 
-一個人用的東西，不是多租戶服務。用 Rust 寫，編出一支單一執行檔，丟到機器上
-就能跑，不用另外裝 Python/uv/venv 或任何 runtime。
+一個人用的東西，不是多租戶服務。用 Go 寫，編出一支單一執行檔，丟到機器上
+就能跑，不用另外裝 runtime 或 SQLite。
 
 ## 它長什麼樣
 
@@ -44,7 +44,7 @@ MCP server 是跟主程式同一個執行檔裡的背景 task，不是獨立子�
 
 | | |
 |---|---|
-| Rust | 2024 edition 可用的 stable toolchain（`rustup show` 確認），只有從原始碼編譯時需要 |
+| Go | 1.27.1 以上（見 `go.mod`；`go version` 確認），只有從原始碼編譯時需要；不需要 CGO |
 | Node.js | 用來裝 agent CLI |
 | Claude Code | 已登入，訂閱還有額度 |
 | Telegram | 一個 bot；`group_id` 可以是開 Topics 的群，或已開私聊 topics mode 的 bot 私聊 |
@@ -58,36 +58,32 @@ npm i -g @agentclientprotocol/claude-agent-acp
 ```bash
 git clone <this repo>
 cd telebrain
-cargo build --release
+make build            # 產生 ./telebrain（Windows 是 telebrain.exe）
+make build-desktop    # 只用於 Windows：產生 telebrain-desktop.exe（沒有 console 視窗的系統匣版）
 ```
 
-編出 `target/release/telebrain`（Windows 是 `telebrain.exe`）——單一執行檔，
-不依賴系統裝的 Python/uv，也不需要另外裝 SQLite（`libsqlite3-sys` 用 vendored
-source 靜態編進去了）。release profile 開了 LTO + 單 codegen unit + strip，
-編出來大約 20MB。
+編出來是單一執行檔：SQLite 用純 Go 驅動，不依賴系統裝的 SQLite，也不需要 CGO；控制台前端已內嵌。
+版本字串取最近的 git tag 加 commit（見 `Makefile`），所以 clone 時要帶 tag。
+
+依賴以 Go workspace 管理（`go.work` 內含根模組與 `pkg/`），一般的 `go build`、`go test` 直接可用。
 
 ### 開發期間快速啟動
 
-不要每次都 `cargo build --release`——LTO + 單 codegen unit 編得慢，是給正式
-發布用的。開發時直接用 debug build：
-
 ```bash
-cargo run -- telebrain.db
+go run . telebrain.db
 ```
 
-`--` 是必要的：沒加的話 `telebrain.db` 會被 `cargo` 自己吃掉當參數，不會傳給
-telebrain。`cargo run` 只重編改過的檔案，比 release 快很多。位置參數是 SQLite
-資料庫路徑（省略時前景模式用 cwd 相對的 `telebrain.db`）；設定本身存在這顆
-資料庫裡，見下方「設定」一節。
+位置參數是 SQLite 資料庫路徑（省略時前景模式用 cwd 相對的 `telebrain.db`）；設定本身存在這顆
+資料庫裡，見下方「設定」一節。前景模式的日誌輸出到 stdout，`Ctrl+C` 收工。
 
-Windows 上沒帶 flag 時預設是 tray 模式（GUI、脫離 console）。開發／除錯請加
-`--console`：
+Windows 的系統匣常駐模式用 `--tray`（GUI、脫離 console；沒帶資料庫路徑時用
+`%APPDATA%\telebrain\telebrain.db`，日誌寫在資料庫旁的 `logs/`）：
 
 ```bash
-cargo run -- --console telebrain.db
+go run . --tray
 ```
 
-`--console` 與 `telebrain.db` 順序可互換。
+`--console` 旗標保留給相容用途；不加 `--tray` 就是前景模式。
 
 ### 桌面視窗與瀏覽器
 
@@ -96,6 +92,7 @@ cargo run -- --console telebrain.db
 
 - **開啟視窗**：開啟或還原原生應用程式視窗；左鍵點系統匣圖示也會開啟。
 - **在瀏覽器開啟**：用預設瀏覽器開啟目前服務的實際網址，首次設定模式也適用。
+- **登入時自動啟動**、**結束**。
 
 服務正常運行、使用預設 MCP port 時，可直接在瀏覽器輸入
 `http://127.0.0.1:8765/`；設定頁為 `/settings`。變更 port 後需使用新 port。
@@ -113,52 +110,13 @@ cargo run -- --console telebrain.db
 介面回歸測試使用隔離的模擬 API，不會連線 Telegram 或寫入實際設定：
 
 ```bash
-node scripts/test-control-panel.cjs
+node scripts/test-views.cjs
 ```
 
 需可解析的 Playwright 套件及其 Chromium；`PLAYWRIGHT_MODULE` 可指定套件路徑，
 `CHROMIUM_EXECUTABLE` 可指定 Chromium 執行檔，`UI_REVIEW_DIR` 可指定截圖目錄。
 
-要看細節日誌就加 `RUST_LOG`（`tracing-subscriber` 的 `EnvFilter` 語法）：
-
-```bash
-RUST_LOG=debug cargo run -- --console telebrain.db
-# 只想看 telebrain 自己的 log、把第三方 crate 的雜訊關掉：
-RUST_LOG=telebrain=debug cargo run -- --console telebrain.db
-```
-
-只想快速確認型別／編譯沒改壞、不用真的啟動連 Telegram，`cargo check` 比
-`cargo build` 更快（不產生執行檔，只做型別檢查）：
-
-```bash
-cargo check
-```
-
-### 用 PM2 管開發服務（Windows）
-
-repo 內有 [`ecosystem.config.cjs`](ecosystem.config.cjs)，透過
-[`scripts/pm2-dev.cmd`](scripts/pm2-dev.cmd) 跑 `cargo run -- --console telebrain.db`。
-需先全域安裝 PM2（`npm i -g pm2`）。
-
-```bash
-pm2 start ecosystem.config.cjs    # 啟動 telebrain-dev
-pm2 restart telebrain-dev         # 改碼後重載（會觸發 cargo 重編）
-pm2 stop telebrain-dev
-pm2 delete telebrain-dev
-```
-
-Windows 上 **不要** 在 PM2 裡直接 `script: 'cargo'`（rustup shim 會失敗）；現有
-設定已用 `cmd.exe` 包一層。`pm2 logs` 通常抓不到 `cargo run` 子行程的 stdout——
-看 repo 內 `logs/telebrain.log.YYYY-MM-DD`（`ecosystem.config.cjs` 設了
-`TELEBRAIN_LOG_DIR`）：
-
-```powershell
-Get-Content -Wait logs\telebrain.log.2026-08-28
-```
-
-同一台機器只跑一個 telebrain（不要和 psmux session、手動 `cargo run` 並行）。
-`pm2 stop`／`delete` 後用 `Get-Process telebrain,cargo` 確認沒有孤兒行程。
-
+同一台機器只跑一個 telebrain（不要同時開前景模式與系統匣模式，或兩個都指向同一顆資料庫）。
 ## Telegram 這邊要做的事
 
 **1. 開一個 bot**
@@ -198,11 +156,7 @@ curl https://api.telegram.org/bot<你的TOKEN>/getUpdates
 Bot token、管理員 ID、家用群組 ID 後按儲存即可；之後可在設定頁改所有欄位、
 按「套用並重啟」在同一個 process 內生效，不必手動重開程序。
 
-若手上已經有舊版的 `config.yaml`（`cp config.example.yaml config.yaml` 後填好），
-把它放在跟資料庫檔同目錄、檔名固定 `config.yaml`，資料庫**尚無任何設定列**時
-啟動一次會自動一次性匯入，之後就只讀 SQLite，那份 YAML 可以刪掉。
-
-以下是各欄位的意思（不論用設定頁填、還是用 `config.yaml` 一次性匯入，欄位是同一組）：
+以下是各欄位的意思（用 YAML 的形狀表示，設定頁上的欄位是同一組）：
 
 ```yaml
 chat:
@@ -238,11 +192,10 @@ agents:
     enabled: true
 ```
 
-完整欄位（含 `thread_ids`、`home_thread_id` 等可選項）
-見 [`config.example.yaml`](config.example.yaml)——那份檔案只用於上述一次性匯入。
+可選項（`thread_ids`、`home_thread_id` 等）都在設定頁上。
 `home_thread_id` 僅在 `group_id` 那個 chat 沒有可用的 None／General 主場時才需要設；
 改設定不會遷移舊的 `(group_id, None)` session 列。
-私聊 `/task` 需 BotFather 開啟 private forum topic mode；人工驗證見 `scripts/spike_private_chat_topics.ps1`。
+私聊 `/task` 需 BotFather 開啟 private forum topic mode；人工驗證見 `scripts/spike_private_chat_topics.ps1`。啟動時會對 `group_id` 預檢：forum 群組必須讓 bot 是管理員並有「管理話題」權限（否則啟動中止），非 forum 群組或沒開 topics mode 的私聊只記錄警告、照常啟動。
 
 `mcp.token` 隨便產一組隨機字串即可，例如：
 
@@ -254,8 +207,7 @@ openssl rand -base64 32
 
 前置：本機裝好 [Cursor CLI](https://docs.cursor.com/cli) 並跑過一次 `agent login`。
 選 `profile: cursor` 會套用預設 command `agent` 與 args `["acp"]`（可省略這兩欄）。
-Windows 上 `agent` 會自動補 `.cmd`；本機是 `agent.exe` 就在 YAML 覆寫 `command`。
-進階覆寫只存在於手改 YAML；從桌面再儲存會寫回該 profile 的預設值。
+Windows 上 `agent` 會自動補 `.cmd`；本機是 `agent.exe` 就在設定頁覆寫 `command`。
 
 ```yaml
 agents:
@@ -301,7 +253,7 @@ agents:
 
 前置：本機裝好 `kiro-cli` 並跑過一次 `kiro-cli login`。
 選 `profile: kiro` 會套用預設 command `kiro-cli` 與 args `["acp"]`（可省略這兩欄）。
-Windows 可覆寫 `command: kiro-cli.exe`；從桌面再儲存會寫回預設值。
+Windows 可覆寫 `command: kiro-cli.exe`。
 
 ```yaml
 agents:
@@ -394,18 +346,14 @@ topic 皆然）；摘要失敗仍切換。`/project switch`、以及 topic 的 T
 ## 啟動
 
 ```bash
-./target/release/telebrain telebrain.db
+./telebrain telebrain.db          # Windows：.\telebrain.exe telebrain.db
 ```
 
 第一次跑（或設定還沒填、讀不到）會自動開設定頁；填好按儲存、按「套用並重啟」
 後才會真的連上 Telegram。設定已存在時直接照設定跑，起來後群組裡會收到一則
 訊息，列出大腦用哪個模型、有哪些 agent。
 
-`Ctrl+C` 收工。加 `RUST_LOG=debug` 會輸出更細的日誌（含每則收到的訊息）：
-
-```bash
-RUST_LOG=debug ./target/release/telebrain telebrain.db
-```
+`Ctrl+C` 收工。前景模式的日誌輸出到 stdout；系統匣模式寫在資料庫旁的 `logs/telebrain.log.<日期>`（保留 7 天）。
 
 ## bot 不回話怎麼辦
 
@@ -507,37 +455,33 @@ agent profile 會一律帶上各自的 CLI 跳過授權旗標。
 ## 開發
 
 ```bash
-cargo test
+make test             # 單元測試（根模組與 pkg）
+make linter           # golangci-lint
+make wire             # 修改 cmd/server/wire.go 後重新產生 wire_gen.go
+make contract-test    # 建置後以黑箱契約測試驗證執行檔，見 contract-tests/README.md
 ```
 
-架構與里程碑規劃記錄在 [`docs/rust-rewrite-design.md`](docs/rust-rewrite-design.md)——
-裡面有 M0–M7 每個階段做了什麼、跟原始設計的偏離之處與原因，**動核心架構之前先看**。
+提交前 `gofmt -l .` 必須沒有輸出（`.githooks/pre-commit` 會檢查；用 `git config core.hooksPath .githooks` 啟用）。
 
-模組邊界：
+架構見 [`docs/design/architecture.md`](docs/design/architecture.md)，資料夾結構與分層規則見
+[`docs/design/go-structure.md`](docs/design/go-structure.md)，**動核心架構之前先看**。
+需求與行為以 `openspec/specs/` 為準；已移除的 Rust 實作的設計紀錄留在
+[`docs/rust-rewrite-design.md`](docs/rust-rewrite-design.md)（歷史文件）。
+
+模組邊界（依賴方向：`controllers`／`services` → `application` → `domain`；`database` 實作 `domain` 的 repository 介面）：
 
 | | |
 |---|---|
-| `src/config.rs` | 所有可調的東西 |
-| `src/permissions.rs` | 權限決策，純函式無 I/O |
-| `src/agents/base.rs` | agent 的抽象介面 |
-| `src/agents/acp.rs` + `src/agents/profile.rs` + `src/agents/profiles/` | ACP 實作；各 CLI 的協定差異用 trait 多型隔開，不寫 if/switch |
-| `src/chat/mod.rs` | 聊天平台的抽象介面 |
-| `src/chat/telegram.rs` | Telegram 實作 |
-| `src/projects.rs` | 專案寫入，模型碰不到 |
-| `src/commands.rs` | 聊天軟體上的 `/` 指令，確定性解析不進大腦 |
-| `src/brain.rs` | 常駐大腦 session 的核心邏輯 |
-| `src/scheduler.rs` + `src/schedules.rs` | 排程觸發與時間計算 |
-| `src/mcp/tools.rs` | 內建工具（每個 `#[tool(description = ...)]` 是送給模型的規格） |
-| `src/mcp/server.rs` | MCP HTTP server（bearer token + 擋 Origin） |
-| `src/mcp/relay.rs` | `send_message` 的回覆 relay |
-| `src/db/store.rs` | telebrain 側：sessions / audit_log |
-| `src/db/userdata.rs` | MCP 側：todos / schedules / projects |
+| `domain/<feature>/` | 領域規則與 repository 介面，無框架依賴；權限決策（`domain/permission`）是純函式無 I/O |
+| `application/<feature>/` | CQRS 的 command／query；controller 與長駐服務都經它寫入 |
+| `services/agent/` | agent 的抽象與 ACP 實作；各 CLI 的協定差異放在 `acp/` 下一個 profile 一個檔案，不在主流程依名稱分支 |
+| `services/telegram/` | Telegram Bot API client、dispatcher、授權 |
+| `services/brain/`、`services/conversation/` | 常駐大腦 session 與 `/` 指令（確定性解析，不進大腦） |
+| `services/scheduler/`、`domain/schedule/` | 排程觸發與時間計算 |
+| `services/mcp/` | 內建 MCP 工具與 server（bearer token + 擋 Origin）、`send_message` 的回覆 relay |
+| `controllers/`、`routers/` | 控制台 HTTP API |
+| `cmd/rdbms/migrate/` | 資料庫遷移 |
+| `database/` | GORM 模型與 repository 實作 |
 
-要換聊天平台就新寫一個 `chat/` 下的 adapter，要接別的 agent CLI 就在
-`agents/profiles/` 下新寫一個 profile（實作 `AgentProfile` trait），核心不用動。
-
-`examples/` 底下是手動驗收腳本（不算進 `cargo test`，要真的連得到外部服務才有意義）：
-`acp_smoke.rs` 對真的 agent CLI 跑兩輪對話、`db_compat_check.rs` 讀一份真的
-production db 確認 schema 相容、`mcp_smoke.rs` 起一個真的 HTTP server 打
-initialize/tools-call/relay 全流程。
-
+要換聊天平台就新寫一個 `services/` 下的 Bot client 與 dispatcher，要接別的 agent CLI 就在
+`services/agent/acp/` 下新寫一個 profile（實作 `Profile` 介面）並登記到 `services/agent/registry.go`，核心不用動。

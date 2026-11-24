@@ -31,17 +31,12 @@ bash.exe.stackdump
 telegram_user.session*
 .brain/
 
-# Rust
-target/
-**/*.rs.bk
-Cargo.lock
-!rust/Cargo.lock
-
-# Windows packaging output (scripts/package.ps1)
+# Windows packaging output
 dist/
 
-# Tauri-generated capability/ACL schema cache (tauri-build, regenerated per build)
-gen/
+# Former Rust/Tauri build output left in local checkouts
+/target/
+/gen/
 
 # Impeccable design tool state
 .impeccable/*

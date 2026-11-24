@@ -1,2 +1,7 @@
 #!/bin/sh
-cargo fmt --check >/dev/null 2>&1 || { echo "cargo fmt --check 失敗：請先執行 cargo fmt" >&2; exit 1; }
+unformatted=$(gofmt -l . 2>&1)
+if [ -n "$unformatted" ]; then
+  echo "gofmt -l 有輸出：請先執行 gofmt -w 格式化下列檔案：" >&2
+  echo "$unformatted" >&2
+  exit 1
+fi

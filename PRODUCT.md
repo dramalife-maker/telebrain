@@ -12,11 +12,11 @@ web
 
 ## Product Purpose
 
-telebrain 是以聊天軟體（Telegram）為前端的個人 agent gateway：記待辦、排程、透過 `/task` 把工作交給 agent CLI。網頁控制台（`src/static/`）是坐在電腦前的第二入口（Telegram 是外出時的入口），兩邊都能操作。導覽為：總覽、行事曆、收件匣、排程、情境（記憶／專案／對話紀錄，依情境分類）、設定（聊天、收件匣規則、大腦、Agent、模型、系統、日誌）。
+telebrain 是以聊天軟體（Telegram）為前端的個人 agent gateway：記待辦、排程、透過 `/task` 把工作交給 agent CLI。網頁控制台（`views/`）是坐在電腦前的第二入口（Telegram 是外出時的入口），兩邊都能操作。導覽為：總覽、行事曆、收件匣、排程、情境（記憶／專案／對話紀錄，依情境分類）、設定（聊天、收件匣規則、大腦、Agent、模型、系統、日誌）。
 
 ## Capabilities and Constraints
 
-- 控制台是 `src/static/` 下的原生 HTML／CSS／JS（無建置步驟，結構見 `docs/design/frontend.md`），由 Rust 執行檔提供，亦在 Tauri 桌面視窗中顯示。
+- 控制台是 `views/` 下的原生 HTML／CSS／JS（無建置步驟，結構見 `docs/design/frontend.md`），內嵌於 Go 執行檔並由它提供，亦在 Wails 桌面視窗（WebView2）中顯示。
 - 設定頁有「簡易設定」模式（`#view-settings.simple-setup`，僅顯示 `data-advanced` 以外欄位）與完整模式。
 - 介面語言為繁體中文；暫無多語系需求（未確認）。
 - 設計規範見 `docs/design/console.md`（2026-11 定案：E 總覽＋D「清單 → 詳情」）。新增或修改頁面前先讀它，並在慣例改變時同步更新。
