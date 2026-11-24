@@ -623,3 +623,30 @@ tests:
   - contract-tests/kiro_brain_test.go
   - contract-tests/schedule_draft_suggest_test.go
 -->
+
+---
+### Requirement: Task extraction fallback is verified deterministically
+
+The suite SHALL include a deterministic test that reproduces the timing which made `Test_Task_ExtractionFallback` fail intermittently, by controlling fake agent delays or fake Bot API message order, and that test SHALL fail before the fix and pass after it. When `Test_Task_ExtractionFallback` fails, it SHALL print the ordered requests received by the fake Bot API and the prompts received by the fake agent.
+
+#### Scenario: Reproduced timing
+
+- **GIVEN** the fake services are scripted to produce the identified ordering
+- **WHEN** the deterministic test runs before the fix
+- **THEN** it fails every time, and after the fix it passes every time
+
+<!-- @trace
+source: task-extraction-flake-repro
+updated: 2026-11-25
+code:
+  - contract-tests/README.md
+  - contract-tests/cmd/fakeagent/main.go
+  - contract-tests/harness/fakeagent.go
+  - contract-tests/harness/fakebot.go
+  - contract-tests/harness/instance.go
+  - contract-tests/harness/timeline.go
+  - contract-tests/internal/agentscript/script.go
+tests:
+  - contract-tests/harness/harness_test.go
+  - contract-tests/task_routing_test.go
+-->
