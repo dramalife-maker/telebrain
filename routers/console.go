@@ -1,0 +1,241 @@
+// Package routers registers the HTTP routes.
+package routers
+
+import (
+	brainctrl "telebrain/controllers/brain"
+	calendarctrl "telebrain/controllers/calendar"
+	changelogctrl "telebrain/controllers/changelog"
+	eventsctrl "telebrain/controllers/events"
+	followupctrl "telebrain/controllers/followup"
+	"telebrain/controllers/handler"
+	inboxctrl "telebrain/controllers/inbox"
+	logsctrl "telebrain/controllers/logs"
+	mcpctrl "telebrain/controllers/mcp"
+	memoryctrl "telebrain/controllers/memory"
+	"telebrain/controllers/middleware"
+	modelsctrl "telebrain/controllers/models"
+	portcheckctrl "telebrain/controllers/portcheck"
+	projectctrl "telebrain/controllers/project"
+	schedulectrl "telebrain/controllers/schedule"
+	scheduledraftctrl "telebrain/controllers/scheduledraft"
+	sessionctrl "telebrain/controllers/session"
+	settingsctrl "telebrain/controllers/settings"
+	statusctrl "telebrain/controllers/status"
+	testticksctrl "telebrain/controllers/testticks"
+	todoctrl "telebrain/controllers/todo"
+	todosyncctrl "telebrain/controllers/todosync"
+	todotypectrl "telebrain/controllers/todotype"
+	userclientctrl "telebrain/controllers/userclient"
+	viewsctrl "telebrain/controllers/views"
+	runtimedomain "telebrain/domain/runtime"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+const (
+	requestUnparsableMessage         = "請求無法解析"
+	todosUnavailableMessage          = "服務未就緒，無法管理待辦"
+	typesUnavailableMessage          = "服務未就緒，無法管理待辦類型"
+	syncUnavailableMessage           = "服務未就緒，無法管理外部同步"
+	memoryUnavailableMessage         = "服務未就緒，無法管理記憶"
+	projectUnavailableMessage        = "服務未就緒，無法管理專案"
+	sessionUnavailableMessage        = "服務未就緒，無法瀏覽 session"
+	scheduleUnavailableMessage       = "服務未就緒，無法瀏覽排程"
+	followupsUnavailableMessage      = "服務未就緒，無法讀取進行中工作"
+	modelsUnavailableMessage         = "服務未就緒"
+	scheduleUnparsableMessage        = "排程資料格式錯誤"
+	schedulePreviewUnparsableMessage = "請提供 cron 與 is_recurring"
+)
+
+// Extras are the controllers of the console routes that need nothing of the others; a nil one is not served.
+type Extras struct {
+	Followups     *followupctrl.Controller
+	Calendar      *calendarctrl.Controller
+	Changelog     *changelogctrl.Controller
+	Models        *modelsctrl.Controller
+	Brain         *brainctrl.Controller
+	PortCheck     *portcheckctrl.Controller
+	ScheduleDraft *scheduledraftctrl.Controller
+}
+
+// Console registers the console, settings and MCP routes.
+type Console struct {
+	settings   *settingsctrl.Controller
+	status     *statusctrl.Controller
+	events     *eventsctrl.Controller
+	todos      *todoctrl.Controller
+	todoTypes  *todotypectrl.Controller
+	todoSync   *todosyncctrl.Controller
+	memories   *memoryctrl.Controller
+	projects   *projectctrl.Controller
+	schedules  *schedulectrl.Controller
+	sessions   *sessionctrl.Controller
+	mcp        *mcpctrl.Controller
+	views      *viewsctrl.Controller
+	logs       *logsctrl.Controller
+	userClient *userclientctrl.Controller
+	inbox      *inboxctrl.Controller
+	ticks      *testticksctrl.Controller
+	extras     Extras
+	runtime    runtimedomain.StatusProvider
+}
+
+// NewConsole creates the route set.
+func NewConsole(
+	settings *settingsctrl.Controller,
+	status *statusctrl.Controller,
+	events *eventsctrl.Controller,
+	todos *todoctrl.Controller,
+	todoTypes *todotypectrl.Controller,
+	todoSync *todosyncctrl.Controller,
+	memories *memoryctrl.Controller,
+	projects *projectctrl.Controller,
+	schedules *schedulectrl.Controller,
+	sessions *sessionctrl.Controller,
+	mcp *mcpctrl.Controller,
+	views *viewsctrl.Controller,
+	logs *logsctrl.Controller,
+	userClient *userclientctrl.Controller,
+	inbox *inboxctrl.Controller,
+	ticks *testticksctrl.Controller,
+	extras Extras,
+	runtime runtimedomain.StatusProvider,
+) *Console {
+	return &Console{settings: settings, status: status, events: events, todos: todos, todoTypes: todoTypes, todoSync: todoSync, memories: memories, projects: projects, schedules: schedules, sessions: sessions, mcp: mcp, views: views, logs: logs, userClient: userClient, inbox: inbox, ticks: ticks, extras: extras, runtime: runtime}
+}
+
+// Register installs every route on app; the same-origin guard covers the pages, /static, /api and /settings/api,
+// and /mcp carries its own token check.
+func (console *Console) Register(app *fiber.App) {
+	if console.ticks != nil && console.ticks.Enabled {
+		app.Post(testticksctrl.AdvicePath, middleware.SameOrigin, handler.ResponseHandler(console.ticks.Advice))
+		app.Post(testticksctrl.HeartbeatPath, middleware.SameOrigin, handler.ResponseHandler(console.ticks.Heartbeat))
+	}
+
+	app.Get("/", middleware.SameOrigin, console.views.Page)
+	app.Get("/settings", middleware.SameOrigin, console.views.Page)
+	app.Get("/static/*", middleware.SameOrigin, console.views.Asset)
+
+	api := app.Group("/api", middleware.SameOrigin)
+	{
+		api.Get("/status", handler.ResponseHandler(console.status.Get))
+		api.Get("/events", console.events.Get)
+		api.Get("/logs", handler.ResponseHandler(console.logs.Get))
+
+		api.Get("/inbox", handler.ResponseHandler(console.inbox.List))
+		api.Post("/inbox/candidates/:id/accept", handler.EmptyHandler(console.inbox.Accept))
+		api.Post("/inbox/candidates/:id/dismiss", handler.EmptyHandler(console.inbox.Dismiss))
+		api.Post("/inbox/candidates/:id/restore", handler.EmptyHandler(console.inbox.Restore))
+		api.Post("/inbox/advice/:id/accept", handler.EmptyHandler(console.inbox.AcceptAdvice))
+		api.Post("/inbox/advice/:id/dismiss", handler.EmptyHandler(console.inbox.DismissAdvice))
+		api.Post("/inbox/advice/:id/restore", handler.EmptyHandler(console.inbox.RestoreAdvice))
+		api.Get("/inbox/advice/:id/thread", handler.EmptyHandler(console.inbox.Thread))
+		api.Post("/inbox/advice/:id/messages", handler.EmptyHandler(console.inbox.SendMessage))
+		api.Post("/inbox/advice/:id/proposal/adopt", handler.EmptyHandler(console.inbox.AdoptProposal))
+		api.Post("/inbox/advice/:id/proposal/discard", handler.EmptyHandler(console.inbox.DiscardProposal))
+
+		todos := api.Group("/todos", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
+		{
+			todos.Get("", handler.ResponseHandler(console.todos.List))
+			todos.Post("", handler.BodyHandler(console.todos.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			todos.Get("/completed", handler.QueryHandler(console.todos.ListCompleted))
+			todos.Patch("/:id", handler.BodyHandler(console.todos.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		}
+
+		todoTypes := api.Group("/todo-types", middleware.RequireRunning(console.runtime, typesUnavailableMessage))
+		{
+			todoTypes.Get("", handler.ResponseHandler(console.todoTypes.List))
+			todoTypes.Post("", handler.BodyHandler(console.todoTypes.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			todoTypes.Patch("/:id", handler.BodyHandler(console.todoTypes.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			todoTypes.Delete("/:id", handler.ResponseHandler(console.todoTypes.Delete))
+		}
+
+		connectors := api.Group("/todo-connectors", middleware.RequireRunning(console.runtime, syncUnavailableMessage))
+		{
+			connectors.Get("", handler.EmptyHandler(console.todoSync.List))
+			connectors.Post("", handler.BodyHandler(console.todoSync.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			connectors.Post("/tools", handler.BodyHandler(console.todoSync.ProbeTools, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			connectors.Post("/suggest", handler.BodyHandler(console.todoSync.Suggest, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			connectors.Patch("/:id", handler.BodyHandler(console.todoSync.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			connectors.Delete("/:id", handler.EmptyHandler(console.todoSync.Delete))
+			connectors.Post("/:id/tools", handler.EmptyHandler(console.todoSync.Tools))
+			connectors.Post("/:id/preview", handler.EmptyHandler(console.todoSync.Preview))
+			connectors.Post("/:id/test-push", handler.EmptyHandler(console.todoSync.TestPush))
+		}
+
+		todoSync := api.Group("/todo-sync", middleware.RequireRunning(console.runtime, syncUnavailableMessage))
+		{
+			todoSync.Get("/settings", handler.EmptyHandler(console.todoSync.GetSettings))
+			todoSync.Patch("/settings", handler.BodyHandler(console.todoSync.PatchSettings, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			todoSync.Get("/status", handler.EmptyHandler(console.todoSync.Status))
+			todoSync.Post("/run", handler.EmptyHandler(console.todoSync.Run))
+		}
+
+		memories := api.Group("/memories", middleware.RequireRunning(console.runtime, memoryUnavailableMessage))
+		{
+			memories.Get("", handler.ResponseHandler(console.memories.List))
+			memories.Post("", handler.BodyHandler(console.memories.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			memories.Put("/:id", handler.BodyHandler(console.memories.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			memories.Delete("/:id", handler.ResponseHandler(console.memories.Delete))
+		}
+
+		projects := api.Group("/projects", middleware.RequireRunning(console.runtime, projectUnavailableMessage))
+		{
+			projects.Get("", handler.ResponseHandler(console.projects.List))
+			projects.Post("", handler.BodyHandler(console.projects.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			projects.Put("/:id", handler.BodyHandler(console.projects.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			projects.Delete("/:id", handler.ResponseHandler(console.projects.Delete))
+		}
+
+		followups := api.Group("/followups", middleware.RequireRunning(console.runtime, followupsUnavailableMessage))
+		{
+			followups.Get("", handler.ResponseHandler(console.extras.Followups.List))
+		}
+
+		calendar := api.Group("/calendar", middleware.RequireRunning(console.runtime, todosUnavailableMessage))
+		{
+			calendar.Get("", handler.QueryHandler(console.extras.Calendar.Get))
+		}
+
+		api.Get("/changelog", handler.ResponseHandler(console.extras.Changelog.Get))
+		api.Get("/brain", handler.ResponseHandler(console.extras.Brain.Get))
+
+		models := api.Group("/models", middleware.RequireRunning(console.runtime, modelsUnavailableMessage))
+		{
+			models.Get("", handler.QueryHandler(console.extras.Models.List))
+			models.Put("/toggle", handler.BodyHandler(console.extras.Models.Toggle, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		}
+
+		api.Post("/schedules/draft", middleware.RequireRunning(console.runtime, scheduleUnavailableMessage), handler.BodyHandler(console.extras.ScheduleDraft.Post, handler.WithUnmarshalMessage("請提供 sentence")))
+
+		schedules := api.Group("/schedules", middleware.RequireRunning(console.runtime, scheduleUnavailableMessage))
+		{
+			schedules.Get("", handler.QueryHandler(console.schedules.List))
+			schedules.Post("", handler.BodyHandler(console.schedules.Create, handler.WithUnmarshalMessage(scheduleUnparsableMessage)))
+			schedules.Post("/preview", handler.BodyHandler(console.schedules.Preview, handler.WithUnmarshalMessage(schedulePreviewUnparsableMessage)))
+			schedules.Get("/:id", handler.ResponseHandler(console.schedules.Get))
+			schedules.Put("/:id", handler.BodyHandler(console.schedules.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			schedules.Delete("/:id", handler.ResponseHandler(console.schedules.Delete))
+			schedules.Post("/:id/pause", handler.ResponseHandler(console.schedules.Pause))
+			schedules.Post("/:id/resume", handler.ResponseHandler(console.schedules.Resume))
+		}
+
+		api.Get("/sessions", middleware.RequireRunning(console.runtime, sessionUnavailableMessage), handler.ResponseHandler(console.sessions.List))
+	}
+
+	settings := app.Group("/settings/api", middleware.SameOrigin)
+	{
+		settings.Get("/config", handler.ResponseHandler(console.settings.Get))
+		settings.Put("/config", handler.BodyHandler(console.settings.Put, handler.WithUnmarshalMessage("設定內容無法解析")))
+		settings.Post("/apply", handler.ResponseHandler(console.settings.Apply))
+		settings.Post("/check-port", handler.BodyHandler(console.extras.PortCheck.Check, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+
+		settings.Get("/user-client/status", handler.ResponseHandler(console.userClient.Status))
+		settings.Post("/user-client/start", handler.BodyHandler(console.userClient.Start, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Post("/user-client/code", handler.BodyHandler(console.userClient.Code, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Post("/user-client/password", handler.BodyHandler(console.userClient.Password, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Get("/inbox/recent-dialogs", handler.ResponseHandler(console.userClient.RecentDialogs))
+	}
+
+	app.All("/mcp", console.mcp.Serve)
+}

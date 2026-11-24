@@ -1,0 +1,539 @@
+// Package todosync serves the todo connector and todo sync API of the console.
+package todosync
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"telebrain/application/todosync/command"
+	"telebrain/application/todosync/query"
+	"telebrain/controllers/handler"
+	"telebrain/domain/todo"
+	"telebrain/domain/todosync"
+
+	errorpkg "pkg/error"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+const (
+	unparsable    = "請求無法解析"
+	databaseError = "外部同步資料庫失敗"
+	missingTodo   = "找不到該待辦"
+)
+
+// Controller handles /api/todo-connectors and /api/todo-sync.
+type Controller struct {
+	list       *query.ListConnectors
+	create     *command.CreateConnector
+	update     *command.UpdateConnector
+	remove     *command.DeleteConnector
+	probe      *query.ProbeTools
+	tools      *query.ListConnectorTools
+	preview    *query.PreviewConnector
+	testPush   *query.TestPush
+	settings   *query.GetSettings
+	saveConfig *command.SaveSettings
+	status     *query.GetStatus
+	trigger    todosync.Trigger
+	suggest    *query.SuggestConnector
+}
+
+// NewController creates the controller.
+func NewController(
+	list *query.ListConnectors,
+	create *command.CreateConnector,
+	update *command.UpdateConnector,
+	remove *command.DeleteConnector,
+	probe *query.ProbeTools,
+	tools *query.ListConnectorTools,
+	preview *query.PreviewConnector,
+	testPush *query.TestPush,
+	settings *query.GetSettings,
+	saveConfig *command.SaveSettings,
+	status *query.GetStatus,
+	trigger todosync.Trigger,
+	suggest *query.SuggestConnector,
+) *Controller {
+	return &Controller{
+		list: list, create: create, update: update, remove: remove, probe: probe, tools: tools, preview: preview, testPush: testPush,
+		settings: settings, saveConfig: saveConfig, status: status, trigger: trigger, suggest: suggest,
+	}
+}
+
+// Object is a JSON request body whose fields are read one by one, so that an omitted field, null and a value of the
+// wrong type can be told apart.
+type Object struct {
+	fields map[string]json.RawMessage
+}
+
+// UnmarshalJSON implements json.Unmarshaler; the body must be a JSON object.
+func (object *Object) UnmarshalJSON(data []byte) error {
+	return json.Unmarshal(data, &object.fields)
+}
+
+// isNull reports whether the raw value is JSON null.
+func isNull(raw json.RawMessage) bool { return strings.TrimSpace(string(raw)) == "null" }
+
+// text reads a string field; ok is false when the field is not a string, found when it is present.
+func (object Object) text(key string) (value string, found, ok bool) {
+	raw, found := object.fields[key]
+	if !found {
+		return "", false, true
+	}
+	if json.Unmarshal(raw, &value) != nil || isNull(raw) {
+		return "", true, false
+	}
+	return value, true, true
+}
+
+// optionalText reads a field that may be omitted, null or a string.
+func (object Object) optionalText(key string) (command.OptionalString, bool) {
+	raw, found := object.fields[key]
+	if !found {
+		return command.OptionalString{}, true
+	}
+	if isNull(raw) {
+		return command.OptionalString{Set: true}, true
+	}
+	var value string
+	if json.Unmarshal(raw, &value) != nil {
+		return command.OptionalString{}, false
+	}
+	return command.OptionalString{Set: true, Value: &value}, true
+}
+
+func (object Object) flag(key string) (value, found, ok bool) {
+	raw, found := object.fields[key]
+	if !found {
+		return false, false, true
+	}
+	if json.Unmarshal(raw, &value) != nil || isNull(raw) {
+		return false, true, false
+	}
+	return value, true, true
+}
+
+// any reads a field of any JSON type, keeping numbers as written; null is nil.
+func (object Object) any(key string) (value any, found bool) {
+	raw, found := object.fields[key]
+	if !found {
+		return nil, false
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.UseNumber()
+	_ = decoder.Decode(&value)
+	return value, true
+}
+
+// integer reads a field that may be omitted, null or an integer.
+func (object Object) integer(key string) (value todo.OptionalInt64, ok bool) {
+	raw, found := object.fields[key]
+	if !found {
+		return todo.OptionalInt64{}, true
+	}
+	if isNull(raw) {
+		return todo.OptionalInt64{Set: true}, true
+	}
+	var number int64
+	if json.Unmarshal(raw, &number) != nil {
+		return todo.OptionalInt64{}, false
+	}
+	return todo.OptionalInt64{Set: true, Value: &number}, true
+}
+
+func badBody() error { return errorpkg.ErrInvalidParameter.Err().WithMessage(unparsable) }
+
+func idParameter(ctx fiber.Ctx) (int64, error) {
+	id, err := strconv.ParseInt(ctx.Params("id"), 10, 64)
+	if err != nil {
+		return 0, errorpkg.ErrInvalidParameter.Err().WithMessage("id 須為整數")
+	}
+	return id, nil
+}
+
+// describe maps an application failure to the error the console shows.
+func describe(err error) error {
+	var invalid *todosync.InvalidError
+	var upstream *query.UpstreamError
+	var analysis *query.AnalysisError
+	switch {
+	case errors.As(err, &invalid):
+		return errorpkg.ErrInvalidParameter.Err().WithMessage("%s", invalid.Message)
+	case errors.Is(err, todosync.ErrNotFound):
+		return errorpkg.ErrNotFound.Err().WithMessage("%s", todosync.ErrNotFound.Error())
+	case errors.Is(err, todo.ErrNotFound):
+		return errorpkg.ErrNotFound.Err().WithMessage(missingTodo)
+	case errors.As(err, &analysis) && analysis.TimedOut:
+		failure := errorpkg.ErrUnknown.Err().WithMessage("%s", analysis.Message)
+		failure.StatusCode = http.StatusGatewayTimeout
+		return failure
+	case errors.As(err, &analysis):
+		failure := errorpkg.ErrUnknown.Err().WithMessage("%s", analysis.Message)
+		failure.StatusCode = http.StatusBadGateway
+		return failure
+	case errors.As(err, &upstream):
+		failure := errorpkg.ErrUnknown.Err().WithMessage("%s", upstream.Message)
+		failure.StatusCode = http.StatusBadGateway
+		return failure
+	default:
+		return errorpkg.ErrUnknown.Err().WithMessage(databaseError).WithCause(err)
+	}
+}
+
+// ConnectorJSON is a connector as the console sees it: the token is never part of it, only whether one is set and its
+// last four characters.
+type ConnectorJSON struct {
+	ID         int64            `json:"id"`
+	Name       string           `json:"name"`
+	Enabled    bool             `json:"enabled"`
+	URL        string           `json:"url"`
+	TokenSet   bool             `json:"token_set"`
+	TokenHint  string           `json:"token_hint"`
+	CreateTool string           `json:"create_tool"`
+	CreateArgs map[string]any   `json:"create_args"`
+	IDPath     string           `json:"id_path"`
+	UpdateTool *string          `json:"update_tool"`
+	UpdateArgs map[string]any   `json:"update_args"`
+	StatusMap  map[string]any   `json:"status_map"`
+	Params     []todosync.Param `json:"params"`
+}
+
+func publicConnector(connector todosync.Connector) ConnectorJSON {
+	params := connector.Params
+	if params == nil {
+		params = []todosync.Param{}
+	}
+	return ConnectorJSON{
+		ID: connector.ID, Name: connector.Name, Enabled: connector.Enabled, URL: connector.URL, TokenSet: connector.Token != "",
+		TokenHint: todosync.TokenHint(connector.Token), CreateTool: connector.CreateTool, CreateArgs: connector.CreateArgs, IDPath: connector.IDPath,
+		UpdateTool: connector.UpdateTool, UpdateArgs: connector.UpdateArgs, StatusMap: connector.Statuses.JSON(), Params: params,
+	}
+}
+
+// List returns the connectors.
+func (controller *Controller) List(req *handler.EmptyRequest) error {
+	connectors, err := controller.list.Handle(req.Ctx.Context())
+	if err != nil {
+		return describe(err)
+	}
+	listed := make([]ConnectorJSON, 0, len(connectors))
+	for _, connector := range connectors {
+		listed = append(listed, publicConnector(connector))
+	}
+	return req.Ctx.JSON(fiber.Map{"ok": true, "connectors": listed})
+}
+
+// Create stores a connector.
+func (controller *Controller) Create(req *handler.BodyRequest[Object]) error {
+	body := req.Body
+	input := todosync.Input{Enabled: true}
+	var ok bool
+	var found bool
+	if input.Name, found, ok = body.text("name"); !found || !ok {
+		return badBody()
+	}
+	if input.URL, found, ok = body.text("url"); !found || !ok {
+		return badBody()
+	}
+	if input.CreateTool, found, ok = body.text("create_tool"); !found || !ok {
+		return badBody()
+	}
+	if input.IDPath, found, ok = body.text("id_path"); !found || !ok {
+		return badBody()
+	}
+	if input.CreateArgs, found = body.any("create_args"); !found {
+		return badBody()
+	}
+	if input.StatusMap, found = body.any("status_map"); !found {
+		return badBody()
+	}
+	if enabled, present, valid := body.flag("enabled"); !valid {
+		return badBody()
+	} else if present {
+		input.Enabled = enabled
+	}
+	if input.Token, _, ok = body.text("token"); !ok {
+		return badBody()
+	}
+	tool, valid := body.optionalText("update_tool")
+	if !valid {
+		return badBody()
+	}
+	input.UpdateTool = tool.Value
+	input.UpdateArgs, _ = body.any("update_args")
+	if params, present := body.any("params"); present {
+		input.Params = params
+	} else {
+		input.Params = []any{}
+	}
+	id, err := controller.create.Handle(req.Ctx.Context(), input)
+	if err != nil {
+		return describe(err)
+	}
+	return req.Ctx.Status(fiber.StatusCreated).JSON(fiber.Map{"ok": true, "id": id})
+}
+
+// Update changes the fields of the connector of the id path parameter that the body carries.
+func (controller *Controller) Update(req *handler.BodyRequest[Object]) error {
+	id, err := idParameter(req.Ctx)
+	if err != nil {
+		return err
+	}
+	body := req.Body
+	var patch command.ConnectorPatch
+	for key, target := range map[string]**string{"name": &patch.Name, "url": &patch.URL, "create_tool": &patch.CreateTool, "id_path": &patch.IDPath, "token": &patch.Token} {
+		value, found, ok := body.text(key)
+		if !ok {
+			return badBody()
+		}
+		if found {
+			text := value
+			*target = &text
+		}
+	}
+	enabled, present, ok := body.flag("enabled")
+	if !ok {
+		return badBody()
+	}
+	if present {
+		patch.Enabled = &enabled
+	}
+	patch.CreateArgs, _ = body.any("create_args")
+	patch.StatusMap, _ = body.any("status_map")
+	patch.Params, _ = body.any("params")
+	if patch.UpdateTool, ok = body.optionalText("update_tool"); !ok {
+		return badBody()
+	}
+	if value, found := body.any("update_args"); found {
+		patch.UpdateArgs = command.OptionalValue{Set: true, Value: value}
+	}
+	if err := controller.update.Handle(req.Ctx.Context(), id, patch); err != nil {
+		return describe(err)
+	}
+	return req.Ctx.JSON(fiber.Map{"ok": true})
+}
+
+// Delete removes the connector of the id path parameter.
+func (controller *Controller) Delete(req *handler.EmptyRequest) error {
+	id, err := idParameter(req.Ctx)
+	if err != nil {
+		return err
+	}
+	if err := controller.remove.Handle(req.Ctx.Context(), id); err != nil {
+		return describe(err)
+	}
+	return req.Ctx.JSON(fiber.Map{"ok": true})
+}
+
+type toolJSON struct {
+	Name        string  `json:"name"`
+	Description *string `json:"description"`
+	InputSchema any     `json:"input_schema"`
+}
+
+func toolsResponse(tools []todosync.RemoteTool) fiber.Map {
+	listed := make([]toolJSON, 0, len(tools))
+	for _, tool := range tools {
+		listed = append(listed, toolJSON{Name: tool.Name, Description: tool.Description, InputSchema: tool.InputSchema})
+	}
+	return fiber.Map{"ok": true, "tools": listed}
+}
+
+// probeOf reads the server to look at from the body of a probe or a suggestion: its url, the token entered and the id of
+// the connector being edited.
+func probeOf(body Object) (query.Probe, error) {
+	url, found, ok := body.text("url")
+	if !found || !ok {
+		return query.Probe{}, badBody()
+	}
+	probe := query.Probe{URL: url}
+	if raw, present := body.fields["token"]; present && !isNull(raw) {
+		token, _, valid := body.text("token")
+		if !valid {
+			return query.Probe{}, badBody()
+		}
+		probe.Token = &token
+	}
+	identifier, valid := body.integer("id")
+	if !valid {
+		return query.Probe{}, badBody()
+	}
+	probe.ID = identifier.Value
+	return probe, nil
+}
+
+// ProbeTools lists the tools of a server that is not saved as a connector yet.
+func (controller *Controller) ProbeTools(req *handler.BodyRequest[Object]) error {
+	probe, err := probeOf(req.Body)
+	if err != nil {
+		return err
+	}
+	tools, err := controller.probe.Handle(req.Ctx.Context(), probe)
+	if err != nil {
+		return describe(err)
+	}
+	return req.Ctx.JSON(toolsResponse(tools))
+}
+
+// Suggest has an agent propose the settings of a connector for the tools of a server that is not saved yet; it saves
+// nothing.
+func (controller *Controller) Suggest(req *handler.BodyRequest[Object]) error {
+	probe, err := probeOf(req.Body)
+	if err != nil {
+		return err
+	}
+	suggestion, err := controller.suggest.Handle(req.Ctx.Context(), probe)
+	if err != nil {
+		return describe(err)
+	}
+	return req.Ctx.JSON(fiber.Map{
+		"ok": true, "create_tool": suggestion.CreateTool, "create_args": suggestion.CreateArgs,
+		"update_tool": suggestion.UpdateTool, "update_args": suggestion.UpdateArgs, "id_path": suggestion.IDPath,
+		"status_map": suggestion.StatusMap.JSON(), "params": suggestion.Params, "notes": suggestion.Notes,
+	})
+}
+
+// Tools lists the tools of the server of the connector of the id path parameter.
+func (controller *Controller) Tools(req *handler.EmptyRequest) error {
+	id, err := idParameter(req.Ctx)
+	if err != nil {
+		return err
+	}
+	tools, err := controller.tools.Handle(req.Ctx.Context(), id)
+	if err != nil {
+		return describe(err)
+	}
+	return req.Ctx.JSON(toolsResponse(tools))
+}
+
+// Preview renders the templates of the connector of the id path parameter for a todo or a sample; the body is optional.
+func (controller *Controller) Preview(req *handler.EmptyRequest) error {
+	id, err := idParameter(req.Ctx)
+	if err != nil {
+		return err
+	}
+	var todoID *int64
+	if body := strings.TrimSpace(string(req.Ctx.Body())); body != "" {
+		var object Object
+		if json.Unmarshal([]byte(body), &object) == nil && object.fields != nil {
+			identifier, valid := object.integer("todo_id")
+			if !valid {
+				return badBody()
+			}
+			todoID = identifier.Value
+		} else if body != "null" {
+			return badBody()
+		}
+	}
+	preview, err := controller.preview.Handle(req.Ctx.Context(), id, todoID)
+	if err != nil {
+		return describe(err)
+	}
+	var updateArgs any
+	if preview.UpdateArgs != nil {
+		updateArgs = preview.UpdateArgs
+	}
+	return req.Ctx.JSON(fiber.Map{"ok": true, "create_args": preview.CreateArgs, "update_args": updateArgs})
+}
+
+// TestPush calls the create tool of the connector of the id path parameter once with a sample todo.
+func (controller *Controller) TestPush(req *handler.EmptyRequest) error {
+	id, err := idParameter(req.Ctx)
+	if err != nil {
+		return err
+	}
+	result, err := controller.testPush.Handle(req.Ctx.Context(), id)
+	if err != nil {
+		return describe(err)
+	}
+	switch result.Outcome {
+	case query.PushRead:
+		return req.Ctx.JSON(fiber.Map{"ok": true, "arguments": result.Arguments, "result": result.Result, "external_id": result.ExternalID})
+	case query.PushUnreadable:
+		return req.Ctx.JSON(fiber.Map{"ok": false, "error": result.Error, "arguments": result.Arguments, "result": result.Result})
+	case query.PushToolError:
+		return req.Ctx.Status(fiber.StatusBadGateway).JSON(fiber.Map{"ok": false, "error": result.Error, "arguments": result.Arguments, "result": result.Result})
+	default:
+		return req.Ctx.Status(fiber.StatusBadGateway).JSON(fiber.Map{"ok": false, "error": result.Error, "arguments": result.Arguments})
+	}
+}
+
+func settingsResponse(settings todosync.Settings) fiber.Map {
+	return fiber.Map{"ok": true, "interval_hours": settings.IntervalHours, "default_connector_id": settings.DefaultConnectorID}
+}
+
+// GetSettings returns the sync interval and the default connector.
+func (controller *Controller) GetSettings(req *handler.EmptyRequest) error {
+	settings, err := controller.settings.Handle(req.Ctx.Context())
+	if err != nil {
+		return describe(err)
+	}
+	return req.Ctx.JSON(settingsResponse(settings))
+}
+
+// PatchSettings changes the sync interval and the default connector that the body carries.
+func (controller *Controller) PatchSettings(req *handler.BodyRequest[Object]) error {
+	var patch command.SettingsPatch
+	if raw, found := req.Body.fields["interval_hours"]; found {
+		var hours int64
+		if json.Unmarshal(raw, &hours) != nil {
+			return badBody()
+		}
+		patch.IntervalHours = &hours
+	}
+	identifier, valid := req.Body.integer("default_connector_id")
+	if !valid {
+		return badBody()
+	}
+	patch.DefaultConnector = identifier
+	settings, err := controller.saveConfig.Handle(req.Ctx.Context(), patch)
+	if err != nil {
+		return describe(err)
+	}
+	return req.Ctx.JSON(settingsResponse(settings))
+}
+
+type connectorStatusJSON struct {
+	ID        int64   `json:"id"`
+	Name      string  `json:"name"`
+	StartedAt *string `json:"started_at"`
+	EndedAt   *string `json:"ended_at"`
+	Successes int64   `json:"successes"`
+	Failures  int64   `json:"failures"`
+	LastError *string `json:"last_error"`
+	Pending   int64   `json:"pending"`
+}
+
+// Status returns whether a run is in progress and the last run of every connector.
+func (controller *Controller) Status(req *handler.EmptyRequest) error {
+	status, err := controller.status.Handle(req.Ctx.Context())
+	if err != nil {
+		return errorpkg.ErrUnknown.Err().WithMessage("讀取同步狀態失敗").WithCause(err)
+	}
+	connectors := make([]connectorStatusJSON, 0, len(status.Connectors))
+	for _, connector := range status.Connectors {
+		connectors = append(connectors, connectorStatusJSON{
+			ID: connector.ID, Name: connector.Name, StartedAt: connector.StartedAt, EndedAt: connector.EndedAt, Successes: connector.Successes,
+			Failures: connector.Failures, LastError: connector.LastError, Pending: connector.Pending,
+		})
+	}
+	return req.Ctx.JSON(fiber.Map{"ok": true, "running": status.Running, "connectors": connectors})
+}
+
+// Run starts a sync run now: 202 when it started, 409 while a run is in progress.
+func (controller *Controller) Run(req *handler.EmptyRequest) error {
+	switch err := controller.trigger.Trigger(); {
+	case err == nil:
+		return req.Ctx.Status(fiber.StatusAccepted).JSON(fiber.Map{"ok": true})
+	case errors.Is(err, todosync.ErrBusy):
+		return req.Ctx.Status(fiber.StatusConflict).JSON(fiber.Map{"ok": false, "error": todosync.ErrBusy.Error()})
+	case errors.Is(err, todosync.ErrNotReady):
+		return errorpkg.ErrServiceUnavailable.Err().WithMessage("服務未就緒，無法管理外部同步")
+	default:
+		return describe(err)
+	}
+}

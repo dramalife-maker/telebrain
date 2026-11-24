@@ -1,0 +1,74 @@
+updateSettingsState();
+
+function todoSyncDrawerHasUnsaved() {
+  const drawer = el('todo-sync-drawer');
+  return !!(drawer && !drawer.hidden && typeof todoSyncDirty !== 'undefined' && todoSyncDirty);
+}
+
+function refreshVisibleTodos() {
+  if (activeTool === 'overview' && typeof refreshOverviewPlanning === 'function') {
+    refreshOverviewPlanning().catch(err => toolLoadFailure('overview', err));
+  } else if (activeTool === 'calendar' && typeof refreshCalendarTool === 'function') {
+    refreshCalendarTool().catch(err => toolLoadFailure('calendar', err));
+  }
+}
+
+function refreshVisibleSchedules() {
+  if (activeTool === 'schedule' && typeof refreshSchedules === 'function') {
+    const preserve = typeof scheduleDetailHasUnsaved === 'function' && scheduleDetailHasUnsaved();
+    withToolLoading('schedule', () => refreshSchedules({ keepSelection: true, preserveDetail: preserve }))
+      .catch(err => toolLoadFailure('schedule', err));
+  } else if (activeTool === 'overview' && typeof refreshOverviewPlanning === 'function') {
+    refreshOverviewPlanning().catch(err => toolLoadFailure('overview', err));
+  } else if (activeTool === 'calendar' && typeof refreshCalendarTool === 'function') {
+    refreshCalendarTool().catch(err => toolLoadFailure('calendar', err));
+  }
+}
+
+function refreshVisibleInbox() {
+  refreshInboxBadge();
+  if (activeTool === 'inbox' && typeof refreshInbox === 'function') {
+    refreshInbox().catch(err => toolLoadFailure('inbox', err));
+  }
+}
+
+function refreshVisibleContext() {
+  if (activeTool !== 'data') return;
+  if (typeof memoryUi !== 'undefined' && (memoryUi.editingId || memoryUi.draft)) return;
+  if (typeof showDataSection === 'function') {
+    showDataSection(dataSection);
+  }
+}
+
+onLiveEvent('status', () => { refreshStatus(); });
+onLiveEvent('brain', () => { refreshBrain(); });
+onLiveEvent('inbox', () => { refreshVisibleInbox(); });
+onLiveEvent('advice-thread', () => {
+  if (typeof refreshAdviceThread === 'function') refreshAdviceThread();
+});
+onLiveEvent('logs', () => {
+  if (activeTool === 'settings' && settingsSection === 'logs' && !simpleMode) {
+    refreshLogs().catch(() => toolLoadFailure('logs'));
+  }
+});
+onLiveEvent('todos', () => { refreshVisibleTodos(); });
+onLiveEvent('schedules', () => { refreshVisibleSchedules(); });
+onLiveEvent('memory', () => { refreshVisibleContext(); });
+onLiveEvent('projects', () => { refreshVisibleContext(); });
+onLiveEvent('sessions', () => { refreshVisibleContext(); });
+onLiveEvent('todo-sync', () => {
+  if (activeTool === 'settings' && settingsSection === 'todo-sync' && !todoSyncDrawerHasUnsaved()) {
+    if (typeof refreshTodoSync === 'function') refreshTodoSync();
+  }
+});
+onLiveEvent('settings', () => {
+  if (activeTool !== 'settings') return;
+  if (typeof settingsDirty === 'function' && settingsDirty()) return;
+  if (typeof load === 'function') {
+    load().catch(showLoadFailure);
+  }
+});
+
+startLiveEvents();
+refreshShell();
+load().catch(showLoadFailure);

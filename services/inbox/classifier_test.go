@@ -1,0 +1,175 @@
+package inbox_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+
+	"telebrain/domain/agent"
+	domain "telebrain/domain/inbox"
+	"telebrain/services/inbox"
+)
+
+// scriptedBackend is an agent Backend whose sessions answer from a script and record what they were asked.
+type scriptedBackend struct {
+	mutex    sync.Mutex
+	answers  []string
+	openErr  error
+	promptEr error
+	opens    []agent.OpenOptions
+	prompts  []string
+	closed   int
+}
+
+type scriptedSession struct{ backend *scriptedBackend }
+
+func (backend *scriptedBackend) Open(_ context.Context, options agent.OpenOptions) (agent.Session, error) {
+	backend.mutex.Lock()
+	defer backend.mutex.Unlock()
+	if backend.openErr != nil {
+		return nil, backend.openErr
+	}
+	backend.opens = append(backend.opens, options)
+	return &scriptedSession{backend: backend}, nil
+}
+
+// EnforcesPermissionGate declares the scripted backend as one that asks the permission gate.
+func (backend *scriptedBackend) EnforcesPermissionGate() bool { return true }
+
+func (backend *scriptedBackend) Resume(context.Context, string, agent.OpenOptions) (agent.Session, error) {
+	return nil, errors.New("not used")
+}
+
+func (session *scriptedSession) ID() string { return "scripted" }
+
+func (session *scriptedSession) Prompt(_ context.Context, text string) (agent.Finished, error) {
+	backend := session.backend
+	backend.mutex.Lock()
+	defer backend.mutex.Unlock()
+	options := backend.opens[len(backend.opens)-1]
+	backend.prompts = append(backend.prompts, text)
+	if backend.promptEr != nil {
+		return agent.Finished{}, backend.promptEr
+	}
+	answer := ""
+	if len(backend.answers) > 0 {
+		answer, backend.answers = backend.answers[0], backend.answers[1:]
+	}
+	for _, chunk := range strings.SplitAfter(answer, " ") {
+		options.OnEvent(agent.Event{Kind: agent.EventText, Text: chunk})
+	}
+	options.OnEvent(agent.Event{Kind: agent.EventThought, Text: "thinking about it"})
+	return agent.Finished{StopReason: "end_turn"}, nil
+}
+
+func (session *scriptedSession) Cancel(context.Context) error { return nil }
+
+func (session *scriptedSession) Close(context.Context) error {
+	session.backend.mutex.Lock()
+	defer session.backend.mutex.Unlock()
+	session.backend.closed++
+	return nil
+}
+
+type resolverFake struct {
+	backend agent.Backend
+	names   []string
+}
+
+func (resolver *resolverFake) Resolve(_ context.Context, name string) (agent.Resolved, error) {
+	resolver.names = append(resolver.names, name)
+	return agent.Resolved{Backend: resolver.backend}, nil
+}
+
+func newClassifier(backend *scriptedBackend) (*inbox.AgentClassifier, *resolverFake) {
+	resolver := &resolverFake{backend: backend}
+	return &inbox.AgentClassifier{Resolver: resolver, AgentName: func(context.Context) (string, error) { return "claude", nil }}, resolver
+}
+
+// Feature: 請求分類器
+//
+//	Scenario: 每次判定開新 session、只問一題，回答 yes／no 後關閉並清掉暫存目錄；不掛 MCP、拒絕所有權限，提示含訊息文字，附件訊息用固定說明（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 回答 yes 的 agent，與一則文字訊息、一則只有附件的訊息
+//	  When 判定兩則訊息
+//	  Then 都是 true；agent 名稱取自 AgentName；每次各開一個 session 並關閉；提示含訊息文字或附件說明；session 沒有 MCP server、權限閘門拒絕任何請求；暫存目錄已刪除
+func Test_AgentClassifier_AsksOnceInAFreshSession(t *testing.T) {
+	backend := &scriptedBackend{answers: []string{"yes", "Yes."}}
+	classifier, resolver := newClassifier(backend)
+
+	text, textErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請安排下週簡報")})
+	media, mediaErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Media: &domain.Media{Kind: "photo"}})
+
+	if textErr != nil || mediaErr != nil || !text || !media || len(resolver.names) != 2 || resolver.names[0] != "claude" || backend.closed != 2 || len(backend.opens) != 2 {
+		t.Fatalf("answers %v %v (%v %v), names %v, closed %d, opens %d", text, media, textErr, mediaErr, resolver.names, backend.closed, len(backend.opens))
+	}
+	if !strings.Contains(backend.prompts[0], "請安排下週簡報") || !strings.Contains(backend.prompts[0], "只回答 yes 或 no") || !strings.Contains(backend.prompts[1], "（無文字，附件訊息）") {
+		t.Fatalf("prompts %q", backend.prompts)
+	}
+	options := backend.opens[0]
+	if len(options.MCPServers) != 0 || options.Mode != agent.ModeAuto || options.Gate.Allow(t.Context(), agent.PermissionAsk{Kind: "other", Title: "mcp tool"}) || options.Gate.Allow(t.Context(), agent.PermissionAsk{Kind: "execute"}) {
+		t.Fatalf("session options %+v", options)
+	}
+	if _, err := os.Stat(options.Cwd); err == nil {
+		t.Fatalf("classifier directory %s was left behind", options.Cwd)
+	}
+}
+
+// ungatedScripted is a scripted backend that says it does not enforce the permission gate.
+type ungatedScripted struct{ *scriptedBackend }
+
+func (ungatedScripted) EnforcesPermissionGate() bool { return false }
+
+// Feature: 請求分類器
+//
+//	Scenario: 解析到不尊重權限閘門的 agent（codex）時不啟動任何行程，回明確錯誤（go-inbox-advice: Untrusted inbox content never reaches an ungated agent）
+//	  Given brain agent 的後端宣告不尊重閘門
+//	  When 判定訊息
+//	  Then 回 ErrUngatedAgent（點名 agent）；沒有開任何 session
+func Test_AgentClassifier_RefusesAnUngatedAgent(t *testing.T) {
+	backend := &scriptedBackend{answers: []string{"yes"}}
+	resolver := &resolverFake{backend: ungatedScripted{backend}}
+	classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: func(context.Context) (string, error) { return "codex-main", nil }}
+
+	_, err := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
+
+	if !errors.Is(err, agent.ErrUngatedAgent) || !strings.Contains(err.Error(), `"codex-main"`) || len(backend.opens) != 0 || len(backend.prompts) != 0 {
+		t.Fatalf("err %v, opens %d", err, len(backend.opens))
+	}
+}
+
+// Feature: 請求分類器
+//
+//	Scenario: 回答讀不懂就再問一次，第二次讀懂就用它，兩次都讀不懂才失敗；session 本身失敗不重問（go-inbox-candidates: Digest and inbox API parity）
+//	  Given 第一次回答 maybe、第二次回答 no 的 agent；兩次都回答 maybe later 的 agent；開 session 就失敗的 agent；prompt 失敗的 agent
+//	  When 判定
+//	  Then 第一個回 false 且問了兩次；第二個回錯誤（含無法判讀與回答內容）且問了兩次；後兩個回原本的錯誤且只問一次
+func Test_AgentClassifier_RetriesAnUnreadableAnswerOnce(t *testing.T) {
+	retried := &scriptedBackend{answers: []string{"maybe", "no"}}
+	retriedClassifier, _ := newClassifier(retried)
+	retriedAnswer, retriedErr := retriedClassifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("x")})
+
+	garbage := &scriptedBackend{answers: []string{"maybe later", "maybe later"}}
+	garbageClassifier, _ := newClassifier(garbage)
+	_, garbageErr := garbageClassifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("x")})
+
+	broken := &scriptedBackend{openErr: errors.New("agent 掛了")}
+	brokenClassifier, _ := newClassifier(broken)
+	_, brokenErr := brokenClassifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("x")})
+
+	failing := &scriptedBackend{promptEr: errors.New("timeout")}
+	failingClassifier, _ := newClassifier(failing)
+	_, failingErr := failingClassifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("x")})
+
+	if retriedErr != nil || retriedAnswer || len(retried.prompts) != 2 {
+		t.Fatalf("retried: %v %v, prompts %d", retriedAnswer, retriedErr, len(retried.prompts))
+	}
+	if garbageErr == nil || !strings.Contains(garbageErr.Error(), "maybe later") || len(garbage.prompts) != 2 {
+		t.Fatalf("garbage: %v, prompts %d", garbageErr, len(garbage.prompts))
+	}
+	if brokenErr == nil || !strings.Contains(brokenErr.Error(), "agent 掛了") || failingErr == nil || !strings.Contains(failingErr.Error(), "timeout") || len(failing.prompts) != 1 || failing.closed != 1 {
+		t.Fatalf("broken %v, failing %v, prompts %d, closed %d", brokenErr, failingErr, len(failing.prompts), failing.closed)
+	}
+}

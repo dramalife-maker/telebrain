@@ -1,0 +1,87 @@
+package conversation
+
+import (
+	"context"
+	"strconv"
+	"sync"
+
+	"telebrain/domain/chat"
+	"telebrain/domain/inbox"
+	"telebrain/services/brain"
+	"telebrain/services/telegram"
+)
+
+// Discussion is the running brain as the advice discussion sees it: it answers for the brain only while the service is
+// started, and refuses with inbox.ErrDiscussionUnavailable otherwise.
+type Discussion struct {
+	// Advice is where the brain finds the advice a reply belongs to; nil leaves every reply an ordinary message.
+	Advice brain.AdviceDiscussion
+
+	mutex   sync.Mutex
+	running *runningBrain
+}
+
+var _ inbox.DiscussionPort = (*Discussion)(nil)
+
+// runningBrain is what Start gives the discussion.
+type runningBrain struct {
+	brain   *brain.Brain
+	client  *telegram.Client
+	deliver func(message chat.IncomingMessage)
+}
+
+// attach is called by Start; the returned function ends it.
+func (discussion *Discussion) attach(running runningBrain) (detach func()) {
+	discussion.mutex.Lock()
+	defer discussion.mutex.Unlock()
+	discussion.running = &running
+	return func() {
+		discussion.mutex.Lock()
+		defer discussion.mutex.Unlock()
+		discussion.running = nil
+	}
+}
+
+func (discussion *Discussion) current() *runningBrain {
+	discussion.mutex.Lock()
+	defer discussion.mutex.Unlock()
+	return discussion.running
+}
+
+// Busy implements inbox.DiscussionPort.
+func (discussion *Discussion) Busy(chatID int64, threadID *int64) bool {
+	running := discussion.current()
+	return running != nil && running.brain.Busy(strconv.FormatInt(chatID, 10), threadOf(threadID))
+}
+
+// SendReply implements inbox.DiscussionPort.
+func (discussion *Discussion) SendReply(ctx context.Context, chatID int64, threadID *int64, replyTo int64, text string) (int64, error) {
+	running := discussion.current()
+	if running == nil {
+		return 0, inbox.ErrDiscussionUnavailable
+	}
+	return running.client.SendReply(ctx, chatID, threadID, replyTo, text)
+}
+
+// Enqueue implements inbox.DiscussionPort. The message goes to the brain as a reply to itself, which is how the brain finds
+// the advice it belongs to, and it needs no mention.
+func (discussion *Discussion) Enqueue(chatID int64, threadID *int64, messageID int64, text string) error {
+	running := discussion.current()
+	if running == nil {
+		return inbox.ErrDiscussionUnavailable
+	}
+	id := strconv.FormatInt(messageID, 10)
+	running.deliver(chat.IncomingMessage{
+		ConversationID: strconv.FormatInt(chatID, 10), MessageID: id, SenderID: "admin", Text: text, ThreadID: threadOf(threadID),
+		ReplyToMessageID: &id, IsGroup: chatID < 0,
+	})
+	return nil
+}
+
+func threadOf(threadID *int64) *string {
+	if threadID == nil {
+		return nil
+	}
+	text := strconv.FormatInt(*threadID, 10)
+	return &text
+}

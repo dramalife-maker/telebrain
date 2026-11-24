@@ -1,0 +1,424 @@
+package inbox
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"slices"
+	"sync"
+	"time"
+
+	domain "telebrain/domain/inbox"
+	settingsdomain "telebrain/domain/settings"
+)
+
+// Classifier says whether a message is a request or a task.
+type Classifier interface {
+	IsRequestOrTask(ctx context.Context, record domain.Record) (bool, error)
+}
+
+// Titles resolves the display names of chats and topics the captured messages did not carry.
+type Titles interface {
+	ChatTitle(chatID int64) (string, bool)
+	ThreadTitle(chatID int64, threadID string) (string, bool)
+}
+
+// SurfacedSources lists the messages that a ready or sent advice owns.
+type SurfacedSources interface {
+	SurfacedSources(ctx context.Context) (map[domain.SourceRef]struct{}, error)
+}
+
+// Confirmer sends the confirmation list of a digest to the bot home.
+type Confirmer interface {
+	Send(ctx context.Context, list domain.ConfirmList) error
+}
+
+// Outcome is how a digest run ended.
+type Outcome int
+
+// Outcomes of a digest run.
+const (
+	// Ran is a run that was analyzed and recorded, even when it found nothing.
+	Ran Outcome = iota
+	// AnalysisFailed is a run the classifier failed: nothing was recorded and the window stays open.
+	AnalysisFailed
+)
+
+// Texts of RunNow.
+const (
+	textNotConfigured = "Inbox digest 尚未設定：請先在設定頁完成首次儲存。"
+	textSkipped       = "Inbox digest 已跳過：無有效 user-client session 或未啟用。"
+)
+
+// Digest runs the inbox digest: it reads the messages of a window, resolves names, picks the unreplied requests,
+// writes the thread summaries, records the candidates with the new watermark, and only then sends the confirmation list.
+type Digest struct {
+	Store      *Store
+	Root       Root
+	Candidates domain.CandidateRepository
+	Processed  domain.ProcessedRepository
+	State      domain.DigestStateRepository
+	Settings   settingsdomain.Repository
+	Classifier Classifier
+	// Surfaced lists the sources a suggestion owns; the digest does not make them candidates. Nil means none.
+	Surfaced SurfacedSources
+	Titles   Titles
+	Confirm  Confirmer
+	// Notify tells the bot home that the analysis failed.
+	Notify func(ctx context.Context, text string) error
+	// Gate says whether the inbox is active.
+	Gate Gate
+	// Now is the clock; time.Now in production.
+	Now func() time.Time
+
+	mutex sync.Mutex
+	names nameCache
+}
+
+// Gate decides whether the inbox is active for a configuration: the user client is configured, and its session can be
+// reopened or the test feed stands in for it.
+type Gate struct {
+	Sessions     SessionChecker
+	SessionPath  string
+	FeedOverride bool
+}
+
+// Active reports whether the inbox runs for config.
+func (gate Gate) Active(config settingsdomain.InboxConfig) bool {
+	return domain.Active(config.UserClientConfigured, !gate.FeedOverride && gate.Sessions.Valid(gate.SessionPath), gate.FeedOverride)
+}
+
+// Attach sets where the confirmation lists and the failure notices go and returns the function that takes them away
+// again. Without a confirmer a run still records its candidates, and sends nothing.
+func (digest *Digest) Attach(confirm Confirmer, notify func(ctx context.Context, text string) error) (detach func()) {
+	digest.mutex.Lock()
+	defer digest.mutex.Unlock()
+	digest.Confirm, digest.Notify = confirm, notify
+	return func() {
+		digest.mutex.Lock()
+		defer digest.mutex.Unlock()
+		digest.Confirm, digest.Notify = nil, nil
+	}
+}
+
+// Tick runs the digest when a slot of the configured times is due.
+func (digest *Digest) Tick(ctx context.Context) error {
+	digest.mutex.Lock()
+	defer digest.mutex.Unlock()
+	result, err := digest.Settings.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("load settings: %w", err)
+	}
+	if result.State != settingsdomain.LoadStateLoaded {
+		return nil
+	}
+	config := result.Config
+	if !digest.Gate.Active(config.Inbox) {
+		return nil
+	}
+	last, err := digest.State.LastEnd(ctx)
+	if err != nil {
+		return err
+	}
+	window, err := domain.DueWindow(digest.Now(), config.Scheduler.Timezone, config.Inbox.DigestTimes, last)
+	if err != nil {
+		return fmt.Errorf("compute the digest window: %w", err)
+	}
+	if window == nil {
+		return nil
+	}
+	_, err = digest.run(ctx, *window, config)
+	return err
+}
+
+// RunNow runs a digest now whether or not a slot is due and reports the result as the text of the MCP tool.
+func (digest *Digest) RunNow(ctx context.Context) string {
+	digest.mutex.Lock()
+	defer digest.mutex.Unlock()
+	result, err := digest.Settings.Load(ctx)
+	switch {
+	case err != nil:
+		return "錯誤：" + err.Error()
+	case result.State == settingsdomain.LoadStateEmpty:
+		return textNotConfigured
+	case result.State == settingsdomain.LoadStateInvalid:
+		return "錯誤：設定無法讀取：" + result.Reason
+	}
+	config := result.Config
+	if !digest.Gate.Active(config.Inbox) {
+		return textSkipped
+	}
+	last, err := digest.State.LastEnd(ctx)
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	window, err := domain.ForceWindow(digest.Now(), config.Scheduler.Timezone, config.Inbox.DigestTimes, last)
+	if err != nil {
+		return "錯誤：強制視窗建立失敗：" + err.Error()
+	}
+	outcome, err := digest.run(ctx, window, config)
+	switch {
+	case err != nil:
+		return "錯誤：" + err.Error()
+	case outcome == AnalysisFailed:
+		return "AnalysisFailed period_id=" + window.PeriodID
+	default:
+		return "Ran period_id=" + window.PeriodID
+	}
+}
+
+// Retain deletes what the retention settings no longer keep: raw rows of the chat files, summaries and the processed
+// candidates.
+func (digest *Digest) Retain(ctx context.Context) error {
+	digest.mutex.Lock()
+	defer digest.mutex.Unlock()
+	result, err := digest.Settings.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("load settings: %w", err)
+	}
+	if result.State != settingsdomain.LoadStateLoaded || !digest.Gate.Active(result.Config.Inbox) {
+		return nil
+	}
+	return digest.retain(ctx, result.Config.Inbox)
+}
+
+func (digest *Digest) retain(ctx context.Context, config settingsdomain.InboxConfig) error {
+	now := digest.Now()
+	rawCutoff := now.AddDate(0, 0, -int(config.RawRetentionDays))
+	processedCutoff := now.AddDate(0, 0, -int(config.ProcessedRetentionDays))
+	processed, err := digest.Processed.ListProcessed(ctx)
+	if err != nil {
+		return err
+	}
+	chats, err := digest.Store.Chats()
+	if err != nil {
+		return err
+	}
+	var failures []error
+	for _, chat := range chats {
+		if _, err := digest.Store.Prune(chat, rawCutoff, processedCutoff, processed); err != nil {
+			failures = append(failures, err)
+		}
+	}
+	summaryCutoff := now.AddDate(0, 0, -int(config.SummaryRetentionDays))
+	if _, err := PruneSummaries(digest.Root, summaryCutoff); err != nil {
+		failures = append(failures, err)
+	}
+	return errors.Join(failures...)
+}
+
+// run is one digest over window; the caller holds the lock.
+func (digest *Digest) run(ctx context.Context, window domain.DigestWindow, config settingsdomain.Config) (Outcome, error) {
+	records, err := digest.Store.Window(window.Start, window.End)
+	if err != nil {
+		return Ran, err
+	}
+	slog.InfoContext(ctx, "inbox digest started", "period_id", window.PeriodID, "records", len(records))
+	labels := digest.names.resolve(records, digest.Titles)
+	processed, err := digest.Processed.ListProcessed(ctx)
+	if err != nil {
+		return Ran, err
+	}
+	surfaced := digest.surfaced(ctx)
+	candidates, err := digest.selectCandidates(ctx, records, processed, surfaced)
+	if err != nil {
+		slog.WarnContext(ctx, "inbox digest analysis failed", "error", err)
+		if digest.Notify != nil {
+			if notifyErr := digest.Notify(ctx, fmt.Sprintf("Inbox digest 分析失敗：%v", err)); notifyErr != nil {
+				slog.ErrorContext(ctx, "could not tell the home chat that the digest failed", "error", notifyErr)
+			}
+		}
+		return AnalysisFailed, nil
+	}
+
+	location, err := time.LoadLocation(config.Scheduler.Timezone)
+	if err != nil {
+		return Ran, fmt.Errorf("time zone %q: %w", config.Scheduler.Timezone, err)
+	}
+	digest.writeSummaries(window, location, config.Scheduler.Timezone, records, candidates, labels)
+
+	list := buildConfirmList(window, location, config.Scheduler.Timezone, candidates, labels)
+	run := domain.DigestRun{End: window.End, At: digest.Now()}
+	for _, candidate := range candidates {
+		run.Candidates = append(run.Candidates, newCandidate(candidate, labels))
+	}
+	if err := digest.Candidates.SaveDigest(ctx, run); err != nil {
+		return Ran, err
+	}
+	slog.InfoContext(ctx, "inbox digest recorded", "period_id", window.PeriodID, "candidates", len(candidates))
+	// The candidates are committed: a list that cannot be sent is not sent again, the panel lists them.
+	if len(list.Entries) > 0 && digest.Confirm != nil {
+		if err := digest.Confirm.Send(ctx, list); err != nil {
+			slog.ErrorContext(ctx, "could not send the inbox confirmation list", "error", err)
+		}
+	}
+	if _, err := digest.Candidates.DeleteProcessedBefore(ctx, digest.Now().AddDate(0, 0, -int(config.Inbox.SummaryRetentionDays))); err != nil {
+		slog.ErrorContext(ctx, "could not delete the expired inbox candidates", "error", err)
+	}
+	return Ran, nil
+}
+
+// surfaced is the sources a suggestion owns; a source that cannot be read leaves every message eligible.
+func (digest *Digest) surfaced(ctx context.Context) map[domain.SourceRef]struct{} {
+	if digest.Surfaced == nil {
+		return nil
+	}
+	surfaced, err := digest.Surfaced.SurfacedSources(ctx)
+	if err != nil {
+		slog.ErrorContext(ctx, "could not read the sources a suggestion owns", "error", err)
+		return nil
+	}
+	return surfaced
+}
+
+// selectCandidates picks the incoming messages of the window that were not processed, were not answered later in the
+// same chat and topic, that no suggestion owns, and that the classifier calls a request or a task.
+func (digest *Digest) selectCandidates(ctx context.Context, records []domain.Record, processed domain.ProcessedSet, surfaced map[domain.SourceRef]struct{}) ([]domain.Record, error) {
+	var selected []domain.Record
+	for _, record := range records {
+		if record.Direction != domain.In || processed.Has(record) || answeredLater(records, record) {
+			continue
+		}
+		if _, owned := surfaced[record.SourceRef()]; owned {
+			continue
+		}
+		isRequest, err := digest.Classifier.IsRequestOrTask(ctx, record)
+		if err != nil {
+			return nil, err
+		}
+		if isRequest {
+			selected = append(selected, record)
+		}
+	}
+	return selected, nil
+}
+
+func sameThread(left, right domain.Record) bool {
+	if left.ThreadID == nil || right.ThreadID == nil {
+		return left.ThreadID == right.ThreadID
+	}
+	return *left.ThreadID == *right.ThreadID
+}
+
+// answeredLater reports whether the operator sent a message to the chat and topic of the record after it.
+func answeredLater(records []domain.Record, record domain.Record) bool {
+	sent, err := time.Parse(time.RFC3339, record.Date)
+	if err != nil {
+		return false
+	}
+	for _, later := range records {
+		at, err := time.Parse(time.RFC3339, later.Date)
+		if err == nil && later.Direction == domain.Out && later.ChatID == record.ChatID && sameThread(later, record) && at.After(sent) {
+			return true
+		}
+	}
+	return false
+}
+
+// threadKey groups the records of one chat and topic.
+type threadKey struct {
+	chatID    int64
+	thread    string
+	hasThread bool
+}
+
+func keyOf(record domain.Record) threadKey {
+	key := threadKey{chatID: record.ChatID}
+	if record.ThreadID != nil {
+		key.thread, key.hasThread = *record.ThreadID, true
+	}
+	return key
+}
+
+func (key threadKey) threadID() *string {
+	if !key.hasThread {
+		return nil
+	}
+	return &key.thread
+}
+
+func compareKeys(left, right threadKey) int {
+	if byChat := cmp.Compare(left.chatID, right.chatID); byChat != 0 {
+		return byChat
+	}
+	if left.hasThread != right.hasThread {
+		if !left.hasThread {
+			return -1
+		}
+		return 1
+	}
+	return cmp.Compare(left.thread, right.thread)
+}
+
+func (digest *Digest) writeSummaries(window domain.DigestWindow, location *time.Location, timezone string, records, candidates []domain.Record, labels map[threadKey]resolvedLabels) {
+	counts := map[threadKey]int{}
+	for _, record := range records {
+		counts[keyOf(record)]++
+	}
+	keys := make([]threadKey, 0, len(counts))
+	for key := range counts {
+		keys = append(keys, key)
+	}
+	slices.SortFunc(keys, compareKeys)
+	generated := digest.Now().In(location).Format(time.RFC3339)
+	for _, key := range keys {
+		resolved := labels[key]
+		var pending []string
+		for _, candidate := range candidates {
+			if keyOf(candidate) == key {
+				pending = append(pending, domain.CandidateLabel(candidate, resolved.chatTitle))
+			}
+		}
+		overview := fmt.Sprintf("此時段共 %d 則訊息，無待確認請求。", counts[key])
+		if len(pending) > 0 {
+			overview = fmt.Sprintf("此時段共 %d 則訊息，其中 %d 則待確認：%s", counts[key], len(pending), pending[0])
+		}
+		threadTitle := "—"
+		if resolved.threadTitle != nil {
+			threadTitle = *resolved.threadTitle
+		}
+		input := SummaryInput{
+			ChatID: key.chatID, ChatTitle: resolved.chatTitle, ThreadID: key.threadID(), ThreadTitle: threadTitle,
+			PeriodStart: window.Start.In(location).Format(time.RFC3339), PeriodEnd: window.End.In(location).Format(time.RFC3339),
+			Timezone: timezone, GeneratedAt: generated, PeriodID: window.PeriodID, Overview: overview, PendingLines: pending,
+		}
+		if err := WriteSummary(digest.Root, input); err != nil {
+			slog.Warn("could not write an inbox summary", "chat_id", key.chatID, "error", err)
+		}
+	}
+}
+
+func buildConfirmList(window domain.DigestWindow, location *time.Location, timezone string, candidates []domain.Record, labels map[threadKey]resolvedLabels) domain.ConfirmList {
+	start, end := window.Start.In(location), window.End.In(location)
+	list := domain.ConfirmList{Header: domain.ConfirmHeader(end.Format("2006-01-02"), start.Format("1504"), end.Format("1504"), timezone)}
+	for index, candidate := range candidates {
+		resolved := labels[keyOf(candidate)]
+		label := domain.CandidateLabel(candidate, resolved.chatTitle)
+		list.Entries = append(list.Entries, domain.ConfirmEntry{
+			ChatID: candidate.ChatID, ThreadID: candidate.ThreadID, MessageID: candidate.MessageID,
+			Text: domain.ConfirmEntryText(index+1, label, domain.ThreadLabel(candidate.ThreadID, resolved.threadTitle)),
+		})
+	}
+	return list
+}
+
+func newCandidate(record domain.Record, labels map[threadKey]resolvedLabels) domain.NewCandidate {
+	resolved := labels[keyOf(record)]
+	chatTitle := resolved.chatTitle
+	found := domain.NewCandidate{
+		ChatID: record.ChatID, MessageID: record.MessageID, Label: domain.CandidateLabel(record, chatTitle),
+		ChatTitle: &chatTitle, ThreadTitle: resolved.threadTitle,
+	}
+	if record.ThreadID != nil {
+		found.ThreadKey = *record.ThreadID
+	}
+	if record.Text != nil {
+		found.Text = *record.Text
+	}
+	if at, err := time.Parse(time.RFC3339, record.Date); err == nil {
+		found.MessageDate = &at
+	}
+	return found
+}

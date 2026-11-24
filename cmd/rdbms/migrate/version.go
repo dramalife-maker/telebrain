@@ -1,0 +1,23 @@
+package migrate
+
+import "telebrain/cmd/rdbms/migrate/files"
+
+// versions lists every migration in creation order; `rdbms make` appends new entries.
+var versions = []Version{
+	{ID: 1795181508, Func: &files.Migrate1795181508{}, DependsOn: []int64{}},
+	{ID: 1795181509, Func: &files.Migrate1795181509{}, DependsOn: []int64{1795181508}},
+	{ID: 1795181510, Func: &files.Migrate1795181510{}, DependsOn: []int64{1795181508}},
+	{ID: 1795181511, Func: &files.Migrate1795181511{}, DependsOn: []int64{1795181509, 1795181510}},
+	{ID: 1795181512, Func: &files.Migrate1795181512{}, DependsOn: []int64{1795181511}},
+	{ID: 1795181513, Func: &files.Seeder1795181513{}, DependsOn: []int64{1795181509, 1795181512}},
+	{ID: 1795181514, Func: &files.Seeder1795181514{}, DependsOn: []int64{1795181509}},
+	{ID: 1795181515, Func: &files.Migrate1795181515{}, DependsOn: []int64{1795181512, 1795181513}},
+	{ID: 1795181516, Func: &files.Migrate1795181516{}, DependsOn: []int64{1795181508}},
+	{ID: 1795181517, Func: &files.Migrate1795181517{}, DependsOn: []int64{1795181515, 1795181516}},
+	{ID: 1795273605, Func: &files.Migrate1795273605{}, DependsOn: []int64{1795181517}},
+	{ID: 1795285444, Func: &files.Migrate1795285444{}, DependsOn: []int64{1795273605}},
+	{ID: 1795295196, Func: &files.Migrate1795295196{}, DependsOn: []int64{1795285444}},
+	{ID: 1795298524, Func: &files.Migrate1795298524{}, DependsOn: []int64{1795295196}},
+	{ID: 1795328502, Func: &files.Migrate1795328502{}, DependsOn: []int64{1795298524}},
+	{ID: 1795352965, Func: &files.Migrate1795352965{}, DependsOn: []int64{1795328502}},
+}

@@ -1,0 +1,96 @@
+// Package command writes the settings.
+package command
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
+
+	"telebrain/application/settings/dto"
+	settingsdomain "telebrain/domain/settings"
+)
+
+const generatedTokenBytes = 16
+
+// Runtime is what saving needs to know about the running process.
+type Runtime interface {
+	// BoundPort is the port the process already listens on, or nil.
+	BoundPort() *uint16
+	// IsPortAvailable reports whether 127.0.0.1:port can be bound.
+	IsPortAvailable(port uint16) bool
+	// MarkPendingApply records that saved settings are not applied yet.
+	MarkPendingApply()
+}
+
+// SaveConfig validates and stores new settings.
+type SaveConfig struct {
+	repository settingsdomain.Repository
+	runtime    Runtime
+}
+
+// NewSaveConfig creates the command.
+func NewSaveConfig(repository settingsdomain.Repository, runtime Runtime) *SaveConfig {
+	return &SaveConfig{repository: repository, runtime: runtime}
+}
+
+// Handle merges the request with the stored settings, validates and saves it.
+// A validation failure is returned as *dto.ValidationError.
+func (command *SaveConfig) Handle(ctx context.Context, input dto.SaveConfigInput) error {
+	config := input.Config
+
+	// 1. 載入原設定，保留遮罩的秘密與請求沒帶的欄位
+	stored, err := command.repository.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("load stored settings: %w", err)
+	}
+	if stored.State == settingsdomain.LoadStateLoaded {
+		original := stored.Config
+		config.KeepMaskedSecrets(original)
+		if !input.HasHeartbeat {
+			config.Heartbeat = original.Heartbeat
+		}
+		if !input.HasAdviceEnabled {
+			config.Inbox.AdviceEnabled = original.Inbox.AdviceEnabled
+		}
+		config.MCP.Token = original.MCP.Token
+	} else {
+		if config.Chat.Token == settingsdomain.SecretMask {
+			return &dto.ValidationError{Fields: []settingsdomain.FieldError{{
+				Field:   "chat.token",
+				Message: "原設定無法讀取，遮罩的 token 無從保留；請填入完整 token",
+			}}}
+		}
+		if config.MCP.Token == settingsdomain.SecretMask {
+			token, err := generateToken()
+			if err != nil {
+				return err
+			}
+			config.MCP.Token = token
+		}
+	}
+
+	// 2. 不用的待辦目的地設定不留，驗證
+	config.ClearUnusedDestination()
+	if fieldErrors := config.ValidateForSave(settingsdomain.SaveOptions{
+		IsPortAvailable: command.runtime.IsPortAvailable,
+		BoundPort:       command.runtime.BoundPort(),
+	}); len(fieldErrors) > 0 {
+		return &dto.ValidationError{Fields: fieldErrors}
+	}
+
+	// 3. 寫入並標記待套用
+	if err := command.repository.Save(ctx, config); err != nil {
+		return fmt.Errorf("save settings: %w", err)
+	}
+	command.runtime.MarkPendingApply()
+	return nil
+}
+
+func generateToken() (string, error) {
+	buffer := make([]byte, generatedTokenBytes)
+	if _, err := rand.Read(buffer); err != nil {
+		return "", fmt.Errorf("generate mcp token: %w", err)
+	}
+	return hex.EncodeToString(buffer), nil
+}

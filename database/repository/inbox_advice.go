@@ -1,0 +1,738 @@
+package repository
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"telebrain/database/models"
+	"telebrain/domain/inbox"
+
+	"gorm.io/gorm"
+)
+
+// adviceDueNow is the next_attempt_at of a batch that is due as soon as it exists.
+const adviceDueNow = "1970-01-01 08:00:00+08:00"
+
+const (
+	reservedNote   = "attempt reserved; outcome unconfirmed"
+	exhaustedNote  = "attempt budget exhausted; prior result could not be confirmed"
+	reevalAttempts = 3
+	topicGroupSize = 5
+	openListSize   = 10
+	groupWindow    = 24 * time.Hour
+	openWindow     = 7 * 24 * time.Hour
+	openPredicate  = "status = 'sent' AND dismissed_at IS NULL AND resolved_at IS NULL"
+)
+
+// errNoRow ends a transaction whose conditional write changed no row.
+var errNoRow = errors.New("conditional write changed no row")
+
+// InboxAdviceRepository stores the inbox_advice_batches, inbox_advice_inputs and inbox_advice_messages tables.
+type InboxAdviceRepository struct {
+	db *gorm.DB
+}
+
+var _ inbox.AdviceRepository = (*InboxAdviceRepository)(nil)
+
+// NewInboxAdviceRepository creates the repository on db.
+func NewInboxAdviceRepository(db *gorm.DB) *InboxAdviceRepository {
+	return &InboxAdviceRepository{db: db}
+}
+
+func adviceOf(row models.InboxAdviceBatch) inbox.AdviceBatch {
+	optional := func(at *models.Time) *time.Time {
+		if at == nil || at.IsZero() {
+			return nil
+		}
+		value := at.Time
+		return &value
+	}
+	return inbox.AdviceBatch{
+		ID: row.ID, SourceChatID: row.SourceChatID, SourceThreadKey: row.SourceThreadKey, SourceChatTitle: row.SourceChatTitle,
+		SourceThreadTitle: row.SourceThreadTitle, InputSnapshot: row.InputSnapshot, ResultJSON: nonBlankText(row.ResultJSON),
+		Status: inbox.AdviceStatus(row.Status), AnalysisAttempts: row.AnalysisAttempts, DeliveryAttempts: row.DeliveryAttempts,
+		NextAttemptAt: row.NextAttemptAt.Time, LastError: row.LastError, HomeChatID: row.HomeChatID, HomeThreadID: row.HomeThreadID,
+		SentMessageID: row.SentMessageID, SentAt: optional(row.SentAt), DismissedAt: optional(row.DismissedAt),
+		ResolvedAt: optional(row.ResolvedAt), ReevalWatermark: row.ReevalWatermark, ReevalAttempts: row.ReevalAttempts,
+		ReevalNextAttemptAt: optional(row.ReevalNextAttemptAt), ProposalJSON: nonBlankText(row.ProposalJSON),
+		AnswersJSON: nonBlankText(row.AnswersJSON), TodoRef: nonBlankText(row.TodoRef), CreatedAt: row.CreatedAt.Time, UpdatedAt: row.UpdatedAt.Time,
+	}
+}
+
+func nonBlankText(text *string) *string {
+	if text == nil || *text == "" {
+		return nil
+	}
+	return text
+}
+
+func advicesOf(rows []models.InboxAdviceBatch) []inbox.AdviceBatch {
+	batches := make([]inbox.AdviceBatch, 0, len(rows))
+	for _, row := range rows {
+		batches = append(batches, adviceOf(row))
+	}
+	return batches
+}
+
+// changed runs a conditional write and reports whether it changed a row.
+func (repository *InboxAdviceRepository) changed(ctx context.Context, statement string, arguments ...any) (bool, error) {
+	result := repository.db.WithContext(ctx).Exec(statement, arguments...)
+	return result.RowsAffected == 1, result.Error
+}
+
+// CreateBatch implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) CreateBatch(ctx context.Context, batch inbox.NewAdviceBatch, now time.Time) (int64, bool, error) {
+	var id int64
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		id, err = insertBatch(tx, batch, now)
+		return err
+	})
+	if errors.Is(err, errNoRow) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, fmt.Errorf("create advice batch: %w", err)
+	}
+	return id, true, nil
+}
+
+const insertBatchStatement = `INSERT INTO inbox_advice_batches
+	(source_chat_id, source_thread_key, source_chat_title, source_thread_title, input_snapshot, home_chat_id, home_thread_id,
+	 status, next_attempt_at, reeval_watermark, created_at, updated_at)
+	VALUES (?, ?, ?, ?, ?, ?, ?, 'pending_analysis', ?, ?, ?, ?)`
+
+const insertInputStatement = `INSERT INTO inbox_advice_inputs (batch_id, source_chat_id, source_thread_key, source_message_id, created_at)
+	VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`
+
+// insertBatch inserts the batch and the ownership of its sources inside tx; errNoRow when a source is already owned.
+func insertBatch(tx *gorm.DB, batch inbox.NewAdviceBatch, now time.Time) (int64, error) {
+	at := stamp(now)
+	if err := tx.Exec(insertBatchStatement, batch.SourceChatID, batch.SourceThreadKey, batch.ChatTitle, batch.ThreadTitle, batch.InputSnapshot,
+		batch.HomeChatID, batch.HomeThreadID, adviceDueNow, batch.SnapshotMaxMessageID, at, at).Error; err != nil {
+		return 0, err
+	}
+	var id int64
+	if err := tx.Raw("SELECT last_insert_rowid()").Scan(&id).Error; err != nil {
+		return 0, err
+	}
+	for _, source := range batch.Sources {
+		result := tx.Exec(insertInputStatement, id, source.ChatID, source.ThreadKey, source.MessageID, at)
+		if result.Error != nil {
+			return 0, result.Error
+		}
+		if result.RowsAffected != 1 {
+			return 0, errNoRow
+		}
+	}
+	return id, nil
+}
+
+// AssignedMessageIDs implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) AssignedMessageIDs(ctx context.Context, chatID int64, threadKey string) (map[int64]struct{}, error) {
+	var ids []int64
+	err := repository.db.WithContext(ctx).Raw(`SELECT source_message_id FROM inbox_advice_inputs WHERE source_chat_id = ? AND source_thread_key = ?`,
+		chatID, threadKey).Scan(&ids).Error
+	if err != nil {
+		return nil, fmt.Errorf("list assigned advice sources: %w", err)
+	}
+	assigned := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		assigned[id] = struct{}{}
+	}
+	return assigned, nil
+}
+
+// Get implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) Get(ctx context.Context, id int64) (inbox.AdviceBatch, error) {
+	var row models.InboxAdviceBatch
+	err := repository.db.WithContext(ctx).Where("id = ?", id).Take(&row).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return inbox.AdviceBatch{}, inbox.ErrAdviceNotFound
+	}
+	if err != nil {
+		return inbox.AdviceBatch{}, fmt.Errorf("read advice: %w", err)
+	}
+	return adviceOf(row), nil
+}
+
+// RecordSkip implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) RecordSkip(ctx context.Context, id int64, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET status = 'ignored', last_error = NULL, updated_at = ?
+		WHERE id = ? AND status = 'pending_analysis'`, stamp(now), id)
+}
+
+// RecordSuccess implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) RecordSuccess(ctx context.Context, id int64, resultJSON string, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET status = 'ready', result_json = ?, next_attempt_at = ?, last_error = NULL, updated_at = ?
+		WHERE id = ? AND status = 'pending_analysis'`, resultJSON, adviceDueNow, stamp(now), id)
+}
+
+// RecordAnalysisFailure implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) RecordAnalysisFailure(ctx context.Context, id int64, message string, maxAttempts int, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches
+		SET status = CASE WHEN analysis_attempts >= ? THEN 'failed' ELSE 'pending_analysis' END, last_error = ?, updated_at = ?
+		WHERE id = ? AND status = 'pending_analysis'`, maxAttempts, message, stamp(now), id)
+}
+
+// ReserveAnalysis implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ReserveAnalysis(ctx context.Context, id int64, now time.Time, maxAttempts int, retryDelay time.Duration) (bool, error) {
+	return repository.reserve(ctx, "analysis_attempts", "pending_analysis", id, now, maxAttempts, retryDelay)
+}
+
+// ReserveDelivery implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ReserveDelivery(ctx context.Context, id int64, now time.Time, maxAttempts int, retryDelay time.Duration) (bool, error) {
+	return repository.reserve(ctx, "delivery_attempts", "ready", id, now, maxAttempts, retryDelay)
+}
+
+// reserve takes one attempt of the counter column while the batch is in status and due; a batch whose attempts are
+// spent becomes failed. The counter and the status are fixed names, never caller text.
+func (repository *InboxAdviceRepository) reserve(ctx context.Context, counter, status string, id int64, now time.Time, maxAttempts int, retryDelay time.Duration) (bool, error) {
+	at := stamp(now)
+	taken, err := repository.changed(ctx, fmt.Sprintf(`UPDATE inbox_advice_batches SET %[1]s = %[1]s + 1, next_attempt_at = ?, last_error = ?, updated_at = ?
+		WHERE id = ? AND status = ? AND %[1]s < ? AND next_attempt_at <= ?`, counter), stamp(now.Add(retryDelay)), reservedNote, at, id, status, maxAttempts, at)
+	if taken || err != nil {
+		return taken, err
+	}
+	_, err = repository.changed(ctx, fmt.Sprintf(`UPDATE inbox_advice_batches SET status = 'failed', last_error = ?, updated_at = ?
+		WHERE id = ? AND status = ? AND %s >= ? AND next_attempt_at <= ?`, counter), exhaustedNote, at, id, status, maxAttempts, at)
+	return false, err
+}
+
+// RecordDeliverySuccess implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) RecordDeliverySuccess(ctx context.Context, id int64, sentMessageID int64, now time.Time) (bool, error) {
+	at := stamp(now)
+	return repository.changed(ctx, `UPDATE inbox_advice_batches
+		SET status = 'sent', sent_message_id = ?, sent_at = ?, last_error = NULL, reeval_watermark = COALESCE(reeval_watermark, 0), updated_at = ?
+		WHERE id = ? AND status IN ('ready', 'expired')`, sentMessageID, at, at, id)
+}
+
+// RecordDeliveryFailure implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) RecordDeliveryFailure(ctx context.Context, id int64, message string, maxAttempts int, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches
+		SET status = CASE WHEN delivery_attempts >= ? THEN 'failed' ELSE 'ready' END, last_error = ?, updated_at = ?
+		WHERE id = ? AND status = 'ready'`, maxAttempts, message, stamp(now), id)
+}
+
+// RecordDeliveryBusy implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) RecordDeliveryBusy(ctx context.Context, id int64, now time.Time) error {
+	_, err := repository.changed(ctx, `UPDATE inbox_advice_batches
+		SET delivery_attempts = MAX(delivery_attempts - 1, 0), next_attempt_at = ?, updated_at = ?
+		WHERE id = ? AND status = 'ready'`, adviceDueNow, stamp(now), id)
+	return err
+}
+
+// ReleaseReservations implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ReleaseReservations(ctx context.Context, now time.Time) (int64, error) {
+	result := repository.db.WithContext(ctx).Exec(`UPDATE inbox_advice_batches SET next_attempt_at = ?, updated_at = ?
+		WHERE status IN ('pending_analysis', 'ready') AND last_error = ? AND next_attempt_at > ?`, adviceDueNow, stamp(now), reservedNote, stamp(now))
+	if result.Error != nil {
+		return 0, fmt.Errorf("release advice reservations: %w", result.Error)
+	}
+	return result.RowsAffected, nil
+}
+
+// Expire implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) Expire(ctx context.Context, id int64, reason string, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET status = 'expired', last_error = ?, updated_at = ?
+		WHERE id = ? AND status IN ('pending_analysis', 'ready')`, reason, stamp(now), id)
+}
+
+// ExpireStale implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ExpireStale(ctx context.Context, rule inbox.AdviceExpiry, now time.Time) (int64, error) {
+	notWhitelisted, arguments := "1 = 1", []any{}
+	if len(rule.WhitelistedChats) > 0 {
+		notWhitelisted, arguments = "source_chat_id NOT IN ?", []any{rule.WhitelistedChats}
+	}
+	homeMoved := "(home_chat_id != ? OR ifnull(home_thread_id, -1) != ifnull(?, -1))"
+	cutoff := stamp(rule.CreatedBefore)
+	statement := `UPDATE inbox_advice_batches SET status = 'expired', updated_at = ?,
+		last_error = CASE WHEN created_at < ? THEN 'created over 24 hours ago without delivery'
+		                  WHEN ` + homeMoved + ` THEN 'home destination changed'
+		                  ELSE 'source chat removed from whitelist' END
+		WHERE status IN ('pending_analysis', 'ready')
+		  AND (created_at < ? OR ` + homeMoved + ` OR ` + notWhitelisted + `)`
+	all := append([]any{stamp(now), cutoff, rule.HomeChatID, rule.HomeThreadID, cutoff, rule.HomeChatID, rule.HomeThreadID}, arguments...)
+	result := repository.db.WithContext(ctx).Exec(statement, all...)
+	if result.Error != nil {
+		return 0, fmt.Errorf("expire advice batches: %w", result.Error)
+	}
+	return result.RowsAffected, nil
+}
+
+// Prune implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) Prune(ctx context.Context, cutoff time.Time) (int64, error) {
+	result := repository.db.WithContext(ctx).Exec(`DELETE FROM inbox_advice_batches
+		WHERE status IN ('ignored', 'sent', 'failed', 'expired') AND created_at <= ?`, stamp(cutoff))
+	if result.Error != nil {
+		return 0, fmt.Errorf("prune advice batches: %w", result.Error)
+	}
+	return result.RowsAffected, nil
+}
+
+func (repository *InboxAdviceRepository) list(ctx context.Context, query string, arguments ...any) ([]inbox.AdviceBatch, error) {
+	var rows []models.InboxAdviceBatch
+	if err := repository.db.WithContext(ctx).Raw(query, arguments...).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("list advice: %w", err)
+	}
+	return advicesOf(rows), nil
+}
+
+// LoadDueAnalysis implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) LoadDueAnalysis(ctx context.Context, now time.Time, limit int) ([]inbox.AdviceBatch, error) {
+	return repository.list(ctx, `SELECT * FROM inbox_advice_batches WHERE status = 'pending_analysis' AND next_attempt_at <= ?
+		ORDER BY created_at ASC, id ASC LIMIT ?`, stamp(now), limit)
+}
+
+// LoadDueDelivery implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) LoadDueDelivery(ctx context.Context, now time.Time, limit int) ([]inbox.AdviceBatch, error) {
+	return repository.list(ctx, `SELECT * FROM inbox_advice_batches WHERE status = 'ready' AND next_attempt_at <= ?
+		ORDER BY created_at ASC, id ASC LIMIT ?`, stamp(now), limit)
+}
+
+// ListTopicGroup implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ListTopicGroup(ctx context.Context, chatID int64, threadKey string, now time.Time) ([]inbox.AdviceBatch, error) {
+	return repository.list(ctx, `SELECT * FROM inbox_advice_batches
+		WHERE source_chat_id = ? AND source_thread_key = ? AND `+openPredicate+`
+		  AND reeval_watermark IS NOT NULL AND sent_at IS NOT NULL AND sent_at >= ? AND sent_at <= ?
+		ORDER BY sent_at DESC, id DESC LIMIT ?`, chatID, threadKey, stamp(now.Add(-groupWindow)), stamp(now), topicGroupSize)
+}
+
+// ListOpenSuggestions implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ListOpenSuggestions(ctx context.Context, now time.Time) ([]inbox.OpenSuggestion, error) {
+	var rows []struct {
+		ID                int64
+		SourceChatTitle   *string
+		SourceThreadTitle *string
+		Summary           *string
+	}
+	err := repository.db.WithContext(ctx).Raw(`SELECT id, source_chat_title, source_thread_title,
+			CASE WHEN json_valid(result_json) THEN json_extract(result_json, '$.summary') END AS summary
+		FROM inbox_advice_batches
+		WHERE dismissed_at IS NULL AND resolved_at IS NULL
+		  AND (status = 'ready' OR (status = 'sent' AND sent_at IS NOT NULL AND sent_at >= ? AND sent_at <= ?))
+		ORDER BY created_at DESC, id DESC LIMIT ?`, stamp(now.Add(-openWindow)), stamp(now), openListSize).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("list open advice: %w", err)
+	}
+	open := make([]inbox.OpenSuggestion, 0, len(rows))
+	for _, row := range rows {
+		suggestion := inbox.OpenSuggestion{ID: row.ID, SourceChatTitle: row.SourceChatTitle, SourceThreadTitle: row.SourceThreadTitle}
+		if row.Summary != nil {
+			suggestion.Summary = *row.Summary
+		}
+		open = append(open, suggestion)
+	}
+	return open, nil
+}
+
+// TopicHasUnsent implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) TopicHasUnsent(ctx context.Context, chatID int64, threadKey string) (bool, error) {
+	var count int64
+	err := repository.db.WithContext(ctx).Raw(`SELECT count(*) FROM (SELECT 1 FROM inbox_advice_batches
+		WHERE source_chat_id = ? AND source_thread_key = ? AND status IN ('pending_analysis', 'ready') LIMIT 1)`, chatID, threadKey).Scan(&count).Error
+	return count > 0, err
+}
+
+// ListOpenSent implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ListOpenSent(ctx context.Context) ([]inbox.AdviceBatch, error) {
+	return repository.list(ctx, `SELECT * FROM inbox_advice_batches WHERE `+openPredicate+` AND reeval_watermark IS NOT NULL ORDER BY sent_at ASC, id ASC`)
+}
+
+// ListActive implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ListActive(ctx context.Context) ([]inbox.AdviceBatch, error) {
+	return repository.list(ctx, `SELECT * FROM inbox_advice_batches WHERE `+openPredicate+` ORDER BY sent_at DESC, id DESC`)
+}
+
+// ResolveReply implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ResolveReply(ctx context.Context, chatID, messageID int64) (int64, bool, error) {
+	var ids []int64
+	err := repository.db.WithContext(ctx).Raw(`SELECT id FROM inbox_advice_batches WHERE home_chat_id = ? AND sent_message_id = ? AND status = 'sent' LIMIT 1`,
+		chatID, messageID).Scan(&ids).Error
+	if err == nil && len(ids) == 0 {
+		err = repository.db.WithContext(ctx).Raw(`SELECT advice_id FROM inbox_advice_messages WHERE chat_id = ? AND telegram_message_id = ? LIMIT 1`,
+			chatID, messageID).Scan(&ids).Error
+	}
+	if err != nil || len(ids) == 0 {
+		return 0, false, err
+	}
+	return ids[0], true, nil
+}
+
+// ReserveReeval implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ReserveReeval(ctx context.Context, id int64, now time.Time, retryDelay time.Duration) (bool, error) {
+	return repository.reserveReeval(repository.db.WithContext(ctx), id, now, retryDelay)
+}
+
+func (repository *InboxAdviceRepository) reserveReeval(tx *gorm.DB, id int64, now time.Time, retryDelay time.Duration) (bool, error) {
+	at := stamp(now)
+	result := tx.Exec(`UPDATE inbox_advice_batches SET reeval_attempts = reeval_attempts + 1, reeval_next_attempt_at = ?, updated_at = ?
+		WHERE id = ? AND `+openPredicate+` AND reeval_attempts < ? AND (reeval_next_attempt_at IS NULL OR reeval_next_attempt_at <= ?)`,
+		stamp(now.Add(retryDelay)), at, id, reevalAttempts, at)
+	return result.RowsAffected == 1, result.Error
+}
+
+// AdvanceExhaustedReeval implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) AdvanceExhaustedReeval(ctx context.Context, id int64, watermark int64, now time.Time) error {
+	return repository.advanceExhausted(repository.db.WithContext(ctx), id, watermark, now)
+}
+
+func (repository *InboxAdviceRepository) advanceExhausted(tx *gorm.DB, id int64, watermark int64, now time.Time) error {
+	return tx.Exec(`UPDATE inbox_advice_batches SET reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, updated_at = ?
+		WHERE id = ? AND `+openPredicate+` AND reeval_attempts >= ?`, watermark, stamp(now), id, reevalAttempts).Error
+}
+
+// RecordReevalFailure implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) RecordReevalFailure(ctx context.Context, id int64, message string, watermark int64, now time.Time) (bool, error) {
+	return repository.failReeval(ctx, []int64{id}, message, watermark, now)
+}
+
+// RecordGroupReevalFailure implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) RecordGroupReevalFailure(ctx context.Context, memberIDs []int64, message string, watermark int64, now time.Time) (bool, error) {
+	if len(memberIDs) == 0 {
+		return false, nil
+	}
+	return repository.failReeval(ctx, memberIDs, message, watermark, now)
+}
+
+// failReeval notes the failure on every member; the attempts of the first member decide whether they are spent, and
+// then every member moves to the watermark with its attempts cleared.
+func (repository *InboxAdviceRepository) failReeval(ctx context.Context, memberIDs []int64, message string, watermark int64, now time.Time) (bool, error) {
+	exhausted := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var attempts int
+		if err := tx.Raw(`SELECT reeval_attempts FROM inbox_advice_batches WHERE id = ?`, memberIDs[0]).Scan(&attempts).Error; err != nil {
+			return err
+		}
+		exhausted = attempts >= reevalAttempts
+		for _, id := range memberIDs {
+			statement := `UPDATE inbox_advice_batches SET last_error = ?, updated_at = ? WHERE id = ? AND dismissed_at IS NULL AND resolved_at IS NULL`
+			arguments := []any{message, stamp(now), id}
+			if exhausted {
+				statement = `UPDATE inbox_advice_batches SET reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = ?, updated_at = ?
+					WHERE id = ? AND dismissed_at IS NULL AND resolved_at IS NULL`
+				arguments = []any{watermark, message, stamp(now), id}
+			}
+			if err := tx.Exec(statement, arguments...).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return exhausted, err
+}
+
+func claimInbound(tx *gorm.DB, id int64, inbound []inbox.SourceRef, now time.Time) error {
+	for _, source := range inbound {
+		if err := tx.Exec(insertInputStatement, id, source.ChatID, source.ThreadKey, source.MessageID, stamp(now)).Error; err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// commitOpen runs one write that must change exactly the open batch id, and claims the inbound messages with it.
+func (repository *InboxAdviceRepository) commitOpen(ctx context.Context, id int64, inbound []inbox.SourceRef, now time.Time, statement string, arguments ...any) (bool, error) {
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Exec(statement, arguments...)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errNoRow
+		}
+		return claimInbound(tx, id, inbound, now)
+	})
+	if errors.Is(err, errNoRow) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// CommitReevalResolved implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) CommitReevalResolved(ctx context.Context, id int64, resolvedAt time.Time, watermark int64, inbound []inbox.SourceRef) (bool, error) {
+	at := stamp(resolvedAt)
+	return repository.commitOpen(ctx, id, inbound, resolvedAt, `UPDATE inbox_advice_batches
+		SET resolved_at = ?, reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
+		WHERE id = ? AND `+openPredicate, at, watermark, at, id)
+}
+
+// CommitReevalUpdate implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) CommitReevalUpdate(ctx context.Context, id int64, resultJSON string, watermark int64, inbound []inbox.SourceRef, now time.Time) (bool, error) {
+	return repository.commitOpen(ctx, id, inbound, now, `UPDATE inbox_advice_batches
+		SET result_json = ?, reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
+		WHERE id = ? AND `+openPredicate, resultJSON, watermark, stamp(now), id)
+}
+
+// CommitReevalSeparate implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) CommitReevalSeparate(ctx context.Context, id int64, watermark int64, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches
+		SET reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?
+		WHERE id = ? AND `+openPredicate, watermark, stamp(now), id)
+}
+
+// ReserveGroupReeval implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ReserveGroupReeval(ctx context.Context, memberIDs []int64, now time.Time, retryDelay time.Duration) (bool, error) {
+	if len(memberIDs) == 0 {
+		return false, nil
+	}
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, id := range memberIDs {
+			reserved, err := repository.reserveReeval(tx, id, now, retryDelay)
+			if err != nil {
+				return err
+			}
+			if !reserved {
+				return errNoRow
+			}
+		}
+		return nil
+	})
+	if errors.Is(err, errNoRow) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// AdvanceExhaustedGroupReeval implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) AdvanceExhaustedGroupReeval(ctx context.Context, memberIDs []int64, watermark int64, now time.Time) error {
+	return repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, id := range memberIDs {
+			if err := repository.advanceExhausted(tx, id, watermark, now); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// CommitGroupReeval implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) CommitGroupReeval(ctx context.Context, commit inbox.GroupCommit, now time.Time) (bool, error) {
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		return repository.writeGroup(tx, commit, now)
+	})
+	if errors.Is(err, errNoRow) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+const memberWatermark = `reeval_watermark = ?, reeval_attempts = 0, reeval_next_attempt_at = NULL, last_error = NULL, updated_at = ?`
+
+// writeGroup writes a group outcome inside tx; errNoRow when a member is no longer open or a new batch's source is owned.
+func (repository *InboxAdviceRepository) writeGroup(tx *gorm.DB, commit inbox.GroupCommit, now time.Time) error {
+	at := stamp(now)
+	touch := func(statement string, arguments ...any) error {
+		result := tx.Exec(statement+` AND `+openPredicate, arguments...)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return errNoRow
+		}
+		return nil
+	}
+	touched := map[int64]bool{}
+	for _, update := range commit.Updates {
+		if err := touch(`UPDATE inbox_advice_batches SET result_json = ?, `+memberWatermark+` WHERE id = ?`, update.ResultJSON, commit.Watermark, at, update.AdviceID); err != nil {
+			return err
+		}
+		touched[update.AdviceID] = true
+	}
+	for _, id := range commit.Resolutions {
+		if err := touch(`UPDATE inbox_advice_batches SET resolved_at = ?, `+memberWatermark+` WHERE id = ?`, stamp(commit.ResolvedAt), commit.Watermark, at, id); err != nil {
+			return err
+		}
+		touched[id] = true
+	}
+	for _, id := range commit.MemberIDs {
+		if touched[id] {
+			continue
+		}
+		if err := touch(`UPDATE inbox_advice_batches SET `+memberWatermark+` WHERE id = ?`, commit.Watermark, at, id); err != nil {
+			return err
+		}
+	}
+	members := map[int64]inbox.SourceRef{}
+	for _, id := range commit.MemberIDs {
+		var row models.InboxAdviceBatch
+		if err := tx.Where("id = ?", id).Take(&row).Error; err != nil {
+			return err
+		}
+		members[id] = inbox.SourceRef{ChatID: row.SourceChatID, ThreadKey: row.SourceThreadKey}
+	}
+	for _, assignment := range commit.Assignments {
+		if assignment.AdviceID == nil {
+			continue
+		}
+		owner, isMember := members[*assignment.AdviceID]
+		if !isMember {
+			return errNoRow
+		}
+		owner.MessageID = assignment.MessageID
+		if err := claimInbound(tx, *assignment.AdviceID, []inbox.SourceRef{owner}, now); err != nil {
+			return err
+		}
+	}
+	if commit.NewBatch != nil {
+		if _, err := insertBatch(tx, *commit.NewBatch, now); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// SetSourceTitles implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) SetSourceTitles(ctx context.Context, id int64, chat, topic *string, now time.Time) error {
+	return repository.db.WithContext(ctx).Exec(`UPDATE inbox_advice_batches
+		SET source_chat_title = COALESCE(NULLIF(trim(source_chat_title), ''), ?),
+		    source_thread_title = COALESCE(NULLIF(trim(source_thread_title), ''), ?), updated_at = ?
+		WHERE id = ?`, trimmedOrNil(chat), trimmedOrNil(topic), stamp(now), id).Error
+}
+
+// SetTodoRef implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) SetTodoRef(ctx context.Context, id int64, todoRef string, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET todo_ref = ?, updated_at = ?
+		WHERE id = ? AND `+openPredicate+` AND todo_ref IS NULL`, todoRef, stamp(now), id)
+}
+
+// SurfacedSources implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) SurfacedSources(ctx context.Context) (map[inbox.SourceRef]struct{}, error) {
+	var rows []struct {
+		SourceChatID    int64
+		SourceThreadKey string
+		SourceMessageID int64
+	}
+	err := repository.db.WithContext(ctx).Raw(`SELECT i.source_chat_id, i.source_thread_key, i.source_message_id
+		FROM inbox_advice_inputs i JOIN inbox_advice_batches b ON b.id = i.batch_id WHERE b.status IN ('ready', 'sent')`).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("list surfaced advice sources: %w", err)
+	}
+	surfaced := make(map[inbox.SourceRef]struct{}, len(rows))
+	for _, row := range rows {
+		surfaced[inbox.SourceRef{ChatID: row.SourceChatID, ThreadKey: row.SourceThreadKey, MessageID: row.SourceMessageID}] = struct{}{}
+	}
+	return surfaced, nil
+}
+
+// LatestOwnedInbound implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) LatestOwnedInbound(ctx context.Context, id int64) (inbox.SourceRef, bool, error) {
+	var rows []struct {
+		SourceChatID    int64
+		SourceThreadKey string
+		SourceMessageID int64
+	}
+	err := repository.db.WithContext(ctx).Raw(`SELECT source_chat_id, source_thread_key, source_message_id FROM inbox_advice_inputs
+		WHERE batch_id = ? ORDER BY source_message_id DESC LIMIT 1`, id).Scan(&rows).Error
+	if err != nil || len(rows) == 0 {
+		return inbox.SourceRef{}, false, err
+	}
+	return inbox.SourceRef{ChatID: rows[0].SourceChatID, ThreadKey: rows[0].SourceThreadKey, MessageID: rows[0].SourceMessageID}, true, nil
+}
+
+// Dismiss implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) Dismiss(ctx context.Context, id int64, now time.Time) error {
+	at := stamp(now)
+	changed, err := repository.changed(ctx, `UPDATE inbox_advice_batches SET dismissed_at = ?, updated_at = ? WHERE id = ? AND `+openPredicate, at, at, id)
+	return repository.actionResult(ctx, id, changed, err)
+}
+
+// Restore implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) Restore(ctx context.Context, id int64, now time.Time) error {
+	changed, err := repository.changed(ctx, `UPDATE inbox_advice_batches SET dismissed_at = NULL, updated_at = ?
+		WHERE id = ? AND status = 'sent' AND dismissed_at IS NOT NULL AND resolved_at IS NULL`, stamp(now), id)
+	return repository.actionResult(ctx, id, changed, err)
+}
+
+// actionResult tells a refused action from a missing advice.
+func (repository *InboxAdviceRepository) actionResult(ctx context.Context, id int64, changed bool, err error) error {
+	if err != nil || changed {
+		return err
+	}
+	if _, err := repository.Get(ctx, id); err != nil {
+		return err
+	}
+	return inbox.ErrAdviceInvalidState
+}
+
+// RecordDiscussionMessage implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) RecordDiscussionMessage(ctx context.Context, message inbox.AdviceDiscussionMessage, now time.Time) (bool, error) {
+	result := repository.db.WithContext(ctx).Exec(`INSERT INTO inbox_advice_messages (advice_id, role, text, via, chat_id, thread_id, telegram_message_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`, message.AdviceID, message.Role, message.Text, message.Via, message.ChatID,
+		message.ThreadID, message.TelegramMessageID, stamp(now))
+	if result.Error != nil {
+		return false, fmt.Errorf("record advice message: %w", result.Error)
+	}
+	return result.RowsAffected == 1, nil
+}
+
+// ListDiscussion implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ListDiscussion(ctx context.Context, adviceID int64) ([]inbox.AdviceDiscussionEntry, error) {
+	var rows []struct {
+		ID                int64
+		AdviceID          int64
+		Role              string
+		Text              string
+		Via               string
+		ChatID            int64
+		ThreadID          *int64
+		TelegramMessageID *int64
+		CreatedAt         models.Time
+	}
+	err := repository.db.WithContext(ctx).Raw(`SELECT id, advice_id, role, text, via, chat_id, thread_id, telegram_message_id, created_at
+		FROM inbox_advice_messages WHERE advice_id = ? ORDER BY id ASC`, adviceID).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("list advice discussion: %w", err)
+	}
+	entries := make([]inbox.AdviceDiscussionEntry, 0, len(rows))
+	for _, row := range rows {
+		entries = append(entries, inbox.AdviceDiscussionEntry{
+			ID: row.ID, AdviceID: row.AdviceID, Role: row.Role, Text: row.Text, Via: row.Via, ChatID: row.ChatID, ThreadID: row.ThreadID,
+			TelegramMessageID: row.TelegramMessageID, CreatedAt: row.CreatedAt.Time,
+		})
+	}
+	return entries, nil
+}
+
+// LastTelegramMessageID implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) LastTelegramMessageID(ctx context.Context, adviceID int64) (int64, bool, error) {
+	var ids []int64
+	err := repository.db.WithContext(ctx).Raw(`SELECT telegram_message_id FROM inbox_advice_messages
+		WHERE advice_id = ? AND telegram_message_id IS NOT NULL ORDER BY id DESC LIMIT 1`, adviceID).Scan(&ids).Error
+	if err != nil || len(ids) == 0 {
+		return 0, false, err
+	}
+	return ids[0], true, nil
+}
+
+// SetProposal implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) SetProposal(ctx context.Context, id int64, proposalJSON, answersJSON *string, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET proposal_json = ?, answers_json = ?, updated_at = ? WHERE id = ? AND status = 'sent'`,
+		proposalJSON, answersJSON, stamp(now), id)
+}
+
+// AdoptDraft implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) AdoptDraft(ctx context.Context, id int64, resultJSON string, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET result_json = ?, proposal_json = NULL, updated_at = ?
+		WHERE id = ? AND status = 'sent' AND proposal_json IS NOT NULL`, resultJSON, stamp(now), id)
+}
+
+// ClearProposal implements inbox.AdviceRepository.
+func (repository *InboxAdviceRepository) ClearProposal(ctx context.Context, id int64, now time.Time) (bool, error) {
+	return repository.changed(ctx, `UPDATE inbox_advice_batches SET proposal_json = NULL, updated_at = ? WHERE id = ? AND proposal_json IS NOT NULL`, stamp(now), id)
+}
+
+// trimmedOrNil is the text without surrounding blanks; nil for missing or blank text.
+func trimmedOrNil(text *string) *string {
+	if text == nil {
+		return nil
+	}
+	trimmed := strings.TrimSpace(*text)
+	if trimmed == "" {
+		return nil
+	}
+	return &trimmed
+}

@@ -1,0 +1,198 @@
+package settings
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+// FieldError is one validation failure tied to a settings field.
+type FieldError struct {
+	Field   string `json:"field"`
+	Message string `json:"message"`
+}
+
+// SaveOptions carries what ValidateForSave needs from the running process.
+type SaveOptions struct {
+	// IsPortAvailable reports whether 127.0.0.1:port can be bound.
+	IsPortAvailable func(port uint16) bool
+	// BoundPort is the port this process already listens on; saving the same port is allowed.
+	BoundPort *uint16
+}
+
+// ReservedTokenPrefix starts the run tokens of the short-lived agents; the MCP token of the settings must not.
+const ReservedTokenPrefix = "telebrain-run-"
+
+// ValidateForSave checks required fields, ranges, structure and port availability.
+func (config Config) ValidateForSave(options SaveOptions) []FieldError {
+	var errors []FieldError
+	check := func(field string, isInvalid bool, message string) {
+		if isInvalid {
+			errors = append(errors, FieldError{Field: field, Message: message})
+		}
+	}
+
+	check("chat.token", strings.TrimSpace(config.Chat.Token) == "", "Telegram bot token 不得為空")
+	check("chat.token", config.Chat.Token == SecretMask, SecretMask+" 為遮罩保留值，不得作為 token")
+	check("mcp.token", strings.TrimSpace(config.MCP.Token) == "", "MCP token 不得為空")
+	check("mcp.token", strings.HasPrefix(strings.TrimSpace(config.MCP.Token), ReservedTokenPrefix), "MCP token 不得以 "+ReservedTokenPrefix+" 開頭（保留給短命 agent 的執行 token）")
+	check("mcp.port", config.MCP.Port == 0, "port 不得為 0（0 表示由 OS 指派，不適用於固定服務）")
+	check("scheduler.poll_interval_seconds", config.Scheduler.PollIntervalSeconds == 0, "poll_interval_seconds 不得為 0")
+	check("scheduler.max_lateness_minutes", config.Scheduler.MaxLatenessMinutes == 0, "max_lateness_minutes 不得為 0")
+	check("brain.session_reset_after_hours", config.Brain.SessionResetAfterHours == 0, "session_reset_after_hours 不得為 0")
+	check("heartbeat.interval_minutes", config.Heartbeat.IntervalMinutes < 1, "interval_minutes 不得小於 1")
+	if activeHours := config.Heartbeat.normalizedActiveHours(); activeHours != "" {
+		if err := validateActiveHours(activeHours); err != nil {
+			check("heartbeat.active_hours", true, err.Error())
+		}
+	}
+	if config.Inbox.TodoDestination == TodoDestinationMCPAgent {
+		url := strings.TrimSpace(config.Inbox.TodoMCPURL)
+		check("inbox.todo_mcp_url", url == "", "mcp_agent 目的地需要 MCP URL")
+		check("inbox.todo_mcp_url", url != "" && !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://"),
+			"mcp_agent 目的地 URL 必須以 http:// 或 https:// 開頭")
+		check("inbox.todo_mcp_token", strings.TrimSpace(config.Inbox.TodoMCPToken) == "", "mcp_agent 目的地需要 Bearer token")
+		check("inbox.todo_mcp_name", strings.TrimSpace(config.Inbox.TodoMCPName) == "", "mcp_agent 目的地需要 MCP 名稱")
+	}
+	if err := config.validateStructure(); err != nil {
+		check("general", true, err.Error())
+	}
+
+	isExempt := options.BoundPort != nil && *options.BoundPort == config.MCP.Port
+	if !isExempt && config.MCP.Port != 0 && options.IsPortAvailable != nil && !options.IsPortAvailable(config.MCP.Port) {
+		check("mcp.port", true, fmt.Sprintf("127.0.0.1:%d 目前無法綁定（可能被其他程式佔用）", config.MCP.Port))
+	}
+	return errors
+}
+
+// IsComplete reports whether the stored settings can start the full runtime.
+func (config Config) IsComplete() error {
+	return config.validateStructure()
+}
+
+func (config Config) validateStructure() error {
+	if err := config.Chat.validate(); err != nil {
+		return err
+	}
+	agent, hasAgent := config.Agents[config.Brain.Agent]
+	if !hasAgent {
+		names := make([]string, 0, len(config.Agents))
+		for name := range config.Agents {
+			names = append(names, name)
+		}
+		slices.Sort(names)
+		return fmt.Errorf("brain.agent = %q 在 agents 裡找不到；可用的有 %q", config.Brain.Agent, names)
+	}
+	if !agent.Enabled {
+		return fmt.Errorf("brain.agent = %q 被設成 enabled: false", config.Brain.Agent)
+	}
+	if config.Heartbeat.IntervalMinutes < 1 {
+		return fmt.Errorf("heartbeat.interval_minutes 不得小於 1")
+	}
+	if activeHours := config.Heartbeat.normalizedActiveHours(); activeHours != "" {
+		if err := validateActiveHours(activeHours); err != nil {
+			return fmt.Errorf("heartbeat.active_hours：%w", err)
+		}
+	}
+	return nil
+}
+
+func (chat ChatConfig) validate() error {
+	if len(chat.Allowed) == 0 {
+		return fmt.Errorf("chat.allowed 不得為空")
+	}
+	for _, access := range chat.Allowed {
+		if err := access.validate(); err != nil {
+			return err
+		}
+	}
+	if _, isAllowed := chat.Allowed[chat.GroupID]; !isAllowed {
+		return fmt.Errorf("chat.group_id = %d 沒有出現在 chat.allowed 裡；group_id 也要有自己的白名單設定", chat.GroupID)
+	}
+	isAdminKnown := false
+	for _, access := range chat.Allowed {
+		if slices.Contains(access.UserIDs, chat.AdminID) {
+			isAdminKnown = true
+		}
+	}
+	if !isAdminKnown {
+		return fmt.Errorf("chat.admin_id = %d 沒有出現在任何 chat.allowed.*.user_ids 裡", chat.AdminID)
+	}
+	if chat.HomeThreadID != nil && *chat.HomeThreadID == 1 {
+		return fmt.Errorf("chat.home_thread_id 不得為字面 1；General（主話題）請省略或寫 null")
+	}
+	return nil
+}
+
+func (access ChatAccess) validate() error {
+	if len(access.UserIDs) == 0 {
+		return fmt.Errorf("user_ids 不得為空清單")
+	}
+	if access.ThreadIDs != nil {
+		if len(access.ThreadIDs) == 0 {
+			return fmt.Errorf("thread_ids 不得為空清單；省略該欄表示不限制 topic")
+		}
+		for _, threadID := range access.ThreadIDs {
+			if threadID != nil && *threadID == 1 {
+				return fmt.Errorf("thread_ids 不得含字面 1；允許 General（主話題）請寫 null")
+			}
+		}
+	}
+	return nil
+}
+
+func (heartbeat HeartbeatConfig) normalizedActiveHours() string {
+	if heartbeat.ActiveHours == nil {
+		return ""
+	}
+	return strings.TrimSpace(*heartbeat.ActiveHours)
+}
+
+// ActiveHours is a window of the day, [Start, End) in minutes after midnight; Start after End means the window
+// crosses midnight.
+type ActiveHours struct {
+	Start, End int
+}
+
+// ParseActiveHours reads HH:MM-HH:MM with different start and end.
+func ParseActiveHours(value string) (ActiveHours, error) {
+	startText, endText, hasSeparator := strings.Cut(value, "-")
+	if !hasSeparator {
+		return ActiveHours{}, fmt.Errorf("%q 不是 HH:MM-HH:MM 格式", value)
+	}
+	start, startErr := time.Parse("15:04", strings.TrimSpace(startText))
+	end, endErr := time.Parse("15:04", strings.TrimSpace(endText))
+	if startErr != nil || endErr != nil {
+		return ActiveHours{}, fmt.Errorf("%q 不是 HH:MM-HH:MM 格式", value)
+	}
+	if start.Equal(end) {
+		return ActiveHours{}, fmt.Errorf("%q 的起訖時間不得相同", value)
+	}
+	return ActiveHours{Start: start.Hour()*60 + start.Minute(), End: end.Hour()*60 + end.Minute()}, nil
+}
+
+// Contains reports whether the clock reading of moment, in its own zone, is inside the window.
+func (hours ActiveHours) Contains(moment time.Time) bool {
+	at := moment.Hour()*60 + moment.Minute()
+	if hours.Start < hours.End {
+		return hours.Start <= at && at < hours.End
+	}
+	return at >= hours.Start || at < hours.End
+}
+
+// ActiveWindow is the active hours of the heartbeat; false when none are set or they cannot be read.
+func (heartbeat HeartbeatConfig) ActiveWindow() (ActiveHours, bool) {
+	value := heartbeat.normalizedActiveHours()
+	if value == "" {
+		return ActiveHours{}, false
+	}
+	hours, err := ParseActiveHours(value)
+	return hours, err == nil
+}
+
+// validateActiveHours accepts HH:MM-HH:MM with different start and end.
+func validateActiveHours(value string) error {
+	_, err := ParseActiveHours(value)
+	return err
+}

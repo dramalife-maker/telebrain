@@ -1,0 +1,170 @@
+package telegram
+
+import (
+	"log/slog"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf16"
+
+	"telebrain/domain/chat"
+)
+
+const (
+	unknownOrigin = "未知來源"
+	privateChat   = "private"
+	mentionEntity = "mention"
+)
+
+// Dispatcher turns updates of allowed senders into chat messages; every other update is dropped.
+type Dispatcher struct {
+	allowlist   *Allowlist
+	botUsername string
+	deliver     func(chat.IncomingMessage)
+	callback    func(CallbackQuery)
+}
+
+// NewDispatcher creates the dispatcher; botUsername is the bot's username without "@".
+func NewDispatcher(allowlist *Allowlist, botUsername string, deliver func(chat.IncomingMessage)) *Dispatcher {
+	return &Dispatcher{allowlist: allowlist, botUsername: botUsername, deliver: deliver}
+}
+
+// OnCallback sets who takes the inline button presses; presses are dropped until it is set.
+func (dispatcher *Dispatcher) OnCallback(handle func(CallbackQuery)) { dispatcher.callback = handle }
+
+// Handle delivers the text or document message of update when its chat, sender and topic are allowed; the caption
+// of a document is its text. A button press goes to the callback handler, which checks who pressed it.
+func (dispatcher *Dispatcher) Handle(update Update) {
+	if update.CallbackQuery != nil {
+		if dispatcher.callback != nil {
+			dispatcher.callback(*update.CallbackQuery)
+		}
+		return
+	}
+	message := update.Message
+	if message == nil || (message.Text == "" && message.Document == nil) {
+		return
+	}
+	threadID := IncomingThreadID(message.MessageThreadID)
+	if message.From == nil || !dispatcher.allowlist.Admit(message.Chat.ID, message.From.ID, threadID) {
+		slog.Warn("dropped message outside the allowlist", "chat_id", message.Chat.ID)
+		return
+	}
+
+	text, entities := message.Text, message.Entities
+	if text == "" {
+		text, entities = message.Caption, message.CaptionEntities
+	}
+	incoming := chat.IncomingMessage{
+		ConversationID: strconv.FormatInt(message.Chat.ID, 10),
+		MessageID:      strconv.FormatInt(message.MessageID, 10),
+		SenderID:       strconv.FormatInt(message.From.ID, 10),
+		Text:           applyForwardPrefix(stripLeadingMention(text, dispatcher.botUsername), message.ForwardOrigin),
+		ThreadID:       threadID,
+		Mentioned:      dispatcher.isMentioned(text, entities),
+		Attachment:     attachmentOf(message.Document),
+		IsGroup:        message.Chat.Type != privateChat,
+	}
+	if message.Date > 0 {
+		incoming.SentAt = time.Unix(message.Date, 0)
+	}
+	if message.ReplyToMessage != nil {
+		replyTo := strconv.FormatInt(message.ReplyToMessage.MessageID, 10)
+		incoming.ReplyToMessageID = &replyTo
+	}
+	dispatcher.deliver(incoming)
+}
+
+// attachmentOf is the attachment of a document; a document without a file name is named by its unique file id.
+func attachmentOf(document *Document) *chat.Attachment {
+	if document == nil {
+		return nil
+	}
+	name := document.FileName
+	if name == "" {
+		name = document.FileUniqueID
+	}
+	return &chat.Attachment{FileName: name, FileID: document.FileID, OriginalName: document.FileName, Size: document.FileSize}
+}
+
+// isMentioned reports whether a mention entity of text names the bot, ignoring letter case.
+func (dispatcher *Dispatcher) isMentioned(text string, entities []Entity) bool {
+	if dispatcher.botUsername == "" {
+		return false
+	}
+	target := "@" + dispatcher.botUsername
+	units := utf16.Encode([]rune(text))
+	for _, entity := range entities {
+		if entity.Type != mentionEntity || entity.Offset < 0 || entity.Length < 0 || entity.Offset+entity.Length > len(units) {
+			continue
+		}
+		mention := string(utf16.Decode(units[entity.Offset : entity.Offset+entity.Length]))
+		if strings.EqualFold(mention, target) {
+			return true
+		}
+	}
+	return false
+}
+
+// stripLeadingMention removes a leading "@BotName" and the spaces after it.
+func stripLeadingMention(text, botUsername string) string {
+	if botUsername == "" {
+		return text
+	}
+	trimmed := strings.TrimLeft(text, " \t\r\n")
+	prefix := "@" + botUsername
+	if len(trimmed) >= len(prefix) && strings.EqualFold(trimmed[:len(prefix)], prefix) {
+		return strings.TrimLeft(trimmed[len(prefix):], " \t\r\n")
+	}
+	return text
+}
+
+// applyForwardPrefix puts the "[FYR | 來自 …]" line before the text of a forwarded message.
+func applyForwardPrefix(text string, origin *MessageOrigin) string {
+	if origin == nil {
+		return text
+	}
+	return "[FYR | 來自 " + originSource(origin) + "]\n" + text
+}
+
+func originSource(origin *MessageOrigin) string {
+	switch origin.Type {
+	case "user":
+		return userSource(origin.SenderUser)
+	case "hidden_user":
+		return nonBlank(origin.SenderUserName)
+	case "chat":
+		return chatSource(origin.SenderChat)
+	case "channel":
+		return chatSource(origin.Chat)
+	default:
+		return unknownOrigin
+	}
+}
+
+func userSource(user *User) string {
+	if user == nil {
+		return unknownOrigin
+	}
+	if name := strings.TrimSpace(user.FirstName + " " + user.LastName); name != "" {
+		return name
+	}
+	if username := strings.TrimSpace(user.Username); username != "" {
+		return "@" + username
+	}
+	return unknownOrigin
+}
+
+func chatSource(source *Chat) string {
+	if source == nil {
+		return unknownOrigin
+	}
+	return nonBlank(source.Title)
+}
+
+func nonBlank(text string) string {
+	if trimmed := strings.TrimSpace(text); trimmed != "" {
+		return trimmed
+	}
+	return unknownOrigin
+}

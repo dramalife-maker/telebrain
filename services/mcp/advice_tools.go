@@ -1,0 +1,109 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"telebrain/application/inbox/command"
+	"telebrain/domain/inbox"
+)
+
+// AdviceProposer records the draft proposal and the answers the brain makes for an advice.
+type AdviceProposer interface {
+	Handle(ctx context.Context, input command.ProposeAdviceInput) error
+}
+
+// AdviceDraftAdopter writes the proposed draft into the suggestion of an advice.
+type AdviceDraftAdopter interface {
+	Handle(ctx context.Context, id int64) error
+}
+
+// AdviceDismisser sets an advice aside.
+type AdviceDismisser interface {
+	Handle(ctx context.Context, id int64) error
+}
+
+// AdviceTools are the inbox_advice_* tools the brain uses in a discussion. Every method answers with the text the brain
+// reads, errors included.
+type AdviceTools struct {
+	Propose AdviceProposer
+	Adopt   AdviceDraftAdopter
+	Dismiss AdviceDismisser
+}
+
+// WithAdvice offers the inbox_advice_* tools next to the inbox tools and returns the tools.
+func (tools *InboxTools) WithAdvice(advice AdviceTools) *InboxTools {
+	tools.advice = &advice
+	return tools
+}
+
+// AdviceAnswer is the answer to a question of an advice; Index counts from 0.
+type AdviceAnswer struct {
+	Index  int    `json:"index"`
+	Answer string `json:"answer"`
+}
+
+// AdviceProposeArguments are the arguments of inbox_advice_propose.
+type AdviceProposeArguments struct {
+	AdviceID   int64          `json:"advice_id"`
+	ReplyDraft *string        `json:"reply_draft"`
+	Answers    []AdviceAnswer `json:"answers"`
+}
+
+// AdviceArguments are the arguments of inbox_advice_adopt_draft and inbox_advice_dismiss.
+type AdviceArguments struct {
+	AdviceID int64 `json:"advice_id"`
+}
+
+// AdvicePropose is inbox_advice_propose.
+func (tools *AdviceTools) AdvicePropose(ctx context.Context, arguments AdviceProposeArguments) string {
+	answers := make([]command.QuestionAnswer, 0, len(arguments.Answers))
+	for _, answer := range arguments.Answers {
+		answers = append(answers, command.QuestionAnswer{Index: answer.Index, Answer: answer.Answer})
+	}
+	err := tools.Propose.Handle(ctx, command.ProposeAdviceInput{AdviceID: arguments.AdviceID, ReplyDraft: arguments.ReplyDraft, Answers: answers})
+	if err != nil {
+		return adviceFailure(arguments.AdviceID, err)
+	}
+	return fmt.Sprintf("已為建議 #%d 記錄草稿提議與已回答問題。", arguments.AdviceID)
+}
+
+// AdviceAdoptDraft is inbox_advice_adopt_draft.
+func (tools *AdviceTools) AdviceAdoptDraft(ctx context.Context, arguments AdviceArguments) string {
+	if err := tools.Adopt.Handle(ctx, arguments.AdviceID); err != nil {
+		return adviceFailure(arguments.AdviceID, err)
+	}
+	return fmt.Sprintf("已採用建議 #%d 的新草稿。", arguments.AdviceID)
+}
+
+// AdviceDismiss is inbox_advice_dismiss.
+func (tools *AdviceTools) AdviceDismiss(ctx context.Context, arguments AdviceArguments) string {
+	err := tools.Dismiss.Handle(ctx, arguments.AdviceID)
+	switch {
+	case err == nil:
+		return fmt.Sprintf("已略過建議 #%d，可在收件匣的「已略過」還原。", arguments.AdviceID)
+	case errors.Is(err, inbox.ErrAdviceInvalidState):
+		return fmt.Sprintf("錯誤：建議 #%d 目前無法略過。", arguments.AdviceID)
+	default:
+		return adviceFailure(arguments.AdviceID, err)
+	}
+}
+
+func adviceFailure(id int64, err error) string {
+	if errors.Is(err, inbox.ErrAdviceNotFound) {
+		return fmt.Sprintf("錯誤：找不到建議 #%d。", id)
+	}
+	var notSent *inbox.NotSentError
+	var badIndex *inbox.QuestionIndexError
+	switch {
+	case errors.As(err, &notSent), errors.As(err, &badIndex), errors.Is(err, inbox.ErrProposalEmpty):
+		return "錯誤：" + err.Error() + "。"
+	case errors.Is(err, inbox.ErrNoProposal):
+		return fmt.Sprintf("錯誤：建議 #%d %s。", id, err)
+	case errors.Is(err, inbox.ErrProposalFormat), errors.Is(err, inbox.ErrProposalNoDraft):
+		return fmt.Sprintf("錯誤：建議 #%d 的%s。", id, err)
+	default:
+		return "錯誤：" + err.Error()
+	}
+}

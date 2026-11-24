@@ -1,0 +1,73 @@
+package inbox
+
+import (
+	"context"
+	"time"
+
+	"telebrain/domain/agent"
+	domain "telebrain/domain/inbox"
+	agentservice "telebrain/services/agent"
+)
+
+// DefaultAdviceTimeout is how long one analysis or re-evaluation turn may run; it is shorter than the retry delay.
+const DefaultAdviceTimeout = 5 * time.Minute
+
+// AdviceAnalyzer runs the text-only turns of the advice analysis and returns the raw answer of the agent.
+type AdviceAnalyzer interface {
+	// Analyze judges the snapshot of a new batch; open are the unresolved advice a duplicate may refer to.
+	Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion) (string, error)
+	// Reevaluate judges the new messages of a topic against one delivered advice.
+	Reevaluate(ctx context.Context, input string, allowResolved bool) (string, error)
+	// ReevaluateGroup judges the new messages of a topic against its group of delivered advice.
+	ReevaluateGroup(ctx context.Context, input string, allowResolved bool) (string, error)
+}
+
+// AgentAdviceAnalyzer runs every turn as an isolated session of the agent the brain runs on: a new session in a
+// temporary directory, no MCP server and every permission refused. The turns carry untrusted chat text, so the agent
+// must honor the permission gate.
+type AgentAdviceAnalyzer struct {
+	Resolver agent.Resolver
+	// AgentName is the agent that answers; it is read for every turn.
+	AgentName func(ctx context.Context) (string, error)
+	// Timeout bounds one turn; zero is DefaultAdviceTimeout.
+	Timeout time.Duration
+}
+
+var _ AdviceAnalyzer = (*AgentAdviceAnalyzer)(nil)
+
+// Analyze implements AdviceAnalyzer.
+func (analyzer *AgentAdviceAnalyzer) Analyze(ctx context.Context, snapshot string, open []domain.OpenSuggestion) (string, error) {
+	return analyzer.run(ctx, domain.BuildAdvicePrompt(snapshot, open))
+}
+
+// Reevaluate implements AdviceAnalyzer.
+func (analyzer *AgentAdviceAnalyzer) Reevaluate(ctx context.Context, input string, allowResolved bool) (string, error) {
+	return analyzer.run(ctx, domain.BuildReevalPrompt(input, allowResolved))
+}
+
+// ReevaluateGroup implements AdviceAnalyzer.
+func (analyzer *AgentAdviceAnalyzer) ReevaluateGroup(ctx context.Context, input string, allowResolved bool) (string, error) {
+	return analyzer.run(ctx, domain.BuildGroupReevalPrompt(input, allowResolved))
+}
+
+func (analyzer *AgentAdviceAnalyzer) run(ctx context.Context, prompt string) (string, error) {
+	name, err := analyzer.AgentName(ctx)
+	if err != nil {
+		return "", err
+	}
+	resolved, err := analyzer.Resolver.Resolve(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	if err := agent.RequireGated(name, resolved); err != nil {
+		return "", err
+	}
+	timeout := analyzer.Timeout
+	if timeout <= 0 {
+		timeout = DefaultAdviceTimeout
+	}
+	return agentservice.IsolatedTurn{
+		DirectoryPrefix: "telebrain-advice-", Timeout: timeout,
+		OpenFailed: "開啟 ACP 分析 session 失敗：", PromptFailed: "ACP 分析推論失敗：",
+	}.Run(ctx, resolved, prompt)
+}

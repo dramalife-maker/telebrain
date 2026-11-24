@@ -25,9 +25,10 @@ config.yaml
 *.db-wal
 *.db-shm
 bash.exe.stackdump
-logs/
+/logs/
 *.session
 *.session.tmp
+telegram_user.session*
 .brain/
 
 # Rust
@@ -46,3 +47,9 @@ gen/
 .impeccable/*
 !.impeccable/config.json
 !.impeccable/surfaces/
+
+# Go build output
+/telebrain
+/telebrain.exe
+/telebrain-desktop.exe
+/telebrain.exe~

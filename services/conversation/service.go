@@ -1,0 +1,382 @@
+// Package conversation connects the Telegram updates of the allowed senders to the brain.
+package conversation
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"strconv"
+	"sync"
+	"time"
+
+	attachmentcommand "telebrain/application/attachment/command"
+	memorycommand "telebrain/application/memory/command"
+	memoryquery "telebrain/application/memory/query"
+	projectcommand "telebrain/application/project/command"
+	projectquery "telebrain/application/project/query"
+	domain "telebrain/domain/agent"
+	"telebrain/domain/attachment"
+	"telebrain/domain/chat"
+	"telebrain/domain/command"
+	"telebrain/domain/project"
+	"telebrain/domain/relay"
+	settingsdomain "telebrain/domain/settings"
+	"telebrain/services/brain"
+	"telebrain/services/downloads"
+	"telebrain/services/mcp"
+	"telebrain/services/scheduler"
+	"telebrain/services/telegram"
+)
+
+const (
+	drainTimeout = 60 * time.Second
+	// exitDrainTimeout is how long running turns may finish when the whole process is ending.
+	exitDrainTimeout = 3 * time.Second
+	mcpHost          = "127.0.0.1"
+	handleFailure    = "處理這則訊息時出錯："
+	commandPrefix    = "/"
+	closeTimeout     = 10 * time.Second
+)
+
+// Workdir is the empty directory agent sessions run in.
+type Workdir string
+
+// Service runs the brain for the saved configuration.
+type Service struct {
+	resolver       domain.Resolver
+	sessionReader  brain.SessionReader
+	sessionWriter  brain.SessionWriter
+	replies        *relay.Relay
+	memories       brain.MemoryReader
+	summaryWriter  brain.SummaryWriter
+	memoryCommands MemoryCommands
+	projects       ProjectCommands
+	sessionDeleter brain.SessionDeleter
+	audit          brain.AuditWriter
+	scheduler      SchedulerStarter
+	downloads      Downloads
+	notifier       *MemoryNotifier
+	workdir        Workdir
+	buttons        ButtonHandler
+	discussion     *Discussion
+	heartbeat      HeartbeatSetup
+	followups      FollowupSetup
+}
+
+// MemoryCommands are the memory use cases the /remember command runs.
+type MemoryCommands struct {
+	Add    *memorycommand.AddMemory
+	Update *memorycommand.UpdateMemory
+	Remove *memorycommand.RemoveMemory
+	List   *memoryquery.ListVisibleMemories
+}
+
+// ProjectCommands are the project use cases the brain and the /project command run.
+type ProjectCommands struct {
+	List      *projectquery.ListProjects
+	Find      *projectquery.FindProject
+	Get       *projectquery.GetProject
+	SetPrompt *projectcommand.SetProjectSystemPrompt
+	Create    *projectcommand.CreateProject
+	// SetWritable and Remove serve /project writable and /project remove.
+	SetWritable *projectcommand.SetProjectWritable
+	Remove      *projectcommand.RemoveProject
+}
+
+// Downloads are the collaborators of the documents users upload. A service without Records ignores the documents;
+// one without Sweep never cleans the downloaded files.
+type Downloads struct {
+	// Records stores the download records.
+	Records attachment.Repository
+	// Sweep deletes the files whose retention is over.
+	Sweep SweepStarter
+	// Oversized fetches the documents the bot API refuses for their size through the user account; without it those
+	// downloads fail.
+	Oversized OversizedFallback
+}
+
+// OversizedFallback gives the fallback of a bot account, whose id botUserID reports (0 before it is known).
+type OversizedFallback interface {
+	For(botUserID func() int64) attachment.Fallback
+}
+
+// SweepStarter runs the download sweep of the running configuration; the returned function stops it.
+type SweepStarter interface {
+	Start(ctx context.Context, options downloads.Options) (stop func())
+}
+
+// SchedulerStarter runs the scheduler of the running configuration; the returned function stops it.
+type SchedulerStarter interface {
+	Start(ctx context.Context, options scheduler.Options) (stop func())
+}
+
+// ButtonHandler answers the presses of the inline buttons of the bot's messages.
+type ButtonHandler interface {
+	HandleButtonPress(ctx context.Context, bot *telegram.Client, allowlist *telegram.Allowlist, query telegram.CallbackQuery)
+}
+
+// NewService creates the service; buttons may be nil, then button presses are ignored.
+func NewService(
+	resolver domain.Resolver,
+	sessionReader brain.SessionReader,
+	sessionWriter brain.SessionWriter,
+	replies *relay.Relay,
+	memories brain.MemoryReader,
+	summaryWriter brain.SummaryWriter,
+	memoryCommands MemoryCommands,
+	projects ProjectCommands,
+	sessionDeleter brain.SessionDeleter,
+	audit brain.AuditWriter,
+	scheduler SchedulerStarter,
+	downloads Downloads,
+	notifier *MemoryNotifier,
+	workdir Workdir,
+	buttons ButtonHandler,
+	discussion *Discussion,
+	heartbeat HeartbeatSetup,
+	followups FollowupSetup,
+) *Service {
+	return &Service{
+		resolver: resolver, sessionReader: sessionReader, sessionWriter: sessionWriter, replies: replies,
+		memories: memories, summaryWriter: summaryWriter, memoryCommands: memoryCommands, projects: projects, sessionDeleter: sessionDeleter, audit: audit, scheduler: scheduler, downloads: downloads, notifier: notifier, workdir: workdir, buttons: buttons, discussion: discussion, heartbeat: heartbeat, followups: followups,
+	}
+}
+
+// adviceDiscussion is how the brain finds the advice a reply belongs to, or nil without the advice discussion.
+func (service *Service) adviceDiscussion() brain.AdviceDiscussion {
+	if service.discussion == nil || service.discussion.Advice == nil {
+		return nil
+	}
+	return service.discussion.Advice
+}
+
+// projectReader is the project reader of the brain, or nil when the service has no project use cases.
+func (service *Service) projectReader() brain.ProjectReader {
+	if service.projects.Get == nil {
+		return nil
+	}
+	return service.projects.Get
+}
+
+// projectFinder is the project finder of the brain, or nil when the service has no project use cases.
+func (service *Service) projectFinder() brain.ProjectFinder {
+	if service.projects.Find == nil {
+		return nil
+	}
+	return service.projects.Find
+}
+
+// projectLister is the project lister of the brain, or nil when the service has no project use cases.
+func (service *Service) projectLister() brain.ProjectLister {
+	if service.projects.List == nil {
+		return nil
+	}
+	return service.projects.List
+}
+
+// attachmentReceiver downloads the documents of messages through client, or is nil when the service keeps no
+// download records.
+func (service *Service) attachmentReceiver(client *telegram.Client) brain.AttachmentReceiver {
+	if service.downloads.Records == nil {
+		return nil
+	}
+	receive := attachmentcommand.NewReceiveDocument(telegram.NewFileFetcher(client), service.downloads.Records, time.Now)
+	if service.downloads.Oversized != nil {
+		receive = receive.WithFallback(service.downloads.Oversized.For(client.BotUserID))
+	}
+	return receive
+}
+
+// Start polls the bot for updates and gives the allowed messages to a new brain. The returned stop function
+// ends the polling, waits for the running turns and ends the agent sessions; polling also ends with parent.
+func (service *Service) Start(parent context.Context, config settingsdomain.Config, client *telegram.Client, botUsername string) (stop func()) {
+	ctx, cancel := context.WithCancel(parent)
+	messenger := telegram.NewMessenger(client)
+	tools := make([]string, 0)
+	for _, tool := range mcp.ToolNames() {
+		tools = append(tools, mcp.PermissionTitles(tool)...)
+	}
+	conversationBrain := brain.New(brain.Options{
+		Messenger: messenger, Resolver: service.resolver,
+		SessionReader: service.sessionReader, SessionWriter: service.sessionWriter, Replies: service.replies,
+		Memories: service.memories, SummaryWriter: service.summaryWriter,
+		Projects: service.projectReader(), ProjectFinder: service.projectFinder(), ProjectLister: service.projectLister(),
+		Topics: messenger, Files: messenger, SessionDeleter: service.sessionDeleter, Attachments: service.attachmentReceiver(client),
+		Brain: config.Brain, Agents: config.Agents, GroupID: config.Chat.GroupID, HomeThreadID: config.Chat.HomeThreadID,
+		Workdir: string(service.workdir),
+		MCPServers: []domain.MCPServer{{
+			Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token,
+		}},
+		Advice: service.adviceDiscussion(), Audit: service.audit, Followups: service.followups.Notices,
+		Gate: brain.NewToolGate(tools).WithAudit(service.audit),
+		ProjectGate: func(target project.Project) domain.PermissionGate {
+			return brain.NewProjectGate(target, tools, service.audit)
+		},
+	})
+
+	stopScheduler := func() {}
+	if service.scheduler != nil {
+		stopScheduler = service.scheduler.Start(ctx, scheduler.Options{
+			Timezone: config.Scheduler.Timezone, PollInterval: time.Duration(config.Scheduler.PollIntervalSeconds) * time.Second,
+			MaxLateness: time.Duration(config.Scheduler.MaxLatenessMinutes) * time.Minute, Messenger: messenger, Files: messenger, Workdir: string(service.workdir),
+			MCPServer:      domain.MCPServer{Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token},
+			AllowedTitles:  permissionTitles(mcp.ShortLivedTools(false)),
+			FollowupTitles: permissionTitles(mcp.ShortLivedTools(true)),
+		})
+	}
+	stopSweep := func() {}
+	if service.downloads.Sweep != nil {
+		stopSweep = service.downloads.Sweep.Start(ctx, downloads.Options{})
+	}
+	detachNotifier := service.notifier.Attach(conversationBrain)
+	detachFollowups := func() {}
+	if service.followups.Notifier != nil {
+		detachFollowups = service.followups.Notifier.Attach(conversationBrain)
+	}
+	commands := NewCommands(conversationBrain, conversationBrain, conversationBrain, conversationBrain, enabledAgentNames(config.Agents), service.notifier, service.memoryCommands.Add, service.memoryCommands.Update, service.memoryCommands.Remove, service.memoryCommands.List, service.projects)
+	adminID := strconv.FormatInt(config.Chat.AdminID, 10)
+	var turns sync.WaitGroup
+	allowlist := telegram.NewAllowlist(config.Chat)
+	handle := func(message chat.IncomingMessage, requireMention bool) {
+		turns.Add(1)
+		go func() {
+			defer turns.Done()
+			route(context.WithoutCancel(ctx), conversationBrain, commands, messenger, adminID, requireMention, message)
+		}()
+	}
+	dispatcher := telegram.NewDispatcher(allowlist, botUsername, func(message chat.IncomingMessage) {
+		requireMention := false
+		if access, isAllowed := allowedAccess(config, message.ConversationID); isAllowed {
+			requireMention = access.RequireMention
+		}
+		handle(message, requireMention)
+	})
+	stopHeartbeat := service.startHeartbeat(ctx, conversationBrain)
+	detachDiscussion := func() {}
+	if service.discussion != nil {
+		detachDiscussion = service.discussion.attach(runningBrain{brain: conversationBrain, client: client, deliver: func(message chat.IncomingMessage) { handle(message, false) }})
+	}
+	if service.buttons != nil {
+		dispatcher.OnCallback(func(query telegram.CallbackQuery) {
+			turns.Add(1)
+			go func() {
+				defer turns.Done()
+				service.buttons.HandleButtonPress(context.WithoutCancel(ctx), client, allowlist, query)
+			}()
+		})
+	}
+	polling := make(chan struct{})
+	go func() {
+		defer close(polling)
+		client.Poll(ctx, dispatcher.Handle)
+	}()
+
+	return func() {
+		drain := drainTimeout
+		if parent.Err() != nil {
+			drain = exitDrainTimeout
+		}
+		cancel()
+		<-polling
+		drained := make(chan struct{})
+		go func() {
+			turns.Wait()
+			conversationBrain.Wait()
+			close(drained)
+		}()
+		select {
+		case <-drained:
+		case <-time.After(drain):
+			slog.Warn("running turns did not finish before shutdown")
+		}
+		detachDiscussion()
+		stopHeartbeat()
+		stopScheduler()
+		stopSweep()
+		detachNotifier()
+		detachFollowups()
+		service.notifier.Wait()
+		closeCtx, cancel := context.WithTimeout(context.Background(), closeTimeout)
+		defer cancel()
+		conversationBrain.Close(closeCtx)
+	}
+}
+
+func allowedAccess(config settingsdomain.Config, conversationID string) (settingsdomain.ChatAccess, bool) {
+	for chatID, access := range config.Chat.Allowed {
+		if fmt.Sprint(chatID) == conversationID {
+			return access, true
+		}
+	}
+	return settingsdomain.ChatAccess{}, false
+}
+
+// MessageHandler takes the messages the brain should answer.
+type MessageHandler interface {
+	Handle(ctx context.Context, message chat.IncomingMessage) error
+}
+
+// CommandRunner runs a slash command and answers with the text to reply with.
+type CommandRunner interface {
+	Run(ctx context.Context, message chat.IncomingMessage) string
+}
+
+// route runs a slash command of the admin and replies with its result; a command of anyone else is dropped.
+// Any other message goes to handler, except a group message that does not mention the bot where a mention
+// is required. A failure of handler is reported in the chat of the message.
+func route(
+	ctx context.Context,
+	handler MessageHandler,
+	runner CommandRunner,
+	messenger chat.Messenger,
+	adminID string,
+	requireMention bool,
+	message chat.IncomingMessage,
+) {
+	if command.LooksLikeCommand(message.Text) {
+		if message.SenderID != adminID {
+			slog.WarnContext(ctx, "dropped a slash command of a user who is not the admin", "chat_id", message.ConversationID, "sender", message.SenderID)
+			return
+		}
+		commandCtx, release := chat.WithAfterReply(ctx)
+		reply(commandCtx, messenger, message, runner.Run(commandCtx, message))
+		release()
+		return
+	}
+	if message.IsGroup && !message.Mentioned && requireMention {
+		slog.DebugContext(ctx, "ignored a group message without a mention", "chat_id", message.ConversationID)
+		return
+	}
+	if err := handler.Handle(ctx, message); err != nil {
+		slog.ErrorContext(ctx, "could not handle the message", "chat_id", message.ConversationID, "error", err)
+		reply(ctx, messenger, message, handleFailure+err.Error())
+	}
+}
+
+// reply sends text to the conversation of message.
+func reply(ctx context.Context, messenger chat.Messenger, message chat.IncomingMessage, text string) {
+	_, err := messenger.Send(ctx, chat.SendRequest{ChatID: message.ConversationID, ThreadID: message.ThreadID, Text: text, Format: chat.FormatPlain})
+	if err != nil {
+		slog.WarnContext(ctx, "could not send a reply", "chat_id", message.ConversationID, "error", err)
+	}
+}
+
+// enabledAgentNames are the names of the enabled agents.
+func enabledAgentNames(agents map[string]settingsdomain.AgentConfig) []string {
+	names := make([]string, 0, len(agents))
+	for name, agent := range agents {
+		if agent.Enabled {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// permissionTitles are the titles agent CLIs show when they ask to call one of the tools.
+func permissionTitles(tools []string) []string {
+	var titles []string
+	for _, tool := range tools {
+		titles = append(titles, mcp.PermissionTitles(tool)...)
+	}
+	return titles
+}

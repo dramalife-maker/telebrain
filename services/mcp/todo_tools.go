@@ -1,0 +1,313 @@
+package mcp
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	todocommand "telebrain/application/todo/command"
+	tododto "telebrain/application/todo/dto"
+	todoquery "telebrain/application/todo/query"
+	typequery "telebrain/application/todotype/query"
+	"telebrain/domain/todo"
+)
+
+const (
+	statusActive = "active"
+	statusAll    = "all"
+
+	blankTitleMessage = "錯誤：標題不能空白。"
+)
+
+// TodoTools are the mytodo_* tools. Every method answers with the text the brain reads, errors included.
+type TodoTools struct {
+	createTodo  *todocommand.CreateTodo
+	updateTodo  *todocommand.UpdateTodo
+	setStatus   *todocommand.SetTodoStatus
+	getTodo     *todoquery.GetTodo
+	listTodos   *todoquery.ListTodosByStatus
+	typeCatalog *typequery.GetTypeCatalog
+}
+
+// NewTodoTools creates the tools.
+func NewTodoTools(
+	createTodo *todocommand.CreateTodo,
+	updateTodo *todocommand.UpdateTodo,
+	setStatus *todocommand.SetTodoStatus,
+	getTodo *todoquery.GetTodo,
+	listTodos *todoquery.ListTodosByStatus,
+	typeCatalog *typequery.GetTypeCatalog,
+) *TodoTools {
+	return &TodoTools{
+		createTodo: createTodo, updateTodo: updateTodo, setStatus: setStatus,
+		getTodo: getTodo, listTodos: listTodos, typeCatalog: typeCatalog,
+	}
+}
+
+// Add creates a todo and answers with its confirmation card.
+func (tools *TodoTools) Add(ctx context.Context, arguments AddArguments) string {
+	if strings.TrimSpace(arguments.Title) == "" {
+		return blankTitleMessage
+	}
+	typeID, message := tools.optionalType(ctx, arguments.Type)
+	if message != "" {
+		return message
+	}
+	content := ""
+	if arguments.Content != nil {
+		content = *arguments.Content
+	}
+	id, err := tools.createTodo.Handle(ctx, tododto.CreateTodoInput{
+		Title: arguments.Title, Content: content, TypeID: typeID, StartAt: arguments.StartAt, DueAt: arguments.DueAt,
+		Params: arguments.Params,
+		Source: tododto.Source{AdviceID: arguments.AdviceID, ChatID: string(arguments.ChatID), ThreadID: string(arguments.ThreadID)},
+	})
+	if err != nil {
+		return writeMessage(err, arguments.AdviceID, 0)
+	}
+	return tools.card(ctx, actionAdd, id, fmt.Sprintf("已新增待辦 #%d", id))
+}
+
+// List answers with one line per todo, or a notice when nothing matches.
+func (tools *TodoTools) List(ctx context.Context, arguments ListArguments) string {
+	status := statusActive
+	if arguments.Status != nil {
+		status = *arguments.Status
+	}
+	if status != statusAll && status != statusActive && !todo.IsValidStatus(status) {
+		return fmt.Sprintf("錯誤：status 只能是 'active'、%s 或 'all'。", validStatusList())
+	}
+	rows, err := tools.listTodos.Handle(ctx, status)
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	if len(rows) == 0 {
+		return "沒有符合的待辦。"
+	}
+	lines := make([]string, 0, len(rows))
+	for _, row := range rows {
+		lines = append(lines, formatTodoLine(row))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// Update patches a todo and answers with its confirmation card.
+func (tools *TodoTools) Update(ctx context.Context, arguments UpdateArguments) string {
+	if arguments.Title != nil && strings.TrimSpace(*arguments.Title) == "" {
+		return blankTitleMessage
+	}
+	input := tododto.UpdateTodoInput{
+		ID: arguments.TodoID, Title: arguments.Title, Params: arguments.Params,
+		Content: optionalText(arguments.Content), StartAt: optionalText(arguments.StartAt), DueAt: optionalText(arguments.DueAt),
+	}
+	if arguments.Type != nil {
+		typeID, message := tools.optionalType(ctx, arguments.Type)
+		if message != "" {
+			return message
+		}
+		input.TypeID = todo.OptionalInt64{Set: true, Value: typeID}
+	}
+	if err := tools.updateTodo.Handle(ctx, input); err != nil {
+		return writeMessage(err, nil, arguments.TodoID)
+	}
+	return tools.card(ctx, actionUpdate, arguments.TodoID, fmt.Sprintf("待辦 #%d 已更新。", arguments.TodoID))
+}
+
+// Start marks a todo as doing.
+func (tools *TodoTools) Start(ctx context.Context, arguments IDArguments) string {
+	return tools.changeStatus(ctx, arguments.TodoID, todo.StatusDoing, actionStart)
+}
+
+// Complete marks a todo as done.
+func (tools *TodoTools) Complete(ctx context.Context, arguments IDArguments) string {
+	return tools.changeStatus(ctx, arguments.TodoID, todo.StatusDone, actionComplete)
+}
+
+// Cancel marks a todo as cancelled.
+func (tools *TodoTools) Cancel(ctx context.Context, arguments IDArguments) string {
+	return tools.changeStatus(ctx, arguments.TodoID, todo.StatusCancelled, actionCancel)
+}
+
+// typeListEntry is one type of the mytodo_type_list answer; a nil Name is the entry for todos without a type.
+type typeListEntry struct {
+	Connector   *string               `json:"connector"`
+	Instruction string                `json:"instruction"`
+	Name        *string               `json:"name"`
+	Params      []todo.ConnectorParam `json:"params"`
+}
+
+// TypeList answers with the todo types, their instructions and connector parameter definitions as JSON.
+func (tools *TodoTools) TypeList(ctx context.Context) string {
+	catalog, err := tools.typeCatalog.Handle(ctx)
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	entries := make([]typeListEntry, 0, len(catalog.Types)+1)
+	for _, stored := range catalog.Types {
+		name := stored.Name
+		entry := typeListEntry{Name: &name, Instruction: stored.AIInstruction, Params: []todo.ConnectorParam{}}
+		fillConnector(&entry, catalog.Connectors, stored.ConnectorID)
+		entries = append(entries, entry)
+	}
+	fallback := typeListEntry{Params: []todo.ConnectorParam{}}
+	fillConnector(&fallback, catalog.Connectors, catalog.Connectors.DefaultConnectorID)
+	entries = append(entries, fallback)
+
+	encoded, err := json.Marshal(struct {
+		Types []typeListEntry `json:"types"`
+	}{entries})
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	return string(encoded)
+}
+
+func fillConnector(entry *typeListEntry, catalog todo.ConnectorCatalog, connectorID *int64) {
+	if connectorID == nil {
+		return
+	}
+	connector, isFound := catalog.Find(*connectorID)
+	if !isFound {
+		return
+	}
+	name := connector.Name
+	entry.Connector = &name
+	if connector.Params != nil {
+		entry.Params = connector.Params
+	}
+}
+
+func (tools *TodoTools) changeStatus(ctx context.Context, id int64, status string, action cardAction) string {
+	result, err := tools.setStatus.Handle(ctx, id, status)
+	if err != nil {
+		return writeMessage(err, nil, id)
+	}
+	switch {
+	case result.Changed:
+		return tools.card(ctx, action, id, fmt.Sprintf("待辦 #%d 已%s。", id, action.label))
+	case result.Exists:
+		return fmt.Sprintf("待辦 #%d 本來就是這個狀態，沒有改動。", id)
+	default:
+		return notFoundMessage(id)
+	}
+}
+
+// card reads the todo back and renders its confirmation card; fallback is answered when it cannot be read.
+func (tools *TodoTools) card(ctx context.Context, action cardAction, id int64, fallback string) string {
+	row, err := tools.getTodo.Handle(ctx, id)
+	if err != nil {
+		return fallback
+	}
+	var connector *todo.Connector
+	if catalog, err := tools.typeCatalog.Handle(ctx); err == nil {
+		connector = connectorOf(catalog, row.TypeID)
+	}
+	return buildCard(action, row, connector)
+}
+
+// connectorOf is the connector a todo of the given type routes to, or nil.
+func connectorOf(catalog typequery.TypeCatalog, typeID *int64) *todo.Connector {
+	connectorID := catalog.Connectors.DefaultConnectorID
+	if typeID != nil {
+		connectorID = nil
+		for _, stored := range catalog.Types {
+			if stored.ID == *typeID {
+				connectorID = stored.ConnectorID
+			}
+		}
+	}
+	if connectorID == nil {
+		return nil
+	}
+	connector, isFound := catalog.Connectors.Find(*connectorID)
+	if !isFound {
+		return nil
+	}
+	return &connector
+}
+
+// optionalType resolves a type name; a blank or omitted name is no type. A non-empty message is the error answer.
+func (tools *TodoTools) optionalType(ctx context.Context, name *string) (*int64, string) {
+	if name == nil || strings.TrimSpace(*name) == "" {
+		return nil, ""
+	}
+	wanted := strings.TrimSpace(*name)
+	catalog, err := tools.typeCatalog.Handle(ctx)
+	if err != nil {
+		return nil, "錯誤：" + err.Error()
+	}
+	names := make([]string, 0, len(catalog.Types))
+	for _, stored := range catalog.Types {
+		if stored.Name == wanted {
+			id := stored.ID
+			return &id, ""
+		}
+		names = append(names, stored.Name)
+	}
+	if len(names) == 0 {
+		return nil, fmt.Sprintf("錯誤：沒有類型「%s」。目前沒有設定任何類型。", wanted)
+	}
+	return nil, fmt.Sprintf("錯誤：沒有類型「%s」。目前有：%s。", wanted, strings.Join(names, "、"))
+}
+
+// optionalText turns an omitted argument into an unchanged field and a given one (blank clears) into a patch.
+func optionalText(value *string) todo.OptionalString {
+	if value == nil {
+		return todo.OptionalString{}
+	}
+	return todo.OptionalString{Set: true, Value: value}
+}
+
+func notFoundMessage(id int64) string { return fmt.Sprintf("錯誤：找不到待辦 #%d。", id) }
+
+// writeMessage is the error answer of a failed write; adviceID and todoID name what a failure refers to.
+func writeMessage(err error, adviceID *int64, todoID int64) string {
+	switch {
+	case errors.Is(err, todo.ErrNotFound):
+		if todoID == 0 {
+			return "錯誤：找不到待辦。"
+		}
+		return notFoundMessage(todoID)
+	case errors.Is(err, todo.ErrBlankTitle):
+		return blankTitleMessage
+	case errors.Is(err, todo.ErrTitleTooLong):
+		return "錯誤：標題不可超過 200 字。"
+	case errors.Is(err, todo.ErrBadDate):
+		return "錯誤：日期格式須為 YYYY-MM-DD 或 YYYY-MM-DD HH:MM。"
+	case errors.Is(err, todo.ErrStartAfterDue):
+		return "錯誤：開始時間不可晚於期限。"
+	case errors.Is(err, todo.ErrUnknownType):
+		return "錯誤：找不到這個類型。"
+	case errors.Is(err, todo.ErrInvalidStatus):
+		return "錯誤：狀態不正確。"
+	case errors.Is(err, todo.ErrUnknownAdvice) && adviceID != nil:
+		return fmt.Sprintf("錯誤：找不到建議 #%d。", *adviceID)
+	default:
+		return "錯誤：" + err.Error()
+	}
+}
+
+// validStatusList is the status names quoted and joined with 、.
+func validStatusList() string {
+	return "'open'、'doing'、'done'、'cancelled'"
+}
+
+// formatTodoLine is one line of mytodo_list.
+func formatTodoLine(row todo.Todo) string {
+	line := fmt.Sprintf("#%d [%s] %s", row.ID, row.Status, row.DisplayTitle())
+	if row.TypeName != nil && *row.TypeName != "" {
+		line += fmt.Sprintf(" [類型 %s]", *row.TypeName)
+	}
+	if row.StartAt != nil {
+		line += fmt.Sprintf(" (開始 %s)", row.StartAt.String())
+	}
+	if row.DueAt != nil {
+		line += fmt.Sprintf(" (期限 %s)", row.DueAt.String())
+	}
+	if row.Params != nil && *row.Params != "" {
+		line += " params=" + *row.Params
+	}
+	return line
+}

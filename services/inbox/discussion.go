@@ -1,0 +1,91 @@
+package inbox
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"strconv"
+	"time"
+
+	"telebrain/domain/chat"
+	domain "telebrain/domain/inbox"
+)
+
+// Discussion is the discussion of advice as the brain takes part in it: a reply to the notice of an advice, or to a message
+// of its discussion, belongs to that advice.
+type Discussion struct {
+	Repo domain.AdviceRepository
+	// Delivery lets a reply wait for the notice it replies to to be recorded as delivered; nil waits for nothing.
+	Delivery interface{ AwaitDelivery() }
+	// Now is the clock; time.Now in production.
+	Now func() time.Time
+}
+
+// Resolve implements brain.AdviceDiscussion. The message is recorded in the discussion at most once, however often
+// Telegram delivers it; an advice that is resolved takes no more discussion.
+func (discussion *Discussion) Resolve(ctx context.Context, message chat.IncomingMessage) (domain.AdviceBatch, bool) {
+	if message.ReplyToMessageID == nil {
+		return domain.AdviceBatch{}, false
+	}
+	replyTo, replyErr := strconv.ParseInt(*message.ReplyToMessageID, 10, 64)
+	chatID, chatErr := strconv.ParseInt(message.ConversationID, 10, 64)
+	if replyErr != nil || chatErr != nil {
+		return domain.AdviceBatch{}, false
+	}
+	if discussion.Delivery != nil {
+		discussion.Delivery.AwaitDelivery()
+	}
+	id, found, err := discussion.Repo.ResolveReply(ctx, chatID, replyTo)
+	if err != nil || !found {
+		logFailure(ctx, "could not resolve the advice a reply belongs to", err)
+		return domain.AdviceBatch{}, false
+	}
+	batch, err := discussion.Repo.Get(ctx, id)
+	if err != nil {
+		if !errors.Is(err, domain.ErrAdviceNotFound) {
+			logFailure(ctx, "could not read the advice a reply belongs to", err)
+		}
+		return domain.AdviceBatch{}, false
+	}
+	if batch.ResolvedAt != nil {
+		return domain.AdviceBatch{}, false
+	}
+	var messageID *int64
+	if number, parseErr := strconv.ParseInt(message.MessageID, 10, 64); parseErr == nil {
+		messageID = &number
+	}
+	_, err = discussion.Repo.RecordDiscussionMessage(ctx, domain.AdviceDiscussionMessage{
+		AdviceID: id, Role: "user", Text: message.Text, Via: "telegram", ChatID: chatID, ThreadID: threadNumber(message.ThreadID), TelegramMessageID: messageID,
+	}, discussion.Now())
+	logFailure(ctx, "could not record the discussion message of the user", err)
+	return batch, true
+}
+
+// RecordReply implements brain.AdviceDiscussion.
+func (discussion *Discussion) RecordReply(ctx context.Context, adviceID int64, text, chatID string, threadID *string, messageID *int64) {
+	chatNumber, err := strconv.ParseInt(chatID, 10, 64)
+	if err != nil {
+		return
+	}
+	_, err = discussion.Repo.RecordDiscussionMessage(ctx, domain.AdviceDiscussionMessage{
+		AdviceID: adviceID, Role: "brain", Text: text, Via: "telegram", ChatID: chatNumber, ThreadID: threadNumber(threadID), TelegramMessageID: messageID,
+	}, discussion.Now())
+	logFailure(ctx, "could not record the discussion reply of the brain", err)
+}
+
+func threadNumber(thread *string) *int64 {
+	if thread == nil {
+		return nil
+	}
+	number, err := strconv.ParseInt(*thread, 10, 64)
+	if err != nil {
+		return nil
+	}
+	return &number
+}
+
+func logFailure(ctx context.Context, message string, err error) {
+	if err != nil {
+		slog.WarnContext(ctx, message, "error", err)
+	}
+}

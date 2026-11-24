@@ -1,0 +1,20 @@
+package {{.Package}}
+
+import (
+	"gorm.io/gorm"
+)
+
+// Migrate{{.Timestamp}} of {{.TableName}}
+type Migrate{{.Timestamp}} struct {
+}
+
+// TableName of Migrate
+func (*Migrate{{.Timestamp}}) TableName() string { return "{{.TableName}}" }
+
+// GetDescription of Migrate
+func (*Migrate{{.Timestamp}}) GetDescription() string { return "{{.Description}}" }
+
+// Up of Migration
+func (*Migrate{{.Timestamp}}) Up(db *gorm.DB) error {
+	return db.AutoMigrate(&Migrate{{.Timestamp}}{})
+}

@@ -1,0 +1,120 @@
+package mcp
+
+import (
+	"context"
+	"fmt"
+	"regexp"
+	"strconv"
+	"strings"
+
+	settingsdomain "telebrain/domain/settings"
+)
+
+// DigestRunner runs an inbox digest at once and answers with the text the brain reads.
+type DigestRunner interface {
+	RunNow(ctx context.Context) string
+}
+
+// SummaryReader reads the summary of a thread and period.
+type SummaryReader interface {
+	Read(chatID int64, threadID *string, periodID string) (string, error)
+}
+
+// InboxTools are the inbox_* tools. Every method answers with the text the brain reads, errors included.
+type InboxTools struct {
+	settings  settingsdomain.Repository
+	digest    DigestRunner
+	summaries SummaryReader
+	// advice serves the inbox_advice_* tools; nil offers none.
+	advice *AdviceTools
+}
+
+// NewInboxTools creates the tools; digest may be nil, then inbox_digest_run says it is not ready.
+func NewInboxTools(settings settingsdomain.Repository, digest DigestRunner, summaries SummaryReader) *InboxTools {
+	return &InboxTools{settings: settings, digest: digest, summaries: summaries}
+}
+
+// InboxScheduleSetArguments are the arguments of inbox_schedule_set.
+type InboxScheduleSetArguments struct {
+	Times []string `json:"times"`
+}
+
+// InboxSummaryGetArguments are the arguments of inbox_summary_get.
+type InboxSummaryGetArguments struct {
+	ChatID   int64      `json:"chat_id"`
+	ThreadID FlexibleID `json:"thread_id"`
+	PeriodID string     `json:"period_id"`
+}
+
+var digestClock = regexp.MustCompile(`^\d{1,2}:\d{2}$`)
+
+func validClock(text string) bool {
+	if !digestClock.MatchString(text) {
+		return false
+	}
+	hour, minute, _ := strings.Cut(text, ":")
+	hours, _ := strconv.Atoi(hour)
+	minutes, _ := strconv.Atoi(minute)
+	return hours <= 23 && minutes <= 59
+}
+
+// ScheduleGet is inbox_schedule_get: the digest times saved in the settings, or the defaults before the first save.
+func (tools *InboxTools) ScheduleGet(ctx context.Context) string {
+	result, err := tools.settings.Load(ctx)
+	switch {
+	case err != nil:
+		return "錯誤：" + err.Error()
+	case result.State == settingsdomain.LoadStateInvalid:
+		return "錯誤：設定無法讀取：" + result.Reason
+	case result.State == settingsdomain.LoadStateEmpty:
+		return fmt.Sprintf("digest_times: %s（尚未存設定，為預設）", strings.Join(settingsdomain.NormalizeDigestTimes(nil), ", "))
+	}
+	return "digest_times: " + strings.Join(result.Config.Inbox.DigestTimes, ", ")
+}
+
+// ScheduleSet is inbox_schedule_set: it saves the HH:MM times, an empty list meaning the defaults.
+func (tools *InboxTools) ScheduleSet(ctx context.Context, arguments InboxScheduleSetArguments) string {
+	times := settingsdomain.NormalizeDigestTimes(arguments.Times)
+	for _, clock := range times {
+		if !validClock(strings.TrimSpace(clock)) {
+			return fmt.Sprintf("錯誤：時刻格式不對：%q。必須是 HH:MM。", clock)
+		}
+	}
+	result, err := tools.settings.Load(ctx)
+	switch {
+	case err != nil:
+		return "錯誤：" + err.Error()
+	case result.State == settingsdomain.LoadStateInvalid:
+		return "錯誤：設定無法讀取：" + result.Reason
+	case result.State == settingsdomain.LoadStateEmpty:
+		return "錯誤：尚無設定列；請先在設定頁完成首次儲存。"
+	}
+	config := result.Config
+	config.Inbox.DigestTimes = times
+	if err := tools.settings.Save(ctx, config); err != nil {
+		return "錯誤：" + err.Error()
+	}
+	return "已更新 digest_times: " + strings.Join(times, ", ")
+}
+
+// SummaryGet is inbox_summary_get: the Markdown of a summary, or the reason it is missing.
+func (tools *InboxTools) SummaryGet(_ context.Context, arguments InboxSummaryGetArguments) string {
+	var thread *string
+	if arguments.ThreadID != "" {
+		text := string(arguments.ThreadID)
+		thread = &text
+	}
+	body, err := tools.summaries.Read(arguments.ChatID, thread, arguments.PeriodID)
+	if err != nil {
+		return "錯誤：" + err.Error()
+	}
+	return body
+}
+
+// DigestRun is inbox_digest_run: a digest now, whether or not a slot is due.
+func (tools *InboxTools) DigestRun(ctx context.Context) string {
+	if tools.digest == nil {
+		return "錯誤：inbox digest 執行器未就緒。"
+	}
+	return tools.digest.RunNow(ctx)
+}

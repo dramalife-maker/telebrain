@@ -1,0 +1,55 @@
+version: "2"
+run:
+  go: "1.27"
+  modules-download-mode: readonly
+  allow-parallel-runners: true
+linters:
+  enable:
+    - bodyclose
+    - revive
+    - sloglint
+    - staticcheck
+    - unconvert
+  default: none
+  settings:
+    errcheck:
+      disable-default-exclusions: true
+      check-type-assertions: true
+    revive:
+      rules:
+        - name: unexported-return
+          disabled: true
+    staticcheck:
+      checks:
+        - all
+        - -ST1000
+        - -ST1018
+        - -ST1020
+        - -ST1021
+        - -ST1022
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+issues:
+  fix: false
+formatters:
+  settings:
+    gci:
+      sections:
+        - standard
+        - localmodule
+        - default
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

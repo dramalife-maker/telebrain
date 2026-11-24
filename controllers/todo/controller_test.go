@@ -1,0 +1,244 @@
+package todo_test
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	todocommand "telebrain/application/todo/command"
+	todoquery "telebrain/application/todo/query"
+	"telebrain/application/todo/unit_test/fake"
+	"telebrain/controllers/handler"
+	"telebrain/controllers/middleware"
+	todoctrl "telebrain/controllers/todo"
+	"telebrain/domain/todo"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+type noDestination struct{}
+
+func (noDestination) Handle(context.Context) (*string, error) { return nil, nil }
+
+var fixedNow = time.Date(2026, 11, 5, 17, 0, 0, 0, time.UTC)
+
+func whenOf(text string) *todo.When {
+	when, err := todo.ParseWhen(text)
+	if err != nil {
+		panic(err)
+	}
+	return &when
+}
+
+func newApp(t *testing.T) (*fiber.App, *fake.Todos) {
+	t.Helper()
+	todos, publisher := fake.NewTodos(), &fake.Publisher{}
+	todos.Types[1] = "工作"
+	clock := func() time.Time { return fixedNow }
+	controller := todoctrl.NewController(
+		todocommand.NewCreateTodo(todos, publisher, clock),
+		todocommand.NewUpdateTodo(todos, publisher, clock),
+		todoquery.NewListActiveTodos(todos, noDestination{}, clock),
+		todoquery.NewListCompletedTodos(todos),
+	)
+	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
+	app.Get("/api/todos", handler.ResponseHandler(controller.List))
+	app.Post("/api/todos", handler.BodyHandler(controller.Create, handler.WithUnmarshalMessage("請求無法解析")))
+	app.Get("/api/todos/completed", handler.QueryHandler(controller.ListCompleted))
+	app.Patch("/api/todos/:id", handler.BodyHandler(controller.Update, handler.WithUnmarshalMessage("請求無法解析")))
+	return app, todos
+}
+
+func send(t *testing.T, app *fiber.App, method, path, body string) (int, string) {
+	t.Helper()
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	response, err := app.Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	content, _ := io.ReadAll(response.Body)
+	return response.StatusCode, string(content)
+}
+
+// Feature: 控制台待辦寫入
+//
+//	Scenario: 新增待辦（go-todos-mcp-events: Todo and todo type API parity）
+//	  Given 一個空的待辦清單
+//	  When POST 帶標題、只帶內文、空白內容、壞日期、未知類型
+//	  Then 回傳 201 與 id，或對應的狀態碼與錯誤文字；只帶內文時內文成為標題
+func Test_Controller_Create_Table(t *testing.T) {
+	tests := []struct {
+		name       string
+		body       string
+		wantStatus int
+		wantBody   string
+	}{
+		{name: "title", body: `{"title":"  買牛奶  ","due_at":"2026-12-01 09:00"}`, wantStatus: http.StatusCreated, wantBody: `{"ok":true,"id":1}`},
+		{name: "content only", body: `{"content":"只有內文"}`, wantStatus: http.StatusCreated, wantBody: `{"ok":true,"id":1}`},
+		{name: "blank", body: `{"title":"  ","content":" "}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"標題不能空白"}`},
+		{name: "bad date", body: `{"title":"x","due_at":"明天"}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"日期格式須為 YYYY-MM-DD 或 YYYY-MM-DD HH:MM"}`},
+		{name: "unknown type", body: `{"title":"x","type_id":99}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"找不到這個類型"}`},
+		{name: "unparsable", body: `{`, wantStatus: http.StatusBadRequest},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			app, _ := newApp(t)
+
+			status, body := send(t, app, http.MethodPost, "/api/todos", testCase.body)
+
+			if status != testCase.wantStatus || (testCase.wantBody != "" && body != testCase.wantBody) {
+				t.Fatalf("status = %d body = %s", status, body)
+			}
+		})
+	}
+}
+
+// Feature: 控制台待辦寫入
+//
+//	Scenario: 只帶內文時內文成為標題、內文清空（go-todos-mcp-events: Todo and todo type API parity）
+//	  Given 空清單
+//	  When POST 只帶 content
+//	  Then 待辦標題為該內文且內文為空
+func Test_Controller_Create_ContentBecomesTitle(t *testing.T) {
+	app, todos := newApp(t)
+
+	send(t, app, http.MethodPost, "/api/todos", `{"content":"只有內文"}`)
+
+	row, err := todos.Get(t.Context(), 1)
+	if err != nil || row.Title != "只有內文" || row.Content != "" {
+		t.Fatalf("row = %+v err = %v", row, err)
+	}
+}
+
+// Feature: 控制台待辦寫入
+//
+//	Scenario: 更新待辦的欄位語意（go-todos-mcp-events: Todo and todo type API parity）
+//	  Given 一筆有類型與期限的待辦
+//	  When PATCH 各種欄位組合
+//	  Then null 清除、省略不改、型別錯誤與不存在回對應狀態碼與文字
+func Test_Controller_Update_Table(t *testing.T) {
+	tests := []struct {
+		name       string
+		path       string
+		body       string
+		wantStatus int
+		wantBody   string
+	}{
+		{name: "clear due and type with null", path: "/api/todos/1", body: `{"due_at":null,"type_id":null}`, wantStatus: http.StatusOK, wantBody: `{"ok":true}`},
+		{name: "blank type id string clears", path: "/api/todos/1", body: `{"type_id":""}`, wantStatus: http.StatusOK, wantBody: `{"ok":true}`},
+		{name: "numeric string type id", path: "/api/todos/1", body: `{"type_id":"1"}`, wantStatus: http.StatusOK, wantBody: `{"ok":true}`},
+		{name: "unknown todo", path: "/api/todos/987654", body: `{"title":"x"}`, wantStatus: http.StatusNotFound, wantBody: `{"ok":false,"error":"找不到待辦"}`},
+		{name: "invalid status", path: "/api/todos/1", body: `{"status":"bogus"}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"status 須為 open、doing、done 或 cancelled"}`},
+		{name: "blank title", path: "/api/todos/1", body: `{"title":""}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"標題不能空白"}`},
+		{name: "null title", path: "/api/todos/1", body: `{"title":null}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"標題不能空白"}`},
+		{name: "due must be text", path: "/api/todos/1", body: `{"due_at":5}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"欄位須為字串或 null"}`},
+		{name: "type id must be numeric", path: "/api/todos/1", body: `{"type_id":"abc"}`, wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"找不到這個類型"}`},
+		{name: "id must be an integer", path: "/api/todos/abc", body: `{}`, wantStatus: http.StatusBadRequest},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			app, todos := newApp(t)
+			typeID, due := int64(1), whenOf("2026-12-01")
+			todos.Seed(todo.Todo{Title: "既有", Status: todo.StatusOpen, TypeID: &typeID, DueAt: due})
+
+			status, body := send(t, app, http.MethodPatch, testCase.path, testCase.body)
+
+			if status != testCase.wantStatus || (testCase.wantBody != "" && body != testCase.wantBody) {
+				t.Fatalf("status = %d body = %s", status, body)
+			}
+		})
+	}
+}
+
+// Feature: 控制台待辦清單
+//
+//	Scenario: 清單欄位拆出日期與時間並帶類型、來源與參數（go-todos-mcp-events: Todo and todo type API parity）
+//	  Given 一筆有類型、開始、期限、來源與參數的待辦
+//	  When GET /api/todos
+//	  Then 回傳 today、timezone、truncated 與該待辦的完整欄位
+func Test_Controller_List_ShapesTodo(t *testing.T) {
+	app, todos := newApp(t)
+	typeID, typeName, start, due := int64(1), "工作", whenOf("2026-12-01 09:00"), whenOf("2026-12-02")
+	sourceType, source, params := "manual", "{}", `{"a":"b"}`
+	todos.Seed(todo.Todo{
+		Title: " 標題 ", Content: "內文", Status: todo.StatusDoing, TypeID: &typeID, TypeName: &typeName,
+		StartAt: start, DueAt: due, SourceType: &sourceType, Source: &source, Params: &params,
+	})
+	todos.Seed(todo.Todo{Title: "  ", Status: todo.StatusOpen})
+
+	status, body := send(t, app, http.MethodGet, "/api/todos", "")
+
+	var decoded struct {
+		OK        bool   `json:"ok"`
+		Today     string `json:"today"`
+		Timezone  string `json:"timezone"`
+		Truncated bool   `json:"truncated"`
+		Todos     []struct {
+			Title     *string `json:"title"`
+			StartDate *string `json:"start_date"`
+			StartTime *string `json:"start_time"`
+			DueDate   *string `json:"due_date"`
+			DueTime   *string `json:"due_time"`
+			Type      *struct {
+				Name string `json:"name"`
+			} `json:"type"`
+			Source json.RawMessage `json:"source"`
+			Params *struct {
+				A string `json:"a"`
+			} `json:"params"`
+		} `json:"todos"`
+	}
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil || status != http.StatusOK || len(decoded.Todos) != 2 {
+		t.Fatalf("status %d body %s err %v", status, body, err)
+	}
+	first, second := decoded.Todos[0], decoded.Todos[1]
+	if !decoded.OK || decoded.Today != "2026-11-06" || decoded.Timezone != "Asia/Taipei" || decoded.Truncated {
+		t.Fatalf("envelope: %s", body)
+	}
+	if first.Title == nil || *first.Title != "標題" || *first.StartDate != "2026-12-01" || *first.StartTime != "09:00" ||
+		*first.DueDate != "2026-12-02" || first.DueTime != nil || first.Type == nil || first.Type.Name != "工作" || first.Params == nil || first.Params.A != "b" || string(first.Source) != "{}" {
+		t.Fatalf("first todo: %s", body)
+	}
+	if second.Title != nil || second.Type != nil || string(second.Source) != "null" || second.Params != nil {
+		t.Fatalf("second todo: %s", body)
+	}
+}
+
+// Feature: 控制台已完成待辦
+//
+//	Scenario: 日期範圍不合法時回 400 與說明（go-todos-mcp-events: Todo and todo type API parity）
+//	  Given 各種不合法或合法的 from、to
+//	  When GET /api/todos/completed
+//	  Then 不合法回 400 與固定訊息，合法回 200 與 todos 陣列
+func Test_Controller_ListCompleted_Table(t *testing.T) {
+	tests := []struct {
+		name       string
+		query      string
+		wantStatus int
+		wantBody   string
+	}{
+		{name: "valid range", query: "?from=2026-11-06&to=2026-11-06", wantStatus: http.StatusOK, wantBody: `{"ok":true,"todos":[]}`},
+		{name: "bad from", query: "?from=x&to=2026-11-06", wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"from 須為 YYYY-MM-DD"}`},
+		{name: "reversed", query: "?from=2026-11-07&to=2026-11-06", wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"from 不可晚於 to"}`},
+		{name: "too long", query: "?from=2026-01-01&to=2026-12-31", wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"日期範圍不可超過 42 天"}`},
+		{name: "missing", query: "", wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"from 須為 YYYY-MM-DD"}`},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			app, _ := newApp(t)
+
+			status, body := send(t, app, http.MethodGet, "/api/todos/completed"+testCase.query, "")
+
+			if status != testCase.wantStatus || body != testCase.wantBody {
+				t.Fatalf("status = %d body = %s", status, body)
+			}
+		})
+	}
+}

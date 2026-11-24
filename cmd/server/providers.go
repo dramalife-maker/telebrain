@@ -1,0 +1,398 @@
+package servercmd
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	auditcommand "telebrain/application/audit/command"
+	followupcommand "telebrain/application/followup/command"
+	followupquery "telebrain/application/followup/query"
+	inboxcommand "telebrain/application/inbox/command"
+	memorycommand "telebrain/application/memory/command"
+	memoryquery "telebrain/application/memory/query"
+	projectcommand "telebrain/application/project/command"
+	projectquery "telebrain/application/project/query"
+	schedulecommand "telebrain/application/schedule/command"
+	schedulequery "telebrain/application/schedule/query"
+	appscheduledraft "telebrain/application/scheduledraft"
+	todosyncquery "telebrain/application/todosync/query"
+	userclientcommand "telebrain/application/userclient/command"
+	userclientquery "telebrain/application/userclient/query"
+	"telebrain/cmd/rdbms/migrate"
+	brainctrl "telebrain/controllers/brain"
+	calendarctrl "telebrain/controllers/calendar"
+	changelogctrl "telebrain/controllers/changelog"
+	eventsctrl "telebrain/controllers/events"
+	followupctrl "telebrain/controllers/followup"
+	logsctrl "telebrain/controllers/logs"
+	modelsctrl "telebrain/controllers/models"
+	portcheckctrl "telebrain/controllers/portcheck"
+	scheduledraftctrl "telebrain/controllers/scheduledraft"
+	testticksctrl "telebrain/controllers/testticks"
+	viewsctrl "telebrain/controllers/views"
+	"telebrain/database/repository"
+	domainagent "telebrain/domain/agent"
+	attachmentdomain "telebrain/domain/attachment"
+	"telebrain/domain/event"
+	inboxdomain "telebrain/domain/inbox"
+	"telebrain/domain/relay"
+	runtimedomain "telebrain/domain/runtime"
+	settingsdomain "telebrain/domain/settings"
+	tododomain "telebrain/domain/todo"
+	todosyncdomain "telebrain/domain/todosync"
+	userclientdomain "telebrain/domain/userclient"
+	"telebrain/environment"
+	"telebrain/routers"
+	"telebrain/services/brain"
+	"telebrain/services/conversation"
+	"telebrain/services/events"
+	"telebrain/services/heartbeat"
+	inboxservice "telebrain/services/inbox"
+	"telebrain/services/mcp"
+	scheduledraftservice "telebrain/services/scheduledraft"
+	"telebrain/services/scheduler"
+	"telebrain/services/supervisor"
+	todosyncservice "telebrain/services/todosync"
+	userclientservice "telebrain/services/userclient"
+	"telebrain/views"
+
+	"pkg/rdbms"
+	"pkg/taipei"
+
+	"gorm.io/gorm"
+)
+
+// provideDatabase opens the SQLite file, applies the schema and returns the close function.
+func provideDatabase(ctx context.Context, options environment.Options) (*gorm.DB, func(), error) {
+	db, err := rdbms.Open(ctx, options.DBPath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := migrate.Run(ctx, db, os.Stdout); err != nil {
+		_ = rdbms.Close(db)
+		return nil, nil, fmt.Errorf("migrate %s: %w", options.DBPath, err)
+	}
+	return db, func() { _ = rdbms.Close(db) }, nil
+}
+
+func provideSupervisorDependencies(
+	repository settingsdomain.Repository,
+	state *supervisor.State,
+	gate *supervisor.ApplyGate,
+	console *routers.Console,
+	conversationService supervisor.Conversation,
+	sync supervisor.SyncStarter,
+	userClient supervisor.UserClientStarter,
+	inbox supervisor.InboxStarter,
+	telegramBaseURL TelegramBaseURL,
+	output io.Writer,
+) supervisor.Dependencies {
+	return supervisor.Dependencies{
+		Repository:      repository,
+		State:           state,
+		Gate:            gate,
+		Console:         console,
+		Conversation:    conversationService,
+		Sync:            sync,
+		UserClient:      userClient,
+		Inbox:           inbox,
+		TelegramBaseURL: string(telegramBaseURL),
+		Output:          output,
+	}
+}
+
+// provideLoginFactory creates the MTProto side of each user-account login.
+func provideLoginFactory() userclientdomain.LoginFactory { return userclientservice.NewLogin }
+
+// provideUserClientSession is where a login saves the account session, beside the database.
+func provideUserClientSession(options environment.Options, settings settingsdomain.Repository, pending *userclientdomain.Pending) userclientcommand.Session {
+	return userclientcommand.Session{Path: userclientservice.SessionPath(options.DBPath), Settings: settings, Pending: pending}
+}
+
+// provideUserClientSource is what the user-client status and the recent dialogs are read from.
+func provideUserClientSource(options environment.Options, settings settingsdomain.Repository, pending *userclientdomain.Pending, hub *userclientdomain.Hub) userclientquery.Source {
+	return userclientquery.Source{
+		SessionPath: userclientservice.SessionPath(options.DBPath), Settings: settings, Sessions: userclientservice.SessionFiles{}, Pending: pending, Hub: hub,
+	}
+}
+
+// provideInboxRoot is the inbox directory under the brain working directory.
+func provideInboxRoot(workdir conversation.Workdir) inboxservice.Root {
+	return inboxservice.Root(filepath.Join(string(workdir), "inbox"))
+}
+
+// provideInboxCapture creates the consumer that stores the messages the inbox listens to.
+func provideInboxCapture(options environment.Options, settings settingsdomain.Repository, store *inboxservice.Store, feed InboxFeedURL) *inboxservice.Capture {
+	return &inboxservice.Capture{
+		Settings: settings, Sessions: userclientservice.SessionFiles{}, SessionPath: userclientservice.SessionPath(options.DBPath),
+		FeedOverride: feed.URL != nil, Store: store,
+	}
+}
+
+// provideInboxGate decides whether the inbox is active for a configuration.
+func provideInboxGate(options environment.Options, feed InboxFeedURL) inboxservice.Gate {
+	return inboxservice.Gate{Sessions: userclientservice.SessionFiles{}, SessionPath: userclientservice.SessionPath(options.DBPath), FeedOverride: feed.URL != nil}
+}
+
+// provideInboxClassifier asks the agent the brain runs on whether a message is a request.
+func provideInboxClassifier(resolver domainagent.Resolver, settings settingsdomain.Repository) *inboxservice.AgentClassifier {
+	return &inboxservice.AgentClassifier{
+		Resolver: resolver,
+		AgentName: func(ctx context.Context) (string, error) {
+			result, err := settings.Load(ctx)
+			if err != nil {
+				return "", err
+			}
+			return result.Config.Brain.Agent, nil
+		},
+	}
+}
+
+// provideAdviceAnalyzer runs the advice turns on the agent the brain runs on.
+func provideAdviceAnalyzer(resolver domainagent.Resolver, settings settingsdomain.Repository) *inboxservice.AgentAdviceAnalyzer {
+	return &inboxservice.AgentAdviceAnalyzer{
+		Resolver: resolver,
+		AgentName: func(ctx context.Context) (string, error) {
+			result, err := settings.Load(ctx)
+			if err != nil {
+				return "", err
+			}
+			return result.Config.Brain.Agent, nil
+		},
+	}
+}
+
+// provideChangelogController serves the release notes embedded in the executable.
+func provideChangelogController() *changelogctrl.Controller {
+	return changelogctrl.NewController(environment.Version, environment.Changelog)
+}
+
+// provideConsoleExtras gathers the controllers of the console routes that stand alone.
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller) routers.Extras {
+	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft}
+}
+
+// provideScheduleDrafter asks the agent of the brain for a schedule draft.
+func provideScheduleDrafter(resolver domainagent.Resolver) appscheduledraft.Drafter {
+	return scheduledraftservice.AgentDrafter{Resolver: resolver}
+}
+
+// provideConnectorSuggester asks the agent of the brain, in a session without tools, for connector settings.
+func provideConnectorSuggester(resolver domainagent.Resolver, settings settingsdomain.Repository) todosyncquery.Suggester {
+	return todosyncservice.AgentSuggester{Resolver: resolver, Settings: settings}
+}
+
+// provideAwaitingAdvice is the advice repository of every reader of delivered advice; it waits for the delivery in
+// flight of the runner, which itself works on the repository underneath.
+func provideAwaitingAdvice(advice *repository.InboxAdviceRepository, runner *inboxservice.AdviceRunner) *inboxservice.AwaitingAdvice {
+	return &inboxservice.AwaitingAdvice{AdviceRepository: advice, Delivery: runner}
+}
+
+// provideAdviceRunner assembles the proactive advice; the bot it delivers through is attached when the bot is connected.
+func provideAdviceRunner(advice *repository.InboxAdviceRepository, store *inboxservice.Store, analyzer inboxservice.AdviceAnalyzer, gate inboxservice.Gate, hub *userclientdomain.Hub, now func() time.Time) *inboxservice.AdviceRunner {
+	return &inboxservice.AdviceRunner{Repo: advice, Store: store, Analyzer: analyzer, Gate: gate, Topics: userclientservice.TopicTitles{Hub: hub}, Now: now}
+}
+
+// provideTestTicks serves the routes that run one advice tick on demand when they are enabled.
+func provideTestTicks(enabled TestTickTriggers, runner *inboxservice.AdviceRunner, beat *heartbeat.Handle, settings settingsdomain.Repository, runtime runtimedomain.StatusProvider) *testticksctrl.Controller {
+	return testticksctrl.NewController(enabled.Enabled, runner, beat, settings, runtime)
+}
+
+// provideHeartbeatSetup is what the conversation service runs the heartbeat with.
+func provideHeartbeatSetup(settings settingsdomain.Repository, handle *heartbeat.Handle) conversation.HeartbeatSetup {
+	return conversation.HeartbeatSetup{Settings: settings, Handle: handle}
+}
+
+// provideGeneralTools serves the datetime, project, send_file and heartbeat tools; the heartbeat checklist lives in the
+// brain working directory.
+func provideGeneralTools(settings settingsdomain.Repository, projects mcp.ProjectLister, propose mcp.ProjectProposer, files mcp.FileQueue, now func() time.Time, workdir conversation.Workdir) *mcp.GeneralTools {
+	return mcp.NewGeneralTools(settings, projects, propose, files, now).WithHeartbeat(string(workdir))
+}
+
+// provideInboxTools serves the inbox_* tools of the brain, with the advice discussion tools.
+func provideInboxTools(
+	settings settingsdomain.Repository, digest mcp.DigestRunner, summaries mcp.SummaryReader,
+	propose *inboxcommand.ProposeAdvice, adopt *inboxcommand.AdoptAdviceDraft, dismiss *inboxcommand.DismissAdvice,
+) *mcp.InboxTools {
+	return mcp.NewInboxTools(settings, digest, summaries).WithAdvice(mcp.AdviceTools{Propose: propose, Adopt: adopt, Dismiss: dismiss})
+}
+
+// provideDiscussion is the running brain as the advice discussion sees it; the brain finds the advice a reply belongs
+// to through the repository.
+func provideDiscussion(advice inboxdomain.AdviceRepository, runner *inboxservice.AdviceRunner, now func() time.Time) *conversation.Discussion {
+	return &conversation.Discussion{Advice: &inboxservice.Discussion{Repo: advice, Delivery: runner, Now: now}}
+}
+
+// provideInboxTitles resolves chat titles from the dialogs of the user client.
+func provideInboxTitles(hub *userclientdomain.Hub) inboxservice.Titles {
+	return inboxservice.HubTitles{Hub: hub}
+}
+
+// provideDigest assembles the inbox digest; the bot it reports to is attached when the bot is connected.
+func provideDigest(
+	store *inboxservice.Store,
+	surfaced inboxservice.SurfacedSources,
+	root inboxservice.Root,
+	candidates inboxdomain.CandidateRepository,
+	processed inboxdomain.ProcessedRepository,
+	state inboxdomain.DigestStateRepository,
+	settings settingsdomain.Repository,
+	classifier inboxservice.Classifier,
+	titles inboxservice.Titles,
+	gate inboxservice.Gate,
+	now func() time.Time,
+) *inboxservice.Digest {
+	return &inboxservice.Digest{
+		Store: store, Root: root, Candidates: candidates, Processed: processed, State: state, Settings: settings,
+		Classifier: classifier, Surfaced: surfaced, Titles: titles, Gate: gate, Now: now,
+	}
+}
+
+// provideInboxService runs the digest in the background of a running configuration.
+func provideInboxService(digest *inboxservice.Digest, root inboxservice.Root, state inboxdomain.DigestStateRepository, advice *inboxservice.AdviceRunner) *inboxservice.Service {
+	return &inboxservice.Service{Digest: digest, Root: root, State: state, Advice: advice}
+}
+
+// provideInboxButtons answers the presses of the confirmation buttons.
+func provideInboxButtons(add *inboxcommand.AddCandidate, dismiss *inboxcommand.DismissCandidate, accept *inboxcommand.AcceptAdvice, advice inboxdomain.AdviceRepository) *inboxservice.Buttons {
+	return &inboxservice.Buttons{Add: add, Dismiss: dismiss, Advice: advice, AdviceAccept: accept}
+}
+
+// provideUserClientService creates the receive task of the user account: over MTProto, or over the inbox test feed when
+// one is set. Every observed message is logged and offered to the inbox capture.
+func provideUserClientService(
+	options environment.Options,
+	settings settingsdomain.Repository,
+	hub *userclientdomain.Hub,
+	disable *userclientcommand.DisableUserClient,
+	capture *inboxservice.Capture,
+	feed InboxFeedURL,
+) *userclientservice.Service {
+	path := userclientservice.SessionPath(options.DBPath)
+	connect := userclientservice.NewConnector(path, userclientservice.SettingsCredentials(settings))
+	if feed.URL != nil {
+		connect = inboxservice.NewFeedConnector(feed.URL, inboxservice.FeedOptions{})
+	}
+	return &userclientservice.Service{
+		Connect:      connect,
+		Consumer:     userclientservice.Consumers{userclientservice.LogConsumer{}, capture},
+		Hub:          hub,
+		Settings:     settings,
+		Sessions:     userclientservice.SessionFiles{},
+		SessionPath:  path,
+		Disabler:     disable,
+		FeedOverride: feed.URL != nil,
+	}
+}
+
+// provideLogs reads the log files beside the database.
+func provideLogs(options environment.Options) *logsctrl.Controller {
+	return logsctrl.NewController(environment.LogsDirectory(options.DBPath), taipei.Now)
+}
+
+// provideViews serves the embedded console front end.
+func provideViews() *viewsctrl.Controller { return viewsctrl.NewController(views.FS) }
+
+// provideClock returns the wall clock the todo use cases read the time from.
+func provideClock() func() time.Time { return time.Now }
+
+// provideEventHub creates the change-event hub with its default coalescing window and stops it on cleanup.
+func provideEventHub() (*events.Hub, func()) {
+	hub := events.NewHub(events.Options{})
+	return hub, hub.Close
+}
+
+// provideEventsController creates the event stream controller with its default heartbeat.
+func provideEventsController(hub *events.Hub) *eventsctrl.Controller {
+	return eventsctrl.NewController(hub)
+}
+
+const brainWorkdirName = ".brain"
+
+// provideBrainWorkdir creates the empty directory next to the database that agent sessions run in.
+func provideBrainWorkdir(options environment.Options) (conversation.Workdir, error) {
+	database, err := filepath.Abs(options.DBPath)
+	if err != nil {
+		return "", fmt.Errorf("resolve %s: %w", options.DBPath, err)
+	}
+	directory := filepath.Join(filepath.Dir(database), brainWorkdirName)
+	if err := os.MkdirAll(directory, 0o750); err != nil {
+		return "", fmt.Errorf("create the brain working directory: %w", err)
+	}
+	return conversation.Workdir(directory), nil
+}
+
+// provideSchedulerDependencies gathers the use cases and ports the scheduler runs on.
+func provideSchedulerDependencies(
+	due *schedulequery.ListDue,
+	get *schedulequery.GetSchedule,
+	claim *schedulecommand.ClaimSchedule,
+	record *schedulecommand.RecordScheduleRun,
+	projects *projectquery.GetProject,
+	addAudit *auditcommand.AddAuditLog,
+	trimAudit *auditcommand.TrimAuditLog,
+	resolver domainagent.Resolver,
+	replies *relay.Relay,
+	runs scheduler.RunTokens,
+	followupDue *followupquery.ListDueFollowups,
+	followupGet *followupquery.GetFollowup,
+	followupClaim *followupcommand.ClaimFollowup,
+	followupAbandon *followupcommand.AbandonFollowup,
+) scheduler.Dependencies {
+	return scheduler.Dependencies{
+		Due: due, Get: get, Claim: claim, Record: record, Projects: projects, Audit: addAudit, Trim: trimAudit, Resolver: resolver, Replies: replies, Runs: runs,
+		Followups: scheduler.FollowupDependencies{Due: followupDue, Get: followupGet, Claim: followupClaim, Abandon: followupAbandon},
+	}
+}
+
+// provideFollowupSetup is what the conversation service tells the brain the results of finished followups with.
+func provideFollowupSetup(pending *followupquery.ListPendingNotices, marker *followupcommand.MarkFollowupNotified, notifier *conversation.FollowupNotifier) conversation.FollowupSetup {
+	return conversation.FollowupSetup{Notices: brain.FollowupNotices{Pending: pending, Marker: marker}, Notifier: notifier}
+}
+
+// provideRemote creates the client of the external MCP servers.
+func provideRemote() *todosyncservice.Remote { return todosyncservice.NewRemote(0) }
+
+// provideTodoSyncDependencies gathers the ports the todo sync engine runs on.
+func provideTodoSyncDependencies(
+	connectors todosyncdomain.ConnectorStore,
+	settings todosyncdomain.SettingsStore,
+	types tododomain.TypeRepository,
+	links todosyncdomain.LinkStore,
+	remote *todosyncservice.Remote,
+	publisher event.Publisher,
+) todosyncservice.Dependencies {
+	return todosyncservice.Dependencies{Connectors: connectors, Settings: settings, Types: types, Links: links, Remote: remote, Publisher: publisher}
+}
+
+// provideDownloads gathers what the conversation needs to keep and clean the documents users upload.
+func provideDownloads(records attachmentdomain.Repository, sweep conversation.SweepStarter, hub *userclientdomain.Hub) conversation.Downloads {
+	return conversation.Downloads{Records: records, Sweep: sweep, Oversized: userclientservice.DocumentFallback{Hub: hub}}
+}
+
+// provideProjectCommands gathers the project use cases the brain and the project command run.
+func provideProjectCommands(
+	list *projectquery.ListProjects,
+	find *projectquery.FindProject,
+	get *projectquery.GetProject,
+	setPrompt *projectcommand.SetProjectSystemPrompt,
+	create *projectcommand.CreateProject,
+	setWritable *projectcommand.SetProjectWritable,
+	remove *projectcommand.RemoveProject,
+) conversation.ProjectCommands {
+	return conversation.ProjectCommands{List: list, Find: find, Get: get, SetPrompt: setPrompt, Create: create, SetWritable: setWritable, Remove: remove}
+}
+
+// provideMemoryCommands gathers the memory use cases the remember command runs.
+func provideMemoryCommands(
+	add *memorycommand.AddMemory,
+	update *memorycommand.UpdateMemory,
+	remove *memorycommand.RemoveMemory,
+	list *memoryquery.ListVisibleMemories,
+) conversation.MemoryCommands {
+	return conversation.MemoryCommands{Add: add, Update: update, Remove: remove, List: list}
+}

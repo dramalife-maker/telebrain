@@ -1,0 +1,71 @@
+package status_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"telebrain/controllers/handler"
+	statusctrl "telebrain/controllers/status"
+	runtimedomain "telebrain/domain/runtime"
+	"telebrain/entity"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+// getStatus calls GET /api/status on a controller backed by snapshot.
+func getStatus(t *testing.T, snapshot runtimedomain.Snapshot) (int, statusctrl.Response) {
+	t.Helper()
+	app := fiber.New()
+	app.Get("/api/status", handler.ResponseHandler(statusctrl.NewController(fixedProvider{snapshot: snapshot}).Get))
+	response, err := app.Test(httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	content, _ := io.ReadAll(response.Body)
+	var body statusctrl.Response
+	if err := json.Unmarshal(content, &body); err != nil {
+		t.Fatalf("decode %q: %v", content, err)
+	}
+	return response.StatusCode, body
+}
+
+type fixedProvider struct{ snapshot runtimedomain.Snapshot }
+
+func (provider fixedProvider) Snapshot() runtimedomain.Snapshot { return provider.snapshot }
+
+// Feature: 狀態 API
+//
+//	Scenario: running 模式的狀態（go-runtime-skeleton: Running mode status and Telegram connection）
+//	  Given running 模式、已運作 12 秒
+//	  When GET /api/status
+//	  Then 回 ok、mode running、非空 version、uptime_seconds 與 settings_pending_apply
+func Test_Controller_Get_ReportsRunningStatus(t *testing.T) {
+	status, body := getStatus(t, runtimedomain.Snapshot{Mode: entity.ModeRunning, UptimeSeconds: 12})
+
+	if status != http.StatusOK || !body.OK || body.Mode != entity.ModeRunning || body.UptimeSeconds != 12 || body.SettingsPendingApply {
+		t.Fatalf("status=%d body=%+v", status, body)
+	}
+	if body.Version == "" || body.Reason != nil {
+		t.Fatalf("body = %+v", body)
+	}
+}
+
+// Feature: 狀態 API
+//
+//	Scenario: setup 模式帶原因
+//	  Given setup 模式與原因
+//	  When GET /api/status
+//	  Then mode 為 setup 且 reason 為原因
+func Test_Controller_Get_ReportsSetupReason(t *testing.T) {
+	reason := "尚未建立設定，填好後按儲存即可"
+
+	_, body := getStatus(t, runtimedomain.Snapshot{Mode: entity.ModeSetup, Reason: &reason})
+
+	if body.Mode != entity.ModeSetup || body.Reason == nil || *body.Reason != reason {
+		t.Fatalf("body = %+v", body)
+	}
+}

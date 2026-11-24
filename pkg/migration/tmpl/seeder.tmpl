@@ -1,0 +1,17 @@
+package {{.Package}}
+
+import (
+	"gorm.io/gorm"
+)
+
+// Seeder{{.Timestamp}} of {{.TableName}}
+type Seeder{{.Timestamp}} struct {
+}
+
+// GetDescription of Seeder
+func (*Seeder{{.Timestamp}}) GetDescription() string { return "{{.Description}}" }
+
+// Up of Seeder
+func (*Seeder{{.Timestamp}}) Up(db *gorm.DB) error {
+	return nil
+}

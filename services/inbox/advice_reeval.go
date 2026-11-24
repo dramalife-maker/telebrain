@@ -1,0 +1,393 @@
+package inbox
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"slices"
+	"time"
+
+	domain "telebrain/domain/inbox"
+)
+
+// dueReeval is a re-evaluation that is due: of one delivered advice, or of the group a topic holds.
+type dueReeval struct {
+	members  []domain.AdviceBatch
+	triggers []domain.Record
+	// highest is the largest message id of the single advice's triggers.
+	highest int64
+	group   bool
+}
+
+// reevaluate re-evaluates the delivered advice that new messages of their topic may change, at most 3 per tick.
+func (runner *AdviceRunner) reevaluate(ctx context.Context, whitelist []int64, now time.Time) error {
+	records, err := runner.Store.Window(now.Add(-adviceWindow), now)
+	if err != nil {
+		return err
+	}
+	open, err := runner.Repo.ListOpenSent(ctx)
+	if err != nil {
+		return err
+	}
+	var due []dueReeval
+	seen := map[string]bool{}
+	for _, batch := range open {
+		if !slices.Contains(whitelist, batch.SourceChatID) {
+			continue
+		}
+		group, err := runner.Repo.ListTopicGroup(ctx, batch.SourceChatID, batch.SourceThreadKey, now)
+		if err != nil {
+			return err
+		}
+		var job dueReeval
+		var isDue bool
+		if slices.ContainsFunc(group, func(member domain.AdviceBatch) bool { return member.ID == batch.ID }) {
+			topic := fmt.Sprintf("%d/%s", batch.SourceChatID, batch.SourceThreadKey)
+			if seen[topic] {
+				continue
+			}
+			seen[topic] = true
+			job, isDue, err = runner.dueGroup(ctx, group, records, now)
+		} else {
+			job, isDue, err = runner.dueSingle(ctx, batch, records, now)
+		}
+		if err != nil {
+			return err
+		}
+		if isDue {
+			due = append(due, job)
+		}
+	}
+	for _, job := range due[:min(len(due), domain.MaxReevalPerTick)] {
+		var err error
+		if job.group {
+			err = runner.runGroup(ctx, job.members, job.triggers, now)
+		} else {
+			err = runner.runSingle(ctx, job.members[0], records, job.highest, now)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func highestOf(records []domain.Record) int64 {
+	var highest int64
+	for _, record := range records {
+		highest = max(highest, record.MessageID)
+	}
+	return highest
+}
+
+func inboundOf(records []domain.Record) []*domain.Record {
+	var inbound []*domain.Record
+	for index := range records {
+		if records[index].Direction == domain.In {
+			inbound = append(inbound, &records[index])
+		}
+	}
+	return inbound
+}
+
+func (runner *AdviceRunner) dueGroup(ctx context.Context, group []domain.AdviceBatch, records []domain.Record, now time.Time) (dueReeval, bool, error) {
+	assigned, err := runner.Repo.AssignedMessageIDs(ctx, group[0].SourceChatID, group[0].SourceThreadKey)
+	if err != nil {
+		return dueReeval{}, false, err
+	}
+	var triggers []domain.Record
+	for _, record := range domain.CollectGroupTriggers(group, records, assigned) {
+		triggers = append(triggers, *record)
+	}
+	if len(triggers) == 0 {
+		return dueReeval{}, false, nil
+	}
+	highest := highestOf(triggers)
+	leader := group[0]
+	for _, member := range group {
+		if member.ReevalAttempts >= leader.ReevalAttempts {
+			leader = member
+		}
+	}
+	if leader.ReevalAttempts >= domain.MaxAttempts {
+		if leader.ReevalReservationExpired(now) {
+			ids := make([]int64, 0, len(group))
+			for _, member := range group {
+				ids = append(ids, member.ID)
+			}
+			if err := runner.Repo.AdvanceExhaustedGroupReeval(ctx, ids, highest, now); err != nil {
+				return dueReeval{}, false, err
+			}
+			slog.ErrorContext(ctx, "inbox advice group re-evaluation attempt budget exhausted before completion", "members", ids, "message", highest)
+			if err := runner.releaseInbound(ctx, group[0], triggers, now); err != nil {
+				return dueReeval{}, false, err
+			}
+		}
+		return dueReeval{}, false, nil
+	}
+	if !leader.ReevalAttemptDue(now) {
+		return dueReeval{}, false, nil
+	}
+	return dueReeval{members: group, triggers: triggers, group: true}, true, nil
+}
+
+func (runner *AdviceRunner) dueSingle(ctx context.Context, batch domain.AdviceBatch, records []domain.Record, now time.Time) (dueReeval, bool, error) {
+	triggering := batch.TriggeringRecords(records, false)
+	if len(triggering) == 0 || !slices.ContainsFunc(triggering, func(record *domain.Record) bool { return record.Direction == domain.Out }) {
+		return dueReeval{}, false, nil
+	}
+	highest := int64(0)
+	for _, record := range triggering {
+		highest = max(highest, record.MessageID)
+	}
+	if batch.ReevalAttempts >= domain.MaxAttempts {
+		if batch.ReevalReservationExpired(now) {
+			slog.ErrorContext(ctx, "inbox advice re-evaluation attempt budget exhausted before completion", "batch", batch.ID, "message", highest)
+			return dueReeval{}, false, runner.Repo.AdvanceExhaustedReeval(ctx, batch.ID, highest, now)
+		}
+		return dueReeval{}, false, nil
+	}
+	if !batch.ReevalAttemptDue(now) {
+		return dueReeval{}, false, nil
+	}
+	return dueReeval{members: []domain.AdviceBatch{batch}, highest: highest}, true, nil
+}
+
+// releaseInbound gives the inbound triggers of a group whose re-evaluation failed for good to a new batch, so they are
+// analyzed like any other unassigned message.
+func (runner *AdviceRunner) releaseInbound(ctx context.Context, sample domain.AdviceBatch, triggers []domain.Record, now time.Time) error {
+	inbound := inboundOf(triggers)
+	if len(inbound) == 0 {
+		return nil
+	}
+	snapshot, sources, maxID := domain.SnapshotFromAnchorRecords(inbound)
+	_, _, err := runner.Repo.CreateBatch(ctx, domain.NewAdviceBatch{
+		SourceChatID: sample.SourceChatID, SourceThreadKey: sample.SourceThreadKey, InputSnapshot: snapshot,
+		HomeChatID: sample.HomeChatID, HomeThreadID: sample.HomeThreadID, Sources: sources, SnapshotMaxMessageID: maxID,
+	}, now)
+	return err
+}
+
+func (runner *AdviceRunner) failGroup(ctx context.Context, members []domain.AdviceBatch, triggers []domain.Record, cause error, now time.Time) error {
+	ids := memberIDs(members)
+	exhausted, err := runner.Repo.RecordGroupReevalFailure(ctx, ids, cause.Error(), highestOf(triggers), runner.Now())
+	if err != nil {
+		return err
+	}
+	slog.ErrorContext(ctx, "inbox advice group re-evaluation failed", "members", ids, "exhausted", exhausted, "error", cause)
+	if exhausted {
+		return runner.releaseInbound(ctx, members[0], triggers, now)
+	}
+	return nil
+}
+
+func memberIDs(members []domain.AdviceBatch) []int64 {
+	ids := make([]int64, 0, len(members))
+	for _, member := range members {
+		ids = append(ids, member.ID)
+	}
+	return ids
+}
+
+// runGroup has the group of a topic re-evaluated and writes the outcome in one transaction; it then edits the notices
+// of the members it changed and pings the operator when the counterpart's message changed one.
+func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.AdviceBatch, triggers []domain.Record, now time.Time) error {
+	ids := memberIDs(members)
+	reserved, err := runner.Repo.ReserveGroupReeval(ctx, ids, now, domain.RetryDelay)
+	if err != nil || !reserved {
+		return err
+	}
+	triggerRefs := make([]*domain.Record, 0, len(triggers))
+	for index := range triggers {
+		triggerRefs = append(triggerRefs, &triggers[index])
+	}
+	input := domain.BuildGroupReevalInput(members, triggerRefs)
+	allowResolved := slices.ContainsFunc(triggers, func(record domain.Record) bool { return record.Direction == domain.Out })
+	var inboundIDs []int64
+	for _, record := range triggers {
+		if record.Direction == domain.In {
+			inboundIDs = append(inboundIDs, record.MessageID)
+		}
+	}
+	raw, err := runner.Analyzer.ReevaluateGroup(ctx, input, allowResolved)
+	var parsed domain.GroupReevalOutcome
+	if err == nil {
+		parsed, err = domain.ParseGroupReevalOutput(raw, ids, inboundIDs, allowResolved)
+	}
+	if err != nil {
+		return runner.failGroup(ctx, members, triggers, err, now)
+	}
+
+	commit := domain.GroupCommit{MemberIDs: ids, Watermark: highestOf(triggers), Assignments: parsed.Assignments, ResolvedAt: now}
+	changed := map[int64]domain.AdviceAnalysisResult{}
+	pinged := map[int64]bool{}
+	for _, outcome := range parsed.Suggestions {
+		if !slices.ContainsFunc(members, func(member domain.AdviceBatch) bool { return member.ID == outcome.AdviceID }) {
+			continue
+		}
+		switch outcome.Decision {
+		case domain.GroupResolved:
+			commit.Resolutions = append(commit.Resolutions, outcome.AdviceID)
+		case domain.GroupUpdate:
+			encoded, err := outcome.Update.JSON()
+			if err != nil {
+				return runner.failGroup(ctx, members, triggers, err, now)
+			}
+			commit.Updates = append(commit.Updates, domain.GroupMemberUpdate{AdviceID: outcome.AdviceID, ResultJSON: string(encoded)})
+			changed[outcome.AdviceID] = *outcome.Update
+			pinged[outcome.AdviceID] = runner.assignedInbound(parsed.Assignments, triggers, outcome.AdviceID)
+		}
+	}
+	if batch, found := unassignedBatch(parsed.Assignments, triggers, members[0]); found {
+		commit.NewBatch = &batch
+	}
+	committed, err := runner.Repo.CommitGroupReeval(ctx, commit, runner.Now())
+	if err != nil || !committed {
+		return err
+	}
+	for _, member := range members {
+		if result, isChanged := changed[member.ID]; isChanged {
+			text := domain.FormatInboxAdviceNotification(member, result, noticeLimit)
+			runner.editNotice(ctx, member, text)
+			if pinged[member.ID] {
+				runner.sendProgressPing(ctx, member, result.Summary, now)
+			}
+		}
+		if slices.Contains(commit.Resolutions, member.ID) {
+			member.ResolvedAt = &now
+			runner.editNotice(ctx, member, domain.FormatResolvedAdviceNotice(member, noticeLimit))
+		}
+	}
+	return nil
+}
+
+// assignedInbound reports whether an inbound trigger was assigned to the advice.
+func (runner *AdviceRunner) assignedInbound(assignments []domain.GroupAssignment, triggers []domain.Record, adviceID int64) bool {
+	for _, assignment := range assignments {
+		if assignment.AdviceID == nil || *assignment.AdviceID != adviceID {
+			continue
+		}
+		if slices.ContainsFunc(triggers, func(record domain.Record) bool {
+			return record.MessageID == assignment.MessageID && record.Direction == domain.In
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+// unassignedBatch is the new batch for the triggers the group assigned to no advice.
+func unassignedBatch(assignments []domain.GroupAssignment, triggers []domain.Record, sample domain.AdviceBatch) (domain.NewAdviceBatch, bool) {
+	var anchors []*domain.Record
+	for _, assignment := range assignments {
+		if assignment.AdviceID != nil {
+			continue
+		}
+		for index := range triggers {
+			if triggers[index].MessageID == assignment.MessageID {
+				anchors = append(anchors, &triggers[index])
+			}
+		}
+	}
+	if len(anchors) == 0 {
+		return domain.NewAdviceBatch{}, false
+	}
+	snapshot, sources, maxID := domain.SnapshotFromAnchorRecords(anchors)
+	return domain.NewAdviceBatch{
+		SourceChatID: sample.SourceChatID, SourceThreadKey: sample.SourceThreadKey, InputSnapshot: snapshot,
+		HomeChatID: sample.HomeChatID, HomeThreadID: sample.HomeThreadID, Sources: sources, SnapshotMaxMessageID: maxID,
+		ChatTitle: sample.SourceChatTitle, ThreadTitle: sample.SourceThreadTitle,
+	}, true
+}
+
+// runSingle has one delivered advice re-evaluated and writes the outcome.
+func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBatch, records []domain.Record, highest int64, now time.Time) error {
+	reserved, err := runner.Repo.ReserveReeval(ctx, batch.ID, now, domain.RetryDelay)
+	if err != nil || !reserved {
+		return err
+	}
+	input := batch.BuildReevalInput(records, false)
+	inbound := batch.TriggeringInboundRefs(records, false)
+	fail := func(cause error) error {
+		_, err := runner.Repo.RecordReevalFailure(ctx, batch.ID, cause.Error(), highest, runner.Now())
+		slog.ErrorContext(ctx, "inbox advice re-evaluation failed", "batch", batch.ID, "error", cause)
+		return err
+	}
+	raw, err := runner.Analyzer.Reevaluate(ctx, input, true)
+	var outcome domain.ReevalOutcome
+	if err == nil {
+		outcome, err = domain.ParseReevalOutput(raw, true)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	switch outcome.Decision {
+	case domain.ReevalResolved:
+		committed, err := runner.Repo.CommitReevalResolved(ctx, batch.ID, now, highest, inbound)
+		if err != nil || !committed {
+			return err
+		}
+		batch.ResolvedAt = &now
+		runner.editNotice(ctx, batch, domain.FormatResolvedAdviceNotice(batch, noticeLimit))
+	case domain.ReevalUpdate:
+		encoded, err := outcome.Update.JSON()
+		if err != nil {
+			return fail(err)
+		}
+		committed, err := runner.Repo.CommitReevalUpdate(ctx, batch.ID, string(encoded), highest, inbound, runner.Now())
+		if err != nil || !committed {
+			return err
+		}
+		runner.editNotice(ctx, batch, domain.FormatInboxAdviceNotification(batch, *outcome.Update, noticeLimit))
+	case domain.ReevalSeparate:
+		_, err := runner.Repo.CommitReevalSeparate(ctx, batch.ID, highest, runner.Now())
+		return err
+	}
+	return nil
+}
+
+// editNotice rewrites the notice of a delivered advice; a failure is logged and does not stop the tick.
+func (runner *AdviceRunner) editNotice(ctx context.Context, batch domain.AdviceBatch, text string) {
+	if runner.chat == nil {
+		return
+	}
+	if batch.SentMessageID == nil {
+		slog.ErrorContext(ctx, "inbox advice re-evaluation has no sent message id", "batch", batch.ID)
+		return
+	}
+	if err := runner.chat.EditMessageText(ctx, batch.HomeChatID, *batch.SentMessageID, text, adviceKeyboard(batch)); err != nil {
+		slog.ErrorContext(ctx, "inbox advice home notification edit failed", "batch", batch.ID, "error", err)
+	}
+}
+
+// sendProgressPing replies to the notice of an advice the counterpart's message changed, and keeps the reply in the
+// discussion of the advice.
+func (runner *AdviceRunner) sendProgressPing(ctx context.Context, batch domain.AdviceBatch, summary string, now time.Time) {
+	if runner.chat == nil {
+		return
+	}
+	if batch.SentMessageID == nil {
+		slog.ErrorContext(ctx, "inbox advice progress message has no sent message id", "batch", batch.ID)
+		return
+	}
+	text := fmt.Sprintf(progressTextPattern, batch.ID, truncateRunes(summary, domain.ProgressSummaryLimit))
+	sentID, err := runner.chat.SendReply(ctx, batch.HomeChatID, batch.HomeThreadID, *batch.SentMessageID, text)
+	if err != nil {
+		slog.ErrorContext(ctx, "inbox advice progress message failed", "batch", batch.ID, "error", err)
+		return
+	}
+	_, err = runner.Repo.RecordDiscussionMessage(ctx, domain.AdviceDiscussionMessage{
+		AdviceID: batch.ID, Role: "brain", Text: text, Via: "telegram", ChatID: batch.HomeChatID, ThreadID: batch.HomeThreadID, TelegramMessageID: &sentID,
+	}, runner.Now())
+	if err != nil {
+		slog.ErrorContext(ctx, "inbox advice progress discussion record failed", "batch", batch.ID, "error", err)
+	}
+}
+
+func truncateRunes(text string, limit int) string {
+	runes := []rune(text)
+	if len(runes) <= limit {
+		return text
+	}
+	return string(runes[:limit])
+}
