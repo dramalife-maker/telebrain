@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -71,6 +72,11 @@ type FakeAgent struct {
 	Command    string
 	ScriptPath string
 	LogPath    string
+	// HoldScript, when set, makes each agent process keep the script file open that long whenever it reads it.
+	HoldScript time.Duration
+
+	mutex   sync.Mutex
+	cleared []agentscript.LogEntry
 }
 
 // NewFakeAgent prepares an agent whose files live in directory.
@@ -91,22 +97,49 @@ func NewFakeAgent(t testing.TB, directory string) *FakeAgent {
 
 // Args are the command-line arguments the agent configuration must carry.
 func (agent *FakeAgent) Args() []string {
-	return []string{"--script", agent.ScriptPath, "--log", agent.LogPath}
+	arguments := []string{"--script", agent.ScriptPath, "--log", agent.LogPath}
+	if agent.HoldScript > 0 {
+		arguments = append(arguments, "--hold-script-ms", strconv.Itoa(int(agent.HoldScript.Milliseconds())))
+	}
+	return arguments
 }
 
 // SetScript replaces the script atomically.
 func (agent *FakeAgent) SetScript(t testing.TB, script Script) {
 	t.Helper()
+	if err := agent.replaceScript(script); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// scriptReplaceTimeout and scriptReplaceRetry bound and pace the wait for an agent that has the script file open.
+const (
+	scriptReplaceTimeout = 10 * time.Second
+	scriptReplaceRetry   = 5 * time.Millisecond
+)
+
+// replaceScript writes script to a temporary file and renames it over the script file. Windows refuses to replace a
+// file another process has open, as an agent process does while it reads the script, so the rename is retried until
+// the reader lets go.
+func (agent *FakeAgent) replaceScript(script Script) error {
 	encoded, err := json.Marshal(script)
 	if err != nil {
-		t.Fatalf("marshal script: %v", err)
+		return fmt.Errorf("marshal script: %w", err)
 	}
 	temporaryPath := agent.ScriptPath + ".tmp"
 	if err := os.WriteFile(temporaryPath, encoded, 0o644); err != nil {
-		t.Fatalf("write script: %v", err)
+		return fmt.Errorf("write script: %w", err)
 	}
-	if err := os.Rename(temporaryPath, agent.ScriptPath); err != nil {
-		t.Fatalf("replace script: %v", err)
+	deadline := time.Now().Add(scriptReplaceTimeout)
+	for {
+		err := os.Rename(temporaryPath, agent.ScriptPath)
+		if err == nil {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("replace script: %w", err)
+		}
+		time.Sleep(scriptReplaceRetry)
 	}
 }
 
@@ -264,9 +297,19 @@ func PermissionAskPathRule(match, kind, path, reply string) Rule {
 	}}
 }
 
-// ClearLog truncates the agent log so later assertions ignore earlier traffic.
+// ReadFullLog returns every entry the agent has written, including those ClearLog removed from ReadLog.
+func (agent *FakeAgent) ReadFullLog() []agentscript.LogEntry {
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	return append(append([]agentscript.LogEntry(nil), agent.cleared...), agent.ReadLog()...)
+}
+
+// ClearLog truncates the agent log so later assertions ignore earlier traffic; ReadFullLog still returns it.
 func (agent *FakeAgent) ClearLog(t testing.TB) {
 	t.Helper()
+	agent.mutex.Lock()
+	defer agent.mutex.Unlock()
+	agent.cleared = append(agent.cleared, agent.ReadLog()...)
 	if err := os.WriteFile(agent.LogPath, nil, 0o644); err != nil {
 		t.Fatalf("clear agent log: %v", err)
 	}

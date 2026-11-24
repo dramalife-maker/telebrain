@@ -2,7 +2,6 @@ package harness
 
 import (
 	"context"
-	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -260,11 +259,7 @@ func (instance *Instance) CallTool(ctx context.Context, t testing.TB, client *mc
 
 func (instance *Instance) dumpDiagnostics(t testing.TB) {
 	t.Logf("telebrain output:\n%s", instance.ReadOutput())
-	var summaries []string
-	for _, request := range instance.Bot.ListRequests() {
-		summaries = append(summaries, fmt.Sprintf("%s%v", request.Method, request.Params))
-	}
-	t.Logf("fake bot requests: %s", strings.Join(summaries, ","))
+	t.Logf("timeline of the fake services (user updates, bot calls, agent log):\n%s", instance.Timeline())
 }
 
 // configure 從 setup 模式用設定 API 完成設定並等到 running。

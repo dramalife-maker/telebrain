@@ -3,8 +3,10 @@ package contracttests
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"telebrain/contract-tests/harness"
+	"telebrain/contract-tests/internal/agentscript"
 )
 
 // Feature: /task 抽取專案與標題
@@ -131,6 +133,33 @@ func Test_Task_ExtractionFallback(t *testing.T) {
 	emptySaved := savedSession(ctx, t, inst, topicEmpty)
 	if emptySaved.ProjectName != nil && *emptySaved.ProjectName != "" {
 		t.Fatalf("empty /task must not bind project: %v", emptySaved.ProjectName)
+	}
+}
+
+// Feature: /task 抽取失敗回退
+//
+//	Scenario: 第一個 /task 的背景回合正在讀腳本檔時換腳本，換腳本不會失敗（task-extraction-flake-repro: Task extraction fallback is verified deterministically）
+//	  Given 假 agent 每次讀腳本都把檔案開著 3 秒；第一個 /task 的原句已送進背景 session（它正在讀腳本）
+//	  When 立刻換成第二個 /task 的腳本
+//	  Then 換腳本成功，腳本檔是新腳本
+//
+//	換腳本用 rename 覆寫腳本檔；Windows 不能覆寫別的行程開著的檔案，沒有等待時會以 Access is denied 失敗。
+func Test_Task_ReplacingTheScriptDuringTheBackgroundTurn(t *testing.T) {
+	agent := harness.NewFakeAgent(t, t.TempDir())
+	agent.HoldScript = 3 * time.Second
+	_, inst := startWith(t, harness.Options{Agent: agent, Projects: []harness.ProjectSpec{{Name: projectAlpha}}})
+	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{extractFailRule(), pingRule()}})
+	reply := commandReply(t, inst, 0, "/task 幫我看一下今天的行程")
+	if !strings.Contains(reply, taskOpenedPrefix) {
+		t.Fatalf("fail-open reply = %q", reply)
+	}
+	inst.Agent.WaitPrompt(t, "幫我看一下今天的行程", eventTimeout)
+
+	inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{extractRule("missing-project", "幽靈"), pingRule()}})
+
+	script, err := agentscript.ReadScript(inst.Agent.ScriptPath)
+	if err != nil || len(script.Rules) != 2 || script.Rules[0].Match != extractMatch || !strings.Contains(script.Rules[0].Actions[0].Reply, "missing-project") {
+		t.Fatalf("script = %+v (%v)", script, err)
 	}
 }
 

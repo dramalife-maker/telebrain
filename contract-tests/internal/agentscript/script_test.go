@@ -65,6 +65,12 @@ func Test_ReadLog_ReturnsAppendedEntries_InOrder(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReadLog: %v", err)
 	}
+	for index := range got {
+		if got[index].AtNanos == 0 {
+			t.Fatalf("entry %d has no time", index)
+		}
+		got[index].AtNanos = 0
+	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("entries = %+v, want %+v", got, want)
 	}

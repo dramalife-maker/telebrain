@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"telebrain/contract-tests/internal/agentscript"
 	"telebrain/contract-tests/internal/mcpclient"
 )
 
@@ -1391,4 +1392,35 @@ func mustReadAllModels(t *testing.T, dbPath string) string {
 		t.Fatalf("read models: %v\n%s", err, out)
 	}
 	return string(out)
+}
+
+// Feature: 假 agent 的腳本檔
+//
+//	Scenario: 假 agent 正在讀腳本檔的瞬間換腳本，換腳本會等它讀完，而不是失敗（task-extraction-flake-repro: Task extraction fallback is verified deterministically）
+//	  Given 腳本檔被另一個行程開著讀取（Windows 上不能對開著的檔案做 rename 覆寫），300 毫秒後放開
+//	  When 換腳本
+//	  Then 換腳本成功，檔案內容是新腳本；等了至少約 300 毫秒
+func Test_FakeAgent_ReplaceScript_WaitsForAReader(t *testing.T) {
+	directory := t.TempDir()
+	agent := &FakeAgent{ScriptPath: filepath.Join(directory, "agent-script.json")}
+	if err := agent.replaceScript(Script{Rules: []Rule{{Match: "old"}}}); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := os.Open(agent.ScriptPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	released := time.AfterFunc(300*time.Millisecond, func() { _ = reader.Close() })
+	defer released.Stop()
+	started := time.Now()
+
+	replaceErr := agent.replaceScript(Script{Rules: []Rule{{Match: "new"}}})
+
+	script, readErr := agentscript.ReadScript(agent.ScriptPath)
+	if replaceErr != nil || readErr != nil || len(script.Rules) != 1 || script.Rules[0].Match != "new" {
+		t.Fatalf("replace: %v, read: %v, script: %+v", replaceErr, readErr, script)
+	}
+	if waited := time.Since(started); waited < 250*time.Millisecond {
+		t.Fatalf("replaced after %v while the file was open", waited)
+	}
 }

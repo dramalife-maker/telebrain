@@ -49,6 +49,17 @@ type BotRequest struct {
 	ResultMessageID int64
 	// FileParts maps multipart form field names to uploaded file bytes.
 	FileParts map[string]SentFilePart
+	// At is when the fake received the call.
+	At time.Time
+}
+
+// Inbound is one update a test injected for the bot to receive.
+type Inbound struct {
+	At       time.Time
+	UpdateID int64
+	ChatID   string
+	ThreadID string
+	Text     string
 }
 
 // ChatID returns the chat_id parameter as a string, or "".
@@ -107,6 +118,7 @@ type FakeBot struct {
 	nextMessageID int64
 	nextTopicID   int64
 	requests      []BotRequest
+	inbound       []Inbound
 	isClosed      bool
 	pollCount     int
 	files         map[string]*FakeFile
@@ -453,6 +465,7 @@ func (bot *FakeBot) enqueueUpdate(update map[string]any) {
 	bot.mutex.Lock()
 	defer bot.mutex.Unlock()
 	update["update_id"] = bot.nextUpdateID
+	bot.inbound = append(bot.inbound, describeInbound(update, bot.nextUpdateID))
 	bot.nextUpdateID++
 	bot.queuedUpdates = append(bot.queuedUpdates, update)
 	bot.updateArrived.Broadcast()
@@ -480,7 +493,7 @@ func (bot *FakeBot) serveHTTP(writer http.ResponseWriter, request *http.Request)
 
 	bot.mutex.Lock()
 	index := len(bot.requests)
-	bot.requests = append(bot.requests, BotRequest{Method: method, Params: params, FileParts: fileParts})
+	bot.requests = append(bot.requests, BotRequest{Method: method, Params: params, FileParts: fileParts, At: time.Now()})
 	if method == "getFile" {
 		fileID := formatParam(params["file_id"])
 		file := bot.files[fileID]
@@ -511,7 +524,7 @@ func (bot *FakeBot) serveHTTP(writer http.ResponseWriter, request *http.Request)
 
 func (bot *FakeBot) serveFileDownload(writer http.ResponseWriter, filePath string) {
 	bot.mutex.Lock()
-	bot.requests = append(bot.requests, BotRequest{Method: "downloadFile", Params: map[string]any{"file_path": filePath}})
+	bot.requests = append(bot.requests, BotRequest{Method: "downloadFile", Params: map[string]any{"file_path": filePath}, At: time.Now()})
 	var file *FakeFile
 	for _, candidate := range bot.files {
 		if candidate.FilePath == filePath {
@@ -680,4 +693,28 @@ func parseParams(request *http.Request) (map[string]any, map[string]SentFilePart
 		}
 	}
 	return params, fileParts
+}
+
+// ListInbound returns every update injected so far, in order.
+func (bot *FakeBot) ListInbound() []Inbound {
+	bot.mutex.Lock()
+	defer bot.mutex.Unlock()
+	return append([]Inbound(nil), bot.inbound...)
+}
+
+// describeInbound summarizes an injected update: a message by its chat, topic and text, a button press by its data.
+func describeInbound(update map[string]any, updateID int64) Inbound {
+	inbound := Inbound{At: time.Now(), UpdateID: updateID}
+	if message, isMessage := update["message"].(map[string]any); isMessage {
+		if chat, isChat := message["chat"].(map[string]any); isChat {
+			inbound.ChatID = formatParam(chat["id"])
+		}
+		inbound.ThreadID = formatParam(message["message_thread_id"])
+		inbound.Text = formatParam(message["text"])
+		return inbound
+	}
+	if query, isQuery := update["callback_query"].(map[string]any); isQuery {
+		inbound.Text = "button " + formatParam(query["data"])
+	}
+	return inbound
 }

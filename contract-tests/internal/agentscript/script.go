@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 )
 
 const (
@@ -90,10 +91,15 @@ type LogEntry struct {
 	// AskKind and Title are set for KindPermission; IsError true means the client rejected.
 	AskKind string `json:"ask_kind,omitempty"`
 	Title   string `json:"title,omitempty"`
+	// AtNanos is when the entry was written, in Unix nanoseconds; AppendLog sets it when zero.
+	AtNanos int64 `json:"at_ns,omitempty"`
 }
 
 // AppendLog writes one entry to the log file.
 func AppendLog(path string, entry LogEntry) error {
+	if entry.AtNanos == 0 {
+		entry.AtNanos = time.Now().UnixNano()
+	}
 	line, err := json.Marshal(entry)
 	if err != nil {
 		return fmt.Errorf("marshal log entry: %w", err)

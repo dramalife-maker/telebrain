@@ -4,6 +4,7 @@
 //
 //	--script <path>  JSON agentscript.Script, re-read on every prompt
 //	--log <path>     JSONL agentscript.LogEntry file
+//	--hold-script-ms <n>  keep the script file open n milliseconds each time it is read
 package main
 
 import (
@@ -13,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,6 +63,8 @@ type agentSession struct {
 type fakeAgent struct {
 	scriptPath string
 	logPath    string
+	// holdScript is how long the script file stays open while it is read.
+	holdScript time.Duration
 
 	stdout      *bufio.Writer
 	stdoutMutex sync.Mutex
@@ -114,8 +118,29 @@ func (agent *fakeAgent) parseFlags(arguments []string) {
 		case arguments[index] == "--log" && hasValue:
 			agent.logPath = arguments[index+1]
 			index++
+		case arguments[index] == "--hold-script-ms" && hasValue:
+			if milliseconds, err := strconv.Atoi(arguments[index+1]); err == nil {
+				agent.holdScript = time.Duration(milliseconds) * time.Millisecond
+			}
+			index++
 		}
 	}
+}
+
+// readScript loads the script; with holdScript set the file stays open that long, as a slow reader would keep it.
+func (agent *fakeAgent) readScript() (agentscript.Script, error) {
+	if agent.holdScript <= 0 {
+		return agentscript.ReadScript(agent.scriptPath)
+	}
+	file, err := os.Open(agent.scriptPath)
+	if err != nil {
+		return agentscript.ReadScript(agent.scriptPath)
+	}
+	defer file.Close()
+	time.Sleep(agent.holdScript)
+	var script agentscript.Script
+	err = json.NewDecoder(file).Decode(&script)
+	return script, err
 }
 
 func (agent *fakeAgent) dispatch(request rpcRequest) {
@@ -143,7 +168,7 @@ func (agent *fakeAgent) dispatch(request rpcRequest) {
 		}
 		_ = json.Unmarshal(request.Params, &params)
 		agent.appendLog(agentscript.LogEntry{Kind: agentscript.KindResume, Session: params.SessionID, Cwd: params.Cwd})
-		script, _ := agentscript.ReadScript(agent.scriptPath)
+		script, _ := agent.readScript()
 		if script.ResumeFail != "" {
 			agent.fail(request.ID, script.ResumeFail)
 			return
@@ -219,7 +244,7 @@ func (agent *fakeAgent) handlePrompt(request rpcRequest) {
 	session := agent.sessions[params.SessionID]
 	agent.sessionsMutex.Unlock()
 
-	script, err := agentscript.ReadScript(agent.scriptPath)
+	script, err := agent.readScript()
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "fakeagent:", err)
 	}
