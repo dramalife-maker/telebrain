@@ -1,6 +1,6 @@
 # Go 版 Test_Task_ExtractionFallback 偶發失敗
 
-- 狀態：已找到根因並修正（2026-11-25，task-extraction-flake-repro，待驗收）；第 1 輪與第 2 輪是兩個不同的 harness 問題
+- 狀態：已解決（main 80a2971，task-extraction-flake-repro）；第 1 輪與第 2 輪是兩個不同的 harness 問題
 - 症狀：
   - go-schedules 時五號的基線跑過一次失敗；go-schedule-add-guard 時五號第一輪又失敗一次。
   - 單跑都無法重現：五號 25 次、15 次，pm2 20 次，皆 0 失敗。
