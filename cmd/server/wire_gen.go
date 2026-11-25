@@ -137,8 +137,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	getSettings := query5.NewGetSettings(syncRepository)
 	saveSettings := command4.NewSaveSettings(syncRepository, hub)
 	runner := todosync.NewRunner()
-	schedulerTimezone := query5.NewSchedulerTimezone(settingsRepository)
-	getStatus := query5.NewGetStatus(syncRepository, syncRepository, runner, schedulerTimezone)
+	getStatus := query5.NewGetStatus(syncRepository, syncRepository, runner)
 	resolver := agent.NewResolver(settingsRepository)
 	suggester := provideConnectorSuggester(resolver, settingsRepository)
 	suggestConnector := query5.NewSuggestConnector(probeTools, suggester)
@@ -159,8 +158,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	scheduleRepository := repository.NewScheduleRepository(db)
 	listSchedules := query8.NewListSchedules(scheduleRepository)
 	getSchedule := query8.NewGetSchedule(scheduleRepository)
+	previewRule := query8.NewPreviewRule(v)
 	settingsReader := scheduling.NewSettingsReader(settingsRepository)
-	previewRule := query8.NewPreviewRule(settingsReader, v)
 	findProject := query7.NewFindProject(projectRepository)
 	getProject := query7.NewGetProject(projectRepository)
 	projectLookup := scheduling.NewProjectLookup(findProject, listProjects, getProject)
@@ -168,7 +167,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	replaceSchedule := command7.NewReplaceSchedule(scheduleRepository, settingsReader, projectLookup, hub, v)
 	deleteSchedule := command7.NewDeleteSchedule(scheduleRepository, hub)
 	pauseSchedule := command7.NewPauseSchedule(scheduleRepository, hub, v)
-	resumeSchedule := command7.NewResumeSchedule(scheduleRepository, settingsReader, hub, v)
+	resumeSchedule := command7.NewResumeSchedule(scheduleRepository, hub, v)
 	scheduleController := schedule.NewController(listSchedules, getSchedule, previewRule, createSchedule, replaceSchedule, deleteSchedule, pauseSchedule, resumeSchedule)
 	sessionRepository := repository.NewSessionRepository(db)
 	listSessions := query9.NewListSessions(sessionRepository)
@@ -253,8 +252,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	inboxController := inbox2.NewController(listInbox, addCandidate, dismissCandidate, restoreCandidate, acceptAdvice, dismissAdvice, restoreAdvice, getAdviceThread, sendAdviceMessage, adoptAdviceDraft, discardAdviceProposal, state)
 	handle := heartbeat.NewHandle()
 	testticksController := provideTestTicks(tickTriggers, adviceRunner, handle, settingsRepository, state)
-	followupController := followup.NewController(listFollowups, settingsReader)
-	getCalendar := query13.NewGetCalendar(settingsRepository, todoRepository, scheduleRepository, v)
+	followupController := followup.NewController(listFollowups)
+	getCalendar := query13.NewGetCalendar(todoRepository, scheduleRepository, v)
 	calendarController := calendar.NewController(getCalendar)
 	changelogController := provideChangelogController()
 	modelCatalogRepository := repository.NewModelCatalogRepository(db)
@@ -335,7 +334,7 @@ var (
 	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), scheduling.NewProjectLookup, wire.Bind(new(schedule2.ProjectLookup), new(*scheduling.ProjectLookup)), command7.NewCreateSchedule, command7.NewEditSchedule, command7.NewReplaceSchedule, command7.NewCancelSchedule, command7.NewDeleteSchedule, command7.NewPauseSchedule, command7.NewResumeSchedule, command7.NewClaimSchedule, command7.NewRecordScheduleRun, query8.NewListSchedules, query8.NewListForTool, query8.NewGetSchedule, query8.NewPreviewRule, query8.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
 
 	// TodoSyncSet provides the todo connectors, the sync settings and status, and the sync service.
-	TodoSyncSet = wire.NewSet(command4.NewCreateConnector, command4.NewUpdateConnector, command4.NewDeleteConnector, command4.NewSaveSettings, query5.NewListConnectors, query5.NewProbeTools, wire.Bind(new(query5.ToolLister), new(*query5.ProbeTools)), provideConnectorSuggester, query5.NewSuggestConnector, query5.NewListConnectorTools, query5.NewPreviewConnector, query5.NewTestPush, query5.NewGetSettings, query5.NewGetStatus, query5.NewSchedulerTimezone, wire.Bind(new(query5.TimezoneSource), new(*query5.SchedulerTimezone)), todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query5.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
+	TodoSyncSet = wire.NewSet(command4.NewCreateConnector, command4.NewUpdateConnector, command4.NewDeleteConnector, command4.NewSaveSettings, query5.NewListConnectors, query5.NewProbeTools, wire.Bind(new(query5.ToolLister), new(*query5.ProbeTools)), provideConnectorSuggester, query5.NewSuggestConnector, query5.NewListConnectorTools, query5.NewPreviewConnector, query5.NewTestPush, query5.NewGetSettings, query5.NewGetStatus, todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query5.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
 
 	// AttachmentSet provides the cleanup of the documents users uploaded and the records the conversation keeps of them.
 	AttachmentSet = wire.NewSet(query15.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query15.GetRetention)), command13.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command13.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)

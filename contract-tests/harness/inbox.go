@@ -12,8 +12,7 @@ import (
 	"time"
 )
 
-// InboxSchedulerLocation is the timezone used to format digest_times HH:MM.
-// Matches telebrain's default scheduler.timezone (Asia/Taipei).
+// InboxSchedulerLocation is the time zone digest_times HH:MM are read in: Taiwan time.
 const InboxSchedulerLocation = "Asia/Taipei"
 
 // digestSlotLookback is how far before "now" the sole digest_times entry is placed.

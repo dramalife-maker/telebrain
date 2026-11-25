@@ -15,6 +15,8 @@ import (
 	"telebrain/domain/schedule"
 	"telebrain/domain/scheduledraft"
 	settingsdomain "telebrain/domain/settings"
+
+	"pkg/taipei"
 )
 
 // DefaultTimeout is how long a draft may take.
@@ -170,12 +172,8 @@ func (command *DraftSchedule) contextOf(config settingsdomain.Config, settings s
 		text := strconv.FormatInt(*config.Chat.HomeThreadID, 10)
 		homeThread = &text
 	}
-	localNow := command.now().UTC().Format("2006-01-02 15:04")
-	if zone, zoneErr := time.LoadLocation(config.Scheduler.Timezone); zoneErr == nil {
-		localNow = command.now().In(zone).Format("2006-01-02 15:04")
-	}
 	return scheduledraft.Context{
-		LocalNow: localNow, Timezone: config.Scheduler.Timezone, AllowedChats: chats,
+		LocalNow: taipei.In(command.now()).Format("2006-01-02 15:04"), Timezone: taipei.Name, AllowedChats: chats,
 		HomeChatID: strconv.FormatInt(config.Chat.GroupID, 10), HomeThreadID: homeThread,
 		Agents: settings.Agents, BrainAgent: config.Brain.Agent, Projects: projects,
 	}

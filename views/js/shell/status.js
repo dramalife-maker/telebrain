@@ -73,21 +73,13 @@ let consecutiveStatusFailures = 0;
 let lastSuccessfulStatusTime = null;
 let lastStatusWasUnreachable = false;
 
-function getStatusTimezone() {
-  if (typeof savedConfig !== 'undefined' && savedConfig?.scheduler?.timezone) {
-    return savedConfig.scheduler.timezone;
-  }
-  return Intl.DateTimeFormat().resolvedOptions().timeZone;
-}
-
 function formatStatusTime(date) {
   if (!date) return '';
-  const tz = getStatusTimezone();
   try {
     const dtf = new Intl.DateTimeFormat('zh-Hant', {
       hour: '2-digit', minute: '2-digit', second: '2-digit',
       hour12: false,
-      ...(tz ? { timeZone: tz } : {})
+      timeZone: TAIWAN_TIMEZONE
     });
     return dtf.format(date);
   } catch (_) {

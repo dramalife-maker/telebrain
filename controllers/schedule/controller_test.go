@@ -36,14 +36,14 @@ func newHarness(t *testing.T) *harness {
 	t.Helper()
 	repository, publisher := fake.NewSchedules(), &todofake.Publisher{}
 	repository.ProjectNames[7] = "alpha"
-	settings := &fake.Settings{Value: schedule.Settings{Timezone: "Asia/Taipei", Agents: []string{"fake"}, ConfiguredAgents: []string{"fake"}, AllowedChats: []int64{1001}}}
+	settings := &fake.Settings{Value: schedule.Settings{Agents: []string{"fake"}, ConfiguredAgents: []string{"fake"}, AllowedChats: []int64{1001}}}
 	projects := fake.Projects{Enabled: map[string]int64{"alpha": 7}}
 	clock := func() time.Time { return now }
 	var source scheduling.SettingsSource = settings
 	controller := schedulectrl.NewController(
-		query.NewListSchedules(repository), query.NewGetSchedule(repository), query.NewPreviewRule(source, clock),
+		query.NewListSchedules(repository), query.NewGetSchedule(repository), query.NewPreviewRule(clock),
 		command.NewCreateSchedule(repository, source, projects, publisher, clock), command.NewReplaceSchedule(repository, source, projects, publisher, clock),
-		command.NewDeleteSchedule(repository, publisher), command.NewPauseSchedule(repository, publisher, clock), command.NewResumeSchedule(repository, source, publisher, clock),
+		command.NewDeleteSchedule(repository, publisher), command.NewPauseSchedule(repository, publisher, clock), command.NewResumeSchedule(repository, publisher, clock),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/schedules", handler.QueryHandler(controller.List))

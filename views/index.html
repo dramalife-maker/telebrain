@@ -345,7 +345,7 @@
             <label for="f-inbox.digest_times">摘要時間</label>
             <input id="f-inbox.digest_times" type="text" placeholder="12:30, 20:00">
           </div>
-          <p class="hint">以逗號分隔的 HH:MM；時區同系統 scheduler.timezone。</p>
+          <p class="hint">以逗號分隔的 HH:MM；台灣時間。</p>
           <div class="row">
             <label for="f-inbox.raw_retention_days">原始訊息保留天數</label>
             <input id="f-inbox.raw_retention_days" type="number" min="0">
@@ -484,7 +484,7 @@
             <label for="f-heartbeat.active_hours">活動時段（可選）</label>
             <input id="f-heartbeat.active_hours" type="text" placeholder="08:00-23:00">
           </div>
-          <p class="hint">定時喚醒主對話的 agent，依 brain 工作目錄的 <code>HEARTBEAT.md</code> 清單行動；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。時段含起點不含終點，可跨夜，時區同 scheduler.timezone；空白＝全天。</p>
+          <p class="hint">定時喚醒主對話的 agent，依 brain 工作目錄的 <code>HEARTBEAT.md</code> 清單行動；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。時段含起點不含終點，可跨夜，台灣時間；空白＝全天。</p>
         </section>
         <section data-section-panel="agents" data-advanced hidden>
           <div class="agent-container">
@@ -585,10 +585,6 @@
           <div class="row">
             <label for="f-scheduler.max_lateness_minutes">最大延遲（分鐘）</label>
             <input id="f-scheduler.max_lateness_minutes" type="number" min="1">
-          </div>
-          <div class="row">
-            <label for="f-scheduler.timezone">時區</label>
-            <input id="f-scheduler.timezone" type="text">
           </div>
         </section>
         <section data-section-panel="todo-types" data-advanced hidden>

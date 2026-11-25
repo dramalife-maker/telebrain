@@ -90,7 +90,6 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	config := settingsdomain.NewFirstRunConfig()
-	config.Scheduler.Timezone = "Asia/Taipei"
 	config.Inbox.UserClientConfigured = true
 	f := &fixture{
 		advice:     repository.NewInboxAdviceRepository(db),

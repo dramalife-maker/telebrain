@@ -3,10 +3,6 @@ const inboxBusyItems = new Set();
 let inboxDismissAllBusy = false;
 let inboxKeepExpiredOpen = false;
 
-function inboxTimezone() {
-  return (savedConfig && savedConfig.scheduler && savedConfig.scheduler.timezone) || 'Asia/Taipei';
-}
-
 function formatInboxDigestLine(lastUtc, nextUtc, tz) {
   const lastText = lastUtc ? scheduleTimeText(lastUtc, tz) : '';
   const nextText = nextUtc ? scheduleTimeText(nextUtc, tz) : '';
@@ -50,7 +46,7 @@ async function refreshInbox() {
 
   updateInboxBadge(res.pending_count || 0);
 
-  const tz = inboxTimezone();
+  const tz = TAIWAN_TIMEZONE;
   const digestEl = el('inbox-digest-line');
   if (digestEl) digestEl.textContent = formatInboxDigestLine(res.last_digest_at, res.next_digest_at, tz);
 
@@ -315,7 +311,7 @@ function rerenderInboxList() {
     expItems,
     selected,
     isSelectedExpired,
-    inboxTimezone()
+    TAIWAN_TIMEZONE
   );
 }
 

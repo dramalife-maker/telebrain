@@ -14,7 +14,7 @@ const settingsReadfirstInputIds = [
   'f-brain.operator_salutation', 'f-brain.briefing',
   'f-heartbeat.enabled', 'f-heartbeat.interval_minutes', 'f-heartbeat.active_hours',
   'f-mcp.host', 'f-mcp.port',
-  'f-scheduler.poll_interval_seconds', 'f-scheduler.max_lateness_minutes', 'f-scheduler.timezone',
+  'f-scheduler.poll_interval_seconds', 'f-scheduler.max_lateness_minutes',
 ];
 
 function initializeReadfirstRows() {
@@ -190,7 +190,7 @@ function renderSettingsGroups() {
     brain: `${config.brain?.agent || '未設定'} · ${config.brain?.model || '預設模型'}`,
     agents: `${Object.keys(config.agents || {}).length} 個 Agent`,
     models: '各 Agent 的模型清單',
-    system: `MCP ${config.mcp?.host}:${config.mcp?.port} · ${config.scheduler?.timezone}`,
+    system: `MCP ${config.mcp?.host}:${config.mcp?.port} · 台灣時間`,
     'todo-types': typeof todoTypeSummary === 'function' ? todoTypeSummary() : '',
     'todo-sync': typeof todoSyncSummary === 'function' ? todoSyncSummary() : '',
     logs: '每 3 秒更新',

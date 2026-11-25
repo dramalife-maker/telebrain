@@ -2,30 +2,27 @@
 package followup
 
 import (
-	"errors"
 	"log/slog"
-	"time"
 
 	followupquery "telebrain/application/followup/query"
-	scheduling "telebrain/application/schedule"
 	"telebrain/controllers/handler"
 	"telebrain/domain/followup"
 
 	errorpkg "pkg/error"
+	"pkg/taipei"
 )
 
-// timeLayout is a next run as the console shows it, in the scheduler timezone.
+// timeLayout is a next run as the console shows it, in Taiwan time.
 const timeLayout = "2006-01-02 15:04"
 
 // Controller handles /api/followups.
 type Controller struct {
-	list     *followupquery.ListFollowups
-	settings scheduling.SettingsSource
+	list *followupquery.ListFollowups
 }
 
 // NewController creates the controller.
-func NewController(list *followupquery.ListFollowups, settings scheduling.SettingsSource) *Controller {
-	return &Controller{list: list, settings: settings}
+func NewController(list *followupquery.ListFollowups) *Controller {
+	return &Controller{list: list}
 }
 
 // Item is a followup in progress as the console lists it.
@@ -42,20 +39,8 @@ type ListResponse struct {
 	Followups []Item `json:"followups"`
 }
 
-// List returns the active followups with their next run in the scheduler timezone.
+// List returns the active followups with their next run in Taiwan time.
 func (controller *Controller) List(req *handler.EmptyRequest) (ListResponse, error) {
-	settings, err := controller.settings.Handle(req.Ctx.Context())
-	var invalid *scheduling.InvalidSettingsError
-	if errors.As(err, &invalid) || errors.Is(err, scheduling.ErrSetupIncomplete) {
-		return ListResponse{}, errorpkg.ErrInvalidParameter.Err().WithMessage("%s", err.Error())
-	}
-	if err != nil {
-		return ListResponse{}, listFailure(err)
-	}
-	zone, err := time.LoadLocation(settings.Timezone)
-	if err != nil || settings.Timezone == "" {
-		return ListResponse{}, errorpkg.ErrInvalidParameter.Err().WithMessage("認不得的時區 %q", settings.Timezone)
-	}
 	rows, err := controller.list.Handle(req.Ctx.Context(), followup.ConsoleListLimit)
 	if err != nil {
 		return ListResponse{}, listFailure(err)
@@ -63,7 +48,7 @@ func (controller *Controller) List(req *handler.EmptyRequest) (ListResponse, err
 	items := make([]Item, 0, len(rows))
 	for _, row := range rows {
 		if row.Status == followup.StatusActive {
-			items = append(items, Item{ID: row.ID, Title: row.Title, NextRun: row.NextRun.In(zone).Format(timeLayout), AttemptCount: row.AttemptCount})
+			items = append(items, Item{ID: row.ID, Title: row.Title, NextRun: taipei.In(row.NextRun).Format(timeLayout), AttemptCount: row.AttemptCount})
 		}
 	}
 	return ListResponse{OK: true, Followups: items}, nil

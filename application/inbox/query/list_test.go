@@ -47,7 +47,6 @@ func (state stateFake) ImportOnce(context.Context, *time.Time) (bool, error) { r
 
 func loaded(configured bool) *fake.Settings {
 	config := settingsdomain.NewFirstRunConfig()
-	config.Scheduler.Timezone = "Asia/Taipei"
 	config.Inbox.UserClientConfigured = configured
 	return &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}}
 }

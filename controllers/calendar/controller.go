@@ -6,10 +6,8 @@ import (
 	"log/slog"
 
 	calendarquery "telebrain/application/calendar/query"
-	scheduling "telebrain/application/schedule"
 	"telebrain/controllers/handler"
 	tododto "telebrain/controllers/todo/dto"
-	"telebrain/domain/schedule"
 
 	errorpkg "pkg/error"
 )
@@ -73,17 +71,15 @@ func (controller *Controller) Get(req *handler.QueryRequest[Query]) (Response, e
 	return response, nil
 }
 
-// failure maps a calendar failure to the error the console shows: a refused range, setting or time zone keeps its own
-// text, and a failed read answers its message with the cause only in the log.
+// failure maps a calendar failure to the error the console shows: a refused range keeps its own text, and a failed
+// read answers its message with the cause only in the log.
 func failure(err error) error {
 	var (
 		rangeErr *calendarquery.RangeError
 		readErr  *calendarquery.ReadError
-		invalid  *scheduling.InvalidSettingsError
-		badRule  schedule.BadSchedule
 	)
 	switch {
-	case errors.As(err, &rangeErr), errors.As(err, &invalid), errors.As(err, &badRule):
+	case errors.As(err, &rangeErr):
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("%s", err.Error())
 	case errors.As(err, &readErr):
 		slog.Error(readErr.Message, "error", readErr.Cause)

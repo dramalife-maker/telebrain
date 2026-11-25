@@ -51,7 +51,7 @@
       <label>執行方式</label><div class="schedule-create-group"><button type="button" data-kind="static" aria-pressed="${kind==='static'}">提醒</button><button type="button" data-kind="agent" aria-pressed="${kind==='agent'}">Agent</button></div>
       <label id="sc-agent-label" for="sc-agent">Agent</label><select id="sc-agent">${agents.map(a=>`<option value="${esc(a)}">${esc(a)}</option>`).join('')}</select>
       <label>重複</label><div id="sc-rule" class="schedule-create-rule"></div>
-      <label>下次執行</label><span id="sc-next">${esc(scheduleTimeText(draft.next_run, getScheduleTimezone()) || '計算中…')}</span>
+      <label>下次執行</label><span id="sc-next">${esc(scheduleTimeText(draft.next_run, TAIWAN_TIMEZONE) || '計算中…')}</span>
       <label>傳到</label><div class="schedule-create-group" id="sc-chats">${chats.map(([id,c])=>`<button type="button" data-chat="${esc(id)}" aria-pressed="${id===draft.chat_id}">${esc(c.label || id)}</button>`).join('')}</div>
       <label for="sc-prompt" id="sc-prompt-label">${kind==='static'?'送出文字':'交給 Agent 的指令'}</label><textarea id="sc-prompt">${esc(draft.prompt)}</textarea>
     </div><div id="sc-preview-error" class="schedule-create-rule-error" hidden></div><div id="sc-create-error"></div><div class="schedule-create-footer"><span class="schedule-create-hint">編輯後會更新下次執行時間</span><div class="schedule-create-actions"><button type="button" id="sc-redescribe">重新描述</button><button type="button" id="sc-create" class="primary">建立排程</button></div></div>`;
@@ -69,7 +69,7 @@
       onPreviewSuccess: ({ cron, is_recurring, next_run }) => {
         draft.cron = cron;
         draft.is_recurring = is_recurring;
-        el('sc-next').textContent = scheduleTimeText(next_run, getScheduleTimezone());
+        el('sc-next').textContent = scheduleTimeText(next_run, TAIWAN_TIMEZONE);
         el('sc-create').disabled = false;
         el('sc-preview-error').hidden = true;
       },

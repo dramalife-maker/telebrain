@@ -207,8 +207,6 @@ var (
 		todosyncquery.NewTestPush,
 		todosyncquery.NewGetSettings,
 		todosyncquery.NewGetStatus,
-		todosyncquery.NewSchedulerTimezone,
-		wire.Bind(new(todosyncquery.TimezoneSource), new(*todosyncquery.SchedulerTimezone)),
 		todosyncservice.NewRunner,
 		wire.Bind(new(todosyncdomain.Trigger), new(*todosyncservice.Runner)),
 		wire.Bind(new(todosyncquery.RunState), new(*todosyncservice.Runner)),

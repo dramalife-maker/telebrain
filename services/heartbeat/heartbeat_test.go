@@ -37,7 +37,6 @@ type fixture struct {
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	config := settingsdomain.NewFirstRunConfig()
-	config.Scheduler.Timezone = "Asia/Taipei"
 	config.Heartbeat.Enabled = true
 	f := &fixture{
 		runner:   &runnerFake{outcome: domain.Silent},
@@ -66,21 +65,20 @@ func activeHours(text string) *string { return &text }
 //	  Then 前四次分別是 Disabled、OutsideActiveHours、EmptyChecklist、EmptyChecklist，執行器沒被呼叫；最後一次 Ran，prompt 以 [heartbeat] 開頭並含清單項目
 func Test_Tick_DecidesFromTheSettingsTheHoursAndTheChecklist(t *testing.T) {
 	f := newFixture(t)
-	taipei := f.now.Location()
 	config := f.settings.Result.Config.Heartbeat
 
 	disabled := config
 	disabled.Enabled = false
-	first, _ := f.heartbeat.Tick(t.Context(), disabled, taipei, f.now)
+	first, _ := f.heartbeat.Tick(t.Context(), disabled, f.now)
 	config.ActiveHours = activeHours("09:00-10:00")
-	second, _ := f.heartbeat.Tick(t.Context(), config, taipei, f.now)
+	second, _ := f.heartbeat.Tick(t.Context(), config, f.now)
 	config.ActiveHours = activeHours("14:00-15:00")
-	third, _ := f.heartbeat.Tick(t.Context(), config, taipei, f.now)
+	third, _ := f.heartbeat.Tick(t.Context(), config, f.now)
 	f.writeChecklist(t, "# Heartbeat\n")
-	fourth, _ := f.heartbeat.Tick(t.Context(), config, taipei, f.now)
+	fourth, _ := f.heartbeat.Tick(t.Context(), config, f.now)
 	calledBefore := len(f.runner.prompts)
 	f.writeChecklist(t, "# Heartbeat\n- check the deploy status\n")
-	fifth, turn := f.heartbeat.Tick(t.Context(), config, taipei, f.now)
+	fifth, turn := f.heartbeat.Tick(t.Context(), config, f.now)
 
 	if first != domain.Disabled || second != domain.OutsideActiveHours || third != domain.EmptyChecklist || fourth != domain.EmptyChecklist || calledBefore != 0 {
 		t.Fatalf("ticks %v %v %v %v, runner called %d times", first, second, third, fourth, calledBefore)
@@ -92,36 +90,36 @@ func Test_Tick_DecidesFromTheSettingsTheHoursAndTheChecklist(t *testing.T) {
 
 // Feature: 心跳 tick
 //
-//	Scenario: 活躍時段在設定時區換算：同一個時刻在台北時區內、在東京時區外；跨夜時段與結束時刻不含（go-heartbeat-followups: Heartbeat parity）
-//	  Given 注入的時鐘（UTC 06:30，也就是台北 14:30、東京 15:30）與清單
-//	  When 以時段 14:00-15:00 在台北與東京 tick；以跨夜時段 22:00-06:00 與 14:00-14:30 在台北 tick
-//	  Then 台北在時段內（Ran）、東京在時段外；跨夜時段不含 14:30；結束時刻 14:30 不含（OutsideActiveHours）
-func Test_Tick_ActiveHoursUseTheSettingsZone(t *testing.T) {
+//	Scenario: 活躍時段一律以台灣時間換算；跨夜時段與結束時刻不含（remove-scheduler-timezone: Time zone is fixed to Taiwan time；go-heartbeat-followups: Heartbeat parity）
+//	  Given 注入的時鐘（UTC 06:30，也就是台灣 14:30）與清單
+//	  When 以時段 14:00-15:00、06:00-07:00（UTC 的同一時刻落在這段）、跨夜 22:00-06:00、14:00-14:30 tick
+//	  Then 14:00-15:00 在時段內（Ran）；06:00-07:00 在時段外（不以 UTC 換算）；跨夜時段不含 14:30；結束時刻 14:30 不含（OutsideActiveHours）
+func Test_Tick_ActiveHoursAreTaiwanTime(t *testing.T) {
 	f := newFixture(t)
 	f.writeChecklist(t, "- a\n")
-	taipei, tokyo := f.now.Location(), time.FixedZone("+09", 9*3600)
 	moment := f.now.UTC()
 	config := f.settings.Result.Config.Heartbeat
 	config.ActiveHours = activeHours("14:00-15:00")
 
-	inTaipei, _ := f.heartbeat.Tick(t.Context(), config, taipei, moment)
-	inTokyo, _ := f.heartbeat.Tick(t.Context(), config, tokyo, moment)
+	inside, _ := f.heartbeat.Tick(t.Context(), config, moment)
+	config.ActiveHours = activeHours("06:00-07:00")
+	inUTCHours, _ := f.heartbeat.Tick(t.Context(), config, moment)
 	config.ActiveHours = activeHours("22:00-06:00")
-	overnight, _ := f.heartbeat.Tick(t.Context(), config, taipei, moment)
+	overnight, _ := f.heartbeat.Tick(t.Context(), config, moment)
 	config.ActiveHours = activeHours("14:00-14:30")
-	atEnd, _ := f.heartbeat.Tick(t.Context(), config, taipei, moment)
+	atEnd, _ := f.heartbeat.Tick(t.Context(), config, moment)
 
-	if inTaipei != domain.Ran || inTokyo != domain.OutsideActiveHours || overnight != domain.OutsideActiveHours || atEnd != domain.OutsideActiveHours {
-		t.Fatalf("ticks %v %v %v %v", inTaipei, inTokyo, overnight, atEnd)
+	if inside != domain.Ran || inUTCHours != domain.OutsideActiveHours || overnight != domain.OutsideActiveHours || atEnd != domain.OutsideActiveHours {
+		t.Fatalf("ticks %v %v %v %v", inside, inUTCHours, overnight, atEnd)
 	}
 }
 
 // Feature: 心跳 tick
 //
-//	Scenario: TickNow 每次重讀設定；讀不到設定或時區無法解析時回對應狀態且不呼叫 agent；回合的結果原樣帶出（go-heartbeat-followups: Heartbeat parity）
-//	  Given 注入的時鐘與清單；設定可被改成未存、讀取失敗、壞時區；執行器回 Delivered 與 Busy
+//	Scenario: TickNow 每次重讀設定；讀不到設定時回對應狀態且不呼叫 agent；回合的結果原樣帶出（go-heartbeat-followups: Heartbeat parity）
+//	  Given 注入的時鐘與清單；設定可被改成未存、讀取失敗；執行器回 Delivered 與 Busy
 //	  When 呼叫 TickNow
-//	  Then 設定未存與讀取失敗回 ConfigUnavailable；壞時區回 TimezoneInvalid；執行器沒被呼叫；正常時 Ticked＋Ran＋回合結果（Delivered、Busy）
+//	  Then 設定未存與讀取失敗回 ConfigUnavailable；執行器沒被呼叫；正常時 Ticked＋Ran＋回合結果（Delivered、Busy）
 func Test_TickNow_RereadsTheSettingsAndReportsTheTurn(t *testing.T) {
 	f := newFixture(t)
 	f.writeChecklist(t, "- a\n")
@@ -137,14 +135,12 @@ func Test_TickNow_RereadsTheSettingsAndReportsTheTurn(t *testing.T) {
 	f.settings.Result, f.settings.LoadError = good, errors.New("database is locked")
 	unreadable := f.heartbeat.TickNow(t.Context())
 	f.settings.LoadError = nil
-	f.settings.Result.Config.Scheduler.Timezone = "Nowhere/Land"
-	badZone := f.heartbeat.TickNow(t.Context())
 
 	if delivered != (domain.Result{Status: domain.Ticked, Tick: domain.Ran, Turn: domain.Delivered}) || busy != (domain.Result{Status: domain.Ticked, Tick: domain.Ran, Turn: domain.Busy}) {
 		t.Fatalf("delivered %+v, busy %+v", delivered, busy)
 	}
-	if unsaved.Status != domain.ConfigUnavailable || unreadable.Status != domain.ConfigUnavailable || badZone.Status != domain.TimezoneInvalid || len(f.runner.prompts) != called {
-		t.Fatalf("unsaved %+v, unreadable %+v, bad zone %+v, runner called %d times", unsaved, unreadable, badZone, len(f.runner.prompts))
+	if unsaved.Status != domain.ConfigUnavailable || unreadable.Status != domain.ConfigUnavailable || len(f.runner.prompts) != called {
+		t.Fatalf("unsaved %+v, unreadable %+v, runner called %d times", unsaved, unreadable, len(f.runner.prompts))
 	}
 }
 

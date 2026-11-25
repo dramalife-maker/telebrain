@@ -215,7 +215,7 @@ func (command *EditSchedule) build(ctx context.Context, input EditInput, row sch
 		if input.IsRecurring != nil {
 			isRecurring = *input.IsRecurring
 		}
-		valid, next, err := schedule.ValidateRule(cron, isRecurring, settings.Timezone, command.now())
+		valid, next, err := schedule.ValidateRule(cron, isRecurring, command.now())
 		if err != nil {
 			return update, err
 		}
@@ -371,7 +371,7 @@ func (command *ReplaceSchedule) Handle(ctx context.Context, input ReplaceInput) 
 		return rejected("請同時提供 cron 與 is_recurring")
 	}
 	if input.Cron != nil {
-		cron, next, ruleErr := schedule.ValidateRule(*input.Cron, *input.IsRecurring, settings.Timezone, command.now())
+		cron, next, ruleErr := schedule.ValidateRule(*input.Cron, *input.IsRecurring, command.now())
 		if ruleErr != nil {
 			return ruleErr
 		}
@@ -531,14 +531,13 @@ func pauseState(row *schedule.Schedule) (schedule.PauseResult, bool) {
 // ResumeSchedule releases a paused schedule.
 type ResumeSchedule struct {
 	repository schedule.Repository
-	settings   scheduling.SettingsSource
 	publisher  event.Publisher
 	now        func() time.Time
 }
 
 // NewResumeSchedule creates the command.
-func NewResumeSchedule(repository schedule.Repository, settings scheduling.SettingsSource, publisher event.Publisher, now func() time.Time) *ResumeSchedule {
-	return &ResumeSchedule{repository: repository, settings: settings, publisher: publisher, now: now}
+func NewResumeSchedule(repository schedule.Repository, publisher event.Publisher, now func() time.Time) *ResumeSchedule {
+	return &ResumeSchedule{repository: repository, publisher: publisher, now: now}
 }
 
 // Handle resumes the schedule: the next run is computed from now, the time missed while paused is not made up, and
@@ -551,11 +550,7 @@ func (command *ResumeSchedule) Handle(ctx context.Context, id int64) (schedule.R
 	if result, isFinal := resumeState(row); isFinal {
 		return result, nil
 	}
-	settings, err := command.settings.Handle(ctx)
-	if err != nil {
-		return schedule.ResumeResult{}, err
-	}
-	next, isFuture, err := schedule.NextAfter(row.IsRecurring, row.Cron, settings.Timezone, command.now())
+	next, isFuture, err := schedule.NextAfter(row.IsRecurring, row.Cron, command.now())
 	var bad schedule.BadSchedule
 	switch {
 	case errors.As(err, &bad):

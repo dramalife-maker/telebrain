@@ -130,7 +130,6 @@ func assembleConfig(row models.AppSetting, chats []models.ChatAllowed, agents []
 		Scheduler: settingsdomain.SchedulerConfig{
 			PollIntervalSeconds: uint64(row.Scheduler.PollIntervalSeconds),
 			MaxLatenessMinutes:  uint64(row.Scheduler.MaxLatenessMinutes),
-			Timezone:            row.Scheduler.Timezone,
 		},
 		Inbox: settingsdomain.InboxConfig{
 			DigestTimes:            settingsdomain.NormalizeDigestTimes(row.Inbox.DigestTimes.Data),
@@ -224,7 +223,6 @@ func buildAppSetting(config settingsdomain.Config) models.AppSetting {
 		Scheduler: models.SchedulerSetting{
 			PollIntervalSeconds: int64(config.Scheduler.PollIntervalSeconds),
 			MaxLatenessMinutes:  int64(config.Scheduler.MaxLatenessMinutes),
-			Timezone:            config.Scheduler.Timezone,
 		},
 		Inbox: models.InboxSetting{
 			DigestTimes:            models.JSON[[]string]{Data: settingsdomain.NormalizeDigestTimes(config.Inbox.DigestTimes)},

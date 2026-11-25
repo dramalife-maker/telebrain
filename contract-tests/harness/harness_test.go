@@ -869,12 +869,12 @@ func Test_FakeBot_ExactDelivered(t *testing.T) {
 
 // Feature: scheduler 設定輔助
 //
-//	Scenario: SetSchedulerConfig 寫入 timezone 與 poll_interval（contract-tests batch5）
+//	Scenario: SetSchedulerConfig 只寫入 poll_interval，不寫時區（remove-scheduler-timezone: Time zone is fixed to Taiwan time）
 func Test_SetSchedulerConfig_Mutates(t *testing.T) {
 	config := map[string]any{}
-	SetSchedulerConfig("Asia/Taipei", 1)(config)
+	SetSchedulerConfig(1)(config)
 	scheduler := config["scheduler"].(map[string]any)
-	if scheduler["timezone"] != "Asia/Taipei" || scheduler["poll_interval_seconds"] != 1 {
+	if _, hasTimezone := scheduler["timezone"]; hasTimezone || scheduler["poll_interval_seconds"] != 1 || len(scheduler) != 1 {
 		t.Fatalf("scheduler = %v", scheduler)
 	}
 }
@@ -1208,7 +1208,7 @@ func Test_ActiveHours_AroundAndExcluding_At1231(t *testing.T) {
 func Test_EnableHeartbeat_AndWriteHeartbeatMD(t *testing.T) {
 	config := map[string]any{}
 	ComposeConfig(
-		SetSchedulerConfig("Asia/Taipei", 1),
+		SetSchedulerConfig(1),
 		EnableHeartbeat(1, "11:00-13:00"),
 	)(config)
 	hb := config["heartbeat"].(map[string]any)

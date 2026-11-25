@@ -25,7 +25,7 @@ func utc(text string) time.Time {
 
 func text(value string) *string { return &value }
 
-var settings = schedule.Settings{Timezone: "Asia/Taipei", Agents: []string{"a2", "fake"}, ConfiguredAgents: []string{"a2", "fake", "off"}, AllowedChats: []int64{1001}}
+var settings = schedule.Settings{Agents: []string{"a2", "fake"}, ConfiguredAgents: []string{"a2", "fake", "off"}, AllowedChats: []int64{1001}}
 
 type fixture struct {
 	repository *fake.Schedules
@@ -317,7 +317,7 @@ func Test_ResumeSchedule_Handle(t *testing.T) {
 	f := newFixture()
 	id := f.seed(t)
 	pause := command.NewPauseSchedule(f.repository, f.publisher, f.clock)
-	resume := command.NewResumeSchedule(f.repository, f.source, f.publisher, f.clock)
+	resume := command.NewResumeSchedule(f.repository, f.publisher, f.clock)
 	_, _ = pause.Handle(t.Context(), id)
 	f.now = utc("2026-08-05 00:00")
 

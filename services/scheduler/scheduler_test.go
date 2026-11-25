@@ -189,7 +189,7 @@ func (f *fixture) build(files chat.FileSender) *scheduler.Scheduler {
 			Claim: followupcommand.NewClaimFollowup(f.followups), Abandon: followupcommand.NewAbandonFollowup(f.followups),
 		},
 	}, scheduler.Options{
-		Timezone: "Asia/Taipei", PollInterval: time.Second, MaxLateness: 30 * time.Minute, Messenger: f.messenger, Files: files, Workdir: f.workdir,
+		PollInterval: time.Second, MaxLateness: 30 * time.Minute, Messenger: f.messenger, Files: files, Workdir: f.workdir,
 		MCPServer: agent.MCPServer{Name: "telebrain", URL: "http://127.0.0.1:1/mcp", Token: "t"}, AllowedTitles: []string{"mcp__telebrain__send_message"}, FollowupTitles: []string{"mcp__telebrain__send_message", "mcp__telebrain__followup_complete"},
 		Now: func() time.Time { return f.now },
 	})
@@ -641,7 +641,7 @@ func Test_Service_StartsTicksAndStops(t *testing.T) {
 	}, executor)
 	before := executor.ExecuteNow(t.Context(), 1)
 
-	stop := service.Start(t.Context(), scheduler.Options{Timezone: "Asia/Taipei", PollInterval: time.Hour, MaxLateness: time.Hour, Messenger: f.messenger, Workdir: f.workdir, Now: func() time.Time { return f.now }})
+	stop := service.Start(t.Context(), scheduler.Options{PollInterval: time.Hour, MaxLateness: time.Hour, Messenger: f.messenger, Workdir: f.workdir, Now: func() time.Time { return f.now }})
 	deadline := time.Now().Add(5 * time.Second)
 	for len(f.messenger.texts()) == 0 && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)

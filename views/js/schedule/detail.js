@@ -231,7 +231,7 @@ function renderDetailDOM() {
   const st = deriveScheduleStatus(s);
   const stClass = st === '已暫停' ? 'paused' : st === '上次失敗' ? 'failed' : st === '已結束' ? 'done' : 'active';
 
-  const tz = getScheduleTimezone();
+  const tz = TAIWAN_TIMEZONE;
   const displayCron = unsavedFields.has('rule') ? currentDraft.cron : s.cron;
   const displayRecurring = unsavedFields.has('rule') ? currentDraft.is_recurring : s.is_recurring;
   const rule = scheduleRuleText({ cron: displayCron, is_recurring: displayRecurring });
@@ -540,7 +540,7 @@ function renderRuleRow() {
           if (confirmBtn) confirmBtn.disabled = false;
           if (errorEl) { errorEl.hidden = true; errorEl.textContent = ''; }
           if (previewEl) {
-            const tz = getScheduleTimezone();
+            const tz = TAIWAN_TIMEZONE;
             previewEl.textContent = nextRun ? `下次執行：${scheduleTimeText(nextRun, tz)}` : '';
           }
         }

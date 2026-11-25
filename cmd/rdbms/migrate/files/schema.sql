@@ -246,7 +246,6 @@ CREATE TABLE IF NOT EXISTS app_settings (
     brain_doc_download_retention_hours INTEGER NOT NULL DEFAULT 168,
     scheduler_poll_interval_seconds  INTEGER NOT NULL DEFAULT 30,
     scheduler_max_lateness_minutes   INTEGER NOT NULL DEFAULT 30,
-    scheduler_timezone               TEXT    NOT NULL DEFAULT 'Asia/Taipei',
     -- inbox 秘書：digest 時刻 JSON 陣列（如 ["12:30","20:00"]）；空／缺欄由應用層套預設。
     inbox_digest_times_json          TEXT    NOT NULL DEFAULT '["12:30","20:00"]',
     inbox_raw_retention_days         INTEGER NOT NULL DEFAULT 30,

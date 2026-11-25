@@ -325,7 +325,7 @@ function findNextInboxSection(removedSec) {
 
 function refreshInboxAfterChange(nextSec) {
   selectedInboxSection = nextSec;
-  const tz = inboxTimezone();
+  const tz = TAIWAN_TIMEZONE;
   const candidates = (currentInboxData && currentInboxData.candidates) || [];
   const advice = (currentInboxData && currentInboxData.advice) || [];
 
@@ -967,7 +967,7 @@ window.renderInboxDetail = function(section) {
   if (!detail) return;
   if (!currentInboxData) return;
 
-  const tz = inboxTimezone();
+  const tz = TAIWAN_TIMEZONE;
   const candidates = currentInboxData.candidates || [];
   const advice = currentInboxData.advice || [];
 

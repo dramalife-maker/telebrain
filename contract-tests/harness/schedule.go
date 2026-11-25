@@ -323,16 +323,13 @@ func ParseScheduleIDFromMCP(text string) (int64, bool) {
 	return id, id > 0
 }
 
-// SetSchedulerConfig mutates config["scheduler"] with timezone and poll interval.
-func SetSchedulerConfig(timezone string, pollIntervalSeconds int) func(map[string]any) {
+// SetSchedulerConfig mutates config["scheduler"] with the poll interval.
+func SetSchedulerConfig(pollIntervalSeconds int) func(map[string]any) {
 	return func(config map[string]any) {
 		scheduler, isObject := config["scheduler"].(map[string]any)
 		if !isObject {
 			scheduler = map[string]any{}
 			config["scheduler"] = scheduler
-		}
-		if timezone != "" {
-			scheduler["timezone"] = timezone
 		}
 		if pollIntervalSeconds > 0 {
 			scheduler["poll_interval_seconds"] = pollIntervalSeconds

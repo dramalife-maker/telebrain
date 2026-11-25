@@ -183,7 +183,6 @@ brain:
 scheduler:
   poll_interval_seconds: 30
   max_lateness_minutes: 30
-  timezone: Asia/Taipei   # 全域排程時區；所有排程共用
 
 agents:
   claude-code:
@@ -404,7 +403,7 @@ telebrain **重啟後** session 登記表清空，下則訊息會開新 session�
    ```
 
    檔案不存在、只有空白，或只有標題與空的清單項目時，該輪整個跳過、不呼叫 agent。
-2. 設定頁「大腦」分頁的「心跳」區塊：勾選啟用、設定間隔（分鐘，預設 30）；活動時段可選，格式 `HH:MM-HH:MM`（含起點不含終點，可跨夜，時區同 `scheduler.timezone`），空白＝全天。
+2. 設定頁「大腦」分頁的「心跳」區塊：勾選啟用、設定間隔（分鐘，預設 30）；活動時段可選，格式 `HH:MM-HH:MM`（含起點不含終點，可跨夜，台灣時間），空白＝全天。
 3. 每個週期 agent 會收到 `HEARTBEAT.md` 全文。沒事時只回 `HEARTBEAT_OK`（附帶不超過 300 字的說明也算沒事）就不會發訊息；其餘回覆會送到主對話。
 
 心跳與你共用主對話的 session；你正在對話（session 忙碌）時該次心跳直接跳過。失敗只寫 log，不會通知。

@@ -11,13 +11,6 @@ function deriveScheduleStatus(s) {
   return '啟用中';
 }
 
-function getScheduleTimezone() {
-  if (typeof savedConfig !== 'undefined' && savedConfig?.scheduler?.timezone) {
-    return savedConfig.scheduler.timezone;
-  }
-  return null;
-}
-
 function countScheduleFilters(schedules) {
   const counts = { '全部': schedules.length, '啟用中': 0, '已暫停': 0, '上次失敗': 0, '已結束': 0 };
   for (const s of schedules) {
@@ -114,7 +107,7 @@ function renderScheduleItems() {
   }
   empty.hidden = true;
 
-  const tz = getScheduleTimezone();
+  const tz = TAIWAN_TIMEZONE;
   for (const s of filtered) {
     const btn = document.createElement('button');
     btn.type = 'button';

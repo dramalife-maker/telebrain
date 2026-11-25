@@ -7,12 +7,9 @@ import (
 	"time"
 
 	calendarquery "telebrain/application/calendar/query"
-	scheduling "telebrain/application/schedule"
 	schedulefake "telebrain/application/schedule/unit_test/fake"
 	todofake "telebrain/application/todo/unit_test/fake"
-	userclientfake "telebrain/application/userclient/unit_test/fake"
 	"telebrain/domain/schedule"
-	settingsdomain "telebrain/domain/settings"
 	"telebrain/domain/todo"
 )
 
@@ -32,25 +29,18 @@ func utc(text string) time.Time {
 	return parsed
 }
 
-func settingsOf(timezone string) *userclientfake.Settings {
-	config := settingsdomain.NewFirstRunConfig()
-	config.Scheduler.Timezone = timezone
-	return &userclientfake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}}
-}
-
 type fixture struct {
-	settings  *userclientfake.Settings
 	todos     *todofake.Todos
 	schedules *schedulefake.Schedules
 	now       time.Time
 }
 
 func newFixture() *fixture {
-	return &fixture{settings: settingsOf("Asia/Taipei"), todos: todofake.NewTodos(), schedules: schedulefake.NewSchedules(), now: utc("2026-11-20 01:30")}
+	return &fixture{todos: todofake.NewTodos(), schedules: schedulefake.NewSchedules(), now: utc("2026-11-20 01:30")}
 }
 
 func (f *fixture) query() *calendarquery.GetCalendar {
-	return calendarquery.NewGetCalendar(f.settings, f.todos, f.schedules, func() time.Time { return f.now })
+	return calendarquery.NewGetCalendar(f.todos, f.schedules, func() time.Time { return f.now })
 }
 
 func (f *fixture) seed() {
@@ -135,31 +125,36 @@ func Test_GetCalendar_ListsTodosAndSchedules(t *testing.T) {
 
 // Feature: 月曆
 //
-//	Scenario: 「今天」與排程的日期由設定時區和可注入的時鐘決定（go-console-apis: Console API parity）
-//	  Given 現在 2026-11-20 20:00 UTC；時區分別為 Asia/Taipei、UTC，以及從未存過設定
+//	Scenario: 「今天」與排程的日期一律是台灣時間，由可注入的時鐘決定（remove-scheduler-timezone: Time zone is fixed to Taiwan time）
+//	  Given 現在 UTC 2026-11-20 15:59、16:00、20:00（台灣時間 23:59、隔天 00:00、隔天 04:00）
 //	  When 查當天
-//	  Then Asia/Taipei 的 today 是 2026-11-21；UTC 與沒有設定都是 2026-11-20
-func Test_GetCalendar_TodayFollowsTheTimezone(t *testing.T) {
-	f := newFixture()
-	f.now = utc("2026-11-20 20:00")
+//	  Then today 依序是 2026-11-20、2026-11-21、2026-11-21
+func Test_GetCalendar_TodayIsTaiwanTime(t *testing.T) {
+	tests := []struct{ now, want string }{
+		{"2026-11-20 15:59", "2026-11-20"},
+		{"2026-11-20 16:00", "2026-11-21"},
+		{"2026-11-20 20:00", "2026-11-21"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.now, func(t *testing.T) {
+			f := newFixture()
+			f.now = utc(testCase.now)
 
-	taipei, taipeiErr := f.query().Handle(t.Context(), "2026-11-20", "2026-11-20")
-	f.settings.Result.Config.Scheduler.Timezone = "UTC"
-	zero, zeroErr := f.query().Handle(t.Context(), "2026-11-20", "2026-11-20")
-	f.settings.Result = settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}
-	empty, emptyErr := f.query().Handle(t.Context(), "2026-11-20", "2026-11-20")
+			calendar, err := f.query().Handle(t.Context(), "2026-11-20", "2026-11-21")
 
-	if taipeiErr != nil || zeroErr != nil || emptyErr != nil || taipei.Today != "2026-11-21" || zero.Today != "2026-11-20" || empty.Today != "2026-11-20" {
-		t.Fatalf("today %q %q %q, errors %v %v %v", taipei.Today, zero.Today, empty.Today, taipeiErr, zeroErr, emptyErr)
+			if err != nil || calendar.Today != testCase.want {
+				t.Fatalf("today %q, err %v, want %q", calendar.Today, err, testCase.want)
+			}
+		})
 	}
 }
 
 // Feature: 月曆
 //
-//	Scenario: 日期與範圍不合法回固定訊息：from／to 格式、from 晚於 to、超過 42 天（剛好 42 天可以）；設定壞掉、時區認不得與讀取失敗各有對應的錯誤（go-console-apis: Console API parity）
+//	Scenario: 日期與範圍不合法回固定訊息：from／to 格式、from 晚於 to、超過 42 天（剛好 42 天可以）；讀取失敗是 ReadError（go-console-apis: Console API parity）
 //	  Given 各種輸入與設定
 //	  When 查詢
-//	  Then 範圍錯誤的訊息為「from 須為 YYYY-MM-DD」「to 須為 YYYY-MM-DD」「from 不可晚於 to」「日期範圍不可超過 42 天」；42 天成功；壞設定是 InvalidSettingsError；認不得的時區是 BadSchedule 且帶「認不得的時區」；列待辦失敗是 ReadError「列出待辦失敗」
+//	  Then 範圍錯誤的訊息為「from 須為 YYYY-MM-DD」「to 須為 YYYY-MM-DD」「from 不可晚於 to」「日期範圍不可超過 42 天」；42 天成功；列待辦失敗是 ReadError「列出待辦失敗」
 func Test_GetCalendar_RejectsInvalidInput(t *testing.T) {
 	ranges := []struct{ name, from, to, message string }{
 		{"from format", "2026/11/01", "2026-11-05", "from 須為 YYYY-MM-DD"},
@@ -183,23 +178,7 @@ func Test_GetCalendar_RejectsInvalidInput(t *testing.T) {
 	}
 
 	f := newFixture()
-	f.settings.Result = settingsdomain.LoadResult{State: settingsdomain.LoadStateInvalid, Reason: "壞掉"}
-	_, invalidErr := f.query().Handle(t.Context(), "2026-11-01", "2026-11-02")
-	var invalid *scheduling.InvalidSettingsError
-	if !errors.As(invalidErr, &invalid) || invalid.Reason != "壞掉" {
-		t.Fatalf("invalid settings: %v", invalidErr)
-	}
-
-	f = newFixture()
-	f.settings = settingsOf("Mars/Base")
-	_, zoneErr := f.query().Handle(t.Context(), "2026-11-01", "2026-11-02")
-	var bad schedule.BadSchedule
-	if !errors.As(zoneErr, &bad) {
-		t.Fatalf("unknown zone: %v", zoneErr)
-	}
-
-	f = newFixture()
-	_, readErr := calendarquery.NewGetCalendar(f.settings, failingTodos{f.todos}, f.schedules, func() time.Time { return f.now }).Handle(t.Context(), "2026-11-01", "2026-11-02")
+	_, readErr := calendarquery.NewGetCalendar(failingTodos{f.todos}, f.schedules, func() time.Time { return f.now }).Handle(t.Context(), "2026-11-01", "2026-11-02")
 	var failed *calendarquery.ReadError
 	if !errors.As(readErr, &failed) {
 		t.Fatalf("read failure: %v", readErr)

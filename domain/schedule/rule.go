@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"pkg/taipei"
 )
 
 // BadSchedule is a rule that cannot be read.
@@ -16,15 +18,7 @@ func (bad BadSchedule) Error() string { return string(bad) }
 // UTCText is how a time is shown outside the database: UTC as "YYYY-MM-DD HH:MM:SS".
 func UTCText(when time.Time) string { return when.UTC().Format("2006-01-02 15:04:05") }
 
-func zone(name string) (*time.Location, error) {
-	location, err := time.LoadLocation(name)
-	if err != nil || name == "" {
-		return nil, BadSchedule(fmt.Sprintf("認不得的時區 %q", name))
-	}
-	return location, nil
-}
-
-// onceLayouts are the local time formats of a one-time schedule, read in the schedule's time zone.
+// onceLayouts are the local time formats of a one-time schedule, read in Taiwan time.
 var onceLayouts = []string{"2006-01-02 15:04:05", "2006-01-02 15:04", "2006-01-02T15:04:05", "2006-01-02T15:04"}
 
 func parseOnce(spec string, location *time.Location) (time.Time, error) {
@@ -41,13 +35,10 @@ func parseOnce(spec string, location *time.Location) (time.Time, error) {
 }
 
 // NextAfter computes the first run strictly after the reference time. A recurring rule is a cron expression and a
-// one-time rule a local time of timezone (or one that carries its own offset); a one-time rule that is not after
+// one-time rule a local time in Taiwan (or one that carries its own offset); a one-time rule that is not after
 // the reference has expired and gives ok=false. A rule that cannot be read is a BadSchedule.
-func NextAfter(isRecurring bool, spec, timezone string, after time.Time) (next time.Time, ok bool, err error) {
-	location, err := zone(timezone)
-	if err != nil {
-		return time.Time{}, false, err
-	}
+func NextAfter(isRecurring bool, spec string, after time.Time) (next time.Time, ok bool, err error) {
+	location := taipei.Location
 	base := after.In(location)
 	if !isRecurring {
 		when, err := parseOnce(spec, location)
@@ -82,12 +73,12 @@ func rejected(format string, arguments ...any) error {
 
 // ValidateRule checks a rule at now and returns the trimmed cron text and its next run; a blank rule, one that
 // cannot be read and a one-time rule in the past are RuleErrors.
-func ValidateRule(cron string, isRecurring bool, timezone string, now time.Time) (string, time.Time, error) {
+func ValidateRule(cron string, isRecurring bool, now time.Time) (string, time.Time, error) {
 	cron = strings.TrimSpace(cron)
 	if cron == "" {
 		return "", time.Time{}, rejected("cron 不能是空的。")
 	}
-	next, isFuture, err := NextAfter(isRecurring, cron, timezone, now)
+	next, isFuture, err := NextAfter(isRecurring, cron, now)
 	var bad BadSchedule
 	if errors.As(err, &bad) {
 		return "", time.Time{}, rejected("%s", bad)

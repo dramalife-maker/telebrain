@@ -39,8 +39,6 @@ const (
 	Ticked Status = iota
 	// ConfigUnavailable is a tick that could not load the settings.
 	ConfigUnavailable
-	// TimezoneInvalid is a tick whose time zone setting cannot be read.
-	TimezoneInvalid
 )
 
 // Result is the result of one tick request.

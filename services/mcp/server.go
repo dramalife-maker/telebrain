@@ -199,7 +199,7 @@ func registerInboxTools(server *toolServer, tools *InboxTools) {
 		func(ctx context.Context, _ struct{}) string { return tools.ScheduleGet(ctx) })
 	register(server, "inbox_schedule_set", "設定 inbox digest 觸發時刻列表（HH:MM），寫入 SQLite；後續排程立即採用。",
 		objectSchema([]string{"times"}, property{"times", &jsonschema.Schema{Type: "array", Items: stringSchema("HH:MM"),
-			Description: "Digest 觸發時刻列表，每項 HH:MM（scheduler_timezone）。空列表會正規化成預設 12:30／20:00。"}}),
+			Description: "Digest 觸發時刻列表，每項 HH:MM（台灣時間）。空列表會正規化成預設 12:30／20:00。"}}),
 		tools.ScheduleSet)
 	register(server, "inbox_summary_get", "讀取指定 chat／thread／period 的 inbox digest summary（Markdown 正文）。找不到會清楚說明。不會自動加進目前對話。",
 		objectSchema([]string{"chat_id", "period_id"},

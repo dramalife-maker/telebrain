@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	scheduling "telebrain/application/schedule"
 	"telebrain/domain/schedule"
-	settingsdomain "telebrain/domain/settings"
 	"telebrain/domain/todo"
+
+	"pkg/taipei"
 )
 
 const (
@@ -22,8 +22,7 @@ const (
 	// ActiveTodoLimit is how many open and doing todos the calendar reads.
 	ActiveTodoLimit = 500
 
-	defaultTimezone = "UTC"
-	hoursPerDay     = 24
+	hoursPerDay = 24
 )
 
 // Item kinds.
@@ -53,7 +52,7 @@ func (item Item) id() int64 {
 	return item.ScheduleID
 }
 
-// Calendar is the answer: today in the scheduler timezone, how many schedules could not be expanded, and the items by
+// Calendar is the answer: today in Taiwan time, how many schedules could not be expanded, and the items by
 // date, time and id.
 type Calendar struct {
 	Today            string
@@ -81,22 +80,20 @@ func (err *ReadError) Unwrap() error { return err.Cause }
 
 // GetCalendar lists the todos due and the schedule runs of a range of days.
 type GetCalendar struct {
-	settings  settingsdomain.Repository
 	todos     todo.Repository
 	schedules schedule.Repository
 	now       func() time.Time
 }
 
 // NewGetCalendar creates the query; now is time.Now in production.
-func NewGetCalendar(settings settingsdomain.Repository, todos todo.Repository, schedules schedule.Repository, now func() time.Time) *GetCalendar {
-	return &GetCalendar{settings: settings, todos: todos, schedules: schedules, now: now}
+func NewGetCalendar(todos todo.Repository, schedules schedule.Repository, now func() time.Time) *GetCalendar {
+	return &GetCalendar{todos: todos, schedules: schedules, now: now}
 }
 
 // Handle answers for the days from through to (YYYY-MM-DD, at most 42 days). An open or doing todo is listed on its
 // due day and a done one too when that day is in the range; a cancelled one never. An active, unpaused schedule is
 // listed once for each day it still runs; one whose rule cannot be read is counted in SkippedSchedules. A range that
-// is not valid is a *RangeError, an unusable setting an *scheduling.InvalidSettingsError or a schedule.BadSchedule
-// and a failed read a *ReadError.
+// is not valid is a *RangeError and a failed read a *ReadError.
 func (query *GetCalendar) Handle(ctx context.Context, fromText, toText string) (Calendar, error) {
 	from, err := parseDay(fromText, "from")
 	if err != nil {
@@ -112,16 +109,8 @@ func (query *GetCalendar) Handle(ctx context.Context, fromText, toText string) (
 	if int(to.Sub(from).Hours()/hoursPerDay)+1 > MaxDays {
 		return Calendar{}, &RangeError{Message: fmt.Sprintf("日期範圍不可超過 %d 天", MaxDays)}
 	}
-	timezone, err := query.timezone(ctx)
-	if err != nil {
-		return Calendar{}, err
-	}
-	location, err := time.LoadLocation(timezone)
-	if err != nil || timezone == "" {
-		return Calendar{}, schedule.BadSchedule(fmt.Sprintf("認不得的時區 %q", timezone))
-	}
 	now := query.now()
-	calendar := Calendar{Today: now.In(location).Format(schedule.DateLayout)}
+	calendar := Calendar{Today: taipei.In(now).Format(schedule.DateLayout)}
 	fromDay, toDay := from.Format(schedule.DateLayout), to.Format(schedule.DateLayout)
 
 	todos, err := query.todoItems(ctx, fromDay, toDay)
@@ -129,7 +118,7 @@ func (query *GetCalendar) Handle(ctx context.Context, fromText, toText string) (
 		return Calendar{}, err
 	}
 	calendar.Items = todos
-	schedules, skipped, err := query.scheduleItems(ctx, timezone, fromDay, toDay, now)
+	schedules, skipped, err := query.scheduleItems(ctx, fromDay, toDay, now)
 	if err != nil {
 		return Calendar{}, err
 	}
@@ -157,21 +146,6 @@ func parseDay(text, name string) (time.Time, error) {
 	return day, nil
 }
 
-// timezone is the scheduler timezone; settings that were never saved read as UTC.
-func (query *GetCalendar) timezone(ctx context.Context) (string, error) {
-	result, err := query.settings.Load(ctx)
-	if err != nil {
-		return "", &ReadError{Message: "讀取設定失敗", Cause: err}
-	}
-	switch result.State {
-	case settingsdomain.LoadStateEmpty:
-		return defaultTimezone, nil
-	case settingsdomain.LoadStateInvalid:
-		return "", &scheduling.InvalidSettingsError{Reason: result.Reason}
-	}
-	return result.Config.Scheduler.Timezone, nil
-}
-
 func (query *GetCalendar) todoItems(ctx context.Context, from, to string) ([]Item, error) {
 	active, err := query.todos.ListActive(ctx, ActiveTodoLimit)
 	if err != nil {
@@ -195,7 +169,7 @@ func (query *GetCalendar) todoItems(ctx context.Context, from, to string) ([]Ite
 	return items, nil
 }
 
-func (query *GetCalendar) scheduleItems(ctx context.Context, timezone, from, to string, now time.Time) ([]Item, int, error) {
+func (query *GetCalendar) scheduleItems(ctx context.Context, from, to string, now time.Time) ([]Item, int, error) {
 	rows, err := query.schedules.List(ctx)
 	if err != nil {
 		return nil, 0, &ReadError{Message: "列出排程失敗", Cause: err}
@@ -206,7 +180,7 @@ func (query *GetCalendar) scheduleItems(ctx context.Context, timezone, from, to 
 		if row.Status != schedule.StatusActive || row.IsPaused() {
 			continue
 		}
-		occurrences, err := schedule.ExpandOccurrences(row.IsRecurring, row.Cron, timezone, from, to, now)
+		occurrences, err := schedule.ExpandOccurrences(row.IsRecurring, row.Cron, from, to, now)
 		var bad schedule.BadSchedule
 		if errors.As(err, &bad) {
 			skipped++

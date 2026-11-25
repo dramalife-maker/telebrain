@@ -57,7 +57,6 @@ type fixture struct {
 
 func newFixture(answer string) *fixture {
 	config := settingsdomain.NewFirstRunConfig()
-	config.Scheduler.Timezone = "Asia/Taipei"
 	config.Chat.GroupID = 1001
 	label := "主場"
 	config.Chat.Allowed = map[int64]settingsdomain.ChatAccess{1001: {Label: &label}, -2002: {}}
@@ -65,7 +64,7 @@ func newFixture(answer string) *fixture {
 	model := "opus"
 	config.Brain.Model = &model
 	settings := &userclientfake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}}
-	source := schedulefake.Settings{Value: schedule.Settings{Timezone: "Asia/Taipei", Agents: []string{"fake", "other"}, AllowedChats: []int64{1001, -2002}}}
+	source := schedulefake.Settings{Value: schedule.Settings{Agents: []string{"fake", "other"}, AllowedChats: []int64{1001, -2002}}}
 	drafter := &scripted{answer: answer}
 	command := scheduledraft.NewDraftSchedule(settings, source, schedulefake.Projects{Enabled: map[string]int64{"alpha": 7}}, drafter, func() time.Time { return now })
 	return &fixture{settings: settings, drafter: drafter, command: command}

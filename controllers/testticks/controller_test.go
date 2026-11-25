@@ -131,7 +131,7 @@ func answerHeartbeat(t *testing.T, beat testticks.Heartbeat) map[string]any {
 //	Scenario: 心跳路由把一次 tick 的結果轉成固定的狀態與原因：略過的原因（停用、時段外、清單空、時區壞）、跑過的回合結果（silent、delivered、failed、busy）、設定讀不到與心跳未執行；狀態碼一律 200（go-heartbeat-followups: Heartbeat parity）
 //	  Given 可編排結果的心跳
 //	  When 逐一觸發
-//	  Then skipped＋disabled／outside_active_hours／empty_checklist／timezone_invalid；ran＋silent／delivered／failed／busy；error＋config_unavailable；沒有心跳時 skipped＋heartbeat_unavailable
+//	  Then skipped＋disabled／outside_active_hours／empty_checklist；ran＋silent／delivered／failed／busy；error＋config_unavailable；沒有心跳時 skipped＋heartbeat_unavailable
 func Test_Controller_Heartbeat(t *testing.T) {
 	ticked := func(tick heartbeat.TickOutcome, turn heartbeat.Outcome) heartbeatFake {
 		return heartbeatFake{running: true, result: heartbeat.Result{Status: heartbeat.Ticked, Tick: tick, Turn: turn}}
@@ -149,7 +149,6 @@ func Test_Controller_Heartbeat(t *testing.T) {
 		{"delivered", ticked(heartbeat.Ran, heartbeat.Delivered), "ran", "delivered"},
 		{"failed", ticked(heartbeat.Ran, heartbeat.Failed), "ran", "failed"},
 		{"busy", ticked(heartbeat.Ran, heartbeat.Busy), "ran", "busy"},
-		{"bad zone", heartbeatFake{running: true, result: heartbeat.Result{Status: heartbeat.TimezoneInvalid}}, "skipped", "timezone_invalid"},
 		{"no settings", heartbeatFake{running: true, result: heartbeat.Result{Status: heartbeat.ConfigUnavailable}}, "error", "config_unavailable"},
 		{"not running", heartbeatFake{}, "skipped", "heartbeat_unavailable"},
 	}

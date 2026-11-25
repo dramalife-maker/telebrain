@@ -31,10 +31,6 @@ type stubTrigger struct {
 func (trigger *stubTrigger) Trigger() error  { return trigger.err }
 func (trigger *stubTrigger) IsRunning() bool { return trigger.running }
 
-type zone string
-
-func (name zone) Timezone(context.Context) string { return string(name) }
-
 // scriptedSuggester answers every analysis with the same text, or fails; it remembers how often it was asked.
 type scriptedSuggester struct {
 	answer  string
@@ -64,7 +60,7 @@ func newHarness(t *testing.T) *harness {
 	controller := todosyncctrl.NewController(
 		query.NewListConnectors(store), command.NewCreateConnector(store, publisher), command.NewUpdateConnector(store, publisher), command.NewDeleteConnector(store, publisher),
 		query.NewProbeTools(store, remote), query.NewListConnectorTools(store, remote), query.NewPreviewConnector(store, todos), query.NewTestPush(store, remote),
-		query.NewGetSettings(store), command.NewSaveSettings(store, publisher), query.NewGetStatus(store, links, trigger, zone("Asia/Taipei")), trigger,
+		query.NewGetSettings(store), command.NewSaveSettings(store, publisher), query.NewGetStatus(store, links, trigger), trigger,
 		query.NewSuggestConnector(query.NewProbeTools(store, remote), suggester),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})

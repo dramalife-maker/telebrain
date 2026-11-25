@@ -84,7 +84,7 @@ func Test_Config_UnmarshalJSON_StrictWithDefaults_Table(t *testing.T) {
 			name:      "required sections only takes every default",
 			overrides: nil,
 			check: func(t *testing.T, config Config) {
-				if config.MCP.Port != 8765 || config.Scheduler.Timezone != "Asia/Taipei" || config.Heartbeat.IntervalMinutes != 30 || config.Chat.Platform != "telegram" {
+				if config.MCP.Port != 8765 || config.Heartbeat.IntervalMinutes != 30 || config.Chat.Platform != "telegram" {
 					t.Fatalf("defaults not applied: %+v", config)
 				}
 			},
@@ -199,7 +199,12 @@ func Test_Config_UnmarshalJSON_UsesRustErrorText_Table(t *testing.T) {
 		{
 			name:      "unknown scheduler field",
 			overrides: map[string]any{"scheduler": map[string]any{"surprise": 1}},
-			want:      "unknown field `surprise`, expected one of `poll_interval_seconds`, `max_lateness_minutes`, `timezone`",
+			want:      "unknown field `surprise`, expected `poll_interval_seconds` or `max_lateness_minutes`",
+		},
+		{
+			name:      "the removed scheduler time zone",
+			overrides: map[string]any{"scheduler": map[string]any{"timezone": "Asia/Taipei"}},
+			want:      "unknown field `timezone`, expected `poll_interval_seconds` or `max_lateness_minutes`",
 		},
 		{
 			name:      "invalid profile",

@@ -102,7 +102,7 @@ func asNotFound(err error, target **schedule.NotFoundError) bool {
 //	  When 預覽每週一 09:00、壞 cron、過去的一次性
 //	  Then 週一 09:00 是 2026-08-03 01:00 UTC；壞 cron 的文字以「cron 規格看不懂」開頭；過去的是「"…" 已經過去了，排這個時間永遠不會觸發。」
 func Test_PreviewRule_Handle(t *testing.T) {
-	preview := query.NewPreviewRule(fake.Settings{Value: schedule.Settings{Timezone: "Asia/Taipei"}}, func() time.Time { return utc("2026-08-01 00:00") })
+	preview := query.NewPreviewRule(func() time.Time { return utc("2026-08-01 00:00") })
 
 	next, err := preview.Handle(t.Context(), "0 9 * * 1", true)
 	_, badErr := preview.Handle(t.Context(), "61 9 * * *", true)

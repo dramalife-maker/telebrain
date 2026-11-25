@@ -11,12 +11,10 @@ import (
 	calendarquery "telebrain/application/calendar/query"
 	schedulefake "telebrain/application/schedule/unit_test/fake"
 	todofake "telebrain/application/todo/unit_test/fake"
-	userclientfake "telebrain/application/userclient/unit_test/fake"
 	calendarctrl "telebrain/controllers/calendar"
 	"telebrain/controllers/handler"
 	"telebrain/controllers/middleware"
 	"telebrain/domain/schedule"
-	settingsdomain "telebrain/domain/settings"
 	"telebrain/domain/todo"
 
 	"github.com/gofiber/fiber/v3"
@@ -24,9 +22,6 @@ import (
 
 func get(t *testing.T, path string) (int, map[string]any) {
 	t.Helper()
-	config := settingsdomain.NewFirstRunConfig()
-	config.Scheduler.Timezone = "Asia/Taipei"
-	settings := &userclientfake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}}
 	todos, schedules := todofake.NewTodos(), schedulefake.NewSchedules()
 	due, err := todo.ParseWhen("2026-11-23 18:00")
 	if err != nil {
@@ -35,7 +30,7 @@ func get(t *testing.T, path string) (int, map[string]any) {
 	todos.Seed(todo.Todo{Title: "寫報告", Content: "細節", Status: todo.StatusOpen, DueAt: &due})
 	schedules.Put(schedule.Schedule{ID: 7, Title: "晨會", Kind: "static", Cron: "0 7 * * 1-5", IsRecurring: true, Status: "active"})
 	now := time.Date(2026, 11, 20, 1, 30, 0, 0, time.UTC)
-	controller := calendarctrl.NewController(calendarquery.NewGetCalendar(settings, todos, schedules, func() time.Time { return now }))
+	controller := calendarctrl.NewController(calendarquery.NewGetCalendar(todos, schedules, func() time.Time { return now }))
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/calendar", handler.QueryHandler(controller.Get))
 	response, err := app.Test(httptest.NewRequest(http.MethodGet, path, nil), fiber.TestConfig{Timeout: 5 * time.Second})

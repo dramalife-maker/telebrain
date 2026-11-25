@@ -8,12 +8,12 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"pkg/taipei"
 )
 
 // Errors of the digest schedule.
 var (
-	// ErrBadTimezone is a scheduler time zone that is not an IANA name.
-	ErrBadTimezone = errors.New("unknown time zone")
 	// ErrNoValidTimes is a digest time list without one valid HH:MM entry.
 	ErrNoValidTimes = errors.New("no valid digest time")
 	// ErrNotAfterLast is a clock that is not after the end of the last digest.
@@ -24,7 +24,7 @@ var (
 type DigestWindow struct {
 	Start time.Time
 	End   time.Time
-	// PeriodID is {YYYYMMDD}-{HHmm}-{HHmm}: the end day and both clock times in the scheduler time zone.
+	// PeriodID is {YYYYMMDD}-{HHmm}-{HHmm}: the end day and both clock times in Taiwan time.
 	PeriodID string
 }
 
@@ -62,14 +62,6 @@ func parseTimes(texts []string) ([]minutesOfDay, error) {
 	return times, nil
 }
 
-func loadLocation(timezone string) (*time.Location, error) {
-	location, err := time.LoadLocation(timezone)
-	if err != nil {
-		return nil, fmt.Errorf("%w: %q", ErrBadTimezone, timezone)
-	}
-	return location, nil
-}
-
 // at is the instant of clock on the day of reference in location.
 func at(reference time.Time, clock minutesOfDay, location *time.Location) time.Time {
 	year, month, day := reference.In(location).Date()
@@ -79,11 +71,8 @@ func at(reference time.Time, clock minutesOfDay, location *time.Location) time.T
 // DueWindow returns the window of a digest that is due at now, or nil when none is. With no previous digest only a
 // slot of today that has passed counts; with one, the earliest slot after it up to now is due, so a missed slot is
 // caught up.
-func DueWindow(now time.Time, timezone string, digestTimes []string, last *time.Time) (*DigestWindow, error) {
-	location, err := loadLocation(timezone)
-	if err != nil {
-		return nil, err
-	}
+func DueWindow(now time.Time, digestTimes []string, last *time.Time) (*DigestWindow, error) {
+	location := taipei.Location
 	times, err := parseTimes(digestTimes)
 	if err != nil {
 		return nil, err
@@ -108,11 +97,8 @@ func DueWindow(now time.Time, timezone string, digestTimes []string, last *time.
 
 // ForceWindow returns the window of a digest run now, whether or not a slot is due: it ends at now and starts at the end
 // of the last digest, or at the slot before now when there is none.
-func ForceWindow(now time.Time, timezone string, digestTimes []string, last *time.Time) (DigestWindow, error) {
-	location, err := loadLocation(timezone)
-	if err != nil {
-		return DigestWindow{}, err
-	}
+func ForceWindow(now time.Time, digestTimes []string, last *time.Time) (DigestWindow, error) {
+	location := taipei.Location
 	times, err := parseTimes(digestTimes)
 	if err != nil {
 		return DigestWindow{}, err
@@ -124,12 +110,9 @@ func ForceWindow(now time.Time, timezone string, digestTimes []string, last *tim
 	return DigestWindow{Start: start, End: now, PeriodID: periodID(start, now, location)}, nil
 }
 
-// NextDigestTime is the first slot after now, or nil when no valid time is set or the zone is unknown.
-func NextDigestTime(now time.Time, timezone string, digestTimes []string) *time.Time {
-	location, err := loadLocation(timezone)
-	if err != nil {
-		return nil
-	}
+// NextDigestTime is the first slot after now, or nil when no valid time is set.
+func NextDigestTime(now time.Time, digestTimes []string) *time.Time {
+	location := taipei.Location
 	times, err := parseTimes(digestTimes)
 	if err != nil {
 		return nil

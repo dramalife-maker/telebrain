@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"time"
 
-	scheduling "telebrain/application/schedule"
 	"telebrain/domain/schedule"
 )
 
@@ -86,23 +85,18 @@ func (query *GetSchedule) Handle(ctx context.Context, id int64) (schedule.Schedu
 
 // PreviewRule computes when a rule would first run.
 type PreviewRule struct {
-	settings scheduling.SettingsSource
-	now      func() time.Time
+	now func() time.Time
 }
 
 // NewPreviewRule creates the query; now is time.Now in production.
-func NewPreviewRule(settings scheduling.SettingsSource, now func() time.Time) *PreviewRule {
-	return &PreviewRule{settings: settings, now: now}
+func NewPreviewRule(now func() time.Time) *PreviewRule {
+	return &PreviewRule{now: now}
 }
 
-// Handle returns the next run of the rule in the scheduler's time zone; a rule that cannot be read or has
+// Handle returns the next run of the rule in Taiwan time; a rule that cannot be read or has
 // passed is a *schedule.RuleError whose text carries no 「錯誤：」 prefix.
 func (query *PreviewRule) Handle(ctx context.Context, cron string, isRecurring bool) (time.Time, error) {
-	settings, err := query.settings.Handle(ctx)
-	if err != nil {
-		return time.Time{}, err
-	}
-	next, isFuture, err := schedule.NextAfter(isRecurring, cron, settings.Timezone, query.now())
+	next, isFuture, err := schedule.NextAfter(isRecurring, cron, query.now())
 	var bad schedule.BadSchedule
 	switch {
 	case errors.As(err, &bad):

@@ -12,6 +12,8 @@ import (
 
 	domain "telebrain/domain/inbox"
 	settingsdomain "telebrain/domain/settings"
+
+	"pkg/taipei"
 )
 
 // Classifier says whether a message is a request or a task.
@@ -122,7 +124,7 @@ func (digest *Digest) Tick(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	window, err := domain.DueWindow(digest.Now(), config.Scheduler.Timezone, config.Inbox.DigestTimes, last)
+	window, err := domain.DueWindow(digest.Now(), config.Inbox.DigestTimes, last)
 	if err != nil {
 		return fmt.Errorf("compute the digest window: %w", err)
 	}
@@ -154,7 +156,7 @@ func (digest *Digest) RunNow(ctx context.Context) string {
 	if err != nil {
 		return "錯誤：" + err.Error()
 	}
-	window, err := domain.ForceWindow(digest.Now(), config.Scheduler.Timezone, config.Inbox.DigestTimes, last)
+	window, err := domain.ForceWindow(digest.Now(), config.Inbox.DigestTimes, last)
 	if err != nil {
 		return "錯誤：強制視窗建立失敗：" + err.Error()
 	}
@@ -233,13 +235,9 @@ func (digest *Digest) run(ctx context.Context, window domain.DigestWindow, confi
 		return AnalysisFailed, nil
 	}
 
-	location, err := time.LoadLocation(config.Scheduler.Timezone)
-	if err != nil {
-		return Ran, fmt.Errorf("time zone %q: %w", config.Scheduler.Timezone, err)
-	}
-	digest.writeSummaries(window, location, config.Scheduler.Timezone, records, candidates, labels)
+	digest.writeSummaries(window, records, candidates, labels)
 
-	list := buildConfirmList(window, location, config.Scheduler.Timezone, candidates, labels)
+	list := buildConfirmList(window, candidates, labels)
 	run := domain.DigestRun{End: window.End, At: digest.Now()}
 	for _, candidate := range candidates {
 		run.Candidates = append(run.Candidates, newCandidate(candidate, labels))
@@ -352,7 +350,7 @@ func compareKeys(left, right threadKey) int {
 	return cmp.Compare(left.thread, right.thread)
 }
 
-func (digest *Digest) writeSummaries(window domain.DigestWindow, location *time.Location, timezone string, records, candidates []domain.Record, labels map[threadKey]resolvedLabels) {
+func (digest *Digest) writeSummaries(window domain.DigestWindow, records, candidates []domain.Record, labels map[threadKey]resolvedLabels) {
 	counts := map[threadKey]int{}
 	for _, record := range records {
 		counts[keyOf(record)]++
@@ -362,7 +360,7 @@ func (digest *Digest) writeSummaries(window domain.DigestWindow, location *time.
 		keys = append(keys, key)
 	}
 	slices.SortFunc(keys, compareKeys)
-	generated := digest.Now().In(location).Format(time.RFC3339)
+	generated := taipei.In(digest.Now()).Format(time.RFC3339)
 	for _, key := range keys {
 		resolved := labels[key]
 		var pending []string
@@ -381,8 +379,8 @@ func (digest *Digest) writeSummaries(window domain.DigestWindow, location *time.
 		}
 		input := SummaryInput{
 			ChatID: key.chatID, ChatTitle: resolved.chatTitle, ThreadID: key.threadID(), ThreadTitle: threadTitle,
-			PeriodStart: window.Start.In(location).Format(time.RFC3339), PeriodEnd: window.End.In(location).Format(time.RFC3339),
-			Timezone: timezone, GeneratedAt: generated, PeriodID: window.PeriodID, Overview: overview, PendingLines: pending,
+			PeriodStart: taipei.In(window.Start).Format(time.RFC3339), PeriodEnd: taipei.In(window.End).Format(time.RFC3339),
+			Timezone: taipei.Name, GeneratedAt: generated, PeriodID: window.PeriodID, Overview: overview, PendingLines: pending,
 		}
 		if err := WriteSummary(digest.Root, input); err != nil {
 			slog.Warn("could not write an inbox summary", "chat_id", key.chatID, "error", err)
@@ -390,9 +388,9 @@ func (digest *Digest) writeSummaries(window domain.DigestWindow, location *time.
 	}
 }
 
-func buildConfirmList(window domain.DigestWindow, location *time.Location, timezone string, candidates []domain.Record, labels map[threadKey]resolvedLabels) domain.ConfirmList {
-	start, end := window.Start.In(location), window.End.In(location)
-	list := domain.ConfirmList{Header: domain.ConfirmHeader(end.Format("2006-01-02"), start.Format("1504"), end.Format("1504"), timezone)}
+func buildConfirmList(window domain.DigestWindow, candidates []domain.Record, labels map[threadKey]resolvedLabels) domain.ConfirmList {
+	start, end := taipei.In(window.Start), taipei.In(window.End)
+	list := domain.ConfirmList{Header: domain.ConfirmHeader(end.Format("2006-01-02"), start.Format("1504"), end.Format("1504"), taipei.Name)}
 	for index, candidate := range candidates {
 		resolved := labels[keyOf(candidate)]
 		label := domain.CandidateLabel(candidate, resolved.chatTitle)

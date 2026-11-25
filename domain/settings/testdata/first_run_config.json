@@ -23,8 +23,7 @@
   },
   "scheduler": {
     "poll_interval_seconds": 30,
-    "max_lateness_minutes": 30,
-    "timezone": "Asia/Taipei"
+    "max_lateness_minutes": 30
   },
   "inbox": {
     "digest_times": [

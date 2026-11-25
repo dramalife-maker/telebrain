@@ -79,7 +79,7 @@ func (query *ListInbox) Handle(ctx context.Context) (Listing, error) {
 	if listing.LastDigestAt, err = query.state.LastEnd(ctx); err != nil {
 		return Listing{}, err
 	}
-	listing.NextDigestAt = inbox.NextDigestTime(now, config.Scheduler.Timezone, config.Inbox.DigestTimes)
+	listing.NextDigestAt = inbox.NextDigestTime(now, config.Inbox.DigestTimes)
 	pending, err := query.candidates.ListPending(ctx)
 	if err != nil {
 		return Listing{}, err

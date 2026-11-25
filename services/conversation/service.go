@@ -217,8 +217,8 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 	stopScheduler := func() {}
 	if service.scheduler != nil {
 		stopScheduler = service.scheduler.Start(ctx, scheduler.Options{
-			Timezone: config.Scheduler.Timezone, PollInterval: time.Duration(config.Scheduler.PollIntervalSeconds) * time.Second,
-			MaxLateness: time.Duration(config.Scheduler.MaxLatenessMinutes) * time.Minute, Messenger: messenger, Files: messenger, Workdir: string(service.workdir),
+			PollInterval: time.Duration(config.Scheduler.PollIntervalSeconds) * time.Second,
+			MaxLateness:  time.Duration(config.Scheduler.MaxLatenessMinutes) * time.Minute, Messenger: messenger, Files: messenger, Workdir: string(service.workdir),
 			MCPServer:      domain.MCPServer{Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token},
 			AllowedTitles:  permissionTitles(mcp.ShortLivedTools(false)),
 			FollowupTitles: permissionTitles(mcp.ShortLivedTools(true)),

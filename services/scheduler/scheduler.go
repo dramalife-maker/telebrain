@@ -92,7 +92,6 @@ type Dependencies struct {
 
 // Options are what a running scheduler is configured with.
 type Options struct {
-	Timezone     string
 	PollInterval time.Duration
 	MaxLateness  time.Duration
 	Messenger    chat.Messenger
@@ -199,7 +198,7 @@ func (scheduler *Scheduler) advance(ctx context.Context, row schedule.Schedule, 
 	if !row.IsRecurring {
 		return schedule.Advance{IsDone: true}, true
 	}
-	next, isFuture, err := schedule.NextAfter(true, row.Cron, scheduler.options.Timezone, now)
+	next, isFuture, err := schedule.NextAfter(true, row.Cron, now)
 	if err != nil || !isFuture {
 		reason := "沒有下一次"
 		if err != nil {

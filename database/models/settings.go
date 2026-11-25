@@ -43,9 +43,8 @@ type BrainSetting struct {
 
 // SchedulerSetting holds the scheduler_* columns of app_settings.
 type SchedulerSetting struct {
-	PollIntervalSeconds int64  // 排程輪詢間隔（秒）
-	MaxLatenessMinutes  int64  // 排程最大可延遲分鐘數
-	Timezone            string // 排程時區（保留欄位；Go 版一律使用台灣時間）
+	PollIntervalSeconds int64 // 排程輪詢間隔（秒）
+	MaxLatenessMinutes  int64 // 排程最大可延遲分鐘數
 }
 
 // InboxSetting holds the inbox_* columns of app_settings.

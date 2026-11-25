@@ -12,6 +12,8 @@ import (
 	"telebrain/application/todosync/dto"
 	"telebrain/domain/todo"
 	"telebrain/domain/todosync"
+
+	"pkg/taipei"
 )
 
 // UpstreamError is a failure of the external server; its message never carries the token.
@@ -270,11 +272,6 @@ func (query *GetSettings) Handle(ctx context.Context) (todosync.Settings, error)
 // RunState tells whether a sync run is in progress.
 type RunState interface{ IsRunning() bool }
 
-// TimezoneSource tells the time zone sync times are shown in.
-type TimezoneSource interface {
-	Timezone(ctx context.Context) string
-}
-
 // statusTimeLayout is how the status shows a time.
 const statusTimeLayout = "2006-01-02 15:04"
 
@@ -283,22 +280,16 @@ type GetStatus struct {
 	connectors todosync.ConnectorStore
 	links      todosync.LinkStore
 	state      RunState
-	timezone   TimezoneSource
 }
 
 // NewGetStatus creates the query.
-func NewGetStatus(connectors todosync.ConnectorStore, links todosync.LinkStore, state RunState, timezone TimezoneSource) *GetStatus {
-	return &GetStatus{connectors: connectors, links: links, state: state, timezone: timezone}
+func NewGetStatus(connectors todosync.ConnectorStore, links todosync.LinkStore, state RunState) *GetStatus {
+	return &GetStatus{connectors: connectors, links: links, state: state}
 }
 
-// Handle returns the status; times are shown as YYYY-MM-DD HH:MM in the configured time zone (UTC when unknown).
+// Handle returns the status; times are shown as YYYY-MM-DD HH:MM in Taiwan time.
 func (query *GetStatus) Handle(ctx context.Context) (dto.Status, error) {
-	location := time.UTC
-	if name := query.timezone.Timezone(ctx); name != "" {
-		if loaded, err := time.LoadLocation(name); err == nil {
-			location = loaded
-		}
-	}
+	location := taipei.Location
 	connectors, err := query.connectors.List(ctx)
 	if err != nil {
 		return dto.Status{}, err

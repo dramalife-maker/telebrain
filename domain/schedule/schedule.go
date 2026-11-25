@@ -147,7 +147,6 @@ type Repository interface {
 // Settings are what scheduling needs from the application settings: Agents are the enabled agents a schedule may
 // use and ConfiguredAgents every configured one.
 type Settings struct {
-	Timezone         string
 	Agents           []string
 	ConfiguredAgents []string
 	AllowedChats     []int64
@@ -205,7 +204,7 @@ func ValidateNew(ctx context.Context, input NewInput, settings Settings, project
 	case prompt == "":
 		return Draft{}, rejected("prompt 不能是空的。")
 	}
-	cron, next, err := ValidateRule(input.Cron, input.IsRecurring, settings.Timezone, now)
+	cron, next, err := ValidateRule(input.Cron, input.IsRecurring, now)
 	if err != nil {
 		return Draft{}, err
 	}

@@ -12,7 +12,7 @@ const config = {
   chat: { platform: 'telegram', token: 'fixture-token', admin_id: 123, group_id: -456 },
   mcp: { host: '127.0.0.1', port: 8765 },
   brain: { agent: 'claude-code' },
-  scheduler: { timezone: 'Asia/Taipei' },
+  scheduler: { poll_interval_seconds: 30, max_lateness_minutes: 30 },
   agents: {},
 };
 const schedule = {
@@ -217,7 +217,7 @@ const blankConfig = {
   chat: { platform: 'telegram', token: '', admin_id: 0, group_id: 0, allowed: {} },
   mcp: { host: '127.0.0.1', port: 8765, token: '' },
   brain: { agent: 'claude-code' },
-  scheduler: { timezone: 'Asia/Taipei' },
+  scheduler: { poll_interval_seconds: 30, max_lateness_minutes: 30 },
   agents: {},
 };
 const setupToken = '123456789:AAFsecret_token-value_0123456789ab';
@@ -1305,7 +1305,7 @@ async function check(name, body) {
       assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'todo-sync', 'logs']);
       assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
       assert.match(await page.locator('[data-section="whitelist"] .settings-summary').textContent(), /0 個私訊 · 0 個群組/);
-      assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127.0.0.1:8765.*Asia\/Taipei/);
+      assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127\.0\.0\.1:8765.*台灣時間/);
 
       // Search field name
       await page.locator('#settings-search').fill('摘要時間');
@@ -4716,6 +4716,22 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('system settings have no time zone field and a save sends none', async () => {
+      const { context, page } = await fixture(browser);
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="system"]').click();
+      assert.equal(await page.locator('[id="f-scheduler.timezone"]').count(), 0, 'no time zone input');
+      assert.doesNotMatch(await page.locator('#view-settings').innerText(), /scheduler\.timezone/, 'no hint names the removed setting');
+      await page.locator('[data-section="chat"]').click();
+      await modifyField(page, '[id="f-chat.admin_id"]', '9999');
+      const [request] = await Promise.all([
+        page.waitForRequest(candidate => candidate.method() === 'PUT' && candidate.url().includes('/settings/api/config')),
+        page.locator('#save').click(),
+      ]);
+      const sent = request.postDataJSON();
+      assert.deepEqual(Object.keys(sent.scheduler).sort(), ['max_lateness_minutes', 'poll_interval_seconds'], 'the saved scheduler settings carry no timezone');
+      await context.close();
+    });
     await check('console status text contrast and status pills follow tokens', async () => {
       const { context, page } = await fixture(browser);
       await page.locator('[data-tool="settings"]').click();

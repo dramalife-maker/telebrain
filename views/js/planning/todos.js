@@ -6,7 +6,7 @@ let planningCalendarItems = [];
 let overviewCalendarItems = [];
 let overviewCompletedTodos = [];
 let planningExternalDestination = null;
-let planningTimezone = 'UTC';
+let planningTimezone = TAIWAN_TIMEZONE;
 let planningSkipped = 0;
 
 // title 去掉空白後仍是空的，顯示改用 content。

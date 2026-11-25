@@ -20,7 +20,7 @@ const (
 
 // withFastScheduler sets Asia/Taipei and a 1-second poll interval.
 func withFastScheduler(config map[string]any) {
-	harness.SetSchedulerConfig(scheduleTZ, schedulePollSeconds)(config)
+	harness.SetSchedulerConfig(schedulePollSeconds)(config)
 }
 
 // futureOnceCron returns a Taipei local YYYY-MM-DD HH:MM at least minAhead in the future.

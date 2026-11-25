@@ -14,7 +14,8 @@ import (
 	"telebrain/application/project/command"
 	"telebrain/domain/project"
 	"telebrain/domain/relay"
-	settingsdomain "telebrain/domain/settings"
+
+	"pkg/taipei"
 )
 
 const (
@@ -50,7 +51,6 @@ var _ FileQueue = (*relay.Relay)(nil)
 // GeneralTools are the datetime_*, project_* and send_file tools. Every method answers with the text the brain reads,
 // errors included.
 type GeneralTools struct {
-	settings settingsdomain.Repository
 	projects ProjectLister
 	propose  ProjectProposer
 	files    FileQueue
@@ -60,17 +60,8 @@ type GeneralTools struct {
 }
 
 // NewGeneralTools creates the tools; now is time.Now in production.
-func NewGeneralTools(settings settingsdomain.Repository, projects ProjectLister, propose ProjectProposer, files FileQueue, now func() time.Time) *GeneralTools {
-	return &GeneralTools{settings: settings, projects: projects, propose: propose, files: files, now: now}
-}
-
-// timezoneName is the time zone of the settings.
-func (tools *GeneralTools) timezoneName(ctx context.Context) (string, error) {
-	result, err := tools.settings.Load(ctx)
-	if err != nil {
-		return "", err
-	}
-	return result.Config.Scheduler.Timezone, nil
+func NewGeneralTools(projects ProjectLister, propose ProjectProposer, files FileQueue, now func() time.Time) *GeneralTools {
+	return &GeneralTools{projects: projects, propose: propose, files: files, now: now}
 }
 
 // zoneOf is the IANA zone called name; "" and "Local" are not IANA names.
@@ -86,17 +77,9 @@ func formatMoment(moment time.Time, zone string) string {
 	return fmt.Sprintf("%s, %s in %s", moment.Format(datetimeLayout), moment.Weekday(), zone)
 }
 
-// DatetimeNow is datetime_now: the time of the settings' zone now.
-func (tools *GeneralTools) DatetimeNow(ctx context.Context) string {
-	name, err := tools.timezoneName(ctx)
-	if err != nil {
-		return "錯誤：" + err.Error()
-	}
-	location, ok := zoneOf(name)
-	if !ok {
-		return fmt.Sprintf("錯誤：設定的時區 %q 無法解析。", name)
-	}
-	return formatMoment(tools.now().In(location), name)
+// DatetimeNow is datetime_now: the time in Taiwan now.
+func (tools *GeneralTools) DatetimeNow(context.Context) string {
+	return formatMoment(taipei.In(tools.now()), taipei.Name)
 }
 
 // DatetimeConvertArguments are the arguments of datetime_convert.

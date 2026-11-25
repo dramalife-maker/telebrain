@@ -100,7 +100,7 @@ function overviewCompletedFor(dateStr) {
 }
 
 function overviewClockTime() {
-  const zone = (typeof planningTimezone === 'string' && planningTimezone) || 'UTC';
+  const zone = (typeof planningTimezone === 'string' && planningTimezone) || TAIWAN_TIMEZONE;
   try {
     const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: zone,

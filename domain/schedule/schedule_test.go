@@ -34,7 +34,7 @@ func (projects fakeProjects) Exists(_ context.Context, id int64) (bool, error) {
 
 func text(value string) *string { return &value }
 
-var testSettings = schedule.Settings{Timezone: "Asia/Taipei", Agents: []string{"a2", "fake"}}
+var testSettings = schedule.Settings{Agents: []string{"a2", "fake"}}
 
 func validInput() schedule.NewInput {
 	return schedule.NewInput{Title: " 喝水 ", Kind: "static", Prompt: " 記得喝水 ", Cron: "0 9 * * *", IsRecurring: true, Sphere: "personal", ChatID: "1001"}

@@ -39,13 +39,13 @@ func newScheduleFixture(threads ThreadResolver) *scheduleFixture {
 	repository, publisher := schedulefake.NewSchedules(), &todofake.Publisher{}
 	now := time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)
 	clock := func() time.Time { return now }
-	var settings scheduling.SettingsSource = schedulefake.Settings{Value: schedule.Settings{Timezone: "Asia/Taipei", Agents: []string{"a2", "fake"}, ConfiguredAgents: []string{"a2", "fake"}, AllowedChats: []int64{1001}}}
+	var settings scheduling.SettingsSource = schedulefake.Settings{Value: schedule.Settings{Agents: []string{"a2", "fake"}, ConfiguredAgents: []string{"a2", "fake"}, AllowedChats: []int64{1001}}}
 	projects := schedulefake.Projects{Enabled: map[string]int64{"alpha": 7}}
 	executor := &recordingExecutor{}
 	tools := NewScheduleTools(
 		schedulecommand.NewCreateSchedule(repository, settings, projects, publisher, clock), schedulecommand.NewEditSchedule(repository, settings, projects, publisher, clock),
 		schedulecommand.NewCancelSchedule(repository, publisher), schedulecommand.NewPauseSchedule(repository, publisher, clock),
-		schedulecommand.NewResumeSchedule(repository, settings, publisher, clock),
+		schedulecommand.NewResumeSchedule(repository, publisher, clock),
 		schedulequery.NewListForTool(repository), schedulequery.NewGetSchedule(repository), threads, executor,
 	)
 	return &scheduleFixture{tools: tools, repository: repository, executor: executor, now: &now}

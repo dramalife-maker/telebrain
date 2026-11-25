@@ -10,10 +10,11 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
-	_ "time/tzdata" // IANA zone data for hosts without a system zone database
 
 	domain "telebrain/domain/heartbeat"
 	settingsdomain "telebrain/domain/settings"
+
+	"pkg/taipei"
 )
 
 // Runner runs one heartbeat turn on the main conversation.
@@ -31,35 +32,22 @@ type Heartbeat struct {
 	Now func() time.Time
 }
 
-// zoneOf is the IANA zone called name.
-func zoneOf(name string) (*time.Location, bool) {
-	if name == "" || name == "Local" {
-		return nil, false
-	}
-	location, err := time.LoadLocation(name)
-	return location, err == nil
-}
-
 // TickNow reads the settings again and does one tick; the timer and the test trigger route both call it.
 func (heartbeat *Heartbeat) TickNow(ctx context.Context) domain.Result {
 	loaded, err := heartbeat.Settings.Load(ctx)
 	if err != nil || loaded.State != settingsdomain.LoadStateLoaded {
 		return domain.Result{Status: domain.ConfigUnavailable}
 	}
-	location, ok := zoneOf(loaded.Config.Scheduler.Timezone)
-	if !ok {
-		return domain.Result{Status: domain.TimezoneInvalid}
-	}
-	tick, turn := heartbeat.Tick(ctx, loaded.Config.Heartbeat, location, heartbeat.Now())
+	tick, turn := heartbeat.Tick(ctx, loaded.Config.Heartbeat, heartbeat.Now())
 	return domain.Result{Status: domain.Ticked, Tick: tick, Turn: turn}
 }
 
-// Tick decides from the configuration, the active hours and the checklist file whether to run a turn, and runs it.
-func (heartbeat *Heartbeat) Tick(ctx context.Context, config settingsdomain.HeartbeatConfig, location *time.Location, now time.Time) (domain.TickOutcome, domain.Outcome) {
+// Tick decides from the configuration, the active hours (Taiwan time) and the checklist file whether to run a turn, and runs it.
+func (heartbeat *Heartbeat) Tick(ctx context.Context, config settingsdomain.HeartbeatConfig, now time.Time) (domain.TickOutcome, domain.Outcome) {
 	if !config.Enabled {
 		return domain.Disabled, 0
 	}
-	if hours, hasHours := config.ActiveWindow(); hasHours && !hours.Contains(now.In(location)) {
+	if hours, hasHours := config.ActiveWindow(); hasHours && !hours.Contains(taipei.In(now)) {
 		return domain.OutsideActiveHours, 0
 	}
 	checklist := heartbeat.readChecklist(ctx)
@@ -107,8 +95,6 @@ func (heartbeat *Heartbeat) Run(ctx context.Context) {
 		switch result := heartbeat.TickNow(ctx); result.Status {
 		case domain.ConfigUnavailable:
 			slog.WarnContext(ctx, "heartbeat could not read the settings, skipping the tick")
-		case domain.TimezoneInvalid:
-			slog.WarnContext(ctx, "heartbeat could not read scheduler.timezone, skipping the tick")
 		default:
 			slog.DebugContext(ctx, "heartbeat tick", "tick", result.Tick, "turn", result.Turn)
 		}

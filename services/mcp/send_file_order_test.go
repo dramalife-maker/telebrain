@@ -21,7 +21,7 @@ func Test_SendFile_ChecksTheProjectBeforeTheFile(t *testing.T) {
 	if err := os.WriteFile(existing, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	tools, files, _ := generalTools(t, "Asia/Taipei", []project.Project{{Name: "alpha", Path: root, Enabled: true}})
+	tools, files, _ := generalTools(t, []project.Project{{Name: "alpha", Path: root, Enabled: true}})
 	send := func(path string) string {
 		return tools.SendFile(t.Context(), mcp.SendFileArguments{ChatID: "1001", Path: path})
 	}

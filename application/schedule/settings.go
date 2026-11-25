@@ -48,7 +48,6 @@ func (reader *SettingsReader) Handle(ctx context.Context) (schedule.Settings, er
 	}
 	config := result.Config
 	settings := schedule.Settings{
-		Timezone:     config.Scheduler.Timezone,
 		PollInterval: time.Duration(config.Scheduler.PollIntervalSeconds) * time.Second,
 		MaxLateness:  time.Duration(config.Scheduler.MaxLatenessMinutes) * time.Minute,
 	}

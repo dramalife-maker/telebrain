@@ -10,9 +10,7 @@ import (
 	"time"
 
 	"telebrain/application/project/command"
-	"telebrain/application/userclient/unit_test/fake"
 	"telebrain/domain/project"
-	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/mcp"
 )
 
@@ -48,35 +46,24 @@ func (fake *filesFake) AppendFile(chatID string, threadID *string, path, caption
 
 var taipei = time.FixedZone("+08", 8*3600)
 
-func generalTools(t *testing.T, zone string, projects []project.Project) (*mcp.GeneralTools, *filesFake, *projectProposerFake) {
+func generalTools(t *testing.T, projects []project.Project) (*mcp.GeneralTools, *filesFake, *projectProposerFake) {
 	t.Helper()
-	config := settingsdomain.NewFirstRunConfig()
-	config.Scheduler.Timezone = zone
-	settings := &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}}
 	files, proposer := &filesFake{}, &projectProposerFake{}
-	now := func() time.Time { return time.Date(2026, 11, 22, 14, 5, 9, 0, taipei) }
-	return mcp.NewGeneralTools(settings, projectsFake{projects}, proposer, files, now), files, proposer
+	now := func() time.Time { return time.Date(2026, 11, 22, 6, 5, 9, 0, time.UTC) }
+	return mcp.NewGeneralTools(projectsFake{projects}, proposer, files, now), files, proposer
 }
 
 // Feature: 日期時間工具
 //
-//	Scenario: datetime_now 回設定時區的現在，格式為「日期時間, 星期 in 時區」；時區無法解析時回錯誤（go-mcp-tools: Datetime, project and send_file tool parity）
-//	  Given 固定的現在（UTC 06:05:09），設定時區 Asia/Taipei、America/New_York、無法解析的時區
+//	Scenario: datetime_now 回台灣時間的現在，格式為「日期時間, 星期 in Asia/Taipei」，不依賴任何設定（remove-scheduler-timezone: Time zone is fixed to Taiwan time）
+//	  Given 固定的現在（UTC 2026-11-22 06:05:09，以非台灣時區的值表示）
 //	  When 呼叫 datetime_now
-//	  Then 依序為「2026-11-22 14:05:09, Sunday in Asia/Taipei」「2026-11-22 01:05:09, Sunday in America/New_York」「錯誤：設定的時區 "Nowhere/Land" 無法解析。」
-func Test_DatetimeNow_UsesTheSettingsZoneAndTheClock(t *testing.T) {
-	taipeiTools, _, _ := generalTools(t, "Asia/Taipei", nil)
-	newYork, _, _ := generalTools(t, "America/New_York", nil)
-	broken, _, _ := generalTools(t, "Nowhere/Land", nil)
+//	  Then 「2026-11-22 14:05:09, Sunday in Asia/Taipei」
+func Test_DatetimeNow_IsTaiwanTime(t *testing.T) {
+	tools, _, _ := generalTools(t, nil)
 
-	if got := taipeiTools.DatetimeNow(t.Context()); got != "2026-11-22 14:05:09, Sunday in Asia/Taipei" {
-		t.Errorf("taipei = %q", got)
-	}
-	if got := newYork.DatetimeNow(t.Context()); got != "2026-11-22 01:05:09, Sunday in America/New_York" {
-		t.Errorf("new york = %q", got)
-	}
-	if got := broken.DatetimeNow(t.Context()); got != `錯誤：設定的時區 "Nowhere/Land" 無法解析。` {
-		t.Errorf("broken = %q", got)
+	if got := tools.DatetimeNow(t.Context()); got != "2026-11-22 14:05:09, Sunday in Asia/Taipei" {
+		t.Fatalf("datetime_now = %q", got)
 	}
 }
 
@@ -87,7 +74,7 @@ func Test_DatetimeNow_UsesTheSettingsZoneAndTheClock(t *testing.T) {
 //	  When 呼叫 datetime_convert
 //	  Then 台北 2026-01-01 00:00 轉 UTC 為 2025-12-31 16:00（Wednesday）；紐約 2026-11-01 01:30 重複，取 EDT，UTC 為 05:30；紐約 2026-03-08 02:30 不存在回錯誤；壞時區、壞格式、空白時區各回固定錯誤
 func Test_DatetimeConvert(t *testing.T) {
-	tools, _, _ := generalTools(t, "Asia/Taipei", nil)
+	tools, _, _ := generalTools(t, nil)
 	cases := []struct {
 		name      string
 		arguments mcp.DatetimeConvertArguments
@@ -119,7 +106,7 @@ func amount(value int64) *int64 { return &value }
 //	  When 呼叫 datetime_add
 //	  Then 1/31 加 1 個月為 2/28；閏日加 1 年為 2/28；1/31 10:00 加 1 月 1 天 2 小時 30 分為 3/1 12:30；減 1 年 2 個月；負的分鐘跨日；加 30 萬年、調整量過大回「調整後的日期超出範圍」；壞格式回固定錯誤
 func Test_DatetimeAdd(t *testing.T) {
-	tools, _, _ := generalTools(t, "Asia/Taipei", nil)
+	tools, _, _ := generalTools(t, nil)
 	cases := []struct {
 		name      string
 		arguments mcp.DatetimeAddArguments
@@ -150,10 +137,10 @@ func Test_DatetimeAdd(t *testing.T) {
 //	  When 呼叫 project_list
 //	  Then 每行為「名稱 [可寫|唯讀] 描述」去掉結尾空白，不含停用專案；沒有專案時回「還沒有註冊任何專案…」
 func Test_ProjectList(t *testing.T) {
-	full, _, _ := generalTools(t, "Asia/Taipei", []project.Project{
+	full, _, _ := generalTools(t, []project.Project{
 		{Name: "alpha", Enabled: true, Writable: true, Description: "第一個"}, {Name: "beta", Enabled: true}, {Name: "off", Enabled: false, Description: "停用"},
 	})
-	empty, _, _ := generalTools(t, "Asia/Taipei", nil)
+	empty, _, _ := generalTools(t, nil)
 
 	if got := full.ProjectList(t.Context()); got != "alpha [可寫] 第一個\nbeta [唯讀]" {
 		t.Errorf("listed = %q", got)
@@ -170,7 +157,7 @@ func Test_ProjectList(t *testing.T) {
 //	  When 呼叫 project_propose
 //	  Then 成功為「已送出提議 #7：demo → <路徑>（唯讀）。使用者確認之前不能派工到這個專案。」；待確認為「"demo" 已經有一則待確認的提議了，等使用者回覆。」；其他拒絕以「錯誤：」開頭；描述省略時以空字串交給指令
 func Test_ProjectPropose(t *testing.T) {
-	tools, _, proposer := generalTools(t, "Asia/Taipei", nil)
+	tools, _, proposer := generalTools(t, nil)
 	arguments := mcp.ProjectProposeArguments{Name: "demo", Path: "/work/demo", Reason: "要放報告檔"}
 
 	proposer.proposed = command.Proposed{ID: 7, Name: "demo", Path: "/work/demo"}
@@ -204,7 +191,7 @@ func Test_SendFile(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	tools, files, _ := generalTools(t, "Asia/Taipei", []project.Project{{Name: "alpha", Path: root, Enabled: true}, {Name: "off", Path: disabled, Enabled: false}})
+	tools, files, _ := generalTools(t, []project.Project{{Name: "alpha", Path: root, Enabled: true}, {Name: "off", Path: disabled, Enabled: false}})
 	caption := "  " + strings.Repeat("字", 1100) + "  "
 	thread := mcp.FlexibleID("9")
 

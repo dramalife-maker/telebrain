@@ -176,21 +176,17 @@ func Test_TestPush_Outcomes(t *testing.T) {
 	}
 }
 
-type fixedZone string
-
-func (zone fixedZone) Timezone(context.Context) string { return string(zone) }
-
 type runState bool
 
 func (state runState) IsRunning() bool { return bool(state) }
 
 // Feature: 同步狀態
 //
-//	Scenario: 每個連接器顯示最近一輪的時間（排程時區、YYYY-MM-DD HH:MM）、成功失敗數、最後錯誤與待處理數；沒跑過的沒有時間（go-todo-sync: Sync engine parity）
+//	Scenario: 每個連接器顯示最近一輪的時間（台灣時間、YYYY-MM-DD HH:MM）、成功失敗數、最後錯誤與待處理數；沒跑過的沒有時間（go-todo-sync: Sync engine parity）
 //	  Given 兩個連接器，第一個有一輪（+08:00 的 09:30 到 09:31、成功 2、失敗 1、有錯誤）與 3 個待處理，第二個沒跑過
-//	  When 在 Asia/Taipei、UTC 與無效時區取狀態
-//	  Then 台北顯示 09:30、UTC 顯示 01:30、無效時區視為 UTC；running 照 RunState；第二個連接器的時間為 nil、數字為 0
-func Test_GetStatus_FormatsTimesInTheConfiguredZone(t *testing.T) {
+//	  When 取狀態（RunState 為執行中與未執行）
+//	  Then 時間顯示 09:30 與 09:31（台灣時間）；running 照 RunState；第二個連接器的時間為 nil、數字為 0
+func Test_GetStatus_FormatsTimesInTaiwanTime(t *testing.T) {
 	store := fake.NewConnectors()
 	first := storedConnector(t, store, nil)
 	second := storedConnector(t, store, func(connector *todosync.Connector) { connector.Name = "Second" })
@@ -200,16 +196,15 @@ func Test_GetStatus_FormatsTimesInTheConfiguredZone(t *testing.T) {
 		PendingCount: map[int64]int64{first: 3},
 	}
 
-	taipei, taipeiErr := query.NewGetStatus(store, links, runState(true), fixedZone("Asia/Taipei")).Handle(t.Context())
-	utc, _ := query.NewGetStatus(store, links, runState(false), fixedZone("UTC")).Handle(t.Context())
-	broken, _ := query.NewGetStatus(store, links, runState(false), fixedZone("Mars/Base")).Handle(t.Context())
+	taipei, taipeiErr := query.NewGetStatus(store, links, runState(true)).Handle(t.Context())
+	idleRun, _ := query.NewGetStatus(store, links, runState(false)).Handle(t.Context())
 
 	if taipeiErr != nil || !taipei.Running || len(taipei.Connectors) != 2 || *taipei.Connectors[0].StartedAt != "2026-11-22 09:30" || *taipei.Connectors[0].EndedAt != "2026-11-22 09:31" ||
 		taipei.Connectors[0].Successes != 2 || taipei.Connectors[0].Failures != 1 || *taipei.Connectors[0].LastError != "boom" || taipei.Connectors[0].Pending != 3 {
 		t.Fatalf("taipei %+v (%v)", taipei, taipeiErr)
 	}
 	idle := taipei.Connectors[1]
-	if idle.ID != second || idle.StartedAt != nil || idle.EndedAt != nil || idle.Successes != 0 || idle.Pending != 0 || *utc.Connectors[0].StartedAt != "2026-11-22 01:30" || utc.Running || *broken.Connectors[0].StartedAt != "2026-11-22 01:30" {
-		t.Fatalf("idle %+v, utc %+v, broken %+v", idle, utc, broken)
+	if idle.ID != second || idle.StartedAt != nil || idle.EndedAt != nil || idle.Successes != 0 || idle.Pending != 0 || idleRun.Running {
+		t.Fatalf("idle %+v, not running %+v", idle, idleRun)
 	}
 }

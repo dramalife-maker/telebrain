@@ -17,7 +17,7 @@ import (
 //	  Then 文字與 Rust 相同；檔案先是「# Heartbeat\n- watch deploys\n」，最後只剩被留下的項目；沒有 .tmp 檔
 func Test_HeartbeatTools(t *testing.T) {
 	directory := t.TempDir()
-	tools, _, _ := generalTools(t, "Asia/Taipei", nil)
+	tools, _, _ := generalTools(t, nil)
 	tools.WithHeartbeat(directory)
 	path := filepath.Join(directory, "HEARTBEAT.md")
 
@@ -52,7 +52,7 @@ func Test_HeartbeatTools(t *testing.T) {
 //	  When 列出
 //	  Then 回「錯誤：心跳清單檔案路徑未設定。」
 func Test_HeartbeatTools_WithoutAPath(t *testing.T) {
-	tools, _, _ := generalTools(t, "Asia/Taipei", nil)
+	tools, _, _ := generalTools(t, nil)
 
 	if got := tools.HeartbeatList(t.Context()); got != "錯誤：心跳清單檔案路徑未設定。" {
 		t.Fatalf("list = %q", got)

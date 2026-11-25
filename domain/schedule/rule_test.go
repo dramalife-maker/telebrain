@@ -11,7 +11,7 @@ import (
 // Feature: 排程規則的下一次執行時間
 //
 //	Scenario: 一次性與週期規則換算成下一次的 UTC 時刻，過期的一次性回「已過」（go-schedules: One-time schedule next-run computation and expiry）
-//	  Given 時區 Asia/Taipei 與固定的基準時間
+//	  Given 台灣時間與固定的基準時間
 //	  When 計算未來、剛好等於基準、已過去、自帶時區的一次性時間與每日 cron
 //	  Then 未來的換成 UTC；等於基準或已過去的回 ok=false；自帶時區的不被覆寫；cron 給下一個本地九點
 func Test_NextAfter_Table(t *testing.T) {
@@ -34,7 +34,7 @@ func Test_NextAfter_Table(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			got, isOK, err := schedule.NextAfter(testCase.isRecurring, testCase.spec, "Asia/Taipei", utc(testCase.after))
+			got, isOK, err := schedule.NextAfter(testCase.isRecurring, testCase.spec, utc(testCase.after))
 
 			if err != nil || isOK != testCase.wantOK || (isOK && !got.Equal(utc(testCase.want))) {
 				t.Fatalf("NextAfter = %v %v %v, want %v %s UTC", got.UTC(), isOK, err, testCase.wantOK, testCase.want)
@@ -45,7 +45,7 @@ func Test_NextAfter_Table(t *testing.T) {
 
 // Feature: 排程規則驗證
 //
-//	Scenario: 看不懂的一次性時間、壞的 cron 與不認得的時區當場回錯誤（go-schedules: One-time schedule next-run computation and expiry）
+//	Scenario: 看不懂的一次性時間與壞的 cron 當場回錯誤（go-schedules: One-time schedule next-run computation and expiry）
 //	  Given 壞的規格
 //	  When 計算下一次
 //	  Then 回傳 BadSchedule 錯誤，訊息帶原規格
@@ -53,20 +53,17 @@ func Test_NextAfter_RejectsBadRules(t *testing.T) {
 	for _, testCase := range []struct {
 		isRecurring bool
 		spec        string
-		zone        string
 	}{
-		{spec: "明天早上", zone: "Asia/Taipei"}, {spec: "2026-13-01 09:00", zone: "Asia/Taipei"}, {spec: "", zone: "Asia/Taipei"},
-		{isRecurring: true, spec: "每天九點", zone: "Asia/Taipei"}, {isRecurring: true, spec: "99 * * * *", zone: "Asia/Taipei"},
-		{isRecurring: true, spec: "0 9 * * *", zone: "Mars/Olympus"},
+		{spec: "明天早上"}, {spec: "2026-13-01 09:00"}, {spec: ""},
+		{isRecurring: true, spec: "每天九點"}, {isRecurring: true, spec: "99 * * * *"},
 	} {
-		_, _, err := schedule.NextAfter(testCase.isRecurring, testCase.spec, testCase.zone, utc("2026-08-01 00:00"))
+		_, _, err := schedule.NextAfter(testCase.isRecurring, testCase.spec, utc("2026-08-01 00:00"))
 		var bad schedule.BadSchedule
 		if err == nil || !asBad(err, &bad) {
-			t.Errorf("NextAfter(%v, %q, %q) error = %v", testCase.isRecurring, testCase.spec, testCase.zone, err)
+			t.Errorf("NextAfter(%v, %q) error = %v", testCase.isRecurring, testCase.spec, err)
 		}
 	}
 }
-
 func asBad(err error, target *schedule.BadSchedule) bool {
 	bad, isBad := err.(schedule.BadSchedule)
 	*target = bad
@@ -82,10 +79,10 @@ func asBad(err error, target *schedule.BadSchedule) bool {
 func Test_ValidateRule(t *testing.T) {
 	now := utc("2026-08-01 00:00")
 
-	_, _, emptyErr := schedule.ValidateRule("  ", true, "Asia/Taipei", now)
-	_, _, badErr := schedule.ValidateRule("61 9 * * *", true, "Asia/Taipei", now)
-	_, _, pastErr := schedule.ValidateRule("2026-07-01 09:00", false, "Asia/Taipei", now)
-	cron, next, okErr := schedule.ValidateRule(" 0 9 * * 1 ", true, "Asia/Taipei", now)
+	_, _, emptyErr := schedule.ValidateRule("  ", true, now)
+	_, _, badErr := schedule.ValidateRule("61 9 * * *", true, now)
+	_, _, pastErr := schedule.ValidateRule("2026-07-01 09:00", false, now)
+	cron, next, okErr := schedule.ValidateRule(" 0 9 * * 1 ", true, now)
 
 	if emptyErr == nil || emptyErr.Error() != "錯誤：cron 不能是空的。" {
 		t.Fatalf("empty = %v", emptyErr)
@@ -111,5 +108,30 @@ func Test_UTCText(t *testing.T) {
 	taipei := time.FixedZone("Asia/Taipei", 8*3600)
 	if got := schedule.UTCText(time.Date(2026, 8, 3, 9, 0, 0, 0, taipei)); got != "2026-08-03 01:00:00" {
 		t.Fatalf("UTCText = %q", got)
+	}
+}
+
+// Feature: 排程規則的下一次執行時間
+//
+//	Scenario: 沒有任何時區設定時，排程時間一律是台灣時間（remove-scheduler-timezone: Time zone is fixed to Taiwan time）
+//	  Given 排程「0 9 * * *」，現在是台灣時間 2026-11-25 10:00（同一時刻以 UTC 與 +08:00 表示）
+//	  When 計算下一次執行
+//	  Then 都是 2026-11-26 09:00+08:00，也就是 UTC 01:00
+func Test_NextAfter_IsTaiwanTime(t *testing.T) {
+	taiwan := time.FixedZone("any", 8*60*60)
+	instants := map[string]time.Time{
+		"in +08:00": time.Date(2026, 11, 25, 10, 0, 0, 0, taiwan),
+		"in UTC":    time.Date(2026, 11, 25, 2, 0, 0, 0, time.UTC),
+	}
+	for name, now := range instants {
+		t.Run(name, func(t *testing.T) {
+			next, isFuture, err := schedule.NextAfter(true, "0 9 * * *", now)
+
+			want := time.Date(2026, 11, 26, 9, 0, 0, 0, taiwan)
+			_, offset := next.Zone()
+			if err != nil || !isFuture || !next.Equal(want) || offset != 8*60*60 {
+				t.Fatalf("next %v (offset %d) %v %v, want %v", next, offset, isFuture, err, want)
+			}
+		})
 	}
 }

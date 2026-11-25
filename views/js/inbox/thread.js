@@ -6,10 +6,6 @@ let localThinkingAdviceId = null;
 // 送出前討論中最大的訊息資料庫 id；0 表示送出前沒有訊息。
 let sentBaselineMessageId = 0;
 
-function threadTimezone() {
-  return (typeof inboxTimezone === 'function' ? inboxTimezone() : 'Asia/Taipei');
-}
-
 function getLocalDateParts(utcText, tz) {
   if (!utcText) return null;
   let d;
@@ -24,7 +20,7 @@ function getLocalDateParts(utcText, tz) {
 
   try {
     const dtf = new Intl.DateTimeFormat('en-CA', {
-      timeZone: tz || 'Asia/Taipei',
+      timeZone: tz || TAIWAN_TIMEZONE,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit',
@@ -335,7 +331,7 @@ function renderThreadMessages(messages, wasAtBottom, prevScrollTop) {
     return;
   }
 
-  const tz = threadTimezone();
+  const tz = TAIWAN_TIMEZONE;
   let lastSep = null;
 
   for (const m of messages) {

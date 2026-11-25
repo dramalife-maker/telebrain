@@ -3,6 +3,8 @@ package schedule
 import (
 	"fmt"
 	"time"
+
+	"pkg/taipei"
 )
 
 // DateLayout is a calendar day as text.
@@ -15,13 +17,10 @@ type Occurrence struct {
 }
 
 // ExpandOccurrences lists, one per day at most, the runs of a schedule on the days from through to (YYYY-MM-DD, in
-// timezone). Only runs after now count, so a day that has begun shows its remaining run. A rule that cannot be read is
+// Taiwan time). Only runs after now count, so a day that has begun shows its remaining run. A rule that cannot be read is
 // a BadSchedule; a range that ends before it begins is empty.
-func ExpandOccurrences(isRecurring bool, spec, timezone, from, to string, now time.Time) ([]Occurrence, error) {
-	location, err := zone(timezone)
-	if err != nil {
-		return nil, err
-	}
+func ExpandOccurrences(isRecurring bool, spec, from, to string, now time.Time) ([]Occurrence, error) {
+	location := taipei.Location
 	firstDay, err := time.ParseInLocation(DateLayout, from, location)
 	if err != nil {
 		return nil, BadSchedule(fmt.Sprintf("日期 %q 不是 YYYY-MM-DD", from))
@@ -37,7 +36,7 @@ func ExpandOccurrences(isRecurring bool, spec, timezone, from, to string, now ti
 	}
 	var occurrences []Occurrence
 	for {
-		next, isFuture, err := NextAfter(isRecurring, spec, timezone, after)
+		next, isFuture, err := NextAfter(isRecurring, spec, after)
 		if err != nil {
 			return nil, err
 		}

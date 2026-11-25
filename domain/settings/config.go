@@ -117,7 +117,6 @@ type BrainConfig struct {
 type SchedulerConfig struct {
 	PollIntervalSeconds uint64 `json:"poll_interval_seconds"`
 	MaxLatenessMinutes  uint64 `json:"max_lateness_minutes"`
-	Timezone            string `json:"timezone"`
 }
 
 // InboxWhitelistEntry is one watched chat with an optional display label.
@@ -191,7 +190,7 @@ func newDefaultBrain() BrainConfig {
 }
 
 func newDefaultScheduler() SchedulerConfig {
-	return SchedulerConfig{PollIntervalSeconds: 30, MaxLatenessMinutes: 30, Timezone: "Asia/Taipei"}
+	return SchedulerConfig{PollIntervalSeconds: 30, MaxLatenessMinutes: 30}
 }
 
 func newDefaultInbox() InboxConfig {

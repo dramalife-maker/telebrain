@@ -103,7 +103,7 @@ func paramsValue(params *string) json.RawMessage {
 	return json.RawMessage(*params)
 }
 
-// CompletedTodo is a done todo with its completion date and time in the scheduler timezone.
+// CompletedTodo is a done todo with its completion date and time in Taiwan time.
 type CompletedTodo struct {
 	Todo
 	CompletedDate string `json:"completed_date"`

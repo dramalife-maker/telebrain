@@ -93,8 +93,6 @@ func (controller *Controller) Heartbeat(req *handler.EmptyRequest) (any, error) 
 	switch result.Status {
 	case heartbeat.ConfigUnavailable:
 		return fiber.Map{"status": "error", "reason": reasonConfig}, nil
-	case heartbeat.TimezoneInvalid:
-		return skipped("timezone_invalid"), nil
 	}
 	switch result.Tick {
 	case heartbeat.Disabled:

@@ -61,7 +61,7 @@ func DisableHeartbeat() func(map[string]any) {
 	}
 }
 
-// ActiveHoursAround returns HH:MM-HH:MM covering now±before/after in the scheduler timezone.
+// ActiveHoursAround returns HH:MM-HH:MM covering now±before/after in Taiwan time.
 // Start and end must differ; if they collide, end is nudged by one minute.
 func ActiveHoursAround(now time.Time, before, after time.Duration) string {
 	loc := InboxSchedulerLoc()

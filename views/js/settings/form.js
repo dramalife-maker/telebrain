@@ -52,7 +52,6 @@ function collect() {
     scheduler: {
       poll_interval_seconds: num('f-scheduler.poll_interval_seconds'),
       max_lateness_minutes: num('f-scheduler.max_lateness_minutes'),
-      timezone: val('f-scheduler.timezone').trim(),
     },
     inbox: {
       digest_times: val('f-inbox.digest_times').split(',').map(s => s.trim()).filter(Boolean),
@@ -113,7 +112,6 @@ function fillForm(config) {
   setVal('f-heartbeat.active_hours', heartbeat.active_hours || '');
   setVal('f-scheduler.poll_interval_seconds', config.scheduler && config.scheduler.poll_interval_seconds);
   setVal('f-scheduler.max_lateness_minutes', config.scheduler && config.scheduler.max_lateness_minutes);
-  setVal('f-scheduler.timezone', config.scheduler && config.scheduler.timezone);
 
   const inbox = config.inbox || {};
   window.__inboxUserClientConfigured = !!inbox.user_client_configured;

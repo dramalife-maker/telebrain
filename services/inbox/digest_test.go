@@ -108,7 +108,6 @@ func newDigest(t *testing.T) *digestFixture {
 		t.Fatal(err)
 	}
 	config := settingsdomain.NewFirstRunConfig()
-	config.Scheduler.Timezone = "Asia/Taipei"
 	config.Inbox.UserClientConfigured = true
 	config.Inbox.DigestTimes = []string{"12:30", "20:00"}
 	fixture := &digestFixture{

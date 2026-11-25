@@ -452,7 +452,7 @@ async function loadPlanningData(monthDate, scope = 'calendar') {
   if (todosRes.status === 503) throw new Error(todosBody.error || '服務未就緒，無法管理待辦');
   if (!todosRes.ok || !todosBody.ok) throw new Error(todosBody.error || '無法載入待辦');
   planningToday = todosBody.today;
-  planningTimezone = todosBody.timezone || 'UTC';
+  planningTimezone = todosBody.timezone || TAIWAN_TIMEZONE;
   planningExternalDestination = todosBody.external_destination || null;
   planningTodos = (todosBody.todos || []).map(t => Object.assign({}, t, { _localStatus: t.status || 'open' }));
   if (!planningSelectedDate) planningSelectedDate = planningToday;
