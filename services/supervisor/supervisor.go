@@ -169,12 +169,13 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 		defer supervisor.Sync.Start(ctx, todosyncservice.Options{})()
 	}
 
-	// 3. 連線 Telegram：驗證 token、問候主場、開始輪詢
+	// 3. 連線 Telegram：驗證 token、開始輪詢
 	client := telegram.NewClient(supervisor.TelegramBaseURL, config.Chat.Token)
-	stopConversation, err := supervisor.startTelegram(ctx, client, config)
+	botUsername, err := supervisor.verifyTelegram(ctx, client, config)
 	if err != nil {
 		return "", err
 	}
+	stopConversation := supervisor.Conversation.Start(ctx, config, client, botUsername)
 	defer stopConversation()
 
 	// 4. 使用者帳號收訊；失效告警送主場
@@ -191,7 +192,12 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 		defer supervisor.Inbox.Start(ctx, config, client)()
 	}
 
-	// 6. 等套用請求或結束
+	// 6. 問候主場：問候是對外宣告就緒，必須在上面所有元件都附掛完成之後
+	if err := supervisor.greet(ctx, client, config); err != nil {
+		return "", err
+	}
+
+	// 7. 等套用請求或結束
 	for {
 		select {
 		case <-ctx.Done():
@@ -208,21 +214,26 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	}
 }
 
-func (supervisor *Supervisor) startTelegram(ctx context.Context, client *telegram.Client, config settingsdomain.Config) (func(), error) {
+// verifyTelegram checks the bot token and the home group and returns the username of the bot.
+func (supervisor *Supervisor) verifyTelegram(ctx context.Context, client *telegram.Client, config settingsdomain.Config) (string, error) {
 	me, err := client.GetMe(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("telegram getMe: %w", err)
+		return "", fmt.Errorf("telegram getMe: %w", err)
 	}
 	slog.InfoContext(ctx, "telegram bot verified", "bot_username", me.Username)
 	if _, err := client.Preflight(ctx, config.Chat.GroupID, me); err != nil {
-		return nil, fmt.Errorf("telegram preflight: %w", err)
+		return "", fmt.Errorf("telegram preflight: %w", err)
 	}
+	return me.Username, nil
+}
 
+// greet sends the startup greeting to the home chat.
+func (supervisor *Supervisor) greet(ctx context.Context, client *telegram.Client, config settingsdomain.Config) error {
 	greeting := fmt.Sprintf("👋 Hi, I'm back。我目前使用：%s", config.Brain.Agent)
 	if err := client.SendMessage(ctx, config.Chat.GroupID, config.Chat.HomeThreadID, greeting); err != nil {
-		return nil, fmt.Errorf("telegram hello: %w", err)
+		return fmt.Errorf("telegram hello: %w", err)
 	}
-	return supervisor.Conversation.Start(ctx, config, client, me.Username), nil
+	return nil
 }
 
 // probe checks that the stored settings can start the running mode; boundPort is exempt from the availability check.

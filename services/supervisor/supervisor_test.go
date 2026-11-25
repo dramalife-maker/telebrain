@@ -181,6 +181,13 @@ func startSupervisorSync(t *testing.T, telegramURL string, prepare func(*supervi
 // startSupervisorFull is startSupervisorSync with a user-client starter, which the supervisor starts once the bot is connected.
 func startSupervisorFull(t *testing.T, telegramURL string, prepare func(*supervisor.State), sync supervisor.SyncStarter, userClient supervisor.UserClientStarter, inbox ...supervisor.InboxStarter) *harness {
 	t.Helper()
+	return startSupervisorConversation(t, telegramURL, prepare, sync, userClient, nil, inbox...)
+}
+
+// startSupervisorConversation is startSupervisorFull with the conversation the supervisor starts; nil is the
+// real conversation service without any feature.
+func startSupervisorConversation(t *testing.T, telegramURL string, prepare func(*supervisor.State), sync supervisor.SyncStarter, userClient supervisor.UserClientStarter, conversationStarter supervisor.Conversation, inbox ...supervisor.InboxStarter) *harness {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*waitTimeout)
 	t.Cleanup(cancel)
 	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "supervisor.db"))
@@ -204,6 +211,9 @@ func startSupervisorFull(t *testing.T, telegramURL string, prepare func(*supervi
 		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{}, state,
 	)
 	output := &lockedBuffer{}
+	if conversationStarter == nil {
+		conversationStarter = conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir()), nil, nil, conversation.HeartbeatSetup{}, conversation.FollowupSetup{})
+	}
 	instance := supervisor.New(supervisor.Dependencies{
 		Repository:      settingsRepository,
 		State:           state,
@@ -212,7 +222,7 @@ func startSupervisorFull(t *testing.T, telegramURL string, prepare func(*supervi
 		Sync:            sync,
 		UserClient:      userClient,
 		Inbox:           firstInbox(inbox),
-		Conversation:    conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir()), nil, nil, conversation.HeartbeatSetup{}, conversation.FollowupSetup{}),
+		Conversation:    conversationStarter,
 		TelegramBaseURL: telegramURL,
 		Output:          output,
 	})
