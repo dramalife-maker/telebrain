@@ -2,7 +2,11 @@ package userclient
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"log/slog"
+	"path/filepath"
+	"sync"
 
 	"github.com/gotd/td/session"
 	"github.com/gotd/td/telegram"
@@ -66,5 +70,39 @@ func idle(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// sessionStorage is the session file of the user account.
-func sessionStorage(path string) *session.FileStorage { return &session.FileStorage{Path: path} }
+// sessionStorage is the session file of the user account. A file whose content is not a session reads as no session
+// (session.ErrNotFound), with one warning that names the file and never shows its content; storing writes over it. A
+// file of a newer format is returned as it is.
+func sessionStorage(path string) session.Storage {
+	return &readableStorage{file: &session.FileStorage{Path: path}, name: filepath.Base(path)}
+}
+
+// readableStorage is a session.Storage over a file that reads unreadable content as no session.
+type readableStorage struct {
+	file *session.FileStorage
+	name string
+	warn sync.Once
+}
+
+// LoadSession implements session.Storage.
+func (storage *readableStorage) LoadSession(ctx context.Context) ([]byte, error) {
+	data, err := storage.file.LoadSession(ctx)
+	if err != nil || len(data) == 0 || isSessionJSON(data) {
+		return data, err
+	}
+	storage.warn.Do(func() {
+		slog.WarnContext(ctx, "the session file of the user account holds no readable session; login is required", "file", storage.name)
+	})
+	return nil, session.ErrNotFound
+}
+
+// StoreSession implements session.Storage.
+func (storage *readableStorage) StoreSession(ctx context.Context, data []byte) error {
+	return storage.file.StoreSession(ctx, data)
+}
+
+// isSessionJSON reports whether data has the shape of a gotd session file: a JSON object with an integer Version.
+func isSessionJSON(data []byte) bool {
+	var shape struct{ Version int }
+	return json.Unmarshal(data, &shape) == nil
+}

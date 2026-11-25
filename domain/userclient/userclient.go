@@ -8,8 +8,13 @@ import (
 	"time"
 )
 
-// SessionFileName is the file under the data directory that keeps the session of the user account.
-const SessionFileName = "telegram_user.session"
+// SessionFileName is the file under the data directory that keeps the session of the user account. It is not the name
+// the former Rust implementation used, whose file is in another format.
+const SessionFileName = "telegram_user.gotd.session"
+
+// FormerSessionFileName is the name this implementation used before SessionFileName; the former Rust implementation
+// kept its own, incompatible session under it.
+const FormerSessionFileName = "telegram_user.session"
 
 // Texts of a failed login, as shown in the settings page.
 const (

@@ -10,8 +10,10 @@ import (
 	"syscall"
 	"time"
 
+	"telebrain/domain/userclient"
 	"telebrain/environment"
 	"telebrain/services/desktop"
+	userclientservice "telebrain/services/userclient"
 
 	"github.com/spf13/cobra"
 )
@@ -83,11 +85,24 @@ func assemble(ctx context.Context, options environment.Options) (*App, func(), e
 	if tickTriggers {
 		slog.Warn(environment.EnvTestTickTriggers + " 開啟測試用 tick 觸發路由")
 	}
+	adoptFormerSession(options)
 	app, cleanup, err := InitializeApp(ctx, options, TelegramBaseURL(telegramBaseURL), InboxFeedURL{URL: inboxFeed}, TestTickTriggers{Enabled: tickTriggers})
 	if err != nil {
 		return nil, nil, fmt.Errorf("assemble server: %w", err)
 	}
 	return app, cleanup, nil
+}
+
+// adoptFormerSession moves a gotd session saved under the former session file name to the current name; a failure only
+// means a new login is needed.
+func adoptFormerSession(options environment.Options) {
+	adopted, err := userclientservice.AdoptFormerSession(options.DBPath)
+	switch {
+	case err != nil:
+		slog.Warn("could not move the session file of the user account to its current name", "error", err)
+	case adopted:
+		slog.Info("moved the session file of the user account to its current name", "file", userclient.SessionFileName)
+	}
 }
 
 // ensureContext returns the command context, or Background when the command ran without one.
