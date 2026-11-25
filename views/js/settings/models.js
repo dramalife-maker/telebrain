@@ -50,7 +50,7 @@ function renderModelCatalogCard(profile) {
   if (card.dataset.loaded !== '1') {
     listEl.innerHTML = '';
     emptyEl.hidden = false;
-    emptyEl.textContent = profile === 'claude-code' ? '載入中…' : '尚未載入，按刷新查看目前快取';
+    emptyEl.textContent = '載入中…';
     return;
   }
 
@@ -114,7 +114,7 @@ async function loadModelCatalogCard(profile, refresh) {
   const emptyEl = card.querySelector('.model-catalog-empty');
   if (!modelCache[profile] || modelCache[profile].length === 0) {
     emptyEl.hidden = false;
-    emptyEl.textContent = refresh ? '刷新中…' : (profile === 'claude-code' ? '載入中…' : emptyEl.textContent);
+    emptyEl.textContent = refresh ? '刷新中…' : '載入中…';
   }
   let url = '/api/models?profile=' + encodeURIComponent(profile);
   if (refresh) url += '&refresh=1';
@@ -211,6 +211,7 @@ function selectModelProfileTab(profile) {
     const p = card.getAttribute('data-model-profile');
     card.hidden = p !== profile;
   }
+  loadModelCatalogCard(profile, false);
 }
 
 for (const tab of document.querySelectorAll('[data-model-profile-tab]')) {

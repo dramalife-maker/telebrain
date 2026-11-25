@@ -1133,12 +1133,14 @@ async function check(name, body) {
         { id: 'kiro-disabled', label: '停用模型', source: 'cli', enabled: false },
       ];
       let kiroShouldFail = false;
+      let holdRefresh = null;
 
       await context.route('**/api/models*', async route => {
         const url = new URL(route.request().url());
         const profile = url.searchParams.get('profile');
         const refresh = url.searchParams.get('refresh');
         requests.push({ profile, refresh });
+        if (refresh === '1' && holdRefresh) await holdRefresh;
 
         if (profile === 'claude-code') {
           return route.fulfill({
@@ -1176,23 +1178,44 @@ async function check(name, body) {
       await page.locator('[data-tool="settings"]').click();
       await page.locator('[data-section="models"]').click();
 
-      // 1. Claude Code loads automatically, kiro does not fetch
+      // 1. Claude Code loads automatically, kiro is fetched only when its tab is shown
       await page.waitForSelector('.models-tablist');
       assert(requests.some(r => r.profile === 'claude-code' && !r.refresh), 'claude-code fetched without refresh');
-      assert(!requests.some(r => r.profile === 'kiro'), 'kiro not fetched yet');
+      assert(!requests.some(r => r.profile === 'kiro'), 'kiro not fetched before its tab is shown');
+      assert.equal(requests.filter(r => r.profile === 'claude-code').length, 1, 'claude-code fetched once');
 
-      // 2. Select kiro tab
+      // 2. Select kiro tab: the cached list appears without pressing refresh, and no refresh=1 request is made
       const kiroTab = page.locator('[data-model-profile-tab="kiro"]');
       await kiroTab.click();
       const kiroCard = page.locator('.model-catalog-card[data-model-profile="kiro"]');
       assert(!await kiroCard.isHidden());
-      assert(await kiroCard.locator('.model-catalog-empty').isVisible());
-      assert(!requests.some(r => r.profile === 'kiro'), 'kiro still not fetched');
+      await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-enabled' }).waitFor();
+      assert(requests.some(r => r.profile === 'kiro' && !r.refresh), 'kiro cache requested without refresh');
+      assert(!requests.some(r => r.profile === 'kiro' && r.refresh), 'no refresh=1 request for kiro yet');
+      await kiroTab.click();
+      await page.locator('[data-model-profile-tab="claude-code"]').click();
+      await kiroTab.click();
+      assert.equal(requests.filter(r => r.profile === 'kiro').length, 1, 'kiro cache requested once, not on every tab switch');
+      for (const profile of ['cursor', 'codex', 'agy']) {
+        await page.locator('[data-model-profile-tab="' + profile + '"]').click();
+        const card = page.locator('.model-catalog-card[data-model-profile="' + profile + '"]');
+        await card.locator('.model-catalog-empty').filter({ hasText: '目前沒有模型' }).waitFor();
+        assert(requests.some(r => r.profile === profile && !r.refresh), profile + ' cache requested without refresh');
+        assert(!requests.some(r => r.profile === profile && r.refresh), profile + ' not refreshed');
+      }
+      await kiroTab.click();
 
-      // 3. Refresh kiro models
+      // 3. Refresh kiro models: the control is disabled and shows a loading state until the request completes
       const refreshBtn = kiroCard.locator('[data-refresh-profile="kiro"]');
+      let releaseRefresh;
+      holdRefresh = new Promise(resolve => { releaseRefresh = resolve; });
       await refreshBtn.click();
+      await page.waitForFunction(() => document.querySelector('[data-refresh-profile="kiro"]').disabled);
+      assert.equal(await refreshBtn.textContent(), '刷新中…');
       assert(requests.some(r => r.profile === 'kiro' && r.refresh === '1'), 'kiro refresh requested');
+      releaseRefresh();
+      await page.waitForFunction(() => !document.querySelector('[data-refresh-profile="kiro"]').disabled);
+      holdRefresh = null;
 
       // 4. Default: only enabled model is listed
       await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-enabled' }).waitFor();
