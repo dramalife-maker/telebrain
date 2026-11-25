@@ -5,6 +5,7 @@
 | 狀態 | 問題 | 輪數 | 檔案 |
 |------|------|------|------|
 | 觀察中 | 主動建議／收件匣重複出現 | 3 | [advice-duplicates.md](advice-duplicates.md) |
+| 觀察中 | Go 版收件匣群組重新評估反覆解析失敗 | 1 | [go-advice-group-reeval-parse.md](go-advice-group-reeval-parse.md) |
 | 已解決 | Go 版 Heartbeat_MissingFile_Skips 啟動順序競態 | 1 | [go-heartbeat-tick-attach-race.md](go-heartbeat-tick-attach-race.md) |
 | 觀察中 | Go 版 Inbox_Advice_TelegramTodoButton 偶發逾時 | 0 | [go-advice-todo-button-flaky.md](go-advice-todo-button-flaky.md) |
 | 已解決 | Go 版主動建議「先送後記」讀取時間窗 | 2 | [go-advice-send-then-record.md](go-advice-send-then-record.md) |
