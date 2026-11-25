@@ -51,7 +51,7 @@
 
 ### 4.1 啟動順序（running 模式）
 
-1. 開啟 SQLite（執行 `cmd/rdbms/migrate` 的遷移、註冊事件 update hook）、載入設定。
+1. 開啟 SQLite（執行 `cmd/rdbms/migrate` 的遷移；事件中心建立時以 `rdbms.Observe` 註冊資料表寫入觀察）、載入設定。
 2. 建立 Telegram client、使用者帳號 hub、MCP 工具與 relay、大腦、主動建議 runner（依賴由 Wire 組裝，見 `cmd/server/wire.go`）。
 3. 綁定 HTTP listener，合併 MCP 與控制台路由後開始服務。
 4. 大腦就緒後註冊 Telegram callback 處理器（收件匣按鈕、建議按鈕），啟動背景任務。
@@ -68,7 +68,7 @@
 | 個人帳號接收 | 常駐（登入後） | 把白名單訊息寫入 `.brain/inbox/chats/<chat_id>.jsonl` |
 | 待辦同步 | 每 1–24 小時（預設 3） | 把待辦推送到外部 MCP |
 | 下載暫存清理 | 每 24 小時 | 刪除過期的 Telegram 下載檔 |
-| 事件中心 | 常駐 | 合併資料表異動（200ms）與每秒比對非 DB 狀態，推送 SSE |
+| 事件中心 | 常駐 | 合併資料表異動（200ms）推送 SSE；有事件串連線時每秒比對執行狀態（不含運行秒數）、`/api/brain` 回應與最新紀錄檔大小／修改時間 |
 
 ## 5. 資料
 

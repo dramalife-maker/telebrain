@@ -3,6 +3,7 @@ package rdbms
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 
 	"github.com/glebarez/sqlite"
@@ -19,17 +20,22 @@ const maxOpenConnections = 4
 
 // Open opens (creating when missing) the SQLite file at path.
 func Open(ctx context.Context, path string) (*gorm.DB, error) {
-	db, err := gorm.Open(sqlite.Open(path+connectionPragmas), &gorm.Config{
+	pool, err := sql.Open(sqlite.DriverName, path+connectionPragmas)
+	if err != nil {
+		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
+	}
+	pool.SetMaxOpenConns(maxOpenConnections)
+	db, err := gorm.Open(&sqlite.Dialector{Conn: &observedPool{DB: pool}}, &gorm.Config{
 		Logger: logger.Default.LogMode(logger.Silent),
 	})
 	if err != nil {
+		_ = pool.Close()
 		return nil, fmt.Errorf("open sqlite %s: %w", path, err)
 	}
 	sqlDB, err := db.DB()
 	if err != nil {
 		return nil, fmt.Errorf("get sql.DB: %w", err)
 	}
-	sqlDB.SetMaxOpenConns(maxOpenConnections)
 	if err := sqlDB.PingContext(ctx); err != nil {
 		_ = sqlDB.Close()
 		return nil, fmt.Errorf("ping sqlite %s: %w", path, err)

@@ -100,6 +100,13 @@ func (hub *Hub) Subscribe() (*Subscription, bool) {
 	return subscription, true
 }
 
+// HasSubscribers reports whether at least one event stream is open.
+func (hub *Hub) HasSubscribers() bool {
+	hub.mutex.Lock()
+	defer hub.mutex.Unlock()
+	return len(hub.subscribers) > 0
+}
+
 // Unsubscribe removes a subscriber; it is safe to call more than once.
 func (hub *Hub) Unsubscribe(subscription *Subscription) {
 	hub.mutex.Lock()

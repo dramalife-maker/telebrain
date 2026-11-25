@@ -108,7 +108,11 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	applyConfig := command.NewApplyConfig(applyGate)
 	controller := settings.NewController(getConfig, saveConfig, applyConfig)
 	statusController := status.NewController(state)
-	hub, cleanup2 := provideEventHub()
+	hub, cleanup2, err := provideEventHub(db)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
 	eventsController := provideEventsController(hub)
 	todoRepository := repository.NewTodoRepository(db)
 	v := provideClock()
@@ -309,7 +313,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	writer := provideOutput()
 	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, conversationService, todosyncService, userclientService, inboxService, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(supervisorDependencies)
-	app := NewApp(supervisorSupervisor, state)
+	watcher := provideEventWatcher(hub, state, brainController, options)
+	app := NewApp(supervisorSupervisor, state, watcher)
 	return app, func() {
 		cleanup2()
 		cleanup()
@@ -347,7 +352,8 @@ var (
 
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(
-		provideEventHub, wire.Bind(new(event.Publisher), new(*events.Hub)), provideEventsController,
+		provideEventHub,
+		provideEventWatcher, wire.Bind(new(event.Publisher), new(*events.Hub)), provideEventsController,
 	)
 
 	// TodoSet provides the todo and todo type use cases and their controllers.

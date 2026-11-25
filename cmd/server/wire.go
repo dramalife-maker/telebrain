@@ -282,6 +282,7 @@ var (
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(
 		provideEventHub,
+		provideEventWatcher,
 		wire.Bind(new(event.Publisher), new(*events.Hub)),
 		provideEventsController,
 	)

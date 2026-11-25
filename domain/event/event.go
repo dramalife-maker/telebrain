@@ -20,7 +20,8 @@ const (
 	TopicLogs         Topic = "logs"
 )
 
-// Publisher announces that data of a topic changed. Commands call it after the write is committed.
+// Publisher announces that data of a topic changed. Commands and the database write observer call it after the
+// write is committed.
 type Publisher interface {
 	Publish(topic Topic)
 }

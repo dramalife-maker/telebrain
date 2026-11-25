@@ -5,7 +5,9 @@ import (
 	"io"
 	"net/url"
 	"os"
+	"time"
 
+	"telebrain/services/events"
 	"telebrain/services/supervisor"
 )
 
@@ -22,11 +24,12 @@ type TestTickTriggers struct{ Enabled bool }
 type App struct {
 	supervisor *supervisor.Supervisor
 	state      *supervisor.State
+	watcher    *events.Watcher
 }
 
-// NewApp wraps the supervisor and the runtime state it maintains.
-func NewApp(supervisorInstance *supervisor.Supervisor, state *supervisor.State) *App {
-	return &App{supervisor: supervisorInstance, state: state}
+// NewApp wraps the supervisor, the runtime state it maintains and the watcher of the state outside the database.
+func NewApp(supervisorInstance *supervisor.Supervisor, state *supervisor.State, watcher *events.Watcher) *App {
+	return &App{supervisor: supervisorInstance, state: state, watcher: watcher}
 }
 
 // State is the runtime state: the mode and the address the console is served at.
@@ -34,6 +37,18 @@ func (app *App) State() *supervisor.State { return app.state }
 
 // Run serves until ctx ends or the running mode cannot start.
 func (app *App) Run(ctx context.Context) error {
+	ticker := time.NewTicker(events.WatchInterval)
+	defer ticker.Stop()
+	watchCtx, stopWatching := context.WithCancel(ctx)
+	watching := make(chan struct{})
+	go func() {
+		defer close(watching)
+		app.watcher.Run(watchCtx, ticker.C)
+	}()
+	defer func() {
+		stopWatching()
+		<-watching
+	}()
 	return app.supervisor.Run(ctx)
 }
 

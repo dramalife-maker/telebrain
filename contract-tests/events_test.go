@@ -1,6 +1,7 @@
 package contracttests
 
 import (
+	"net/http"
 	"strings"
 	"testing"
 )
@@ -25,6 +26,29 @@ func Test_Events_Stream_StartsWithHello(t *testing.T) {
 	if first := stream.NextName(t, eventTimeout); first != "hello" {
 		t.Fatalf("first event %q, want hello", first)
 	}
+}
+
+// Feature: 控制台即時事件
+//
+//	Scenario: 儲存設定後收到 settings 事件，待套用旗標改變後收到 status 事件
+//	  Given 已訂閱 /api/events，且已收到開串後第一次檢查發出的 status 基準事件
+//	  When 透過設定 API 儲存設定
+//	  Then 串流收到 settings 事件，隨後再收到 status 事件
+//
+//	對應 openspec console-live-events: Every console topic has a publisher
+func Test_Events_SettingsSave_EmitsSettingsAndStatus(t *testing.T) {
+	verifies(t, "console-live-events", "Every console topic has a publisher")
+	ctx, inst := startInstance(t)
+	stream := inst.Console.Subscribe(ctx, t)
+	if first := stream.NextName(t, eventTimeout); first != "hello" {
+		t.Fatalf("first event %q, want hello", first)
+	}
+	stream.WaitName(t, "status", eventTimeout)
+
+	putInboxConfig(ctx, t, inst, loadConfigObject(ctx, t, inst), http.StatusOK)
+
+	stream.WaitName(t, "settings", eventTimeout)
+	stream.WaitName(t, "status", eventTimeout)
 }
 
 // Feature: 控制台即時事件

@@ -300,10 +300,26 @@ func provideViews() *viewsctrl.Controller { return viewsctrl.NewController(views
 // provideClock returns the wall clock the todo use cases read the time from.
 func provideClock() func() time.Time { return time.Now }
 
-// provideEventHub creates the change-event hub with its default coalescing window and stops it on cleanup.
-func provideEventHub() (*events.Hub, func()) {
+// provideEventHub creates the change-event hub with its default coalescing window and stops it on cleanup. Every
+// committed write of the database publishes the topics of the tables it changed (events.PublishTableChanges).
+func provideEventHub(db *gorm.DB) (*events.Hub, func(), error) {
 	hub := events.NewHub(events.Options{})
-	return hub, hub.Close
+	if err := rdbms.Observe(db, events.PublishTableChanges(hub)); err != nil {
+		hub.Close()
+		return nil, nil, fmt.Errorf("publish database changes: %w", err)
+	}
+	return hub, func() {
+		_ = rdbms.Observe(db, nil)
+		hub.Close()
+	}, nil
+}
+
+// provideEventWatcher compares the runtime status, the brain information and the newest log file once per
+// second while an event stream is open and publishes status, brain and logs when they changed.
+func provideEventWatcher(hub *events.Hub, status runtimedomain.StatusProvider, brain *brainctrl.Controller, options environment.Options) *events.Watcher {
+	currentBrain := func(ctx context.Context) (any, error) { return brain.Current(ctx) }
+	return events.NewWatcher(hub, hub.HasSubscribers,
+		events.StatusSource(status), events.BrainSource(currentBrain), events.LogsSource(environment.LogsDirectory(options.DBPath)))
 }
 
 // provideEventsController creates the event stream controller with its default heartbeat.

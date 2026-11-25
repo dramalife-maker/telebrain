@@ -2,6 +2,7 @@
 package brain
 
 import (
+	"context"
 	"log/slog"
 
 	brainquery "telebrain/application/brain/query"
@@ -34,13 +35,22 @@ type Response struct {
 // Get returns the agent and model the brain of the home conversation runs with, and whether they come from its
 // session or from the settings.
 func (controller *Controller) Get(req *handler.EmptyRequest) (Response, error) {
-	if controller.runtime.Snapshot().Mode != entity.ModeRunning {
-		return Response{OK: true}, nil
-	}
-	info, err := controller.info.Handle(req.Ctx.Context())
+	response, err := controller.Current(req.Ctx.Context())
 	if err != nil {
 		slog.Error("could not read the brain information", "error", err)
 		return Response{}, errorpkg.ErrUnknown.Err().WithMessage("%s", err.Error()).WithCause(err)
+	}
+	return response, nil
+}
+
+// Current computes the response of GET /api/brain without logging, so the event watcher can call it every second.
+func (controller *Controller) Current(ctx context.Context) (Response, error) {
+	if controller.runtime.Snapshot().Mode != entity.ModeRunning {
+		return Response{OK: true}, nil
+	}
+	info, err := controller.info.Handle(ctx)
+	if err != nil {
+		return Response{}, err
 	}
 	return Response{OK: true, Agent: &info.Agent, Model: info.Model, Source: &info.Source}, nil
 }
