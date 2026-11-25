@@ -7,16 +7,20 @@ Comments state what the code is and the constraints it must satisfy — never wh
 - Rationale, rejected alternatives and before/after behavior belong in the ADR or commit message, not in the source.
 - Same rule in tests: say what the case verifies, not how the old implementation used to fail.
 
-### Config / example YAML
+## Project
 
-`config.example.yaml`（與同類設定範本）的註解只寫「這個欄位／區塊是什麼」。每段通常一行就夠。
+telebrain 是 Go 實作（Rust 版已移除）。專案慣例與各子系統的現況寫在 `AGENTS.md`。
 
-- **Write**: 欄位用途（例：`# 允許互動的 chat：key 為 chat_id…`）。
-- **Don't write**: 預設值與例外矩陣、安全說教、操作教學（怎麼查 user id）、協定 quirk 清單、runtime 行為細節——那些放 README / openspec，不要堆在範本註解裡。
+- 執行：`go run . telebrain.db`；系統匣模式 `make build-desktop` 後 `telebrain-desktop.exe --tray telebrain.db`。
+- 建置與檢查：`make build`、`make test`、`make linter`、`make wire`。建置用 go.work；只有跑 `contract-tests/` 時才設 `GOWORK=off`。
+- `telebrain.db` 是真實資料，不可讀取內容；測試一律使用暫存資料庫。
 
-### Frontend Architecture
+### Design Docs
 
-控制台前端檔案結構、載入順序與建置規則見 `docs/design/frontend.md`。
+- 系統架構：`docs/design/architecture.md`
+- Go 資料夾結構與分層規則：`docs/design/go-structure.md`
+- 控制台前端檔案結構、載入順序與建置規則：`docs/design/frontend.md`
+- 收件匣資料庫設計：`docs/design/go-inbox-db.md`
 
 <!-- SPECTRA:START v1.3.0 -->
 
