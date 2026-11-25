@@ -1,6 +1,6 @@
 # Go 版 Test_Heartbeat_MissingFile_Skips 偶發失敗
 
-- 狀態：修正中（規格 `go-heartbeat-attach-before-ready`）
+- 狀態：已解決（main 0aa4ba6，go-heartbeat-attach-before-ready；問候改在所有元件啟動之後送出）
 - 症狀：五號在 remove-scheduler-timezone 跑整套契約測試時失敗一次。預期 `skipped` 加上心跳清單缺檔的原因，實際回 `skipped/heartbeat_unavailable`。
 - 相關：`go-task-extraction-fallback-flaky.md`，同樣是背景工作和測試步驟的時序問題。
 
