@@ -8,6 +8,7 @@ import (
 	"time"
 
 	domain "telebrain/domain/inbox"
+	"telebrain/domain/untrusted"
 )
 
 // dueReeval is a re-evaluation that is due: of one delivered advice, or of the group a topic holds.
@@ -168,17 +169,41 @@ func (runner *AdviceRunner) releaseInbound(ctx context.Context, sample domain.Ad
 	return err
 }
 
-func (runner *AdviceRunner) failGroup(ctx context.Context, members []domain.AdviceBatch, triggers []domain.Record, cause error, now time.Time) error {
+// groupOutputLogChars is the rune limit of the model output in the failure log of a group re-evaluation.
+const groupOutputLogChars = 2000
+
+// failGroup records a failed group re-evaluation. raw is the model output the failure came from, or "" when the
+// analyzer produced none; it is logged sanitized and cut to groupOutputLogChars.
+func (runner *AdviceRunner) failGroup(ctx context.Context, members []domain.AdviceBatch, triggers []domain.Record, raw string, cause error, now time.Time) error {
 	ids := memberIDs(members)
 	exhausted, err := runner.Repo.RecordGroupReevalFailure(ctx, ids, cause.Error(), highestOf(triggers), runner.Now())
 	if err != nil {
 		return err
 	}
-	slog.ErrorContext(ctx, "inbox advice group re-evaluation failed", "members", ids, "exhausted", exhausted, "error", cause)
+	triggerIDs := make([]int64, 0, len(triggers))
+	for _, record := range triggers {
+		triggerIDs = append(triggerIDs, record.MessageID)
+	}
+	attributes := []any{"members", ids, "trigger_ids", triggerIDs, "inbound_ids", inboundIDsOf(triggers), "exhausted", exhausted, "error", cause}
+	if raw != "" {
+		attributes = append(attributes, "output", truncateRunes(untrusted.Sanitize(raw), groupOutputLogChars))
+	}
+	slog.ErrorContext(ctx, "inbox advice group re-evaluation failed", attributes...)
 	if exhausted {
 		return runner.releaseInbound(ctx, members[0], triggers, now)
 	}
 	return nil
+}
+
+// inboundIDsOf are the message ids of the inbound records, in order.
+func inboundIDsOf(records []domain.Record) []int64 {
+	ids := []int64{}
+	for _, record := range records {
+		if record.Direction == domain.In {
+			ids = append(ids, record.MessageID)
+		}
+	}
+	return ids
 }
 
 func memberIDs(members []domain.AdviceBatch) []int64 {
@@ -203,19 +228,14 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 	}
 	input := domain.BuildGroupReevalInput(members, triggerRefs)
 	allowResolved := slices.ContainsFunc(triggers, func(record domain.Record) bool { return record.Direction == domain.Out })
-	var inboundIDs []int64
-	for _, record := range triggers {
-		if record.Direction == domain.In {
-			inboundIDs = append(inboundIDs, record.MessageID)
-		}
-	}
+	inboundIDs := inboundIDsOf(triggers)
 	raw, err := runner.Analyzer.ReevaluateGroup(ctx, input, allowResolved)
 	var parsed domain.GroupReevalOutcome
 	if err == nil {
 		parsed, err = domain.ParseGroupReevalOutput(raw, ids, inboundIDs, allowResolved)
 	}
 	if err != nil {
-		return runner.failGroup(ctx, members, triggers, err, now)
+		return runner.failGroup(ctx, members, triggers, raw, err, now)
 	}
 
 	commit := domain.GroupCommit{MemberIDs: ids, Watermark: highestOf(triggers), Assignments: parsed.Assignments, ResolvedAt: now}
@@ -231,7 +251,7 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 		case domain.GroupUpdate:
 			encoded, err := outcome.Update.JSON()
 			if err != nil {
-				return runner.failGroup(ctx, members, triggers, err, now)
+				return runner.failGroup(ctx, members, triggers, raw, err, now)
 			}
 			commit.Updates = append(commit.Updates, domain.GroupMemberUpdate{AdviceID: outcome.AdviceID, ResultJSON: string(encoded)})
 			changed[outcome.AdviceID] = *outcome.Update

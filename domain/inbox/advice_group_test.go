@@ -30,6 +30,18 @@ func Test_BuildGroupReevalPrompt(t *testing.T) {
 			}
 		}
 	})
+	t.Run("labels and integers are explained", func(t *testing.T) {
+		prompt := inbox.BuildGroupReevalPrompt("members and triggers", true)
+		for _, want := range []string{
+			"(message_id: <integer>, inbound|outbound)",
+			"Assign only the inbound records; never put an outbound message_id in assignments.",
+			`Write ids as JSON integers, for example {"message_id": 123, "advice_id": 45}.`,
+		} {
+			if !strings.Contains(prompt, want) {
+				t.Fatalf("prompt lacks %q", want)
+			}
+		}
+	})
 	t.Run("follow-up only forbids resolved", func(t *testing.T) {
 		prompt := inbox.BuildGroupReevalPrompt("inbound only", false)
 		for _, want := range []string{
@@ -253,8 +265,8 @@ func Test_BuildGroupReevalInput_Layout(t *testing.T) {
 		"Member id 20 sent_at 2026-11-20 20:00:00:\n" + *first.ResultJSON + "\n" +
 		"Member id 21 sent_at :\n\n" +
 		"\nTriggering records:\n" +
-		"[2026-11-20T12:30:00+08:00] from me (ID: 510, inbound): 追問\n" +
-		"[2026-11-20T12:31:00+08:00] from me (ID: 511, outbound): 回覆\n"
+		"[2026-11-20T12:30:00+08:00] from me (message_id: 510, inbound): 追問\n" +
+		"[2026-11-20T12:31:00+08:00] from me (message_id: 511, outbound): 回覆\n"
 	if got != want {
 		t.Fatalf("BuildGroupReevalInput =\n%s\nwant\n%s", got, want)
 	}
@@ -322,7 +334,7 @@ func Test_BuildGroupReevalInput_Budget(t *testing.T) {
 		if count := utf8.RuneCountInString(got); count > inbox.MaxSerializedChars {
 			t.Fatalf("length = %d", count)
 		}
-		if !strings.Contains(got, "Member id 1 ") || strings.Contains(got, "Member id 15 ") || !strings.Contains(got, "(ID: 510, inbound): 追問\n") {
+		if !strings.Contains(got, "Member id 1 ") || strings.Contains(got, "Member id 15 ") || !strings.Contains(got, "(message_id: 510, inbound): 追問\n") {
 			t.Fatalf("unexpected members kept: %.200s", got)
 		}
 	})
@@ -337,7 +349,7 @@ func Test_BuildGroupReevalInput_Budget(t *testing.T) {
 			t.Fatalf("prefix = %.80q", got)
 		}
 		for id := 1; id <= 20; id++ {
-			if !strings.Contains(got, fmt.Sprintf("(ID: %d, inbound):", id)) {
+			if !strings.Contains(got, fmt.Sprintf("(message_id: %d, inbound):", id)) {
 				t.Fatalf("trigger %d dropped", id)
 			}
 		}
