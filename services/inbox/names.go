@@ -94,7 +94,8 @@ func (cache *nameCache) resolve(records []domain.Record, titles Titles) map[thre
 	return labels
 }
 
-// HubTitles resolves chat titles from the recent dialogs of the user client; topic titles are not available.
+// HubTitles resolves chat titles from the recent dialogs of the user client, then from the titles of the messages it
+// observed; topic titles are not available.
 type HubTitles struct{ Hub *userclient.Hub }
 
 // ChatTitle implements Titles.
@@ -103,6 +104,9 @@ func (titles HubTitles) ChatTitle(chatID int64) (string, bool) {
 		if dialog.ChatID == chatID && dialog.Title != nil && strings.TrimSpace(*dialog.Title) != "" {
 			return *dialog.Title, true
 		}
+	}
+	if title, seen := titles.Hub.ChatTitle(chatID); seen && strings.TrimSpace(title) != "" {
+		return title, true
 	}
 	return "", false
 }

@@ -43,6 +43,11 @@ type TopicLookup interface {
 	TopicTitle(ctx context.Context, chatID int64, topicID int) (title string, found bool)
 }
 
+// ChatTitles finds the title of a chat through the user client; found is false when it cannot be named.
+type ChatTitles interface {
+	ChatTitle(chatID int64) (title string, found bool)
+}
+
 // AdviceRunner is the proactive advice of the inbox: it selects the unanswered inbound messages of the whitelisted
 // chats, has them analyzed, delivers the suggestions to the home, and re-evaluates delivered suggestions when new
 // messages arrive. One Tick does every stage once.
@@ -54,6 +59,8 @@ type AdviceRunner struct {
 	Gate Gate
 	// Topics names the topic of a batch that has no topic title when it is delivered; nil leaves the label as it is.
 	Topics TopicLookup
+	// Chats names the source chat of a batch that has no chat title when it is delivered; nil leaves the label as it is.
+	Chats ChatTitles
 	// Now is the clock; time.Now in production.
 	Now func() time.Time
 
@@ -265,6 +272,26 @@ func (runner *AdviceRunner) deliver(ctx context.Context, setup adviceSetup, now 
 	return delivered, nil
 }
 
+// withChatTitle gives a batch without a chat title the title the user client reports for its source chat, and stores
+// it; a title that cannot be found leaves the batch as it is.
+func (runner *AdviceRunner) withChatTitle(ctx context.Context, batch domain.AdviceBatch, now time.Time) domain.AdviceBatch {
+	if runner.Chats == nil {
+		return batch
+	}
+	if _, named := domain.DisplayTitle(batch.SourceChatTitle); named {
+		return batch
+	}
+	title, found := runner.Chats.ChatTitle(batch.SourceChatID)
+	if !found {
+		return batch
+	}
+	if err := runner.Repo.SetSourceTitles(ctx, batch.ID, &title, nil, now); err != nil {
+		slog.WarnContext(ctx, "could not store the chat title of an advice", "batch", batch.ID, "error", err)
+	}
+	batch.SourceChatTitle = &title
+	return batch
+}
+
 // withTopicTitle gives a batch of a topic without a title the title the user client reports, and stores it; a title that
 // cannot be found leaves the batch as it is.
 func (runner *AdviceRunner) withTopicTitle(ctx context.Context, batch domain.AdviceBatch, now time.Time) domain.AdviceBatch {
@@ -316,6 +343,7 @@ func (runner *AdviceRunner) deliverBatch(ctx context.Context, setup adviceSetup,
 	if runner.chat == nil {
 		return false, nil
 	}
+	batch = runner.withChatTitle(ctx, batch, now)
 	batch = runner.withTopicTitle(ctx, batch, now)
 	reserved, err := runner.Repo.ReserveDelivery(ctx, batch.ID, now, domain.MaxAttempts, domain.RetryDelay)
 	if err != nil || !reserved {

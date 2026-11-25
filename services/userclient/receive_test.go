@@ -348,3 +348,29 @@ func Test_Receiver_StopsWhenTheUserClientIsNotReady(t *testing.T) {
 		t.Fatalf("connections %d, closed %v, disabled %d, alerts %d", list.count(), source.closed.Load(), disabled, alerts)
 	}
 }
+
+// Feature: 使用者帳號收訊
+//
+//	Scenario: 觀察到的訊息帶聊天名稱時，hub 記下該聊天的名稱，沒有名稱的不記（go-inbox-private-chat-names: Missing chat title is resolved before Advice delivery）
+//	  Given 一則聊天 555 名稱「小美」的訊息、一則聊天 556 沒有名稱的訊息
+//	  When 收訊
+//	  Then hub 查得到 555 叫「小美」，查不到 556
+func Test_Receiver_RemembersTheChatTitlesItObserves(t *testing.T) {
+	title := "小美"
+	named := step{item: userclient.Item{Message: &userclient.Observed{MessageID: 1, ChatID: 555, ChatTitle: &title}}}
+	unnamed := step{item: userclient.Item{Message: &userclient.Observed{MessageID: 2, ChatID: 556}}}
+	source := &fakeSource{script: []step{named, unnamed}}
+	record, hub := &recorder{}, userclient.NewHub()
+	receiver := newReceiver(&connections{results: []any{source}}, record, hub)
+
+	cancel, done := runInBackground(t, receiver)
+	waitUntil(t, "both messages", func() bool { return len(record.seen()) == 2 })
+	got, found := hub.ChatTitle(555)
+	_, unnamedFound := hub.ChatTitle(556)
+	cancel()
+	done()
+
+	if !found || got != "小美" || unnamedFound {
+		t.Fatalf("title %q %v, unnamed %v", got, found, unnamedFound)
+	}
+}

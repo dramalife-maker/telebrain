@@ -3,6 +3,7 @@ package userclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 
@@ -92,5 +93,13 @@ type LogConsumer struct{}
 func (LogConsumer) Observe(ctx context.Context, message userclient.Observed) {
 	slog.InfoContext(ctx, "user client observed a message",
 		"chat_id", message.ChatID, "message_id", message.MessageID, "is_group", message.IsGroup, "outgoing", message.Outgoing,
-		"thread_id", message.ThreadID, "chat_title", message.ChatTitle, "mentions_operator", message.MentionsOperator)
+		"thread_id", optionalValue(message.ThreadID), "chat_title", optionalValue(message.ChatTitle), "mentions_operator", message.MentionsOperator)
+}
+
+// optionalValue is the text of the value pointer points to, and empty for nil.
+func optionalValue[Value any](pointer *Value) string {
+	if pointer == nil {
+		return ""
+	}
+	return fmt.Sprint(*pointer)
 }

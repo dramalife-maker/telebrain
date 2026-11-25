@@ -43,6 +43,17 @@ func (book *peerBook) remember(entities tg.Entities) {
 	}
 }
 
+// inputUser is the user as it can be asked for, when its access hash has been seen.
+func (book *peerBook) inputUser(id int64) (*tg.InputUser, bool) {
+	book.mutex.Lock()
+	defer book.mutex.Unlock()
+	user, isUser := book.peers[id].(*tg.InputPeerUser)
+	if !isUser {
+		return nil, false
+	}
+	return &tg.InputUser{UserID: user.UserID, AccessHash: user.AccessHash}, true
+}
+
 // peer is the peer of a dialog; one never seen is addressed without an access hash.
 func (book *peerBook) peer(dialogID int64) tg.InputPeerClass {
 	book.mutex.Lock()

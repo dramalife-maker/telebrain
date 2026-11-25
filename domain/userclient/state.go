@@ -79,6 +79,7 @@ type Hub struct {
 	health  Health
 	live    Live
 	topics  map[topicRef]string
+	chats   map[int64]string
 }
 
 // NewHub creates an empty hub.
@@ -91,12 +92,31 @@ func (hub *Hub) SetDialogs(dialogs []Dialog) {
 	hub.dialogs = append([]Dialog(nil), dialogs...)
 }
 
-// ClearDialogs forgets the recent dialogs and the topic titles.
+// ClearDialogs forgets the recent dialogs, the topic titles and the chat titles.
 func (hub *Hub) ClearDialogs() {
 	hub.mutex.Lock()
 	defer hub.mutex.Unlock()
 	hub.dialogs = nil
 	hub.topics = nil
+	hub.chats = nil
+}
+
+// SetChatTitle remembers the title a chat showed in an observed message.
+func (hub *Hub) SetChatTitle(chatID int64, title string) {
+	hub.mutex.Lock()
+	defer hub.mutex.Unlock()
+	if hub.chats == nil {
+		hub.chats = map[int64]string{}
+	}
+	hub.chats[chatID] = title
+}
+
+// ChatTitle is the remembered title of a chat.
+func (hub *Hub) ChatTitle(chatID int64) (string, bool) {
+	hub.mutex.Lock()
+	defer hub.mutex.Unlock()
+	title, found := hub.chats[chatID]
+	return title, found
 }
 
 // SetLive publishes the connection of the receive task, or takes it back with nil.

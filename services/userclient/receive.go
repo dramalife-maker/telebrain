@@ -191,6 +191,9 @@ func (receiver *Receiver) receive(ctx context.Context, source userclient.Source,
 				continue
 			}
 			supervisor.Success()
+			if title := item.Message.ChatTitle; title != nil {
+				hub.SetChatTitle(item.Message.ChatID, *title)
+			}
 			select {
 			case queue <- *item.Message:
 			default:

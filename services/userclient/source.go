@@ -42,6 +42,7 @@ type source struct {
 	operator   atomic.Pointer[userclient.Operator]
 	identity   error
 	peers      peerBook
+	users      userBook
 }
 
 func open(ctx context.Context, sessionPath string, apiID int32, apiHash string) (*source, error) {
@@ -60,6 +61,7 @@ func open(ctx context.Context, sessionPath string, apiID int32, apiHash string) 
 		return nil
 	})
 	manager := updates.New(updates.Config{Handler: telegram.UpdateHandlerFunc(func(ctx context.Context, batch tg.UpdatesClass) error {
+		opened.users.rememberBatch(batch)
 		select {
 		case opened.progress <- struct{}{}:
 		default:
@@ -97,6 +99,8 @@ func (opened *source) deliver(ctx context.Context, entities tg.Entities, class t
 		return
 	}
 	opened.peers.remember(entities)
+	opened.users.rememberEntities(entities)
+	entities = opened.users.complete(ctx, entities, message, operator.UserID, opened.findUsers)
 	observed, ok := observe(message, entities, *operator)
 	if !ok {
 		return
@@ -141,6 +145,7 @@ func (opened *source) Dialogs(ctx context.Context) ([]userclient.Dialog, error) 
 	}
 	entities := namesOf(users, chats)
 	opened.peers.remember(entities)
+	opened.users.rememberEntities(entities)
 	return dialogList(dialogs, entities), nil
 }
 
@@ -201,4 +206,28 @@ func dialogList(dialogs []tg.DialogClass, entities tg.Entities) []userclient.Dia
 		list = append(list, userclient.Dialog{ChatID: where.id, Title: optional(where.name), IsGroup: where.isGroup})
 	}
 	return list
+}
+
+// findUsers asks the connection for users whose access hash it has seen; users it has not seen cannot be asked for.
+func (opened *source) findUsers(ctx context.Context, ids []int64) ([]*tg.User, error) {
+	var inputs []tg.InputUserClass
+	for _, id := range ids {
+		if input, known := opened.peers.inputUser(id); known {
+			inputs = append(inputs, input)
+		}
+	}
+	if len(inputs) == 0 {
+		return nil, nil
+	}
+	classes, err := opened.client.API().UsersGetUsers(ctx, inputs)
+	if err != nil {
+		return nil, err
+	}
+	var users []*tg.User
+	for _, class := range classes {
+		if user, isUser := class.(*tg.User); isUser {
+			users = append(users, user)
+		}
+	}
+	return users, nil
 }
