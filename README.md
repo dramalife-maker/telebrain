@@ -59,7 +59,7 @@ npm i -g @agentclientprotocol/claude-agent-acp
 git clone <this repo>
 cd telebrain
 make build            # 產生 ./telebrain（Windows 是 telebrain.exe）
-make build-desktop    # 只用於 Windows：產生 telebrain-desktop.exe（沒有 console 視窗的系統匣版）
+make build-desktop    # 只用於 Windows：產生 telebrain-desktop.exe（沒有 console 視窗的系統匣版，點兩下就進系統匣）
 ```
 
 編出來是單一執行檔：SQLite 用純 Go 驅動，不依賴系統裝的 SQLite，也不需要 CGO；控制台前端已內嵌。
@@ -76,15 +76,19 @@ go run . telebrain.db
 位置參數是 SQLite 資料庫路徑（省略時前景模式用 cwd 相對的 `telebrain.db`）；設定本身存在這顆
 資料庫裡，見下方「設定」一節。前景模式的日誌輸出到 stdout，`Ctrl+C` 收工。
 
-Windows 的系統匣常駐模式用 `--tray`（GUI、脫離 console；沒帶資料庫路徑時用
-`%APPDATA%\telebrain\telebrain.db`，日誌寫在資料庫旁的 `logs/`）：
+Windows 的系統匣版（`make build-desktop` 產生的 `telebrain-desktop.exe`）點兩下、或不帶任何旗標啟動，就是系統匣常駐模式
+（GUI、脫離 console）。沒帶資料庫路徑時用**執行檔同目錄的 `telebrain.db`**，日誌寫在資料庫旁的 `logs/`；
+執行檔所在資料夾不能寫入時會跳出錯誤視窗說明資料夾與原因，然後結束，不會改用其他位置。要用別的資料庫，
+照舊帶位置參數（`telebrain-desktop.exe D:\data\tb.db`），位置參數永遠優先。主控台版 `telebrain.exe`
+（`make build`）不帶旗標仍是前景模式；兩個版本都接受 `--tray`：
 
 ```bash
-go run . --tray
+go run . --tray telebrain.db
 ```
 
-`--console` 旗標保留給相容用途；不加 `--tray` 就是前景模式。
+（`go run` 的執行檔在暫存目錄，所以開發時要用位置參數指定資料庫。）
 
+`--console` 旗標保留給相容用途。
 ### 桌面視窗與瀏覽器
 
 同一支 telebrain 同時提供桌面視窗與本機網頁，兩者共用設定、資料庫與 API，

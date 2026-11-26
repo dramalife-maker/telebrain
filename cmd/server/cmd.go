@@ -32,12 +32,16 @@ var Command = &cobra.Command{
 	RunE:  Run,
 }
 
-// Run starts the server with the optional db path argument; with --tray it runs as the tray resident app,
-// otherwise it stops on SIGINT or SIGTERM.
+// Run starts the server with the optional db path argument; in the tray mode (--tray, or the tray build without a flag)
+// it runs as the tray resident app, otherwise it stops on SIGINT or SIGTERM.
 func Run(command *cobra.Command, arguments []string) error {
-	isTray, _ := command.Flags().GetBool("tray")
-	selected, err := resolveStartup(isTray, arguments, os.Getenv("APPDATA"))
+	flagValue, _ := command.Flags().GetBool(trayFlagName)
+	isTray := trayRequested(flagValue, command.Flags().Changed(trayFlagName), defaultTray)
+	selected, err := resolveStartup(isTray, arguments, systemHost())
 	if err != nil {
+		if isTray {
+			return failTray(err)
+		}
 		return err
 	}
 	if selected.Tray {

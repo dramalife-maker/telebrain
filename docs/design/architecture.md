@@ -8,7 +8,7 @@
 - 對外只開一個 HTTP listener，固定綁 `127.0.0.1`，port 為設定的 `mcp.port`（預設 8765）。同一個 Fiber 應用同時提供：
   - 大腦使用的 MCP 端點（Streamable HTTP，需 token）。
   - 控制台頁面、`/api/*`、`/settings/api/*` 與 `/api/events`（SSE）。
-- 執行模式：設定完整時為 running；設定缺漏、無效或啟動失敗時退回 setup 模式，只提供設定頁（`services/supervisor`）。預設在前景執行；Windows 以 `--tray` 啟動系統匣常駐模式，視窗由 Wails v3（WebView2）承載同一個 HTTP 介面。
+- 執行模式：設定完整時為 running；設定缺漏、無效或啟動失敗時退回 setup 模式，只提供設定頁（`services/supervisor`）。預設在前景執行；Windows 的系統匣版（`make build-desktop`）不帶旗標或以 `--tray` 啟動系統匣常駐模式，資料庫預設在執行檔旁，視窗由 Wails v3（WebView2）承載同一個 HTTP 介面。
 - 資料目錄（與資料庫同層）：`.brain/`（`HEARTBEAT.md`、收件匣 JSONL、分類器與待辦 sink 的 agent 工作目錄、暫存檔）、`logs/`（系統匣模式的每日日誌，保留 7 天）。
 
 ## 2. 外部介面
