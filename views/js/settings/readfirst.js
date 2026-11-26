@@ -1,14 +1,12 @@
 const settingsGroupNames = { chat: '聊天', inbox: '收件匣規則', whitelist: '收件匣白名單', brain: '大腦', agents: 'Agent', models: '模型', system: '系統', 'todo-types': '待辦類型', 'todo-sync': '外部同步', logs: '日誌' };
 let settingsSecretHints = {};
 const settingsReadfirstRows = new Map();
-const settingsSecretPaths = { 'f-chat.token': 'chat.token', 'f-uc.api_hash': 'inbox.user_client_api_hash', 'f-inbox.todo_mcp_token': 'inbox.todo_mcp_token' };
+const settingsSecretPaths = { 'f-chat.token': 'chat.token', 'f-uc.api_hash': 'inbox.user_client_api_hash' };
 
 const settingsReadfirstInputIds = [
   'f-chat.token', 'f-chat.admin_id', 'f-chat.group_id', 'f-chat.home_thread_id',
   'f-uc.api_hash',
   'f-inbox.digest_times', 'f-inbox.raw_retention_days', 'f-inbox.summary_retention_days', 'f-inbox.processed_retention_days',
-  'f-inbox.todo_destination',
-  'f-inbox.todo_mcp_name', 'f-inbox.todo_mcp_url', 'f-inbox.todo_mcp_token', 'f-inbox.todo_instruction',
   'f-inbox.advice_enabled',
   'f-brain.agent', 'f-brain.model', 'f-brain.effort', 'f-brain.session_reset_after_hours',
   'f-brain.operator_salutation', 'f-brain.briefing',

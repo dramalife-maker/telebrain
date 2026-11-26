@@ -410,14 +410,9 @@ telebrain **重啟後** session 登記表清空，下則訊息會開新 session�
 
 也可以直接在聊天裡管理清單：大腦有 `heartbeat_list`／`heartbeat_add`／`heartbeat_remove` 三個專用 MCP 工具，只增刪 `- ` 清單項目、其餘行保留。例如說「幫我盯著部署有沒有失敗」會加一項，「不用盯了」會移除。這三個工具不等於通用檔案存取，大腦仍然不讀檔、不改檔。
 
-### Inbox 確認待辦目的地
+### Inbox 確認待辦
 
-設定頁 Inbox →「待辦目的地」可選：
-
-- **mytodo**（預設）：寫入內建待辦，行為與升級前相同。
-- **mcp_agent**：每次確認開一次性 Auto session，只掛你設定的 HTTP MCP（Bearer token），由 agent 建立項目並回傳 `REF:`。僅支援 HTTP + Bearer（不含 stdio／OAuth）。權限只放行該 MCP server 的工具呼叫，shell、檔案、網路等其他權限請求一律拒絕；inbox 內容以不可信資料標記包住。目的地 MCP 內的工具（含修改、刪除類）不另限制，且 Auto 模式下 agent 的例行讀寫工具是否被攔截取決於各 agent；放寬白名單前請重新評估。
-
-改目的地後需按「套用並重啟」才生效。
+收件匣項目按「加入待辦」時，一律寫入內建待辦（mytodo）；要同步到外部工具，請用「外部同步」的待辦同步連結器。
 
 ### Inbox 主動討論建議
 

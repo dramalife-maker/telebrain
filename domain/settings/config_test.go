@@ -102,7 +102,6 @@ func Test_Config_UnmarshalJSON_StrictWithDefaults_Table(t *testing.T) {
 		{name: "unknown top-level field", overrides: map[string]any{"extra": 1}, wantError: true},
 		{name: "unknown nested field", overrides: map[string]any{"mcp": map[string]any{"token": "", "extra": 1}}, wantError: true},
 		{name: "invalid profile", overrides: map[string]any{"agents": map[string]any{"a": map[string]any{"profile": "nope"}}}, wantError: true},
-		{name: "invalid todo destination", overrides: map[string]any{"inbox": map[string]any{"todo_destination": "nope"}}, wantError: true},
 		{name: "port out of range", overrides: map[string]any{"mcp": map[string]any{"token": "", "port": 70000}}, wantError: true},
 		{
 			name: "chat ids as object keys",
@@ -212,9 +211,9 @@ func Test_Config_UnmarshalJSON_UsesRustErrorText_Table(t *testing.T) {
 			want:      "unknown variant `nope`, expected one of `claude-code`, `cursor`, `kiro`, `codex`, `agy`",
 		},
 		{
-			name:      "invalid todo destination",
-			overrides: map[string]any{"inbox": map[string]any{"todo_destination": "nope"}},
-			want:      "unknown variant `nope`, expected `mytodo` or `mcp_agent`",
+			name:      "the removed todo destination",
+			overrides: map[string]any{"inbox": map[string]any{"todo_destination": "mytodo"}},
+			want:      "unknown field `todo_destination`, expected one of `digest_times`, `raw_retention_days`, `summary_retention_days`, `processed_retention_days`, `dm_whitelist`, `group_whitelist`, `user_client_configured`, `user_client_api_id`, `user_client_api_hash`, `advice_enabled`",
 		},
 	}
 	for _, testCase := range tests {
@@ -259,26 +258,25 @@ func Test_Config_ValidateForSave_ReportsHeartbeatIntervalInGeneral(t *testing.T)
 func Test_Config_MaskedAndKeep_SecretsRoundtrip(t *testing.T) {
 	original := buildValidConfig()
 	original.Inbox.UserClientAPIHash = "hash-1234567"
-	original.Inbox.TodoMCPToken = "short"
 
 	masked := original.Masked()
 
-	if masked.Chat.Token != SecretMask || masked.MCP.Token != SecretMask || masked.Inbox.UserClientAPIHash != SecretMask || masked.Inbox.TodoMCPToken != SecretMask {
+	if masked.Chat.Token != SecretMask || masked.MCP.Token != SecretMask || masked.Inbox.UserClientAPIHash != SecretMask {
 		t.Fatalf("secrets not masked: %+v", masked)
 	}
 	if original.Chat.Token == SecretMask {
 		t.Fatal("Masked changed the receiver")
 	}
 	masked.KeepMaskedSecrets(original)
-	if masked.Chat.Token != original.Chat.Token || masked.MCP.Token != original.MCP.Token || masked.Inbox.TodoMCPToken != "short" {
+	if masked.Chat.Token != original.Chat.Token || masked.MCP.Token != original.MCP.Token {
 		t.Fatalf("secrets not restored: %+v", masked)
 	}
 	hints := original.SecretHints()
-	if hints["chat.token"] == nil || *hints["chat.token"] != "EFGH" || hints["inbox.todo_mcp_token"] != nil {
+	if hints["chat.token"] == nil || *hints["chat.token"] != "EFGH" || hints["inbox.user_client_api_hash"] == nil {
 		t.Fatalf("hints = %v", hints)
 	}
-	if _, hasMCPToken := hints["mcp.token"]; hasMCPToken || len(hints) != 3 {
-		t.Fatalf("hints must cover exactly the three secrets: %v", hints)
+	if _, hasMCPToken := hints["mcp.token"]; hasMCPToken || len(hints) != 2 {
+		t.Fatalf("hints must cover exactly the two secrets: %v", hints)
 	}
 }
 
@@ -309,7 +307,6 @@ func Test_Config_ValidateForSave_ReportsFields_Table(t *testing.T) {
 		{name: "zero heartbeat interval", mutate: func(config *Config) { config.Heartbeat.IntervalMinutes = 0 }, wantField: "heartbeat.interval_minutes"},
 		{name: "bad active hours", mutate: func(config *Config) { bad := "25:00-26:00"; config.Heartbeat.ActiveHours = &bad }, wantField: "heartbeat.active_hours"},
 		{name: "equal active hours", mutate: func(config *Config) { bad := "08:00-08:00"; config.Heartbeat.ActiveHours = &bad }, wantField: "heartbeat.active_hours"},
-		{name: "mcp agent without url", mutate: func(config *Config) { config.Inbox.TodoDestination = TodoDestinationMCPAgent }, wantField: "inbox.todo_mcp_url"},
 		{name: "no allowed chats", mutate: func(config *Config) { config.Chat.Allowed = map[int64]ChatAccess{} }, wantField: "general"},
 		{name: "group not allowed", mutate: func(config *Config) { config.Chat.GroupID = 5 }, wantField: "general"},
 		{name: "admin not allowed", mutate: func(config *Config) { config.Chat.AdminID = 5 }, wantField: "general"},
@@ -381,5 +378,25 @@ func Test_DefaultBrainBriefing_ContainsPlaceholders(t *testing.T) {
 
 	if !strings.Contains(briefing, "{{operator}}") || !strings.Contains(briefing, "{{agents}}") {
 		t.Fatalf("briefing lacks placeholders: %q", briefing)
+	}
+}
+
+// Feature: 設定 JSON 形狀
+//
+//	Scenario: 已移除的收件匣待辦目的地欄位一律被當成未知欄位拒絕（remove-inbox-todo-destination: Confirmed inbox items are always written to mytodo）
+//	  Given 帶 inbox.todo_destination、todo_mcp_name、todo_mcp_url、todo_mcp_token 或 todo_instruction 的 JSON
+//	  When 解碼成 Config
+//	  Then 每一個都回「unknown field」錯誤，點名該欄位
+func Test_Config_UnmarshalJSON_RejectsTheRemovedTodoDestinationFields(t *testing.T) {
+	for _, key := range []string{"todo_destination", "todo_mcp_name", "todo_mcp_url", "todo_mcp_token", "todo_instruction"} {
+		t.Run(key, func(t *testing.T) {
+			var config Config
+
+			err := json.Unmarshal([]byte(buildConfigJSON(t, map[string]any{"inbox": map[string]any{key: "x"}})), &config)
+
+			if err == nil || !strings.HasPrefix(err.Error(), "unknown field `"+key+"`") {
+				t.Fatalf("error = %v", err)
+			}
+		})
 	}
 }

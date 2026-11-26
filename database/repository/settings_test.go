@@ -55,10 +55,6 @@ func buildStoredConfig() settingsdomain.Config {
 	config.Inbox.UserClientConfigured = true
 	config.Inbox.UserClientAPIID = &apiID
 	config.Inbox.UserClientAPIHash = "hash"
-	config.Inbox.TodoDestination = settingsdomain.TodoDestinationMCPAgent
-	config.Inbox.TodoMCPName = "todo"
-	config.Inbox.TodoMCPURL = "http://127.0.0.1:1/mcp"
-	config.Inbox.TodoMCPToken = "todo-token"
 	config.Inbox.AdviceEnabled = true
 	config.Heartbeat = settingsdomain.HeartbeatConfig{Enabled: true, IntervalMinutes: 15, ActiveHours: &activeHours}
 	config.Agents = map[string]settingsdomain.AgentConfig{

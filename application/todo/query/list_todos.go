@@ -26,29 +26,19 @@ const (
 	completedTimeOnly = "15:04"
 )
 
-// DestinationProvider returns the name of the external todo destination, or nil.
-type DestinationProvider interface {
-	Handle(ctx context.Context) (*string, error)
-}
-
 // ListActiveTodos lists open and doing todos for the console.
 type ListActiveTodos struct {
-	repository  todo.Repository
-	destination DestinationProvider
-	now         func() time.Time
+	repository todo.Repository
+	now        func() time.Time
 }
 
 // NewListActiveTodos creates the query; now is time.Now in production.
-func NewListActiveTodos(repository todo.Repository, destination DestinationProvider, now func() time.Time) *ListActiveTodos {
-	return &ListActiveTodos{repository: repository, destination: destination, now: now}
+func NewListActiveTodos(repository todo.Repository, now func() time.Time) *ListActiveTodos {
+	return &ListActiveTodos{repository: repository, now: now}
 }
 
-// Handle returns the list with the date in Taiwan and the external destination.
+// Handle returns the list with the date in Taiwan.
 func (query *ListActiveTodos) Handle(ctx context.Context) (dto.ActiveTodos, error) {
-	destination, err := query.destination.Handle(ctx)
-	if err != nil {
-		return dto.ActiveTodos{}, err
-	}
 	todos, err := query.repository.ListActive(ctx, ActiveListLimit+1)
 	if err != nil {
 		return dto.ActiveTodos{}, fmt.Errorf("list active todos: %w", err)
@@ -58,8 +48,7 @@ func (query *ListActiveTodos) Handle(ctx context.Context) (dto.ActiveTodos, erro
 		todos = todos[:ActiveListLimit]
 	}
 	return dto.ActiveTodos{
-		Today:               taipei.In(query.now()).Format(dateLayout),
-		ExternalDestination: destination, IsTruncated: isTruncated, Todos: todos,
+		Today: taipei.In(query.now()).Format(dateLayout), IsTruncated: isTruncated, Todos: todos,
 	}, nil
 }
 

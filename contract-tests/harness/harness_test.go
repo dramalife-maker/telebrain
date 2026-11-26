@@ -1102,10 +1102,6 @@ func Test_AdviceScriptRules_AndHelpers(t *testing.T) {
 	if group.Match != adviceGroupMatch || !strings.Contains(group.Actions[0].Reply, `"message_id":1275841`) {
 		t.Fatalf("group = %+v", group)
 	}
-	ref := McpAgentRefRule("https://notion.example/p1")
-	if ref.Match != mcpAgentSinkMatch || !strings.Contains(ref.Actions[0].Reply, "REF: https://notion.example/p1") {
-		t.Fatalf("ref = %+v", ref)
-	}
 	out := ObservedOutgoing(510, -100, true, "已回覆對方")
 	if !out.Outgoing || out.Text == nil || *out.Text != "已回覆對方" {
 		t.Fatalf("outgoing = %+v", out)
@@ -1115,10 +1111,6 @@ func Test_AdviceScriptRules_AndHelpers(t *testing.T) {
 	inbox := config["inbox"].(map[string]any)
 	if inbox["advice_enabled"] != true {
 		t.Fatalf("advice_enabled = %v", inbox["advice_enabled"])
-	}
-	EnableTodoDestinationMcpAgent("notion", "http://127.0.0.1:9/", "tok", "寫進收件匣")(config)
-	if inbox["todo_destination"] != "mcp_agent" || inbox["todo_mcp_name"] != "notion" {
-		t.Fatalf("todo dest = %v", inbox)
 	}
 	listing := map[string]any{
 		"advice": []any{

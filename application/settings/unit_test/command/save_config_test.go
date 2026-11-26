@@ -152,36 +152,3 @@ func Test_SaveConfig_Handle_RejectsBusyPort(t *testing.T) {
 		t.Fatalf("first field = %q", field)
 	}
 }
-
-// Feature: 儲存設定
-//
-//	Scenario: 待辦目的地從 mcp_agent 切回 mytodo 時清掉 MCP 名稱、網址與 token；維持 mcp_agent 時保留，遮罩的 token 照常保留原值（go-inbox-todo-destination: Sinks are idempotent and do not leak the token）
-//	  Given 已存的設定為 mcp_agent（名稱 notion、網址、token secret-abc、指示）
-//	  When 儲存仍為 mcp_agent、token 為遮罩；再儲存目的地 mytodo（token 欄位為遮罩）
-//	  Then 前者三個 MCP 欄位保留原值；後者 todo_mcp_name、todo_mcp_url、todo_mcp_token 皆為空，指示保留
-func Test_SaveConfig_Handle_ClearsTheMCPDestination_WhenSwitchingToMytodo(t *testing.T) {
-	stored := buildValidConfig()
-	stored.Inbox.TodoDestination = settingsdomain.TodoDestinationMCPAgent
-	stored.Inbox.TodoMCPName, stored.Inbox.TodoMCPURL, stored.Inbox.TodoMCPToken = "notion", "http://127.0.0.1:9/mcp", "secret-abc"
-	stored.Inbox.TodoInstruction = "寫進收件匣資料庫"
-	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: stored}}
-	handler := command.NewSaveConfig(repository, &fakeRuntime{isPortFree: true})
-	keep := stored
-	keep.Chat.Token = settingsdomain.SecretMask
-	keep.Inbox.TodoMCPToken = settingsdomain.SecretMask
-
-	keepErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: keep})
-	kept := *repository.saved
-	toMytodo := keep
-	toMytodo.Inbox.TodoDestination = settingsdomain.TodoDestinationMyTodo
-	switchErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: toMytodo})
-	switched := *repository.saved
-
-	if keepErr != nil || kept.Inbox.TodoMCPName != "notion" || kept.Inbox.TodoMCPURL != "http://127.0.0.1:9/mcp" || kept.Inbox.TodoMCPToken != "secret-abc" {
-		t.Fatalf("kept: %v %+v", keepErr, kept.Inbox)
-	}
-	if switchErr != nil || switched.Inbox.TodoDestination != settingsdomain.TodoDestinationMyTodo || switched.Inbox.TodoMCPName != "" || switched.Inbox.TodoMCPURL != "" ||
-		switched.Inbox.TodoMCPToken != "" || switched.Inbox.TodoInstruction != "寫進收件匣資料庫" {
-		t.Fatalf("switched: %v %+v", switchErr, switched.Inbox)
-	}
-}

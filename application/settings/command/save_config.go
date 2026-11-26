@@ -70,8 +70,7 @@ func (command *SaveConfig) Handle(ctx context.Context, input dto.SaveConfigInput
 		}
 	}
 
-	// 2. 不用的待辦目的地設定不留，驗證
-	config.ClearUnusedDestination()
+	// 2. 驗證
 	if fieldErrors := config.ValidateForSave(settingsdomain.SaveOptions{
 		IsPortAvailable: command.runtime.IsPortAvailable,
 		BoundPort:       command.runtime.BoundPort(),

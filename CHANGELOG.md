@@ -14,6 +14,10 @@
 
 - 同一話題 24 小時內最多 5 則未結案建議整組重新判斷，新訊息由模型指定歸屬，不再對同一件事另開一則建議；新事項立即另開。
 
+### Removed
+
+- 移除「收件匣待辦目的地」設定與 mcp_agent 目的地：收件匣確認加入的待辦一律寫入本地待辦；要同步到外部工具請用待辦同步連結器。升級時資料庫會刪除 `app_settings` 的五個 `inbox_todo_*` 欄位（`inbox.todo_destination`、`todo_mcp_name`、`todo_mcp_url`、`todo_mcp_token`、`todo_instruction`），設定 API 收到這些鍵會當成未知欄位拒絕；待辦清單 API 也不再回 `external_destination`。
+
 ## [0.9.0] - 2026-11-19
 
 ### Added

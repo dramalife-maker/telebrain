@@ -14,12 +14,6 @@ import (
 
 var fixedNow = time.Date(2026, 11, 5, 17, 0, 0, 0, time.UTC)
 
-type destination struct{ name *string }
-
-func (provider destination) Handle(context.Context) (*string, error) { return provider.name, nil }
-
-func pointerTo[T any](value T) *T { return &value }
-
 func instantOf(year int, month time.Month, day, hour, minute int) *time.Time {
 	instant := time.Date(year, month, day, hour, minute, 0, 0, time.UTC)
 	return &instant
@@ -27,21 +21,20 @@ func instantOf(year int, month time.Month, day, hour, minute int) *time.Time {
 
 // Feature: 待辦清單查詢
 //
-//	Scenario: 控制台清單帶台灣的今天與外部目的地（go-time-model: Taiwan time only）
-//	  Given 時鐘 2026-11-05 17:00 UTC、外部目的地「外部待辦」與 open、doing、done 各一筆
+//	Scenario: 控制台清單帶台灣的今天（go-time-model: Taiwan time only）
+//	  Given 時鐘 2026-11-05 17:00 UTC 與 open、doing、done 各一筆
 //	  When 呼叫 ListActiveTodos
-//	  Then today 為 2026-11-06、目的地帶出，只含 open 與 doing，沒有被截斷
+//	  Then today 為 2026-11-06，只含 open 與 doing，沒有被截斷
 func Test_ListActiveTodos_Handle_ReportsLocalToday(t *testing.T) {
 	repository := fake.NewTodos()
 	repository.Seed(todo.Todo{Title: "a", Status: todo.StatusOpen})
 	repository.Seed(todo.Todo{Title: "b", Status: todo.StatusDoing})
 	repository.Seed(todo.Todo{Title: "c", Status: todo.StatusDone})
-	handler := query.NewListActiveTodos(repository, destination{name: pointerTo("外部待辦")}, func() time.Time { return fixedNow })
+	handler := query.NewListActiveTodos(repository, func() time.Time { return fixedNow })
 
 	result, err := handler.Handle(context.Background())
 
-	if err != nil || result.Today != "2026-11-06" || result.ExternalDestination == nil ||
-		*result.ExternalDestination != "外部待辦" || len(result.Todos) != 2 || result.IsTruncated {
+	if err != nil || result.Today != "2026-11-06" || len(result.Todos) != 2 || result.IsTruncated {
 		t.Fatalf("result = %+v, err = %v", result, err)
 	}
 }
@@ -57,7 +50,7 @@ func Test_ListActiveTodos_Handle_TruncatesAtLimit(t *testing.T) {
 	for range 501 {
 		repository.Seed(todo.Todo{Title: "x", Status: todo.StatusOpen})
 	}
-	handler := query.NewListActiveTodos(repository, destination{}, func() time.Time { return fixedNow })
+	handler := query.NewListActiveTodos(repository, func() time.Time { return fixedNow })
 
 	result, err := handler.Handle(context.Background())
 

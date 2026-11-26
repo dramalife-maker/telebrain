@@ -10,32 +10,6 @@ import (
 	settingsdomain "telebrain/domain/settings"
 )
 
-// GetExternalDestination returns the name of the external todo destination of the inbox, or nil.
-type GetExternalDestination struct {
-	repository settingsdomain.Repository
-}
-
-// NewGetExternalDestination creates the query.
-func NewGetExternalDestination(repository settingsdomain.Repository) *GetExternalDestination {
-	return &GetExternalDestination{repository: repository}
-}
-
-// Handle returns the destination name when the inbox writes todos to an external MCP service.
-func (query *GetExternalDestination) Handle(ctx context.Context) (*string, error) {
-	result, err := query.repository.Load(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("load settings: %w", err)
-	}
-	if result.State != settingsdomain.LoadStateLoaded || result.Config.Inbox.TodoDestination != settingsdomain.TodoDestinationMCPAgent {
-		return nil, nil
-	}
-	name := strings.TrimSpace(result.Config.Inbox.TodoMCPName)
-	if name == "" {
-		return nil, nil
-	}
-	return &name, nil
-}
-
 // GetChatLabels returns the display labels of the allowed chats.
 type GetChatLabels struct {
 	repository settingsdomain.Repository

@@ -5,7 +5,6 @@ let planningTodos = [];
 let planningCalendarItems = [];
 let overviewCalendarItems = [];
 let overviewCompletedTodos = [];
-let planningExternalDestination = null;
 let planningTimezone = TAIWAN_TIMEZONE;
 let planningSkipped = 0;
 

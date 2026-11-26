@@ -1,7 +1,6 @@
 package todo_test
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -21,10 +20,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-type noDestination struct{}
-
-func (noDestination) Handle(context.Context) (*string, error) { return nil, nil }
-
 var fixedNow = time.Date(2026, 11, 5, 17, 0, 0, 0, time.UTC)
 
 func whenOf(text string) *todo.When {
@@ -43,7 +38,7 @@ func newApp(t *testing.T) (*fiber.App, *fake.Todos) {
 	controller := todoctrl.NewController(
 		todocommand.NewCreateTodo(todos, publisher, clock),
 		todocommand.NewUpdateTodo(todos, publisher, clock),
-		todoquery.NewListActiveTodos(todos, noDestination{}, clock),
+		todoquery.NewListActiveTodos(todos, clock),
 		todoquery.NewListCompletedTodos(todos),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})

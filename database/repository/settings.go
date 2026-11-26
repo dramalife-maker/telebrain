@@ -141,11 +141,6 @@ func assembleConfig(row models.AppSetting, chats []models.ChatAllowed, agents []
 			UserClientConfigured:   row.Inbox.UserClientConfigured,
 			UserClientAPIID:        positiveInt32(row.Inbox.UserClientAPIID),
 			UserClientAPIHash:      row.Inbox.UserClientAPIHash,
-			TodoDestination:        parseTodoDestination(row.Inbox.TodoDestination),
-			TodoMCPName:            row.Inbox.TodoMCPName,
-			TodoMCPURL:             row.Inbox.TodoMCPURL,
-			TodoMCPToken:           row.Inbox.TodoMCPToken,
-			TodoInstruction:        row.Inbox.TodoInstruction,
 			AdviceEnabled:          row.Inbox.AdviceEnabled,
 		},
 		Heartbeat: settingsdomain.HeartbeatConfig{
@@ -232,11 +227,6 @@ func buildAppSetting(config settingsdomain.Config) models.AppSetting {
 			UserClientConfigured:   config.Inbox.UserClientConfigured,
 			UserClientAPIID:        apiID,
 			UserClientAPIHash:      config.Inbox.UserClientAPIHash,
-			TodoDestination:        string(config.Inbox.TodoDestination),
-			TodoMCPName:            config.Inbox.TodoMCPName,
-			TodoMCPURL:             config.Inbox.TodoMCPURL,
-			TodoMCPToken:           config.Inbox.TodoMCPToken,
-			TodoInstruction:        config.Inbox.TodoInstruction,
 			AdviceEnabled:          config.Inbox.AdviceEnabled,
 		},
 		Heartbeat: models.HeartbeatSetting{
@@ -305,13 +295,6 @@ func parseProfile(raw string) settingsdomain.ProfileName {
 	default:
 		return settingsdomain.ProfileClaudeCode
 	}
-}
-
-func parseTodoDestination(raw string) settingsdomain.TodoDestination {
-	if strings.TrimSpace(raw) == string(settingsdomain.TodoDestinationMCPAgent) {
-		return settingsdomain.TodoDestinationMCPAgent
-	}
-	return settingsdomain.TodoDestinationMyTodo
 }
 
 func nonNegative(value int64) uint32 {

@@ -47,14 +47,6 @@ func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 			check("heartbeat.active_hours", true, err.Error())
 		}
 	}
-	if config.Inbox.TodoDestination == TodoDestinationMCPAgent {
-		url := strings.TrimSpace(config.Inbox.TodoMCPURL)
-		check("inbox.todo_mcp_url", url == "", "mcp_agent 目的地需要 MCP URL")
-		check("inbox.todo_mcp_url", url != "" && !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://"),
-			"mcp_agent 目的地 URL 必須以 http:// 或 https:// 開頭")
-		check("inbox.todo_mcp_token", strings.TrimSpace(config.Inbox.TodoMCPToken) == "", "mcp_agent 目的地需要 Bearer token")
-		check("inbox.todo_mcp_name", strings.TrimSpace(config.Inbox.TodoMCPName) == "", "mcp_agent 目的地需要 MCP 名稱")
-	}
 	if err := config.validateStructure(); err != nil {
 		check("general", true, err.Error())
 	}

@@ -56,11 +56,6 @@ type InboxSetting struct {
 	UserClientConfigured   bool           // user client 是否已設定
 	UserClientAPIID        *int64         `gorm:"column:user_client_api_id"`   // Telegram user client API id
 	UserClientAPIHash      string         `gorm:"column:user_client_api_hash"` // Telegram user client API hash
-	TodoDestination        string         // 待辦寫入目標（mytodo / mcp_agent）
-	TodoMCPName            string         `gorm:"column:todo_mcp_name"`  // 外部待辦 MCP 名稱
-	TodoMCPURL             string         `gorm:"column:todo_mcp_url"`   // 外部待辦 MCP URL
-	TodoMCPToken           string         `gorm:"column:todo_mcp_token"` // 外部待辦 MCP token
-	TodoInstruction        string         // 待辦給大腦的說明
 	AdviceEnabled          bool           // 是否啟用建議
 }
 

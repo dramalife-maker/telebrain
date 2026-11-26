@@ -110,7 +110,7 @@ func Test_Controller_Get_ReturnsTemplateShape_NoSettings(t *testing.T) {
 	if status != http.StatusOK || !body.OK || body.Source != "template" || body.Notice == nil {
 		t.Fatalf("status=%d body=%+v", status, body)
 	}
-	if body.Config.MCP.Token != "__KEEP__" || body.Defaults["brain_briefing"] == "" || len(body.SecretHints) != 3 {
+	if body.Config.MCP.Token != "__KEEP__" || body.Defaults["brain_briefing"] == "" || len(body.SecretHints) != 2 {
 		t.Fatalf("body = %+v", body)
 	}
 }

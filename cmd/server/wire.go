@@ -290,8 +290,6 @@ var (
 	// TodoSet provides the todo and todo type use cases and their controllers.
 	TodoSet = wire.NewSet(
 		provideClock,
-		commonquery.NewGetExternalDestination,
-		wire.Bind(new(todoquery.DestinationProvider), new(*commonquery.GetExternalDestination)),
 		todocommand.NewCreateTodo,
 		todocommand.NewUpdateTodo,
 		todocommand.NewSetTodoStatus,
@@ -364,8 +362,7 @@ var (
 		wire.Bind(new(inboxdomain.ProcessedRepository), new(*repository.InboxCandidateRepository)),
 		wire.Bind(new(inboxdomain.RecordFinder), new(*inboxservice.Store)),
 		inboxservice.NewMytodoSink,
-		inboxservice.NewDestinationSink,
-		wire.Bind(new(inboxdomain.TodoSink), new(*inboxservice.DestinationSink)),
+		wire.Bind(new(inboxdomain.TodoSink), new(*inboxservice.MytodoSink)),
 		inboxcommand.NewAddCandidate,
 		inboxcommand.NewDismissCandidate,
 		inboxcommand.NewRestoreCandidate,

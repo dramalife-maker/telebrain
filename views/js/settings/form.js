@@ -63,11 +63,6 @@ function collect() {
       user_client_configured: !!(window.__inboxUserClientConfigured),
       user_client_api_id: optNum('f-uc.api_id'),
       user_client_api_hash: val('f-uc.api_hash').trim(),
-      todo_destination: val('f-inbox.todo_destination') || 'mytodo',
-      todo_mcp_name: val('f-inbox.todo_mcp_name').trim(),
-      todo_mcp_url: val('f-inbox.todo_mcp_url').trim(),
-      todo_mcp_token: val('f-inbox.todo_mcp_token'),
-      todo_instruction: val('f-inbox.todo_instruction'),
       advice_enabled: !!(el('f-inbox.advice_enabled') && el('f-inbox.advice_enabled').checked),
     },
     agents: collectAgents(),
@@ -119,13 +114,7 @@ function fillForm(config) {
   setVal('f-inbox.raw_retention_days', inbox.raw_retention_days);
   setVal('f-inbox.summary_retention_days', inbox.summary_retention_days);
   setVal('f-inbox.processed_retention_days', inbox.processed_retention_days);
-  setVal('f-inbox.todo_destination', inbox.todo_destination || 'mytodo');
-  setVal('f-inbox.todo_mcp_name', inbox.todo_mcp_name || '');
-  setVal('f-inbox.todo_mcp_url', inbox.todo_mcp_url || '');
-  setVal('f-inbox.todo_mcp_token', inbox.todo_mcp_token || '');
-  setVal('f-inbox.todo_instruction', inbox.todo_instruction || '');
   if (el('f-inbox.advice_enabled')) el('f-inbox.advice_enabled').checked = !!inbox.advice_enabled;
-  syncTodoDestinationFields();
   fillWhitelist('dm', inbox.dm_whitelist || []);
   fillWhitelist('group', inbox.group_whitelist || []);
   setVal('f-uc.api_id', inbox.user_client_api_id);
@@ -179,14 +168,6 @@ function showFieldErrors(errors) {
   }
   if (general.length) showBanner('error', general.join('\n'));
 }
-
-function syncTodoDestinationFields() {
-  const dest = val('f-inbox.todo_destination') || 'mytodo';
-  const box = el('todo-mcp-fields');
-  if (box) box.hidden = dest !== 'mcp_agent';
-}
-el('f-inbox.todo_destination') && (el('f-inbox.todo_destination').onchange = syncTodoDestinationFields);
-syncTodoDestinationFields();
 
 function clearFieldErrors() {
   for (const node of form.querySelectorAll('.validation-error')) node.remove();

@@ -38,6 +38,7 @@ dist/
 
 # Former Rust/Tauri build output left in local checkouts
 /target/
+/target-*/
 /gen/
 
 # Impeccable design tool state

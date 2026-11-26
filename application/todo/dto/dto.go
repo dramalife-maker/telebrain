@@ -73,10 +73,9 @@ type SetStatusResult struct {
 
 // ActiveTodos is the console list of open and doing todos.
 type ActiveTodos struct {
-	Today               string
-	ExternalDestination *string
-	IsTruncated         bool
-	Todos               []todo.Todo
+	Today       string
+	IsTruncated bool
+	Todos       []todo.Todo
 }
 
 // CompletedTodo is a done todo with its completion date and time in Taiwan.

@@ -261,11 +261,6 @@ CREATE TABLE IF NOT EXISTS app_settings (
     inbox_user_client_api_id         INTEGER,
     inbox_user_client_api_hash       TEXT    NOT NULL DEFAULT '',
     -- 確認加入待辦的目的地：mytodo｜mcp_agent；mcp_* 僅 mcp_agent 使用。
-    inbox_todo_destination           TEXT    NOT NULL DEFAULT 'mytodo',
-    inbox_todo_mcp_name              TEXT    NOT NULL DEFAULT '',
-    inbox_todo_mcp_url               TEXT    NOT NULL DEFAULT '',
-    inbox_todo_mcp_token             TEXT    NOT NULL DEFAULT '',
-    inbox_todo_instruction           TEXT    NOT NULL DEFAULT '',
     inbox_advice_enabled             INTEGER NOT NULL DEFAULT 0
 );
 

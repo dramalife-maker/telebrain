@@ -38,11 +38,6 @@
     "user_client_configured": false,
     "user_client_api_id": null,
     "user_client_api_hash": "",
-    "todo_destination": "mytodo",
-    "todo_mcp_name": "",
-    "todo_mcp_url": "",
-    "todo_mcp_token": "",
-    "todo_instruction": "",
     "advice_enabled": false
   },
   "heartbeat": {

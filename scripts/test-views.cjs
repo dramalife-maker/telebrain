@@ -108,7 +108,7 @@ async function fixture(browser, options = {}) {
     }
     reads.push(url.pathname);
     let body = { ok: true };
-    if (url.pathname === '/settings/api/config') body = { config: options.config || config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' }, secret_hints: { 'chat.token': 'a1B2', 'inbox.user_client_api_hash': 'h1H2', 'inbox.todo_mcp_token': 't1T2' } };
+    if (url.pathname === '/settings/api/config') body = { config: options.config || config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' }, secret_hints: { 'chat.token': 'a1B2', 'inbox.user_client_api_hash': 'h1H2' } };
     if (url.pathname === '/api/events') {
       return route.fulfill({
         status: 200,
@@ -1376,20 +1376,12 @@ async function check(name, body) {
       await digestRow.locator('.readfirst-confirm').click();
       assert.equal(await digestRow.locator('.readfirst-value').textContent(), '09:00, 18:00');
 
-      // 3. Select field: todo_destination
-      const destRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-inbox.todo_destination"]') });
-      assert.match(await destRow.locator('.readfirst-value').textContent(), /mytodo/);
-      await destRow.locator('.readfirst-edit').click();
-      await page.locator('[id="f-inbox.todo_destination"]').selectOption('mcp_agent');
-      await destRow.locator('.readfirst-confirm').click();
-      assert.match(await destRow.locator('.readfirst-value').textContent(), /mcp_agent/);
-      assert(!await page.locator('#todo-mcp-fields').isHidden(), 'mcp fields become visible');
+      // 3. The todo destination is gone: no field, no section, nothing in the saved settings
+      assert.equal(await page.locator('[id^="f-inbox.todo_"]').count(), 0, 'no todo destination field');
+      assert.equal(await page.locator('#todo-mcp-fields').count(), 0, 'no todo destination fields box');
+      assert.equal(await page.getByText('待辦目的地').count(), 0, 'no todo destination heading');
 
-      // 4. Secret field inside mcp fields: todo_mcp_token
-      const mcpTokenRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-inbox.todo_mcp_token"]') });
-      assert.match(await mcpTokenRow.locator('.readfirst-value').textContent(), /••••t1T2 · 已鎖定/);
-
-      // 5. Checkbox field: advice_enabled
+      // 4. Checkbox field: advice_enabled
       const adviceRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-inbox.advice_enabled"]') });
       assert.equal(await adviceRow.locator('.readfirst-value').textContent(), '關閉');
       await adviceRow.locator('.readfirst-edit').click();
@@ -1413,7 +1405,7 @@ async function check(name, body) {
       const lastCall = calls.at(-1).body;
       assert.equal(lastCall.inbox.user_client_api_hash, 'new-api-hash');
       assert.deepEqual(lastCall.inbox.digest_times, ['09:00', '18:00']);
-      assert.equal(lastCall.inbox.todo_destination, 'mcp_agent');
+      assert.deepEqual(Object.keys(lastCall.inbox).filter(key => key.startsWith('todo_')), [], 'the saved settings carry no todo destination key');
       assert.equal(lastCall.inbox.advice_enabled, true);
 
       await context.close();

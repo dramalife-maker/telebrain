@@ -42,29 +42,6 @@ func (profile *ProfileName) UnmarshalJSON(data []byte) error {
 	return newUnknownVariantError(name, string(ProfileClaudeCode), string(ProfileCursor), string(ProfileKiro), string(ProfileCodex), string(ProfileAgy))
 }
 
-// TodoDestination selects where confirmed inbox todos are written.
-type TodoDestination string
-
-// Supported todo destinations.
-const (
-	TodoDestinationMyTodo   TodoDestination = "mytodo"
-	TodoDestinationMCPAgent TodoDestination = "mcp_agent"
-)
-
-// UnmarshalJSON rejects unknown destinations.
-func (destination *TodoDestination) UnmarshalJSON(data []byte) error {
-	var name string
-	if err := json.Unmarshal(data, &name); err != nil {
-		return err
-	}
-	switch TodoDestination(name) {
-	case TodoDestinationMyTodo, TodoDestinationMCPAgent:
-		*destination = TodoDestination(name)
-		return nil
-	}
-	return newUnknownVariantError(name, string(TodoDestinationMyTodo), string(TodoDestinationMCPAgent))
-}
-
 // Config is the full runtime configuration; its JSON form is the settings API contract.
 type Config struct {
 	Chat      ChatConfig             `json:"chat"`
@@ -136,11 +113,6 @@ type InboxConfig struct {
 	UserClientConfigured   bool                  `json:"user_client_configured"`
 	UserClientAPIID        *int32                `json:"user_client_api_id"`
 	UserClientAPIHash      string                `json:"user_client_api_hash"`
-	TodoDestination        TodoDestination       `json:"todo_destination"`
-	TodoMCPName            string                `json:"todo_mcp_name"`
-	TodoMCPURL             string                `json:"todo_mcp_url"`
-	TodoMCPToken           string                `json:"todo_mcp_token"`
-	TodoInstruction        string                `json:"todo_instruction"`
 	AdviceEnabled          bool                  `json:"advice_enabled"`
 }
 
@@ -201,7 +173,6 @@ func newDefaultInbox() InboxConfig {
 		ProcessedRetentionDays: 7,
 		DMWhitelist:            []InboxWhitelistEntry{},
 		GroupWhitelist:         []InboxWhitelistEntry{},
-		TodoDestination:        TodoDestinationMyTodo,
 	}
 }
 

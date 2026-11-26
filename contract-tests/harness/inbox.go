@@ -98,22 +98,6 @@ func EnableInboxLabeled(dm, group []map[string]any) func(map[string]any) {
 	}
 }
 
-// EnableTodoDestinationMcpAgent sets inbox todo destination to mcp_agent.
-func EnableTodoDestinationMcpAgent(name, url, token, instruction string) func(map[string]any) {
-	return func(config map[string]any) {
-		inbox, _ := config["inbox"].(map[string]any)
-		if inbox == nil {
-			inbox = map[string]any{}
-			config["inbox"] = inbox
-		}
-		inbox["todo_destination"] = "mcp_agent"
-		inbox["todo_mcp_name"] = name
-		inbox["todo_mcp_url"] = url
-		inbox["todo_mcp_token"] = token
-		inbox["todo_instruction"] = instruction
-	}
-}
-
 func whitelistEntries(ids []int64, labels map[int64]string) []map[string]any {
 	out := make([]map[string]any, 0, len(ids))
 	for _, id := range ids {
@@ -217,7 +201,6 @@ const (
 	adviceAnalyzeMatch = "inbox discussion advisor"
 	adviceReevalMatch  = "re-evaluating an inbox suggestion"
 	adviceGroupMatch   = "re-evaluating a topic group"
-	mcpAgentSinkMatch  = "<<<INBOX_ITEM_BEGIN>>>"
 	adviceSuggestJSON  = `{"decision":"suggest","duplicate_of":null,"summary":"對方請確認範圍","facts":["來源有請求"],"questions":["範圍是什麼？"],"next_step":"回覆釐清","reply_draft":"請問細部範圍？"}`
 	adviceSkipJSON     = `{"decision":"skip","duplicate_of":null,"summary":"","facts":[],"questions":[],"next_step":"","reply_draft":null}`
 	adviceGarbageJSON  = `not-json-at-all`
@@ -306,16 +289,6 @@ func GroupReevalNullAssignRule(messageID, adviceID int64) Rule {
 // GroupReevalInvalidAssignRule omits a required inbound id (invalid output).
 func GroupReevalInvalidAssignRule() Rule {
 	return Rule{Match: adviceGroupMatch, Actions: []Action{{Reply: `{"assignments":[],"suggestions":[]}`}}}
-}
-
-// McpAgentRefRule answers an mcp_agent sink session with a REF line.
-func McpAgentRefRule(ref string) Rule {
-	return Rule{Match: mcpAgentSinkMatch, Actions: []Action{{Reply: "ok\nREF: " + ref + "\n"}}}
-}
-
-// McpAgentMissingRefRule answers an mcp_agent sink session without a REF line.
-func McpAgentMissingRefRule() Rule {
-	return Rule{Match: mcpAgentSinkMatch, Actions: []Action{{Reply: "done without ref"}}}
 }
 
 // DiscussionAckRule replies briefly to ordinary brain prompts (discussion turns).

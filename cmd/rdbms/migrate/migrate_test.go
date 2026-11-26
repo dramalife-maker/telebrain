@@ -121,7 +121,7 @@ func Test_Migrate_UpgradesLegacyTables_AddsAndDropsColumns(t *testing.T) {
 	}
 
 	settingsColumns := listColumns(ctx, t, db, "app_settings")
-	if !settingsColumns["brain_briefing"] || !settingsColumns["inbox_todo_instruction"] {
+	if !settingsColumns["brain_briefing"] || !settingsColumns["inbox_advice_enabled"] {
 		t.Errorf("app_settings was not upgraded: %v", settingsColumns)
 	}
 	if settingsColumns["permissions_bypass_default"] {

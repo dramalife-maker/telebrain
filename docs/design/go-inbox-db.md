@@ -10,7 +10,7 @@
 |---|---|---|---|
 | 1 | `go-inbox-capture` | JSONL append／讀取／prune、去重、per-path 鎖、tmp+rename、檔尾換行檢查、測試 feed | 無 |
 | 2 | `go-inbox-candidates` | 候選 upsert、digest、add／dismiss／restore 認領、digest watermark、保留清理、收件匣 API | M-A |
-| 3 | `go-inbox-todo-destination` | mytodo sink（含去重）、mcp_agent sink、token 遮罩與過濾、切換目的地清 token | 無 |
+| 3 | `go-inbox-todo-destination` | mytodo sink（含去重）；待辦目的地設定與 mcp_agent sink 已移除 | 無 |
 | 4 | `go-inbox-advice` | 批次建立與所有權、分析／送達認領、reeval、expire／prune、`accept_advice` | M-B |
 | 5 | `go-inbox-advice-thread` | 討論訊息寫入、回覆目標解析 | 無（索引在 M-B） |
 
@@ -103,12 +103,8 @@ CREATE TABLE inbox_digest_state (
 ## 5. 待辦目的地（go-inbox-todo-destination）
 
 - mytodo sink 去重：在 `todos` 先查 `source_type='inbox_candidate'` 且 source 相同的列，有就回傳既有 id（實作前先確認 `source` JSON 形狀）。
-- mcp_agent sink 以 prompt 的 `id:` 標記做冪等。
-- 失敗訊息寫入 `last_error`、`audit_log`、log 前以 `strings.ReplaceAll(msg, token, "***")` 過濾（token 為空時不執行）。
-- 目的地從 `mcp_agent` 切到 `mytodo` 時清空 `inbox_todo_mcp_*`。
-- 掛載 MCP 時 token 放 header 或 env，不放命令列參數。
+- 待辦目的地設定已移除（`remove-inbox-todo-destination`，migration `1795687700` 刪除 `app_settings` 的五個 `inbox_todo_*` 欄位）：確認加入的待辦一律寫 mytodo，要同步到外部工具用待辦同步連結器。原本的 mcp_agent sink、token 遮罩與過濾、切換目的地清 token 都隨之刪除。
 - `VACUUM INTO` 備份檔含明文機密：備份檔權限只限本人、限制保留份數（列入 DB 待辦）。
-
 ## 6. 主動建議（go-inbox-advice，M-B）
 
 ### 6.1 條件式狀態寫入

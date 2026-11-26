@@ -19,9 +19,6 @@ func (config Config) Masked() Config {
 	if masked.Inbox.UserClientAPIHash != "" {
 		masked.Inbox.UserClientAPIHash = SecretMask
 	}
-	if masked.Inbox.TodoMCPToken != "" {
-		masked.Inbox.TodoMCPToken = SecretMask
-	}
 	return masked
 }
 
@@ -36,18 +33,6 @@ func (config *Config) KeepMaskedSecrets(original Config) {
 	if config.Inbox.UserClientAPIHash == SecretMask {
 		config.Inbox.UserClientAPIHash = original.Inbox.UserClientAPIHash
 	}
-	if config.Inbox.TodoMCPToken == SecretMask {
-		config.Inbox.TodoMCPToken = original.Inbox.TodoMCPToken
-	}
-}
-
-// ClearUnusedDestination empties the MCP name, URL and token of the todo destination when the destination is not
-// mcp_agent, so a token that is no longer used is not kept.
-func (config *Config) ClearUnusedDestination() {
-	if config.Inbox.TodoDestination == TodoDestinationMCPAgent {
-		return
-	}
-	config.Inbox.TodoMCPName, config.Inbox.TodoMCPURL, config.Inbox.TodoMCPToken = "", "", ""
 }
 
 // SecretHints returns the last four characters of each client-visible secret
@@ -56,7 +41,6 @@ func (config Config) SecretHints() map[string]*string {
 	return map[string]*string{
 		"chat.token":                 suffixHint(config.Chat.Token),
 		"inbox.user_client_api_hash": suffixHint(config.Inbox.UserClientAPIHash),
-		"inbox.todo_mcp_token":       suffixHint(config.Inbox.TodoMCPToken),
 	}
 }
 

@@ -9,9 +9,7 @@ import (
 
 	todocommand "telebrain/application/todo/command"
 	"telebrain/application/todo/unit_test/fake"
-	userfake "telebrain/application/userclient/unit_test/fake"
 	domain "telebrain/domain/inbox"
-	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/inbox"
 )
 
@@ -58,7 +56,7 @@ func Test_MytodoSink_CreatesATodoFromTheMessage(t *testing.T) {
 
 // Feature: 內建 mytodo 目的地
 //
-//	Scenario: 同一則訊息已有待辦時回傳既有編號、不建第二筆；查詢失敗就失敗、不建（go-inbox-todo-destination: Sinks are idempotent and do not leak the token）
+//	Scenario: 同一則訊息已有待辦時回傳既有編號、不建第二筆；查詢失敗就失敗、不建（remove-inbox-todo-destination: mytodo sink is idempotent）
 //	  Given 訊息 9001 已有待辦 7，訊息 9002 沒有；一個查詢會失敗的 finder
 //	  When 加入 9001、9002、以及在查詢失敗時加入
 //	  Then 9001 回傳 7 且沒有新待辦；9002 建立新待辦；查詢失敗回錯誤且沒有建立
@@ -77,44 +75,5 @@ func Test_MytodoSink_ReturnsTheExistingTodo(t *testing.T) {
 	}
 	if failingErr == nil || createdAfterFailure == nil {
 		t.Fatalf("failing finder: err %v, created %v", failingErr, createdAfterFailure)
-	}
-}
-
-func destinationSettings(mcp bool) *userfake.Settings {
-	config := settingsdomain.NewFirstRunConfig()
-	config.Brain.Agent = "claude"
-	if mcp {
-		config.Inbox.TodoDestination = settingsdomain.TodoDestinationMCPAgent
-		config.Inbox.TodoMCPName, config.Inbox.TodoMCPURL, config.Inbox.TodoMCPToken = " notion ", " http://127.0.0.1:9/mcp ", destinationToken
-		config.Inbox.TodoInstruction = "寫進收件匣資料庫"
-	}
-	return &userfake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}}
-}
-
-// Feature: 待辦目的地選擇
-//
-//	Scenario: 每次加入時依目前設定決定目的地：mytodo 走內建待辦，mcp_agent 走 agent 並以設定的名稱、網址、token、指示與 brain agent；設定尚未建立用 mytodo，設定讀取失敗就失敗（go-inbox-todo-destination: Todo destination parity）
-//	  Given mytodo 與 mcp_agent 的設定、尚未建立的設定、讀取失敗的設定
-//	  When 加入
-//	  Then mytodo 建立待辦且 agent 沒被問；mcp_agent 掛上去除空白的目的地、用 claude agent、帶指示，回傳 REF；尚未建立時走 mytodo；讀取失敗回錯誤
-func Test_DestinationSink_FollowsTheSettings(t *testing.T) {
-	mytodo, repository := newMytodo(&finderFake{})
-	backend := &sinkBackend{transcript: "REF: https://notion.example/p1"}
-	resolver := &resolverFake{backend: backend}
-
-	local, localErr := inbox.NewDestinationSink(destinationSettings(false), mytodo, resolver).Add(t.Context(), sinkRecord, "id: x")
-	_, todoMade := repository.Get(t.Context(), 1)
-	external, externalErr := inbox.NewDestinationSink(destinationSettings(true), mytodo, resolver).Add(t.Context(), sinkRecord, "id: x")
-
-	empty := &userfake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}}
-	fallback, fallbackErr := inbox.NewDestinationSink(empty, mytodo, resolver).Add(t.Context(), domain.Record{MessageID: 2, ChatID: 1}, "id: y")
-	_, brokenErr := inbox.NewDestinationSink(&userfake.Settings{LoadError: errors.New("database is locked")}, mytodo, resolver).Add(t.Context(), sinkRecord, "id: x")
-
-	if localErr != nil || local != "1" || todoMade != nil || externalErr != nil || external != "https://notion.example/p1" || fallbackErr != nil || fallback == "" || brokenErr == nil {
-		t.Fatalf("local %q (%v), external %q (%v), fallback %q (%v), broken %v", local, localErr, external, externalErr, fallback, fallbackErr, brokenErr)
-	}
-	if len(backend.opens) != 1 || len(resolver.names) != 1 || resolver.names[0] != "claude" || backend.opens[0].MCPServers[0].Name != "notion" ||
-		backend.opens[0].MCPServers[0].URL != "http://127.0.0.1:9/mcp" || backend.opens[0].MCPServers[0].Token != destinationToken || !strings.Contains(backend.prompts[0], "寫進收件匣資料庫") {
-		t.Fatalf("agent sessions: opens %d, names %v", len(backend.opens), resolver.names)
 	}
 }

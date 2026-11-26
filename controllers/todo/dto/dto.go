@@ -112,12 +112,11 @@ type CompletedTodo struct {
 
 // ListResponse is the body of GET /api/todos.
 type ListResponse struct {
-	OK                  bool    `json:"ok"`
-	Today               string  `json:"today"`
-	Timezone            string  `json:"timezone"`
-	ExternalDestination *string `json:"external_destination"`
-	Truncated           bool    `json:"truncated"`
-	Todos               []Todo  `json:"todos"`
+	OK        bool   `json:"ok"`
+	Today     string `json:"today"`
+	Timezone  string `json:"timezone"`
+	Truncated bool   `json:"truncated"`
+	Todos     []Todo `json:"todos"`
 }
 
 // NewListResponse converts the active list.
@@ -128,7 +127,7 @@ func NewListResponse(list applicationdto.ActiveTodos) ListResponse {
 	}
 	return ListResponse{
 		OK: true, Today: list.Today, Timezone: taipei.Name,
-		ExternalDestination: list.ExternalDestination, Truncated: list.IsTruncated, Todos: todos,
+		Truncated: list.IsTruncated, Todos: todos,
 	}
 }
 
