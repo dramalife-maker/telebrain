@@ -57,6 +57,8 @@ type PermissionAsk struct {
 type Call struct {
 	Tool string         `json:"tool"`
 	Args map[string]any `json:"args"`
+	// RequireAllowed skips the call when the latest permission ask of the turn was rejected.
+	RequireAllowed bool `json:"require_allowed,omitempty"`
 }
 
 // SelectRule returns the first rule matching prompt, or nil.

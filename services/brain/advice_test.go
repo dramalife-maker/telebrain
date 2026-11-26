@@ -20,6 +20,7 @@ import (
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
 	"telebrain/services/brain"
+	"telebrain/services/mcp"
 )
 
 // gatedBackend is the fake backend declaring that it enforces the permission gate.
@@ -129,7 +130,7 @@ func newGatedFixture(t *testing.T, discussion brain.AdviceDiscussion, root strin
 		Memories: memoryquery.NewListVisibleMemories(base.memories), SummaryWriter: summaryWriter{base.sessions},
 		Brain:   settingsdomain.BrainConfig{Agent: "fake", SessionResetAfterHours: 6},
 		Agents:  map[string]settingsdomain.AgentConfig{"fake": {Enabled: true, GoodAt: "測試"}},
-		GroupID: 1001, Workdir: t.TempDir(), Gate: brain.NewToolGate([]string{"mcp__telebrain__send_message"}),
+		GroupID: 1001, Workdir: t.TempDir(), Gate: brain.NewToolGate(mcp.PermissionTitles("send_message")),
 		Advice: discussion, Audit: audit,
 		ProjectLister: projectsFake{projects: []project.Project{{Name: "alpha", Path: root, Enabled: true}, {Name: "off", Path: root, Enabled: false}}},
 		Now:           func() time.Time { return base.now },
@@ -177,6 +178,8 @@ func Test_Brain_AdviceTurn_ReadsOnlyInsideTheProjects(t *testing.T) {
 		decisions["no path"] = gate.Allow(ctx, agent.PermissionAsk{Kind: "read", Title: "x"})
 		decisions["own tool"] = gate.Allow(ctx, agent.PermissionAsk{Kind: "other", Title: "mcp__telebrain__send_message"})
 		decisions["foreign tool"] = gate.Allow(ctx, agent.PermissionAsk{Kind: "other", Title: "mcp__evil__run"})
+		decisions["own tool, server colon form"] = gate.Allow(ctx, agent.PermissionAsk{Kind: "other", Title: "telebrain: send_message"})
+		decisions["foreign tool, server colon form"] = gate.Allow(ctx, agent.PermissionAsk{Kind: "other", Title: "other: send_message"})
 		sessionGate = gate
 		return nil
 	}
@@ -185,7 +188,7 @@ func Test_Brain_AdviceTurn_ReadsOnlyInsideTheProjects(t *testing.T) {
 	afterwards := sessionGate.Allow(t.Context(), agent.PermissionAsk{Kind: "edit", Title: inside, Paths: []string{inside}})
 
 	want := map[string]bool{"read inside": true, "search folder": true, "read outside": false, "climb": false, "edit inside": false, "shell": false,
-		"relative": false, "unsafe glob": false, "no path": false, "own tool": true, "foreign tool": false}
+		"relative": false, "unsafe glob": false, "no path": false, "own tool": true, "foreign tool": false, "own tool, server colon form": true, "foreign tool, server colon form": false}
 	for name, allowed := range want {
 		if decisions[name] != allowed {
 			t.Errorf("%s: allowed = %v, want %v", name, decisions[name], allowed)
@@ -193,7 +196,7 @@ func Test_Brain_AdviceTurn_ReadsOnlyInsideTheProjects(t *testing.T) {
 	}
 	audit.mutex.Lock()
 	defer audit.mutex.Unlock()
-	if err != nil || !afterwards || len(audit.lines) != 8 || !strings.HasPrefix(audit.lines[0], "[大腦越權被拒] advice#7 read ") {
+	if err != nil || !afterwards || len(audit.lines) != 9 || !strings.HasPrefix(audit.lines[0], "[大腦越權被拒] advice#7 read ") {
 		t.Fatalf("err %v, afterwards %v, audit %q", err, afterwards, audit.lines)
 	}
 }

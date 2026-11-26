@@ -250,6 +250,7 @@ func (agent *fakeAgent) handlePrompt(request rpcRequest) {
 	}
 
 	if rule := script.SelectRule(promptText); rule != nil {
+		allowed := true
 		for _, action := range rule.Actions {
 			if action.DelayMs > 0 {
 				time.Sleep(time.Duration(action.DelayMs) * time.Millisecond)
@@ -262,9 +263,9 @@ func (agent *fakeAgent) handlePrompt(request rpcRequest) {
 				agent.streamText(params.SessionID, action.Reply)
 			}
 			if action.Ask != nil && session != nil {
-				agent.requestPermission(session.id, action.Ask)
+				allowed = agent.requestPermission(session.id, action.Ask)
 			}
-			if action.Call != nil && session != nil {
+			if action.Call != nil && session != nil && (allowed || !action.Call.RequireAllowed) {
 				agent.callTool(session, promptText, action.Call)
 			}
 		}
@@ -286,8 +287,8 @@ func (agent *fakeAgent) streamText(sessionID, text string) {
 	})
 }
 
-// requestPermission 向 client 送 session/request_permission 並記錄允許／拒絕。
-func (agent *fakeAgent) requestPermission(sessionID string, ask *agentscript.PermissionAsk) {
+// requestPermission 向 client 送 session/request_permission，記錄允許／拒絕並回傳是否允許。
+func (agent *fakeAgent) requestPermission(sessionID string, ask *agentscript.PermissionAsk) bool {
 	requestID := fmt.Sprintf("perm-%d", agent.nextID.Add(1))
 	responseCh := make(chan rpcRequest, 1)
 	agent.pendingMutex.Lock()
@@ -334,6 +335,7 @@ func (agent *fakeAgent) requestPermission(sessionID string, ask *agentscript.Per
 		entry.Text = "permission timed out"
 	}
 	agent.appendLog(entry)
+	return !entry.IsError
 }
 
 func permissionAllowed(result json.RawMessage) bool {

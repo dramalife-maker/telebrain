@@ -301,6 +301,15 @@ func AgentScheduleReplyRule(match, chatID, text string) Rule {
 	}}}
 }
 
+// AgentScheduleAskedReplyRule makes the fake agent ask permission with the given kind and title, then send the reply
+// through send_message only when the ask was allowed.
+func AgentScheduleAskedReplyRule(match, kind, title, chatID, text string) Rule {
+	return Rule{Match: match, Actions: []Action{
+		{Ask: &PermissionAsk{Kind: kind, Title: title}},
+		{Call: &Call{Tool: "send_message", Args: map[string]any{"chat_id": chatID, "text": text}, RequireAllowed: true}},
+	}}
+}
+
 // AgentScheduleFailRule makes the fake agent fail the schedule prompt turn.
 func AgentScheduleFailRule(match, message string) Rule {
 	return Rule{Match: match, Actions: []Action{{Fail: message}}}

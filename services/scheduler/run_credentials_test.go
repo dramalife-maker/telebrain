@@ -61,6 +61,11 @@ func askFor(tool string) agent.PermissionAsk {
 	return agent.PermissionAsk{Title: "mcp__telebrain__" + tool, Kind: "other"}
 }
 
+// askForColon is the request of claude-agent-acp 0.112, which titles a tool "<server>: <tool>".
+func askForColon(tool string) agent.PermissionAsk {
+	return agent.PermissionAsk{Title: "telebrain: " + tool, Kind: "other"}
+}
+
 // Feature: 短命 agent 的憑證
 //
 //	Scenario: 排程 agent 以自己這次執行的 token 連 MCP（不是設定的 token），執行結束就撤銷；它的權限閘只放行 send_message，不放行 followup_complete（go-short-lived-agent-hardening: Short-lived agents get a minimal tool set）
@@ -88,6 +93,9 @@ func Test_Tick_ScheduledAgentConnectsWithItsRunToken(t *testing.T) {
 	if !options.Gate.Allow(t.Context(), askFor("send_message")) || options.Gate.Allow(t.Context(), askFor("followup_complete")) || options.Gate.Allow(t.Context(), askFor("heartbeat_add")) {
 		t.Fatal("the gate of a scheduled run must allow send_message only")
 	}
+	if !options.Gate.Allow(t.Context(), askForColon("send_message")) || options.Gate.Allow(t.Context(), askForColon("followup_complete")) || options.Gate.Allow(t.Context(), askForColon("heartbeat_add")) {
+		t.Fatal("the gate of a scheduled run must allow send_message only, also in the server colon title form")
+	}
 }
 
 // Feature: 短命 agent 的憑證
@@ -109,6 +117,9 @@ func Test_Followup_AgentConnectsWithATokenBoundToItsFollowup(t *testing.T) {
 	}
 	if !options.Gate.Allow(t.Context(), askFor("send_message")) || !options.Gate.Allow(t.Context(), askFor("followup_complete")) || options.Gate.Allow(t.Context(), askFor("followup_add")) {
 		t.Fatal("the gate of a followup run must allow send_message and followup_complete only")
+	}
+	if !options.Gate.Allow(t.Context(), askForColon("send_message")) || !options.Gate.Allow(t.Context(), askForColon("followup_complete")) || options.Gate.Allow(t.Context(), askForColon("followup_add")) {
+		t.Fatal("the gate of a followup run must allow send_message and followup_complete only, also in the server colon title form")
 	}
 }
 

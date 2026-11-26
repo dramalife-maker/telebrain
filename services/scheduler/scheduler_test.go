@@ -23,6 +23,7 @@ import (
 	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	"telebrain/domain/schedule"
+	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
 )
 
@@ -190,9 +191,18 @@ func (f *fixture) build(files chat.FileSender) *scheduler.Scheduler {
 		},
 	}, scheduler.Options{
 		PollInterval: time.Second, MaxLateness: 30 * time.Minute, Messenger: f.messenger, Files: files, Workdir: f.workdir,
-		MCPServer: agent.MCPServer{Name: "telebrain", URL: "http://127.0.0.1:1/mcp", Token: "t"}, AllowedTitles: []string{"mcp__telebrain__send_message"}, FollowupTitles: []string{"mcp__telebrain__send_message", "mcp__telebrain__followup_complete"},
+		MCPServer: agent.MCPServer{Name: "telebrain", URL: "http://127.0.0.1:1/mcp", Token: "t"}, AllowedTitles: permissionTitles(mcp.ShortLivedTools(false)), FollowupTitles: permissionTitles(mcp.ShortLivedTools(true)),
 		Now: func() time.Time { return f.now },
 	})
+}
+
+// permissionTitles are the titles of the tools, as the conversation service lists them for the gates.
+func permissionTitles(tools []string) []string {
+	var titles []string
+	for _, tool := range tools {
+		titles = append(titles, mcp.PermissionTitles(tool)...)
+	}
+	return titles
 }
 
 func (f *fixture) put(row schedule.Schedule) {
@@ -554,6 +564,8 @@ func Test_ExecuteNow_ReportsAFailureAndClearsItAfterASuccess(t *testing.T) {
 func Test_Gate_ScheduleTriggerTable(t *testing.T) {
 	asks := map[string]agent.PermissionAsk{
 		"whitelisted":   {Kind: "other", Title: "mcp__telebrain__send_message"},
+		"server colon":  {Kind: "other", Title: "telebrain: send_message"},
+		"other server":  {Kind: "other", Title: "other: send_message"},
 		"web":           {Kind: "fetch", Title: "Fetching web content"},
 		"unlisted mcp":  {Kind: "other", Title: "mcp__other__tool"},
 		"empty kind":    {Kind: "", Title: "mystery"},
@@ -567,8 +579,8 @@ func Test_Gate_ScheduleTriggerTable(t *testing.T) {
 		"move":          {Kind: "move", Title: "a b"},
 		"web not named": {Kind: "fetch", Title: "https://example.com"},
 	}
-	readOnly := map[string]bool{"whitelisted": true, "web": true, "unlisted mcp": false, "empty kind": false, "read": true, "edit": false, "execute": false, "unknown kind": false, "delete": false, "search": true, "think": true, "move": false, "web not named": true}
-	writable := map[string]bool{"whitelisted": true, "web": true, "unlisted mcp": false, "empty kind": false, "read": true, "edit": true, "execute": true, "unknown kind": true, "delete": true, "search": true, "think": true, "move": true, "web not named": true}
+	readOnly := map[string]bool{"whitelisted": true, "server colon": true, "other server": false, "web": true, "unlisted mcp": false, "empty kind": false, "read": true, "edit": false, "execute": false, "unknown kind": false, "delete": false, "search": true, "think": true, "move": false, "web not named": true}
+	writable := map[string]bool{"whitelisted": true, "server colon": true, "other server": false, "web": true, "unlisted mcp": false, "empty kind": false, "read": true, "edit": true, "execute": true, "unknown kind": true, "delete": true, "search": true, "think": true, "move": true, "web not named": true}
 	for _, mode := range []struct {
 		name     string
 		project  *project.Project

@@ -98,10 +98,12 @@ func ToolNames() []string {
 	}
 }
 
-// PermissionTitles are the titles agent CLIs show when they ask to call a tool of the server.
+// PermissionTitles are the titles agent CLIs show when they ask to call a tool of the server; the form
+// "<server>: <tool>" is the one of claude-agent-acp 0.112.
 func PermissionTitles(tool string) []string {
 	return []string{
 		"mcp__" + ServerName + "__" + tool,
+		ServerName + ": " + tool,
 		ServerName + "-" + tool + ": " + tool,
 		ServerName + "-" + tool,
 		"Running: @" + ServerName + "/" + tool,
