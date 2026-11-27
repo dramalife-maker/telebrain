@@ -47,3 +47,35 @@ The migration that brings `schedules`, `followups` and `doc_downloads` to the Go
 - **GIVEN** a schedule row written by the Rust implementation with a TEXT chat id and a UTC `next_run` without offset
 - **WHEN** the migration runs
 - **THEN** the row is kept with an INTEGER chat id and `next_run` converted to `+08:00`, and `PRAGMA foreign_key_check` reports nothing
+
+---
+### Requirement: Permission titles of current claude-agent-acp are recognized
+
+Every gate that allows telebrain MCP tools by permission title (agent schedules, followups, short-lived agents and advice discussion turns) SHALL recognize the title form `telebrain: <tool>` in addition to the forms it already recognizes. A title naming another MCP server in the same form SHALL still be refused as an unknown tool.
+
+#### Scenario: Schedule sends its message with the new title form
+
+- **GIVEN** an agent schedule whose agent requests permission with the title `telebrain: send_message`
+- **WHEN** the schedule runs
+- **THEN** the request is allowed and the schedule message is delivered
+
+#### Scenario: Other server is still refused
+
+- **WHEN** an agent schedule requests permission with the title `other: send_message`
+- **THEN** the request is refused as an unknown tool
+
+<!-- @trace
+source: acp-permission-title-server-colon
+updated: 2026-11-27
+code:
+  - contract-tests/cmd/fakeagent/main.go
+  - contract-tests/harness/schedule.go
+  - contract-tests/internal/agentscript/script.go
+  - services/mcp/server.go
+tests:
+  - contract-tests/schedule_exec_test.go
+  - services/brain/advice_test.go
+  - services/mcp/permission_titles_test.go
+  - services/scheduler/run_credentials_test.go
+  - services/scheduler/scheduler_test.go
+-->
