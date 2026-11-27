@@ -32,6 +32,7 @@ import (
 	modelsctrl "telebrain/controllers/models"
 	portcheckctrl "telebrain/controllers/portcheck"
 	scheduledraftctrl "telebrain/controllers/scheduledraft"
+	setupctrl "telebrain/controllers/setup"
 	testticksctrl "telebrain/controllers/testticks"
 	viewsctrl "telebrain/controllers/views"
 	"telebrain/database/repository"
@@ -47,6 +48,7 @@ import (
 	userclientdomain "telebrain/domain/userclient"
 	"telebrain/environment"
 	"telebrain/routers"
+	agentservice "telebrain/services/agent"
 	"telebrain/services/brain"
 	"telebrain/services/conversation"
 	"telebrain/services/events"
@@ -172,8 +174,13 @@ func provideChangelogController() *changelogctrl.Controller {
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller) routers.Extras {
-	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller) routers.Extras {
+	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup}
+}
+
+// provideBrainProber detects and shakes hands with the CLIs of the brain profiles.
+func provideBrainProber() *agentservice.Prober {
+	return agentservice.NewProber(agentservice.ProberOptions{})
 }
 
 // provideScheduleDrafter asks the agent of the brain for a schedule draft.

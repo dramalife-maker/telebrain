@@ -51,6 +51,7 @@ import (
 	scheduledraftctrl "telebrain/controllers/scheduledraft"
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
+	setupctrl "telebrain/controllers/setup"
 	statusctrl "telebrain/controllers/status"
 	todoctrl "telebrain/controllers/todo"
 	todosyncctrl "telebrain/controllers/todosync"
@@ -425,6 +426,11 @@ var (
 		brainquery.NewGetBrainInfo,
 		brainctrl.NewController,
 		portcheckctrl.NewController,
+		provideBrainProber,
+		wire.Bind(new(settingsdomain.BrainProbe), new(*agent.Prober)),
+		query.NewListBrainProfiles,
+		query.NewGetBrainHandshake,
+		setupctrl.NewController,
 		provideConsoleExtras,
 	)
 

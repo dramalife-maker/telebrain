@@ -66,6 +66,26 @@ func BuildFakeAgent() (string, error) {
 	return agentBuildPath, errAgentBuild
 }
 
+// InstallFakeCommand puts a copy of the fake agent in directory under the command name, so that it is found on PATH
+// as that agent CLI.
+func InstallFakeCommand(t testing.TB, directory, name string) {
+	t.Helper()
+	source, err := BuildFakeAgent()
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, err := os.ReadFile(source)
+	if err != nil {
+		t.Fatalf("read the fake agent: %v", err)
+	}
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if err := os.WriteFile(filepath.Join(directory, name), content, 0o755); err != nil {
+		t.Fatalf("install the fake %s: %v", name, err)
+	}
+}
+
 // FakeAgent is the ACP agent a telebrain instance is configured to spawn. The
 // script is re-read on every prompt, so tests may change it while running.
 type FakeAgent struct {

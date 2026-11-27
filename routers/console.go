@@ -20,6 +20,7 @@ import (
 	scheduledraftctrl "telebrain/controllers/scheduledraft"
 	sessionctrl "telebrain/controllers/session"
 	settingsctrl "telebrain/controllers/settings"
+	setupctrl "telebrain/controllers/setup"
 	statusctrl "telebrain/controllers/status"
 	testticksctrl "telebrain/controllers/testticks"
 	todoctrl "telebrain/controllers/todo"
@@ -56,6 +57,7 @@ type Extras struct {
 	Brain         *brainctrl.Controller
 	PortCheck     *portcheckctrl.Controller
 	ScheduleDraft *scheduledraftctrl.Controller
+	Setup         *setupctrl.Controller
 }
 
 // Console registers the console, settings and MCP routes.
@@ -229,6 +231,8 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Put("/config", handler.BodyHandler(console.settings.Put, handler.WithUnmarshalMessage("設定內容無法解析")))
 		settings.Post("/apply", handler.ResponseHandler(console.settings.Apply))
 		settings.Post("/check-port", handler.BodyHandler(console.extras.PortCheck.Check, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Get("/setup/agents", handler.ResponseHandler(console.extras.Setup.List))
+		settings.Post("/setup/agents/check", handler.BodyHandler(console.extras.Setup.Check, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 
 		settings.Get("/user-client/status", handler.ResponseHandler(console.userClient.Status))
 		settings.Post("/user-client/start", handler.BodyHandler(console.userClient.Start, handler.WithUnmarshalMessage(requestUnparsableMessage)))

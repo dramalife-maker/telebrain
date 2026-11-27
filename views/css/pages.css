@@ -2698,6 +2698,19 @@
   #view-settings.simple-setup .setup-card .readfirst-editor > input { padding: 9px 12px; border-radius: var(--radius-input); border-color: var(--input-border); font-family: var(--font-mono); font-size: var(--font-body); }
   #view-settings.simple-setup .setup-card .readfirst-editor > input[readonly] { background: var(--divider); }
   #view-settings.simple-setup #setup-step-1[data-token="bad"] .readfirst-editor > input { border-color: var(--danger); }
+  .setup-brain-state { margin-left: 4px; padding: 1px 8px; border: 1px solid var(--input-border); border-radius: var(--radius-input); font-size: var(--font-small); font-weight: 400; color: var(--subtle); }
+  .setup-brain-state[data-installed="true"] { border-color: var(--success); color: var(--success); }
+  .setup-option-desc.setup-brain-limit { color: var(--danger-text); }
+  .setup-brain-status { margin: 0; font-size: var(--font-secondary); line-height: 1.6; overflow-wrap: anywhere; color: var(--muted); }
+  .setup-brain-status[data-state="passed"] { color: var(--success); }
+  .setup-brain-status[data-state="failed"], .setup-brain-status[data-state="missing"] { padding: 10px 12px; border-radius: var(--radius-input); background: var(--danger-bg); color: var(--danger-text); }
+  .setup-brain-guide { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  .setup-brain-guide h3 { margin: 0; font-size: var(--font-body); font-weight: 600; }
+  .setup-brain-steps { display: flex; flex-direction: column; gap: 10px; margin: 0; padding-left: 20px; font-size: var(--font-secondary); line-height: 1.7; }
+  .setup-brain-command { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px; }
+  .setup-brain-command code { flex: 1 1 240px; min-width: 0; padding: 6px 10px; border-radius: var(--radius-input); background: var(--divider); font-family: var(--font-mono); font-size: var(--font-small); overflow-wrap: anywhere; user-select: all; }
+  .setup-brain-links { margin: 0; font-size: var(--font-secondary); overflow-wrap: anywhere; }
+  #setup-brain-status[hidden], #setup-brain-guide[hidden], #setup-brain-recheck[hidden] { display: none; }
   .setup-hint { font-size: var(--font-small); color: var(--subtle); line-height: 1.6; }
   .setup-hint[data-state="bad"] { color: var(--danger); }
   .setup-hint[data-state="ok"] { color: var(--success); }

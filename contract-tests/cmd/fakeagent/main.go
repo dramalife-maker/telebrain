@@ -5,6 +5,9 @@
 //	--script <path>  JSON agentscript.Script, re-read on every prompt
 //	--log <path>     JSONL agentscript.LogEntry file
 //	--hold-script-ms <n>  keep the script file open n milliseconds each time it is read
+//
+// Without --script or --log the paths come from the environment variables FAKEAGENT_SCRIPT and FAKEAGENT_LOG, so
+// the executable can stand in for an agent CLI that is started with only its default arguments.
 package main
 
 import (
@@ -12,6 +15,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"regexp"
 	"strconv"
@@ -85,6 +89,12 @@ func main() {
 		stdout:   bufio.NewWriter(os.Stdout),
 	}
 	agent.parseFlags(os.Args[1:])
+	if agent.scriptPath == "" {
+		agent.scriptPath = os.Getenv(agentscript.EnvScript)
+	}
+	if agent.logPath == "" {
+		agent.logPath = os.Getenv(agentscript.EnvLog)
+	}
 
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, stdinInitialBytes), stdinMaxBytes)
@@ -147,11 +157,7 @@ func (agent *fakeAgent) dispatch(request rpcRequest) {
 	isRequest := len(request.ID) > 0
 	switch request.Method {
 	case "initialize":
-		agent.reply(request.ID, map[string]any{
-			"protocolVersion":   1,
-			"agentCapabilities": map[string]any{"loadSession": false},
-			"authMethods":       []any{},
-		})
+		agent.initialize(request)
 	case "session/new":
 		var params struct {
 			Cwd        string      `json:"cwd"`
@@ -205,6 +211,33 @@ func (agent *fakeAgent) dispatch(request rpcRequest) {
 			})
 		}
 	}
+}
+
+// initialize records the request and answers it as the script says.
+func (agent *fakeAgent) initialize(request rpcRequest) {
+	script, _ := agent.readScript()
+	entry := agentscript.LogEntry{Kind: agentscript.KindInitialize}
+	if script.Initialize == agentscript.InitializeSilent {
+		// the listener lives as long as the process, so a test can tell whether the process has ended
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			agent.fail(request.ID, "listen: "+err.Error())
+			return
+		}
+		entry.Text = listener.Addr().String()
+		agent.appendLog(entry)
+		return
+	}
+	agent.appendLog(entry)
+	if script.Initialize == agentscript.InitializeError {
+		agent.fail(request.ID, "not authenticated")
+		return
+	}
+	agent.reply(request.ID, map[string]any{
+		"protocolVersion":   1,
+		"agentCapabilities": map[string]any{"loadSession": false},
+		"authMethods":       []any{},
+	})
 }
 
 // openSession 登記一個 session；sessionID 為空時配發新 id。

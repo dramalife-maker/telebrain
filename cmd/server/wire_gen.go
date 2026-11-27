@@ -53,6 +53,7 @@ import (
 	scheduledraft2 "telebrain/controllers/scheduledraft"
 	"telebrain/controllers/session"
 	"telebrain/controllers/settings"
+	"telebrain/controllers/setup"
 	"telebrain/controllers/status"
 	"telebrain/controllers/todo"
 	todosync2 "telebrain/controllers/todosync"
@@ -269,7 +270,11 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	drafter := provideScheduleDrafter(resolver)
 	draftSchedule := scheduledraft.NewDraftSchedule(settingsRepository, settingsReader, projectLookup, drafter, v)
 	scheduledraftController := scheduledraft2.NewController(draftSchedule)
-	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController)
+	prober := provideBrainProber()
+	listBrainProfiles := query.NewListBrainProfiles(prober)
+	getBrainHandshake := query.NewGetBrainHandshake(prober)
+	setupController := setup.NewController(listBrainProfiles, getBrainHandshake)
+	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, extras, state)
 	upsertSession := command11.NewUpsertSession(sessionRepository, hub, v)
 	setSessionSummary := command11.NewSetSessionSummary(sessionRepository, hub, v)
@@ -390,7 +395,7 @@ var (
 
 	// ConsoleSet provides the calendar, changelog, model catalog, brain information and port check of the console.
 	ConsoleSet = wire.NewSet(
-		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query13.NewGetCalendar, calendar.NewController, provideChangelogController, modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query14.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideConsoleExtras,
+		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query13.NewGetCalendar, calendar.NewController, provideChangelogController, modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query14.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, setup.NewController, provideConsoleExtras,
 	)
 
 	// RouteSet provides the HTTP routes.

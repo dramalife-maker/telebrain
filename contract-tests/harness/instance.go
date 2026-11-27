@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -71,6 +72,10 @@ type Options struct {
 	// SetupOnly leaves the instance in setup mode: Start returns once the setup
 	// address is known and Console talks to it; nothing is saved or applied.
 	SetupOnly bool
+	// PathDirs, when not nil, replaces the PATH of the executable with these directories.
+	PathDirs []string
+	// ExtraEnv are further "NAME=value" entries of the executable's environment.
+	ExtraEnv []string
 }
 
 // Instance is a running telebrain executable with its own directory, database,
@@ -90,6 +95,8 @@ type Instance struct {
 	Feed    *FakeInboxFeed
 
 	binPath       string
+	pathDirs      []string
+	extraEnv      []string
 	homeDirectory string
 	botURL        string
 	feedURL       string
@@ -165,6 +172,8 @@ func Start(ctx context.Context, t *testing.T, opts Options) *Instance {
 		Agent:         opts.Agent,
 		Feed:          opts.InboxFeed,
 		binPath:       binPath,
+		pathDirs:      opts.PathDirs,
+		extraEnv:      opts.ExtraEnv,
 		homeDirectory: homeDirectory,
 		botURL:        opts.Bot.URL(),
 		feedURL:       feedURL,
@@ -191,7 +200,7 @@ func (instance *Instance) spawn(t *testing.T) {
 	t.Helper()
 	command := exec.Command(instance.binPath, "--console", instance.DBPath)
 	command.Dir = instance.Dir
-	command.Env = buildIsolatedEnv(instance.homeDirectory, instance.botURL, instance.feedURL)
+	command.Env = overrideEnv(buildIsolatedEnv(instance.homeDirectory, instance.botURL, instance.feedURL), instance.pathDirs, instance.extraEnv)
 	command.Stdout = instance.output
 	command.Stderr = instance.output
 	if err := command.Start(); err != nil {
@@ -408,6 +417,18 @@ func reservePort(t testing.TB) int {
 
 // buildIsolatedEnv keeps the parent environment minus anything that could
 // redirect telebrain to real data or non-loopback proxies.
+// overrideEnv replaces the PATH entries with pathDirs when it is not nil and appends extra.
+func overrideEnv(environment, pathDirs, extra []string) []string {
+	if pathDirs != nil {
+		environment = slices.DeleteFunc(environment, func(entry string) bool {
+			name, _, _ := strings.Cut(entry, "=")
+			return strings.EqualFold(name, "PATH")
+		})
+		environment = append(environment, "PATH="+strings.Join(pathDirs, string(os.PathListSeparator)))
+	}
+	return append(environment, extra...)
+}
+
 func buildIsolatedEnv(homeDirectory, botURL, feedURL string) []string {
 	dropped := map[string]bool{
 		"HTTP_PROXY": true, "HTTPS_PROXY": true, "ALL_PROXY": true, "NO_PROXY": true,

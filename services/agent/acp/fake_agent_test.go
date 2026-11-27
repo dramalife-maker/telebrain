@@ -17,6 +17,8 @@ const (
 	fakeCaptureEnv = "TELEBRAIN_TEST_ACP_CAPTURE"
 	modeNormal     = "normal"
 	modeSilentInit = "silent-init"
+	// modeInitError answers initialize with an error and writes a line to stderr.
+	modeInitError  = "init-error"
 	modeSilentTurn = "silent-turn"
 	// modeIgnoreClose keeps running after the input stream closes.
 	modeIgnoreClose = "ignore-close"
@@ -83,6 +85,11 @@ func runFakeAgent(mode string) {
 		switch message.Method {
 		case "initialize":
 			if mode == modeSilentInit {
+				continue
+			}
+			if mode == modeInitError {
+				fmt.Fprintln(os.Stderr, "please sign in first")
+				send(map[string]any{"id": message.ID, "error": map[string]any{"code": -32000, "message": "not authenticated"}})
 				continue
 			}
 			send(map[string]any{"id": message.ID, "result": map[string]any{"protocolVersion": 1, "agentCapabilities": map[string]any{}}})

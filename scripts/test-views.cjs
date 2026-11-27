@@ -20,6 +20,12 @@ const schedule = {
   chat_id: '123', sphere: 'personal', status: 'active',
 };
 
+// brainList is the detection answer with the named profiles installed.
+function brainList(installed) {
+  return [['claude-code', 'claude-agent-acp', true], ['cursor', 'agent', true], ['agy', 'agy', true], ['kiro', 'kiro-cli', false], ['codex', 'codex', false]]
+    .map(([profile, command, inbox]) => ({ profile, command, installed: installed.includes(profile), inbox_supported: inbox }));
+}
+
 async function fixture(browser, options = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(options.reducedMotion ? { reducedMotion: options.reducedMotion } : {}), ...(options.timezoneId ? { timezoneId: options.timezoneId } : {}) });
   const page = await context.newPage();
@@ -104,11 +110,18 @@ async function fixture(browser, options = {}) {
       if (url.pathname.startsWith('/api/inbox/advice/') && url.pathname.endsWith('/messages')) {
         return route.fulfill({ status: 202, contentType: 'application/json', body: '{"ok":true,"message_id":888}' });
       }
+      if (url.pathname === '/settings/api/setup/agents/check') {
+        return route.fulfill({ contentType: 'application/json', body: '{"ok":true,"passed":true,"reason":null}' });
+      }
       return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
     }
     reads.push(url.pathname);
     let body = { ok: true };
     if (url.pathname === '/settings/api/config') body = { config: options.config || config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' }, secret_hints: { 'chat.token': 'a1B2', 'inbox.user_client_api_hash': 'h1H2' } };
+    if (url.pathname === '/settings/api/setup/agents') {
+      if (options.brains) return options.brains(route);
+      body = { ok: true, agents: brainList(['claude-code']) };
+    }
     if (url.pathname === '/api/events') {
       return route.fulfill({
         status: 200,
@@ -228,7 +241,11 @@ const setupChats = [
 
 // 首次設定：偵測接口回應由 state.detect 決定；其餘寫入一律回 ok。
 async function openSetup(browser, extra = {}) {
-  const state = { detect: { status: 200, body: { ok: true, bot: { username: 'my_bot' }, chats: setupChats }, delay: 0, abort: false }, apply: { status: 200, body: { ok: true }, delay: 0 } };
+  const state = { detect: { status: 200, body: { ok: true, bot: { username: 'my_bot' }, chats: setupChats }, delay: 0, abort: false }, apply: { status: 200, body: { ok: true }, delay: 0 },
+    installed: ['claude-code'], detectionFails: false, checks: {} };
+  const brains = route => route.fulfill(state.detectionFails
+    ? { status: 500, contentType: 'application/json', body: '{"ok":false}' }
+    : { contentType: 'application/json', body: JSON.stringify({ ok: true, agents: brainList(state.installed) }) });
   const write = async route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/settings/api/setup/detect') {
@@ -236,13 +253,20 @@ async function openSetup(browser, extra = {}) {
       if (state.detect.abort) return route.abort();
       return route.fulfill({ status: state.detect.status, contentType: 'application/json', body: JSON.stringify(state.detect.body) });
     }
+    if (url.pathname === '/settings/api/setup/agents/check') {
+      const { profile } = route.request().postDataJSON();
+      const answer = state.checks[profile] || { passed: true, reason: null };
+      if (answer.delay) await new Promise(resolve => setTimeout(resolve, answer.delay));
+      return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, passed: answer.passed, reason: answer.reason }) });
+    }
     if (url.pathname === '/settings/api/apply') {
       if (state.apply.delay) await new Promise(resolve => setTimeout(resolve, state.apply.delay));
       return route.fulfill({ status: state.apply.status, contentType: 'application/json', body: JSON.stringify(state.apply.body) });
     }
     return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
   };
-  const fx = await fixture(browser, { firstRun: true, blank: true, config: blankConfig, write, ...extra });
+  if (extra.state) Object.assign(state, extra.state);
+  const fx = await fixture(browser, { firstRun: true, blank: true, config: blankConfig, write, brains, ...extra });
   return { ...fx, state };
 }
 
@@ -4297,7 +4321,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#setup-step-2').getAttribute('data-locked'), 'true');
       assert.equal(await page.locator('#setup-detect').isDisabled(), true);
       assert.equal(await page.locator('#setup-start').isDisabled(), true);
-      assert.equal(await page.locator('#setup-mark-1').innerText(), '1');
+      assert.equal(await page.locator('#setup-mark-1').innerText(), '2');
       assert.equal(await token.getAttribute('aria-describedby'), 'setup-token-hint');
       await token.fill('abc');
       assert.equal(await hint.innerText(), '格式看起來不對，應該是「數字:英數字」，請整串複製。');
@@ -4437,6 +4461,115 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('setup brain step lists the five brains, shakes hands with the preselected one and guides a missing one', async () => {
+      const { context, page, calls, state, errors } = await openSetup(browser, { state: { installed: ['claude-code', 'kiro', 'codex'] } });
+      const step = page.locator('#setup-brain');
+      await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      assert.deepEqual(await page.locator('#setup-brain-list [data-brain]').evaluateAll(nodes => nodes.map(n => [n.dataset.brain, n.querySelector('.setup-brain-state').textContent])),
+        [['claude-code', '已安裝'], ['cursor', '未安裝'], ['agy', '未安裝'], ['kiro', '已安裝'], ['codex', '已安裝']]);
+      assert.deepEqual(await page.locator('#setup-brain-list [data-brain]').evaluateAll(nodes => nodes.filter(n => n.textContent.includes('收件匣的主動建議、分類、討論不能用')).map(n => n.dataset.brain)), ['kiro', 'codex']);
+      assert.equal(await page.locator('#setup-brain-list input[value="claude-code"]').isChecked(), true);
+      assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/agents/check').map(c => c.body), [{ profile: 'claude-code' }]);
+      assert.match(await page.locator('#setup-brain-status').innerText(), /握手成功/);
+      assert.equal(await page.locator('#setup-mark-brain').innerText(), '✓');
+      assert.equal(await page.locator('#setup-brain-guide').isVisible(), false);
+      assert.equal(await page.locator('#setup-brain-recheck').isVisible(), false);
+      assert.equal(await step.locator('input:not([type=radio]), select, textarea').count(), 0, 'the step asks for no model or effort');
+      assert.ok(await page.evaluate(() => document.getElementById('setup-brain').compareDocumentPosition(document.getElementById('setup-step-1')) & Node.DOCUMENT_POSITION_FOLLOWING), 'the brain step comes before the bot token step');
+
+      await page.locator('#setup-brain-list input[value="cursor"]').check();
+      const guide = page.locator('#setup-brain-guide');
+      await guide.waitFor();
+      assert.deepEqual(await guide.locator('code').allInnerTexts(), ["irm 'https://cursor.com/install?win32=true' | iex", 'agent --version', 'agent login']);
+      assert.equal(await guide.locator('a[href="https://cursor.com/docs/cli/installation"]').getAttribute('rel'), 'noopener noreferrer');
+      assert.equal(await guide.locator('img').count(), 0);
+      assert.match(await guide.innerText(), /重新開啟/);
+      assert.match(await page.locator('#setup-brain-status').innerText(), /找不到指令 agent/);
+      assert.equal(calls.filter(c => c.path === '/settings/api/setup/agents/check').length, 1, 'a missing brain gets no handshake');
+      await page.evaluate(() => {
+        window.__copied = [];
+        Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__copied.push(text); } } });
+      });
+      await guide.locator('button:has-text("複製")').first().click();
+      await guide.locator('button:has-text("已複製")').waitFor();
+      assert.deepEqual(await page.evaluate(() => window.__copied), ["irm 'https://cursor.com/install?win32=true' | iex"]);
+
+      state.installed = ['claude-code', 'cursor', 'kiro', 'codex'];
+      await page.locator('#setup-brain-recheck').click();
+      await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      assert.equal(await page.locator('#setup-brain-list input[value="cursor"]').isChecked(), true, 'the choice survives a re-check');
+      assert.equal(await guide.isVisible(), false);
+      assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/agents/check').map(c => c.body.profile), ['claude-code', 'cursor']);
+
+      const guides = await page.evaluate(() => Object.entries(BRAIN_GUIDES).map(([profile, g]) => [profile, g.steps.length, g.links.every(l => l.url.startsWith('https://')) && g.links.length > 0, g.steps.some(s => s.command)]));
+      assert.deepEqual(guides.map(g => g[0]), ['claude-code', 'cursor', 'agy', 'kiro', 'codex']);
+      for (const [profile, steps, hasLinks, hasCommand] of guides) {
+        assert.ok(steps >= 3 && steps <= 5, profile + ' has ' + steps + ' steps');
+        assert.ok(hasLinks && hasCommand, profile + ' links its official page and gives a command');
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('setup brain handshake failure shows the reason, does not block, and the chosen brain is saved', async () => {
+      const { context, page, calls, state, errors } = await openSetup(browser, { state: { installed: ['claude-code', 'codex'], checks: { codex: { passed: false, reason: '握手失敗：codex --version: exit status 1' } } } });
+      await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      await page.locator('#setup-brain-list input[value="codex"]').check();
+      await page.locator('#setup-brain-status[data-state="failed"]').waitFor();
+      assert.match(await page.locator('#setup-brain-status').innerText(), /exit status 1.*仍可繼續/);
+      assert.deepEqual(await page.locator('#setup-brain-guide code').allInnerTexts(), ['powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"', 'codex login', 'codex login status']);
+      assert.equal(await page.locator('#setup-brain-recheck').isVisible(), true);
+      assert.equal(await page.locator('#setup-mark-brain').innerText(), '1');
+
+      await page.locator('[id="f-chat.token"]').fill(setupToken);
+      assert.equal(await page.locator('#setup-step-2').getAttribute('data-locked'), 'false', 'the next step is open');
+      await page.locator('#setup-detect').click();
+      await page.locator('#setup-results input[type=radio]').nth(0).check();
+      await page.locator('#setup-start').click();
+      await page.locator('#setup-done').waitFor();
+      const saved = calls.find(c => c.path === '/settings/api/config').body;
+      assert.equal(saved.brain.agent, 'codex');
+      assert.equal(saved.brain.model, null);
+      assert.equal(saved.brain.effort, null);
+      assert.deepEqual(saved.agents.codex, { model: null, effort: null, enabled: true, profile: 'codex', good_at: '' });
+      assert.deepEqual(errors, []);
+      await context.close();
+
+      const preset = await openSetup(browser, { config: { ...blankConfig, brain: { agent: 'main', model: 'opus', effort: 'high' }, agents: { main: { profile: 'claude-code', model: 'opus', effort: 'high', enabled: false, good_at: 'x' } } } });
+      await preset.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      await preset.page.locator('#setup-brain-list input[value="cursor"]').check();
+      await preset.page.locator('#setup-brain-list input[value="claude-code"]').check();
+      const chosen = await preset.page.evaluate(() => { const c = collect(); return { brain: [c.brain.agent, c.brain.model, c.brain.effort], main: c.agents.main }; });
+      assert.deepEqual(chosen.brain, ['main', null, null], 'the agent of the profile is reused with no model or effort');
+      assert.deepEqual(chosen.main, { model: null, effort: null, enabled: true, profile: 'claude-code', good_at: 'x' });
+      await preset.context.close();
+    });
+
+    await check('setup brain ignores the answer of an earlier choice and offers a re-check when detection fails', async () => {
+      const slow = await openSetup(browser, { state: { installed: ['claude-code', 'kiro'], checks: { kiro: { passed: false, reason: '握手逾時：kiro-cli', delay: 400 } } } });
+      await slow.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      await slow.page.locator('#setup-brain-list input[value="kiro"]').check();
+      await slow.page.locator('#setup-brain-status[data-state="running"]').waitFor();
+      const answered = slow.page.waitForResponse(response => response.url().endsWith('/settings/api/setup/agents/check') && response.request().postDataJSON().profile === 'kiro');
+      await slow.page.locator('#setup-brain-list input[value="claude-code"]').check();
+      await answered;
+      await slow.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      await slow.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+      assert.equal(await slow.page.locator('#setup-brain-status').getAttribute('data-state'), 'passed', 'the late kiro answer is dropped');
+      assert.equal(await slow.page.locator('#setup-brain-guide').isVisible(), false);
+      await slow.context.close();
+
+      const broken = await openSetup(browser, { state: { detectionFails: true } });
+      await broken.page.locator('#setup-brain-status[data-state="failed"]').waitFor();
+      assert.match(await broken.page.locator('#setup-brain-status').innerText(), /無法檢查.*仍可繼續/);
+      await broken.page.locator('[id="f-chat.token"]').fill(setupToken);
+      assert.equal(await broken.page.locator('#setup-step-2').getAttribute('data-locked'), 'false');
+      broken.state.detectionFails = false;
+      await broken.page.locator('#setup-brain-recheck').click();
+      await broken.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      assert.equal(await broken.page.locator('#setup-brain-list [data-brain]').count(), 5);
+      await broken.context.close();
+    });
     await check('setup save and start runs save then apply without a dialog and shows the completion view', async () => {
       const { context, page, calls, state, errors } = await openSetup(browser);
       await page.locator('[id="f-chat.token"]').fill(setupToken);
@@ -4451,7 +4584,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#setup-start').isDisabled(), false, 'start can be retried');
       assert.equal(await page.locator('[id="f-chat.token"]').inputValue(), setupToken);
 
-      assert.deepEqual(calls.filter(c => c.path.startsWith('/settings/api/') && !c.path.includes('detect')).map(c => `${c.method} ${c.path}`), ['PUT /settings/api/config', 'POST /settings/api/apply']);
+      assert.deepEqual(calls.filter(c => c.path.startsWith('/settings/api/') && !c.path.startsWith('/settings/api/setup/')).map(c => `${c.method} ${c.path}`), ['PUT /settings/api/config', 'POST /settings/api/apply']);
       assert.deepEqual(calls.find(c => c.path === '/settings/api/config').body.chat, { platform: 'telegram', token: setupToken, admin_id: 10000001, group_id: -100200300, home_thread_id: null, allowed: { '-100200300': { user_ids: [10000001], require_mention: false } } });
 
       state.apply.status = 200;
@@ -4545,7 +4678,8 @@ async function check(name, body) {
       assert(await page.locator('label[for="f-chat.token"]').isVisible(), 'chat.token label visible in first-run');
       assert(await page.locator('label[for="f-chat.admin_id"]').isVisible(), 'chat.admin_id label visible in first-run');
       assert(await page.locator('label[for="f-chat.group_id"]').isVisible(), 'chat.group_id label visible in first-run');
-      assert.equal(await page.locator('#view-settings input:visible').count(), 3, 'first-run shows exactly three inputs');
+      assert.equal(await page.locator('#view-settings input:not([type=radio]):visible').count(), 3, 'first-run shows exactly three fields besides the brain choice');
+      assert.equal(await page.locator('#setup-brain-list input[type=radio]:visible').count(), 5, 'first-run offers the five brains');
       await page.locator('#advanced-settings').click();
       assert(await page.locator('#view-settings nav.side').isVisible());
 

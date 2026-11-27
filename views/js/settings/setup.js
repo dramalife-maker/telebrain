@@ -48,9 +48,9 @@ function refreshSetupSteps() {
   hint.dataset.state = tokenState;
   setText('setup-token-hint', SETUP_TOKEN_HINTS[tokenState]);
   el('setup-step-1').dataset.token = tokenState;
-  setupMarkState(el('setup-mark-1'), tokenOk ? 'done' : 'todo', tokenOk ? '✓' : '1');
+  setupMarkState(el('setup-mark-1'), tokenOk ? 'done' : 'todo', tokenOk ? '✓' : '2');
   el('setup-step-2').dataset.locked = tokenOk ? 'false' : 'true';
-  setupMarkState(el('setup-mark-2'), idsReady ? 'done' : tokenOk ? 'todo' : 'locked', idsReady ? '✓' : '2');
+  setupMarkState(el('setup-mark-2'), idsReady ? 'done' : tokenOk ? 'todo' : 'locked', idsReady ? '✓' : '3');
 
   const detect = el('setup-detect');
   detect.disabled = !tokenOk || setupState.detecting;
@@ -203,6 +203,7 @@ function enterSetupMode(on) {
   setupState = { chats: [], picked: null, manual: val('f-chat.admin_id').trim() !== '' || val('f-chat.group_id').trim() !== '', detecting: false, message: null, done: false, detectedToken: '' };
   renderSetupResults();
   refreshSetupSteps();
+  startBrainSetup();
 }
 
 function setupHomeName() {

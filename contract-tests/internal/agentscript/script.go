@@ -12,6 +12,12 @@ import (
 	"time"
 )
 
+// Environment variables that name the script and log files of a fake agent started without flags.
+const (
+	EnvScript = "FAKEAGENT_SCRIPT"
+	EnvLog    = "FAKEAGENT_LOG"
+)
+
 const (
 	scannerInitialBytes = 64 * 1024
 	scannerMaxBytes     = 8 * 1024 * 1024
@@ -24,7 +30,18 @@ type Script struct {
 	// ResumeFail, when non-empty, makes session/resume and session/load return a
 	// JSON-RPC error with that message instead of restoring the session.
 	ResumeFail string `json:"resume_fail,omitempty"`
+	// Initialize changes how initialize is answered: InitializeError or InitializeSilent; empty answers normally.
+	Initialize string `json:"initialize,omitempty"`
 }
+
+// Values of Script.Initialize.
+const (
+	// InitializeError answers initialize with a JSON-RPC error.
+	InitializeError = "error"
+	// InitializeSilent never answers initialize; the agent listens on a loopback port, whose address is the Text of
+	// its initialize log entry, until the process ends.
+	InitializeSilent = "silent"
+)
 
 // Rule is one prompt-matching rule.
 type Rule struct {
@@ -74,6 +91,7 @@ func (script Script) SelectRule(prompt string) *Rule {
 // Entry kinds written to the log.
 const (
 	KindPrompt     = "prompt"
+	KindInitialize = "initialize"
 	KindToolResult = "tool_result"
 	KindSession    = "session"
 	KindResume     = "resume"

@@ -53,7 +53,9 @@ views/
     │   ├── form.js     # 表單資料收集（collect）、填入（fillForm）、欄位驗證錯誤處理（showFieldErrors）
     │   ├── todo-types.js # 待辦類型分組：清單、新增、改名、上下移、刪除確認，立即呼叫 /api/todo-types
     │   ├── todo-sync.js  # 外部同步分組：間隔、預設連接器、類型對應、連接器清單，以及右側抽屜裡的五步連接器編輯器
-    │   ├── setup.js    # 首次設定兩步驟：token 格式檢查、對話偵測（POST /settings/api/setup/detect）與選取、手動填寫、儲存並啟動與完成畫面（refreshSetupSteps, enterSetupMode, showSetupDone）
+    │   ├── brain-guides.js # 首次設定「選大腦」各 profile 的安裝與登入教學（步驟、可複製指令、官方連結）
+    │   ├── brain-setup.js # 首次設定「選大腦」步驟：偵測（GET /settings/api/setup/agents）、握手（POST …/agents/check）、寫入設定表單（startBrainSetup）
+    │   ├── setup.js    # 首次設定的 Telegram 步驟：token 格式檢查、對話偵測（POST /settings/api/setup/detect）與選取、手動填寫、儲存並啟動與完成畫面（refreshSetupSteps, enterSetupMode, showSetupDone）
     │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、共用確認框（openConfirmDialog）
     │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、套用重啟（runSettingsAction）
     └── app.js          # 入口腳本，最後載入；啟動即時事件、初次 refreshShell 與頁面載入（load）
