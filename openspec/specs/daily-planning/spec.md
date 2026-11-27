@@ -8,7 +8,7 @@ Defines the daily planning surfaces of the telebrain control panel: the today li
 
 ### Requirement: Todo list API
 
-The system SHALL expose `GET /api/todos` on the loopback listener under the same same-origin check as the settings API. The response SHALL contain `today` and `timezone` derived from `scheduler.timezone`, the todos with status `open` or `doing` limited to 500 rows with `truncated` true when more exist, and `external_destination`. Each todo SHALL contain `id`, `title` (null when empty), `content`, `status`, the raw `due_at`, parsed `due_date` and `due_time`, the raw `start_at`, parsed `start_date` and `start_time`, `type` as `{ id, name }` or null, `completed_at`, `source_type` and `source`. A `due_at` or `start_at` that matches neither `YYYY-MM-DD` nor `YYYY-MM-DD HH:MM` SHALL produce null parsed date and time for that field. `external_destination` SHALL be the configured destination name when the inbox todo destination is external, and null otherwise. When the store is unavailable the response SHALL be HTTP 503 with `ok` false.
+The system SHALL expose `GET /api/todos` on the loopback listener under the same same-origin check as the settings API. The response SHALL contain `today` and `timezone` derived from Taiwan time (`Asia/Taipei`), and the todos with status `open` or `doing` limited to 500 rows with `truncated` true when more exist. The response SHALL NOT contain `external_destination`. Each todo SHALL contain `id`, `title` (null when empty), `content`, `status`, the raw `due_at`, parsed `due_date` and `due_time`, the raw `start_at`, parsed `start_date` and `start_time`, `type` as `{ id, name }` or null, `completed_at`, `source_type` and `source`. A `due_at` or `start_at` that matches neither `YYYY-MM-DD` nor `YYYY-MM-DD HH:MM` SHALL produce null parsed date and time for that field. When the store is unavailable the response SHALL be HTTP 503 with `ok` false.
 
 #### Scenario: Open todos with parsed dates
 
@@ -23,18 +23,16 @@ The system SHALL expose `GET /api/todos` on the loopback listener under the same
 - **THEN** `due_at` is `next Friday`
 - **AND** `due_date` and `due_time` are null
 
-#### Scenario: Today follows the scheduler timezone
+#### Scenario: Today follows Taiwan time
 
-- **GIVEN** `scheduler.timezone` is `Asia/Taipei`
-- **AND** the current instant is `2026-11-05T17:00:00Z`
+- **GIVEN** the current instant is `2026-11-05T17:00:00Z`
 - **WHEN** the panel requests `GET /api/todos`
 - **THEN** `today` is `2026-11-06`
 
-#### Scenario: External destination is reported
+#### Scenario: No external destination field
 
-- **GIVEN** the inbox todo destination is external with name `notion`
 - **WHEN** the panel requests `GET /api/todos`
-- **THEN** `external_destination` is `notion`
+- **THEN** the response has no `external_destination` field
 
 #### Scenario: Doing todos stay in the list
 
@@ -50,17 +48,55 @@ The system SHALL expose `GET /api/todos` on the loopback listener under the same
 
 
 <!-- @trace
-source: todo-fields
-updated: 2026-11-17
+source: remove-inbox-todo-destination
+updated: 2026-11-27
 code:
-  - src/db/store.rs
-  - src/brain.rs
-  - src/db/userdata.rs
-  - src/mcp/tools.rs
-  - src/inbox/sink.rs
-  - src/settings/tests.rs
-  - src/settings/handlers.rs
-  - src/db/schema.sql
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/common/query/get_settings.go
+  - application/settings/command/save_config.go
+  - application/todo/dto/dto.go
+  - application/todo/query/list_todos.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1795687700_drop_inbox_todo_destination.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/inbox.go
+  - controllers/todo/dto/dto.go
+  - database/models/settings.go
+  - database/repository/settings.go
+  - docs/design/architecture.md
+  - docs/design/go-inbox-db.md
+  - docs/design/implementation-gap.md
+  - domain/settings/config.go
+  - domain/settings/secrets.go
+  - domain/settings/testdata/first_run_config.json
+  - domain/settings/validate.go
+  - scripts/test-views.cjs
+  - services/inbox/mcpsink.go
+  - services/inbox/sink.go
+  - views/index.html
+  - views/js/planning/calendar.js
+  - views/js/planning/todos.js
+  - views/js/settings/form.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/settings/unit_test/command/save_config_test.go
+  - application/todo/unit_test/query/query_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/inbox_todo_destination_test.go
+  - controllers/settings/controller_test.go
+  - controllers/todo/controller_test.go
+  - database/repository/settings_test.go
+  - domain/settings/config_test.go
+  - services/inbox/mcpsink_test.go
+  - services/inbox/sink_test.go
 -->
 
 ---
@@ -191,7 +227,7 @@ code:
 ---
 ### Requirement: Today list on Overview
 
-The Overview tool SHALL show todos with status `open` or `doing` in columns for Overdue, the selected day, and Undated, with Active agent work in a side column. The Undated column SHALL be collapsed by default and SHALL show its count and a short preview. Todos with an unparseable `due_at` SHALL appear in Undated with the raw text visible. The day column SHALL include that day's schedules. When `external_destination` is non-null the page SHALL state where inbox items are sent. A day with no todos and no schedules SHALL show a message that the day is empty. When the mode is `setup` and the reason is non-empty, the Overview tool SHALL show that reason at the top of the page.
+The Overview tool SHALL show todos with status `open` or `doing` in columns for Overdue, the selected day, and Undated, with Active agent work in a side column. The Undated column SHALL be collapsed by default and SHALL show its count and a short preview. Todos with an unparseable `due_at` SHALL appear in Undated with the raw text visible. The day column SHALL include that day's schedules. The page SHALL NOT show a note about where inbox items are sent. A day with no todos and no schedules SHALL show a message that the day is empty. When the mode is `setup` and the reason is non-empty, the Overview tool SHALL show that reason at the top of the page.
 
 #### Scenario: Grouping
 
@@ -209,27 +245,55 @@ The Overview tool SHALL show todos with status `open` or `doing` in columns for 
 
 
 <!-- @trace
-source: console-overview-calendar
-updated: 2026-11-07
+source: remove-inbox-todo-destination
+updated: 2026-11-27
 code:
-  - src/db/schema.sql
-  - src/db/userdata.rs
-  - src/static/index.html
-  - src/static/js/shell/status.js
-  - src/static/js/planning/overview.js
-  - src/db/store.rs
-  - src/static/css/pages.css
-  - src/static/js/shell/nav.js
-  - src/mcp/tools.rs
-  - src/settings/handlers.rs
-  - src/static/css/tokens.css
-  - src/settings/tests.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/common/query/get_settings.go
+  - application/settings/command/save_config.go
+  - application/todo/dto/dto.go
+  - application/todo/query/list_todos.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1795687700_drop_inbox_todo_destination.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/inbox.go
+  - controllers/todo/dto/dto.go
+  - database/models/settings.go
+  - database/repository/settings.go
+  - docs/design/architecture.md
+  - docs/design/go-inbox-db.md
   - docs/design/implementation-gap.md
-  - scripts/test-control-panel.cjs
-  - src/static/js/planning/calendar.js
-  - src/static/js/planning/date.js
-  - docs/design/frontend.md
-  - src/static/js/planning/todos.js
+  - domain/settings/config.go
+  - domain/settings/secrets.go
+  - domain/settings/testdata/first_run_config.json
+  - domain/settings/validate.go
+  - scripts/test-views.cjs
+  - services/inbox/mcpsink.go
+  - services/inbox/sink.go
+  - views/index.html
+  - views/js/planning/calendar.js
+  - views/js/planning/todos.js
+  - views/js/settings/form.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/settings/unit_test/command/save_config_test.go
+  - application/todo/unit_test/query/query_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/inbox_todo_destination_test.go
+  - controllers/settings/controller_test.go
+  - controllers/todo/controller_test.go
+  - database/repository/settings_test.go
+  - domain/settings/config_test.go
+  - services/inbox/mcpsink_test.go
+  - services/inbox/sink_test.go
 -->
 
 ---
