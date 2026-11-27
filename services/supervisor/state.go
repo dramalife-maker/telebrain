@@ -15,11 +15,13 @@ import (
 
 // State is the process-level runtime state shared by the status API and the settings commands.
 type State struct {
-	mutex      sync.Mutex
-	mode       entity.Mode
-	reason     *string
-	startedAt  time.Time
-	boundPort  *uint16
+	mutex     sync.Mutex
+	mode      entity.Mode
+	reason    *string
+	startedAt time.Time
+	boundPort *uint16
+	// occupied is the port that kept the running mode from starting, nil unless that is why setup mode is on.
+	occupied   *uint16
 	mcpToken   string
 	address    string
 	onSetup    func(url string)
@@ -40,6 +42,7 @@ func (state *State) Snapshot() runtimedomain.Snapshot {
 		Reason:               state.reason,
 		UptimeSeconds:        int64(time.Since(state.startedAt).Seconds()),
 		SettingsPendingApply: state.hasPending.Load(),
+		OccupiedPort:         state.occupied,
 	}
 }
 
@@ -105,17 +108,17 @@ func (state *State) announceSetup(url string) {
 // MarkPendingApply records that saved settings are not applied yet.
 func (state *State) MarkPendingApply() { state.hasPending.Store(true) }
 
-func (state *State) enterSetup(reason, address string) {
+func (state *State) enterSetup(cause setupCause, address string) {
 	state.mutex.Lock()
 	defer state.mutex.Unlock()
-	state.mode, state.reason, state.boundPort, state.mcpToken, state.startedAt = entity.ModeSetup, &reason, nil, "", time.Now()
-	state.address = address
+	state.mode, state.reason, state.boundPort, state.mcpToken, state.startedAt = entity.ModeSetup, &cause.reason, nil, "", time.Now()
+	state.address, state.occupied = address, cause.occupiedPort
 }
 
 func (state *State) enterRunning(port uint16, mcpToken string) {
 	state.mutex.Lock()
 	defer state.mutex.Unlock()
 	state.mode, state.reason, state.boundPort, state.mcpToken, state.startedAt = entity.ModeRunning, nil, &port, mcpToken, time.Now()
-	state.address = net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port)))
+	state.address, state.occupied = net.JoinHostPort("127.0.0.1", strconv.Itoa(int(port))), nil
 	state.hasPending.Store(false)
 }

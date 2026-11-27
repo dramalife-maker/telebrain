@@ -9,6 +9,10 @@ let dataSection = 'memories';
 let selectedInboxSection = null;
 let savedBaseline = null;
 let savedConfig = null;
+/** GET /settings/api/config 的 source；template 表示下一次儲存是首次啟動。 */
+let settingsSource = '';
+/** 首次啟動時原本要用、被伺服器換掉的 MCP port；沒換為 0。 */
+let setupRequestedPort = 0;
 let pendingApply = false;
 let settingsBusy = '';
 let settingsSection = 'chat';

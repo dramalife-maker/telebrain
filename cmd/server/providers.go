@@ -30,6 +30,7 @@ import (
 	followupctrl "telebrain/controllers/followup"
 	logsctrl "telebrain/controllers/logs"
 	modelsctrl "telebrain/controllers/models"
+	onboardingctrl "telebrain/controllers/onboarding"
 	portcheckctrl "telebrain/controllers/portcheck"
 	scheduledraftctrl "telebrain/controllers/scheduledraft"
 	setupctrl "telebrain/controllers/setup"
@@ -175,8 +176,8 @@ func provideChangelogController() *changelogctrl.Controller {
 }
 
 // provideConsoleExtras gathers the controllers of the console routes that stand alone.
-func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller) routers.Extras {
-	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup}
+func provideConsoleExtras(followups *followupctrl.Controller, calendar *calendarctrl.Controller, changelog *changelogctrl.Controller, models *modelsctrl.Controller, brain *brainctrl.Controller, ports *portcheckctrl.Controller, draft *scheduledraftctrl.Controller, setup *setupctrl.Controller, onboarding *onboardingctrl.Controller) routers.Extras {
+	return routers.Extras{Followups: followups, Calendar: calendar, Changelog: changelog, Models: models, Brain: brain, PortCheck: ports, ScheduleDraft: draft, Setup: setup, Onboarding: onboarding}
 }
 
 // provideChatDetector detects the chats of a bot token for the first-run setup.
@@ -327,12 +328,15 @@ func provideEventHub(db *gorm.DB) (*events.Hub, func(), error) {
 	}, nil
 }
 
-// provideEventWatcher compares the runtime status, the brain information and the newest log file once per
-// second while an event stream is open and publishes status, brain and logs when they changed.
-func provideEventWatcher(hub *events.Hub, status runtimedomain.StatusProvider, brain *brainctrl.Controller, options environment.Options) *events.Watcher {
+// provideEventWatcher compares the runtime status, the brain information, the next-steps checklist and the newest
+// log file once per second while an event stream is open and publishes status, brain, onboarding and logs when they
+// changed.
+func provideEventWatcher(hub *events.Hub, status runtimedomain.StatusProvider, brain *brainctrl.Controller, onboarding *onboardingctrl.Controller, options environment.Options) *events.Watcher {
 	currentBrain := func(ctx context.Context) (any, error) { return brain.Current(ctx) }
+	currentChecklist := func(ctx context.Context) (any, error) { return onboarding.Current(ctx) }
 	return events.NewWatcher(hub, hub.HasSubscribers,
-		events.StatusSource(status), events.BrainSource(currentBrain), events.LogsSource(environment.LogsDirectory(options.DBPath)))
+		events.StatusSource(status), events.BrainSource(currentBrain), events.OnboardingSource(currentChecklist),
+		events.LogsSource(environment.LogsDirectory(options.DBPath)))
 }
 
 // provideEventsController creates the event stream controller with its default heartbeat.

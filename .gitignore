@@ -25,6 +25,7 @@ config.yaml
 *.db-wal
 *.db-shm
 *.db.bak-*
+*.brain-replied
 bash.exe.stackdump
 /logs/
 *.session

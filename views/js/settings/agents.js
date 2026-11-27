@@ -26,7 +26,7 @@ function addAgentRow(name, agent, isNew) {
 
   detail.innerHTML =
     '<div class="agent-detail-summary">' +
-      '<span>Profile <b class="agent-summary-profile">' + escapeHtml(initialProfile) + '</b> · 模型 <b class="agent-summary-model">' + escapeHtml(initialModel || '（預設）') + '</b> · effort <b class="agent-summary-effort">' + escapeHtml(initialEffort || '（預設）') + '</b></span>' +
+      '<span>AI Provider <b class="agent-summary-profile">' + escapeHtml(initialProfile) + '</b> · 模型 <b class="agent-summary-model">' + escapeHtml(initialModel || '（預設）') + '</b> · effort <b class="agent-summary-effort">' + escapeHtml(initialEffort || '（預設）') + '</b></span>' +
       '<span class="agent-summary-skill">擅長：' + escapeHtml(initialGoodAt || '（未填寫）') + '</span>' +
     '</div>' +
     '<div class="agent-row-actions">' +
@@ -36,7 +36,7 @@ function addAgentRow(name, agent, isNew) {
     '</div>' +
     '<div class="agent-row-editor"' + (isNew ? '' : ' hidden') + '>' +
       '<div class="row"><label>名稱</label><input data-f="name" type="text"></div>' +
-      '<div class="row"><label>Profile</label><select data-f="profile">' +
+      '<div class="row"><label>AI Provider</label><select data-f="profile">' +
         '<option value="claude-code">claude-code</option>' +
         '<option value="cursor">cursor</option>' +
         '<option value="kiro">kiro</option>' +
@@ -155,6 +155,37 @@ function addAgentRow(name, agent, isNew) {
     rowsContainer.appendChild(row);
   }
 }
+
+// 大腦的「預設 Agent」下拉列出表單裡有名稱的 agent；selected 不在其中時仍列出並標示未設定。
+function setBrainAgent(selected) {
+  const select = el('f-brain.agent');
+  const wanted = selected || '';
+  const options = [];
+  for (const row of el('agent-rows').querySelectorAll('.item-row')) {
+    const name = row.querySelector('[data-f=name]').value.trim();
+    if (!name || options.some(option => option[0] === name)) continue;
+    const profile = row.querySelector('[data-f=profile]').value;
+    const disabled = row.querySelector('[data-f=enabled]').checked ? '' : '，停用';
+    options.push([name, `${name}（${BRAIN_GUIDES[profile]?.name || profile}${disabled}）`]);
+  }
+  if (!options.some(option => option[0] === wanted)) options.push([wanted, wanted ? wanted + '（未設定）' : '（未設定）']);
+  const key = JSON.stringify(options);
+  if (select.dataset.key !== key) {
+    select.dataset.key = key;
+    select.replaceChildren(...options.map(([value, text]) => new Option(text, value)));
+  }
+  if (select.value !== wanted) select.value = wanted;
+}
+
+el('f-brain.agent').addEventListener('change', event => {
+  const row = [...el('agent-rows').querySelectorAll('.item-row')].find(item => item.querySelector('[data-f=name]').value.trim() === event.target.value);
+  if (row) populateModelSelect(el('f-brain.model'), row.querySelector('[data-f=profile]').value, val('f-brain.model'));
+});
+
+el('brain-to-providers').addEventListener('click', event => {
+  event.preventDefault();
+  showSection('models');
+});
 
 function filterAgentRows() {
   const agentSearchInput = el('agent-search');

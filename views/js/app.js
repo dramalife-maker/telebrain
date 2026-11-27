@@ -42,6 +42,7 @@ function refreshVisibleContext() {
 
 onLiveEvent('status', () => { refreshStatus(); });
 onLiveEvent('brain', () => { refreshBrain(); });
+onLiveEvent('onboarding', () => { refreshChecklist(); });
 onLiveEvent('inbox', () => { refreshVisibleInbox(); });
 onLiveEvent('advice-thread', () => {
   if (typeof refreshAdviceThread === 'function') refreshAdviceThread();
@@ -62,7 +63,8 @@ onLiveEvent('todo-sync', () => {
   }
 });
 onLiveEvent('settings', () => {
-  if (activeTool !== 'settings') return;
+  // 首次設定畫面與進行中的儲存、套用不重讀設定
+  if (activeTool !== 'settings' || simpleMode || settingsBusy) return;
   if (typeof settingsDirty === 'function' && settingsDirty()) return;
   if (typeof load === 'function') {
     load().catch(showLoadFailure);

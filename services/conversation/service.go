@@ -18,6 +18,7 @@ import (
 	"telebrain/domain/attachment"
 	"telebrain/domain/chat"
 	"telebrain/domain/command"
+	onboardingdomain "telebrain/domain/onboarding"
 	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
@@ -61,6 +62,14 @@ type Service struct {
 	discussion     *Discussion
 	heartbeat      HeartbeatSetup
 	followups      FollowupSetup
+	// turns, when set, is told how the brain turns end.
+	turns onboardingdomain.TurnRecorder
+}
+
+// RecordTurns sets what is told how the brain turns end and returns the service; call it before Start.
+func (service *Service) RecordTurns(recorder onboardingdomain.TurnRecorder) *Service {
+	service.turns = recorder
+	return service
 }
 
 // MemoryCommands are the memory use cases the /remember command runs.
@@ -203,7 +212,7 @@ func (service *Service) Start(parent context.Context, config settingsdomain.Conf
 		Projects: service.projectReader(), ProjectFinder: service.projectFinder(), ProjectLister: service.projectLister(),
 		Topics: messenger, Files: messenger, SessionDeleter: service.sessionDeleter, Attachments: service.attachmentReceiver(client),
 		Brain: config.Brain, Agents: config.Agents, GroupID: config.Chat.GroupID, HomeThreadID: config.Chat.HomeThreadID,
-		Workdir: string(service.workdir),
+		Workdir: string(service.workdir), Turns: service.turns,
 		MCPServers: []domain.MCPServer{{
 			Name: mcp.ServerName, URL: fmt.Sprintf("http://%s:%d/mcp", mcpHost, config.MCP.Port), Token: config.MCP.Token,
 		}},

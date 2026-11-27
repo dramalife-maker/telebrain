@@ -10,7 +10,7 @@ import (
 	"context"
 	"github.com/google/wire"
 	command13 "telebrain/application/attachment/command"
-	query15 "telebrain/application/attachment/query"
+	query16 "telebrain/application/attachment/query"
 	command12 "telebrain/application/audit/command"
 	query14 "telebrain/application/brain/query"
 	query13 "telebrain/application/calendar/query"
@@ -22,6 +22,7 @@ import (
 	command5 "telebrain/application/memory/command"
 	query5 "telebrain/application/memory/query"
 	"telebrain/application/modelcatalog"
+	query15 "telebrain/application/onboarding/query"
 	command6 "telebrain/application/project/command"
 	query7 "telebrain/application/project/query"
 	"telebrain/application/schedule"
@@ -47,6 +48,7 @@ import (
 	mcp2 "telebrain/controllers/mcp"
 	"telebrain/controllers/memory"
 	"telebrain/controllers/models"
+	"telebrain/controllers/onboarding"
 	"telebrain/controllers/portcheck"
 	"telebrain/controllers/project"
 	"telebrain/controllers/schedule"
@@ -87,6 +89,7 @@ import (
 	"telebrain/services/heartbeat"
 	"telebrain/services/inbox"
 	"telebrain/services/mcp"
+	onboarding2 "telebrain/services/onboarding"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 	"telebrain/services/telegram"
@@ -106,7 +109,12 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	state := supervisor.NewState()
 	applyGate := supervisor.NewApplyGate()
 	getConfig := query.NewGetConfig(settingsRepository)
-	saveConfig := command.NewSaveConfig(settingsRepository, state)
+	turnLog, err := provideTurnLog(options)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	saveConfig := provideSaveConfig(settingsRepository, state, turnLog)
 	applyConfig := command.NewApplyConfig(applyGate)
 	controller := settings.NewController(getConfig, saveConfig, applyConfig)
 	statusController := status.NewController(state)
@@ -276,8 +284,17 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	getBrainHandshake := query.NewGetBrainHandshake(prober)
 	chatDetector := provideChatDetector(telegramBaseURL)
 	listSetupChats := query.NewListSetupChats(settingsRepository, state, chatDetector)
-	setupController := setup.NewController(listBrainProfiles, getBrainHandshake, listSetupChats)
-	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController)
+	useFreePort := command.NewUseFreePort(settingsRepository, state, state, applyGate)
+	setupController := setup.NewController(listBrainProfiles, getBrainHandshake, listSetupChats, useFreePort)
+	autoStartReader, err := provideAutoStartReader()
+	if err != nil {
+		cleanup2()
+		cleanup()
+		return nil, nil, err
+	}
+	getChecklist := query15.NewGetChecklist(settingsRepository, turnLog, queryGetStatus, listProjects, autoStartReader)
+	onboardingController := onboarding.NewController(getChecklist, state)
+	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController, onboardingController)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, extras, state)
 	upsertSession := command11.NewUpsertSession(sessionRepository, hub, v)
 	setSessionSummary := command11.NewSetSessionSummary(sessionRepository, hub, v)
@@ -300,7 +317,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	dependencies := provideSchedulerDependencies(listDue, getSchedule, claimSchedule, recordScheduleRun, getProject, addAuditLog, trimAuditLog, resolver, relayRelay, runRegistry, listDueFollowups, getFollowup, claimFollowup, abandonFollowup)
 	service := scheduler.NewService(dependencies, executor)
 	downloadRepository := repository.NewDownloadRepository(db)
-	getRetention := query15.NewGetRetention(settingsRepository)
+	getRetention := query16.NewGetRetention(settingsRepository)
 	cleanupDownloads := command13.NewCleanupDownloads(downloadRepository, v)
 	downloadsService := downloads.NewService(getRetention, cleanupDownloads)
 	conversationDownloads := provideDownloads(downloadRepository, downloadsService, userclientHub)
@@ -310,6 +327,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	markFollowupNotified := command9.NewMarkFollowupNotified(followupRepository)
 	followupSetup := provideFollowupSetup(listPendingNotices, markFollowupNotified, followupNotifier)
 	conversationService := conversation.NewService(resolver, getSession, upsertSession, relayRelay, listVisibleMemories, setSessionSummary, memoryCommands, projectCommands, deleteSession, addAuditLog, service, conversationDownloads, memoryNotifier, workdir, buttons, discussion, heartbeatSetup, followupSetup)
+	supervisorConversation := provideConversation(conversationService, turnLog)
 	todosyncDependencies := provideTodoSyncDependencies(syncRepository, syncRepository, todoTypeRepository, syncRepository, remote, hub)
 	todosyncService := todosync.NewService(todosyncDependencies, runner)
 	disableUserClient := command10.NewDisableUserClient(settingsRepository)
@@ -317,9 +335,9 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	userclientService := provideUserClientService(options, settingsRepository, userclientHub, disableUserClient, capture, inboxFeed)
 	inboxService := provideInboxService(digest, root, inboxCandidateRepository, adviceRunner)
 	writer := provideOutput()
-	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, conversationService, todosyncService, userclientService, inboxService, telegramBaseURL, writer)
+	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, supervisorConversation, todosyncService, userclientService, inboxService, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(supervisorDependencies)
-	watcher := provideEventWatcher(hub, state, brainController, options)
+	watcher := provideEventWatcher(hub, state, brainController, onboardingController, options)
 	app := NewApp(supervisorSupervisor, state, watcher)
 	return app, func() {
 		cleanup2()
@@ -339,7 +357,7 @@ var (
 	MemorySet = wire.NewSet(command5.NewAddMemory, command5.NewUpdateMemory, command5.NewRemoveMemory, query5.NewListVisibleMemories, wire.Bind(new(brain2.MemoryReader), new(*query5.ListVisibleMemories)), query5.NewListAllMemories, query6.NewGetChatLabels, wire.Bind(new(memory.LabelProvider), new(*query6.GetChatLabels)), memory.NewController, provideMemoryCommands)
 
 	// ProjectSet provides the project use cases and their controller.
-	ProjectSet = wire.NewSet(command6.NewCreateProject, command6.NewUpdateProject, command6.NewDeleteProject, command6.NewSetProjectSystemPrompt, command6.NewSetProjectWritable, command6.NewRemoveProject, query7.NewListProjects, repository.NewProjectProposalRepository, wire.Bind(new(project2.ProposalRepository), new(*repository.ProjectProposalRepository)), command6.NewProposeProject, wire.Bind(new(mcp.ProjectLister), new(*query7.ListProjects)), wire.Bind(new(mcp.ProjectProposer), new(*command6.ProposeProject)), query7.NewFindProject, query7.NewGetProject, project.NewController, provideProjectCommands)
+	ProjectSet = wire.NewSet(command6.NewCreateProject, command6.NewUpdateProject, command6.NewDeleteProject, command6.NewSetProjectSystemPrompt, command6.NewSetProjectWritable, command6.NewRemoveProject, query7.NewListProjects, wire.Bind(new(query15.ProjectLister), new(*query7.ListProjects)), repository.NewProjectProposalRepository, wire.Bind(new(project2.ProposalRepository), new(*repository.ProjectProposalRepository)), command6.NewProposeProject, wire.Bind(new(mcp.ProjectLister), new(*query7.ListProjects)), wire.Bind(new(mcp.ProjectProposer), new(*command6.ProposeProject)), query7.NewFindProject, query7.NewGetProject, project.NewController, provideProjectCommands)
 
 	// ScheduleSet provides the schedule use cases, their controller, the brain's schedule tools and the scheduler.
 	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), scheduling.NewProjectLookup, wire.Bind(new(schedule2.ProjectLookup), new(*scheduling.ProjectLookup)), command7.NewCreateSchedule, command7.NewEditSchedule, command7.NewReplaceSchedule, command7.NewCancelSchedule, command7.NewDeleteSchedule, command7.NewPauseSchedule, command7.NewResumeSchedule, command7.NewClaimSchedule, command7.NewRecordScheduleRun, query8.NewListSchedules, query8.NewListForTool, query8.NewGetSchedule, query8.NewPreviewRule, query8.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
@@ -348,13 +366,13 @@ var (
 	TodoSyncSet = wire.NewSet(command4.NewCreateConnector, command4.NewUpdateConnector, command4.NewDeleteConnector, command4.NewSaveSettings, query4.NewListConnectors, query4.NewProbeTools, wire.Bind(new(query4.ToolLister), new(*query4.ProbeTools)), provideConnectorSuggester, query4.NewSuggestConnector, query4.NewListConnectorTools, query4.NewPreviewConnector, query4.NewTestPush, query4.NewGetSettings, query4.NewGetStatus, todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query4.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
 
 	// AttachmentSet provides the cleanup of the documents users uploaded and the records the conversation keeps of them.
-	AttachmentSet = wire.NewSet(query15.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query15.GetRetention)), command13.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command13.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)
+	AttachmentSet = wire.NewSet(query16.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query16.GetRetention)), command13.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command13.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)
 
 	// FollowupSet provides the followup use cases, the brain's followup tools and the console list.
 	FollowupSet = wire.NewSet(command9.NewCreateFollowup, command9.NewCancelFollowup, command9.NewCompleteFollowup, command9.NewClaimFollowup, command9.NewAbandonFollowup, command9.NewMarkFollowupNotified, query10.NewListFollowups, query10.NewGetFollowup, query10.NewListDueFollowups, query10.NewListPendingNotices, mcp.NewFollowupTools, followup.NewController)
 
 	// ConversationSet provides the brain conversation: agent sessions, the reply relay and the chat service.
-	ConversationSet = wire.NewSet(query9.NewGetSession, query9.NewListSessions, command11.NewUpsertSession, command11.NewSetSessionSummary, command11.NewDeleteSession, command12.NewAddAuditLog, command12.NewTrimAuditLog, wire.Bind(new(brain2.AuditWriter), new(*command12.AddAuditLog)), wire.Bind(new(brain2.SessionDeleter), new(*command11.DeleteSession)), session.NewController, wire.Bind(new(brain2.SessionReader), new(*query9.GetSession)), wire.Bind(new(query14.SessionReader), new(*query9.GetSession)), wire.Bind(new(brain2.SessionWriter), new(*command11.UpsertSession)), wire.Bind(new(brain2.SummaryWriter), new(*command11.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), wire.Bind(new(mcp.FileQueue), new(*relay.Relay)), wire.Bind(new(command9.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewFollowupNotifier, wire.Bind(new(followup2.Notifier), new(*conversation.FollowupNotifier)), provideFollowupSetup, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, heartbeat.NewHandle, provideHeartbeatSetup, wire.Bind(new(supervisor.Conversation), new(*conversation.Service)))
+	ConversationSet = wire.NewSet(query9.NewGetSession, query9.NewListSessions, command11.NewUpsertSession, command11.NewSetSessionSummary, command11.NewDeleteSession, command12.NewAddAuditLog, command12.NewTrimAuditLog, wire.Bind(new(brain2.AuditWriter), new(*command12.AddAuditLog)), wire.Bind(new(brain2.SessionDeleter), new(*command11.DeleteSession)), session.NewController, wire.Bind(new(brain2.SessionReader), new(*query9.GetSession)), wire.Bind(new(query14.SessionReader), new(*query9.GetSession)), wire.Bind(new(brain2.SessionWriter), new(*command11.UpsertSession)), wire.Bind(new(brain2.SummaryWriter), new(*command11.SetSessionSummary)), agent.NewResolver, wire.Bind(new(agent2.Resolver), new(*agent.Resolver)), relay.New, wire.Bind(new(mcp.ReplyQueue), new(*relay.Relay)), wire.Bind(new(mcp.FileQueue), new(*relay.Relay)), wire.Bind(new(command9.ReplyQueue), new(*relay.Relay)), provideBrainWorkdir, conversation.NewFollowupNotifier, wire.Bind(new(followup2.Notifier), new(*conversation.FollowupNotifier)), provideFollowupSetup, conversation.NewMemoryNotifier, wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)), conversation.NewService, provideTurnLog, wire.Bind(new(query15.TurnSource), new(*onboarding2.TurnLog)), provideConversation, heartbeat.NewHandle, provideHeartbeatSetup)
 
 	// EventSet provides the change-event hub every command publishes to.
 	EventSet = wire.NewSet(
@@ -371,12 +389,12 @@ var (
 	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewMessageTools, mcp.NewMemoryTools, mcp.NewScheduleTools, mcp.NewRunRegistry, wire.Bind(new(mcp2.RunTokens), new(*mcp.RunRegistry)), wire.Bind(new(scheduler.RunTokens), new(*mcp.RunRegistry)), provideGeneralTools, mcp.NewHandler, mcp2.NewController)
 
 	// SettingsSet provides the settings use cases and their controller.
-	SettingsSet = wire.NewSet(query.NewGetConfig, command.NewSaveConfig, command.NewApplyConfig, settings.NewController)
+	SettingsSet = wire.NewSet(query.NewGetConfig, provideSaveConfig, command.NewApplyConfig, settings.NewController)
 
 	// UserClientSet provides the Telegram user account: the login, the status, the dialogs and the receive task.
 	UserClientSet = wire.NewSet(userclient.NewPending, userclient.NewHub, provideLoginFactory,
 		provideUserClientSession,
-		provideUserClientSource, command10.NewStartLogin, command10.NewSubmitCode, command10.NewSubmitPassword, command10.NewDisableUserClient, query11.NewGetStatus, query11.NewListDialogs, provideUserClientService, wire.Bind(new(supervisor.UserClientStarter), new(*userclient3.Service)), userclient2.NewController,
+		provideUserClientSource, command10.NewStartLogin, command10.NewSubmitCode, command10.NewSubmitPassword, command10.NewDisableUserClient, query11.NewGetStatus, wire.Bind(new(query15.UserClientStatus), new(*query11.GetStatus)), query11.NewListDialogs, provideUserClientService, wire.Bind(new(supervisor.UserClientStarter), new(*userclient3.Service)), userclient2.NewController,
 	)
 
 	// InboxSet provides the inbox: the candidates, the digest and its background task, the todo destination, the console
@@ -398,7 +416,7 @@ var (
 
 	// ConsoleSet provides the calendar, changelog, model catalog, brain information and port check of the console.
 	ConsoleSet = wire.NewSet(
-		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query13.NewGetCalendar, calendar.NewController, provideChangelogController, modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query14.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, setup.NewController, provideConsoleExtras,
+		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query13.NewGetCalendar, calendar.NewController, provideChangelogController, modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query14.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, command.NewUseFreePort, provideAutoStartReader, query15.NewGetChecklist, onboarding.NewController, setup.NewController, provideConsoleExtras,
 	)
 
 	// RouteSet provides the HTTP routes.

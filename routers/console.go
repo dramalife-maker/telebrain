@@ -14,6 +14,7 @@ import (
 	memoryctrl "telebrain/controllers/memory"
 	"telebrain/controllers/middleware"
 	modelsctrl "telebrain/controllers/models"
+	onboardingctrl "telebrain/controllers/onboarding"
 	portcheckctrl "telebrain/controllers/portcheck"
 	projectctrl "telebrain/controllers/project"
 	schedulectrl "telebrain/controllers/schedule"
@@ -58,6 +59,7 @@ type Extras struct {
 	PortCheck     *portcheckctrl.Controller
 	ScheduleDraft *scheduledraftctrl.Controller
 	Setup         *setupctrl.Controller
+	Onboarding    *onboardingctrl.Controller
 }
 
 // Console registers the console, settings and MCP routes.
@@ -201,6 +203,7 @@ func (console *Console) Register(app *fiber.App) {
 
 		api.Get("/changelog", handler.ResponseHandler(console.extras.Changelog.Get))
 		api.Get("/brain", handler.ResponseHandler(console.extras.Brain.Get))
+		api.Get("/onboarding", handler.ResponseHandler(console.extras.Onboarding.Get))
 
 		models := api.Group("/models", middleware.RequireRunning(console.runtime, modelsUnavailableMessage))
 		{
@@ -234,6 +237,7 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Get("/setup/agents", handler.ResponseHandler(console.extras.Setup.List))
 		settings.Post("/setup/agents/check", handler.BodyHandler(console.extras.Setup.Check, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Post("/setup/detect", handler.BodyHandler(console.extras.Setup.Detect, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+		settings.Post("/setup/use-free-port", handler.EmptyHandler(console.extras.Setup.UseFreePort))
 
 		settings.Get("/user-client/status", handler.ResponseHandler(console.userClient.Status))
 		settings.Post("/user-client/start", handler.BodyHandler(console.userClient.Start, handler.WithUnmarshalMessage(requestUnparsableMessage)))

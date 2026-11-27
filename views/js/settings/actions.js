@@ -1,3 +1,6 @@
+// 必須與 application/settings/dto 的 NoticeFirstRun 相同。
+const SETTINGS_FIRST_RUN_NOTICE = '尚未建立設定，填好後按儲存即可';
+
 async function load() {
   const seen = currentView();
   settingsBusy = '載入中…';
@@ -10,9 +13,12 @@ async function load() {
       return r.json();
     });
     if (res.ok === false) throw new Error(res.error || '無法讀取設定');
-    if (res.notice) showBanner('info', res.notice);
+    // 首次設定畫面沒有「儲存」鈕，不顯示首次啟動的提示
+    if (res.notice && !(res.source === 'template' && res.notice === SETTINGS_FIRST_RUN_NOTICE)) showBanner('info', res.notice);
     else clearBanner();
     settingsDefaults = res.defaults || null;
+    settingsSource = res.source;
+    const completion = new URLSearchParams(location.search);
     settingsSecretHints = res.secret_hints || {};
     fillForm(res.config || {});
     if (res.source === 'template') {
@@ -34,6 +40,11 @@ async function load() {
     if (res.source === 'template' && tool === 'overview') { tool = 'settings'; section = 'chat'; }
     // 讀設定期間 view 已變就不再 showTool；變了代表另一個呼叫已經打開該畫面。
     if (now.tool === seen.tool && now.section === seen.section) showTool(tool, section);
+    if (res.source === 'store' && completion.get('setup') === 'done') {
+      showTool('settings', 'chat');
+      showCompletionView(completion.get('from_port'));
+    }
+    renderPortConflict();
     if (typeof refreshTodoTypes === 'function') refreshTodoTypes().catch(() => {});
     if (typeof refreshTodoSync === 'function') refreshTodoSync().catch(() => {});
   } finally {
@@ -59,13 +70,29 @@ async function persistSettings() {
     return false;
   }
   if (typeof updateSecretHintsAfterSave === 'function') updateSecretHintsAfterSave(changes);
+  if (settingsSource === 'template') await adoptStoredPort(submitted);
   savedConfig = submitted;
   savedBaseline = configSnapshot(submitted);
+  showAgentCreatedNote('');
   pendingApply = true;
   changedGroups.forEach(name => settingsPendingGroups.add(name));
   settingsChannel?.postMessage('saved');
   showBanner('info', '已儲存，尚未生效。按「套用並重啟」使用新設定。');
   return true;
+}
+
+// 首次啟動的儲存在 MCP port 綁不到時由伺服器另選 port；讀回存下的值寫進表單與 submitted。
+async function adoptStoredPort(submitted) {
+  try {
+    const res = await fetch('/settings/api/config').then(response => response.json());
+    const stored = Number(res.config?.mcp?.port);
+    if (res.source !== 'store' || !stored) return;
+    settingsSource = 'store';
+    if (stored === submitted.mcp.port) return;
+    setupRequestedPort = submitted.mcp.port;
+    submitted.mcp.port = stored;
+    setVal('f-mcp.port', stored);
+  } catch (_) {}
 }
 
 function reconnectUrl(search) {

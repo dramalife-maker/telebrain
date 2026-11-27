@@ -29,7 +29,18 @@ func StatusSource(provider runtimedomain.StatusProvider) Source {
 // BrainSource publishes brain when the response of GET /api/brain changes; current produces that response and
 // a failure counts as a state of its own.
 func BrainSource(current func(ctx context.Context) (any, error)) Source {
-	return Source{Topic: event.TopicBrain, Fingerprint: func(ctx context.Context) string {
+	return responseSource(event.TopicBrain, current)
+}
+
+// OnboardingSource publishes onboarding when the response of GET /api/onboarding changes; current produces that
+// response and a failure counts as a state of its own.
+func OnboardingSource(current func(ctx context.Context) (any, error)) Source {
+	return responseSource(event.TopicOnboarding, current)
+}
+
+// responseSource publishes topic when the response current produces, or its failure, changes.
+func responseSource(topic event.Topic, current func(ctx context.Context) (any, error)) Source {
+	return Source{Topic: topic, Fingerprint: func(ctx context.Context) string {
 		response, err := current(ctx)
 		if err != nil {
 			return "error: " + err.Error()

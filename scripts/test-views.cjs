@@ -26,6 +26,12 @@ function brainList(installed) {
     .map(([profile, command, inbox]) => ({ profile, command, installed: installed.includes(profile), inbox_supported: inbox }));
 }
 
+// namedAgents 是同名各一個啟用中的 claude-code agent。
+const namedAgents = (...names) => Object.fromEntries(names.map(name => [name, { profile: 'claude-code', model: null, effort: null, enabled: true, good_at: '' }]));
+
+// pendingChecklist 是各項都還沒完成的清單狀態。
+const pendingChecklist = { ok: true, running: true, brain_replied: false, brain_failure: null, brain_profile: 'claude-code', inbox_connected: false, project_count: 0, auto_start: false };
+
 async function fixture(browser, options = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(options.reducedMotion ? { reducedMotion: options.reducedMotion } : {}), ...(options.timezoneId ? { timezoneId: options.timezoneId } : {}) });
   const page = await context.newPage();
@@ -35,7 +41,8 @@ async function fixture(browser, options = {}) {
   const externalRequests = [];
   const dialogs = [];
   context.on('request', request => {
-    if (new URL(request.url()).origin !== 'http://telebrain.test') externalRequests.push(request.url());
+    const origin = new URL(request.url()).origin;
+    if (!['http://telebrain.test', options.runningOrigin, options.secondOrigin].includes(origin)) externalRequests.push(request.url());
   });
   let serverPending = !!options.pendingApply;
   page.on('pageerror', e => { console.error('PAGE ERROR:', e); errors.push(e.message); });
@@ -70,9 +77,12 @@ async function fixture(browser, options = {}) {
     }
     window.EventSource = MockEventSource;
   }, { fallbackMs: options.liveFallbackMs || 0 });
-  await context.route('http://telebrain.test/**', async route => {
+  if (options.probeMs) await context.addInitScript(ms => { window.__SETUP_PROBE_MS = ms; }, options.probeMs);
+  const serve = async route => {
     const request = route.request();
     const url = new URL(request.url());
+    // 執行中 origin 回的是已存的設定
+    const running = url.origin === options.runningOrigin;
     if (url.pathname === '/settings' || url.pathname === '/') {
       return route.fulfill({ contentType: 'text/html', body: source });
     }
@@ -117,7 +127,12 @@ async function fixture(browser, options = {}) {
     }
     reads.push(url.pathname);
     let body = { ok: true };
-    if (url.pathname === '/settings/api/config') body = { config: options.config || config, source: options.firstRun ? 'template' : 'store', defaults: { brain_briefing: '預設工作指示' }, secret_hints: { 'chat.token': 'a1B2', 'inbox.user_client_api_hash': 'h1H2' } };
+    if (url.pathname === '/settings/api/config') {
+      const current = (running ? options.runningConfig : options.storedConfig?.()) || options.config || config;
+      const isTemplate = options.firstRun && !running && !options.storedConfig?.();
+      body = { config: current, source: isTemplate ? 'template' : 'store', notice: isTemplate ? options.notice : undefined, defaults: { brain_briefing: '預設工作指示' }, secret_hints: { 'chat.token': 'a1B2', 'inbox.user_client_api_hash': 'h1H2' } };
+    }
+    if (url.pathname === '/api/onboarding') body = { ...pendingChecklist, running: !!options.onboarding, ...(options.onboarding?.() || {}) };
     if (url.pathname === '/settings/api/setup/agents') {
       if (options.brains) return options.brains(route);
       body = { ok: true, agents: brainList(['claude-code']) };
@@ -130,6 +145,7 @@ async function fixture(browser, options = {}) {
       });
     }
     if (url.pathname === '/api/status') body = { ok: true, mode: 'running', version: 'review fixture', uptime_seconds: 3600, settings_pending_apply: serverPending };
+    if (url.pathname === '/api/status' && options.status && !running) body = options.status();
     if (url.pathname === '/api/changelog') {
       body = options.changelog || {
         ok: true,
@@ -183,7 +199,11 @@ async function fixture(browser, options = {}) {
     if (url.pathname === '/settings/api/user-client/status') body = { ok: true, connected: !!options.userClientConnected, user_client_configured: !!options.userClientConfigured || !!options.userClientConnected, receive_active: !!options.userClientConnected };
     if (url.pathname === '/settings/api/inbox/recent-dialogs') body = { ok: true, connected: !!options.userClientConnected, dialogs: options.recentDialogs || [] };
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
-  });
+  };
+  await context.route('http://telebrain.test/**', serve);
+  for (const origin of [options.runningOrigin, options.secondOrigin]) {
+    if (origin) await context.route(origin + '/**', serve);
+  }
   await page.goto('http://telebrain.test/settings');
   if (options.blank) await page.locator('#simple-setup').waitFor({ state: 'visible' });
   else await page.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
@@ -201,6 +221,8 @@ async function modifyField(page, selector, value) {
     }
     if (typeof value === 'boolean') {
       await input.setChecked(value);
+    } else if (await input.evaluate(e => e.tagName === 'SELECT')) {
+      await input.selectOption(String(value));
     } else {
       await input.fill(String(value));
     }
@@ -238,6 +260,37 @@ const setupChats = [
   { chat_id: 10000001, kind: 'private', title: 'Power', from_id: 10000001, from_name: 'Power', last_at: '2026-11-08T05:02:00Z' },
   { chat_id: -100200300, kind: 'supergroup', title: '家', from_id: 10000001, from_name: 'Power', last_at: '2026-11-08T05:01:00Z' },
 ];
+
+// nextStep 等「下一步」可按再按下去。
+async function nextStep(page) {
+  await page.waitForFunction(() => !document.getElementById('setup-next').disabled);
+  await page.locator('#setup-next').click();
+}
+
+// toTokenStep 與 toChatsStep 從第一步走到指定步驟。
+async function toTokenStep(page) {
+  await page.locator('#setup-brain-list input:checked').waitFor();
+  await nextStep(page);
+  await page.locator('#setup-step-1').waitFor();
+}
+
+async function toChatsStep(page, token = setupToken) {
+  await toTokenStep(page);
+  await page.locator('[id="f-chat.token"]').fill(token);
+  await nextStep(page);
+  await page.locator('#setup-step-2').waitFor();
+}
+
+// toStartStep 偵測後選第 pick 個對話，走到啟動步驟。
+async function toStartStep(page, pick) {
+  await toChatsStep(page);
+  await page.locator('#setup-detect').click();
+  await page.locator('#setup-results input[type=radio]').nth(pick).check();
+  await nextStep(page);
+  await page.locator('#setup-step-start').waitFor();
+}
+
+const visibleStepCards = page => page.evaluate(() => ['setup-brain', 'setup-step-1', 'setup-step-2', 'setup-step-start'].filter(id => document.getElementById(id).getClientRects().length > 0));
 
 // 首次設定：偵測接口回應由 state.detect 決定；其餘寫入一律回 ok。
 async function openSetup(browser, extra = {}) {
@@ -1148,6 +1201,263 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('completion checklist shows a failed brain turn with only the login steps and ticks live', async () => {
+      let checklist = { brain_failure: 'authentication required', brain_profile: 'codex' };
+      const saved = { ...config, chat: { ...config.chat, admin_id: 123, group_id: 123 }, mcp: { host: '127.0.0.1', port: 8766 } };
+      const { context, page, errors } = await fixture(browser, { runningOrigin: 'http://telebrain.test:8766', runningConfig: saved, onboarding: () => checklist });
+      await page.goto('http://telebrain.test:8766/?view=settings&setup=done');
+      const list = page.locator('#setup-done-checklist');
+      const required = list.locator('[data-item="brain"]');
+      await required.waitFor();
+      assert.equal(await page.locator('#setup-done-title').innerText(), '還差一步');
+      assert.equal(await page.locator('#setup-done-card-title').innerText(), '設定完成，但大腦還沒回覆成功');
+      assert.equal(await page.locator('#setup-done-port').isVisible(), false);
+      assert.equal(await required.getAttribute('data-state'), 'failed');
+      assert.match(await required.innerText(), /authentication required/);
+      assert.deepEqual(await required.locator('[data-guide="login"] code').allTextContents(), await page.evaluate(() => BRAIN_GUIDES.codex.login.map(s => s.command)));
+      assert.equal(await required.locator('[data-guide="install"], details').count(), 0);
+      assert.deepEqual(await list.locator('[data-item]').evaluateAll(items => items.map(i => [i.dataset.item, i.dataset.state, i.querySelector('.checklist-tag').textContent, i.querySelector('button[data-open]')?.textContent || ''])),
+        [['brain', 'failed', '必做', ''], ['inbox', 'todo', '選做', '去設定'], ['project', 'todo', '選做', '去設定'], ['autostart', 'todo', '選做', '']]);
+      assert.match(await list.locator('[data-item="autostart"]').innerText(), /系統匣[\s\S]*右鍵[\s\S]*登入時自動啟動/);
+
+      checklist = { brain_replied: true, brain_profile: 'codex', auto_start: true };
+      await page.evaluate(() => window.__emitLiveEvent('onboarding'));
+      await list.locator('[data-item="brain"][data-state="done"]').waitFor();
+      assert.equal(await page.locator('#setup-done-title').innerText(), '到 Telegram 跟它打個招呼');
+      assert.equal(await list.locator('[data-item="brain"] [data-guide]').count(), 0);
+      assert.equal(await list.locator('[data-item="autostart"]').getAttribute('data-state'), 'done');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('completion checklist asks for a message in the home chat until the brain replies', async () => {
+      const saved = { ...config, chat: { ...config.chat, admin_id: 123, group_id: 123 } };
+      const { context, page, errors } = await fixture(browser, { config: saved, onboarding: () => ({}) });
+      await page.goto('http://telebrain.test/?view=settings&setup=done');
+      const required = page.locator('#setup-done-checklist [data-item="brain"]');
+      await required.waitFor();
+      assert.equal(await required.getAttribute('data-state'), 'todo');
+      assert.match(await required.innerText(), /在「和 bot 的私訊」傳一句話/);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview checklist opens the matching settings and stays dismissed after reload', async () => {
+      let checklist = {};
+      const { context, page, errors } = await fixture(browser, { onboarding: () => checklist });
+      await page.locator('[data-tool="overview"]').click();
+      const card = page.locator('#overview-checklist');
+      await card.waitFor();
+      await card.locator('[data-item="inbox"] button[data-open]').click();
+      assert.equal(await page.locator('[data-section-panel="inbox"]').isVisible(), true);
+      await page.locator('[data-tool="overview"]').click();
+      await card.locator('[data-item="project"] button[data-open]').click();
+      await page.locator('#context-new-project').waitFor();
+      assert.equal(await page.locator('#view-data').isVisible(), true);
+
+      // 全部完成時不顯示
+      checklist = { brain_replied: true, inbox_connected: true, project_count: 1, auto_start: true };
+      await page.locator('[data-tool="overview"]').click();
+      await page.evaluate(() => window.__emitLiveEvent('onboarding'));
+      await card.waitFor({ state: 'hidden' });
+      checklist = { brain_replied: true };
+      await page.evaluate(() => window.__emitLiveEvent('onboarding'));
+      await card.waitFor();
+      assert.equal(await card.locator('[data-item="brain"]').getAttribute('data-state'), 'done');
+
+      await page.locator('#overview-checklist-dismiss').click();
+      assert.equal(await card.isVisible(), false);
+      await page.reload();
+      await page.locator('[data-tool="overview"]').click();
+      await page.waitForTimeout(200);
+      assert.equal(await card.isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview has no checklist outside running mode', async () => {
+      const { context, page, reads } = await fixture(browser);
+      await page.locator('[data-tool="overview"]').click();
+      await page.waitForTimeout(200);
+      assert.equal(reads.includes('/api/onboarding'), true);
+      assert.equal(await page.locator('#overview-checklist').isVisible(), false);
+      await context.close();
+    });
+
+    await check('brain section chooses from the configured agents and links to AI Provider', async () => {
+      const agents = {
+        'claude-code': { profile: 'claude-code', model: null, effort: null, enabled: true, good_at: '' },
+        sleeper: { profile: 'codex', model: null, effort: null, enabled: false, good_at: '' },
+      };
+      const { context, page, errors } = await fixture(browser, { config: { ...config, brain: { agent: 'ghost' }, agents } });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="brain"]').click();
+      const select = page.locator('[id="f-brain.agent"]');
+      const options = () => select.locator('option').evaluateAll(nodes => nodes.map(o => [o.value, o.textContent]));
+      assert.equal(await select.evaluate(e => e.tagName), 'SELECT');
+      assert.equal(await select.inputValue(), 'ghost');
+      assert.deepEqual(await options(), [['claude-code', 'claude-code（Claude Code）'], ['sleeper', 'sleeper（Codex，停用）'], ['ghost', 'ghost（未設定）']]);
+      assert.equal(await page.locator('.readfirst-row').filter({ has: select }).locator('.readfirst-value').innerText(), 'ghost（未設定）');
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), false, 'showing the stored agent is not a change');
+      assert.equal(await page.locator('[data-section-panel="brain"] [data-brain], [data-section-panel="brain"] input[type=radio]').count(), 0);
+
+      await modifyField(page, '[id="f-brain.agent"]', 'claude-code');
+      assert.equal(await page.evaluate(() => collect().brain.agent), 'claude-code');
+      assert.deepEqual((await options()).map(o => o[0]), ['claude-code', 'sleeper']);
+
+      await page.locator('#brain-to-providers').click();
+      assert.equal(await page.locator('#provider-panel').isVisible(), true);
+      await page.locator('[data-model-profile-tab="kiro"]').click();
+      await page.locator('#provider-create-agent').click();
+      await page.locator('#view-settings [data-section="brain"]').click();
+      assert.deepEqual((await options()).map(o => o[0]).sort(), ['claude-code', 'kiro', 'sleeper']);
+      assert.equal(await select.inputValue(), 'claude-code');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+    await check('setup mode caused by a port conflict names the port and switches to a free one', async () => {
+      const status = () => ({ ok: true, mode: 'setup', reason: 'listen on 127.0.0.1:8765', occupied_port: 8765, version: 'fixture', uptime_seconds: 5, settings_pending_apply: false });
+      let answer = { status: 409, body: { ok: false, error: '8765 到 8865 的 port 都被占用，請關掉占用它們的程式後再試' } };
+      const write = route => route.fulfill({ status: answer.status, contentType: 'application/json', body: JSON.stringify(answer.body) });
+      const { context, page, calls, errors } = await fixture(browser, { status, write, runningOrigin: 'http://telebrain.test:8766', probeMs: 30 });
+      await page.goto('http://telebrain.test/?view=settings');
+      const card = page.locator('#port-conflict');
+      await card.waitFor();
+      assert.equal(await page.locator('#port-conflict-title').innerText(), 'Port 8765 被其他程式占用');
+      assert.equal(await page.locator('#form').isVisible(), false);
+      assert.equal(await page.locator('#view-settings nav.side').isVisible(), false);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `port conflict overflows at ${width}`);
+        await page.screenshot({ path: path.join(output, `port-conflict-${width}.png`), fullPage: true });
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+
+      await page.locator('#use-free-port').click();
+      await page.locator('#port-conflict-message').filter({ hasText: '都被占用' }).waitFor();
+      assert.equal(await page.locator('#use-free-port').isDisabled(), false, 'the switch can be retried');
+
+      answer = { status: 200, body: { ok: true, port: 8766 } };
+      await page.locator('#use-free-port').click();
+      await page.waitForURL(url => url.port === '8766' && url.searchParams.get('view') === 'overview');
+      assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), ['POST /settings/api/setup/use-free-port', 'POST /settings/api/setup/use-free-port']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('port conflict page gives way to the advanced settings and other setup reasons keep them', async () => {
+      let occupied = 8765;
+      const status = () => ({ ok: true, mode: 'setup', reason: '設定尚未完成', occupied_port: occupied, version: 'fixture', uptime_seconds: 5, settings_pending_apply: false });
+      const { context, page, errors } = await fixture(browser, { status });
+      await page.goto('http://telebrain.test/?view=settings');
+      await page.locator('#port-conflict').waitFor();
+      await page.locator('#port-conflict-advanced').click();
+      assert.equal(await page.locator('#port-conflict').isVisible(), false);
+      assert.equal(await page.locator('#view-settings nav.side').isVisible(), true);
+      await page.evaluate(() => refreshStatus());
+      assert.equal(await page.locator('#port-conflict').isVisible(), false, 'it stays closed');
+
+      occupied = null;
+      await page.reload();
+      await page.locator('#view-settings nav.side').waitFor();
+      await page.waitForTimeout(150);
+      assert.equal(await page.locator('#port-conflict').isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+    await check('AI Provider tabs show install state, instructions, limits and run the handshake', async () => {
+      let installed = ['claude-code'];
+      const brains = route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, agents: brainList(installed) }) });
+      const { context, page, calls, errors } = await fixture(browser, { models: true, brains });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="models"]').click();
+      assert.equal(await page.locator('#view-settings [data-section="models"] .settings-group-label').innerText(), 'AI Provider');
+      assert.equal(await page.locator('#settings-detail-title').innerText(), 'AI Provider');
+      assert.deepEqual(await page.locator('[data-model-profile-tab]').evaluateAll(nodes => nodes.map(n => [n.dataset.modelProfileTab, n.firstChild.textContent.trim()])),
+        [['claude-code', 'Claude Code'], ['cursor', 'Cursor'], ['agy', 'Antigravity'], ['kiro', 'Kiro'], ['codex', 'Codex']]);
+      const state = page.locator('#provider-installed');
+      await page.waitForFunction(() => document.getElementById('provider-installed').dataset.installed === 'true');
+      const guide = page.locator('#provider-guide');
+      const commands = part => page.evaluate(([profile, key]) => BRAIN_GUIDES[profile][key].filter(s => s.command).map(s => s.command), ['claude-code', part]);
+
+      // 已安裝：沒有安裝步驟，登入步驟收合
+      assert.equal(await state.innerText(), '已安裝');
+      assert.equal(await guide.locator('[data-guide="install"]').count(), 0);
+      assert.equal(await guide.locator('details[data-guide="login"]').evaluate(e => e.open), false);
+      assert.deepEqual(await guide.locator('details[data-guide="login"] code').allTextContents(), await commands('login'));
+      assert.equal(await page.locator('#provider-limit').innerText(), '限制：無。');
+      assert.equal(await page.locator('#provider-missing-note').isVisible(), false);
+      assert.equal(calls.filter(c => c.path === '/settings/api/setup/agents/check').length, 0, 'opening a tab starts no CLI');
+
+      await page.locator('#provider-recheck').click();
+      await page.locator('#provider-check[data-state="passed"]').waitFor();
+      assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/agents/check').map(c => c.body), [{ profile: 'claude-code' }]);
+
+      // 未安裝：安裝與登入步驟都展開，附限制與提示
+      await page.locator('[data-model-profile-tab="kiro"]').click();
+      assert.equal(await state.innerText(), '未安裝');
+      assert.equal(await page.locator('#provider-check').isVisible(), false, 'the claude-code handshake result is not shown on kiro');
+      assert.equal(await guide.locator('[data-guide="install"]').isVisible(), true);
+      assert.equal(await guide.locator('details').count(), 0);
+      assert.deepEqual(await guide.locator('[data-guide="install"] code, [data-guide="login"] code').allTextContents(),
+        await page.evaluate(() => [...BRAIN_GUIDES.kiro.install, ...BRAIN_GUIDES.kiro.login].filter(s => s.command).map(s => s.command)));
+      assert.equal(await page.locator('#provider-limit').innerText(), '限制：收件匣的主動建議、分類、討論不能用。');
+      assert.match(await page.locator('#provider-missing-note').innerText(), /裝好前無法執行/);
+      await page.locator('#provider-recheck').click();
+      await page.locator('#provider-check[data-state="missing"]').waitFor();
+      assert.equal(calls.filter(c => c.path === '/settings/api/setup/agents/check').length, 1, 'a missing provider gets no handshake');
+      assert.equal(await page.locator('.model-catalog-card[data-model-profile="kiro"]').isVisible(), true);
+
+      // 重新檢查會重新偵測安裝狀態
+      installed = ['claude-code', 'kiro'];
+      await page.locator('#provider-recheck').click();
+      await page.locator('#provider-check[data-state="passed"]').waitFor();
+      assert.equal(await state.innerText(), '已安裝');
+      assert.equal(await guide.locator('[data-guide="install"]').count(), 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('creating an agent from an AI Provider adds an unsaved, named row and leaves the brain alone', async () => {
+      const agents = {
+        codex: { profile: 'codex', model: null, effort: null, enabled: true, good_at: '' },
+        'claude-code': { profile: 'claude-code', model: null, effort: null, enabled: true, good_at: '' },
+      };
+      const { context, page, errors } = await fixture(browser, { config: { ...config, brain: { agent: 'codex' }, agents } });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="models"]').click();
+      await page.locator('#provider-create-agent').click();
+
+      assert.equal(await page.locator('[data-section-panel="agents"]').isVisible(), true);
+      const added = page.locator('#agent-rows .agent-item-row').first();
+      assert.equal(await added.locator('[data-f="name"]').inputValue(), 'claude-code-2');
+      assert.equal(await added.locator('[data-f="profile"]').inputValue(), 'claude-code');
+      assert.equal(await added.locator('[data-f="name"]').isVisible(), true);
+      assert.equal(await added.locator('[data-f="name"]').evaluate(e => e === document.activeElement), true);
+      assert.equal(await added.locator('label', { hasText: 'AI Provider' }).count(), 1);
+      assert.equal(await added.locator('label', { hasText: 'Profile' }).count(), 0);
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), true);
+      assert.match(await page.locator('#agent-created-note').innerText(), /claude-code-2.*還沒儲存.*大腦沒有變/);
+      await page.locator('#view-settings [data-section="brain"]').click();
+      assert.equal(await page.locator('#agent-created-note').isVisible(), false, 'the note stays in the Agent section');
+      assert.equal(await page.locator('#banner').isVisible(), false);
+      await page.locator('#view-settings [data-section="agents"]').click();
+      assert.equal(await page.locator('#agent-created-note').isVisible(), true);
+      assert.deepEqual(await page.evaluate(() => { const c = collect(); return [c.brain.agent, c.agents['claude-code-2']]; }),
+        ['codex', { model: null, effort: null, enabled: true, profile: 'claude-code', good_at: '' }]);
+
+      await page.locator('#view-settings [data-section="models"]').click();
+      await page.locator('#provider-create-agent').click();
+      assert.equal(await page.locator('#agent-rows .agent-item-row').first().locator('[data-f="name"]').inputValue(), 'claude-code-3');
+      await page.locator('#view-settings [data-section="models"]').click();
+      await page.locator('[data-model-profile-tab="kiro"]').click();
+      await page.locator('#provider-create-agent').click();
+      assert.equal(await page.locator('#agent-rows .agent-item-row').first().locator('[data-f="name"]').inputValue(), 'kiro');
+      await page.locator('#discard-settings').click();
+      assert.equal(await page.locator('#agent-created-note').isVisible(), false, 'discarding drops the note with the row');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     await check('models section displays profile tabs, default enabled filter, search, refresh, toggle flash, and error retention', async () => {
       const requests = [];
       const { context, page } = await fixture(browser);
@@ -1375,7 +1685,7 @@ async function check(name, body) {
       await page.locator('#settings-search').fill('');
       assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 10);
       await page.locator('[data-section="models"]').click();
-      assert.equal(await page.locator('#settings-effect').textContent(), '● 勾選即時生效，不用儲存');
+      assert.equal(await page.locator('#settings-effect').textContent(), '● 模型勾選即時生效，不用儲存');
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -4081,7 +4391,7 @@ async function check(name, body) {
       await context.close();
     });
     await check('brain settings distinguish current session from editable defaults', async () => {
-      const { context, page, calls, errors } = await fixture(browser);
+      const { context, page, calls, errors } = await fixture(browser, { config: { ...config, agents: namedAgents('claude-code', 'local-choice') } });
       await page.locator('#brain-indicator').click();
       assert.equal(await page.locator('#brain-current').count(), 1);
       assert.equal(await page.locator('label[for="f-brain.agent"]').innerText(), '預設 Agent');
@@ -4312,37 +4622,31 @@ async function check(name, body) {
     });
     if (process.argv.includes('--layout')) return;
 
-    await check('setup token step checks the format as it is typed and locks detection', async () => {
+    await check('setup token step checks the format as it is typed and blocks the next step', async () => {
       const { context, page, calls, errors } = await openSetup(browser);
       assert.equal(await page.locator('#simple-setup h1').innerText(), '把 telebrain 接上你的 Telegram');
+      await toTokenStep(page);
       const token = page.locator('[id="f-chat.token"]');
       const hint = page.locator('#setup-token-hint');
       assert.equal(await hint.innerText(), '貼上後就能進行下一步。');
-      assert.equal(await page.locator('#setup-step-2').getAttribute('data-locked'), 'true');
-      assert.equal(await page.locator('#setup-detect').isDisabled(), true);
-      assert.equal(await page.locator('#setup-start').isDisabled(), true);
-      assert.equal(await page.locator('#setup-mark-1').innerText(), '2');
+      assert.equal(await page.locator('#setup-next').isDisabled(), true);
       assert.equal(await token.getAttribute('aria-describedby'), 'setup-token-hint');
       await token.fill('abc');
       assert.equal(await hint.innerText(), '格式看起來不對，應該是「數字:英數字」，請整串複製。');
       assert.equal(await hint.evaluate(e => getComputedStyle(e).color), 'rgb(180, 35, 24)');
-      assert.equal(await page.locator('#setup-detect').isDisabled(), true);
+      assert.equal(await page.locator('#setup-next').isDisabled(), true);
       await token.fill(setupToken);
       assert.equal(await hint.innerText(), '格式正確。');
       assert.equal(await hint.evaluate(e => getComputedStyle(e).color), 'rgb(21, 128, 61)');
-      assert.equal(await page.locator('#setup-mark-1').innerText(), '✓');
-      assert.equal(await page.locator('#setup-step-2').getAttribute('data-locked'), 'false');
-      assert.equal(await page.locator('#setup-detect').isDisabled(), false);
-      assert.equal(await page.locator('#setup-start').isDisabled(), true, 'start needs an admin id as well');
+      assert.equal(await page.locator('#setup-next').isDisabled(), false);
       assert.equal(calls.filter(c => c.path === '/settings/api/setup/detect').length, 0, 'typing does not call Telegram');
       assert.deepEqual(errors, []);
       await context.close();
     });
-
     await check('setup detection lists chats and picking one fills the ids read-only', async () => {
       const { context, page, calls, state, errors } = await openSetup(browser);
       state.detect.delay = 300;
-      await page.locator('[id="f-chat.token"]').fill(setupToken);
+      await toChatsStep(page);
       await page.locator('#setup-detect').click();
       assert.equal(await page.locator('#setup-detect').innerText(), '偵測中…');
       assert.equal(await page.locator('#setup-detect').isDisabled(), true);
@@ -4366,8 +4670,7 @@ async function check(name, body) {
       assert.equal(await group.inputValue(), '');
       assert.equal(await admin.evaluate(e => e.readOnly), true);
       assert.equal(await group.evaluate(e => e.readOnly), true);
-      assert.equal(await page.locator('#setup-mark-2').innerText(), '✓');
-      assert.equal(await page.locator('#setup-start').isDisabled(), false);
+      assert.equal(await page.locator('#setup-next').isDisabled(), false);
 
       await page.locator('#setup-results input[type=radio]').nth(1).check();
       assert.equal(await admin.inputValue(), '10000001');
@@ -4381,33 +4684,37 @@ async function check(name, body) {
       const otherToken = '987654321:BBGsecret_other-token_9876543210zz';
       const { context, page, calls, state, errors } = await openSetup(browser);
       const token = page.locator('[id="f-chat.token"]');
-      await token.fill(setupToken);
+      await toChatsStep(page);
       await page.locator('#setup-detect').click();
       await page.locator('#setup-results input[type=radio]').nth(1).check();
-      assert.equal(await page.locator('#setup-start').isDisabled(), false);
+      assert.equal(await page.locator('#setup-next').isDisabled(), false);
+      await page.locator('#setup-back').click();
       await token.fill(otherToken);
       assert.equal(await page.locator('#setup-results').count(), 0, 'results are dropped');
       assert.equal(await page.locator('[id="f-chat.admin_id"]').inputValue(), '');
       assert.equal(await page.locator('[id="f-chat.group_id"]').inputValue(), '');
-      assert.equal(await page.locator('#setup-start').isDisabled(), true, 'cannot start with the old pick');
+      await nextStep(page);
+      assert.equal(await page.locator('#setup-next').isDisabled(), true, 'cannot go on with the old pick');
       assert.equal(await page.locator('#setup-detect').innerText(), '偵測');
 
       state.detect.delay = 500;
       calls.length = 0;
       await page.locator('#setup-detect').click();
       assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/detect').map(c => c.body), [{ token: otherToken }]);
+      await page.locator('#setup-back').click();
       await token.fill(setupToken);
       await page.waitForFunction(() => !document.getElementById('setup-detect').disabled);
+      await nextStep(page);
       assert.equal(await page.locator('#setup-results').count(), 0, 'a response for the previous token is discarded');
       assert.equal(await page.locator('#setup-detect-message').isHidden(), true);
       assert.equal(await page.locator('[id="f-chat.admin_id"]').inputValue(), '');
-      assert.equal(await page.locator('#setup-start').isDisabled(), true);
+      assert.equal(await page.locator('#setup-next').isDisabled(), true);
       assert.deepEqual(errors, []);
       await context.close();
     });
     await check('setup detection reports empty results and failures in step two', async () => {
       const { context, page, state, errors } = await openSetup(browser);
-      await page.locator('[id="f-chat.token"]').fill(setupToken);
+      await toChatsStep(page);
       state.detect.body = { ok: true, bot: { username: 'my_bot' }, chats: [] };
       await page.locator('#setup-detect').click();
       await page.locator('#setup-detect-message').filter({ hasText: '還沒收到任何訊息' }).waitFor();
@@ -4439,20 +4746,20 @@ async function check(name, body) {
       const { context, page } = await openSetup(browser);
       const admin = page.locator('[id="f-chat.admin_id"]');
       const group = page.locator('[id="f-chat.group_id"]');
+      await toChatsStep(page);
       assert.equal(await page.locator('#setup-manual').innerText(), '我想手動填寫');
       await page.locator('#setup-manual').click();
       assert.equal(await page.locator('#setup-manual').innerText(), '改用偵測');
       assert.equal(await page.locator('#setup-ids').isVisible(), true);
       assert.equal(await admin.evaluate(e => e.readOnly), false);
       assert.equal(await group.evaluate(e => e.readOnly), false);
-      await page.locator('[id="f-chat.token"]').fill(setupToken);
       await admin.fill('42');
-      assert.equal(await page.locator('#setup-start').isDisabled(), false);
+      assert.equal(await page.locator('#setup-next').isDisabled(), false);
       assert.deepEqual(await page.evaluate(() => { const c = collect().chat; return { group_id: c.group_id, admin_id: c.admin_id, allowed: c.allowed }; }), { group_id: 42, admin_id: 42, allowed: { 42: { user_ids: [42], require_mention: false } } });
       await group.fill('-100123');
       assert.deepEqual(await page.evaluate(() => { const c = collect().chat; return { group_id: c.group_id, allowed: c.allowed }; }), { group_id: -100123, allowed: { '-100123': { user_ids: [42], require_mention: false } } });
       await admin.fill('-5');
-      assert.equal(await page.locator('#setup-start').isDisabled(), true, 'admin id must be digits');
+      assert.equal(await page.locator('#setup-next').isDisabled(), true, 'admin id must be digits');
       await admin.fill('42');
       await group.fill('');
       await page.locator('#setup-manual').click();
@@ -4471,7 +4778,6 @@ async function check(name, body) {
       assert.equal(await page.locator('#setup-brain-list input[value="claude-code"]').isChecked(), true);
       assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/agents/check').map(c => c.body), [{ profile: 'claude-code' }]);
       assert.match(await page.locator('#setup-brain-status').innerText(), /握手成功/);
-      assert.equal(await page.locator('#setup-mark-brain').innerText(), '✓');
       assert.equal(await page.locator('#setup-brain-guide').isVisible(), false);
       assert.equal(await page.locator('#setup-brain-recheck').isVisible(), false);
       assert.equal(await step.locator('input:not([type=radio]), select, textarea').count(), 0, 'the step asks for no model or effort');
@@ -4501,7 +4807,7 @@ async function check(name, body) {
       assert.equal(await guide.isVisible(), false);
       assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/agents/check').map(c => c.body.profile), ['claude-code', 'cursor']);
 
-      const guides = await page.evaluate(() => Object.entries(BRAIN_GUIDES).map(([profile, g]) => [profile, g.steps.length, g.links.every(l => l.url.startsWith('https://')) && g.links.length > 0, g.steps.some(s => s.command)]));
+      const guides = await page.evaluate(() => Object.entries(BRAIN_GUIDES).map(([profile, g]) => [profile, g.install.length + g.login.length, g.links.every(l => l.url.startsWith('https://')) && g.links.length > 0, g.login.some(s => s.command) && g.install.some(s => s.command)]));
       assert.deepEqual(guides.map(g => g[0]), ['claude-code', 'cursor', 'agy', 'kiro', 'codex']);
       for (const [profile, steps, hasLinks, hasCommand] of guides) {
         assert.ok(steps >= 3 && steps <= 5, profile + ' has ' + steps + ' steps');
@@ -4519,12 +4825,8 @@ async function check(name, body) {
       assert.match(await page.locator('#setup-brain-status').innerText(), /exit status 1.*仍可繼續/);
       assert.deepEqual(await page.locator('#setup-brain-guide code').allInnerTexts(), ['powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"', 'codex login', 'codex login status']);
       assert.equal(await page.locator('#setup-brain-recheck').isVisible(), true);
-      assert.equal(await page.locator('#setup-mark-brain').innerText(), '1');
 
-      await page.locator('[id="f-chat.token"]').fill(setupToken);
-      assert.equal(await page.locator('#setup-step-2').getAttribute('data-locked'), 'false', 'the next step is open');
-      await page.locator('#setup-detect').click();
-      await page.locator('#setup-results input[type=radio]').nth(0).check();
+      await toStartStep(page, 0);
       await page.locator('#setup-start').click();
       await page.locator('#setup-done').waitFor();
       const saved = calls.find(c => c.path === '/settings/api/config').body;
@@ -4562,19 +4864,20 @@ async function check(name, body) {
       const broken = await openSetup(browser, { state: { detectionFails: true } });
       await broken.page.locator('#setup-brain-status[data-state="failed"]').waitFor();
       assert.match(await broken.page.locator('#setup-brain-status').innerText(), /無法檢查.*仍可繼續/);
-      await broken.page.locator('[id="f-chat.token"]').fill(setupToken);
-      assert.equal(await broken.page.locator('#setup-step-2').getAttribute('data-locked'), 'false');
+      await nextStep(broken.page);
+      await broken.page.locator('#setup-step-1').waitFor();
+      await broken.page.locator('#setup-back').click();
       broken.state.detectionFails = false;
       await broken.page.locator('#setup-brain-recheck').click();
       await broken.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
       assert.equal(await broken.page.locator('#setup-brain-list [data-brain]').count(), 5);
       await broken.context.close();
     });
-    await check('setup save and start runs save then apply without a dialog and shows the completion view', async () => {
+    await check('setup save and start runs save then apply without a dialog and waits for the running console', async () => {
       const { context, page, calls, state, errors } = await openSetup(browser);
-      await page.locator('[id="f-chat.token"]').fill(setupToken);
-      await page.locator('#setup-detect').click();
-      await page.locator('#setup-results input[type=radio]').nth(1).check();
+      await toStartStep(page, 1);
+      assert.deepEqual(await page.locator('#setup-summary > div').evaluateAll(rows => rows.map(r => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
+        [['大腦', 'Claude Code'], ['Bot', '@my_bot'], ['主場', '家'], ['管理員 ID', '10000001']]);
       state.apply.status = 500;
       state.apply.body = { ok: false, error: '無法啟動' };
       await page.locator('#setup-start').click();
@@ -4596,33 +4899,180 @@ async function check(name, body) {
       await page.locator('#setup-done').waitFor();
       assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), ['POST /settings/api/apply'], 'saved settings are not written again');
       assert.equal(await page.locator('#settings-apply-overlay').isVisible(), false, 'no apply confirmation in first-run');
-      assert.equal(await page.locator('#setup-done h1').innerText(), '到 Telegram 跟它打個招呼');
-      assert.match(await page.locator('#setup-done').innerText(), /在「家」傳一句話/);
-      assert.equal(await page.locator('#setup-step-1').isVisible(), false);
+      // 執行中的控制台還沒回應：停在啟動中，附上連結
+      assert.equal(await page.locator('#setup-done-card-title').innerText(), '正在啟動');
+      assert.equal(await page.locator('#setup-done-next').isVisible(), false);
+      assert.equal(await page.locator('#setup-step-start').isVisible(), false);
       assert.equal(await page.locator('#setup-start').isVisible(), false);
-      assert.equal(await page.locator('#setup-go-overview').getAttribute('href'), 'http://telebrain.test:8765/?view=status');
+      assert.equal(await page.locator('#setup-go-overview').getAttribute('href'), 'http://telebrain.test:8765/?view=overview');
       assert.equal(await page.locator('#setup-go-settings').getAttribute('href'), 'http://telebrain.test:8765/?view=settings');
       assert.deepEqual(errors, []);
       await context.close();
 
       const dm = await openSetup(browser);
-      await dm.page.locator('[id="f-chat.token"]').fill(setupToken);
-      await dm.page.locator('#setup-detect').click();
-      await dm.page.locator('#setup-results input[type=radio]').nth(0).check();
+      await toStartStep(dm.page, 0);
+      assert.match(await dm.page.locator('#setup-summary').innerText(), /和 bot 的私訊/);
       await dm.page.locator('#setup-start').click();
       await dm.page.locator('#setup-done').waitFor();
-      assert.match(await dm.page.locator('#setup-done').innerText(), /在「和 bot 的私訊」傳一句話/);
       assert.deepEqual(dm.calls.find(c => c.path === '/settings/api/config').body.chat.allowed, { 10000001: { user_ids: [10000001], require_mention: false } });
       assert.equal(dm.calls.find(c => c.path === '/settings/api/config').body.chat.group_id, 10000001);
       await dm.context.close();
     });
 
+    await check('setup moves to the running console and shows the actual port when the server picked another', async () => {
+      const saved = { ...config, mcp: { host: '127.0.0.1', port: 8766 } };
+      let stored = null;
+      const { context, page, calls, errors } = await openSetup(browser, { runningOrigin: 'http://telebrain.test:8766', runningConfig: saved, storedConfig: () => stored, probeMs: 30 });
+      await toStartStep(page, 0);
+      stored = saved;
+      await page.locator('#setup-start').click();
+      await page.waitForURL(url => url.port === '8766' && url.searchParams.get('setup') === 'done');
+      await page.locator('#setup-done-next').waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('from_port'), '8765');
+      assert.equal(await page.locator('#setup-done-url').innerText(), 'http://telebrain.test:8766');
+      assert.equal(await page.locator('#setup-done-port').innerText(), '8765 被其他程式占用，已改用 8766。之後請用上面的網址。');
+      assert.equal(await page.locator('#setup-done-card-title').innerText(), '設定完成');
+      assert.equal(await page.locator('#view-settings nav.side').isVisible(), false);
+      assert.deepEqual(calls.filter(c => c.path === '/settings/api/apply').length, 1);
+      assert.equal((await context.cookies()).filter(c => c.name === 'telebrain_setup').length, 0, 'finished setup keeps no progress');
+
+      await page.reload();
+      await page.locator('#setup-done-next').waitFor();
+      await page.locator('#setup-go-overview').click();
+      await page.locator('#view-overview').waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('setup'), null);
+      await page.locator('[data-tool="settings"]').click();
+      assert.equal(await page.locator('#setup-done').isVisible(), false);
+      assert.equal(await page.locator('#view-settings nav.side').isVisible(), true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('setup wizard hides the first-run notice and keeps the unreadable-settings one', async () => {
+      const fresh = await openSetup(browser, { notice: '尚未建立設定，填好後按儲存即可' });
+      assert.equal(await fresh.page.locator('#banner').isVisible(), false);
+      await fresh.context.close();
+      const broken = await openSetup(browser, { notice: '設定讀不到，填好後按儲存會建立新的設定' });
+      assert.match(await broken.page.locator('#banner').innerText(), /設定讀不到/);
+      await broken.context.close();
+    });
+
+    await check('setup wizard shows one step at a time under the step bar', async () => {
+      const { context, page, errors } = await openSetup(browser);
+      await page.locator('#setup-brain-list input:checked').waitFor();
+      assert.deepEqual(await page.locator('#setup-steps li').evaluateAll(items => items.map(i => [i.dataset.step, i.textContent, i.dataset.state])),
+        [['provider', '1. 選擇 AI Provider', 'current'], ['token', '2. Bot token', 'todo'], ['chats', '3. 找聊天', 'todo'], ['start', '4. 啟動', 'todo']]);
+      assert.deepEqual(await visibleStepCards(page), ['setup-brain']);
+      assert.equal(await page.locator('#setup-back').isVisible(), false);
+      assert.equal(await page.locator('#setup-start').isVisible(), false);
+      assert.equal(await page.locator('#advanced-settings').isVisible(), true);
+
+      await nextStep(page);
+      assert.deepEqual(await visibleStepCards(page), ['setup-step-1']);
+      assert.equal(await page.locator('#setup-next').isDisabled(), true, 'the token comes first');
+      await page.locator('[id="f-chat.token"]').fill('not-a-token');
+      assert.equal(await page.locator('#setup-next').isDisabled(), true);
+      await page.locator('[id="f-chat.token"]').fill(setupToken);
+      await nextStep(page);
+      assert.deepEqual(await visibleStepCards(page), ['setup-step-2']);
+      await page.locator('#setup-detect').click();
+      await page.locator('#setup-results input[type=radio]').nth(1).check();
+      await nextStep(page);
+      assert.deepEqual(await visibleStepCards(page), ['setup-step-start']);
+      assert.equal(await page.locator('#setup-next').isVisible(), false);
+      assert.deepEqual(await page.locator('#setup-steps li').evaluateAll(items => items.map(i => i.dataset.state)), ['done', 'done', 'done', 'current']);
+      await page.locator('#setup-summary [data-edit="provider"]').click();
+      assert.deepEqual(await visibleStepCards(page), ['setup-brain']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('leaving the AI Provider step with a provider that is not installed asks first', async () => {
+      const { context, page, errors } = await openSetup(browser);
+      await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      await page.locator('#setup-brain-list input[value="kiro"]').check();
+      await page.locator('#setup-next').click();
+      const dialog = page.locator('#settings-apply-overlay');
+      await dialog.waitFor();
+      assert.equal(await page.locator('#settings-apply-title').innerText(), 'Kiro 還沒安裝');
+      assert.match(await page.locator('#settings-apply-description').innerText(), /啟動後大腦無法回覆/);
+      await page.locator('#cancel-settings-apply').click();
+      assert.equal(await dialog.isVisible(), false);
+      assert.deepEqual(await visibleStepCards(page), ['setup-brain']);
+      await page.locator('#setup-next').click();
+      await page.locator('#confirm-settings-apply').click();
+      assert.deepEqual(await visibleStepCards(page), ['setup-step-1']);
+      assert.equal(await page.evaluate(() => collect().brain.agent), 'kiro');
+
+      await page.locator('#setup-back').click();
+      await page.locator('#setup-brain-list input[value="claude-code"]').check();
+      await nextStep(page);
+      assert.equal(await dialog.isVisible(), false, 'an installed provider is not asked about');
+      assert.deepEqual(await visibleStepCards(page), ['setup-step-1']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('setup resumes after the page is opened again on another port without keeping the token', async () => {
+      const first = await openSetup(browser, { state: { installed: ['claude-code', 'codex'] } });
+      await first.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      await first.page.locator('#setup-brain-list input[value="codex"]').check();
+      await toChatsStep(first.page);
+      await first.page.locator('#setup-detect').click();
+      await first.page.locator('#setup-results input[type=radio]').nth(1).check();
+      const cookies = (await first.context.cookies()).filter(c => c.name === 'telebrain_setup');
+      assert.equal(cookies.length, 1);
+      const saved = decodeURIComponent(cookies[0].value);
+      assert.equal(saved.includes(setupToken) || saved.includes(setupToken.split(':')[1]), false, 'the token is not stored');
+      assert.equal(await first.page.evaluate(token => JSON.stringify({ ...localStorage }).includes(token) || JSON.stringify({ ...sessionStorage }).includes(token), setupToken), false);
+      await first.context.close();
+
+      // 重開後設定模式在另一個 port
+      const reopened = await openSetup(browser, { state: { installed: ['claude-code', 'codex'] }, secondOrigin: 'http://telebrain.test:50123' });
+      await reopened.context.addCookies(cookies);
+      await reopened.page.goto('http://telebrain.test:50123/?view=settings');
+      await reopened.page.locator('#setup-resume').waitFor();
+      assert.deepEqual(await visibleStepCards(reopened.page), ['setup-step-1']);
+      assert.equal(await reopened.page.locator('[id="f-chat.token"]').inputValue(), '');
+      assert.match(await reopened.page.locator('#setup-resume').innerText(), /AI Provider 與聊天都還在/);
+      assert.equal(await reopened.page.evaluate(() => collect().brain.agent), 'codex');
+      await reopened.page.locator('[id="f-chat.token"]').fill(setupToken);
+      await nextStep(reopened.page);
+      assert.equal(await reopened.page.locator('#setup-results input[type=radio]').isChecked(), true);
+      assert.deepEqual(await reopened.page.evaluate(() => { const c = collect().chat; return [c.admin_id, c.group_id]; }), [10000001, -100200300]);
+      await nextStep(reopened.page);
+      assert.match(await reopened.page.locator('#setup-summary').innerText(), /Codex[\s\S]*@my_bot[\s\S]*家/);
+
+      await reopened.page.locator('#setup-back').click();
+      await reopened.page.locator('#setup-back').click();
+      await reopened.page.locator('#setup-restart').click();
+      await reopened.page.locator('#setup-brain-list input:checked').waitFor();
+      assert.deepEqual(await visibleStepCards(reopened.page), ['setup-brain']);
+      assert.equal(await reopened.page.locator('#setup-resume').isVisible(), false);
+      assert.equal((await reopened.context.cookies()).filter(c => c.name === 'telebrain_setup').length, 0);
+      assert.deepEqual(reopened.errors, []);
+      await reopened.context.close();
+    });
+
+    await check('a settings event does not pull the open wizard back to the normal settings page', async () => {
+      let stored = null;
+      const { context, page, reads, errors } = await openSetup(browser, { storedConfig: () => stored });
+      await toTokenStep(page);
+      await page.waitForTimeout(150);
+      const before = reads.filter(path => path === '/settings/api/config').length;
+      stored = config;
+      await page.evaluate(() => window.__emitLiveEvent('settings'));
+      await page.waitForTimeout(200);
+      assert.equal(reads.filter(path => path === '/settings/api/config').length, before);
+      assert.deepEqual(await visibleStepCards(page), ['setup-step-1']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('setup spinner animates only without reduced motion and the page fits narrow widths', async () => {
       const spin = async reducedMotion => {
         const fx = await openSetup(browser, reducedMotion ? { reducedMotion: 'reduce' } : {});
-        await fx.page.locator('[id="f-chat.token"]').fill(setupToken);
-        await fx.page.locator('#setup-manual').click();
-        await fx.page.locator('[id="f-chat.admin_id"]').fill('42');
+        await toStartStep(fx.page, 0);
         fx.state.apply.delay = 1500;
         await fx.page.locator('#setup-start').click();
         await fx.page.locator('#setup-spinner').waitFor();
@@ -4634,34 +5084,36 @@ async function check(name, body) {
       assert.equal(await spin(true), 'none');
 
       const { context, page, errors } = await openSetup(browser);
+      const fits = async step => {
+        for (const width of [1440, 1024, 390]) {
+          await page.setViewportSize({ width, height: 900 });
+          assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${step} overflows horizontally at ${width}`);
+          const card = await page.locator('#form .setup-card:visible').boundingBox();
+          assert(card, `${step} has a card at ${width}px`);
+          assert(card.x >= 0 && card.x + card.width <= width + 1, `${step} card clipped at ${width}`);
+          assert(card.width <= 620 + 1, `${step} card wider than 620 at ${width}`);
+          await page.screenshot({ path: path.join(output, `setup-${step}-${width}.png`), fullPage: true });
+        }
+        await page.setViewportSize({ width: 1280, height: 800 });
+      };
+      await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      await fits('provider');
+      await toTokenStep(page);
       await page.locator('[id="f-chat.token"]').fill(setupToken);
+      await fits('token');
+      await nextStep(page);
       await page.locator('#setup-detect').click();
       await page.locator('#setup-results input[type=radio]').nth(1).check();
-      await page.waitForFunction(() => {
-        const ids = document.getElementById('setup-ids');
-        const start = document.getElementById('setup-start');
-        return document.getElementById('setup-step-1')?.dataset.token === 'ok'
-          && ids && !ids.hidden && start && !start.disabled;
-      });
-      for (const width of [1440, 1024, 390]) {
-        await page.setViewportSize({ width, height: 900 });
-        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `setup overflows horizontally at ${width}`);
-        const setupCard = page.locator('#setup-step-1');
-        await setupCard.waitFor({ state: 'visible' });
-        const card = await setupCard.boundingBox();
-        assert(card, `setup card has a box at ${width}px`);
-        assert(card.x >= 0 && card.x + card.width <= width + 1, `setup card clipped at ${width}`);
-        assert(card.width <= 620 + 1, `setup card wider than 620 at ${width}`);
-        await page.screenshot({ path: path.join(output, `setup-${width}.png`), fullPage: true });
-      }
+      await fits('chats');
+      await nextStep(page);
+      await fits('start');
       assert.deepEqual(errors, []);
       await context.close();
     });
-
     await check('existing settings never show the setup steps', async () => {
       const { context, page } = await fixture(browser);
       assert.equal(await page.locator('#simple-setup').isVisible(), false);
-      assert.equal(await page.locator('#setup-mark-1').isVisible(), false);
+      assert.equal(await page.locator('#setup-steps').isVisible(), false);
       assert.equal(await page.locator('#setup-token-hint').isVisible(), false);
       assert.equal(await page.locator('#setup-detect').isVisible(), false);
       assert.equal(await page.locator('#setup-start').isVisible(), false);
@@ -4672,13 +5124,11 @@ async function check(name, body) {
       await context.close();
     });
     await check('first-run setup retains its simple form', async () => {
-      const { context, page } = await fixture(browser, { firstRun: true });
+      const { context, page } = await fixture(browser, { firstRun: true, config: { ...config, agents: namedAgents('claude-code', 'temporary-agent') } });
       assert(await page.locator('#simple-setup').isVisible());
       assert.equal(await page.locator('#view-settings nav.side').isVisible(), false);
-      assert(await page.locator('label[for="f-chat.token"]').isVisible(), 'chat.token label visible in first-run');
-      assert(await page.locator('label[for="f-chat.admin_id"]').isVisible(), 'chat.admin_id label visible in first-run');
-      assert(await page.locator('label[for="f-chat.group_id"]').isVisible(), 'chat.group_id label visible in first-run');
-      assert.equal(await page.locator('#view-settings input:not([type=radio]):visible').count(), 3, 'first-run shows exactly three fields besides the brain choice');
+      await page.locator('#setup-brain-list input:checked').waitFor();
+      assert.equal(await page.locator('#view-settings input:not([type=radio]):visible').count(), 0, 'the first step asks for no typed field');
       assert.equal(await page.locator('#setup-brain-list input[type=radio]:visible').count(), 5, 'first-run offers the five brains');
       await page.locator('#advanced-settings').click();
       assert(await page.locator('#view-settings nav.side').isVisible());
@@ -4689,7 +5139,7 @@ async function check(name, body) {
       const agentRow = page.locator('.readfirst-row').filter({ has: agentInput });
       const origVal = await agentRow.locator('.readfirst-value').innerText();
       await agentRow.locator('.readfirst-edit').click();
-      await agentInput.fill('temporary-agent');
+      await agentInput.selectOption('temporary-agent');
       await agentRow.locator('.readfirst-cancel').click();
       assert.equal(await agentRow.locator('.readfirst-value').innerText(), origVal);
       assert(await page.locator('#settings-save-bar').isHidden(), 'save bar hidden after cancel');
@@ -4699,7 +5149,7 @@ async function check(name, body) {
     });
 
     await check('brain shortcut preserves first-run home allowlist', async () => {
-      const { context, page } = await fixture(browser, { firstRun: true });
+      const { context, page } = await fixture(browser, { firstRun: true, config: { ...config, agents: namedAgents('claude-code', 'custom-agent') } });
       await page.locator('#brain-indicator').click();
       assert(await page.locator('[data-section-panel="brain"]').isVisible());
       assert.deepEqual(await page.evaluate(() => collect().chat.allowed), {

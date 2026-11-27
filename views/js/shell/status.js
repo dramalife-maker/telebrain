@@ -137,6 +137,7 @@ async function refreshStatus() {
     pendingApply = res.settings_pending_apply;
     updateSettingsState();
   }
+  updatePortConflict(res);
   setText('runtime-info', 'v' + res.version + ' · 已運行 ' + formatUptime(res.uptime_seconds));
   el('runtime-info').hidden = false;
   if (typeof syncChangelogIndicator === 'function') syncChangelogIndicator(res.version);

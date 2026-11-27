@@ -131,3 +131,27 @@ func Test_LogsSource_FingerprintFollowsNewestLog(t *testing.T) {
 		t.Fatal("appending to the newest log did not change the fingerprint")
 	}
 }
+
+// Feature: 控制台即時事件
+//
+//	Scenario: 清單狀態變化才改指紋（setup-wizard: First reply checks the item）
+//	  Given 清單狀態來源
+//	  When 內容不變、改變、讀取失敗
+//	  Then 內容不變指紋不變，其餘不同；主題是 onboarding
+func Test_OnboardingSource_FingerprintFollowsResponse(t *testing.T) {
+	var response any = map[string]bool{"brain_replied": false}
+	var failure error
+	source := events.OnboardingSource(func(context.Context) (any, error) { return response, failure })
+	ctx := context.Background()
+	base := source.Fingerprint(ctx)
+
+	same := source.Fingerprint(ctx)
+	response = map[string]bool{"brain_replied": true}
+	changed := source.Fingerprint(ctx)
+	failure = errors.New("db")
+	failed := source.Fingerprint(ctx)
+
+	if source.Topic != "onboarding" || same != base || changed == base || failed == changed {
+		t.Fatalf("topic %q: %q %q %q %q", source.Topic, base, same, changed, failed)
+	}
+}

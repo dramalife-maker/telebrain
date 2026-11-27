@@ -24,11 +24,15 @@ func (repository *memoryRepository) Save(_ context.Context, config settingsdomai
 
 // fakeRuntime is a command.Runtime with a configurable port state.
 type fakeRuntime struct {
-	boundPort    *uint16
-	isPortFree   bool
+	boundPort  *uint16
+	isPortFree bool
+	// busy are ports that cannot be bound although isPortFree.
+	busy         map[uint16]bool
 	pendingCount int
 }
 
-func (runtime *fakeRuntime) BoundPort() *uint16          { return runtime.boundPort }
-func (runtime *fakeRuntime) IsPortAvailable(uint16) bool { return runtime.isPortFree }
-func (runtime *fakeRuntime) MarkPendingApply()           { runtime.pendingCount++ }
+func (runtime *fakeRuntime) BoundPort() *uint16 { return runtime.boundPort }
+func (runtime *fakeRuntime) IsPortAvailable(port uint16) bool {
+	return runtime.isPortFree && !runtime.busy[port]
+}
+func (runtime *fakeRuntime) MarkPendingApply() { runtime.pendingCount++ }

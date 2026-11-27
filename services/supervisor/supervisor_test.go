@@ -20,6 +20,7 @@ import (
 	"telebrain/application/settings/query"
 	"telebrain/cmd/rdbms/migrate"
 	settingsctrl "telebrain/controllers/settings"
+	setupctrl "telebrain/controllers/setup"
 	statusctrl "telebrain/controllers/status"
 	"telebrain/database/repository"
 	"telebrain/domain/relay"
@@ -70,6 +71,7 @@ type statusBody struct {
 	Mode                 string  `json:"mode"`
 	Reason               *string `json:"reason"`
 	SettingsPendingApply bool    `json:"settings_pending_apply"`
+	OccupiedPort         *int    `json:"occupied_port"`
 }
 
 // fakeTelegram records Bot API calls; getUpdates waits briefly and returns nothing.
@@ -188,6 +190,12 @@ func startSupervisorFull(t *testing.T, telegramURL string, prepare func(*supervi
 // real conversation service without any feature.
 func startSupervisorConversation(t *testing.T, telegramURL string, prepare func(*supervisor.State), sync supervisor.SyncStarter, userClient supervisor.UserClientStarter, conversationStarter supervisor.Conversation, inbox ...supervisor.InboxStarter) *harness {
 	t.Helper()
+	return startSupervisorStored(t, telegramURL, nil, prepare, sync, userClient, conversationStarter, inbox...)
+}
+
+// startSupervisorStored is startSupervisorConversation on a database that already holds stored; nil leaves it empty.
+func startSupervisorStored(t *testing.T, telegramURL string, stored *settingsdomain.Config, prepare func(*supervisor.State), sync supervisor.SyncStarter, userClient supervisor.UserClientStarter, conversationStarter supervisor.Conversation, inbox ...supervisor.InboxStarter) *harness {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*waitTimeout)
 	t.Cleanup(cancel)
 	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "supervisor.db"))
@@ -200,6 +208,11 @@ func startSupervisorConversation(t *testing.T, telegramURL string, prepare func(
 	}
 
 	settingsRepository := repository.NewSettingsRepository(db)
+	if stored != nil {
+		if err := settingsRepository.Save(ctx, *stored); err != nil {
+			t.Fatal(err)
+		}
+	}
 	state := supervisor.NewState()
 	if prepare != nil {
 		prepare(state)
@@ -208,7 +221,7 @@ func startSupervisorConversation(t *testing.T, telegramURL string, prepare func(
 	console := routers.NewConsole(
 		settingsctrl.NewController(query.NewGetConfig(settingsRepository), command.NewSaveConfig(settingsRepository, state), command.NewApplyConfig(gate)),
 		statusctrl.NewController(state),
-		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{}, state,
+		nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{Setup: setupctrl.NewController(nil, nil, nil, command.NewUseFreePort(settingsRepository, state, state, gate))}, state,
 	)
 	output := &lockedBuffer{}
 	if conversationStarter == nil {

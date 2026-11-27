@@ -46,7 +46,8 @@ function showSection(name) {
   }
   if (activeTool === 'settings') writeView();
   if (name === 'models') {
-    loadModelCatalogCard('claude-code');
+    openProviderSection();
+    loadModelCatalogCard(providerState.selected);
   }
   if (name === 'whitelist') {
     if (typeof refreshInboxDialogs === 'function') refreshInboxDialogs();

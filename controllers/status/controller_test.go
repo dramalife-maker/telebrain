@@ -69,3 +69,20 @@ func Test_Controller_Get_ReportsSetupReason(t *testing.T) {
 		t.Fatalf("body = %+v", body)
 	}
 }
+
+// Feature: 狀態 API
+//
+//	Scenario: 因 port 衝突進設定模式時帶出被占用的 port（setup-wizard: Port conflict in setup mode）
+//	  Given 因 8765 被占用的 setup 模式
+//	  When GET /api/status
+//	  Then occupied_port 為 8765；沒有衝突時為 null
+func Test_Controller_Get_ReportsTheOccupiedPort(t *testing.T) {
+	occupied := uint16(8765)
+
+	_, conflict := getStatus(t, runtimedomain.Snapshot{Mode: entity.ModeSetup, OccupiedPort: &occupied})
+	_, plain := getStatus(t, runtimedomain.Snapshot{Mode: entity.ModeSetup})
+
+	if conflict.OccupiedPort == nil || *conflict.OccupiedPort != 8765 || plain.OccupiedPort != nil {
+		t.Fatalf("conflict = %+v, plain = %+v", conflict, plain)
+	}
+}

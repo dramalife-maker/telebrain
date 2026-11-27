@@ -26,6 +26,8 @@ type Response struct {
 	Version              string      `json:"version"`
 	UptimeSeconds        int64       `json:"uptime_seconds"`
 	SettingsPendingApply bool        `json:"settings_pending_apply"`
+	// OccupiedPort is the port that kept the runtime from starting, null otherwise.
+	OccupiedPort *uint16 `json:"occupied_port"`
 }
 
 // Get returns the mode, version and uptime.
@@ -38,5 +40,6 @@ func (controller *Controller) Get(*handler.EmptyRequest) (Response, error) {
 		Version:              environment.Version(),
 		UptimeSeconds:        snapshot.UptimeSeconds,
 		SettingsPendingApply: snapshot.SettingsPendingApply,
+		OccupiedPort:         snapshot.OccupiedPort,
 	}, nil
 }

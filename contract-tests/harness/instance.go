@@ -337,6 +337,12 @@ func (instance *Instance) configure(ctx context.Context, t *testing.T, opts Opti
 	}
 }
 
+// FillConfig applies to a template configuration what Start would save: the allowed chat of this instance, its MCP
+// port and its fake agent.
+func (instance *Instance) FillConfig(config map[string]any) {
+	instance.fillConfig(config, Options{ChatID: instance.ChatID, UserID: instance.UserID, Agent: instance.Agent})
+}
+
 // fillConfig 把範本設定改成：允許的聊天與使用者、本實例的 MCP 與假 agent。
 func (instance *Instance) fillConfig(config map[string]any, opts Options) {
 	allowed := map[string]any{

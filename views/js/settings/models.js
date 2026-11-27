@@ -211,6 +211,7 @@ function selectModelProfileTab(profile) {
     const p = card.getAttribute('data-model-profile');
     card.hidden = p !== profile;
   }
+  showProviderTab(profile);
   loadModelCatalogCard(profile, false);
 }
 

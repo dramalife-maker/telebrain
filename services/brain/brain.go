@@ -13,6 +13,7 @@ import (
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/memory"
+	onboardingdomain "telebrain/domain/onboarding"
 	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	"telebrain/domain/session"
@@ -126,6 +127,8 @@ type Options struct {
 	Audit AuditWriter
 	// Followups gives the sessions the results of finished followups.
 	Followups FollowupNotices
+	// Turns is told how the turns that answer users end; nil records nothing.
+	Turns onboardingdomain.TurnRecorder
 	// Now is time.Now in production.
 	Now func() time.Time
 }
@@ -202,6 +205,7 @@ func New(options Options) *Brain {
 func (brain *Brain) Handle(ctx context.Context, message chat.IncomingMessage) error {
 	active, err := brain.ensureSlot(ctx, message.ConversationID, message.ThreadID, false)
 	if err != nil {
+		brain.recordFailure(brain.agentOf(ctx, message.ConversationID, message.ThreadID), failureText(err))
 		return err
 	}
 	notice := ""
@@ -681,7 +685,8 @@ func (brain *Brain) runTurn(ctx context.Context, active *slot, chatID string, th
 	active.mutex.Unlock()
 
 	// 3. 送出回覆
-	finalID := brain.deliver(ctx, chatID, threadID, placeholder, resolved)
+	finalID, isDelivered := brain.deliver(ctx, chatID, threadID, placeholder, resolved)
+	brain.recordTurn(active, promptErr, isDelivered)
 	if turn != nil {
 		var recorded *int64
 		if number, parseErr := strconv.ParseInt(finalID, 10, 64); parseErr == nil {
@@ -699,12 +704,41 @@ func (brain *Brain) runTurn(ctx context.Context, active *slot, chatID string, th
 }
 
 func errorReply(err error) resolvedReply {
+	return resolvedReply{text: errorPrefix + failureText(err), format: chat.FormatPlain}
+}
+
+// failureText is the error of a failed turn, with the login hint before it when the error calls for one.
+func failureText(err error) string {
 	text := err.Error()
-	hint := ""
 	if line := domain.LoginHint(text); line != "" {
-		hint = line + "\n"
+		return line + "\n" + text
 	}
-	return resolvedReply{text: errorPrefix + hint + text, format: chat.FormatPlain}
+	return text
+}
+
+// recordTurn tells the recorder how a turn ended; a reply that could not be sent says nothing about the brain.
+func (brain *Brain) recordTurn(active *slot, promptErr error, isDelivered bool) {
+	switch {
+	case promptErr != nil:
+		brain.recordFailure(*active.record.Agent, failureText(promptErr))
+	case isDelivered && brain.options.Turns != nil:
+		brain.options.Turns.RecordReply()
+	}
+}
+
+func (brain *Brain) recordFailure(agent, reason string) {
+	if brain.options.Turns != nil {
+		brain.options.Turns.RecordFailure(agent, reason)
+	}
+}
+
+// agentOf is the agent a session of the conversation opens with: the recorded one, else the brain agent.
+func (brain *Brain) agentOf(ctx context.Context, chatID string, threadID *string) string {
+	recorded, err := brain.options.SessionReader.Handle(ctx, chatID, threadID)
+	if err == nil && recorded != nil && recorded.Agent != nil {
+		return *recorded.Agent
+	}
+	return brain.options.Brain.Agent
 }
 
 // takeReply prefers the reply the agent queued with send_message, then the streamed text, then a fixed notice.
@@ -754,8 +788,9 @@ func FileDisplayName(path string) string {
 }
 
 // deliver edits the placeholder with a plain or html reply; a rich message replaces the placeholder with a new message.
-// It returns the id of the message that holds the reply, or "" when a rich message could not be sent.
-func (brain *Brain) deliver(ctx context.Context, chatID string, threadID *string, placeholder string, reply resolvedReply) string {
+// It returns the id of the message that holds the reply, or "" when a rich message could not be sent, and whether
+// the reply reached the chat.
+func (brain *Brain) deliver(ctx context.Context, chatID string, threadID *string, placeholder string, reply resolvedReply) (string, bool) {
 	messenger := brain.options.Messenger
 	if reply.format == chat.FormatRichMessage {
 		if err := messenger.Delete(ctx, chatID, placeholder); err != nil {
@@ -764,13 +799,14 @@ func (brain *Brain) deliver(ctx context.Context, chatID string, threadID *string
 		sent, err := messenger.Send(ctx, chat.SendRequest{ChatID: chatID, ThreadID: threadID, Text: reply.text, Format: chat.FormatRichMessage})
 		if err != nil {
 			slog.WarnContext(ctx, "could not send the rich message", "error", err)
-			return ""
+			return "", false
 		}
-		return sent
+		return sent, true
 	}
 	fitted := Fit(reply.text, messenger.MaxMessageLength())
 	if err := messenger.Edit(ctx, chatID, placeholder, fitted, reply.format); err != nil {
 		slog.WarnContext(ctx, "could not edit the placeholder", "error", err)
+		return placeholder, false
 	}
-	return placeholder
+	return placeholder, true
 }

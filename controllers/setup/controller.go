@@ -4,6 +4,7 @@ package setup
 import (
 	"errors"
 
+	settingscommand "telebrain/application/settings/command"
 	settingsquery "telebrain/application/settings/query"
 	"telebrain/controllers/handler"
 	settingsdomain "telebrain/domain/settings"
@@ -16,11 +17,12 @@ type Controller struct {
 	profiles  *settingsquery.ListBrainProfiles
 	handshake *settingsquery.GetBrainHandshake
 	chats     *settingsquery.ListSetupChats
+	freePort  *settingscommand.UseFreePort
 }
 
 // NewController creates the controller.
-func NewController(profiles *settingsquery.ListBrainProfiles, handshake *settingsquery.GetBrainHandshake, chats *settingsquery.ListSetupChats) *Controller {
-	return &Controller{profiles: profiles, handshake: handshake, chats: chats}
+func NewController(profiles *settingsquery.ListBrainProfiles, handshake *settingsquery.GetBrainHandshake, chats *settingsquery.ListSetupChats, freePort *settingscommand.UseFreePort) *Controller {
+	return &Controller{profiles: profiles, handshake: handshake, chats: chats, freePort: freePort}
 }
 
 // Profile is one brain of the list.

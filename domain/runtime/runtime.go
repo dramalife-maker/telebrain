@@ -9,6 +9,9 @@ type Snapshot struct {
 	Reason               *string
 	UptimeSeconds        int64
 	SettingsPendingApply bool
+	// OccupiedPort is the configured port that could not be bound when that is why the process is in setup mode;
+	// nil otherwise.
+	OccupiedPort *uint16
 }
 
 // StatusProvider returns the current Snapshot.

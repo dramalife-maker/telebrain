@@ -51,6 +51,10 @@
         <span class="reason-label">設定模式原因：</span><span id="status-reason"></span>
       </aside>
       <p id="overview-todos-error" class="planning-error" hidden></p>
+      <section id="overview-checklist" class="checklist-card" aria-labelledby="overview-checklist-title" hidden>
+        <div class="checklist-head"><h2 id="overview-checklist-title">下一步</h2><button type="button" id="overview-checklist-dismiss" class="setup-link">不再顯示</button></div>
+        <div id="overview-checklist-items"></div>
+      </section>
       <section class="overview-week-strip" id="overview-week-strip" aria-label="本週">
         <div class="week-strip-head">
           <h2 id="overview-heading" class="week-heading"></h2>
@@ -234,7 +238,7 @@
     <div class="settings-group-heading" data-groups="brain agents models">大腦與 Agent</div>
     <button type="button" data-section="brain">大腦</button>
     <button type="button" data-section="agents">Agent</button>
-    <button type="button" data-section="models">模型</button>
+    <button type="button" data-section="models">AI Provider</button>
     <div class="settings-group-heading" data-groups="system todo-types todo-sync logs">系統</div>
     <button type="button" data-section="system">系統</button>
     <button type="button" data-section="todo-types" data-advanced>待辦類型</button>
@@ -250,20 +254,23 @@
       <p id="reconnect-notice" class="settings-notice" hidden><a id="reconnect-link">重新連線查看狀態</a>，確認服務是否已恢復。</p>
       <div id="simple-setup" hidden>
         <h1>把 telebrain 接上你的 Telegram</h1>
-        <p class="setup-text">三個步驟，幾分鐘就能完成。設定只存在這台電腦。</p>
+        <p class="setup-text">照步驟做，幾分鐘就能完成。設定只存在這台電腦，中途關掉下次可以接著做。</p>
       </div>
       <form id="form" onsubmit="return false">
         <section data-section-panel="chat">
+          <p id="setup-steps-compact" class="setup-only"></p>
+          <ol id="setup-steps" class="setup-only" aria-label="設定步驟"></ol>
+          <p id="setup-resume" class="setup-note setup-only" hidden><span id="setup-resume-text"></span> <button type="button" id="setup-restart" class="setup-link">從頭開始</button></p>
           <div id="setup-brain" class="setup-card setup-only">
-            <div class="setup-card-head"><span id="setup-mark-brain" class="setup-mark">1</span><h2>選大腦</h2></div>
-            <p class="setup-text">大腦是實際回覆你的 AI 工具，要先裝在這台電腦上；telebrain 不會幫你安裝。</p>
-            <div id="setup-brain-list" class="setup-results" role="radiogroup" aria-label="大腦"></div>
+            <div class="setup-card-head"><h2>選擇 AI Provider</h2></div>
+            <p class="setup-text">選一個 AI Provider 擔任大腦，也就是實際回覆你的角色。它要先裝在這台電腦上；telebrain 不會幫你安裝。</p>
+            <div id="setup-brain-list" class="setup-results" role="radiogroup" aria-label="AI Provider"></div>
             <p id="setup-brain-status" class="setup-brain-status" role="status" aria-live="polite" hidden></p>
             <div id="setup-brain-guide" class="setup-brain-guide" hidden></div>
             <div class="setup-actions"><button type="button" id="setup-brain-recheck" class="secondary" hidden>重新檢查</button></div>
           </div>
           <div id="setup-step-1" class="setup-card">
-            <div class="setup-card-head setup-only"><span id="setup-mark-1" class="setup-mark">2</span><h2>貼上 Bot token</h2></div>
+            <div class="setup-card-head setup-only"><h2>貼上 Bot token</h2></div>
             <p class="setup-text setup-only">在 Telegram 找 <b>@BotFather</b>，傳 <code>/newbot</code> 建立一個 bot，它會回給你一串 token。</p>
             <div class="row">
               <label for="f-chat.token">Bot token</label>
@@ -272,8 +279,8 @@
             </div>
             <span id="setup-token-hint" class="setup-hint setup-only"></span>
           </div>
-          <div id="setup-step-2" class="setup-card" data-locked="false">
-            <div class="setup-card-head setup-only"><span id="setup-mark-2" class="setup-mark">3</span><h2>找到你和你的群組</h2></div>
+          <div id="setup-step-2" class="setup-card">
+            <div class="setup-card-head setup-only"><h2>找到你和你的群組</h2></div>
             <p class="setup-text setup-only">用你自己的帳號傳一則訊息給 bot（想用群組的話，把 bot 加進群組後在群組裡傳），然後按「偵測」。偵測期間請不要讓這個 bot 在別處執行。</p>
             <div class="setup-actions setup-only">
               <button type="button" id="setup-detect" class="secondary">偵測</button>
@@ -292,6 +299,11 @@
               </div>
               <p class="setup-hint setup-only setup-ids-note">家用群組 ID 可留空，留空時以你和 bot 的私訊為主場。</p>
             </div>
+          </div>
+          <div id="setup-step-start" class="setup-card setup-only" hidden>
+            <div class="setup-card-head"><h2>確認後啟動</h2></div>
+            <dl id="setup-summary"></dl>
+            <p class="setup-text">其他設定使用預設值，啟動後可到「設定」調整。</p>
           </div>
           <div class="row" data-advanced>
             <label for="f-chat.home_thread_id">主場話題 ID（可選）</label>
@@ -424,8 +436,9 @@
           <p class="page-description">主場大腦會隨 Telegram /agent 切換。預設 Agent 在尚無工作階段紀錄時使用。</p>
           <div class="row">
             <label for="f-brain.agent">預設 Agent</label>
-            <input id="f-brain.agent" type="text">
+            <select id="f-brain.agent"></select>
           </div>
+          <p class="hint">從已設定的 Agent 裡選。要檢查安裝狀態或建立新的 Agent，到 <a id="brain-to-providers" href="?view=settings&amp;section=models">AI Provider</a>。</p>
           <div class="row">
             <label for="f-brain.model">模型（可選）</label>
             <select id="f-brain.model"><option value="">（預設）</option></select>
@@ -467,6 +480,7 @@
           <p class="hint">定時喚醒主對話的 agent，依 brain 工作目錄的 <code>HEARTBEAT.md</code> 清單行動；回覆 <code>HEARTBEAT_OK</code> 時不發訊息。時段含起點不含終點，可跨夜，台灣時間；空白＝全天。</p>
         </section>
         <section data-section-panel="agents" data-advanced hidden>
+          <p id="agent-created-note" class="setup-note" role="status" hidden></p>
           <div class="agent-container">
             <div class="agent-search-bar">
               <label for="agent-search" class="visually-hidden">搜尋 agent</label>
@@ -478,12 +492,27 @@
         </section>
         <section data-section-panel="models" data-advanced hidden>
           <div id="model-catalog" class="models-container">
-            <div role="tablist" aria-label="Profile" class="models-tablist">
-              <button type="button" role="tab" data-model-profile-tab="claude-code" aria-selected="true" class="active">claude-code <span class="models-tab-count"></span></button>
-              <button type="button" role="tab" data-model-profile-tab="cursor" aria-selected="false">cursor <span class="models-tab-count"></span></button>
-              <button type="button" role="tab" data-model-profile-tab="kiro" aria-selected="false">kiro <span class="models-tab-count"></span></button>
-              <button type="button" role="tab" data-model-profile-tab="codex" aria-selected="false">codex <span class="models-tab-count"></span></button>
-              <button type="button" role="tab" data-model-profile-tab="agy" aria-selected="false">agy <span class="models-tab-count"></span></button>
+            <div role="tablist" aria-label="AI Provider" class="models-tablist">
+              <button type="button" role="tab" data-model-profile-tab="claude-code" aria-selected="true" class="active">Claude Code <span class="models-tab-count"></span></button>
+              <button type="button" role="tab" data-model-profile-tab="cursor" aria-selected="false">Cursor <span class="models-tab-count"></span></button>
+              <button type="button" role="tab" data-model-profile-tab="agy" aria-selected="false">Antigravity <span class="models-tab-count"></span></button>
+              <button type="button" role="tab" data-model-profile-tab="kiro" aria-selected="false">Kiro <span class="models-tab-count"></span></button>
+              <button type="button" role="tab" data-model-profile-tab="codex" aria-selected="false">Codex <span class="models-tab-count"></span></button>
+            </div>
+            <div id="provider-panel" class="provider-panel">
+              <div class="provider-row">
+                <span id="provider-installed" class="setup-brain-state"></span>
+                <button type="button" id="provider-recheck" class="secondary small">重新檢查</button>
+              </div>
+              <p id="provider-check" class="setup-brain-status" role="status" aria-live="polite" hidden></p>
+              <div class="provider-row">
+                <button type="button" id="provider-create-agent">用這個 Provider 建立 Agent</button>
+                <span class="setup-hint">到 Agent 區新增一筆使用這個 Provider 的 Agent，大腦不變。</span>
+              </div>
+              <p id="provider-missing-note" class="setup-hint" data-state="bad" hidden>還沒安裝：可以先建立 Agent，但裝好前無法執行。</p>
+              <p id="provider-limit" class="setup-hint"></p>
+              <div id="provider-guide" class="setup-brain-guide"></div>
+              <h3 class="provider-models-title">模型</h3>
             </div>
             <div class="model-catalog-card" data-model-profile="claude-code">
               <div class="model-catalog-toolbar">
@@ -597,17 +626,46 @@
         </section>
       </form>
       <div id="setup-footer" hidden>
-        <button type="button" id="setup-start"><span id="setup-spinner" class="setup-spinner" aria-hidden="true" hidden></span><span id="setup-start-text">儲存並啟動</span></button>
-        <span class="setup-hint">其他設定（收件匣、大腦、Agent）啟動後再到「設定」慢慢調。</span>
-        <button type="button" id="advanced-settings" class="secondary small">進階設定</button>
+        <div class="setup-nav">
+          <button type="button" id="setup-back" class="secondary">上一步</button>
+          <button type="button" id="setup-next" class="setup-primary">下一步</button>
+          <button type="button" id="setup-start" class="setup-primary"><span id="setup-spinner" class="setup-spinner" aria-hidden="true" hidden></span><span id="setup-start-text">儲存並啟動</span></button>
+        </div>
+        <div class="setup-advanced"><button type="button" id="advanced-settings" class="setup-link">進階設定</button></div>
       </div>
+      <section id="port-conflict" aria-labelledby="port-conflict-heading" hidden>
+        <div class="setup-done-heading">
+          <h1 id="port-conflict-heading">telebrain 還沒啟動</h1>
+          <p class="setup-text">處理下面這個問題就能繼續。</p>
+        </div>
+        <div class="setup-card">
+          <div class="setup-card-head"><h2 id="port-conflict-title"></h2></div>
+          <p class="setup-text">telebrain 的大腦工具要用這個 port，所以現在停在設定模式。你原本的設定都還在。</p>
+          <p id="port-conflict-message" class="setup-message" role="alert" hidden></p>
+          <div class="setup-actions">
+            <button type="button" id="use-free-port">改用空的 port 並啟動</button>
+            <button type="button" id="port-conflict-advanced" class="setup-link">進階設定</button>
+          </div>
+        </div>
+      </section>
       <section id="setup-done" aria-label="設定完成" hidden>
-        <span class="setup-live"><span class="setup-dot" aria-hidden="true"></span>bot 已啟動</span>
-        <h1>到 Telegram 跟它打個招呼</h1>
-        <p id="setup-done-text"></p>
+        <div class="setup-done-heading">
+          <h1 id="setup-done-title">到 Telegram 跟它打個招呼</h1>
+          <p id="setup-done-text"></p>
+        </div>
+        <div class="setup-card">
+          <div class="setup-card-head"><h2 id="setup-done-card-title">設定完成</h2></div>
+          <span id="setup-done-live" class="setup-live"><span class="setup-dot" aria-hidden="true"></span>bot 已啟動</span>
+          <div id="setup-done-address" class="setup-url"><span class="setup-text">控制台網址</span><code id="setup-done-url"></code><button type="button" id="setup-done-copy" class="secondary small">複製</button></div>
+          <p id="setup-done-port" class="setup-note" hidden></p>
+        </div>
+        <div id="setup-done-next" class="setup-card">
+          <div class="setup-card-head"><h2>下一步</h2></div>
+          <div id="setup-done-checklist"></div>
+        </div>
         <div class="setup-done-actions">
-          <a id="setup-go-overview" class="setup-go primary">前往總覽</a>
           <a id="setup-go-settings" class="setup-go">繼續調整設定</a>
+          <a id="setup-go-overview" class="setup-go primary">前往總覽</a>
         </div>
       </section>
       <div id="settings-save-bar" role="status" hidden>
@@ -867,6 +925,7 @@
 <script src="/static/js/shell/status.js"></script>
 <script src="/static/js/shell/changelog.js"></script>
 <script src="/static/js/shell/nav.js"></script>
+  <script src="/static/js/shell/checklist.js"></script>
 <script src="/static/js/shell/drilldown.js"></script>
 <script src="/static/js/planning/date.js"></script>
 <script src="/static/js/planning/todos.js"></script>
@@ -895,7 +954,9 @@
 <script src="/static/js/settings/readfirst.js"></script>
 <script src="/static/js/settings/brain-guides.js"></script>
 <script src="/static/js/settings/brain-setup.js"></script>
-<script src="/static/js/settings/setup.js"></script>
+<script src="/static/js/settings/providers.js"></script>
+  <script src="/static/js/settings/setup.js"></script>
+  <script src="/static/js/settings/port-conflict.js"></script>
 <script src="/static/js/settings/actions.js"></script>
 <script src="/static/js/app.js"></script>
 </body>

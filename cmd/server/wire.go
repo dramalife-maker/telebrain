@@ -20,6 +20,7 @@ import (
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
 	modelcatalogapp "telebrain/application/modelcatalog"
+	onboardingquery "telebrain/application/onboarding/query"
 	projectcommand "telebrain/application/project/command"
 	projectquery "telebrain/application/project/query"
 	scheduling "telebrain/application/schedule"
@@ -45,6 +46,7 @@ import (
 	mcpctrl "telebrain/controllers/mcp"
 	memoryctrl "telebrain/controllers/memory"
 	modelsctrl "telebrain/controllers/models"
+	onboardingctrl "telebrain/controllers/onboarding"
 	portcheckctrl "telebrain/controllers/portcheck"
 	projectctrl "telebrain/controllers/project"
 	schedulectrl "telebrain/controllers/schedule"
@@ -85,6 +87,7 @@ import (
 	"telebrain/services/heartbeat"
 	inboxservice "telebrain/services/inbox"
 	"telebrain/services/mcp"
+	onboardingservice "telebrain/services/onboarding"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
 	"telebrain/services/telegram"
@@ -152,6 +155,7 @@ var (
 		projectcommand.NewSetProjectWritable,
 		projectcommand.NewRemoveProject,
 		projectquery.NewListProjects,
+		wire.Bind(new(onboardingquery.ProjectLister), new(*projectquery.ListProjects)),
 		repository.NewProjectProposalRepository,
 		wire.Bind(new(projectdomain.ProposalRepository), new(*repository.ProjectProposalRepository)),
 		projectcommand.NewProposeProject,
@@ -276,9 +280,11 @@ var (
 		conversation.NewMemoryNotifier,
 		wire.Bind(new(mcp.MemoryNotifier), new(*conversation.MemoryNotifier)),
 		conversation.NewService,
+		provideTurnLog,
+		wire.Bind(new(onboardingquery.TurnSource), new(*onboardingservice.TurnLog)),
+		provideConversation,
 		heartbeat.NewHandle,
 		provideHeartbeatSetup,
-		wire.Bind(new(supervisor.Conversation), new(*conversation.Service)),
 	)
 
 	// EventSet provides the change-event hub every command publishes to.
@@ -325,7 +331,7 @@ var (
 	// SettingsSet provides the settings use cases and their controller.
 	SettingsSet = wire.NewSet(
 		query.NewGetConfig,
-		command.NewSaveConfig,
+		provideSaveConfig,
 		command.NewApplyConfig,
 		settingsctrl.NewController,
 	)
@@ -342,6 +348,7 @@ var (
 		userclientcommand.NewSubmitPassword,
 		userclientcommand.NewDisableUserClient,
 		userclientquery.NewGetStatus,
+		wire.Bind(new(onboardingquery.UserClientStatus), new(*userclientquery.GetStatus)),
 		userclientquery.NewListDialogs,
 		provideUserClientService,
 		wire.Bind(new(supervisor.UserClientStarter), new(*userclientservice.Service)),
@@ -434,6 +441,10 @@ var (
 		provideChatDetector,
 		wire.Bind(new(settingsdomain.ChatDetector), new(*telegram.ChatDetector)),
 		query.NewListSetupChats,
+		command.NewUseFreePort,
+		provideAutoStartReader,
+		onboardingquery.NewGetChecklist,
+		onboardingctrl.NewController,
 		setupctrl.NewController,
 		provideConsoleExtras,
 	)

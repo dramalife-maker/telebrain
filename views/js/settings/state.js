@@ -29,6 +29,8 @@ function settingsChanges() {
   return changes;
 }
 function updateSettingsState() {
+  // agent 的新增、改名與停用要反映在大腦下拉
+  if (typeof setBrainAgent === 'function' && el('f-brain.agent').options.length) setBrainAgent(val('f-brain.agent'));
   const changes = settingsChanges();
   const dirty = changes.length > 0;
   const state = el('settings-state');

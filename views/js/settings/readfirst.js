@@ -1,4 +1,4 @@
-const settingsGroupNames = { chat: '聊天', inbox: '收件匣規則', whitelist: '收件匣白名單', brain: '大腦', agents: 'Agent', models: '模型', system: '系統', 'todo-types': '待辦類型', 'todo-sync': '外部同步', logs: '日誌' };
+const settingsGroupNames = { chat: '聊天', inbox: '收件匣規則', whitelist: '收件匣白名單', brain: '大腦', agents: 'Agent', models: 'AI Provider', system: '系統', 'todo-types': '待辦類型', 'todo-sync': '外部同步', logs: '日誌' };
 let settingsSecretHints = {};
 const settingsReadfirstRows = new Map();
 const settingsSecretPaths = { 'f-chat.token': 'chat.token', 'f-uc.api_hash': 'inbox.user_client_api_hash' };
@@ -187,7 +187,7 @@ function renderSettingsGroups() {
     whitelist: `${(config.inbox?.dm_whitelist || []).length} 個私訊 · ${(config.inbox?.group_whitelist || []).length} 個群組`,
     brain: `${config.brain?.agent || '未設定'} · ${config.brain?.model || '預設模型'}`,
     agents: `${Object.keys(config.agents || {}).length} 個 Agent`,
-    models: '各 Agent 的模型清單',
+    models: '安裝、登入與模型清單',
     system: `MCP ${config.mcp?.host}:${config.mcp?.port} · 台灣時間`,
     'todo-types': typeof todoTypeSummary === 'function' ? todoTypeSummary() : '',
     'todo-sync': typeof todoSyncSummary === 'function' ? todoSyncSummary() : '',
@@ -195,7 +195,7 @@ function renderSettingsGroups() {
   } : {};
   for (const name of Object.keys(settingsGroupNames)) setText('settings-summary-' + name, summaries[name] || '');
   setText('settings-detail-title', settingsGroupNames[settingsSection]);
-  setText('settings-effect', settingsSection === 'models' ? '● 勾選即時生效，不用儲存' : (settingsSection === 'todo-types' || settingsSection === 'todo-sync') ? '● 變更立即生效，不用儲存' : settingsSection === 'agents' ? '◇ 儲存後，下次開啟工作階段生效' : settingsSection === 'logs' ? '每 3 秒更新' : '◇ 儲存並重啟後生效');
+  setText('settings-effect', settingsSection === 'models' ? '● 模型勾選即時生效，不用儲存' : (settingsSection === 'todo-types' || settingsSection === 'todo-sync') ? '● 變更立即生效，不用儲存' : settingsSection === 'agents' ? '◇ 儲存後，下次開啟工作階段生效' : settingsSection === 'logs' ? '每 3 秒更新' : '◇ 儲存並重啟後生效');
 }
 
 function filterSettingsGroups() {
@@ -203,7 +203,7 @@ function filterSettingsGroups() {
   for (const button of document.querySelectorAll('#view-settings nav.side [data-section]')) {
     const name = button.dataset.section;
     const panel = document.querySelector(`[data-section-panel="${name}"]`);
-    const nameMatch = settingsGroupNames[name].toLowerCase().includes(query);
+    const nameMatch = settingsGroupNames[name].toLowerCase().includes(query) || (name === 'models' && '模型'.includes(query));
     let fieldMatch = false;
     for (const row of panel.querySelectorAll('.row')) {
       const match = !!query && [...row.querySelectorAll('label')].some(label => label.textContent.toLowerCase().includes(query));

@@ -1,6 +1,7 @@
 // 首次設定的「選大腦」步驟。操作者點選的大腦直接寫進設定表單（預設 Agent、對應的 agent 列、空的 model 與 effort），
 // 所以儲存與切到進階設定都帶著它；自動預選只呈現表單裡的大腦、不改表單。握手與偵測的結果都不擋後面的步驟。
 const BRAIN_LIMITED_TEXT = '收件匣的主動建議、分類、討論不能用';
+const BRAIN_PASSED_TEXT = '✓ 握手成功（只確認能啟動，沒有送出訊息）。';
 const BRAIN_RESTART_HINT = '裝好後仍顯示「未安裝」時，結束 telebrain 再重新開啟：剛裝好的指令要重開後才找得到。';
 
 // agents：偵測回應；selected：所選 profile；check：所選 profile 的握手（state 為 running、passed 或 failed）；
@@ -32,7 +33,7 @@ function applyBrainToForm(profile) {
   row.querySelector('[data-f=enabled]').checked = true;
   row.querySelector('[data-f=model]').value = '';
   row.querySelector('[data-f=effort]').value = '';
-  setVal('f-brain.agent', row.querySelector('[data-f=name]').value.trim());
+  setBrainAgent(row.querySelector('[data-f=name]').value.trim());
   setVal('f-brain.model', '');
   setVal('f-brain.effort', '');
   updateSettingsState();
@@ -65,6 +66,7 @@ function renderBrainList() {
     radio.addEventListener('change', () => {
       applyBrainToForm(agent.profile);
       showBrain(agent.profile);
+      saveSetupProgress();
     });
     const text = brainElement('span', 'setup-option-text');
     const title = brainElement('span', 'setup-option-name', guide.name);
@@ -87,6 +89,49 @@ async function copyBrainCommand(command, button) {
   }
 }
 
+function brainStepList(steps) {
+  const list = brainElement('ol', 'setup-brain-steps');
+  for (const step of steps) {
+    const item = brainElement('li', '', step.text);
+    if (step.command) {
+      const line = brainElement('div', 'setup-brain-command');
+      const button = brainElement('button', 'secondary small', '複製');
+      button.type = 'button';
+      button.addEventListener('click', () => copyBrainCommand(step.command, button));
+      line.append(brainElement('code', '', step.command), button);
+      item.appendChild(line);
+    }
+    list.appendChild(item);
+  }
+  return list;
+}
+
+// brainGuideNodes 是一個 Provider 的教學節點。install 為 false 時不含安裝步驟；loginCollapsed 時登入步驟收合。
+function brainGuideNodes(profile, { install = true, loginCollapsed = false } = {}) {
+  const guide = BRAIN_GUIDES[profile];
+  const nodes = [];
+  if (install) {
+    const part = brainElement('div', 'setup-brain-part');
+    part.dataset.guide = 'install';
+    part.append(brainElement('h3', '', '安裝'), brainStepList(guide.install));
+    nodes.push(part);
+  }
+  const login = brainElement(loginCollapsed ? 'details' : 'div', 'setup-brain-part');
+  login.dataset.guide = 'login';
+  login.append(brainElement(loginCollapsed ? 'summary' : 'h3', '', loginCollapsed ? '登入說明' : '登入'), brainStepList(guide.login));
+  nodes.push(login);
+  const links = brainElement('p', 'setup-brain-links', '官方說明：');
+  guide.links.forEach((link, index) => {
+    const anchor = brainElement('a', '', link.label);
+    anchor.href = link.url;
+    anchor.target = '_blank';
+    anchor.rel = 'noopener noreferrer';
+    links.append(index === 0 ? '' : '、', anchor);
+  });
+  nodes.push(links);
+  return nodes;
+}
+
 function renderBrainGuide(show) {
   const slot = el('setup-brain-guide');
   const profile = brainSetup.selected;
@@ -98,32 +143,7 @@ function renderBrainGuide(show) {
   }
   if (slot.dataset.profile === profile) return;
   slot.dataset.profile = profile;
-  slot.replaceChildren();
-  const guide = BRAIN_GUIDES[profile];
-  slot.appendChild(brainElement('h3', '', '安裝與登入 ' + guide.name));
-  const steps = brainElement('ol', 'setup-brain-steps');
-  for (const step of guide.steps) {
-    const item = brainElement('li', '', step.text);
-    if (step.command) {
-      const line = brainElement('div', 'setup-brain-command');
-      const button = brainElement('button', 'secondary small', '複製');
-      button.type = 'button';
-      button.addEventListener('click', () => copyBrainCommand(step.command, button));
-      line.append(brainElement('code', '', step.command), button);
-      item.appendChild(line);
-    }
-    steps.appendChild(item);
-  }
-  slot.appendChild(steps);
-  const links = brainElement('p', 'setup-brain-links', '官方說明：');
-  guide.links.forEach((link, index) => {
-    const anchor = brainElement('a', '', link.label);
-    anchor.href = link.url;
-    anchor.target = '_blank';
-    anchor.rel = 'noopener noreferrer';
-    links.append(index === 0 ? '' : '、', anchor);
-  });
-  slot.append(links, brainElement('p', 'setup-hint', BRAIN_RESTART_HINT));
+  slot.replaceChildren(...brainGuideNodes(profile), brainElement('p', 'setup-hint', BRAIN_RESTART_HINT));
 }
 
 function brainStatusText(info) {
@@ -133,7 +153,7 @@ function brainStatusText(info) {
   if (!info.installed) return { state: 'missing', text: '這台電腦找不到指令 ' + info.command + '。照下面的步驟安裝後按「重新檢查」。仍可繼續下面的步驟，但裝好前大腦無法回覆。' };
   if (!brainSetup.check) return null;
   if (brainSetup.check.state === 'running') return { state: 'running', text: '正在和 ' + BRAIN_GUIDES[info.profile].name + ' 握手…' };
-  if (brainSetup.check.state === 'passed') return { state: 'passed', text: '✓ 握手成功（只確認能啟動，沒有送出訊息）。' };
+  if (brainSetup.check.state === 'passed') return { state: 'passed', text: BRAIN_PASSED_TEXT };
   return { state: 'failed', text: brainSetup.check.reason + '。仍可繼續下面的步驟。' };
 }
 
@@ -147,15 +167,12 @@ function renderBrainStep() {
   const needsGuide = !!info && (!info.installed || brainSetup.check?.state === 'failed');
   renderBrainGuide(needsGuide);
   el('setup-brain-recheck').hidden = brainSetup.loading || (!needsGuide && !brainSetup.error);
-  const ready = !!info && info.installed && brainSetup.check?.state === 'passed';
-  setupMarkState(el('setup-mark-brain'), ready ? 'done' : 'todo', ready ? '✓' : '1');
+  refreshSetupSteps();
 }
 
-async function checkBrain(profile) {
-  const request = ++brainSetup.request;
-  brainSetup.check = { state: 'running' };
-  renderBrainStep();
-  let check;
+// handshakeResult 對已安裝的 profile 做一次握手，回傳 state（passed 或 failed）與給操作者看的 text；failed 另帶 reason。
+async function handshakeResult(profile) {
+  const failed = reason => ({ state: 'failed', reason, text: reason });
   try {
     const res = await fetch('/settings/api/setup/agents/check', {
       method: 'POST',
@@ -163,16 +180,22 @@ async function checkBrain(profile) {
       body: JSON.stringify({ profile }),
     });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok || !json.ok) check = { state: 'failed', reason: json.error || '握手失敗' };
-    else check = json.passed ? { state: 'passed' } : { state: 'failed', reason: json.reason || '握手失敗' };
+    if (!res.ok || !json.ok) return failed(json.error || '握手失敗');
+    return json.passed ? { state: 'passed', text: BRAIN_PASSED_TEXT } : failed(json.reason || '握手失敗');
   } catch (_) {
-    check = { state: 'failed', reason: SETUP_OFFLINE };
+    return failed(SETUP_OFFLINE);
   }
+}
+
+async function checkBrain(profile) {
+  const request = ++brainSetup.request;
+  brainSetup.check = { state: 'running' };
+  renderBrainStep();
+  const check = await handshakeResult(profile);
   if (request !== brainSetup.request) return;
   brainSetup.check = check;
   renderBrainStep();
 }
-
 // showBrain 呈現所選大腦的狀態，已安裝就自動握手。
 function showBrain(profile) {
   brainSetup.selected = profile;
@@ -208,9 +231,9 @@ async function detectBrains() {
   showBrain(selected);
 }
 
-// 進入首次設定畫面時重新偵測。
-function startBrainSetup() {
-  brainSetup = { agents: [], selected: '', check: null, loading: false, error: '', request: brainSetup.request };
+// 進入首次設定畫面時重新偵測；preselect 是接回的進度所選的 profile。
+function startBrainSetup(preselect) {
+  brainSetup = { agents: [], selected: preselect || '', check: null, loading: false, error: '', request: brainSetup.request };
   el('setup-brain-list').replaceChildren();
   detectBrains();
 }

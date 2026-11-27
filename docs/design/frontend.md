@@ -23,6 +23,7 @@ views/
     │   ├── status.js   # 系統狀態／大腦／收件匣數字重抓、Uptime 格式化、日誌更新
     │   ├── changelog.js # 版本標示開啟更新紀錄對話框、GET /api/changelog 渲染、localStorage 未讀紅點
     │   ├── nav.js      # 頂部五大工具切換導覽與快捷跳轉（showTool, data-tool, data-go）
+    │   ├── checklist.js # 「下一步」清單：完成畫面與總覽共用（GET /api/onboarding、onboarding 事件、「不再顯示」）
     │   └── drilldown.js # 640px 以下清單／詳情單欄點進去與返回控制（drilldownOpen, drilldownBack, isDrilldownViewport）
     ├── planning/       # 規劃工具
     │   ├── date.js     # 日期計算、月份範圍、本地日期與週起始計算（週一至週日）
@@ -48,14 +49,16 @@ views/
     │   ├── state.js    # 設定工具狀態（dirty 檢查、快照比較、表單變更監聽與未儲存提示）
     │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單收合列與摘要、進階設定切換
     │   ├── agents.js   # Agent 搜尋、可收合清單渲染、啟用切換、刪除確認框與「改為停用」、模型選擇連動
-    │   ├── models.js   # 模型型錄 profile 分頁渲染、搜尋與顯示全部過濾、模型啟用即時勾選與反饋
+    │   ├── models.js   # AI Provider 區的分頁與各 profile 模型型錄：搜尋與顯示全部過濾、模型啟用即時勾選與反饋
     │   ├── inbox.js    # 收件匣規則、白名單獨立分組（私訊／群組分頁與最近對話挑選）、個人帳號先讀後改列與 user-client 登入表單
     │   ├── form.js     # 表單資料收集（collect）、填入（fillForm）、欄位驗證錯誤處理（showFieldErrors）
     │   ├── todo-types.js # 待辦類型分組：清單、新增、改名、上下移、刪除確認，立即呼叫 /api/todo-types
     │   ├── todo-sync.js  # 外部同步分組：間隔、預設連接器、類型對應、連接器清單，以及右側抽屜裡的五步連接器編輯器
-    │   ├── brain-guides.js # 首次設定「選大腦」各 profile 的安裝與登入教學（步驟、可複製指令、官方連結）
-    │   ├── brain-setup.js # 首次設定「選大腦」步驟：偵測（GET /settings/api/setup/agents）、握手（POST …/agents/check）、寫入設定表單（startBrainSetup）
-    │   ├── setup.js    # 首次設定的 Telegram 步驟：token 格式檢查、對話偵測（POST /settings/api/setup/detect）與選取、手動填寫、儲存並啟動與完成畫面（refreshSetupSteps, enterSetupMode, showSetupDone）
+    │   ├── brain-guides.js # 各 AI Provider 的安裝與登入教學（install／login 步驟、可複製指令、官方連結）
+    │   ├── brain-setup.js # 精靈的「選擇 AI Provider」步驟（startBrainSetup）與共用的教學節點（brainGuideNodes）、握手（handshakeResult）
+    │   ├── providers.js # AI Provider 區所選分頁：安裝狀態、重新檢查、教學、限制、用該 Provider 建立 Agent
+    │   ├── setup.js    # 首次設定精靈：步驟列與一次一步、token 格式檢查、對話偵測（POST /settings/api/setup/detect）、續填 cookie、啟動前摘要、轉到執行中控制台與完成畫面（refreshSetupSteps, enterSetupMode, showSetupDone, showCompletionView）
+    │   ├── port-conflict.js # 設定模式因 port 被占用時的頁面與「改用空的 port」（POST /settings/api/setup/use-free-port）
     │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、共用確認框（openConfirmDialog）
     │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、套用重啟（runSettingsAction）
     └── app.js          # 入口腳本，最後載入；啟動即時事件、初次 refreshShell 與頁面載入（load）

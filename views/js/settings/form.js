@@ -83,7 +83,6 @@ function fillForm(config) {
   if (allowedKeys.length === 0) addAllowedRow('', {});
   else allowedKeys.forEach(id => addAllowedRow(id, allowed[id]));
 
-  setVal('f-brain.agent', config.brain && config.brain.agent);
   const brainAgentName = config.brain && config.brain.agent;
   const brainAgentCfg = brainAgentName && config.agents && config.agents[brainAgentName];
   const brainProfile = (brainAgentCfg && brainAgentCfg.profile) || brainAgentName || 'claude-code';
@@ -96,6 +95,8 @@ function fillForm(config) {
   el('agent-rows').innerHTML = '';
   const agents = config.agents || {};
   Object.keys(agents).forEach(name => addAgentRow(name, agents[name]));
+  setBrainAgent(brainAgentName);
+  if (typeof showAgentCreatedNote === 'function') showAgentCreatedNote('');
   if (typeof filterAgentRows === 'function') filterAgentRows();
 
   setVal('f-mcp.host', config.mcp && config.mcp.host);

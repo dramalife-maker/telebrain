@@ -2690,9 +2690,6 @@
   #view-settings.simple-setup #setup-ids .setup-ids-note { grid-column: 1 / -1; margin-left: 0; }
   .setup-card-head { display: flex; align-items: baseline; gap: 12px; }
   .setup-card-head h2 { margin: 0; font-size: 16px; font-weight: 600; }
-  .setup-mark { flex: 0 0 24px; width: 24px; height: 24px; display: inline-flex; align-items: center; justify-content: center; border-radius: 50%; background: var(--primary); color: #FFFFFF; font-size: var(--font-small); }
-  .setup-mark[data-state="done"] { background: var(--success); }
-  .setup-mark[data-state="locked"] { background: var(--mark-locked); }
   #view-settings.simple-setup .setup-card .readfirst-row { padding: 0; border: 0; background: transparent; max-width: none; margin: 0; }
   #view-settings.simple-setup .setup-card .readfirst-summary > label { flex: 1 1 100%; color: var(--text); font-size: var(--font-secondary); font-weight: 500; }
   #view-settings.simple-setup .setup-card .readfirst-editor > input { padding: 9px 12px; border-radius: var(--radius-input); border-color: var(--input-border); font-family: var(--font-mono); font-size: var(--font-body); }
@@ -2728,13 +2725,13 @@
   .setup-option-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
   .setup-option-name { font-weight: 500; overflow-wrap: anywhere; }
   .setup-option-desc { font-size: var(--font-small); color: var(--subtle); overflow-wrap: anywhere; }
-  #setup-footer { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 20px; }
+  #setup-footer { display: flex; flex-direction: column; align-items: stretch; gap: 8px; margin-top: 20px; }
   #setup-start { display: inline-flex; align-items: center; gap: 10px; padding: 12px 22px; border-radius: var(--radius-input); font-size: 15px; }
   #setup-start:disabled { background: var(--border); color: var(--subtle); cursor: not-allowed; }
   .setup-spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--todo-open-bar); border-top-color: #FFFFFF; border-radius: 50%; }
   @keyframes setup-spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: no-preference) { .setup-spinner { animation: setup-spin 0.8s linear infinite; } }
-  #setup-done { display: flex; flex-direction: column; gap: 14px; padding: 28px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-dialog); }
+  #setup-done { display: flex; flex-direction: column; gap: 20px; }
   #setup-done[hidden] { display: none; }
   #setup-done h1 { margin: 0; font-size: 24px; font-weight: 600; }
   #setup-done h1:focus-visible { outline-offset: 4px; }
@@ -2744,6 +2741,40 @@
   .setup-done-actions { display: flex; flex-wrap: wrap; gap: 10px; }
   .setup-go { padding: 10px 18px; border: 1px solid var(--input-border); border-radius: var(--radius-input); color: var(--text); text-decoration: none; }
   .setup-go.primary { background: var(--primary); border-color: var(--primary); color: #FFFFFF; }
+
+  /* 首次設定：步驟列、導覽列、摘要與完成畫面 */
+  #view-settings.simple-setup .setup-card[hidden], .setup-card[hidden] { display: none; }
+  #view-settings.simple-setup .setup-card > .setup-card-head { margin-left: 0; }
+  #setup-steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  #setup-steps li { flex: 1; min-width: 0; padding-top: 8px; border-top: 3px solid var(--border); color: var(--subtle); font-size: var(--font-small); }
+  #setup-steps li[data-state="done"] { border-color: var(--success); }
+  #setup-steps li[data-state="current"] { border-color: var(--primary); color: var(--text); font-weight: 600; }
+  #setup-steps-compact { display: none; margin: 0 0 -14px; font-size: var(--font-small); color: var(--subtle); }
+  .setup-note { margin: 0; padding: 10px 12px; border-radius: var(--radius-input); background: var(--pending-bg); color: var(--pending-text); font-size: var(--font-secondary); line-height: 1.6; overflow-wrap: anywhere; }
+  .setup-note[hidden] { display: none; }
+  #agent-created-note { margin-bottom: 12px; max-width: 820px; }
+  #setup-summary { margin: 0; }
+  #setup-summary > div { display: flex; align-items: baseline; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--divider); }
+  #setup-summary dt { flex: 0 0 96px; color: var(--subtle); font-size: var(--font-secondary); }
+  #setup-summary dd { flex: 1; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+  .setup-nav { display: flex; align-items: center; gap: 10px; width: 100%; }
+  .setup-nav .setup-primary { margin-left: auto; }
+  .setup-nav button[hidden], #setup-start[hidden] { display: none; }
+  .setup-advanced { align-self: flex-end; margin-top: 8px; }
+  #setup-next { padding: 12px 22px; border-radius: var(--radius-input); font-size: 15px; }
+  #setup-next:disabled { background: var(--border); color: var(--subtle); cursor: not-allowed; }
+  .setup-done-heading { display: flex; flex-direction: column; gap: 6px; }
+  #setup-done .setup-note { color: var(--pending-text); }
+  .setup-url { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .setup-url code { min-width: 0; padding: 6px 10px; border-radius: var(--radius-input); background: var(--divider); font-family: var(--font-mono); overflow-wrap: anywhere; }
+  #setup-done-live[hidden], #setup-done-next[hidden] { display: none !important; }
+  @media (max-width: 640px) {
+    #setup-steps { gap: 4px; }
+    #setup-steps li { font-size: 0; padding-top: 0; }
+    #setup-steps-compact { display: block; }
+    #view-settings:not(.simple-setup) #setup-steps-compact { display: none; }
+    #setup-next, #setup-back { min-height: 44px; }
+  }
   #view-settings.setup-done #simple-setup, #view-settings.setup-done #form, #view-settings.setup-done #setup-footer,
   #view-settings.setup-done #banner, #view-settings.setup-done #reconnect-notice { display: none; }
 
@@ -3222,3 +3253,43 @@
     font-size: var(--font-small);
     color: var(--muted);
   }
+
+  /* AI Provider 區 */
+  .provider-panel { display: flex; flex-direction: column; align-items: stretch; gap: 10px; max-width: 820px; margin: 12px 0 16px; min-width: 0; }
+  .provider-panel p { margin: 0; }
+  .provider-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .provider-row .setup-brain-state { margin-left: 0; }
+  .provider-models-title { margin: 10px 0 0; font-size: var(--font-column); }
+  #provider-installed[hidden], #provider-check[hidden], #provider-missing-note[hidden] { display: none; }
+  .setup-brain-part { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+  details.setup-brain-part { display: block; }
+  .setup-brain-part summary { cursor: pointer; font-size: var(--font-body); font-weight: 600; min-height: 32px; display: list-item; align-content: center; }
+  .setup-brain-part summary + .setup-brain-steps { margin-top: 6px; }
+
+  /* 下一步清單（完成畫面與總覽） */
+  .checklist-card { flex: 0 0 auto; margin: 0 0 20px; padding: 16px 20px 4px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-panel); }
+  .checklist-card[hidden] { display: none; }
+  .checklist-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+  .checklist-head h2 { margin: 0; font-size: 16px; }
+  .checklist { margin: 0; padding: 0; list-style: none; }
+  .checklist-item { display: flex; align-items: flex-start; gap: 12px; padding: 14px 0; border-top: 1px solid var(--border); }
+  .checklist-mark { flex: 0 0 20px; width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center; border: 2px solid var(--input-border); border-radius: 50%; color: #FFFFFF; font-size: var(--font-small); }
+  .checklist-item[data-state="done"] > .checklist-mark { border-color: var(--success); background: var(--success); }
+  .checklist-item[data-state="failed"] > .checklist-mark { border-color: var(--danger); background: var(--danger); }
+  .checklist-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+  .checklist-title { font-weight: 500; }
+  .checklist-item[data-state="done"] .checklist-title { color: var(--subtle); }
+  .checklist-tag { margin-left: 8px; padding: 1px 8px; border-radius: var(--radius-pill); background: var(--divider); color: var(--muted); font-size: var(--font-small); font-weight: 400; }
+  .checklist-item[data-item="brain"] .checklist-tag { background: var(--selected); color: var(--accent); }
+  .checklist-item > button { flex: 0 0 auto; }
+  @media (max-width: 640px) {
+    .checklist-item { flex-wrap: wrap; }
+    .checklist-item > button { margin-left: 32px; min-height: 44px; }
+  }
+
+  /* 設定模式的 port 衝突 */
+  #port-conflict { display: flex; flex-direction: column; gap: 20px; }
+  #port-conflict[hidden], #port-conflict-message[hidden] { display: none; }
+  #port-conflict h1 { margin: 0; font-size: 24px; font-weight: 600; }
+  #view-settings.port-conflict #form, #view-settings.port-conflict #simple-setup, #view-settings.port-conflict #settings-save-bar { display: none; }
+  @media (max-width: 640px) { #use-free-port, #port-conflict-advanced { min-height: 44px; } }

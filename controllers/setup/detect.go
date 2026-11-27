@@ -53,8 +53,8 @@ type DetectResponse struct {
 	Chats []DetectedChat `json:"chats"`
 }
 
-// DetectFailureResponse is the body of a detection that failed; the setup page shows Error as it is.
-type DetectFailureResponse struct {
+// FailureResponse is the body of a setup action that failed; the setup page shows Error as it is.
+type FailureResponse struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error"`
 }
@@ -66,7 +66,7 @@ func (controller *Controller) Detect(req *handler.BodyRequest[DetectRequest]) er
 		for _, failure := range detectFailures {
 			if errors.Is(err, failure.cause) {
 				slog.WarnContext(req.Ctx.Context(), "setup chat detection failed", "error", err)
-				return req.Ctx.Status(failure.status).JSON(DetectFailureResponse{Error: failure.message})
+				return req.Ctx.Status(failure.status).JSON(FailureResponse{Error: failure.message})
 			}
 		}
 		return err

@@ -40,7 +40,7 @@ func (probe *probeFake) Handshake(_ context.Context, profile settingsdomain.Prof
 
 func call(t *testing.T, probe *probeFake, method, path, body string) (int, string) {
 	t.Helper()
-	controller := setupctrl.NewController(settingsquery.NewListBrainProfiles(probe), settingsquery.NewGetBrainHandshake(probe), nil)
+	controller := setupctrl.NewController(settingsquery.NewListBrainProfiles(probe), settingsquery.NewGetBrainHandshake(probe), nil, nil)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/agents", handler.ResponseHandler(controller.List))
 	app.Post("/agents/check", handler.BodyHandler(controller.Check, handler.WithUnmarshalMessage("請求無法解析")))

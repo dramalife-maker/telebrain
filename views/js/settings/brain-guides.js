@@ -1,13 +1,15 @@
-// 首次設定「選大腦」步驟的教學內容。指令是 Windows PowerShell 指令，依各家官方文件；改指令前要重新對照 links 的頁面。
-// 每個 profile 的 steps 為 3 到 5 步；command 有值時畫面提供複製按鈕。
+// 各 AI Provider 的安裝與登入教學，精靈、AI Provider 區與下一步清單共用。指令是 Windows PowerShell 指令，依各家官方
+// 文件；改指令前要重新對照 links 的頁面。install 與 login 合計 3 到 5 步；command 有值時畫面提供複製按鈕。
 const BRAIN_GUIDES = {
   'claude-code': {
     name: 'Claude Code',
-    steps: [
+    install: [
       { text: '安裝 Node.js 22 以上（下載頁：nodejs.org）。裝好後開一個新的 PowerShell，確認版本。', command: 'node --version' },
       { text: '安裝 Claude Code。', command: 'irm https://claude.ai/install.ps1 | iex' },
-      { text: '執行 claude，照瀏覽器畫面登入。免費方案不含 Claude Code。', command: 'claude' },
       { text: '安裝 telebrain 連接 Claude Code 用的轉接器。', command: 'npm install -g @agentclientprotocol/claude-agent-acp' },
+    ],
+    login: [
+      { text: '執行 claude，照瀏覽器畫面登入。免費方案不含 Claude Code。', command: 'claude' },
     ],
     links: [
       { label: 'Claude Code 安裝說明', url: 'https://code.claude.com/docs/en/setup' },
@@ -16,9 +18,11 @@ const BRAIN_GUIDES = {
   },
   cursor: {
     name: 'Cursor',
-    steps: [
+    install: [
       { text: '在 PowerShell 安裝 Cursor CLI。', command: "irm 'https://cursor.com/install?win32=true' | iex" },
       { text: '開一個新的 PowerShell，確認裝好了。', command: 'agent --version' },
+    ],
+    login: [
       { text: '登入，指令會打開瀏覽器。', command: 'agent login' },
     ],
     links: [
@@ -28,9 +32,11 @@ const BRAIN_GUIDES = {
   },
   agy: {
     name: 'Antigravity',
-    steps: [
+    install: [
       { text: '在 PowerShell 安裝 Antigravity CLI。', command: 'irm https://antigravity.google/cli/install.ps1 | iex' },
       { text: '開一個新的 PowerShell，確認裝好了。', command: 'agy --version' },
+    ],
+    login: [
       { text: '執行 agy，第一次會打開瀏覽器，用 Google 帳號登入。', command: 'agy' },
     ],
     links: [
@@ -40,9 +46,11 @@ const BRAIN_GUIDES = {
   },
   kiro: {
     name: 'Kiro',
-    steps: [
+    install: [
       { text: '官方列出的 Windows 版本是 Windows 11。在 PowerShell 安裝 Kiro CLI。', command: 'irm https://cli.kiro.dev/install.ps1 | iex' },
       { text: '開一個新的 PowerShell，確認裝好了。', command: 'kiro-cli --version' },
+    ],
+    login: [
       { text: '登入，照畫面選擇登入方式。', command: 'kiro-cli login' },
     ],
     links: [
@@ -52,8 +60,10 @@ const BRAIN_GUIDES = {
   },
   codex: {
     name: 'Codex',
-    steps: [
+    install: [
       { text: '開一個新的 PowerShell，安裝 Codex CLI。', command: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"' },
+    ],
+    login: [
       { text: '登入，指令會打開瀏覽器，用 ChatGPT 帳號登入。', command: 'codex login' },
       { text: '確認登入狀態。', command: 'codex login status' },
     ],

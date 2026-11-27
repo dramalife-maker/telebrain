@@ -72,6 +72,13 @@ type Dependencies struct {
 	Output io.Writer
 }
 
+// setupCause is why setup mode takes over; the zero value is no reason to.
+type setupCause struct {
+	reason string
+	// occupiedPort is the configured port that could not be bound, nil for every other reason.
+	occupiedPort *uint16
+}
+
 // Supervisor runs setup mode or running mode according to the stored settings.
 type Supervisor struct {
 	Dependencies
@@ -92,25 +99,25 @@ func (supervisor *Supervisor) Run(ctx context.Context) error {
 		if err != nil {
 			return fmt.Errorf("load settings: %w", err)
 		}
-		setupReason := ""
+		var cause setupCause
 		switch result.State {
 		case settingsdomain.LoadStateLoaded:
 		case settingsdomain.LoadStateInvalid:
-			setupReason = result.Reason
+			cause.reason = result.Reason
 		default:
-			setupReason = dto.NoticeFirstRun
+			cause.reason = dto.NoticeFirstRun
 		}
 
 		// 2. 執行該模式直到收到套用請求或結束
-		if setupReason == "" {
-			fallbackReason, err := supervisor.runRunning(ctx, result.Config)
+		if cause.reason == "" {
+			fallback, err := supervisor.runRunning(ctx, result.Config)
 			if err != nil {
 				return err
 			}
-			setupReason = fallbackReason
+			cause = fallback
 		}
-		if setupReason != "" {
-			if err := supervisor.runSetup(ctx, setupReason); err != nil {
+		if cause.reason != "" {
+			if err := supervisor.runSetup(ctx, cause); err != nil {
 				return err
 			}
 		}
@@ -119,18 +126,18 @@ func (supervisor *Supervisor) Run(ctx context.Context) error {
 }
 
 // runSetup serves the settings API on a free loopback port until an apply succeeds or ctx ends.
-func (supervisor *Supervisor) runSetup(ctx context.Context, reason string) error {
+func (supervisor *Supervisor) runSetup(ctx context.Context, cause setupCause) error {
 	// 1. 綁空閒 port、啟動設定 API
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", net.JoinHostPort(loopbackHost, "0"))
 	if err != nil {
 		return fmt.Errorf("listen for setup mode: %w", err)
 	}
-	supervisor.State.enterSetup(reason, listener.Addr().String())
+	supervisor.State.enterSetup(cause, listener.Addr().String())
 	stop := supervisor.serve(ctx, listener)
 	defer stop()
 	url := "http://" + listener.Addr().String() + "/?view=settings"
-	fmt.Fprintf(supervisor.Output, "setup mode: %s (%s)\n", url, reason)
-	slog.WarnContext(ctx, "entered setup mode", "url", url, "reason", reason)
+	fmt.Fprintf(supervisor.Output, "setup mode: %s (%s)\n", url, cause.reason)
+	slog.WarnContext(ctx, "entered setup mode", "url", url, "reason", cause.reason)
 	supervisor.State.announceSetup(url)
 
 	// 2. 等套用請求；設定可用才回覆成功並離開
@@ -150,14 +157,15 @@ func (supervisor *Supervisor) runSetup(ctx context.Context, reason string) error
 	}
 }
 
-// runRunning serves the full runtime. It returns a non-empty reason when the
-// listener cannot be bound and setup mode should take over.
-func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdomain.Config) (string, error) {
+// runRunning serves the full runtime. It returns a cause when the listener cannot be bound and setup mode should
+// take over.
+func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdomain.Config) (setupCause, error) {
 	// 1. 綁定正式 port
 	address := net.JoinHostPort(loopbackHost, strconv.Itoa(int(config.MCP.Port)))
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", address)
 	if err != nil {
-		return fmt.Sprintf("listen on %s: %v", address, err), nil
+		port := config.MCP.Port
+		return setupCause{reason: fmt.Sprintf("listen on %s: %v", address, err), occupiedPort: &port}, nil
 	}
 	stop := supervisor.serve(ctx, listener)
 	defer stop()
@@ -173,7 +181,7 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 	client := telegram.NewClient(supervisor.TelegramBaseURL, config.Chat.Token)
 	botUsername, err := supervisor.verifyTelegram(ctx, client, config)
 	if err != nil {
-		return "", err
+		return setupCause{}, err
 	}
 	stopConversation := supervisor.Conversation.Start(ctx, config, client, botUsername)
 	defer stopConversation()
@@ -194,14 +202,14 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 
 	// 6. 問候主場：問候是對外宣告就緒，必須在上面所有元件都附掛完成之後
 	if err := supervisor.greet(ctx, client, config); err != nil {
-		return "", err
+		return setupCause{}, err
 	}
 
 	// 7. 等套用請求或結束
 	for {
 		select {
 		case <-ctx.Done():
-			return "", nil
+			return setupCause{}, nil
 		case request := <-supervisor.Gate.requests:
 			if err := supervisor.probe(ctx, &config.MCP.Port); err != nil {
 				request.result <- err
@@ -209,7 +217,7 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 			}
 			request.result <- nil
 			sleepOrDone(ctx, applyReplyGrace)
-			return "", nil
+			return setupCause{}, nil
 		}
 	}
 }

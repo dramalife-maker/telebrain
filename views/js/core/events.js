@@ -13,6 +13,7 @@ const LIVE_TOPICS = [
   'status',
   'brain',
   'logs',
+  'onboarding',
 ];
 
 const liveHandlers = Object.create(null);

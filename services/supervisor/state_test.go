@@ -11,7 +11,7 @@ import "testing"
 func Test_State_IsServedPort(t *testing.T) {
 	state := NewState()
 	before := state.IsServedPort(5001)
-	state.enterSetup("first run", "127.0.0.1:5001")
+	state.enterSetup(setupCause{reason: "first run"}, "127.0.0.1:5001")
 	setup, setupOther := state.IsServedPort(5001), state.IsServedPort(6002)
 	state.enterRunning(6002, "token")
 	running, runningOld := state.IsServedPort(6002), state.IsServedPort(5001)

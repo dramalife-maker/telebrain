@@ -27,11 +27,19 @@ type Runtime interface {
 type SaveConfig struct {
 	repository settingsdomain.Repository
 	runtime    Runtime
+	// onFirstSave, when set, runs after a first-start save is stored.
+	onFirstSave func()
 }
 
 // NewSaveConfig creates the command.
 func NewSaveConfig(repository settingsdomain.Repository, runtime Runtime) *SaveConfig {
 	return &SaveConfig{repository: repository, runtime: runtime}
+}
+
+// OnFirstSave sets what runs after a first-start save is stored and returns the command.
+func (command *SaveConfig) OnFirstSave(hook func()) *SaveConfig {
+	command.onFirstSave = hook
+	return command
 }
 
 // Handle merges the request with the stored settings, validates and saves it.
@@ -70,7 +78,16 @@ func (command *SaveConfig) Handle(ctx context.Context, input dto.SaveConfigInput
 		}
 	}
 
-	// 2. 驗證
+	// 2. 首次啟動時 MCP port 綁不到就改用範圍內第一個可用的
+	if stored.State != settingsdomain.LoadStateLoaded && config.MCP.Port != 0 && !command.runtime.IsPortAvailable(config.MCP.Port) {
+		port, found := settingsdomain.FirstFreePort(command.runtime.IsPortAvailable)
+		if !found {
+			return &dto.ValidationError{Fields: []settingsdomain.FieldError{{Field: "mcp.port", Message: settingsdomain.NoFreePortMessage()}}}
+		}
+		config.MCP.Port = port
+	}
+
+	// 3. 驗證
 	if fieldErrors := config.ValidateForSave(settingsdomain.SaveOptions{
 		IsPortAvailable: command.runtime.IsPortAvailable,
 		BoundPort:       command.runtime.BoundPort(),
@@ -78,11 +95,14 @@ func (command *SaveConfig) Handle(ctx context.Context, input dto.SaveConfigInput
 		return &dto.ValidationError{Fields: fieldErrors}
 	}
 
-	// 3. 寫入並標記待套用
+	// 4. 寫入並標記待套用
 	if err := command.repository.Save(ctx, config); err != nil {
 		return fmt.Errorf("save settings: %w", err)
 	}
 	command.runtime.MarkPendingApply()
+	if stored.State != settingsdomain.LoadStateLoaded && command.onFirstSave != nil {
+		command.onFirstSave()
+	}
 	return nil
 }
 
