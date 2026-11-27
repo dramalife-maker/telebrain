@@ -121,6 +121,7 @@ type FakeBot struct {
 	inbound       []Inbound
 	isClosed      bool
 	pollCount     int
+	polls         []map[string]any
 	files         map[string]*FakeFile
 	nextFileSeq   int64
 }
@@ -207,6 +208,13 @@ func (bot *FakeBot) CountPolls() int {
 	bot.mutex.Lock()
 	defer bot.mutex.Unlock()
 	return bot.pollCount
+}
+
+// ListPolls returns the parameters of every getUpdates call, oldest first.
+func (bot *FakeBot) ListPolls() []map[string]any {
+	bot.mutex.Lock()
+	defer bot.mutex.Unlock()
+	return append([]map[string]any(nil), bot.polls...)
 }
 
 // ListRequestsNamed returns every recorded call whose method equals method.
@@ -564,6 +572,7 @@ func (bot *FakeBot) serveUpdates(writer http.ResponseWriter, params map[string]a
 
 	bot.mutex.Lock()
 	bot.pollCount++
+	bot.polls = append(bot.polls, params)
 	var updates []map[string]any
 	for {
 		if offset > 0 {

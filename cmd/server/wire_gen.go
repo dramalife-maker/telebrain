@@ -89,6 +89,7 @@ import (
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
+	"telebrain/services/telegram"
 	"telebrain/services/todosync"
 	userclient3 "telebrain/services/userclient"
 )
@@ -273,7 +274,9 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	prober := provideBrainProber()
 	listBrainProfiles := query.NewListBrainProfiles(prober)
 	getBrainHandshake := query.NewGetBrainHandshake(prober)
-	setupController := setup.NewController(listBrainProfiles, getBrainHandshake)
+	chatDetector := provideChatDetector(telegramBaseURL)
+	listSetupChats := query.NewListSetupChats(settingsRepository, state, chatDetector)
+	setupController := setup.NewController(listBrainProfiles, getBrainHandshake, listSetupChats)
 	extras := provideConsoleExtras(followupController, calendarController, changelogController, modelsController, brainController, portcheckController, scheduledraftController, setupController)
 	console := routers.NewConsole(controller, statusController, eventsController, todoController, todotypeController, todosyncController, memoryController, projectController, scheduleController, sessionController, mcpController, viewsController, logsController, userclientController, inboxController, testticksController, extras, state)
 	upsertSession := command11.NewUpsertSession(sessionRepository, hub, v)
@@ -395,7 +398,7 @@ var (
 
 	// ConsoleSet provides the calendar, changelog, model catalog, brain information and port check of the console.
 	ConsoleSet = wire.NewSet(
-		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query13.NewGetCalendar, calendar.NewController, provideChangelogController, modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query14.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, setup.NewController, provideConsoleExtras,
+		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query13.NewGetCalendar, calendar.NewController, provideChangelogController, modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query14.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, setup.NewController, provideConsoleExtras,
 	)
 
 	// RouteSet provides the HTTP routes.

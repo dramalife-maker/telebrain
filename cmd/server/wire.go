@@ -87,6 +87,7 @@ import (
 	"telebrain/services/mcp"
 	"telebrain/services/scheduler"
 	"telebrain/services/supervisor"
+	"telebrain/services/telegram"
 	todosyncservice "telebrain/services/todosync"
 	userclientservice "telebrain/services/userclient"
 
@@ -430,6 +431,9 @@ var (
 		wire.Bind(new(settingsdomain.BrainProbe), new(*agent.Prober)),
 		query.NewListBrainProfiles,
 		query.NewGetBrainHandshake,
+		provideChatDetector,
+		wire.Bind(new(settingsdomain.ChatDetector), new(*telegram.ChatDetector)),
+		query.NewListSetupChats,
 		setupctrl.NewController,
 		provideConsoleExtras,
 	)

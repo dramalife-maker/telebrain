@@ -11,15 +11,16 @@ import (
 	errorpkg "pkg/error"
 )
 
-// Controller handles /settings/api/setup/agents.
+// Controller handles /settings/api/setup.
 type Controller struct {
 	profiles  *settingsquery.ListBrainProfiles
 	handshake *settingsquery.GetBrainHandshake
+	chats     *settingsquery.ListSetupChats
 }
 
 // NewController creates the controller.
-func NewController(profiles *settingsquery.ListBrainProfiles, handshake *settingsquery.GetBrainHandshake) *Controller {
-	return &Controller{profiles: profiles, handshake: handshake}
+func NewController(profiles *settingsquery.ListBrainProfiles, handshake *settingsquery.GetBrainHandshake, chats *settingsquery.ListSetupChats) *Controller {
+	return &Controller{profiles: profiles, handshake: handshake, chats: chats}
 }
 
 // Profile is one brain of the list.

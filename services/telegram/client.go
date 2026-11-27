@@ -40,6 +40,10 @@ type Chat struct {
 	ID    int64  `json:"id"`
 	Type  string `json:"type"`
 	Title string `json:"title"`
+	// FirstName, LastName and Username name the other side of a private chat.
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
+	Username  string `json:"username"`
 	// IsForum is a supergroup with Topics turned on; only getChat reports it.
 	IsForum bool `json:"is_forum"`
 }
@@ -87,6 +91,8 @@ type Message struct {
 	Document        *Document      `json:"document"`
 	ReplyToMessage  *ReplyTarget   `json:"reply_to_message"`
 	ForwardOrigin   *MessageOrigin `json:"forward_origin"`
+	// SenderChat is set when a message is sent on behalf of a chat; From is then a placeholder account.
+	SenderChat *Chat `json:"sender_chat"`
 	// ReplyMarkup is the inline keyboard under the message.
 	ReplyMarkup *InlineKeyboardMarkup `json:"reply_markup"`
 }
@@ -142,12 +148,15 @@ func (client *Client) SendMessage(ctx context.Context, chatID int64, threadID *i
 
 // GetUpdates long-polls for updates with update_id >= offset.
 func (client *Client) GetUpdates(ctx context.Context, offset int64, timeoutSeconds int) ([]Update, error) {
+	// AllowedUpdates 必須每次帶上：Telegram 沿用最近一次設定的清單，而聊天偵測只要求 message。
 	type request struct {
-		Offset  int64 `json:"offset"`
-		Timeout int   `json:"timeout"`
+		Offset         int64    `json:"offset"`
+		Timeout        int      `json:"timeout"`
+		AllowedUpdates []string `json:"allowed_updates"`
 	}
 	var updates []Update
-	if err := client.call(ctx, "getUpdates", request{Offset: offset, Timeout: timeoutSeconds}, &updates); err != nil {
+	payload := request{Offset: offset, Timeout: timeoutSeconds, AllowedUpdates: []string{"message", "callback_query"}}
+	if err := client.call(ctx, "getUpdates", payload, &updates); err != nil {
 		return nil, err
 	}
 	return updates, nil
@@ -206,6 +215,18 @@ type apiResponse struct {
 	OK          bool            `json:"ok"`
 	Result      json.RawMessage `json:"result"`
 	Description string          `json:"description"`
+	ErrorCode   int             `json:"error_code"`
+}
+
+// apiError is an answer of the Bot API that is not ok.
+type apiError struct {
+	status      int
+	code        int
+	description string
+}
+
+func (err *apiError) Error() string {
+	return fmt.Sprintf("telegram error (HTTP %d): %s", err.status, err.description)
 }
 
 // call posts a JSON request to /bot<token>/<method> and decodes result into target when it is non-nil.
@@ -247,7 +268,7 @@ func (client *Client) decode(method string, status int, content []byte, target a
 		return client.redact(method, fmt.Errorf("decode response (HTTP %d): %w", status, err))
 	}
 	if !decoded.OK {
-		return client.redact(method, fmt.Errorf("telegram error (HTTP %d): %s", status, decoded.Description))
+		return client.redact(method, &apiError{status: status, code: decoded.ErrorCode, description: decoded.Description})
 	}
 	if target != nil {
 		if err := json.Unmarshal(decoded.Result, target); err != nil {
