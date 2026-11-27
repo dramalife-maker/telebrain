@@ -8,36 +8,49 @@ Requires the Go reimplementation to provide a Windows system-tray resident mode,
 
 ### Requirement: Tray mode activation
 
-The Go executable SHALL accept a `--tray` flag that starts the HTTP service and then a Wails v3 system tray in the same process, with no console window attached. Without `--tray` the executable SHALL behave as the existing foreground mode. A positional database path SHALL take precedence over the tray-mode default `%APPDATA%\telebrain\telebrain.db`.
+The Go executable SHALL accept a `--tray` flag that starts the HTTP service and then a Wails v3 system tray in the same process, with no console window attached. The tray build produced by `make build-desktop` SHALL start tray mode when launched without any flag, so that double-clicking it opens the tray. The console build produced by `make build` SHALL behave as the existing foreground mode when launched without `--tray`. A positional database path SHALL take precedence over the tray-mode default, which SHALL be `telebrain.db` in the directory of the running executable. When that directory is not writable, tray mode SHALL show an error dialog naming the directory and the reason and SHALL exit without using another location.
 
-#### Scenario: Tray mode with default database
+#### Scenario: Double-click opens the tray
 
-- **WHEN** the executable runs with `--tray` and no database path
-- **THEN** it opens `%APPDATA%\telebrain\telebrain.db`, shows the tray icon and writes logs to files instead of stdout
+- **WHEN** the tray build runs with no flag and no database path
+- **THEN** it opens `telebrain.db` next to the executable, shows the tray icon and writes logs to files instead of stdout
+
+#### Scenario: Explicit flag still works
+
+- **WHEN** the tray build runs with `--tray` and no database path
+- **THEN** it behaves the same as running with no flag
+
+#### Scenario: Positional path wins
+
+- **WHEN** the tray build runs with database path `D:\data\tb.db`
+- **THEN** it opens `D:\data\tb.db`
+
+#### Scenario: Executable directory is read-only
+
+- **GIVEN** the directory of the tray build is not writable
+- **WHEN** it runs with no database path
+- **THEN** an error dialog names the directory and the reason and the process exits without creating a database elsewhere
 
 #### Scenario: Foreground mode unchanged
 
-- **WHEN** the executable runs without `--tray`
+- **WHEN** the console build runs without `--tray`
 - **THEN** no tray icon or window is created and the contract tests keep passing
 
 
 <!-- @trace
-source: go-desktop-shell
-updated: 2026-11-24
+source: desktop-double-click-tray
+updated: 2026-11-27
 code:
-  - contract-tests/README.md
-  - contract-tests/cmd/fakeagent/main.go
-  - contract-tests/harness/fakeagent.go
-  - contract-tests/harness/fakebot.go
-  - contract-tests/harness/instance.go
-  - contract-tests/harness/state.go
-  - contract-tests/internal/agentscript/script.go
+  - AGENTS.md
+  - CLAUDE.md
+  - Makefile
+  - README.md
+  - cmd/server/cmd.go
+  - cmd/server/startup.go
+  - cmd/server/tray_other.go
+  - docs/design/architecture.md
 tests:
-  - contract-tests/batch4_helpers_test.go
-  - contract-tests/close_topic_test.go
-  - contract-tests/harness/harness_test.go
-  - contract-tests/project_system_test.go
-  - contract-tests/task_routing_test.go
+  - cmd/server/startup_test.go
 -->
 
 ---
