@@ -12,8 +12,7 @@ function showUserClientLoginBanner(res) {
     return;
   }
   if (res.step === 'authorized') {
-    showBanner('info', '已登入。要開始收訊請按「套用並重啟」。');
-    el('apply').focus();
+    showBanner('info', '已登入，開始收訊。');
     return;
   }
   showBanner('info', res.error || res.message || res.step || JSON.stringify(res));

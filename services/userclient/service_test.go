@@ -3,6 +3,7 @@ package userclient_test
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -175,5 +176,96 @@ func Test_Service_FeedOverride_NeedsNoSession(t *testing.T) {
 
 	if list.count() != 0 {
 		t.Fatalf("connected %d times while not configured", list.count())
+	}
+}
+
+// observedSettings counts the loads that have returned.
+type observedSettings struct {
+	*fake.Settings
+	loads atomic.Int32
+}
+
+func (settings *observedSettings) Load(ctx context.Context) (settingsdomain.LoadResult, error) {
+	result, err := settings.Settings.Load(ctx)
+	settings.loads.Add(1)
+	return result, err
+}
+
+// Feature: 使用者帳號收訊服務
+//
+//	Scenario: 啟動時還沒登入，登入完成後不重啟就開始收訊（setup-wizard: Inbox wizard step）
+//	  Given 啟動時 user client 未設定，收訊任務已讀過這份設定
+//	  When 設定改為已設定並通知登入完成
+//	  Then 開始連線並收到訊息
+func Test_Service_StartsReceiving_AfterALogin(t *testing.T) {
+	stored, sessions := configured(true)
+	loggedIn := stored.Result.Config
+	stored.Result.Config.Inbox.UserClientConfigured = false
+	settings := &observedSettings{Settings: stored}
+	record, list := &recorder{}, &connections{results: []any{&fakeSource{script: []step{message(1)}}}}
+	running := newService(stored, sessions, list, record, &disabler{})
+	running.Settings = settings
+	stop := running.Start(t.Context(), func(context.Context) {})
+	defer stop()
+	waitUntil(t, "the first look at the settings", func() bool { return settings.loads.Load() >= 1 })
+	connectedBeforeLogin := list.count()
+
+	_ = stored.Save(t.Context(), loggedIn)
+	running.Hub.NoteLogin()
+
+	waitUntil(t, "the message", func() bool { return len(record.seen()) == 1 })
+	if connectedBeforeLogin != 0 {
+		t.Fatalf("connected %d times before the login", connectedBeforeLogin)
+	}
+}
+
+// Feature: 使用者帳號收訊服務
+//
+//	Scenario: 收訊中重新登入時換用新的連線
+//	  Given 收訊中
+//	  When 通知登入完成
+//	  Then 舊連線關閉、開新連線並收到新連線的訊息；stop 後新連線也關閉
+func Test_Service_ReconnectsOnANewSession_AfterARelogin(t *testing.T) {
+	settings, sessions := configured(true)
+	first, second := &fakeSource{script: []step{message(1)}}, &fakeSource{script: []step{message(2)}}
+	record, list := &recorder{}, &connections{results: []any{first, second}}
+	running := newService(settings, sessions, list, record, &disabler{})
+	stop := running.Start(t.Context(), func(context.Context) {})
+	waitUntil(t, "the first message", func() bool { return len(record.seen()) == 1 })
+
+	running.Hub.NoteLogin()
+	waitUntil(t, "the second message", func() bool { return len(record.seen()) == 2 })
+	closedBeforeStop := first.closed.Load()
+	stop()
+
+	if !closedBeforeStop || !second.closed.Load() || list.count() != 2 {
+		t.Fatalf("first closed %v, second closed %v, connections %d", closedBeforeStop, second.closed.Load(), list.count())
+	}
+}
+
+// Feature: 使用者帳號收訊服務
+//
+//	Scenario: 登入通知只喚醒之後才開始等的那一次
+//	  Given 一個 hub
+//	  When 取得下一次登入的 channel 後通知一次
+//	  Then 先前取得的 channel 已關閉；通知後新取得的 channel 仍開著；沒有人等時通知不會卡住
+func Test_Hub_NextLogin_ClosesOnTheFollowingLogin(t *testing.T) {
+	hub := userclient.NewHub()
+	hub.NoteLogin()
+	before := hub.NextLogin()
+
+	hub.NoteLogin()
+	after := hub.NextLogin()
+
+	closed := func(channel <-chan struct{}) bool {
+		select {
+		case <-channel:
+			return true
+		default:
+			return false
+		}
+	}
+	if !closed(before) || closed(after) {
+		t.Fatalf("before closed %v, after closed %v", closed(before), closed(after))
 	}
 }

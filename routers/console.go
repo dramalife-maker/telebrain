@@ -238,6 +238,7 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Post("/setup/agents/check", handler.BodyHandler(console.extras.Setup.Check, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Post("/setup/detect", handler.BodyHandler(console.extras.Setup.Detect, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Post("/setup/use-free-port", handler.EmptyHandler(console.extras.Setup.UseFreePort))
+		settings.Put("/setup/inbox", handler.BodyHandler(console.extras.Setup.SaveInbox, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 
 		settings.Get("/user-client/status", handler.ResponseHandler(console.userClient.Status))
 		settings.Post("/user-client/start", handler.BodyHandler(console.userClient.Start, handler.WithUnmarshalMessage(requestUnparsableMessage)))

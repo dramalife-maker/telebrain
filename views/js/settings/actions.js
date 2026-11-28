@@ -44,6 +44,10 @@ async function load() {
       showTool('settings', 'chat');
       showCompletionView(completion.get('from_port'));
     }
+    if (res.source === 'store' && completion.get('setup') === 'inbox') {
+      showTool('settings', 'chat');
+      openInboxSetup({ origin: 'wizard', fromPort: completion.get('from_port') });
+    }
     renderPortConflict();
     if (typeof refreshTodoTypes === 'function') refreshTodoTypes().catch(() => {});
     if (typeof refreshTodoSync === 'function') refreshTodoSync().catch(() => {});

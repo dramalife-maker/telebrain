@@ -7,13 +7,14 @@ const SETUP_TOKEN_HINTS = {
 const SETUP_EMPTY_RESULT = '還沒收到任何訊息。確認你傳給的是剛建立的 bot，再按一次「偵測」。';
 const SETUP_OFFLINE = '無法連線到 telebrain，請確認服務仍在運行後再試';
 const SETUP_DM_NAME = '和 bot 的私訊';
-// 步驟列依序列出可用的步驟；card 是該步驟顯示的卡片。
+// 儲存並啟動之前的步驟；card 是該步驟顯示的卡片。步驟列在它們之後另列收件匣步驟（inbox-setup.js）。
 const SETUP_STEPS = [
   { id: 'provider', title: '選擇 AI Provider', card: 'setup-brain' },
   { id: 'token', title: 'Bot token', card: 'setup-step-1' },
   { id: 'chats', title: '找聊天', card: 'setup-step-2' },
   { id: 'start', title: '啟動', card: 'setup-step-start' },
 ];
+const SETUP_STEP_BAR = [...SETUP_STEPS, { id: 'inbox', title: '收件匣' }];
 // 續填進度存在 cookie：設定模式每次啟動的 port 不同，cookie 不分 port。只放非機密欄位，不得放 bot token。
 const SETUP_COOKIE = 'telebrain_setup';
 const SETUP_COOKIE_SECONDS = 7 * 24 * 60 * 60;
@@ -93,11 +94,11 @@ function setupFillIds(admin, group) {
   for (const id of ['f-chat.admin_id', 'f-chat.group_id']) el(id).dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-function renderSetupStepBar() {
-  const current = setupStepIndex();
-  const list = el('setup-steps');
-  if (list.childElementCount !== SETUP_STEPS.length) list.replaceChildren(...SETUP_STEPS.map(() => document.createElement('li')));
-  SETUP_STEPS.forEach((step, index) => {
+// 把步驟列畫進 listId，窄畫面的一行摘要畫進 compactId；current 是目前步驟的索引。
+function renderSetupStepBar(listId, compactId, current) {
+  const list = el(listId);
+  if (list.childElementCount !== SETUP_STEP_BAR.length) list.replaceChildren(...SETUP_STEP_BAR.map(() => document.createElement('li')));
+  SETUP_STEP_BAR.forEach((step, index) => {
     const item = list.children[index];
     const state = index < current ? 'done' : index === current ? 'current' : 'todo';
     item.dataset.step = step.id;
@@ -107,7 +108,7 @@ function renderSetupStepBar() {
     const text = (state === 'done' ? '✓ ' : (index + 1) + '. ') + step.title;
     if (item.textContent !== text) item.textContent = text;
   });
-  setText('setup-steps-compact', `步驟 ${current + 1} / ${SETUP_STEPS.length} · ${SETUP_STEPS[current].title}`);
+  setText(compactId, `步驟 ${current + 1} / ${SETUP_STEP_BAR.length} · ${SETUP_STEP_BAR[current].title}`);
 }
 
 function renderSetupSummary() {
@@ -169,7 +170,7 @@ function refreshSetupSteps() {
   }
 
   for (const step of SETUP_STEPS) el(step.card).hidden = step.id !== setupState.step;
-  renderSetupStepBar();
+  renderSetupStepBar('setup-steps', 'setup-steps-compact', setupStepIndex());
   if (setupState.step === 'start') renderSetupSummary();
   const last = setupStepIndex() === SETUP_STEPS.length - 1;
   el('setup-back').hidden = setupStepIndex() === 0;
@@ -432,7 +433,7 @@ async function showSetupDone() {
   clearSetupProgress();
   setupState.done = true;
   const requested = setupRequestedPort ? '&from_port=' + setupRequestedPort : '';
-  const target = reconnectUrl('?view=settings&setup=done' + requested);
+  const target = reconnectUrl('?view=settings&setup=inbox' + requested);
   el('setup-done-live').hidden = true;
   el('setup-done-next').hidden = true;
   el('setup-done-port').hidden = true;

@@ -244,7 +244,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	source := provideUserClientSource(options, settingsRepository, pending, userclientHub)
 	queryGetStatus := query11.NewGetStatus(source)
 	listDialogs := query11.NewListDialogs(source)
-	commandSession := provideUserClientSession(options, settingsRepository, pending)
+	commandSession := provideUserClientSession(options, settingsRepository, pending, userclientHub)
 	loginFactory := provideLoginFactory()
 	startLogin := command10.NewStartLogin(commandSession, loginFactory)
 	submitCode := command10.NewSubmitCode(commandSession)
@@ -285,7 +285,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	chatDetector := provideChatDetector(telegramBaseURL)
 	listSetupChats := query.NewListSetupChats(settingsRepository, state, chatDetector)
 	useFreePort := command.NewUseFreePort(settingsRepository, state, state, applyGate)
-	setupController := setup.NewController(listBrainProfiles, getBrainHandshake, listSetupChats, useFreePort)
+	saveInboxWatch := command.NewSaveInboxWatch(settingsRepository)
+	setupController := setup.NewController(listBrainProfiles, getBrainHandshake, listSetupChats, useFreePort, saveInboxWatch)
 	autoStartReader, err := provideAutoStartReader()
 	if err != nil {
 		cleanup2()
@@ -416,7 +417,7 @@ var (
 
 	// ConsoleSet provides the calendar, changelog, model catalog, brain information and port check of the console.
 	ConsoleSet = wire.NewSet(
-		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query13.NewGetCalendar, calendar.NewController, provideChangelogController, modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query14.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, command.NewUseFreePort, provideAutoStartReader, query15.NewGetChecklist, onboarding.NewController, setup.NewController, provideConsoleExtras,
+		provideScheduleDrafter, scheduledraft.NewDraftSchedule, scheduledraft2.NewController, query13.NewGetCalendar, calendar.NewController, provideChangelogController, modelcatalog.NewListModels, modelcatalog.NewToggleModel, models.NewController, query14.NewGetBrainInfo, brain.NewController, portcheck.NewController, provideBrainProber, wire.Bind(new(settings2.BrainProbe), new(*agent.Prober)), query.NewListBrainProfiles, query.NewGetBrainHandshake, provideChatDetector, wire.Bind(new(settings2.ChatDetector), new(*telegram.ChatDetector)), query.NewListSetupChats, command.NewUseFreePort, command.NewSaveInboxWatch, provideAutoStartReader, query15.NewGetChecklist, onboarding.NewController, setup.NewController, provideConsoleExtras,
 	)
 
 	// RouteSet provides the HTTP routes.

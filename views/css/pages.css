@@ -2745,11 +2745,12 @@
   /* 首次設定：步驟列、導覽列、摘要與完成畫面 */
   #view-settings.simple-setup .setup-card[hidden], .setup-card[hidden] { display: none; }
   #view-settings.simple-setup .setup-card > .setup-card-head { margin-left: 0; }
-  #setup-steps { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
-  #setup-steps li { flex: 1; min-width: 0; padding-top: 8px; border-top: 3px solid var(--border); color: var(--subtle); font-size: var(--font-small); }
-  #setup-steps li[data-state="done"] { border-color: var(--success); }
-  #setup-steps li[data-state="current"] { border-color: var(--primary); color: var(--text); font-weight: 600; }
-  #setup-steps-compact { display: none; margin: 0 0 -14px; font-size: var(--font-small); color: var(--subtle); }
+  .setup-step-bar { display: flex; gap: 6px; margin: 0; padding: 0; list-style: none; }
+  .setup-step-bar li { flex: 1; min-width: 0; padding-top: 8px; border-top: 3px solid var(--border); color: var(--subtle); font-size: var(--font-small); }
+  .setup-step-bar li[data-state="done"] { border-color: var(--success); }
+  .setup-step-bar li[data-state="current"] { border-color: var(--primary); color: var(--text); font-weight: 600; }
+  .setup-step-bar[hidden], .setup-step-compact[hidden] { display: none !important; }
+  .setup-step-compact { display: none; margin: 0 0 -14px; font-size: var(--font-small); color: var(--subtle); }
   .setup-note { margin: 0; padding: 10px 12px; border-radius: var(--radius-input); background: var(--pending-bg); color: var(--pending-text); font-size: var(--font-secondary); line-height: 1.6; overflow-wrap: anywhere; }
   .setup-note[hidden] { display: none; }
   #agent-created-note { margin-bottom: 12px; max-width: 820px; }
@@ -2769,10 +2770,10 @@
   .setup-url code { min-width: 0; padding: 6px 10px; border-radius: var(--radius-input); background: var(--divider); font-family: var(--font-mono); overflow-wrap: anywhere; }
   #setup-done-live[hidden], #setup-done-next[hidden] { display: none !important; }
   @media (max-width: 640px) {
-    #setup-steps { gap: 4px; }
-    #setup-steps li { font-size: 0; padding-top: 0; }
-    #setup-steps-compact { display: block; }
-    #view-settings:not(.simple-setup) #setup-steps-compact { display: none; }
+    .setup-step-bar { gap: 4px; }
+    .setup-step-bar li { font-size: 0; padding-top: 0; }
+    .setup-step-compact { display: block; }
+    #view-settings:not(.simple-setup) .setup-step-compact { display: none; }
     #setup-next, #setup-back { min-height: 44px; }
   }
   #view-settings.setup-done #simple-setup, #view-settings.setup-done #form, #view-settings.setup-done #setup-footer,
@@ -3293,3 +3294,19 @@
   #port-conflict h1 { margin: 0; font-size: 24px; font-weight: 600; }
   #view-settings.port-conflict #form, #view-settings.port-conflict #simple-setup, #view-settings.port-conflict #settings-save-bar { display: none; }
   @media (max-width: 640px) { #use-free-port, #port-conflict-advanced { min-height: 44px; } }
+  /* 收件匣步驟 */
+  #inbox-setup { display: flex; flex-direction: column; gap: 20px; }
+  #inbox-setup[hidden], #inbox-setup-error[hidden], #inbox-setup-dialog-status[hidden], #inbox-setup-retry[hidden], #inbox-setup-advice-row[hidden] { display: none; }
+  #inbox-setup h1 { margin: 0; font-size: 24px; font-weight: 600; }
+  #inbox-setup .setup-card .row { flex-direction: column; align-items: stretch; gap: 6px; }
+  #inbox-setup .setup-card .row > label { flex: 0 0 auto; }
+  #inbox-setup .setup-card .row > input { flex: 0 0 auto; width: 100%; }
+  #inbox-setup .setup-note { color: var(--pending-text); }
+  #inbox-setup fieldset .setup-results { margin: 0; padding: 0; }
+  #inbox-setup-dms, #inbox-setup-groups { max-height: 280px; overflow: auto; }
+  #view-settings.inbox-setup #form, #view-settings.inbox-setup #simple-setup, #view-settings.inbox-setup #setup-footer, #view-settings.inbox-setup #setup-done,
+  #view-settings.inbox-setup #settings-save-bar, #view-settings.inbox-setup #reconnect-notice { display: none; }
+  .inbox-setup-entry { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+  #inbox-setup-save:disabled { background: var(--border); color: var(--subtle); cursor: not-allowed; }
+  @media (max-width: 640px) { #inbox-setup .setup-actions button, #inbox-setup .setup-nav button, #inbox-setup-open { min-height: 44px; } }
+  #view-settings.simple-setup .drill-back { display: none; }

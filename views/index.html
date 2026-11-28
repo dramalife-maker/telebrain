@@ -258,8 +258,8 @@
       </div>
       <form id="form" onsubmit="return false">
         <section data-section-panel="chat">
-          <p id="setup-steps-compact" class="setup-only"></p>
-          <ol id="setup-steps" class="setup-only" aria-label="設定步驟"></ol>
+          <p id="setup-steps-compact" class="setup-step-compact setup-only"></p>
+          <ol id="setup-steps" class="setup-step-bar setup-only" aria-label="設定步驟"></ol>
           <p id="setup-resume" class="setup-note setup-only" hidden><span id="setup-resume-text"></span> <button type="button" id="setup-restart" class="setup-link">從頭開始</button></p>
           <div id="setup-brain" class="setup-card setup-only">
             <div class="setup-card-head"><h2>選擇 AI Provider</h2></div>
@@ -318,6 +318,7 @@
         </section>
         <section data-section-panel="inbox" hidden>
           <div class="settings-group">
+            <div class="inbox-setup-entry"><button type="button" id="inbox-setup-open" class="secondary">用精靈設定</button><span class="setup-hint">一步步登入帳號、勾選要監聽的聊天。</span></div>
             <div id="user-client-account-row" class="account-readfirst-row">
               <div class="readfirst-summary">
                 <label>個人帳號</label>
@@ -327,7 +328,7 @@
               <div id="user-client-steps" class="user-client-steps" hidden>
                 <p class="hint" style="margin-left:0">連線個人帳號，讓 telebrain 接收收件匣訊息。只讀取白名單中的對話，不會代你發言。</p>
                 <p id="user-client-status" class="hint" style="margin-left:0">狀態：載入中…</p>
-                <p class="hint" style="margin-left:0">登入成功後請按「套用並重啟」，收訊才會開始。</p>
+                <p class="hint" style="margin-left:0">登入成功後會自動開始收訊。</p>
                 <div class="row">
                   <label for="f-uc.api_id">api_id</label>
                   <input id="f-uc.api_id" type="number">
@@ -648,6 +649,59 @@
           </div>
         </div>
       </section>
+      <section id="inbox-setup" aria-labelledby="inbox-setup-heading" hidden>
+        <div class="setup-done-heading">
+          <h1 id="inbox-setup-heading">連接收件匣</h1>
+          <p class="setup-text">讓 telebrain 看你挑選的對話，主動整理待辦。可以先跳過，之後到設定的「收件匣規則」再做。</p>
+        </div>
+        <p id="inbox-setup-steps-compact" class="setup-step-compact"></p>
+        <ol id="inbox-setup-steps" class="setup-step-bar" aria-label="設定步驟"></ol>
+        <p id="inbox-setup-error" class="setup-message" role="alert" hidden></p>
+        <div class="setup-card" data-inbox-screen="login">
+          <div class="setup-card-head"><h2>登入你的 Telegram 帳號</h2></div>
+          <p class="setup-text">連線的是你的個人帳號，不是 bot。telebrain 只讀取你勾選的對話，不會代你發言；登入資料只存在這台電腦。</p>
+          <ol id="inbox-setup-guide" class="setup-brain-steps">
+            <li>先用官方 Telegram App 註冊好帳號。建議用常用的手機號碼，Telegram 會把開發者通知寄到這個號碼。</li>
+            <li>打開 <a href="https://my.telegram.org" target="_blank" rel="noopener noreferrer">my.telegram.org</a>，輸入國際格式的手機號碼登入。確認碼會傳到你的 Telegram App，不是簡訊。</li>
+            <li>進入「API development tools」，照畫面填寫表單並送出。</li>
+            <li>把頁面上的 api_id 和 api_hash 貼到下面。每個手機號碼只能有一組；api_hash 等同密碼，不要給別人。</li>
+          </ol>
+          <p class="setup-brain-links">官方說明：<a href="https://core.telegram.org/api/obtaining_api_id" target="_blank" rel="noopener noreferrer">Telegram：Creating your Telegram Application</a></p>
+          <p class="setup-note">Telegram 官方提醒：用非官方程式登入的帳號會被列入觀察；用 API 洗版、群發垃圾訊息或灌訂閱數的帳號會被永久停權。</p>
+          <div class="row"><label for="inbox-setup-api-id">api_id</label><input id="inbox-setup-api-id" type="text" inputmode="numeric" autocomplete="off"></div>
+          <div class="row"><label for="inbox-setup-api-hash">api_hash</label><input id="inbox-setup-api-hash" type="password" autocomplete="off"></div>
+          <div class="row"><label for="inbox-setup-phone">手機號碼</label><input id="inbox-setup-phone" type="tel" autocomplete="off" placeholder="+886912345678"></div>
+          <div class="setup-actions"><button type="button" id="inbox-setup-send">傳送驗證碼</button></div>
+        </div>
+        <div class="setup-card" data-inbox-screen="code" hidden>
+          <div class="setup-card-head"><h2>輸入驗證碼</h2></div>
+          <p class="setup-text">Telegram 已送出驗證碼。先看你的 Telegram App，沒有的話再看簡訊。</p>
+          <div class="row"><label for="inbox-setup-code">驗證碼</label><input id="inbox-setup-code" type="text" inputmode="numeric" autocomplete="one-time-code"></div>
+          <div class="setup-actions"><button type="button" id="inbox-setup-sign-in">登入</button><button type="button" id="inbox-setup-restart" class="setup-link">重新輸入手機號碼</button></div>
+        </div>
+        <div class="setup-card" data-inbox-screen="password" hidden>
+          <div class="setup-card-head"><h2>兩步驟驗證</h2></div>
+          <p class="setup-text">這個帳號開了兩步驟驗證，請輸入你自己設定的密碼。密碼不會被保存。</p>
+          <div class="row"><label for="inbox-setup-password">密碼</label><input id="inbox-setup-password" type="password" autocomplete="off"></div>
+          <div class="setup-actions"><button type="button" id="inbox-setup-unlock">登入</button></div>
+        </div>
+        <div class="setup-card" data-inbox-screen="pick" hidden>
+          <div class="setup-card-head"><h2>選要監聽的聊天</h2></div>
+          <p class="setup-text">只有勾選的對話會進收件匣；一個都不勾，收件匣什麼都收不到。</p>
+          <p id="inbox-setup-dialog-status" class="setup-brain-status" role="status" aria-live="polite" hidden></p>
+          <div class="setup-actions"><button type="button" id="inbox-setup-retry" class="secondary" hidden>重新取得</button></div>
+          <fieldset class="setup-results"><legend>私訊</legend><div id="inbox-setup-dms" class="setup-results"></div></fieldset>
+          <fieldset class="setup-results"><legend>群組</legend><div id="inbox-setup-groups" class="setup-results"></div></fieldset>
+          <label id="inbox-setup-advice-row" class="setup-option">
+            <input id="inbox-setup-advice" type="checkbox">
+            <span class="setup-option-text"><span class="setup-option-name">主動建議</span><span class="setup-option-desc">收到值得處理的訊息時，大腦會在主場提出建議和回覆草稿，不會代你回覆。</span></span>
+          </label>
+        </div>
+        <div class="setup-nav">
+          <button type="button" id="inbox-setup-skip" class="secondary">跳過</button>
+          <button type="button" id="inbox-setup-save" class="setup-primary" hidden>儲存</button>
+        </div>
+      </section>
       <section id="setup-done" aria-label="設定完成" hidden>
         <div class="setup-done-heading">
           <h1 id="setup-done-title">到 Telegram 跟它打個招呼</h1>
@@ -957,6 +1011,7 @@
 <script src="/static/js/settings/providers.js"></script>
   <script src="/static/js/settings/setup.js"></script>
   <script src="/static/js/settings/port-conflict.js"></script>
+  <script src="/static/js/settings/inbox-setup.js"></script>
 <script src="/static/js/settings/actions.js"></script>
 <script src="/static/js/app.js"></script>
 </body>

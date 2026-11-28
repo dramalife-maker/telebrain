@@ -442,6 +442,7 @@ var (
 		wire.Bind(new(settingsdomain.ChatDetector), new(*telegram.ChatDetector)),
 		query.NewListSetupChats,
 		command.NewUseFreePort,
+		command.NewSaveInboxWatch,
 		provideAutoStartReader,
 		onboardingquery.NewGetChecklist,
 		onboardingctrl.NewController,

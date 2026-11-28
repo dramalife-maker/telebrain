@@ -18,11 +18,12 @@ type Controller struct {
 	handshake *settingsquery.GetBrainHandshake
 	chats     *settingsquery.ListSetupChats
 	freePort  *settingscommand.UseFreePort
+	inbox     *settingscommand.SaveInboxWatch
 }
 
 // NewController creates the controller.
-func NewController(profiles *settingsquery.ListBrainProfiles, handshake *settingsquery.GetBrainHandshake, chats *settingsquery.ListSetupChats, freePort *settingscommand.UseFreePort) *Controller {
-	return &Controller{profiles: profiles, handshake: handshake, chats: chats, freePort: freePort}
+func NewController(profiles *settingsquery.ListBrainProfiles, handshake *settingsquery.GetBrainHandshake, chats *settingsquery.ListSetupChats, freePort *settingscommand.UseFreePort, inbox *settingscommand.SaveInboxWatch) *Controller {
+	return &Controller{profiles: profiles, handshake: handshake, chats: chats, freePort: freePort, inbox: inbox}
 }
 
 // Profile is one brain of the list.

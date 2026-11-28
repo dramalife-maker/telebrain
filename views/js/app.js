@@ -63,8 +63,8 @@ onLiveEvent('todo-sync', () => {
   }
 });
 onLiveEvent('settings', () => {
-  // 首次設定畫面與進行中的儲存、套用不重讀設定
-  if (activeTool !== 'settings' || simpleMode || settingsBusy) return;
+  // 首次設定畫面、收件匣步驟與進行中的儲存、套用不重讀設定
+  if (activeTool !== 'settings' || simpleMode || settingsBusy || inboxSetupShown()) return;
   if (typeof settingsDirty === 'function' && settingsDirty()) return;
   if (typeof load === 'function') {
     load().catch(showLoadFailure);

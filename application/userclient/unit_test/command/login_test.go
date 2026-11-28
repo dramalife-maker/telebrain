@@ -100,3 +100,32 @@ func Test_Login_TwoFactor(t *testing.T) {
 		t.Fatalf("right password: %v, active %v, inbox %+v", rightErr, f.pending.Active(), f.saved())
 	}
 }
+
+// Feature: 使用者帳號登入
+//
+//	Scenario: 只有完成並存下的登入才通知（setup-wizard: Inbox wizard step）
+//	  Given 需要 2FA 的登入，設定第一次存不下
+//	  When 送驗證碼、密碼存檔失敗、再送一次密碼
+//	  Then 只在最後一次成功時通知一次，通知時設定已存好
+func Test_Login_Authorized_RunsOnlyAfterTheLoginIsSaved(t *testing.T) {
+	f := newFixture(t)
+	notified := 0
+	f.session.Authorized = func() {
+		notified++
+		if !f.saved().UserClientConfigured {
+			t.Error("notified before the settings were saved")
+		}
+	}
+	_ = f.start(t, &fake.Login{NeedPassword: true})
+
+	_, codeErr := command.NewSubmitCode(f.session).Handle(t.Context(), "111")
+	f.settings.SaveError = fake.ErrBoom
+	failedErr := command.NewSubmitPassword(f.session).Handle(t.Context(), "secret")
+	afterFailure := notified
+	f.settings.SaveError = nil
+	savedErr := command.NewSubmitPassword(f.session).Handle(t.Context(), "secret")
+
+	if codeErr != nil || failedErr == nil || savedErr != nil || afterFailure != 0 || notified != 1 {
+		t.Fatalf("code %v failed %v saved %v notified %d then %d", codeErr, failedErr, savedErr, afterFailure, notified)
+	}
+}

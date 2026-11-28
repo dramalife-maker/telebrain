@@ -52,8 +52,9 @@ type Service struct {
 	Options      Options
 }
 
-// Start runs the receive task until stop is called; alert is raised once when the session is lost. The task ends by
-// itself when the user client is not configured or has no valid session.
+// Start runs the receive task until stop is called; alert is raised once when the session is lost. While the user
+// client is not configured or has no valid session the task does not run; every completed login starts it again on the
+// session that login saved.
 func (service *Service) Start(ctx context.Context, alert func(ctx context.Context)) (stop func()) {
 	runCtx, cancel := context.WithCancel(ctx)
 	receiver := &Receiver{
@@ -67,11 +68,31 @@ func (service *Service) Start(ctx context.Context, alert func(ctx context.Contex
 	running.Add(1)
 	go func() {
 		defer running.Done()
-		receiver.Run(runCtx)
+		for runCtx.Err() == nil {
+			receiveUntilLogin(runCtx, receiver, service.Hub.NextLogin())
+		}
 	}()
 	return func() {
 		cancel()
 		running.Wait()
+	}
+}
+
+// receiveUntilLogin runs receiver and returns when ctx ends or login is closed, after the receiver has ended.
+func receiveUntilLogin(ctx context.Context, receiver *Receiver, login <-chan struct{}) {
+	receiveCtx, stopReceiving := context.WithCancel(ctx)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		receiver.Run(receiveCtx)
+	}()
+	defer func() {
+		stopReceiving()
+		<-ended
+	}()
+	select {
+	case <-ctx.Done():
+	case <-login:
 	}
 }
 

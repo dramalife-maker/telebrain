@@ -37,6 +37,7 @@ function showTool(name, section) {
   const resolved = resolveView(name, section);
   name = resolved.tool;
   leaveCompletionView();
+  leaveInboxSetup();
   activeTool = name;
   for (const panel of document.querySelectorAll('[data-tool-panel]')) {
     panel.hidden = panel.getAttribute('data-tool-panel') !== name;

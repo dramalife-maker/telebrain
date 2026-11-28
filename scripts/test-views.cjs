@@ -29,6 +29,77 @@ function brainList(installed) {
 // namedAgents 是同名各一個啟用中的 claude-code agent。
 const namedAgents = (...names) => Object.fromEntries(names.map(name => [name, { profile: 'claude-code', model: null, effort: null, enabled: true, good_at: '' }]));
 
+// inboxServer 模擬使用者帳號登入與最近對話；全部是假資料，不連任何帳號。
+// dialogsAfter：登入後要讀幾次才拿得到清單；refuse：各登入步驟的拒絕訊息；stored：已存的收件匣設定。
+function inboxServer({ connected = false, configured = false, needPassword = false, brain = 'claude-code', dialogsAfter = 0, refuse = {}, stored = {} }) {
+  const state = { connected, needPassword, dialogsAfter, refuse: { ...refuse }, dialogReads: 0, readsSinceLogin: 0 };
+  state.config = {
+    ...config,
+    brain: { agent: brain },
+    agents: { [brain]: { profile: brain, model: null, effort: null, enabled: true, good_at: '' } },
+    inbox: { dm_whitelist: [], group_whitelist: [], advice_enabled: false, digest_times: ['12:30'], raw_retention_days: 30, summary_retention_days: 60, processed_retention_days: 7, user_client_configured: configured, ...stored },
+  };
+  state.write = route => {
+    const url = new URL(route.request().url());
+    const answer = (body, status = 200) => route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+    const step = url.pathname.replace('/settings/api/user-client/', '');
+    if (state.refuse[step]) return answer({ ok: false, error: state.refuse[step] }, 400);
+    if (step === 'start') return answer({ ok: true, step: 'need_code' });
+    if (step === 'code' && state.needPassword) return answer({ ok: true, step: 'need_password' });
+    if (step === 'code' || step === 'password') {
+      state.connected = true;
+      state.readsSinceLogin = 0;
+      return answer({ ok: true, step: 'authorized', connected: true });
+    }
+    return answer({ ok: true });
+  };
+  state.routes = async context => {
+    await context.route('http://telebrain.test/settings/api/user-client/status', route => route.fulfill({ json: { ok: true, connected: state.connected, user_client_configured: state.connected } }));
+    await context.route('http://telebrain.test/settings/api/inbox/recent-dialogs', route => {
+      state.dialogReads++;
+      const ready = state.connected && state.readsSinceLogin++ >= state.dialogsAfter;
+      return route.fulfill({ json: { ok: true, connected: state.connected, dialogs: ready ? [{ chat_id: 5, title: '小美', is_group: false }, { chat_id: -100, title: '家', is_group: true }, { chat_id: 6, title: null, is_group: false }] : [] } });
+    });
+  };
+  return state;
+}
+
+async function openInboxStep(browser, inbox, url = 'http://telebrain.test/?view=settings&setup=inbox') {
+  const fx = await fixture(browser, { config: inbox.config, write: inbox.write });
+  await fx.context.addInitScript(() => { window.__INBOX_POLL_MS = 20; window.__INBOX_POLL_ATTEMPTS = 10; });
+  await inbox.routes(fx.context);
+  await fx.page.goto(url);
+  if (url.includes('setup=inbox')) await fx.page.locator('#inbox-setup').waitFor();
+  else await fx.page.locator('#inbox-setup-open').waitFor();
+  return fx;
+}
+
+async function fillInboxAccount(page) {
+  await page.locator('#inbox-setup-api-id').fill('12345');
+  await page.locator('#inbox-setup-api-hash').fill(' hash-abc ');
+  await page.locator('#inbox-setup-phone').fill(' +886900000000 ');
+}
+
+// settleLayout 等改變寬度後的事件處理與重排完成。
+const settleLayout = page => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+
+// fitsNarrow 在三種寬度確認沒有水平溢出並存截圖。
+async function fitsNarrow(page, name) {
+  for (const width of [1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await settleLayout(page);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${name} overflows horizontally at ${width}`);
+    assert.equal(await page.locator('#view-settings .drill-back').isVisible(), false, `${name} offers no way back to the hidden settings list at ${width}`);
+    await page.screenshot({ path: path.join(output, `${name}-${width}.png`), fullPage: true });
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+}
+
+// inboxChoices 是兩段清單的 [chat id, 名稱, 是否勾選]。
+const inboxChoices = page => page.evaluate(() => {
+  const read = id => [...document.querySelectorAll('#' + id + ' label')].map(label => [label.querySelector('input').value, label.querySelector('.setup-option-name').textContent, label.querySelector('input').checked]);
+  return { dms: read('inbox-setup-dms'), groups: read('inbox-setup-groups') };
+});
 // pendingChecklist 是各項都還沒完成的清單狀態。
 const pendingChecklist = { ok: true, running: true, brain_replied: false, brain_failure: null, brain_profile: 'claude-code', inbox_connected: false, project_count: 0, auto_start: false };
 
@@ -1362,6 +1433,189 @@ async function check(name, body) {
       await page.locator('#view-settings nav.side').waitFor();
       await page.waitForTimeout(150);
       assert.equal(await page.locator('#port-conflict').isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+    await check('inbox step logs in, waits for the recent dialogs and saves only what it watches', async () => {
+      const inbox = inboxServer({ dialogsAfter: 2 });
+      const { context, page, calls, errors } = await openInboxStep(browser, inbox);
+      assert.deepEqual(await page.locator('#inbox-setup-steps li').evaluateAll(items => items.map(i => [i.dataset.step, i.dataset.state])),
+        [['provider', 'done'], ['token', 'done'], ['chats', 'done'], ['start', 'done'], ['inbox', 'current']]);
+      const guide = page.locator('#inbox-setup-guide li');
+      assert(await guide.count() >= 3 && await guide.count() <= 5, 'three to five instructions');
+      assert.equal(await page.locator('#inbox-setup a[href="https://my.telegram.org"]').first().getAttribute('rel'), 'noopener noreferrer');
+      assert.equal(await page.locator('#inbox-setup a[href="https://core.telegram.org/api/obtaining_api_id"]').count(), 1);
+
+      await fitsNarrow(page, 'inbox-login');
+      await fillInboxAccount(page);
+      await page.locator('#inbox-setup-send').click();
+      await page.locator('#inbox-setup-code').fill(' 12345 ');
+      await page.locator('#inbox-setup-sign-in').click();
+      await page.locator('#inbox-setup-dialog-status').filter({ hasText: '正在取得最近對話' }).waitFor();
+      assert.equal(await page.locator('#inbox-setup-save').isDisabled(), true, 'nothing is saved while the dialogs load');
+      await page.locator('#inbox-setup-dms input[type=checkbox]').first().waitFor();
+      assert.deepEqual(await inboxChoices(page), { dms: [['5', '小美', false], ['6', '6', false]], groups: [['-100', '家', false]] });
+      assert(inbox.dialogReads >= 3, 'the step waited for the list');
+      await page.locator('#inbox-setup-dms input[value="5"]').check();
+      await page.locator('#inbox-setup-dms input[value="6"]').check();
+      await page.locator('#inbox-setup-groups input[value="-100"]').check();
+      await fitsNarrow(page, 'inbox-pick');
+      assert.equal(await page.locator('#inbox-setup-advice').isVisible(), true);
+      assert.equal(await page.locator('#inbox-setup-advice').isChecked(), true);
+      await page.locator('#inbox-setup-save').click();
+
+      await page.locator('#setup-done-next').waitFor();
+      assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), ['POST /settings/api/user-client/start', 'POST /settings/api/user-client/code', 'PUT /settings/api/setup/inbox']);
+      assert.deepEqual(calls.map(c => c.body), [
+        { api_id: 12345, api_hash: 'hash-abc', phone: '+886900000000' }, { code: '12345' },
+        { dm_whitelist: [{ chat_id: 5, label: '小美' }, { chat_id: 6 }], group_whitelist: [{ chat_id: -100, label: '家' }], advice_enabled: true },
+      ]);
+      assert.equal(new URL(page.url()).searchParams.get('setup'), 'done');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('inbox step asks for the two-step verification password before listing dialogs', async () => {
+      const inbox = inboxServer({ needPassword: true });
+      const { context, page, calls, errors } = await openInboxStep(browser, inbox);
+      await fillInboxAccount(page);
+      await page.locator('#inbox-setup-send').click();
+      await page.locator('#inbox-setup-code').fill('12345');
+      await page.locator('#inbox-setup-sign-in').click();
+      await page.locator('#inbox-setup-password').waitFor();
+      assert.equal(inbox.dialogReads, 0);
+      assert.equal(await page.locator('#inbox-setup-save').isVisible(), false);
+      await page.locator('#inbox-setup-password').fill(' cloud secret ');
+      await page.locator('#inbox-setup-unlock').click();
+      await page.locator('#inbox-setup-dms input[value="5"]').waitFor();
+      assert.deepEqual(calls.at(-1), { path: '/settings/api/user-client/password', method: 'POST', body: { password: ' cloud secret ' } });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('inbox step keeps the input when a login step is refused', async () => {
+      const inbox = inboxServer({ refuse: { start: '連線 Telegram 失敗：timeout', code: '驗證碼無效' } });
+      const { context, page, errors } = await openInboxStep(browser, inbox);
+      await fillInboxAccount(page);
+      await page.locator('#inbox-setup-send').click();
+      await page.locator('#inbox-setup-error').filter({ hasText: '連線 Telegram 失敗' }).waitFor();
+      assert.equal(await page.locator('#inbox-setup-phone').inputValue(), ' +886900000000 ');
+      inbox.refuse.start = '';
+      await page.locator('#inbox-setup-send').click();
+      await page.locator('#inbox-setup-code').fill('000');
+      await page.locator('#inbox-setup-sign-in').click();
+      await page.locator('#inbox-setup-error').filter({ hasText: '驗證碼無效' }).waitFor();
+      assert.equal(await page.locator('#inbox-setup-code').inputValue(), '000');
+      await page.locator('#inbox-setup-restart').click();
+      assert.equal(await page.locator('#inbox-setup-phone').isVisible(), true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('inbox step hides the advice switch for a brain that cannot read inbox content', async () => {
+      const inbox = inboxServer({ connected: true, brain: 'codex', stored: { advice_enabled: true } });
+      const { context, page, calls, errors } = await openInboxStep(browser, inbox);
+      await page.locator('#inbox-setup-dms input[value="5"]').check();
+      assert.equal(await page.locator('#inbox-setup-advice').isVisible(), false);
+      await page.locator('#inbox-setup-save').click();
+      await page.locator('#setup-done-next').waitFor();
+      assert.equal(calls.at(-1).body.advice_enabled, false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('skipping the inbox step writes nothing', async () => {
+      const inbox = inboxServer({});
+      const { context, page, calls, errors } = await openInboxStep(browser, inbox);
+      await fillInboxAccount(page);
+      await page.locator('#inbox-setup-skip').click();
+      await page.locator('#setup-done-next').waitFor();
+      assert.deepEqual(calls, []);
+      assert.equal(await page.locator('#inbox-setup').isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('inbox step reports dialogs that never arrive and keeps the current whitelist', async () => {
+      const inbox = inboxServer({ connected: true, dialogsAfter: 1000, stored: { dm_whitelist: [{ chat_id: 77, label: '舊朋友' }] } });
+      const { context, page, calls, errors } = await openInboxStep(browser, inbox);
+      await page.locator('#inbox-setup-retry').waitFor();
+      assert.match(await page.locator('#inbox-setup-dialog-status').innerText(), /還拿不到最近對話/);
+      assert.deepEqual(await inboxChoices(page), { dms: [['77', '舊朋友', true]], groups: [] });
+      const reads = inbox.dialogReads;
+      inbox.dialogsAfter = 0;
+      await page.locator('#inbox-setup-retry').click();
+      await page.locator('#inbox-setup-dms input[value="5"]').waitFor();
+      assert(inbox.dialogReads > reads);
+      await page.locator('#inbox-setup-save').click();
+      await page.locator('#setup-done-next').waitFor();
+      assert.deepEqual(calls.at(-1).body.dm_whitelist, [{ chat_id: 77, label: '舊朋友' }]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('inbox step does not save when the current whitelist cannot be read', async () => {
+      const inbox = inboxServer({ connected: true });
+      const { context, page, calls } = await openInboxStep(browser, inbox);
+      await page.locator('#inbox-setup-dms input[value="5"]').waitFor();
+      await context.route('http://telebrain.test/settings/api/config', route => route.fulfill({ status: 500, body: '{}' }));
+      await page.evaluate(() => openInboxSetup({ origin: 'wizard' }));
+      await page.locator('#inbox-setup-dialog-status').filter({ hasText: '讀不到目前的白名單' }).waitFor();
+      assert.equal(await page.locator('#inbox-setup-save').isDisabled(), true);
+      assert.deepEqual(calls, []);
+      await context.close();
+    });
+
+    await check('inbox settings reopen the step at chat picking with the current whitelist checked', async () => {
+      const inbox = inboxServer({ connected: true, configured: true, stored: { advice_enabled: false, dm_whitelist: [{ chat_id: 5, label: '我取的名字' }, { chat_id: 77, label: '舊朋友' }], group_whitelist: [] } });
+      const { context, page, calls, errors } = await openInboxStep(browser, inbox, 'http://telebrain.test/?view=settings&section=inbox');
+      assert.equal(await page.locator('#inbox-setup').isVisible(), false);
+      await page.locator('#inbox-setup-open').click();
+      await page.locator('#inbox-setup-dms input[value="6"]').waitFor();
+      assert.equal(await page.locator('#inbox-setup-phone').isVisible(), false);
+      assert.equal(await page.locator('#inbox-setup-steps').isVisible(), false);
+      assert.equal(await page.locator('#inbox-setup-skip').innerText(), '返回設定');
+      assert.deepEqual(await inboxChoices(page), { dms: [['5', '我取的名字', true], ['77', '舊朋友', true], ['6', '6', false]], groups: [['-100', '家', false]] });
+      assert.equal(await page.locator('#inbox-setup-advice').isChecked(), false, 'a configured inbox keeps its switch');
+      await page.locator('#inbox-setup-dms input[value="77"]').uncheck();
+      await page.locator('#inbox-setup-save').click();
+      await page.locator('#banner.info').filter({ hasText: '立即生效' }).waitFor();
+      assert.deepEqual(calls.at(-1).body, { dm_whitelist: [{ chat_id: 5, label: '我取的名字' }], group_whitelist: [], advice_enabled: false });
+      assert.equal(await page.locator('[data-section-panel="inbox"]').isVisible(), true);
+      assert.equal(await page.locator('#view-settings nav.side').isVisible(), true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('inbox settings reopen a skipped step at the instructions and refuse unsaved changes', async () => {
+      const inbox = inboxServer({});
+      const { context, page, calls, errors } = await openInboxStep(browser, inbox, 'http://telebrain.test/?view=settings&section=inbox');
+      await page.evaluate(() => { setVal('f-inbox.raw_retention_days', 99); updateSettingsState(); });
+      await page.locator('#inbox-setup-open').click();
+      await page.locator('#banner.error').filter({ hasText: '先儲存或捨棄' }).waitFor();
+      assert.equal(await page.locator('#inbox-setup').isVisible(), false);
+      await page.locator('#discard-settings').click();
+      await page.locator('#inbox-setup-open').click();
+      await page.locator('#inbox-setup-guide').waitFor();
+      assert.equal(await page.locator('#inbox-setup-advice').isChecked(), true, 'the switch starts on for a new inbox');
+      await page.evaluate(() => window.__emitLiveEvent('settings'));
+      await page.waitForTimeout(150);
+      assert.equal(await page.locator('#inbox-setup-guide').isVisible(), true, 'a settings event keeps the step open');
+      await fillInboxAccount(page);
+      await page.locator('#inbox-setup-send').click();
+      await page.locator('#inbox-setup-code').fill('12345');
+      await page.locator('#inbox-setup-sign-in').click();
+      await page.locator('#inbox-setup-dms input[value="5"]').check();
+      await page.locator('#inbox-setup-groups input[value="-100"]').check();
+      await page.locator('#inbox-setup-save').click();
+      await page.locator('#banner.info').filter({ hasText: '立即生效' }).waitFor();
+      assert.deepEqual(calls.at(-1).body, { dm_whitelist: [{ chat_id: 5, label: '小美' }], group_whitelist: [{ chat_id: -100, label: '家' }], advice_enabled: true });
+      await page.locator('#inbox-setup-open').click();
+      await page.locator('#inbox-setup').waitFor();
+      await page.locator('[data-tool="overview"]').click();
+      await page.locator('[data-tool="settings"]').click();
+      assert.equal(await page.locator('#inbox-setup').isVisible(), false, 'leaving the page closes the step');
+      assert.equal(await page.locator('#view-settings nav.side').isVisible(), true);
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -4926,8 +5180,12 @@ async function check(name, body) {
       await toStartStep(page, 0);
       stored = saved;
       await page.locator('#setup-start').click();
-      await page.waitForURL(url => url.port === '8766' && url.searchParams.get('setup') === 'done');
+      await page.waitForURL(url => url.port === '8766' && url.searchParams.get('setup') === 'inbox');
+      await page.locator('#inbox-setup').waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('from_port'), '8765');
+      await page.locator('#inbox-setup-skip').click();
       await page.locator('#setup-done-next').waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('setup'), 'done');
       assert.equal(new URL(page.url()).searchParams.get('from_port'), '8765');
       assert.equal(await page.locator('#setup-done-url').innerText(), 'http://telebrain.test:8766');
       assert.equal(await page.locator('#setup-done-port').innerText(), '8765 被其他程式占用，已改用 8766。之後請用上面的網址。');
@@ -4961,7 +5219,7 @@ async function check(name, body) {
       const { context, page, errors } = await openSetup(browser);
       await page.locator('#setup-brain-list input:checked').waitFor();
       assert.deepEqual(await page.locator('#setup-steps li').evaluateAll(items => items.map(i => [i.dataset.step, i.textContent, i.dataset.state])),
-        [['provider', '1. 選擇 AI Provider', 'current'], ['token', '2. Bot token', 'todo'], ['chats', '3. 找聊天', 'todo'], ['start', '4. 啟動', 'todo']]);
+        [['provider', '1. 選擇 AI Provider', 'current'], ['token', '2. Bot token', 'todo'], ['chats', '3. 找聊天', 'todo'], ['start', '4. 啟動', 'todo'], ['inbox', '5. 收件匣', 'todo']]);
       assert.deepEqual(await visibleStepCards(page), ['setup-brain']);
       assert.equal(await page.locator('#setup-back').isVisible(), false);
       assert.equal(await page.locator('#setup-start').isVisible(), false);
@@ -4980,7 +5238,7 @@ async function check(name, body) {
       await nextStep(page);
       assert.deepEqual(await visibleStepCards(page), ['setup-step-start']);
       assert.equal(await page.locator('#setup-next').isVisible(), false);
-      assert.deepEqual(await page.locator('#setup-steps li').evaluateAll(items => items.map(i => i.dataset.state)), ['done', 'done', 'done', 'current']);
+      assert.deepEqual(await page.locator('#setup-steps li').evaluateAll(items => items.map(i => i.dataset.state)), ['done', 'done', 'done', 'current', 'todo']);
       await page.locator('#setup-summary [data-edit="provider"]').click();
       assert.deepEqual(await visibleStepCards(page), ['setup-brain']);
       assert.deepEqual(errors, []);
@@ -5087,7 +5345,9 @@ async function check(name, body) {
       const fits = async step => {
         for (const width of [1440, 1024, 390]) {
           await page.setViewportSize({ width, height: 900 });
+          await settleLayout(page);
           assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `${step} overflows horizontally at ${width}`);
+          assert.equal(await page.locator('#view-settings .drill-back').isVisible(), false, `${step} offers no way back to the hidden settings list at ${width}`);
           const card = await page.locator('#form .setup-card:visible').boundingBox();
           assert(card, `${step} has a card at ${width}px`);
           assert(card.x >= 0 && card.x + card.width <= width + 1, `${step} card clipped at ${width}`);

@@ -27,6 +27,8 @@ type Session struct {
 	Path     string
 	Settings settingsdomain.Repository
 	Pending  *userclient.Pending
+	// Authorized, when set, runs after the session and the credentials of a completed login are saved.
+	Authorized func()
 }
 
 // StartLogin requests a login code for a phone number.
@@ -155,6 +157,9 @@ func finish(ctx context.Context, session Session) error {
 		return restore(err.Error())
 	}
 	attempt.Login.Close()
+	if session.Authorized != nil {
+		session.Authorized()
+	}
 	return nil
 }
 

@@ -80,6 +80,28 @@ type Hub struct {
 	live    Live
 	topics  map[topicRef]string
 	chats   map[int64]string
+	// login is closed by the next completed login; nil while nobody waits for it.
+	login chan struct{}
+}
+
+// NextLogin returns the channel that is closed by the first login completed after this call.
+func (hub *Hub) NextLogin() <-chan struct{} {
+	hub.mutex.Lock()
+	defer hub.mutex.Unlock()
+	if hub.login == nil {
+		hub.login = make(chan struct{})
+	}
+	return hub.login
+}
+
+// NoteLogin records that a login of the user account was completed and saved.
+func (hub *Hub) NoteLogin() {
+	hub.mutex.Lock()
+	defer hub.mutex.Unlock()
+	if hub.login != nil {
+		close(hub.login)
+		hub.login = nil
+	}
 }
 
 // NewHub creates an empty hub.

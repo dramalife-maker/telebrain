@@ -59,6 +59,7 @@ views/
     │   ├── providers.js # AI Provider 區所選分頁：安裝狀態、重新檢查、教學、限制、用該 Provider 建立 Agent
     │   ├── setup.js    # 首次設定精靈：步驟列與一次一步、token 格式檢查、對話偵測（POST /settings/api/setup/detect）、續填 cookie、啟動前摘要、轉到執行中控制台與完成畫面（refreshSetupSteps, enterSetupMode, showSetupDone, showCompletionView）
     │   ├── port-conflict.js # 設定模式因 port 被占用時的頁面與「改用空的 port」（POST /settings/api/setup/use-free-port）
+    │   ├── inbox-setup.js # 收件匣步驟：申請教學、登入使用者帳號、勾選監聽聊天、主動建議（PUT /settings/api/setup/inbox）；精靈與設定共用（openInboxSetup, leaveInboxSetup）
     │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、共用確認框（openConfirmDialog）
     │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、套用重啟（runSettingsAction）
     └── app.js          # 入口腳本，最後載入；啟動即時事件、初次 refreshShell 與頁面載入（load）
