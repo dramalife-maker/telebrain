@@ -1,6 +1,7 @@
 # test-views 待辦畫面偶發失敗（重繪時序）
 
-- 狀態：修正中（規格 `todos-rerender-keeps-focus`）
+- 狀態：已解決（main 6788338，封存 485c569）。右鍵選單：產品修正，重繪後保住焦點。dialog 版面：測試等待條件的問題，沒有類型時多出的連結會讓 dialog 長高 10px。
+- 未處理（之後再看）：行事曆的排程列沒有 id，重繪後焦點仍會掉；焦點跟到「已完成」清單的那條路徑還沒有測試。
 - 症狀：
   - 「todo context menu covers status…」偶發 TimeoutError（setup-wizard-inbox-step 驗收期間）。
   - 「todo editor dialog style」偶發一次：開始日期與時間不同列（528≠538），單獨跑都會過（setup-wizard-skeleton 期間）。
