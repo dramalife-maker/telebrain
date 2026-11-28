@@ -380,6 +380,7 @@ function getDayTodos(day) {
 function renderCalendarDetails() {
   const detail = el('calendar-day-detail');
   const undatedRoot = el('calendar-undated');
+  const restoreFocus = keepTodoRowFocus(['calendar-day-detail', 'calendar-undated']);
   detail.innerHTML = '';
   undatedRoot.innerHTML = '';
   const day = planningSelectedDate || planningToday;
@@ -443,6 +444,7 @@ function renderCalendarDetails() {
     skipped.hidden = true;
     skipped.textContent = '';
   }
+  restoreFocus();
 }
 
 async function loadPlanningData(monthDate, scope = 'calendar') {

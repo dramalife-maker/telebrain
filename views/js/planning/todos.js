@@ -93,6 +93,29 @@ async function patchTodoStatus(id, status) {
   if (!res.ok || !body.ok) throw new Error(body.error || '更新失敗');
 }
 
+// 待辦列裡可取得焦點的控制項，重繪前後以 class 對應。
+const TODO_ROW_CONTROLS = ['todo-checkbox', 'status-cycle-btn', 'todo-content', 'todo-cancel-btn'];
+
+// 在清掉 listIds 這些清單的列之前呼叫，重繪完呼叫回傳的函式。焦點原本在其中的待辦列時，回到同一筆待辦的同一個
+// 控制項（可能在另一個清單）；找不到或無法取得焦點時移到原清單，原清單被隱藏時依 listIds 的順序找下一個。
+// 清單容器必須有 tabindex，被清掉的列必須離開 DOM。
+function keepTodoRowFocus(listIds) {
+  const active = document.activeElement;
+  const row = active && active.closest('.todo-row[data-id]');
+  const lists = listIds.map(el);
+  const home = row && lists.find(list => list.contains(row));
+  const control = home && TODO_ROW_CONTROLS.find(name => active.classList.contains(name));
+  if (!control) return () => {};
+  const selector = '.todo-row[data-id="' + row.dataset.id + '"] .' + control;
+  return () => {
+    const rebuilt = lists.map(list => list.querySelector(selector)).filter(Boolean);
+    for (const target of [...rebuilt, home, ...lists]) {
+      target.focus({ preventScroll: true });
+      if (document.activeElement === target) return;
+    }
+  };
+}
+
 function showPlanningError(node, message) {
   if (!node) return;
   node.hidden = false;

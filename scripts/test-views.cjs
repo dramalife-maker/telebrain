@@ -101,6 +101,21 @@ const inboxChoices = page => page.evaluate(() => {
   return { dms: read('inbox-setup-dms'), groups: read('inbox-setup-groups') };
 });
 // pendingChecklist 是各項都還沒完成的清單狀態。
+// focusedPlace 是焦點位置：[清單 id, 待辦 id, 元素 class]；焦點不在待辦列時是 [元素 id 或標籤名]。
+const focusedPlace = page => page.evaluate(() => {
+  const active = document.activeElement;
+  const row = active.closest('.todo-row[data-id]');
+  if (!row) return [active.id || active.tagName];
+  const field = ['todo-checkbox', 'status-cycle-btn', 'todo-content', 'todo-cancel-btn'].find(name => active.classList.contains(name));
+  return [row.parentElement.id, row.dataset.id, field];
+});
+// rerender 讓 target 取得焦點後執行 trigger，等到 target 被重繪換掉或隱藏。
+async function rerender(page, target, trigger) {
+  await target.focus();
+  const before = await target.elementHandle();
+  await trigger();
+  await page.waitForFunction(node => !node.isConnected || !node.getClientRects().length, before, { timeout: 5000 });
+}
 const pendingChecklist = { ok: true, running: true, brain_replied: false, brain_failure: null, brain_profile: 'claude-code', inbox_connected: false, project_count: 0, auto_start: false };
 
 async function fixture(browser, options = {}) {
@@ -3523,12 +3538,21 @@ async function check(name, body) {
     await check('todo editor dialog style matches settings row inputs, date time row wraps on 390px without overflow', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       await page.setViewportSize({ width: 1440, height: 900 });
+      let releaseTypes;
+      const typesHeld = new Promise(resolve => { releaseTypes = resolve; });
+      await context.route('**/api/todo-types', async route => {
+        await typesHeld;
+        return route.fulfill({ json: { ok: true, types: [] } });
+      });
       await page.goto('http://telebrain.test/?view=overview');
       const item = page.locator('#overview-day-list .todo-row[data-id="8"] .todo-content');
       await item.waitFor();
       await item.click();
       const dialog = page.locator('#todo-editor-dialog');
       await dialog.waitFor({ state: 'visible' });
+      // 位置要在類型清單回來之後量：沒有類型時多出的設定連結會讓置中的視窗位移
+      releaseTypes();
+      await page.locator('#todo-editor-type-link').waitFor();
 
       const styleComparison = await page.evaluate(() => {
         const rowInput = document.querySelector('.row input:not([type=checkbox])');
@@ -3695,6 +3719,95 @@ async function check(name, body) {
 
       assert.deepEqual(errors, []);
       await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Type change response re-renders the list
+    await check('todo focus stays on the title when the type change answer re-renders the list', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      let release;
+      const held = new Promise(resolve => { release = resolve; });
+      await context.route('**/api/todo-types', route => route.fulfill({ json: { ok: true, types: [{ id: 1, name: '工作' }] } }));
+      await context.route('**/api/todos/*', async route => {
+        if (route.request().method() !== 'PATCH') return route.fallback();
+        await held;
+        return route.fulfill({ json: { ok: true } });
+      });
+      await page.goto('http://telebrain.test/?view=calendar');
+      await page.locator('#calendar-grid button[aria-label="2026-11-06"]').click();
+      const row = page.locator('#calendar-day-detail .todo-row[data-id="7"]');
+      await row.click({ button: 'right' });
+      const menu = page.locator('#todo-context-menu');
+      await menu.locator('[data-action="type-menu"]').click();
+      await page.locator('#todo-context-type-submenu [role="menuitemradio"]:has-text("工作")').click();
+      await menu.waitFor({ state: 'hidden' });
+      await rerender(page, row.locator('.todo-content'), release);
+      assert.deepEqual(await focusedPlace(page), ['calendar-day-detail', '7', 'todo-content']);
+      await page.keyboard.press('Shift+F10');
+      await menu.waitFor({ state: 'visible', timeout: 5000 });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('todo focus stays on the same row control across a live re-render', async () => {
+      for (const [view, list, id, control] of [
+        ['calendar', 'calendar-day-detail', '7', 'status-cycle-btn'],
+        ['calendar', 'calendar-day-detail', '8', 'todo-cancel-btn'],
+        ['calendar', 'calendar-undated', '24', 'todo-content'],
+        ['overview', 'overview-day-list', '7', 'todo-checkbox'],
+        ['overview', 'overview-day-list', '8', 'todo-cancel-btn'],
+        ['overview', 'overview-undated-list', '24', 'todo-content'],
+      ]) {
+        const { context, page, errors } = await fixture(browser, { planning: true });
+        await page.goto(`http://telebrain.test/?view=${view}`);
+        if (view === 'calendar') await page.locator('#calendar-grid button[aria-label="2026-11-06"]').click();
+        if (list === 'calendar-undated') await page.locator('#calendar-undated-group summary').click();
+        if (list === 'overview-undated-list') await page.locator('#overview-undated-toggle').click();
+        await rerender(page, page.locator(`#${list} .todo-row[data-id="${id}"] .${control}`), () => page.evaluate(() => window.__emitLiveEvent('todos')));
+        assert.deepEqual(await focusedPlace(page), [list, id, control], `${view} ${list} ${control}`);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    });
+
+    // spectra-scenario: daily-planning / Focused todo disappears
+    await check('todo focus moves to the list when a re-render removes the focused todo', async () => {
+      for (const [view, list, group] of [['calendar', 'calendar-day-detail', null], ['calendar', 'calendar-undated', '#calendar-undated-group summary'], ['overview', 'overview-day-list', null], ['overview', 'overview-undated-list', '#overview-undated-toggle']]) {
+        const { context, page, errors } = await fixture(browser, { planning: true });
+        await page.goto(`http://telebrain.test/?view=${view}`);
+        if (view === 'calendar') await page.locator('#calendar-grid button[aria-label="2026-11-06"]').click();
+        if (group) await page.locator(group).click();
+        const id = group ? 24 : 7;
+        const todo = (number, due) => ({ id: number, title: '', content: '待辦 ' + number, status: 'open', due_date: due });
+        await rerender(page, page.locator(`#${list} .todo-row[data-id="${id}"] .todo-content`), async () => {
+          await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: [todo(1, '2026-11-06'), todo(2, null)] } }));
+          await page.evaluate(() => window.__emitLiveEvent('todos'));
+        });
+        assert.deepEqual(await focusedPlace(page), [list], `${view} ${list}`);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    });
+
+    await check('todo focus follows a todo to another list, or goes to a visible list when its column closes', async () => {
+      const todos = [
+        { id: 201, content: '逾期待辦', status: 'open', due_date: '2026-11-05' },
+        { id: 203, content: '今日待辦', status: 'open', due_date: '2026-11-06' },
+      ];
+      for (const [list, id, expanded, want] of [
+        ['overview-overdue-list', '201', false, ['overview-day-list']],
+        ['overview-day-list', '203', true, ['overview-completed-list', '203', 'todo-checkbox']],
+      ]) {
+        const { context, page, errors } = await fixture(browser, { planning: true });
+        await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos } }));
+        await context.route('**/api/todos/completed**', route => route.fulfill({ json: { ok: true, todos: expanded ? [{ id: 900, content: '做完的', status: 'done', completed_date: '2026-11-06' }] : [] } }));
+        await context.route('**/api/todos/*', route => route.request().method() === 'PATCH' ? route.fulfill({ json: { ok: true } }) : route.fallback());
+        await page.goto('http://telebrain.test/?view=overview');
+        if (expanded) await page.locator('#overview-completed-toggle').click();
+        await rerender(page, page.locator(`#${list} .todo-row[data-id="${id}"] .todo-checkbox`), () => page.keyboard.press('Space'));
+        assert.deepEqual(await focusedPlace(page), want, list);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
     });
 
     await check('todo context menu status items show checkmark on the right via after pseudo-element with text on the left', async () => {

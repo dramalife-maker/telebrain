@@ -69,19 +69,19 @@
         <div class="overview-columns" id="overview-columns">
           <section id="overview-col-overdue" class="overview-col overview-col-overdue" aria-label="逾期" hidden>
             <h2 class="col-title overdue">逾期<span id="overview-overdue-count">0</span></h2>
-            <div id="overview-overdue-list" class="todo-list"></div>
+            <div id="overview-overdue-list" tabindex="-1" class="todo-list"></div>
           </section>
           <section id="overview-col-day" class="overview-col overview-col-day" aria-label="選定日">
             <h2 class="col-title" id="overview-day-title">今天<span id="overview-day-count">0</span></h2>
             <div id="overview-day-schedules" class="schedule-list"></div>
-            <div id="overview-day-list" class="todo-list"></div>
+            <div id="overview-day-list" tabindex="-1" class="todo-list"></div>
             <p id="overview-day-empty" class="day-empty" hidden>這天沒有待辦，也沒有排程。</p>
             <div id="overview-completed" class="overview-completed" hidden>
               <button type="button" id="overview-completed-toggle" class="undated-toggle" aria-expanded="false">
                 <span>已完成 0</span>
                 <span id="overview-completed-arrow">▸</span>
               </button>
-              <div id="overview-completed-list" class="todo-list" hidden></div>
+              <div id="overview-completed-list" tabindex="-1" class="todo-list" hidden></div>
             </div>
             <div class="inline-add-wrap">
               <label for="overview-inline-add" class="sr-only">新增待辦</label>
@@ -96,7 +96,7 @@
               </button>
             </h2>
             <p id="overview-undated-preview" class="undated-peek"></p>
-            <div id="overview-undated-list" class="todo-list" hidden></div>
+            <div id="overview-undated-list" tabindex="-1" class="todo-list" hidden></div>
           </section>
         </div>
         <aside class="overview-aside" id="overview-aside">
@@ -147,14 +147,14 @@
         </div>
         <div class="planning-agenda" role="region" aria-labelledby="calendar-day-heading" tabindex="0">
           <div class="section-head"><h2 id="calendar-day-heading">選定日</h2></div>
-          <div id="calendar-day-detail"></div>
+          <div id="calendar-day-detail" tabindex="-1"></div>
           <div class="inline-add-wrap">
             <label for="calendar-inline-add" class="sr-only">新增待辦</label>
             <input id="calendar-inline-add" type="text" class="inline-add-input" placeholder="＋ 在這天新增待辦，按 Enter">
           </div>
           <details id="calendar-undated-group">
             <summary>未排日期（<span id="calendar-undated-count">0</span>）</summary>
-            <div id="calendar-undated"></div>
+            <div id="calendar-undated" tabindex="-1"></div>
           </details>
         </div>
       </div>

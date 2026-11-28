@@ -357,15 +357,16 @@ function renderOverviewTodos() {
 
   const schedules = overviewCalendarItems.filter(i => i.kind === 'schedule' && i.date === selDate);
 
+  const restoreFocus = keepTodoRowFocus(['overview-day-list', 'overview-overdue-list', 'overview-undated-list', 'overview-completed-list']);
   const overdueCol = el('overview-col-overdue');
   const overdueList = el('overview-overdue-list');
   const overdueCount = el('overview-overdue-count');
+  if (overdueList) overdueList.innerHTML = '';
   if (overdueCol) {
     if (viewingToday && overdue.length > 0) {
       overdueCol.hidden = false;
       if (overdueCount) overdueCount.textContent = String(overdue.length);
       if (overdueList) {
-        overdueList.innerHTML = '';
         for (const todo of overdue) {
           overdueList.appendChild(renderOverviewTodoRow(todo, { isOverdue: true }));
         }
@@ -481,6 +482,7 @@ function renderOverviewTodos() {
     }
   }
 
+  restoreFocus();
   syncAddTodoDefaults();
   updateOverviewInboxEntry();
 }
