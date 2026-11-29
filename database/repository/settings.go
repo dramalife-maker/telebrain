@@ -381,6 +381,9 @@ func saveProvidersAndAgents(tx *gorm.DB, providers []models.Provider, agents []m
 	for _, provider := range providers {
 		ids = append(ids, provider.ID)
 	}
+	if err := releaseNames(tx, providers); err != nil {
+		return err
+	}
 	if len(providers) > 0 {
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(&providers).Error; err != nil {
 			return fmt.Errorf("write providers: %w", err)
@@ -393,6 +396,33 @@ func saveProvidersAndAgents(tx *gorm.DB, providers []models.Provider, agents []m
 	}
 	if err := deleteOthers(tx, &models.Provider{}, "id", ids); err != nil {
 		return fmt.Errorf("remove providers: %w", err)
+	}
+	return nil
+}
+
+// releaseNames gives a random placeholder name to every stored provider that gives up its name in this save, by being
+// renamed or removed. Names are unique at every row written, so this must run before providers are written, in the
+// same transaction; the renamed rows are then written or deleted.
+func releaseNames(tx *gorm.DB, providers []models.Provider) error {
+	next := make(map[int64]string, len(providers))
+	for _, provider := range providers {
+		next[provider.ID] = provider.Name
+	}
+	var stored []models.Provider
+	if err := tx.Select("id", "name").Find(&stored).Error; err != nil {
+		return fmt.Errorf("read provider names: %w", err)
+	}
+	var released []int64
+	for _, provider := range stored {
+		if next[provider.ID] != provider.Name {
+			released = append(released, provider.ID)
+		}
+	}
+	if len(released) == 0 {
+		return nil
+	}
+	if err := tx.Model(&models.Provider{}).Where("id IN ?", released).Update("name", gorm.Expr("hex(randomblob(16))")).Error; err != nil {
+		return fmt.Errorf("release provider names: %w", err)
 	}
 	return nil
 }

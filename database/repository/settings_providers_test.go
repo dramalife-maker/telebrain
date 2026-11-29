@@ -192,3 +192,26 @@ func Test_SettingsRepository_Logs_NeverCarryEnvironmentValues(t *testing.T) {
 		}
 	}
 }
+
+// Feature: AI Provider 儲存
+//
+//	Scenario: 換名之後的寫入失敗時名稱完整還原（settings-sqlite-store: Provider saves never fail with a server error）
+//	  Given 已儲存設定
+//	  When 一次儲存改了兩個 Provider 的名稱，並有 agent 指到不存在的 Provider
+//	  Then 回錯誤，存下的 Provider 與儲存前逐列相同，沒有暫時名稱
+func Test_SettingsRepository_Save_FailedRename_KeepsTheNames(t *testing.T) {
+	ctx, repository := newTemporaryRepository(t)
+	config := buildStoredConfig()
+	if err := repository.Save(ctx, config); err != nil {
+		t.Fatal(err)
+	}
+	before := storedProviders(t, repository)
+	config.Providers[0].Name, config.Providers[5].Name = config.Providers[5].Name, config.Providers[0].Name
+	config.Agents["codex"] = settingsdomain.AgentConfig{ProviderID: 99}
+
+	saveErr := repository.Save(ctx, config)
+
+	if after := storedProviders(t, repository); saveErr == nil || !reflect.DeepEqual(after, before) {
+		t.Fatalf("save %v\n%v\n%v", saveErr, before, after)
+	}
+}

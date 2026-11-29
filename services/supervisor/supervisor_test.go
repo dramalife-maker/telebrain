@@ -84,6 +84,8 @@ type fakeTelegram struct {
 	getMeOK bool
 	// holdGetMe, when set, makes getMe wait until it is closed.
 	holdGetMe chan struct{}
+	// sendDelay is how long a sendMessage takes to be answered.
+	sendDelay time.Duration
 	// getChat and getChatMember, when set, are the results of those methods.
 	getChat, getChatMember string
 }
@@ -103,6 +105,13 @@ func newFakeTelegram(t *testing.T, getMeOK bool) *fakeTelegram {
 		}
 		fake.mutex.Unlock()
 		writer.Header().Set("Content-Type", "application/json")
+		if method == "sendMessage" && fake.sendDelay > 0 {
+			select {
+			case <-time.After(fake.sendDelay):
+			case <-request.Context().Done():
+				return
+			}
+		}
 		switch method {
 		case "getMe":
 			if fake.holdGetMe != nil {

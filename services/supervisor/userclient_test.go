@@ -57,7 +57,9 @@ func (starter *recordingUserClient) waitFor(t *testing.T, want string) func(ctx 
 //	  When 進入 running、再 apply 一次、呼叫它收到的 alert、取消
 //	  Then 事件依序為 start、stop、start、stop；告警訊息文字為 AlertSessionLost 並送到設定的主場 chat；Run 乾淨結束
 func Test_Supervisor_StartsTheUserClientAfterTelegram_AndRoutesItsAlertHome(t *testing.T) {
+	// a slow greeting: the receive task has started long before running mode is ready
 	telegram := newFakeTelegram(t, true)
+	telegram.sendDelay = 300 * time.Millisecond
 	starter := &recordingUserClient{}
 	instance := startSupervisorFull(t, telegram.server.URL, nil, nil, starter)
 	base := startRunning(t, instance)
@@ -66,6 +68,7 @@ func Test_Supervisor_StartsTheUserClientAfterTelegram_AndRoutesItsAlertHome(t *t
 	alert(t.Context())
 	requestJSON[okBody](t, instance, http.MethodPost, base+"/settings/api/apply", nil)
 	starter.waitFor(t, "start,stop,start")
+	waitForRunningLoop(t, instance, base)
 	instance.cancel()
 
 	select {

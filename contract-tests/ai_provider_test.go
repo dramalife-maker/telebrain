@@ -97,3 +97,54 @@ func Test_Provider_OldAgentShape_IsRejected(t *testing.T) {
 		t.Fatalf("settings changed: %s", after)
 	}
 }
+
+// Feature: AI Provider
+//
+//	Scenario: 用設定 API 互換兩個 Provider 的名稱成功，重複名稱回 400（settings-sqlite-store: Provider saves never fail with a server error）
+//	  Given 執行中的實例，以 API 加了兩個 codex Provider
+//	  When 存檔互換它們的名稱，再存一次讓兩個同名
+//	  Then 互換回 200 且名稱跟著 id 換過來；同名回 400 且指出重複的名稱，存下的設定不變
+//
+// spectra-scenario: settings-sqlite-store / Swap two provider names
+// spectra-scenario: settings-sqlite-store / Duplicate names in one save
+func Test_Provider_NamesSwap_OverTheAPI(t *testing.T) {
+	verifies(t, "settings-sqlite-store", "Provider saves never fail with a server error")
+	ctx, inst := startInstance(t)
+	config := loadConfigObject(ctx, t, inst)
+	first := harness.AddProvider(config, "codex", "Work", inst.Agent)
+	second := harness.AddProvider(config, "codex", "Home", inst.Agent)
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPut, "/settings/api/config", config)
+	rename := func(names map[int]string) map[string]any {
+		next := loadConfigObject(ctx, t, inst)
+		for _, entry := range readList(t, next, "providers") {
+			provider, _ := entry.(map[string]any)
+			if name, isRenamed := names[int(readNumber(t, provider, "id"))]; isRenamed {
+				provider["name"] = name
+			}
+		}
+		return next
+	}
+	namesByID := func() map[int]string {
+		found := map[int]string{}
+		for _, entry := range readList(t, loadConfigObject(ctx, t, inst), "providers") {
+			provider, _ := entry.(map[string]any)
+			name, _ := provider["name"].(string)
+			found[int(readNumber(t, provider, "id"))] = name
+		}
+		return found
+	}
+
+	swapped := inst.Console.Call(ctx, t, http.MethodPut, "/settings/api/config", rename(map[int]string{first: "Home", second: "Work"}))
+	afterSwap := namesByID()
+	duplicate := inst.Console.Call(ctx, t, http.MethodPut, "/settings/api/config", rename(map[int]string{first: "Work"}))
+
+	if swapped.Status != http.StatusOK || afterSwap[first] != "Home" || afterSwap[second] != "Work" {
+		t.Fatalf("swap: %d %s names %v", swapped.Status, swapped.Body, afterSwap)
+	}
+	if duplicate.Status != http.StatusBadRequest || !strings.Contains(string(duplicate.Body), "Work") || !strings.Contains(string(duplicate.Body), "重複") {
+		t.Fatalf("duplicate: %d %s", duplicate.Status, duplicate.Body)
+	}
+	if after := namesByID(); after[first] != "Home" || after[second] != "Work" {
+		t.Fatalf("a rejected save changed the names: %v", after)
+	}
+}

@@ -105,12 +105,16 @@ func Test_Supervisor_StartsTheSyncBeforeTelegram_AndStopsItWhenRunEnds(t *testin
 //	  Then 事件依序為 start、stop、start、stop；同時最多一個同步在跑；Run 乾淨結束
 func Test_Supervisor_RestartsTheSyncWhenSettingsAreApplied_WithoutOverlap(t *testing.T) {
 	starter := &recordingSync{}
-	instance := startSupervisorSync(t, newFakeTelegram(t, true).server.URL, nil, starter)
+	// a slow greeting: the sync has started long before running mode is ready
+	slow := newFakeTelegram(t, true)
+	slow.sendDelay = 300 * time.Millisecond
+	instance := startSupervisorSync(t, slow.server.URL, nil, starter)
 	base := startRunning(t, instance)
 	starter.waitFor(t, "start")
 
 	applied := requestJSON[okBody](t, instance, http.MethodPost, base+"/settings/api/apply", nil)
 	starter.waitFor(t, "start", "stop", "start")
+	waitForRunningLoop(t, instance, base)
 	instance.cancel()
 
 	select {

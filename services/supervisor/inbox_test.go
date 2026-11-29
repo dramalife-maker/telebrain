@@ -2,7 +2,9 @@ package supervisor_test
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +53,23 @@ func (starter *recordingInbox) waitFor(t *testing.T, want string) {
 	t.Fatalf("inbox events %q, want %q", starter.snapshot(), want)
 }
 
+// waitForRunningLoop returns once running mode waits for apply requests, which is after its greeting was sent. It
+// asks for an apply that is rejected, because only that loop answers one: the stored settings name a port that is
+// taken before the apply. The stored port stays changed.
+func waitForRunningLoop(t *testing.T, instance *harness, base string) {
+	t.Helper()
+	port := reservePort(t)
+	requestJSON[okBody](t, instance, http.MethodPut, base+"/settings/api/config", buildSettingsConfig(port))
+	taken, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer taken.Close()
+	if applied := requestJSON[okBody](t, instance, http.MethodPost, base+"/settings/api/apply", nil); applied.OK {
+		t.Fatal("an apply to a taken port was accepted")
+	}
+}
+
 // Feature: 收件匣 digest 由 supervisor 管理
 //
 //	Scenario: Telegram 連上後啟動 digest 並帶著 bot client 與目前設定，套用設定時先停再啟，取消時停止；Telegram 連不上時不啟動（go-inbox-candidates: Digest and inbox API parity）
@@ -59,12 +78,16 @@ func (starter *recordingInbox) waitFor(t *testing.T, want string) {
 //	  Then 事件依序為 start、stop、start、stop，啟動時拿到 bot client 與設定的主場群組；getMe 失敗的那個從未啟動
 func Test_Supervisor_StartsTheInboxAfterTelegram(t *testing.T) {
 	starter := &recordingInbox{}
-	instance := startSupervisorFull(t, newFakeTelegram(t, true).server.URL, nil, nil, nil, starter)
+	// a slow greeting: the inbox has started long before running mode is ready
+	slow := newFakeTelegram(t, true)
+	slow.sendDelay = 300 * time.Millisecond
+	instance := startSupervisorFull(t, slow.server.URL, nil, nil, nil, starter)
 	base := startRunning(t, instance)
 	starter.waitFor(t, "start")
 
 	requestJSON[okBody](t, instance, http.MethodPost, base+"/settings/api/apply", nil)
 	starter.waitFor(t, "start,stop,start")
+	waitForRunningLoop(t, instance, base)
 	instance.cancel()
 	select {
 	case err := <-instance.runResult:
