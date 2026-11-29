@@ -57,9 +57,13 @@ func buildStoredConfig() settingsdomain.Config {
 	config.Inbox.UserClientAPIHash = "hash"
 	config.Inbox.AdviceEnabled = true
 	config.Heartbeat = settingsdomain.HeartbeatConfig{Enabled: true, IntervalMinutes: 15, ActiveHours: &activeHours}
+	config.Providers[0].Args = []string{"--x"}
+	config.Providers[0].Env = settingsdomain.EnvVars{"CLAUDE_CONFIG_DIR": `D:\claude-work`, "EMPTY": ""}
+	config.Providers = append(config.Providers,
+		settingsdomain.ProviderConfig{ID: 6, Kind: settingsdomain.ProfileCodex, Name: "Codex (2)", Command: "codex-work", Args: []string{}, Env: settingsdomain.EnvVars{}})
 	config.Agents = map[string]settingsdomain.AgentConfig{
-		"claude-code": {Command: "claude-agent-acp", Args: []string{"--x"}, Enabled: true, Profile: settingsdomain.ProfileClaudeCode},
-		"codex":       {Command: "codex", Args: []string{}, Enabled: false, Profile: settingsdomain.ProfileCodex, GoodAt: "review"},
+		"claude-code": {ProviderID: 1, Enabled: true},
+		"codex":       {ProviderID: 6, Enabled: false, GoodAt: "review"},
 	}
 	return config
 }
@@ -149,36 +153,5 @@ func Test_SettingsRepository_Load_ReturnsInvalid_IncompleteStructure(t *testing.
 
 	if err != nil || result.State != settingsdomain.LoadStateInvalid || result.Reason == "" {
 		t.Fatalf("Load = %+v, %v", result, err)
-	}
-}
-
-// Feature: 設定儲存
-//
-//	Scenario: 省略的 agent command 與 args 以 profile 預設值寫入
-//	  Given agent 沒有 command 與 args
-//	  When 儲存再載入
-//	  Then command 與 args 是該 profile 的預設值
-func Test_SettingsRepository_Save_MaterializesProfileDefaults(t *testing.T) {
-	ctx, repository := newTemporaryRepository(t)
-	config := buildStoredConfig()
-	config.Agents = map[string]settingsdomain.AgentConfig{
-		"claude-code": {Enabled: true, Profile: settingsdomain.ProfileClaudeCode},
-		"kiro":        {Enabled: true, Profile: settingsdomain.ProfileKiro},
-	}
-
-	if err := repository.Save(ctx, config); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	result, err := repository.Load(ctx)
-
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantAgents := map[string]settingsdomain.AgentConfig{
-		"claude-code": {Command: "claude-agent-acp", Args: []string{"--allowedTools", "mcp__*"}, Enabled: true, Profile: settingsdomain.ProfileClaudeCode},
-		"kiro":        {Command: "kiro-cli", Args: []string{"acp"}, Enabled: true, Profile: settingsdomain.ProfileKiro},
-	}
-	if !reflect.DeepEqual(result.Config.Agents, wantAgents) {
-		t.Fatalf("agents = %+v, want %+v", result.Config.Agents, wantAgents)
 	}
 }

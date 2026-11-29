@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-const baseConfigJSON = `"chat":{"token":"t","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":"t"},"brain":{},"agents":{}`
+const baseConfigJSON = `"chat":{"token":"t","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":"t"},"brain":{},"providers":[],"agents":{}`
 
 // Feature: 儲存設定請求
 //

@@ -29,8 +29,8 @@ func (state world) Load(context.Context) (settingsdomain.LoadResult, error) {
 	config := settingsdomain.NewFirstRunConfig()
 	config.Brain.Agent = "main"
 	config.Agents = map[string]settingsdomain.AgentConfig{
-		"main":  {Profile: settingsdomain.ProfileCodex, Enabled: true},
-		"other": {Profile: settingsdomain.ProfileCursor, Enabled: true},
+		"main":  {ProviderID: 5, Enabled: true},
+		"other": {ProviderID: 2, Enabled: true},
 	}
 	config.Inbox.DMWhitelist, config.Inbox.GroupWhitelist = state.dms, state.groups
 	return settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}, state.loadErr

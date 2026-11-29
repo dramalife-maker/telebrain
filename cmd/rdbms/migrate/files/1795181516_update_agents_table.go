@@ -19,9 +19,13 @@ func (*Migrate1795181516) GetDescription() string {
 	return "agents.profile 加上允許值的 CHECK 約束"
 }
 
-// Up rebuilds agents with the profile constraint in one transaction; an agents table that already has it is left alone,
+// Up rebuilds agents with the profile constraint in one transaction; an agents table without a profile column or that already has it is left alone,
 // and a row whose profile is not allowed fails the migration.
 func (*Migrate1795181516) Up(db *gorm.DB) error {
+	hasProfile, err := hasColumn(db, "agents", "profile")
+	if err != nil || !hasProfile {
+		return err
+	}
 	var createSQL string
 	result := db.Raw("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'agents'").Scan(&createSQL)
 	if result.Error != nil {

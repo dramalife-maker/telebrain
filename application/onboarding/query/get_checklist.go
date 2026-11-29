@@ -78,7 +78,7 @@ func (query *GetChecklist) Handle(ctx context.Context) (Checklist, error) {
 		autoStart = false
 	}
 	return Checklist{
-		BrainReplied: turns.HasReplied, BrainFailure: turns.Failure, BrainProfile: config.Agents[agent].Profile,
+		BrainReplied: turns.HasReplied, BrainFailure: turns.Failure, BrainProfile: config.AgentKind(agent),
 		InboxConnected: watched > 0 && query.userClient.Handle(ctx).Connected,
 		ProjectCount:   len(projects), AutoStart: autoStart,
 	}, nil

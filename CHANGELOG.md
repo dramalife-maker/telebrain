@@ -5,8 +5,13 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **BREAKING**：AI Provider 獨立成一層資料（`providers` 表）。指令、啟動參數搬到 Provider，Agent 只留名稱、所用的 Provider（`provider_id`）、模型、effort、擅長與啟用。升級時自動遷移（遷移前照舊備份資料庫）：沿用預設值的 Agent 接到該種類的預設 Provider，其他每組自訂指令／參數各建一筆（例如「Claude Code (2)」），啟動方式不變。設定 API 新增 `providers`；Agent 帶舊的 `command`、`args`、`profile` 會被當成未知欄位拒絕。
+
 ### Added
 
+- AI Provider 分頁可編輯指令、參數與環境變數（例如用 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 分帳號）。環境變數的值是機密：讀回只顯示遮罩、不寫進 log。Agent 編輯器改成依名稱選 Provider。
 - 首次設定啟動後多一步「收件匣」（可跳過）：附 API ID 與 Hash 申請教學、登入個人 Telegram 帳號（含兩步驟驗證）、勾選要監聽的聊天與主動建議開關；儲存立即生效。設定的「收件匣規則」按「用精靈設定」可再打開。
 - 登入個人帳號後直接開始收訊，不用重新啟動 bot。
 - 首次設定改成一次一個步驟的精靈（選擇 AI Provider → Bot token → 找聊天 → 啟動），中途關掉可以接著做（bot token 不保存）；選了未安裝的 Provider 按下一步會先確認。

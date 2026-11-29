@@ -8,7 +8,12 @@ const staticDir = path.join(__dirname, '../views');
 const source = fs.readFileSync(path.join(staticDir, 'index.html'), 'utf8');
 const output = process.env.UI_REVIEW_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'telebrain-ui-'));
 fs.mkdirSync(output, { recursive: true });
+// kindProviderIds 是各 kind 預設 Provider 的 id；defaultProviders 是新資料庫的五個 Provider。
+const kindProviderIds = { 'claude-code': 1, cursor: 2, agy: 3, kiro: 4, codex: 5 };
+const defaultProviders = () => [['claude-code', 'Claude Code'], ['cursor', 'Cursor'], ['agy', 'Antigravity'], ['kiro', 'Kiro'], ['codex', 'Codex']]
+  .map(([kind, name]) => ({ id: kindProviderIds[kind], kind, name, command: '', args: null, env: {} }));
 const config = {
+  providers: defaultProviders(),
   chat: { platform: 'telegram', token: 'fixture-token', admin_id: 123, group_id: -456 },
   mcp: { host: '127.0.0.1', port: 8765 },
   brain: { agent: 'claude-code' },
@@ -20,6 +25,9 @@ const schedule = {
   chat_id: '123', sphere: 'personal', status: 'active',
 };
 
+// createAgentButton 是所選分頁第一個 Provider 的建立 Agent 按鈕。
+const createAgentButton = '#provider-launch .provider-item:not([hidden]) [data-p="create-agent"] >> nth=0';
+
 // brainList is the detection answer with the named profiles installed.
 function brainList(installed) {
   return [['claude-code', 'claude-agent-acp', true], ['cursor', 'agent', true], ['agy', 'agy', true], ['kiro', 'kiro-cli', false], ['codex', 'codex', false]]
@@ -27,7 +35,7 @@ function brainList(installed) {
 }
 
 // namedAgents 是同名各一個啟用中的 claude-code agent。
-const namedAgents = (...names) => Object.fromEntries(names.map(name => [name, { profile: 'claude-code', model: null, effort: null, enabled: true, good_at: '' }]));
+const namedAgents = (...names) => Object.fromEntries(names.map(name => [name, { provider_id: 1, model: null, effort: null, enabled: true, good_at: '' }]));
 
 // inboxServer 模擬使用者帳號登入與最近對話；全部是假資料，不連任何帳號。
 // dialogsAfter：登入後要讀幾次才拿得到清單；refuse：各登入步驟的拒絕訊息；stored：已存的收件匣設定。
@@ -36,7 +44,7 @@ function inboxServer({ connected = false, configured = false, needPassword = fal
   state.config = {
     ...config,
     brain: { agent: brain },
-    agents: { [brain]: { profile: brain, model: null, effort: null, enabled: true, good_at: '' } },
+    agents: { [brain]: { provider_id: kindProviderIds[brain], model: null, effort: null, enabled: true, good_at: '' } },
     inbox: { dm_whitelist: [], group_whitelist: [], advice_enabled: false, digest_times: ['12:30'], raw_retention_days: 30, summary_retention_days: 60, processed_retention_days: 7, user_client_configured: configured, ...stored },
   };
   state.write = route => {
@@ -214,7 +222,8 @@ async function fixture(browser, options = {}) {
     reads.push(url.pathname);
     let body = { ok: true };
     if (url.pathname === '/settings/api/config') {
-      const current = (running ? options.runningConfig : options.storedConfig?.()) || options.config || config;
+      const stored = (running ? options.runningConfig : options.storedConfig?.()) || options.config || config;
+      const current = stored.providers ? stored : { ...stored, providers: defaultProviders() };
       const isTemplate = options.firstRun && !running && !options.storedConfig?.();
       body = { config: current, source: isTemplate ? 'template' : 'store', notice: isTemplate ? options.notice : undefined, defaults: { brain_briefing: '預設工作指示' }, secret_hints: { 'chat.token': 'a1B2', 'inbox.user_client_api_hash': 'h1H2' } };
     }
@@ -335,6 +344,7 @@ const contextConfig = {
 };
 
 const blankConfig = {
+  providers: defaultProviders(),
   chat: { platform: 'telegram', token: '', admin_id: 0, group_id: 0, allowed: {} },
   mcp: { host: '127.0.0.1', port: 8765, token: '' },
   brain: { agent: 'claude-code' },
@@ -1116,8 +1126,8 @@ async function check(name, body) {
         config: {
           ...config,
           agents: {
-            '審查': { profile: 'claude-code', model: 'claude-3-7-sonnet', effort: 'high', enabled: true, good_at: 'code review' },
-            '翻譯': { profile: 'kiro', model: null, effort: null, enabled: true, good_at: '中英翻譯' },
+            '審查': { provider_id: 1, model: 'claude-3-7-sonnet', effort: 'high', enabled: true, good_at: 'code review' },
+            '翻譯': { provider_id: 4, model: null, effort: null, enabled: true, good_at: '中英翻譯' },
           }
         }
       });
@@ -1207,7 +1217,7 @@ async function check(name, body) {
         config: {
           ...config,
           agents: {
-            '翻譯': { profile: 'kiro', model: null, effort: null, enabled: true, good_at: '中英翻譯' },
+            '翻譯': { provider_id: 4, model: null, effort: null, enabled: true, good_at: '中英翻譯' },
           }
         }
       });
@@ -1255,8 +1265,8 @@ async function check(name, body) {
         config: {
           ...config,
           agents: {
-            '審查': { profile: 'claude-code', model: 'claude-3-7-sonnet', effort: 'high', enabled: true, good_at: 'code review' },
-            '翻譯': { profile: 'kiro', model: null, effort: null, enabled: true, good_at: '中英翻譯' },
+            '審查': { provider_id: 1, model: 'claude-3-7-sonnet', effort: 'high', enabled: true, good_at: 'code review' },
+            '翻譯': { provider_id: 4, model: null, effort: null, enabled: true, good_at: '中英翻譯' },
           }
         }
       });
@@ -1372,8 +1382,8 @@ async function check(name, body) {
 
     await check('brain section chooses from the configured agents and links to AI Provider', async () => {
       const agents = {
-        'claude-code': { profile: 'claude-code', model: null, effort: null, enabled: true, good_at: '' },
-        sleeper: { profile: 'codex', model: null, effort: null, enabled: false, good_at: '' },
+        'claude-code': { provider_id: 1, model: null, effort: null, enabled: true, good_at: '' },
+        sleeper: { provider_id: 5, model: null, effort: null, enabled: false, good_at: '' },
       };
       const { context, page, errors } = await fixture(browser, { config: { ...config, brain: { agent: 'ghost' }, agents } });
       await page.locator('[data-tool="settings"]').click();
@@ -1394,7 +1404,7 @@ async function check(name, body) {
       await page.locator('#brain-to-providers').click();
       assert.equal(await page.locator('#provider-panel').isVisible(), true);
       await page.locator('[data-model-profile-tab="kiro"]').click();
-      await page.locator('#provider-create-agent').click();
+      await page.locator(createAgentButton).click();
       await page.locator('#view-settings [data-section="brain"]').click();
       assert.deepEqual((await options()).map(o => o[0]).sort(), ['claude-code', 'kiro', 'sleeper']);
       assert.equal(await select.inputValue(), 'claude-code');
@@ -1689,18 +1699,18 @@ async function check(name, body) {
 
     await check('creating an agent from an AI Provider adds an unsaved, named row and leaves the brain alone', async () => {
       const agents = {
-        codex: { profile: 'codex', model: null, effort: null, enabled: true, good_at: '' },
-        'claude-code': { profile: 'claude-code', model: null, effort: null, enabled: true, good_at: '' },
+        codex: { provider_id: 5, model: null, effort: null, enabled: true, good_at: '' },
+        'claude-code': { provider_id: 1, model: null, effort: null, enabled: true, good_at: '' },
       };
       const { context, page, errors } = await fixture(browser, { config: { ...config, brain: { agent: 'codex' }, agents } });
       await page.locator('[data-tool="settings"]').click();
       await page.locator('#view-settings [data-section="models"]').click();
-      await page.locator('#provider-create-agent').click();
+      await page.locator(createAgentButton).click();
 
       assert.equal(await page.locator('[data-section-panel="agents"]').isVisible(), true);
       const added = page.locator('#agent-rows .agent-item-row').first();
       assert.equal(await added.locator('[data-f="name"]').inputValue(), 'claude-code-2');
-      assert.equal(await added.locator('[data-f="profile"]').inputValue(), 'claude-code');
+      assert.equal(await added.locator('[data-f="provider"]').inputValue(), '1');
       assert.equal(await added.locator('[data-f="name"]').isVisible(), true);
       assert.equal(await added.locator('[data-f="name"]').evaluate(e => e === document.activeElement), true);
       assert.equal(await added.locator('label', { hasText: 'AI Provider' }).count(), 1);
@@ -1713,19 +1723,174 @@ async function check(name, body) {
       await page.locator('#view-settings [data-section="agents"]').click();
       assert.equal(await page.locator('#agent-created-note').isVisible(), true);
       assert.deepEqual(await page.evaluate(() => { const c = collect(); return [c.brain.agent, c.agents['claude-code-2']]; }),
-        ['codex', { model: null, effort: null, enabled: true, profile: 'claude-code', good_at: '' }]);
+        ['codex', { model: null, effort: null, enabled: true, provider_id: 1, good_at: '' }]);
 
       await page.locator('#view-settings [data-section="models"]').click();
-      await page.locator('#provider-create-agent').click();
+      await page.locator(createAgentButton).click();
       assert.equal(await page.locator('#agent-rows .agent-item-row').first().locator('[data-f="name"]').inputValue(), 'claude-code-3');
       await page.locator('#view-settings [data-section="models"]').click();
       await page.locator('[data-model-profile-tab="kiro"]').click();
-      await page.locator('#provider-create-agent').click();
+      await page.locator(createAgentButton).click();
       assert.equal(await page.locator('#agent-rows .agent-item-row').first().locator('[data-f="name"]').inputValue(), 'kiro');
       await page.locator('#discard-settings').click();
       assert.equal(await page.locator('#agent-created-note').isVisible(), false, 'discarding drops the note with the row');
       assert.deepEqual(errors, []);
       await context.close();
+    });
+    // spectra-scenario: setup-wizard / Add a config folder variable
+    await check('AI Provider tab edits environment variables and keeps their values masked', async () => {
+      const providers = defaultProviders();
+      providers[0].env = { ANTHROPIC_API_KEY: '__KEEP__', OLD_FLAG: '__KEEP__' };
+      const agents = namedAgents('claude-code');
+      const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, providers, agents };
+      const { context, page, calls, errors } = await fixture(browser, { config: stored });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="models"]').click();
+      const block = page.locator('#provider-launch .provider-item:not([hidden])');
+      assert.equal(await block.count(), 1);
+      assert.equal(await block.locator('.provider-item-title').innerText(), 'Claude Code');
+      const rows = () => block.locator('.provider-env-row').evaluateAll(nodes => nodes.map(node => [node.querySelector('[data-e=name]').value, node.querySelector('[data-e=value]').value, node.querySelector('[data-e=value]').type]));
+      assert.deepEqual(await rows(), [['ANTHROPIC_API_KEY', '__KEEP__', 'password'], ['OLD_FLAG', '__KEEP__', 'password']]);
+      assert.equal(await block.locator('[data-p=command]').inputValue(), '');
+      assert.equal(await block.locator('[data-p=default-args]').isChecked(), true);
+      assert.equal(await block.locator('[data-p=args]').isVisible(), false);
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), false, 'showing the providers is not a change');
+
+      await block.locator('.provider-env-row').nth(1).locator('[data-e=remove]').click();
+      await block.locator('[data-p=add-env]').click();
+      const added = block.locator('.provider-env-row').nth(1);
+      assert.equal(await added.locator('[data-e=name]').evaluate(e => e === document.activeElement), true);
+      await added.locator('[data-e=name]').fill('CLAUDE_CONFIG_DIR');
+      await added.locator('[data-e=value]').fill('D:\\claude-work');
+      assert.equal(await page.locator('#settings-badge-models').isVisible(), true);
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        await settleLayout(page);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), `provider editor overflows at ${width}`);
+        await page.screenshot({ path: path.join(output, `provider-launch-${width}.png`), fullPage: true });
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
+
+      await page.locator('#save').click();
+      await page.locator('#banner').filter({ hasText: '已儲存' }).waitFor();
+      const saved = calls.filter(c => c.path === '/settings/api/config').at(-1).body;
+      assert.deepEqual(saved.providers[0], { id: 1, kind: 'claude-code', name: 'Claude Code', command: '', args: null, env: { ANTHROPIC_API_KEY: '__KEEP__', CLAUDE_CONFIG_DIR: 'D:\\claude-work' } });
+      assert.deepEqual(saved.providers.slice(1), providers.slice(1));
+      assert.deepEqual(await rows(), [['ANTHROPIC_API_KEY', '__KEEP__', 'password'], ['CLAUDE_CONFIG_DIR', '__KEEP__', 'password']], 'a saved value is shown masked');
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), false);
+      assert.match(await page.locator('#settings-pending-text').textContent(), /AI Provider/, 'the change takes effect after an apply');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('AI Provider launch settings keep default, empty and custom args apart', async () => {
+      const providers = defaultProviders();
+      providers[1].args = [];
+      providers[3].command = 'kiro-work';
+      providers[3].args = ['acp', ' spaced ', ''];
+      const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, providers, agents: namedAgents('claude-code') };
+      const { context, page, errors } = await fixture(browser, { config: stored });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="models"]').click();
+      const collected = () => page.evaluate(() => collect().providers.map(provider => [provider.name, provider.command, provider.args]));
+      assert.deepEqual((await collected()).slice(0, 4), [['Claude Code', '', null], ['Cursor', '', []], ['Antigravity', '', null], ['Kiro', 'kiro-work', ['acp', ' spaced ', '']]], 'untouched args are sent back as stored');
+      await page.locator('[data-model-profile-tab="cursor"]').click();
+      const block = page.locator('#provider-launch .provider-item:not([hidden])');
+      assert.equal(await block.locator('[data-p=default-args]').isChecked(), false);
+      assert.equal(await block.locator('[data-p=args]').inputValue(), '');
+
+      await block.locator('[data-p=default-args]').check();
+      assert.deepEqual((await collected())[1], ['Cursor', '', null]);
+      await block.locator('[data-p=default-args]').uncheck();
+      await block.locator('[data-p=args]').fill('acp\n\n--model auto\n');
+      await block.locator('[data-p=command]').fill('  D:\\tools\\agent.cmd  ');
+      assert.deepEqual((await collected())[1], ['Cursor', 'D:\\tools\\agent.cmd', ['acp', '--model auto']]);
+      await page.locator('#discard-settings').click();
+      assert.deepEqual((await collected())[1], ['Cursor', '', []]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('AI Provider tab refuses to save two variables with one name', async () => {
+      const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, agents: namedAgents('claude-code') };
+      const { context, page, calls, errors } = await fixture(browser, { config: stored });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="models"]').click();
+      await page.locator('[data-model-profile-tab="codex"]').click();
+      const block = page.locator('#provider-launch .provider-item:not([hidden])');
+      for (const [index, name] of ['CODEX_HOME', 'codex_home'].entries()) {
+        await block.locator('[data-p=add-env]').click();
+        await block.locator('.provider-env-row').nth(index).locator('[data-e=name]').fill(name);
+        await block.locator('.provider-env-row').nth(index).locator('[data-e=value]').fill('value-' + index);
+      }
+      await page.locator('[data-model-profile-tab="claude-code"]').click();
+      await page.locator('#view-settings [data-section="chat"]').click();
+
+      await page.locator('#save').click();
+      await page.locator('#banner.error').filter({ hasText: 'Codex 的環境變數「codex_home」重複了' }).waitFor();
+      assert.deepEqual(calls.filter(c => c.path === '/settings/api/config'), []);
+      assert.equal(await page.locator('[data-section-panel="models"]').isVisible(), true);
+      assert.equal(await block.locator('.provider-env-row').count(), 2, 'the tab with the repeated name is shown');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: setup-wizard / Agent picks a provider
+    await check('agent editor chooses a provider by name and each provider of a kind can create an agent', async () => {
+      const providers = [...defaultProviders(), { id: 6, kind: 'claude-code', name: 'Claude Code (2)', command: 'claude-work', args: null, env: {} }];
+      const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, providers, agents: namedAgents('claude-code') };
+      const { context, page, calls, errors } = await fixture(browser, { config: stored });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('#view-settings [data-section="agents"]').click();
+      const row = page.locator('#agent-rows .agent-item-row').first();
+      await row.locator('.agent-row-head').click();
+      await row.locator('.agent-edit-btn').click();
+      const select = row.locator('[data-f=provider]');
+      assert.deepEqual(await select.locator('option').evaluateAll(nodes => nodes.map(o => [o.value, o.textContent])),
+        [['1', 'Claude Code'], ['2', 'Cursor'], ['3', 'Antigravity'], ['4', 'Kiro'], ['5', 'Codex'], ['6', 'Claude Code (2)']]);
+      await select.selectOption('6');
+      assert.match(await row.locator('.agent-profile-model').innerText(), /^Claude Code \(2\) · /);
+      await page.locator('#save').click();
+      await page.locator('#banner').filter({ hasText: '已儲存' }).waitFor();
+      assert.equal(calls.filter(c => c.path === '/settings/api/config').at(-1).body.agents['claude-code'].provider_id, 6);
+
+      await page.locator('#view-settings [data-section="models"]').click();
+      const shown = page.locator('#provider-launch .provider-item:not([hidden])');
+      assert.deepEqual(await shown.locator('.provider-item-title').allInnerTexts(), ['Claude Code', 'Claude Code (2)']);
+      assert.match(await page.locator('#provider-default-note').innerText(), /以「Claude Code」為準/);
+      await shown.nth(1).locator('[data-p=create-agent]').click();
+      assert.deepEqual(await page.evaluate(() => collect().agents['claude-code-2']), { model: null, effort: null, enabled: true, provider_id: 6, good_at: '' });
+      assert.match(await page.locator('#agent-created-note').innerText(), /使用 Claude Code \(2\) 的 Agent「claude-code-2」/);
+      await page.locator('#view-settings [data-section="models"]').click();
+      await page.locator('[data-model-profile-tab="kiro"]').click();
+      assert.equal(await page.locator('#provider-default-note').isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('setup wizard saves the brain on the default provider of the chosen kind', async () => {
+      const providers = [...defaultProviders(), { id: 6, kind: 'claude-code', name: 'Claude Code (2)', command: 'claude-work', args: null, env: {} }];
+      const preset = await openSetup(browser, { config: { ...blankConfig, providers, brain: { agent: 'main' }, agents: { main: { provider_id: 6, model: null, effort: null, enabled: true, good_at: '' } } } });
+      await preset.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      assert.equal(await preset.page.evaluate(() => collect().agents.main.provider_id), 6, 'showing the stored brain changes nothing');
+      await preset.page.locator('#setup-brain-list input[value="cursor"]').check();
+      assert.deepEqual(await preset.page.evaluate(() => { const c = collect(); return [c.brain.agent, c.agents.cursor.provider_id, c.agents.main.provider_id]; }), ['cursor', 2, 6]);
+      await preset.page.locator('#setup-brain-list input[value="claude-code"]').check();
+      assert.deepEqual(await preset.page.evaluate(() => { const c = collect(); return [c.brain.agent, c.agents.main.provider_id, c.providers.length]; }), ['main', 1, 6]);
+      await preset.context.close();
+    });
+
+    await check('inbox step reads the brain kind from the provider of the brain agent', async () => {
+      for (const [providerId, offered] of [[1, true], [5, false]]) {
+        const inbox = inboxServer({ connected: true });
+        inbox.config.brain = { agent: 'main' };
+        inbox.config.agents = { main: { provider_id: providerId, model: null, effort: null, enabled: true, good_at: '' } };
+        const { context, page, errors } = await openInboxStep(browser, inbox);
+        await page.locator('#inbox-setup-dms input[value="5"]').waitFor();
+        assert.equal(await page.locator('#inbox-setup-advice').isVisible(), offered, `provider ${providerId}`);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
     });
     await check('models section displays profile tabs, default enabled filter, search, refresh, toggle flash, and error retention', async () => {
       const requests = [];
@@ -1924,7 +2089,7 @@ async function check(name, body) {
         config: {
           ...config,
           chat: { ...config.chat, allowed: { '-456': { label: '主要群組' } } },
-          agents: { '審查員': { profile: 'claude-code', model: null, effort: null, enabled: true, good_at: 'code review' } },
+          agents: { '審查員': { provider_id: 1, model: null, effort: null, enabled: true, good_at: 'code review' } },
         }
       });
       assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['Telegram', '大腦與 Agent', '系統']);
@@ -1954,7 +2119,7 @@ async function check(name, body) {
       await page.locator('#settings-search').fill('');
       assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 10);
       await page.locator('[data-section="models"]').click();
-      assert.equal(await page.locator('#settings-effect').textContent(), '● 模型勾選即時生效，不用儲存');
+      assert.equal(await page.locator('#settings-effect').textContent(), '● 模型勾選即時生效；啟動設定要儲存並重啟');
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -5200,17 +5365,17 @@ async function check(name, body) {
       assert.equal(saved.brain.agent, 'codex');
       assert.equal(saved.brain.model, null);
       assert.equal(saved.brain.effort, null);
-      assert.deepEqual(saved.agents.codex, { model: null, effort: null, enabled: true, profile: 'codex', good_at: '' });
+      assert.deepEqual(saved.agents.codex, { model: null, effort: null, enabled: true, provider_id: 5, good_at: '' });
       assert.deepEqual(errors, []);
       await context.close();
 
-      const preset = await openSetup(browser, { config: { ...blankConfig, brain: { agent: 'main', model: 'opus', effort: 'high' }, agents: { main: { profile: 'claude-code', model: 'opus', effort: 'high', enabled: false, good_at: 'x' } } } });
+      const preset = await openSetup(browser, { config: { ...blankConfig, brain: { agent: 'main', model: 'opus', effort: 'high' }, agents: { main: { provider_id: 1, model: 'opus', effort: 'high', enabled: false, good_at: 'x' } } } });
       await preset.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
       await preset.page.locator('#setup-brain-list input[value="cursor"]').check();
       await preset.page.locator('#setup-brain-list input[value="claude-code"]').check();
       const chosen = await preset.page.evaluate(() => { const c = collect(); return { brain: [c.brain.agent, c.brain.model, c.brain.effort], main: c.agents.main }; });
       assert.deepEqual(chosen.brain, ['main', null, null], 'the agent of the profile is reused with no model or effort');
-      assert.deepEqual(chosen.main, { model: null, effort: null, enabled: true, profile: 'claude-code', good_at: 'x' });
+      assert.deepEqual(chosen.main, { model: null, effort: null, enabled: true, provider_id: 1, good_at: 'x' });
       await preset.context.close();
     });
 
@@ -6287,10 +6452,11 @@ async function check(name, body) {
     await check('schedule model follows the agent and resets on incompatible agent change', async () => {
       const { context, page } = await fixture(browser);
       const mockConfig = {
+        providers: defaultProviders(),
         chat: { platform: 'telegram', token: 'token', admin_id: 123, allowed: {} },
         agents: {
-          'helper': { profile: 'claude-code', model: 'sonnet' },
-          'coder': { profile: 'codex', model: 'gpt-5' }
+          'helper': { provider_id: 1, model: 'sonnet' },
+          'coder': { provider_id: 5, model: 'gpt-5' }
         }
       };
 
@@ -6355,6 +6521,13 @@ async function check(name, body) {
       await page.locator('#schedule-list-items button[data-id="2"]').click();
       await page.waitForFunction(() => document.getElementById('schedule-detail-title')?.textContent === '寫扣任務');
       assert.equal(await page.locator('#schedule-field-model .schedule-field-value').innerText(), 'gpt-5');
+
+      // the models offered are those of the kind of the agent's provider
+      const modelRow = page.locator('#schedule-field-model');
+      await modelRow.locator('button:has-text("修改")').click();
+      await modelRow.locator('option[value="gpt-4"]').waitFor({ state: 'attached', timeout: 5000 });
+      assert.equal(await modelRow.locator('option[value="opus"]').count(), 0);
+      await modelRow.locator('button:has-text("取消")').click();
 
       // Change Agent to 'helper' (which uses claude-code profile, excluding gpt-5)
       const agentRow = page.locator('#schedule-field-agent');

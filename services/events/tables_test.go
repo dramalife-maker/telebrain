@@ -36,7 +36,7 @@ func (recorded *recordingPublisher) take() []event.Topic {
 //	Scenario: 資料表對應主題（go-live-events-missing-topics: Every console topic has a publisher）
 //	  Given console-live-events 規格列的收件匣、建議討論、設定資料表
 //	  When 查某張表或一組表被寫入要發的主題
-//	  Then 收件匣三張表發 inbox，討論訊息發 advice-thread，建議批次兩個都發，設定五張表發 settings；其他表不發；多張表合併後主題不重複
+//	  Then 收件匣三張表發 inbox，討論訊息發 advice-thread，建議批次兩個都發，設定的各張表發 settings；其他表不發；多張表合併後主題不重複
 func Test_TopicsOfTables_MapsEachTable(t *testing.T) {
 	testCases := []struct {
 		name   string
@@ -49,6 +49,7 @@ func Test_TopicsOfTables_MapsEachTable(t *testing.T) {
 		{"messages", []string{"inbox_advice_messages"}, []event.Topic{event.TopicAdviceThread}},
 		{"app_settings", []string{"app_settings"}, []event.Topic{event.TopicSettings}},
 		{"agents", []string{"agents"}, []event.Topic{event.TopicSettings}},
+		{"providers", []string{"providers"}, []event.Topic{event.TopicSettings}},
 		{"agent_models", []string{"agent_models"}, []event.Topic{event.TopicSettings}},
 		{"chat_allowed", []string{"chat_allowed"}, []event.Topic{event.TopicSettings}},
 		{"inbox_whitelist", []string{"inbox_whitelist"}, []event.Topic{event.TopicSettings}},

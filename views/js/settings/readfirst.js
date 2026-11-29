@@ -175,6 +175,7 @@ function settingsGroupForPath(path) {
   if (path.startsWith('inbox.')) return 'inbox';
   if (path.startsWith('chat.')) return 'chat';
   if (path.startsWith('agents')) return 'agents';
+  if (path.startsWith('providers')) return 'models';
   return path.split('.')[0];
 }
 
@@ -187,7 +188,7 @@ function renderSettingsGroups() {
     whitelist: `${(config.inbox?.dm_whitelist || []).length} 個私訊 · ${(config.inbox?.group_whitelist || []).length} 個群組`,
     brain: `${config.brain?.agent || '未設定'} · ${config.brain?.model || '預設模型'}`,
     agents: `${Object.keys(config.agents || {}).length} 個 Agent`,
-    models: '安裝、登入與模型清單',
+    models: '啟動設定、安裝登入與模型清單',
     system: `MCP ${config.mcp?.host}:${config.mcp?.port} · 台灣時間`,
     'todo-types': typeof todoTypeSummary === 'function' ? todoTypeSummary() : '',
     'todo-sync': typeof todoSyncSummary === 'function' ? todoSyncSummary() : '',
@@ -195,7 +196,7 @@ function renderSettingsGroups() {
   } : {};
   for (const name of Object.keys(settingsGroupNames)) setText('settings-summary-' + name, summaries[name] || '');
   setText('settings-detail-title', settingsGroupNames[settingsSection]);
-  setText('settings-effect', settingsSection === 'models' ? '● 模型勾選即時生效，不用儲存' : (settingsSection === 'todo-types' || settingsSection === 'todo-sync') ? '● 變更立即生效，不用儲存' : settingsSection === 'agents' ? '◇ 儲存後，下次開啟工作階段生效' : settingsSection === 'logs' ? '每 3 秒更新' : '◇ 儲存並重啟後生效');
+  setText('settings-effect', settingsSection === 'models' ? '● 模型勾選即時生效；啟動設定要儲存並重啟' : (settingsSection === 'todo-types' || settingsSection === 'todo-sync') ? '● 變更立即生效，不用儲存' : settingsSection === 'agents' ? '◇ 儲存後，下次開啟工作階段生效' : settingsSection === 'logs' ? '每 3 秒更新' : '◇ 儲存並重啟後生效');
 }
 
 function filterSettingsGroups() {

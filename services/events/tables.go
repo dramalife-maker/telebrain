@@ -15,6 +15,7 @@ var tableTopics = map[string][]event.Topic{
 	"inbox_advice_messages": {event.TopicAdviceThread},
 	"app_settings":          {event.TopicSettings},
 	"agents":                {event.TopicSettings},
+	"providers":             {event.TopicSettings},
 	"agent_models":          {event.TopicSettings},
 	"chat_allowed":          {event.TopicSettings},
 	"inbox_whitelist":       {event.TopicSettings},

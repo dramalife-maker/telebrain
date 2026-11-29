@@ -1,6 +1,10 @@
 package query
 
-import settingsdomain "telebrain/domain/settings"
+import (
+	"context"
+
+	settingsdomain "telebrain/domain/settings"
+)
 
 // ListBrainProfiles lists the brains the first-run setup offers with their state on this machine.
 type ListBrainProfiles struct {
@@ -13,4 +17,6 @@ func NewListBrainProfiles(probe settingsdomain.BrainProbe) *ListBrainProfiles {
 }
 
 // Handle detects the profiles; no CLI is started.
-func (query *ListBrainProfiles) Handle() []settingsdomain.BrainProfile { return query.probe.Detect() }
+func (query *ListBrainProfiles) Handle(ctx context.Context) []settingsdomain.BrainProfile {
+	return query.probe.Detect(ctx)
+}

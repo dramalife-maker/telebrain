@@ -71,7 +71,7 @@ async function readStoredInbox() {
     const res = await fetch('/settings/api/config');
     const json = await res.json();
     if (!res.ok || json.source !== 'store') return null;
-    return { inbox: json.config.inbox || {}, brain: json.config.brain?.agent, agents: json.config.agents || {} };
+    return { inbox: json.config.inbox || {}, brain: json.config.brain?.agent, agents: json.config.agents || {}, providers: json.config.providers || [] };
   } catch (_) {
     return null;
   }
@@ -108,7 +108,8 @@ async function prepareInboxSetup(request) {
   inboxSetup.whitelist = new Map([...entries('dm', stored.inbox.dm_whitelist), ...entries('group', stored.inbox.group_whitelist)]);
   if (stored.inbox.user_client_api_id) el('inbox-setup-api-id').value = stored.inbox.user_client_api_id;
   if (stored.inbox.user_client_api_hash) el('inbox-setup-api-hash').value = stored.inbox.user_client_api_hash;
-  const profile = stored.agents[stored.brain]?.profile || stored.brain;
+  const providerId = stored.agents[stored.brain]?.provider_id;
+  const profile = stored.providers.find(provider => provider.id === providerId)?.kind || stored.brain;
   const supported = await inboxBrainSupport(profile);
   if (inboxSetupStale(request)) return false;
   inboxSetup.advice = { supported, stored: !!stored.inbox.advice_enabled };

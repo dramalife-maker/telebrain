@@ -33,7 +33,7 @@ func onPath(commands ...string) func(string) (string, error) {
 func Test_Prober_Detect_ListsEveryProfile(t *testing.T) {
 	prober := agent.NewProber(agent.ProberOptions{LookPath: onPath("claude-agent-acp", "codex")})
 
-	got := prober.Detect()
+	got := prober.Detect(t.Context())
 
 	want := []settingsdomain.BrainProfile{
 		{Profile: settingsdomain.ProfileClaudeCode, Command: "claude-agent-acp", Installed: true, SupportsInbox: true},

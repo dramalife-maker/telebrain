@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/exec"
 	"slices"
@@ -28,13 +29,16 @@ type ProberOptions struct {
 	LookPath func(command string) (string, error)
 	// Timeout bounds one handshake; zero is DefaultHandshakeTimeout.
 	Timeout time.Duration
+	// Providers reads the stored providers; nil probes the default providers.
+	Providers settingsdomain.ProviderSource
 }
 
 // Prober tells which brain CLIs are installed and whether they initialize.
 type Prober struct {
-	registry map[settingsdomain.ProfileName]backendFactory
-	lookPath func(string) (string, error)
-	timeout  time.Duration
+	registry  map[settingsdomain.ProfileName]backendFactory
+	lookPath  func(string) (string, error)
+	timeout   time.Duration
+	providers settingsdomain.ProviderSource
 }
 
 var _ settingsdomain.BrainProbe = (*Prober)(nil)
@@ -47,19 +51,44 @@ func NewProber(options ProberOptions) *Prober {
 	if options.Timeout <= 0 {
 		options.Timeout = DefaultHandshakeTimeout
 	}
-	return &Prober{registry: newRegistry(), lookPath: options.LookPath, timeout: options.Timeout}
+	return &Prober{registry: newRegistry(), lookPath: options.LookPath, timeout: options.Timeout, providers: options.Providers}
+}
+
+// stored returns the configuration holding the providers to probe.
+func (prober *Prober) stored(ctx context.Context) (settingsdomain.Config, error) {
+	if prober.providers == nil {
+		return settingsdomain.Config{Providers: settingsdomain.DefaultProviders()}, nil
+	}
+	providers, err := prober.providers.Providers(ctx)
+	if err != nil {
+		return settingsdomain.Config{}, err
+	}
+	return settingsdomain.Config{Providers: providers}, nil
+}
+
+// launchOf is the process of the default provider of profile; a profile without a provider starts its defaults.
+func launchOf(config settingsdomain.Config, profile settingsdomain.ProfileName) settingsdomain.Launch {
+	provider, found := config.DefaultProvider(profile)
+	if !found {
+		provider = settingsdomain.ProviderConfig{Kind: profile}
+	}
+	return provider.Launch()
 }
 
 // Detect implements settings.BrainProbe.
-func (prober *Prober) Detect() []settingsdomain.BrainProfile {
+func (prober *Prober) Detect(ctx context.Context) []settingsdomain.BrainProfile {
+	config, err := prober.stored(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the providers, detecting the default commands", "error", err)
+	}
 	profiles := settingsdomain.BrainProfiles()
 	detected := make([]settingsdomain.BrainProfile, 0, len(profiles))
 	for _, profile := range profiles {
-		command, args := settingsdomain.ProfileDefaults(profile)
-		_, lookErr := prober.lookPath(command)
-		backend := prober.registry[profile](command, slices.Clone(args))
+		launch := launchOf(config, profile)
+		_, lookErr := prober.lookPath(launch.Command)
+		backend := prober.registry[profile](launch)
 		detected = append(detected, settingsdomain.BrainProfile{
-			Profile: profile, Command: command, Installed: lookErr == nil,
+			Profile: profile, Command: launch.Command, Installed: lookErr == nil,
 			SupportsInbox: domain.RequireGated(string(profile), domain.Resolved{Backend: backend}) == nil,
 		})
 	}
@@ -72,11 +101,16 @@ func (prober *Prober) Handshake(ctx context.Context, profile settingsdomain.Prof
 	if !isRegistered || !slices.Contains(settingsdomain.BrainProfiles(), profile) {
 		return fmt.Errorf("%w: %q", settingsdomain.ErrUnknownBrainProfile, profile)
 	}
-	command, args := settingsdomain.ProfileDefaults(profile)
-	if _, err := prober.lookPath(command); err != nil {
-		return fmt.Errorf("找不到指令 %s（尚未安裝，或不在 PATH 上）", command)
+	config, err := prober.stored(ctx)
+	if err != nil {
+		slog.WarnContext(ctx, "could not read the providers for a handshake", "error", err)
+		return errors.New("讀不到 AI Provider 設定")
 	}
-	backend, canShake := factory(command, slices.Clone(args)).(handshaker)
+	launch := launchOf(config, profile)
+	if _, err := prober.lookPath(launch.Command); err != nil {
+		return fmt.Errorf("找不到指令 %s（尚未安裝，或不在 PATH 上）", launch.Command)
+	}
+	backend, canShake := factory(launch).(handshaker)
 	if !canShake {
 		return fmt.Errorf("agent profile %q 不支援握手", profile)
 	}
@@ -90,7 +124,7 @@ func (prober *Prober) Handshake(ctx context.Context, profile settingsdomain.Prof
 	defer cancel()
 	err = backend.Handshake(limited, directory)
 	if err != nil && errors.Is(limited.Err(), context.DeadlineExceeded) && ctx.Err() == nil {
-		return fmt.Errorf("握手逾時：%s 在 %d 秒內沒有回應", command, max(1, int(prober.timeout.Seconds())))
+		return fmt.Errorf("握手逾時：%s 在 %d 秒內沒有回應", launch.Command, max(1, int(prober.timeout.Seconds())))
 	}
 	if err != nil {
 		return fmt.Errorf("握手失敗：%w", err)

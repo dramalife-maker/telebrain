@@ -35,10 +35,17 @@ func WithPromptTimeout(timeout time.Duration) Option {
 	return func(backend *Backend) { backend.promptTimeout = timeout }
 }
 
+// WithEnv adds "name=value" entries to the environment of the codex process; an entry replaces the inherited
+// variable of the same name.
+func WithEnv(env []string) Option {
+	return func(backend *Backend) { backend.env = env }
+}
+
 // Backend runs one codex exec process per prompt.
 type Backend struct {
 	command       string
 	args          []string
+	env           []string
 	promptTimeout time.Duration
 }
 
@@ -156,15 +163,16 @@ func (active *session) commandArgs(prompt string) []string {
 	return append(args, prompt)
 }
 
-// environment is the current environment without TERM, plus the tokens of the MCP servers.
-func environment(servers []domain.MCPServer) []string {
+// environment is the current environment without TERM, plus added, plus the tokens of the MCP servers. Of two entries
+// with one name the later one counts.
+func environment(added []string, servers []domain.MCPServer) []string {
 	var kept []string
 	for _, entry := range os.Environ() {
 		if !strings.HasPrefix(entry, "TERM=") {
 			kept = append(kept, entry)
 		}
 	}
-	return append(kept, mcpEnvironment(servers)...)
+	return append(append(kept, added...), mcpEnvironment(servers)...)
 }
 
 // Prompt implements domain.Session: it runs one codex process and reads its JSONL output until it ends.
@@ -174,7 +182,7 @@ func (active *session) Prompt(ctx context.Context, text string) (domain.Finished
 
 	command := exec.Command(proc.ResolveCommand(active.backend.command), active.commandArgs(text)...)
 	command.Dir = active.options.Cwd
-	command.Env = environment(active.options.MCPServers)
+	command.Env = environment(active.backend.env, active.options.MCPServers)
 	proc.Configure(command)
 	var stderr bytes.Buffer
 	command.Stderr = &stderr

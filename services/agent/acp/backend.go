@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -48,10 +49,17 @@ func WithCloseGrace(grace time.Duration) Option {
 	return func(backend *Backend) { backend.closeGrace = grace }
 }
 
+// WithEnv adds "name=value" entries to the environment of the agent process; an entry replaces the inherited
+// variable of the same name.
+func WithEnv(env []string) Option {
+	return func(backend *Backend) { backend.env = env }
+}
+
 // Backend starts one agent process per session.
 type Backend struct {
 	command       string
 	args          []string
+	env           []string
 	profile       Profile
 	initTimeout   time.Duration
 	promptTimeout time.Duration
@@ -103,6 +111,7 @@ func (backend *Backend) start(ctx context.Context, resumeID string, options doma
 		args = spawner.SpawnModelArgs(args, options.Model, options.Effort)
 	}
 	command := exec.Command(proc.ResolveCommand(backend.command), args...)
+	command.Env = backend.environment()
 	proc.Configure(command)
 	stdin, err := command.StdinPipe()
 	if err != nil {
@@ -138,6 +147,14 @@ func (backend *Backend) start(ctx context.Context, resumeID string, options doma
 	}
 	active.id = id
 	return active, nil
+}
+
+// environment is the environment of the agent process; nil inherits the environment of this process.
+func (backend *Backend) environment() []string {
+	if len(backend.env) == 0 {
+		return nil
+	}
+	return append(os.Environ(), backend.env...)
 }
 
 func logLines(reader io.Reader) {

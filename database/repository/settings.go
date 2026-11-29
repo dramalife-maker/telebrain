@@ -19,19 +19,35 @@ const (
 	inboxKindGroup = "group"
 )
 
-// SettingsRepository stores the settings in app_settings, chat_allowed, inbox_whitelist and agents.
+// SettingsRepository stores the settings in app_settings, chat_allowed, inbox_whitelist, providers and agents.
 type SettingsRepository struct {
 	db *gorm.DB
 }
 
-var _ settingsdomain.Repository = (*SettingsRepository)(nil)
+var (
+	_ settingsdomain.Repository     = (*SettingsRepository)(nil)
+	_ settingsdomain.ProviderSource = (*SettingsRepository)(nil)
+)
 
 // NewSettingsRepository creates the repository on db.
 func NewSettingsRepository(db *gorm.DB) *SettingsRepository {
 	return &SettingsRepository{db: db}
 }
 
-// Load assembles the stored settings and classifies them as empty, loaded or invalid; the four tables are read in
+// Providers implements settings.ProviderSource.
+func (repository *SettingsRepository) Providers(ctx context.Context) ([]settingsdomain.ProviderConfig, error) {
+	var rows []models.Provider
+	if err := repository.db.WithContext(ctx).Order("id").Find(&rows).Error; err != nil {
+		return nil, fmt.Errorf("load providers: %w", err)
+	}
+	providers := make([]settingsdomain.ProviderConfig, 0, len(rows))
+	for _, row := range rows {
+		providers = append(providers, assembleProvider(row))
+	}
+	return providers, nil
+}
+
+// Load assembles the stored settings and classifies them as empty, loaded or invalid; the five tables are read in
 // one transaction so a concurrent Save is seen entirely or not at all.
 func (repository *SettingsRepository) Load(ctx context.Context) (settingsdomain.LoadResult, error) {
 	var result settingsdomain.LoadResult
@@ -56,10 +72,14 @@ func loadSettings(session *gorm.DB) (settingsdomain.LoadResult, error) {
 		return settingsdomain.LoadResult{}, fmt.Errorf("load app_settings: %w", err)
 	}
 
-	// 2. 讀其餘三張表
+	// 2. 讀其餘四張表
 	var chats []models.ChatAllowed
 	if err := session.Find(&chats).Error; err != nil {
 		return settingsdomain.LoadResult{}, fmt.Errorf("load chat_allowed: %w", err)
+	}
+	var providers []models.Provider
+	if err := session.Order("id").Find(&providers).Error; err != nil {
+		return settingsdomain.LoadResult{}, fmt.Errorf("load providers: %w", err)
 	}
 	var agents []models.Agent
 	if err := session.Find(&agents).Error; err != nil {
@@ -71,16 +91,16 @@ func loadSettings(session *gorm.DB) (settingsdomain.LoadResult, error) {
 	}
 
 	// 3. 組成 Config 並檢查結構
-	config := assembleConfig(row, chats, agents, whitelist)
+	config := assembleConfig(row, chats, providers, agents, whitelist)
 	if err := config.IsComplete(); err != nil {
 		return settingsdomain.LoadResult{State: settingsdomain.LoadStateInvalid, Reason: err.Error()}, nil
 	}
 	return settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}, nil
 }
 
-// Save overwrites the four settings tables in one transaction.
+// Save overwrites the five settings tables in one transaction.
 func (repository *SettingsRepository) Save(ctx context.Context, config settingsdomain.Config) error {
-	row, chats, agents := buildAppSetting(config), buildChatAllowed(config), buildAgents(config)
+	row, chats, providers, agents := buildAppSetting(config), buildChatAllowed(config), buildProviders(config), buildAgents(config)
 
 	return repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
@@ -103,11 +123,11 @@ func (repository *SettingsRepository) Save(ctx context.Context, config settingsd
 				return fmt.Errorf("write inbox_whitelist: %w", err)
 			}
 		}
-		return saveAgents(tx, agents)
+		return saveProvidersAndAgents(tx, providers, agents)
 	})
 }
 
-func assembleConfig(row models.AppSetting, chats []models.ChatAllowed, agents []models.Agent, whitelist []models.InboxWhitelist) settingsdomain.Config {
+func assembleConfig(row models.AppSetting, chats []models.ChatAllowed, providers []models.Provider, agents []models.Agent, whitelist []models.InboxWhitelist) settingsdomain.Config {
 	config := settingsdomain.Config{
 		Chat: settingsdomain.ChatConfig{
 			Platform:     "telegram",
@@ -148,7 +168,11 @@ func assembleConfig(row models.AppSetting, chats []models.ChatAllowed, agents []
 			IntervalMinutes: uint64(nonNegative(row.Heartbeat.IntervalMinutes)),
 			ActiveHours:     trimToNil(row.Heartbeat.ActiveHours),
 		},
-		Agents: map[string]settingsdomain.AgentConfig{},
+		Providers: make([]settingsdomain.ProviderConfig, 0, len(providers)),
+		Agents:    map[string]settingsdomain.AgentConfig{},
+	}
+	for _, provider := range providers {
+		config.Providers = append(config.Providers, assembleProvider(provider))
 	}
 	for _, chat := range chats {
 		config.Chat.Allowed[chat.ChatID] = assembleChatAccess(chat)
@@ -180,22 +204,30 @@ func assembleChatAccess(chat models.ChatAllowed) settingsdomain.ChatAccess {
 	}
 }
 
-func assembleAgent(agent models.Agent) settingsdomain.AgentConfig {
+func assembleProvider(provider models.Provider) settingsdomain.ProviderConfig {
 	var args []string
-	if agent.Args != nil {
-		args = agent.Args.Data
+	if provider.Args != nil {
+		args = provider.Args.Data
 	}
-	return settingsdomain.AgentConfig{
-		Command: agent.Command,
-		Args:    args,
-		Model:   agent.Model,
-		Effort:  agent.Effort,
-		GoodAt:  agent.GoodAt,
-		Enabled: agent.Enabled,
-		Profile: parseProfile(agent.Profile),
+	env := settingsdomain.EnvVars(provider.Env.Data)
+	if env == nil {
+		env = settingsdomain.EnvVars{}
+	}
+	return settingsdomain.ProviderConfig{
+		ID: provider.ID, Kind: settingsdomain.ProfileName(provider.Kind), Name: provider.Name,
+		Command: provider.Command, Args: args, Env: env,
 	}
 }
 
+func assembleAgent(agent models.Agent) settingsdomain.AgentConfig {
+	return settingsdomain.AgentConfig{
+		ProviderID: agent.ProviderID,
+		Model:      agent.Model,
+		Effort:     agent.Effort,
+		GoodAt:     agent.GoodAt,
+		Enabled:    agent.Enabled,
+	}
+}
 func buildAppSetting(config settingsdomain.Config) models.AppSetting {
 	var apiID *int64
 	if config.Inbox.UserClientAPIID != nil {
@@ -266,37 +298,39 @@ func buildWhitelist(config settingsdomain.Config) []models.InboxWhitelist {
 	return whitelist
 }
 
+func buildProviders(config settingsdomain.Config) []models.Provider {
+	providers := make([]models.Provider, 0, len(config.Providers))
+	for _, provider := range config.Providers {
+		var args *models.JSON[[]string]
+		if provider.Args != nil {
+			args = &models.JSON[[]string]{Data: provider.Args}
+		}
+		env := map[string]string(provider.Env)
+		if env == nil {
+			env = map[string]string{}
+		}
+		providers = append(providers, models.Provider{
+			ID: provider.ID, Kind: string(provider.Kind), Name: strings.TrimSpace(provider.Name),
+			Command: strings.TrimSpace(provider.Command), Args: args, Env: models.JSON[map[string]string]{Data: env},
+		})
+	}
+	return providers
+}
+
 func buildAgents(config settingsdomain.Config) []models.Agent {
 	agents := make([]models.Agent, 0, len(config.Agents))
 	for name, agent := range config.Agents {
-		materialized := agent.MaterializeProfileDefaults()
-		var args *models.JSON[[]string]
-		if materialized.Args != nil {
-			args = &models.JSON[[]string]{Data: materialized.Args}
-		}
 		agents = append(agents, models.Agent{
-			Name:    name,
-			Profile: string(materialized.Profile),
-			Command: materialized.Command,
-			Args:    args,
-			Model:   materialized.Model,
-			Effort:  materialized.Effort,
-			GoodAt:  materialized.GoodAt,
-			Enabled: materialized.Enabled,
+			Name:       name,
+			ProviderID: agent.ProviderID,
+			Model:      agent.Model,
+			Effort:     agent.Effort,
+			GoodAt:     agent.GoodAt,
+			Enabled:    agent.Enabled,
 		})
 	}
 	return agents
 }
-
-func parseProfile(raw string) settingsdomain.ProfileName {
-	switch settingsdomain.ProfileName(raw) {
-	case settingsdomain.ProfileCursor, settingsdomain.ProfileKiro, settingsdomain.ProfileCodex, settingsdomain.ProfileAgy:
-		return settingsdomain.ProfileName(raw)
-	default:
-		return settingsdomain.ProfileClaudeCode
-	}
-}
-
 func nonNegative(value int64) uint32 {
 	if value < 0 {
 		return 0
@@ -332,24 +366,42 @@ func keepNonBlank(value *string) *string {
 	return value
 }
 
-// saveAgents upserts the given agents by name and deletes the stored agents that are not among them, so an agent
-// present before and after a save keeps its row and the sessions that reference it.
-func saveAgents(tx *gorm.DB, agents []models.Agent) error {
+// saveProvidersAndAgents upserts the providers by id and the agents by name and deletes the stored rows that are not
+// among them, so a row present before and after a save is kept, with the sessions that reference an agent. The order
+// keeps the foreign keys true at every step: agents that go, providers, agents that stay, providers that go.
+func saveProvidersAndAgents(tx *gorm.DB, providers []models.Provider, agents []models.Agent) error {
+	names := make([]string, 0, len(agents))
+	for _, agent := range agents {
+		names = append(names, agent.Name)
+	}
+	if err := deleteOthers(tx, &models.Agent{}, "name", names); err != nil {
+		return fmt.Errorf("remove agents: %w", err)
+	}
+	ids := make([]int64, 0, len(providers))
+	for _, provider := range providers {
+		ids = append(ids, provider.ID)
+	}
+	if len(providers) > 0 {
+		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "id"}}, UpdateAll: true}).Create(&providers).Error; err != nil {
+			return fmt.Errorf("write providers: %w", err)
+		}
+	}
 	if len(agents) > 0 {
 		if err := tx.Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "name"}}, UpdateAll: true}).Create(&agents).Error; err != nil {
 			return fmt.Errorf("write agents: %w", err)
 		}
 	}
-	names := make([]string, 0, len(agents))
-	for _, agent := range agents {
-		names = append(names, agent.Name)
-	}
-	removed := tx.Where("1 = 1")
-	if len(names) > 0 {
-		removed = tx.Where("name NOT IN ?", names)
-	}
-	if err := removed.Delete(&models.Agent{}).Error; err != nil {
-		return fmt.Errorf("remove agents: %w", err)
+	if err := deleteOthers(tx, &models.Provider{}, "id", ids); err != nil {
+		return fmt.Errorf("remove providers: %w", err)
 	}
 	return nil
+}
+
+// deleteOthers deletes the rows of model whose key is not among keep.
+func deleteOthers[Key string | int64](tx *gorm.DB, model any, key string, keep []Key) error {
+	others := tx.Where("1 = 1")
+	if len(keep) > 0 {
+		others = tx.Where(key+" NOT IN ?", keep)
+	}
+	return others.Delete(model).Error
 }

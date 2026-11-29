@@ -186,8 +186,8 @@ func provideChatDetector(telegramBaseURL TelegramBaseURL) *telegram.ChatDetector
 }
 
 // provideBrainProber detects and shakes hands with the CLIs of the brain profiles.
-func provideBrainProber() *agentservice.Prober {
-	return agentservice.NewProber(agentservice.ProberOptions{})
+func provideBrainProber(settings *repository.SettingsRepository) *agentservice.Prober {
+	return agentservice.NewProber(agentservice.ProberOptions{Providers: settings})
 }
 
 // provideScheduleDrafter asks the agent of the brain for a schedule draft.

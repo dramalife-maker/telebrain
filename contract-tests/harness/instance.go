@@ -58,10 +58,10 @@ type Options struct {
 	// ExtraChatIDs are further allowed chats (admin = UserID); used when a test
 	// needs more than one main-chat session in the same instance.
 	ExtraChatIDs []int64
-	// AgentNames lists enabled agent keys that all use the same FakeAgent
-	// command and args. The first name is brain.agent. Empty means ["fake"].
+	// AgentNames lists enabled agent keys that all use one provider running the
+	// FakeAgent. The first name is brain.agent. Empty means ["fake"].
 	AgentNames []string
-	// AgentProfile is written into every seeded agent. Empty means "claude-code".
+	// AgentProfile is the kind of that provider. Empty means "claude-code".
 	AgentProfile string
 	// Projects are enabled projects created after the instance is running.
 	Projects []ProjectSpec
@@ -377,14 +377,10 @@ func (instance *Instance) fillConfig(config map[string]any, opts Options) {
 	}
 	brain["agent"] = agentNames[0]
 	config["brain"] = brain
+	providerID := UseAgent(config, profile, opts.Agent)
 	agents := map[string]any{}
 	for _, name := range agentNames {
-		agents[name] = map[string]any{
-			"command": opts.Agent.Command,
-			"args":    opts.Agent.Args(),
-			"enabled": true,
-			"profile": profile,
-		}
+		agents[name] = map[string]any{"provider_id": providerID, "enabled": true}
 	}
 	config["agents"] = agents
 }

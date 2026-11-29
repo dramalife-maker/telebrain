@@ -60,7 +60,7 @@ async function load() {
 }
 
 async function persistSettings() {
-  if (!validateThreadInputs()) return false;
+  if (!validateThreadInputs() || !validateProviderInputs()) return false;
   const changes = settingsChanges();
   const submitted = collect();
   const changedGroups = changes.map(settingsGroupForPath);
@@ -74,6 +74,7 @@ async function persistSettings() {
     return false;
   }
   if (typeof updateSecretHintsAfterSave === 'function') updateSecretHintsAfterSave(changes);
+  markProvidersSaved(submitted);
   if (settingsSource === 'template') await adoptStoredPort(submitted);
   savedConfig = submitted;
   savedBaseline = configSnapshot(submitted);
@@ -154,7 +155,7 @@ async function runSettingsAction(apply) {
 document.getElementById('save').onclick = () => runSettingsAction(false);
 document.getElementById('apply').onclick = () => {
   if (settingsBusy || savedBaseline === null) return;
-  if (!validateThreadInputs()) return;
+  if (!validateThreadInputs() || !validateProviderInputs()) return;
   openSettingsApplyDialog();
 };
 

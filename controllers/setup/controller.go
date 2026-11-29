@@ -41,8 +41,8 @@ type ListResponse struct {
 }
 
 // List lists the brain profiles; no CLI is started.
-func (controller *Controller) List(*handler.EmptyRequest) (ListResponse, error) {
-	detected := controller.profiles.Handle()
+func (controller *Controller) List(req *handler.EmptyRequest) (ListResponse, error) {
+	detected := controller.profiles.Handle(req.Ctx.Context())
 	agents := make([]Profile, 0, len(detected))
 	for _, found := range detected {
 		agents = append(agents, Profile{Profile: found.Profile, Command: found.Command, Installed: found.Installed, InboxSupported: found.SupportsInbox})

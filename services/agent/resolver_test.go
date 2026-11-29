@@ -24,22 +24,33 @@ func (stored storedSettings) Load(context.Context) (settingsdomain.LoadResult, e
 
 func (storedSettings) Save(context.Context, settingsdomain.Config) error { return nil }
 
-func loaded(agents map[string]settingsdomain.AgentConfig) storedSettings {
-	return storedSettings{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: settingsdomain.Config{Agents: agents}}}
+func loaded(providers []settingsdomain.ProviderConfig, agents map[string]settingsdomain.AgentConfig) storedSettings {
+	return storedSettings{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: settingsdomain.Config{Providers: providers, Agents: agents}}}
+}
+
+// providerIDs are the ids of the default providers by kind.
+var providerIDs = map[settingsdomain.ProfileName]int64{
+	settingsdomain.ProfileClaudeCode: 1, settingsdomain.ProfileCursor: 2, settingsdomain.ProfileAgy: 3,
+	settingsdomain.ProfileKiro: 4, settingsdomain.ProfileCodex: 5,
 }
 
 // Feature: agent 解析
 //
 //	Scenario: 依設定的 agent 列建立 backend（go-telegram-brain: Agent session and brain round trip parity）
-//	  Given 啟用的 claude-code agent（帶 model 與 effort）、停用的 agent、未支援 profile 的 agent
+//	  Given 啟用的 claude-code agent（帶 model 與 effort）、停用的 agent、kind 未支援的 agent、Provider 不存在的 agent
 //	  When 依名稱解析啟用的、停用的、不存在的、未支援的、設定載入失敗與尚未設定
 //	  Then 啟用的取得 backend 與 model、effort；其餘回對應錯誤文字
 func Test_Resolver_Resolve_Table(t *testing.T) {
 	model, effort := "opus", "high"
+	providers := []settingsdomain.ProviderConfig{
+		{ID: 1, Kind: settingsdomain.ProfileClaudeCode, Name: "Claude Code", Command: "fake-agent"},
+		{ID: 8, Kind: settingsdomain.ProfileName("later"), Name: "Later"},
+	}
 	agents := map[string]settingsdomain.AgentConfig{
-		"on":    {Enabled: true, Profile: settingsdomain.ProfileClaudeCode, Command: "fake-agent", Model: &model, Effort: &effort},
-		"off":   {Enabled: false, Profile: settingsdomain.ProfileClaudeCode},
-		"later": {Enabled: true, Profile: settingsdomain.ProfileName("later")},
+		"on":    {ProviderID: 1, Enabled: true, Model: &model, Effort: &effort},
+		"off":   {ProviderID: 1, Enabled: false},
+		"later": {ProviderID: 8, Enabled: true},
+		"lost":  {ProviderID: 99, Enabled: true},
 	}
 	tests := []struct {
 		name      string
@@ -47,10 +58,11 @@ func Test_Resolver_Resolve_Table(t *testing.T) {
 		agentName string
 		wantError string
 	}{
-		{name: "enabled", settings: loaded(agents), agentName: "on"},
-		{name: "disabled", settings: loaded(agents), agentName: "off", wantError: `agent "off" 已停用`},
-		{name: "missing", settings: loaded(agents), agentName: "nope", wantError: `找不到 agent "nope"`},
-		{name: "profile that is not registered", settings: loaded(agents), agentName: "later", wantError: `agent profile "later" 尚未支援`},
+		{name: "enabled", settings: loaded(providers, agents), agentName: "on"},
+		{name: "disabled", settings: loaded(providers, agents), agentName: "off", wantError: `agent "off" 已停用`},
+		{name: "missing", settings: loaded(providers, agents), agentName: "nope", wantError: `找不到 agent "nope"`},
+		{name: "profile that is not registered", settings: loaded(providers, agents), agentName: "later", wantError: `agent profile "later" 尚未支援`},
+		{name: "provider that does not exist", settings: loaded(providers, agents), agentName: "lost", wantError: `agent "lost" 指到不存在的 AI Provider`},
 		{name: "settings unreadable", settings: storedSettings{err: errors.New("disk")}, agentName: "on", wantError: "load settings: disk"},
 		{name: "not configured yet", settings: storedSettings{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}}, agentName: "on", wantError: `找不到 agent "on"`},
 	}
@@ -81,8 +93,8 @@ func Test_Resolver_Resolve_RegisteredProfiles_Table(t *testing.T) {
 	model, effort := "m1", "high"
 	for _, profile := range []settingsdomain.ProfileName{settingsdomain.ProfileClaudeCode, settingsdomain.ProfileCursor, settingsdomain.ProfileAgy, settingsdomain.ProfileKiro} {
 		t.Run(string(profile), func(t *testing.T) {
-			settings := loaded(map[string]settingsdomain.AgentConfig{
-				"worker": {Enabled: true, Profile: profile, Model: &model, Effort: &effort},
+			settings := loaded(settingsdomain.DefaultProviders(), map[string]settingsdomain.AgentConfig{
+				"worker": {ProviderID: providerIDs[profile], Enabled: true, Model: &model, Effort: &effort},
 			})
 
 			resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "worker")
@@ -96,26 +108,32 @@ func Test_Resolver_Resolve_RegisteredProfiles_Table(t *testing.T) {
 
 // Feature: agent 解析
 //
-//	Scenario: 空的指令與參數使用 profile 預設（go-agent-registry: Agent backends are resolved through a registry、Profile defaults have a single source）
-//	  Given 指令與參數都沒填的 cursor、agy、kiro、claude-code agent，與指令與參數都有填的 cursor agent
-//	  When 解析並讀 backend 的指令列
+//	Scenario: 指令與參數來自 Provider，空的用 kind 預設（go-agent-registry: Agent backends are resolved through a registry、Profile defaults have a single source）
+//	  Given 沒填指令與參數的 cursor、agy、kiro、claude-code Provider，以及兩者都有填、args 是空清單的 cursor Provider
+//	  When 解析引用它們的 agent 並讀 backend 的指令列
 //	  Then 沒填的使用預設（agent acp、agy acp、kiro-cli acp、claude-agent-acp --allowedTools mcp__*），有填的使用填寫的值
+//
+// spectra-scenario: settings-sqlite-store / Null args_json uses kind defaults
+// spectra-scenario: settings-sqlite-store / Empty array args_json is explicit
 func Test_Resolver_Resolve_UsesProfileDefaults_Table(t *testing.T) {
-	custom := []string{"--custom"}
 	tests := []struct {
-		name   string
-		config settingsdomain.AgentConfig
-		want   string
+		name     string
+		provider settingsdomain.ProviderConfig
+		want     string
 	}{
-		{name: "cursor default", config: settingsdomain.AgentConfig{Enabled: true, Profile: settingsdomain.ProfileCursor}, want: "agent acp"},
-		{name: "agy default", config: settingsdomain.AgentConfig{Enabled: true, Profile: settingsdomain.ProfileAgy}, want: "agy acp"},
-		{name: "kiro default", config: settingsdomain.AgentConfig{Enabled: true, Profile: settingsdomain.ProfileKiro}, want: "kiro-cli acp"},
-		{name: "claude default", config: settingsdomain.AgentConfig{Enabled: true, Profile: settingsdomain.ProfileClaudeCode}, want: "claude-agent-acp --allowedTools mcp__*"},
-		{name: "explicit", config: settingsdomain.AgentConfig{Enabled: true, Profile: settingsdomain.ProfileCursor, Command: "my-agent", Args: custom}, want: "my-agent --custom"},
+		{name: "cursor default", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileCursor}, want: "agent acp"},
+		{name: "agy default", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileAgy}, want: "agy acp"},
+		{name: "kiro default", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileKiro}, want: "kiro-cli acp"},
+		{name: "claude default", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileClaudeCode}, want: "claude-agent-acp --allowedTools mcp__*"},
+		{name: "explicit", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileCursor, Command: "my-agent", Args: []string{"--custom"}}, want: "my-agent --custom"},
+		{name: "no args", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileCursor, Args: []string{}}, want: "agent"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			resolved, err := agent.NewResolver(loaded(map[string]settingsdomain.AgentConfig{"worker": testCase.config})).Resolve(t.Context(), "worker")
+			testCase.provider.ID = 6
+			settings := loaded([]settingsdomain.ProviderConfig{testCase.provider}, map[string]settingsdomain.AgentConfig{"worker": {ProviderID: 6, Enabled: true}})
+
+			resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "worker")
 
 			backend, isACP := resolved.Backend.(*acp.Backend)
 			if err != nil || !isACP || strings.Join(backend.CommandLine(), " ") != testCase.want {
@@ -133,7 +151,7 @@ func Test_Resolver_Resolve_UsesProfileDefaults_Table(t *testing.T) {
 //	  Then 得到 codex 後端與 model gpt-5，指令列是 codex 且沒有額外參數
 func Test_Resolver_Resolve_CodexProfile(t *testing.T) {
 	model := "gpt-5"
-	settings := loaded(map[string]settingsdomain.AgentConfig{"reviewer": {Enabled: true, Profile: settingsdomain.ProfileCodex, Model: &model}})
+	settings := loaded(settingsdomain.DefaultProviders(), map[string]settingsdomain.AgentConfig{"reviewer": {ProviderID: 5, Enabled: true, Model: &model}})
 
 	resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "reviewer")
 
@@ -151,10 +169,10 @@ func Test_Resolver_Resolve_CodexProfile(t *testing.T) {
 //	  Then codex 回 ErrUngatedAgent 且錯誤點名該 agent；claude-code 沒有錯誤
 func Test_Resolver_CodexIsNotGated(t *testing.T) {
 	agents := map[string]settingsdomain.AgentConfig{
-		"codex-main": {Enabled: true, Profile: settingsdomain.ProfileCodex, Command: "codex"},
-		"claude":     {Enabled: true, Profile: settingsdomain.ProfileClaudeCode, Command: "fake-agent"},
+		"codex-main": {ProviderID: 5, Enabled: true},
+		"claude":     {ProviderID: 1, Enabled: true},
 	}
-	resolver := agent.NewResolver(loaded(agents))
+	resolver := agent.NewResolver(loaded(settingsdomain.DefaultProviders(), agents))
 
 	codexResolved, codexErr := resolver.Resolve(t.Context(), "codex-main")
 	claudeResolved, claudeErr := resolver.Resolve(t.Context(), "claude")

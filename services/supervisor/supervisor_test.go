@@ -325,7 +325,8 @@ func buildSettingsConfig(port int) settingsdomain.Config {
 	config.Chat.AdminID = 1001
 	config.MCP.Port = uint16(port)
 	config.MCP.Token = "mcp-token"
-	config.Agents = map[string]settingsdomain.AgentConfig{"claude-code": {Command: "agent", Enabled: true, Profile: settingsdomain.ProfileClaudeCode}}
+	config.Providers[0].Command = "agent"
+	config.Agents = map[string]settingsdomain.AgentConfig{"claude-code": {ProviderID: 1, Enabled: true}}
 	return config
 }
 

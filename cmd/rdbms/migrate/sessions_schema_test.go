@@ -52,7 +52,7 @@ func migratedWithLegacySessions(t *testing.T, rows string) migrateFixture {
 		t.Fatal(err)
 	}
 	execAll(ctx, t, db,
-		`INSERT INTO agents (name, profile) VALUES ('cursor', 'cursor'), ('claude-code', 'claude-code')`,
+		`INSERT INTO agents (name, provider_id) VALUES ('cursor', 2), ('claude-code', 1)`,
 		`DROP TABLE sessions`,
 		legacySessionsTable,
 		rows,
@@ -198,7 +198,7 @@ func Test_Migrate_Sessions_EnforcesUniquenessAndAgentReference(t *testing.T) {
 		t.Fatal(err)
 	}
 	execAll(ctx, t, db,
-		`INSERT INTO agents (name, profile) VALUES ('cursor', 'cursor')`,
+		`INSERT INTO agents (name, provider_id) VALUES ('cursor', 2)`,
 		`INSERT INTO sessions (chat_id, thread_id, agent_session_id, agent, summary) VALUES (1001, NULL, 'a', 'cursor', 'S')`,
 	)
 

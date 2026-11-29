@@ -1301,18 +1301,25 @@ func Test_FakeBot_ListSentDocuments_CapturesMultipart(t *testing.T) {
 
 // Feature: harness batch11 helpers
 //
-//	Scenario: AgentProfile 寫入 agents.*.profile
+//	Scenario: AgentProfile 決定 agent 所用 Provider 的 kind，該 kind 預設 Provider 改跑假 agent
 func Test_FillConfig_WritesAgentProfile(t *testing.T) {
 	agent := NewFakeAgent(t, t.TempDir())
 	instance := &Instance{Port: 9, MCPToken: "tok", Agent: agent}
-	config := map[string]any{"brain": map[string]any{}}
+	config := map[string]any{"brain": map[string]any{}, "providers": []any{
+		map[string]any{"id": float64(7), "kind": "kiro", "name": "Kiro (2)"},
+		map[string]any{"id": float64(4), "kind": "kiro", "name": "Kiro"},
+	}}
 	instance.fillConfig(config, Options{
 		ChatID: 1, UserID: 1, Agent: agent, AgentNames: []string{"kiro"}, AgentProfile: "kiro",
 	})
 	agents := config["agents"].(map[string]any)
 	row := agents["kiro"].(map[string]any)
-	if row["profile"] != "kiro" {
-		t.Fatalf("profile = %v", row["profile"])
+	provider := config["providers"].([]any)[1].(map[string]any)
+	if row["provider_id"] != 4 || provider["command"] != agent.Command || config["providers"].([]any)[0].(map[string]any)["command"] != nil {
+		t.Fatalf("agent = %v providers = %v", row, config["providers"])
+	}
+	if added := AddProvider(config, "codex", "Codex (2)", agent); added != 8 || len(config["providers"].([]any)) != 3 {
+		t.Fatalf("added %d providers = %v", added, config["providers"])
 	}
 	if brain := config["brain"].(map[string]any); brain["agent"] != "kiro" {
 		t.Fatalf("brain.agent = %v", brain["agent"])

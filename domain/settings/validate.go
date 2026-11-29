@@ -50,6 +50,7 @@ func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 	if err := config.validateStructure(); err != nil {
 		check("general", true, err.Error())
 	}
+	errors = append(errors, config.checkProviders()...)
 
 	isExempt := options.BoundPort != nil && *options.BoundPort == config.MCP.Port
 	if !isExempt && config.MCP.Port != 0 && options.IsPortAvailable != nil && !options.IsPortAvailable(config.MCP.Port) {

@@ -147,7 +147,7 @@ func Test_TodoTypeRepository_Delete_StampsTheClearedTodos(t *testing.T) {
 func Test_SessionRepository_List_OrdersByUpdatedAt(t *testing.T) {
 	ctx, db, _, _ := newTodoFixture(t)
 	repository := NewSessionRepository(db)
-	if err := db.WithContext(ctx).Exec("INSERT INTO agents (name, profile) VALUES ('fake', 'claude-code')").Error; err != nil {
+	if err := db.WithContext(ctx).Exec("INSERT INTO agents (name, provider_id) VALUES ('fake', 1)").Error; err != nil {
 		t.Fatal(err)
 	}
 	agent := "fake"

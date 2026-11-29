@@ -21,6 +21,7 @@ const versionFlag = "--version"
 func (backend *Backend) Handshake(ctx context.Context, directory string) error {
 	command := exec.Command(proc.ResolveCommand(backend.command), append(slices.Clone(backend.args), versionFlag)...)
 	command.Dir = directory
+	command.Env = environment(backend.env, nil)
 	command.WaitDelay = handshakeWaitDelay
 	proc.Configure(command)
 	diagnostics := &proc.Tail{}

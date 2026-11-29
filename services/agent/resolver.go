@@ -3,8 +3,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"slices"
-	"strings"
 
 	domain "telebrain/domain/agent"
 	settingsdomain "telebrain/domain/settings"
@@ -23,7 +21,7 @@ func NewResolver(repository settingsdomain.Repository) *Resolver {
 	return &Resolver{repository: repository, registry: newRegistry()}
 }
 
-// Resolve implements domain.Resolver. The command and arguments fall back to the profile defaults of the settings domain.
+// Resolve implements domain.Resolver. The kind, command, arguments and environment come from the provider of the agent.
 func (resolver *Resolver) Resolve(ctx context.Context, name string) (domain.Resolved, error) {
 	result, err := resolver.repository.Load(ctx)
 	if err != nil {
@@ -36,18 +34,13 @@ func (resolver *Resolver) Resolve(ctx context.Context, name string) (domain.Reso
 	if !config.Enabled {
 		return domain.Resolved{}, fmt.Errorf("agent %q 已停用", name)
 	}
-	factory, isRegistered := resolver.registry[config.Profile]
+	provider, found := result.Config.Provider(config.ProviderID)
+	if !found {
+		return domain.Resolved{}, fmt.Errorf("agent %q 指到不存在的 AI Provider", name)
+	}
+	factory, isRegistered := resolver.registry[provider.Kind]
 	if !isRegistered {
-		return domain.Resolved{}, fmt.Errorf("agent profile %q 尚未支援", config.Profile)
+		return domain.Resolved{}, fmt.Errorf("agent profile %q 尚未支援", provider.Kind)
 	}
-	defaultCommand, defaultArgs := settingsdomain.ProfileDefaults(config.Profile)
-	command := strings.TrimSpace(config.Command)
-	if command == "" {
-		command = defaultCommand
-	}
-	args := config.Args
-	if args == nil {
-		args = slices.Clone(defaultArgs)
-	}
-	return domain.Resolved{Backend: factory(command, args), Model: config.Model, Effort: config.Effort}, nil
+	return domain.Resolved{Backend: factory(provider.Launch()), Model: config.Model, Effort: config.Effort}, nil
 }

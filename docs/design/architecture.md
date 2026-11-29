@@ -17,7 +17,7 @@
 |---|---|---|---|---|
 | Telegram Bot API | 雙向 | `services/telegram/` | 與操作者對話、主場通知、inline 按鈕 | 可，環境變數 `TELEBRAIN_TELEGRAM_API_URL` 覆寫 API 位址 |
 | Telegram 個人帳號（MTProto） | 收 | `services/userclient/`（gotd/td） | 收件匣：收白名單聊天的訊息；過大文件與話題名稱的查詢 | 可，`TELEBRAIN_INBOX_TEST_FEED_URL` 以測試 feed 取代 |
-| Agent CLI（ACP over stdio；codex 為 `codex exec --json`） | 雙向 | `services/agent/` | 大腦與派工 agent（claude-code、codex、cursor、agy、kiro） | 可，`agents` 資料表的 command／args 指向假 agent |
+| Agent CLI（ACP over stdio；codex 為 `codex exec --json`） | 雙向 | `services/agent/` | 大腦與派工 agent（claude-code、codex、cursor、agy、kiro） | 可，`providers` 資料表（設定的 AI Provider）的 command／args 指向假 agent |
 | 外部 MCP 服務 | 送 | `services/todosync/`、`services/inbox/` | 待辦推送 | 可，連接器 URL 可設定 |
 | 瀏覽器／WebView2 | 收 | `controllers/`、`views/` | 控制台 | 可，直接打 HTTP |
 
@@ -76,7 +76,7 @@
 
 | 領域 | 資料表 |
 |---|---|
-| 設定 | `app_settings`、`chat_allowed`、`agents`、`agent_models`、`inbox_whitelist` |
+| 設定 | `app_settings`、`chat_allowed`、`providers`、`agents`、`agent_models`、`inbox_whitelist` |
 | 對話 | `sessions`、`audit_log`、`doc_downloads` |
 | 待辦 | `todos`、`todo_types` |
 | 外部同步 | `todo_connectors`、`todo_sync_settings`、`todo_sync_links`、`todo_sync_runs` |
@@ -142,5 +142,5 @@
 - 單元測試與程式碼同目錄：`make test`（根模組與 `pkg`）。
 - 契約測試：`contract-tests/` 以編譯好的執行檔為黑箱，建置與執行方式見該目錄的 README。
 - 前端回歸：`scripts/test-views.cjs`（Playwright，模擬後端 API，只測前端）。
-- 測試用的替換點：Telegram Bot API 位址（`TELEBRAIN_TELEGRAM_API_URL`）、假的 agent CLI（經 `agents` 設定指定）、假的外部 MCP 服務（連接器 URL）、收件匣測試 feed（`TELEBRAIN_INBOX_TEST_FEED_URL`）、時間相關觸發（`TELEBRAIN_TEST_TICK_TRIGGERS=1` 時提供手動觸發路由）。
+- 測試用的替換點：Telegram Bot API 位址（`TELEBRAIN_TELEGRAM_API_URL`）、假的 agent CLI（經 AI Provider 的指令設定指定）、假的外部 MCP 服務（連接器 URL）、收件匣測試 feed（`TELEBRAIN_INBOX_TEST_FEED_URL`）、時間相關觸發（`TELEBRAIN_TEST_TICK_TRIGGERS=1` 時提供手動觸發路由）。
 - 情境來源：`openspec/specs/` 的 WHEN／THEN 場景。

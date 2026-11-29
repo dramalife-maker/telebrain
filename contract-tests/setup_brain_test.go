@@ -158,13 +158,20 @@ func Test_SetupBrain_Handshake_TimesOutAndEndsTheProcess(t *testing.T) {
 // Feature: 首次設定的大腦偵測與握手
 //
 //	Scenario: 執行模式也提供偵測與握手（setup-wizard-brain-step: Brain profile detection API）
-//	  Given 運作中的實例，PATH 上只有假 claude-agent-acp
+//	  Given 運作中的實例，大腦用第二個 Provider，Claude Code 的預設 Provider 沒有改過；PATH 上只有假 claude-agent-acp
 //	  When GET /settings/api/setup/agents，再對 claude-code 做握手
 //	  Then 回五個 profile；握手 passed
 func Test_SetupBrain_RunningMode_ServesTheSameAPI(t *testing.T) {
 	verifies(t, "setup-wizard", "Brain profile detection API")
 	cli := newBrainCLI(t)
-	ctx, inst := startWith(t, cli.options(harness.Options{}))
+	brain := harness.NewFakeAgent(t, t.TempDir())
+	ctx, inst := startWith(t, cli.options(harness.Options{Agent: brain, MutateConfig: func(config map[string]any) {
+		id := harness.AddProvider(config, "claude-code", "Claude Code (2)", brain)
+		providers := readList(t, config, "providers")
+		untouched, _ := providers[0].(map[string]any)
+		untouched["command"], untouched["args"] = "", nil
+		readObject(t, readObject(t, config, "agents"), "fake")["provider_id"] = id
+	}}))
 
 	assertBrainList(ctx, t, inst)
 	if result := checkBrain(ctx, t, inst, "claude-code", http.StatusOK); result["passed"] != true {

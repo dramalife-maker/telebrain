@@ -65,6 +65,7 @@ function collect() {
       user_client_api_hash: val('f-uc.api_hash').trim(),
       advice_enabled: !!(el('f-inbox.advice_enabled') && el('f-inbox.advice_enabled').checked),
     },
+    providers: collectProviders(),
     agents: collectAgents(),
   };
 }
@@ -85,14 +86,16 @@ function fillForm(config) {
 
   const brainAgentName = config.brain && config.brain.agent;
   const brainAgentCfg = brainAgentName && config.agents && config.agents[brainAgentName];
-  const brainProfile = (brainAgentCfg && brainAgentCfg.profile) || brainAgentName || 'claude-code';
+  const brainProfile = (config.providers || []).find(provider => provider.id === brainAgentCfg?.provider_id)?.kind || brainAgentName || 'claude-code';
   populateModelSelect(el('f-brain.model'), brainProfile, (config.brain && config.brain.model) || '');
   setVal('f-brain.effort', config.brain && config.brain.effort);
   setVal('f-brain.session_reset_after_hours', config.brain && config.brain.session_reset_after_hours);
   setVal('f-brain.operator_salutation', config.brain && config.brain.operator_salutation);
   setVal('f-brain.briefing', config.brain && config.brain.briefing);
 
+  // agent 列的 Provider 選項來自啟動設定，必須先畫
   el('agent-rows').innerHTML = '';
+  renderProviderLaunch(config.providers || []);
   const agents = config.agents || {};
   Object.keys(agents).forEach(name => addAgentRow(name, agents[name]));
   setBrainAgent(brainAgentName);
@@ -133,6 +136,7 @@ function sectionFor(field) {
   if (field.startsWith('inbox.') || field.startsWith('user-client')) return 'inbox';
   if (field.startsWith('brain.') || field.startsWith('heartbeat.')) return 'brain';
   if (field.startsWith('agents')) return 'agents';
+  if (field.startsWith('providers')) return 'models';
   return null;
 }
 

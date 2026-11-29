@@ -61,6 +61,12 @@ func (fixedProvider) Snapshot() runtimedomain.Snapshot {
 
 // newTestApp registers the console routes exactly as the server does.
 func newTestApp(applier fakeApplier) *fiber.App {
+	app, _ := newTestAppWithRepository(applier)
+	return app
+}
+
+// newTestAppWithRepository is newTestApp with the repository the app stores into.
+func newTestAppWithRepository(applier fakeApplier) (*fiber.App, *memoryRepository) {
 	repository := &memoryRepository{}
 	controller := settingsctrl.NewController(
 		query.NewGetConfig(repository),
@@ -69,7 +75,7 @@ func newTestApp(applier fakeApplier) *fiber.App {
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	routers.NewConsole(controller, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{}, fixedProvider{}).Register(app)
-	return app
+	return app, repository
 }
 
 // sendJSON sends one request to app and decodes the JSON response body into Response.
@@ -95,7 +101,8 @@ const validConfigJSON = `{
   "chat": {"token": "123456:ABCDEFGH", "allowed": {"1001": {"user_ids": [1001]}}, "group_id": 1001, "admin_id": 1001},
   "mcp": {"port": 9100, "token": "__KEEP__"},
   "brain": {},
-  "agents": {"claude-code": {"command": "x"}}
+  "providers": [{"id": 1, "kind": "claude-code", "name": "Claude Code", "command": "x"}],
+  "agents": {"claude-code": {"provider_id": 1}}
 }`
 
 // Feature: 設定 API
@@ -152,7 +159,7 @@ func Test_Controller_Put_RejectsUnparsableBody_Table(t *testing.T) {
 //	  When PUT /settings/api/config
 //	  Then 回 400，errors 依序列出 chat.token、mcp.token 與 general 的失敗
 func Test_Controller_Put_ReturnsFieldErrors_InvalidSettings(t *testing.T) {
-	invalid := `{"chat":{"token":"","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":""},"brain":{},"agents":{}}`
+	invalid := `{"chat":{"token":"","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":""},"brain":{},"providers":[],"agents":{}}`
 
 	status, body := sendJSON[dto.ErrorsResponse](t, newTestApp(fakeApplier{}), http.MethodPut, "/settings/api/config", invalid)
 

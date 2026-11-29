@@ -35,7 +35,7 @@
 | 個人帳號登入 | `user-client/status、start、code、password` | ✅ | 收件匣規則先讀後改列，點擊展開登入步驟 |
 | 白名單、從最近對話挑選 | `GET /settings/api/inbox/recent-dialogs`；白名單在 config | ✅ | 獨立分組（`whitelist`），含私訊／群組分頁與最近對話挑選 |
 | 模型（每 profile、搜尋、刷新、即時勾選） | `GET /api/models?profile=`、`PUT /api/models/toggle` | ✅ | profile 分頁（分頁計數、搜尋、顯示全部、刷新、勾選即時生效反饋） |
-| Agent 列表與編輯 | 在 config 內（`agents` 表） | ✅ | 可搜尋、可展開清單，支援啟用／停用切換與刪除確認（含改為停用） |
+| Agent 列表與編輯 | 在 config 內（`agents`、`providers` 表） | ✅ | 可搜尋、可展開清單，支援啟用／停用切換與刪除確認（含改為停用） |
 | 允許的聊天清單 | 在 config 內（`chat.allowed` 表） | ✅ | 可收合摘要列、展開編輯、刪除確認 |
 | 日誌每 3 秒更新 | `GET /api/logs` | ✅ | |
 

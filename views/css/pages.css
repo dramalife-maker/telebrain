@@ -3261,6 +3261,22 @@
   .provider-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
   .provider-row .setup-brain-state { margin-left: 0; }
   .provider-models-title { margin: 10px 0 0; font-size: var(--font-column); }
+  #provider-default-note[hidden], .provider-item[hidden] { display: none; }
+  .provider-launch { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+  .provider-item { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius-input); }
+  .provider-item-title { margin: 0 0 4px; font-size: var(--font-body); }
+  .provider-item .row { align-items: flex-start; }
+  .provider-args, .provider-env-box, .provider-env { display: flex; flex-direction: column; gap: 6px; flex: 1; min-width: 0; }
+  .provider-env-box > button { align-self: flex-start; }
+  .provider-env:empty { display: none; }
+  .row label.provider-default-args { width: auto; display: flex; align-items: center; gap: 6px; }
+  .provider-args textarea[hidden] { display: none; }
+  .row .provider-env-row { display: flex; gap: 6px; min-width: 0; }
+  .row .provider-env-row input { flex: 1 1 0; width: 0; min-width: 0; }
+  @media (max-width: 640px) {
+    .row .provider-env-row { flex-wrap: wrap; }
+    .row .provider-env-row input { flex: 1 1 100%; width: 100%; }
+  }
   #provider-installed[hidden], #provider-check[hidden], #provider-missing-note[hidden] { display: none; }
   .setup-brain-part { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
   details.setup-brain-part { display: block; }

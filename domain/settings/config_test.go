@@ -51,10 +51,11 @@ func Test_NewFirstRunConfig_MatchesRustTemplate_JSON(t *testing.T) {
 func buildConfigJSON(t *testing.T, overrides map[string]any) string {
 	t.Helper()
 	sections := map[string]any{
-		"chat":   map[string]any{"token": "", "allowed": map[string]any{}, "group_id": 0, "admin_id": 0},
-		"mcp":    map[string]any{"token": ""},
-		"brain":  map[string]any{},
-		"agents": map[string]any{},
+		"chat":      map[string]any{"token": "", "allowed": map[string]any{}, "group_id": 0, "admin_id": 0},
+		"mcp":       map[string]any{"token": ""},
+		"brain":     map[string]any{},
+		"providers": []any{},
+		"agents":    map[string]any{},
 	}
 	for name, value := range overrides {
 		sections[name] = value
@@ -89,19 +90,8 @@ func Test_Config_UnmarshalJSON_StrictWithDefaults_Table(t *testing.T) {
 				}
 			},
 		},
-		{
-			name:      "agent defaults to enabled claude-code",
-			overrides: map[string]any{"agents": map[string]any{"a": map[string]any{"command": "x"}}},
-			check: func(t *testing.T, config Config) {
-				agent := config.Agents["a"]
-				if !agent.Enabled || agent.Profile != ProfileClaudeCode {
-					t.Fatalf("agent = %+v", agent)
-				}
-			},
-		},
 		{name: "unknown top-level field", overrides: map[string]any{"extra": 1}, wantError: true},
 		{name: "unknown nested field", overrides: map[string]any{"mcp": map[string]any{"token": "", "extra": 1}}, wantError: true},
-		{name: "invalid profile", overrides: map[string]any{"agents": map[string]any{"a": map[string]any{"profile": "nope"}}}, wantError: true},
 		{name: "port out of range", overrides: map[string]any{"mcp": map[string]any{"token": "", "port": 70000}}, wantError: true},
 		{
 			name: "chat ids as object keys",
@@ -151,12 +141,13 @@ func Test_Config_UnmarshalJSON_ReportsMissingField_Table(t *testing.T) {
 		{name: "no sections", raw: `{}`, field: "chat"},
 		{name: "mcp missing", raw: `{"chat":{"token":"","allowed":{},"group_id":0,"admin_id":0}}`, field: "mcp"},
 		{name: "brain missing", raw: `{"chat":{"token":"","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":""}}`, field: "brain"},
-		{name: "agents missing", raw: `{"chat":{"token":"","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":""},"brain":{}}`, field: "agents"},
-		{name: "chat without fields", raw: `{"chat":{},"mcp":{},"brain":{},"agents":{}}`, field: "token"},
+		{name: "providers missing", raw: `{"chat":{"token":"","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":""},"brain":{}}`, field: "providers"},
+		{name: "agents missing", raw: `{"chat":{"token":"","allowed":{},"group_id":0,"admin_id":0},"mcp":{"token":""},"brain":{},"providers":[]}`, field: "agents"},
+		{name: "chat without fields", raw: `{"chat":{},"mcp":{},"brain":{},"providers":[],"agents":{}}`, field: "token"},
 		{name: "chat without allowed", raw: `{"chat":{"token":"t"},"mcp":{},"brain":{},"agents":{}}`, field: "allowed"},
 		{name: "chat without group id", raw: `{"chat":{"token":"t","allowed":{}},"mcp":{},"brain":{},"agents":{}}`, field: "group_id"},
 		{name: "chat without admin id", raw: `{"chat":{"token":"t","allowed":{},"group_id":1},"mcp":{},"brain":{},"agents":{}}`, field: "admin_id"},
-		{name: "mcp without token", raw: `{"chat":{"token":"t","allowed":{},"group_id":1,"admin_id":1},"mcp":{},"brain":{},"agents":{}}`, field: "token"},
+		{name: "mcp without token", raw: `{"chat":{"token":"t","allowed":{},"group_id":1,"admin_id":1},"mcp":{},"brain":{},"providers":[],"agents":{}}`, field: "token"},
 		{name: "access without user ids", raw: `{"chat":{"token":"t","allowed":{"1":{}},"group_id":1,"admin_id":1},"mcp":{"token":"t"},"brain":{},"agents":{}}`, field: "user_ids"},
 		{name: "whitelist entry without chat id", raw: `{"chat":{"token":"t","allowed":{},"group_id":1,"admin_id":1},"mcp":{"token":"t"},"brain":{},"agents":{},"inbox":{"dm_whitelist":[{}]}}`, field: "chat_id"},
 	}
@@ -188,7 +179,7 @@ func Test_Config_UnmarshalJSON_UsesRustErrorText_Table(t *testing.T) {
 		{
 			name:      "unknown top-level field",
 			overrides: map[string]any{"surprise": 1},
-			want:      "unknown field `surprise`, expected one of `chat`, `mcp`, `brain`, `scheduler`, `inbox`, `heartbeat`, `agents`",
+			want:      "unknown field `surprise`, expected one of `chat`, `mcp`, `brain`, `scheduler`, `inbox`, `heartbeat`, `providers`, `agents`",
 		},
 		{
 			name:      "unknown mcp field",
@@ -206,8 +197,8 @@ func Test_Config_UnmarshalJSON_UsesRustErrorText_Table(t *testing.T) {
 			want:      "unknown field `timezone`, expected `poll_interval_seconds` or `max_lateness_minutes`",
 		},
 		{
-			name:      "invalid profile",
-			overrides: map[string]any{"agents": map[string]any{"a": map[string]any{"profile": "nope"}}},
+			name:      "invalid provider kind",
+			overrides: map[string]any{"providers": []any{map[string]any{"id": 1, "kind": "nope", "name": "N"}}},
 			want:      "unknown variant `nope`, expected one of `claude-code`, `cursor`, `kiro`, `codex`, `agy`",
 		},
 		{

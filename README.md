@@ -188,12 +188,24 @@ scheduler:
   poll_interval_seconds: 30
   max_lateness_minutes: 30
 
-agents:
+providers:               # AI Provider：一種工具怎麼啟動（新安裝已有五種 kind 各一筆）
+  - id: 1
+    kind: claude-code    # claude-code｜cursor｜agy｜kiro｜codex
+    name: Claude Code    # 名稱不可重複
+    command: ""          # 空白＝該 kind 的預設指令
+    args: null           # null＝該 kind 的預設參數；[] ＝不帶任何參數
+    env: {}              # 附加給 agent 行程的環境變數；值是機密
+
+agents:                  # Agent：名稱加上它用哪個 Provider
   claude-code:
-    command: claude-agent-acp
+    provider_id: 1
     good_at: "重構、跨檔案修改、寫測試、解釋既有程式碼"
     enabled: true
 ```
+
+指令、參數和環境變數屬於 AI Provider，在設定頁 **AI Provider** 區各分頁編輯，改完要
+儲存並重啟。同一個工具要分帳號時，用環境變數指到不同的設定資料夾（例如
+`CLAUDE_CONFIG_DIR`、`CODEX_HOME`）。環境變數的值讀回來只顯示遮罩，也不寫進 log。
 
 可選項（`thread_ids`、`home_thread_id` 等）都在設定頁上。
 `home_thread_id` 僅在 `group_id` 那個 chat 沒有可用的 None／General 主場時才需要設；
@@ -209,79 +221,40 @@ openssl rand -base64 32
 ### 加 Cursor CLI 當 worker
 
 前置：本機裝好 [Cursor CLI](https://docs.cursor.com/cli) 並跑過一次 `agent login`。
-選 `profile: cursor` 會套用預設 command `agent` 與 args `["acp"]`（可省略這兩欄）。
-Windows 上 `agent` 會自動補 `.cmd`；本機是 `agent.exe` 就在設定頁覆寫 `command`。
-
-```yaml
-agents:
-  claude-code:
-    command: claude-agent-acp
-    good_at: "重構、跨檔案修改、寫測試、解釋既有程式碼"
-    enabled: true
-
-  cursor:
-    profile: cursor
-    good_at: "同 Cursor 訂閱涵蓋的重構、寫測試工作"
-    enabled: true
-```
+到設定的 **AI Provider** 區選 Cursor 分頁，按「用這個 Provider 建立 Agent」，填好擅長
+什麼後儲存。Cursor 的預設指令是 `agent`、參數是 `acp`。Windows 上 `agent` 會自動補
+`.cmd`；本機是 `agent.exe` 就在該分頁的「指令」覆寫。
 
 已知限制：
 
 - Cursor 特有的 blocking 詢問（`cursor/ask_question`、`cursor/create_plan`）telebrain
   一律自動拒絕／跳過，不會轉發到 Telegram 讓你回答。
 
-要把大腦也換成 Cursor：在上面啟用 `cursor` agent 後，把 `brain.agent` 設成 `cursor`
-（或你的 catalog key）。大腦會注入 telebrain MCP；前置同樣是本機已 `agent login`。
-
-```yaml
-brain:
-  agent: cursor
-```
+要把大腦也換成 Cursor：到設定的**大腦**區，在「預設 Agent」選剛建立的 Agent。大腦會
+注入 telebrain MCP；前置同樣是本機已 `agent login`。
 
 ### 加 Antigravity (agy) CLI 當 worker
 
-前置：本機裝好 `agy` CLI，並安裝 ACP 適配器 `npm i -g antigravity-acp`（提供 `agy-acp`）。
-在設定中選 `profile: agy` 會套用預設 command `agy-acp` 與空 args（可省略這兩欄）。
-Windows 上自動解析 `agy-acp.cmd` 或 `agy-acp.exe`；亦可在設定覆寫 `command` 指定絕對路徑。
-
-```yaml
-agents:
-  agy:
-    profile: agy
-    good_at: "Google Antigravity 涵蓋的程式碼開發、重構與分析"
-    enabled: true
-```
+前置：本機裝好 `agy` CLI；安裝與登入步驟見設定的 **AI Provider** 區 Antigravity 分頁。
+在該分頁按「用這個 Provider 建立 Agent」。預設指令是 `agy`、參數是 `acp`；要指定
+絕對路徑就覆寫「指令」。
 
 ### 加 Kiro CLI 當 worker／大腦
 
-前置：本機裝好 `kiro-cli` 並跑過一次 `kiro-cli login`。
-選 `profile: kiro` 會套用預設 command `kiro-cli` 與 args `["acp"]`（可省略這兩欄）。
-Windows 可覆寫 `command: kiro-cli.exe`。
+前置：本機裝好 `kiro-cli` 並跑過一次 `kiro-cli login`。到設定的 **AI Provider** 區
+Kiro 分頁按「用這個 Provider 建立 Agent」。預設指令是 `kiro-cli`、參數是 `acp`；
+Windows 可把「指令」覆寫成 `kiro-cli.exe`。
 
-```yaml
-agents:
-  claude-code:
-    command: claude-agent-acp
-    good_at: "重構、跨檔案修改、寫測試、解釋既有程式碼"
-    enabled: true
-
-  kiro:
-    profile: kiro
-    good_at: "同 Kiro 訂閱涵蓋的重構、寫測試工作"
-    enabled: true
-```
-
-要把大腦也換成 Kiro：在上面啟用 `kiro` agent 後，把 `brain.agent` 設成 `kiro`
-（或你的 catalog key）。大腦會注入 telebrain MCP（個人待辦工具名為 `mytodo_*`）；
-前置同樣是本機已 `kiro-cli login`。`brain.model` / `brain.effort` 會以
-`kiro-cli acp --model … --effort …` 傳入（Kiro ACP 不支援 session 內改 config）。
+要把大腦也換成 Kiro：到**大腦**區在「預設 Agent」選它。大腦會注入 telebrain MCP（個人
+待辦工具名為 `mytodo_*`）；前置同樣是本機已 `kiro-cli login`。`brain.model` /
+`brain.effort` 會以 `kiro-cli acp --model … --effort …` 傳入（Kiro ACP 不支援
+session 內改 config）。
 
 ```yaml
 brain:
   agent: kiro
   model: claude-haiku-4.5   # kiro-cli chat --list-models 可見可用 id
 ```
-
 ⚠️ 對 Claude Code brain：`brain.effort` 只有支援 extended thinking 的 model 吃得下。
 搭 `haiku` 會讓 agent 回 Internal error 而啟動失敗——要用 effort 就把 `model`
 換成 `sonnet` 以上。
@@ -384,8 +357,9 @@ topic 皆然）；摘要失敗仍切換。`/project switch`、以及 topic 的 T
 註冊專案、開機自動啟動（在系統匣圖示按右鍵勾選「登入時自動啟動」）。清單會留在
 總覽，直到全部完成或按「不再顯示」。
 
-之後要看某個 AI Provider 裝好了沒、查登入方式、或用它新增 agent，到設定的
-**AI Provider** 區（模型清單也在這裡）；大腦則在**大腦**區從已設定的 agent 選。
+之後要看某個 AI Provider 裝好了沒、查登入方式、改它的指令／參數／環境變數、或用它
+新增 agent，到設定的 **AI Provider** 區（模型清單也在這裡）；大腦則在**大腦**區從已
+設定的 agent 選。
 啟動時如果設定的 port 被別的程式占用，設定頁會指出是哪個 port，可以一鍵改用空的。
 
 `Ctrl+C` 收工。前景模式的日誌輸出到 stdout；系統匣模式寫在資料庫旁的 `logs/telebrain.log.<日期>`（保留 7 天）。

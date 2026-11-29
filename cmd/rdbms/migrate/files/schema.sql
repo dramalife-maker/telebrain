@@ -282,17 +282,32 @@ CREATE TABLE IF NOT EXISTS chat_allowed (
     label           TEXT
 );
 
--- 可派工的 agent；args_json 為 NULL 代表用 profile 預設 args，
--- JSON 陣列（含空陣列）代表明確指定的 args。
+-- AI Provider：一種工具怎麼啟動。command 空白代表用 kind 預設指令；args_json 為 NULL 代表用 kind 預設 args，
+-- JSON 陣列（含空陣列）代表明確指定的 args；env_json 的值是秘密。同一 kind id 最小的那筆是它的預設 Provider。
+CREATE TABLE IF NOT EXISTS providers (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind      TEXT    NOT NULL CHECK (kind IN ('claude-code', 'cursor', 'agy', 'kiro', 'codex')),
+    name      TEXT    NOT NULL UNIQUE CHECK (length(trim(name)) > 0),
+    command   TEXT    NOT NULL DEFAULT '',
+    args_json TEXT    CHECK (args_json IS NULL OR (json_valid(args_json) AND json_type(args_json) = 'array')),
+    env_json  TEXT    NOT NULL DEFAULT '{}' CHECK (json_valid(env_json) AND json_type(env_json) = 'object')
+);
+
+INSERT OR IGNORE INTO providers (id, kind, name) VALUES
+    (1, 'claude-code', 'Claude Code'),
+    (2, 'cursor', 'Cursor'),
+    (3, 'agy', 'Antigravity'),
+    (4, 'kiro', 'Kiro'),
+    (5, 'codex', 'Codex');
+
+-- 可派工的 agent：名稱加上它使用的 AI Provider。idx_agents_provider_id 由 migration 建立。
 CREATE TABLE IF NOT EXISTS agents (
-    name       TEXT    PRIMARY KEY,
-    profile    TEXT    NOT NULL,
-    command    TEXT    NOT NULL DEFAULT '',
-    args_json  TEXT,
-    model      TEXT,
-    effort     TEXT,
-    good_at    TEXT    NOT NULL DEFAULT '',
-    enabled    INTEGER NOT NULL DEFAULT 1
+    name        TEXT    PRIMARY KEY,
+    provider_id INTEGER NOT NULL REFERENCES providers(id) ON DELETE RESTRICT,
+    model       TEXT,
+    effort      TEXT,
+    good_at     TEXT    NOT NULL DEFAULT '',
+    enabled     INTEGER NOT NULL DEFAULT 1
 );
 
 -- Inbox 主動建議批次與送達狀態。

@@ -279,7 +279,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	drafter := provideScheduleDrafter(resolver)
 	draftSchedule := scheduledraft.NewDraftSchedule(settingsRepository, settingsReader, projectLookup, drafter, v)
 	scheduledraftController := scheduledraft2.NewController(draftSchedule)
-	prober := provideBrainProber()
+	prober := provideBrainProber(settingsRepository)
 	listBrainProfiles := query.NewListBrainProfiles(prober)
 	getBrainHandshake := query.NewGetBrainHandshake(prober)
 	chatDetector := provideChatDetector(telegramBaseURL)

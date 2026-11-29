@@ -10,7 +10,7 @@ let brainSetup = { agents: [], selected: '', check: null, loading: false, error:
 
 function brainRowOf(profile) {
   const rows = [...el('agent-rows').querySelectorAll('.item-row')]
-    .filter(row => row.querySelector('[data-f=profile]').value === profile);
+    .filter(row => agentRowKind(row) === profile);
   return rows.find(row => row.querySelector('[data-f=name]').value.trim() === profile)
     || rows.find(row => row.querySelector('[data-f=name]').value.trim() !== '')
     || null;
@@ -20,15 +20,22 @@ function brainSelectedInForm() {
   const name = val('f-brain.agent').trim();
   const row = [...el('agent-rows').querySelectorAll('.item-row')]
     .find(item => item.querySelector('[data-f=name]').value.trim() === name);
-  const profile = row ? row.querySelector('[data-f=profile]').value : name;
+  const profile = row ? agentRowKind(row) : name;
   return BRAIN_GUIDES[profile] ? profile : 'claude-code';
 }
 
 function applyBrainToForm(profile) {
+  const providerId = defaultProviderId(profile);
   let row = brainRowOf(profile);
   if (!row) {
-    addAgentRow(profile, { profile, enabled: true });
+    addAgentRow(profile, { provider_id: providerId, enabled: true });
     row = brainRowOf(profile);
+  }
+  // 精靈存的大腦用所選 kind 的預設 Provider
+  const provider = row.querySelector('[data-f=provider]');
+  if (provider.value !== String(providerId)) {
+    provider.value = String(providerId);
+    provider.dispatchEvent(new Event('change'));
   }
   row.querySelector('[data-f=enabled]').checked = true;
   row.querySelector('[data-f=model]').value = '';

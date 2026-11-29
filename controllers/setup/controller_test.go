@@ -26,7 +26,7 @@ type probeFake struct {
 	checked  []settingsdomain.ProfileName
 }
 
-func (probe *probeFake) Detect() []settingsdomain.BrainProfile {
+func (probe *probeFake) Detect(context.Context) []settingsdomain.BrainProfile {
 	return []settingsdomain.BrainProfile{
 		{Profile: settingsdomain.ProfileClaudeCode, Command: "claude-agent-acp", Installed: true, SupportsInbox: true},
 		{Profile: settingsdomain.ProfileKiro, Command: "kiro-cli"},

@@ -1,10 +1,6 @@
 package repository
 
-import (
-	"testing"
-
-	settingsdomain "telebrain/domain/settings"
-)
+import "testing"
 
 type storedSession struct {
 	Agent   *string
@@ -115,35 +111,10 @@ func Test_SettingsRepository_Save_EditedAgent_KeepsSessionAgent(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent := result.Config.Agents["claude-code"]
-	if agent.Model == nil || *agent.Model != "sonnet" || agent.Profile != settingsdomain.ProfileClaudeCode {
+	if agent.Model == nil || *agent.Model != "sonnet" || agent.ProviderID != 1 {
 		t.Fatalf("agent = %+v", agent)
 	}
 	if len(rows) != 2 || rows[0].Agent == nil || *rows[0].Agent != "claude-code" {
 		t.Fatalf("sessions = %+v", rows)
-	}
-}
-
-// Feature: 設定儲存
-//
-//	Scenario: agy 省略指令與參數時存成 agy 與 ["acp"]（go-agent-registry: Profile defaults have a single source）
-//	  Given 沒有指令與參數的 agy agent
-//	  When 儲存再載入
-//	  Then 指令是 agy、參數是 ["acp"]
-func Test_SettingsRepository_Save_AgyDefaults(t *testing.T) {
-	ctx, repository := newTemporaryRepository(t)
-	config := buildStoredConfig()
-	config.Agents = map[string]settingsdomain.AgentConfig{
-		"claude-code": {Enabled: true, Profile: settingsdomain.ProfileClaudeCode},
-		"agy":         {Enabled: true, Profile: settingsdomain.ProfileAgy},
-	}
-
-	if err := repository.Save(ctx, config); err != nil {
-		t.Fatal(err)
-	}
-	result, err := repository.Load(ctx)
-
-	agent := result.Config.Agents["agy"]
-	if err != nil || agent.Command != "agy" || len(agent.Args) != 1 || agent.Args[0] != "acp" {
-		t.Fatalf("agent = %+v err = %v", agent, err)
 	}
 }

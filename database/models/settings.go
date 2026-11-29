@@ -88,16 +88,27 @@ type InboxWhitelist struct {
 // TableName returns the table name.
 func (InboxWhitelist) TableName() string { return "inbox_whitelist" }
 
-// Agent is one configured agent CLI.
+// Provider is one AI Provider: how a tool is launched.
+type Provider struct {
+	ID      int64                   `gorm:"primaryKey"`
+	Kind    string                  // claude-code、cursor、agy、kiro、codex
+	Name    string                  // 顯示名稱（唯一）
+	Command string                  // 指令；空白為 kind 預設
+	Args    *JSON[[]string]         `gorm:"column:args_json"` // 啟動參數；NULL 為 kind 預設
+	Env     JSON[map[string]string] `gorm:"column:env_json"`  // 附加的環境變數；值是秘密
+}
+
+// TableName returns the table name.
+func (Provider) TableName() string { return "providers" }
+
+// Agent is one configured agent.
 type Agent struct {
-	Name    string `gorm:"primaryKey"`
-	Profile string
-	Command string
-	Args    *JSON[[]string] `gorm:"column:args_json"` // 啟動參數；NULL 為使用 profile 預設
-	Model   *string         // 模型
-	Effort  *string         // effort 檔位
-	GoodAt  string          // 擅長什麼
-	Enabled bool            // 是否啟用
+	Name       string `gorm:"primaryKey"`
+	ProviderID int64
+	Model      *string // 模型
+	Effort     *string // effort 檔位
+	GoodAt     string  // 擅長什麼
+	Enabled    bool    // 是否啟用
 }
 
 // TableName returns the table name.

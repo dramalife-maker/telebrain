@@ -152,3 +152,37 @@ func Test_SaveConfig_Handle_RejectsBusyPort(t *testing.T) {
 		t.Fatalf("first field = %q", field)
 	}
 }
+
+// Feature: 儲存設定
+//
+//	Scenario: Provider 環境變數的遮罩值保留原值；沒有原值可保留時拒絕（settings-sqlite-store: Provider environment variables are secrets）
+//	  Given 已儲存帶一個環境變數的 Provider
+//	  When 以遮罩值存回該變數；另一次新增一個值是遮罩的變數
+//	  Then 前者寫入原值；後者回 providers 欄位的錯誤且沒有寫入
+//
+// spectra-scenario: settings-sqlite-store / Masked value kept on save
+func Test_SaveConfig_Handle_ProviderEnvironmentMask(t *testing.T) {
+	stored := buildValidConfig()
+	stored.Providers[0].Env = settingsdomain.EnvVars{"ANTHROPIC_API_KEY": "sk-stored"}
+	repository := &memoryRepository{result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: stored}}
+	handler := command.NewSaveConfig(repository, &fakeRuntime{isPortFree: true})
+	kept := buildValidConfig()
+	kept.Providers[0].Env = settingsdomain.EnvVars{"ANTHROPIC_API_KEY": settingsdomain.SecretMask}
+	added := buildValidConfig()
+	added.Providers[0].Env = settingsdomain.EnvVars{"NEW_KEY": settingsdomain.SecretMask}
+
+	keptErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: kept})
+	savedValue := ""
+	if repository.saved != nil {
+		savedValue = repository.saved.Providers[0].Env["ANTHROPIC_API_KEY"]
+	}
+	repository.saved = nil
+	addedErr := handler.Handle(context.Background(), dto.SaveConfigInput{Config: added})
+
+	if keptErr != nil || savedValue != "sk-stored" {
+		t.Fatalf("kept: %v %q", keptErr, savedValue)
+	}
+	if field := firstFieldOf(t, addedErr); field != "providers" || repository.saved != nil {
+		t.Fatalf("field %q saved %v", field, repository.saved)
+	}
+}

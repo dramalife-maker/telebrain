@@ -74,8 +74,7 @@ func Test_Resume_RederivesAgentAndFallback(t *testing.T) {
 		MutateConfig: func(config map[string]any) {
 			agents, _ := config["agents"].(map[string]any)
 			a2, _ := agents["a2"].(map[string]any)
-			a2["command"] = secondary.Command
-			a2["args"] = secondary.Args()
+			a2["provider_id"] = harness.AddProvider(config, "claude-code", "Claude Code (2)", secondary)
 			a2["model"] = "model-a2"
 			a2["effort"] = "high"
 		},

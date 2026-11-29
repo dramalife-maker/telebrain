@@ -25,7 +25,7 @@ func newSessionFixture(t *testing.T) (context.Context, *SessionRepository) {
 	if err := migrate.Run(ctx, db, io.Discard); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.WithContext(ctx).Exec("INSERT INTO agents (name, profile) VALUES ('claude-code', 'claude-code'), ('other', 'cursor')").Error; err != nil {
+	if err := db.WithContext(ctx).Exec("INSERT INTO agents (name, provider_id) VALUES ('claude-code', 1), ('other', 2)").Error; err != nil {
 		t.Fatal(err)
 	}
 	return ctx, NewSessionRepository(db)

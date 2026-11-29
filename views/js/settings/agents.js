@@ -4,7 +4,9 @@ function addAgentRow(name, agent, isNew) {
   row.className = 'item-row agent-item-row';
 
   const initialName = name || '';
-  const initialProfile = agent.profile || 'claude-code';
+  const initialProviderId = agent.provider_id ?? defaultProviderId('claude-code');
+  const initialProvider = providerById(initialProviderId);
+  const initialProviderName = initialProvider?.name || '（不存在的 Provider）';
   const initialModel = agent.model || '';
   const initialEffort = agent.effort || '';
   const initialEnabled = agent.enabled !== false;
@@ -16,7 +18,7 @@ function addAgentRow(name, agent, isNew) {
   headBtn.setAttribute('aria-expanded', isNew ? 'true' : 'false');
   headBtn.innerHTML =
     '<b class="agent-name">' + escapeHtml(initialName || '（未命名）') + '</b>' +
-    '<span class="agent-profile-model">' + escapeHtml(initialProfile) + ' · ' + escapeHtml(initialModel || '（預設）') + '</span>' +
+    '<span class="agent-profile-model">' + escapeHtml(initialProviderName) + ' · ' + escapeHtml(initialModel || '（預設）') + '</span>' +
     '<span class="agent-skill">' + escapeHtml(initialGoodAt) + '</span>' +
     '<span class="agent-status" data-enabled="' + (initialEnabled ? 'true' : 'false') + '">' + (initialEnabled ? '啟用' : '停用') + '</span>';
 
@@ -26,7 +28,7 @@ function addAgentRow(name, agent, isNew) {
 
   detail.innerHTML =
     '<div class="agent-detail-summary">' +
-      '<span>AI Provider <b class="agent-summary-profile">' + escapeHtml(initialProfile) + '</b> · 模型 <b class="agent-summary-model">' + escapeHtml(initialModel || '（預設）') + '</b> · effort <b class="agent-summary-effort">' + escapeHtml(initialEffort || '（預設）') + '</b></span>' +
+      '<span>AI Provider <b class="agent-summary-profile">' + escapeHtml(initialProviderName) + '</b> · 模型 <b class="agent-summary-model">' + escapeHtml(initialModel || '（預設）') + '</b> · effort <b class="agent-summary-effort">' + escapeHtml(initialEffort || '（預設）') + '</b></span>' +
       '<span class="agent-summary-skill">擅長：' + escapeHtml(initialGoodAt || '（未填寫）') + '</span>' +
     '</div>' +
     '<div class="agent-row-actions">' +
@@ -36,13 +38,7 @@ function addAgentRow(name, agent, isNew) {
     '</div>' +
     '<div class="agent-row-editor"' + (isNew ? '' : ' hidden') + '>' +
       '<div class="row"><label>名稱</label><input data-f="name" type="text"></div>' +
-      '<div class="row"><label>AI Provider</label><select data-f="profile">' +
-        '<option value="claude-code">claude-code</option>' +
-        '<option value="cursor">cursor</option>' +
-        '<option value="kiro">kiro</option>' +
-        '<option value="codex">codex</option>' +
-        '<option value="agy">agy</option>' +
-      '</select></div>' +
+      '<div class="row"><label>AI Provider</label><select data-f="provider"></select></div>' +
       '<div class="row"><label>模型</label><select data-f="model"><option value="">（預設）</option></select></div>' +
       '<div class="row"><label>Effort</label><input data-f="effort" type="text"></div>' +
       '<div class="row"><label>啟用</label><input data-f="enabled" type="checkbox"></div>' +
@@ -55,39 +51,42 @@ function addAgentRow(name, agent, isNew) {
   const nameInput = detail.querySelector('[data-f="name"]');
   const effortInput = detail.querySelector('[data-f="effort"]');
   const enabledInput = detail.querySelector('[data-f="enabled"]');
-  const profileSel = detail.querySelector('[data-f="profile"]');
+  const providerSel = detail.querySelector('[data-f="provider"]');
   const modelSel = detail.querySelector('[data-f="model"]');
   const goodAtInput = detail.querySelector('[data-f="good_at"]');
 
   nameInput.value = initialName;
   effortInput.value = initialEffort;
   enabledInput.checked = initialEnabled;
-  profileSel.value = initialProfile;
+  providerSel.append(...providerList().map(provider => new Option(provider.name, String(provider.id))));
+  if (!initialProvider) providerSel.append(new Option(initialProviderName, String(initialProviderId)));
+  providerSel.value = String(initialProviderId);
+  const kindOfRow = () => providerById(providerSel.value)?.kind || 'claude-code';
   goodAtInput.value = initialGoodAt;
 
-  populateModelSelect(modelSel, profileSel.value, initialModel);
-  profileSel.addEventListener('change', () => {
-    populateModelSelect(modelSel, profileSel.value, modelSel.value);
+  populateModelSelect(modelSel, kindOfRow(), initialModel);
+  providerSel.addEventListener('change', () => {
+    populateModelSelect(modelSel, kindOfRow(), modelSel.value);
     syncSummary();
     updateSettingsState();
   });
 
   function syncSummary() {
     const curName = nameInput.value.trim();
-    const curProfile = profileSel.value;
+    const curProvider = providerById(providerSel.value)?.name || '（不存在的 Provider）';
     const curModel = modelSel.value.trim();
     const curEffort = effortInput.value.trim();
     const curEnabled = enabledInput.checked;
     const curGoodAt = goodAtInput.value.trim();
 
     headBtn.querySelector('.agent-name').textContent = curName || '（未命名）';
-    headBtn.querySelector('.agent-profile-model').textContent = `${curProfile} · ${curModel || '（預設）'}`;
+    headBtn.querySelector('.agent-profile-model').textContent = `${curProvider} · ${curModel || '（預設）'}`;
     headBtn.querySelector('.agent-skill').textContent = curGoodAt;
     const statusEl = headBtn.querySelector('.agent-status');
     statusEl.textContent = curEnabled ? '啟用' : '停用';
     statusEl.dataset.enabled = curEnabled ? 'true' : 'false';
 
-    detail.querySelector('.agent-summary-profile').textContent = curProfile;
+    detail.querySelector('.agent-summary-profile').textContent = curProvider;
     detail.querySelector('.agent-summary-model').textContent = curModel || '（預設）';
     detail.querySelector('.agent-summary-effort').textContent = curEffort || '（預設）';
     detail.querySelector('.agent-summary-skill').textContent = `擅長：${curGoodAt || '（未填寫）'}`;
@@ -156,6 +155,11 @@ function addAgentRow(name, agent, isNew) {
   }
 }
 
+// agent 列所選 Provider 的 kind；Provider 不存在時是空字串。
+function agentRowKind(row) {
+  return providerById(row.querySelector('[data-f=provider]').value)?.kind || '';
+}
+
 // 大腦的「預設 Agent」下拉列出表單裡有名稱的 agent；selected 不在其中時仍列出並標示未設定。
 function setBrainAgent(selected) {
   const select = el('f-brain.agent');
@@ -164,9 +168,9 @@ function setBrainAgent(selected) {
   for (const row of el('agent-rows').querySelectorAll('.item-row')) {
     const name = row.querySelector('[data-f=name]').value.trim();
     if (!name || options.some(option => option[0] === name)) continue;
-    const profile = row.querySelector('[data-f=profile]').value;
+    const provider = providerById(row.querySelector('[data-f=provider]').value);
     const disabled = row.querySelector('[data-f=enabled]').checked ? '' : '，停用';
-    options.push([name, `${name}（${BRAIN_GUIDES[profile]?.name || profile}${disabled}）`]);
+    options.push([name, `${name}（${provider?.name || '不存在的 Provider'}${disabled}）`]);
   }
   if (!options.some(option => option[0] === wanted)) options.push([wanted, wanted ? wanted + '（未設定）' : '（未設定）']);
   const key = JSON.stringify(options);
@@ -179,7 +183,7 @@ function setBrainAgent(selected) {
 
 el('f-brain.agent').addEventListener('change', event => {
   const row = [...el('agent-rows').querySelectorAll('.item-row')].find(item => item.querySelector('[data-f=name]').value.trim() === event.target.value);
-  if (row) populateModelSelect(el('f-brain.model'), row.querySelector('[data-f=profile]').value, val('f-brain.model'));
+  if (row) populateModelSelect(el('f-brain.model'), agentRowKind(row), val('f-brain.model'));
 });
 
 el('brain-to-providers').addEventListener('click', event => {
@@ -208,7 +212,7 @@ if (agentSearchInput) {
 
 el('add-allowed').onclick = () => addAllowedRow('', {});
 el('add-agent').onclick = () => {
-  addAgentRow('', { enabled: true, profile: 'claude-code' }, true);
+  addAgentRow('', { enabled: true }, true);
   filterAgentRows();
   updateSettingsState();
 };
@@ -235,7 +239,7 @@ function collectAgents() {
       model: (() => { const v = row.querySelector('[data-f=model]').value.trim(); return v === '' ? null : v; })(),
       effort: (() => { const v = row.querySelector('[data-f=effort]').value.trim(); return v === '' ? null : v; })(),
       enabled: row.querySelector('[data-f=enabled]').checked,
-      profile: row.querySelector('[data-f=profile]').value,
+      provider_id: Number(row.querySelector('[data-f=provider]').value),
       good_at: row.querySelector('[data-f=good_at]').value,
     };
   }

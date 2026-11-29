@@ -7,6 +7,11 @@ let configCache = null;
 let projectsCache = null;
 let modelResetHintVisible = false;
 
+// agent 所用 Provider 的 kind；模型清單以 kind 為 key。
+function agentProviderKind(agentCfg) {
+  return (configCache?.providers || []).find(provider => provider.id === agentCfg.provider_id)?.kind || 'claude-code';
+}
+
 function getAgentFollowModelLabel(agentName) {
   const agentCfg = (configCache && configCache.agents && configCache.agents[agentName]) || {};
   const m = agentCfg.model;
@@ -15,7 +20,7 @@ function getAgentFollowModelLabel(agentName) {
 
 async function populateScheduleDetailModelSelect(sel, agentType, currentModel) {
   const agentCfg = (configCache && configCache.agents && configCache.agents[agentType]) || {};
-  const profile = agentCfg.profile || 'claude-code';
+  const profile = agentProviderKind(agentCfg);
   const followLabel = getAgentFollowModelLabel(agentType);
 
   sel.innerHTML = `<option value="">${escapeHtml(followLabel)}</option>`;
@@ -54,7 +59,7 @@ async function populateScheduleDetailModelSelect(sel, agentType, currentModel) {
 async function handleAgentChangeForModel(newAgent, prevAgent) {
   if (!newAgent) return;
   const agentCfg = (configCache && configCache.agents && configCache.agents[newAgent]) || {};
-  const profile = agentCfg.profile || 'claude-code';
+  const profile = agentProviderKind(agentCfg);
   const models = typeof fetchModels === 'function' ? await fetchModels(profile) : null;
   const enabledSet = new Set((models || []).filter(m => m.enabled).map(m => m.id));
 

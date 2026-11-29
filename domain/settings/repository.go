@@ -1,9 +1,6 @@
 package settings
 
-import (
-	"context"
-	"strings"
-)
+import "context"
 
 // LoadState tells whether stored settings exist and are usable.
 type LoadState int
@@ -35,6 +32,11 @@ type Repository interface {
 	Save(ctx context.Context, config Config) error
 }
 
+// ProviderSource reads the stored AI Providers, also while no complete settings are stored.
+type ProviderSource interface {
+	Providers(ctx context.Context) ([]ProviderConfig, error)
+}
+
 // ProfileDefaults returns the command and arguments an agent of the profile runs when none are configured.
 func ProfileDefaults(profile ProfileName) (string, []string) {
 	switch profile {
@@ -49,16 +51,4 @@ func ProfileDefaults(profile ProfileName) (string, []string) {
 	default:
 		return "claude-agent-acp", []string{"--allowedTools", "mcp__*"}
 	}
-}
-
-// MaterializeProfileDefaults fills an omitted command and args with the profile defaults.
-func (agent AgentConfig) MaterializeProfileDefaults() AgentConfig {
-	command, args := ProfileDefaults(agent.Profile)
-	if strings.TrimSpace(agent.Command) == "" {
-		agent.Command = command
-	}
-	if agent.Args == nil {
-		agent.Args = args
-	}
-	return agent
 }

@@ -50,6 +50,7 @@ type Config struct {
 	Scheduler SchedulerConfig        `json:"scheduler"`
 	Inbox     InboxConfig            `json:"inbox"`
 	Heartbeat HeartbeatConfig        `json:"heartbeat"`
+	Providers []ProviderConfig       `json:"providers"`
 	Agents    map[string]AgentConfig `json:"agents"`
 }
 
@@ -123,15 +124,13 @@ type HeartbeatConfig struct {
 	ActiveHours     *string `json:"active_hours,omitempty"`
 }
 
-// AgentConfig describes one agent CLI. A nil Args means the profile default.
+// AgentConfig is one agent: a name for work, the provider it runs on and how it uses it.
 type AgentConfig struct {
-	Command string      `json:"command"`
-	Args    []string    `json:"args"`
-	Model   *string     `json:"model"`
-	Effort  *string     `json:"effort"`
-	GoodAt  string      `json:"good_at"`
-	Enabled bool        `json:"enabled"`
-	Profile ProfileName `json:"profile"`
+	ProviderID int64   `json:"provider_id"`
+	Model      *string `json:"model"`
+	Effort     *string `json:"effort"`
+	GoodAt     string  `json:"good_at"`
+	Enabled    bool    `json:"enabled"`
 }
 
 var defaultDigestTimes = []string{"12:30", "20:00"}
@@ -145,8 +144,9 @@ func NewFirstRunConfig() Config {
 		Scheduler: newDefaultScheduler(),
 		Inbox:     newDefaultInbox(),
 		Heartbeat: newDefaultHeartbeat(),
+		Providers: DefaultProviders(),
 		Agents: map[string]AgentConfig{
-			"claude-code": {Command: "claude-agent-acp", Enabled: true, Profile: ProfileClaudeCode},
+			"claude-code": {ProviderID: 1, Enabled: true},
 		},
 	}
 }
@@ -286,7 +286,7 @@ func (config *Config) UnmarshalJSON(data []byte) error {
 	if err := decodeStrict(data, &decoded); err != nil {
 		return err
 	}
-	if err := requireFields(data, "chat", "mcp", "brain", "agents"); err != nil {
+	if err := requireFields(data, "chat", "mcp", "brain", "providers", "agents"); err != nil {
 		return err
 	}
 	*config = Config(decoded)
@@ -368,11 +368,31 @@ func (heartbeat *HeartbeatConfig) UnmarshalJSON(data []byte) error {
 // UnmarshalJSON decodes strictly, taking defaults for omitted fields.
 func (agent *AgentConfig) UnmarshalJSON(data []byte) error {
 	type plain AgentConfig
-	decoded := plain{Enabled: true, Profile: ProfileClaudeCode}
+	decoded := plain{Enabled: true}
 	if err := decodeStrict(data, &decoded); err != nil {
 		return err
 	}
+	if err := requireFields(data, "provider_id"); err != nil {
+		return err
+	}
 	*agent = AgentConfig(decoded)
+	return nil
+}
+
+// UnmarshalJSON decodes strictly; omitted environment variables are an empty set.
+func (provider *ProviderConfig) UnmarshalJSON(data []byte) error {
+	type plain ProviderConfig
+	var decoded plain
+	if err := decodeStrict(data, &decoded); err != nil {
+		return err
+	}
+	if err := requireFields(data, "id", "kind", "name"); err != nil {
+		return err
+	}
+	if decoded.Env == nil {
+		decoded.Env = EnvVars{}
+	}
+	*provider = ProviderConfig(decoded)
 	return nil
 }
 

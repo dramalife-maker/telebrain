@@ -60,12 +60,7 @@ func Test_Kiro_DisabledCannotBeBrain(t *testing.T) {
 		agents = map[string]any{}
 		config["agents"] = agents
 	}
-	agents["kiro"] = map[string]any{
-		"command": inst.Agent.Command,
-		"args":    inst.Agent.Args(),
-		"enabled": false,
-		"profile": "kiro",
-	}
+	agents["kiro"] = map[string]any{"provider_id": harness.UseAgent(config, "kiro", inst.Agent), "enabled": false}
 	saved := inst.Console.Call(ctx, t, http.MethodPut, "/settings/api/config", config)
 	if saved.Status == http.StatusOK {
 		t.Fatalf("disabled kiro brain must be rejected; body=%s", saved.Body)

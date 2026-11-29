@@ -21,6 +21,7 @@ const handshakeWaitDelay = 2 * time.Second
 func (backend *Backend) Handshake(ctx context.Context, directory string) error {
 	command := exec.Command(proc.ResolveCommand(backend.command), backend.profile.SpawnArgs(backend.args, domain.ModeAuto)...)
 	command.Dir = directory
+	command.Env = backend.environment()
 	command.WaitDelay = handshakeWaitDelay
 	proc.Configure(command)
 	diagnostics := &proc.Tail{}
