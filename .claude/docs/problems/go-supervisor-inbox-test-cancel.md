@@ -1,6 +1,6 @@
 # Go 版 Test_Supervisor_StartsTheInboxAfterTelegram 偶發失敗
 
-- 狀態：修正中（規格 `supervisor-test-and-provider-save`，任務限時約 30 分鐘）
+- 狀態：已解決（main c35ec67，封存 587ea23）。原因是測試的等待條件，三條同樣寫法的測試都已修正，產品程式沒改。「後續候選」由 `tray-exit-during-startup` 確認。
 - 症狀：ai-provider-entity 驗收期間失敗一次，訊息是 `telegram hello: sendMessage: context canceled`。
 - 相關：`go-heartbeat-tick-attach-race.md`。0aa4ba6 把問候改到所有元件啟動之後才送出。
 

@@ -5,7 +5,7 @@
 | 狀態 | 問題 | 輪數 | 檔案 |
 |------|------|------|------|
 | 觀察中 | 主動建議／收件匣重複出現 | 3 | [advice-duplicates.md](advice-duplicates.md) |
-| 修正中 | Go 版 Supervisor_StartsTheInboxAfterTelegram 取消時序 | 1 | [go-supervisor-inbox-test-cancel.md](go-supervisor-inbox-test-cancel.md) |
+| 已解決 | Go 版 Supervisor_StartsTheInboxAfterTelegram 取消時序 | 1 | [go-supervisor-inbox-test-cancel.md](go-supervisor-inbox-test-cancel.md) |
 | 已解決 | test-views 待辦畫面重繪時序（右鍵選單、dialog 版面） | 1 | [views-todos-rerender-flaky.md](views-todos-rerender-flaky.md) |
 | 觀察中 | Go 版收件匣群組重新評估反覆解析失敗 | 1 | [go-advice-group-reeval-parse.md](go-advice-group-reeval-parse.md) |
 | 已解決 | Go 版 Heartbeat_MissingFile_Skips 啟動順序競態 | 1 | [go-heartbeat-tick-attach-race.md](go-heartbeat-tick-attach-race.md) |
