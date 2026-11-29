@@ -7,3 +7,4 @@
 - 為何之前驗收沒抓到：pm2 模擬「點兩下」時用 Start-Process 從 PowerShell 啟動，父行程不是 Explorer，不會觸發 mousetrap。
 - 修法：`main.go` 設 `cobra.MousetrapHelpText = ""`；並讓系統匣模式在 log 開啟前的錯誤一律跳錯誤視窗。
 - 教訓：模擬使用者點兩下要用 `explorer.exe <exe>`，讓父行程真的是 Explorer；`Start-Process` 不等於點兩下。
+- 驗證：暫存快照裡的探針版（開完 log 就結束，不碰正式實例）用 `explorer.exe` 啟動：拿掉修正時，父行程是 explorer、程序約 4.5 秒後消失、沒有 `logs`；有修正時產生 `logs` 並走到系統匣模式。1.4：原本缺的是 cobra 自己回傳的錯誤（不認得的旗標、參數太多）只寫到看不見的 stderr；解析啟動參數與開 log 失敗本來就有錯誤視窗。

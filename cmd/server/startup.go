@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 )
 
 // defaultTray is "true" in the build that starts the system tray without a flag (make build-desktop injects it with
@@ -44,6 +46,26 @@ func trayRequested(flagValue, flagChanged bool, buildDefault string) bool {
 		return flagValue
 	}
 	return buildDefault == "true"
+}
+
+// trayLaunch is trayRequested for a raw command line: the last readable --tray before "--" decides.
+func trayLaunch(arguments []string, buildDefault string) bool {
+	var value, changed bool
+	for _, argument := range arguments {
+		if argument == "--" {
+			break
+		}
+		name, text, hasValue := strings.Cut(argument, "=")
+		if name != "--"+trayFlagName {
+			continue
+		}
+		if !hasValue {
+			value, changed = true, true
+		} else if parsed, err := strconv.ParseBool(text); err == nil {
+			value, changed = parsed, true
+		}
+	}
+	return trayRequested(value, changed, buildDefault)
 }
 
 // executablePath is the path of the running executable, with symbolic links resolved.

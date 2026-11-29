@@ -32,3 +32,20 @@
   - 真正的啟動失敗（token 被拒）仍跳視窗、以非 0 結束。
   - 未涵蓋：系統匣模式的組裝（開資料庫與 migration）在 `Lifecycle` 之前；那段期間只有主控台訊號能取消它，沒有改。
   - 觀察（未改）：關機時排程器若正在讀資料庫，會把被取消的讀取記成 ERROR（`the scheduler could not list the due schedules`）。任何一次關機都可能出現。
+
+## 看到元件啟動就檢查問候或取消（tray-exit-during-startup 1.5）
+
+- 原因同第 1 輪：看到的跡象（元件啟動、問候請求抵達假 Bot API）都早於問候完成。產品程式未改。
+- 掃描範圍：`services/supervisor` 的全部測試。本次改兩條，延遲注入保留在測試裡：
+
+| 測試 | 延遲注入 | 修正前（紅） | 改法（之後綠） |
+|---|---|---|---|
+| `Test_Supervisor_Preflight_AbortsOnAForumWithoutRights` | 假收件匣記下啟動後多停 300ms（`recordingInbox.startDelay`） | `denied sends 0, blocked inbox "", plain sends 0` | 等到 `sendMessage` 出現再檢查 |
+| `Test_Supervisor_Run_SwitchesFromSetupToRunning_AfterApply`（本次掃描新找到） | `sendMessage` 延後 300ms（`fakeTelegram.sendDelay`） | `Run returned telegram hello: sendMessage: context canceled` | 取消前呼叫 `waitForRunningLoop` |
+
+- 先前已改、延遲注入仍在：`Test_Supervisor_StartsTheInboxAfterTelegram`、`Test_Supervisor_RestartsTheSyncWhenSettingsAreApplied_WithoutOverlap`、`Test_Supervisor_StartsTheUserClientAfterTelegram_AndRoutesItsAlertHome`。
+- 看過、不用改：
+  - `Test_Supervisor_GreetsOnlyAfterEveryComponentIsStarted`：先等問候才檢查各元件；各元件的 `Start` 返回後才會送問候。
+  - `Test_Supervisor_ManualSyncWorksBeforeTelegramIsConnected`：啟動途中取消，但不檢查 `Run` 的回傳值。
+  - `Test_Supervisor_StartsTheSyncBeforeTelegram_AndStopsItWhenRunEnds`、`Test_Supervisor_Run_ReturnsError_GetMeFails`、Preflight 的拒絕那半段：等 `Run` 自己結束，不取消。
+  - `Test_Supervisor_SetupMode_AnnouncesItsURL`、`port_conflict_test.go`、`Test_Supervisor_Run_RejectsApply_NoSettings`：不檢查問候，也不檢查取消的結果。

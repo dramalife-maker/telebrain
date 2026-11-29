@@ -133,3 +133,35 @@ func Test_CheckWritable_LeavesNothingBehind(t *testing.T) {
 		t.Fatalf("err %v, leftovers %v", err, entries)
 	}
 }
+
+// Feature: Double-click starts the tray build
+//
+//	Scenario: 由未解析的命令列判斷是不是系統匣啟動（go-desktop-shell: Early failure is visible）
+//	  Given 建置預設值與原始命令列
+//	  When 判斷是否為系統匣啟動
+//	  Then 沒有 --tray 時用建置預設值；--tray 與 --tray=<布林> 以最後一個為準；"--" 之後與無法解讀的值不算
+func Test_TrayLaunch_Table(t *testing.T) {
+	tests := []struct {
+		name         string
+		arguments    []string
+		buildDefault string
+		want         bool
+	}{
+		{name: "tray build without arguments", buildDefault: "true", want: true},
+		{name: "tray build with an unknown flag", arguments: []string{"--no-such-flag"}, buildDefault: "true", want: true},
+		{name: "tray build asked for the foreground", arguments: []string{"--tray=false", "--no-such-flag"}, buildDefault: "true"},
+		{name: "console build without arguments"},
+		{name: "console build asked for the tray", arguments: []string{"--no-such-flag", "--tray"}, want: true},
+		{name: "console build asked for the tray by value", arguments: []string{"--tray=1"}, want: true},
+		{name: "the last flag wins", arguments: []string{"--tray", "--tray=false"}},
+		{name: "after the end of flags", arguments: []string{"--", "--tray"}},
+		{name: "a value that is not a boolean", arguments: []string{"--tray=maybe"}, buildDefault: "true", want: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if got := trayLaunch(test.arguments, test.buildDefault); got != test.want {
+				t.Fatalf("trayLaunch(%q, %q) = %v, want %v", test.arguments, test.buildDefault, got, test.want)
+			}
+		})
+	}
+}

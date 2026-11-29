@@ -20,9 +20,12 @@ type recordingInbox struct {
 	events []string
 	groups []int64
 	client *telegram.Client
+	// startDelay is how long Start takes to return after the start is recorded.
+	startDelay time.Duration
 }
 
 func (starter *recordingInbox) Start(_ context.Context, config settingsdomain.Config, client *telegram.Client) func() {
+	defer time.Sleep(starter.startDelay)
 	starter.mutex.Lock()
 	defer starter.mutex.Unlock()
 	starter.events = append(starter.events, "start")
@@ -141,10 +144,14 @@ func Test_Supervisor_Preflight_AbortsOnAForumWithoutRights(t *testing.T) {
 	plain := newFakeTelegram(t, true)
 	plain.getChat = `{"ok":true,"result":{"id":-100,"type":"supergroup"}}`
 	plain.getChatMember = `{"ok":true,"result":{"status":"member"}}`
-	startedInbox := &recordingInbox{}
+	// a slow inbox start: its start is seen long before the greeting is sent
+	startedInbox := &recordingInbox{startDelay: 300 * time.Millisecond}
 	running := startSupervisorFull(t, plain.server.URL, nil, nil, nil, startedInbox)
 	startRunning(t, running)
 	startedInbox.waitFor(t, "start")
+	for deadline := time.Now().Add(waitTimeout); plain.countMethod("sendMessage") == 0 && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
 
 	if denied.countMethod("sendMessage") != 0 || blockedInbox.snapshot() != "" || plain.countMethod("sendMessage") == 0 {
 		t.Fatalf("denied sends %d, blocked inbox %q, plain sends %d", denied.countMethod("sendMessage"), blockedInbox.snapshot(), plain.countMethod("sendMessage"))

@@ -347,6 +347,8 @@ func buildSettingsConfig(port int) settingsdomain.Config {
 //	  Then 輸出印出 setup 位址；設定的 port 上 /api/status 回 running；Bot API 收到 getMe、問候訊息與 getUpdates；取消後 Run 乾淨結束
 func Test_Supervisor_Run_SwitchesFromSetupToRunning_AfterApply(t *testing.T) {
 	telegram := newFakeTelegram(t, true)
+	// a slow greeting: the greeting has reached the Bot API long before running mode is ready
+	telegram.sendDelay = 300 * time.Millisecond
 	harness := startSupervisor(t, telegram.server.URL)
 	setupBase := harness.waitSetupBase(t)
 
@@ -371,6 +373,7 @@ func Test_Supervisor_Run_SwitchesFromSetupToRunning_AfterApply(t *testing.T) {
 		t.Fatalf("telegram calls: getMe=%d sent=%v updates=%d", telegram.countMethod("getMe"), sent, telegram.countMethod("getUpdates"))
 	}
 
+	waitForRunningLoop(t, harness, "http://127.0.0.1:"+strconv.Itoa(port))
 	harness.cancel()
 	select {
 	case err := <-harness.runResult:

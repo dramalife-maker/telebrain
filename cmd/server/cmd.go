@@ -3,6 +3,7 @@ package servercmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -32,12 +33,32 @@ var Command = &cobra.Command{
 	RunE:  Run,
 }
 
+// startupHost is the machine Run resolves the startup on.
+var startupHost = systemHost
+
+// shownError is an error that an error dialog has already told the operator about.
+type shownError struct{ err error }
+
+func (shown shownError) Error() string { return shown.err.Error() }
+
+func (shown shownError) Unwrap() error { return shown.err }
+
+// ReportExit shows why a tray launch ends with err, unless a dialog already has. arguments is the raw command line,
+// which cobra can reject before it has parsed the flags. Outside Windows there is no dialog.
+func ReportExit(arguments []string, err error) {
+	var shown shownError
+	if err == nil || errors.As(err, &shown) || !trayLaunch(arguments, defaultTray) {
+		return
+	}
+	_ = failTray(err)
+}
+
 // Run starts the server with the optional db path argument; in the tray mode (--tray, or the tray build without a flag)
 // it runs as the tray resident app, otherwise it stops on SIGINT or SIGTERM.
 func Run(command *cobra.Command, arguments []string) error {
 	flagValue, _ := command.Flags().GetBool(trayFlagName)
 	isTray := trayRequested(flagValue, command.Flags().Changed(trayFlagName), defaultTray)
-	selected, err := resolveStartup(isTray, arguments, systemHost())
+	selected, err := resolveStartup(isTray, arguments, startupHost())
 	if err != nil {
 		if isTray {
 			return failTray(err)

@@ -37,14 +37,27 @@ var root = &cobra.Command{
 }
 
 func init() {
+	// An empty MousetrapHelpText turns off cobra's notice-and-exit for a process that Explorer started; the tray build
+	// must start from a double-click.
+	cobra.MousetrapHelpText = ""
 	root.PersistentFlags().Bool("console", false, "run in the foreground (always the case in this implementation)")
 	root.PersistentFlags().Bool("tray", false, "run as a Windows system tray resident app")
 	root.AddCommand(servercmd.Command)
 	root.AddCommand(rdbmscmd.Command)
 }
 
+// execute runs the command line and hands report the error it ends with.
+func execute(arguments []string, report func(arguments []string, err error)) error {
+	root.SetArgs(arguments)
+	err := root.ExecuteContext(context.Background())
+	if err != nil {
+		report(arguments, err)
+	}
+	return err
+}
+
 func main() {
-	if err := root.ExecuteContext(context.Background()); err != nil {
+	if err := execute(os.Args[1:], servercmd.ReportExit); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
 	}

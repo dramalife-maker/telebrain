@@ -62,16 +62,29 @@ func runTray(parent context.Context, selected startup) error {
 	}
 	tray.start(ctx, app, cleanup)
 	go tray.showWhenAsked(instance.Shown())
-	runErr := tray.shell.Run()
-	shutdownErr := tray.shutdown()
-	return errors.Join(runErr, tray.failure(), shutdownErr)
+	return tray.finish(tray.shell.Run())
 }
+
+// finish stops the server once the shell has ended with runErr and returns why tray mode failed, or nil. The result
+// counts as shown when the server ended on its own, because the watch of the server reports that.
+func (tray *tray) finish(runErr error) error {
+	shutdownErr := tray.shutdown()
+	cause := tray.failure()
+	err := errors.Join(runErr, cause, shutdownErr)
+	if cause != nil {
+		return shownError{err}
+	}
+	return err
+}
+
+// showDialog shows the operator a modal message box.
+var showDialog = desktop.ShowMessage
 
 // failTray tells the operator that tray mode cannot go on and returns err so the process exits with a non-zero code.
 func failTray(err error) error {
 	slog.Error("tray mode cannot start", "error", err)
-	desktop.ShowMessage(dialogTitle, err.Error(), true)
-	return err
+	showDialog(dialogTitle, err.Error(), true)
+	return shownError{err}
 }
 
 // openTrayLogs opens today's log file beside the database and removes the log files that have expired.
@@ -96,6 +109,11 @@ type tray struct {
 	lifecycle *desktop.Lifecycle
 	exiting   atomic.Bool
 	cause     atomic.Pointer[error]
+	// report shows an error to the operator and quit ends the shell.
+	report func(message string)
+	quit   func()
+	// watched is closed once the watch of the server's end has returned.
+	watched chan struct{}
 }
 
 func newTray(dbPath string, app *App) (*tray, error) {
@@ -125,6 +143,8 @@ func newTray(dbPath string, app *App) (*tray, error) {
 	if err != nil {
 		return nil, err
 	}
+	instance.report = func(message string) { desktop.ShowMessage(dialogTitle, message, true) }
+	instance.quit = instance.shell.Quit
 	instance.console = desktop.NewConsole(instance.shell.Windows(), app.State().BaseURL)
 	app.State().OnSetup(instance.console.SetupEntered)
 	return instance, nil
@@ -136,7 +156,9 @@ func (tray *tray) start(ctx context.Context, app *App, cleanup func()) {
 		defer cleanup()
 		return app.Run(runCtx)
 	})
+	tray.watched = make(chan struct{})
 	go func() {
+		defer close(tray.watched)
 		<-tray.lifecycle.Done()
 		if tray.exiting.Load() {
 			return
@@ -144,9 +166,9 @@ func (tray *tray) start(ctx context.Context, app *App, cleanup func()) {
 		if err := tray.lifecycle.Err(); err != nil {
 			slog.Error("the server stopped", "error", err)
 			tray.cause.Store(&err)
-			desktop.ShowMessage(dialogTitle, err.Error(), true)
+			tray.report(err.Error())
 		}
-		tray.shell.Quit()
+		tray.quit()
 	}()
 }
 
@@ -181,7 +203,7 @@ func (tray *tray) exit() {
 	if err := tray.shutdown(); err != nil {
 		slog.Error("shutdown did not finish cleanly", "error", err)
 	}
-	tray.shell.Quit()
+	tray.quit()
 }
 
 // shutdown stops the server and waits for it, bounded by the shutdown timeout.
