@@ -17,3 +17,18 @@
   - 同一寫法的另外兩個測試比照處理（tasks 1.1b）：`Test_Supervisor_RestartsTheSyncWhenSettingsAreApplied_WithoutOverlap`、`Test_Supervisor_StartsTheUserClientAfterTelegram_AndRoutesItsAlertHome`。紅：只加 300ms 延遲時，兩條都回 `Run returned telegram hello: sendMessage: context canceled`。綠：取消前加 `waitForRunningLoop` 後通過。
   - 觀察（未改）：在啟動途中取消（問候或 `getMe` 傳送中），`Run` 回傳錯誤而不是 nil。
 - 後續候選（pm1）：使用者在啟動途中從系統匣按「結束」時，這個錯誤可能被當成「伺服器意外停止」並跳出錯誤視窗。要先確認系統匣的結束流程會不會走到這條路，再決定要不要修：關機時的 context 取消應視為正常結束。
+
+## 啟動途中結束（tray-exit-during-startup）
+
+- 1.1 確認：問題存在。假 Bot API 讓 `getMe` 或問候訊息不回應，修正前：
+  - 真正的前景執行檔收到 `Ctrl+Break`（Go 視為 `os.Interrupt`）：兩個時間點都以 1 結束，印出 `error: telegram …: interrupt signal received`。啟動完成後再送則以 0 結束。
+  - 系統匣「結束」：不跳錯誤視窗，但收尾回傳 `telegram …: context canceled`，行程以 1 結束，log 有 ERROR。
+  - 系統匣模式下 context 由訊號取消（沒有按「結束」）：跳錯誤視窗，內容是 `telegram hello: … interrupt signal received`。
+  - Windows 登出或關機（讀 Wails v3.1.0 原始碼推斷，未實測）：`WM_ENDSESSION` 呼叫 `Quit()`，之後走和「結束」相同的收尾。
+- 注意：由訊號取消時，錯誤鏈裡是 context 的取消原因（`interrupt signal received`），`errors.Is(err, context.Canceled)` 為 false。判斷要同時比對 `context.Cause(ctx)`。
+- 1.2 修正：改在 `desktop.Lifecycle`（系統匣與前景模式共用）。服務被要求停止，且回傳的錯誤只是那次取消時，視為正常結束並記一行 `the server stopped as asked`。算作「那次取消」的錯誤有三種：`context.Canceled`、`context.Cause(ctx)`、執行中的資料庫敘述被中斷（`rdbms.IsInterrupted`）。
+  - 第三種是修正途中發現的：寫入執行中被取消時，SQLite 回 `interrupted (9)`，不包含任何 context 錯誤。啟動時的 migration 就是寫入。用很慢的寫入加 300ms 後取消，可以穩定重現。
+  - 紅：系統匣「結束」與訊號兩條路徑、前景模式 Ctrl+C、`Lifecycle` 的三個「被要求停止」情境、中斷寫入的兩個情境。綠：全部通過；真正的前景執行檔在 `getMe` 與問候傳送中收到 `Ctrl+Break`，都以 0 結束。
+  - 真正的啟動失敗（token 被拒）仍跳視窗、以非 0 結束。
+  - 未涵蓋：系統匣模式的組裝（開資料庫與 migration）在 `Lifecycle` 之前；那段期間只有主控台訊號能取消它，沒有改。
+  - 觀察（未改）：關機時排程器若正在讀資料庫，會把被取消的讀取記成 ERROR（`the scheduler could not list the due schedules`）。任何一次關機都可能出現。
