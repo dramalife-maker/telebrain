@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -27,18 +28,21 @@ type AdviceDiscussion interface {
 type adviceTurn struct {
 	adviceID int64
 	replyTo  string
-	// roots are the normalized folders of the enabled projects; nil when the session is bound to a project, whose own gate
-	// then decides.
+	// roots are the normalized folders of the enabled projects; nil when the session is bound to a project.
 	roots []string
 }
 
-// adviceReadGate decides the requests of a session that is not bound to a project. Outside an advice discussion turn it
-// is the base gate. During one, a read or a search whose paths all lie in the project folders of the turn is allowed and
-// so is a tool of the brain; everything else is refused with a line in the audit log.
+// adviceReadGate decides the requests of a session that can discuss an advice. Outside an advice discussion turn it is
+// the base gate. During one no read or search may reach a secret file. In a session bound to a project the base gate,
+// which is the project's, decides everything else; in a session without one a read or a search whose paths all lie in
+// the project folders of the turn is allowed, so is a tool of the brain, and everything else is refused. A refusal
+// writes a line in the audit log.
 type adviceReadGate struct {
 	base  domain.PermissionGate
 	brain *Brain
 	key   slotKey
+	// projectDir is the folder of the project the session is bound to; blank for a session without one.
+	projectDir string
 }
 
 var _ domain.PermissionGate = (*adviceReadGate)(nil)
@@ -59,13 +63,25 @@ func (gate *adviceReadGate) Allow(ctx context.Context, ask domain.PermissionAsk)
 	if !active {
 		return gate.base.Allow(ctx, ask)
 	}
+	isReading := ask.Kind == "read" || ask.Kind == "search"
+	if gate.projectDir != "" {
+		if isReading && reachesSecret(ask, gate.projectDir) {
+			return gate.refuse(ctx, turn, ask)
+		}
+		return gate.base.Allow(ctx, ask)
+	}
 	if allower, isAllower := gate.base.(titleAllower); isAllower && isPlainToolCall(ask) && allower.allowsTitle(ask.Title) {
 		return gate.base.Allow(ctx, ask)
 	}
-	if (ask.Kind == "read" || ask.Kind == "search") && pathsInsideRoots(ask, turn.roots) {
+	if isReading && pathsInsideRoots(ask, turn.roots) && !reachesSecret(ask, "") {
 		slog.InfoContext(ctx, "advice discussion allowed a read", "advice", turn.adviceID, "kind", ask.Kind, "paths", ask.Paths)
 		return true
 	}
+	return gate.refuse(ctx, turn, ask)
+}
+
+// refuse logs the refusal of an ask of the discussion turn, writes it in the audit log and returns false.
+func (gate *adviceReadGate) refuse(ctx context.Context, turn adviceTurn, ask domain.PermissionAsk) bool {
 	detail := askDetail(ask)
 	slog.WarnContext(ctx, "advice discussion refused the brain beyond its read access", "advice", turn.adviceID, "kind", ask.Kind, "title", ask.Title, "detail", detail)
 	if audit := gate.brain.options.Audit; audit != nil {
@@ -108,9 +124,58 @@ func pathsInsideRoots(ask domain.PermissionAsk, roots []string) bool {
 	return true
 }
 
+// maxLinkHops bounds how many links one path may lead through.
+const maxLinkHops = 32
+
 // resolvePath is the real path of an absolute path: the deepest existing ancestor is resolved through symbolic links and
-// the rest follows it. A path with .. must exist.
+// junctions and the rest follows it. A path with .. must exist.
 func resolvePath(path string) (string, bool) {
+	resolved, ok := evaluatePath(path)
+	for hops := 0; ok && hops <= maxLinkHops; hops++ {
+		next, linked := followLink(resolved)
+		if !linked {
+			return resolved, true
+		}
+		resolved, ok = evaluatePath(next)
+	}
+	return "", false
+}
+
+// followLink replaces the first junction or symbolic link on path with its target; linked is false when there is none.
+// filepath.EvalSymlinks leaves junctions in place. The target of a link to a volume without a drive letter is blank.
+func followLink(path string) (next string, linked bool) {
+	separator := string(filepath.Separator)
+	volume := filepath.VolumeName(path)
+	parts := strings.Split(strings.TrimPrefix(path[len(volume):], separator), separator)
+	current := volume + separator
+	for index, part := range parts {
+		current = filepath.Join(current, part)
+		info, err := os.Lstat(current)
+		if err != nil {
+			break
+		}
+		if info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+			continue
+		}
+		target, err := os.Readlink(current)
+		if err != nil {
+			// a reparse point that leads nowhere else, such as a cloud file
+			continue
+		}
+		if strings.HasPrefix(target, `\??\`) || strings.HasPrefix(target, `\\?\Volume`) {
+			return "", true
+		}
+		target = stripVerbatim(target)
+		if !filepath.IsAbs(target) {
+			target = filepath.Join(filepath.Dir(current), target)
+		}
+		return filepath.Join(append([]string{target}, parts[index+1:]...)...), true
+	}
+	return "", false
+}
+
+// evaluatePath is resolvePath for a path without junctions; it leaves the junctions it finds in place.
+func evaluatePath(path string) (string, bool) {
 	if !filepath.IsAbs(path) {
 		return "", false
 	}

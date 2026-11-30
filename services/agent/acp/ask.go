@@ -12,6 +12,8 @@ type toolAccess struct {
 	// unsafe is true when a path field is malformed or a glob or file name pattern can leave the path it is given.
 	unsafe  bool
 	command string
+	// glob is the file name filter of a search.
+	glob string
 }
 
 // accessOf reads the locations and the raw input of a tool call; either may be absent.
@@ -64,6 +66,7 @@ func accessOf(locations, rawInput json.RawMessage) toolAccess {
 	}
 	var patterns []string
 	if glob, isText := text(input["glob"]); isText {
+		access.glob = glob
 		patterns = append(patterns, glob)
 	}
 	if _, hasMode := input["output_mode"]; !hasMode {

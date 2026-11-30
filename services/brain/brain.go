@@ -393,16 +393,16 @@ func (brain *Brain) boundProject(ctx context.Context, recorded *session.Record, 
 }
 
 // gateFor is the permission gate of a session bound to the project, or the brain's gate when it has none; with the
-// advice discussion the latter also limits the turns that discuss an advice to reading the projects.
+// advice discussion either one is wrapped by the gate of the turns that discuss an advice.
 func (brain *Brain) gateFor(bound *project.Project, key slotKey) domain.PermissionGate {
-	switch {
-	case bound != nil && brain.options.ProjectGate != nil:
-		return brain.options.ProjectGate(*bound)
-	case brain.options.Advice != nil && brain.options.Gate != nil:
-		return &adviceReadGate{base: brain.options.Gate, brain: brain, key: key}
-	default:
-		return brain.options.Gate
+	base, projectDir := brain.options.Gate, ""
+	if bound != nil && brain.options.ProjectGate != nil {
+		base, projectDir = brain.options.ProjectGate(*bound), bound.Path
 	}
+	if brain.options.Advice == nil || base == nil {
+		return base
+	}
+	return &adviceReadGate{base: base, brain: brain, key: key, projectDir: projectDir}
 }
 
 // syncRecord writes the session record again when the session id changed since it was written, as happens

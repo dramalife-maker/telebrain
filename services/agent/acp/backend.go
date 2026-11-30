@@ -434,7 +434,7 @@ func (active *session) handleRequest(ctx context.Context, method string, params 
 	if active.options.Gate != nil {
 		access := accessOf(decoded.ToolCall.Locations, decoded.ToolCall.RawInput)
 		allowed = active.options.Gate.Allow(ctx, domain.PermissionAsk{
-			Kind: permissionKind(decoded.ToolCall.Kind), Title: title, Paths: access.paths, PathsUnsafe: access.unsafe, Command: access.command,
+			Kind: permissionKind(decoded.ToolCall.Kind), Title: title, Paths: access.paths, PathsUnsafe: access.unsafe, Command: access.command, Glob: access.glob,
 		})
 	}
 	return permissionResult{Outcome: pickOutcome(decoded.Options, allowed)}, nil

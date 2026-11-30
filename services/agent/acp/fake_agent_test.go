@@ -118,7 +118,7 @@ func runFakeAgent(mode string) {
 				if strings.Contains(text, "ask-permission") {
 					send(map[string]any{"id": "perm-1", "method": "session/request_permission", "params": map[string]any{
 						"sessionId": params.SessionID,
-						"toolCall":  map[string]any{"toolCallId": "t2", "title": "rm -rf", "kind": "execute"},
+						"toolCall":  map[string]any{"toolCallId": "t2", "title": "rm -rf", "kind": "execute", "rawInput": map[string]any{"glob": "*.go"}},
 						"options": []map[string]any{
 							{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
 							{"optionId": "reject", "name": "Reject", "kind": "reject_once"},

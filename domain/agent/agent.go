@@ -51,6 +51,8 @@ type PermissionAsk struct {
 	Paths       []string
 	PathsUnsafe bool
 	Command     string
+	// Glob is the file name filter of a search; blank when the request names none.
+	Glob string
 }
 
 // PermissionGate decides whether the agent may run the tool of an ask.

@@ -20,6 +20,7 @@ func Test_AccessOf(t *testing.T) {
 		paths     []string
 		unsafe    bool
 		command   string
+		glob      string
 	}{
 		{name: "read", locations: `[{"path":"/p/a.ts","line":3}]`, rawInput: `{"file_path":"/p/a.ts"}`, paths: []string{"/p/a.ts"}},
 		{name: "union", locations: `[{"path":"/p/a.ts"}]`, rawInput: `{"path":"/p/b","Path":"/p/c"}`, paths: []string{"/p/a.ts", "/p/b", "/p/c"}},
@@ -29,7 +30,7 @@ func Test_AccessOf(t *testing.T) {
 		{name: "path is not text", rawInput: `{"file_path":7}`, unsafe: true},
 		{name: "locations is not a list", locations: `{"path":"/p"}`, unsafe: true},
 		{name: "location without path", locations: `[{"line":3}]`, unsafe: true},
-		{name: "glob climbs", rawInput: `{"path":"/p","glob":"../x/*"}`, paths: []string{"/p"}, unsafe: true},
+		{name: "glob climbs", rawInput: `{"path":"/p","glob":"../x/*"}`, paths: []string{"/p"}, unsafe: true, glob: "../x/*"},
 		{name: "pattern is a root", rawInput: `{"path":"/p","pattern":"/etc/*"}`, paths: []string{"/p"}, unsafe: true},
 		{name: "pattern with braces", rawInput: `{"path":"/p","pattern":"*.{ts,go}"}`, paths: []string{"/p"}, unsafe: true},
 		{name: "pattern with a drive", rawInput: `{"path":"C:\\p","pattern":"D:\\x"}`, paths: []string{`C:\p`}, unsafe: true},
@@ -39,13 +40,15 @@ func Test_AccessOf(t *testing.T) {
 		{name: "path in a nested field", rawInput: `{"file_path":"/p/a.ts","options":{"dirs":["src","../x"]}}`, paths: []string{"/p/a.ts"}, unsafe: true},
 		{name: "home in an unknown field", rawInput: `{"path":"/p","where":"~/secrets"}`, paths: []string{"/p"}, unsafe: true},
 		{name: "other fields that name no place", rawInput: `{"file_path":"/p/a.ts","offset":3,"limit":10,"type":"js","-i":true,"note":"hello"}`, paths: []string{"/p/a.ts"}},
+		{name: "search with a file filter", rawInput: `{"path":"/p","glob":"*.go","pattern":"x","output_mode":"content"}`, paths: []string{"/p"}, glob: "*.go"},
+		{name: "a file name pattern is not a filter", rawInput: `{"path":"/p","pattern":"*.go"}`, paths: []string{"/p"}},
 		{name: "regex with output mode", rawInput: `{"path":"/p","pattern":"../x|{a}","output_mode":"content"}`, paths: []string{"/p"}},
 	}
 	for _, testCase := range cases {
 		t.Run(testCase.name, func(t *testing.T) {
 			access := accessOf(json.RawMessage(testCase.locations), json.RawMessage(testCase.rawInput))
 
-			if !reflect.DeepEqual(access.paths, testCase.paths) || access.unsafe != testCase.unsafe || access.command != testCase.command {
+			if !reflect.DeepEqual(access.paths, testCase.paths) || access.unsafe != testCase.unsafe || access.command != testCase.command || access.glob != testCase.glob {
 				t.Fatalf("access = %+v", access)
 			}
 		})

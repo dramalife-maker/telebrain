@@ -136,7 +136,7 @@ func Test_Backend_Resume_UsesResumeMethod(t *testing.T) {
 //	Scenario: 權限徵詢交給 gate 決定（go-telegram-brain: Agent session and brain round trip parity）
 //	  Given agent 在回合中徵詢執行 rm -rf（kind execute）
 //	  When gate 允許，再換 gate 拒絕重跑
-//	  Then agent 分別收到 allow 與 reject 選項，gate 看到 kind 與 title
+//	  Then agent 分別收到 allow 與 reject 選項，gate 看到 kind、title 與檔名篩選
 func Test_Backend_Prompt_AnswersPermissionAsks(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -163,7 +163,7 @@ func Test_Backend_Prompt_AnswersPermissionAsks(t *testing.T) {
 			if promptErr != nil || !strings.Contains(last.Text, testCase.wantOption) {
 				t.Fatalf("err=%v last=%+v", promptErr, last)
 			}
-			if len(gate.asks) != 1 || gate.asks[0].Kind != "execute" || gate.asks[0].Title != "rm -rf" {
+			if len(gate.asks) != 1 || gate.asks[0].Kind != "execute" || gate.asks[0].Title != "rm -rf" || gate.asks[0].Glob != "*.go" {
 				t.Fatalf("asks = %+v", gate.asks)
 			}
 		})
