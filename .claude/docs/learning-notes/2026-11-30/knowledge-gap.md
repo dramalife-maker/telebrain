@@ -19,7 +19,7 @@ cobra 在 Windows 上有 mousetrap：父行程是 Explorer 時，印出「This i
 
 ## 解決方法
 
-main 0d021e0：`main.go` 的 `init` 清空 `cobra.MousetrapHelpText`。驗收時以 `explorer.exe` 啟動正式環境：父行程是 explorer.exe、uptime 超過 5 秒、mode=running。
+main 0d021e0：`main.go` 的 `init` 清空 `cobra.MousetrapHelpText`。驗收時以 `explorer.exe` 啟動正式環境：父行程是 explorer.exe、uptime 超過 5 秒、mode=running。擁有者在空的測試機點兩下 0d021e0 的 exe，系統匣圖示正常出現，確認修好。
 
 ## 避免方法
 
