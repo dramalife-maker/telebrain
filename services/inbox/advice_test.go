@@ -553,7 +553,7 @@ func Test_AgentAdviceAnalyzer_RunsAnIsolatedSession(t *testing.T) {
 
 	answer, err := analyzer.Analyze(t.Context(), "[2026-11-22T13:30:00+08:00] from alice (ID: 1, inbound): 請處理", nil)
 
-	if err != nil || answer != suggestJSON || len(backend.opens) != 1 || len(backend.opens[0].MCPServers) != 0 || len(backend.prompts) != 1 || !strings.Contains(backend.prompts[0], "inbox discussion advisor") {
+	if err != nil || answer != suggestJSON || len(backend.opens) != 1 || len(backend.opens[0].MCPServers) != 0 || !backend.opens[0].AskBeforeEveryTool || len(backend.prompts) != 1 || !strings.Contains(backend.prompts[0], "inbox discussion advisor") {
 		t.Fatalf("answer %q, err %v, opens %d", answer, err, len(backend.opens))
 	}
 	if backend.opens[0].Gate.Allow(t.Context(), agent.PermissionAsk{Kind: "other", Title: "Running: ls"}) {

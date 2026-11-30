@@ -12,8 +12,8 @@ import (
 )
 
 // IsolatedTurn is one prompt of an agent in a new session in a temporary directory, with no MCP server and every
-// permission refused; the session is closed again afterwards. A caller whose prompt carries text of someone else must
-// first check domain.RequireGated.
+// permission refused; the agent is told to ask before every tool, and the session is closed again afterwards. A caller
+// whose prompt carries text of someone else must first check domain.RequireGated.
 type IsolatedTurn struct {
 	// DirectoryPrefix names the temporary directory.
 	DirectoryPrefix string
@@ -40,6 +40,7 @@ func (turn IsolatedTurn) Run(ctx context.Context, resolved domain.Resolved, prom
 	var chunks []string
 	session, err := resolved.Backend.Open(ctx, domain.OpenOptions{
 		Cwd: directory, Mode: domain.ModeAuto, Gate: refuseAll{}, Model: resolved.Model, Effort: resolved.Effort,
+		AskBeforeEveryTool: true,
 		OnEvent: func(event domain.Event) {
 			if event.Kind == domain.EventText {
 				mutex.Lock()

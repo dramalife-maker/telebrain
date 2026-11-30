@@ -97,13 +97,9 @@ func proposalInfo(batch AdviceBatch) string {
 	return "待處理草稿提議：" + sanitizeUntrustedField(*proposal.ReplyDraft) + "\n"
 }
 
-// AdviceReadNote tells the brain which project folders the discussion turn may read; projects nil means the session is
-// bound to a project and the note is empty.
-func AdviceReadNote(projects []ReadableProject, bound bool) string {
-	switch {
-	case bound:
-		return ""
-	case len(projects) == 0:
+// AdviceReadNote tells the brain which project folders the discussion turn may read.
+func AdviceReadNote(projects []ReadableProject) string {
+	if len(projects) == 0 {
 		return "目前沒有可讀取的專案。\n\n"
 	}
 	lines := make([]string, 0, len(projects))

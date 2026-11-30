@@ -237,6 +237,13 @@ func (active *session) handshake(ctx context.Context, resumeID string) (string, 
 		return "", fmt.Errorf("authenticate agent: %w", err)
 	}
 	params := SessionParams{Cwd: active.options.Cwd, MCPServers: mcpPayload(active.options.MCPServers)}
+	if active.options.AskBeforeEveryTool {
+		if asker, canAsk := profile.(everyToolAsker); canAsk {
+			params.Meta = asker.askEveryToolMeta()
+		} else {
+			slog.WarnContext(ctx, "this agent cannot be told to ask before every tool", "profile", profile.Name())
+		}
+	}
 	id := resumeID
 	if resumeID == "" {
 		var result sessionIDResult

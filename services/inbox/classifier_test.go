@@ -109,7 +109,7 @@ func Test_AgentClassifier_AsksOnceInAFreshSession(t *testing.T) {
 		t.Fatalf("prompts %q", backend.prompts)
 	}
 	options := backend.opens[0]
-	if len(options.MCPServers) != 0 || options.Mode != agent.ModeAuto || options.Gate.Allow(t.Context(), agent.PermissionAsk{Kind: "other", Title: "mcp tool"}) || options.Gate.Allow(t.Context(), agent.PermissionAsk{Kind: "execute"}) {
+	if len(options.MCPServers) != 0 || options.Mode != agent.ModeAuto || !options.AskBeforeEveryTool || options.Gate.Allow(t.Context(), agent.PermissionAsk{Kind: "other", Title: "mcp tool"}) || options.Gate.Allow(t.Context(), agent.PermissionAsk{Kind: "execute"}) {
 		t.Fatalf("session options %+v", options)
 	}
 	if _, err := os.Stat(options.Cwd); err == nil {

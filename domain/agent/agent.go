@@ -76,6 +76,9 @@ type OpenOptions struct {
 	Model      *string
 	Effort     *string
 	MCPServers []MCPServer
+	// AskBeforeEveryTool makes the agent ask Gate before every tool call, whatever its own settings allow. A session
+	// whose prompts carry untrusted content needs it; a backend that cannot make its agent do so asks as it always does.
+	AskBeforeEveryTool bool
 }
 
 // Finished is how a prompt turn ended; StopReason is the ACP stop reason such as "end_turn".

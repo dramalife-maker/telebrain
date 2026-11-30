@@ -7,6 +7,7 @@ import (
 
 	domain "telebrain/domain/agent"
 	"telebrain/domain/permission"
+	"telebrain/domain/project"
 )
 
 // maxSearchedEntries bounds how much of a searched folder is looked through; a larger folder counts as holding a
@@ -14,21 +15,13 @@ import (
 var maxSearchedEntries = 100_000
 
 // reachesSecret reports whether a read or a search may reach a secret file: a path it names is one, or a folder it
-// searches holds one that its filter does not rule out. A target that cannot be told counts as reaching one. A search
-// that names no path searches searchRoot, when there is one.
-func reachesSecret(ask domain.PermissionAsk, searchRoot string) bool {
-	if ask.PathsUnsafe {
+// searches holds one that its filter does not rule out. A target that cannot be told counts as reaching one.
+func reachesSecret(ask domain.PermissionAsk) bool {
+	if ask.PathsUnsafe || len(ask.Paths) == 0 {
 		return true
 	}
-	paths := ask.Paths
-	if len(paths) == 0 {
-		if ask.Kind != "search" || searchRoot == "" {
-			return true
-		}
-		paths = []string{searchRoot}
-	}
-	return slices.ContainsFunc(paths, func(path string) bool {
-		resolved, ok := resolvePath(path)
+	return slices.ContainsFunc(ask.Paths, func(path string) bool {
+		resolved, ok := project.RealPath(path)
 		if !ok || permission.IsSecretFile(path) || permission.IsSecretFile(resolved) {
 			return true
 		}

@@ -1,0 +1,70 @@
+package acp_test
+
+import (
+	"os"
+	"strings"
+	"testing"
+
+	domain "telebrain/domain/agent"
+	"telebrain/services/agent/acp"
+)
+
+// askEveryToolMeta is what claude-agent-acp is told so that its CLI asks before every tool call.
+const askEveryToolMeta = `"_meta":{"claudeCode":{"options":{"settings":{"permissions":{"ask":["*"]}}}}}`
+
+// Feature: 每個工具都徵詢的 session
+//
+//	Scenario: claude-code 開新與恢復 session 時，要求每個工具都徵詢才帶設定；一般 session 與沒有這個設定的 profile 不帶（go-inbox-advice: Discussion turns use the read-only gate in every session）
+//	  Given 假 ACP agent
+//	  When 以 claude-code 開新與恢復，帶與不帶「每個工具都徵詢」；以 agy 帶著開新
+//	  Then 只有 claude-code 帶旗標的 session/new 與 session/resume 含 permissions.ask ["*"]
+//
+// spectra-scenario: go-inbox-advice / Unasked read is not possible
+func Test_Backend_AskBeforeEveryTool(t *testing.T) {
+	tests := []struct {
+		name    string
+		profile acp.Profile
+		ask     bool
+		resume  string
+		method  string
+		want    bool
+	}{
+		{name: "claude opens asking", profile: acp.ClaudeCodeProfile{}, ask: true, method: "session/new", want: true},
+		{name: "claude resumes asking", profile: acp.ClaudeCodeProfile{}, ask: true, resume: "acp-old", method: "session/resume", want: true},
+		{name: "claude opens as usual", profile: acp.ClaudeCodeProfile{}, method: "session/new"},
+		{name: "claude resumes as usual", profile: acp.ClaudeCodeProfile{}, resume: "acp-old", method: "session/resume"},
+		{name: "a profile without the setting", profile: acp.AgyProfile{}, ask: true, method: "session/new"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			_, capturePath := newBackend(t, modeNormal)
+			backend := acp.NewBackend(os.Args[0], nil, testCase.profile)
+			options := domain.OpenOptions{Cwd: t.TempDir(), Gate: &fixedGate{}, AskBeforeEveryTool: testCase.ask}
+
+			var session domain.Session
+			var err error
+			if testCase.resume == "" {
+				session, err = backend.Open(t.Context(), options)
+			} else {
+				session, err = backend.Resume(t.Context(), testCase.resume, options)
+			}
+			if session != nil {
+				_ = session.Close(t.Context())
+			}
+
+			captured, readErr := os.ReadFile(capturePath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			var request string
+			for _, line := range strings.Split(string(captured), "\n") {
+				if strings.HasPrefix(line, testCase.method+" ") {
+					request = line
+				}
+			}
+			if request == "" || strings.Contains(request, askEveryToolMeta) != testCase.want || strings.Contains(request, `"_meta"`) != testCase.want {
+				t.Fatalf("err %v, %s request %q, want the setting %v", err, testCase.method, request, testCase.want)
+			}
+		})
+	}
+}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -224,5 +226,77 @@ func Test_SendFile(t *testing.T) {
 	resolvedInside, _ := filepath.EvalSymlinks(inside)
 	if got.chat != "1001" || got.thread == nil || *got.thread != "9" || got.path != resolvedInside || got.caption != strings.Repeat("字", 1024) {
 		t.Fatalf("queued = %+v", got)
+	}
+}
+
+// linkDirectory makes link lead to the directory target: a junction on Windows, which needs no privilege, else a
+// symbolic link.
+func linkDirectory(t *testing.T, target, link string) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		if output, err := exec.Command("cmd", "/c", "mklink", "/J", link, target).CombinedOutput(); err != nil {
+			t.Fatalf("mklink: %v: %s", err, output)
+		}
+		t.Cleanup(func() { _ = os.Remove(link) })
+		return
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Feature: send_file 工具
+//
+//	Scenario: 路徑穿過資料夾連結時以最終路徑判斷是否在專案內（go-mcp-tools: send_file resolves the final path before the project check）
+//	  Given 一個已啟用專案，裡面有指向專案外的連結、指向專案內資料夾的連結、連到前者的連結、互相指向的連結，以及專案外的檔案
+//	  When 呼叫 send_file 帶穿過這些連結的路徑；另一個專案登記在連結路徑上
+//	  Then 最終在專案外或解析不了的拒絕且不排入佇列；最終在專案內的以最終路徑排入；登記在連結上的專案也能送其下的檔案
+//
+// spectra-scenario: go-mcp-tools / Junction pointing outside the project
+func Test_SendFile_FollowsLinksToTheFinalPath(t *testing.T) {
+	root, outside, linked := t.TempDir(), t.TempDir(), t.TempDir()
+	for _, path := range []string{filepath.Join(root, "docs", "report.pdf"), filepath.Join(outside, "secret.txt"), filepath.Join(linked, "x.txt")} {
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	linkDirectory(t, outside, filepath.Join(root, "shared"))
+	linkDirectory(t, filepath.Join(root, "docs"), filepath.Join(root, "alias"))
+	linkDirectory(t, filepath.Join(root, "shared"), filepath.Join(root, "chain"))
+	linkDirectory(t, filepath.Join(root, "loop-b"), filepath.Join(root, "loop-a"))
+	linkDirectory(t, filepath.Join(root, "loop-a"), filepath.Join(root, "loop-b"))
+	projectLink := filepath.Join(t.TempDir(), "project-link")
+	linkDirectory(t, linked, projectLink)
+	tools, files, _ := generalTools(t, []project.Project{{Name: "alpha", Path: root, Enabled: true}, {Name: "linked", Path: projectLink, Enabled: true}})
+	send := func(path string) string {
+		return tools.SendFile(t.Context(), mcp.SendFileArguments{ChatID: "1001", Path: path})
+	}
+
+	refused := map[string]string{
+		"through a link out of the project":     send(filepath.Join(root, "shared", "secret.txt")),
+		"through a link to that link":           send(filepath.Join(root, "chain", "secret.txt")),
+		"through links that lead to each other": send(filepath.Join(root, "loop-a", "x.txt")),
+		"the link itself":                       send(filepath.Join(root, "shared")),
+	}
+	allowed := send(filepath.Join(root, "alias", "report.pdf"))
+	underLink := send(filepath.Join(projectLink, "x.txt"))
+
+	for name, text := range refused {
+		if !strings.HasPrefix(text, "錯誤：") {
+			t.Errorf("%s: %q", name, text)
+		}
+	}
+	for name, want := range map[string]string{"through a link out of the project": "錯誤：路徑不在任何已啟用的專案內。", "through a link to that link": "錯誤：路徑不在任何已啟用的專案內。"} {
+		if refused[name] != want {
+			t.Errorf("%s: %q, want %q", name, refused[name], want)
+		}
+	}
+	finalInside, _ := filepath.EvalSymlinks(filepath.Join(root, "docs", "report.pdf"))
+	finalLinked, _ := filepath.EvalSymlinks(filepath.Join(linked, "x.txt"))
+	if allowed != "已排入檔案。" || underLink != "已排入檔案。" || len(files.queued) != 2 || files.queued[0].path != finalInside || files.queued[1].path != finalLinked {
+		t.Fatalf("through a link inside: %q, under a project that is a link: %q, queued %+v", allowed, underLink, files.queued)
 	}
 }

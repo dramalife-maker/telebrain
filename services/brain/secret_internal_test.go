@@ -4,7 +4,27 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	domain "telebrain/domain/agent"
 )
+
+// Feature: 不可信回合讀不到機密檔
+//
+//	Scenario: 看不出目標的讀取視為會碰到機密檔（go-inbox-advice: Untrusted turns cannot read secret files）
+//	  Given 沒有路徑的詢問，與路徑不安全的詢問
+//	  When 判斷是否可能碰到機密檔
+//	  Then 兩者都視為會碰到
+func Test_ReachesSecret_UnknownTarget(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "a.txt")
+
+	unnamed := reachesSecret(domain.PermissionAsk{Kind: "read"})
+	unsafe := reachesSecret(domain.PermissionAsk{Kind: "read", Paths: []string{file}, PathsUnsafe: true})
+	named := reachesSecret(domain.PermissionAsk{Kind: "read", Paths: []string{file}})
+
+	if !unnamed || !unsafe || named {
+		t.Fatalf("no path %v, unsafe paths %v, a plain file %v", unnamed, unsafe, named)
+	}
+}
 
 // Feature: 不可信回合讀不到機密檔
 //

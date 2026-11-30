@@ -173,49 +173,71 @@ func Test_Brain_AdviceTurn_RefusesSecretFilesInAProject(t *testing.T) {
 	}
 }
 
-// Feature: 不可信回合讀不到機密檔
+// Feature: 討論回合在任何對話都是唯讀
 //
-//	Scenario: 綁定專案的對話裡的討論回合也讀不到機密檔，其他請求仍由專案閘門決定（go-inbox-advice: Untrusted turns cannot read secret files）
-//	  Given 綁定到可寫專案的對話，專案資料夾裡有機密檔
-//	  When 討論回合徵詢讀取、搜尋與寫入
-//	  Then 機密檔與涵蓋機密檔或範圍不明的讀取、搜尋被拒並寫稽核；沒給路徑的搜尋以專案資料夾計；其他讀取與寫入照專案閘門放行；回合結束後讀資料庫放行
+//	Scenario: 綁定專案的對話裡的討論回合用同一套唯讀閘門，可寫與唯讀專案都一樣（go-inbox-advice: Discussion turns use the read-only gate in every session）
+//	  Given 綁定到可寫專案 beta 的對話，以及綁定到唯讀專案 alpha 的對話
+//	  When 討論回合徵詢指令、抓網址、寫入、搬移、刪除、其他種類、讀取、搜尋與 MCP 工具
+//	  Then 只有已啟用專案內且非機密的讀取與搜尋、以及 telebrain 允許的 MCP 工具放行；其餘被拒並寫稽核；回合結束後依專案閘門
 //
-// spectra-scenario: go-inbox-advice / Database inside a registered project
-// spectra-scenario: go-inbox-advice / Normal turn unaffected
-func Test_Brain_AdviceTurn_RefusesSecretFilesInABoundSession(t *testing.T) {
-	audit := &auditFake{}
-	target := newProjectFixture(t, func(options *brain.Options) {
-		options.Resolver = gatingResolver{options.Resolver}
-		options.Advice = discussed()
-		options.Audit = audit
-	})
-	outside := secretProject(t, target.beta.Path)
-	in := func(name string) string { return filepath.Join(target.beta.Path, filepath.FromSlash(name)) }
-	target.brain.SwitchProject(t.Context(), "1001", nil, "beta")
-	cases := []permissionCase{
-		{"read a source file", readOf(in("src/main.go")), true},
-		{"read an ordinary file outside the project", readOf(filepath.Join(outside, "elsewhere.txt")), true},
-		{"read the database", readOf(in("telebrain.db")), false},
-		{"read a database outside the project", readOf(filepath.Join(outside, "other.db")), false},
-		{"read a relative path", readOf("telebrain.db"), false},
-		{"read without a path", agent.PermissionAsk{Kind: "read", Title: "Read"}, false},
-		{"search without a path", agent.PermissionAsk{Kind: "search", Title: "Grep"}, false},
-		{"search without a path for go files", agent.PermissionAsk{Kind: "search", Title: "Grep", Glob: "*.go"}, true},
-		{"search a folder without secrets", searchOf(in("src"), ""), true},
-		{"search with a pattern that can leave its path", agent.PermissionAsk{Kind: "search", Title: "Grep", Paths: []string{in("src")}, PathsUnsafe: true}, false},
-		{"a request that neither reads nor searches names no path", agent.PermissionAsk{Kind: "think", Title: "Think"}, true},
-		{"edit", agent.PermissionAsk{Kind: "edit", Title: "Edit", Paths: []string{in("src/main.go")}}, true},
-	}
+// spectra-scenario: go-inbox-advice / Bound session discussion cannot run commands
+// spectra-scenario: go-inbox-advice / Bound session discussion cannot fetch
+func Test_Brain_AdviceTurn_IsReadOnlyInABoundSession(t *testing.T) {
+	for _, bound := range []string{"beta", "alpha"} {
+		t.Run(bound, func(t *testing.T) {
+			audit := &auditFake{}
+			target := newProjectFixture(t, func(options *brain.Options) {
+				options.Resolver = gatingResolver{options.Resolver}
+				options.Advice = discussed()
+				options.Audit = audit
+			})
+			folder := map[string]string{"alpha": target.alpha.Path, "beta": target.beta.Path}[bound]
+			other := map[string]string{"alpha": target.beta.Path, "beta": target.alpha.Path}[bound]
+			outside := secretProject(t, folder)
+			writeFiles(t, other, "other.md")
+			in := func(name string) string { return filepath.Join(folder, filepath.FromSlash(name)) }
+			target.brain.SwitchProject(t.Context(), "1001", nil, bound)
+			ask := func(kind, title string) agent.PermissionAsk {
+				return agent.PermissionAsk{Kind: kind, Title: title, Paths: []string{in("src/main.go")}}
+			}
+			cases := []permissionCase{
+				{"run a command that prints the database", agent.PermissionAsk{Kind: "execute", Title: "type telebrain.db", Command: "type telebrain.db"}, false},
+				{"run a harmless command", agent.PermissionAsk{Kind: "execute", Title: "ls", Command: "ls"}, false},
+				{"fetch", agent.PermissionAsk{Kind: "fetch", Title: "Fetch https://example.com"}, false},
+				{"edit", ask("edit", "Edit"), false},
+				{"move", ask("move", "Move"), false},
+				{"delete", ask("delete", "Delete"), false},
+				{"think", agent.PermissionAsk{Kind: "think", Title: "Agent"}, false},
+				{"switch the mode", agent.PermissionAsk{Kind: "switchmode", Title: "ExitPlanMode"}, false},
+				{"an unknown kind with a path", ask("other", "Monitor"), false},
+				{"a tool of the brain", agent.PermissionAsk{Kind: "other", Title: sendMessageTitle}, true},
+				{"a tool of another server", agent.PermissionAsk{Kind: "other", Title: "mcp__owners__send_message"}, false},
+				{"a tool of the brain asked as a command", agent.PermissionAsk{Kind: "execute", Title: sendMessageTitle}, false},
+				{"read a source file", readOf(in("src/main.go")), true},
+				{"read a file of another enabled project", readOf(filepath.Join(other, "other.md")), true},
+				{"read outside every project", readOf(filepath.Join(outside, "elsewhere.txt")), false},
+				{"read through a link out of the project", readOf(in("docs/shared/elsewhere.txt")), false},
+				{"read the database", readOf(in("telebrain.db")), false},
+				{"read a relative path", readOf("src/main.go"), false},
+				{"read without a path", agent.PermissionAsk{Kind: "read", Title: "Read"}, false},
+				{"search without a path", agent.PermissionAsk{Kind: "search", Title: "Grep"}, false},
+				{"search without a path for go files", agent.PermissionAsk{Kind: "search", Title: "Grep", Glob: "*.go"}, true},
+				{"search a folder without secrets", searchOf(in("src"), ""), true},
+				{"search with a pattern that can leave its path", agent.PermissionAsk{Kind: "search", Title: "Grep", Paths: []string{in("src")}, PathsUnsafe: true}, false},
+				{"search with an unsafe pattern and no path", agent.PermissionAsk{Kind: "search", Title: "Grep", PathsUnsafe: true, Glob: "*.go"}, false},
+			}
 
-	sessionGate := askDuringTheDiscussion(t, target.fixture, cases)
+			sessionGate := askDuringTheDiscussion(t, target.fixture, cases)
 
-	audit.mutex.Lock()
-	defer audit.mutex.Unlock()
-	if len(audit.lines) != refusals(cases) {
-		t.Fatalf("%d audit lines for %d refusals: %q", len(audit.lines), refusals(cases), audit.lines)
-	}
-	if !sessionGate.Allow(t.Context(), readOf(in("telebrain.db"))) {
-		t.Fatal("a turn without untrusted content must keep the ordinary rules")
+			audit.mutex.Lock()
+			defer audit.mutex.Unlock()
+			if len(audit.lines) != refusals(cases) {
+				t.Fatalf("%d audit lines for %d refusals: %q", len(audit.lines), refusals(cases), audit.lines)
+			}
+			if !sessionGate.Allow(t.Context(), agent.PermissionAsk{Kind: "execute", Title: "ls", Command: "ls"}) {
+				t.Fatal("a turn without untrusted content must keep the rules of the project")
+			}
+		})
 	}
 }
 

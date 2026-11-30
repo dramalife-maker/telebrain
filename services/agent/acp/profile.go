@@ -37,6 +37,12 @@ type GateEnforcer interface {
 	EnforcesPermissionGate() bool
 }
 
+// everyToolAsker is implemented by a profile whose CLI can be told, by the request that opens or resumes a session, to
+// ask the permission gate before every tool call.
+type everyToolAsker interface {
+	askEveryToolMeta() map[string]any
+}
+
 // ClaudeCodeProfile is the profile of the claude-agent-acp adapter.
 type ClaudeCodeProfile struct{}
 
@@ -63,6 +69,14 @@ func (profile ClaudeCodeProfile) SpawnArgs(base []string, mode domain.Mode) []st
 		args = append(args, permissionModeFlag, profile.ModeID(mode))
 	}
 	return args
+}
+
+// askEveryToolMeta gives the CLI of claude-agent-acp the rule to ask before every tool, which counts over the allow
+// rules of every settings file. Without it the CLI reads files in its working directory, and runs what a settings file
+// allows, without asking (.claude/docs/problems/untrusted-turn-gate-gaps.md).
+func (ClaudeCodeProfile) askEveryToolMeta() map[string]any {
+	permissions := map[string]any{"ask": []string{"*"}}
+	return map[string]any{"claudeCode": map[string]any{"options": map[string]any{"settings": map[string]any{"permissions": permissions}}}}
 }
 
 // ModeID is the session mode id of mode.

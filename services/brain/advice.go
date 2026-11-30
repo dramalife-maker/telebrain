@@ -12,6 +12,7 @@ import (
 	domain "telebrain/domain/agent"
 	"telebrain/domain/chat"
 	"telebrain/domain/inbox"
+	"telebrain/domain/project"
 )
 
 // AdviceDiscussion connects the brain to the discussion of inbox advice.
@@ -28,15 +29,14 @@ type AdviceDiscussion interface {
 type adviceTurn struct {
 	adviceID int64
 	replyTo  string
-	// roots are the normalized folders of the enabled projects; nil when the session is bound to a project.
+	// roots are the normalized folders of the enabled projects.
 	roots []string
 }
 
 // adviceReadGate decides the requests of a session that can discuss an advice. Outside an advice discussion turn it is
-// the base gate. During one no read or search may reach a secret file. In a session bound to a project the base gate,
-// which is the project's, decides everything else; in a session without one a read or a search whose paths all lie in
-// the project folders of the turn is allowed, so is a tool of the brain, and everything else is refused. A refusal
-// writes a line in the audit log.
+// the base gate. During one, in a session bound to a project or not, only these are allowed: a read or a search whose
+// paths all lie in the project folders of the turn and reach no secret file, and a tool of the brain that the base gate
+// lists. Everything else is refused with a line in the audit log.
 type adviceReadGate struct {
 	base  domain.PermissionGate
 	brain *Brain
@@ -57,25 +57,29 @@ func (gate *ToolGate) allowsTitle(title string) bool {
 	return isAllowed
 }
 
+func (gate *ProjectGate) allowsTitle(title string) bool {
+	_, isAllowed := gate.allowedTitles[title]
+	return isAllowed
+}
+
 // Allow implements domain.PermissionGate.
 func (gate *adviceReadGate) Allow(ctx context.Context, ask domain.PermissionAsk) bool {
 	turn, active := gate.brain.adviceTurnOf(gate.key)
 	if !active {
 		return gate.base.Allow(ctx, ask)
 	}
-	isReading := ask.Kind == "read" || ask.Kind == "search"
-	if gate.projectDir != "" {
-		if isReading && reachesSecret(ask, gate.projectDir) {
-			return gate.refuse(ctx, turn, ask)
-		}
-		return gate.base.Allow(ctx, ask)
-	}
 	if allower, isAllower := gate.base.(titleAllower); isAllower && isPlainToolCall(ask) && allower.allowsTitle(ask.Title) {
 		return gate.base.Allow(ctx, ask)
 	}
-	if isReading && pathsInsideRoots(ask, turn.roots) && !reachesSecret(ask, "") {
-		slog.InfoContext(ctx, "advice discussion allowed a read", "advice", turn.adviceID, "kind", ask.Kind, "paths", ask.Paths)
-		return true
+	if ask.Kind == "read" || ask.Kind == "search" {
+		// a search that names no path searches the working directory, which is a project folder in a bound session
+		if ask.Kind == "search" && len(ask.Paths) == 0 && gate.projectDir != "" {
+			ask.Paths = []string{gate.projectDir}
+		}
+		if pathsInsideRoots(ask, turn.roots) && !reachesSecret(ask) {
+			slog.InfoContext(ctx, "advice discussion allowed a read", "advice", turn.adviceID, "kind", ask.Kind, "paths", ask.Paths)
+			return true
+		}
 	}
 	return gate.refuse(ctx, turn, ask)
 }
@@ -116,94 +120,12 @@ func pathsInsideRoots(ask domain.PermissionAsk, roots []string) bool {
 		return false
 	}
 	for _, path := range ask.Paths {
-		resolved, ok := resolvePath(path)
+		resolved, ok := project.RealPath(path)
 		if !ok || !slices.ContainsFunc(roots, func(root string) bool { return pathWithin(root, resolved) }) {
 			return false
 		}
 	}
 	return true
-}
-
-// maxLinkHops bounds how many links one path may lead through.
-const maxLinkHops = 32
-
-// resolvePath is the real path of an absolute path: the deepest existing ancestor is resolved through symbolic links and
-// junctions and the rest follows it. A path with .. must exist.
-func resolvePath(path string) (string, bool) {
-	resolved, ok := evaluatePath(path)
-	for hops := 0; ok && hops <= maxLinkHops; hops++ {
-		next, linked := followLink(resolved)
-		if !linked {
-			return resolved, true
-		}
-		resolved, ok = evaluatePath(next)
-	}
-	return "", false
-}
-
-// followLink replaces the first junction or symbolic link on path with its target; linked is false when there is none.
-// filepath.EvalSymlinks leaves junctions in place. The target of a link to a volume without a drive letter is blank.
-func followLink(path string) (next string, linked bool) {
-	separator := string(filepath.Separator)
-	volume := filepath.VolumeName(path)
-	parts := strings.Split(strings.TrimPrefix(path[len(volume):], separator), separator)
-	current := volume + separator
-	for index, part := range parts {
-		current = filepath.Join(current, part)
-		info, err := os.Lstat(current)
-		if err != nil {
-			break
-		}
-		if info.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
-			continue
-		}
-		target, err := os.Readlink(current)
-		if err != nil {
-			// a reparse point that leads nowhere else, such as a cloud file
-			continue
-		}
-		if strings.HasPrefix(target, `\??\`) || strings.HasPrefix(target, `\\?\Volume`) {
-			return "", true
-		}
-		target = stripVerbatim(target)
-		if !filepath.IsAbs(target) {
-			target = filepath.Join(filepath.Dir(current), target)
-		}
-		return filepath.Join(append([]string{target}, parts[index+1:]...)...), true
-	}
-	return "", false
-}
-
-// evaluatePath is resolvePath for a path without junctions; it leaves the junctions it finds in place.
-func evaluatePath(path string) (string, bool) {
-	if !filepath.IsAbs(path) {
-		return "", false
-	}
-	if slices.Contains(strings.FieldsFunc(path, func(r rune) bool { return r == '/' || r == '\\' }), "..") {
-		real, err := filepath.EvalSymlinks(path)
-		return stripVerbatim(real), err == nil
-	}
-	existing, tail := filepath.Clean(path), []string(nil)
-	for {
-		if real, err := filepath.EvalSymlinks(existing); err == nil {
-			slices.Reverse(tail)
-			return filepath.Join(append([]string{stripVerbatim(real)}, tail...)...), true
-		}
-		parent := filepath.Dir(existing)
-		if parent == existing {
-			return "", false
-		}
-		tail = append(tail, filepath.Base(existing))
-		existing = parent
-	}
-}
-
-// stripVerbatim turns \\?\C:\x into C:\x; a UNC path stays as it is.
-func stripVerbatim(path string) string {
-	if rest, found := strings.CutPrefix(path, `\\?\`); found && !strings.HasPrefix(rest, `UNC\`) {
-		return rest
-	}
-	return path
 }
 
 // pathWithin reports whether path is root or lies below it, comparing layer by layer; case does not matter on Windows.
@@ -236,11 +158,11 @@ func (brain *Brain) readableProjects(ctx context.Context) []inbox.ReadableProjec
 		if !candidate.Enabled {
 			continue
 		}
-		real, err := filepath.EvalSymlinks(candidate.Path)
-		if err != nil {
+		root, ok := project.RealPath(candidate.Path)
+		if !ok {
 			continue
 		}
-		if root, ok := resolvePath(real); ok {
+		if _, err := os.Stat(root); err == nil {
 			projects = append(projects, inbox.ReadableProject{Name: candidate.Name, Root: root})
 		}
 	}
@@ -282,16 +204,11 @@ func (brain *Brain) adviceTurnFor(ctx context.Context, active *slot, message cha
 		return nil, "", fmt.Errorf("討論建議 #%d 需要尊重權限閘門的 agent：%w", advice.ID, domain.ErrUngatedAgent)
 	}
 	turn := &adviceTurn{adviceID: advice.ID, replyTo: message.MessageID}
-	bound := active.record.ProjectID != nil
-	var projects []inbox.ReadableProject
-	if !bound {
-		projects = brain.readableProjects(ctx)
-		turn.roots = make([]string, 0, len(projects))
-		for _, project := range projects {
-			turn.roots = append(turn.roots, project.Root)
-		}
+	projects := brain.readableProjects(ctx)
+	for _, readable := range projects {
+		turn.roots = append(turn.roots, readable.Root)
 	}
-	return turn, inbox.DiscussionNote(advice) + inbox.AdviceReadNote(projects, bound), nil
+	return turn, inbox.DiscussionNote(advice) + inbox.AdviceReadNote(projects), nil
 }
 
 // Busy reports whether the session of the conversation is answering a message now.

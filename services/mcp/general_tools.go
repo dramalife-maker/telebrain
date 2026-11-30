@@ -268,32 +268,34 @@ func (tools *GeneralTools) SendFile(ctx context.Context, arguments SendFileArgum
 	return "已排入檔案。"
 }
 
-// sendablePath is the real path of a regular file of at most 50 MiB that lies inside an enabled project. A path
-// outside every enabled project is refused before the file is looked at, so the answer does not tell whether a file
-// outside the projects exists.
+// sendablePath is the final path, with symbolic links and junctions followed, of a regular file of at most 50 MiB that
+// lies inside an enabled project; the path it returns is the one it checked. A path outside every enabled project is
+// refused before the file is looked at, so the answer does not tell whether a file outside the projects exists.
 func (tools *GeneralTools) sendablePath(ctx context.Context, path string) (string, error) {
 	listed, err := tools.projects.Handle(ctx)
 	if err != nil {
 		return "", err
 	}
-	located, err := locatePath(path)
-	if err != nil || !withinProject(listed, located) {
+	absolute, err := absolutePath(path)
+	if err != nil {
 		return "", errors.New("路徑不在任何已啟用的專案內。")
 	}
-	resolved, err := resolveExisting(path)
-	if err != nil {
-		return "", errors.New("無法解析路徑；請傳絕對路徑。")
+	located, ok := project.RealPath(absolute)
+	if !ok || !withinProject(listed, located) {
+		return "", errors.New("路徑不在任何已啟用的專案內。")
 	}
-	info, err := os.Stat(resolved)
+	info, err := os.Stat(located)
 	switch {
-	case err == nil && info.IsDir():
+	case err != nil:
+		return "", errors.New("無法解析路徑；請傳絕對路徑。")
+	case info.IsDir():
 		return "", errors.New("路徑是目錄，不是檔案。")
-	case err != nil || !info.Mode().IsRegular():
+	case !info.Mode().IsRegular():
 		return "", errors.New("檔案不存在。")
 	case info.Size() > maxSendFileBytes:
 		return "", errors.New("檔案超過 50 MiB。")
 	}
-	return resolved, nil
+	return located, nil
 }
 
 // withinProject reports whether path is an enabled project directory or lies below one.
@@ -305,42 +307,6 @@ func withinProject(listed []project.Project, path string) bool {
 		}
 	}
 	return false
-}
-
-// locatePath is the absolute path with the symbolic links resolved as far as the path exists; the part that does not
-// exist is kept as written.
-func locatePath(path string) (string, error) {
-	absolute, err := absolutePath(path)
-	if err != nil {
-		return "", err
-	}
-	existing, missing := absolute, ""
-	for {
-		resolved, err := filepath.EvalSymlinks(existing)
-		if err == nil {
-			return strings.TrimPrefix(filepath.Join(resolved, missing), `\\?\`), nil
-		}
-		parent := filepath.Dir(existing)
-		if parent == existing {
-			return absolute, nil
-		}
-		missing = filepath.Join(filepath.Base(existing), missing)
-		existing = parent
-	}
-}
-
-// resolveExisting is the absolute path of an existing file with symbolic links resolved; a leading ~ is the home
-// directory.
-func resolveExisting(path string) (string, error) {
-	absolute, err := absolutePath(path)
-	if err != nil {
-		return "", err
-	}
-	resolved, err := filepath.EvalSymlinks(absolute)
-	if err != nil {
-		return "", err
-	}
-	return strings.TrimPrefix(resolved, `\\?\`), nil
 }
 
 // absolutePath is the absolute form of path; a leading ~ is the home directory.

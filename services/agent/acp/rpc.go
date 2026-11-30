@@ -22,6 +22,8 @@ type SessionParams struct {
 	SessionID  string           `json:"sessionId,omitempty"`
 	Cwd        string           `json:"cwd"`
 	MCPServers []mcpServerParam `json:"mcpServers"`
+	// Meta carries what only one agent adapter reads.
+	Meta map[string]any `json:"_meta,omitempty"`
 }
 
 // setSessionMode asks the agent to switch to the session mode with modeID.

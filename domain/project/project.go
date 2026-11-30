@@ -101,11 +101,11 @@ func ResolvePath(path string) (string, error) {
 	if err != nil {
 		return "", &Error{message: fmt.Sprintf("無法解析路徑 %s：%v", expanded, err)}
 	}
-	resolved, err := filepath.EvalSymlinks(absolute)
-	if err != nil {
-		return "", &Error{message: fmt.Sprintf("無法解析路徑 %s：%v", expanded, err)}
+	resolved, ok := RealPath(absolute)
+	if !ok {
+		return "", &Error{message: fmt.Sprintf("無法解析路徑 %s。", expanded)}
 	}
-	return strings.TrimPrefix(resolved, `\\?\`), nil
+	return resolved, nil
 }
 
 // expandHome replaces a leading ~ that stands alone or is followed by a separator with the home directory.
