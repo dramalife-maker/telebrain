@@ -239,7 +239,13 @@ async function fixture(browser, options = {}) {
         body: 'event: hello\ndata: {}\n\n',
       });
     }
-    if (url.pathname === '/api/status') body = { ok: true, mode: 'running', version: 'review fixture', uptime_seconds: 3600, settings_pending_apply: serverPending };
+    if (url.pathname === '/api/status') body = { ok: true, mode: 'running', startup_complete: true, version: 'review fixture', uptime_seconds: 3600, settings_pending_apply: serverPending };
+    // runningStatus 覆寫執行中 origin 的狀態；回 null 代表連不上
+    if (url.pathname === '/api/status' && running && options.runningStatus) {
+      const answer = options.runningStatus();
+      if (answer === null) return route.abort();
+      body = { ...body, ...answer };
+    }
     if (url.pathname === '/api/status' && options.status && !running) body = options.status();
     if (url.pathname === '/api/changelog') {
       body = options.changelog || {
@@ -376,6 +382,25 @@ async function toChatsStep(page, token = setupToken) {
   await nextStep(page);
   await page.locator('#setup-step-2').waitFor();
 }
+
+// assertNoWayToAdvanced 確認精靈的這一步沒有進階設定的入口：沒有按鈕，按大腦指示也不離開精靈。
+async function assertNoWayToAdvanced(page, step) {
+  assert.equal(await page.getByRole('button', { name: '進階設定' }).count(), 0, `${step} offers the advanced settings`);
+  const shown = await visibleStepCards(page);
+  await page.locator('#brain-indicator').evaluate(button => button.click());
+  assert.equal(await page.locator('#view-settings nav.side').isVisible(), false, `${step}: the brain indicator opens the settings list`);
+  assert.deepEqual(await visibleStepCards(page), shown, `${step}: the brain indicator moves the wizard`);
+}
+
+// startingStep 是啟動步驟畫面的狀態：步驟列目前的步驟、等待中的文字（沒有等待為 null）、是否顯示連不上的提示。
+const startingStep = page => page.evaluate(() => {
+  const visible = id => document.getElementById(id).getClientRects().length > 0;
+  return {
+    current: document.querySelector('#setup-starting-steps li[data-state="current"]')?.dataset.step ?? null,
+    waiting: visible('setup-starting-waiting') ? document.getElementById('setup-starting-waiting').textContent.trim() : null,
+    problem: visible('setup-starting-problem'),
+  };
+});
 
 // toStartStep 偵測後選第 pick 個對話，走到啟動步驟。
 async function toStartStep(page, pick) {
@@ -4442,7 +4467,9 @@ async function check(name, body) {
       await first.page.waitForSelector('#view-settings.simple-setup');
       assert(await first.page.locator('#simple-setup').isVisible());
       await first.page.goto('http://telebrain.test/?view=schedule');
-      await first.page.waitForSelector('#view-schedule:visible');
+      await first.page.waitForSelector('#view-settings.simple-setup');
+      assert.equal(await first.page.locator('#view-schedule').isVisible(), false);
+      assert.equal(new URL(first.page.url()).searchParams.get('view'), 'settings');
       await first.context.close();
     });
 
@@ -5360,7 +5387,7 @@ async function check(name, body) {
 
       await toStartStep(page, 0);
       await page.locator('#setup-start').click();
-      await page.locator('#setup-done').waitFor();
+      await page.locator('#setup-starting').waitFor();
       const saved = calls.find(c => c.path === '/settings/api/config').body;
       assert.equal(saved.brain.agent, 'codex');
       assert.equal(saved.brain.model, null);
@@ -5405,6 +5432,7 @@ async function check(name, body) {
       assert.equal(await broken.page.locator('#setup-brain-list [data-brain]').count(), 5);
       await broken.context.close();
     });
+    // spectra-scenario: setup-wizard / Private chat as home
     await check('setup save and start runs save then apply without a dialog and waits for the running console', async () => {
       const { context, page, calls, state, errors } = await openSetup(browser);
       await toStartStep(page, 1);
@@ -5414,8 +5442,10 @@ async function check(name, body) {
       state.apply.body = { ok: false, error: '無法啟動' };
       await page.locator('#setup-start').click();
       await page.locator('#banner.error').waitFor();
-      assert.match(await page.locator('#banner').innerText(), /無法啟動/);
+      assert.match(await page.locator('#banner').innerText(), /啟動失敗：無法啟動/);
       assert.equal(await page.locator('#setup-done').isVisible(), false);
+      assert.equal(await page.locator('#setup-starting').isVisible(), false);
+      assert.deepEqual(await visibleStepCards(page), ['setup-step-start']);
       assert.equal(await page.locator('#setup-start').isDisabled(), false, 'start can be retried');
       assert.equal(await page.locator('[id="f-chat.token"]').inputValue(), setupToken);
 
@@ -5428,16 +5458,15 @@ async function check(name, body) {
       calls.length = 0;
       await page.locator('#setup-start').click();
       assert.equal(await page.locator('#setup-start').innerText(), '啟動中…');
-      await page.locator('#setup-done').waitFor();
+      await page.locator('#setup-starting').waitFor();
       assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), ['POST /settings/api/apply'], 'saved settings are not written again');
       assert.equal(await page.locator('#settings-apply-overlay').isVisible(), false, 'no apply confirmation in first-run');
-      // 執行中的控制台還沒回應：停在啟動中，附上連結
-      assert.equal(await page.locator('#setup-done-card-title').innerText(), '正在啟動');
-      assert.equal(await page.locator('#setup-done-next').isVisible(), false);
-      assert.equal(await page.locator('#setup-step-start').isVisible(), false);
+      // 執行中的控制台還沒回應：停在啟動步驟
+      assert.deepEqual(await startingStep(page), { current: 'start', waiting: '啟動中…', problem: false });
+      assert.equal(await page.locator('#setup-done').isVisible(), false);
+      assert.deepEqual(await visibleStepCards(page), []);
       assert.equal(await page.locator('#setup-start').isVisible(), false);
-      assert.equal(await page.locator('#setup-go-overview').getAttribute('href'), 'http://telebrain.test:8765/?view=overview');
-      assert.equal(await page.locator('#setup-go-settings').getAttribute('href'), 'http://telebrain.test:8765/?view=settings');
+      assert.equal(await page.locator('[data-tool="overview"]').isDisabled(), true);
       assert.deepEqual(errors, []);
       await context.close();
 
@@ -5445,7 +5474,7 @@ async function check(name, body) {
       await toStartStep(dm.page, 0);
       assert.match(await dm.page.locator('#setup-summary').innerText(), /和 bot 的私訊/);
       await dm.page.locator('#setup-start').click();
-      await dm.page.locator('#setup-done').waitFor();
+      await dm.page.locator('#setup-starting').waitFor();
       assert.deepEqual(dm.calls.find(c => c.path === '/settings/api/config').body.chat.allowed, { 10000001: { user_ids: [10000001], require_mention: false } });
       assert.equal(dm.calls.find(c => c.path === '/settings/api/config').body.chat.group_id, 10000001);
       await dm.context.close();
@@ -5484,6 +5513,89 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('save and start follows the new port and stays on the start step until startup completes', async () => {
+      const saved = { ...config, mcp: { host: '127.0.0.1', port: 8766 } };
+      let stored = null;
+      let complete = false;
+      let polls = 0;
+      const { context, page, errors } = await openSetup(browser, { runningOrigin: 'http://telebrain.test:8766', runningConfig: saved, storedConfig: () => stored, probeMs: 30,
+        runningStatus: () => { polls++; return { startup_complete: complete }; } });
+      await toStartStep(page, 0);
+      stored = saved;
+      await page.locator('#setup-start').click();
+      await page.waitForURL(url => url.port === '8766' && url.searchParams.get('setup') === 'starting');
+      await page.locator('#setup-starting').waitFor();
+      // 狀態回報 running 但啟動未完成：問了好幾次仍停在啟動步驟
+      const before = polls;
+      await page.waitForFunction(() => !!document.getElementById('setup-starting'));
+      for (let waited = 0; polls < before + 5 && waited < 100; waited++) await page.waitForTimeout(30);
+      assert(polls >= before + 5, `the status was asked ${polls - before} more times`);
+      assert.deepEqual(await startingStep(page), { current: 'start', waiting: '啟動中…', problem: false });
+      assert.equal(await page.locator('#inbox-setup').isVisible(), false);
+      assert.equal(await page.locator('#form').isVisible(), false);
+      await page.screenshot({ path: path.join(output, 'setup-starting-1280.png'), fullPage: true });
+      assert.equal(await page.locator('#view-settings nav.side').isVisible(), false);
+      assert.equal(await page.locator('[data-tool="overview"]').isDisabled(), true);
+      await page.evaluate(() => window.__emitLiveEvent('settings'));
+      await page.waitForTimeout(100);
+      assert.equal(new URL(page.url()).searchParams.get('setup'), 'starting');
+      assert.equal(await page.locator('#setup-starting').isVisible(), true);
+
+      complete = true;
+      await page.locator('#inbox-setup').waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('setup'), 'inbox');
+      assert.equal(new URL(page.url()).searchParams.get('from_port'), '8765');
+      assert.equal(await page.locator('#setup-starting').isVisible(), false);
+      assert.equal(await page.locator('[data-tool="overview"]').isDisabled(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('a failed start stays on the start step with the reason', async () => {
+      const { context, page, state, errors } = await openSetup(browser);
+      await toStartStep(page, 0);
+      state.apply = { status: 200, body: { ok: false, error: 'bot token 驗證失敗：getMe: 401 Unauthorized' }, delay: 400 };
+      await page.locator('#setup-start').click();
+      assert.equal(await page.locator('#setup-start').innerText(), '啟動中…');
+      assert.equal(await page.locator('#banner.error').count(), 0, 'no verdict yet');
+      await page.locator('#banner.error').waitFor();
+      assert.equal(await page.locator('#banner').innerText(), '啟動失敗：bot token 驗證失敗：getMe: 401 Unauthorized');
+      assert.deepEqual(await visibleStepCards(page), ['setup-step-start']);
+      assert.equal(await page.locator('#setup-start').innerText(), '儲存並啟動');
+      assert.equal(await page.locator('#setup-starting').isVisible(), false);
+      assert.equal(new URL(page.url()).origin, 'http://telebrain.test');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('a console that never answers after the apply says where to look', async () => {
+      const { context, page, errors } = await openSetup(browser, { probeMs: 10 });
+      await toStartStep(page, 0);
+      await page.locator('#setup-start').click();
+      await page.locator('#setup-starting-problem').waitFor();
+      assert.match(await page.locator('#setup-starting-problem').innerText(), /連不上 telebrain，請看系統匣的訊息或日誌。/);
+      assert.equal(new URL(await page.locator('#setup-starting-link').getAttribute('href')).origin, 'http://telebrain.test:8765');
+      assert.deepEqual(await startingStep(page), { current: 'start', waiting: null, problem: true });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('the start step reports a console that stops answering and goes on when it returns', async () => {
+      let answer = { startup_complete: false };
+      const { context, page, errors } = await openSetup(browser, { runningOrigin: 'http://telebrain.test:8766', runningConfig: config, probeMs: 20, runningStatus: () => answer });
+      await page.goto('http://telebrain.test:8766/?view=settings&setup=starting');
+      await page.locator('#setup-starting').waitFor();
+      assert.deepEqual(await startingStep(page), { current: 'start', waiting: '啟動中…', problem: false });
+      answer = null;
+      await page.locator('#setup-starting-problem').waitFor();
+      assert.deepEqual(await startingStep(page), { current: 'start', waiting: '啟動中…', problem: true });
+      answer = { startup_complete: false };
+      await page.locator('#setup-starting-problem').waitFor({ state: 'hidden' });
+      answer = { startup_complete: true };
+      await page.locator('#inbox-setup').waitFor();
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     await check('setup wizard hides the first-run notice and keeps the unreadable-settings one', async () => {
       const fresh = await openSetup(browser, { notice: '尚未建立設定，填好後按儲存即可' });
       assert.equal(await fresh.page.locator('#banner').isVisible(), false);
@@ -5493,6 +5605,7 @@ async function check(name, body) {
       await broken.context.close();
     });
 
+    // spectra-scenario: setup-wizard / Steps in order
     await check('setup wizard shows one step at a time under the step bar', async () => {
       const { context, page, errors } = await openSetup(browser);
       await page.locator('#setup-brain-list input:checked').waitFor();
@@ -5501,20 +5614,23 @@ async function check(name, body) {
       assert.deepEqual(await visibleStepCards(page), ['setup-brain']);
       assert.equal(await page.locator('#setup-back').isVisible(), false);
       assert.equal(await page.locator('#setup-start').isVisible(), false);
-      assert.equal(await page.locator('#advanced-settings').isVisible(), true);
+      await assertNoWayToAdvanced(page, 'provider');
 
       await nextStep(page);
       assert.deepEqual(await visibleStepCards(page), ['setup-step-1']);
       assert.equal(await page.locator('#setup-next').isDisabled(), true, 'the token comes first');
       await page.locator('[id="f-chat.token"]').fill('not-a-token');
       assert.equal(await page.locator('#setup-next').isDisabled(), true);
+      await assertNoWayToAdvanced(page, 'token');
       await page.locator('[id="f-chat.token"]').fill(setupToken);
       await nextStep(page);
       assert.deepEqual(await visibleStepCards(page), ['setup-step-2']);
+      await assertNoWayToAdvanced(page, 'chats');
       await page.locator('#setup-detect').click();
       await page.locator('#setup-results input[type=radio]').nth(1).check();
       await nextStep(page);
       assert.deepEqual(await visibleStepCards(page), ['setup-step-start']);
+      await assertNoWayToAdvanced(page, 'start');
       assert.equal(await page.locator('#setup-next').isVisible(), false);
       assert.deepEqual(await page.locator('#setup-steps li').evaluateAll(items => items.map(i => i.dataset.state)), ['done', 'done', 'done', 'current', 'todo']);
       await page.locator('#setup-summary [data-edit="provider"]').click();
@@ -5523,6 +5639,68 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('the top tabs are disabled while the wizard is open and no view leads out of it', async () => {
+      const { context, page, errors } = await openSetup(browser);
+      await page.locator('#setup-brain-list input:checked').waitFor();
+      const tabs = () => page.locator('nav.tools [data-tool]').evaluateAll(buttons => buttons.map(b => [b.disabled, b.title, getComputedStyle(b).opacity]));
+      const locked = await tabs();
+      assert.equal(locked.length, 6);
+      for (const [disabled, title, opacity] of locked) {
+        assert.equal(disabled, true);
+        assert.equal(title, '完成設定後可用');
+        assert(Number(opacity) < 1, 'a disabled tab looks greyed out');
+      }
+      assert.deepEqual(await page.locator('#brain-indicator').evaluate(b => [b.disabled, b.title]), [true, '完成設定後可用']);
+
+      const assertInWizard = async where => {
+        await page.locator('#setup-brain').waitFor();
+        assert.deepEqual(await visibleStepCards(page), ['setup-brain'], where);
+        assert.equal(await page.locator('[data-tool-panel]:visible').evaluateAll(panels => panels.map(p => p.dataset.toolPanel).join()), 'settings', where);
+        assert.equal(new URL(page.url()).searchParams.get('view'), 'settings', where);
+      };
+      for (const tool of ['overview', 'calendar', 'inbox', 'schedule', 'data']) {
+        await page.locator(`[data-tool="${tool}"]`).evaluate(button => button.click());
+        await page.evaluate(name => showTool(name), tool);
+        await assertInWizard(`after asking for ${tool}`);
+      }
+      for (const query of ['?view=overview', '?view=calendar', '?view=inbox&section=advice-1', '?view=schedule', '?view=data&section=memories', '?view=settings&section=brain', '?view=status', '?view=logs']) {
+        await page.goto('http://telebrain.test/' + query);
+        await page.locator('#setup-brain-list input:checked').waitFor();
+        await assertInWizard(query);
+      }
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('a tab pressed before the settings arrive still ends in the wizard', async () => {
+      const { context, page, errors } = await openSetup(browser);
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      await context.route('http://telebrain.test/settings/api/config', async route => {
+        await gate;
+        return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ config: blankConfig, source: 'template' }) });
+      });
+      await page.goto('http://telebrain.test/?view=settings');
+      await page.locator('[data-tool="calendar"]').click();
+      assert.equal(await page.locator('#view-calendar').isVisible(), true, 'the settings have not arrived yet');
+      release();
+      await page.locator('#setup-brain-list input:checked').waitFor();
+      assert.deepEqual(await visibleStepCards(page), ['setup-brain']);
+      assert.equal(await page.locator('#view-calendar').isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('the top tabs work once the first setup is saved', async () => {
+      const { context, page, errors } = await fixture(browser);
+      const tabs = await page.locator('nav.tools [data-tool]').evaluateAll(buttons => buttons.map(b => [b.disabled, b.title]));
+      assert.deepEqual(tabs, Array(6).fill([false, '']));
+      assert.deepEqual(await page.locator('#brain-indicator').evaluate(b => [b.disabled, b.title]), [false, '']);
+      await page.locator('[data-tool="calendar"]').click();
+      await page.locator('#view-calendar').waitFor();
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
     await check('leaving the AI Provider step with a provider that is not installed asks first', async () => {
       const { context, page, errors } = await openSetup(browser);
       await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
@@ -5668,10 +5846,10 @@ async function check(name, body) {
       await page.locator('#setup-brain-list input:checked').waitFor();
       assert.equal(await page.locator('#view-settings input:not([type=radio]):visible').count(), 0, 'the first step asks for no typed field');
       assert.equal(await page.locator('#setup-brain-list input[type=radio]:visible').count(), 5, 'first-run offers the five brains');
-      await page.locator('#advanced-settings').click();
-      assert(await page.locator('#view-settings nav.side').isVisible());
-
-      // Test Item 2: first run -> advanced -> brain -> edit agent -> cancel retains original value without dirty changes
+      await context.close();
+    });
+    await check('cancelling a brain change keeps the stored agent and leaves nothing to save', async () => {
+      const { context, page } = await fixture(browser, { config: { ...config, agents: namedAgents('claude-code', 'temporary-agent') } });
       await page.locator('[data-section="brain"]').click();
       const agentInput = page.locator('[id="f-brain.agent"]');
       const agentRow = page.locator('.readfirst-row').filter({ has: agentInput });
@@ -5686,13 +5864,10 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('brain shortcut preserves first-run home allowlist', async () => {
-      const { context, page } = await fixture(browser, { firstRun: true, config: { ...config, agents: namedAgents('claude-code', 'custom-agent') } });
+    await check('brain indicator opens the brain section and a saved change waits for a restart', async () => {
+      const { context, page } = await fixture(browser, { config: { ...config, agents: namedAgents('claude-code', 'custom-agent') } });
       await page.locator('#brain-indicator').click();
       assert(await page.locator('[data-section-panel="brain"]').isVisible());
-      assert.deepEqual(await page.evaluate(() => collect().chat.allowed), {
-        '-456': { user_ids: [123], require_mention: false },
-      });
       await modifyField(page, '[id="f-brain.agent"]', 'custom-agent');
       await page.locator('#save').click();
       await page.waitForFunction(() => !document.getElementById('save').disabled);
@@ -5700,7 +5875,6 @@ async function check(name, body) {
       assert.match(await page.locator('#settings-pending-text').innerText(), /重啟才會生效/);
       await context.close();
     });
-
     await check('populated model catalog has accessible toggles', async () => {
       const { context, page } = await fixture(browser, { models: true });
       await page.locator('[data-section="models"]').click();

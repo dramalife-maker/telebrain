@@ -71,17 +71,15 @@ func startRunning(t *testing.T, instance *harness) string {
 // Feature: 待辦同步由 supervisor 管理
 //
 //	Scenario: 同步在 Telegram 連線之前就啟動，Telegram 連不上時行程結束，同步也隨之停止（go-sync-decouple: Todo sync runs without Telegram）
-//	  Given getMe 失敗（且卡住直到放行）的 Bot API 與同步啟動器
-//	  When 設定並 apply
+//	  Given getMe 失敗（且卡住直到放行）的 Bot API 與同步啟動器，設定已存好
+//	  When 啟動
 //	  Then getMe 還沒回覆時同步已啟動（start）；放行後 Run 回傳 getMe 錯誤，同步停止（stop）
 func Test_Supervisor_StartsTheSyncBeforeTelegram_AndStopsItWhenRunEnds(t *testing.T) {
 	telegram := newFakeTelegram(t, false)
 	telegram.holdGetMe = make(chan struct{})
 	starter := &recordingSync{}
-	instance := startSupervisorSync(t, telegram.server.URL, nil, starter)
-	setupBase := instance.waitSetupBase(t)
-	requestJSON[okBody](t, instance, http.MethodPut, setupBase+"/settings/api/config", buildSettingsConfig(reservePort(t)))
-	requestJSON[okBody](t, instance, http.MethodPost, setupBase+"/settings/api/apply", nil)
+	stored := buildSettingsConfig(reservePort(t))
+	instance := startSupervisorStored(t, telegram.server.URL, &stored, nil, starter, nil, nil)
 
 	starter.waitFor(t, "start")
 	close(telegram.holdGetMe)
@@ -167,10 +165,8 @@ func Test_Supervisor_ManualSyncWorksBeforeTelegramIsConnected(t *testing.T) {
 	service := todosyncservice.NewService(todosyncservice.Dependencies{
 		Connectors: store, Settings: store, Types: emptyTypes{}, Links: store, Publisher: discardEvents{},
 	}, runner)
-	instance := startSupervisorSync(t, telegram.server.URL, nil, service)
-	setupBase := instance.waitSetupBase(t)
-	requestJSON[okBody](t, instance, http.MethodPut, setupBase+"/settings/api/config", buildSettingsConfig(reservePort(t)))
-	requestJSON[okBody](t, instance, http.MethodPost, setupBase+"/settings/api/apply", nil)
+	stored := buildSettingsConfig(reservePort(t))
+	instance := startSupervisorStored(t, telegram.server.URL, &stored, nil, service, nil, nil)
 
 	triggered := todosync.ErrNotReady
 	deadline := time.Now().Add(waitTimeout)

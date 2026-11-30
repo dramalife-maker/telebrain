@@ -76,8 +76,8 @@ func waitForRunningLoop(t *testing.T, instance *harness, base string) {
 // Feature: 收件匣 digest 由 supervisor 管理
 //
 //	Scenario: Telegram 連上後啟動 digest 並帶著 bot client 與目前設定，套用設定時先停再啟，取消時停止；Telegram 連不上時不啟動（go-inbox-candidates: Digest and inbox API parity）
-//	  Given 執行中的 supervisor 與 inbox 啟動器；另一個 getMe 失敗的 supervisor
-//	  When 進入 running、再 apply 一次、取消；另一個設定並 apply
+//	  Given 執行中的 supervisor 與 inbox 啟動器；另一個 getMe 失敗、已存好設定的 supervisor
+//	  When 進入 running、再 apply 一次、取消；另一個啟動
 //	  Then 事件依序為 start、stop、start、stop，啟動時拿到 bot client 與設定的主場群組；getMe 失敗的那個從未啟動
 func Test_Supervisor_StartsTheInboxAfterTelegram(t *testing.T) {
 	starter := &recordingInbox{}
@@ -103,10 +103,8 @@ func Test_Supervisor_StartsTheInboxAfterTelegram(t *testing.T) {
 	starter.waitFor(t, "start,stop,start,stop")
 
 	failing := &recordingInbox{}
-	rejected := startSupervisorFull(t, newFakeTelegram(t, false).server.URL, nil, nil, nil, failing)
-	setupBase := rejected.waitSetupBase(t)
-	requestJSON[okBody](t, rejected, http.MethodPut, setupBase+"/settings/api/config", buildSettingsConfig(reservePort(t)))
-	requestJSON[okBody](t, rejected, http.MethodPost, setupBase+"/settings/api/apply", nil)
+	stored := buildSettingsConfig(reservePort(t))
+	rejected := startSupervisorStored(t, newFakeTelegram(t, false).server.URL, &stored, nil, nil, nil, nil, failing)
 	select {
 	case <-rejected.runResult:
 	case <-time.After(waitTimeout):
@@ -123,7 +121,7 @@ func Test_Supervisor_StartsTheInboxAfterTelegram(t *testing.T) {
 // Feature: 啟動預檢
 //
 //	Scenario: forum 群組裡 bot 不是管理員時啟動中止：不問候、不啟動 digest、Run 結束；非 forum 群組只警告、照常啟動（go-remaining-parity: Group id preflight and browser launch parity）
-//	  Given group_id 是 forum 而 bot 只是一般成員的 Telegram；另一個 group_id 是非 forum 群組的 Telegram
+//	  Given group_id 是 forum 而 bot 只是一般成員的 Telegram，設定已存好；另一個 group_id 是非 forum 群組的 Telegram
 //	  When 進入 running
 //	  Then 前者 Run 結束、沒有 sendMessage、digest 從未啟動；後者照常啟動並送出問候
 func Test_Supervisor_Preflight_AbortsOnAForumWithoutRights(t *testing.T) {
@@ -131,10 +129,8 @@ func Test_Supervisor_Preflight_AbortsOnAForumWithoutRights(t *testing.T) {
 	denied.getChat = `{"ok":true,"result":{"id":-1001,"type":"supergroup","is_forum":true}}`
 	denied.getChatMember = `{"ok":true,"result":{"status":"member"}}`
 	blockedInbox := &recordingInbox{}
-	rejected := startSupervisorFull(t, denied.server.URL, nil, nil, nil, blockedInbox)
-	setupBase := rejected.waitSetupBase(t)
-	requestJSON[okBody](t, rejected, http.MethodPut, setupBase+"/settings/api/config", buildSettingsConfig(reservePort(t)))
-	requestJSON[okBody](t, rejected, http.MethodPost, setupBase+"/settings/api/apply", nil)
+	stored := buildSettingsConfig(reservePort(t))
+	rejected := startSupervisorStored(t, denied.server.URL, &stored, nil, nil, nil, nil, blockedInbox)
 	select {
 	case <-rejected.runResult:
 	case <-time.After(waitTimeout):

@@ -28,6 +28,8 @@ type Response struct {
 	SettingsPendingApply bool        `json:"settings_pending_apply"`
 	// OccupiedPort is the port that kept the runtime from starting, null otherwise.
 	OccupiedPort *uint16 `json:"occupied_port"`
+	// StartupComplete is true once running mode has started every component and sent its greeting.
+	StartupComplete bool `json:"startup_complete"`
 }
 
 // Get returns the mode, version and uptime.
@@ -41,5 +43,6 @@ func (controller *Controller) Get(*handler.EmptyRequest) (Response, error) {
 		UptimeSeconds:        snapshot.UptimeSeconds,
 		SettingsPendingApply: snapshot.SettingsPendingApply,
 		OccupiedPort:         snapshot.OccupiedPort,
+		StartupComplete:      snapshot.StartupComplete,
 	}, nil
 }

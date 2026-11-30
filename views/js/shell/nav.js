@@ -28,13 +28,21 @@ for (const btn of document.querySelectorAll('nav.tools [data-tool]')) {
 }
 
 el('shell-settings').addEventListener('click', () => showTool('settings', settingsSection));
-el('brain-indicator').addEventListener('click', () => {
-  if (simpleMode) openAdvanced();
-  showTool('settings', 'brain');
-});
+el('brain-indicator').addEventListener('click', () => showTool('settings', 'brain'));
 
+const WIZARD_LOCKED_HINT = '完成設定後可用';
+
+// 精靈進行中（simpleMode）停用頂部分頁與大腦指示。
+function lockShellNavigation(locked) {
+  for (const button of [...document.querySelectorAll('nav.tools [data-tool]'), el('brain-indicator')]) {
+    button.disabled = locked;
+    button.title = locked ? WIZARD_LOCKED_HINT : '';
+  }
+}
+
+// 精靈進行中不論要求哪個工具，都停在設定頁的精靈。
 function showTool(name, section) {
-  const resolved = resolveView(name, section);
+  const resolved = simpleMode ? resolveView('settings', 'chat') : resolveView(name, section);
   name = resolved.tool;
   leaveCompletionView();
   leaveInboxSetup();

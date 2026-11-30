@@ -630,7 +630,6 @@
           <button type="button" id="setup-next" class="setup-primary">下一步</button>
           <button type="button" id="setup-start" class="setup-primary"><span id="setup-spinner" class="setup-spinner" aria-hidden="true" hidden></span><span id="setup-start-text">儲存並啟動</span></button>
         </div>
-        <div class="setup-advanced"><button type="button" id="advanced-settings" class="setup-link">進階設定</button></div>
       </div>
       <section id="port-conflict" aria-labelledby="port-conflict-heading" hidden>
         <div class="setup-done-heading">
@@ -645,6 +644,15 @@
             <button type="button" id="use-free-port">改用空的 port 並啟動</button>
             <button type="button" id="port-conflict-advanced" class="setup-link">進階設定</button>
           </div>
+        </div>
+      </section>
+      <section id="setup-starting" aria-labelledby="setup-starting-heading" hidden>
+        <p id="setup-starting-steps-compact" class="setup-step-compact"></p>
+        <ol id="setup-starting-steps" class="setup-step-bar" aria-label="設定步驟"></ol>
+        <div class="setup-card">
+          <div class="setup-card-head"><h2 id="setup-starting-heading">確認後啟動</h2></div>
+          <p id="setup-starting-waiting" class="setup-starting-waiting" role="status"><span class="setup-spinner" aria-hidden="true"></span><span>啟動中…</span></p>
+          <p id="setup-starting-problem" class="setup-message" role="alert" hidden>連不上 telebrain，請看系統匣的訊息或日誌。<a id="setup-starting-link">重新連線</a></p>
         </div>
       </section>
       <section id="inbox-setup" aria-labelledby="inbox-setup-heading" hidden>

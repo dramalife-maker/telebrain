@@ -47,7 +47,7 @@ views/
     │   └── sessions.js # 依情境篩選的對話紀錄表格與本地時區時間
     ├── settings/       # 設定工具
     │   ├── state.js    # 設定工具狀態（dirty 檢查、快照比較、表單變更監聽與未儲存提示）
-    │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單收合列與摘要、進階設定切換
+    │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單收合列與摘要
     │   ├── agents.js   # Agent 搜尋、可收合清單渲染、啟用切換、刪除確認框與「改為停用」、模型選擇連動
     │   ├── models.js   # AI Provider 區的分頁與各 profile 模型型錄：搜尋與顯示全部過濾、模型啟用即時勾選與反饋
     │   ├── inbox.js    # 收件匣規則、白名單獨立分組（私訊／群組分頁與最近對話挑選）、個人帳號先讀後改列與 user-client 登入表單
@@ -57,7 +57,7 @@ views/
     │   ├── brain-guides.js # 各 AI Provider 的安裝與登入教學（install／login 步驟、可複製指令、官方連結）
     │   ├── brain-setup.js # 精靈的「選擇 AI Provider」步驟（startBrainSetup）與共用的教學節點（brainGuideNodes）、握手（handshakeResult）
     │   ├── providers.js # AI Provider 區所選分頁：安裝狀態、重新檢查、教學、限制、各 Provider 的指令／參數／環境變數編輯與建立 Agent（collectProviders, defaultProviderId, validateProviderInputs, markProvidersSaved）；agent 列的 Provider 選項由它提供
-    │   ├── setup.js    # 首次設定精靈：步驟列與一次一步、token 格式檢查、對話偵測（POST /settings/api/setup/detect）、續填 cookie、啟動前摘要、轉到執行中控制台與完成畫面（refreshSetupSteps, enterSetupMode, showSetupDone, showCompletionView）
+    │   ├── setup.js    # 首次設定精靈：步驟列與一次一步、token 格式檢查、對話偵測（POST /settings/api/setup/detect）、續填 cookie、啟動前摘要、啟動步驟（轉到執行中控制台並等啟動完成）與完成畫面（refreshSetupSteps, enterSetupMode, showSetupStarting, awaitStartup, showCompletionView）
     │   ├── port-conflict.js # 設定模式因 port 被占用時的頁面與「改用空的 port」（POST /settings/api/setup/use-free-port）
     │   ├── inbox-setup.js # 收件匣步驟：申請教學、登入使用者帳號、勾選監聽聊天、主動建議（PUT /settings/api/setup/inbox）；精靈與設定共用（openInboxSetup, leaveInboxSetup）
     │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、共用確認框（openConfirmDialog）

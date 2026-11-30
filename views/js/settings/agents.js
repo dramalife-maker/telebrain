@@ -216,7 +216,6 @@ el('add-agent').onclick = () => {
   filterAgentRows();
   updateSettingsState();
 };
-el('advanced-settings').onclick = () => openAdvanced();
 el('load-brain-briefing-default').onclick = () => loadBrainBriefingDefault();
 
 el('check-port').onclick = async () => {

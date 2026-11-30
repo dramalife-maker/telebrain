@@ -34,6 +34,9 @@ import (
 
 const waitTimeout = 30 * time.Second
 
+// testVerifyTimeout bounds the Telegram check of a setup apply in the supervisors the tests start; zero is the default.
+var testVerifyTimeout time.Duration
+
 var setupURLPattern = regexp.MustCompile(`http://127\.0\.0\.1:(\d+)/\?view=settings`)
 
 type lockedBuffer struct {
@@ -71,6 +74,7 @@ type statusBody struct {
 	Mode                 string  `json:"mode"`
 	Reason               *string `json:"reason"`
 	SettingsPendingApply bool    `json:"settings_pending_apply"`
+	StartupComplete      bool    `json:"startup_complete"`
 	OccupiedPort         *int    `json:"occupied_port"`
 }
 
@@ -86,6 +90,8 @@ type fakeTelegram struct {
 	holdGetMe chan struct{}
 	// sendDelay is how long a sendMessage takes to be answered.
 	sendDelay time.Duration
+	// holdSend, when set, makes sendMessage wait until it is closed.
+	holdSend chan struct{}
 	// getChat and getChatMember, when set, are the results of those methods.
 	getChat, getChatMember string
 }
@@ -108,6 +114,13 @@ func newFakeTelegram(t *testing.T, getMeOK bool) *fakeTelegram {
 		if method == "sendMessage" && fake.sendDelay > 0 {
 			select {
 			case <-time.After(fake.sendDelay):
+			case <-request.Context().Done():
+				return
+			}
+		}
+		if method == "sendMessage" && fake.holdSend != nil {
+			select {
+			case <-fake.holdSend:
 			case <-request.Context().Done():
 				return
 			}
@@ -247,6 +260,7 @@ func startSupervisorStored(t *testing.T, telegramURL string, stored *settingsdom
 		Conversation:    conversationStarter,
 		TelegramBaseURL: telegramURL,
 		Output:          output,
+		VerifyTimeout:   testVerifyTimeout,
 	})
 	runResult := make(chan error, 1)
 	go func() { runResult <- instance.Run(ctx) }()
@@ -406,15 +420,12 @@ func Test_Supervisor_Run_RejectsApply_NoSettings(t *testing.T) {
 // Feature: 啟動模式切換
 //
 //	Scenario: Telegram token 無效時 Run 回傳錯誤
-//	  Given getMe 回報 Unauthorized 的 Bot API
-//	  When 設定並 apply
+//	  Given getMe 回報 Unauthorized 的 Bot API，設定已存好
+//	  When 啟動
 //	  Then Run 結束並回傳含 getMe 的錯誤
 func Test_Supervisor_Run_ReturnsError_GetMeFails(t *testing.T) {
-	harness := startSupervisor(t, newFakeTelegram(t, false).server.URL)
-	setupBase := harness.waitSetupBase(t)
-	requestJSON[okBody](t, harness, http.MethodPut, setupBase+"/settings/api/config", buildSettingsConfig(reservePort(t)))
-
-	requestJSON[okBody](t, harness, http.MethodPost, setupBase+"/settings/api/apply", nil)
+	stored := buildSettingsConfig(reservePort(t))
+	harness := startSupervisorStored(t, newFakeTelegram(t, false).server.URL, &stored, nil, nil, nil, nil)
 
 	select {
 	case err := <-harness.runResult:

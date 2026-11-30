@@ -2761,7 +2761,6 @@
   .setup-nav { display: flex; align-items: center; gap: 10px; width: 100%; }
   .setup-nav .setup-primary { margin-left: auto; }
   .setup-nav button[hidden], #setup-start[hidden] { display: none; }
-  .setup-advanced { align-self: flex-end; margin-top: 8px; }
   #setup-next { padding: 12px 22px; border-radius: var(--radius-input); font-size: 15px; }
   #setup-next:disabled { background: var(--border); color: var(--subtle); cursor: not-allowed; }
   .setup-done-heading { display: flex; flex-direction: column; gap: 6px; }
@@ -3311,6 +3310,12 @@
   #view-settings.port-conflict #form, #view-settings.port-conflict #simple-setup, #view-settings.port-conflict #settings-save-bar { display: none; }
   @media (max-width: 640px) { #use-free-port, #port-conflict-advanced { min-height: 44px; } }
   /* 收件匣步驟 */
+  #setup-starting { display: flex; flex-direction: column; gap: 20px; }
+  #setup-starting[hidden], #setup-starting-waiting[hidden], #setup-starting-problem[hidden] { display: none; }
+  .setup-starting-waiting { display: flex; align-items: center; gap: 8px; margin: 0; }
+  #setup-starting .setup-spinner { border-top-color: var(--text); }
+  #view-settings.setup-starting #form, #view-settings.setup-starting #simple-setup, #view-settings.setup-starting #setup-footer, #view-settings.setup-starting #setup-done,
+  #view-settings.setup-starting #settings-save-bar, #view-settings.setup-starting #reconnect-notice, #view-settings.setup-starting #banner { display: none; }
   #inbox-setup { display: flex; flex-direction: column; gap: 20px; }
   #inbox-setup[hidden], #inbox-setup-error[hidden], #inbox-setup-dialog-status[hidden], #inbox-setup-retry[hidden], #inbox-setup-advice-row[hidden] { display: none; }
   #inbox-setup h1 { margin: 0; font-size: 24px; font-weight: 600; }

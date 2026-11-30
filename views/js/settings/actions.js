@@ -35,14 +35,15 @@ async function load() {
     updateSettingsState();
     if (typeof clearToolError === 'function') clearToolError('settings');
     const now = currentView();
-    let tool = seen.tool;
-    let section = seen.section;
-    if (res.source === 'template' && tool === 'overview') { tool = 'settings'; section = 'chat'; }
-    // 讀設定期間 view 已變就不再 showTool；變了代表另一個呼叫已經打開該畫面。
-    if (now.tool === seen.tool && now.section === seen.section) showTool(tool, section);
+    // 讀設定期間 view 已變就不再 showTool；變了代表另一個呼叫已經打開該畫面。首次設定一律打開精靈。
+    if (simpleMode || (now.tool === seen.tool && now.section === seen.section)) showTool(seen.tool, seen.section);
     if (res.source === 'store' && completion.get('setup') === 'done') {
       showTool('settings', 'chat');
       showCompletionView(completion.get('from_port'));
+    }
+    if (res.source === 'store' && completion.get('setup') === 'starting') {
+      showTool('settings', 'chat');
+      awaitStartup(completion.get('from_port'));
     }
     if (res.source === 'store' && completion.get('setup') === 'inbox') {
       showTool('settings', 'chat');
@@ -133,7 +134,7 @@ async function runSettingsAction(apply) {
       const response = await fetch('/settings/api/apply', {method: 'POST'});
       const json = await response.json();
       if (!response.ok || !json.ok) {
-        showBanner('error', '套用失敗：' + (json.error || '請查看日誌後再試一次。'));
+        showBanner('error', (simpleMode ? '啟動失敗：' : '套用失敗：') + (json.error || '請查看日誌後再試一次。'));
         return;
       }
       pendingApply = false;
@@ -148,7 +149,7 @@ async function runSettingsAction(apply) {
   } finally {
     settingsBusy = '';
     updateSettingsState();
-    if (actionSuccess && apply && simpleMode && typeof showSetupDone === 'function') showSetupDone();
+    if (actionSuccess && apply && simpleMode && typeof showSetupStarting === 'function') showSetupStarting();
     else if (actionSuccess && typeof focusSettingsAfterAction === 'function') focusSettingsAfterAction();
   }
 }

@@ -20,6 +20,10 @@ const SETUP_COOKIE = 'telebrain_setup';
 const SETUP_COOKIE_SECONDS = 7 * 24 * 60 * 60;
 const SETUP_PROBE_ATTEMPTS = 60;
 const SETUP_PROBE_INTERVAL_MS = 500;
+// 啟動步驟連續讀不到狀態這麼多次就提示操作者。
+const STARTUP_UNREACHABLE_POLLS = 6;
+// 啟動步驟的等待序號；改變後舊的等待作廢。
+let startupWait = 0;
 
 // step：目前步驟；providerDone：已離開第一步（之後才保存進度）；restored：chats 與 ids 是從保存的進度接回的，
 // 輸入 token 不清掉它們。chats：偵測回應；picked：已選對話的索引；manual：IDs 開放手動編輯；
@@ -419,6 +423,75 @@ async function waitForConsole(url) {
   return false;
 }
 
+function startingStepShown() {
+  return document.getElementById('view-settings').classList.contains('setup-starting');
+}
+
+// 精靈的啟動步驟：套用之後顯示「啟動中…」，直到服務啟動完成。
+function openStartingStep() {
+  document.getElementById('view-settings').classList.add('simple-setup', 'setup-starting');
+  el('setup-starting').hidden = false;
+  el('setup-starting-waiting').hidden = false;
+  showStartingProblem('');
+  renderSetupStepBar('setup-starting-steps', 'setup-starting-steps-compact', SETUP_STEPS.length - 1);
+  lockShellNavigation(true);
+  const heading = el('setup-starting-heading');
+  heading.setAttribute('tabindex', '-1');
+  heading.focus();
+}
+
+function leaveStartingStep() {
+  startupWait++;
+  document.getElementById('view-settings').classList.remove('simple-setup', 'setup-starting');
+  el('setup-starting').hidden = true;
+  lockShellNavigation(simpleMode);
+}
+
+// url 是連不上時提供的重新連線網址；空字串收起提示。
+function showStartingProblem(url) {
+  el('setup-starting-problem').hidden = !url;
+  if (url) el('setup-starting-link').href = url;
+}
+
+// 設定已交付套用：這個頁面的伺服器即將關閉。停在啟動步驟，執行中的控制台一回應就轉過去等啟動完成。
+async function showSetupStarting() {
+  clearSetupProgress();
+  setupState.done = true;
+  const requested = setupRequestedPort ? '&from_port=' + setupRequestedPort : '';
+  const target = reconnectUrl('?view=settings&setup=starting' + requested);
+  openStartingStep();
+  if (await waitForConsole(target)) {
+    location.replace(target);
+    return;
+  }
+  el('setup-starting-waiting').hidden = true;
+  showStartingProblem(target);
+}
+
+// 執行中控制台的啟動步驟：狀態回報啟動完成才進收件匣步驟。連續讀不到狀態時提示，之後照樣繼續等。
+async function awaitStartup(fromPort) {
+  openStartingStep();
+  const wait = ++startupWait;
+  const interval = Number(window.__SETUP_PROBE_MS) || SETUP_PROBE_INTERVAL_MS;
+  let failures = 0;
+  while (wait === startupWait) {
+    let status = null;
+    try {
+      const res = await fetch('/api/status', { cache: 'no-store' });
+      if (res.ok) status = await res.json();
+    } catch (_) {}
+    if (wait !== startupWait) return;
+    failures = status ? 0 : failures + 1;
+    showStartingProblem(failures >= STARTUP_UNREACHABLE_POLLS ? location.href : '');
+    if (status?.startup_complete) {
+      leaveStartingStep();
+      openInboxSetup({ origin: 'wizard', fromPort });
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, interval));
+  }
+}
+
 function showCompletionSection() {
   const view = document.getElementById('view-settings');
   view.classList.add('simple-setup', 'setup-done');
@@ -427,29 +500,6 @@ function showCompletionSection() {
   heading.setAttribute('tabindex', '-1');
   heading.focus();
 }
-
-// 設定已交付套用：這個頁面的伺服器即將關閉，等執行中的控制台回應後轉過去顯示完成畫面。
-async function showSetupDone() {
-  clearSetupProgress();
-  setupState.done = true;
-  const requested = setupRequestedPort ? '&from_port=' + setupRequestedPort : '';
-  const target = reconnectUrl('?view=settings&setup=inbox' + requested);
-  el('setup-done-live').hidden = true;
-  el('setup-done-next').hidden = true;
-  el('setup-done-port').hidden = true;
-  setText('setup-done-card-title', '正在啟動');
-  setText('setup-done-text', '啟動完成後會自動開啟執行中的控制台。');
-  setText('setup-done-url', new URL(target).origin);
-  el('setup-go-overview').href = reconnectUrl('?view=overview');
-  el('setup-go-settings').href = reconnectUrl('?view=settings');
-  showCompletionSection();
-  if (await waitForConsole(target)) {
-    location.replace(target);
-    return;
-  }
-  setText('setup-done-text', '還連不到執行中的控制台。按下面的連結開啟；打不開時查看 telebrain 的日誌。');
-}
-
 // 執行中控制台的完成畫面；fromPort 是原本要用、但被占用的 port。
 function showCompletionView(fromPort) {
   const port = Number(savedConfig?.mcp?.port) || Number(location.port);

@@ -16,6 +16,8 @@
   .top-bar nav.tools button { background: transparent; padding: 7px 12px; min-height: 36px; margin: 0; color: var(--muted); border-radius: var(--radius-button); font-size: 14px; white-space: nowrap; }
   .top-bar nav.tools button.active { background: var(--primary); color: white; }
   .top-bar nav.tools button:hover:not(.active) { background: var(--divider); color: var(--text); }
+  .top-bar nav.tools button:disabled, .top-bar nav.tools button:disabled:hover { background: transparent; color: var(--muted); cursor: not-allowed; }
+  #brain-indicator:disabled { cursor: not-allowed; }
   .shell-indicators { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-left: auto; min-width: 0; font-size: 13px; }
   #shell-status { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 10px; padding: 0; border: 0; font-size: 13px; color: var(--muted); }
   #shell-runtime { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }

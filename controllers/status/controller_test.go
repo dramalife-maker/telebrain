@@ -42,11 +42,11 @@ func (provider fixedProvider) Snapshot() runtimedomain.Snapshot { return provide
 //	Scenario: running 模式的狀態（go-runtime-skeleton: Running mode status and Telegram connection）
 //	  Given running 模式、已運作 12 秒
 //	  When GET /api/status
-//	  Then 回 ok、mode running、非空 version、uptime_seconds 與 settings_pending_apply
+//	  Then 回 ok、mode running、非空 version、uptime_seconds、settings_pending_apply 與 startup_complete
 func Test_Controller_Get_ReportsRunningStatus(t *testing.T) {
-	status, body := getStatus(t, runtimedomain.Snapshot{Mode: entity.ModeRunning, UptimeSeconds: 12})
+	status, body := getStatus(t, runtimedomain.Snapshot{Mode: entity.ModeRunning, UptimeSeconds: 12, StartupComplete: true})
 
-	if status != http.StatusOK || !body.OK || body.Mode != entity.ModeRunning || body.UptimeSeconds != 12 || body.SettingsPendingApply {
+	if status != http.StatusOK || !body.OK || body.Mode != entity.ModeRunning || body.UptimeSeconds != 12 || body.SettingsPendingApply || !body.StartupComplete {
 		t.Fatalf("status=%d body=%+v", status, body)
 	}
 	if body.Version == "" || body.Reason != nil {

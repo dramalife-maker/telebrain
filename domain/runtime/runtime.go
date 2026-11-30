@@ -12,6 +12,9 @@ type Snapshot struct {
 	// OccupiedPort is the configured port that could not be bound when that is why the process is in setup mode;
 	// nil otherwise.
 	OccupiedPort *uint16
+	// StartupComplete is true once running mode has started every component and sent its greeting; Mode is running
+	// from before that.
+	StartupComplete bool
 }
 
 // StatusProvider returns the current Snapshot.

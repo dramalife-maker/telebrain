@@ -26,6 +26,8 @@ const (
 	// applyReplyGrace lets the apply response reach the client before its listener closes.
 	applyReplyGrace = 150 * time.Millisecond
 	shutdownTimeout = 10 * time.Second
+	// defaultVerifyTimeout bounds the Telegram check of an apply in setup mode.
+	defaultVerifyTimeout = 10 * time.Second
 )
 
 // Conversation serves the chat of a running configuration.
@@ -70,6 +72,8 @@ type Dependencies struct {
 	TelegramBaseURL string
 	// Output receives the setup-mode URL line.
 	Output io.Writer
+	// VerifyTimeout bounds the Telegram check of an apply in setup mode; zero is the default.
+	VerifyTimeout time.Duration
 }
 
 // setupCause is why setup mode takes over; the zero value is no reason to.
@@ -140,13 +144,17 @@ func (supervisor *Supervisor) runSetup(ctx context.Context, cause setupCause) er
 	slog.WarnContext(ctx, "entered setup mode", "url", url, "reason", cause.reason)
 	supervisor.State.announceSetup(url)
 
-	// 2. 等套用請求；設定可用才回覆成功並離開
+	// 2. 等套用請求；設定可用、Telegram 也接受才回覆成功並離開
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case request := <-supervisor.Gate.requests:
-			if err := supervisor.probe(ctx, nil); err != nil {
+			err := supervisor.probe(ctx, nil)
+			if err == nil {
+				err = supervisor.verifyStoredSettings(ctx)
+			}
+			if err != nil {
 				request.result <- err
 				continue
 			}
@@ -205,6 +213,8 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 		return setupCause{}, err
 	}
 
+	supervisor.State.completeStartup()
+
 	// 7. 等套用請求或結束
 	for {
 		select {
@@ -233,6 +243,30 @@ func (supervisor *Supervisor) verifyTelegram(ctx context.Context, client *telegr
 		return "", fmt.Errorf("telegram preflight: %w", err)
 	}
 	return me.Username, nil
+}
+
+// verifyStoredSettings asks Telegram about the bot token and the home chat of the stored settings, which running mode
+// cannot start without. Its error is shown to the operator.
+func (supervisor *Supervisor) verifyStoredSettings(ctx context.Context) error {
+	result, err := supervisor.Repository.Load(ctx)
+	if err != nil {
+		return fmt.Errorf("load settings: %w", err)
+	}
+	timeout := supervisor.VerifyTimeout
+	if timeout <= 0 {
+		timeout = defaultVerifyTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	client := telegram.NewClient(supervisor.TelegramBaseURL, result.Config.Chat.Token)
+	me, err := client.GetMe(ctx)
+	if err != nil {
+		return fmt.Errorf("bot token 驗證失敗：%w", err)
+	}
+	if _, err := client.Preflight(ctx, result.Config.Chat.GroupID, me); err != nil {
+		return fmt.Errorf("主場聊天檢查失敗（確認聊天 ID 正確，bot 已加入該群組，或你已先傳訊息給 bot）：%w", err)
+	}
+	return nil
 }
 
 // greet sends the startup greeting to the home chat.

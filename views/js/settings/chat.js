@@ -2,29 +2,10 @@ function setSimpleMode(on) {
   simpleMode = on;
   document.getElementById('view-settings').classList.toggle('simple-setup', on);
   el('simple-setup').hidden = !on;
+  lockShellNavigation(on);
   if (typeof initializeReadfirstRows === 'function') initializeReadfirstRows();
   if (!on && typeof closeSettingsEdits === 'function') closeSettingsEdits();
   if (typeof enterSetupMode === 'function') enterSetupMode(on);
-}
-
-function allowlistRowsEmpty() {
-  for (const row of el('allowed-rows').querySelectorAll('.item-row')) {
-    const chatId = row.querySelector('[data-f=chat-id]').value.trim();
-    const userIdsText = row.querySelector('[data-f=user-ids]').value.trim();
-    if (chatId || userIdsText) return false;
-  }
-  return true;
-}
-
-function openAdvanced() {
-  if (allowlistRowsEmpty()) {
-    el('allowed-rows').innerHTML = '';
-    const groupId = val('f-chat.group_id').trim();
-    const admin_id = num('f-chat.admin_id');
-    addAllowedRow(groupId, { user_ids: [admin_id], require_mention: false });
-  }
-  setSimpleMode(false);
-  showSection('chat');
 }
 
 function showSection(name) {
