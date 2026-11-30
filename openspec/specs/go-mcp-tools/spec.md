@@ -83,3 +83,44 @@ tests:
   - contract-tests/batch11_helpers_test.go
   - contract-tests/console_api_batch11_test.go
 -->
+
+---
+### Requirement: send_file resolves the final path before the project check
+
+`send_file` SHALL resolve the requested path to its final target, following symbolic links, junctions and other reparse points, before checking that it lies inside a registered project, and SHALL refuse a path whose final target lies outside every registered project.
+
+#### Scenario: Junction pointing outside the project
+
+- **GIVEN** a junction inside a registered project that points to a folder outside every project
+- **WHEN** `send_file` is asked to send a file through that junction
+- **THEN** the request is refused
+
+<!-- @trace
+source: untrusted-turn-gate-hardening
+updated: 2026-11-30
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - domain/agent/agent.go
+  - domain/inbox/advice_discussion.go
+  - domain/project/project.go
+  - domain/project/realpath.go
+  - services/agent/acp/backend.go
+  - services/agent/acp/profile.go
+  - services/agent/acp/rpc.go
+  - services/agent/isolated.go
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/brain/secret.go
+  - services/mcp/general_tools.go
+tests:
+  - domain/inbox/advice_discussion_test.go
+  - domain/project/realpath_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/brain/advice_secret_test.go
+  - services/brain/advice_session_test.go
+  - services/brain/secret_internal_test.go
+  - services/inbox/advice_test.go
+  - services/inbox/classifier_test.go
+  - services/mcp/general_tools_test.go
+-->

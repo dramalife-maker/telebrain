@@ -127,3 +127,54 @@ tests:
   - services/brain/advice_secret_test.go
   - services/brain/secret_internal_test.go
 -->
+
+---
+### Requirement: Discussion turns use the read-only gate in every session
+
+An advice discussion turn SHALL use the read-only discussion gate whether or not its conversation is bound to a project: only reads, searches and telebrain's own permitted MCP tools SHALL be allowed; execute, fetch, edit, move, delete and every other kind SHALL be refused; and reads SHALL be allowed only inside registered project folders and outside the secret-file patterns. Every operation that can touch files, run commands, reach the network or call an MCP tool during such a turn SHALL pass through this gate; an operation the agent performs without asking SHALL be prevented by how the agent is launched or by the server side.
+
+#### Scenario: Bound session discussion cannot run commands
+
+- **GIVEN** a conversation bound to the writable project `telebrain`
+- **WHEN** an advice discussion turn in it requests an execute operation
+- **THEN** the gate refuses it
+
+#### Scenario: Bound session discussion cannot fetch
+
+- **WHEN** that turn requests a fetch
+- **THEN** the gate refuses it
+
+#### Scenario: Unasked read is not possible
+
+- **WHEN** the agent in that turn tries to read `telebrain.db` in its working directory without asking for permission
+- **THEN** the content does not reach the agent
+
+<!-- @trace
+source: untrusted-turn-gate-hardening
+updated: 2026-11-30
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - domain/agent/agent.go
+  - domain/inbox/advice_discussion.go
+  - domain/project/project.go
+  - domain/project/realpath.go
+  - services/agent/acp/backend.go
+  - services/agent/acp/profile.go
+  - services/agent/acp/rpc.go
+  - services/agent/isolated.go
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/brain/secret.go
+  - services/mcp/general_tools.go
+tests:
+  - domain/inbox/advice_discussion_test.go
+  - domain/project/realpath_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/brain/advice_secret_test.go
+  - services/brain/advice_session_test.go
+  - services/brain/secret_internal_test.go
+  - services/inbox/advice_test.go
+  - services/inbox/classifier_test.go
+  - services/mcp/general_tools_test.go
+-->
