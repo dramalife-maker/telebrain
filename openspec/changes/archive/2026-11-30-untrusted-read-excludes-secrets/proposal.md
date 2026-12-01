@@ -1,6 +1,6 @@
 ## Why
 
-建議討論回合裡，Claude Code 可以讀已註冊專案資料夾內的檔案（`services/brain/advice.go` 的讀取閘門）。擁有者把 telebrain 自己的 repo（`E:\workspace\github\telebrain`）也註冊成可寫專案，所以討論回合讀得到 `telebrain.db`（含 bot token、MCP token 與 Provider 環境變數）、使用者帳號的 session 檔、log。這類回合的 prompt 含有別人寫的訊息，雖然不能連網、不能寄訊息給別人，但機密內容不應該進入受不可信內容影響的回合。2026-11-30 擁有者同意先補這個缺口。
+建議討論回合裡，Claude Code 可以讀已註冊專案資料夾內的檔案（`services/brain/advice.go` 的讀取閘門）。擁有者把 telebrain 自己的 repo也註冊成可寫專案，所以討論回合讀得到 `telebrain.db`（含 bot token、MCP token 與 Provider 環境變數）、使用者帳號的 session 檔、log。這類回合的 prompt 含有別人寫的訊息，雖然不能連網、不能寄訊息給別人，但機密內容不應該進入受不可信內容影響的回合。2026-11-30 擁有者同意先補這個缺口。
 
 ## What Changes
 
