@@ -1,7 +1,7 @@
 # 不依賴 sed／grep／head，Git Bash 與 PowerShell 皆可執行。
 VERSION := $(patsubst v%,%,$(shell git describe --tags --abbrev=0))
 GIT_COMMIT := $(shell git rev-parse --short HEAD)
-LDFLAGS := -X main.compileVersion=$(VERSION)-go+$(GIT_COMMIT)
+LDFLAGS := -X main.compileVersion=$(VERSION)+$(GIT_COMMIT)
 # 系統匣版不帶旗標就進系統匣模式（點兩下）；主控台版不注入，維持前景模式。
 TRAY_DEFAULT := -X telebrain/cmd/server.defaultTray=true
 
