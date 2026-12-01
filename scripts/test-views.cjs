@@ -8559,6 +8559,37 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: go-inbox-advice / Discussion still refused
+    await check('inbox discussion shows why a message sent from the console was refused and stops thinking', async () => {
+      const notice = '目前大腦用的 AI Provider「Codex」不支援建議討論；建議討論目前只支援 Claude Code。';
+      const threadMessages = [];
+      const { context, page, errors } = await fixture(browser, {
+        inbox: { ok: true, enabled: true, pending_count: 1, candidates: [], advice: [{ id: 20, chat_title: '窗口', summary: '摘要', next_step: '步驟', questions: [], reply_draft: '草稿', expired: false }] },
+        thread: { ok: true, get messages() { return threadMessages; }, proposal: null, answers: {}, reply_draft: '草稿', busy: false },
+        write: async route => {
+          if (new URL(route.request().url()).pathname === '/api/inbox/advice/20/messages') return route.fulfill({ status: 202, contentType: 'application/json', body: '{"ok":true,"message_id":98765}' });
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        },
+      });
+      await page.goto('http://telebrain.test/?view=inbox&section=advice-20');
+      await page.waitForSelector('section[aria-label="和大腦討論"]');
+      await page.locator('#inbox-thread-input').fill('幫我改短一點');
+      await page.locator('#inbox-thread-send').click();
+      await page.waitForFunction(() => document.getElementById('inbox-thread-input').value === '');
+
+      // 大腦拒絕後，討論紀錄裡是操作者那一句與拒絕說明
+      threadMessages.push({ id: 1, advice_id: 20, role: 'user', text: '幫我改短一點', via: 'console', created_at: '2026-11-06T03:00:00Z' },
+        { id: 2, advice_id: 20, role: 'brain', text: notice, via: 'telegram', created_at: '2026-11-06T03:00:01Z' });
+      await page.evaluate(() => refreshAdviceThread());
+
+      await page.waitForFunction(() => { const node = document.getElementById('inbox-thread-thinking'); return !node || node.hidden; }, null, { timeout: 3000 });
+      assert.deepEqual(await page.locator('#inbox-thread-list .inbox-thread-msg').evaluateAll(rows => rows.map(r => [r.dataset.role, r.querySelector('.inbox-thread-bubble').textContent])),
+        [['user', '幫我改短一點'], ['brain', notice]]);
+      await page.screenshot({ path: path.join(output, 'inbox-discussion-refused-1280.png'), fullPage: true });
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('inbox advice detail displays proposal block with char-level diff and adopt updates draft', async () => {
       let adoptCalled = false;
       let threadProposal = {

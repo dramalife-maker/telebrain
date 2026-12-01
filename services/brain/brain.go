@@ -262,7 +262,7 @@ func (brain *Brain) runDiscussion(ctx context.Context, chatID string, threadID *
 
 	// 3. 回合
 	if !strict.gated {
-		return &domain.DiscussionRefusedError{AdviceID: turn.adviceID, Provider: strict.provider}
+		return brain.refuseDiscussion(ctx, turn.adviceID, strict.provider, chatID, threadID)
 	}
 	brain.runHeldTurn(ctx, strict, chatID, threadID, text, turn)
 	return nil

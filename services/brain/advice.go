@@ -20,7 +20,8 @@ type AdviceDiscussion interface {
 	// Resolve finds the advice a message replies to and records the message in its discussion once; found is false when
 	// the message replies to no advice, or to one that is resolved.
 	Resolve(ctx context.Context, message chat.IncomingMessage) (advice inbox.AdviceBatch, found bool)
-	// RecordReply keeps a reply of the brain in the discussion; messageID is nil when the reply never reached Telegram.
+	// RecordReply keeps a reply of the brain in the discussion; messageID is nil when the brain knows no Telegram message
+	// of the reply.
 	RecordReply(ctx context.Context, adviceID int64, text, chatID string, threadID *string, messageID *int64)
 }
 
@@ -190,6 +191,14 @@ func (brain *Brain) beginAdviceTurn(chatID string, threadID *string, turn advice
 	}
 }
 
+// refuseDiscussion keeps the refusal of an advice discussion in that discussion, where the console shows it, and
+// returns the error whose notice the chat is told.
+func (brain *Brain) refuseDiscussion(ctx context.Context, adviceID int64, provider, chatID string, threadID *string) error {
+	refused := &domain.DiscussionRefusedError{AdviceID: adviceID, Provider: provider}
+	brain.options.Advice.RecordReply(ctx, adviceID, refused.OperatorNotice(), chatID, threadID, nil)
+	return refused
+}
+
 // adviceTurnFor makes the turn that answers a message replying to an advice, or nil when it replies to none. The
 // session must pass domain.RequireGated, because the prompt carries what other people wrote.
 func (brain *Brain) adviceTurnFor(ctx context.Context, active *slot, message chat.IncomingMessage) (*adviceTurn, string, error) {
@@ -201,7 +210,7 @@ func (brain *Brain) adviceTurnFor(ctx context.Context, active *slot, message cha
 		return nil, "", nil
 	}
 	if !active.gated {
-		return nil, "", &domain.DiscussionRefusedError{AdviceID: advice.ID, Provider: active.provider}
+		return nil, "", brain.refuseDiscussion(ctx, advice.ID, active.provider, message.ConversationID, message.ThreadID)
 	}
 	turn := &adviceTurn{adviceID: advice.ID, replyTo: message.MessageID}
 	projects := brain.readableProjects(ctx)
