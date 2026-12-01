@@ -103,6 +103,12 @@ func paramsValue(params *string) json.RawMessage {
 	return json.RawMessage(*params)
 }
 
+// DetailResponse is the body of GET /api/todos/{id}.
+type DetailResponse struct {
+	OK   bool `json:"ok"`
+	Todo Todo `json:"todo"`
+}
+
 // CompletedTodo is a done todo with its completion date and time in Taiwan time.
 type CompletedTodo struct {
 	Todo

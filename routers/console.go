@@ -143,6 +143,7 @@ func (console *Console) Register(app *fiber.App) {
 			todos.Get("", handler.ResponseHandler(console.todos.List))
 			todos.Post("", handler.BodyHandler(console.todos.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			todos.Get("/completed", handler.QueryHandler(console.todos.ListCompleted))
+			todos.Get("/:id", handler.ResponseHandler(console.todos.Get))
 			todos.Patch("/:id", handler.BodyHandler(console.todos.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		}
 

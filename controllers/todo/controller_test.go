@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -40,11 +41,13 @@ func newApp(t *testing.T) (*fiber.App, *fake.Todos) {
 		todocommand.NewUpdateTodo(todos, publisher, clock),
 		todoquery.NewListActiveTodos(todos, clock),
 		todoquery.NewListCompletedTodos(todos),
+		todoquery.NewGetTodo(todos),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/todos", handler.ResponseHandler(controller.List))
 	app.Post("/api/todos", handler.BodyHandler(controller.Create, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Get("/api/todos/completed", handler.QueryHandler(controller.ListCompleted))
+	app.Get("/api/todos/:id", handler.ResponseHandler(controller.Get))
 	app.Patch("/api/todos/:id", handler.BodyHandler(controller.Update, handler.WithUnmarshalMessage("請求無法解析")))
 	return app, todos
 }
@@ -230,6 +233,66 @@ func Test_Controller_ListCompleted_Table(t *testing.T) {
 			app, _ := newApp(t)
 
 			status, body := send(t, app, http.MethodGet, "/api/todos/completed"+testCase.query, "")
+
+			if status != testCase.wantStatus || body != testCase.wantBody {
+				t.Fatalf("status = %d body = %s", status, body)
+			}
+		})
+	}
+}
+
+// Feature: 控制台單筆待辦
+//
+//	Scenario: 已完成且有開始的待辦回傳與清單相同的完整欄位（daily-planning: Done todo with a start）
+//	  Given 一筆已完成、有開始、期限、類型、參數、來源與完成時間的待辦
+//	  When GET /api/todos/{id}
+//	  Then 200，todo 帶齊所有欄位
+//
+// spectra-scenario: daily-planning / Done todo with a start
+func Test_Controller_Get_ReturnsEveryFieldOfADoneTodo(t *testing.T) {
+	app, todos := newApp(t)
+	typeID, completedAt := int64(1), fixedNow
+	sourceType, source, params := "inbox_advice", `{"advice_id":56}`, `{"a":"b"}`
+	id := todos.Seed(todo.Todo{
+		Title: "寫報告", Content: "內文", Status: todo.StatusDone, TypeID: &typeID,
+		StartAt: whenOf("2026-11-05 09:30"), DueAt: whenOf("2026-11-06"), CompletedAt: &completedAt,
+		SourceType: &sourceType, Source: &source, Params: &params,
+	})
+
+	status, body := send(t, app, http.MethodGet, "/api/todos/"+strconv.FormatInt(id, 10), "")
+
+	want := `{"ok":true,"todo":{"id":1,"title":"寫報告","content":"內文","status":"done","due_at":"2026-11-06","due_date":"2026-11-06","due_time":null,` +
+		`"start_at":"2026-11-05 09:30","start_date":"2026-11-05","start_time":"09:30","type":{"id":1,"name":"工作"},` +
+		`"completed_at":"2026-11-06 01:00:00+08:00","source_type":"inbox_advice","source":{"advice_id":56},"params":{"a":"b"}}}`
+	if status != http.StatusOK || body != want {
+		t.Fatalf("status %d\n got %s\nwant %s", status, body, want)
+	}
+}
+
+// Feature: 控制台單筆待辦
+//
+//	Scenario: 不存在的 id 回 404，不是整數回 400（daily-planning: Unknown todo）
+//	  Given 一筆既有待辦
+//	  When GET 不存在的 id 與非整數 id
+//	  Then 依序 404 找不到待辦、400
+//
+// spectra-scenario: daily-planning / Unknown todo
+func Test_Controller_Get_RefusesUnknownAndInvalidIDs(t *testing.T) {
+	tests := []struct {
+		name       string
+		path       string
+		wantStatus int
+		wantBody   string
+	}{
+		{name: "unknown", path: "/api/todos/987654", wantStatus: http.StatusNotFound, wantBody: `{"ok":false,"error":"找不到待辦"}`},
+		{name: "not an integer", path: "/api/todos/abc", wantStatus: http.StatusBadRequest, wantBody: `{"ok":false,"error":"id 須為整數"}`},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			app, todos := newApp(t)
+			todos.Seed(todo.Todo{Title: "既有", Status: todo.StatusOpen})
+
+			status, body := send(t, app, http.MethodGet, testCase.path, "")
 
 			if status != testCase.wantStatus || body != testCase.wantBody {
 				t.Fatalf("status = %d body = %s", status, body)

@@ -3,6 +3,7 @@ package contracttests
 import (
 	"context"
 	"net/http"
+	"reflect"
 	"testing"
 
 	"telebrain/contract-tests/harness"
@@ -149,6 +150,47 @@ func Test_ConsoleTodos_Complete_MovesToCompletedList(t *testing.T) {
 	}
 }
 
+// Feature: 控制台單筆待辦 API
+//
+//	Scenario: 已完成待辦的單筆查詢帶開始、狀態與完成時間，欄位與清單相同；不存在的 id 回 404
+//	  Given 一筆有開始與期限、已改為 done 的待辦
+//	  When GET /api/todos/{id}，再 GET /api/todos/987654
+//	  Then 前者帶開始日期與時間、done、completed_at，欄位與已完成清單的同一筆相同；後者 404 找不到待辦
+//
+//	對應 openspec daily-planning: Todo detail API
+func Test_ConsoleTodos_Detail_ReturnsADoneTodoWithItsStart(t *testing.T) {
+	verifies(t, "daily-planning", "Todo detail API")
+	ctx, inst := startInstance(t)
+	todoID := createTodo(ctx, t, inst, map[string]any{"title": "寫報告", "start_at": "2026-11-05 09:30", "due_at": "2026-12-01"})
+	path := "/api/todos/" + formatTodoID(todoID)
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPatch, path, map[string]any{"status": "done"})
+
+	body := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, path, nil).DecodeObject(t)
+	missing := inst.Console.Expect(ctx, t, http.StatusNotFound, http.MethodGet, "/api/todos/987654", nil).DecodeObject(t)
+
+	detail := readObject(t, body, "todo")
+	want := map[string]any{"id": todoID, "title": "寫報告", "status": "done", "start_date": "2026-11-05", "start_time": "09:30", "due_date": "2026-12-01", "source_type": "manual"}
+	for field, value := range want {
+		if detail[field] != value {
+			t.Fatalf("todo %s = %v, want %v (body %v)", field, detail[field], value, body)
+		}
+	}
+	if body["ok"] != true || detail["completed_at"] == nil || missing["error"] != "找不到待辦" {
+		t.Fatalf("body %v, missing %v", body, missing)
+	}
+	today := readString(t, inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/todos", nil).DecodeObject(t), "today")
+	completed := readList(t, inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/todos/completed?from="+today+"&to="+today, nil).DecodeObject(t), "todos")
+	if len(completed) != 1 {
+		t.Fatalf("completed list: %v", completed)
+	}
+	listed := completed[0].(map[string]any)
+	delete(listed, "completed_date")
+	delete(listed, "completed_time")
+	if !reflect.DeepEqual(listed, detail) {
+		t.Fatalf("list %v\ndetail %v", listed, detail)
+	}
+}
+
 // Feature: 控制台待辦 API
 //
 //	Scenario: 首次設定模式下資料 API 回 503
@@ -172,6 +214,7 @@ func Test_ConsoleTodos_UnavailableInSetupMode(t *testing.T) {
 	}{
 		{name: "list todos", method: http.MethodGet, path: "/api/todos", wantError: "服務未就緒，無法管理待辦"},
 		{name: "create todo", method: http.MethodPost, path: "/api/todos", body: map[string]any{"title": "x"}, wantError: "服務未就緒，無法管理待辦"},
+		{name: "todo detail", method: http.MethodGet, path: "/api/todos/1", wantError: "服務未就緒，無法管理待辦"},
 		{name: "completed todos", method: http.MethodGet, path: "/api/todos/completed?from=2026-01-01&to=2026-01-02", wantError: "服務未就緒，無法管理待辦"},
 		{name: "list todo types", method: http.MethodGet, path: "/api/todo-types", wantError: "服務未就緒，無法管理待辦類型"},
 		{name: "create todo type", method: http.MethodPost, path: "/api/todo-types", body: map[string]any{"name": "工作"}, wantError: "服務未就緒，無法管理待辦類型"},

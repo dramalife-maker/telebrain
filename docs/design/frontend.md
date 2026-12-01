@@ -27,7 +27,7 @@ views/
     │   └── drilldown.js # 640px 以下清單／詳情單欄點進去與返回控制（drilldownOpen, drilldownBack, isDrilldownViewport）
     ├── planning/       # 規劃工具
     │   ├── date.js     # 日期計算、月份範圍、本地日期與週起始計算（週一至週日）
-    │   ├── todos.js    # 待辦狀態、待辦列渲染、快速新增卡片、復原提示（Toast）
+    │   ├── todos.js    # 待辦狀態、待辦列渲染、快速新增卡片、復原提示（Toast）、右鍵選單、編輯器（打開時一律先 GET /api/todos/{id}）
     │   ├── overview.js # 總覽週列、分欄待辦清單（逾期、選定日、未排日期）、頁內新增、進行中工作渲染
     │   └── calendar.js # 行事曆網格、狀態色條與圖例、日明細狀態循環、頁內新增、規劃資料載入
     ├── schedule/       # 排程工具

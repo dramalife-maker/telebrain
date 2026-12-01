@@ -141,3 +141,25 @@ func Test_Console_Schedules_Unavailable_WhenNotRunning(t *testing.T) {
 		t.Fatalf("status = %d body = %s", response.StatusCode, body)
 	}
 }
+
+// Feature: 單筆待辦 API 路由
+//
+//	Scenario: 服務未就緒時 /api/todos/{id} 與其他待辦端點一樣回 503
+//	  Given 執行狀態不是 running 的控制台
+//	  When 以 loopback Host 請求 GET /api/todos/1
+//	  Then 狀態碼 503，內文 error 為「服務未就緒，無法管理待辦」
+func Test_Console_TodoDetail_Unavailable_WhenNotRunning(t *testing.T) {
+	request := httptest.NewRequest(http.MethodGet, "/api/todos/1", nil)
+	request.Host = "127.0.0.1:8765"
+
+	response, err := newConsoleApp().Test(request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	body, _ := io.ReadAll(response.Body)
+
+	if response.StatusCode != http.StatusServiceUnavailable || !strings.Contains(string(body), "服務未就緒，無法管理待辦") {
+		t.Fatalf("status = %d body = %s", response.StatusCode, body)
+	}
+}

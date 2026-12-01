@@ -29,6 +29,7 @@ const (
 	writeFailedMessage     = "寫入待辦失敗"
 	listFailedMessage      = "列出待辦失敗"
 	completedFailedMessage = "列出已完成待辦失敗"
+	readFailedMessage      = "讀取待辦失敗"
 )
 
 // Controller handles /api/todos, /api/todos/completed and /api/todos/{id}.
@@ -37,6 +38,7 @@ type Controller struct {
 	updateTodo    *command.UpdateTodo
 	listTodos     *todoquery.ListActiveTodos
 	listCompleted *todoquery.ListCompletedTodos
+	getTodo       *todoquery.GetTodo
 }
 
 // NewController creates the controller.
@@ -45,8 +47,22 @@ func NewController(
 	updateTodo *command.UpdateTodo,
 	listTodos *todoquery.ListActiveTodos,
 	listCompleted *todoquery.ListCompletedTodos,
+	getTodo *todoquery.GetTodo,
 ) *Controller {
-	return &Controller{createTodo: createTodo, updateTodo: updateTodo, listTodos: listTodos, listCompleted: listCompleted}
+	return &Controller{createTodo: createTodo, updateTodo: updateTodo, listTodos: listTodos, listCompleted: listCompleted, getTodo: getTodo}
+}
+
+// Get returns the todo of the id path parameter, whatever its status.
+func (controller *Controller) Get(req *handler.EmptyRequest) (dto.DetailResponse, error) {
+	id, err := idParameter(req.Ctx)
+	if err != nil {
+		return dto.DetailResponse{}, err
+	}
+	row, err := controller.getTodo.Handle(req.Ctx.Context(), id)
+	if err != nil {
+		return dto.DetailResponse{}, describe(err, readFailedMessage)
+	}
+	return dto.DetailResponse{OK: true, Todo: dto.NewTodo(row)}, nil
 }
 
 // List returns the open and doing todos.

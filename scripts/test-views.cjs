@@ -134,6 +134,17 @@ async function rerender(page, target, trigger) {
 }
 const pendingChecklist = { ok: true, running: true, brain_replied: false, brain_failure: null, brain_profile: 'claude-code', inbox_connected: false, project_count: 0, auto_start: false, dismissed: false };
 
+function planningTodoRows() {
+  return Array.from({ length: 24 }, (_, i) => ({ id: i + 1, title: '', content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' }));
+}
+
+// 回答 GET /api/todos/{id}：todos 裡的那一筆，沒有時 404。
+function fulfillTodoDetail(route, todos) {
+  const id = Number(new URL(route.request().url()).pathname.split('/').pop());
+  const todo = todos.find(item => item.id === id);
+  return todo ? route.fulfill({ json: { ok: true, todo } }) : route.fulfill({ status: 404, json: { ok: false, error: '找不到待辦' } });
+}
+
 async function fixture(browser, options = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(options.reducedMotion ? { reducedMotion: options.reducedMotion } : {}), ...(options.timezoneId ? { timezoneId: options.timezoneId } : {}) });
   const page = await context.newPage();
@@ -274,7 +285,9 @@ async function fixture(browser, options = {}) {
       };
     }
     if (url.pathname === '/api/brain') body = { ok: true, agent: 'cursor', model: 'cursor-model', source: 'session' };
-    if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? Array.from({ length: 24 }, (_, i) => ({ id: i + 1, title: '', content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' })) : [] };
+    if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? planningTodoRows() : [] };
+    const todoDetail = options.planning && url.pathname.match(/^\/api\/todos\/(\d+)$/);
+    if (todoDetail) body = { ok: true, todo: planningTodoRows().find(row => row.id === Number(todoDetail[1])) };
     if (url.pathname === '/api/calendar') body = { ok: true, items: [], skipped_schedules: 0 };
     if (url.pathname === '/api/followups') body = { ok: true, followups: [] };
     if (url.pathname === '/api/projects') body.projects = options.projects || [];
@@ -3721,6 +3734,7 @@ async function check(name, body) {
         return route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos } });
       });
       await context.route('**/api/todos/*', async route => {
+        if (route.request().method() === 'GET') return fulfillTodoDetail(route, todos);
         if (route.request().method() !== 'PATCH') return route.fallback();
         const body = route.request().postDataJSON();
         patches.push(body);
@@ -3845,6 +3859,154 @@ async function check(name, body) {
       assert.match(await typeLink.getAttribute('href'), /view=settings/);
       assert.match(await typeLink.getAttribute('href'), /section=todo-types/);
 
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Edit a done todo from the context menu
+    await check('todo editor shows the stored start of a done todo opened from the context menu', async () => {
+      const stored = {
+        id: 5, title: '寫報告', content: '內文', status: 'done', type: null, params: null,
+        start_at: '2026-11-05 09:30', start_date: '2026-11-05', start_time: '09:30', due_at: '2026-11-06', due_date: '2026-11-06', due_time: null,
+        source_type: 'manual', source: null, completed_at: '2026-11-06 09:00:00+08:00',
+      };
+      // 清單與月曆只帶部分欄位，標題也和單筆查詢的不同
+      const listed = { id: 5, title: '清單上的標題', content: '', status: 'done', completed_date: '2026-11-06', completed_time: '09:00' };
+      for (const [view, entry] of [['overview', 'menu'], ['overview', 'title'], ['calendar', 'menu']]) {
+        const { context, page, errors } = await fixture(browser, { planning: true });
+        const loads = [];
+        await context.route('**/api/todos/completed**', route => route.fulfill({ json: { ok: true, todos: [listed] } }));
+        await context.route('**/api/calendar**', route => route.fulfill({ json: { ok: true, skipped_schedules: 0, items: [{ kind: 'todo', id: 5, date: '2026-11-06', time: null, title: listed.title, status: 'done' }] } }));
+        await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: [] } }));
+        await context.route('**/api/todos/5', route => { loads.push(route.request().method()); return fulfillTodoDetail(route, [stored]); });
+        await page.goto(`http://telebrain.test/?view=${view}`);
+        let target;
+        if (view === 'overview') {
+          await page.locator('#overview-completed-toggle').click();
+          target = page.locator('#overview-completed-list .todo-row[data-id="5"]');
+        } else {
+          await page.locator('#calendar-grid button[aria-label="2026-11-06"]').click();
+          target = page.locator('#calendar-grid .cal-bar[data-kind="todo"][data-id="5"]');
+        }
+        await target.waitFor();
+        if (entry === 'title') {
+          await target.locator('.todo-content').click();
+        } else {
+          await target.click({ button: 'right' });
+          await page.locator('#todo-context-menu [data-action="edit"]').click();
+        }
+        await page.locator('#todo-editor-dialog').waitFor({ state: 'visible' });
+
+        const shown = {};
+        for (const field of ['title-input', 'content', 'start-date', 'start-time', 'due-date', 'due-time']) shown[field] = await page.locator('#todo-editor-' + field).inputValue();
+        assert.deepEqual(shown, { 'title-input': '寫報告', content: '內文', 'start-date': '2026-11-05', 'start-time': '09:30', 'due-date': '2026-11-06', 'due-time': '' }, `${view} ${entry}`);
+        assert.equal(await page.locator('#todo-editor-source').textContent(), '控制台', `${view} ${entry}`);
+        assert.equal(await page.locator('#todo-editor-completed').textContent(), '完成於 2026-11-06 09:00', `${view} ${entry}`);
+        assert.deepEqual(loads, ['GET'], `${view} ${entry}`);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    });
+
+    // spectra-scenario: daily-planning / Saving an unrelated field keeps the start
+    await check('todo editor saving only the title sends only the title', async () => {
+      const stored = { id: 7, title: '報價單', content: '內文', status: 'open', type: { id: 1, name: '工作' }, params: { a: 'b' }, start_at: '2026-11-05 09:30', start_date: '2026-11-05', start_time: '09:30', due_at: '2026-11-06', due_date: '2026-11-06' };
+      const patches = [];
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await context.route('**/api/todo-types', route => route.fulfill({ json: { ok: true, types: [{ id: 1, name: '工作' }] } }));
+      await context.route('**/api/todos/7', route => {
+        if (route.request().method() === 'GET') return fulfillTodoDetail(route, [stored]);
+        patches.push(route.request().postDataJSON());
+        return route.fulfill({ json: { ok: true } });
+      });
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-day-list .todo-row[data-id="7"] .todo-content').click();
+      await page.locator('#todo-editor-dialog').waitFor({ state: 'visible' });
+      await page.waitForFunction(() => document.getElementById('todo-editor-type').value === '1');
+      await page.locator('#todo-editor-title-input').fill('報價單（新版）');
+      await page.locator('#todo-editor-save').click();
+      await page.locator('#todo-editor-dialog').waitFor({ state: 'hidden' });
+
+      assert.deepEqual(patches, [{ title: '報價單（新版）' }]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('todo editor stays closed and shows the reason when the todo cannot be loaded', async () => {
+      for (const [view, errorId] of [['overview', 'overview-todos-error'], ['calendar', 'calendar-error']]) {
+        let outcome = 'missing';
+        const { context, page, errors } = await fixture(browser, { planning: true });
+        await context.route('**/api/todos/7', route => {
+          if (outcome === 'unreachable') return route.abort();
+          if (outcome === 'missing') return route.fulfill({ status: 404, json: { ok: false, error: '找不到待辦' } });
+          return fulfillTodoDetail(route, planningTodoRows());
+        });
+        await page.goto(`http://telebrain.test/?view=${view}`);
+        if (view === 'calendar') await page.locator('#calendar-grid button[aria-label="2026-11-06"]').click();
+        const title = page.locator(`#${view === 'overview' ? 'overview-day-list' : 'calendar-day-detail'} .todo-row[data-id="7"] .todo-content`);
+        const dialog = page.locator('#todo-editor-dialog');
+        const failure = page.locator('#' + errorId);
+
+        await title.click();
+        await failure.waitFor();
+        assert.equal(await failure.textContent(), '無法開啟待辦：找不到待辦', view);
+        assert.equal(await dialog.isVisible(), false, view);
+
+        outcome = 'unreachable';
+        await title.click();
+        await page.waitForFunction(id => !document.getElementById(id).textContent.includes('找不到待辦'), errorId);
+        assert.match(await failure.textContent(), /^無法開啟待辦：/, view);
+        assert.equal(await dialog.isVisible(), false, view);
+
+        outcome = 'found';
+        await title.click();
+        await dialog.waitFor({ state: 'visible' });
+        assert.equal(await failure.evaluate(node => node.hidden), true, view);
+        assert.deepEqual(errors, []);
+        await context.close();
+      }
+    });
+
+    await check('todo editor opens once, for the latest choice, while the todo is still loading', async () => {
+      const loads = [];
+      const holds = {};
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await context.route(/\/api\/todos\/\d+$/, async route => {
+        const id = Number(new URL(route.request().url()).pathname.split('/').pop());
+        loads.push(id);
+        await new Promise(resolve => { holds[id] = resolve; });
+        await fulfillTodoDetail(route, planningTodoRows());
+      });
+      await page.goto('http://telebrain.test/?view=overview');
+      const title = id => page.locator(`#overview-day-list .todo-row[data-id="${id}"] .todo-content`);
+      const dialog = page.locator('#todo-editor-dialog');
+      const answer = async id => {
+        const answered = page.waitForResponse(response => response.url().endsWith('/api/todos/' + id));
+        holds[id]();
+        await answered;
+        await page.waitForTimeout(100);
+      };
+
+      await title(7).click();
+      await title(7).click();
+      await page.waitForTimeout(100);
+      assert.deepEqual(loads, [7], 'a second click on the loading todo sends nothing');
+      assert.equal(await dialog.isVisible(), false);
+
+      await title(8).click();
+      await page.waitForTimeout(100);
+      await answer(8);
+      await answer(7);
+      assert.equal(await dialog.isVisible(), true);
+      assert.match(await page.locator('#todo-editor-content').inputValue(), /^待辦 8：/, 'the late answer of the earlier choice is dropped');
+      await page.locator('#todo-editor-cancel').click();
+      await dialog.waitFor({ state: 'hidden' });
+
+      await title(9).click();
+      await page.waitForTimeout(100);
+      await page.locator('[data-tool="calendar"]').click();
+      await answer(9);
+      assert.equal(await dialog.isVisible(), false, 'leaving the page drops the pending editor');
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -10205,6 +10367,7 @@ async function check(name, body) {
       const { context, page } = await fixture(browser, { planning: true });
       await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-20', timezone: 'Asia/Taipei', todos } }));
       await context.route('**/api/todos/*', async route => {
+        if (route.request().method() === 'GET') return fulfillTodoDetail(route, todos);
         if (route.request().method() === 'PATCH') patches.push(route.request().postDataJSON());
         return route.fulfill({ json: { ok: true } });
       });

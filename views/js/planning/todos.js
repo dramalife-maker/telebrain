@@ -51,7 +51,7 @@ function appendTodoRowDetails(main, todo) {
   title.addEventListener('click', (event) => {
     event.preventDefault();
     event.stopPropagation();
-    if (typeof openTodoEditor === 'function') openTodoEditor(todo, title);
+    if (typeof openTodoEditor === 'function') openTodoEditor(todo.id, title);
   });
   main.appendChild(title);
   if (todo.id != null) {
@@ -425,8 +425,10 @@ if (el('qa-content')) {
   });
 }
 
-// 編輯對話框。PATCH 只帶改過的欄位；清空的文字、類型或日期送 null。
+// 編輯對話框。欄位只填 GET /api/todos/{id} 取回的資料；PATCH 只帶和它不同的欄位，清空的文字、類型或日期送 null。
 let todoEditorTodo = null;
+// 正在讀取、還沒打開的那一次開啟 { id, tool }；null 為沒有。較新的開啟會取代它。
+let todoEditorLoading = null;
 let todoEditorTypes = [];
 let todoEditorConnectors = [];
 let todoEditorDefaultConnector = null;
@@ -658,9 +660,40 @@ function renderTodoEditorParams(typeId, values) {
   }
 }
 
-function openTodoEditor(todo, titleButton) {
+async function loadTodo(id) {
+  const res = await fetch('/api/todos/' + encodeURIComponent(id));
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok || !body.ok || !body.todo) throw new Error(body.error || '讀取待辦失敗');
+  return body.todo;
+}
+
+// 讀到待辦才打開編輯器；讀取失敗時在目前頁面顯示原因。讀取期間換了頁面或改開別筆，這次作廢。
+async function openTodoEditor(id, titleButton) {
+  if (!el('todo-editor-overlay') || id == null) return;
+  if (todoEditorLoading && todoEditorLoading.id === Number(id)) return;
+  const loading = { id: Number(id), tool: activeTool };
+  todoEditorLoading = loading;
+  let todo = null;
+  let failure = '';
+  try {
+    todo = await loadTodo(loading.id);
+  } catch (err) {
+    failure = err.message;
+  }
+  if (todoEditorLoading !== loading) return;
+  todoEditorLoading = null;
+  if (activeTool !== loading.tool) return;
+  const errorNode = getActivePlanningErrorNode();
+  if (!todo) {
+    showPlanningError(errorNode, '無法開啟待辦：' + failure);
+    return;
+  }
+  clearPlanningError(errorNode);
+  showTodoEditor(todo, titleButton);
+}
+
+function showTodoEditor(todo, titleButton) {
   const overlay = el('todo-editor-overlay');
-  if (!overlay || !todo) return;
   todoEditorTodo = todo;
   todoEditorReturn = titleButton || null;
   todoEditorSeq += 1;
@@ -784,11 +817,13 @@ if (el('todo-editor-overlay')) {
 let currentContextTodo = null;
 let currentContextTrigger = null;
 
+// 右鍵選單用的那一筆（狀態、類型）。只在月曆上的待辦以月曆資料湊成，欄位不完整，不可拿來填編輯器。
 function findPlanningTodo(id) {
   const numId = Number(id);
   let found = (typeof planningTodos !== 'undefined' && Array.isArray(planningTodos))
     ? planningTodos.find(t => t.id === numId)
     : null;
+  if (!found) found = overviewCompletedTodos.find(t => t.id === numId);
   if (!found && typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
     const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === numId);
     if (cal) {
@@ -1083,7 +1118,7 @@ function initTodoContextMenu() {
         const trigger = currentContextTrigger;
         closeTodoContextMenu();
         if (todo && typeof openTodoEditor === 'function') {
-          openTodoEditor(todo, trigger);
+          openTodoEditor(todo.id, trigger);
         }
       });
     } else if (action === 'status') {
