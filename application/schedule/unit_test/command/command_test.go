@@ -417,3 +417,34 @@ func Test_RecordScheduleRun_Handle(t *testing.T) {
 		t.Fatalf("err %v, row %+v, published %v", err, row, f.publisher.Topics())
 	}
 }
+
+// Feature: model 的輸入檢查
+//
+//	Scenario: 新增、編輯與整份取代排程時，agent_model 藏指令就拒絕，不寫入（go-agent-backends: Agent model and effort values are validated on input）
+//	  Given 一筆 static 排程
+//	  When 三個入口各帶 agent_model x&calc
+//	  Then 都回 RuleError 並提到 agent_model；沒有新排程，原排程不變
+//
+// spectra-scenario: go-agent-backends / Brain schedules with an injected model
+func Test_Schedules_RefuseAnUnsafeAgentModel(t *testing.T) {
+	f := newFixture()
+	id := f.seed(t)
+	before, _ := f.repository.Get(t.Context(), id)
+
+	_, createErr := f.create().Handle(t.Context(), schedule.NewInput{Title: "t", Kind: "agent", Prompt: "p", Cron: "0 9 * * *", IsRecurring: true, Sphere: "work", ChatID: "1001", AgentType: text("fake"), AgentModel: text("x&calc")})
+	_, editErr := command.NewEditSchedule(f.repository, f.source, f.projects, f.publisher, f.clock).Handle(t.Context(), command.EditInput{ID: id, Kind: text("agent"), AgentType: text("fake"), AgentModel: text("x&calc")})
+	replaceErr := command.NewReplaceSchedule(f.repository, f.source, f.projects, f.publisher, f.clock).Handle(t.Context(), command.ReplaceInput{
+		ID: id, Title: "t", Prompt: "p", Sphere: "work", ChatID: "1001", Agent: &command.ReplaceAgent{AgentType: "fake", AgentModel: text("x&calc")}})
+
+	for name, err := range map[string]error{"create": createErr, "edit": editErr, "replace": replaceErr} {
+		var rule *schedule.RuleError
+		if !errors.As(err, &rule) || !strings.Contains(rule.Message, "agent_model") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	after, _ := f.repository.Get(t.Context(), id)
+	next, _ := f.repository.Get(t.Context(), id+1)
+	if after.Kind != before.Kind || after.AgentModel != nil || next != nil {
+		t.Fatalf("after %+v, another schedule %+v", after, next)
+	}
+}

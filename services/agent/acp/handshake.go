@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os/exec"
 	"time"
 
 	domain "telebrain/domain/agent"
@@ -19,8 +18,10 @@ const handshakeWaitDelay = 2 * time.Second
 // prompt. ctx bounds it together with the initialization timeout; the text of a failure ends with what the agent last
 // wrote to stderr.
 func (backend *Backend) Handshake(ctx context.Context, directory string) error {
-	command := exec.Command(proc.ResolveCommand(backend.command), backend.profile.SpawnArgs(backend.args, domain.ModeAuto)...)
-	command.Dir = directory
+	command, err := proc.Command(directory, backend.command, backend.profile.SpawnArgs(backend.args, domain.ModeAuto)...)
+	if err != nil {
+		return fmt.Errorf("start agent %q: %w", backend.command, err)
+	}
 	command.Env = backend.environment()
 	command.WaitDelay = handshakeWaitDelay
 	proc.Configure(command)

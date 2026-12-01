@@ -6,6 +6,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"telebrain/domain/agent"
 )
 
 // Schedule kinds, spheres, statuses and run results.
@@ -234,6 +236,9 @@ func ValidateNew(ctx context.Context, input NewInput, settings Settings, project
 	}
 	if !contains(settings.Agents, *input.AgentType) {
 		return Draft{}, rejected("沒有 %q 這個 agent。可用的是：%s", *input.AgentType, debugList(settings.Agents))
+	}
+	if input.AgentModel != nil && !agent.ValidModelValue(*input.AgentModel) {
+		return Draft{}, rejected("agent_model %s。", agent.ModelValueRule)
 	}
 	draft.AgentType, draft.AgentModel = input.AgentType, input.AgentModel
 	if input.Project != nil {

@@ -11,7 +11,7 @@ import (
 )
 
 // isolationFlags are the flags every isolated analysis turn carries between --skip-git-repo-check and -C.
-const isolationFlags = `--sandbox read-only -c approval_policy="never" -c web_search="disabled" --ignore-user-config --ignore-rules --ephemeral` +
+const isolationFlags = `--sandbox read-only -c approval_policy=never -c web_search=disabled --ignore-user-config --ignore-rules --ephemeral` +
 	" --disable shell_tool --disable unified_exec --disable multi_agent --disable apps --disable plugins --disable hooks --disable goals --disable image_generation --disable view_image"
 
 func isolatedOptions(cwd string) domain.OpenOptions {
@@ -27,7 +27,7 @@ func isolatedOptions(cwd string) domain.OpenOptions {
 //	Scenario: 隔離分析回合用唯讀沙盒、不徵詢、停用內建工具、不讀使用者設定，不帶 bypass，也不掛 MCP（go-inbox-advice: Codex runs isolated inbox analysis turns without shell or write access）
 //	  Given 帶了自訂基本參數的 codex 後端，與帶著 telebrain MCP 伺服器的隔離分析回合
 //	  When 送出 prompt
-//	  Then 指令列正是 exec 加上隔離旗標、-C、-m、prompt；沒有基本參數、沒有 bypass；行程沒有 MCP token 環境變數
+//	  Then 指令列正是 exec 加上隔離旗標、-m 與 -；沒有基本參數、沒有 bypass、沒有工作目錄；行程在該目錄執行、沒有 MCP token 環境變數
 //
 // spectra-scenario: go-inbox-advice / Advice analysis on codex
 // spectra-scenario: go-inbox-advice / No file is changed
@@ -43,10 +43,13 @@ func Test_Backend_IsolatedAnalysis_CommandLine(t *testing.T) {
 
 	finished, err := session.Prompt(t.Context(), "analyze")
 
-	want := "exec --json --skip-git-repo-check " + isolationFlags + " -C " + workDir + " -m gpt-5 -"
+	want := "exec --json --skip-git-repo-check " + isolationFlags + " -m gpt-5 -"
 	calls := h.calls()
 	if err != nil || finished.StopReason != "end_turn" || len(calls) != 1 || strings.Join(calls[0].Args, " ") != want || calls[0].Stdin != "analyze" {
 		t.Fatalf("finished %+v err %v calls %+v\nwant %q", finished, err, calls, want)
+	}
+	if !sameDirectory(calls[0].Cwd, workDir) {
+		t.Fatalf("working directory = %q, want %q", calls[0].Cwd, workDir)
 	}
 	if calls[0].Token != "" || len(calls[0].TokenEnv) > 1 || slices.Contains(calls[0].Args, "--dangerously-bypass-approvals-and-sandbox") {
 		t.Fatalf("token %q env %v", calls[0].Token, calls[0].TokenEnv)

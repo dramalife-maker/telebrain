@@ -225,6 +225,10 @@ openssl rand -base64 32
 什麼後儲存。Cursor 的預設指令是 `agent`、參數是 `acp`。Windows 上 `agent` 會自動補
 `.cmd`；本機是 `agent.exe` 就在該分頁的「指令」覆寫。
 
+指令是 `.cmd`／`.bat` 時（npm 安裝的 CLI 通常是）會經過 cmd.exe，所以 Provider 的「參數」和
+模型、effort 只能用英數字與 `. _ : / \ - = [ ] , *`；含空白、引號、`&`、`%` 等字元，或參數含中文
+時，telebrain 會拒絕啟動並說明是哪個參數。需要這類參數請改指向 `.exe`。
+
 已知限制：
 
 - Cursor 特有的 blocking 詢問（`cursor/ask_question`、`cursor/create_plan`）telebrain

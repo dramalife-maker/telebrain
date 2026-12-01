@@ -24,5 +24,3 @@ func TerminateTree(command *exec.Cmd) {
 		_ = command.Process.Kill()
 	}
 }
-
-func ResolveCommand(command string) string { return command }

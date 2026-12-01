@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -389,5 +390,42 @@ func Test_Config_UnmarshalJSON_RejectsTheRemovedTodoDestinationFields(t *testing
 				t.Fatalf("error = %v", err)
 			}
 		})
+	}
+}
+
+// Feature: model 與 effort 的輸入檢查
+//
+//	Scenario: 存設定時大腦與各 agent 的 model、effort 不合規定就指出欄位；讀取既有設定不受影響（go-agent-backends: Agent model and effort values are validated on input）
+//	  Given 大腦與一個 agent 的 model、effort 各藏指令的設定
+//	  When 儲存前驗證，以及檢查能否啟動
+//	  Then 四個欄位各有一個錯誤，訊息不回顯該值；啟動檢查照舊通過
+func Test_ValidateForSave_RefusesUnsafeModelValues(t *testing.T) {
+	config := buildValidConfig()
+	injected := "x&calc"
+	var name string
+	for candidate := range config.Agents {
+		name = candidate
+		break
+	}
+	row := config.Agents[name]
+	row.Model, row.Effort = &injected, &injected
+	config.Agents[name] = row
+	config.Brain.Model, config.Brain.Effort = &injected, &injected
+
+	fieldErrors := config.ValidateForSave(SaveOptions{IsPortAvailable: func(uint16) bool { return true }})
+
+	var fields []string
+	for _, fieldError := range fieldErrors {
+		fields = append(fields, fieldError.Field)
+		if strings.Contains(fieldError.Message, injected) {
+			t.Errorf("the message repeats the value: %q", fieldError.Message)
+		}
+	}
+	want := []string{"brain.model", "brain.effort", "agents." + name + ".model", "agents." + name + ".effort"}
+	if !slices.Equal(fields, want) {
+		t.Fatalf("fields = %q, want %q (errors %+v)", fields, want, fieldErrors)
+	}
+	if err := config.IsComplete(); err != nil {
+		t.Fatalf("a stored value must not stop the start: %v", err)
 	}
 }

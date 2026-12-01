@@ -71,7 +71,7 @@ func (h *harness) calls() []capturedCall {
 //	Scenario: 首回合的指令列（go-codex-headless: Each codex turn runs as one exec process）
 //	  Given 新 session，工作目錄為暫存目錄，model gpt-5，effort high
 //	  When 送出第一個 prompt hello
-//	  Then 一個行程執行 exec --json、兩個固定旗標、-C 工作目錄、-m gpt-5、-c model_reasoning_effort=high，最後一個參數是 -；hello 從 stdin 送達
+//	  Then 一個行程執行 exec --json、兩個固定旗標、-m gpt-5、-c model_reasoning_effort=high，最後一個參數是 -；hello 從 stdin 送達；工作目錄只由行程帶，不在參數裡
 //
 // spectra-scenario: go-inbox-advice / Ordinary turn unchanged
 func Test_Backend_FirstTurn_CommandLine(t *testing.T) {
@@ -84,11 +84,21 @@ func Test_Backend_FirstTurn_CommandLine(t *testing.T) {
 
 	finished, err := session.Prompt(t.Context(), "hello")
 
-	want := "exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -C " + workDir + " -m gpt-5 -c model_reasoning_effort=high -"
+	want := "exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -m gpt-5 -c model_reasoning_effort=high -"
 	calls := h.calls()
 	if err != nil || finished.StopReason != "end_turn" || len(calls) != 1 || strings.Join(calls[0].Args, " ") != want || calls[0].Stdin != "hello" {
 		t.Fatalf("finished = %+v err = %v calls = %+v, want %q", finished, err, calls, want)
 	}
+	if !sameDirectory(calls[0].Cwd, workDir) {
+		t.Fatalf("working directory = %q, want %q", calls[0].Cwd, workDir)
+	}
+}
+
+// sameDirectory reports whether two paths name one directory.
+func sameDirectory(first, second string) bool {
+	a, aErr := filepath.EvalSymlinks(first)
+	b, bErr := filepath.EvalSymlinks(second)
+	return aErr == nil && bErr == nil && strings.EqualFold(a, b)
 }
 
 // Feature: codex 後端的指令列
@@ -166,7 +176,7 @@ func Test_Backend_Prompt_ArrivesOnStdinOnly(t *testing.T) {
 //	Scenario: 第一回合回報 thread id，第二個 prompt 續接同一個 thread（go-codex-headless: The codex thread id becomes the session id with the first turn）
 //	  Given 新 session，第一回合輸出 thread.started T1
 //	  When 依序送兩個 prompt
-//	  Then 第一回合前 ID 為空、之後為 T1；第二個行程以 exec resume T1 啟動，沒有 -C
+//	  Then 第一回合前 ID 為空、之後為 T1；第二個行程以 exec resume T1 啟動
 func Test_Session_ThreadID_ContinuesInSecondPrompt(t *testing.T) {
 	h := newHarness(t, nil)
 	session, _ := h.backend.Open(t.Context(), domain.OpenOptions{Cwd: t.TempDir()})

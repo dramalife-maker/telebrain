@@ -28,8 +28,8 @@ func Test_Prompt_InjectsMCPServer_TokenOnlyInEnvironment(t *testing.T) {
 	}
 	joined := strings.Join(calls[0].Args, "\n")
 	for _, want := range []string{
-		"-c\nmcp_servers.telebrain.url=\"http://127.0.0.1:8765/mcp\"",
-		"-c\nmcp_servers.telebrain.bearer_token_env_var=\"TELEBRAIN_MCP_TOKEN\"",
+		"-c\nmcp_servers.telebrain.url=http://127.0.0.1:8765/mcp",
+		"-c\nmcp_servers.telebrain.bearer_token_env_var=TELEBRAIN_MCP_TOKEN",
 	} {
 		if !strings.Contains(joined, want) {
 			t.Fatalf("args %q lack %q", calls[0].Args, want)
@@ -63,7 +63,7 @@ func Test_Prompt_InjectsSeveralMCPServers(t *testing.T) {
 		t.Fatalf("err = %v calls = %+v", err, calls)
 	}
 	joined := strings.Join(calls[0].Args, "\n")
-	if !strings.Contains(joined, "mcp_servers.todo-tools.bearer_token_env_var=\"TELEBRAIN_MCP_TOKEN_TODO_TOOLS\"") ||
+	if !strings.Contains(joined, "mcp_servers.todo-tools.bearer_token_env_var=TELEBRAIN_MCP_TOKEN_TODO_TOOLS") ||
 		calls[0].TokenEnv["TELEBRAIN_MCP_TOKEN_TELEBRAIN"] != "one" || calls[0].TokenEnv["TELEBRAIN_MCP_TOKEN_TODO_TOOLS"] != "two" {
 		t.Fatalf("args %q env %+v", calls[0].Args, calls[0].TokenEnv)
 	}

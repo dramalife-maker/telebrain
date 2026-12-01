@@ -122,7 +122,10 @@ func (backend *Backend) start(ctx context.Context, resumeID string, options doma
 	if spawner, takesModel := backend.profile.(ModelSpawner); takesModel {
 		args = spawner.SpawnModelArgs(args, options.Model, options.Effort)
 	}
-	command := exec.Command(proc.ResolveCommand(backend.command), args...)
+	command, err := proc.Command("", backend.command, args...)
+	if err != nil {
+		return nil, fmt.Errorf("start agent %q: %w", backend.command, err)
+	}
 	command.Env = backend.environment()
 	proc.Configure(command)
 	stdin, err := command.StdinPipe()

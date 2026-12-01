@@ -77,8 +77,8 @@ func TerminateTree(command *exec.Cmd) {
 	}
 }
 
-// ResolveCommand finds the .cmd or .exe launcher of a bare command name.
-func ResolveCommand(command string) string {
+// resolveCommand finds the .cmd or .exe launcher of a bare command name.
+func resolveCommand(command string) string {
 	lower := strings.ToLower(command)
 	for _, suffix := range []string{".exe", ".cmd", ".bat"} {
 		if strings.HasSuffix(lower, suffix) {

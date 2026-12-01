@@ -29,10 +29,10 @@ const (
 	promptFromStdin = "-"
 )
 
-// isolationArgs are the exec flags of an isolated analysis turn: a read-only sandbox, no approval requests, no web
+// isolationArgs are the exec flags of an isolated analysis turn (values unquoted, as in mcpOverrides): a read-only sandbox, no approval requests, no web
 // search, neither the user's config.toml nor its rule files, and no session file that could be resumed.
 var isolationArgs = []string{
-	"--sandbox", "read-only", "-c", `approval_policy="never"`, "-c", `web_search="disabled"`,
+	"--sandbox", "read-only", "-c", "approval_policy=never", "-c", "web_search=disabled",
 	"--ignore-user-config", "--ignore-rules", "--ephemeral",
 }
 
@@ -175,8 +175,9 @@ func (active *session) endTurn() bool {
 // Close implements domain.Session; there is no process between turns.
 func (active *session) Close(context.Context) error { return nil }
 
-// commandArgs is the argument list of one turn: a new session passes -C, a continued one resumes by thread id. The
-// prompt must not be an argument: codex installed as codex.cmd runs through cmd.exe, which executes what an argument
+// commandArgs is the argument list of one turn: a continued session resumes by thread id. The working directory is that
+// of the process, never an argument: a project path may hold characters cmd.exe reads as commands. The prompt must not
+// be an argument either: codex installed as codex.cmd runs through cmd.exe, which executes what an argument
 // says after a quote or an ampersand and ends the command at a line break.
 func (active *session) commandArgs() []string {
 	if active.options.IsolatedAnalysis {
@@ -190,9 +191,7 @@ func (active *session) commandArgs() []string {
 		args = append(args, "exec", "resume", threadID)
 	}
 	args = append(args, "--json", "--skip-git-repo-check", "--dangerously-bypass-approvals-and-sandbox")
-	if threadID == "" && active.options.Cwd != "" {
-		args = append(args, "-C", active.options.Cwd)
-	}
+
 	args = append(args, active.modelArgs()...)
 	args = append(args, mcpOverrides(active.options.MCPServers)...)
 	return append(args, promptFromStdin)
@@ -205,9 +204,7 @@ func (active *session) isolatedCommandArgs() []string {
 	for _, feature := range isolationDisabled {
 		args = append(args, "--disable", feature)
 	}
-	if active.options.Cwd != "" {
-		args = append(args, "-C", active.options.Cwd)
-	}
+
 	args = append(args, active.modelArgs()...)
 	return append(args, promptFromStdin)
 }
@@ -244,8 +241,10 @@ func (active *session) Prompt(ctx context.Context, text string) (domain.Finished
 	if active.options.IsolatedAnalysis {
 		servers, keepThread = nil, func(string) {}
 	}
-	command := exec.Command(proc.ResolveCommand(active.backend.command), active.commandArgs()...)
-	command.Dir = active.options.Cwd
+	command, err := proc.Command(active.options.Cwd, active.backend.command, active.commandArgs()...)
+	if err != nil {
+		return domain.Finished{}, fmt.Errorf("start codex %q: %w", active.backend.command, err)
+	}
 	command.Env = environment(active.backend.env, servers)
 	proc.Configure(command)
 	var stderr bytes.Buffer

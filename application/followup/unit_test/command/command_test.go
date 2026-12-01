@@ -149,3 +149,30 @@ func Test_CreateFollowup_RefusesAChatOutsideTheAllowList(t *testing.T) {
 		t.Fatalf("allowed %v, outside %v, stored %d", allowedErr, outsideErr, len(rows))
 	}
 }
+
+// Feature: model 的輸入檢查
+//
+//	Scenario: 建立追蹤時 agent_model 藏指令就拒絕，不寫入（go-agent-backends: Agent model and effort values are validated on input）
+//	  Given 合法的追蹤輸入
+//	  When agent_model 是 x&calc，以及是合法的模型 ID
+//	  Then 前者回 RuleError 並提到 agent_model、沒有寫入；後者建立成功
+func Test_CreateFollowup_RefusesAnUnsafeAgentModel(t *testing.T) {
+	repository := fake.NewFollowups()
+	handler := create(repository)
+	injected := valid()
+	injected.AgentModel = ptr("x&calc")
+	allowed := valid()
+	allowed.AgentModel = ptr("claude-opus-4-1[1m]")
+
+	_, injectedErr := handler.Handle(t.Context(), injected)
+	stored, _ := repository.Get(t.Context(), 1)
+	row, allowedErr := handler.Handle(t.Context(), allowed)
+
+	var rule *followup.RuleError
+	if !errors.As(injectedErr, &rule) || !strings.Contains(rule.Message, "agent_model") || stored != nil {
+		t.Fatalf("err %v, stored %+v", injectedErr, stored)
+	}
+	if allowedErr != nil || row.AgentModel == nil || *row.AgentModel != "claude-opus-4-1[1m]" {
+		t.Fatalf("allowed %+v, %v", row, allowedErr)
+	}
+}

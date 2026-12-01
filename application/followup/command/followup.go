@@ -10,6 +10,7 @@ import (
 	"time"
 
 	scheduling "telebrain/application/schedule"
+	agentdomain "telebrain/domain/agent"
 	"telebrain/domain/followup"
 	"telebrain/domain/schedule"
 )
@@ -78,6 +79,9 @@ func (command *CreateFollowup) Handle(ctx context.Context, input NewInput) (foll
 	threadID, err := optionalIdentifier(input.ThreadID)
 	if err != nil {
 		return followup.Followup{}, rejected("message_thread_id 必須是整數。")
+	}
+	if input.AgentModel != nil && !agentdomain.ValidModelValue(*input.AgentModel) {
+		return followup.Followup{}, rejected("agent_model " + agentdomain.ModelValueRule + "。")
 	}
 	var projectID *int64
 	if input.Project != nil {

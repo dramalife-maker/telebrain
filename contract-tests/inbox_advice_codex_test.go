@@ -110,7 +110,7 @@ func Test_Inbox_Advice_AnalyzedByCodex(t *testing.T) {
 			t.Errorf("the prompt is not only on stdin: args %q", run.Args)
 		}
 		flags := strings.Join(run.Args[:len(run.Args)-1], " ")
-		for _, want := range []string{"exec --json --skip-git-repo-check --sandbox read-only", `-c approval_policy="never"`, `-c web_search="disabled"`, "--ignore-user-config", "--ephemeral",
+		for _, want := range []string{"exec --json --skip-git-repo-check --sandbox read-only", "-c approval_policy=never", "-c web_search=disabled", "--ignore-user-config", "--ephemeral",
 			"--disable shell_tool", "--disable unified_exec", "--disable multi_agent", "--disable apps", "--disable plugins", "--disable hooks", "--disable goals", "--disable image_generation", "--disable view_image"} {
 			if !strings.Contains(flags, want) {
 				t.Errorf("flags lack %q: %s", want, flags)

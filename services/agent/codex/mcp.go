@@ -17,14 +17,15 @@ func tokenEnvName(servers []domain.MCPServer, server domain.MCPServer) string {
 	return tokenEnvPrefix + "_" + strings.ToUpper(strings.NewReplacer("-", "_", ".", "_").Replace(server.Name))
 }
 
-// mcpOverrides are the -c arguments that give codex the servers; the tokens are not among them.
+// mcpOverrides are the -c arguments that give codex the servers; the tokens are not among them. The values are not
+// quoted: codex takes a value that is not TOML as the string itself, and a quote is not allowed in a batch launch.
 func mcpOverrides(servers []domain.MCPServer) []string {
 	var args []string
 	for _, server := range servers {
 		key := "mcp_servers." + server.Name
 		args = append(args,
-			"-c", key+`.url="`+server.URL+`"`,
-			"-c", key+`.bearer_token_env_var="`+tokenEnvName(servers, server)+`"`,
+			"-c", key+".url="+server.URL,
+			"-c", key+".bearer_token_env_var="+tokenEnvName(servers, server),
 		)
 	}
 	return args

@@ -2,9 +2,12 @@ package settings
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
+
+	"telebrain/domain/agent"
 )
 
 // FieldError is one validation failure tied to a settings field.
@@ -51,10 +54,29 @@ func (config Config) ValidateForSave(options SaveOptions) []FieldError {
 		check("general", true, err.Error())
 	}
 	errors = append(errors, config.checkProviders()...)
+	errors = append(errors, config.checkModelValues()...)
 
 	isExempt := options.BoundPort != nil && *options.BoundPort == config.MCP.Port
 	if !isExempt && config.MCP.Port != 0 && options.IsPortAvailable != nil && !options.IsPortAvailable(config.MCP.Port) {
 		check("mcp.port", true, fmt.Sprintf("127.0.0.1:%d 目前無法綁定（可能被其他程式佔用）", config.MCP.Port))
+	}
+	return errors
+}
+
+// checkModelValues refuses a model or effort of the brain or of an agent that must not reach a command line. Only a
+// save is checked: stored settings stay usable.
+func (config Config) checkModelValues() []FieldError {
+	var errors []FieldError
+	check := func(field string, value *string) {
+		if value != nil && !agent.ValidModelValue(*value) {
+			errors = append(errors, FieldError{Field: field, Message: field + " " + agent.ModelValueRule})
+		}
+	}
+	check("brain.model", config.Brain.Model)
+	check("brain.effort", config.Brain.Effort)
+	for _, name := range slices.Sorted(maps.Keys(config.Agents)) {
+		check("agents."+name+".model", config.Agents[name].Model)
+		check("agents."+name+".effort", config.Agents[name].Effort)
 	}
 	return errors
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	scheduling "telebrain/application/schedule"
+	agentdomain "telebrain/domain/agent"
 	"telebrain/domain/event"
 	"telebrain/domain/schedule"
 )
@@ -250,6 +251,9 @@ func (command *EditSchedule) buildAgent(ctx context.Context, input EditInput, ro
 		update.AgentType = schedule.Some(*input.AgentType)
 	}
 	if input.AgentModel != nil {
+		if !agentdomain.ValidModelValue(*input.AgentModel) {
+			return rejected(fmt.Sprintf("錯誤：agent_model %s。", agentdomain.ModelValueRule))
+		}
 		update.AgentModel = schedule.Clear[string]()
 		if *input.AgentModel != "" {
 			update.AgentModel = schedule.Some(*input.AgentModel)
@@ -422,7 +426,11 @@ func (command *ReplaceSchedule) replaceAgent(ctx context.Context, agent *Replace
 	update.AgentType = schedule.Some(agentType)
 	update.AgentModel = schedule.Clear[string]()
 	if agent.AgentModel != nil && strings.TrimSpace(*agent.AgentModel) != "" {
-		update.AgentModel = schedule.Some(strings.TrimSpace(*agent.AgentModel))
+		model := strings.TrimSpace(*agent.AgentModel)
+		if !agentdomain.ValidModelValue(model) {
+			return rejected("agent_model " + agentdomain.ModelValueRule + "。")
+		}
+		update.AgentModel = schedule.Some(model)
 	}
 	update.ProjectID = schedule.Optional[int64]{Set: true, Value: agent.ProjectID}
 	return nil
