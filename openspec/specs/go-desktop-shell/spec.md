@@ -287,3 +287,161 @@ tests:
   - services/supervisor/inbox_test.go
   - services/supervisor/supervisor_test.go
 -->
+
+---
+### Requirement: Tray mode opens a maximized window on start
+
+When tray mode finishes starting, whether launched by double-click or by the login auto-start entry with `--tray`, it SHALL open the console window maximized. Every later opening of the window, from the tray menu or from a second launch, SHALL also show it maximized. Setup mode SHALL open its settings page in the same maximized window.
+
+#### Scenario: Double-click opens the window
+
+- **WHEN** the operator double-clicks `telebrain-desktop.exe` and startup completes
+- **THEN** the console window opens maximized and the tray icon is shown
+
+#### Scenario: Login auto-start opens the window
+
+- **WHEN** Windows starts telebrain through the auto-start entry with `--tray`
+- **THEN** the console window opens maximized
+
+#### Scenario: Reopen from tray
+
+- **GIVEN** the operator closed the window to the tray
+- **WHEN** the operator opens it from the tray menu
+- **THEN** it opens maximized
+
+<!-- @trace
+source: desktop-window-on-start
+updated: 2026-12-01
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - cmd/server/tray_windows.go
+  - services/desktop/console.go
+  - services/desktop/shell_windows.go
+  - services/desktop/window.go
+  - services/supervisor/state.go
+tests:
+  - cmd/server/open_on_start_windows_test.go
+  - services/desktop/console_test.go
+  - services/desktop/window_test.go
+-->
+
+---
+### Requirement: Reopening the window keeps the current page
+
+Opening the console window from the tray menu or by a second launch SHALL show and focus the existing window without navigating or reloading it when the window already holds a console page, so that unsaved input on that page, such as the bot token in the setup wizard, is kept. Only when the window has no page loaded yet SHALL it load the page for the current mode (the settings page in setup mode, the status page in running mode).
+
+#### Scenario: Reopen from the tray during the wizard
+
+- **GIVEN** the setup wizard is open on the bot token step with a token typed but not saved, and the window was closed to the tray
+- **WHEN** the operator opens the window from the tray menu
+- **THEN** the window shows the same wizard step with the typed token still in the field
+
+#### Scenario: Second launch during the wizard
+
+- **GIVEN** the setup wizard is open with unsaved input
+- **WHEN** the operator double-clicks `telebrain-desktop.exe` again
+- **THEN** the existing window comes to the front on the same page and the input is kept
+
+<!-- @trace
+source: setup-wizard-skeleton
+updated: 2026-12-01
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/onboarding/query/get_checklist.go
+  - application/settings/command/save_config.go
+  - application/settings/command/start_setup.go
+  - application/settings/command/use_free_port.go
+  - application/settings/query/list_setup_chats.go
+  - cmd/server/autostart_other.go
+  - cmd/server/autostart_windows.go
+  - cmd/server/onboarding.go
+  - cmd/server/providers.go
+  - cmd/server/tray_windows.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/fakebot.go
+  - contract-tests/harness/instance.go
+  - controllers/onboarding/controller.go
+  - controllers/settings/controller.go
+  - controllers/settings/dto/dto.go
+  - controllers/setup/controller.go
+  - controllers/setup/detect.go
+  - controllers/setup/use_free_port.go
+  - controllers/status/controller.go
+  - docs/design/frontend.md
+  - docs/design/implementation-gap.md
+  - domain/event/event.go
+  - domain/onboarding/onboarding.go
+  - domain/runtime/runtime.go
+  - domain/settings/ports.go
+  - domain/settings/setup_detect.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/brain/brain.go
+  - services/conversation/service.go
+  - services/desktop/console.go
+  - services/desktop/window.go
+  - services/events/sources.go
+  - services/onboarding/turn_log.go
+  - services/supervisor/gate.go
+  - services/supervisor/state.go
+  - services/supervisor/supervisor.go
+  - services/telegram/client.go
+  - services/telegram/detect.go
+  - views/css/pages.css
+  - views/css/shell.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/core/events.js
+  - views/js/core/state.js
+  - views/js/settings/actions.js
+  - views/js/settings/agents.js
+  - views/js/settings/brain-guides.js
+  - views/js/settings/brain-setup.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/models.js
+  - views/js/settings/port-conflict.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/setup.js
+  - views/js/settings/state.js
+  - views/js/shell/checklist.js
+  - views/js/shell/nav.js
+  - views/js/shell/status.js
+tests:
+  - application/onboarding/unit_test/query/get_checklist_test.go
+  - application/settings/unit_test/command/fakes_test.go
+  - application/settings/unit_test/command/first_start_port_test.go
+  - application/settings/unit_test/command/start_setup_test.go
+  - application/settings/unit_test/query/list_setup_chats_test.go
+  - cmd/server/open_on_start_windows_test.go
+  - contract-tests/setup_detect_test.go
+  - contract-tests/setup_wizard_test.go
+  - controllers/onboarding/controller_test.go
+  - controllers/settings/controller_leak_test.go
+  - controllers/settings/controller_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - controllers/setup/detect_test.go
+  - controllers/setup/use_free_port_test.go
+  - controllers/status/controller_test.go
+  - domain/settings/ports_test.go
+  - domain/settings/setup_detect_test.go
+  - services/brain/turn_record_test.go
+  - services/desktop/console_test.go
+  - services/events/sources_test.go
+  - services/onboarding/turn_log_test.go
+  - services/supervisor/inbox_test.go
+  - services/supervisor/port_conflict_test.go
+  - services/supervisor/startup_test.go
+  - services/supervisor/state_internal_test.go
+  - services/supervisor/state_test.go
+  - services/supervisor/supervisor_test.go
+  - services/supervisor/sync_test.go
+  - services/telegram/detect_test.go
+-->
