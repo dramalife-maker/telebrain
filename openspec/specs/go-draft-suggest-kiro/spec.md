@@ -16,11 +16,3 @@ The Go implementation SHALL serve `/api/schedules/draft` and `/api/todo-connecto
 - **THEN** they pass
 
 ---
-### Requirement: Kiro brain parity
-
-The Go implementation SHALL register a Kiro ACP profile that can serve as the resident brain and expose the telebrain MCP server to it, and the brain permission gate SHALL accept Kiro MCP tool titles and an empty kind as the Rust implementation does. A disabled Kiro agent SHALL NOT become the brain.
-
-#### Scenario: Kiro contract tests
-
-- **WHEN** `Test_Kiro_BrainAgent_StartsAndServesMCP` and `Test_Kiro_PermissionGate_Titles` run against the Go executable
-- **THEN** they pass, and `Test_Kiro_DisabledCannotBeBrain` keeps passing

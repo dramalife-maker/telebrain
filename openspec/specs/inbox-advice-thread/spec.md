@@ -95,9 +95,69 @@ While the brain answers a message that belongs to an advice discussion in a sess
 
 #### Scenario: Every profile is told
 
-- **GIVEN** the brain agent profile is `kiro`
+- **GIVEN** the brain agent profile is `cursor`
 - **WHEN** the brain answers an advice discussion message
 - **THEN** the prompt lists the readable enabled projects
+
+
+<!-- @trace
+source: remove-kiro
+updated: 2026-12-01
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
+-->
 
 ---
 ### Requirement: Brain dismisses advice on request

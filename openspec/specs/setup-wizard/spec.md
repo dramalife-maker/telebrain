@@ -104,52 +104,73 @@ tests:
 ---
 ### Requirement: Brain profile detection API
 
-The system SHALL expose `GET /settings/api/setup/agents` under the same same-origin check as the settings API, in both setup mode and running mode. The response SHALL list the profiles `claude-code`, `cursor`, `agy`, `kiro` and `codex`, each with its default command, whether that command is found on PATH, and whether the profile supports untrusted inbox content (false for `kiro` and `codex`). Detection SHALL NOT start the command.
+The system SHALL expose `GET /settings/api/setup/agents` under the same same-origin check as the settings API, in both setup mode and running mode. The response SHALL list the profiles `claude-code`, `cursor`, `agy` and `codex`, each with its default command, whether that command is found on PATH, and whether the profile supports untrusted inbox content (false for `cursor` and `agy`). Detection SHALL NOT start the command.
 
 #### Scenario: Installed and missing profiles
 
-- **GIVEN** `claude-agent-acp` is on PATH and `kiro-cli` is not
+- **GIVEN** `claude-agent-acp` is on PATH and `agy` is not
 - **WHEN** the console requests `GET /settings/api/setup/agents`
 - **THEN** `claude-code` is reported installed with inbox support true
-- **AND** `kiro` is reported not installed with inbox support false
+- **AND** `agy` is reported not installed with inbox support false
 
 
 <!-- @trace
-source: setup-wizard-brain-step
+source: remove-kiro
 updated: 2026-12-01
 code:
   - AGENTS.md
   - CHANGELOG.md
-  - application/settings/query/get_brain_handshake.go
-  - application/settings/query/list_brain_profiles.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - contract-tests/cmd/fakeagent/main.go
-  - contract-tests/harness/fakeagent.go
-  - contract-tests/harness/instance.go
-  - contract-tests/internal/agentscript/script.go
-  - controllers/setup/controller.go
-  - docs/design/frontend.md
+  - README.md
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
   - domain/settings/brain_probe.go
-  - routers/console.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
   - scripts/test-views.cjs
-  - services/agent/acp/handshake.go
-  - services/agent/codex/handshake.go
-  - services/agent/prober.go
-  - services/agent/proc/tail.go
-  - views/css/pages.css
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
   - views/index.html
   - views/js/settings/brain-guides.js
-  - views/js/settings/brain-setup.js
-  - views/js/settings/setup.js
+  - views/js/settings/readfirst.js
 tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
   - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
   - controllers/setup/controller_test.go
-  - services/agent/acp/fake_agent_test.go
-  - services/agent/acp/handshake_test.go
-  - services/agent/codex/handshake_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
   - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->
 
 ---
@@ -782,7 +803,7 @@ tests:
 ---
 ### Requirement: AI Provider settings section
 
-The settings page SHALL present the installed AI tools as an "AI Provider" section with one tab per provider (`claude-code`, `cursor`, `agy`, `kiro`, `codex`). Each tab SHALL show the provider's installed state from `GET /settings/api/setup/agents`, a re-check control that runs the handshake, its installation instructions only while it is not installed, its login instructions (collapsed when it is installed), its limitations (no untrusted inbox content for `kiro` and `codex`), its model catalog with the behavior of "Model catalog view in Models section", and a control that creates an agent using this provider. The section SHALL be reachable directly from the settings navigation and SHALL replace the separate Models section; stored data and APIs SHALL be unchanged.
+The settings page SHALL present the installed AI tools as an "AI Provider" section with one tab per provider (`claude-code`, `cursor`, `agy`, `codex`). Each tab SHALL show the provider's installed state from `GET /settings/api/setup/agents`, a re-check control that runs the handshake, its installation instructions only while it is not installed, its login instructions (collapsed when it is installed), its limitations on untrusted inbox content (`cursor`, `agy` and `codex`), its model catalog with the behavior of "Model catalog view in Models section", and a control that creates an agent using this provider. The section SHALL be reachable directly from the settings navigation and SHALL replace the separate Models section; stored data and APIs SHALL be unchanged.
 
 #### Scenario: Provider tab shows status and models
 
@@ -797,105 +818,62 @@ The settings page SHALL present the installed AI tools as an "AI Provider" secti
 
 
 <!-- @trace
-source: setup-wizard-skeleton
+source: remove-kiro
 updated: 2026-12-01
 code:
   - AGENTS.md
   - CHANGELOG.md
   - README.md
-  - application/onboarding/query/get_checklist.go
-  - application/settings/command/save_config.go
-  - application/settings/command/start_setup.go
-  - application/settings/command/use_free_port.go
-  - application/settings/query/list_setup_chats.go
-  - cmd/server/autostart_other.go
-  - cmd/server/autostart_windows.go
-  - cmd/server/onboarding.go
-  - cmd/server/providers.go
-  - cmd/server/tray_windows.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - contract-tests/harness/fakebot.go
-  - contract-tests/harness/instance.go
-  - controllers/onboarding/controller.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
-  - controllers/setup/controller.go
-  - controllers/setup/detect.go
-  - controllers/setup/use_free_port.go
-  - controllers/status/controller.go
-  - docs/design/frontend.md
-  - docs/design/implementation-gap.md
-  - domain/event/event.go
-  - domain/onboarding/onboarding.go
-  - domain/runtime/runtime.go
-  - domain/settings/ports.go
-  - domain/settings/setup_detect.go
-  - routers/console.go
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
   - scripts/test-views.cjs
-  - services/brain/brain.go
-  - services/conversation/service.go
-  - services/desktop/console.go
-  - services/desktop/window.go
-  - services/events/sources.go
-  - services/onboarding/turn_log.go
-  - services/supervisor/gate.go
-  - services/supervisor/state.go
-  - services/supervisor/supervisor.go
-  - services/telegram/client.go
-  - services/telegram/detect.go
-  - views/css/pages.css
-  - views/css/shell.css
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
   - views/index.html
-  - views/js/app.js
-  - views/js/core/events.js
-  - views/js/core/state.js
-  - views/js/settings/actions.js
-  - views/js/settings/agents.js
   - views/js/settings/brain-guides.js
-  - views/js/settings/brain-setup.js
-  - views/js/settings/chat.js
-  - views/js/settings/form.js
-  - views/js/settings/models.js
-  - views/js/settings/port-conflict.js
-  - views/js/settings/providers.js
   - views/js/settings/readfirst.js
-  - views/js/settings/setup.js
-  - views/js/settings/state.js
-  - views/js/shell/checklist.js
-  - views/js/shell/nav.js
-  - views/js/shell/status.js
 tests:
-  - application/onboarding/unit_test/query/get_checklist_test.go
-  - application/settings/unit_test/command/fakes_test.go
-  - application/settings/unit_test/command/first_start_port_test.go
-  - application/settings/unit_test/command/start_setup_test.go
-  - application/settings/unit_test/query/list_setup_chats_test.go
-  - cmd/server/open_on_start_windows_test.go
-  - contract-tests/setup_detect_test.go
-  - contract-tests/setup_wizard_test.go
-  - controllers/onboarding/controller_test.go
-  - controllers/settings/controller_leak_test.go
-  - controllers/settings/controller_test.go
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
   - controllers/settings/provider_save_test.go
   - controllers/setup/controller_test.go
-  - controllers/setup/detect_test.go
-  - controllers/setup/use_free_port_test.go
-  - controllers/status/controller_test.go
-  - domain/settings/ports_test.go
-  - domain/settings/setup_detect_test.go
-  - services/brain/turn_record_test.go
-  - services/desktop/console_test.go
-  - services/events/sources_test.go
-  - services/onboarding/turn_log_test.go
-  - services/supervisor/inbox_test.go
-  - services/supervisor/port_conflict_test.go
-  - services/supervisor/startup_test.go
-  - services/supervisor/state_internal_test.go
-  - services/supervisor/state_test.go
-  - services/supervisor/supervisor_test.go
-  - services/supervisor/sync_test.go
-  - services/telegram/detect_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->
 
 ---

@@ -18,7 +18,7 @@ The Go implementation SHALL resolve the backend of a configured agent by looking
 
 #### Scenario: Unregistered profile is reported
 
-- **GIVEN** an enabled agent whose profile is `kiro`
+- **GIVEN** an enabled agent whose profile has no registry entry
 - **WHEN** the resolver is asked for that agent
 - **THEN** it returns an error that names the profile and says it is not supported yet
 
@@ -28,16 +28,136 @@ The Go implementation SHALL resolve the backend of a configured agent by looking
 - **WHEN** the resolver builds its backend
 - **THEN** the backend runs `agent` with the argument `acp`
 
+
+<!-- @trace
+source: remove-kiro
+updated: 2026-12-01
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
+-->
+
 ---
 ### Requirement: Profile defaults have a single source
 
-The default command and default arguments of each profile SHALL be defined once, in the settings domain, and used both when settings are saved and when the resolver builds a backend. The defaults SHALL be: `claude-code` runs `claude-agent-acp` with `--allowedTools mcp__*`; `cursor` runs `agent` with `acp`; `agy` runs `agy` with `acp`; `codex` runs `codex` with no arguments; `kiro` runs `kiro-cli` with `acp`.
+The default command and default arguments of each profile SHALL be defined once, in the settings domain, and used both when settings are saved and when the resolver builds a backend. The defaults SHALL be: `claude-code` runs `claude-agent-acp` with `--allowedTools mcp__*`; `cursor` runs `agent` with `acp`; `agy` runs `agy` with `acp`; `codex` runs `codex` with no arguments.
 
 #### Scenario: Saved defaults match the resolver
 
 - **GIVEN** an `agy` agent saved with an empty command and no arguments
 - **WHEN** the settings are read back and the resolver builds the backend
 - **THEN** the stored command is `agy`, the stored arguments are `["acp"]`, and the backend runs the same command line
+
+
+<!-- @trace
+source: remove-kiro
+updated: 2026-12-01
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
+-->
 
 ---
 ### Requirement: ACP profiles supply the agent specific session behavior
@@ -239,4 +359,78 @@ tests:
   - services/agent/codex/isolated_test.go
   - services/agent/codex/mcp_test.go
   - services/agent/proc/command_windows_test.go
+-->
+
+---
+### Requirement: Kiro is not a supported profile
+
+The supported agent profiles SHALL be `claude-code`, `cursor`, `agy` and `codex`. A provider, agent or setting that names profile `kiro` SHALL be rejected with the existing unknown-variant error, and the setup wizard, AI Provider section and model catalog SHALL NOT list Kiro.
+
+#### Scenario: Saving a Kiro provider
+
+- **WHEN** the settings API receives a provider with kind `kiro`
+- **THEN** it returns the unknown-variant error listing `claude-code`, `cursor`, `agy`, `codex`, and stores nothing
+
+#### Scenario: Wizard and AI Provider section
+
+- **WHEN** the operator opens the setup wizard or the AI Provider section
+- **THEN** no Kiro option or tab is shown
+
+<!-- @trace
+source: remove-kiro
+updated: 2026-12-01
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->

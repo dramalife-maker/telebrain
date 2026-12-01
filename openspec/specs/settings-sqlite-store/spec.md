@@ -687,9 +687,9 @@ tests:
 ---
 ### Requirement: AI Providers hold how a tool is launched
 
-The system SHALL store AI Providers in table `providers`, each row with its own integer id, a `kind` among `claude-code`, `cursor`, `agy`, `kiro` and `codex`, a display name unique among providers, a command, an args list and environment variables. An empty command SHALL mean the kind's default command; a NULL args list SHALL mean the kind's default args and an empty list SHALL mean no args. More than one provider MAY share a kind. A new database and a migrated database SHALL each have one default provider per kind with an empty command, NULL args and no environment variables, named by the kind's display name (`Claude Code`, `Cursor`, `Antigravity`, `Kiro`, `Codex`). Launching an agent SHALL use its provider's effective command, args and environment variables, added to the process environment. The model catalog SHALL stay keyed by kind.
+The system SHALL store AI Providers in table `providers`, each row with its own integer id, a `kind` among `claude-code`, `cursor`, `agy` and `codex`, a display name unique among providers, a command, an args list and environment variables. An empty command SHALL mean the kind's default command; a NULL args list SHALL mean the kind's default args and an empty list SHALL mean no args. More than one provider MAY share a kind. A new database and a migrated database SHALL each have one default provider per kind with an empty command, NULL args and no environment variables, named by the kind's display name (`Claude Code`, `Cursor`, `Antigravity`, `Codex`). Launching an agent SHALL use its provider's effective command, args and environment variables, added to the process environment. The model catalog SHALL stay keyed by kind.
 
-#### Scenario: Fresh database has five providers
+#### Scenario: Fresh database has four providers
 
 - **WHEN** a new database is opened
 - **THEN** `providers` has exactly one row per kind, each with empty command, NULL args and no environment variables
@@ -702,83 +702,62 @@ The system SHALL store AI Providers in table `providers`, each row with its own 
 
 
 <!-- @trace
-source: ai-provider-entity
+source: remove-kiro
 updated: 2026-12-01
 code:
   - AGENTS.md
   - CHANGELOG.md
   - README.md
-  - application/onboarding/query/get_checklist.go
-  - application/settings/query/list_brain_profiles.go
-  - cmd/rdbms/migrate/files/1795181516_update_agents_table.go
   - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
   - cmd/rdbms/migrate/files/schema.sql
   - cmd/rdbms/migrate/version.go
-  - cmd/server/providers.go
-  - cmd/server/wire_gen.go
-  - contract-tests/harness/instance.go
-  - contract-tests/harness/providers.go
-  - controllers/setup/controller.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
   - database/models/settings.go
-  - database/repository/settings.go
   - docs/design/architecture.md
-  - docs/design/frontend.md
-  - docs/design/implementation-gap.md
+  - domain/modelcatalog/modelcatalog.go
   - domain/settings/brain_probe.go
   - domain/settings/config.go
   - domain/settings/providers.go
   - domain/settings/repository.go
-  - domain/settings/secrets.go
   - domain/settings/testdata/first_run_config.json
-  - domain/settings/validate.go
-  - pkg/rdbms/open.go
   - scripts/test-views.cjs
   - services/agent/acp/backend.go
-  - services/agent/acp/handshake.go
-  - services/agent/codex/backend.go
-  - services/agent/codex/handshake.go
-  - services/agent/prober.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
   - services/agent/registry.go
-  - services/agent/resolver.go
-  - services/events/tables.go
-  - views/css/pages.css
+  - services/mcp/server.go
   - views/index.html
-  - views/js/schedule/detail.js
-  - views/js/settings/actions.js
-  - views/js/settings/agents.js
-  - views/js/settings/brain-setup.js
-  - views/js/settings/form.js
-  - views/js/settings/inbox-setup.js
-  - views/js/settings/providers.js
+  - views/js/settings/brain-guides.js
   - views/js/settings/readfirst.js
 tests:
-  - application/onboarding/unit_test/query/get_checklist_test.go
-  - application/settings/unit_test/command/save_config_test.go
+  - application/modelcatalog/modelcatalog_test.go
   - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
   - cmd/rdbms/migrate/session_schema_test.go
-  - cmd/rdbms/migrate/sessions_schema_test.go
-  - contract-tests/ai_provider_test.go
+  - contract-tests/console_api_batch11_test.go
   - contract-tests/harness/harness_test.go
   - contract-tests/kiro_brain_test.go
-  - contract-tests/resume_rederive_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
   - contract-tests/setup_brain_test.go
-  - controllers/settings/controller_test.go
-  - controllers/settings/dto/dto_test.go
-  - controllers/settings/providers_test.go
+  - controllers/settings/provider_save_test.go
   - controllers/setup/controller_test.go
-  - database/repository/session_test.go
-  - database/repository/settings_agents_test.go
+  - database/repository/model_catalog_test.go
   - database/repository/settings_providers_test.go
-  - database/repository/settings_test.go
-  - database/repository/todo_integrity_test.go
   - domain/settings/config_test.go
   - domain/settings/providers_test.go
-  - pkg/rdbms/open_log_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
   - services/agent/environment_test.go
   - services/agent/prober_test.go
   - services/agent/resolver_test.go
-  - services/events/tables_test.go
-  - services/supervisor/supervisor_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->
 
 ---
@@ -1160,4 +1139,88 @@ tests:
   - services/agent/resolver_test.go
   - services/events/tables_test.go
   - services/supervisor/supervisor_test.go
+-->
+
+---
+### Requirement: Migration removes Kiro data and repoints its references
+
+A migration SHALL remove all Kiro data in one transaction. Kiro agents are the agents whose provider has kind `kiro`, matched by joining `agents` to `providers`, never by agent name. Before deleting, it SHALL repoint every reference to a Kiro agent — `app_settings.brain_agent`, and `schedules.agent_type` and `followups.agent_type` in every status — to the replacement agent, SHALL set the model and effort fields of each repointed record (`brain_model`, `brain_effort`, `schedules.agent_model`, `followups.agent_model`) to NULL, and SHALL write one `audit_log` row per repointed record naming the table, the record id, the old agent and the new agent, with `created_at` in the offset format used by other migrations. It SHALL then delete sessions whose agent is a Kiro agent, `agent_models` rows with profile `kiro`, Kiro agents, and providers with kind `kiro`, and finally SHALL rebuild `providers` without `kiro` in the allowed values of `kind`, keeping its AUTOINCREMENT sequence, its foreign keys from `agents` and `sessions`, and their indexes.
+
+The replacement agent SHALL be, among enabled agents on providers of kind `claude-code`, the one named `claude-code`, otherwise the first by name. If there is none, the migration SHALL create one — after deleting Kiro agents — named `claude-code` (or the next free numbered name) on the claude-code provider with the smallest id, with no model or effort; if no claude-code provider exists it SHALL first create one with default command and arguments and a free name. The replacement agent SHALL be created only when at least one reference needs repointing. On a database with no Kiro data the migration SHALL change nothing except the allowed values, and SHALL skip the rebuild when `providers` already excludes `kiro`.
+
+#### Scenario: Brain and schedule pointed at a Kiro agent
+
+- **GIVEN** a temporary database where `brain_agent` is a Kiro agent with a model set, an active schedule and a done followup use that agent, and an enabled agent `claude-code` exists on the Claude Code provider
+- **WHEN** the migration runs
+- **THEN** `brain_agent`, the schedule and the followup use `claude-code` with NULL model and effort, three `audit_log` rows describe the changes, and no provider, agent, session or model row for Kiro remains
+
+#### Scenario: No usable claude-code agent
+
+- **GIVEN** a temporary database with a Kiro agent referenced by `brain_agent`, and the only agent on the Claude Code provider is disabled
+- **WHEN** the migration runs
+- **THEN** a new enabled agent is created on the Claude Code provider and `brain_agent` points to it
+
+#### Scenario: Database without Kiro data
+
+- **GIVEN** a temporary database with no Kiro provider rows
+- **WHEN** the migration runs
+- **THEN** all other rows are unchanged, no agent is created, and a provider with kind `kiro` can no longer be inserted
+
+<!-- @trace
+source: remove-kiro
+updated: 2026-12-01
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->

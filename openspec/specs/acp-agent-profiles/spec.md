@@ -57,7 +57,7 @@ code:
 ---
 ### Requirement: Profile owns auth, resume, and mode mapping
 
-Each profile SHALL declare: whether `authenticate` runs after `initialize` (and which method id), how `Auto` and `Bypass` map to ACP mode ids, and which resume RPC to call (`resume_session` vs Cursor/Kiro `session/load` equivalent exposed by the SDK). When a profile has no distinct Auto ACP mode id, its Auto mapping SHALL use the same mode id as Bypass. The backend SHALL NOT hard-code Claude-only values outside the Claude profile.
+Each profile SHALL declare: whether `authenticate` runs after `initialize` (and which method id), how `Auto` and `Bypass` map to ACP mode ids, and which resume RPC to call (`resume_session` vs the Cursor `session/load` equivalent exposed by the SDK). When a profile has no distinct Auto ACP mode id, its Auto mapping SHALL use the same mode id as Bypass. The backend SHALL NOT hard-code Claude-only values outside the Claude profile.
 
 #### Scenario: Cursor profile authenticates before new session
 
@@ -69,39 +69,64 @@ Each profile SHALL declare: whether `authenticate` runs after `initialize` (and 
 - **WHEN** a session is opened with the Claude Code profile
 - **THEN** the backend does not call authenticate after initialize
 
-#### Scenario: Kiro profile does not call authenticate
-
-- **WHEN** a session is opened with the Kiro profile
-- **THEN** the backend does not call authenticate after initialize, because Kiro authenticates out-of-band via `kiro-cli login` and its `initialize` response advertises no auth methods when already logged in
-
-#### Scenario: Kiro profile maps Auto and Bypass to Kiro mode ids
-
-- **WHEN** a session is opened with the Kiro profile
-- **THEN** the backend sets session mode using the Kiro profile's mode ids for `Auto` and `Bypass` (when Kiro has no distinct Auto id, Auto SHALL use the same mode id as Bypass)
-
-#### Scenario: Kiro profile resumes via load_session
-
-- **WHEN** a session is resumed with the Kiro profile
-- **THEN** the backend calls the connection's `load_session` method, matching Kiro's advertised `agentCapabilities.loadSession` support
-
 
 <!-- @trace
-source: session-mode-auto-bypass
-updated: 2026-09-08
+source: remove-kiro
+updated: 2026-12-01
 code:
-  - src/brain.rs
-  - src/agents/acp.rs
-  - examples/acp_smoke.rs
-  - src/scheduler.rs
-  - src/agents/profiles/kiro.rs
-  - tests/acp_init_timeout.rs
-  - src/agents/base.rs
-  - src/agents/profile.rs
-  - src/followup.rs
-  - src/inbox/classifier.rs
-  - src/agents/profiles/codex.rs
-  - src/agents/profiles/cursor.rs
-  - src/agents/profiles/claude_code.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->
 
 ---
@@ -156,12 +181,7 @@ tests:
 ---
 ### Requirement: Profile owns agent CLI skip-permission spawn args
 
-Each agent profile SHALL build spawn argv from the configured base args and the requested `SessionMode`. For `Bypass`, Claude Code SHALL ensure `--permission-mode bypassPermissions`, Cursor SHALL ensure `--force`, Codex SHALL ensure `--yolo`, and Kiro SHALL ensure `--trust-all-tools`. For `Auto`, each profile SHALL apply its own Auto spawn policy; when the profile has no distinct Auto CLI behavior, it SHALL use the same skip-permission argv rules as `Bypass`. If the configured base args already contain the same flag tokens, the profile SHALL NOT duplicate them. Antigravity is out of scope until a profile exists.
-
-#### Scenario: Bypass adds Kiro trust-all-tools
-
-- **WHEN** a Kiro profile session is spawned with `SessionMode::Bypass`
-- **THEN** the argv includes `--trust-all-tools` after the base args
+Each agent profile SHALL build spawn argv from the configured base args and the requested `SessionMode`. For `Bypass`, Claude Code SHALL ensure `--permission-mode bypassPermissions`, Cursor SHALL ensure `--force`, and Codex SHALL ensure `--yolo`. For `Auto`, each profile SHALL apply its own Auto spawn policy; when the profile has no distinct Auto CLI behavior, it SHALL use the same skip-permission argv rules as `Bypass`. If the configured base args already contain the same flag tokens, the profile SHALL NOT duplicate them. Antigravity is out of scope until a profile exists.
 
 #### Scenario: Bypass adds Codex yolo
 
@@ -173,11 +193,11 @@ Each agent profile SHALL build spawn argv from the configured base args and the 
 - **WHEN** the configured base args already include a profile's skip-permission flag token and mode is `Bypass`
 - **THEN** spawn argv still contains that token only once
 
-##### Example: Kiro base already trusts tools
+##### Example: Codex base already skips permissions
 
-- **GIVEN** Kiro base args are `["acp", "--trust-all-tools"]`
+- **GIVEN** Codex base args are `["--yolo"]`
 - **WHEN** spawn argv is built for `Bypass`
-- **THEN** `--trust-all-tools` appears exactly once in the argv
+- **THEN** `--yolo` appears exactly once in the argv
 
 #### Scenario: Profile without distinct Auto matches Bypass spawn
 
@@ -186,22 +206,62 @@ Each agent profile SHALL build spawn argv from the configured base args and the 
 
 
 <!-- @trace
-source: session-mode-auto-bypass
-updated: 2026-09-08
+source: remove-kiro
+updated: 2026-12-01
 code:
-  - src/brain.rs
-  - src/agents/acp.rs
-  - examples/acp_smoke.rs
-  - src/scheduler.rs
-  - src/agents/profiles/kiro.rs
-  - tests/acp_init_timeout.rs
-  - src/agents/base.rs
-  - src/agents/profile.rs
-  - src/followup.rs
-  - src/inbox/classifier.rs
-  - src/agents/profiles/codex.rs
-  - src/agents/profiles/cursor.rs
-  - src/agents/profiles/claude_code.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->
 
 ---
@@ -211,8 +271,8 @@ Each known kind SHALL declare a default spawn command and default base args. Whe
 
 #### Scenario: Empty command and null args use kind defaults
 
-- **WHEN** an agent uses a `kiro` provider with empty command and null args
-- **THEN** spawn uses command `kiro-cli` and base args `["acp"]`
+- **WHEN** an agent uses a `cursor` provider with empty command and null args
+- **THEN** spawn uses command `agent` and base args `["acp"]`
 
 ##### Example: kind defaults
 
@@ -220,14 +280,13 @@ Each known kind SHALL declare a default spawn command and default base args. Whe
 | --- | --- | --- |
 | claude-code | claude-agent-acp | ["--allowedTools", "mcp__*"] |
 | cursor | agent | ["acp"] |
-| kiro | kiro-cli | ["acp"] |
 | codex | codex | [] |
 | agy | agy | ["acp"] |
 
 #### Scenario: Explicit command overrides the kind default
 
-- **WHEN** an agent uses a `kiro` provider with command `kiro-cli.exe` and null args
-- **THEN** spawn uses command `kiro-cli.exe`
+- **WHEN** an agent uses a `cursor` provider with command `agent.exe` and null args
+- **THEN** spawn uses command `agent.exe`
 - **AND** args still default to `["acp"]`
 
 #### Scenario: Explicit empty args are not replaced by kind defaults
@@ -237,94 +296,68 @@ Each known kind SHALL declare a default spawn command and default base args. Whe
 
 
 <!-- @trace
-source: ai-provider-entity
+source: remove-kiro
 updated: 2026-12-01
 code:
   - AGENTS.md
   - CHANGELOG.md
   - README.md
-  - application/onboarding/query/get_checklist.go
-  - application/settings/query/list_brain_profiles.go
-  - cmd/rdbms/migrate/files/1795181516_update_agents_table.go
   - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
   - cmd/rdbms/migrate/files/schema.sql
   - cmd/rdbms/migrate/version.go
-  - cmd/server/providers.go
-  - cmd/server/wire_gen.go
-  - contract-tests/harness/instance.go
-  - contract-tests/harness/providers.go
-  - controllers/setup/controller.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
   - database/models/settings.go
-  - database/repository/settings.go
   - docs/design/architecture.md
-  - docs/design/frontend.md
-  - docs/design/implementation-gap.md
+  - domain/modelcatalog/modelcatalog.go
   - domain/settings/brain_probe.go
   - domain/settings/config.go
   - domain/settings/providers.go
   - domain/settings/repository.go
-  - domain/settings/secrets.go
   - domain/settings/testdata/first_run_config.json
-  - domain/settings/validate.go
-  - pkg/rdbms/open.go
   - scripts/test-views.cjs
   - services/agent/acp/backend.go
-  - services/agent/acp/handshake.go
-  - services/agent/codex/backend.go
-  - services/agent/codex/handshake.go
-  - services/agent/prober.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
   - services/agent/registry.go
-  - services/agent/resolver.go
-  - services/events/tables.go
-  - views/css/pages.css
+  - services/mcp/server.go
   - views/index.html
-  - views/js/schedule/detail.js
-  - views/js/settings/actions.js
-  - views/js/settings/agents.js
-  - views/js/settings/brain-setup.js
-  - views/js/settings/form.js
-  - views/js/settings/inbox-setup.js
-  - views/js/settings/providers.js
+  - views/js/settings/brain-guides.js
   - views/js/settings/readfirst.js
 tests:
-  - application/onboarding/unit_test/query/get_checklist_test.go
-  - application/settings/unit_test/command/save_config_test.go
+  - application/modelcatalog/modelcatalog_test.go
   - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
   - cmd/rdbms/migrate/session_schema_test.go
-  - cmd/rdbms/migrate/sessions_schema_test.go
-  - contract-tests/ai_provider_test.go
+  - contract-tests/console_api_batch11_test.go
   - contract-tests/harness/harness_test.go
   - contract-tests/kiro_brain_test.go
-  - contract-tests/resume_rederive_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
   - contract-tests/setup_brain_test.go
-  - controllers/settings/controller_test.go
-  - controllers/settings/dto/dto_test.go
-  - controllers/settings/providers_test.go
+  - controllers/settings/provider_save_test.go
   - controllers/setup/controller_test.go
-  - database/repository/session_test.go
-  - database/repository/settings_agents_test.go
+  - database/repository/model_catalog_test.go
   - database/repository/settings_providers_test.go
-  - database/repository/settings_test.go
-  - database/repository/todo_integrity_test.go
   - domain/settings/config_test.go
   - domain/settings/providers_test.go
-  - pkg/rdbms/open_log_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
   - services/agent/environment_test.go
   - services/agent/prober_test.go
   - services/agent/resolver_test.go
-  - services/events/tables_test.go
-  - services/supervisor/supervisor_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->
 
 ---
 ### Requirement: Profile owns model list
 
 Each known agent profile SHALL expose a model list. Profiles that have a non-interactive vendor CLI list command SHALL spawn that command using the given command binary and parse model ids from its output. The Claude Code profile SHALL NOT spawn a CLI to list models; its list SHALL come from the seeder catalog. A parse or spawn failure SHALL return an error to the caller and SHALL NOT invent a list.
-
-#### Scenario: Kiro lists models via CLI
-
-- **WHEN** `list_models` runs for the kiro profile with a command that prints a JSON model list
-- **THEN** the returned entries include the model ids from that output
 
 #### Scenario: Claude Code does not spawn a list CLI
 
@@ -333,27 +366,60 @@ Each known agent profile SHALL expose a model list. Profiles that have a non-int
 - **AND** the returned ids include the seeder ids such as `haiku` and `opus`
 
 <!-- @trace
-source: profile-model-list-cache
-updated: 2026-08-19
+source: remove-kiro
+updated: 2026-12-01
 code:
-  - src/agents/profiles/kiro.rs
-  - src/settings/handlers.rs
-  - src/brain.rs
-  - src/chat/mod.rs
-  - src/chat/telegram.rs
-  - src/mcp/relay.rs
-  - src/mcp/server.rs
-  - src/agents/profiles/claude_code.rs
-  - src/db/userdata.rs
-  - src/mcp/tools.rs
-  - src/db/schema.sql
-  - src/agents/profiles/cursor.rs
-  - src/commands.rs
-  - src/settings/tests.rs
-  - src/db/store.rs
-  - src/agents/profiles/codex.rs
-  - src/scheduler.rs
-  - src/settings/page.html
-  - src/agents/profile.rs
-  - src/projects.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->

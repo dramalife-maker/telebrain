@@ -49,14 +49,14 @@ The system SHALL persist model catalog rows in sqlite table `agent_models` keyed
 
 #### Scenario: Failed CLI refresh keeps cache
 
-- **GIVEN** `kiro` has cli rows from a previous success
+- **GIVEN** `cursor` has cli rows from a previous success
 - **WHEN** a refresh spawn or parse fails
-- **THEN** those kiro rows are still present
+- **THEN** those cursor rows are still present
 - **AND** their `enabled` values are unchanged
 
 #### Scenario: CLI refresh preserves enabled and prunes dropped models
 
-- **GIVEN** `kiro` has cli rows `model-a` (`enabled = false`) and `model-b` (`enabled = true`)
+- **GIVEN** `cursor` has cli rows `model-a` (`enabled = false`) and `model-b` (`enabled = true`)
 - **WHEN** a CLI refresh succeeds and the new list contains `model-a` and `model-c` but not `model-b`
 - **THEN** `model-a` remains with `enabled = false`
 - **AND** `model-c` is inserted with `enabled = true`
@@ -64,31 +64,68 @@ The system SHALL persist model catalog rows in sqlite table `agent_models` keyed
 
 
 <!-- @trace
-source: model-catalog-enable-toggle
-updated: 2026-08-23
+source: remove-kiro
+updated: 2026-12-01
 code:
-  - src/settings/page.html
-  - src/agents/profiles/cursor.rs
-  - src/mcp/session_store.rs
-  - src/brain.rs
-  - src/agents/acp.rs
-  - src/settings/handlers.rs
-  - src/mcp/server.rs
-  - src/db/store.rs
-  - src/agents/profiles/kiro.rs
-  - src/mcp/mod.rs
-  - src/mcp/tools.rs
-  - src/chat/telegram.rs
-  - src/agents/profiles/codex.rs
-  - src/settings/tests.rs
-  - src/db/schema.sql
-  - src/agents/profile.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->
 
 ---
 ### Requirement: Model list API is loopback REST
 
-The system SHALL expose `GET /api/models?profile=<name>` on the same loopback listener as the settings API, guarded by the same same-origin check. Known profiles SHALL include `claude-code`, `cursor`, `kiro`, `codex`, and `agy`. The response SHALL include `ok`, `profile`, `models` as `{ id, label, source, enabled }` objects, and `notice` (null when there is no operator-facing warning). An unknown profile name SHALL fail as a client error. Missing store SHALL return 503. When the cache for a CLI-backed profile (`cursor`, `kiro`, `codex`, `agy`) is empty, the handler SHALL attempt one refresh before responding. `refresh=1` SHALL force a CLI refresh for CLI-backed profiles and SHALL NOT require a Claude Code CLI list.
+The system SHALL expose `GET /api/models?profile=<name>` on the same loopback listener as the settings API, guarded by the same same-origin check. Known profiles SHALL include `claude-code`, `cursor`, `codex`, and `agy`. The response SHALL include `ok`, `profile`, `models` as `{ id, label, source, enabled }` objects, and `notice` (null when there is no operator-facing warning). An unknown profile name SHALL fail as a client error. Missing store SHALL return 503. When the cache for a CLI-backed profile (`cursor`, `codex`, `agy`) is empty, the handler SHALL attempt one refresh before responding. `refresh=1` SHALL force a CLI refresh for CLI-backed profiles and SHALL NOT require a Claude Code CLI list.
 
 #### Scenario: Get Claude models from cache
 
@@ -110,19 +147,62 @@ The system SHALL expose `GET /api/models?profile=<name>` on the same loopback li
 
 
 <!-- @trace
-source: add-agy-acp-worker
-updated: 2026-11-05
+source: remove-kiro
+updated: 2026-12-01
 code:
-  - src/settings/handlers.rs
-  - src/settings/page.html
-  - src/agents/profiles/agy.rs
-  - src/db/settings.rs
-  - src/settings/tests.rs
-  - backups/telebrain-before-schedule-repair-20261103-210141.sqlite3
-  - src/config.rs
+  - AGENTS.md
+  - CHANGELOG.md
   - README.md
-  - src/agents/resolve.rs
-  - src/agents/profiles/mod.rs
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->
 
 ---
@@ -132,10 +212,10 @@ The system SHALL expose `PUT /api/models/toggle` on the same loopback listener a
 
 #### Scenario: Toggle an existing model off
 
-- **GIVEN** `agent_models` has a row for profile `kiro` and model_id `claude-haiku-4.5` with `enabled = true`
-- **WHEN** a client sends `PUT /api/models/toggle` with `{ "profile": "kiro", "model_id": "claude-haiku-4.5", "enabled": false }`
+- **GIVEN** `agent_models` has a row for profile `cursor` and model_id `claude-haiku-4.5` with `enabled = true`
+- **WHEN** a client sends `PUT /api/models/toggle` with `{ "profile": "cursor", "model_id": "claude-haiku-4.5", "enabled": false }`
 - **THEN** the response is `{ "ok": true }`
-- **AND** a subsequent `GET /api/models?profile=kiro` shows that row with `enabled` false
+- **AND** a subsequent `GET /api/models?profile=cursor` shows that row with `enabled` false
 
 #### Scenario: Toggle an unknown model
 
@@ -148,23 +228,60 @@ The system SHALL expose `PUT /api/models/toggle` on the same loopback listener a
 - **THEN** the response status is 503
 
 <!-- @trace
-source: model-catalog-enable-toggle
-updated: 2026-08-23
+source: remove-kiro
+updated: 2026-12-01
 code:
-  - src/settings/page.html
-  - src/agents/profiles/cursor.rs
-  - src/mcp/session_store.rs
-  - src/brain.rs
-  - src/agents/acp.rs
-  - src/settings/handlers.rs
-  - src/mcp/server.rs
-  - src/db/store.rs
-  - src/agents/profiles/kiro.rs
-  - src/mcp/mod.rs
-  - src/mcp/tools.rs
-  - src/chat/telegram.rs
-  - src/agents/profiles/codex.rs
-  - src/settings/tests.rs
-  - src/db/schema.sql
-  - src/agents/profile.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->

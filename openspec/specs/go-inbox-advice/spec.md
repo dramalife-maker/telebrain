@@ -237,7 +237,7 @@ tests:
 ---
 ### Requirement: Codex runs isolated inbox analysis turns without shell or write access
 
-A codex turn for the digest classifier, advice analysis, advice re-evaluation or group re-evaluation SHALL start a new thread that is never resumed, SHALL run with codex's read-only sandbox and approvals never requested, SHALL NOT pass the bypass flag, SHALL disable codex's shell and other built-in local tools and web search through codex flags, SHALL NOT load the user's codex configuration file, and SHALL NOT mount the telebrain MCP server. Advice discussion turns on codex SHALL still be refused, and the kiro backend SHALL still be refused for every untrusted turn. Other codex turns SHALL keep their current flags. The codex limitation text SHALL warn the operator to watch for prompt injection in chats.
+A codex turn for the digest classifier, advice analysis, advice re-evaluation or group re-evaluation SHALL start a new thread that is never resumed, SHALL run with codex's read-only sandbox and approvals never requested, SHALL NOT pass the bypass flag, SHALL disable codex's shell and other built-in local tools and web search through codex flags, SHALL NOT load the user's codex configuration file, and SHALL NOT mount the telebrain MCP server. Advice discussion turns on codex SHALL still be refused. Other codex turns SHALL keep their current flags. The codex limitation text SHALL warn the operator to watch for prompt injection in chats.
 
 #### Scenario: Advice analysis on codex
 
@@ -262,41 +262,60 @@ A codex turn for the digest classifier, advice analysis, advice re-evaluation or
 - **THEN** the process is started with the same flags as before
 
 <!-- @trace
-source: codex-untrusted-sandbox
+source: remove-kiro
 updated: 2026-12-01
 code:
   - AGENTS.md
   - CHANGELOG.md
   - README.md
-  - contract-tests/cmd/fakecodex/main.go
-  - contract-tests/harness/fakecodex.go
-  - domain/agent/agent.go
-  - domain/agent/gate.go
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
   - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
   - scripts/test-views.cjs
-  - services/agent/codex/backend.go
-  - services/agent/isolated.go
-  - services/agent/prober.go
-  - services/agent/resolver.go
-  - services/brain/advice.go
-  - services/brain/brain.go
-  - services/conversation/service.go
-  - services/inbox/advice_agent.go
-  - services/inbox/classifier.go
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
   - views/js/settings/brain-guides.js
-  - views/js/settings/brain-setup.js
-  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
 tests:
-  - contract-tests/inbox_advice_codex_test.go
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
   - contract-tests/setup_brain_test.go
-  - domain/agent/gate_test.go
-  - services/agent/codex/backend_test.go
-  - services/agent/codex/batch_windows_test.go
-  - services/agent/codex/fake_codex_test.go
-  - services/agent/codex/isolated_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
   - services/agent/prober_test.go
   - services/agent/resolver_test.go
   - services/brain/advice_test.go
-  - services/conversation/route_test.go
-  - services/inbox/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->

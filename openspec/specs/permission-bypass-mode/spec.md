@@ -113,35 +113,66 @@ Opening or resuming an ACP agent session SHALL always pass each profile's skip-p
 - **WHEN** a Cursor profile session is opened for any trigger
 - **THEN** the spawned argv includes `--force` before the configured base args
 
-#### Scenario: Kiro and Codex profiles are unaffected
+#### Scenario: Codex profile is unaffected
 
-- **WHEN** a Kiro or Codex profile session is opened
-- **THEN** the spawned argv includes that profile's own unconditional flags (`--trust-all-tools`, `--yolo`) exactly as before this change
+- **WHEN** a Codex profile session is opened
+- **THEN** the spawned argv includes that profile's own unconditional flag (`--yolo`) exactly as before this change
 
 <!-- @trace
-source: remove-permission-bypass-toggle
-updated: 2026-08-27
+source: remove-kiro
+updated: 2026-12-01
 code:
-  - src/brain.rs
-  - src/agents/profiles/claude_code.rs
-  - src/agents/profile.rs
-  - src/settings/page.html
-  - src/db/settings.rs
+  - AGENTS.md
+  - CHANGELOG.md
   - README.md
-  - src/agents/profiles/cursor.rs
-  - src/placeholder_status.rs
-  - src/agents/acp.rs
-  - src/scheduler.rs
-  - src/settings/tests.rs
-  - src/config.rs
-  - src/commands.rs
-  - examples/acp_smoke.rs
-  - config.example.yaml
-  - src/agents/base.rs
-  - src/agents/profiles/kiro.rs
-  - src/agents/profiles/codex.rs
-  - src/db/store.rs
-  - src/permissions.rs
-  - src/main.rs
-  - src/db/schema.sql
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - database/models/settings.go
+  - docs/design/architecture.md
+  - domain/modelcatalog/modelcatalog.go
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/testdata/first_run_config.json
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/kiro.go
+  - services/agent/acp/profile.go
+  - services/agent/registry.go
+  - services/mcp/server.go
+  - views/index.html
+  - views/js/settings/brain-guides.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/modelcatalog/modelcatalog_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/mytodo_prefix_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/provider_save_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/model_catalog_test.go
+  - database/repository/settings_providers_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/acp/kiro_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/brain/advice_test.go
+  - services/events/publish_test.go
+  - services/mcp/permission_titles_test.go
 -->
