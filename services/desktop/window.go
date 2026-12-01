@@ -8,6 +8,7 @@ type Window interface {
 	Show()
 	Hide()
 	Focus()
+	Maximize()
 	// Navigate loads url in the window.
 	Navigate(url string)
 	IsVisible() bool
@@ -30,8 +31,8 @@ func NewManager(create WindowFactory) *Manager {
 	return &Manager{create: create}
 }
 
-// Open shows the window at url and focuses it: the window is created the first time, navigated when url differs
-// from the one it shows, shown when it is hidden and only focused when it is already visible.
+// Open shows the window at url, maximized and focused: the window is created the first time, navigated when url
+// differs from the one it shows and shown when it is hidden.
 func (manager *Manager) Open(url string) {
 	manager.mutex.Lock()
 	defer manager.mutex.Unlock()
@@ -44,6 +45,7 @@ func (manager *Manager) Open(url string) {
 	if !manager.window.IsVisible() {
 		manager.window.Show()
 	}
+	manager.window.Maximize()
 	manager.window.Focus()
 }
 

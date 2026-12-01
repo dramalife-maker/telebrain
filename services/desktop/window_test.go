@@ -1,6 +1,8 @@
 package desktop_test
 
 import (
+	"slices"
+	"strings"
 	"testing"
 
 	"telebrain/services/desktop"
@@ -13,11 +15,18 @@ type fakeWindow struct {
 	focuses    int
 	navigated  []string
 	startedURL string
+	// calls are the calls that change how the window is shown, in order.
+	calls []string
 }
 
-func (window *fakeWindow) Show()             { window.visible, window.shows = true, window.shows+1 }
-func (window *fakeWindow) Hide()             { window.visible = false }
-func (window *fakeWindow) Focus()            { window.focuses++ }
+func (window *fakeWindow) Show() {
+	window.visible, window.shows, window.calls = true, window.shows+1, append(window.calls, "show")
+}
+func (window *fakeWindow) Hide() { window.visible = false }
+func (window *fakeWindow) Focus() {
+	window.focuses, window.calls = window.focuses+1, append(window.calls, "focus")
+}
+func (window *fakeWindow) Maximize()         { window.calls = append(window.calls, "maximize") }
 func (window *fakeWindow) Navigate(u string) { window.navigated = append(window.navigated, u) }
 func (window *fakeWindow) IsVisible() bool   { return window.visible }
 
@@ -88,6 +97,39 @@ func Test_Manager_Open_NavigatesOnlyWhenTheURLDiffers(t *testing.T) {
 	window := factory.created[0]
 	if window.startedURL != statusURL || len(window.navigated) != 1 || window.navigated[0] != settingsURL {
 		t.Fatalf("started at %q, navigated %v", window.startedURL, window.navigated)
+	}
+}
+
+// Feature: 視窗管理
+//
+//	Scenario: 每次開啟都以最大化顯示（go-desktop-shell: Tray mode opens a maximized window on start）
+//	  Given 沒開過視窗
+//	  When 第一次開啟、收起後再開、顯示中再開、換網址開啟
+//	  Then 每一次都在顯示之後、聚焦之前最大化
+//
+// spectra-scenario: go-desktop-shell / Reopen from tray
+func Test_Manager_Open_AlwaysShowsTheWindowMaximized(t *testing.T) {
+	factory := &windowFactory{}
+	manager := desktop.NewManager(factory.create)
+	var seen []string
+	open := func(url string) {
+		before := 0
+		if len(factory.created) > 0 {
+			before = len(factory.created[0].calls)
+		}
+		manager.Open(url)
+		seen = append(seen, strings.Join(factory.created[0].calls[before:], ","))
+	}
+
+	open(statusURL)
+	manager.Hide()
+	open(statusURL)
+	open(statusURL)
+	open("http://127.0.0.1:8765/?view=settings")
+
+	want := []string{"show,maximize,focus", "show,maximize,focus", "maximize,focus", "maximize,focus"}
+	if !slices.Equal(seen, want) {
+		t.Fatalf("calls per open = %q, want %q", seen, want)
 	}
 }
 

@@ -2,6 +2,7 @@ package desktop_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -92,5 +93,55 @@ func Test_Console_OpenBrowser_Failures(t *testing.T) {
 	}
 	if failedErr == nil || !errors.Is(failedErr, failure) || !strings.Contains(failedErr.Error(), "無法開啟瀏覽器") || !strings.Contains(failedErr.Error(), "找不到瀏覽器") {
 		t.Fatalf("failed: err %v", failedErr)
+	}
+}
+
+// Feature: 啟動後打開視窗
+//
+//	Scenario: 服務第一次啟動完成時開 status 頁；之後的重啟不動視窗（go-desktop-shell: Tray mode opens a maximized window on start）
+//	  Given 還沒開過視窗的執行模式服務
+//	  When 啟動完成，套用設定換了 port 之後又啟動完成
+//	  Then 第一次開出最大化的 status 頁；第二次視窗沒有任何動作
+//
+// spectra-scenario: go-desktop-shell / Double-click opens the window
+// spectra-scenario: go-desktop-shell / Login auto-start opens the window
+func Test_Console_StartupCompleted_OpensTheStatusPageOnce(t *testing.T) {
+	factory := &windowFactory{}
+	base := "http://127.0.0.1:8765"
+	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return base })
+
+	first := console.StartupCompleted()
+	window := factory.created[0]
+	calls := append([]string(nil), window.calls...)
+	base = "http://127.0.0.1:8766"
+	second := console.StartupCompleted()
+
+	if first != nil || second != nil || window.startedURL != "http://127.0.0.1:8765/?view=status" || !slices.Equal(calls, []string{"show", "maximize", "focus"}) {
+		t.Fatalf("errors %v %v, started at %q, calls %q", first, second, window.startedURL, calls)
+	}
+	if len(factory.created) != 1 || len(window.navigated) != 0 || len(window.calls) != len(calls) {
+		t.Fatalf("a later start touched the window: navigated %v, calls %q", window.navigated, window.calls)
+	}
+}
+
+// Feature: 啟動後打開視窗
+//
+//	Scenario: 先進設定模式時由設定頁開窗，之後啟動完成不把視窗導走（go-desktop-shell: Tray mode opens a maximized window on start）
+//	  Given 進入設定模式而開出的視窗
+//	  When 精靈套用設定後啟動完成
+//	  Then 視窗仍在設定頁網址，沒有導向
+func Test_Console_StartupCompleted_AfterSetupLeavesTheWizard(t *testing.T) {
+	factory := &windowFactory{}
+	base := "http://127.0.0.1:5555"
+	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return base })
+	console.SetupEntered(base + "/?view=settings")
+	window := factory.created[0]
+	calls := len(window.calls)
+	base = "http://127.0.0.1:8765"
+
+	err := console.StartupCompleted()
+
+	if err != nil || len(window.navigated) != 0 || len(window.calls) != calls {
+		t.Fatalf("err %v, navigated %v, calls %q", err, window.navigated, window.calls)
 	}
 }

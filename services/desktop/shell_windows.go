@@ -5,6 +5,7 @@ package desktop
 import (
 	"errors"
 	"net/http"
+	"sync"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -48,6 +49,8 @@ type ShellOptions struct {
 type Shell struct {
 	app     *application.App
 	windows *Manager
+	// started is closed once the application loop can show windows.
+	started chan struct{}
 }
 
 // NewShell creates the tray and its menu; the window is created on the first Open.
@@ -64,8 +67,12 @@ func NewShell(options ShellOptions) (*Shell, error) {
 			WebviewUserDataPath:           options.UserDataPath,
 		},
 	})
-	shell := &Shell{app: app}
+	shell := &Shell{app: app, started: make(chan struct{})}
 	shell.windows = NewManager(shell.newWindow)
+	var once sync.Once
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		once.Do(func() { close(shell.started) })
+	})
 
 	menu := app.NewMenu()
 	menu.Add(openWindowLabel).OnClick(func(*application.Context) { options.OpenWindow() })
@@ -90,13 +97,17 @@ func NewShell(options ShellOptions) (*Shell, error) {
 // Windows is the manager of the one window.
 func (shell *Shell) Windows() *Manager { return shell.windows }
 
+// Started is closed once Run can show windows; a window shown before that stays hidden.
+func (shell *Shell) Started() <-chan struct{} { return shell.started }
+
 // Run runs the application loop on the calling thread until Quit.
 func (shell *Shell) Run() error { return shell.app.Run() }
 
 // Quit ends the application loop.
 func (shell *Shell) Quit() { shell.app.Quit() }
 
-// newWindow creates the single window, hidden until the manager shows it; closing it only hides it.
+// newWindow creates the single window, hidden until the manager shows it; closing it only hides it. The options must
+// not set a maximised StartState: Wails then makes the window visible without Show and its web view stays hidden.
 func (shell *Shell) newWindow(url string) Window {
 	window := shell.app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:      windowName,
@@ -122,6 +133,7 @@ type nativeWindow struct {
 
 func (native nativeWindow) Show()               { native.window.Show() }
 func (native nativeWindow) Hide()               { native.window.Hide() }
-func (native nativeWindow) Focus()              { native.window.Restore(); native.window.Focus() }
+func (native nativeWindow) Maximize()           { native.window.UnMinimise(); native.window.Maximise() }
+func (native nativeWindow) Focus()              { native.window.Focus() }
 func (native nativeWindow) Navigate(url string) { native.window.SetURL(url) }
 func (native nativeWindow) IsVisible() bool     { return native.window.IsVisible() }

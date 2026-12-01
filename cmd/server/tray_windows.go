@@ -17,6 +17,7 @@ import (
 	"telebrain/assets"
 	"telebrain/environment"
 	"telebrain/services/desktop"
+	"telebrain/services/supervisor"
 )
 
 const (
@@ -60,8 +61,9 @@ func runTray(parent context.Context, selected startup) error {
 		cleanup()
 		return failTray(err)
 	}
+	tray.openWindowOnStart(ctx, app.State(), tray.shell.Started())
 	tray.start(ctx, app, cleanup)
-	go tray.showWhenAsked(instance.Shown())
+	go tray.showWhenAsked(tray.shell.Started(), instance.Shown())
 	return tray.finish(tray.shell.Run())
 }
 
@@ -146,7 +148,6 @@ func newTray(dbPath string, app *App) (*tray, error) {
 	instance.report = func(message string) { desktop.ShowMessage(dialogTitle, message, true) }
 	instance.quit = instance.shell.Quit
 	instance.console = desktop.NewConsole(instance.shell.Windows(), app.State().BaseURL)
-	app.State().OnSetup(instance.console.SetupEntered)
 	return instance, nil
 }
 
@@ -172,8 +173,9 @@ func (tray *tray) start(ctx context.Context, app *App, cleanup func()) {
 	}()
 }
 
-// showWhenAsked shows the window each time a later launch asks for it.
-func (tray *tray) showWhenAsked(requests <-chan struct{}) {
+// showWhenAsked shows the window each time a later launch asks for it, once the shell runs.
+func (tray *tray) showWhenAsked(running <-chan struct{}, requests <-chan struct{}) {
+	<-running
 	for range requests {
 		tray.openWindow()
 	}
@@ -218,4 +220,29 @@ func (tray *tray) failure() error {
 		return *cause
 	}
 	return nil
+}
+
+// openWindowOnStart opens the window when the server enters setup mode and when it first finishes starting. running is
+// closed once the shell runs; until then the window waits. It must be called before the server starts, and the server
+// does not wait for the window.
+func (tray *tray) openWindowOnStart(ctx context.Context, state *supervisor.State, running <-chan struct{}) {
+	whenRunning := func(open func()) {
+		go func() {
+			select {
+			case <-running:
+				open()
+			case <-ctx.Done():
+			}
+		}()
+	}
+	state.OnSetup(func(url string) {
+		whenRunning(func() { tray.console.SetupEntered(url) })
+	})
+	state.OnStarted(func() {
+		whenRunning(func() {
+			if err := tray.console.StartupCompleted(); err != nil {
+				slog.Warn("could not open the window after startup", "error", err)
+			}
+		})
+	})
 }

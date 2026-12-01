@@ -27,6 +27,7 @@ type State struct {
 	mcpToken   string
 	address    string
 	onSetup    func(url string)
+	onStarted  func()
 	hasPending atomic.Bool
 }
 
@@ -108,6 +109,13 @@ func (state *State) announceSetup(url string) {
 	}
 }
 
+// OnStarted registers the function that is told each time running mode has finished starting.
+func (state *State) OnStarted(listener func()) {
+	state.mutex.Lock()
+	defer state.mutex.Unlock()
+	state.onStarted = listener
+}
+
 // MarkPendingApply records that saved settings are not applied yet.
 func (state *State) MarkPendingApply() { state.hasPending.Store(true) }
 
@@ -119,11 +127,15 @@ func (state *State) enterSetup(cause setupCause, address string) {
 	state.started = false
 }
 
-// completeStartup records that running mode has finished starting.
+// completeStartup records that running mode has finished starting and tells the OnStarted listener.
 func (state *State) completeStartup() {
 	state.mutex.Lock()
-	defer state.mutex.Unlock()
 	state.started = true
+	listener := state.onStarted
+	state.mutex.Unlock()
+	if listener != nil {
+		listener()
+	}
 }
 
 func (state *State) enterRunning(port uint16, mcpToken string) {
