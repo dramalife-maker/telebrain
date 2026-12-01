@@ -11,7 +11,7 @@ import (
 )
 
 // AgentDrafter asks the agent in an isolated session: new, in a temporary directory, no MCP server and every permission
-// refused. The sentence is the operator's own, so the agent need not enforce the permission gate.
+// refused. The sentence is the operator's own, so the agent need not pass domain.RequireGated.
 type AgentDrafter struct {
 	Resolver domain.Resolver
 	// Timeout bounds one draft; zero is scheduledraft.DefaultTimeout.
@@ -33,5 +33,5 @@ func (drafter AgentDrafter) Draft(ctx context.Context, prompt, agent string, mod
 	if timeout <= 0 {
 		timeout = scheduledraft.DefaultTimeout
 	}
-	return agentservice.IsolatedTurn{DirectoryPrefix: "telebrain-draft-", Timeout: timeout}.Run(ctx, resolved, prompt)
+	return agentservice.IsolatedTurn{DirectoryPrefix: "telebrain-draft-", Timeout: timeout, OwnPrompt: true}.Run(ctx, resolved, prompt)
 }

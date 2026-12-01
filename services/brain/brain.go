@@ -164,7 +164,7 @@ func newSlotKey(chatID string, threadID *string) slotKey {
 type slot struct {
 	session  domain.Session
 	openedAt time.Time
-	// gated is true when the backend of the session declares that it enforces the permission gate.
+	// gated is true when domain.RequireGated passes the agent of the session.
 	gated bool
 	// cwd is the working directory of the session: the bound project or the brain workdir.
 	cwd string

@@ -255,18 +255,20 @@ func Test_ClaudeCodeProfile_SpawnArgs_Table(t *testing.T) {
 
 // Feature: 不可信內容只交給尊重權限閘門的後端
 //
-//	Scenario: ACP 後端依 profile 宣告是否尊重權限閘門；kiro 帶 --trust-all-tools，不可信內容的檢查拒絕（go-inbox-advice-thread: Backends are untrusted unless they declare gate enforcement；go-draft-suggest-kiro: Kiro brain parity）
-//	  Given 沒有 profile、claude-code profile、kiro profile 的 ACP 後端
+//	Scenario: 只有能每個工具都徵詢且尊重權限閘門的 profile 可處理不可信內容；目前只有 claude-code（go-inbox-advice: Untrusted turns need a backend that asks before every tool；go-draft-suggest-kiro: Kiro brain parity）
+//	  Given 沒有 profile、claude-code、cursor、agy、kiro profile 的 ACP 後端
 //	  When 檢查它是否可處理不可信內容
-//	  Then 前兩者沒有錯誤；kiro 回 ErrUngatedAgent
+//	  Then 只有 claude-code 沒有錯誤；其餘回 ErrUngatedAgent
 func Test_Backend_DeclaresPermissionGateEnforcement(t *testing.T) {
 	tests := []struct {
 		name    string
 		profile acp.Profile
 		refused bool
 	}{
-		{name: "no profile", profile: nil},
+		{name: "no profile", profile: nil, refused: true},
 		{name: "claude code", profile: acp.ClaudeCodeProfile{}},
+		{name: "cursor cannot ask before every tool", profile: acp.CursorProfile{}, refused: true},
+		{name: "agy cannot ask before every tool", profile: acp.AgyProfile{}, refused: true},
 		{name: "kiro trusts all tools", profile: acp.KiroProfile{}, refused: true},
 	}
 	for _, testCase := range tests {

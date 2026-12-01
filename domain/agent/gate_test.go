@@ -24,6 +24,23 @@ type gatedBackend struct{ plainBackend }
 
 func (gatedBackend) EnforcesPermissionGate() bool { return true }
 
+func (gatedBackend) AsksBeforeEveryTool() bool { return true }
+
+// onlyGatedBackend enforces the gate and says nothing about asking before every tool.
+type onlyGatedBackend struct{ plainBackend }
+
+func (onlyGatedBackend) EnforcesPermissionGate() bool { return true }
+
+// unaskingBackend enforces the gate but cannot be told to ask before every tool.
+type unaskingBackend struct{ onlyGatedBackend }
+
+func (unaskingBackend) AsksBeforeEveryTool() bool { return false }
+
+// onlyAskingBackend can ask before every tool and does not declare that it enforces the gate.
+type onlyAskingBackend struct{ plainBackend }
+
+func (onlyAskingBackend) AsksBeforeEveryTool() bool { return true }
+
 // Feature: 不可信內容只交給尊重權限閘門的後端
 //
 //	Scenario: 後端沒有明確宣告尊重權限閘門就被拒絕，錯誤點名 agent 並說明原因；只有明確宣告的後端放行（go-inbox-advice-thread: Backends are untrusted unless they declare gate enforcement）
@@ -58,4 +75,22 @@ func errorsIs(err, target error) bool {
 		err = unwrapped.Unwrap()
 	}
 	return false
+}
+
+// Feature: 不可信回合的後端條件
+//
+//	Scenario: 尊重權限閘門與每個工具都徵詢缺一不可（go-inbox-advice: Untrusted turns need a backend that asks before every tool）
+//	  Given 只宣告尊重閘門、宣告無法每個工具都徵詢、只宣告可以每個工具都徵詢的後端
+//	  When 檢查是否可處理不可信內容
+//	  Then 三者都回 ErrUngatedAgent 且點名 agent
+func Test_RequireGated_NeedsBothDeclarations(t *testing.T) {
+	for name, backend := range map[string]agent.Backend{"only gated": onlyGatedBackend{}, "cannot ask": unaskingBackend{}, "only asking": onlyAskingBackend{}} {
+		t.Run(name, func(t *testing.T) {
+			err := agent.RequireGated("cursor-main", agent.Resolved{Backend: backend})
+
+			if !errorsIs(err, agent.ErrUngatedAgent) || !strings.Contains(err.Error(), `"cursor-main"`) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
 }

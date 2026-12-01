@@ -30,7 +30,7 @@ const createAgentButton = '#provider-launch .provider-item:not([hidden]) [data-p
 
 // brainList is the detection answer with the named profiles installed.
 function brainList(installed) {
-  return [['claude-code', 'claude-agent-acp', true], ['cursor', 'agent', true], ['agy', 'agy', true], ['kiro', 'kiro-cli', false], ['codex', 'codex', false]]
+  return [['claude-code', 'claude-agent-acp', true], ['cursor', 'agent', false], ['agy', 'agy', false], ['kiro', 'kiro-cli', false], ['codex', 'codex', false]]
     .map(([profile, command, inbox]) => ({ profile, command, installed: installed.includes(profile), inbox_supported: inbox }));
 }
 
@@ -1697,6 +1697,12 @@ async function check(name, body) {
       await page.locator('#provider-recheck').click();
       await page.locator('#provider-check[data-state="passed"]').waitFor();
       assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/agents/check').map(c => c.body), [{ profile: 'claude-code' }]);
+
+      // cursor 與 agy 也受收件匣限制
+      for (const profile of ['cursor', 'agy']) {
+        await page.locator(`[data-model-profile-tab="${profile}"]`).click();
+        assert.equal(await page.locator('#provider-limit').innerText(), '限制：收件匣的主動建議、分類、討論不能用。', profile);
+      }
 
       // 未安裝：安裝與登入步驟都展開，附限制與提示
       await page.locator('[data-model-profile-tab="kiro"]').click();
@@ -5328,13 +5334,14 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: go-inbox-advice / Setup reports limited inbox support
     await check('setup brain step lists the five brains, shakes hands with the preselected one and guides a missing one', async () => {
       const { context, page, calls, state, errors } = await openSetup(browser, { state: { installed: ['claude-code', 'kiro', 'codex'] } });
       const step = page.locator('#setup-brain');
       await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
       assert.deepEqual(await page.locator('#setup-brain-list [data-brain]').evaluateAll(nodes => nodes.map(n => [n.dataset.brain, n.querySelector('.setup-brain-state').textContent])),
         [['claude-code', '已安裝'], ['cursor', '未安裝'], ['agy', '未安裝'], ['kiro', '已安裝'], ['codex', '已安裝']]);
-      assert.deepEqual(await page.locator('#setup-brain-list [data-brain]').evaluateAll(nodes => nodes.filter(n => n.textContent.includes('收件匣的主動建議、分類、討論不能用')).map(n => n.dataset.brain)), ['kiro', 'codex']);
+      assert.deepEqual(await page.locator('#setup-brain-list [data-brain]').evaluateAll(nodes => nodes.filter(n => n.textContent.includes('收件匣的主動建議、分類、討論不能用')).map(n => n.dataset.brain)), ['cursor', 'agy', 'kiro', 'codex']);
       assert.equal(await page.locator('#setup-brain-list input[value="claude-code"]').isChecked(), true);
       assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/agents/check').map(c => c.body), [{ profile: 'claude-code' }]);
       assert.match(await page.locator('#setup-brain-status').innerText(), /握手成功/);

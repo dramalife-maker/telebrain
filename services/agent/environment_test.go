@@ -149,7 +149,7 @@ func Test_Prober_Detect_UsesTheDefaultProviderCommand(t *testing.T) {
 
 	want := []settingsdomain.BrainProfile{
 		{Profile: settingsdomain.ProfileClaudeCode, Command: "my-claude", Installed: true, SupportsInbox: true},
-		{Profile: settingsdomain.ProfileCursor, Command: "agent", Installed: true, SupportsInbox: true},
+		{Profile: settingsdomain.ProfileCursor, Command: "agent", Installed: true, SupportsInbox: false},
 	}
 	if len(got) != 5 || !reflect.DeepEqual(got[:2], want) {
 		t.Fatalf("profiles = %+v", got)

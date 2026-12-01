@@ -19,6 +19,7 @@ import (
 	"telebrain/domain/agent"
 	domain "telebrain/domain/inbox"
 	settingsdomain "telebrain/domain/settings"
+	"telebrain/services/agent/acp"
 	"telebrain/services/inbox"
 	"telebrain/services/telegram"
 
@@ -722,5 +723,35 @@ func Test_UntrustedTurns_RefuseABackendThatDeclaresNothing(t *testing.T) {
 	}
 	if len(backend.opens) != 0 || len(backend.prompts) != 0 {
 		t.Fatalf("opens %d, prompts %d", len(backend.opens), len(backend.prompts))
+	}
+}
+
+// Feature: 主動建議分析 agent
+//
+//	Scenario: 大腦是 cursor 或 agy 時，分析、單則與群組重新評估、分類器都被拒絕且沒有啟動行程（go-inbox-advice: Untrusted turns need a backend that asks before every tool）
+//	  Given 指令指向不存在檔案的 cursor 與 agy ACP 後端
+//	  When 做初次分析、單則與群組重新評估、分類
+//	  Then 都回 ErrUngatedAgent，而不是指令啟動失敗
+//
+// spectra-scenario: go-inbox-advice / Cursor brain with advice analysis
+func Test_UntrustedTurns_RefuseCursorAndAgy(t *testing.T) {
+	for name, profile := range map[string]acp.Profile{"cursor": acp.CursorProfile{}, "agy": acp.AgyProfile{}} {
+		t.Run(name, func(t *testing.T) {
+			resolver := &resolverFake{backend: acp.NewBackend(filepath.Join(t.TempDir(), "missing-agent"), nil, profile)}
+			agentName := func(context.Context) (string, error) { return name, nil }
+			analyzer := &inbox.AgentAdviceAnalyzer{Resolver: resolver, AgentName: agentName}
+			classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: agentName}
+
+			_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil)
+			_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true)
+			_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true)
+			_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
+
+			for _, err := range []error{analyzeErr, reevaluateErr, groupErr, classifyErr} {
+				if !errors.Is(err, agent.ErrUngatedAgent) {
+					t.Fatalf("err = %v", err)
+				}
+			}
+		})
 	}
 }

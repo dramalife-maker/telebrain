@@ -7,6 +7,7 @@
 
 ### Changed
 
+- **BREAKING**：大腦用 Cursor 或 Antigravity 時，收件匣的分類、主動建議（含重新評估）、建議討論，以及 AI 建議外部同步設定都會被拒絕；這些回合會讀到別人寫的內容，現在只有能讓每個工具都先經過權限閘門的 Claude Code 可以處理。設定精靈與 AI Provider 分頁會標示這項限制。一般聊天與用一句話建立排程不受影響。
 - **BREAKING**：AI Provider 獨立成一層資料（`providers` 表）。指令、啟動參數搬到 Provider，Agent 只留名稱、所用的 Provider（`provider_id`）、模型、effort、擅長與啟用。升級時自動遷移（遷移前照舊備份資料庫）：沿用預設值的 Agent 接到該種類的預設 Provider，其他每組自訂指令／參數各建一筆（例如「Claude Code (2)」），啟動方式不變。設定 API 新增 `providers`；Agent 帶舊的 `command`、`args`、`profile` 會被當成未知欄位拒絕。
 
 ### Added

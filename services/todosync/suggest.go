@@ -13,7 +13,7 @@ import (
 
 // AgentSuggester has the agent the brain runs on propose the settings of a connector. The prompt carries the tool list
 // of an external server, so the turn is an isolated session (new, in a temporary directory, no MCP server, every
-// permission refused) and starts only on an agent that enforces the permission gate.
+// permission refused) and starts only on an agent that passes domain.RequireGated.
 type AgentSuggester struct {
 	Resolver domain.Resolver
 	Settings settingsdomain.Repository

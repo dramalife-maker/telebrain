@@ -24,7 +24,7 @@ type AdviceAnalyzer interface {
 
 // AgentAdviceAnalyzer runs every turn as an isolated session of the agent the brain runs on: a new session in a
 // temporary directory, no MCP server and every permission refused. The turns carry untrusted chat text, so the agent
-// must honor the permission gate.
+// must pass domain.RequireGated.
 type AgentAdviceAnalyzer struct {
 	Resolver agent.Resolver
 	// AgentName is the agent that answers; it is read for every turn.

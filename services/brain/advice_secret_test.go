@@ -241,7 +241,7 @@ func Test_Brain_AdviceTurn_IsReadOnlyInABoundSession(t *testing.T) {
 	}
 }
 
-// gatingResolver resolves like its resolver, to a backend that declares that it enforces the permission gate.
+// gatingResolver resolves like its resolver, to a backend that declares what untrusted content requires.
 type gatingResolver struct{ agent.Resolver }
 
 func (resolver gatingResolver) Resolve(ctx context.Context, name string) (agent.Resolved, error) {
@@ -253,3 +253,5 @@ func (resolver gatingResolver) Resolve(ctx context.Context, name string) (agent.
 type declaredBackend struct{ agent.Backend }
 
 func (declaredBackend) EnforcesPermissionGate() bool { return true }
+
+func (declaredBackend) AsksBeforeEveryTool() bool { return true }

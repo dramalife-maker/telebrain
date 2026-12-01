@@ -41,6 +41,8 @@ type gatedBackend struct{ backend }
 
 func (*gatedBackend) EnforcesPermissionGate() bool { return true }
 
+func (*gatedBackend) AsksBeforeEveryTool() bool { return true }
+
 type suggestResolver struct{ backend domain.Backend }
 
 func (fake suggestResolver) Resolve(context.Context, string) (domain.Resolved, error) {

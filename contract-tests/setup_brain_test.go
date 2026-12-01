@@ -53,8 +53,8 @@ func assertBrainList(ctx context.Context, t *testing.T, inst *harness.Instance) 
 		installed, inbox bool
 	}{
 		{"claude-code", "claude-agent-acp", true, true},
-		{"cursor", "agent", false, true},
-		{"agy", "agy", false, true},
+		{"cursor", "agent", false, false},
+		{"agy", "agy", false, false},
 		{"kiro", "kiro-cli", false, false},
 		{"codex", "codex", false, false},
 	}

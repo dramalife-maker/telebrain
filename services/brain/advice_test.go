@@ -19,14 +19,17 @@ import (
 	"telebrain/domain/project"
 	"telebrain/domain/relay"
 	settingsdomain "telebrain/domain/settings"
+	"telebrain/services/agent/acp"
 	"telebrain/services/brain"
 	"telebrain/services/mcp"
 )
 
-// gatedBackend is the fake backend declaring that it enforces the permission gate.
+// gatedBackend is the fake backend declaring that it enforces the permission gate and can ask before every tool.
 type gatedBackend struct{ *fakeBackend }
 
 func (gatedBackend) EnforcesPermissionGate() bool { return true }
+
+func (gatedBackend) AsksBeforeEveryTool() bool { return true }
 
 type gatedResolver struct{ backend agent.Backend }
 
@@ -316,5 +319,83 @@ func Test_Brain_AdviceTurn_AllowsATitleOnlyForAPlainToolCall(t *testing.T) {
 	defer audit.mutex.Unlock()
 	if err != nil || !outsideTurn || len(audit.lines) != 5 {
 		t.Fatalf("err %v, outside the turn %v, audit %q", err, outsideTurn, audit.lines)
+	}
+}
+
+// declaringBackend is the fake backend with the declarations of a real ACP backend.
+type declaringBackend struct {
+	*fakeBackend
+	declared *acp.Backend
+}
+
+func (backend declaringBackend) EnforcesPermissionGate() bool {
+	return backend.declared.EnforcesPermissionGate()
+}
+
+func (backend declaringBackend) AsksBeforeEveryTool() bool {
+	return backend.declared.AsksBeforeEveryTool()
+}
+
+// Feature: 建議討論
+//
+//	Scenario: 宣告同 claude-code ACP 後端的 agent 照常討論，討論回合的 session 要求每個工具都徵詢（go-inbox-advice: Untrusted turns need a backend that asks before every tool）
+//	  Given 宣告同 claude-code ACP 後端的 agent
+//	  When 使用者回覆建議通知
+//	  Then 沒有錯誤；討論 prompt 送進要求每個工具都徵詢的 session
+//
+// spectra-scenario: go-inbox-advice / Claude Code still allowed
+func Test_Brain_Handle_DiscussesOnClaudeCode(t *testing.T) {
+	discussion := discussed()
+	backend := &fakeBackend{}
+	fixture := newFixture(t, func(options *brain.Options) {
+		options.Advice = discussion
+		options.Resolver = gatedResolver{backend: declaringBackend{fakeBackend: backend, declared: acp.NewBackend("agent", nil, acp.ClaudeCodeProfile{})}}
+	})
+
+	err := fixture.brain.Handle(t.Context(), replyMessage("獨特討論文字"))
+
+	var asked []string
+	for _, session := range backend.sessions {
+		if session.options.AskBeforeEveryTool {
+			asked = append(asked, backend.perSession[session]...)
+		}
+	}
+	if err != nil || !strings.Contains(strings.Join(asked, "\n"), "獨特討論文字") {
+		t.Fatalf("err %v, prompts of the asking sessions %v", err, asked)
+	}
+}
+
+// Feature: 建議討論
+//
+//	Scenario: 大腦是 cursor 或 agy 時討論回合被拒絕，沒有開討論用的 session、沒有送出 prompt（go-inbox-advice: Untrusted turns need a backend that asks before every tool）
+//	  Given 宣告同 cursor、agy ACP 後端的 agent
+//	  When 使用者回覆建議通知
+//	  Then 回 ErrUngatedAgent；沒有要求每個工具都徵詢的 session；agent 沒有收到討論 prompt；沒有佔位訊息
+func Test_Brain_Handle_RefusesToDiscussOnCursorAndAgy(t *testing.T) {
+	for name, profile := range map[string]acp.Profile{"cursor": acp.CursorProfile{}, "agy": acp.AgyProfile{}} {
+		t.Run(name, func(t *testing.T) {
+			discussion := discussed()
+			backend := &fakeBackend{}
+			fixture := newFixture(t, func(options *brain.Options) {
+				options.Advice = discussion
+				options.Resolver = gatedResolver{backend: declaringBackend{fakeBackend: backend, declared: acp.NewBackend("agent", nil, profile)}}
+			})
+
+			err := fixture.brain.Handle(t.Context(), replyMessage("獨特討論文字"))
+
+			for _, prompt := range backend.snapshotPrompts() {
+				if strings.Contains(prompt, "獨特討論文字") {
+					t.Fatalf("the discussion prompt reached the agent: %s", prompt)
+				}
+			}
+			for _, session := range backend.sessions {
+				if session.options.AskBeforeEveryTool {
+					t.Fatalf("a discussion session was opened")
+				}
+			}
+			if !errors.Is(err, agent.ErrUngatedAgent) || len(fixture.messenger.operations()) != 0 {
+				t.Fatalf("err %v, operations %+v", err, fixture.messenger.operations())
+			}
+		})
 	}
 }

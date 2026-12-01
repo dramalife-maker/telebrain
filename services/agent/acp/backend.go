@@ -77,6 +77,13 @@ func (backend *Backend) EnforcesPermissionGate() bool {
 	return true
 }
 
+// AsksBeforeEveryTool implements domain.EveryToolAsker: only a profile with a request setting for it can be told to ask
+// before every tool call.
+func (backend *Backend) AsksBeforeEveryTool() bool {
+	_, canAsk := backend.profile.(everyToolAsker)
+	return canAsk
+}
+
 // NewBackend creates a backend that runs command with the base arguments args.
 func NewBackend(command string, args []string, profile Profile, options ...Option) *Backend {
 	backend := &Backend{
@@ -105,7 +112,12 @@ func (backend *Backend) Resume(ctx context.Context, id string, options domain.Op
 }
 
 func (backend *Backend) start(ctx context.Context, resumeID string, options domain.OpenOptions) (domain.Session, error) {
-	// 1. 啟動 agent 行程
+	// 1. 要求每個工具都徵詢而做不到時，不啟動行程
+	if options.AskBeforeEveryTool && !backend.AsksBeforeEveryTool() {
+		return nil, fmt.Errorf("this agent cannot be told to ask before every tool: %w", domain.ErrUngatedAgent)
+	}
+
+	// 2. 啟動 agent 行程
 	args := backend.profile.SpawnArgs(backend.args, options.Mode)
 	if spawner, takesModel := backend.profile.(ModelSpawner); takesModel {
 		args = spawner.SpawnModelArgs(args, options.Model, options.Effort)
@@ -132,7 +144,7 @@ func (backend *Backend) start(ctx context.Context, resumeID string, options doma
 	proc.Started(command)
 	go logLines(stderr)
 
-	// 2. 建立連線並完成握手
+	// 3. 建立連線並完成握手
 	active := &session{backend: backend, command: command, stdin: stdin, options: options}
 	active.conn = newConnection(stdout, stdin, active.handleRequest, active.handleNotification)
 	initCtx, cancel := context.WithTimeout(ctx, backend.initTimeout)
@@ -237,12 +249,8 @@ func (active *session) handshake(ctx context.Context, resumeID string) (string, 
 		return "", fmt.Errorf("authenticate agent: %w", err)
 	}
 	params := SessionParams{Cwd: active.options.Cwd, MCPServers: mcpPayload(active.options.MCPServers)}
-	if active.options.AskBeforeEveryTool {
-		if asker, canAsk := profile.(everyToolAsker); canAsk {
-			params.Meta = asker.askEveryToolMeta()
-		} else {
-			slog.WarnContext(ctx, "this agent cannot be told to ask before every tool", "profile", profile.Name())
-		}
+	if asker, canAsk := profile.(everyToolAsker); canAsk && active.options.AskBeforeEveryTool {
+		params.Meta = asker.askEveryToolMeta()
 	}
 	id := resumeID
 	if resumeID == "" {

@@ -229,6 +229,9 @@ openssl rand -base64 32
 
 - Cursor 特有的 blocking 詢問（`cursor/ask_question`、`cursor/create_plan`）telebrain
   一律自動拒絕／跳過，不會轉發到 Telegram 讓你回答。
+- 大腦用 Cursor 時，收件匣的分類、主動建議、建議討論不能用，AI 建議外部同步設定也不能用：
+  這些功能會讀到別人寫的內容，只交給能讓每個工具都先經過權限閘門的 agent（目前只有
+  Claude Code）。
 
 要把大腦也換成 Cursor：到設定的**大腦**區，在「預設 Agent」選剛建立的 Agent。大腦會
 注入 telebrain MCP；前置同樣是本機已 `agent login`。
@@ -237,7 +240,7 @@ openssl rand -base64 32
 
 前置：本機裝好 `agy` CLI；安裝與登入步驟見設定的 **AI Provider** 區 Antigravity 分頁。
 在該分頁按「用這個 Provider 建立 Agent」。預設指令是 `agy`、參數是 `acp`；要指定
-絕對路徑就覆寫「指令」。
+絕對路徑就覆寫「指令」。大腦用 Antigravity 時的收件匣限制與上面的 Cursor 相同。
 
 ### 加 Kiro CLI 當 worker／大腦
 

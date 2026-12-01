@@ -191,7 +191,7 @@ func (brain *Brain) beginAdviceTurn(chatID string, threadID *string, turn advice
 }
 
 // adviceTurnFor makes the turn that answers a message replying to an advice, or nil when it replies to none. The
-// session must honor the permission gate, because the prompt carries what other people wrote.
+// session must pass domain.RequireGated, because the prompt carries what other people wrote.
 func (brain *Brain) adviceTurnFor(ctx context.Context, active *slot, message chat.IncomingMessage) (*adviceTurn, string, error) {
 	if brain.options.Advice == nil || message.ReplyToMessageID == nil {
 		return nil, "", nil

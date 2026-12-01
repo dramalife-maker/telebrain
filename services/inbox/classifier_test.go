@@ -39,6 +39,9 @@ func (backend *scriptedBackend) Open(_ context.Context, options agent.OpenOption
 // EnforcesPermissionGate declares the scripted backend as one that asks the permission gate.
 func (backend *scriptedBackend) EnforcesPermissionGate() bool { return true }
 
+// AsksBeforeEveryTool declares that the scripted backend can be told to ask before every tool.
+func (backend *scriptedBackend) AsksBeforeEveryTool() bool { return true }
+
 func (backend *scriptedBackend) Resume(context.Context, string, agent.OpenOptions) (agent.Session, error) {
 	return nil, errors.New("not used")
 }

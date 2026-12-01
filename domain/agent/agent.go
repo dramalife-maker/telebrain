@@ -77,7 +77,8 @@ type OpenOptions struct {
 	Effort     *string
 	MCPServers []MCPServer
 	// AskBeforeEveryTool makes the agent ask Gate before every tool call, whatever its own settings allow. A session
-	// whose prompts carry untrusted content needs it; a backend that cannot make its agent do so asks as it always does.
+	// whose prompts carry untrusted content needs it. An ACP backend that cannot make its agent do so refuses with
+	// ErrUngatedAgent before it starts a process; EveryToolAsker tells beforehand.
 	AskBeforeEveryTool bool
 }
 

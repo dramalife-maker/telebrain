@@ -88,3 +88,32 @@ func Test_AgentDrafter_ResolveFailureAndModelFallback(t *testing.T) {
 		t.Fatalf("missing %v (sessions %d), model %v", missingErr, len(missing.opened), fake.opened[0].options.Model)
 	}
 }
+
+// askingBackend is the fake agent declaring that it can be told to ask before every tool.
+type askingBackend struct{ *backend }
+
+func (askingBackend) AsksBeforeEveryTool() bool { return true }
+
+type resolveTo struct{ backend domain.Backend }
+
+func (fake resolveTo) Resolve(context.Context, string) (domain.Resolved, error) {
+	return domain.Resolved{Backend: fake.backend}, nil
+}
+
+// Feature: 排程草稿
+//
+//	Scenario: 草稿處理操作者自己的句子，只在後端做得到時要求每個工具都徵詢，做不到的 agent 照常能用（go-inbox-advice: Untrusted turns need a backend that asks before every tool）
+//	  Given 能與不能每個工具都徵詢的假 agent
+//	  When 各草稿一次
+//	  Then 兩者都開出 session；只有前者的 session 要求每個工具都徵詢
+func Test_AgentDrafter_AsksBeforeEveryToolOnlyWhereTheBackendCan(t *testing.T) {
+	asking, plain := &backend{}, &backend{}
+
+	_, askingErr := scheduledraft.AgentDrafter{Resolver: resolveTo{askingBackend{asking}}}.Draft(t.Context(), "x", "claude", nil)
+	_, plainErr := scheduledraft.AgentDrafter{Resolver: resolveTo{plain}}.Draft(t.Context(), "x", "cursor", nil)
+
+	if askingErr != nil || plainErr != nil || len(asking.opened) != 1 || len(plain.opened) != 1 ||
+		!asking.opened[0].options.AskBeforeEveryTool || plain.opened[0].options.AskBeforeEveryTool {
+		t.Fatalf("errors %v %v, opened %d %d", askingErr, plainErr, len(asking.opened), len(plain.opened))
+	}
+}
