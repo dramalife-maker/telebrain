@@ -116,21 +116,6 @@ Saving the settings SHALL update agents in place by name: it SHALL insert agents
 - **THEN** the agent's model is `sonnet` and the session still references `claude-code`
 
 ---
-### Requirement: Agent profile is constrained in the database
-
-The `agents.profile` column SHALL accept only `claude-code`, `cursor`, `codex`, `agy` and `kiro`, enforced by a CHECK constraint.
-
-#### Scenario: Unknown profile is refused
-
-- **WHEN** an agent row is inserted with profile `unknown`
-- **THEN** the insert fails with a constraint error
-
-#### Scenario: Every known profile is accepted
-
-- **WHEN** agent rows are inserted with each of the five allowed profiles
-- **THEN** every insert succeeds
-
----
 ### Requirement: Migration preserves existing session data
 
 The migration that creates the new `sessions` shape SHALL keep every existing session row: identifiers are converted from text to integers, a stored `agent` that is not in `agents` becomes NULL, and of several rows that collide on `(chat_id, ifnull(thread_id, 0))` only the most recently updated one is kept. A `chat_id` or `thread_id` that is not a decimal integer SHALL abort the migration and leave the old table untouched. Running the migration again SHALL change nothing.
@@ -163,3 +148,93 @@ The migration that creates the new `sessions` shape SHALL keep every existing se
 
 - **WHEN** the migrations run twice on the same database
 - **THEN** the second run reports nothing to migrate and the data is unchanged
+
+---
+### Requirement: Provider kind is constrained in the database
+
+The `providers.kind` column SHALL accept only `claude-code`, `cursor`, `codex`, `agy` and `kiro`, enforced by a CHECK constraint.
+
+#### Scenario: Unknown kind is refused
+
+- **WHEN** a provider row is inserted with kind `unknown`
+- **THEN** the insert fails with a constraint error
+
+<!-- @trace
+source: ai-provider-entity
+updated: 2026-12-01
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/onboarding/query/get_checklist.go
+  - application/settings/query/list_brain_profiles.go
+  - cmd/rdbms/migrate/files/1795181516_update_agents_table.go
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/instance.go
+  - contract-tests/harness/providers.go
+  - controllers/setup/controller.go
+  - database/models/settings.go
+  - database/repository/settings.go
+  - docs/design/architecture.md
+  - docs/design/frontend.md
+  - docs/design/implementation-gap.md
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/secrets.go
+  - domain/settings/testdata/first_run_config.json
+  - domain/settings/validate.go
+  - pkg/rdbms/open.go
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/handshake.go
+  - services/agent/codex/backend.go
+  - services/agent/codex/handshake.go
+  - services/agent/prober.go
+  - services/agent/registry.go
+  - services/agent/resolver.go
+  - services/events/tables.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/detail.js
+  - views/js/settings/actions.js
+  - views/js/settings/agents.js
+  - views/js/settings/brain-setup.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/onboarding/unit_test/query/get_checklist_test.go
+  - application/settings/unit_test/command/save_config_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - cmd/rdbms/migrate/sessions_schema_test.go
+  - contract-tests/ai_provider_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/resume_rederive_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/controller_test.go
+  - controllers/settings/dto/dto_test.go
+  - controllers/settings/providers_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/session_test.go
+  - database/repository/settings_agents_test.go
+  - database/repository/settings_providers_test.go
+  - database/repository/settings_test.go
+  - database/repository/todo_integrity_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - pkg/rdbms/open_log_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/events/tables_test.go
+  - services/supervisor/supervisor_test.go
+-->

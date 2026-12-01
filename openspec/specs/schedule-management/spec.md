@@ -180,12 +180,12 @@ tests:
 ---
 ### Requirement: Agent schedule triggers execute via the catalog agent
 
-When a schedule with `kind=agent` triggers, the system SHALL look up the agent catalog entry keyed by `agent_type`, SHALL use that entry's `command`/`args`/`profile`, and SHALL override the entry's `model` with `agent_model` when `agent_model` is non-`NULL`. The system SHALL apply the existing bypass-permission execution arguments, since no interactive user is available to answer a permission prompt at trigger time. When opening the agent ACP session for that trigger, the system SHALL pass the telebrain built-in MCP server in `mcp_servers` (hybrid attach). The resulting output SHALL be sent to the schedule's `chat_id`/`message_thread_id`.
+When a schedule with `kind=agent` triggers, the system SHALL look up the agent catalog entry keyed by `agent_type`, SHALL launch it with its provider's kind, effective command, effective args and environment variables, and SHALL override the entry's `model` with `agent_model` when `agent_model` is non-`NULL`. The system SHALL apply the existing schedule permission handling, since no interactive user is available to answer a permission prompt at trigger time. When opening the agent ACP session for that trigger, the system SHALL pass the telebrain built-in MCP server in `mcp_servers` (hybrid attach). The resulting output SHALL be sent to the schedule's `chat_id`/`message_thread_id`.
 
 #### Scenario: An agent schedule fires with an explicit model override
 
 - **WHEN** an `agent` schedule with a non-null `agent_model` triggers
-- **THEN** the system SHALL execute the catalog agent identified by `agent_type` using `agent_model` in place of the catalog entry's configured model, with bypass-permission arguments applied, and SHALL send the execution result to the schedule's `chat_id`/`message_thread_id`
+- **THEN** the system SHALL execute the catalog agent identified by `agent_type` through its provider using `agent_model` in place of the catalog entry's configured model, and SHALL send the execution result to the schedule's `chat_id`/`message_thread_id`
 
 #### Scenario: An agent schedule fires with no model override
 
@@ -199,15 +199,83 @@ When a schedule with `kind=agent` triggers, the system SHALL look up the agent c
 
 
 <!-- @trace
-source: schedule-hybrid-user-mcp
-updated: 2026-08-06
+source: ai-provider-entity
+updated: 2026-12-01
 code:
-  - uv.lock
-  - src/telebrain/__main__.py
-  - src/telebrain/scheduler.py
-  - scripts/spike_mcp_add_vs_replace.py
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - application/onboarding/query/get_checklist.go
+  - application/settings/query/list_brain_profiles.go
+  - cmd/rdbms/migrate/files/1795181516_update_agents_table.go
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/instance.go
+  - contract-tests/harness/providers.go
+  - controllers/setup/controller.go
+  - database/models/settings.go
+  - database/repository/settings.go
+  - docs/design/architecture.md
+  - docs/design/frontend.md
+  - docs/design/implementation-gap.md
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/secrets.go
+  - domain/settings/testdata/first_run_config.json
+  - domain/settings/validate.go
+  - pkg/rdbms/open.go
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/handshake.go
+  - services/agent/codex/backend.go
+  - services/agent/codex/handshake.go
+  - services/agent/prober.go
+  - services/agent/registry.go
+  - services/agent/resolver.go
+  - services/events/tables.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/detail.js
+  - views/js/settings/actions.js
+  - views/js/settings/agents.js
+  - views/js/settings/brain-setup.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
 tests:
-  - tests/test_scheduler.py
+  - application/onboarding/unit_test/query/get_checklist_test.go
+  - application/settings/unit_test/command/save_config_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - cmd/rdbms/migrate/sessions_schema_test.go
+  - contract-tests/ai_provider_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/resume_rederive_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/controller_test.go
+  - controllers/settings/dto/dto_test.go
+  - controllers/settings/providers_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/session_test.go
+  - database/repository/settings_agents_test.go
+  - database/repository/settings_providers_test.go
+  - database/repository/settings_test.go
+  - database/repository/todo_integrity_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - pkg/rdbms/open_log_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/events/tables_test.go
+  - services/supervisor/supervisor_test.go
 -->
 
 ---

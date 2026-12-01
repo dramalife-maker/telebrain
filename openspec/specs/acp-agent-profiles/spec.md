@@ -207,46 +207,113 @@ code:
 ---
 ### Requirement: Profile owns default command and base args
 
-Each known agent profile SHALL declare a default spawn command and default base args. When an agent config omits `command` or leaves it empty, spawn SHALL use that profile's default command. When the agent config omits `args` (the key is absent), spawn SHALL use that profile's default base args. When `args` is present, including an empty list, spawn SHALL use the configured args. When `command` is present and non-empty, spawn SHALL use that command. Windows path resolution for `.cmd` / `.exe` SHALL still apply to the resolved command string.
+Each known kind SHALL declare a default spawn command and default base args. When a provider's command is empty, spawn SHALL use that kind's default command. When a provider's args are null, spawn SHALL use that kind's default base args. When a provider's args are set, including an empty list, spawn SHALL use them. When a provider's command is non-empty, spawn SHALL use that command. Windows path resolution for `.cmd` / `.exe` SHALL still apply to the resolved command string.
 
-#### Scenario: Omitted command and args use profile defaults
+#### Scenario: Empty command and null args use kind defaults
 
-- **WHEN** config contains an enabled agent with `profile: kiro` and no `command` or `args` keys
+- **WHEN** an agent uses a `kiro` provider with empty command and null args
 - **THEN** spawn uses command `kiro-cli` and base args `["acp"]`
 
-##### Example: profile defaults
+##### Example: kind defaults
 
-| profile | default command | default args |
+| kind | default command | default args |
 | --- | --- | --- |
 | claude-code | claude-agent-acp | ["--allowedTools", "mcp__*"] |
 | cursor | agent | ["acp"] |
 | kiro | kiro-cli | ["acp"] |
 | codex | codex | [] |
+| agy | agy | ["acp"] |
 
-#### Scenario: Explicit command overrides the profile default
+#### Scenario: Explicit command overrides the kind default
 
-- **WHEN** config contains an agent with `profile: kiro` and `command: kiro-cli.exe`
+- **WHEN** an agent uses a `kiro` provider with command `kiro-cli.exe` and null args
 - **THEN** spawn uses command `kiro-cli.exe`
-- **AND** omitted args still default to `["acp"]`
+- **AND** args still default to `["acp"]`
 
-#### Scenario: Explicit empty args are not replaced by profile defaults
+#### Scenario: Explicit empty args are not replaced by kind defaults
 
-- **WHEN** config contains an agent with `profile: cursor`, `command: agent`, and `args: []`
+- **WHEN** an agent uses a `cursor` provider with command `agent` and args `[]`
 - **THEN** spawn base args are empty before profile skip-permission flags are applied
 
+
 <!-- @trace
-source: bind-agent-cli-to-profile
-updated: 2026-08-17
+source: ai-provider-entity
+updated: 2026-12-01
 code:
-  - src/scheduler.rs
-  - src/config.rs
-  - src/main.rs
-  - src/settings/page.html
+  - AGENTS.md
+  - CHANGELOG.md
   - README.md
-  - src/mcp/tools.rs
-  - src/brain.rs
-  - src/settings/tests.rs
-  - config.example.yaml
+  - application/onboarding/query/get_checklist.go
+  - application/settings/query/list_brain_profiles.go
+  - cmd/rdbms/migrate/files/1795181516_update_agents_table.go
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/instance.go
+  - contract-tests/harness/providers.go
+  - controllers/setup/controller.go
+  - database/models/settings.go
+  - database/repository/settings.go
+  - docs/design/architecture.md
+  - docs/design/frontend.md
+  - docs/design/implementation-gap.md
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/secrets.go
+  - domain/settings/testdata/first_run_config.json
+  - domain/settings/validate.go
+  - pkg/rdbms/open.go
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/handshake.go
+  - services/agent/codex/backend.go
+  - services/agent/codex/handshake.go
+  - services/agent/prober.go
+  - services/agent/registry.go
+  - services/agent/resolver.go
+  - services/events/tables.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/detail.js
+  - views/js/settings/actions.js
+  - views/js/settings/agents.js
+  - views/js/settings/brain-setup.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/onboarding/unit_test/query/get_checklist_test.go
+  - application/settings/unit_test/command/save_config_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - cmd/rdbms/migrate/sessions_schema_test.go
+  - contract-tests/ai_provider_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/resume_rederive_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/controller_test.go
+  - controllers/settings/dto/dto_test.go
+  - controllers/settings/providers_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/session_test.go
+  - database/repository/settings_agents_test.go
+  - database/repository/settings_providers_test.go
+  - database/repository/settings_test.go
+  - database/repository/todo_integrity_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - pkg/rdbms/open_log_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/events/tables_test.go
+  - services/supervisor/supervisor_test.go
 -->
 
 ---

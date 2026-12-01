@@ -523,42 +523,99 @@ code:
 ---
 ### Requirement: Agent catalog selects CLI profile instead of command and args
 
-The Agent catalog editor SHALL present a profile selector whose options are the known agent profiles (`claude-code`, `cursor`, `kiro`, `codex`). The editor SHALL NOT present command or args fields. Each row SHALL still include name, model, effort, enabled, and good_at. Collecting the form SHALL persist the selected profile. Saving SHALL write the selected profile's default command and base args into the config file so the on-disk shape remains spawnable without a UI override.
+The Agent catalog editor SHALL present an AI Provider selector whose options are the configured providers, shown by display name and stored as the provider id. The editor SHALL NOT present command, args or environment fields; those belong to the provider. Each row SHALL still include name, model, effort, enabled, and good_at. Collecting the form SHALL persist the selected provider id.
 
-#### Scenario: Agent row has profile and no command fields
+#### Scenario: Agent row has a provider and no command fields
 
 - **WHEN** the operator opens the Agent section
-- **THEN** each agent row shows a profile selector
-- **AND** the row does not show command or args inputs
+- **THEN** each agent row shows an AI Provider selector
+- **AND** the row does not show command, args or environment inputs
 
-#### Scenario: Saving a kiro-profile row writes Kiro defaults
+#### Scenario: Two agents share a provider
 
-- **GIVEN** the operator adds an agent named `crm-devops` with profile `kiro` and does not type a command
+- **GIVEN** rows named `kiro` and `crm-devops` both choosing the `Kiro` provider
 - **WHEN** the operator saves
-- **THEN** the written agent entry has `profile: kiro`
-- **AND** its command is `kiro-cli`
-- **AND** its args include `acp`
+- **THEN** both agents store that provider's id and remain distinct catalog keys
 
-##### Example: two kiro-profile agents
-
-- **GIVEN** rows named `kiro` and `crm-devops` both with profile `kiro`
-- **WHEN** the operator saves
-- **THEN** both entries use command `kiro-cli` and args containing `acp`
-- **AND** both remain distinct catalog keys
 
 <!-- @trace
-source: bind-agent-cli-to-profile
-updated: 2026-08-17
+source: ai-provider-entity
+updated: 2026-12-01
 code:
-  - src/scheduler.rs
-  - src/config.rs
-  - src/main.rs
-  - src/settings/page.html
+  - AGENTS.md
+  - CHANGELOG.md
   - README.md
-  - src/mcp/tools.rs
-  - src/brain.rs
-  - src/settings/tests.rs
-  - config.example.yaml
+  - application/onboarding/query/get_checklist.go
+  - application/settings/query/list_brain_profiles.go
+  - cmd/rdbms/migrate/files/1795181516_update_agents_table.go
+  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire_gen.go
+  - contract-tests/harness/instance.go
+  - contract-tests/harness/providers.go
+  - controllers/setup/controller.go
+  - database/models/settings.go
+  - database/repository/settings.go
+  - docs/design/architecture.md
+  - docs/design/frontend.md
+  - docs/design/implementation-gap.md
+  - domain/settings/brain_probe.go
+  - domain/settings/config.go
+  - domain/settings/providers.go
+  - domain/settings/repository.go
+  - domain/settings/secrets.go
+  - domain/settings/testdata/first_run_config.json
+  - domain/settings/validate.go
+  - pkg/rdbms/open.go
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/acp/handshake.go
+  - services/agent/codex/backend.go
+  - services/agent/codex/handshake.go
+  - services/agent/prober.go
+  - services/agent/registry.go
+  - services/agent/resolver.go
+  - services/events/tables.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/detail.js
+  - views/js/settings/actions.js
+  - views/js/settings/agents.js
+  - views/js/settings/brain-setup.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+tests:
+  - application/onboarding/unit_test/query/get_checklist_test.go
+  - application/settings/unit_test/command/save_config_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/session_schema_test.go
+  - cmd/rdbms/migrate/sessions_schema_test.go
+  - contract-tests/ai_provider_test.go
+  - contract-tests/harness/harness_test.go
+  - contract-tests/kiro_brain_test.go
+  - contract-tests/resume_rederive_test.go
+  - contract-tests/setup_brain_test.go
+  - controllers/settings/controller_test.go
+  - controllers/settings/dto/dto_test.go
+  - controllers/settings/providers_test.go
+  - controllers/setup/controller_test.go
+  - database/repository/session_test.go
+  - database/repository/settings_agents_test.go
+  - database/repository/settings_providers_test.go
+  - database/repository/settings_test.go
+  - database/repository/todo_integrity_test.go
+  - domain/settings/config_test.go
+  - domain/settings/providers_test.go
+  - pkg/rdbms/open_log_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/agent/resolver_test.go
+  - services/events/tables_test.go
+  - services/supervisor/supervisor_test.go
 -->
 
 ---
