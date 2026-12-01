@@ -5,6 +5,8 @@
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-01
+
 ### Removed
 
 - **BREAKING**：不再支援 Kiro。升級時自動遷移（遷移前照舊備份資料庫）：大腦、排程、追蹤事項原本指到 Kiro Agent 的，改指 `claude-code` Agent（沒有可用的就建一個），原本設的模型與 effort 清掉，每一筆改動寫進稽核紀錄；Kiro 的 Provider、Agent、對話 session 與模型清單會刪除。設定 API 不再接受 `kiro`。
