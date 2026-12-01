@@ -204,6 +204,7 @@ func (console *Console) Register(app *fiber.App) {
 		api.Get("/changelog", handler.ResponseHandler(console.extras.Changelog.Get))
 		api.Get("/brain", handler.ResponseHandler(console.extras.Brain.Get))
 		api.Get("/onboarding", handler.ResponseHandler(console.extras.Onboarding.Get))
+		api.Post("/onboarding/dismiss", handler.ResponseHandler(console.extras.Onboarding.Dismiss))
 
 		models := api.Group("/models", middleware.RequireRunning(console.runtime, modelsUnavailableMessage))
 		{

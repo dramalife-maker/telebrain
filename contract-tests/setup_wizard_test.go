@@ -88,3 +88,63 @@ func Test_SetupWizard_Onboarding_FollowsTheBrainTurns(t *testing.T) {
 		t.Fatalf("after a restart: %v", after)
 	}
 }
+
+// Feature: 收起下一步清單
+//
+//	Scenario: 收起狀態存在伺服器：發出 onboarding 事件，之後存設定與重啟仍保留（setup-wizard: Saving settings keeps the dismissal；Dismissal is shared across browsers）
+//	  Given 執行中且清單未收起的實例，開著事件串流
+//	  When POST /api/onboarding/dismiss 兩次，改設定存檔，然後重啟
+//	  Then 兩次都 200；收到 onboarding 事件；dismissed 一直是 true，改過的設定有存進去
+func Test_SetupWizard_Onboarding_DismissalIsStoredOnTheServer(t *testing.T) {
+	verifies(t, "setup-wizard", "Completion view and next steps checklist")
+	ctx, inst := startInstance(t)
+	read := func() any {
+		return inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/onboarding", nil).DecodeObject(t)["dismissed"]
+	}
+	if before := read(); before != false {
+		t.Fatalf("dismissed before dismissing: %v", before)
+	}
+	stream := inst.Console.Subscribe(ctx, t)
+	stream.WaitName(t, "onboarding", eventTimeout)
+
+	for range 2 {
+		inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/onboarding/dismiss", nil)
+	}
+	stream.WaitName(t, "onboarding", eventTimeout)
+	dismissed := read()
+
+	config := loadConfigObject(ctx, t, inst)
+	readObject(t, config, "scheduler")["poll_interval_seconds"] = 45
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPut, "/settings/api/config", config)
+	saved := read()
+	interval := readNumber(t, readObject(t, loadConfigObject(ctx, t, inst), "scheduler"), "poll_interval_seconds")
+	inst.Restart(ctx, t)
+	restarted := read()
+
+	if dismissed != true || saved != true || restarted != true || interval != 45 {
+		t.Fatalf("dismissed %v, after a save %v (interval %v), after a restart %v", dismissed, saved, interval, restarted)
+	}
+}
+
+// Feature: 收起下一步清單
+//
+//	Scenario: 還沒完成設定時回報未收起，收起被拒且不建立設定
+//	  Given 設定模式、沒有存過設定的實例
+//	  When GET /api/onboarding，再 POST /api/onboarding/dismiss
+//	  Then dismissed 一直是 false；收起回 409；設定仍是範本
+func Test_SetupWizard_Onboarding_DismissalNeedsStoredSettings(t *testing.T) {
+	verifies(t, "setup-wizard", "Completion view and next steps checklist")
+	ctx, inst := startWith(t, harness.Options{SetupOnly: true})
+	read := func() any {
+		return inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/onboarding", nil).DecodeObject(t)["dismissed"]
+	}
+
+	before := read()
+	refused := inst.Console.Expect(ctx, t, http.StatusConflict, http.MethodPost, "/api/onboarding/dismiss", nil).DecodeObject(t)
+	after := read()
+	source := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/settings/api/config", nil).DecodeObject(t)["source"]
+
+	if before != false || after != false || refused["error"] != "尚未完成設定" || source != "template" {
+		t.Fatalf("before %v, refusal %v, after %v, source %v", before, refused, after, source)
+	}
+}

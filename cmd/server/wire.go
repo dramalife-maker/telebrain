@@ -20,6 +20,7 @@ import (
 	memorycommand "telebrain/application/memory/command"
 	memoryquery "telebrain/application/memory/query"
 	modelcatalogapp "telebrain/application/modelcatalog"
+	onboardingcommand "telebrain/application/onboarding/command"
 	onboardingquery "telebrain/application/onboarding/query"
 	projectcommand "telebrain/application/project/command"
 	projectquery "telebrain/application/project/query"
@@ -68,6 +69,7 @@ import (
 	inboxdomain "telebrain/domain/inbox"
 	memorydomain "telebrain/domain/memory"
 	modelcatalogdomain "telebrain/domain/modelcatalog"
+	onboardingdomain "telebrain/domain/onboarding"
 	projectdomain "telebrain/domain/project"
 	"telebrain/domain/relay"
 	runtimedomain "telebrain/domain/runtime"
@@ -446,6 +448,10 @@ var (
 		command.NewSaveInboxWatch,
 		provideAutoStartReader,
 		onboardingquery.NewGetChecklist,
+		repository.NewDismissalRepository,
+		wire.Bind(new(onboardingdomain.DismissalRepository), new(*repository.DismissalRepository)),
+		onboardingquery.NewGetDismissal,
+		onboardingcommand.NewDismissChecklist,
 		onboardingctrl.NewController,
 		setupctrl.NewController,
 		provideConsoleExtras,

@@ -1,20 +1,9 @@
-// 「下一步」清單：完成畫面與總覽頁共用，狀態來自 GET /api/onboarding。「不再顯示」記在瀏覽器，只收起總覽的清單。
-const CHECKLIST_DISMISS_KEY = 'telebrain.checklist.dismissed';
+// 「下一步」清單：完成畫面與總覽頁共用，狀態來自 GET /api/onboarding。「不再顯示」由伺服器記住（POST /api/onboarding/dismiss），只收起總覽的清單。
 const CHECKLIST_AUTOSTART_TEXT = '在右下角系統匣的 telebrain 圖示按右鍵，勾選「登入時自動啟動」。勾好後這裡會自動打勾。';
 
 // data 是最近一次的回應，null 為還沒讀到；request 讓過期的回應作廢。
 const checklistState = { data: null, request: 0 };
 
-function checklistDismissed() {
-  try { return localStorage.getItem(CHECKLIST_DISMISS_KEY) === '1'; } catch (_) { return false; }
-}
-
-function setChecklistDismissed(dismissed) {
-  try {
-    if (dismissed) localStorage.setItem(CHECKLIST_DISMISS_KEY, '1');
-    else localStorage.removeItem(CHECKLIST_DISMISS_KEY);
-  } catch (_) {}
-}
 
 function checklistComplete(data) {
   return data.brain_replied && data.inbox_connected && data.project_count > 0 && data.auto_start;
@@ -91,7 +80,7 @@ function fillChecklist(container, data) {
 function renderChecklists() {
   const data = checklistState.data;
   const known = !!data && data.running;
-  const showOverview = known && !checklistComplete(data) && !checklistDismissed();
+  const showOverview = known && !checklistComplete(data) && !data.dismissed;
   el('overview-checklist').hidden = !showOverview;
   if (showOverview) fillChecklist(el('overview-checklist-items'), data);
   if (!completionViewShown() || !known) return;
@@ -115,7 +104,29 @@ async function refreshChecklist() {
   renderChecklists();
 }
 
-el('overview-checklist-dismiss').addEventListener('click', () => {
-  setChecklistDismissed(true);
-  renderChecklists();
-});
+// message 空字串代表清掉錯誤。
+function showChecklistError(message) {
+  setText('overview-checklist-error', message);
+  el('overview-checklist-error').hidden = !message;
+}
+
+async function dismissChecklist() {
+  const button = el('overview-checklist-dismiss');
+  button.disabled = true;
+  showChecklistError('');
+  try {
+    const res = await fetch('/api/onboarding/dismiss', { method: 'POST' });
+    const json = await res.json();
+    if (!res.ok || !json.ok) throw new Error(json.error || 'HTTP ' + res.status);
+    // 收起前送出的查詢，回應一律作廢
+    checklistState.request++;
+    checklistState.data = { ...checklistState.data, dismissed: true };
+    renderChecklists();
+  } catch (error) {
+    showChecklistError('無法收起清單：' + error.message);
+  } finally {
+    button.disabled = false;
+  }
+}
+
+el('overview-checklist-dismiss').addEventListener('click', dismissChecklist);

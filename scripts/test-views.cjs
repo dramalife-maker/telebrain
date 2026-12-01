@@ -132,7 +132,7 @@ async function rerender(page, target, trigger) {
   await trigger();
   await page.waitForFunction(node => !node.isConnected || !node.getClientRects().length, before, { timeout: 5000 });
 }
-const pendingChecklist = { ok: true, running: true, brain_replied: false, brain_failure: null, brain_profile: 'claude-code', inbox_connected: false, project_count: 0, auto_start: false };
+const pendingChecklist = { ok: true, running: true, brain_replied: false, brain_failure: null, brain_profile: 'claude-code', inbox_connected: false, project_count: 0, auto_start: false, dismissed: false };
 
 async function fixture(browser, options = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, ...(options.reducedMotion ? { reducedMotion: options.reducedMotion } : {}), ...(options.timezoneId ? { timezoneId: options.timezoneId } : {}) });
@@ -1372,9 +1372,17 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: setup-wizard / Dismissed checklist
     await check('overview checklist opens the matching settings and stays dismissed after reload', async () => {
       let checklist = {};
-      const { context, page, errors } = await fixture(browser, { onboarding: () => checklist });
+      let dismissed = false;
+      const { context, page, calls, errors } = await fixture(browser, {
+        onboarding: () => ({ ...checklist, dismissed }),
+        write: route => {
+          if (new URL(route.request().url()).pathname === '/api/onboarding/dismiss') dismissed = true;
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        },
+      });
       await page.locator('[data-tool="overview"]').click();
       const card = page.locator('#overview-checklist');
       await card.waitFor();
@@ -1396,10 +1404,104 @@ async function check(name, body) {
       assert.equal(await card.locator('[data-item="brain"]').getAttribute('data-state'), 'done');
 
       await page.locator('#overview-checklist-dismiss').click();
-      assert.equal(await card.isVisible(), false);
+      await card.waitFor({ state: 'hidden' });
+      assert.deepEqual(calls.filter(call => call.path === '/api/onboarding/dismiss').map(call => call.method), ['POST']);
       await page.reload();
       await page.locator('[data-tool="overview"]').click();
       await page.waitForTimeout(200);
+      assert.equal(await card.isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: setup-wizard / Dismissal is shared across browsers
+    await check('overview checklist dismissed on the server stays hidden in a browser with empty storage', async () => {
+      let reported = 0;
+      const { context, page, errors } = await fixture(browser, { onboarding: () => { reported += 1; return { dismissed: true }; } });
+      await page.evaluate(() => localStorage.clear());
+      await page.reload();
+      await page.locator('[data-tool="overview"]').click();
+      await page.waitForTimeout(200);
+      assert.equal(reported > 0, true);
+      assert.equal(await page.locator('#overview-checklist').isVisible(), false);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview checklist follows the server over a marker an earlier version left in the browser', async () => {
+      const { context, page, errors } = await fixture(browser, { onboarding: () => ({}) });
+      await page.evaluate(() => localStorage.setItem('telebrain.checklist.dismissed', '1'));
+      await page.reload();
+      await page.locator('[data-tool="overview"]').click();
+      await page.locator('#overview-checklist').waitFor();
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview checklist stays with the reason when dismissing fails', async () => {
+      let outcome = 'refused';
+      let dismissed = false;
+      const { context, page, errors } = await fixture(browser, {
+        onboarding: () => ({ dismissed }),
+        write: route => {
+          if (outcome === 'unreachable') return route.abort();
+          if (outcome === 'refused') return route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"收起清單失敗"}' });
+          dismissed = true;
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        },
+      });
+      await page.locator('[data-tool="overview"]').click();
+      const card = page.locator('#overview-checklist');
+      const button = page.locator('#overview-checklist-dismiss');
+      const failure = page.locator('#overview-checklist-error');
+      await card.waitFor();
+      assert.equal(await failure.isVisible(), false);
+
+      await button.click();
+      await failure.waitFor();
+      assert.match(await failure.innerText(), /收起清單失敗/);
+      assert.equal(await card.isVisible(), true);
+      assert.equal(await button.isEnabled(), true);
+
+      outcome = 'unreachable';
+      await button.click();
+      await page.waitForFunction(() => !document.querySelector('#overview-checklist-error').textContent.includes('收起清單失敗'));
+      await failure.waitFor();
+      assert.equal(await card.isVisible(), true);
+      assert.equal(await button.isEnabled(), true);
+
+      outcome = 'accepted';
+      await button.click();
+      await card.waitFor({ state: 'hidden' });
+      assert.equal(await failure.evaluate(node => node.hidden), true);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('overview checklist stays dismissed when an answer read before the dismissal arrives later', async () => {
+      const { context, page, errors } = await fixture(browser, { onboarding: () => ({}) });
+      await page.locator('[data-tool="overview"]').click();
+      const card = page.locator('#overview-checklist');
+      await card.waitFor();
+      let release;
+      const released = new Promise(resolve => { release = resolve; });
+      let held;
+      const holding = new Promise(resolve => { held = resolve; });
+      await page.route('**/api/onboarding', async route => {
+        held();
+        await released;
+        await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, running: true, brain_replied: true, brain_failure: null, brain_profile: 'claude-code', inbox_connected: false, project_count: 0, auto_start: false, dismissed: false }) });
+      });
+      await page.evaluate(() => window.__emitLiveEvent('onboarding'));
+      await holding;
+
+      await page.locator('#overview-checklist-dismiss').click();
+      await card.waitFor({ state: 'hidden' });
+      const answered = page.waitForResponse('**/api/onboarding');
+      release();
+      await answered;
+      await page.waitForTimeout(200);
+
       assert.equal(await card.isVisible(), false);
       assert.deepEqual(errors, []);
       await context.close();

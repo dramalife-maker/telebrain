@@ -567,8 +567,6 @@ function showCompletionView(fromPort) {
   el('setup-go-overview').href = '?view=overview';
   el('setup-go-settings').href = '?view=settings';
   showCompletionSection();
-  // 剛完成設定的清單重新顯示在總覽
-  setChecklistDismissed(false);
   refreshChecklist();
 }
 

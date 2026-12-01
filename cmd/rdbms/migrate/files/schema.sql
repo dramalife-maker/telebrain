@@ -261,7 +261,9 @@ CREATE TABLE IF NOT EXISTS app_settings (
     inbox_user_client_api_id         INTEGER,
     inbox_user_client_api_hash       TEXT    NOT NULL DEFAULT '',
     -- 確認加入待辦的目的地：mytodo｜mcp_agent；mcp_* 僅 mcp_agent 使用。
-    inbox_advice_enabled             INTEGER NOT NULL DEFAULT 0
+    inbox_advice_enabled             INTEGER NOT NULL DEFAULT 0,
+    -- 操作者是否已收起總覽的下一步清單；不屬於設定存檔的內容。
+    onboarding_checklist_dismissed   INTEGER NOT NULL DEFAULT 0 CHECK (onboarding_checklist_dismissed IN (0, 1))
 );
 
 -- Inbox 白名單；kind 為 dm／group。空＝該 kind 不監聽。
