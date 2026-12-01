@@ -56,7 +56,7 @@ func assertBrainList(ctx context.Context, t *testing.T, inst *harness.Instance) 
 		{"cursor", "agent", false, false},
 		{"agy", "agy", false, false},
 		{"kiro", "kiro-cli", false, false},
-		{"codex", "codex", false, false},
+		{"codex", "codex", false, true},
 	}
 	if len(agents) != len(want) {
 		t.Fatalf("agents = %v", agents)

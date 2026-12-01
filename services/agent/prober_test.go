@@ -29,7 +29,7 @@ func onPath(commands ...string) func(string) (string, error) {
 //	Scenario: 列出五種 profile、各自的預設指令、是否裝在 PATH 上、收件匣支援與否（setup-wizard-brain-step: Brain profile detection API）
 //	  Given PATH 上只有 claude-agent-acp 與 codex
 //	  When 偵測
-//	  Then 依序回 claude-code、cursor、agy、kiro、codex；claude-code 與 codex 已安裝、其餘未安裝；只有 claude-code 支援收件匣（go-inbox-advice: Untrusted turns need a backend that asks before every tool）
+//	  Then 依序回 claude-code、cursor、agy、kiro、codex；claude-code 與 codex 已安裝、其餘未安裝；claude-code 與 codex 支援收件匣（go-inbox-advice: Untrusted turns need a backend that asks before every tool；Codex runs isolated inbox analysis turns without shell or write access）
 //
 // spectra-scenario: go-inbox-advice / Setup reports limited inbox support
 func Test_Prober_Detect_ListsEveryProfile(t *testing.T) {
@@ -42,7 +42,7 @@ func Test_Prober_Detect_ListsEveryProfile(t *testing.T) {
 		{Profile: settingsdomain.ProfileCursor, Command: "agent", Installed: false, SupportsInbox: false},
 		{Profile: settingsdomain.ProfileAgy, Command: "agy", Installed: false, SupportsInbox: false},
 		{Profile: settingsdomain.ProfileKiro, Command: "kiro-cli", Installed: false, SupportsInbox: false},
-		{Profile: settingsdomain.ProfileCodex, Command: "codex", Installed: true, SupportsInbox: false},
+		{Profile: settingsdomain.ProfileCodex, Command: "codex", Installed: true, SupportsInbox: true},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("profiles = %+v", got)

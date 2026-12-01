@@ -43,7 +43,7 @@ func (classifier *AgentClassifier) IsRequestOrTask(ctx context.Context, record d
 	if err != nil {
 		return false, err
 	}
-	if err := agent.RequireGated(name, resolved); err != nil {
+	if err := agent.RequireAnalysis(name, resolved); err != nil {
 		return false, err
 	}
 	answer, err := classifier.ask(ctx, resolved, record)
@@ -67,7 +67,7 @@ func (classifier *AgentClassifier) ask(ctx context.Context, resolved agent.Resol
 	if timeout <= 0 {
 		timeout = DefaultClassifierTimeout
 	}
-	answer, err := agentservice.IsolatedTurn{DirectoryPrefix: "telebrain-classifier-", Timeout: timeout}.Run(ctx, resolved, classifyPrompt(record))
+	answer, err := agentservice.IsolatedTurn{DirectoryPrefix: "telebrain-classifier-", Timeout: timeout, Analysis: true}.Run(ctx, resolved, classifyPrompt(record))
 	if err != nil {
 		return false, err
 	}

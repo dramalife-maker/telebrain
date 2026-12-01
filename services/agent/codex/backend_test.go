@@ -72,6 +72,8 @@ func (h *harness) calls() []capturedCall {
 //	  Given 新 session，工作目錄為暫存目錄，model gpt-5，effort high
 //	  When 送出第一個 prompt hello
 //	  Then 一個行程執行 exec --json、兩個固定旗標、-C 工作目錄、-m gpt-5、-c model_reasoning_effort=high，最後一個參數是 hello
+//
+// spectra-scenario: go-inbox-advice / Ordinary turn unchanged
 func Test_Backend_FirstTurn_CommandLine(t *testing.T) {
 	h := newHarness(t, nil)
 	workDir, model, effort := t.TempDir(), "gpt-5", "high"

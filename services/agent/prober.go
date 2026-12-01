@@ -89,7 +89,7 @@ func (prober *Prober) Detect(ctx context.Context) []settingsdomain.BrainProfile 
 		backend := prober.registry[profile](launch)
 		detected = append(detected, settingsdomain.BrainProfile{
 			Profile: profile, Command: launch.Command, Installed: lookErr == nil,
-			SupportsInbox: domain.RequireGated(string(profile), domain.Resolved{Backend: backend}) == nil,
+			SupportsInbox: domain.RequireAnalysis(string(profile), domain.Resolved{Backend: backend}) == nil,
 		})
 	}
 	return detected

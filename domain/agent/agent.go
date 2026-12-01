@@ -77,9 +77,14 @@ type OpenOptions struct {
 	Effort     *string
 	MCPServers []MCPServer
 	// AskBeforeEveryTool makes the agent ask Gate before every tool call, whatever its own settings allow. A session
-	// whose prompts carry untrusted content needs it. An ACP backend that cannot make its agent do so refuses with
-	// ErrUngatedAgent before it starts a process; EveryToolAsker tells beforehand.
+	// whose prompts carry untrusted content needs it. A backend that cannot make its agent do so refuses with
+	// ErrUngatedAgent before it starts a process, except an IsolatedAnalyzer for a turn with IsolatedAnalysis;
+	// EveryToolAsker tells beforehand.
 	AskBeforeEveryTool bool
+	// IsolatedAnalysis marks a turn that only analyses untrusted content and needs no tool: it is a new session that is
+	// never resumed and has no MCP server. An IsolatedAnalyzer keeps such a turn away from the shell and from writing;
+	// other backends ignore the field.
+	IsolatedAnalysis bool
 }
 
 // Finished is how a prompt turn ended; StopReason is the ACP stop reason such as "end_turn".

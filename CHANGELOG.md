@@ -7,11 +7,12 @@
 
 ### Changed
 
-- **BREAKING**：大腦用 Cursor 或 Antigravity 時，收件匣的分類、主動建議（含重新評估）、建議討論，以及 AI 建議外部同步設定都會被拒絕；這些回合會讀到別人寫的內容，現在只有能讓每個工具都先經過權限閘門的 Claude Code 可以處理。設定精靈與 AI Provider 分頁會標示這項限制。一般聊天與用一句話建立排程不受影響。
+- **BREAKING**：大腦用 Cursor 或 Antigravity 時，收件匣的分類、主動建議（含重新評估）、建議討論，以及 AI 建議外部同步設定都會被拒絕；這些回合會讀到別人寫的內容，要能讓每個工具都先經過權限閘門（目前只有 Claude Code；Codex 的分類與分析見下方 Added）。設定精靈與 AI Provider 分頁會標示這項限制。一般聊天與用一句話建立排程不受影響。
 - **BREAKING**：AI Provider 獨立成一層資料（`providers` 表）。指令、啟動參數搬到 Provider，Agent 只留名稱、所用的 Provider（`provider_id`）、模型、effort、擅長與啟用。升級時自動遷移（遷移前照舊備份資料庫）：沿用預設值的 Agent 接到該種類的預設 Provider，其他每組自訂指令／參數各建一筆（例如「Claude Code (2)」），啟動方式不變。設定 API 新增 `providers`；Agent 帶舊的 `command`、`args`、`profile` 會被當成未知欄位拒絕。
 
 ### Added
 
+- 大腦用 Codex 時可以做收件匣分類與主動建議分析（含重新評估）；建議討論與 AI 建議外部同步設定仍不支援。分析回合用唯讀沙盒、停用內建工具、不掛 MCP、不用你的 Codex `config.toml` 與 Provider 自訂參數。**風險**：這些回合不能執行指令、不能改檔，但模型仍可能探測電腦上的檔案是否存在與某行內容，`CODEX_HOME/AGENTS.md` 和技能清單也會送給模型。
 - 系統匣版啟動完成後自動打開控制台視窗（點兩下和登入時自動啟動都一樣）；啟動、系統匣選單、再次點兩下叫回、首次設定，開出的視窗一律最大化。
 - AI Provider 分頁可編輯指令、參數與環境變數（例如用 `CLAUDE_CONFIG_DIR`、`CODEX_HOME` 分帳號）。環境變數的值是機密：讀回只顯示遮罩、不寫進 log。Agent 編輯器改成依名稱選 Provider。
 - 首次設定啟動後多一步「收件匣」（可跳過）：附 API ID 與 Hash 申請教學、登入個人 Telegram 帳號（含兩步驟驗證）、勾選要監聽的聊天與主動建議開關；儲存立即生效。設定的「收件匣規則」按「用精靈設定」可再打開。

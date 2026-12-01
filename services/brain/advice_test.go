@@ -399,3 +399,38 @@ func Test_Brain_Handle_RefusesToDiscussOnCursorAndAgy(t *testing.T) {
 		})
 	}
 }
+
+// analysisOnlyBackend is the fake backend with the declarations of the codex backend.
+type analysisOnlyBackend struct{ *fakeBackend }
+
+func (analysisOnlyBackend) EnforcesPermissionGate() bool { return false }
+
+func (analysisOnlyBackend) RunsIsolatedAnalysis() bool { return true }
+
+// Feature: 建議討論
+//
+//	Scenario: 只能做隔離分析的 agent（codex）討論回合照舊拒絕（go-inbox-advice: Codex runs isolated inbox analysis turns without shell or write access）
+//	  Given 宣告同 codex 後端的 agent
+//	  When 使用者回覆建議通知
+//	  Then 回 ErrUngatedAgent；agent 沒有收到討論 prompt；沒有佔位訊息
+//
+// spectra-scenario: go-inbox-advice / Discussion still refused
+func Test_Brain_Handle_RefusesToDiscussOnAnAnalysisOnlyAgent(t *testing.T) {
+	discussion := discussed()
+	backend := &fakeBackend{}
+	fixture := newFixture(t, func(options *brain.Options) {
+		options.Advice = discussion
+		options.Resolver = gatedResolver{backend: analysisOnlyBackend{backend}}
+	})
+
+	err := fixture.brain.Handle(t.Context(), replyMessage("獨特討論文字"))
+
+	for _, prompt := range backend.snapshotPrompts() {
+		if strings.Contains(prompt, "獨特討論文字") {
+			t.Fatalf("the discussion prompt reached the agent: %s", prompt)
+		}
+	}
+	if !errors.Is(err, agent.ErrUngatedAgent) || len(fixture.messenger.operations()) != 0 {
+		t.Fatalf("err %v, operations %+v", err, fixture.messenger.operations())
+	}
+}

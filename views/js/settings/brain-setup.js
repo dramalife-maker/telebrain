@@ -1,5 +1,6 @@
 // 首次設定的「選大腦」步驟。操作者點選的大腦直接寫進設定表單（預設 Agent、對應的 agent 列、空的 model 與 effort），
 // 所以儲存與切到進階設定都帶著它；自動預選只呈現表單裡的大腦、不改表單。握手與偵測的結果都不擋後面的步驟。
+// 沒有固定限制說明、偵測又回報不支援收件匣時顯示的限制。
 const BRAIN_LIMITED_TEXT = '收件匣的主動建議、分類、討論不能用';
 const BRAIN_PASSED_TEXT = '✓ 握手成功（只確認能啟動，沒有送出訊息）。';
 const BRAIN_RESTART_HINT = '裝好後仍顯示「未安裝」時，結束 telebrain 再重新開啟：剛裝好的指令要重開後才找得到。';
@@ -50,6 +51,11 @@ function brainInfo(profile) {
   return brainSetup.agents.find(agent => agent.profile === profile) || null;
 }
 
+// brainLimitText 是偵測到的 Provider 要顯示的限制；空字串代表沒有限制。
+function brainLimitText(agent) {
+  return BRAIN_GUIDES[agent.profile]?.limit || (agent.inbox_supported ? '' : BRAIN_LIMITED_TEXT);
+}
+
 function brainElement(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -81,7 +87,8 @@ function renderBrainList() {
     state.dataset.installed = agent.installed ? 'true' : 'false';
     title.append(' ', state);
     text.appendChild(title);
-    if (!agent.inbox_supported) text.appendChild(brainElement('span', 'setup-option-desc setup-brain-limit', BRAIN_LIMITED_TEXT));
+    const limit = brainLimitText(agent);
+    if (limit) text.appendChild(brainElement('span', 'setup-option-desc setup-brain-limit', limit));
     label.append(radio, text);
     list.appendChild(label);
   }

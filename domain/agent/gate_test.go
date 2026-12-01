@@ -94,3 +94,53 @@ func Test_RequireGated_NeedsBothDeclarations(t *testing.T) {
 		})
 	}
 }
+
+// isolatedBackend does not enforce the gate and says it can run an isolated analysis turn.
+type isolatedBackend struct{ plainBackend }
+
+func (isolatedBackend) EnforcesPermissionGate() bool { return false }
+
+func (isolatedBackend) RunsIsolatedAnalysis() bool { return true }
+
+// deniedIsolationBackend says it cannot run an isolated analysis turn.
+type deniedIsolationBackend struct{ plainBackend }
+
+func (deniedIsolationBackend) RunsIsolatedAnalysis() bool { return false }
+
+// Feature: 隔離分析回合的後端條件
+//
+//	Scenario: 分析回合接受過得了閘門的後端，或能跑隔離分析回合的後端；其他不可信回合仍要兩個閘門宣告（go-inbox-advice: Codex runs isolated inbox analysis turns without shell or write access）
+//	  Given 過得了閘門的、只能跑隔離分析的、兩者都不行的後端
+//	  When 分別檢查分析回合與其他不可信回合
+//	  Then 分析回合接受前兩種；其他不可信回合只接受第一種
+//
+// spectra-scenario: go-inbox-advice / Discussion still refused
+func Test_RequireAnalysis(t *testing.T) {
+	tests := []struct {
+		name                string
+		backend             agent.Backend
+		analysisOK, gatedOK bool
+	}{
+		{name: "gated", backend: gatedBackend{}, analysisOK: true, gatedOK: true},
+		{name: "isolated analysis only", backend: isolatedBackend{}, analysisOK: true},
+		{name: "isolation denied", backend: deniedIsolationBackend{}},
+		{name: "declares nothing", backend: plainBackend{}},
+		{name: "gate bypassed", backend: bypassBackend{}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			resolved := agent.Resolved{Backend: testCase.backend}
+
+			analysis, gated := agent.RequireAnalysis("codex-main", resolved), agent.RequireGated("codex-main", resolved)
+
+			if (analysis == nil) != testCase.analysisOK || (gated == nil) != testCase.gatedOK {
+				t.Fatalf("analysis %v, gated %v", analysis, gated)
+			}
+			for _, err := range []error{analysis, gated} {
+				if err != nil && (!errorsIs(err, agent.ErrUngatedAgent) || !strings.Contains(err.Error(), `"codex-main"`) || !strings.Contains(err.Error(), "不可信")) {
+					t.Fatalf("err = %v", err)
+				}
+			}
+		})
+	}
+}

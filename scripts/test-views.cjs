@@ -28,9 +28,18 @@ const schedule = {
 // createAgentButton 是所選分頁第一個 Provider 的建立 Agent 按鈕。
 const createAgentButton = '#provider-launch .provider-item:not([hidden]) [data-p="create-agent"] >> nth=0';
 
+// LIMIT_TEXTS are the limitations the console shows for each AI Provider; an empty text means none.
+const LIMIT_TEXTS = {
+  'claude-code': '',
+  cursor: '收件匣的主動建議、分類、討論不能用，也不能用於 AI 建議外部同步設定',
+  agy: '收件匣的主動建議、分類、討論不能用，也不能用於 AI 建議外部同步設定',
+  kiro: '收件匣的主動建議、分類、討論不能用',
+  codex: '可做收件匣分類與主動建議分析（注意聊天中的提示注入），不能用於建議討論與 AI 建議外部同步設定',
+};
+
 // brainList is the detection answer with the named profiles installed.
 function brainList(installed) {
-  return [['claude-code', 'claude-agent-acp', true], ['cursor', 'agent', false], ['agy', 'agy', false], ['kiro', 'kiro-cli', false], ['codex', 'codex', false]]
+  return [['claude-code', 'claude-agent-acp', true], ['cursor', 'agent', false], ['agy', 'agy', false], ['kiro', 'kiro-cli', false], ['codex', 'codex', true]]
     .map(([profile, command, inbox]) => ({ profile, command, installed: installed.includes(profile), inbox_supported: inbox }));
 }
 
@@ -1564,7 +1573,7 @@ async function check(name, body) {
     });
 
     await check('inbox step hides the advice switch for a brain that cannot read inbox content', async () => {
-      const inbox = inboxServer({ connected: true, brain: 'codex', stored: { advice_enabled: true } });
+      const inbox = inboxServer({ connected: true, brain: 'kiro', stored: { advice_enabled: true } });
       const { context, page, calls, errors } = await openInboxStep(browser, inbox);
       await page.locator('#inbox-setup-dms input[value="5"]').check();
       assert.equal(await page.locator('#inbox-setup-advice').isVisible(), false);
@@ -1698,10 +1707,10 @@ async function check(name, body) {
       await page.locator('#provider-check[data-state="passed"]').waitFor();
       assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/agents/check').map(c => c.body), [{ profile: 'claude-code' }]);
 
-      // cursor 與 agy 也受收件匣限制
-      for (const profile of ['cursor', 'agy']) {
+      // 其他分頁各自的限制
+      for (const profile of ['cursor', 'agy', 'codex']) {
         await page.locator(`[data-model-profile-tab="${profile}"]`).click();
-        assert.equal(await page.locator('#provider-limit').innerText(), '限制：收件匣的主動建議、分類、討論不能用。', profile);
+        assert.equal(await page.locator('#provider-limit').innerText(), `限制：${LIMIT_TEXTS[profile]}。`, profile);
       }
 
       // 未安裝：安裝與登入步驟都展開，附限制與提示
@@ -1712,7 +1721,7 @@ async function check(name, body) {
       assert.equal(await guide.locator('details').count(), 0);
       assert.deepEqual(await guide.locator('[data-guide="install"] code, [data-guide="login"] code').allTextContents(),
         await page.evaluate(() => [...BRAIN_GUIDES.kiro.install, ...BRAIN_GUIDES.kiro.login].filter(s => s.command).map(s => s.command)));
-      assert.equal(await page.locator('#provider-limit').innerText(), '限制：收件匣的主動建議、分類、討論不能用。');
+      assert.equal(await page.locator('#provider-limit').innerText(), `限制：${LIMIT_TEXTS.kiro}。`);
       assert.match(await page.locator('#provider-missing-note').innerText(), /裝好前無法執行/);
       await page.locator('#provider-recheck').click();
       await page.locator('#provider-check[data-state="missing"]').waitFor();
@@ -1913,7 +1922,7 @@ async function check(name, body) {
     });
 
     await check('inbox step reads the brain kind from the provider of the brain agent', async () => {
-      for (const [providerId, offered] of [[1, true], [5, false]]) {
+      for (const [providerId, offered] of [[1, true], [5, true], [4, false]]) {
         const inbox = inboxServer({ connected: true });
         inbox.config.brain = { agent: 'main' };
         inbox.config.agents = { main: { provider_id: providerId, model: null, effort: null, enabled: true, good_at: '' } };
@@ -5341,7 +5350,7 @@ async function check(name, body) {
       await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
       assert.deepEqual(await page.locator('#setup-brain-list [data-brain]').evaluateAll(nodes => nodes.map(n => [n.dataset.brain, n.querySelector('.setup-brain-state').textContent])),
         [['claude-code', '已安裝'], ['cursor', '未安裝'], ['agy', '未安裝'], ['kiro', '已安裝'], ['codex', '已安裝']]);
-      assert.deepEqual(await page.locator('#setup-brain-list [data-brain]').evaluateAll(nodes => nodes.filter(n => n.textContent.includes('收件匣的主動建議、分類、討論不能用')).map(n => n.dataset.brain)), ['cursor', 'agy', 'kiro', 'codex']);
+      assert.deepEqual(await page.locator('#setup-brain-list [data-brain]').evaluateAll(nodes => nodes.map(n => [n.dataset.brain, n.querySelector('.setup-brain-limit')?.textContent || ''])), Object.entries(LIMIT_TEXTS));
       assert.equal(await page.locator('#setup-brain-list input[value="claude-code"]').isChecked(), true);
       assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/agents/check').map(c => c.body), [{ profile: 'claude-code' }]);
       assert.match(await page.locator('#setup-brain-status').innerText(), /握手成功/);

@@ -15,7 +15,7 @@ type BrainProfile struct {
 	Command string
 	// Installed reports whether Command is found on PATH.
 	Installed bool
-	// SupportsInbox reports whether the profile may read untrusted inbox content (agent.RequireGated passes it).
+	// SupportsInbox reports whether the profile may analyse untrusted inbox content (agent.RequireAnalysis passes it).
 	SupportsInbox bool
 }
 

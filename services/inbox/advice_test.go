@@ -755,3 +755,53 @@ func Test_UntrustedTurns_RefuseCursorAndAgy(t *testing.T) {
 		})
 	}
 }
+
+// analysisOnly is a scripted backend that, like codex, runs isolated analysis turns and does not enforce the gate.
+type analysisOnly struct{ inner *scriptedBackend }
+
+func (backend analysisOnly) Open(ctx context.Context, options agent.OpenOptions) (agent.Session, error) {
+	return backend.inner.Open(ctx, options)
+}
+
+func (backend analysisOnly) Resume(ctx context.Context, id string, options agent.OpenOptions) (agent.Session, error) {
+	return backend.inner.Resume(ctx, id, options)
+}
+
+func (analysisOnly) EnforcesPermissionGate() bool { return false }
+
+func (analysisOnly) RunsIsolatedAnalysis() bool { return true }
+
+// Feature: 主動建議分析 agent
+//
+//	Scenario: 分類器與各種分析回合開的是隔離分析回合、不掛 MCP，只能做隔離分析的後端也能跑（go-inbox-advice: Codex runs isolated inbox analysis turns without shell or write access）
+//	  Given 同 codex 的假後端
+//	  When 分類、初次分析、單則與群組重新評估
+//	  Then 四個 session 都標為隔離分析、要求每個工具都徵詢、沒有 MCP 伺服器
+//
+// spectra-scenario: go-inbox-advice / Advice analysis on codex
+func Test_AnalysisTurns_AreIsolatedAnalysisTurns(t *testing.T) {
+	backend := &scriptedBackend{answers: []string{"yes", suggestJSON, suggestJSON, suggestJSON}}
+	resolver := &resolverFake{backend: analysisOnly{backend}}
+	name := func(context.Context) (string, error) { return "codex", nil }
+	analyzer := &inbox.AgentAdviceAnalyzer{Resolver: resolver, AgentName: name}
+	classifier := &inbox.AgentClassifier{Resolver: resolver, AgentName: name}
+
+	_, classifyErr := classifier.IsRequestOrTask(t.Context(), domain.Record{Text: str("請處理")})
+	_, analyzeErr := analyzer.Analyze(t.Context(), "snapshot", nil)
+	_, reevaluateErr := analyzer.Reevaluate(t.Context(), "input", true)
+	_, groupErr := analyzer.ReevaluateGroup(t.Context(), "input", true)
+
+	for _, err := range []error{classifyErr, analyzeErr, reevaluateErr, groupErr} {
+		if err != nil {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if len(backend.opens) != 4 {
+		t.Fatalf("opens = %d", len(backend.opens))
+	}
+	for _, options := range backend.opens {
+		if !options.IsolatedAnalysis || !options.AskBeforeEveryTool || len(options.MCPServers) != 0 {
+			t.Fatalf("options = %+v", options)
+		}
+	}
+}

@@ -1,7 +1,6 @@
 // 設定的「AI Provider」區：所選分頁（一個分頁一種 kind）的安裝狀態、重新檢查（重新偵測並握手）、安裝與登入教學、
 // 限制、該 kind 每個 Provider 的啟動設定，以及用某個 Provider 建立 Agent。模型清單由 models.js 呈現。
 // 啟動設定的欄位就是表單狀態：每個 Provider 一個 .provider-item，collectProviders 從畫面組回設定的 providers。
-const PROVIDER_LIMITED_TEXT = '限制：' + BRAIN_LIMITED_TEXT + '。';
 
 // agents：偵測回應，null 為還沒取得；checks：各 profile 最近一次檢查的結果（state 為 running、passed、failed 或
 // missing）；request 讓過期的偵測回應作廢。
@@ -213,7 +212,7 @@ function renderProviderPanel() {
   setText('provider-default-note', ofKind < 2 ? '' : '安裝狀態與握手以「' + fallback.name + '」為準，用的是已儲存的啟動設定。');
 
   el('provider-missing-note').hidden = !info || info.installed;
-  setText('provider-limit', !info ? '' : info.inbox_supported ? '限制：無。' : PROVIDER_LIMITED_TEXT);
+  setText('provider-limit', !info ? '' : '限制：' + (brainLimitText(info) || '無') + '。');
 
   // 安裝狀態不明時兩段都展開
   const installed = !!info?.installed;

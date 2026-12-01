@@ -27,6 +27,17 @@ const (
 	initialLineCapacity  = 64 * 1024
 )
 
+// isolationArgs are the exec flags of an isolated analysis turn: a read-only sandbox, no approval requests, no web
+// search, neither the user's config.toml nor its rule files, and no session file that could be resumed.
+var isolationArgs = []string{
+	"--sandbox", "read-only", "-c", `approval_policy="never"`, "-c", `web_search="disabled"`,
+	"--ignore-user-config", "--ignore-rules", "--ephemeral",
+}
+
+// isolationDisabled are the codex features an isolated analysis turn switches off. The flags leave codex some tools: its
+// models can still probe which files exist and what a line of them says (openspec codex-untrusted-sandbox).
+var isolationDisabled = []string{"shell_tool", "unified_exec", "multi_agent", "apps", "plugins", "hooks", "goals", "image_generation", "view_image"}
+
 // Option customizes a Backend.
 type Option func(*Backend)
 
@@ -60,26 +71,48 @@ func NewBackend(command string, args []string, options ...Option) *Backend {
 	return backend
 }
 
-// EnforcesPermissionGate implements domain.GateAware: codex always runs with approvals and sandbox bypassed, so the
-// permission gate never sees a tool.
+// EnforcesPermissionGate implements domain.GateAware: codex sends no permission request, so the permission gate never
+// sees a tool.
 func (backend *Backend) EnforcesPermissionGate() bool { return false }
+
+// RunsIsolatedAnalysis implements domain.IsolatedAnalyzer: such a turn runs without shell or write access.
+func (backend *Backend) RunsIsolatedAnalysis() bool { return true }
 
 // CommandLine is the command followed by the base arguments, as configured.
 func (backend *Backend) CommandLine() []string {
 	return append([]string{backend.command}, backend.args...)
 }
 
-// Open implements domain.Backend; the session has no id until its first turn reports a thread.
+// Open implements domain.Backend; the session has no id until its first turn reports a thread, and the session of an
+// isolated analysis turn never has one.
 func (backend *Backend) Open(_ context.Context, options domain.OpenOptions) (domain.Session, error) {
+	if err := admit(options); err != nil {
+		return nil, err
+	}
 	return &session{backend: backend, options: options}, nil
 }
 
-// Resume implements domain.Backend; an empty id has nothing to continue and opens a new session.
+// Resume implements domain.Backend; an empty id has nothing to continue and opens a new session. An isolated analysis
+// turn is never resumed.
 func (backend *Backend) Resume(ctx context.Context, id string, options domain.OpenOptions) (domain.Session, error) {
 	if id == "" {
 		return backend.Open(ctx, options)
 	}
+	if options.IsolatedAnalysis {
+		return nil, fmt.Errorf("codex does not resume an isolated analysis turn: %w", domain.ErrUngatedAgent)
+	}
+	if err := admit(options); err != nil {
+		return nil, err
+	}
 	return &session{backend: backend, options: options, threadID: id}, nil
+}
+
+// admit refuses a session that has to ask before every tool unless it is an isolated analysis turn.
+func admit(options domain.OpenOptions) error {
+	if options.AskBeforeEveryTool && !options.IsolatedAnalysis {
+		return fmt.Errorf("codex cannot ask before every tool: %w", domain.ErrUngatedAgent)
+	}
+	return nil
 }
 
 // session is one codex thread; every prompt is its own process.
@@ -142,6 +175,9 @@ func (active *session) Close(context.Context) error { return nil }
 
 // commandArgs is the argument list of one turn: a new session passes -C, a continued one resumes by thread id.
 func (active *session) commandArgs(prompt string) []string {
+	if active.options.IsolatedAnalysis {
+		return active.isolatedCommandArgs(prompt)
+	}
 	args := append([]string(nil), active.backend.args...)
 	threadID := active.ID()
 	if threadID == "" {
@@ -153,14 +189,34 @@ func (active *session) commandArgs(prompt string) []string {
 	if threadID == "" && active.options.Cwd != "" {
 		args = append(args, "-C", active.options.Cwd)
 	}
+	args = append(args, active.modelArgs()...)
+	args = append(args, mcpOverrides(active.options.MCPServers)...)
+	return append(args, prompt)
+}
+
+// isolatedCommandArgs is the argument list of an isolated analysis turn. The configured base arguments must not be part
+// of it, because they could undo the isolation; it names no MCP server.
+func (active *session) isolatedCommandArgs(prompt string) []string {
+	args := append([]string{"exec", "--json", "--skip-git-repo-check"}, isolationArgs...)
+	for _, feature := range isolationDisabled {
+		args = append(args, "--disable", feature)
+	}
+	if active.options.Cwd != "" {
+		args = append(args, "-C", active.options.Cwd)
+	}
+	args = append(args, active.modelArgs()...)
+	return append(args, prompt)
+}
+
+func (active *session) modelArgs() []string {
+	var args []string
 	if active.options.Model != nil {
 		args = append(args, "-m", *active.options.Model)
 	}
 	if active.options.Effort != nil {
 		args = append(args, "-c", "model_reasoning_effort="+*active.options.Effort)
 	}
-	args = append(args, mcpOverrides(active.options.MCPServers)...)
-	return append(args, prompt)
+	return args
 }
 
 // environment is the current environment without TERM, plus added, plus the tokens of the MCP servers. Of two entries
@@ -180,9 +236,13 @@ func (active *session) Prompt(ctx context.Context, text string) (domain.Finished
 	active.turnMutex.Lock()
 	defer active.turnMutex.Unlock()
 
+	servers, keepThread := active.options.MCPServers, active.setThreadID
+	if active.options.IsolatedAnalysis {
+		servers, keepThread = nil, func(string) {}
+	}
 	command := exec.Command(proc.ResolveCommand(active.backend.command), active.commandArgs(text)...)
 	command.Dir = active.options.Cwd
-	command.Env = environment(active.backend.env, active.options.MCPServers)
+	command.Env = environment(active.backend.env, servers)
 	proc.Configure(command)
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
@@ -208,7 +268,7 @@ func (active *session) Prompt(ctx context.Context, text string) (domain.Finished
 	})
 	stopContext := context.AfterFunc(ctx, func() { proc.TerminateTree(command) })
 
-	current := newTurn(active.options.OnEvent, active.setThreadID)
+	current := newTurn(active.options.OnEvent, keepThread)
 	scanner := bufio.NewScanner(stdout)
 	scanner.Buffer(make([]byte, 0, initialLineCapacity), maxJSONLLineBytes)
 	for scanner.Scan() {

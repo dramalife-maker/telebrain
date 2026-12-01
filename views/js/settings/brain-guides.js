@@ -1,4 +1,4 @@
-// 各 AI Provider 的安裝與登入教學，精靈、AI Provider 區與下一步清單共用。指令是 Windows PowerShell 指令，依各家官方
+// 各 AI Provider 的安裝與登入教學，精靈、AI Provider 區與下一步清單共用；limit 是該 Provider 固定顯示的限制說明。指令是 Windows PowerShell 指令，依各家官方
 // 文件；改指令前要重新對照 links 的頁面。install 與 login 合計 3 到 5 步；command 有值時畫面提供複製按鈕。
 const BRAIN_GUIDES = {
   'claude-code': {
@@ -18,6 +18,7 @@ const BRAIN_GUIDES = {
   },
   cursor: {
     name: 'Cursor',
+    limit: '收件匣的主動建議、分類、討論不能用，也不能用於 AI 建議外部同步設定',
     install: [
       { text: '在 PowerShell 安裝 Cursor CLI。', command: "irm 'https://cursor.com/install?win32=true' | iex" },
       { text: '開一個新的 PowerShell，確認裝好了。', command: 'agent --version' },
@@ -32,6 +33,7 @@ const BRAIN_GUIDES = {
   },
   agy: {
     name: 'Antigravity',
+    limit: '收件匣的主動建議、分類、討論不能用，也不能用於 AI 建議外部同步設定',
     install: [
       { text: '在 PowerShell 安裝 Antigravity CLI。', command: 'irm https://antigravity.google/cli/install.ps1 | iex' },
       { text: '開一個新的 PowerShell，確認裝好了。', command: 'agy --version' },
@@ -60,6 +62,7 @@ const BRAIN_GUIDES = {
   },
   codex: {
     name: 'Codex',
+    limit: '可做收件匣分類與主動建議分析（注意聊天中的提示注入），不能用於建議討論與 AI 建議外部同步設定',
     install: [
       { text: '開一個新的 PowerShell，安裝 Codex CLI。', command: 'powershell -ExecutionPolicy ByPass -c "irm https://chatgpt.com/codex/install.ps1 | iex"' },
     ],

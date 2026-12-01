@@ -24,7 +24,7 @@ type AdviceAnalyzer interface {
 
 // AgentAdviceAnalyzer runs every turn as an isolated session of the agent the brain runs on: a new session in a
 // temporary directory, no MCP server and every permission refused. The turns carry untrusted chat text, so the agent
-// must pass domain.RequireGated.
+// must pass domain.RequireAnalysis.
 type AgentAdviceAnalyzer struct {
 	Resolver agent.Resolver
 	// AgentName is the agent that answers; it is read for every turn.
@@ -59,7 +59,7 @@ func (analyzer *AgentAdviceAnalyzer) run(ctx context.Context, prompt string) (st
 	if err != nil {
 		return "", err
 	}
-	if err := agent.RequireGated(name, resolved); err != nil {
+	if err := agent.RequireAnalysis(name, resolved); err != nil {
 		return "", err
 	}
 	timeout := analyzer.Timeout
@@ -67,6 +67,7 @@ func (analyzer *AgentAdviceAnalyzer) run(ctx context.Context, prompt string) (st
 		timeout = DefaultAdviceTimeout
 	}
 	return agentservice.IsolatedTurn{
+		Analysis:        true,
 		DirectoryPrefix: "telebrain-advice-", Timeout: timeout,
 		OpenFailed: "開啟 ACP 分析 session 失敗：", PromptFailed: "ACP 分析推論失敗：",
 	}.Run(ctx, resolved, prompt)

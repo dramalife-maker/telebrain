@@ -231,7 +231,7 @@ openssl rand -base64 32
   一律自動拒絕／跳過，不會轉發到 Telegram 讓你回答。
 - 大腦用 Cursor 時，收件匣的分類、主動建議、建議討論不能用，AI 建議外部同步設定也不能用：
   這些功能會讀到別人寫的內容，只交給能讓每個工具都先經過權限閘門的 agent（目前只有
-  Claude Code）。
+  Claude Code；Codex 另外可以做分類與主動建議分析，見下方「用 Codex 分析收件匣」）。
 
 要把大腦也換成 Cursor：到設定的**大腦**區，在「預設 Agent」選剛建立的 Agent。大腦會
 注入 telebrain MCP；前置同樣是本機已 `agent login`。
@@ -241,6 +241,18 @@ openssl rand -base64 32
 前置：本機裝好 `agy` CLI；安裝與登入步驟見設定的 **AI Provider** 區 Antigravity 分頁。
 在該分頁按「用這個 Provider 建立 Agent」。預設指令是 `agy`、參數是 `acp`；要指定
 絕對路徑就覆寫「指令」。大腦用 Antigravity 時的收件匣限制與上面的 Cursor 相同。
+
+### 用 Codex 分析收件匣
+
+大腦用 Codex 時，可以做收件匣分類與主動建議分析，不能用於建議討論與 AI 建議外部同步設定。
+分析回合用 Codex 的唯讀沙盒、停用 shell 等內建工具、不掛任何 MCP server，也不使用你的
+Codex `config.toml` 和 Provider 的自訂參數（模型與服務商設定在這些回合不生效；Provider 的
+環境變數例如 `CODEX_HOME` 照常使用）。
+
+**這些旗標擋不掉所有工具**（codex-cli 0.166.0 實測）：這些回合不能執行指令、不能改檔，但模型
+仍可能探測電腦上任一檔案是否存在、某一行是否為它猜的內容；`CODEX_HOME/AGENTS.md` 和你的
+技能清單（名稱與路徑）也會送給模型。別人傳來的訊息會進入這些回合，介意這個風險就改用
+Claude Code。
 
 ### 加 Kiro CLI 當 worker／大腦
 
