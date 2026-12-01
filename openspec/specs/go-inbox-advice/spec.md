@@ -178,3 +178,58 @@ tests:
   - services/inbox/classifier_test.go
   - services/mcp/general_tools_test.go
 -->
+
+---
+### Requirement: Untrusted turns need a backend that asks before every tool
+
+A turn whose prompt contains untrusted inbox content SHALL start only on a backend that both declares permission-gate enforcement and supports asking before every tool. Any other backend SHALL be refused with the gated-agent error before a process starts, and the refusal SHALL be recorded where that operation records its failures. Inbox support reported by the setup agents API SHALL follow the same rule.
+
+#### Scenario: Cursor brain with advice analysis
+
+- **GIVEN** the brain agent uses a cursor provider
+- **WHEN** an advice analysis turn would start
+- **THEN** no process starts and the operation fails with the gated-agent error
+
+#### Scenario: Claude Code still allowed
+
+- **GIVEN** the brain agent uses a claude-code provider
+- **WHEN** an advice discussion turn starts
+- **THEN** it runs with every tool requiring permission
+
+#### Scenario: Setup reports limited inbox support
+
+- **WHEN** the console requests `GET /settings/api/setup/agents`
+- **THEN** `cursor` and `agy` report inbox support false
+
+<!-- @trace
+source: untrusted-turns-fail-closed
+updated: 2026-12-01
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - README.md
+  - domain/agent/agent.go
+  - domain/agent/gate.go
+  - domain/settings/brain_probe.go
+  - scripts/test-views.cjs
+  - services/agent/acp/backend.go
+  - services/agent/isolated.go
+  - services/brain/advice.go
+  - services/brain/brain.go
+  - services/inbox/advice_agent.go
+  - services/scheduledraft/drafter.go
+  - services/todosync/suggest.go
+tests:
+  - contract-tests/setup_brain_test.go
+  - domain/agent/gate_test.go
+  - services/agent/acp/ask_every_tool_test.go
+  - services/agent/acp/backend_test.go
+  - services/agent/environment_test.go
+  - services/agent/prober_test.go
+  - services/brain/advice_secret_test.go
+  - services/brain/advice_test.go
+  - services/inbox/advice_test.go
+  - services/inbox/classifier_test.go
+  - services/scheduledraft/drafter_test.go
+  - services/todosync/suggest_test.go
+-->
