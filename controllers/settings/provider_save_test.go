@@ -41,7 +41,7 @@ func newStoredApp(t *testing.T) (*fiber.App, func() settingsdomain.Config) {
 		t.Fatal(err)
 	}
 	stored := repository.NewSettingsRepository(db)
-	controller := settingsctrl.NewController(query.NewGetConfig(stored), command.NewSaveConfig(stored, fakeRuntime{}), command.NewApplyConfig(fakeApplier{}))
+	controller := settingsctrl.NewController(query.NewGetConfig(stored), command.NewSaveConfig(stored, fakeRuntime{}), command.NewApplyConfig(fakeApplier{}), nil)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	routers.NewConsole(controller, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{}, fixedProvider{}).Register(app)
 	if status, body := sendJSON[dto.OKResponse](t, app, http.MethodPut, "/settings/api/config", savedProviders(

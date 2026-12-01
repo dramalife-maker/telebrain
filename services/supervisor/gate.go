@@ -3,10 +3,20 @@ package supervisor
 import (
 	"context"
 	"fmt"
+
+	settingsdomain "telebrain/domain/settings"
 )
 
 type applyRequest struct {
-	result chan error
+	// unsaved is the settings the apply brings along, nil when it applies the stored ones.
+	unsaved *unsavedSettings
+	result  chan error
+}
+
+// unsavedSettings is a configuration that store has not written yet.
+type unsavedSettings struct {
+	config settingsdomain.Config
+	store  func(context.Context) error
 }
 
 // ApplyGate carries apply requests from the settings API to the supervisor loop.
@@ -21,7 +31,16 @@ func NewApplyGate() *ApplyGate {
 
 // Apply asks the supervisor to switch to the stored settings and waits for the verdict.
 func (gate *ApplyGate) Apply(ctx context.Context) error {
-	request := applyRequest{result: make(chan error, 1)}
+	return gate.send(ctx, applyRequest{result: make(chan error, 1)})
+}
+
+// ApplyUnsaved asks setup mode to start config and waits for the verdict: store runs only after Telegram has accepted
+// config. Running mode refuses it.
+func (gate *ApplyGate) ApplyUnsaved(ctx context.Context, config settingsdomain.Config, store func(context.Context) error) error {
+	return gate.send(ctx, applyRequest{unsaved: &unsavedSettings{config: config, store: store}, result: make(chan error, 1)})
+}
+
+func (gate *ApplyGate) send(ctx context.Context, request applyRequest) error {
 	select {
 	case gate.requests <- request:
 	case <-ctx.Done():

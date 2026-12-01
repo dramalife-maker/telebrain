@@ -413,9 +413,9 @@ async function toStartStep(page, pick) {
 
 const visibleStepCards = page => page.evaluate(() => ['setup-brain', 'setup-step-1', 'setup-step-2', 'setup-step-start'].filter(id => document.getElementById(id).getClientRects().length > 0));
 
-// 首次設定：偵測接口回應由 state.detect 決定；其餘寫入一律回 ok。
+// 首次設定：偵測接口回應由 state.detect 決定、儲存並啟動由 state.start 決定（沒給 mcp_port 就回送出的 port）；其餘寫入一律回 ok。
 async function openSetup(browser, extra = {}) {
-  const state = { detect: { status: 200, body: { ok: true, bot: { username: 'my_bot' }, chats: setupChats }, delay: 0, abort: false }, apply: { status: 200, body: { ok: true }, delay: 0 },
+  const state = { detect: { status: 200, body: { ok: true, bot: { username: 'my_bot' }, chats: setupChats }, delay: 0, abort: false }, start: { status: 200, body: { ok: true }, delay: 0 },
     installed: ['claude-code'], detectionFails: false, checks: {} };
   const brains = route => route.fulfill(state.detectionFails
     ? { status: 500, contentType: 'application/json', body: '{"ok":false}' }
@@ -433,9 +433,10 @@ async function openSetup(browser, extra = {}) {
       if (answer.delay) await new Promise(resolve => setTimeout(resolve, answer.delay));
       return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, passed: answer.passed, reason: answer.reason }) });
     }
-    if (url.pathname === '/settings/api/apply') {
-      if (state.apply.delay) await new Promise(resolve => setTimeout(resolve, state.apply.delay));
-      return route.fulfill({ status: state.apply.status, contentType: 'application/json', body: JSON.stringify(state.apply.body) });
+    if (url.pathname === '/settings/api/setup/start') {
+      if (state.start.delay) await new Promise(resolve => setTimeout(resolve, state.start.delay));
+      const body = state.start.body.ok ? { mcp_port: route.request().postDataJSON().mcp.port, ...state.start.body } : state.start.body;
+      return route.fulfill({ status: state.start.status, contentType: 'application/json', body: JSON.stringify(body) });
     }
     return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
   };
@@ -5388,7 +5389,7 @@ async function check(name, body) {
       await toStartStep(page, 0);
       await page.locator('#setup-start').click();
       await page.locator('#setup-starting').waitFor();
-      const saved = calls.find(c => c.path === '/settings/api/config').body;
+      const saved = calls.find(c => c.path === '/settings/api/setup/start').body;
       assert.equal(saved.brain.agent, 'codex');
       assert.equal(saved.brain.model, null);
       assert.equal(saved.brain.effort, null);
@@ -5433,13 +5434,12 @@ async function check(name, body) {
       await broken.context.close();
     });
     // spectra-scenario: setup-wizard / Private chat as home
-    await check('setup save and start runs save then apply without a dialog and waits for the running console', async () => {
+    await check('setup save and start sends one start request without a dialog and waits for the running console', async () => {
       const { context, page, calls, state, errors } = await openSetup(browser);
       await toStartStep(page, 1);
       assert.deepEqual(await page.locator('#setup-summary > div').evaluateAll(rows => rows.map(r => [r.querySelector('dt').textContent, r.querySelector('dd').textContent])),
         [['大腦', 'Claude Code'], ['Bot', '@my_bot'], ['主場', '家'], ['管理員 ID', '10000001']]);
-      state.apply.status = 500;
-      state.apply.body = { ok: false, error: '無法啟動' };
+      state.start.body = { ok: false, error: '無法啟動' };
       await page.locator('#setup-start').click();
       await page.locator('#banner.error').waitFor();
       assert.match(await page.locator('#banner').innerText(), /啟動失敗：無法啟動/);
@@ -5449,17 +5449,16 @@ async function check(name, body) {
       assert.equal(await page.locator('#setup-start').isDisabled(), false, 'start can be retried');
       assert.equal(await page.locator('[id="f-chat.token"]').inputValue(), setupToken);
 
-      assert.deepEqual(calls.filter(c => c.path.startsWith('/settings/api/') && !c.path.startsWith('/settings/api/setup/')).map(c => `${c.method} ${c.path}`), ['PUT /settings/api/config', 'POST /settings/api/apply']);
-      assert.deepEqual(calls.find(c => c.path === '/settings/api/config').body.chat, { platform: 'telegram', token: setupToken, admin_id: 10000001, group_id: -100200300, home_thread_id: null, allowed: { '-100200300': { user_ids: [10000001], require_mention: false } } });
+      assert.deepEqual(calls.filter(c => c.path.startsWith('/settings/api/') && !['/settings/api/setup/detect', '/settings/api/setup/agents/check'].includes(c.path)).map(c => `${c.method} ${c.path}`), ['POST /settings/api/setup/start'], 'nothing else writes the settings');
+      assert.deepEqual(calls.find(c => c.path === '/settings/api/setup/start').body.chat, { platform: 'telegram', token: setupToken, admin_id: 10000001, group_id: -100200300, home_thread_id: null, allowed: { '-100200300': { user_ids: [10000001], require_mention: false } } });
 
-      state.apply.status = 200;
-      state.apply.body = { ok: true };
-      state.apply.delay = 300;
+      state.start.body = { ok: true };
+      state.start.delay = 300;
       calls.length = 0;
       await page.locator('#setup-start').click();
       assert.equal(await page.locator('#setup-start').innerText(), '啟動中…');
       await page.locator('#setup-starting').waitFor();
-      assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), ['POST /settings/api/apply'], 'saved settings are not written again');
+      assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), ['POST /settings/api/setup/start']);
       assert.equal(await page.locator('#settings-apply-overlay').isVisible(), false, 'no apply confirmation in first-run');
       // 執行中的控制台還沒回應：停在啟動步驟
       assert.deepEqual(await startingStep(page), { current: 'start', waiting: '啟動中…', problem: false });
@@ -5475,15 +5474,15 @@ async function check(name, body) {
       assert.match(await dm.page.locator('#setup-summary').innerText(), /和 bot 的私訊/);
       await dm.page.locator('#setup-start').click();
       await dm.page.locator('#setup-starting').waitFor();
-      assert.deepEqual(dm.calls.find(c => c.path === '/settings/api/config').body.chat.allowed, { 10000001: { user_ids: [10000001], require_mention: false } });
-      assert.equal(dm.calls.find(c => c.path === '/settings/api/config').body.chat.group_id, 10000001);
+      assert.deepEqual(dm.calls.find(c => c.path === '/settings/api/setup/start').body.chat.allowed, { 10000001: { user_ids: [10000001], require_mention: false } });
+      assert.equal(dm.calls.find(c => c.path === '/settings/api/setup/start').body.chat.group_id, 10000001);
       await dm.context.close();
     });
 
     await check('setup moves to the running console and shows the actual port when the server picked another', async () => {
       const saved = { ...config, mcp: { host: '127.0.0.1', port: 8766 } };
       let stored = null;
-      const { context, page, calls, errors } = await openSetup(browser, { runningOrigin: 'http://telebrain.test:8766', runningConfig: saved, storedConfig: () => stored, probeMs: 30 });
+      const { context, page, calls, errors } = await openSetup(browser, { state: { start: { status: 200, body: { ok: true, mcp_port: 8766 }, delay: 0 } }, runningOrigin: 'http://telebrain.test:8766', runningConfig: saved, storedConfig: () => stored, probeMs: 30 });
       await toStartStep(page, 0);
       stored = saved;
       await page.locator('#setup-start').click();
@@ -5498,7 +5497,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#setup-done-port').innerText(), '8765 被其他程式占用，已改用 8766。之後請用上面的網址。');
       assert.equal(await page.locator('#setup-done-card-title').innerText(), '設定完成');
       assert.equal(await page.locator('#view-settings nav.side').isVisible(), false);
-      assert.deepEqual(calls.filter(c => c.path === '/settings/api/apply').length, 1);
+      assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/start').length, 1);
       assert.equal((await context.cookies()).filter(c => c.name === 'telebrain_setup').length, 0, 'finished setup keeps no progress');
 
       await page.reload();
@@ -5518,7 +5517,7 @@ async function check(name, body) {
       let stored = null;
       let complete = false;
       let polls = 0;
-      const { context, page, errors } = await openSetup(browser, { runningOrigin: 'http://telebrain.test:8766', runningConfig: saved, storedConfig: () => stored, probeMs: 30,
+      const { context, page, errors } = await openSetup(browser, { state: { start: { status: 200, body: { ok: true, mcp_port: 8766 }, delay: 0 } }, runningOrigin: 'http://telebrain.test:8766', runningConfig: saved, storedConfig: () => stored, probeMs: 30,
         runningStatus: () => { polls++; return { startup_complete: complete }; } });
       await toStartStep(page, 0);
       stored = saved;
@@ -5554,7 +5553,7 @@ async function check(name, body) {
     await check('a failed start stays on the start step with the reason', async () => {
       const { context, page, state, errors } = await openSetup(browser);
       await toStartStep(page, 0);
-      state.apply = { status: 200, body: { ok: false, error: 'bot token 驗證失敗：getMe: 401 Unauthorized' }, delay: 400 };
+      state.start = { status: 200, body: { ok: false, error: 'bot token 驗證失敗：getMe: 401 Unauthorized' }, delay: 400 };
       await page.locator('#setup-start').click();
       assert.equal(await page.locator('#setup-start').innerText(), '啟動中…');
       assert.equal(await page.locator('#banner.error').count(), 0, 'no verdict yet');
@@ -5566,6 +5565,63 @@ async function check(name, body) {
       assert.equal(new URL(page.url()).origin, 'http://telebrain.test');
       assert.deepEqual(errors, []);
       await context.close();
+    });
+
+    // spectra-scenario: setup-wizard / Resume after closing
+    await check('a refused start returns to the start step with the reason after a reload and keeps everything but the token', async () => {
+      const { context, page, calls, state, errors } = await openSetup(browser, { state: { installed: ['claude-code', 'codex'] } });
+      await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
+      await page.locator('#setup-brain-list input[value="codex"]').check();
+      await toStartStep(page, 1);
+      const summary = () => page.locator('#setup-summary > div').evaluateAll(rows => rows.map(r => [r.querySelector('dt').textContent, r.querySelector('dd').textContent]));
+      const before = await summary();
+      const reason = '主場聊天檢查失敗（確認聊天 ID 正確）：getChat: Bad Request: chat not found';
+      state.start.body = { ok: false, error: reason };
+      await page.locator('#setup-start').click();
+      await page.locator('#banner.error').waitFor();
+      const cookies = (await context.cookies()).filter(c => c.name === 'telebrain_setup');
+      assert.equal(decodeURIComponent(cookies[0].value).includes(setupToken.split(':')[1]), false, 'the token is not stored');
+
+      for (const round of ['first reload', 'second reload']) {
+        await page.reload();
+        await page.locator('#setup-resume').waitFor();
+        await page.locator('#banner.error').waitFor();
+        assert.deepEqual(await visibleStepCards(page), ['setup-step-start'], round);
+        assert.equal(await page.locator('#banner').innerText(), '啟動失敗：' + reason, round);
+        assert.deepEqual(await summary(), before, round);
+        assert.deepEqual(await page.evaluate(() => { const c = collect(); return [c.brain.agent, c.chat.admin_id, c.chat.group_id, c.chat.token]; }), ['codex', 10000001, -100200300, ''], round);
+        assert.equal(await page.locator('#setup-start').isDisabled(), true, 'the token must be pasted again');
+        assert.match(await page.locator('#setup-resume').innerText(), /bot token 不會存在瀏覽器.*按「Bot」旁的「修改」重新貼上/);
+      }
+      await page.screenshot({ path: path.join(output, 'setup-refused-reload-1280.png'), fullPage: true });
+
+      await page.locator('#setup-summary [data-edit="token"]').click();
+      await page.locator('[id="f-chat.token"]').fill(setupToken);
+      await nextStep(page);
+      await nextStep(page);
+      assert.deepEqual(await summary(), before);
+      state.start.body = { ok: true };
+      calls.length = 0;
+      await page.locator('#setup-start').click();
+      await page.locator('#setup-starting').waitFor();
+      assert.equal(calls[0].body.chat.token, setupToken);
+      assert.equal((await context.cookies()).filter(c => c.name === 'telebrain_setup').length, 0);
+      assert.deepEqual(errors, []);
+      await context.close();
+
+      // 離開啟動步驟之後重新整理：照一般續填停在 bot token 步驟，不再顯示舊原因
+      const moved = await openSetup(browser);
+      await toStartStep(moved.page, 0);
+      moved.state.start.body = { ok: false, error: reason };
+      await moved.page.locator('#setup-start').click();
+      await moved.page.locator('#banner.error').waitFor();
+      await moved.page.locator('#setup-back').click();
+      await moved.page.reload();
+      await moved.page.locator('#setup-resume').waitFor();
+      assert.deepEqual(await visibleStepCards(moved.page), ['setup-step-1']);
+      assert.equal(await moved.page.locator('#banner.error').count(), 0);
+      assert.deepEqual(moved.errors, []);
+      await moved.context.close();
     });
 
     await check('a console that never answers after the apply says where to look', async () => {
@@ -5787,7 +5843,7 @@ async function check(name, body) {
       const spin = async reducedMotion => {
         const fx = await openSetup(browser, reducedMotion ? { reducedMotion: 'reduce' } : {});
         await toStartStep(fx.page, 0);
-        fx.state.apply.delay = 1500;
+        fx.state.start.delay = 1500;
         await fx.page.locator('#setup-start').click();
         await fx.page.locator('#setup-spinner').waitFor();
         const name = await fx.page.locator('#setup-spinner').evaluate(e => getComputedStyle(e).animationName);

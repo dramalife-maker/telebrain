@@ -34,6 +34,14 @@ type ApplyResponse struct {
 	Error string `json:"error,omitempty"`
 }
 
+// StartResponse is the body of POST /settings/api/setup/start. MCPPort is the port of the stored settings when OK;
+// Error is set when the start was rejected.
+type StartResponse struct {
+	OK      bool   `json:"ok"`
+	Error   string `json:"error,omitempty"`
+	MCPPort uint16 `json:"mcp_port,omitempty"`
+}
+
 // SaveConfigRequest is the body of PUT /settings/api/config. HasHeartbeat and HasAdviceEnabled
 // tell whether the body carried those fields; the read-only "defaults" key is ignored.
 type SaveConfigRequest struct {

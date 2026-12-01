@@ -59,10 +59,10 @@ func startWithWindow(t *testing.T, dbPath string, running <-chan struct{}) (*rec
 	}
 	window := &shownWindow{}
 	recorded := &recordedTray{tray: &tray{report: func(string) {}, quit: func() {}}}
-	recorded.console = desktop.NewConsole(desktop.NewManager(func(url string) desktop.Window {
+	recorded.console = newConsole(desktop.NewManager(func(url string) desktop.Window {
 		window.set(func() { window.current.url = url })
 		return window
-	}), app.State().BaseURL)
+	}), app.State())
 	recorded.openWindowOnStart(t.Context(), app.State(), running)
 	recorded.start(t.Context(), app, cleanup)
 	t.Cleanup(func() { _ = recorded.shutdown() })
@@ -145,6 +145,30 @@ func Test_Tray_OpensTheMaximizedSetupPageOnFirstRun(t *testing.T) {
 
 	if shown := waitShown(t, window); !strings.HasSuffix(shown.url, "/?view=settings") {
 		t.Fatalf("shown %+v", shown)
+	}
+}
+
+// Feature: 重開視窗保留目前的頁面
+//
+//	Scenario: 設定模式中從系統匣或第二次啟動叫回視窗，不離開設定頁（go-desktop-shell: Reopening the window keeps the current page）
+//	  Given 沒有設定的系統匣伺服器開出的設定頁視窗被收起
+//	  When 以系統匣選單與第二次啟動共用的路徑重開
+//	  Then 視窗重新顯示、最大化，網址仍是同一個設定頁
+//
+// spectra-scenario: go-desktop-shell / Second launch during the wizard
+func Test_Tray_ReopenKeepsTheSetupPage(t *testing.T) {
+	captureLog(t)
+	running := make(chan struct{})
+	close(running)
+	recorded, window, _ := startWithWindow(t, emptyDatabase(t), running)
+	before := waitShown(t, window)
+	window.Hide()
+
+	recorded.openWindow()
+
+	after := window.state()
+	if !after.visible || after.url != before.url || after.maximized <= before.maximized {
+		t.Fatalf("before %+v, after %+v", before, after)
 	}
 }
 

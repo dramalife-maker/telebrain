@@ -42,6 +42,28 @@ func (manager *Manager) Open(url string) {
 		manager.window.Navigate(url)
 		manager.url = url
 	}
+	manager.present()
+}
+
+// Reopen shows the window, maximized and focused, with the page it already holds: it neither navigates nor reloads.
+// Only before the window exists does it call load, and creates the window at that url; an error of load creates
+// nothing and is returned.
+func (manager *Manager) Reopen(load func() (string, error)) error {
+	manager.mutex.Lock()
+	defer manager.mutex.Unlock()
+	if manager.window == nil {
+		url, err := load()
+		if err != nil {
+			return err
+		}
+		manager.window, manager.url = manager.create(url), url
+	}
+	manager.present()
+	return nil
+}
+
+// present brings the existing window forward; the caller holds the mutex.
+func (manager *Manager) present() {
 	if !manager.window.IsVisible() {
 		manager.window.Show()
 	}

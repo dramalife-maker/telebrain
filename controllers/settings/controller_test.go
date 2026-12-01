@@ -72,6 +72,7 @@ func newTestAppWithRepository(applier fakeApplier) (*fiber.App, *memoryRepositor
 		query.NewGetConfig(repository),
 		command.NewSaveConfig(repository, fakeRuntime{}),
 		command.NewApplyConfig(applier),
+		nil,
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	routers.NewConsole(controller, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{}, fixedProvider{}).Register(app)

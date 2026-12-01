@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"telebrain/assets"
+	"telebrain/entity"
 	"telebrain/environment"
 	"telebrain/services/desktop"
 	"telebrain/services/supervisor"
@@ -147,8 +148,13 @@ func newTray(dbPath string, app *App) (*tray, error) {
 	}
 	instance.report = func(message string) { desktop.ShowMessage(dialogTitle, message, true) }
 	instance.quit = instance.shell.Quit
-	instance.console = desktop.NewConsole(instance.shell.Windows(), app.State().BaseURL)
+	instance.console = newConsole(instance.shell.Windows(), app.State())
 	return instance, nil
+}
+
+// newConsole creates the console of the window for the server in state.
+func newConsole(windows *desktop.Manager, state *supervisor.State) *desktop.Console {
+	return desktop.NewConsole(windows, state.BaseURL, func() bool { return state.Snapshot().Mode == entity.ModeSetup })
 }
 
 // start runs the server in the background; an unexpected end of the server ends the tray too.
@@ -182,7 +188,7 @@ func (tray *tray) showWhenAsked(running <-chan struct{}, requests <-chan struct{
 }
 
 func (tray *tray) openWindow() {
-	if err := tray.console.OpenStatus(); err != nil {
+	if err := tray.console.Reopen(); err != nil {
 		desktop.ShowMessage(dialogTitle, notReadyMessage, false)
 	}
 }

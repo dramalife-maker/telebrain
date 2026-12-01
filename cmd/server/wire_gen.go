@@ -116,7 +116,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	}
 	saveConfig := provideSaveConfig(settingsRepository, state, turnLog)
 	applyConfig := command.NewApplyConfig(applyGate)
-	controller := settings.NewController(getConfig, saveConfig, applyConfig)
+	startSetup := command.NewStartSetup(saveConfig, applyGate)
+	controller := settings.NewController(getConfig, saveConfig, applyConfig, startSetup)
 	statusController := status.NewController(state)
 	hub, cleanup2, err := provideEventHub(db)
 	if err != nil {
@@ -390,7 +391,7 @@ var (
 	MCPSet = wire.NewSet(mcp.NewTodoTools, mcp.NewMessageTools, mcp.NewMemoryTools, mcp.NewScheduleTools, mcp.NewRunRegistry, wire.Bind(new(mcp2.RunTokens), new(*mcp.RunRegistry)), wire.Bind(new(scheduler.RunTokens), new(*mcp.RunRegistry)), provideGeneralTools, mcp.NewHandler, mcp2.NewController)
 
 	// SettingsSet provides the settings use cases and their controller.
-	SettingsSet = wire.NewSet(query.NewGetConfig, provideSaveConfig, command.NewApplyConfig, settings.NewController)
+	SettingsSet = wire.NewSet(query.NewGetConfig, provideSaveConfig, command.NewApplyConfig, command.NewStartSetup, settings.NewController)
 
 	// UserClientSet provides the Telegram user account: the login, the status, the dialogs and the receive task.
 	UserClientSet = wire.NewSet(userclient.NewPending, userclient.NewHub, provideLoginFactory,
@@ -410,7 +411,7 @@ var (
 	)
 
 	// RuntimeSet provides the process state, the apply gate and the supervisor.
-	RuntimeSet = wire.NewSet(supervisor.NewState, wire.Bind(new(command.Runtime), new(*supervisor.State)), wire.Bind(new(runtime.StatusProvider), new(*supervisor.State)), wire.Bind(new(mcp2.TokenProvider), new(*supervisor.State)), wire.Bind(new(portcheck.Ports), new(*supervisor.State)), supervisor.NewApplyGate, wire.Bind(new(command.Applier), new(*supervisor.ApplyGate)), provideOutput,
+	RuntimeSet = wire.NewSet(supervisor.NewState, wire.Bind(new(command.Runtime), new(*supervisor.State)), wire.Bind(new(runtime.StatusProvider), new(*supervisor.State)), wire.Bind(new(mcp2.TokenProvider), new(*supervisor.State)), wire.Bind(new(portcheck.Ports), new(*supervisor.State)), supervisor.NewApplyGate, wire.Bind(new(command.Applier), new(*supervisor.ApplyGate)), wire.Bind(new(command.SetupApplier), new(*supervisor.ApplyGate)), provideOutput,
 		provideSupervisorDependencies,
 		provideSupervisor,
 	)

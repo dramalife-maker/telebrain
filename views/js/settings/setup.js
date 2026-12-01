@@ -20,6 +20,8 @@ const SETUP_COOKIE = 'telebrain_setup';
 const SETUP_COOKIE_SECONDS = 7 * 24 * 60 * 60;
 const SETUP_PROBE_ATTEMPTS = 60;
 const SETUP_PROBE_INTERVAL_MS = 500;
+// 進度 cookie 保留的啟動失敗原因最多這麼多字，cookie 有大小上限。
+const SETUP_FAILURE_LIMIT = 300;
 // 啟動步驟連續讀不到狀態這麼多次就提示操作者。
 const STARTUP_UNREACHABLE_POLLS = 6;
 // 啟動步驟的等待序號；改變後舊的等待作廢。
@@ -28,8 +30,9 @@ let startupWait = 0;
 // step：目前步驟；providerDone：已離開第一步（之後才保存進度）；restored：chats 與 ids 是從保存的進度接回的，
 // 輸入 token 不清掉它們。chats：偵測回應；picked：已選對話的索引；manual：IDs 開放手動編輯；
 // message：偵測步驟的提示（role 為 status 或 alert）；detectedToken：目前 chats 是用哪個 token 偵測的。
+// failure：在啟動步驟被拒的原因；非空字串時續填回到啟動步驟，離開該步驟即清空。
 function newSetupState() {
-  return { step: 'provider', providerDone: false, restored: false, chats: [], picked: null, manual: false, detecting: false, message: null, done: false, detectedToken: '', botUsername: '' };
+  return { step: 'provider', providerDone: false, restored: false, chats: [], picked: null, manual: false, detecting: false, message: null, done: false, detectedToken: '', botUsername: '', failure: '' };
 }
 let setupState = newSetupState();
 
@@ -84,6 +87,7 @@ function saveSetupProgress() {
     manual: setupState.manual,
     admin: val('f-chat.admin_id').trim(),
     group: val('f-chat.group_id').trim(),
+    failure: setupState.failure,
   };
   writeSetupCookie(encodeURIComponent(JSON.stringify(progress)), SETUP_COOKIE_SECONDS);
 }
@@ -189,6 +193,7 @@ function refreshSetupSteps() {
 
 function goSetupStep(id) {
   setupState.step = id;
+  if (id !== 'start') setupState.failure = '';
   saveSetupProgress();
   refreshSetupSteps();
   const heading = el(SETUP_STEPS[setupStepIndex()].card).querySelector('h2');
@@ -356,12 +361,13 @@ function toggleSetupManual() {
   if (setupState.manual) el('f-chat.admin_id').focus();
 }
 
-// 接回保存的進度：停在第一個沒完成的步驟，bot token 要重新貼上。
+// 接回保存的進度：停在第一個沒完成的步驟，bot token 要重新貼上；上次啟動被拒時回到啟動步驟。
 function restoreSetupProgress(progress) {
+  const failure = typeof progress.failure === 'string' ? progress.failure : '';
   Object.assign(setupState, {
-    step: 'token', providerDone: true, restored: true,
+    step: failure ? 'start' : 'token', providerDone: true, restored: true,
     chats: progress.chat ? [progress.chat] : [], picked: progress.chat ? 0 : null,
-    manual: !!progress.manual, botUsername: progress.bot || '',
+    manual: !!progress.manual, botUsername: progress.bot || '', failure,
   });
   setVal('f-chat.admin_id', progress.admin || '');
   setVal('f-chat.group_id', progress.group || '');
@@ -369,6 +375,7 @@ function restoreSetupProgress(progress) {
 
 function restartSetup() {
   clearSetupProgress();
+  clearBanner();
   fillForm(savedConfig);
   enterSetupMode(true);
   updateSettingsState();
@@ -396,11 +403,52 @@ function enterSetupMode(on) {
   const progress = readSetupProgress();
   if (progress) restoreSetupProgress(progress);
   el('setup-resume').hidden = !progress;
-  if (progress) setText('setup-resume-text', '已接回上次的進度：' + (progress.chat || progress.admin ? 'AI Provider 與聊天都還在' : 'AI Provider 還在') + '。bot token 不會存在瀏覽器，請重新貼上。');
+  const repaste = setupState.failure ? '請按「Bot」旁的「修改」重新貼上。' : '請重新貼上。';
+  if (progress) setText('setup-resume-text', '已接回上次的進度：' + (progress.chat || progress.admin ? 'AI Provider 與聊天都還在' : 'AI Provider 還在') + '。bot token 不會存在瀏覽器，' + repaste);
   renderSetupResults();
   startBrainSetup(progress?.brain);
   if (progress) applyBrainToForm(progress.brain);
   refreshSetupSteps();
+  if (setupState.failure) showStartFailure(setupState.failure);
+}
+
+function showStartFailure(reason) {
+  showBanner('error', '啟動失敗：' + reason);
+}
+
+// 儲存並啟動：伺服器向 Telegram 確認通過才寫入設定並啟動。回傳 false 代表什麼都沒存，原因已顯示在頁面上。
+async function submitFirstStart() {
+  if (!validateThreadInputs() || !validateProviderInputs()) return false;
+  setupState.failure = '';
+  saveSetupProgress();
+  const submitted = collect();
+  const res = await fetch('/settings/api/setup/start', {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(submitted),
+  });
+  const json = await res.json();
+  if (!res.ok || !json.ok) {
+    if (json.errors) {
+      showFieldErrors(json.errors);
+      return false;
+    }
+    const reason = json.error || '請查看日誌後再試一次。';
+    setupState.failure = reason.slice(0, SETUP_FAILURE_LIMIT);
+    saveSetupProgress();
+    showStartFailure(reason);
+    return false;
+  }
+  // MCP port 綁不到時伺服器另選 port
+  if (json.mcp_port && json.mcp_port !== submitted.mcp.port) {
+    setupRequestedPort = submitted.mcp.port;
+    submitted.mcp.port = json.mcp_port;
+    setVal('f-mcp.port', json.mcp_port);
+  }
+  settingsSource = 'store';
+  markProvidersSaved(submitted);
+  savedConfig = submitted;
+  savedBaseline = configSnapshot(submitted);
+  return true;
 }
 
 function setupHomeName() {

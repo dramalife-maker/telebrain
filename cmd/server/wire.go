@@ -332,7 +332,7 @@ var (
 	SettingsSet = wire.NewSet(
 		query.NewGetConfig,
 		provideSaveConfig,
-		command.NewApplyConfig,
+		command.NewApplyConfig, command.NewStartSetup,
 		settingsctrl.NewController,
 	)
 
@@ -415,6 +415,7 @@ var (
 		wire.Bind(new(portcheckctrl.Ports), new(*supervisor.State)),
 		supervisor.NewApplyGate,
 		wire.Bind(new(command.Applier), new(*supervisor.ApplyGate)),
+		wire.Bind(new(command.SetupApplier), new(*supervisor.ApplyGate)),
 		provideOutput,
 		provideSupervisorDependencies,
 		provideSupervisor,

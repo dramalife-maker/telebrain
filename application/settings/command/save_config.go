@@ -42,15 +42,31 @@ func (command *SaveConfig) OnFirstSave(hook func()) *SaveConfig {
 	return command
 }
 
+// pendingSave is a merged and validated configuration that is not stored yet.
+type pendingSave struct {
+	config settingsdomain.Config
+	// isFirst is true when no readable settings were stored.
+	isFirst bool
+}
+
 // Handle merges the request with the stored settings, validates and saves it.
 // A validation failure is returned as *dto.ValidationError.
 func (command *SaveConfig) Handle(ctx context.Context, input dto.SaveConfigInput) error {
+	pending, err := command.prepare(ctx, input)
+	if err != nil {
+		return err
+	}
+	return command.commit(ctx, pending)
+}
+
+// prepare merges the request with the stored settings and validates the result; it writes nothing.
+func (command *SaveConfig) prepare(ctx context.Context, input dto.SaveConfigInput) (pendingSave, error) {
 	config := input.Config
 
 	// 1. 載入原設定，保留遮罩的秘密與請求沒帶的欄位
 	stored, err := command.repository.Load(ctx)
 	if err != nil {
-		return fmt.Errorf("load stored settings: %w", err)
+		return pendingSave{}, fmt.Errorf("load stored settings: %w", err)
 	}
 	if stored.State == settingsdomain.LoadStateLoaded {
 		original := stored.Config
@@ -64,7 +80,7 @@ func (command *SaveConfig) Handle(ctx context.Context, input dto.SaveConfigInput
 		config.MCP.Token = original.MCP.Token
 	} else {
 		if config.Chat.Token == settingsdomain.SecretMask {
-			return &dto.ValidationError{Fields: []settingsdomain.FieldError{{
+			return pendingSave{}, &dto.ValidationError{Fields: []settingsdomain.FieldError{{
 				Field:   "chat.token",
 				Message: "原設定無法讀取，遮罩的 token 無從保留；請填入完整 token",
 			}}}
@@ -72,7 +88,7 @@ func (command *SaveConfig) Handle(ctx context.Context, input dto.SaveConfigInput
 		if config.MCP.Token == settingsdomain.SecretMask {
 			token, err := generateToken()
 			if err != nil {
-				return err
+				return pendingSave{}, err
 			}
 			config.MCP.Token = token
 		}
@@ -82,7 +98,7 @@ func (command *SaveConfig) Handle(ctx context.Context, input dto.SaveConfigInput
 	if stored.State != settingsdomain.LoadStateLoaded && config.MCP.Port != 0 && !command.runtime.IsPortAvailable(config.MCP.Port) {
 		port, found := settingsdomain.FirstFreePort(command.runtime.IsPortAvailable)
 		if !found {
-			return &dto.ValidationError{Fields: []settingsdomain.FieldError{{Field: "mcp.port", Message: settingsdomain.NoFreePortMessage()}}}
+			return pendingSave{}, &dto.ValidationError{Fields: []settingsdomain.FieldError{{Field: "mcp.port", Message: settingsdomain.NoFreePortMessage()}}}
 		}
 		config.MCP.Port = port
 	}
@@ -92,15 +108,18 @@ func (command *SaveConfig) Handle(ctx context.Context, input dto.SaveConfigInput
 		IsPortAvailable: command.runtime.IsPortAvailable,
 		BoundPort:       command.runtime.BoundPort(),
 	}); len(fieldErrors) > 0 {
-		return &dto.ValidationError{Fields: fieldErrors}
+		return pendingSave{}, &dto.ValidationError{Fields: fieldErrors}
 	}
+	return pendingSave{config: config, isFirst: stored.State != settingsdomain.LoadStateLoaded}, nil
+}
 
-	// 4. 寫入並標記待套用
-	if err := command.repository.Save(ctx, config); err != nil {
+// commit stores a prepared configuration and marks it pending apply.
+func (command *SaveConfig) commit(ctx context.Context, pending pendingSave) error {
+	if err := command.repository.Save(ctx, pending.config); err != nil {
 		return fmt.Errorf("save settings: %w", err)
 	}
 	command.runtime.MarkPendingApply()
-	if stored.State != settingsdomain.LoadStateLoaded && command.onFirstSave != nil {
+	if pending.isFirst && command.onFirstSave != nil {
 		command.onFirstSave()
 	}
 	return nil

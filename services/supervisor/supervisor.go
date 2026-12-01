@@ -30,6 +30,9 @@ const (
 	defaultVerifyTimeout = 10 * time.Second
 )
 
+// errNotInSetup answers an apply of unsaved settings while running mode serves.
+var errNotInSetup = errors.New("telebrain 已經在執行中，請重新整理頁面")
+
 // Conversation serves the chat of a running configuration.
 type Conversation interface {
 	// Start begins polling for messages; the returned function ends the polling and the running turns.
@@ -150,8 +153,10 @@ func (supervisor *Supervisor) runSetup(ctx context.Context, cause setupCause) er
 		case <-ctx.Done():
 			return nil
 		case request := <-supervisor.Gate.requests:
-			err := supervisor.probe(ctx, nil)
-			if err == nil {
+			var err error
+			if request.unsaved != nil {
+				err = supervisor.storeVerified(ctx, *request.unsaved)
+			} else if err = supervisor.probe(ctx, nil); err == nil {
 				err = supervisor.verifyStoredSettings(ctx)
 			}
 			if err != nil {
@@ -221,6 +226,10 @@ func (supervisor *Supervisor) runRunning(ctx context.Context, config settingsdom
 		case <-ctx.Done():
 			return setupCause{}, nil
 		case request := <-supervisor.Gate.requests:
+			if request.unsaved != nil {
+				request.result <- errNotInSetup
+				continue
+			}
 			if err := supervisor.probe(ctx, &config.MCP.Port); err != nil {
 				request.result <- err
 				continue
@@ -245,25 +254,46 @@ func (supervisor *Supervisor) verifyTelegram(ctx context.Context, client *telegr
 	return me.Username, nil
 }
 
-// verifyStoredSettings asks Telegram about the bot token and the home chat of the stored settings, which running mode
-// cannot start without. Its error is shown to the operator.
+// storeVerified stores unsaved settings only when running mode can start on them: Telegram accepts them and their port
+// can be bound. Its error is shown to the operator.
+func (supervisor *Supervisor) storeVerified(ctx context.Context, unsaved unsavedSettings) error {
+	if err := supervisor.verifySettings(ctx, unsaved.config); err != nil {
+		return err
+	}
+	if port := unsaved.config.MCP.Port; !supervisor.State.IsPortAvailable(port) {
+		return portUnavailable(port)
+	}
+	if err := unsaved.store(ctx); err != nil {
+		slog.ErrorContext(ctx, "could not store the first-run settings", "error", err)
+		return errors.New("寫入設定失敗，請查看日誌")
+	}
+	return nil
+}
+
+// verifyStoredSettings verifies the stored settings with verifySettings.
 func (supervisor *Supervisor) verifyStoredSettings(ctx context.Context) error {
 	result, err := supervisor.Repository.Load(ctx)
 	if err != nil {
 		return fmt.Errorf("load settings: %w", err)
 	}
+	return supervisor.verifySettings(ctx, result.Config)
+}
+
+// verifySettings asks Telegram about the bot token and the home chat of config, which running mode cannot start
+// without. Its error is shown to the operator.
+func (supervisor *Supervisor) verifySettings(ctx context.Context, config settingsdomain.Config) error {
 	timeout := supervisor.VerifyTimeout
 	if timeout <= 0 {
 		timeout = defaultVerifyTimeout
 	}
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	client := telegram.NewClient(supervisor.TelegramBaseURL, result.Config.Chat.Token)
+	client := telegram.NewClient(supervisor.TelegramBaseURL, config.Chat.Token)
 	me, err := client.GetMe(ctx)
 	if err != nil {
 		return fmt.Errorf("bot token 驗證失敗：%w", err)
 	}
-	if _, err := client.Preflight(ctx, result.Config.Chat.GroupID, me); err != nil {
+	if _, err := client.Preflight(ctx, config.Chat.GroupID, me); err != nil {
 		return fmt.Errorf("主場聊天檢查失敗（確認聊天 ID 正確，bot 已加入該群組，或你已先傳訊息給 bot）：%w", err)
 	}
 	return nil
@@ -293,9 +323,13 @@ func (supervisor *Supervisor) probe(ctx context.Context, boundPort *uint16) erro
 	port := result.Config.MCP.Port
 	isBound := boundPort != nil && *boundPort == port
 	if !isBound && !supervisor.State.IsPortAvailable(port) {
-		return fmt.Errorf("127.0.0.1:%d 目前無法綁定（可能被其他程式佔用）", port)
+		return portUnavailable(port)
 	}
 	return nil
+}
+
+func portUnavailable(port uint16) error {
+	return fmt.Errorf("127.0.0.1:%d 目前無法綁定（可能被其他程式佔用）", port)
 }
 
 // serve starts the HTTP server on listener and returns the function that stops it gracefully.

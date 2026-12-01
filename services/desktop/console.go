@@ -9,29 +9,40 @@ import (
 // ErrNotReady means the service has not told its address yet, so there is no page to open.
 var ErrNotReady = errors.New("the console is not ready yet")
 
-const statusPath = "/?view=status"
+const (
+	statusPath   = "/?view=status"
+	settingsPath = "/?view=settings"
+)
 
 // Console decides which page of the console the window shows.
 type Console struct {
 	windows *Manager
 	baseURL func() string
+	inSetup func() bool
 	// opened is true once the start of the service has opened the window.
 	opened atomic.Bool
 }
 
-// NewConsole creates the console; baseURL is the address the service serves at, or "" before it is known.
-func NewConsole(windows *Manager, baseURL func() string) *Console {
-	return &Console{windows: windows, baseURL: baseURL}
+// NewConsole creates the console; baseURL is the address the service serves at, or "" before it is known, and inSetup
+// says whether the service is in setup mode.
+func NewConsole(windows *Manager, baseURL func() string, inSetup func() bool) *Console {
+	return &Console{windows: windows, baseURL: baseURL, inSetup: inSetup}
 }
 
-// OpenStatus shows the window at the status page of the running service.
-func (console *Console) OpenStatus() error {
-	base := console.baseURL()
-	if base == "" {
-		return ErrNotReady
-	}
-	console.windows.Open(base + statusPath)
-	return nil
+// Reopen shows the window with the page it holds, so that unsaved input on it is kept. A window without a page loads
+// the page of the current mode: the settings page in setup mode, the status page otherwise.
+func (console *Console) Reopen() error {
+	return console.windows.Reopen(func() (string, error) {
+		base := console.baseURL()
+		switch {
+		case base == "":
+			return "", ErrNotReady
+		case console.inSetup():
+			return base + settingsPath, nil
+		default:
+			return base + statusPath, nil
+		}
+	})
 }
 
 // OpenBrowser has launch open the status page of the running service in the system browser; the address is the one the
@@ -53,12 +64,12 @@ func (console *Console) SetupEntered(settingsURL string) {
 	console.windows.Open(settingsURL)
 }
 
-// StartupCompleted shows the window at the status page the first time the service finishes starting; the service calls
-// it each time. Once SetupEntered or an earlier call has opened the window it must not touch it: the window may be
-// running the settings wizard across the restart the wizard applies.
+// StartupCompleted opens the window the first time the service finishes starting; the service calls it each time. Once
+// SetupEntered or an earlier call has opened the window it must not touch it: the window may be running the settings
+// wizard across the restart the wizard applies.
 func (console *Console) StartupCompleted() error {
 	if console.opened.Swap(true) {
 		return nil
 	}
-	return console.OpenStatus()
+	return console.Reopen()
 }

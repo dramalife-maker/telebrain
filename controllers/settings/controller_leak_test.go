@@ -42,6 +42,7 @@ func Test_Controller_StoreFailure_ShowsFixedMessage_Table(t *testing.T) {
 				query.NewGetConfig(repository),
 				command.NewSaveConfig(repository, fakeRuntime{}),
 				command.NewApplyConfig(fakeApplier{}),
+				nil,
 			)
 			app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 			routers.NewConsole(controller, statusctrl.NewController(fixedProvider{}), nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, routers.Extras{}, fixedProvider{}).Register(app)

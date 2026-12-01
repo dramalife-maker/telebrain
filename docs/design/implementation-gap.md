@@ -79,6 +79,7 @@
 | 需求 | 現況 | 標記 | 備註 |
 |---|---|---|---|
 | 儲存 token、啟動 | config PUT、apply | ✅ | |
+| 首次啟動：向 Telegram 確認通過才存設定並啟動 | `POST /settings/api/setup/start`（僅設定模式；欄位錯誤回 400，被拒回 `ok:false` 與原因，都不寫入） | ✅ | 成功回傳實際使用的 `mcp_port` |
 | 偵測最近傳訊給 bot 的對話，自動填管理員與群組 ID | `POST /settings/api/setup/detect`（僅設定模式，執行中回 409；`getMe`＋不帶 offset 的 `getUpdates`） | ✅ | 回傳去重、排除 channel、新到舊的對話清單；token 不進回應與 log；群組留空時以管理員 ID 為主場 |
 | token 格式檢查 | 前端 | ✅ | 可另加 getMe 驗證 |
 

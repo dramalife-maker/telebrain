@@ -76,7 +76,6 @@ async function persistSettings() {
   }
   if (typeof updateSecretHintsAfterSave === 'function') updateSecretHintsAfterSave(changes);
   markProvidersSaved(submitted);
-  if (settingsSource === 'template') await adoptStoredPort(submitted);
   savedConfig = submitted;
   savedBaseline = configSnapshot(submitted);
   showAgentCreatedNote('');
@@ -85,20 +84,6 @@ async function persistSettings() {
   settingsChannel?.postMessage('saved');
   showBanner('info', '已儲存，尚未生效。按「套用並重啟」使用新設定。');
   return true;
-}
-
-// 首次啟動的儲存在 MCP port 綁不到時由伺服器另選 port；讀回存下的值寫進表單與 submitted。
-async function adoptStoredPort(submitted) {
-  try {
-    const res = await fetch('/settings/api/config').then(response => response.json());
-    const stored = Number(res.config?.mcp?.port);
-    if (res.source !== 'store' || !stored) return;
-    settingsSource = 'store';
-    if (stored === submitted.mcp.port) return;
-    setupRequestedPort = submitted.mcp.port;
-    submitted.mcp.port = stored;
-    setVal('f-mcp.port', stored);
-  } catch (_) {}
 }
 
 function reconnectUrl(search) {
@@ -125,17 +110,23 @@ async function runSettingsAction(apply) {
   updateSettingsState();
   let applicationSent = false;
   let actionSuccess = false;
+  // 首次啟動由一個請求完成儲存與套用
+  const firstStart = apply && simpleMode;
   try {
-    if (!apply || settingsDirty()) {
+    if (!firstStart && (!apply || settingsDirty())) {
       if (!await persistSettings()) return;
     }
     if (apply) {
       applicationSent = true;
-      const response = await fetch('/settings/api/apply', {method: 'POST'});
-      const json = await response.json();
-      if (!response.ok || !json.ok) {
-        showBanner('error', (simpleMode ? '啟動失敗：' : '套用失敗：') + (json.error || '請查看日誌後再試一次。'));
-        return;
+      if (firstStart) {
+        if (!await submitFirstStart()) return;
+      } else {
+        const response = await fetch('/settings/api/apply', {method: 'POST'});
+        const json = await response.json();
+        if (!response.ok || !json.ok) {
+          showBanner('error', '套用失敗：' + (json.error || '請查看日誌後再試一次。'));
+          return;
+        }
       }
       pendingApply = false;
       settingsPendingGroups.clear();

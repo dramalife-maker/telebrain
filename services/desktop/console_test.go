@@ -14,23 +14,104 @@ import (
 //	Scenario: 進入 setup 模式時開啟並聚焦設定頁，不跳對話框也不結束（go-desktop-shell: Tray-mode logs and failures）
 //	  Given 還沒開過視窗
 //	  When 服務通知進入 setup 模式，設定頁網址帶 ?view=settings
-//	  Then 視窗以該網址建立、顯示並聚焦；之後從系統匣開視窗時導向目前服務的 status 頁
+//	  Then 視窗以該網址建立、顯示並聚焦
 func Test_Console_SetupEntered_OpensTheSettingsPage(t *testing.T) {
 	factory := &windowFactory{}
 	base := "http://127.0.0.1:5555"
-	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return base })
+	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return base }, func() bool { return false })
 	settingsURL := base + "/?view=settings"
 
 	console.SetupEntered(settingsURL)
 	window := factory.created[0]
 	afterSetup := [3]any{window.startedURL, window.visible, window.focuses}
-	err := console.OpenStatus()
 
-	if afterSetup != [3]any{settingsURL, true, 1} {
-		t.Fatalf("window after setup = %v", afterSetup)
+	if afterSetup != [3]any{settingsURL, true, 1} || len(factory.created) != 1 {
+		t.Fatalf("window after setup = %v, windows %d", afterSetup, len(factory.created))
 	}
-	if err != nil || len(factory.created) != 1 || len(window.navigated) != 1 || window.navigated[0] != base+"/?view=status" {
-		t.Fatalf("err %v, windows %d, navigated %v", err, len(factory.created), window.navigated)
+}
+
+// Feature: 重開視窗保留目前的頁面
+//
+//	Scenario: 視窗裡已經有頁面時，重開只顯示並拉到最前面（go-desktop-shell: Reopening the window keeps the current page）
+//	  Given 精靈進行中的設定頁視窗被收到系統匣
+//	  When 服務換到執行模式與另一個網址後重開視窗，再重開一次
+//	  Then 沒有建立第二個視窗，也沒有導向或重新載入
+//
+// spectra-scenario: go-desktop-shell / Reopen from the tray during the wizard
+// spectra-scenario: go-desktop-shell / Second launch during the wizard
+func Test_Console_Reopen_KeepsThePageTheWindowHolds(t *testing.T) {
+	factory := &windowFactory{}
+	base, setup := "http://127.0.0.1:5555", true
+	manager := desktop.NewManager(factory.create)
+	console := desktop.NewConsole(manager, func() string { return base }, func() bool { return setup })
+	console.SetupEntered(base + "/?view=settings")
+	manager.Hide()
+	base, setup = "http://127.0.0.1:8765", false
+
+	first := console.Reopen()
+	second := console.Reopen()
+
+	window := factory.created[0]
+	if first != nil || second != nil || len(factory.created) != 1 || len(window.navigated) != 0 || !window.visible {
+		t.Fatalf("errors %v %v, windows %d, navigated %v, visible %v", first, second, len(factory.created), window.navigated, window.visible)
+	}
+}
+
+// Feature: 重開視窗保留目前的頁面
+//
+//	Scenario: 視窗還沒載入過頁面時，依目前模式載入（go-desktop-shell: Reopening the window keeps the current page）
+//	  Given 還沒開過視窗，服務分別在設定模式與執行模式
+//	  When 重開視窗
+//	  Then 設定模式開設定頁，執行模式開 status 頁
+func Test_Console_Reopen_LoadsThePageOfTheMode(t *testing.T) {
+	tests := []struct {
+		name  string
+		setup bool
+		want  string
+	}{
+		{name: "setup mode", setup: true, want: "http://127.0.0.1:5555/?view=settings"},
+		{name: "running mode", want: "http://127.0.0.1:5555/?view=status"},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
+			factory := &windowFactory{}
+			console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return "http://127.0.0.1:5555" }, func() bool { return testCase.setup })
+
+			err := console.Reopen()
+
+			if err != nil || len(factory.created) != 1 || factory.created[0].startedURL != testCase.want || !factory.created[0].visible {
+				t.Fatalf("err %v, windows %+v", err, factory.created)
+			}
+		})
+	}
+}
+
+// Feature: 重開視窗保留目前的頁面
+//
+//	Scenario: 保留頁面的重開仍以最大化顯示（go-desktop-shell: Tray mode opens a maximized window on start）
+//	  Given 開過的視窗
+//	  When 收起後重開，顯示中再重開
+//	  Then 每次都在顯示之後、聚焦之前最大化
+//
+// spectra-scenario: go-desktop-shell / Reopen from tray
+func Test_Console_Reopen_ShowsTheWindowMaximized(t *testing.T) {
+	factory := &windowFactory{}
+	manager := desktop.NewManager(factory.create)
+	console := desktop.NewConsole(manager, func() string { return "http://127.0.0.1:8765" }, func() bool { return false })
+	console.SetupEntered("http://127.0.0.1:5555/?view=settings")
+	window := factory.created[0]
+	manager.Hide()
+	var seen []string
+	for range 2 {
+		before := len(window.calls)
+		if err := console.Reopen(); err != nil {
+			t.Fatal(err)
+		}
+		seen = append(seen, strings.Join(window.calls[before:], ","))
+	}
+
+	if want := []string{"show,maximize,focus", "maximize,focus"}; !slices.Equal(seen, want) {
+		t.Fatalf("calls per reopen = %q, want %q", seen, want)
 	}
 }
 
@@ -40,11 +121,11 @@ func Test_Console_SetupEntered_OpensTheSettingsPage(t *testing.T) {
 //	  Given 服務尚未回報任何網址
 //	  When 從系統匣開啟視窗
 //	  Then 回傳 ErrNotReady，沒有建立視窗
-func Test_Console_OpenStatus_BeforeTheServiceIsReady(t *testing.T) {
+func Test_Console_Reopen_BeforeTheServiceIsReady(t *testing.T) {
 	factory := &windowFactory{}
-	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return "" })
+	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return "" }, func() bool { return false })
 
-	err := console.OpenStatus()
+	err := console.Reopen()
 
 	if !errors.Is(err, desktop.ErrNotReady) || len(factory.created) != 0 {
 		t.Fatalf("err %v, windows %d", err, len(factory.created))
@@ -60,7 +141,7 @@ func Test_Console_OpenStatus_BeforeTheServiceIsReady(t *testing.T) {
 func Test_Console_OpenBrowser_UsesTheCurrentAddress(t *testing.T) {
 	factory := &windowFactory{}
 	base := "http://127.0.0.1:49152"
-	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return base })
+	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return base }, func() bool { return false })
 	var opened []string
 	launch := func(url string) error { opened = append(opened, url); return nil }
 
@@ -80,11 +161,11 @@ func Test_Console_OpenBrowser_UsesTheCurrentAddress(t *testing.T) {
 //	  When 選瀏覽器入口
 //	  Then 前者回 ErrNotReady 且沒有啟動瀏覽器；後者的錯誤帶「無法開啟瀏覽器」與原因
 func Test_Console_OpenBrowser_Failures(t *testing.T) {
-	notReady := desktop.NewConsole(desktop.NewManager((&windowFactory{}).create), func() string { return "" })
+	notReady := desktop.NewConsole(desktop.NewManager((&windowFactory{}).create), func() string { return "" }, func() bool { return false })
 	launched := false
 	notReadyErr := notReady.OpenBrowser(func(string) error { launched = true; return nil })
 
-	ready := desktop.NewConsole(desktop.NewManager((&windowFactory{}).create), func() string { return "http://127.0.0.1:8765" })
+	ready := desktop.NewConsole(desktop.NewManager((&windowFactory{}).create), func() string { return "http://127.0.0.1:8765" }, func() bool { return false })
 	failure := errors.New("找不到瀏覽器")
 	failedErr := ready.OpenBrowser(func(string) error { return failure })
 
@@ -108,7 +189,7 @@ func Test_Console_OpenBrowser_Failures(t *testing.T) {
 func Test_Console_StartupCompleted_OpensTheStatusPageOnce(t *testing.T) {
 	factory := &windowFactory{}
 	base := "http://127.0.0.1:8765"
-	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return base })
+	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return base }, func() bool { return false })
 
 	first := console.StartupCompleted()
 	window := factory.created[0]
@@ -133,7 +214,7 @@ func Test_Console_StartupCompleted_OpensTheStatusPageOnce(t *testing.T) {
 func Test_Console_StartupCompleted_AfterSetupLeavesTheWizard(t *testing.T) {
 	factory := &windowFactory{}
 	base := "http://127.0.0.1:5555"
-	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return base })
+	console := desktop.NewConsole(desktop.NewManager(factory.create), func() string { return base }, func() bool { return false })
 	console.SetupEntered(base + "/?view=settings")
 	window := factory.created[0]
 	calls := len(window.calls)
