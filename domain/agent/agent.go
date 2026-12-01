@@ -115,8 +115,10 @@ type Backend interface {
 // Resolved is the backend of a configured agent with its model and effort.
 type Resolved struct {
 	Backend Backend
-	Model   *string
-	Effort  *string
+	// Provider is the name of the AI Provider the agent runs on.
+	Provider string
+	Model    *string
+	Effort   *string
 }
 
 // Resolver finds an enabled agent by name.

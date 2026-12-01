@@ -164,6 +164,8 @@ func newSlotKey(chatID string, threadID *string) slotKey {
 type slot struct {
 	session  domain.Session
 	openedAt time.Time
+	// provider is the name of the AI Provider the agent of the session runs on.
+	provider string
 	// gated is true when domain.RequireGated passes the agent of the session.
 	gated bool
 	// cwd is the working directory of the session: the bound project or the brain workdir.
@@ -260,7 +262,7 @@ func (brain *Brain) runDiscussion(ctx context.Context, chatID string, threadID *
 
 	// 3. 回合
 	if !strict.gated {
-		return fmt.Errorf("討論建議 #%d 需要尊重權限閘門的 agent：%w", turn.adviceID, domain.ErrUngatedAgent)
+		return &domain.DiscussionRefusedError{AdviceID: turn.adviceID, Provider: strict.provider}
 	}
 	brain.runHeldTurn(ctx, strict, chatID, threadID, text, turn)
 	return nil
@@ -373,7 +375,7 @@ func (brain *Brain) openSlot(ctx context.Context, chatID string, threadID *strin
 	if bound != nil {
 		cwd = bound.Path
 	}
-	active := &slot{openedAt: brain.options.Now(), cwd: cwd, gated: domain.RequireGated(agentName, resolved) == nil}
+	active := &slot{openedAt: brain.options.Now(), cwd: cwd, provider: resolved.Provider, gated: domain.RequireGated(agentName, resolved) == nil}
 	if request.replacing != nil {
 		active.openedAt = request.replacing.openedAt
 	}
@@ -797,6 +799,10 @@ func errorReply(err error) resolvedReply {
 
 // failureText is the error of a failed turn, with the login hint before it when the error calls for one.
 func failureText(err error) string {
+	var refused *domain.DiscussionRefusedError
+	if errors.As(err, &refused) {
+		return refused.OperatorNotice()
+	}
 	text := err.Error()
 	if line := domain.LoginHint(text); line != "" {
 		return line + "\n" + text

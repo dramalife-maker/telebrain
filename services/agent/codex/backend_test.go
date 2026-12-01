@@ -71,7 +71,7 @@ func (h *harness) calls() []capturedCall {
 //	Scenario: 首回合的指令列（go-codex-headless: Each codex turn runs as one exec process）
 //	  Given 新 session，工作目錄為暫存目錄，model gpt-5，effort high
 //	  When 送出第一個 prompt hello
-//	  Then 一個行程執行 exec --json、兩個固定旗標、-C 工作目錄、-m gpt-5、-c model_reasoning_effort=high，最後一個參數是 hello
+//	  Then 一個行程執行 exec --json、兩個固定旗標、-C 工作目錄、-m gpt-5、-c model_reasoning_effort=high，最後一個參數是 -；hello 從 stdin 送達
 //
 // spectra-scenario: go-inbox-advice / Ordinary turn unchanged
 func Test_Backend_FirstTurn_CommandLine(t *testing.T) {
@@ -84,9 +84,9 @@ func Test_Backend_FirstTurn_CommandLine(t *testing.T) {
 
 	finished, err := session.Prompt(t.Context(), "hello")
 
-	want := "exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -C " + workDir + " -m gpt-5 -c model_reasoning_effort=high hello"
+	want := "exec --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -C " + workDir + " -m gpt-5 -c model_reasoning_effort=high -"
 	calls := h.calls()
-	if err != nil || finished.StopReason != "end_turn" || len(calls) != 1 || strings.Join(calls[0].Args, " ") != want {
+	if err != nil || finished.StopReason != "end_turn" || len(calls) != 1 || strings.Join(calls[0].Args, " ") != want || calls[0].Stdin != "hello" {
 		t.Fatalf("finished = %+v err = %v calls = %+v, want %q", finished, err, calls, want)
 	}
 }
@@ -96,7 +96,7 @@ func Test_Backend_FirstTurn_CommandLine(t *testing.T) {
 //	Scenario: 續接回合的指令列（go-codex-headless: Each codex turn runs as one exec process）
 //	  Given 以 thread id 019f35d2-aaaa 恢復的 session
 //	  When 送出 prompt again
-//	  Then 指令列是 exec resume 019f35d2-aaaa --json 與兩個固定旗標、最後一個參數是 again，沒有 -C，行程工作目錄是 session 的目錄
+//	  Then 指令列是 exec resume 019f35d2-aaaa --json 與兩個固定旗標、最後一個參數是 -，again 從 stdin 送達；沒有 -C，行程工作目錄是 session 的目錄
 func Test_Backend_ResumedTurn_CommandLine(t *testing.T) {
 	h := newHarness(t, nil)
 	workDir := t.TempDir()
@@ -107,9 +107,9 @@ func Test_Backend_ResumedTurn_CommandLine(t *testing.T) {
 
 	_, err = session.Prompt(t.Context(), "again")
 
-	want := "exec resume 019f35d2-aaaa --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox again"
+	want := "exec resume 019f35d2-aaaa --json --skip-git-repo-check --dangerously-bypass-approvals-and-sandbox -"
 	calls := h.calls()
-	if err != nil || len(calls) != 1 || strings.Join(calls[0].Args, " ") != want {
+	if err != nil || len(calls) != 1 || strings.Join(calls[0].Args, " ") != want || calls[0].Stdin != "again" {
 		t.Fatalf("err = %v calls = %+v, want %q", err, calls, want)
 	}
 	gotDir, _ := filepath.EvalSymlinks(calls[0].Cwd)
@@ -121,20 +121,43 @@ func Test_Backend_ResumedTurn_CommandLine(t *testing.T) {
 
 // Feature: codex 後端的指令列
 //
-//	Scenario: prompt 的特殊字元不被解讀（go-codex-headless: Each codex turn runs as one exec process）
-//	  Given 含雙引號、換行、百分號與反斜線的 prompt
-//	  When 送出
-//	  Then 行程收到的最後一個參數與 prompt 完全相同，且只有這一個參數帶有該內容
-func Test_Backend_Prompt_ArrivesAsOneArgument(t *testing.T) {
-	h := newHarness(t, nil)
-	prompt := "say \"hi\"\nthen 100% of C:\\temp\\x"
-	session, _ := h.backend.Open(t.Context(), domain.OpenOptions{Cwd: t.TempDir()})
+//	Scenario: 每一種回合的 prompt 都只從 stdin 送達，不在命令列（go-codex-headless: Each codex turn runs as one exec process）
+//	  Given 含雙引號、&、|、^、百分號、反斜線與多行的 prompt
+//	  When 在一般新回合、續接回合、隔離分析回合各送一次
+//	  Then 行程的參數都不含 prompt 的任何一行；stdin 收到的內容與 prompt 完全相同
+func Test_Backend_Prompt_ArrivesOnStdinOnly(t *testing.T) {
+	prompt := "say \"hi\" & echo injected | more ^ <x>\nthen 100% of %PATH% in C:\\temp\\x\n第三行"
+	turns := map[string]func(*codex.Backend) (domain.Session, error){
+		"new": func(backend *codex.Backend) (domain.Session, error) {
+			return backend.Open(t.Context(), domain.OpenOptions{Cwd: t.TempDir()})
+		},
+		"resumed": func(backend *codex.Backend) (domain.Session, error) {
+			return backend.Resume(t.Context(), "019f35d2-aaaa", domain.OpenOptions{Cwd: t.TempDir()})
+		},
+		"isolated analysis": func(backend *codex.Backend) (domain.Session, error) {
+			return backend.Open(t.Context(), isolatedOptions(t.TempDir()))
+		},
+	}
+	for name, open := range turns {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t, nil)
+			session, err := open(h.backend)
+			if err != nil {
+				t.Fatal(err)
+			}
 
-	_, err := session.Prompt(t.Context(), prompt)
+			_, err = session.Prompt(t.Context(), prompt)
 
-	calls := h.calls()
-	if err != nil || len(calls) != 1 || calls[0].Args[len(calls[0].Args)-1] != prompt {
-		t.Fatalf("err = %v calls = %q", err, calls)
+			calls := h.calls()
+			if err != nil || len(calls) != 1 || calls[0].Stdin != prompt || calls[0].Args[len(calls[0].Args)-1] != "-" {
+				t.Fatalf("err = %v calls = %q", err, calls)
+			}
+			for _, line := range strings.Split(prompt, "\n") {
+				if strings.Contains(strings.Join(calls[0].Args, "\x00"), line) {
+					t.Fatalf("an argument carries the prompt line %q: %q", line, calls[0].Args)
+				}
+			}
+		})
 	}
 }
 

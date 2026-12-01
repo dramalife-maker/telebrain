@@ -201,7 +201,7 @@ func (brain *Brain) adviceTurnFor(ctx context.Context, active *slot, message cha
 		return nil, "", nil
 	}
 	if !active.gated {
-		return nil, "", fmt.Errorf("討論建議 #%d 需要尊重權限閘門的 agent：%w", advice.ID, domain.ErrUngatedAgent)
+		return nil, "", &domain.DiscussionRefusedError{AdviceID: advice.ID, Provider: active.provider}
 	}
 	turn := &adviceTurn{adviceID: advice.ID, replyTo: message.MessageID}
 	projects := brain.readableProjects(ctx)

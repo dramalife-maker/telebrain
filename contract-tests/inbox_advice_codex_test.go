@@ -3,6 +3,7 @@ package contracttests
 import (
 	"bufio"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 // codexRun is one line of the run log of the fake codex.
 type codexRun struct {
 	Args     []string `json:"args"`
+	Stdin    string   `json:"stdin"`
 	MCPToken string   `json:"mcp_token"`
 }
 
@@ -44,9 +46,11 @@ func readCodexRuns(t *testing.T, path string) []codexRun {
 //	Scenario: 大腦是 codex 時主動建議照常產生，分析回合帶唯讀沙盒與停用工具的旗標，不帶 bypass、不掛 MCP、不 resume（go-inbox-advice: Codex runs isolated inbox analysis turns without shell or write access）
 //	  Given 開了主動建議、大腦換成假 codex 的實例
 //	  When 白名單群組來了一則點名訊息並跑一次建議
-//	  Then 建議送到主場，內容是 codex 回的分析；分析回合的指令列符合隔離分析回合
+//	  Then 建議送到主場，內容是 codex 回的分析；分析回合的指令列符合隔離分析回合；含引號、&、| 與多行的訊息完整出現在 stdin 的 prompt，命令列沒有它
+//	       再從控制台在這則建議的討論窗送訊息，討論串與主場都出現「這個 Provider 不支援建議討論」的白話訊息
 //
 // spectra-scenario: go-inbox-advice / Advice analysis on codex
+// spectra-scenario: go-inbox-advice / Discussion still refused
 func Test_Inbox_Advice_AnalyzedByCodex(t *testing.T) {
 	ctx, inst, feed := startInboxAdvice(t, nil, []int64{inboxGroupID})
 	log := filepath.Join(t.TempDir(), "codex-runs.jsonl")
@@ -64,7 +68,7 @@ func Test_Inbox_Advice_AnalyzedByCodex(t *testing.T) {
 	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPut, "/settings/api/config", config)
 
 	captureThenAdviceTick(ctx, t, inst, feed, inboxGroupID,
-		harness.ObservedText(500, inboxGroupID, true, "@alice 請確認活動名單範圍", true),
+		harness.ObservedText(500, inboxGroupID, true, "@alice 請確認活動名單範圍 \"A&B\" & echo x | more\n第二行 100% %PATH%", true),
 	)
 	waitAdviceNotice(t, inst)
 
@@ -72,9 +76,24 @@ func Test_Inbox_Advice_AnalyzedByCodex(t *testing.T) {
 	if len(advice) != 1 || readString(t, advice[0], "summary") != "codex 分析" {
 		t.Fatalf("advice list = %v", advice)
 	}
+	adviceID := int64(readNumber(t, advice[0], "id"))
+	inst.Console.Expect(ctx, t, http.StatusAccepted, http.MethodPost, fmt.Sprintf("/api/inbox/advice/%d/messages", adviceID), map[string]any{"text": "幫我改短一點"})
+	const notice = "目前大腦用的 AI Provider「Codex fake」不支援建議討論；建議討論目前只支援 Claude Code。"
+	harness.Eventually(t, eventTimeout, "the refusal shows in the discussion of the advice", func() bool {
+		thread := getAdviceThread(ctx, t, inst, adviceID, http.StatusOK)
+		messages, _ := thread["messages"].([]any)
+		for _, item := range messages {
+			if message, _ := item.(map[string]any); message["role"] == "brain" && message["text"] == notice {
+				return true
+			}
+		}
+		return false
+	})
+	inst.Bot.WaitDelivered(t, inst.ChatID, notice, eventTimeout)
+
 	var analysis []codexRun
 	for _, run := range readCodexRuns(t, log) {
-		if strings.Contains(run.Args[len(run.Args)-1], "inbox discussion advisor") {
+		if strings.Contains(run.Stdin, "inbox discussion advisor") {
 			analysis = append(analysis, run)
 		}
 	}
@@ -82,6 +101,14 @@ func Test_Inbox_Advice_AnalyzedByCodex(t *testing.T) {
 		t.Fatal("no analysis run reached codex")
 	}
 	for _, run := range analysis {
+		for _, fragment := range []string{`"A&B" & echo x | more`, "第二行 100% %PATH%"} {
+			if !strings.Contains(run.Stdin, fragment) {
+				t.Errorf("the prompt on stdin lacks %q: %q", fragment, run.Stdin)
+			}
+		}
+		if joined := strings.Join(run.Args, " "); run.Args[len(run.Args)-1] != "-" || strings.Contains(joined, "活動名單") || strings.Contains(joined, "inbox discussion advisor") || !strings.Contains(run.Stdin, "\n") {
+			t.Errorf("the prompt is not only on stdin: args %q", run.Args)
+		}
 		flags := strings.Join(run.Args[:len(run.Args)-1], " ")
 		for _, want := range []string{"exec --json --skip-git-repo-check --sandbox read-only", `-c approval_policy="never"`, `-c web_search="disabled"`, "--ignore-user-config", "--ephemeral",
 			"--disable shell_tool", "--disable unified_exec", "--disable multi_agent", "--disable apps", "--disable plugins", "--disable hooks", "--disable goals", "--disable image_generation", "--disable view_image"} {

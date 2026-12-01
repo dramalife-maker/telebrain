@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -432,5 +433,68 @@ func Test_Brain_Handle_RefusesToDiscussOnAnAnalysisOnlyAgent(t *testing.T) {
 	}
 	if !errors.Is(err, agent.ErrUngatedAgent) || len(fixture.messenger.operations()) != 0 {
 		t.Fatalf("err %v, operations %+v", err, fixture.messenger.operations())
+	}
+}
+
+// providerResolver resolves every agent to backend on the AI Provider named provider.
+type providerResolver struct {
+	backend  agent.Backend
+	provider string
+}
+
+func (resolver providerResolver) Resolve(context.Context, string) (agent.Resolved, error) {
+	return agent.Resolved{Backend: resolver.backend, Provider: resolver.provider}, nil
+}
+
+// operatorNotice is the text err has for the operator, "" when it has none.
+func operatorNotice(err error) string {
+	var told interface{ OperatorNotice() string }
+	if errors.As(err, &told) {
+		return told.OperatorNotice()
+	}
+	return ""
+}
+
+// Feature: 建議討論
+//
+//	Scenario: 回覆建議被拒時給操作者白話訊息，帶目前的 AI Provider 名稱；原本的錯誤仍可辨識（go-inbox-advice: Discussion still refused）
+//	  Given 大腦分別跑在 codex、kiro、cursor 的 Provider 上
+//	  When 使用者回覆建議通知
+//	  Then 錯誤給操作者的文字說明該 Provider 不支援建議討論、目前只支援 Claude Code，沒有「權限閘門」字樣；錯誤仍是 ErrUngatedAgent；
+//	       同一段文字記進這則建議的討論，沒有 Telegram 訊息 id
+//
+// spectra-scenario: go-inbox-advice / Discussion still refused
+func Test_Brain_Handle_TellsWhichProviderCannotDiscuss(t *testing.T) {
+	tests := []struct {
+		provider string
+		backend  func(*fakeBackend) agent.Backend
+	}{
+		{provider: "Codex", backend: func(fake *fakeBackend) agent.Backend { return analysisOnlyBackend{fake} }},
+		{provider: "Kiro (2)", backend: func(fake *fakeBackend) agent.Backend {
+			return declaringBackend{fakeBackend: fake, declared: acp.NewBackend("agent", nil, acp.KiroProfile{})}
+		}},
+		{provider: "Cursor", backend: func(fake *fakeBackend) agent.Backend {
+			return declaringBackend{fakeBackend: fake, declared: acp.NewBackend("agent", nil, acp.CursorProfile{})}
+		}},
+	}
+	for _, testCase := range tests {
+		t.Run(testCase.provider, func(t *testing.T) {
+			discussion := discussed()
+			backend := &fakeBackend{}
+			fixture := newFixture(t, func(options *brain.Options) {
+				options.Advice = discussion
+				options.Resolver = providerResolver{backend: testCase.backend(backend), provider: testCase.provider}
+			})
+
+			err := fixture.brain.Handle(t.Context(), replyMessage("獨特討論文字"))
+
+			want := "目前大腦用的 AI Provider「" + testCase.provider + "」不支援建議討論；建議討論目前只支援 Claude Code。"
+			if got := operatorNotice(err); got != want || !errors.Is(err, agent.ErrUngatedAgent) || strings.Contains(got, "權限閘門") {
+				t.Fatalf("notice %q, err %v", got, err)
+			}
+			if !slices.Equal(discussion.replies, []string{want}) || discussion.replyIDs[0] != nil {
+				t.Fatalf("recorded in the discussion: %q %v", discussion.replies, discussion.replyIDs)
+			}
+		})
 	}
 }

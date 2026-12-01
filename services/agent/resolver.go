@@ -42,5 +42,5 @@ func (resolver *Resolver) Resolve(ctx context.Context, name string) (domain.Reso
 	if !isRegistered {
 		return domain.Resolved{}, fmt.Errorf("agent profile %q 尚未支援", provider.Kind)
 	}
-	return domain.Resolved{Backend: factory(provider.Launch()), Model: config.Model, Effort: config.Effort}, nil
+	return domain.Resolved{Backend: factory(provider.Launch()), Provider: provider.Name, Model: config.Model, Effort: config.Effort}, nil
 }

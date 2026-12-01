@@ -156,7 +156,7 @@ func Test_Resolver_Resolve_CodexProfile(t *testing.T) {
 	resolved, err := agent.NewResolver(settings).Resolve(t.Context(), "reviewer")
 
 	backend, isCodex := resolved.Backend.(*codex.Backend)
-	if err != nil || !isCodex || strings.Join(backend.CommandLine(), " ") != "codex" || resolved.Model == nil || *resolved.Model != "gpt-5" {
+	if err != nil || !isCodex || strings.Join(backend.CommandLine(), " ") != "codex" || resolved.Model == nil || *resolved.Model != "gpt-5" || resolved.Provider != "Codex" {
 		t.Fatalf("resolved = %+v err = %v", resolved, err)
 	}
 }

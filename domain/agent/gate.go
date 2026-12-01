@@ -60,3 +60,24 @@ func RequireAnalysis(name string, resolved Resolved) error {
 	}
 	return fmt.Errorf("agent %q 不能分析不可信的收件匣內容：agent 要能讓每個工具都先經過權限閘門（claude-code），或能在沒有 shell、不能改檔的隔離回合分析（codex）：%w", name, ErrUngatedAgent)
 }
+
+// DiscussionRefusedError is an advice discussion refused because the agent of the conversation does not pass
+// RequireGated. It is an ErrUngatedAgent; Error is the text of the log and OperatorNotice the text for the operator.
+type DiscussionRefusedError struct {
+	AdviceID int64
+	// Provider is the name of the AI Provider that agent runs on.
+	Provider string
+}
+
+// Error implements error.
+func (refused *DiscussionRefusedError) Error() string {
+	return fmt.Sprintf("討論建議 #%d 需要尊重權限閘門的 agent（AI Provider %q）：%v", refused.AdviceID, refused.Provider, ErrUngatedAgent)
+}
+
+// Unwrap returns ErrUngatedAgent.
+func (refused *DiscussionRefusedError) Unwrap() error { return ErrUngatedAgent }
+
+// OperatorNotice is what the operator is told.
+func (refused *DiscussionRefusedError) OperatorNotice() string {
+	return fmt.Sprintf("目前大腦用的 AI Provider「%s」不支援建議討論；建議討論目前只支援 Claude Code。", refused.Provider)
+}

@@ -28,7 +28,9 @@ const defaultScript = `{"type":"thread.started","thread_id":"T1"}
 
 // capturedCall is what one fake codex process saw.
 type capturedCall struct {
-	Args  []string
+	Args []string
+	// Stdin is everything the process read from standard input.
+	Stdin string
 	Cwd   string
 	Token string
 	Term  string
@@ -39,8 +41,8 @@ type capturedCall struct {
 // runFakeCodex plays one codex turn: it records its command line, waits for stdin to close, and prints the script of
 // the turn. Script lines starting with "#exit N", "#stderr TEXT", "#sleep" and "#child" act instead of printing.
 func runFakeCodex(scriptsDir string) {
-	_, _ = io.Copy(io.Discard, os.Stdin)
-	turn := recordCall()
+	input, _ := io.ReadAll(os.Stdin)
+	turn := recordCall(string(input))
 	script, err := os.ReadFile(filepath.Join(scriptsDir, strconv.Itoa(turn)+".jsonl"))
 	if err != nil {
 		script = []byte(defaultScript)
@@ -66,7 +68,7 @@ func runFakeCodex(scriptsDir string) {
 }
 
 // recordCall appends this process's command line to the capture file and returns the 1-based turn number.
-func recordCall() int {
+func recordCall(input string) int {
 	path := os.Getenv(fakeCaptureEnv)
 	if path == "" {
 		return 1
@@ -80,7 +82,7 @@ func recordCall() int {
 			tokenEnv[name] = value
 		}
 	}
-	entry, _ := json.Marshal(capturedCall{Args: os.Args[1:], Cwd: workDir, Token: os.Getenv("TELEBRAIN_MCP_TOKEN"), Term: os.Getenv("TERM"), TokenEnv: tokenEnv})
+	entry, _ := json.Marshal(capturedCall{Args: os.Args[1:], Stdin: input, Cwd: workDir, Token: os.Getenv("TELEBRAIN_MCP_TOKEN"), Term: os.Getenv("TERM"), TokenEnv: tokenEnv})
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
 	if err == nil {
 		fmt.Fprintln(file, string(entry))

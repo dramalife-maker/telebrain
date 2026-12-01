@@ -3,6 +3,7 @@ package conversation
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strconv"
@@ -358,8 +359,18 @@ func route(
 	}
 	if err := handler.Handle(ctx, message); err != nil {
 		slog.ErrorContext(ctx, "could not handle the message", "chat_id", message.ConversationID, "error", err)
-		reply(ctx, messenger, message, handleFailure+err.Error())
+		reply(ctx, messenger, message, failureReply(err))
 	}
+}
+
+// failureReply is what the chat is told when its message could not be handled; a refused advice discussion has its own
+// words for the operator.
+func failureReply(err error) string {
+	var refused *domain.DiscussionRefusedError
+	if errors.As(err, &refused) {
+		return refused.OperatorNotice()
+	}
+	return handleFailure + err.Error()
 }
 
 // reply sends text to the conversation of message.

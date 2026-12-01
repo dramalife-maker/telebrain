@@ -43,9 +43,9 @@ func Test_Backend_IsolatedAnalysis_CommandLine(t *testing.T) {
 
 	finished, err := session.Prompt(t.Context(), "analyze")
 
-	want := "exec --json --skip-git-repo-check " + isolationFlags + " -C " + workDir + " -m gpt-5 analyze"
+	want := "exec --json --skip-git-repo-check " + isolationFlags + " -C " + workDir + " -m gpt-5 -"
 	calls := h.calls()
-	if err != nil || finished.StopReason != "end_turn" || len(calls) != 1 || strings.Join(calls[0].Args, " ") != want {
+	if err != nil || finished.StopReason != "end_turn" || len(calls) != 1 || strings.Join(calls[0].Args, " ") != want || calls[0].Stdin != "analyze" {
 		t.Fatalf("finished %+v err %v calls %+v\nwant %q", finished, err, calls, want)
 	}
 	if calls[0].Token != "" || len(calls[0].TokenEnv) > 1 || slices.Contains(calls[0].Args, "--dangerously-bypass-approvals-and-sandbox") {

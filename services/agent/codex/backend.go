@@ -25,6 +25,8 @@ const (
 	missingCompletion    = "codex stream ended without turn.completed"
 	maxJSONLLineBytes    = 16 * 1024 * 1024
 	initialLineCapacity  = 64 * 1024
+	// promptFromStdin is the prompt argument that makes codex read the prompt from standard input.
+	promptFromStdin = "-"
 )
 
 // isolationArgs are the exec flags of an isolated analysis turn: a read-only sandbox, no approval requests, no web
@@ -173,10 +175,12 @@ func (active *session) endTurn() bool {
 // Close implements domain.Session; there is no process between turns.
 func (active *session) Close(context.Context) error { return nil }
 
-// commandArgs is the argument list of one turn: a new session passes -C, a continued one resumes by thread id.
-func (active *session) commandArgs(prompt string) []string {
+// commandArgs is the argument list of one turn: a new session passes -C, a continued one resumes by thread id. The
+// prompt must not be an argument: codex installed as codex.cmd runs through cmd.exe, which executes what an argument
+// says after a quote or an ampersand and ends the command at a line break.
+func (active *session) commandArgs() []string {
 	if active.options.IsolatedAnalysis {
-		return active.isolatedCommandArgs(prompt)
+		return active.isolatedCommandArgs()
 	}
 	args := append([]string(nil), active.backend.args...)
 	threadID := active.ID()
@@ -191,12 +195,12 @@ func (active *session) commandArgs(prompt string) []string {
 	}
 	args = append(args, active.modelArgs()...)
 	args = append(args, mcpOverrides(active.options.MCPServers)...)
-	return append(args, prompt)
+	return append(args, promptFromStdin)
 }
 
 // isolatedCommandArgs is the argument list of an isolated analysis turn. The configured base arguments must not be part
 // of it, because they could undo the isolation; it names no MCP server.
-func (active *session) isolatedCommandArgs(prompt string) []string {
+func (active *session) isolatedCommandArgs() []string {
 	args := append([]string{"exec", "--json", "--skip-git-repo-check"}, isolationArgs...)
 	for _, feature := range isolationDisabled {
 		args = append(args, "--disable", feature)
@@ -205,7 +209,7 @@ func (active *session) isolatedCommandArgs(prompt string) []string {
 		args = append(args, "-C", active.options.Cwd)
 	}
 	args = append(args, active.modelArgs()...)
-	return append(args, prompt)
+	return append(args, promptFromStdin)
 }
 
 func (active *session) modelArgs() []string {
@@ -240,16 +244,13 @@ func (active *session) Prompt(ctx context.Context, text string) (domain.Finished
 	if active.options.IsolatedAnalysis {
 		servers, keepThread = nil, func(string) {}
 	}
-	command := exec.Command(proc.ResolveCommand(active.backend.command), active.commandArgs(text)...)
+	command := exec.Command(proc.ResolveCommand(active.backend.command), active.commandArgs()...)
 	command.Dir = active.options.Cwd
 	command.Env = environment(active.backend.env, servers)
 	proc.Configure(command)
 	var stderr bytes.Buffer
 	command.Stderr = &stderr
-	stdin, err := command.StdinPipe()
-	if err != nil {
-		return domain.Finished{}, fmt.Errorf("codex stdin: %w", err)
-	}
+	command.Stdin = strings.NewReader(text)
 	stdout, err := command.StdoutPipe()
 	if err != nil {
 		return domain.Finished{}, fmt.Errorf("codex stdout: %w", err)
@@ -258,7 +259,6 @@ func (active *session) Prompt(ctx context.Context, text string) (domain.Finished
 		return domain.Finished{}, fmt.Errorf("start codex %q: %w", active.backend.command, err)
 	}
 	proc.Started(command)
-	_ = stdin.Close()
 
 	active.startTurn(command)
 	var timedOut atomic.Bool
