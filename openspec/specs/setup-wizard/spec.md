@@ -673,7 +673,7 @@ tests:
 ---
 ### Requirement: Completion view and next steps checklist
 
-After save and start (and the inbox step when it is shown), the wizard SHALL show a completion view with a next-steps checklist. The required item SHALL ask the operator to send a message to the bot in Telegram and SHALL be checked once the brain has delivered at least one reply; when the most recent brain turn failed, the item SHALL show the failure reason and the login instructions of the selected AI Provider. The optional items SHALL be connecting the inbox, registering a project and enabling auto-start on login. Connecting the inbox and registering a project SHALL each offer a control that opens the matching settings; enabling auto-start SHALL show instructions to tick the login auto-start item in the tray icon's menu. Each optional item SHALL be checked from the server state (user client connected with at least one whitelisted chat, at least one registered project, the auto-start value present). The same checklist SHALL appear on the Overview until every item is checked or the operator dismisses it; the dismissal SHALL be remembered in the browser.
+After save and start (and the inbox step when it is shown), the wizard SHALL show a completion view with a next-steps checklist. The required item SHALL ask the operator to send a message to the bot in Telegram and SHALL be checked once the brain has delivered at least one reply; when the most recent brain turn failed, the item SHALL show the failure reason and the login instructions of the selected AI Provider. The optional items SHALL be connecting the inbox, registering a project and enabling auto-start on login. Connecting the inbox and registering a project SHALL each offer a control that opens the matching settings; enabling auto-start SHALL show instructions to tick the login auto-start item in the tray icon's menu. Each optional item SHALL be checked from the server state (user client connected with at least one whitelisted chat, at least one registered project, the auto-start value present). The same checklist SHALL appear on the Overview until every item is checked or the operator dismisses it. The dismissal SHALL be stored on the server in `app_settings.onboarding_checklist_dismissed`, reported as `dismissed` by `GET /api/onboarding` and set by `POST /api/onboarding/dismiss`; saving, importing or applying settings SHALL NOT change it.
 
 #### Scenario: First reply checks the item
 
@@ -697,107 +697,47 @@ After save and start (and the inbox step when it is shown), the wizard SHALL sho
 - **WHEN** the operator dismisses the checklist on the Overview
 - **THEN** it no longer appears there after reloading
 
+#### Scenario: Dismissal is shared across browsers
+
+- **GIVEN** the operator dismissed the checklist in the tray window
+- **WHEN** the console is opened in another browser or on another port
+- **THEN** the Overview does not show the checklist
+
+#### Scenario: Saving settings keeps the dismissal
+
+- **GIVEN** the checklist was dismissed
+- **WHEN** the operator saves the settings page
+- **THEN** `GET /api/onboarding` still reports `dismissed` as true
+
 
 <!-- @trace
-source: setup-wizard-skeleton
+source: onboarding-dismiss-server
 updated: 2026-12-01
 code:
   - AGENTS.md
   - CHANGELOG.md
-  - README.md
-  - application/onboarding/query/get_checklist.go
-  - application/settings/command/save_config.go
-  - application/settings/command/start_setup.go
-  - application/settings/command/use_free_port.go
-  - application/settings/query/list_setup_chats.go
-  - cmd/server/autostart_other.go
-  - cmd/server/autostart_windows.go
-  - cmd/server/onboarding.go
-  - cmd/server/providers.go
-  - cmd/server/tray_windows.go
+  - application/onboarding/command/dismiss_checklist.go
+  - application/onboarding/query/get_dismissal.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
   - cmd/server/wire.go
   - cmd/server/wire_gen.go
-  - contract-tests/harness/fakebot.go
-  - contract-tests/harness/instance.go
   - controllers/onboarding/controller.go
-  - controllers/settings/controller.go
-  - controllers/settings/dto/dto.go
-  - controllers/setup/controller.go
-  - controllers/setup/detect.go
-  - controllers/setup/use_free_port.go
-  - controllers/status/controller.go
+  - database/repository/onboarding.go
   - docs/design/frontend.md
-  - docs/design/implementation-gap.md
-  - domain/event/event.go
-  - domain/onboarding/onboarding.go
-  - domain/runtime/runtime.go
-  - domain/settings/ports.go
-  - domain/settings/setup_detect.go
+  - domain/onboarding/dismissal.go
   - routers/console.go
   - scripts/test-views.cjs
-  - services/brain/brain.go
-  - services/conversation/service.go
-  - services/desktop/console.go
-  - services/desktop/window.go
-  - services/events/sources.go
-  - services/onboarding/turn_log.go
-  - services/supervisor/gate.go
-  - services/supervisor/state.go
-  - services/supervisor/supervisor.go
-  - services/telegram/client.go
-  - services/telegram/detect.go
-  - views/css/pages.css
-  - views/css/shell.css
   - views/index.html
-  - views/js/app.js
-  - views/js/core/events.js
-  - views/js/core/state.js
-  - views/js/settings/actions.js
-  - views/js/settings/agents.js
-  - views/js/settings/brain-guides.js
-  - views/js/settings/brain-setup.js
-  - views/js/settings/chat.js
-  - views/js/settings/form.js
-  - views/js/settings/models.js
-  - views/js/settings/port-conflict.js
-  - views/js/settings/providers.js
-  - views/js/settings/readfirst.js
   - views/js/settings/setup.js
-  - views/js/settings/state.js
   - views/js/shell/checklist.js
-  - views/js/shell/nav.js
-  - views/js/shell/status.js
 tests:
-  - application/onboarding/unit_test/query/get_checklist_test.go
-  - application/settings/unit_test/command/fakes_test.go
-  - application/settings/unit_test/command/first_start_port_test.go
-  - application/settings/unit_test/command/start_setup_test.go
-  - application/settings/unit_test/query/list_setup_chats_test.go
-  - cmd/server/open_on_start_windows_test.go
-  - contract-tests/setup_detect_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
   - contract-tests/setup_wizard_test.go
   - controllers/onboarding/controller_test.go
-  - controllers/settings/controller_leak_test.go
-  - controllers/settings/controller_test.go
-  - controllers/settings/provider_save_test.go
-  - controllers/setup/controller_test.go
-  - controllers/setup/detect_test.go
-  - controllers/setup/use_free_port_test.go
-  - controllers/status/controller_test.go
-  - domain/settings/ports_test.go
-  - domain/settings/setup_detect_test.go
-  - services/brain/turn_record_test.go
-  - services/desktop/console_test.go
-  - services/events/sources_test.go
-  - services/onboarding/turn_log_test.go
-  - services/supervisor/inbox_test.go
-  - services/supervisor/port_conflict_test.go
-  - services/supervisor/startup_test.go
-  - services/supervisor/state_internal_test.go
-  - services/supervisor/state_test.go
-  - services/supervisor/supervisor_test.go
-  - services/supervisor/sync_test.go
-  - services/telegram/detect_test.go
+  - database/repository/onboarding_test.go
+  - routers/onboarding_test.go
 -->
 
 ---
