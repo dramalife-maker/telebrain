@@ -98,3 +98,145 @@ Selecting an agent whose profile has no registry entry SHALL produce an error va
 - **GIVEN** an enabled agent with profile `codex` and no codex entry registered
 - **WHEN** the resolver is asked for that agent
 - **THEN** it returns an error that names the profile, and no process has been started
+
+---
+### Requirement: Batch launchers refuse unsafe arguments
+
+When the resolved agent executable is a `.cmd` or `.bat` file, the launcher SHALL refuse to start the process if any argument contains a character outside the safe set (letters, digits, and `. _ : / \ - = [ ] , *`), and SHALL return an error instead. The refusal SHALL apply to every agent launch path, including normal turns, isolated turns and handshakes.
+
+#### Scenario: Model name with a shell metacharacter
+
+- **GIVEN** the resolved codex executable is `codex.cmd`
+- **WHEN** a turn is started with model `x&echo>injected`
+- **THEN** no process is started, no command runs, and the turn fails with an error
+
+#### Scenario: Ordinary arguments still launch
+
+- **GIVEN** the resolved executable is a `.cmd` file
+- **WHEN** a turn is started with model `gpt-5.5` and effort `high`
+- **THEN** the process starts with those arguments
+
+
+<!-- @trace
+source: agent-argv-hardening
+updated: 2026-12-01
+code:
+  - application/followup/command/followup.go
+  - application/schedule/command/schedule.go
+  - domain/agent/modelvalue.go
+  - domain/schedule/schedule.go
+  - domain/settings/validate.go
+  - services/agent/acp/backend.go
+  - services/agent/acp/handshake.go
+  - services/agent/codex/backend.go
+  - services/agent/codex/handshake.go
+  - services/agent/codex/mcp.go
+  - services/agent/proc/command.go
+  - services/agent/proc/command_other.go
+  - services/agent/proc/command_windows.go
+  - services/agent/proc/proc_other.go
+  - services/agent/proc/proc_windows.go
+tests:
+  - application/followup/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - contract-tests/inbox_advice_codex_test.go
+  - contract-tests/schedule_agent_model_test.go
+  - domain/agent/modelvalue_test.go
+  - domain/settings/config_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/codex/backend_test.go
+  - services/agent/codex/batch_windows_test.go
+  - services/agent/codex/isolated_test.go
+  - services/agent/codex/mcp_test.go
+  - services/agent/proc/command_windows_test.go
+-->
+
+---
+### Requirement: Agent model and effort values are validated on input
+
+An agent model or effort value SHALL contain only letters, digits and `. _ : / - [ ]`, with at most 128 characters. Saving an agent through the settings API, and the MCP tools `schedule_add`, `schedule_edit` and `followup_add`, SHALL reject any other value with an error and store nothing.
+
+#### Scenario: Brain schedules with an injected model
+
+- **WHEN** the brain calls `schedule_add` with `agent_model` `x&calc`
+- **THEN** the tool returns an error and no schedule is stored
+
+
+<!-- @trace
+source: agent-argv-hardening
+updated: 2026-12-01
+code:
+  - application/followup/command/followup.go
+  - application/schedule/command/schedule.go
+  - domain/agent/modelvalue.go
+  - domain/schedule/schedule.go
+  - domain/settings/validate.go
+  - services/agent/acp/backend.go
+  - services/agent/acp/handshake.go
+  - services/agent/codex/backend.go
+  - services/agent/codex/handshake.go
+  - services/agent/codex/mcp.go
+  - services/agent/proc/command.go
+  - services/agent/proc/command_other.go
+  - services/agent/proc/command_windows.go
+  - services/agent/proc/proc_other.go
+  - services/agent/proc/proc_windows.go
+tests:
+  - application/followup/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - contract-tests/inbox_advice_codex_test.go
+  - contract-tests/schedule_agent_model_test.go
+  - domain/agent/modelvalue_test.go
+  - domain/settings/config_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/codex/backend_test.go
+  - services/agent/codex/batch_windows_test.go
+  - services/agent/codex/isolated_test.go
+  - services/agent/codex/mcp_test.go
+  - services/agent/proc/command_windows_test.go
+-->
+
+---
+### Requirement: Codex runs in the project directory without a path argument
+
+The codex backend SHALL set the project directory as the process working directory and SHALL NOT pass the project path as a command-line argument.
+
+#### Scenario: Project with a special character in its folder name
+
+- **GIVEN** a project whose folder name contains `&`
+- **WHEN** a codex turn runs for that project
+- **THEN** the project path does not appear in the process arguments and the turn runs in that folder
+
+<!-- @trace
+source: agent-argv-hardening
+updated: 2026-12-01
+code:
+  - application/followup/command/followup.go
+  - application/schedule/command/schedule.go
+  - domain/agent/modelvalue.go
+  - domain/schedule/schedule.go
+  - domain/settings/validate.go
+  - services/agent/acp/backend.go
+  - services/agent/acp/handshake.go
+  - services/agent/codex/backend.go
+  - services/agent/codex/handshake.go
+  - services/agent/codex/mcp.go
+  - services/agent/proc/command.go
+  - services/agent/proc/command_other.go
+  - services/agent/proc/command_windows.go
+  - services/agent/proc/proc_other.go
+  - services/agent/proc/proc_windows.go
+tests:
+  - application/followup/unit_test/command/command_test.go
+  - application/schedule/unit_test/command/command_test.go
+  - contract-tests/inbox_advice_codex_test.go
+  - contract-tests/schedule_agent_model_test.go
+  - domain/agent/modelvalue_test.go
+  - domain/settings/config_test.go
+  - services/agent/acp/batch_windows_test.go
+  - services/agent/codex/backend_test.go
+  - services/agent/codex/batch_windows_test.go
+  - services/agent/codex/isolated_test.go
+  - services/agent/codex/mcp_test.go
+  - services/agent/proc/command_windows_test.go
+-->
