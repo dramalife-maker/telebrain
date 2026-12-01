@@ -65,6 +65,12 @@ make build-desktop    # 只用於 Windows：產生 telebrain-desktop.exe（沒�
 編出來是單一執行檔：SQLite 用純 Go 驅動，不依賴系統裝的 SQLite，也不需要 CGO；控制台前端已內嵌。
 版本字串取最近的 git tag 加 commit（見 `Makefile`），所以 clone 時要帶 tag。
 
+Windows 執行檔的圖示（`assets/icon.ico`）與版本資訊（產品名稱 telebrain、檔案版本＝建置版號）由 `make winres` 產生，
+`make build` 與 `make build-desktop` 會先跑它：用 `go run` 執行固定版本的 go-winres，不用另外安裝（第一次要下載模組），
+輸出根目錄的 `rsrc_windows_<arch>.syso`（不進版控），`go build` 會把它連進 Windows 執行檔，其他平台忽略。
+設定在 `winres/winres.json`。沒有 `.git` 的原始碼副本照樣帶圖示，版號用 `make build-desktop VERSION=<版號> GIT_COMMIT=<commit>`
+帶入，沒帶時檔案版本是 0.0.0。直接 `go build` 不會產生資源，只會連進先前留下的 `.syso`。
+
 依賴以 Go workspace 管理（`go.work` 內含根模組與 `pkg/`），一般的 `go build`、`go test` 直接可用。
 
 ### 開發期間快速啟動

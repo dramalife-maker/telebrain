@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- Windows 執行檔沒有圖示：`telebrain-desktop.exe` 與 `telebrain.exe` 現在帶 telebrain 圖示（檔案總管、視窗標題列、工作列、Alt+Tab）與版本資訊。
+
 ### Changed
 
 - 總覽「下一步」清單的「不再顯示」改由伺服器記住：系統匣視窗、外部瀏覽器、換 port 都一致，存設定與重啟不會讓清單重新出現。以前記在瀏覽器裡的標記不搬過來，升級後需要再按一次。

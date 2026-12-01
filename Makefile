@@ -9,7 +9,13 @@ TRAY_DEFAULT := -X telebrain/cmd/server.defaultTray=true
 GOLANGCI_LINT ?= golangci-lint
 WIRE ?= wire
 
-.PHONY: init linter build build-desktop wire test contract-test
+# Windows 資源（圖示與版本資訊）：go build 會把根目錄的 rsrc_windows_<arch>.syso 連進 exe，其他平台忽略。
+GO_WINRES := github.com/tc-hib/go-winres@v0.3.3
+WINRES_OUT ?= rsrc
+# 沒有 .git 又沒帶 VERSION 時的版號。
+WINRES_VERSION = $(or $(VERSION),0.0.0)
+
+.PHONY: init linter winres build build-desktop wire test contract-test
 
 init: ## Init project
 	@echo "init project..."
@@ -20,10 +26,16 @@ linter: ## Linter
 	"$(GOLANGCI_LINT)" run --timeout 5m ./...
 	cd pkg && "$(GOLANGCI_LINT)" run --timeout 5m ./...
 
-build: ## Build exec
+# 產生器在本機執行，不受交叉編譯的 GOOS／GOARCH 影響。
+winres: export GOOS :=
+winres: export GOARCH :=
+winres: ## Generate the Windows resources from winres/winres.json
+	go run $(GO_WINRES) make --in winres/winres.json --arch amd64,arm64 --out "$(WINRES_OUT)" --file-version=$(WINRES_VERSION) --product-version=$(WINRES_VERSION)
+
+build: winres ## Build exec
 	go build -ldflags "$(LDFLAGS)"
 
-build-desktop: ## Build the Windows tray executable (no console window)
+build-desktop: winres ## Build the Windows tray executable (no console window)
 	go build -ldflags "-H windowsgui $(TRAY_DEFAULT) $(LDFLAGS)" -o telebrain-desktop.exe
 
 wire: ## Generate wireinject
