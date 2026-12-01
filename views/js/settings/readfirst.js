@@ -230,7 +230,7 @@ function filterSettingsGroups() {
         collectionMatch = collectionMatch || match;
       }
     } else if (name === 'models') {
-      for (const p of ['claude-code', 'cursor', 'kiro', 'codex', 'agy']) {
+      for (const p of ['claude-code', 'cursor', 'codex', 'agy']) {
         const models = (typeof modelCache !== 'undefined' && modelCache[p]) || [];
         for (const m of models) {
           if (m.id.toLowerCase().includes(query) || (m.label || '').toLowerCase().includes(query)) {

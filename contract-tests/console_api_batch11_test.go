@@ -198,23 +198,23 @@ func Test_Models_API_ListAndToggle(t *testing.T) {
 		t.Fatalf("haiku = %v in %v", haiku, models)
 	}
 
-	inst.SeedCLIModels(t, "kiro", []harness.ModelSeed{
+	inst.SeedCLIModels(t, "agy", []harness.ModelSeed{
 		{ID: "model-a", Label: "A", Enabled: true},
 	})
-	kiro := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet,
-		"/api/models?profile=kiro", nil).DecodeObject(t)
-	if kiro["ok"] != true {
-		t.Fatalf("kiro models = %v", kiro)
+	agy := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet,
+		"/api/models?profile=agy", nil).DecodeObject(t)
+	if agy["ok"] != true {
+		t.Fatalf("agy models = %v", agy)
 	}
 	found := false
-	for _, element := range readList(t, kiro, "models") {
+	for _, element := range readList(t, agy, "models") {
 		row := element.(map[string]any)
 		if row["id"] == "model-a" && row["source"] == "cli" && row["enabled"] == true {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("seeded kiro model missing: %v", kiro)
+		t.Fatalf("seeded agy model missing: %v", agy)
 	}
 
 	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPut, "/api/models/toggle", map[string]any{

@@ -46,20 +46,6 @@ const BRAIN_GUIDES = {
       { label: 'Antigravity CLI 的 ACP 說明', url: 'https://antigravity.google/docs/cli/acp/' },
     ],
   },
-  kiro: {
-    name: 'Kiro',
-    install: [
-      { text: '官方列出的 Windows 版本是 Windows 11。在 PowerShell 安裝 Kiro CLI。', command: 'irm https://cli.kiro.dev/install.ps1 | iex' },
-      { text: '開一個新的 PowerShell，確認裝好了。', command: 'kiro-cli --version' },
-    ],
-    login: [
-      { text: '登入，照畫面選擇登入方式。', command: 'kiro-cli login' },
-    ],
-    links: [
-      { label: 'Kiro CLI 安裝說明', url: 'https://kiro.dev/docs/getting-started/installation/' },
-      { label: 'Kiro 登入說明', url: 'https://kiro.dev/docs/getting-started/authentication/' },
-    ],
-  },
   codex: {
     name: 'Codex',
     limit: '可做收件匣分類與主動建議分析（注意聊天中的提示注入），不能用於建議討論與 AI 建議外部同步設定',

@@ -29,7 +29,7 @@ type probeFake struct {
 func (probe *probeFake) Detect(context.Context) []settingsdomain.BrainProfile {
 	return []settingsdomain.BrainProfile{
 		{Profile: settingsdomain.ProfileClaudeCode, Command: "claude-agent-acp", Installed: true, SupportsInbox: true},
-		{Profile: settingsdomain.ProfileKiro, Command: "kiro-cli"},
+		{Profile: settingsdomain.ProfileAgy, Command: "agy"},
 	}
 }
 
@@ -60,13 +60,13 @@ func call(t *testing.T, probe *probeFake, method, path, body string) (int, strin
 // Feature: 大腦偵測 API
 //
 //	Scenario: GET 回傳每個 profile 的指令、安裝狀態與收件匣支援（setup-wizard-brain-step: Brain profile detection API）
-//	  Given 偵測到已安裝的 claude-code 與未安裝的 kiro
+//	  Given 偵測到已安裝的 claude-code 與未安裝的 agy
 //	  When GET agents
 //	  Then 200，JSON 含 ok 與兩筆 profile／command／installed／inbox_supported
 func Test_Controller_List_ReturnsProfiles(t *testing.T) {
 	status, body := call(t, &probeFake{}, http.MethodGet, "/agents", "")
 
-	want := `{"ok":true,"agents":[{"profile":"claude-code","command":"claude-agent-acp","installed":true,"inbox_supported":true},{"profile":"kiro","command":"kiro-cli","installed":false,"inbox_supported":false}]}`
+	want := `{"ok":true,"agents":[{"profile":"claude-code","command":"claude-agent-acp","installed":true,"inbox_supported":true},{"profile":"agy","command":"agy","installed":false,"inbox_supported":false}]}`
 	if status != http.StatusOK || body != want {
 		t.Fatalf("status %d body %s", status, body)
 	}

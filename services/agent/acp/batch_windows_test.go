@@ -1,14 +1,12 @@
 package acp_test
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
 	domain "telebrain/domain/agent"
 	"telebrain/services/agent/acp"
-	"telebrain/services/agent/proc"
 )
 
 // npmShim writes name.cmd in a new directory; it passes its arguments on to the fake agent the way an npm launcher does.
@@ -47,36 +45,6 @@ func Test_Backend_BatchCommand_ProfileArgumentsLaunch(t *testing.T) {
 
 			if handshakeErr != nil || openErr != nil {
 				t.Fatalf("handshake %v, open %v", handshakeErr, openErr)
-			}
-		})
-	}
-}
-
-// Feature: 經 cmd.exe 啟動的 ACP agent
-//
-//	Scenario: kiro 的模型名稱或 effort 藏指令時不啟動（go-agent-backends: Batch launchers refuse unsafe arguments）
-//	  Given 經 .cmd 啟動的 kiro 後端
-//	  When 以藏指令的 model 或 effort 開 session
-//	  Then 回 ErrUnsafeBatchLaunch；沒有產生檔案
-//
-// spectra-scenario: go-agent-backends / Model name with a shell metacharacter
-func Test_Backend_BatchCommand_RefusesAnInjectedKiroModel(t *testing.T) {
-	injected, plain := "x&echo>injected", "auto"
-	for name, values := range map[string][2]*string{"model": {&injected, nil}, "effort": {&plain, &injected}} {
-		t.Run(name, func(t *testing.T) {
-			directory := t.TempDir()
-			t.Chdir(directory)
-			_, capturePath := newBackend(t, modeNormal)
-			backend := acp.NewBackend(npmShim(t, "kiro-cli"), []string{"acp"}, acp.KiroProfile{})
-			options := openOptions(&eventRecorder{}, &fixedGate{})
-			options.Model, options.Effort = values[0], values[1]
-
-			_, err := backend.Open(t.Context(), options)
-
-			_, markerErr := os.Stat(filepath.Join(directory, "injected"))
-			_, captureErr := os.Stat(capturePath)
-			if !errors.Is(err, proc.ErrUnsafeBatchLaunch) || !os.IsNotExist(markerErr) || !os.IsNotExist(captureErr) {
-				t.Fatalf("err %v, marker %v, the agent ran %v", err, markerErr, captureErr == nil)
 			}
 		})
 	}

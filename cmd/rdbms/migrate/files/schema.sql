@@ -286,7 +286,7 @@ CREATE TABLE IF NOT EXISTS chat_allowed (
 -- JSON 陣列（含空陣列）代表明確指定的 args；env_json 的值是秘密。同一 kind id 最小的那筆是它的預設 Provider。
 CREATE TABLE IF NOT EXISTS providers (
     id        INTEGER PRIMARY KEY AUTOINCREMENT,
-    kind      TEXT    NOT NULL CHECK (kind IN ('claude-code', 'cursor', 'agy', 'kiro', 'codex')),
+    kind      TEXT    NOT NULL CHECK (kind IN ('claude-code', 'cursor', 'agy', 'codex')),
     name      TEXT    NOT NULL UNIQUE CHECK (length(trim(name)) > 0),
     command   TEXT    NOT NULL DEFAULT '',
     args_json TEXT    CHECK (args_json IS NULL OR (json_valid(args_json) AND json_type(args_json) = 'array')),
@@ -297,7 +297,6 @@ INSERT OR IGNORE INTO providers (id, kind, name) VALUES
     (1, 'claude-code', 'Claude Code'),
     (2, 'cursor', 'Cursor'),
     (3, 'agy', 'Antigravity'),
-    (4, 'kiro', 'Kiro'),
     (5, 'codex', 'Codex');
 
 -- 可派工的 agent：名稱加上它使用的 AI Provider。idx_agents_provider_id 由 migration 建立。

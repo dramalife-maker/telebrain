@@ -24,19 +24,6 @@ type Profile interface {
 	ApplyModelEffort(ctx context.Context, rpc RPC, sessionID string, model, effort *string) error
 }
 
-// ModelSpawner is implemented by a profile whose CLI takes the model and effort as arguments when it starts instead of
-// through the session.
-type ModelSpawner interface {
-	// SpawnModelArgs appends the arguments of the model and effort that are not nil to the arguments of SpawnArgs.
-	SpawnModelArgs(args []string, model, effort *string) []string
-}
-
-// GateEnforcer is implemented by a profile that declares whether its CLI asks the permission gate before every tool
-// call; a profile without it is taken to ask.
-type GateEnforcer interface {
-	EnforcesPermissionGate() bool
-}
-
 // everyToolAsker is implemented by a profile whose CLI can be told, by the request that opens or resumes a session, to
 // ask the permission gate before every tool call.
 type everyToolAsker interface {

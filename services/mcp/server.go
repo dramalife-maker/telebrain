@@ -106,8 +106,6 @@ func PermissionTitles(tool string) []string {
 		ServerName + ": " + tool,
 		ServerName + "-" + tool + ": " + tool,
 		ServerName + "-" + tool,
-		"Running: @" + ServerName + "/" + tool,
-		"@" + ServerName + "/" + tool,
 		tool,
 	}
 }

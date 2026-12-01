@@ -73,13 +73,13 @@ func Test_Backend_AskBeforeEveryTool(t *testing.T) {
 // Feature: 每個工具都徵詢的 session
 //
 //	Scenario: 做不到每個工具都徵詢的 profile 被要求時，開新與恢復都在啟動行程前拒絕（go-inbox-advice: Untrusted turns need a backend that asks before every tool）
-//	  Given cursor、agy、kiro 與沒有 profile 的後端，指令指向不存在的檔案
+//	  Given cursor、agy 與沒有 profile 的後端，指令指向不存在的檔案
 //	  When 要求每個工具都徵詢地開新與恢復
 //	  Then 都回 ErrUngatedAgent，而不是指令啟動失敗
 //
 // spectra-scenario: go-inbox-advice / Cursor brain with advice analysis
 func Test_Backend_AskBeforeEveryTool_RefusedBeforeAProcessStarts(t *testing.T) {
-	profiles := map[string]acp.Profile{"cursor": acp.CursorProfile{}, "agy": acp.AgyProfile{}, "kiro": acp.KiroProfile{}, "none": nil}
+	profiles := map[string]acp.Profile{"cursor": acp.CursorProfile{}, "agy": acp.AgyProfile{}, "none": nil}
 	for name, profile := range profiles {
 		t.Run(name, func(t *testing.T) {
 			backend := acp.NewBackend(filepath.Join(t.TempDir(), "missing-agent"), nil, profile)

@@ -35,7 +35,7 @@ var legacyAgents = []legacyAgent{
 	{name: "expanded", profile: "claude-code", command: "claude-agent-acp", args: `["--allowedTools","mcp__*"]`, enabled: 1, wantProvider: "Claude Code", wantArgv: []string{"claude-agent-acp", "--allowedTools", "mcp__*"}},
 	{name: "blank-command", profile: "claude-code", command: "", enabled: 1, wantProvider: "Claude Code", wantArgv: []string{"claude-agent-acp", "--allowedTools", "mcp__*"}},
 	{name: "spaces-command", profile: "cursor", command: "   ", enabled: 1, wantProvider: "Cursor", wantArgv: []string{"agent", "acp"}},
-	{name: "null-args", profile: "kiro", command: "kiro-cli", enabled: 1, wantProvider: "Kiro", wantArgv: []string{"kiro-cli", "acp"}},
+	{name: "null-args", profile: "agy", command: "agy", enabled: 1, wantProvider: "Antigravity", wantArgv: []string{"agy", "acp"}},
 	{name: "no-args", profile: "cursor", command: "agent", args: `[]`, enabled: 1, wantProvider: "Cursor (2)", wantArgv: []string{"agent"}},
 	{name: "custom-args", profile: "cursor", command: "agent", args: `["acp","--fast"]`, enabled: 1, wantProvider: "Cursor (3)", wantArgv: []string{"agent", "acp", "--fast"}},
 	{name: "codex-no-args", profile: "codex", command: "codex", args: `[]`, enabled: 1, wantProvider: "Codex", wantArgv: []string{"codex"}},
@@ -74,7 +74,7 @@ func readText(ctx context.Context, t *testing.T, db *gorm.DB, query string) []st
 const providerRows = `SELECT id || '|' || kind || '|' || name || '|' || command || '|' || ifnull(args_json, 'NULL') || '|' || env_json FROM providers ORDER BY id`
 
 var seededProviderRows = []string{
-	"1|claude-code|Claude Code||NULL|{}", "2|cursor|Cursor||NULL|{}", "3|agy|Antigravity||NULL|{}", "4|kiro|Kiro||NULL|{}", "5|codex|Codex||NULL|{}",
+	"1|claude-code|Claude Code||NULL|{}", "2|cursor|Cursor||NULL|{}", "3|agy|Antigravity||NULL|{}", "5|codex|Codex||NULL|{}",
 }
 
 const sessionForeignKeys = `SELECT "from" || ' -> ' || "table" || '(' || "to" || ') ' || on_update || ' / ' || on_delete FROM pragma_foreign_key_list('sessions') ORDER BY "from"`
@@ -119,13 +119,13 @@ func assertFinalShape(ctx context.Context, t *testing.T, db *gorm.DB) {
 
 // Feature: AI Provider 資料表
 //
-//	Scenario: 新資料庫有五個預設 Provider（settings-sqlite-store: AI Providers hold how a tool is launched）
+//	Scenario: 新資料庫有四個預設 Provider（settings-sqlite-store: AI Providers hold how a tool is launched）
 //	  Given 空資料庫
 //	  When Migrate 兩次
 //	  Then providers 每個 kind 一筆，指令空白、args 為 NULL、沒有環境變數；agents、sessions 是最終結構
 //
-// spectra-scenario: settings-sqlite-store / Fresh database has five providers
-func Test_Migrate_FreshDatabase_HasFiveDefaultProviders(t *testing.T) {
+// spectra-scenario: settings-sqlite-store / Fresh database has four providers
+func Test_Migrate_FreshDatabase_HasFourDefaultProviders(t *testing.T) {
 	ctx, db := openTemporaryDatabase(t)
 
 	for range 2 {

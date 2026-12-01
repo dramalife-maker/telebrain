@@ -188,9 +188,9 @@ scheduler:
   poll_interval_seconds: 30
   max_lateness_minutes: 30
 
-providers:               # AI Provider：一種工具怎麼啟動（新安裝已有五種 kind 各一筆）
+providers:               # AI Provider：一種工具怎麼啟動（新安裝已有四種 kind 各一筆）
   - id: 1
-    kind: claude-code    # claude-code｜cursor｜agy｜kiro｜codex
+    kind: claude-code    # claude-code｜cursor｜agy｜codex
     name: Claude Code    # 名稱不可重複
     command: ""          # 空白＝該 kind 的預設指令
     args: null           # null＝該 kind 的預設參數；[] ＝不帶任何參數
@@ -217,6 +217,10 @@ agents:                  # Agent：名稱加上它用哪個 Provider
 ```bash
 openssl rand -base64 32
 ```
+
+⚠️ 對 Claude Code brain：`brain.effort` 只有支援 extended thinking 的 model 吃得下。
+搭 `haiku` 會讓 agent 回 Internal error 而啟動失敗——要用 effort 就把 `model`
+換成 `sonnet` 以上。
 
 ### 加 Cursor CLI 當 worker
 
@@ -257,26 +261,6 @@ Codex `config.toml` 和 Provider 的自訂參數（模型與服務商設定在�
 仍可能探測電腦上任一檔案是否存在、某一行是否為它猜的內容；`CODEX_HOME/AGENTS.md` 和你的
 技能清單（名稱與路徑）也會送給模型。別人傳來的訊息會進入這些回合，介意這個風險就改用
 Claude Code。
-
-### 加 Kiro CLI 當 worker／大腦
-
-前置：本機裝好 `kiro-cli` 並跑過一次 `kiro-cli login`。到設定的 **AI Provider** 區
-Kiro 分頁按「用這個 Provider 建立 Agent」。預設指令是 `kiro-cli`、參數是 `acp`；
-Windows 可把「指令」覆寫成 `kiro-cli.exe`。
-
-要把大腦也換成 Kiro：到**大腦**區在「預設 Agent」選它。大腦會注入 telebrain MCP（個人
-待辦工具名為 `mytodo_*`）；前置同樣是本機已 `kiro-cli login`。`brain.model` /
-`brain.effort` 會以 `kiro-cli acp --model … --effort …` 傳入（Kiro ACP 不支援
-session 內改 config）。
-
-```yaml
-brain:
-  agent: kiro
-  model: claude-haiku-4.5   # kiro-cli chat --list-models 可見可用 id
-```
-⚠️ 對 Claude Code brain：`brain.effort` 只有支援 extended thinking 的 model 吃得下。
-搭 `haiku` 會讓 agent 回 Internal error 而啟動失敗——要用 effort 就把 `model`
-換成 `sonnet` 以上。
 
 設定寫錯會在啟動時就失敗，不會拖到半夜排程觸發才爆。
 
@@ -351,7 +335,7 @@ topic 皆然）；摘要失敗仍切換。`/project switch`、以及 topic 的 T
 
 精靈一次顯示一個步驟，上方是步驟列：
 
-1. **選擇 AI Provider**：選一個擔任大腦（Claude Code、Cursor、Antigravity、Kiro、
+1. **選擇 AI Provider**：選一個擔任大腦（Claude Code、Cursor、Antigravity、
    Codex）。畫面會顯示有沒有安裝，並做一次只確認能啟動的握手；未安裝時附安裝與
    登入步驟。telebrain 不會代為安裝。選了未安裝的也能繼續，但裝好前大腦無法回覆。
 2. **Bot token**：向 @BotFather 取得後貼上。

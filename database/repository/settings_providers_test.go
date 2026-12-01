@@ -70,7 +70,7 @@ func Test_SettingsRepository_Save_Providers_AreUpserted(t *testing.T) {
 	if err := repository.Save(ctx, config); err != nil {
 		t.Fatalf("second Save: %v", err)
 	}
-	config.Providers[5].Command = "codex-home"
+	config.Providers[4].Command = "codex-home"
 	if err := repository.Save(ctx, config); err != nil {
 		t.Fatalf("third Save: %v", err)
 	}
@@ -80,7 +80,7 @@ func Test_SettingsRepository_Save_Providers_AreUpserted(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := storedProviders(t, repository)
-	if len(deleted) != 0 || len(got) != 6 || got[5] != "6|codex|Codex (2)|codex-home|[]|{}" {
+	if len(deleted) != 0 || len(got) != 5 || got[4] != "6|codex|Codex (2)|codex-home|[]|{}" {
 		t.Fatalf("deleted %v providers %v", deleted, got)
 	}
 }
@@ -99,7 +99,7 @@ func Test_SettingsRepository_Save_Providers_MovesAndRemoves(t *testing.T) {
 		t.Fatal(err)
 	}
 	seedSessions(t, repository)
-	config.Providers = append(config.Providers[:5:5], settingsdomain.ProviderConfig{ID: 7, Kind: settingsdomain.ProfileCodex, Name: "Codex (3)", Env: settingsdomain.EnvVars{}})
+	config.Providers = append(config.Providers[:4:4], settingsdomain.ProviderConfig{ID: 7, Kind: settingsdomain.ProfileCodex, Name: "Codex (3)", Env: settingsdomain.EnvVars{}})
 	moved := config.Agents["codex"]
 	moved.ProviderID = 7
 	config.Agents["codex"] = moved
@@ -108,7 +108,7 @@ func Test_SettingsRepository_Save_Providers_MovesAndRemoves(t *testing.T) {
 		t.Fatalf("move: %v", err)
 	}
 	result, err := repository.Load(ctx)
-	if err != nil || result.Config.Agents["codex"].ProviderID != 7 || len(result.Config.Providers) != 6 || result.Config.Providers[5].ID != 7 {
+	if err != nil || result.Config.Agents["codex"].ProviderID != 7 || len(result.Config.Providers) != 5 || result.Config.Providers[4].ID != 7 {
 		t.Fatalf("Load = %+v %v", result.Config, err)
 	}
 	if rows := readSessions(t, repository); rows[1].Agent == nil || *rows[1].Agent != "codex" {
@@ -116,11 +116,11 @@ func Test_SettingsRepository_Save_Providers_MovesAndRemoves(t *testing.T) {
 	}
 
 	delete(config.Agents, "codex")
-	config.Providers = config.Providers[:5]
+	config.Providers = config.Providers[:4]
 	if err := repository.Save(ctx, config); err != nil {
 		t.Fatalf("remove: %v", err)
 	}
-	if got := storedProviders(t, repository); len(got) != 5 {
+	if got := storedProviders(t, repository); len(got) != 4 {
 		t.Fatalf("providers = %v", got)
 	}
 }
@@ -180,7 +180,7 @@ func Test_SettingsRepository_Logs_NeverCarryEnvironmentValues(t *testing.T) {
 	if _, err := debug.Load(ctx); err != nil {
 		t.Fatal(err)
 	}
-	config.Providers[5].Name = config.Providers[0].Name
+	config.Providers[4].Name = config.Providers[0].Name
 	duplicateErr := debug.Save(ctx, config)
 
 	if duplicateErr == nil || !strings.Contains(logged.String(), "providers") {
@@ -206,7 +206,7 @@ func Test_SettingsRepository_Save_FailedRename_KeepsTheNames(t *testing.T) {
 		t.Fatal(err)
 	}
 	before := storedProviders(t, repository)
-	config.Providers[0].Name, config.Providers[5].Name = config.Providers[5].Name, config.Providers[0].Name
+	config.Providers[0].Name, config.Providers[4].Name = config.Providers[4].Name, config.Providers[0].Name
 	config.Agents["codex"] = settingsdomain.AgentConfig{ProviderID: 99}
 
 	saveErr := repository.Save(ctx, config)

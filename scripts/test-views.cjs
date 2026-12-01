@@ -8,9 +8,9 @@ const staticDir = path.join(__dirname, '../views');
 const source = fs.readFileSync(path.join(staticDir, 'index.html'), 'utf8');
 const output = process.env.UI_REVIEW_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'telebrain-ui-'));
 fs.mkdirSync(output, { recursive: true });
-// kindProviderIds 是各 kind 預設 Provider 的 id；defaultProviders 是新資料庫的五個 Provider。
-const kindProviderIds = { 'claude-code': 1, cursor: 2, agy: 3, kiro: 4, codex: 5 };
-const defaultProviders = () => [['claude-code', 'Claude Code'], ['cursor', 'Cursor'], ['agy', 'Antigravity'], ['kiro', 'Kiro'], ['codex', 'Codex']]
+// kindProviderIds 是各 kind 預設 Provider 的 id；defaultProviders 是新資料庫的四個 Provider。
+const kindProviderIds = { 'claude-code': 1, cursor: 2, agy: 3, codex: 5 };
+const defaultProviders = () => [['claude-code', 'Claude Code'], ['cursor', 'Cursor'], ['agy', 'Antigravity'], ['codex', 'Codex']]
   .map(([kind, name]) => ({ id: kindProviderIds[kind], kind, name, command: '', args: null, env: {} }));
 const config = {
   providers: defaultProviders(),
@@ -33,13 +33,12 @@ const LIMIT_TEXTS = {
   'claude-code': '',
   cursor: '收件匣的主動建議、分類、討論不能用，也不能用於 AI 建議外部同步設定',
   agy: '收件匣的主動建議、分類、討論不能用，也不能用於 AI 建議外部同步設定',
-  kiro: '收件匣的主動建議、分類、討論不能用',
   codex: '可做收件匣分類與主動建議分析（注意聊天中的提示注入），不能用於建議討論與 AI 建議外部同步設定',
 };
 
 // brainList is the detection answer with the named profiles installed.
 function brainList(installed) {
-  return [['claude-code', 'claude-agent-acp', true], ['cursor', 'agent', false], ['agy', 'agy', false], ['kiro', 'kiro-cli', false], ['codex', 'codex', true]]
+  return [['claude-code', 'claude-agent-acp', true], ['cursor', 'agent', false], ['agy', 'agy', false], ['codex', 'codex', true]]
     .map(([profile, command, inbox]) => ({ profile, command, installed: installed.includes(profile), inbox_supported: inbox }));
 }
 
@@ -1438,10 +1437,10 @@ async function check(name, body) {
 
       await page.locator('#brain-to-providers').click();
       assert.equal(await page.locator('#provider-panel').isVisible(), true);
-      await page.locator('[data-model-profile-tab="kiro"]').click();
+      await page.locator('[data-model-profile-tab="agy"]').click();
       await page.locator(createAgentButton).click();
       await page.locator('#view-settings [data-section="brain"]').click();
-      assert.deepEqual((await options()).map(o => o[0]).sort(), ['claude-code', 'kiro', 'sleeper']);
+      assert.deepEqual((await options()).map(o => o[0]).sort(), ['agy', 'claude-code', 'sleeper']);
       assert.equal(await select.inputValue(), 'claude-code');
       assert.deepEqual(errors, []);
       await context.close();
@@ -1573,7 +1572,7 @@ async function check(name, body) {
     });
 
     await check('inbox step hides the advice switch for a brain that cannot read inbox content', async () => {
-      const inbox = inboxServer({ connected: true, brain: 'kiro', stored: { advice_enabled: true } });
+      const inbox = inboxServer({ connected: true, brain: 'agy', stored: { advice_enabled: true } });
       const { context, page, calls, errors } = await openInboxStep(browser, inbox);
       await page.locator('#inbox-setup-dms input[value="5"]').check();
       assert.equal(await page.locator('#inbox-setup-advice').isVisible(), false);
@@ -1688,7 +1687,11 @@ async function check(name, body) {
       assert.equal(await page.locator('#view-settings [data-section="models"] .settings-group-label').innerText(), 'AI Provider');
       assert.equal(await page.locator('#settings-detail-title').innerText(), 'AI Provider');
       assert.deepEqual(await page.locator('[data-model-profile-tab]').evaluateAll(nodes => nodes.map(n => [n.dataset.modelProfileTab, n.firstChild.textContent.trim()])),
-        [['claude-code', 'Claude Code'], ['cursor', 'Cursor'], ['agy', 'Antigravity'], ['kiro', 'Kiro'], ['codex', 'Codex']]);
+        [['claude-code', 'Claude Code'], ['cursor', 'Cursor'], ['agy', 'Antigravity'], ['codex', 'Codex']]);
+      // spectra-scenario: go-agent-backends / Wizard and AI Provider section
+      assert.equal(await page.locator('[data-model-profile="kiro"], [data-model-profile-tab="kiro"], [data-refresh-profile="kiro"]').count(), 0);
+      assert.doesNotMatch(await page.locator('[data-section-panel="models"]').innerText(), /kiro/i);
+      assert.equal(await page.evaluate(() => 'kiro' in BRAIN_GUIDES), false);
       const state = page.locator('#provider-installed');
       await page.waitForFunction(() => document.getElementById('provider-installed').dataset.installed === 'true');
       const guide = page.locator('#provider-guide');
@@ -1714,22 +1717,22 @@ async function check(name, body) {
       }
 
       // 未安裝：安裝與登入步驟都展開，附限制與提示
-      await page.locator('[data-model-profile-tab="kiro"]').click();
+      await page.locator('[data-model-profile-tab="agy"]').click();
       assert.equal(await state.innerText(), '未安裝');
-      assert.equal(await page.locator('#provider-check').isVisible(), false, 'the claude-code handshake result is not shown on kiro');
+      assert.equal(await page.locator('#provider-check').isVisible(), false, 'the claude-code handshake result is not shown on agy');
       assert.equal(await guide.locator('[data-guide="install"]').isVisible(), true);
       assert.equal(await guide.locator('details').count(), 0);
       assert.deepEqual(await guide.locator('[data-guide="install"] code, [data-guide="login"] code').allTextContents(),
-        await page.evaluate(() => [...BRAIN_GUIDES.kiro.install, ...BRAIN_GUIDES.kiro.login].filter(s => s.command).map(s => s.command)));
-      assert.equal(await page.locator('#provider-limit').innerText(), `限制：${LIMIT_TEXTS.kiro}。`);
+        await page.evaluate(() => [...BRAIN_GUIDES.agy.install, ...BRAIN_GUIDES.agy.login].filter(s => s.command).map(s => s.command)));
+      assert.equal(await page.locator('#provider-limit').innerText(), `限制：${LIMIT_TEXTS.agy}。`);
       assert.match(await page.locator('#provider-missing-note').innerText(), /裝好前無法執行/);
       await page.locator('#provider-recheck').click();
       await page.locator('#provider-check[data-state="missing"]').waitFor();
       assert.equal(calls.filter(c => c.path === '/settings/api/setup/agents/check').length, 1, 'a missing provider gets no handshake');
-      assert.equal(await page.locator('.model-catalog-card[data-model-profile="kiro"]').isVisible(), true);
+      assert.equal(await page.locator('.model-catalog-card[data-model-profile="agy"]').isVisible(), true);
 
       // 重新檢查會重新偵測安裝狀態
-      installed = ['claude-code', 'kiro'];
+      installed = ['claude-code', 'agy'];
       await page.locator('#provider-recheck').click();
       await page.locator('#provider-check[data-state="passed"]').waitFor();
       assert.equal(await state.innerText(), '已安裝');
@@ -1770,9 +1773,9 @@ async function check(name, body) {
       await page.locator(createAgentButton).click();
       assert.equal(await page.locator('#agent-rows .agent-item-row').first().locator('[data-f="name"]').inputValue(), 'claude-code-3');
       await page.locator('#view-settings [data-section="models"]').click();
-      await page.locator('[data-model-profile-tab="kiro"]').click();
+      await page.locator('[data-model-profile-tab="agy"]').click();
       await page.locator(createAgentButton).click();
-      assert.equal(await page.locator('#agent-rows .agent-item-row').first().locator('[data-f="name"]').inputValue(), 'kiro');
+      assert.equal(await page.locator('#agent-rows .agent-item-row').first().locator('[data-f="name"]').inputValue(), 'agy');
       await page.locator('#discard-settings').click();
       assert.equal(await page.locator('#agent-created-note').isVisible(), false, 'discarding drops the note with the row');
       assert.deepEqual(errors, []);
@@ -1827,14 +1830,14 @@ async function check(name, body) {
     await check('AI Provider launch settings keep default, empty and custom args apart', async () => {
       const providers = defaultProviders();
       providers[1].args = [];
-      providers[3].command = 'kiro-work';
+      providers[3].command = 'codex-work';
       providers[3].args = ['acp', ' spaced ', ''];
       const stored = { ...config, chat: { ...config.chat, allowed: { 123: { user_ids: [123] } } }, providers, agents: namedAgents('claude-code') };
       const { context, page, errors } = await fixture(browser, { config: stored });
       await page.locator('[data-tool="settings"]').click();
       await page.locator('#view-settings [data-section="models"]').click();
       const collected = () => page.evaluate(() => collect().providers.map(provider => [provider.name, provider.command, provider.args]));
-      assert.deepEqual((await collected()).slice(0, 4), [['Claude Code', '', null], ['Cursor', '', []], ['Antigravity', '', null], ['Kiro', 'kiro-work', ['acp', ' spaced ', '']]], 'untouched args are sent back as stored');
+      assert.deepEqual((await collected()).slice(0, 4), [['Claude Code', '', null], ['Cursor', '', []], ['Antigravity', '', null], ['Codex', 'codex-work', ['acp', ' spaced ', '']]], 'untouched args are sent back as stored');
       await page.locator('[data-model-profile-tab="cursor"]').click();
       const block = page.locator('#provider-launch .provider-item:not([hidden])');
       assert.equal(await block.locator('[data-p=default-args]').isChecked(), false);
@@ -1888,7 +1891,7 @@ async function check(name, body) {
       await row.locator('.agent-edit-btn').click();
       const select = row.locator('[data-f=provider]');
       assert.deepEqual(await select.locator('option').evaluateAll(nodes => nodes.map(o => [o.value, o.textContent])),
-        [['1', 'Claude Code'], ['2', 'Cursor'], ['3', 'Antigravity'], ['4', 'Kiro'], ['5', 'Codex'], ['6', 'Claude Code (2)']]);
+        [['1', 'Claude Code'], ['2', 'Cursor'], ['3', 'Antigravity'], ['5', 'Codex'], ['6', 'Claude Code (2)']]);
       await select.selectOption('6');
       assert.match(await row.locator('.agent-profile-model').innerText(), /^Claude Code \(2\) · /);
       await page.locator('#save').click();
@@ -1903,7 +1906,7 @@ async function check(name, body) {
       assert.deepEqual(await page.evaluate(() => collect().agents['claude-code-2']), { model: null, effort: null, enabled: true, provider_id: 6, good_at: '' });
       assert.match(await page.locator('#agent-created-note').innerText(), /使用 Claude Code \(2\) 的 Agent「claude-code-2」/);
       await page.locator('#view-settings [data-section="models"]').click();
-      await page.locator('[data-model-profile-tab="kiro"]').click();
+      await page.locator('[data-model-profile-tab="agy"]').click();
       assert.equal(await page.locator('#provider-default-note').isVisible(), false);
       assert.deepEqual(errors, []);
       await context.close();
@@ -1917,12 +1920,12 @@ async function check(name, body) {
       await preset.page.locator('#setup-brain-list input[value="cursor"]').check();
       assert.deepEqual(await preset.page.evaluate(() => { const c = collect(); return [c.brain.agent, c.agents.cursor.provider_id, c.agents.main.provider_id]; }), ['cursor', 2, 6]);
       await preset.page.locator('#setup-brain-list input[value="claude-code"]').check();
-      assert.deepEqual(await preset.page.evaluate(() => { const c = collect(); return [c.brain.agent, c.agents.main.provider_id, c.providers.length]; }), ['main', 1, 6]);
+      assert.deepEqual(await preset.page.evaluate(() => { const c = collect(); return [c.brain.agent, c.agents.main.provider_id, c.providers.length]; }), ['main', 1, 5]);
       await preset.context.close();
     });
 
     await check('inbox step reads the brain kind from the provider of the brain agent', async () => {
-      for (const [providerId, offered] of [[1, true], [5, true], [4, false]]) {
+      for (const [providerId, offered] of [[1, true], [5, true], [3, false]]) {
         const inbox = inboxServer({ connected: true });
         inbox.config.brain = { agent: 'main' };
         inbox.config.agents = { main: { provider_id: providerId, model: null, effort: null, enabled: true, good_at: '' } };
@@ -1933,15 +1936,18 @@ async function check(name, body) {
         await context.close();
       }
     });
+    // spectra-scenario: settings-web-ui / Opening Models section loads Claude Code list automatically
+    // spectra-scenario: settings-web-ui / CLI-backed profile shows its cached list
+    // spectra-scenario: settings-web-ui / Refresh button shows loading state
     await check('models section displays profile tabs, default enabled filter, search, refresh, toggle flash, and error retention', async () => {
       const requests = [];
       const { context, page } = await fixture(browser);
 
-      let kiroModels = [
-        { id: 'kiro-enabled', label: '啟用模型', source: 'cli', enabled: true },
-        { id: 'kiro-disabled', label: '停用模型', source: 'cli', enabled: false },
+      let agyModels = [
+        { id: 'agy-enabled', label: '啟用模型', source: 'cli', enabled: true },
+        { id: 'agy-disabled', label: '停用模型', source: 'cli', enabled: false },
       ];
-      let kiroShouldFail = false;
+      let agyShouldFail = false;
       let holdRefresh = null;
 
       await context.route('**/api/models*', async route => {
@@ -1957,8 +1963,8 @@ async function check(name, body) {
             body: JSON.stringify({ ok: true, models: [{ id: 'claude-haiku', label: 'Haiku', source: 'seed', enabled: true }] })
           });
         }
-        if (profile === 'kiro') {
-          if (kiroShouldFail) {
+        if (profile === 'agy') {
+          if (agyShouldFail) {
             return route.fulfill({
               contentType: 'application/json',
               body: JSON.stringify({ ok: false, error: '自訂指令失敗' })
@@ -1966,7 +1972,7 @@ async function check(name, body) {
           }
           return route.fulfill({
             contentType: 'application/json',
-            body: JSON.stringify({ ok: true, models: kiroModels })
+            body: JSON.stringify({ ok: true, models: agyModels })
           });
         }
         return route.fulfill({
@@ -1987,67 +1993,67 @@ async function check(name, body) {
       await page.locator('[data-tool="settings"]').click();
       await page.locator('[data-section="models"]').click();
 
-      // 1. Claude Code loads automatically, kiro is fetched only when its tab is shown
+      // 1. Claude Code loads automatically, agy is fetched only when its tab is shown
       await page.waitForSelector('.models-tablist');
       assert(requests.some(r => r.profile === 'claude-code' && !r.refresh), 'claude-code fetched without refresh');
-      assert(!requests.some(r => r.profile === 'kiro'), 'kiro not fetched before its tab is shown');
+      assert(!requests.some(r => r.profile === 'agy'), 'agy not fetched before its tab is shown');
       assert.equal(requests.filter(r => r.profile === 'claude-code').length, 1, 'claude-code fetched once');
 
-      // 2. Select kiro tab: the cached list appears without pressing refresh, and no refresh=1 request is made
-      const kiroTab = page.locator('[data-model-profile-tab="kiro"]');
-      await kiroTab.click();
-      const kiroCard = page.locator('.model-catalog-card[data-model-profile="kiro"]');
-      assert(!await kiroCard.isHidden());
-      await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-enabled' }).waitFor();
-      assert(requests.some(r => r.profile === 'kiro' && !r.refresh), 'kiro cache requested without refresh');
-      assert(!requests.some(r => r.profile === 'kiro' && r.refresh), 'no refresh=1 request for kiro yet');
-      await kiroTab.click();
+      // 2. Select agy tab: the cached list appears without pressing refresh, and no refresh=1 request is made
+      const agyTab = page.locator('[data-model-profile-tab="agy"]');
+      await agyTab.click();
+      const agyCard = page.locator('.model-catalog-card[data-model-profile="agy"]');
+      assert(!await agyCard.isHidden());
+      await agyCard.locator('.model-item-row').filter({ hasText: 'agy-enabled' }).waitFor();
+      assert(requests.some(r => r.profile === 'agy' && !r.refresh), 'agy cache requested without refresh');
+      assert(!requests.some(r => r.profile === 'agy' && r.refresh), 'no refresh=1 request for agy yet');
+      await agyTab.click();
       await page.locator('[data-model-profile-tab="claude-code"]').click();
-      await kiroTab.click();
-      assert.equal(requests.filter(r => r.profile === 'kiro').length, 1, 'kiro cache requested once, not on every tab switch');
-      for (const profile of ['cursor', 'codex', 'agy']) {
+      await agyTab.click();
+      assert.equal(requests.filter(r => r.profile === 'agy').length, 1, 'agy cache requested once, not on every tab switch');
+      for (const profile of ['cursor', 'codex']) {
         await page.locator('[data-model-profile-tab="' + profile + '"]').click();
         const card = page.locator('.model-catalog-card[data-model-profile="' + profile + '"]');
         await card.locator('.model-catalog-empty').filter({ hasText: '目前沒有模型' }).waitFor();
         assert(requests.some(r => r.profile === profile && !r.refresh), profile + ' cache requested without refresh');
         assert(!requests.some(r => r.profile === profile && r.refresh), profile + ' not refreshed');
       }
-      await kiroTab.click();
+      await agyTab.click();
 
-      // 3. Refresh kiro models: the control is disabled and shows a loading state until the request completes
-      const refreshBtn = kiroCard.locator('[data-refresh-profile="kiro"]');
+      // 3. Refresh agy models: the control is disabled and shows a loading state until the request completes
+      const refreshBtn = agyCard.locator('[data-refresh-profile="agy"]');
       let releaseRefresh;
       holdRefresh = new Promise(resolve => { releaseRefresh = resolve; });
       await refreshBtn.click();
-      await page.waitForFunction(() => document.querySelector('[data-refresh-profile="kiro"]').disabled);
+      await page.waitForFunction(() => document.querySelector('[data-refresh-profile="agy"]').disabled);
       assert.equal(await refreshBtn.textContent(), '刷新中…');
-      assert(requests.some(r => r.profile === 'kiro' && r.refresh === '1'), 'kiro refresh requested');
+      assert(requests.some(r => r.profile === 'agy' && r.refresh === '1'), 'agy refresh requested');
       releaseRefresh();
-      await page.waitForFunction(() => !document.querySelector('[data-refresh-profile="kiro"]').disabled);
+      await page.waitForFunction(() => !document.querySelector('[data-refresh-profile="agy"]').disabled);
       holdRefresh = null;
 
       // 4. Default: only enabled model is listed
-      await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-enabled' }).waitFor();
-      assert(await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-enabled' }).isVisible());
-      assert(!await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-disabled' }).isVisible());
-      assert.equal(await kiroTab.locator('.models-tab-count').textContent(), '1');
-      assert.match(await kiroCard.locator('.model-summary').textContent(), /1 \/ 2/);
+      await agyCard.locator('.model-item-row').filter({ hasText: 'agy-enabled' }).waitFor();
+      assert(await agyCard.locator('.model-item-row').filter({ hasText: 'agy-enabled' }).isVisible());
+      assert(!await agyCard.locator('.model-item-row').filter({ hasText: 'agy-disabled' }).isVisible());
+      assert.equal(await agyTab.locator('.models-tab-count').textContent(), '1');
+      assert.match(await agyCard.locator('.model-summary').textContent(), /1 \/ 2/);
 
       // 5. Show all toggle
-      const showAllBtn = kiroCard.locator('.model-show-all');
+      const showAllBtn = agyCard.locator('.model-show-all');
       await showAllBtn.click();
-      assert(await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-enabled' }).isVisible());
-      const disabledRow = kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-disabled' });
+      assert(await agyCard.locator('.model-item-row').filter({ hasText: 'agy-enabled' }).isVisible());
+      const disabledRow = agyCard.locator('.model-item-row').filter({ hasText: 'agy-disabled' });
       assert(await disabledRow.isVisible());
       assert.match(await disabledRow.textContent(), /停用/);
 
       // 6. Search
       await showAllBtn.click(); // turn off show all
       assert(!await disabledRow.isVisible());
-      const searchInput = kiroCard.locator('.model-search');
+      const searchInput = agyCard.locator('.model-search');
       await searchInput.fill('disabled');
       assert(await disabledRow.isVisible());
-      assert(!await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-enabled' }).isVisible());
+      assert(!await agyCard.locator('.model-item-row').filter({ hasText: 'agy-enabled' }).isVisible());
       await searchInput.fill('');
 
       // 7. Toggle model and flash "已生效"
@@ -2055,28 +2061,28 @@ async function check(name, body) {
       const checkbox = disabledRow.locator('input[type="checkbox"]');
       await checkbox.click();
       await disabledRow.locator('.model-flash').waitFor({ state: 'visible' });
-      assert.deepEqual(togglePayload, { profile: 'kiro', model_id: 'kiro-disabled', enabled: true });
+      assert.deepEqual(togglePayload, { profile: 'agy', model_id: 'agy-disabled', enabled: true });
       assert(await disabledRow.locator('.model-flash').isVisible());
       assert.equal(await disabledRow.locator('.model-flash').textContent(), '已生效');
-      assert.equal(await kiroTab.locator('.models-tab-count').textContent(), '2');
+      assert.equal(await agyTab.locator('.models-tab-count').textContent(), '2');
 
       // 8. Failed refresh keeps previous list and displays error
-      kiroShouldFail = true;
+      agyShouldFail = true;
       await refreshBtn.click();
-      await kiroCard.locator('.model-catalog-error').waitFor({ state: 'visible' });
+      await agyCard.locator('.model-catalog-error').waitFor({ state: 'visible' });
       assert(await disabledRow.isVisible(), 'previous list retained on failure');
-      assert(await kiroCard.locator('.model-catalog-error').isVisible());
-      assert.match(await kiroCard.locator('.model-catalog-error').textContent(), /自訂指令失敗/);
+      assert(await agyCard.locator('.model-catalog-error').isVisible());
+      assert.match(await agyCard.locator('.model-catalog-error').textContent(), /自訂指令失敗/);
 
       // 9. Second refresh succeeds: error block is cleared/hidden and list updates
-      kiroShouldFail = false;
-      kiroModels = [
-        { id: 'kiro-new', label: '新模型', source: 'cli', enabled: true },
+      agyShouldFail = false;
+      agyModels = [
+        { id: 'agy-new', label: '新模型', source: 'cli', enabled: true },
       ];
       await refreshBtn.click();
-      await kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-new' }).waitFor();
-      assert(!await kiroCard.locator('.model-catalog-error').isVisible(), 'error hidden on successful refresh');
-      assert.equal(await kiroCard.locator('.model-catalog-error').textContent(), '');
+      await agyCard.locator('.model-item-row').filter({ hasText: 'agy-new' }).waitFor();
+      assert(!await agyCard.locator('.model-catalog-error').isVisible(), 'error hidden on successful refresh');
+      assert.equal(await agyCard.locator('.model-catalog-error').textContent(), '');
 
       // 10. Failed toggle restores checkbox and shows error
       let toggleShouldFail = true;
@@ -2092,13 +2098,13 @@ async function check(name, body) {
           body: JSON.stringify({ ok: true })
         });
       });
-      const newRow = kiroCard.locator('.model-item-row').filter({ hasText: 'kiro-new' });
+      const newRow = agyCard.locator('.model-item-row').filter({ hasText: 'agy-new' });
       const newCheckbox = newRow.locator('input[type="checkbox"]');
       assert.equal(await newCheckbox.isChecked(), true);
       await newCheckbox.click();
-      await kiroCard.locator('.model-catalog-error').waitFor({ state: 'visible' });
+      await agyCard.locator('.model-catalog-error').waitFor({ state: 'visible' });
       assert.equal(await newCheckbox.isChecked(), true, 'checkbox restored to true on toggle failure');
-      assert.match(await kiroCard.locator('.model-catalog-error').textContent(), /勾選模型失敗/);
+      assert.match(await agyCard.locator('.model-catalog-error').textContent(), /勾選模型失敗/);
 
       await context.close();
     });
@@ -4973,13 +4979,13 @@ async function check(name, body) {
       await page.waitForFunction(() => document.getElementById('brain-current').textContent === 'cursor / cursor-model');
       assert.equal(await page.locator('[id="f-brain.agent"]').inputValue(), 'claude-code');
       assert.equal(await page.evaluate(() => settingsDirty()), false);
-      let snapshot = { ok: true, agent: 'kiro', model: null, source: 'session' };
+      let snapshot = { ok: true, agent: 'agy', model: null, source: 'session' };
       let fail = false;
       await context.route('**/api/brain', route => fail ? route.abort() : route.fulfill({
         contentType: 'application/json', body: JSON.stringify(snapshot),
       }));
       await page.evaluate(async () => { await refreshBrain(); });
-      assert.equal(await page.locator('#brain-current').innerText(), 'kiro / 預設模型');
+      assert.equal(await page.locator('#brain-current').innerText(), 'agy / 預設模型');
       assert.equal(await page.evaluate(() => settingsDirty()), false);
       await modifyField(page, '[id="f-brain.agent"]', 'local-choice');
       snapshot = { ok: true, agent: 'cursor', model: 'next-model', source: 'session' };
@@ -4994,9 +5000,9 @@ async function check(name, body) {
       snapshot = { ok: true, agent: null, model: null, source: null };
       await page.evaluate(() => refreshBrain());
       assert.equal(await page.locator('#brain-current').innerText(), '大腦未就緒');
-      snapshot = { ok: true, agent: 'kiro', model: 'claude-haiku-5.5', source: 'session' };
+      snapshot = { ok: true, agent: 'agy', model: 'claude-haiku-5.5', source: 'session' };
       await page.evaluate(() => refreshBrain());
-      assert.equal(await page.locator('#brain-current').innerText(), 'kiro / claude-haiku-5.5');
+      assert.equal(await page.locator('#brain-current').innerText(), 'agy / claude-haiku-5.5');
       await page.locator('#save').click();
       await page.waitForFunction(() => !document.getElementById('save').disabled);
       assert.equal(calls[0].body.brain.agent, 'local-choice');
@@ -5344,12 +5350,14 @@ async function check(name, body) {
     });
 
     // spectra-scenario: go-inbox-advice / Setup reports limited inbox support
-    await check('setup brain step lists the five brains, shakes hands with the preselected one and guides a missing one', async () => {
-      const { context, page, calls, state, errors } = await openSetup(browser, { state: { installed: ['claude-code', 'kiro', 'codex'] } });
+    await check('setup brain step lists the four brains, shakes hands with the preselected one and guides a missing one', async () => {
+      const { context, page, calls, state, errors } = await openSetup(browser, { state: { installed: ['claude-code', 'agy', 'codex'] } });
       const step = page.locator('#setup-brain');
       await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
       assert.deepEqual(await page.locator('#setup-brain-list [data-brain]').evaluateAll(nodes => nodes.map(n => [n.dataset.brain, n.querySelector('.setup-brain-state').textContent])),
-        [['claude-code', '已安裝'], ['cursor', '未安裝'], ['agy', '未安裝'], ['kiro', '已安裝'], ['codex', '已安裝']]);
+        [['claude-code', '已安裝'], ['cursor', '未安裝'], ['agy', '已安裝'], ['codex', '已安裝']]);
+      // spectra-scenario: go-agent-backends / Wizard and AI Provider section
+      assert.doesNotMatch(await step.innerText(), /kiro/i);
       assert.deepEqual(await page.locator('#setup-brain-list [data-brain]').evaluateAll(nodes => nodes.map(n => [n.dataset.brain, n.querySelector('.setup-brain-limit')?.textContent || ''])), Object.entries(LIMIT_TEXTS));
       assert.equal(await page.locator('#setup-brain-list input[value="claude-code"]').isChecked(), true);
       assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/agents/check').map(c => c.body), [{ profile: 'claude-code' }]);
@@ -5376,7 +5384,7 @@ async function check(name, body) {
       await guide.locator('button:has-text("已複製")').waitFor();
       assert.deepEqual(await page.evaluate(() => window.__copied), ["irm 'https://cursor.com/install?win32=true' | iex"]);
 
-      state.installed = ['claude-code', 'cursor', 'kiro', 'codex'];
+      state.installed = ['claude-code', 'cursor', 'agy', 'codex'];
       await page.locator('#setup-brain-recheck').click();
       await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
       assert.equal(await page.locator('#setup-brain-list input[value="cursor"]').isChecked(), true, 'the choice survives a re-check');
@@ -5384,7 +5392,7 @@ async function check(name, body) {
       assert.deepEqual(calls.filter(c => c.path === '/settings/api/setup/agents/check').map(c => c.body.profile), ['claude-code', 'cursor']);
 
       const guides = await page.evaluate(() => Object.entries(BRAIN_GUIDES).map(([profile, g]) => [profile, g.install.length + g.login.length, g.links.every(l => l.url.startsWith('https://')) && g.links.length > 0, g.login.some(s => s.command) && g.install.some(s => s.command)]));
-      assert.deepEqual(guides.map(g => g[0]), ['claude-code', 'cursor', 'agy', 'kiro', 'codex']);
+      assert.deepEqual(guides.map(g => g[0]), ['claude-code', 'cursor', 'agy', 'codex']);
       for (const [profile, steps, hasLinks, hasCommand] of guides) {
         assert.ok(steps >= 3 && steps <= 5, profile + ' has ' + steps + ' steps');
         assert.ok(hasLinks && hasCommand, profile + ' links its official page and gives a command');
@@ -5424,16 +5432,16 @@ async function check(name, body) {
     });
 
     await check('setup brain ignores the answer of an earlier choice and offers a re-check when detection fails', async () => {
-      const slow = await openSetup(browser, { state: { installed: ['claude-code', 'kiro'], checks: { kiro: { passed: false, reason: '握手逾時：kiro-cli', delay: 400 } } } });
+      const slow = await openSetup(browser, { state: { installed: ['claude-code', 'agy'], checks: { agy: { passed: false, reason: '握手逾時：agy', delay: 400 } } } });
       await slow.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
-      await slow.page.locator('#setup-brain-list input[value="kiro"]').check();
+      await slow.page.locator('#setup-brain-list input[value="agy"]').check();
       await slow.page.locator('#setup-brain-status[data-state="running"]').waitFor();
-      const answered = slow.page.waitForResponse(response => response.url().endsWith('/settings/api/setup/agents/check') && response.request().postDataJSON().profile === 'kiro');
+      const answered = slow.page.waitForResponse(response => response.url().endsWith('/settings/api/setup/agents/check') && response.request().postDataJSON().profile === 'agy');
       await slow.page.locator('#setup-brain-list input[value="claude-code"]').check();
       await answered;
       await slow.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
       await slow.page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-      assert.equal(await slow.page.locator('#setup-brain-status').getAttribute('data-state'), 'passed', 'the late kiro answer is dropped');
+      assert.equal(await slow.page.locator('#setup-brain-status').getAttribute('data-state'), 'passed', 'the late agy answer is dropped');
       assert.equal(await slow.page.locator('#setup-brain-guide').isVisible(), false);
       await slow.context.close();
 
@@ -5446,7 +5454,7 @@ async function check(name, body) {
       broken.state.detectionFails = false;
       await broken.page.locator('#setup-brain-recheck').click();
       await broken.page.locator('#setup-brain-status[data-state="passed"]').waitFor();
-      assert.equal(await broken.page.locator('#setup-brain-list [data-brain]').count(), 5);
+      assert.equal(await broken.page.locator('#setup-brain-list [data-brain]').count(), 4);
       await broken.context.close();
     });
     // spectra-scenario: setup-wizard / Private chat as home
@@ -5776,11 +5784,11 @@ async function check(name, body) {
     await check('leaving the AI Provider step with a provider that is not installed asks first', async () => {
       const { context, page, errors } = await openSetup(browser);
       await page.locator('#setup-brain-status[data-state="passed"]').waitFor();
-      await page.locator('#setup-brain-list input[value="kiro"]').check();
+      await page.locator('#setup-brain-list input[value="agy"]').check();
       await page.locator('#setup-next').click();
       const dialog = page.locator('#settings-apply-overlay');
       await dialog.waitFor();
-      assert.equal(await page.locator('#settings-apply-title').innerText(), 'Kiro 還沒安裝');
+      assert.equal(await page.locator('#settings-apply-title').innerText(), 'Antigravity 還沒安裝');
       assert.match(await page.locator('#settings-apply-description').innerText(), /啟動後大腦無法回覆/);
       await page.locator('#cancel-settings-apply').click();
       assert.equal(await dialog.isVisible(), false);
@@ -5788,7 +5796,7 @@ async function check(name, body) {
       await page.locator('#setup-next').click();
       await page.locator('#confirm-settings-apply').click();
       assert.deepEqual(await visibleStepCards(page), ['setup-step-1']);
-      assert.equal(await page.evaluate(() => collect().brain.agent), 'kiro');
+      assert.equal(await page.evaluate(() => collect().brain.agent), 'agy');
 
       await page.locator('#setup-back').click();
       await page.locator('#setup-brain-list input[value="claude-code"]').check();
@@ -5917,7 +5925,7 @@ async function check(name, body) {
       assert.equal(await page.locator('#view-settings nav.side').isVisible(), false);
       await page.locator('#setup-brain-list input:checked').waitFor();
       assert.equal(await page.locator('#view-settings input:not([type=radio]):visible').count(), 0, 'the first step asks for no typed field');
-      assert.equal(await page.locator('#setup-brain-list input[type=radio]:visible').count(), 5, 'first-run offers the five brains');
+      assert.equal(await page.locator('#setup-brain-list input[type=radio]:visible').count(), 4, 'first-run offers the four brains');
       await context.close();
     });
     await check('cancelling a brain change keeps the stored agent and leaves nothing to save', async () => {

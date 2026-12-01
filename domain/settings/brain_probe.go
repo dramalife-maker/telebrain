@@ -21,7 +21,7 @@ type BrainProfile struct {
 
 // BrainProfiles are the profiles the first-run setup offers, in the order it lists them.
 func BrainProfiles() []ProfileName {
-	return []ProfileName{ProfileClaudeCode, ProfileCursor, ProfileAgy, ProfileKiro, ProfileCodex}
+	return []ProfileName{ProfileClaudeCode, ProfileCursor, ProfileAgy, ProfileCodex}
 }
 
 // BrainProbe inspects the agent CLIs of the brain profiles without using a model.

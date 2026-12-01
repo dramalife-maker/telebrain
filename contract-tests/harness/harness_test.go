@@ -1306,14 +1306,14 @@ func Test_FillConfig_WritesAgentProfile(t *testing.T) {
 	agent := NewFakeAgent(t, t.TempDir())
 	instance := &Instance{Port: 9, MCPToken: "tok", Agent: agent}
 	config := map[string]any{"brain": map[string]any{}, "providers": []any{
-		map[string]any{"id": float64(7), "kind": "kiro", "name": "Kiro (2)"},
-		map[string]any{"id": float64(4), "kind": "kiro", "name": "Kiro"},
+		map[string]any{"id": float64(7), "kind": "cursor", "name": "Cursor (2)"},
+		map[string]any{"id": float64(4), "kind": "cursor", "name": "Cursor"},
 	}}
 	instance.fillConfig(config, Options{
-		ChatID: 1, UserID: 1, Agent: agent, AgentNames: []string{"kiro"}, AgentProfile: "kiro",
+		ChatID: 1, UserID: 1, Agent: agent, AgentNames: []string{"cursor"}, AgentProfile: "cursor",
 	})
 	agents := config["agents"].(map[string]any)
-	row := agents["kiro"].(map[string]any)
+	row := agents["cursor"].(map[string]any)
 	provider := config["providers"].([]any)[1].(map[string]any)
 	if row["provider_id"] != 4 || provider["command"] != agent.Command || config["providers"].([]any)[0].(map[string]any)["command"] != nil {
 		t.Fatalf("agent = %v providers = %v", row, config["providers"])
@@ -1321,7 +1321,7 @@ func Test_FillConfig_WritesAgentProfile(t *testing.T) {
 	if added := AddProvider(config, "codex", "Codex (2)", agent); added != 8 || len(config["providers"].([]any)) != 3 {
 		t.Fatalf("added %d providers = %v", added, config["providers"])
 	}
-	if brain := config["brain"].(map[string]any); brain["agent"] != "kiro" {
+	if brain := config["brain"].(map[string]any); brain["agent"] != "cursor" {
 		t.Fatalf("brain.agent = %v", brain["agent"])
 	}
 }
@@ -1344,10 +1344,7 @@ func Test_ScheduleDraftAndSuggestRules_MatchMarkers(t *testing.T) {
 	}
 }
 
-func Test_KiroToolTitle_AndDateHelpers(t *testing.T) {
-	if got := KiroToolTitle("telebrain", "project_list"); got != "Running: @telebrain/project_list" {
-		t.Fatalf("title = %q", got)
-	}
+func Test_DateHelpers(t *testing.T) {
 	next, err := AddDays("2026-11-22", 1)
 	if err != nil || next != "2026-11-23" {
 		t.Fatalf("AddDays = %q %v", next, err)
@@ -1370,14 +1367,14 @@ func Test_SeedCLIModels_WritesRows(t *testing.T) {
 		t.Fatalf("sqlite3 create: %v\n%s", err, out)
 	}
 	inst := &Instance{DBPath: dbPath}
-	inst.SeedCLIModels(t, "kiro", []ModelSeed{
+	inst.SeedCLIModels(t, "agy", []ModelSeed{
 		{ID: "model-a", Label: "A", Enabled: false},
 		{ID: "model-b", Label: "B", Enabled: true},
 	})
-	out := ExecSQL(t, inst, `SELECT model_id||'|'||label||'|'||enabled||'|'||source FROM agent_models WHERE profile='kiro' ORDER BY model_id;`)
+	out := ExecSQL(t, inst, `SELECT model_id||'|'||label||'|'||enabled||'|'||source FROM agent_models WHERE profile='agy' ORDER BY model_id;`)
 	if !strings.Contains(out, "model-a|A|0|cli") || !strings.Contains(string(mustReadAllModels(t, dbPath)), "model-b|B|1|cli") {
 		// Prefer listing both rows via a second query for clarity.
-		all := ExecSQL(t, inst, `SELECT group_concat(model_id||'|'||label||'|'||enabled||'|'||source, ';') FROM agent_models WHERE profile='kiro';`)
+		all := ExecSQL(t, inst, `SELECT group_concat(model_id||'|'||label||'|'||enabled||'|'||source, ';') FROM agent_models WHERE profile='agy';`)
 		if !strings.Contains(all, "model-a|A|0|cli") || !strings.Contains(all, "model-b|B|1|cli") {
 			t.Fatalf("rows = %q (first=%q)", all, out)
 		}

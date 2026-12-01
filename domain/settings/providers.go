@@ -28,23 +28,24 @@ type Launch struct {
 	Env []string
 }
 
-// defaultProviderKinds are the kinds of the default providers in the order of their ids, with their display names.
+// defaultProviderKinds are the default providers in the order of their ids, with the ids the database seeds and their
+// display names. Id 4 is not used.
 var defaultProviderKinds = []struct {
+	id   int64
 	kind ProfileName
 	name string
 }{
-	{ProfileClaudeCode, "Claude Code"},
-	{ProfileCursor, "Cursor"},
-	{ProfileAgy, "Antigravity"},
-	{ProfileKiro, "Kiro"},
-	{ProfileCodex, "Codex"},
+	{1, ProfileClaudeCode, "Claude Code"},
+	{2, ProfileCursor, "Cursor"},
+	{3, ProfileAgy, "Antigravity"},
+	{5, ProfileCodex, "Codex"},
 }
 
 // DefaultProviders are the providers every database starts with, one per kind, with the ids the database seeds.
 func DefaultProviders() []ProviderConfig {
 	providers := make([]ProviderConfig, 0, len(defaultProviderKinds))
-	for index, entry := range defaultProviderKinds {
-		providers = append(providers, ProviderConfig{ID: int64(index + 1), Kind: entry.kind, Name: entry.name, Env: EnvVars{}})
+	for _, entry := range defaultProviderKinds {
+		providers = append(providers, ProviderConfig{ID: entry.id, Kind: entry.kind, Name: entry.name, Env: EnvVars{}})
 	}
 	return providers
 }

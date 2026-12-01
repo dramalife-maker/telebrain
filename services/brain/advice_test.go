@@ -458,7 +458,7 @@ func operatorNotice(err error) string {
 // Feature: 建議討論
 //
 //	Scenario: 回覆建議被拒時給操作者白話訊息，帶目前的 AI Provider 名稱；原本的錯誤仍可辨識（go-inbox-advice: Discussion still refused）
-//	  Given 大腦分別跑在 codex、kiro、cursor 的 Provider 上
+//	  Given 大腦分別跑在 codex、agy、cursor 的 Provider 上
 //	  When 使用者回覆建議通知
 //	  Then 錯誤給操作者的文字說明該 Provider 不支援建議討論、目前只支援 Claude Code，沒有「權限閘門」字樣；錯誤仍是 ErrUngatedAgent；
 //	       同一段文字記進這則建議的討論，沒有 Telegram 訊息 id
@@ -470,8 +470,8 @@ func Test_Brain_Handle_TellsWhichProviderCannotDiscuss(t *testing.T) {
 		backend  func(*fakeBackend) agent.Backend
 	}{
 		{provider: "Codex", backend: func(fake *fakeBackend) agent.Backend { return analysisOnlyBackend{fake} }},
-		{provider: "Kiro (2)", backend: func(fake *fakeBackend) agent.Backend {
-			return declaringBackend{fakeBackend: fake, declared: acp.NewBackend("agent", nil, acp.KiroProfile{})}
+		{provider: "Antigravity (2)", backend: func(fake *fakeBackend) agent.Backend {
+			return declaringBackend{fakeBackend: fake, declared: acp.NewBackend("agy", nil, acp.AgyProfile{})}
 		}},
 		{provider: "Cursor", backend: func(fake *fakeBackend) agent.Backend {
 			return declaringBackend{fakeBackend: fake, declared: acp.NewBackend("agent", nil, acp.CursorProfile{})}

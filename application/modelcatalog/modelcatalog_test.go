@@ -35,28 +35,33 @@ func (catalog *store) SetEnabled(_ context.Context, profile, modelID string, ena
 func newStore() *store {
 	return &store{models: map[string][]domain.Model{
 		"claude-code": {{ID: "haiku", Label: "Haiku", Source: "seed", Enabled: true}},
-		"kiro":        {{ID: "model-a", Label: "A", Source: "cli", Enabled: true}},
+		"agy":         {{ID: "model-a", Label: "A", Source: "cli", Enabled: true}},
 	}}
 }
 
 // Feature: 模型清單
 //
 //	Scenario: 列出 profile 的模型；缺少或未知的 profile 被拒；CLI profile 在沒有模型或要求刷新時帶「CLI 刷新失敗」的提示，claude-code 與已有模型的不帶（go-console-apis: Console API parity）
-//	  Given claude-code 有內建模型、kiro 有一個 CLI 模型、cursor 沒有任何模型
-//	  When 列 claude-code、kiro、kiro 並要求刷新、cursor、空 profile、未知 profile
-//	  Then claude-code 與 kiro 不帶提示；kiro 刷新與 cursor 帶提示（cursor 的清單為空）；空 profile 回「缺少 profile 參數」；未知回「未知的 profile：nope」
+//	  Given claude-code 有內建模型、agy 有一個 CLI 模型、cursor 沒有任何模型
+//	  When 列 claude-code、agy、agy 並要求刷新、cursor、空 profile、未知 profile、kiro
+//	  Then claude-code 與 agy 不帶提示；agy 刷新與 cursor 帶提示（cursor 的清單為空）；空 profile 回「缺少 profile 參數」；未知回「未知的 profile：nope」，kiro 也是未知的 profile
 func Test_ListModels(t *testing.T) {
 	list := modelcatalog.NewListModels(newStore())
 
 	claude, _ := list.Handle(t.Context(), "claude-code", true)
-	kiro, _ := list.Handle(t.Context(), "kiro", false)
-	refreshed, _ := list.Handle(t.Context(), "kiro", true)
+	agy, _ := list.Handle(t.Context(), "agy", false)
+	refreshed, _ := list.Handle(t.Context(), "agy", true)
 	cursor, _ := list.Handle(t.Context(), "cursor", false)
 	_, missing := list.Handle(t.Context(), "", false)
 	_, unknown := list.Handle(t.Context(), "nope", false)
+	_, removed := list.Handle(t.Context(), "kiro", false)
 
-	if claude.Notice != nil || len(claude.Models) != 1 || kiro.Notice != nil || len(kiro.Models) != 1 {
-		t.Fatalf("claude %+v, kiro %+v", claude, kiro)
+	if claude.Notice != nil || len(claude.Models) != 1 || agy.Notice != nil || len(agy.Models) != 1 {
+		t.Fatalf("claude %+v, agy %+v", claude, agy)
+	}
+	var refused *domain.Rejection
+	if !errors.As(removed, &refused) || refused.Message != "未知的 profile：kiro" {
+		t.Fatalf("kiro = %v", removed)
 	}
 	if refreshed.Notice == nil || *refreshed.Notice != modelcatalog.CLIRefreshUnavailable || len(refreshed.Models) != 1 || cursor.Notice == nil || len(cursor.Models) != 0 {
 		t.Fatalf("refreshed %+v, cursor %+v", refreshed, cursor)

@@ -147,14 +147,14 @@ func Test_Publish_CandidateStatusChange_PublishesInbox(t *testing.T) {
 //	  Then 每次都發 settings
 func Test_Publish_SettingsWrites_PublishSettings(t *testing.T) {
 	ctx, db, recorded := publishingDatabase(t)
-	if err := db.WithContext(ctx).Exec("INSERT INTO agent_models (profile, model_id, label, source, enabled) VALUES ('kiro', 'model-a', 'A', 'cli', 1)").Error; err != nil {
+	if err := db.WithContext(ctx).Exec("INSERT INTO agent_models (profile, model_id, label, source, enabled) VALUES ('agy', 'model-a', 'A', 'cli', 1)").Error; err != nil {
 		t.Fatal(err)
 	}
 	recorded.take()
 
 	saveErr := repository.NewSettingsRepository(db).Save(ctx, settingsdomain.NewFirstRunConfig())
 	saved := recorded.take()
-	changed, modelErr := repository.NewModelCatalogRepository(db).SetEnabled(ctx, "kiro", "model-a", false)
+	changed, modelErr := repository.NewModelCatalogRepository(db).SetEnabled(ctx, "agy", "model-a", false)
 	modelUpdated := recorded.take()
 
 	if saveErr != nil || modelErr != nil || !changed {

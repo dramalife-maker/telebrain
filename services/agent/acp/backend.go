@@ -68,14 +68,8 @@ type Backend struct {
 
 var _ domain.Backend = (*Backend)(nil)
 
-// EnforcesPermissionGate implements domain.GateAware: an ACP session asks the permission gate before it runs a tool,
-// unless its profile is a GateEnforcer that says otherwise.
-func (backend *Backend) EnforcesPermissionGate() bool {
-	if enforcer, declares := backend.profile.(GateEnforcer); declares {
-		return enforcer.EnforcesPermissionGate()
-	}
-	return true
-}
+// EnforcesPermissionGate implements domain.GateAware: an ACP session asks the permission gate before it runs a tool.
+func (backend *Backend) EnforcesPermissionGate() bool { return true }
 
 // AsksBeforeEveryTool implements domain.EveryToolAsker: only a profile with a request setting for it can be told to ask
 // before every tool call.
@@ -118,11 +112,7 @@ func (backend *Backend) start(ctx context.Context, resumeID string, options doma
 	}
 
 	// 2. 啟動 agent 行程
-	args := backend.profile.SpawnArgs(backend.args, options.Mode)
-	if spawner, takesModel := backend.profile.(ModelSpawner); takesModel {
-		args = spawner.SpawnModelArgs(args, options.Model, options.Effort)
-	}
-	command, err := proc.Command("", backend.command, args...)
+	command, err := proc.Command("", backend.command, backend.profile.SpawnArgs(backend.args, options.Mode)...)
 	if err != nil {
 		return nil, fmt.Errorf("start agent %q: %w", backend.command, err)
 	}

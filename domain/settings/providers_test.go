@@ -15,13 +15,12 @@ const providerAndAgentJSON = `"providers":[{"id":1,"kind":"claude-code","name":"
 //	  When 取得預設 Provider
 //	  Then 依序是 id 1 到 5 的五個 kind，名稱為各自的顯示名稱，指令空白、args 為 null、沒有環境變數
 //
-// spectra-scenario: settings-sqlite-store / Fresh database has five providers
+// spectra-scenario: settings-sqlite-store / Fresh database has four providers
 func Test_DefaultProviders_OnePerKind(t *testing.T) {
 	want := []ProviderConfig{
 		{ID: 1, Kind: ProfileClaudeCode, Name: "Claude Code", Env: EnvVars{}},
 		{ID: 2, Kind: ProfileCursor, Name: "Cursor", Env: EnvVars{}},
 		{ID: 3, Kind: ProfileAgy, Name: "Antigravity", Env: EnvVars{}},
-		{ID: 4, Kind: ProfileKiro, Name: "Kiro", Env: EnvVars{}},
 		{ID: 5, Kind: ProfileCodex, Name: "Codex", Env: EnvVars{}},
 	}
 
@@ -51,7 +50,7 @@ func Test_ProviderConfig_Launch_Table(t *testing.T) {
 	}{
 		{name: "cursor defaults", provider: ProviderConfig{Kind: ProfileCursor}, wantCommand: "agent", wantArgs: []string{"acp"}},
 		{name: "claude defaults", provider: ProviderConfig{Kind: ProfileClaudeCode}, wantCommand: "claude-agent-acp", wantArgs: []string{"--allowedTools", "mcp__*"}},
-		{name: "blank command is the default", provider: ProviderConfig{Kind: ProfileKiro, Command: "  "}, wantCommand: "kiro-cli", wantArgs: []string{"acp"}},
+		{name: "blank command is the default", provider: ProviderConfig{Kind: ProfileAgy, Command: "  "}, wantCommand: "agy", wantArgs: []string{"acp"}},
 		{name: "empty args stay empty", provider: ProviderConfig{Kind: ProfileCursor, Args: []string{}}, wantCommand: "agent", wantArgs: []string{}},
 		{name: "custom values", provider: ProviderConfig{Kind: ProfileCursor, Command: " my-agent ", Args: []string{"--x"}}, wantCommand: "my-agent", wantArgs: []string{"--x"}},
 		{name: "environment sorted by name", provider: ProviderConfig{Kind: ProfileCodex, Env: EnvVars{"B": "2", "A": "1=x"}}, wantCommand: "codex", wantArgs: []string{}, wantEnv: []string{"A=1=x", "B=2"}},
@@ -138,7 +137,7 @@ func Test_Config_UnmarshalJSON_Providers_Table(t *testing.T) {
 		{name: "missing kind", provider: `{"id":3,"name":"Codex"}`, want: "missing field `kind`"},
 		{name: "missing name", provider: `{"id":3,"kind":"codex"}`, want: "missing field `name`"},
 		{name: "unknown field", provider: `{"id":3,"kind":"codex","name":"Codex","enabled":true}`, want: "unknown field `enabled`, expected one of `id`, `kind`, `name`, `command`, `args`, `env`"},
-		{name: "unknown kind", provider: `{"id":3,"kind":"nope","name":"N"}`, want: "unknown variant `nope`, expected one of `claude-code`, `cursor`, `kiro`, `codex`, `agy`"},
+		{name: "unknown kind", provider: `{"id":3,"kind":"nope","name":"N"}`, want: "unknown variant `nope`, expected one of `claude-code`, `cursor`, `agy`, `codex`"},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -245,7 +244,7 @@ func Test_Config_ValidateForSave_Providers_Table(t *testing.T) {
 func Test_Config_ProviderEnvironmentSecrets(t *testing.T) {
 	original := buildValidConfig()
 	original.Providers[0].Env = EnvVars{"ANTHROPIC_API_KEY": "sk-original", "CLAUDE_CONFIG_DIR": `D:\claude-work`, "EMPTY": ""}
-	original.Providers[4].Env = EnvVars{"CODEX_HOME": `D:\codex`}
+	original.Providers[3].Env = EnvVars{"CODEX_HOME": `D:\codex`}
 
 	masked := original.Masked()
 
@@ -262,11 +261,11 @@ func Test_Config_ProviderEnvironmentSecrets(t *testing.T) {
 	next.Providers[0].Env["CLAUDE_CONFIG_DIR"] = `D:\claude-home`
 	delete(next.Providers[0].Env, "EMPTY")
 	next.Providers[0].Env["ADDED"] = SecretMask
-	next.Providers[0], next.Providers[4] = next.Providers[4], next.Providers[0]
+	next.Providers[0], next.Providers[3] = next.Providers[3], next.Providers[0]
 	next.KeepMaskedSecrets(original)
 
 	want := EnvVars{"ANTHROPIC_API_KEY": "sk-original", "CLAUDE_CONFIG_DIR": `D:\claude-home`, "ADDED": SecretMask}
-	if !reflect.DeepEqual(next.Providers[4].Env, want) || next.Providers[0].Env["CODEX_HOME"] != `D:\codex` {
-		t.Fatalf("restored %v %v", next.Providers[4].Env, next.Providers[0].Env)
+	if !reflect.DeepEqual(next.Providers[3].Env, want) || next.Providers[0].Env["CODEX_HOME"] != `D:\codex` {
+		t.Fatalf("restored %v %v", next.Providers[3].Env, next.Providers[0].Env)
 	}
 }

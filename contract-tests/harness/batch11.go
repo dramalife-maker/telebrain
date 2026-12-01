@@ -102,11 +102,6 @@ func DefaultConnectorSuggestion() string {
 	return string(payload)
 }
 
-// KiroToolTitle is the Kiro-form allowlisted MCP title for server/tool.
-func KiroToolTitle(server, tool string) string {
-	return fmt.Sprintf("Running: @%s/%s", server, tool)
-}
-
 // AddDays formats today plus deltaDays as YYYY-MM-DD (local wall calendar date parsing).
 func AddDays(today string, deltaDays int) (string, error) {
 	day, err := time.ParseInLocation("2006-01-02", today, time.Local)

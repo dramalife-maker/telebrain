@@ -91,7 +91,7 @@ func (InboxWhitelist) TableName() string { return "inbox_whitelist" }
 // Provider is one AI Provider: how a tool is launched.
 type Provider struct {
 	ID      int64                   `gorm:"primaryKey"`
-	Kind    string                  // claude-code、cursor、agy、kiro、codex
+	Kind    string                  // claude-code、cursor、agy、codex
 	Name    string                  // 顯示名稱（唯一）
 	Command string                  // 指令；空白為 kind 預設
 	Args    *JSON[[]string]         `gorm:"column:args_json"` // 啟動參數；NULL 為 kind 預設

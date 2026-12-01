@@ -2,6 +2,7 @@ package settings_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"path/filepath"
@@ -169,5 +170,27 @@ func Test_Controller_Put_RejectsBadProviders_WithoutStoring(t *testing.T) {
 				t.Fatalf("stored settings changed:\n%+v\n%+v", before, after)
 			}
 		})
+	}
+}
+
+// Feature: Provider 存檔
+//
+//	Scenario: kind 是 kiro 的 Provider 被拒（go-agent-backends: Kiro is not a supported profile）
+//	  Given 存好的設定
+//	  When 存檔時帶一筆 kind 為 kiro 的 Provider
+//	  Then 400，訊息是 unknown variant 並依序列出 claude-code、cursor、agy、codex；存下的設定與之前相同
+//
+// spectra-scenario: go-agent-backends / Saving a Kiro provider
+func Test_Controller_Put_RejectsAKiroProvider(t *testing.T) {
+	app, load := newStoredApp(t)
+	before := load()
+
+	status, body := sendJSON[map[string]any](t, app, http.MethodPut, "/settings/api/config", savedProviders(`{"id":6,"kind":"kiro","name":"K"}`, `{"id":7,"kind":"codex","name":"B"}`, keptAgents))
+
+	if want := "unknown variant `kiro`, expected one of `claude-code`, `cursor`, `agy`, `codex`"; status != http.StatusBadRequest || !strings.Contains(fmt.Sprint(body), want) {
+		t.Fatalf("status %d body %v", status, body)
+	}
+	if after := load(); !reflect.DeepEqual(after, before) {
+		t.Fatalf("stored settings changed:\n%+v\n%+v", before, after)
 	}
 }

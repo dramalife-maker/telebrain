@@ -151,7 +151,7 @@ func Test_Prober_Detect_UsesTheDefaultProviderCommand(t *testing.T) {
 		{Profile: settingsdomain.ProfileClaudeCode, Command: "my-claude", Installed: true, SupportsInbox: true},
 		{Profile: settingsdomain.ProfileCursor, Command: "agent", Installed: true, SupportsInbox: false},
 	}
-	if len(got) != 5 || !reflect.DeepEqual(got[:2], want) {
+	if len(got) != 4 || !reflect.DeepEqual(got[:2], want) {
 		t.Fatalf("profiles = %+v", got)
 	}
 }
@@ -161,14 +161,14 @@ func Test_Prober_Detect_UsesTheDefaultProviderCommand(t *testing.T) {
 //	Scenario: 讀不到 Provider 時偵測用預設值，握手回報讀不到
 //	  Given 讀取 Provider 失敗
 //	  When 偵測與握手
-//	  Then 偵測照 kind 預設指令回五項；握手失敗並說明讀不到 AI Provider 設定
+//	  Then 偵測照 kind 預設指令回四項；握手失敗並說明讀不到 AI Provider 設定
 func Test_Prober_UnreadableProviders(t *testing.T) {
 	prober := agent.NewProber(agent.ProberOptions{LookPath: onPath("claude-agent-acp"), Providers: providerList{err: errors.New("disk")}})
 
 	got := prober.Detect(t.Context())
 	err := prober.Handshake(t.Context(), settingsdomain.ProfileClaudeCode)
 
-	if len(got) != 5 || got[0].Command != "claude-agent-acp" || !got[0].Installed {
+	if len(got) != 4 || got[0].Command != "claude-agent-acp" || !got[0].Installed {
 		t.Fatalf("profiles = %+v", got)
 	}
 	if err == nil || err.Error() != "讀不到 AI Provider 設定" {

@@ -115,14 +115,19 @@ func encodeArgs(args []string) (string, error) {
 // line, named "<kind name> (n)" in the order the agents appear. Nothing changes when any row cannot be read.
 func (*Migrate1795850875) Up(db *gorm.DB) error {
 	return db.Transaction(func(tx *gorm.DB) error {
-		for _, statement := range []string{createProvidersTable, seedDefaultProviders} {
-			if err := tx.Exec(statement).Error; err != nil {
-				return fmt.Errorf("create providers: %w", err)
-			}
-		}
 		hasProfile, err := hasColumn(tx, "agents", "profile")
 		if err != nil {
 			return err
+		}
+		statements := []string{createProvidersTable, seedDefaultProviders}
+		if hasProfile {
+			// no agent uses providers yet; this version must have its own definition, not the one the initial schema created
+			statements = append([]string{`DROP TABLE IF EXISTS providers`}, statements...)
+		}
+		for _, statement := range statements {
+			if err := tx.Exec(statement).Error; err != nil {
+				return fmt.Errorf("create providers: %w", err)
+			}
 		}
 		if hasProfile {
 			if err := moveLaunchSettings(tx); err != nil {

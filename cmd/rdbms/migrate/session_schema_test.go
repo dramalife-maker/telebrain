@@ -15,7 +15,7 @@ const legacyAgentsTable = `CREATE TABLE agents (
 //	Scenario: Rust 版沒有約束的 agents 表升級後保留每個 agent 的欄位並可重跑
 //	  Given 沒有 profile 約束的舊 agents 表與五筆資料
 //	  When Migrate 兩次
-//	  Then 五個 agent 的模型、effort、說明與啟用狀態都保留，kind 由 provider 提供，第二次不改變資料
+//	  Then Kiro agent 被刪除；其他四個 agent 的模型、effort、說明與啟用狀態都保留，kind 由 provider 提供，第二次不改變資料
 func Test_Migrate_RebuildsLegacyAgents_PreservesRows(t *testing.T) {
 	ctx, db := openTemporaryDatabase(t)
 	execAll(ctx, t, db,
@@ -39,7 +39,6 @@ func Test_Migrate_RebuildsLegacyAgents_PreservesRows(t *testing.T) {
 	want := []string{
 		"claude-code|Claude Code|haiku|-|寫程式|1",
 		"cursor|Cursor|-|-||1",
-		"kiro|Kiro|claude-haiku-5.5|high||0",
 		"other|Claude Code|-|-||1",
 		"web-debugger|Cursor|-|-|除錯|1",
 	}

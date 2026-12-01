@@ -255,8 +255,8 @@ func Test_ClaudeCodeProfile_SpawnArgs_Table(t *testing.T) {
 
 // Feature: 不可信內容只交給尊重權限閘門的後端
 //
-//	Scenario: 只有能每個工具都徵詢且尊重權限閘門的 profile 可處理不可信內容；目前只有 claude-code（go-inbox-advice: Untrusted turns need a backend that asks before every tool；go-draft-suggest-kiro: Kiro brain parity）
-//	  Given 沒有 profile、claude-code、cursor、agy、kiro profile 的 ACP 後端
+//	Scenario: 只有能每個工具都徵詢且尊重權限閘門的 profile 可處理不可信內容；目前只有 claude-code（go-inbox-advice: Untrusted turns need a backend that asks before every tool）
+//	  Given 沒有 profile、claude-code、cursor、agy profile 的 ACP 後端
 //	  When 檢查它是否可處理不可信內容
 //	  Then 只有 claude-code 沒有錯誤；其餘回 ErrUngatedAgent
 func Test_Backend_DeclaresPermissionGateEnforcement(t *testing.T) {
@@ -269,7 +269,6 @@ func Test_Backend_DeclaresPermissionGateEnforcement(t *testing.T) {
 		{name: "claude code", profile: acp.ClaudeCodeProfile{}},
 		{name: "cursor cannot ask before every tool", profile: acp.CursorProfile{}, refused: true},
 		{name: "agy cannot ask before every tool", profile: acp.AgyProfile{}, refused: true},
-		{name: "kiro trusts all tools", profile: acp.KiroProfile{}, refused: true},
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
@@ -279,6 +278,37 @@ func Test_Backend_DeclaresPermissionGateEnforcement(t *testing.T) {
 
 			if refused := errors.Is(err, domain.ErrUngatedAgent); refused != testCase.refused || (err != nil) != testCase.refused {
 				t.Fatalf("err = %v, want refused = %v", err, testCase.refused)
+			}
+		})
+	}
+}
+
+// Feature: ACP agent session
+//
+//	Scenario: model 與 effort 不放進啟動參數
+//	  Given claude-code、agy profile 各自啟動的假 agent，OpenOptions 帶 model 與 effort
+//	  When 開啟 session
+//	  Then 行程的參數沒有 model 與 effort 的值
+func Test_Backend_Open_KeepsModelAndEffortOutOfTheArguments(t *testing.T) {
+	model, effort := "model-in-argv", "effort-in-argv"
+	for name, profile := range map[string]acp.Profile{"claude code": acp.ClaudeCodeProfile{}, "agy": acp.AgyProfile{}} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(fakeAgentEnv, modeNormal)
+			capturePath := filepath.Join(t.TempDir(), "capture.log")
+			t.Setenv(fakeCaptureEnv, capturePath)
+			backend := acp.NewBackend(os.Args[0], nil, profile)
+			options := openOptions(&eventRecorder{}, &fixedGate{})
+			options.Model, options.Effort = &model, &effort
+
+			session, err := backend.Open(t.Context(), options)
+			if err != nil {
+				t.Fatalf("Open: %v", err)
+			}
+			t.Cleanup(func() { _ = session.Close(context.Background()) })
+
+			argv, _, _ := strings.Cut(readCapture(t, capturePath), "\n")
+			if !strings.HasPrefix(argv, "argv") || strings.Contains(argv, model) || strings.Contains(argv, effort) {
+				t.Fatalf("argv = %q", argv)
 			}
 		})
 	}

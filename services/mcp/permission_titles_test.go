@@ -18,14 +18,13 @@ func Test_PermissionTitles_RecognizeEveryAgentCLIForm(t *testing.T) {
 
 	for _, want := range []string{
 		"mcp__telebrain__send_message", "telebrain-send_message: send_message", "telebrain-send_message",
-		"Running: @telebrain/send_message", "@telebrain/send_message", "send_message",
-		"telebrain: send_message",
+		"send_message", "telebrain: send_message",
 	} {
 		if !slices.Contains(titles, want) {
 			t.Errorf("titles lack %q: %v", want, titles)
 		}
 	}
-	for _, unwanted := range []string{"other: send_message", "telebrain: send_file", "telebrain:send_message"} {
+	for _, unwanted := range []string{"other: send_message", "telebrain: send_file", "telebrain:send_message", "Running: @telebrain/send_message", "@telebrain/send_message"} {
 		if slices.Contains(titles, unwanted) {
 			t.Errorf("titles contain %q: %v", unwanted, titles)
 		}

@@ -17,7 +17,6 @@ func newRegistry() map[settingsdomain.ProfileName]backendFactory {
 		settingsdomain.ProfileClaudeCode: acpBackend(acp.ClaudeCodeProfile{}),
 		settingsdomain.ProfileCursor:     acpBackend(acp.CursorProfile{}),
 		settingsdomain.ProfileAgy:        acpBackend(acp.AgyProfile{}),
-		settingsdomain.ProfileKiro:       acpBackend(acp.KiroProfile{}),
 		settingsdomain.ProfileCodex: func(launch settingsdomain.Launch) domain.Backend {
 			return codex.NewBackend(launch.Command, launch.Args, codex.WithEnv(launch.Env))
 		},

@@ -17,7 +17,7 @@
 |---|---|---|---|---|
 | Telegram Bot API | 雙向 | `services/telegram/` | 與操作者對話、主場通知、inline 按鈕 | 可，環境變數 `TELEBRAIN_TELEGRAM_API_URL` 覆寫 API 位址 |
 | Telegram 個人帳號（MTProto） | 收 | `services/userclient/`（gotd/td） | 收件匣：收白名單聊天的訊息；過大文件與話題名稱的查詢 | 可，`TELEBRAIN_INBOX_TEST_FEED_URL` 以測試 feed 取代 |
-| Agent CLI（ACP over stdio；codex 為 `codex exec --json`） | 雙向 | `services/agent/` | 大腦與派工 agent（claude-code、codex、cursor、agy、kiro） | 可，`providers` 資料表（設定的 AI Provider）的 command／args 指向假 agent |
+| Agent CLI（ACP over stdio；codex 為 `codex exec --json`） | 雙向 | `services/agent/` | 大腦與派工 agent（claude-code、codex、cursor、agy） | 可，`providers` 資料表（設定的 AI Provider）的 command／args 指向假 agent |
 | 外部 MCP 服務 | 送 | `services/todosync/`、`services/inbox/` | 待辦推送 | 可，連接器 URL 可設定 |
 | 瀏覽器／WebView2 | 收 | `controllers/`、`views/` | 控制台 | 可，直接打 HTTP |
 

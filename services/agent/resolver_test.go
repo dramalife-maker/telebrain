@@ -31,7 +31,7 @@ func loaded(providers []settingsdomain.ProviderConfig, agents map[string]setting
 // providerIDs are the ids of the default providers by kind.
 var providerIDs = map[settingsdomain.ProfileName]int64{
 	settingsdomain.ProfileClaudeCode: 1, settingsdomain.ProfileCursor: 2, settingsdomain.ProfileAgy: 3,
-	settingsdomain.ProfileKiro: 4, settingsdomain.ProfileCodex: 5,
+	settingsdomain.ProfileCodex: 5,
 }
 
 // Feature: agent 解析
@@ -40,6 +40,8 @@ var providerIDs = map[settingsdomain.ProfileName]int64{
 //	  Given 啟用的 claude-code agent（帶 model 與 effort）、停用的 agent、kind 未支援的 agent、Provider 不存在的 agent
 //	  When 依名稱解析啟用的、停用的、不存在的、未支援的、設定載入失敗與尚未設定
 //	  Then 啟用的取得 backend 與 model、effort；其餘回對應錯誤文字
+//
+// spectra-scenario: go-agent-backends / Unregistered profile is reported
 func Test_Resolver_Resolve_Table(t *testing.T) {
 	model, effort := "opus", "high"
 	providers := []settingsdomain.ProviderConfig{
@@ -85,13 +87,15 @@ func Test_Resolver_Resolve_Table(t *testing.T) {
 
 // Feature: agent 解析
 //
-//	Scenario: claude-code、cursor、agy、kiro 都解析成 backend 並帶 model 與 effort（go-agent-registry: Agent backends are resolved through a registry）
-//	  Given 啟用的 claude-code、cursor、agy、kiro agent，各帶 model 與 effort
+//	Scenario: claude-code、cursor、agy 都解析成 backend 並帶 model 與 effort（go-agent-registry: Agent backends are resolved through a registry）
+//	  Given 啟用的 claude-code、cursor、agy agent，各帶 model 與 effort
 //	  When 依名稱解析
 //	  Then 每個都得到 backend 與該 agent 的 model、effort
+//
+// spectra-scenario: go-agent-backends / Supported profiles resolve to a backend
 func Test_Resolver_Resolve_RegisteredProfiles_Table(t *testing.T) {
 	model, effort := "m1", "high"
-	for _, profile := range []settingsdomain.ProfileName{settingsdomain.ProfileClaudeCode, settingsdomain.ProfileCursor, settingsdomain.ProfileAgy, settingsdomain.ProfileKiro} {
+	for _, profile := range []settingsdomain.ProfileName{settingsdomain.ProfileClaudeCode, settingsdomain.ProfileCursor, settingsdomain.ProfileAgy} {
 		t.Run(string(profile), func(t *testing.T) {
 			settings := loaded(settingsdomain.DefaultProviders(), map[string]settingsdomain.AgentConfig{
 				"worker": {ProviderID: providerIDs[profile], Enabled: true, Model: &model, Effort: &effort},
@@ -109,12 +113,13 @@ func Test_Resolver_Resolve_RegisteredProfiles_Table(t *testing.T) {
 // Feature: agent 解析
 //
 //	Scenario: 指令與參數來自 Provider，空的用 kind 預設（go-agent-registry: Agent backends are resolved through a registry、Profile defaults have a single source）
-//	  Given 沒填指令與參數的 cursor、agy、kiro、claude-code Provider，以及兩者都有填、args 是空清單的 cursor Provider
+//	  Given 沒填指令與參數的 cursor、agy、claude-code Provider，以及兩者都有填、args 是空清單的 cursor Provider
 //	  When 解析引用它們的 agent 並讀 backend 的指令列
-//	  Then 沒填的使用預設（agent acp、agy acp、kiro-cli acp、claude-agent-acp --allowedTools mcp__*），有填的使用填寫的值
+//	  Then 沒填的使用預設（agent acp、agy acp、claude-agent-acp --allowedTools mcp__*），有填的使用填寫的值
 //
 // spectra-scenario: settings-sqlite-store / Null args_json uses kind defaults
 // spectra-scenario: settings-sqlite-store / Empty array args_json is explicit
+// spectra-scenario: go-agent-backends / Empty command and arguments use the profile defaults
 func Test_Resolver_Resolve_UsesProfileDefaults_Table(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -123,7 +128,6 @@ func Test_Resolver_Resolve_UsesProfileDefaults_Table(t *testing.T) {
 	}{
 		{name: "cursor default", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileCursor}, want: "agent acp"},
 		{name: "agy default", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileAgy}, want: "agy acp"},
-		{name: "kiro default", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileKiro}, want: "kiro-cli acp"},
 		{name: "claude default", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileClaudeCode}, want: "claude-agent-acp --allowedTools mcp__*"},
 		{name: "explicit", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileCursor, Command: "my-agent", Args: []string{"--custom"}}, want: "my-agent --custom"},
 		{name: "no args", provider: settingsdomain.ProviderConfig{Kind: settingsdomain.ProfileCursor, Args: []string{}}, want: "agent"},

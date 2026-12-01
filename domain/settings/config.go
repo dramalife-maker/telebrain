@@ -23,7 +23,6 @@ type ProfileName string
 const (
 	ProfileClaudeCode ProfileName = "claude-code"
 	ProfileCursor     ProfileName = "cursor"
-	ProfileKiro       ProfileName = "kiro"
 	ProfileCodex      ProfileName = "codex"
 	ProfileAgy        ProfileName = "agy"
 )
@@ -35,11 +34,11 @@ func (profile *ProfileName) UnmarshalJSON(data []byte) error {
 		return err
 	}
 	switch ProfileName(name) {
-	case ProfileClaudeCode, ProfileCursor, ProfileKiro, ProfileCodex, ProfileAgy:
+	case ProfileClaudeCode, ProfileCursor, ProfileAgy, ProfileCodex:
 		*profile = ProfileName(name)
 		return nil
 	}
-	return newUnknownVariantError(name, string(ProfileClaudeCode), string(ProfileCursor), string(ProfileKiro), string(ProfileCodex), string(ProfileAgy))
+	return newUnknownVariantError(name, string(ProfileClaudeCode), string(ProfileCursor), string(ProfileAgy), string(ProfileCodex))
 }
 
 // Config is the full runtime configuration; its JSON form is the settings API contract.

@@ -11,7 +11,7 @@ import (
 const ProfileClaudeCode = "claude-code"
 
 // KnownProfiles are the profiles the catalog has models for.
-var KnownProfiles = []string{ProfileClaudeCode, "cursor", "kiro", "codex", "agy"}
+var KnownProfiles = []string{ProfileClaudeCode, "cursor", "codex", "agy"}
 
 // IsKnownProfile reports whether name is a profile of the catalog.
 func IsKnownProfile(name string) bool { return slices.Contains(KnownProfiles, name) }

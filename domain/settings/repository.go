@@ -42,8 +42,6 @@ func ProfileDefaults(profile ProfileName) (string, []string) {
 	switch profile {
 	case ProfileCursor:
 		return "agent", []string{"acp"}
-	case ProfileKiro:
-		return "kiro-cli", []string{"acp"}
 	case ProfileCodex:
 		return "codex", []string{}
 	case ProfileAgy:

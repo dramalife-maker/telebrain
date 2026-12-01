@@ -200,7 +200,7 @@ func Test_Config_UnmarshalJSON_UsesRustErrorText_Table(t *testing.T) {
 		{
 			name:      "invalid provider kind",
 			overrides: map[string]any{"providers": []any{map[string]any{"id": 1, "kind": "nope", "name": "N"}}},
-			want:      "unknown variant `nope`, expected one of `claude-code`, `cursor`, `kiro`, `codex`, `agy`",
+			want:      "unknown variant `nope`, expected one of `claude-code`, `cursor`, `agy`, `codex`",
 		},
 		{
 			name:      "the removed todo destination",
