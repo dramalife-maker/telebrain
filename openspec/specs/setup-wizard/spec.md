@@ -2,7 +2,7 @@
 
 ## Purpose
 
-TBD - created by archiving change 'ai-provider-entity'. Update Purpose after archive.
+Defines the first-run setup wizard of the telebrain console: choosing an AI Provider, bot token, chat detection, start, inbox, and the next-steps checklist.
 
 ## Requirements
 
