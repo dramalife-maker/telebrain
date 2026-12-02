@@ -5,6 +5,8 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"telebrain/domain/untrusted"
 )
@@ -21,11 +23,15 @@ const (
 	optionsShapeTag = "UNTRUSTED_RESULT_SHAPE"
 )
 
-// readOnlyPrefixes start the name of a tool that only reads, in lower case.
+// readOnlyPrefixes start the name of a tool that only reads.
 var readOnlyPrefixes = []string{"list", "get", "search", "find", "query", "fetch"}
 
-// ReadOnly reports whether the tool may be called to sample its result: its readOnlyHint is true, or its destructiveHint
-// is not true and its name starts with list, get, search, find, query or fetch (any case).
+// writeWords are the words (lower case) that keep a tool from being called to sample its result.
+var writeWords = []string{"delete", "remove", "archive", "update", "create", "set", "write", "send", "move", "sync", "add", "edit", "put", "post", "patch", "clear", "reset", "purge", "drop"}
+
+// ReadOnly reports whether the tool may be called to sample its result. A tool whose readOnlyHint is true does. Otherwise
+// its destructiveHint must not be true, its name must be a read-only prefix (any case) alone or followed by '_', '-', '.' or
+// an uppercase letter, and no word of the name may be a write word.
 func (tool RemoteTool) ReadOnly() bool {
 	if tool.ReadOnlyHint {
 		return true
@@ -33,8 +39,50 @@ func (tool RemoteTool) ReadOnly() bool {
 	if tool.DestructiveHint != nil && *tool.DestructiveHint {
 		return false
 	}
-	name := strings.ToLower(tool.Name)
-	return slices.ContainsFunc(readOnlyPrefixes, func(prefix string) bool { return strings.HasPrefix(name, prefix) })
+	if !slices.ContainsFunc(readOnlyPrefixes, func(prefix string) bool { return startsWithWord(tool.Name, prefix) }) {
+		return false
+	}
+	return !slices.ContainsFunc(nameWords(tool.Name), func(word string) bool { return slices.Contains(writeWords, word) })
+}
+
+// startsWithWord reports whether name is prefix (any case), or starts with it followed by '_', '-', '.' or an uppercase letter.
+func startsWithWord(name, prefix string) bool {
+	if len(name) < len(prefix) || !strings.EqualFold(name[:len(prefix)], prefix) {
+		return false
+	}
+	rest := name[len(prefix):]
+	if rest == "" {
+		return true
+	}
+	next, _ := utf8.DecodeRuneInString(rest)
+	return next == '_' || next == '-' || next == '.' || unicode.IsUpper(next)
+}
+
+// nameWords splits name at '_', '-', '.' and where a lowercase letter is followed by an uppercase one, in lower case.
+func nameWords(name string) []string {
+	var words []string
+	var word []rune
+	flush := func() {
+		if len(word) > 0 {
+			words = append(words, strings.ToLower(string(word)))
+			word = word[:0]
+		}
+	}
+	var previous rune
+	for _, char := range name {
+		switch {
+		case char == '_' || char == '-' || char == '.':
+			flush()
+		case unicode.IsUpper(char) && unicode.IsLower(previous):
+			flush()
+			word = append(word, char)
+		default:
+			word = append(word, char)
+		}
+		previous = char
+	}
+	flush()
+	return words
 }
 
 // resultRoots are the JSON values ParseOptions reads, in its order: the structured content, then the content text parsed

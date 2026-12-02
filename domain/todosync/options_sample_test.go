@@ -10,25 +10,65 @@ import (
 
 // Feature: AI 建議試抓選項
 //
-//	Scenario: 唯讀判定 — readOnlyHint 為真，或沒有標 destructiveHint 為真且名稱以唯讀動詞開頭
-func Test_RemoteTool_ReadOnly(t *testing.T) {
+//	Scenario: Names judged for sampling
+//
+// spectra-scenario: todo-connector-params / Names judged for sampling
+// spectra-scenario: todo-connector-params / Names judged for sampling / tool names
+func Test_RemoteTool_ReadOnly_NamesWithoutAnnotations(t *testing.T) {
+	cases := []struct {
+		name string
+		want bool
+	}{
+		{"list_projects", true},
+		{"listProjects", true},
+		{"get-teams", true},
+		{"listings", false},
+		{"getAndDelete", false},
+		{"fetch_and_archive", false},
+		{"list_sync_targets", false},
+		{"sync_projects", false},
+		{"list", true},
+		{"GET", true},
+		{"List_Projects", true},
+		{"search.issues", true},
+		{"searchIssues", true},
+		{"find_x", true},
+		{"query_x", true},
+		{"fetch_x", true},
+		{"getter", false},
+		{"finder_x", false},
+		{"get_user_and_reset_password", false},
+		{"list_Delete_all", false},
+		{"queryAndPurge", false},
+		{"list-and-drop", false},
+		{"list.put", false},
+		{"fetchPost", false},
+		{"create_task", false},
+		{"", false},
+	}
+	for _, c := range cases {
+		if got := (todosync.RemoteTool{Name: c.name}).ReadOnly(); got != c.want {
+			t.Errorf("%q ReadOnly = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
+
+// Feature: AI 建議試抓選項
+//
+//	Scenario: Explicit read-only hint wins
+//
+// spectra-scenario: todo-connector-params / Explicit read-only hint wins
+func Test_RemoteTool_ReadOnly_Annotations(t *testing.T) {
 	cases := []struct {
 		tool todosync.RemoteTool
 		want bool
 	}{
-		{todosync.RemoteTool{Name: "sync_projects"}, false},
+		{todosync.RemoteTool{Name: "export_projects", ReadOnlyHint: true}, true},
 		{todosync.RemoteTool{Name: "sync_projects", ReadOnlyHint: true}, true},
-		{todosync.RemoteTool{Name: "List_Projects"}, true},
-		{todosync.RemoteTool{Name: "get_project"}, true},
-		{todosync.RemoteTool{Name: "searchIssues"}, true},
-		{todosync.RemoteTool{Name: "find_x"}, true},
-		{todosync.RemoteTool{Name: "query_x"}, true},
-		{todosync.RemoteTool{Name: "fetch_x"}, true},
+		{todosync.RemoteTool{Name: "export_projects"}, false},
 		{todosync.RemoteTool{Name: "list_projects", DestructiveHint: new(true)}, false},
 		{todosync.RemoteTool{Name: "list_projects", DestructiveHint: new(false)}, true},
-		{todosync.RemoteTool{Name: "listing_cleaner"}, true},
-		{todosync.RemoteTool{Name: "create_task"}, false},
-		{todosync.RemoteTool{Name: ""}, false},
+		{todosync.RemoteTool{Name: "export_projects", DestructiveHint: new(false)}, false},
 	}
 	for _, c := range cases {
 		if got := c.tool.ReadOnly(); got != c.want {
