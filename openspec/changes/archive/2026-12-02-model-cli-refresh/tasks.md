@@ -9,4 +9,4 @@
 ## 3. 整體驗證
 
 - [x] 3.1 [after: 2.1] `make build`、`make test`、`make linter`、`make wire` 通過；`gofmt -l`、`go vet` 乾淨；有前端改動時 test-views 通過；`make contract-test` 全綠。
-- [ ] 3.2 [after: 3.1] pm2 上線後在設定頁對 codex（本機已安裝）按「刷新目錄」，確認列出模型且沒有錯誤訊息。
+- [x] 3.2 [after: 3.1] pm2 上線後在設定頁對 codex（本機已安裝）按「刷新目錄」，確認列出模型且沒有錯誤訊息。
