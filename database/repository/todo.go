@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"telebrain/database/models"
@@ -102,39 +103,73 @@ func (repository *TodoRepository) Get(ctx context.Context, id int64) (todo.Todo,
 	return rows[0].toDomain(), nil
 }
 
-// Replace rewrites a todo, or returns todo.ErrNotFound.
-func (repository *TodoRepository) Replace(ctx context.Context, id int64, replacement todo.Replacement) error {
-	statement := `UPDATE todos SET title = ?, content = ?, type_id = ?, start_at = ?, due_at = ?, status = ?,
-		completed_at = CASE ? WHEN 'keep' THEN completed_at WHEN 'now' THEN ? ELSE NULL END, updated_at = ?`
-	at := models.Time{Time: replacement.At}
-	arguments := []any{replacement.Title, replacement.Content, replacement.TypeID, whenToModel(replacement.StartAt), whenToModel(replacement.DueAt),
-		replacement.Status, completedModeName(replacement.CompletedMode), at, at}
-	if replacement.ReplaceParams {
-		statement += ", params = ?"
-		arguments = append(arguments, replacement.Params)
+// Update implements todo.Repository: it reads the todo and runs change inside one transaction (the connection string
+// begins every transaction with the write lock) and writes only the columns of the patch change returns.
+func (repository *TodoRepository) Update(ctx context.Context, id int64, change func(current todo.Todo) (*todo.Patch, error)) (bool, error) {
+	wrote := false
+	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var rows []todoRow
+		if err := tx.Raw(todoSelect+"WHERE t.id = ?", id).Scan(&rows).Error; err != nil {
+			return fmt.Errorf("read todo %d: %w", id, err)
+		}
+		if len(rows) == 0 {
+			return todo.ErrNotFound
+		}
+		patch, err := change(rows[0].toDomain())
+		if err != nil {
+			return err
+		}
+		if patch == nil {
+			return nil
+		}
+		statement, arguments := patchStatement(*patch, id)
+		if err := tx.Exec(statement, arguments...).Error; err != nil {
+			return fmt.Errorf("update todo %d: %w", id, translateForeignKey(err, todo.ErrTypeNotFound))
+		}
+		wrote = true
+		return nil
+	})
+	if err != nil {
+		return false, err
 	}
-	statement += " WHERE id = ?"
-	arguments = append(arguments, id)
-
-	result := repository.db.WithContext(ctx).Exec(statement, arguments...)
-	if result.Error != nil {
-		return fmt.Errorf("update todo %d: %w", id, translateForeignKey(result.Error, todo.ErrTypeNotFound))
-	}
-	if result.RowsAffected == 0 {
-		return todo.ErrNotFound
-	}
-	return nil
+	return wrote, nil
 }
 
-func completedModeName(mode todo.CompletedMode) string {
-	switch mode {
-	case todo.CompletedKeep:
-		return "keep"
-	case todo.CompletedNow:
-		return "now"
-	default:
-		return "clear"
+// patchStatement is the UPDATE of a patch. Every fragment of the statement text is a constant of this function and the
+// statement starts with UPDATE todos SET, which the write observer reads the table from; values only travel as bound
+// arguments.
+func patchStatement(patch todo.Patch, id int64) (string, []any) {
+	at := models.Time{Time: patch.At}
+	sets, arguments := []string{"updated_at = ?"}, []any{at}
+	if patch.Title != nil {
+		sets, arguments = append(sets, "title = ?"), append(arguments, *patch.Title)
 	}
+	if patch.Content != nil {
+		sets, arguments = append(sets, "content = ?"), append(arguments, *patch.Content)
+	}
+	if patch.TypeID.Set {
+		sets, arguments = append(sets, "type_id = ?"), append(arguments, patch.TypeID.Value)
+	}
+	if patch.StartAt.Set {
+		sets, arguments = append(sets, "start_at = ?"), append(arguments, whenToModel(patch.StartAt.Value))
+	}
+	if patch.DueAt.Set {
+		sets, arguments = append(sets, "due_at = ?"), append(arguments, whenToModel(patch.DueAt.Value))
+	}
+	if patch.Status != nil {
+		sets, arguments = append(sets, "status = ?"), append(arguments, *patch.Status)
+	}
+	switch patch.Completed {
+	case todo.CompletedNow:
+		sets, arguments = append(sets, "completed_at = ?"), append(arguments, at)
+	case todo.CompletedClear:
+		sets = append(sets, "completed_at = NULL")
+	case todo.CompletedKeep:
+	}
+	if patch.Params.Set {
+		sets, arguments = append(sets, "params = ?"), append(arguments, patch.Params.Value)
+	}
+	return "UPDATE todos SET " + strings.Join(sets, ", ") + " WHERE id = ?", append(arguments, id)
 }
 
 func (repository *TodoRepository) list(ctx context.Context, description, query string, arguments ...any) ([]todo.Todo, error) {
@@ -173,18 +208,6 @@ func (repository *TodoRepository) ListDoneWithCompletedAt(ctx context.Context, l
 // ListDoneDueBetween lists the done todos whose due day (YYYY-MM-DD) is from through to, by due time then id.
 func (repository *TodoRepository) ListDoneDueBetween(ctx context.Context, from, to string) ([]todo.Todo, error) {
 	return repository.list(ctx, "done in range", todoSelect+"WHERE t.status = 'done' AND t.due_at IS NOT NULL AND substr(t.due_at, 1, 10) >= ? AND substr(t.due_at, 1, 10) <= ? ORDER BY t.due_at, t.id", from, to)
-}
-
-// SetStatus changes the status and start time; it reports false when the todo is missing or already has the status.
-func (repository *TodoRepository) SetStatus(ctx context.Context, id int64, status string, startAt *todo.When, at time.Time) (bool, error) {
-	stamp := models.Time{Time: at}
-	result := repository.db.WithContext(ctx).Exec(`UPDATE todos SET status = ?, start_at = ?,
-		completed_at = CASE WHEN ? = 'done' THEN ? ELSE NULL END, updated_at = ?
-		WHERE id = ? AND status != ?`, status, whenToModel(startAt), status, stamp, stamp, id, status)
-	if result.Error != nil {
-		return false, fmt.Errorf("set todo %d status: %w", id, result.Error)
-	}
-	return result.RowsAffected > 0, nil
 }
 
 func (repository *TodoRepository) exists(ctx context.Context, table string, id int64) (bool, error) {

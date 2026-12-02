@@ -1,6 +1,7 @@
 package todo_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -298,5 +299,25 @@ func Test_Controller_Get_RefusesUnknownAndInvalidIDs(t *testing.T) {
 				t.Fatalf("status = %d body = %s", status, body)
 			}
 		})
+	}
+}
+
+// Feature: 控制台待辦寫入
+//
+//	Scenario: 請求裡不認識的欄位被忽略，標題裡的 SQL 字元原樣存回（daily-planning: Request text cannot change the SQL）
+//	  Given 一筆 open 的待辦
+//	  When PATCH 帶標題 x', status = 'done' -- 與一個叫 status = 'done' 的欄位
+//	  Then 200；標題原樣存回、狀態仍是 open、沒有完成時間
+//
+// spectra-scenario: daily-planning / Request text cannot change the SQL
+func Test_Controller_Patch_IgnoresUnknownFieldsAndKeepsSQLTextAsTitle(t *testing.T) {
+	app, todos := newApp(t)
+	id := todos.Seed(todo.Todo{Title: "既有", Status: todo.StatusOpen})
+
+	status, body := send(t, app, http.MethodPatch, "/api/todos/"+strconv.FormatInt(id, 10), `{"title":"x', status = 'done' --","status = 'done'":1}`)
+
+	got, _ := todos.Get(context.Background(), id)
+	if status != http.StatusOK || got.Title != "x', status = 'done' --" || got.Status != todo.StatusOpen || got.CompletedAt != nil {
+		t.Fatalf("status %d body %s todo %+v", status, body, got)
 	}
 }

@@ -3,6 +3,7 @@ package command_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -235,5 +236,103 @@ func Test_TodoWrites_Fail_WithoutPublishing(t *testing.T) {
 
 	if updateErr == nil || statusErr == nil || len(updatePublisher.Topics()) != 0 || len(publisher.Topics()) != 0 {
 		t.Fatalf("update=%v status=%v published=%v %v", updateErr, statusErr, updatePublisher.Topics(), publisher.Topics())
+	}
+}
+
+// Feature: 更新待辦
+//
+//	Scenario: 只把有變的欄位寫進 Patch（daily-planning: Todo updates write only the fields they change）
+//	  Given 標題「原標題」、內文「原內文」、有期限的 open 待辦
+//	  When 只改標題、再帶和現況相同的標題與內文、再把狀態改成 done
+//	  Then 第一個 Patch 只有標題；第二個沒有標題也沒有內文；第三個只有狀態與完成時間；都帶更新時間
+//
+// spectra-scenario: daily-planning / Concurrent title edit and status change
+func Test_UpdateTodo_Handle_PatchesOnlyWhatChanges(t *testing.T) {
+	handler, repository, _ := newUpdate()
+	id := seedOpen(repository)
+	update := func(input dto.UpdateTodoInput) todo.Patch {
+		t.Helper()
+		input.ID = id
+		before := len(repository.Patches)
+		if err := handler.Handle(context.Background(), input); err != nil {
+			t.Fatal(err)
+		}
+		if len(repository.Patches) != before+1 {
+			t.Fatalf("patches: %d before, %d after", before, len(repository.Patches))
+		}
+		return repository.Patches[before]
+	}
+
+	renamed := update(dto.UpdateTodoInput{Title: pointerTo("新標題")})
+	same := update(dto.UpdateTodoInput{Title: pointerTo("新標題"), Content: todo.OptionalString{Set: true, Value: pointerTo("原內文")}})
+	done := update(dto.UpdateTodoInput{Status: pointerTo(todo.StatusDone)})
+
+	only := func(patch todo.Patch) todo.Patch { patch.At = time.Time{}; return patch }
+	title, status := "新標題", todo.StatusDone
+	if !reflect.DeepEqual(only(renamed), todo.Patch{Title: &title}) {
+		t.Fatalf("renamed = %+v", renamed)
+	}
+	if !reflect.DeepEqual(only(same), todo.Patch{}) {
+		t.Fatalf("same values still wrote a field: %+v", same)
+	}
+	if !reflect.DeepEqual(only(done), todo.Patch{Status: &status, Completed: todo.CompletedNow}) {
+		t.Fatalf("done = %+v", done)
+	}
+	if !renamed.At.Equal(fixedNow) || !same.At.Equal(fixedNow) || !done.At.Equal(fixedNow) {
+		t.Fatalf("updated_at times: %v %v %v", renamed.At, same.At, done.At)
+	}
+}
+
+// Feature: 更新待辦
+//
+//	Scenario: 完成時間只在狀態離開或進入 done 時動（daily-planning: Todo updates write only the fields they change）
+//	  Given done 且有完成時間的待辦，與 open 但殘留完成時間的待辦
+//	  When 前者再存 done、改回 open；後者改標題
+//	  Then 再存 done 不動完成時間；改回 open 清除；殘留的完成時間在後者任何更新時清除
+func Test_UpdateTodo_Handle_ChangesCompletionOnlyAcrossDone(t *testing.T) {
+	handler, repository, _ := newUpdate()
+	completedAt := fixedNow.Add(-time.Hour)
+	done := repository.Seed(todo.Todo{Title: "a", Status: todo.StatusDone, CompletedAt: &completedAt})
+	stale := repository.Seed(todo.Todo{Title: "b", Status: todo.StatusOpen, CompletedAt: &completedAt})
+	last := func() todo.Patch { return repository.Patches[len(repository.Patches)-1] }
+
+	_ = handler.Handle(context.Background(), dto.UpdateTodoInput{ID: done, Status: pointerTo(todo.StatusDone)})
+	again := last()
+	_ = handler.Handle(context.Background(), dto.UpdateTodoInput{ID: done, Status: pointerTo(todo.StatusOpen)})
+	reopened := last()
+	_ = handler.Handle(context.Background(), dto.UpdateTodoInput{ID: stale, Title: pointerTo("c")})
+	cleaned := last()
+
+	if again.Completed != todo.CompletedKeep || again.Status != nil || reopened.Completed != todo.CompletedClear || cleaned.Completed != todo.CompletedClear {
+		t.Fatalf("again %+v, reopened %+v, cleaned %+v", again, reopened, cleaned)
+	}
+}
+
+// Feature: 只改狀態
+//
+//	Scenario: 只寫狀態、開始時間與完成時間，狀態沒變就不寫（daily-planning: Todo updates write only the fields they change）
+//	  Given open 的待辦
+//	  When 設為 doing、再設為 doing、設為 done、設不存在的待辦
+//	  Then 第一次 Patch 有狀態與補的開始時間、沒有其他欄位；第二次沒有寫入；第三次有狀態與完成時間；不存在的待辦沒有寫入
+func Test_SetTodoStatus_Handle_WritesOnlyStatusStartAndCompletion(t *testing.T) {
+	repository := fake.NewTodos()
+	handler := command.NewSetTodoStatus(repository, &fake.Publisher{}, func() time.Time { return fixedNow })
+	id := seedOpen(repository)
+
+	_, _ = handler.Handle(context.Background(), id, todo.StatusDoing)
+	_, _ = handler.Handle(context.Background(), id, todo.StatusDoing)
+	_, _ = handler.Handle(context.Background(), id, todo.StatusDone)
+	_, _ = handler.Handle(context.Background(), 404, todo.StatusDone)
+
+	if len(repository.Patches) != 2 {
+		t.Fatalf("patches = %+v", repository.Patches)
+	}
+	doing, done := repository.Patches[0], repository.Patches[1]
+	if doing.Status == nil || *doing.Status != todo.StatusDoing || !doing.StartAt.Set || doing.StartAt.Value == nil || doing.StartAt.Value.String() != "2026-11-06 01:00" ||
+		doing.Title != nil || doing.Content != nil || doing.DueAt.Set || doing.TypeID.Set || doing.Params.Set || doing.Completed != todo.CompletedKeep {
+		t.Fatalf("doing = %+v", doing)
+	}
+	if done.Status == nil || *done.Status != todo.StatusDone || done.Completed != todo.CompletedNow || done.StartAt.Set {
+		t.Fatalf("done = %+v", done)
 	}
 }

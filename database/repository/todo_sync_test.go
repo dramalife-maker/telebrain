@@ -281,9 +281,7 @@ func Test_SyncRepository_PendingTodos_ExcludesRowsThatNeedNoWork(t *testing.T) {
 			t.Fatal(err)
 		}
 		if status != todo.StatusOpen {
-			if err := todos.Replace(ctx, id, todo.Replacement{Title: title, TypeID: typeID, Status: status, CompletedMode: todo.CompletedNow, At: testNow}); err != nil {
-				t.Fatal(err)
-			}
+			patchTodo(ctx, t, todos, id, todo.Patch{Status: &status, Completed: todo.CompletedNow, At: testNow})
 		}
 		return id
 	}

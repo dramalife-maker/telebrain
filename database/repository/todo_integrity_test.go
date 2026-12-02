@@ -23,10 +23,8 @@ func Test_TodoRepository_ListDoneWithCompletedAt_OrdersLimitsAndUsesTheIndex(t *
 		if err != nil {
 			t.Fatal(err)
 		}
-		err = todos.Replace(ctx, id, todo.Replacement{Title: title, Status: todo.StatusDone, CompletedMode: todo.CompletedNow, At: testNow.Add(time.Duration(hours) * time.Hour)})
-		if err != nil {
-			t.Fatal(err)
-		}
+		done := todo.StatusDone
+		patchTodo(ctx, t, todos, id, todo.Patch{Status: &done, Completed: todo.CompletedNow, At: testNow.Add(time.Duration(hours) * time.Hour)})
 		return id
 	}
 	oldest := finish("oldest", 1)
@@ -90,7 +88,10 @@ func Test_TodoRepository_ForeignKeyViolations_BecomeDomainErrors(t *testing.T) {
 	missing := int64(999)
 
 	_, createErr := todos.Create(ctx, todo.Draft{Title: "b", TypeID: &missing, At: testNow})
-	replaceErr := todos.Replace(ctx, id, todo.Replacement{Title: "changed", TypeID: &missing, Status: todo.StatusOpen, At: testNow})
+	changed := "changed"
+	_, replaceErr := todos.Update(ctx, id, func(todo.Todo) (*todo.Patch, error) {
+		return &todo.Patch{Title: &changed, TypeID: todo.OptionalInt64{Set: true, Value: &missing}, At: testNow}, nil
+	})
 	writeErr := db.WithContext(ctx).Exec("INSERT INTO todo_types (name, connector_id) VALUES ('x', 999)").Error
 	connectorErr := translateForeignKey(writeErr, todo.ErrUnknownConnector)
 	_, _ = types.Add(ctx, "dup")

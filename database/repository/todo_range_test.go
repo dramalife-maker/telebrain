@@ -24,9 +24,7 @@ func Test_TodoRepository_ListDoneDueBetween(t *testing.T) {
 			t.Fatal(err)
 		}
 		if status != todo.StatusOpen {
-			if err := todos.Replace(ctx, id, todo.Replacement{Title: title, DueAt: when, Status: status, CompletedMode: todo.CompletedNow, At: testNow}); err != nil {
-				t.Fatal(err)
-			}
+			patchTodo(ctx, t, todos, id, todo.Patch{Status: &status, Completed: todo.CompletedNow, At: testNow})
 		}
 		return id
 	}

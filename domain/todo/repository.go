@@ -13,10 +13,10 @@ type CompletedMode int
 
 // Completed modes.
 const (
-	// CompletedClear sets completed_at to nothing.
-	CompletedClear CompletedMode = iota
 	// CompletedKeep leaves completed_at as it is.
-	CompletedKeep
+	CompletedKeep CompletedMode = iota
+	// CompletedClear sets completed_at to nothing.
+	CompletedClear
 	// CompletedNow sets completed_at to the time of the write.
 	CompletedNow
 )
@@ -35,18 +35,25 @@ type Draft struct {
 	At time.Time
 }
 
-// Replacement is the full validated state a todo is rewritten to.
-type Replacement struct {
-	Title         string
-	Content       string
-	TypeID        *int64
-	StartAt       *When
-	DueAt         *When
-	Status        string
-	CompletedMode CompletedMode
-	// ReplaceParams tells whether Params replaces the stored parameters.
-	ReplaceParams bool
-	Params        *string
+// OptionalWhen distinguishes an unchanged start or due (Set false) from clearing it (Set true, Value nil) and a value.
+type OptionalWhen struct {
+	Set   bool
+	Value *When
+}
+
+// Patch is the columns an update writes, with the values it writes; a column left out is not part of the statement.
+// updated_at is always written.
+type Patch struct {
+	Title   *string
+	Content *string
+	TypeID  OptionalInt64
+	StartAt OptionalWhen
+	DueAt   OptionalWhen
+	Status  *string
+	// Completed says what happens to completed_at; the zero value leaves it.
+	Completed CompletedMode
+	// Params replaces the stored parameters JSON when Set; a nil Value clears them.
+	Params OptionalString
 	// At is the time of the write; it becomes updated_at, and completed_at for CompletedNow.
 	At time.Time
 }
@@ -57,8 +64,11 @@ type Repository interface {
 	Create(ctx context.Context, draft Draft) (int64, error)
 	// Get returns the todo, or ErrNotFound.
 	Get(ctx context.Context, id int64) (Todo, error)
-	// Replace rewrites a todo, or returns ErrNotFound.
-	Replace(ctx context.Context, id int64, replacement Replacement) error
+	// Update reads the todo and writes what change returns in one transaction that holds the write lock from its
+	// start, so two updates never work from the same stored values. change is a pure function of the stored todo; a nil
+	// Patch writes nothing. It reports whether a row was written, or returns ErrNotFound, ErrTypeNotFound for a type that
+	// does not exist, or the error change returns.
+	Update(ctx context.Context, id int64, change func(current Todo) (*Patch, error)) (bool, error)
 	// ListByStatus lists todos with the status (any status when empty), ordered by due time then id.
 	ListByStatus(ctx context.Context, status string, limit int) ([]Todo, error)
 	// ListActive lists open and doing todos, ordered by due time then id.
@@ -67,8 +77,7 @@ type Repository interface {
 	ListDoneWithCompletedAt(ctx context.Context, limit int) ([]Todo, error)
 	// ListDoneDueBetween lists the done todos whose due day (YYYY-MM-DD) is from through to, by due time then id.
 	ListDoneDueBetween(ctx context.Context, from, to string) ([]Todo, error)
-	// SetStatus changes the status and start time; it reports false when the todo is missing or already has the status.
-	SetStatus(ctx context.Context, id int64, status string, startAt *When, at time.Time) (bool, error)
+
 	// Exists reports whether the todo exists.
 	Exists(ctx context.Context, id int64) (bool, error)
 	// TypeExists reports whether the todo type exists.

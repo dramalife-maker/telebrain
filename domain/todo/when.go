@@ -89,6 +89,14 @@ func (when When) After(other When) bool {
 	return when.moment.After(other.moment)
 }
 
+// EqualWhen reports whether two optional values are both unscheduled or the same day and time.
+func EqualWhen(left, right *When) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return left.String() == right.String()
+}
+
 // StartWhenBecomingDoing returns the start to store: the Taiwan minute of now when the todo becomes doing
 // from another status and has no start, otherwise start unchanged.
 func StartWhenBecomingDoing(previousStatus, nextStatus string, start *When, now time.Time) *When {

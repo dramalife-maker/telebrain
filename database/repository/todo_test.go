@@ -33,6 +33,14 @@ func newTodoFixture(t *testing.T) (context.Context, *gorm.DB, *TodoRepository, *
 
 func stringPointer(value string) *string { return &value }
 
+// patchTodo writes patch to the todo through Update, whatever the stored todo is.
+func patchTodo(ctx context.Context, t *testing.T, todos *TodoRepository, id int64, patch todo.Patch) {
+	t.Helper()
+	if _, err := todos.Update(ctx, id, func(todo.Todo) (*todo.Patch, error) { return &patch, nil }); err != nil {
+		t.Fatalf("update todo %d: %v", id, err)
+	}
+}
+
 var testNow = time.Date(2026, 11, 20, 2, 0, 0, 0, time.UTC)
 
 func whenOf(text string) *todo.When {
@@ -81,60 +89,6 @@ func Test_TodoRepository_CreateThenGet_RoundtripsDraft(t *testing.T) {
 
 // Feature: 待辦儲存
 //
-//	Scenario: 改寫時依模式處理完成時間（go-todos-mcp-events: Todo and todo type API parity）
-//	  Given 一筆待辦
-//	  When 依序改成 done（Now）、再存 done（Keep）、改回 open（Clear）
-//	  Then 完成時間依序為有值、不變、清空
-func Test_TodoRepository_Replace_AppliesCompletedMode(t *testing.T) {
-	ctx, _, todos, _ := newTodoFixture(t)
-	id, _ := todos.Create(ctx, todo.Draft{Title: "a", At: testNow})
-	base := todo.Replacement{Title: "a", Status: todo.StatusDone, CompletedMode: todo.CompletedNow, At: testNow}
-
-	if err := todos.Replace(ctx, id, base); err != nil {
-		t.Fatal(err)
-	}
-	done, _ := todos.Get(ctx, id)
-	base.CompletedMode = todo.CompletedKeep
-	if err := todos.Replace(ctx, id, base); err != nil {
-		t.Fatal(err)
-	}
-	kept, _ := todos.Get(ctx, id)
-	base.Status, base.CompletedMode = todo.StatusOpen, todo.CompletedClear
-	if err := todos.Replace(ctx, id, base); err != nil {
-		t.Fatal(err)
-	}
-	reopened, _ := todos.Get(ctx, id)
-
-	if done.CompletedAt == nil || kept.CompletedAt == nil || !kept.CompletedAt.Equal(*done.CompletedAt) || reopened.CompletedAt != nil {
-		t.Fatalf("done=%v kept=%v reopened=%v", done.CompletedAt, kept.CompletedAt, reopened.CompletedAt)
-	}
-	if err := todos.Replace(ctx, 999, base); !errors.Is(err, todo.ErrNotFound) {
-		t.Fatalf("missing todo error = %v", err)
-	}
-}
-
-// Feature: 待辦儲存
-//
-//	Scenario: 參數只在要求時覆寫
-//	  Given 帶參數的待辦
-//	  When 以 ReplaceParams=false 改標題，再以 ReplaceParams=true 且 Params 為 nil 改寫
-//	  Then 第一次參數保留，第二次參數被清空
-func Test_TodoRepository_Replace_ReplacesParamsOnlyWhenAsked(t *testing.T) {
-	ctx, _, todos, _ := newTodoFixture(t)
-	id, _ := todos.Create(ctx, todo.Draft{Title: "a", Params: stringPointer(`{"k":"v"}`), At: testNow})
-
-	_ = todos.Replace(ctx, id, todo.Replacement{Title: "b", Status: todo.StatusOpen, CompletedMode: todo.CompletedClear})
-	kept, _ := todos.Get(ctx, id)
-	_ = todos.Replace(ctx, id, todo.Replacement{Title: "b", Status: todo.StatusOpen, CompletedMode: todo.CompletedClear, ReplaceParams: true})
-	cleared, _ := todos.Get(ctx, id)
-
-	if kept.Params == nil || *kept.Params != `{"k":"v"}` || cleared.Params != nil {
-		t.Fatalf("kept=%v cleared=%v", kept.Params, cleared.Params)
-	}
-}
-
-// Feature: 待辦儲存
-//
 //	Scenario: 列表排序與篩選
 //	  Given 期限不同與沒有期限的 open、doing、done、cancelled 待辦
 //	  When 列出 active、列出 open、列出全部
@@ -147,9 +101,7 @@ func Test_TodoRepository_Lists_OrderAndFilter(t *testing.T) {
 			t.Fatal(err)
 		}
 		if status != todo.StatusOpen {
-			if err := todos.Replace(ctx, id, todo.Replacement{Title: title, DueAt: due, Status: status, CompletedMode: todo.CompletedNow, At: testNow}); err != nil {
-				t.Fatal(err)
-			}
+			patchTodo(ctx, t, todos, id, todo.Patch{Status: &status, Completed: todo.CompletedNow, At: testNow})
 		}
 		return id
 	}
@@ -183,26 +135,6 @@ func Test_TodoRepository_Lists_OrderAndFilter(t *testing.T) {
 	}
 	if got := ids(completed); len(got) != 1 || got[0] != done {
 		t.Fatalf("completed = %v", got)
-	}
-}
-
-// Feature: 待辦儲存
-//
-//	Scenario: 設定狀態回報是否有變動
-//	  Given open 的待辦
-//	  When 設為 doing 並帶開始時間、再設為 doing、再設不存在的待辦
-//	  Then 第一次為 true 且寫入開始時間，第二次與第三次為 false
-func Test_TodoRepository_SetStatus_ReportsChange(t *testing.T) {
-	ctx, _, todos, _ := newTodoFixture(t)
-	id, _ := todos.Create(ctx, todo.Draft{Title: "a", At: testNow})
-
-	changed, err := todos.SetStatus(ctx, id, todo.StatusDoing, whenOf("2026-11-06 01:00"), testNow)
-	again, _ := todos.SetStatus(ctx, id, todo.StatusDoing, nil, testNow)
-	missing, _ := todos.SetStatus(ctx, 999, todo.StatusDoing, nil, testNow)
-	got, _ := todos.Get(ctx, id)
-
-	if err != nil || !changed || again || missing || got.StartAt == nil || got.StartAt.String() != "2026-11-06 01:00" {
-		t.Fatalf("changed=%v again=%v missing=%v err=%v todo=%+v", changed, again, missing, err, got)
 	}
 }
 

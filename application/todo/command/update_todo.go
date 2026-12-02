@@ -24,98 +24,124 @@ func NewUpdateTodo(repository todo.Repository, publisher event.Publisher, now fu
 	return &UpdateTodo{repository: repository, publisher: publisher, now: now}
 }
 
-// Handle validates the whole result of the patch before writing anything.
-// Failures are the errors of package todo; a missing todo is todo.ErrNotFound.
+// Handle validates the whole result of the patch against the stored todo and writes only the columns that change, in
+// one repository transaction. Failures are the errors of package todo; a missing todo is todo.ErrNotFound.
 func (command *UpdateTodo) Handle(ctx context.Context, input dto.UpdateTodoInput) error {
-	// 1. 讀取現況；有參數 patch 時先合併（上限錯誤優先）
-	current, err := command.repository.Get(ctx, input.ID)
+	_, err := command.repository.Update(ctx, input.ID, func(current todo.Todo) (*todo.Patch, error) {
+		return command.buildPatch(current, input)
+	})
+	if errors.Is(err, todo.ErrTypeNotFound) {
+		return todo.ErrUnknownType
+	}
 	if err != nil {
 		return err
-	}
-	var params *string
-	if input.Params != nil {
-		merged, err := todo.MergeParams(current.Params, input.Params)
-		if err != nil {
-			return err
-		}
-		if params, err = todo.EncodeParams(merged); err != nil {
-			return err
-		}
-	}
-
-	// 2. 套用各欄位的 patch 並驗證
-	replacement, err := command.buildReplacement(ctx, current, input)
-	if err != nil {
-		return err
-	}
-	replacement.ReplaceParams = input.Params != nil
-	replacement.Params = params
-
-	// 3. 寫入並發布
-	if err := command.repository.Replace(ctx, input.ID, replacement); err != nil {
-		if errors.Is(err, todo.ErrNotFound) {
-			return err
-		}
-		return fmt.Errorf("update todo: %w", err)
 	}
 	command.publisher.Publish(event.TopicTodos)
 	return nil
 }
 
-func (command *UpdateTodo) buildReplacement(ctx context.Context, current todo.Todo, input dto.UpdateTodoInput) (todo.Replacement, error) {
-	title := current.Title
+// buildPatch is the pure part of an update: the fields of input that differ from current, and the fields derived from
+// them. It always writes updated_at.
+func (command *UpdateTodo) buildPatch(current todo.Todo, input dto.UpdateTodoInput) (*todo.Patch, error) {
+	now := command.now()
+	patch := todo.Patch{At: now}
+
+	// 1. 有參數 patch 時先合併（上限錯誤優先）
+	if input.Params != nil {
+		merged, err := todo.MergeParams(current.Params, input.Params)
+		if err != nil {
+			return nil, err
+		}
+		params, err := todo.EncodeParams(merged)
+		if err != nil {
+			return nil, err
+		}
+		if !equalText(params, current.Params) {
+			patch.Params = todo.OptionalString{Set: true, Value: params}
+		}
+	}
+
+	// 2. 套用各欄位的 patch 並驗證
 	if input.Title != nil {
 		cleaned, err := todo.CleanTitle(*input.Title)
 		if err != nil {
-			return todo.Replacement{}, err
+			return nil, err
 		}
-		title = cleaned
+		if cleaned != current.Title {
+			patch.Title = &cleaned
+		}
 	}
-	content := current.Content
 	if input.Content.Set {
-		content = ""
+		content := ""
 		if input.Content.Value != nil {
 			content = strings.TrimSpace(*input.Content.Value)
 		}
+		if content != current.Content {
+			patch.Content = &content
+		}
 	}
-	typeID := current.TypeID
-	if input.TypeID.Set {
-		typeID = input.TypeID.Value
+	if input.TypeID.Set && !equalNumber(input.TypeID.Value, current.TypeID) {
+		patch.TypeID = input.TypeID
 	}
 	startAt, err := patchedWhen(current.StartAt, input.StartAt)
 	if err != nil {
-		return todo.Replacement{}, err
+		return nil, err
 	}
 	dueAt, err := patchedWhen(current.DueAt, input.DueAt)
 	if err != nil {
-		return todo.Replacement{}, err
+		return nil, err
 	}
 	status := current.Status
 	if input.Status != nil {
 		if !todo.IsValidStatus(*input.Status) {
-			return todo.Replacement{}, todo.ErrInvalidStatus
+			return nil, todo.ErrInvalidStatus
 		}
 		status = *input.Status
 	}
 	if startAt != nil && dueAt != nil && startAt.After(*dueAt) {
-		return todo.Replacement{}, todo.ErrStartAfterDue
+		return nil, todo.ErrStartAfterDue
 	}
-	startAt = todo.StartWhenBecomingDoing(current.Status, status, startAt, command.now())
-	if typeID != nil {
-		if err := requireType(ctx, command.repository, *typeID); err != nil {
-			return todo.Replacement{}, err
-		}
+
+	// 3. 衍生的欄位：變成 doing 補開始時間、完成時間
+	startAt = todo.StartWhenBecomingDoing(current.Status, status, startAt, now)
+	if !todo.EqualWhen(startAt, current.StartAt) {
+		patch.StartAt = todo.OptionalWhen{Set: true, Value: startAt}
 	}
-	mode := todo.CompletedClear
+	if !todo.EqualWhen(dueAt, current.DueAt) {
+		patch.DueAt = todo.OptionalWhen{Set: true, Value: dueAt}
+	}
+	if status != current.Status {
+		patch.Status = &status
+	}
+	patch.Completed = completedChange(current, status)
+	return &patch, nil
+}
+
+// completedChange is what moving current to status does with completed_at: set on becoming done, cleared when it is
+// set on a todo that is not done, otherwise left.
+func completedChange(current todo.Todo, status string) todo.CompletedMode {
 	switch {
-	case status == todo.StatusDone && current.Status == todo.StatusDone:
-		mode = todo.CompletedKeep
-	case status == todo.StatusDone:
-		mode = todo.CompletedNow
+	case status == todo.StatusDone && current.Status != todo.StatusDone:
+		return todo.CompletedNow
+	case status != todo.StatusDone && current.CompletedAt != nil:
+		return todo.CompletedClear
+	default:
+		return todo.CompletedKeep
 	}
-	return todo.Replacement{
-		Title: title, Content: content, TypeID: typeID, StartAt: startAt, DueAt: dueAt, Status: status, CompletedMode: mode, At: command.now(),
-	}, nil
+}
+
+func equalText(left, right *string) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
+}
+
+func equalNumber(left, right *int64) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
 }
 
 // patchedWhen applies an optional start or due patch to the stored value.
@@ -143,19 +169,20 @@ func (command *SetTodoStatus) Handle(ctx context.Context, id int64, status strin
 	if !todo.IsValidStatus(status) {
 		return dto.SetStatusResult{}, todo.ErrInvalidStatus
 	}
-	current, err := command.repository.Get(ctx, id)
+	now := command.now()
+	changed, err := command.repository.Update(ctx, id, func(current todo.Todo) (*todo.Patch, error) {
+		if current.Status == status {
+			return nil, nil
+		}
+		patch := todo.Patch{Status: &status, Completed: completedChange(current, status), At: now}
+		if startAt := todo.StartWhenBecomingDoing(current.Status, status, current.StartAt, now); !todo.EqualWhen(startAt, current.StartAt) {
+			patch.StartAt = todo.OptionalWhen{Set: true, Value: startAt}
+		}
+		return &patch, nil
+	})
 	if errors.Is(err, todo.ErrNotFound) {
 		return dto.SetStatusResult{}, nil
 	}
-	if err != nil {
-		return dto.SetStatusResult{}, err
-	}
-	if current.Status == status {
-		return dto.SetStatusResult{Exists: true}, nil
-	}
-
-	startAt := todo.StartWhenBecomingDoing(current.Status, status, current.StartAt, command.now())
-	changed, err := command.repository.SetStatus(ctx, id, status, startAt, command.now())
 	if err != nil {
 		return dto.SetStatusResult{Exists: true}, fmt.Errorf("set todo status: %w", err)
 	}

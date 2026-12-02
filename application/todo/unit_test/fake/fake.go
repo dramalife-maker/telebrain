@@ -20,6 +20,8 @@ type Todos struct {
 	Advices map[int64]bool
 	// FailWith makes every write fail with this error when set.
 	FailWith error
+	// Patches are the patches Update wrote, in order.
+	Patches []todo.Patch
 }
 
 var _ todo.Repository = (*Todos)(nil)
@@ -65,30 +67,62 @@ func (repository *Todos) Get(_ context.Context, id int64) (todo.Todo, error) {
 	return row, nil
 }
 
-// Replace rewrites a todo.
-func (repository *Todos) Replace(_ context.Context, id int64, replacement todo.Replacement) error {
+// Update applies the patch the way the real repository does, with the lock held across change.
+func (repository *Todos) Update(_ context.Context, id int64, change func(current todo.Todo) (*todo.Patch, error)) (bool, error) {
 	if repository.FailWith != nil {
-		return repository.FailWith
+		return false, repository.FailWith
 	}
 	repository.mutex.Lock()
 	defer repository.mutex.Unlock()
 	row, isStored := repository.rows[id]
 	if !isStored {
-		return todo.ErrNotFound
+		return false, todo.ErrNotFound
 	}
-	row.Title, row.Content, row.TypeID, row.StartAt, row.DueAt, row.Status = replacement.Title, replacement.Content, replacement.TypeID, replacement.StartAt, replacement.DueAt, replacement.Status
-	switch replacement.CompletedMode {
+	current := row
+	if current.TypeID != nil {
+		name := repository.Types[*current.TypeID]
+		current.TypeName = &name
+	}
+	patch, err := change(current)
+	if err != nil || patch == nil {
+		return false, err
+	}
+	if patch.TypeID.Set && patch.TypeID.Value != nil {
+		if _, isKnown := repository.Types[*patch.TypeID.Value]; !isKnown {
+			return false, todo.ErrTypeNotFound
+		}
+	}
+	if patch.Title != nil {
+		row.Title = *patch.Title
+	}
+	if patch.Content != nil {
+		row.Content = *patch.Content
+	}
+	if patch.TypeID.Set {
+		row.TypeID = patch.TypeID.Value
+	}
+	if patch.StartAt.Set {
+		row.StartAt = patch.StartAt.Value
+	}
+	if patch.DueAt.Set {
+		row.DueAt = patch.DueAt.Value
+	}
+	if patch.Status != nil {
+		row.Status = *patch.Status
+	}
+	switch patch.Completed {
 	case todo.CompletedNow:
-		completedAt := replacement.At
+		completedAt := patch.At
 		row.CompletedAt = &completedAt
 	case todo.CompletedClear:
 		row.CompletedAt = nil
 	}
-	if replacement.ReplaceParams {
-		row.Params = replacement.Params
+	if patch.Params.Set {
+		row.Params = patch.Params.Value
 	}
 	repository.rows[id] = row
-	return nil
+	repository.Patches = append(repository.Patches, *patch)
+	return true, nil
 }
 
 func (repository *Todos) sorted(keep func(todo.Todo) bool) []todo.Todo {
@@ -128,26 +162,6 @@ func (repository *Todos) ListDoneDueBetween(_ context.Context, from, to string) 
 	return repository.sorted(func(row todo.Todo) bool {
 		return row.Status == todo.StatusDone && row.DueAt != nil && row.DueAt.Date() >= from && row.DueAt.Date() <= to
 	}), nil
-}
-
-// SetStatus changes the status of a todo.
-func (repository *Todos) SetStatus(_ context.Context, id int64, status string, startAt *todo.When, at time.Time) (bool, error) {
-	if repository.FailWith != nil {
-		return false, repository.FailWith
-	}
-	repository.mutex.Lock()
-	defer repository.mutex.Unlock()
-	row, isStored := repository.rows[id]
-	if !isStored || row.Status == status {
-		return false, nil
-	}
-	row.Status, row.StartAt = status, startAt
-	row.CompletedAt = nil
-	if status == todo.StatusDone {
-		row.CompletedAt = &at
-	}
-	repository.rows[id] = row
-	return true, nil
 }
 
 // Exists reports whether the todo exists.
