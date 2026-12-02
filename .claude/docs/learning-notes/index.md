@@ -27,3 +27,4 @@
 | 2026-11-25 | [race-condition: rename over an open file on Windows](./2026-11-25/race-condition.md) | Windows 上 rename 覆寫被他行程開著的檔案會 Access is denied；要重試並以開著檔案的決定性測試驗證 |
 | 2026-11-26 | [knowledge-gap: ACP upgrade changed permission titles](./2026-11-26/knowledge-gap.md) | 升級 ACP 轉接器後權限 title 格式會變；精確比對的閘門要補新格式並跑一次真排程 |
 | 2026-11-30 | [knowledge-gap: double-click via Explorer and cobra mousetrap](./2026-11-30/knowledge-gap.md) | 驗收點兩下要用 explorer.exe 啟動；cobra 的 GUI 程式要清空 MousetrapHelpText |
+| 2026-12-02 | [shared-worktree-commit-and-build](./2026-12-02/shared-worktree-commit-and-build.md) | 共用工作樹：只 stage 完工回報清單；正式建置從 git archive HEAD 的乾淨副本做 |
