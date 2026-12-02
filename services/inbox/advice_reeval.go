@@ -249,6 +249,7 @@ func (runner *AdviceRunner) runGroup(ctx context.Context, members []domain.Advic
 		case domain.GroupResolved:
 			commit.Resolutions = append(commit.Resolutions, outcome.AdviceID)
 		case domain.GroupUpdate:
+			warnTrimmed(ctx, outcome.AdviceID, *outcome.Update)
 			encoded, err := outcome.Update.JSON()
 			if err != nil {
 				return runner.failGroup(ctx, members, triggers, raw, err, now)
@@ -350,6 +351,7 @@ func (runner *AdviceRunner) runSingle(ctx context.Context, batch domain.AdviceBa
 		batch.ResolvedAt = &now
 		runner.editNotice(ctx, batch, domain.FormatResolvedAdviceNotice(batch, noticeLimit))
 	case domain.ReevalUpdate:
+		warnTrimmed(ctx, batch.ID, *outcome.Update)
 		encoded, err := outcome.Update.JSON()
 		if err != nil {
 			return fail(err)

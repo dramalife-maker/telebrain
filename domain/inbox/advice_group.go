@@ -64,7 +64,7 @@ func BuildGroupReevalPrompt(inputSnapshot string, allowResolved bool) string {
 		"When uncertain, assign the message to the most relevant member.\n" +
 		"Use null assignment only for a clearly new request or question.\n" +
 		decisions +
-		"For \"update\", summary, facts, questions, and next_step MUST use Traditional Chinese. reply_draft follows the conversation language. summary and next_step must be non-empty, and either questions has at least one item or reply_draft is non-empty. At most 5 facts and 5 questions. Total characters under 4000.\n" +
+		"For \"update\", summary, facts, questions, and next_step MUST use Traditional Chinese. reply_draft follows the conversation language. summary and next_step must be non-empty, and either questions has at least one item or reply_draft is non-empty. facts has at most 5 items and questions has at most 5 items; keep only the 5 most important if there are more. Total characters under 4000.\n" +
 		"Return ONLY JSON with:\n" +
 		"- \"assignments\": a list that names every triggering inbound message_id exactly once, each with \"advice_id\" set to a group member id or null\n" +
 		"- \"suggestions\": at most one entry per group member with \"advice_id\" and \"decision\"; members omitted are unchanged\n\n" +

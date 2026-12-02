@@ -230,6 +230,7 @@ func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.Advic
 	if err != nil {
 		return runner.failAnalysis(ctx, batch.ID, err)
 	}
+	warnTrimmed(ctx, batch.ID, parsed)
 	if parsed.Decision == domain.DecisionDuplicate {
 		slog.InfoContext(ctx, "inbox advice analysis marked the batch as a duplicate of an open suggestion", "batch", batch.ID, "duplicate_of", parsed.DuplicateOf)
 	}
@@ -243,6 +244,14 @@ func (runner *AdviceRunner) analyzeBatch(ctx context.Context, batch domain.Advic
 	}
 	_, err = runner.Repo.RecordSuccess(ctx, batch.ID, string(encoded), runner.Now())
 	return err
+}
+
+// warnTrimmed logs each list of a parsed result that was cut to its item limit: the batch, the list and its original
+// number of items, never the items.
+func warnTrimmed(ctx context.Context, batch int64, result domain.AdviceAnalysisResult) {
+	for _, list := range result.Trimmed {
+		slog.WarnContext(ctx, "inbox advice result list trimmed", "batch", batch, "list", list.Name, "items", list.Count)
+	}
 }
 
 func (runner *AdviceRunner) failAnalysis(ctx context.Context, id int64, cause error) error {

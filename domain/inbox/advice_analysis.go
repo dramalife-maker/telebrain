@@ -53,6 +53,15 @@ type AdviceAnalysisResult struct {
 	ReplyDraft *string `json:"reply_draft,omitempty"`
 	// DuplicateOf is the id of the open suggestion a duplicate decision points at; omitted from the JSON while nil.
 	DuplicateOf *int64 `json:"duplicate_of,omitempty"`
+	// Trimmed names the lists decoding cut down to MaxArrayItems; it is not part of the JSON.
+	Trimmed []TrimmedList `json:"-"`
+}
+
+// TrimmedList is a list of a result that had more than MaxArrayItems items: its JSON field name and its original
+// number of items.
+type TrimmedList struct {
+	Name  string
+	Count int
 }
 
 // adviceWire has the JSON shape of AdviceAnalysisResult without its methods.
@@ -119,6 +128,8 @@ func decodeAdvice(data []byte, forceSuggest bool) (AdviceAnalysisResult, error) 
 	if result.Questions, err = readStrings(fields, "questions"); err != nil {
 		return AdviceAnalysisResult{}, err
 	}
+	result.Facts = result.trimList("facts", result.Facts)
+	result.Questions = result.trimList("questions", result.Questions)
 	if result.ReplyDraft, err = readOptional[string](fields, "reply_draft"); err != nil {
 		return AdviceAnalysisResult{}, err
 	}
@@ -126,6 +137,15 @@ func decodeAdvice(data []byte, forceSuggest bool) (AdviceAnalysisResult, error) 
 		return AdviceAnalysisResult{}, err
 	}
 	return result, nil
+}
+
+// trimList is the first MaxArrayItems items of a list; a longer list is recorded in Trimmed.
+func (r *AdviceAnalysisResult) trimList(name string, items []string) []string {
+	if len(items) <= MaxArrayItems {
+		return items
+	}
+	r.Trimmed = append(r.Trimmed, TrimmedList{Name: name, Count: len(items)})
+	return items[:MaxArrayItems:MaxArrayItems]
 }
 
 func isJSONNull(raw json.RawMessage) bool { return string(bytes.TrimSpace(raw)) == "null" }
@@ -345,7 +365,7 @@ CONSTRAINTS:
 - For "skip", set summary and next_step to "", facts and questions to [], reply_draft to null, and duplicate_of to null.
 - For "suggest", summary and next_step must be non-empty, and either questions must have >=1 item or reply_draft must be non-null and non-empty. duplicate_of must be null.
 - For "duplicate", the discussion is the same matter as one open suggestion. duplicate_of must be that suggestion's id from the open suggestion list. Set summary and next_step to "", facts and questions to [], and reply_draft to null.
-- Maximum 5 items each for facts and questions.
+- facts must have at most 5 items and questions must have at most 5 items. If there are more, keep only the 5 most important.
 - Total characters across all fields must be under 4000 characters.
 
 `
