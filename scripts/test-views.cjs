@@ -2293,6 +2293,27 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: settings-web-ui / Tab labels carry no count
+    await check('models tab labels show only the profile name while the summary shows enabled / total', async () => {
+      const { context, page } = await fixture(browser);
+      const models = Array.from({ length: 13 }, (_, i) => ({ id: 'claude-m' + i, label: 'M' + i, source: 'seed', enabled: true }));
+      await context.route('**/api/models*', route => route.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: true, models }),
+      }));
+
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="models"]').click();
+      const card = page.locator('.model-catalog-card[data-model-profile="claude-code"]');
+      await card.locator('.model-item-row').first().waitFor();
+
+      assert.equal((await page.locator('[data-model-profile-tab="claude-code"]').textContent()).trim(), 'Claude Code');
+      assert.equal(await page.locator('.models-tab-count').count(), 0, 'no count element in any tab');
+      assert.match(await card.locator('.model-summary').textContent(), /已啟用 13 \/ 13/);
+
+      await context.close();
+    });
+
     await check('readfirst save bar counts fields across groups and discards or saves all', async () => {
       const { context, page, calls } = await fixture(browser);
       assert.equal(await page.locator('#settings-save-bar').count(), 1, 'detail column includes a conditional save bar');
