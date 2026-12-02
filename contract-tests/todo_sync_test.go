@@ -47,11 +47,23 @@ func Test_TodoSync_RunPushAndHold(t *testing.T) {
 		t.Fatalf("held todo must not call create: %+v", mcp.ListCalls())
 	}
 
+	heldStatus := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/todo-sync/status", nil).DecodeObject(t)
+	heldCard := readList(t, heldStatus, "connectors")[0].(map[string]any)
+	heldParams := readList(t, heldCard, "missing_params")
+	if heldCard["missing_todos"] != float64(1) || len(heldParams) != 1 ||
+		heldParams[0].(map[string]any)["label"] != "指派人" || heldParams[0].(map[string]any)["todos"] != float64(1) {
+		t.Fatalf("held status = %v", heldCard)
+	}
+
 	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPatch, "/api/todos/"+formatTodoID(heldID), map[string]any{
 		"params": map[string]any{"assignee": "wynne"},
 	})
 	runTodoSync(ctx, t, inst)
 	call := mcp.WaitCall(t, "create_task", eventTimeout)
+	releasedStatus := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/todo-sync/status", nil).DecodeObject(t)
+	if released := readList(t, releasedStatus, "connectors")[0].(map[string]any); released["missing_todos"] != float64(0) || len(readList(t, released, "missing_params")) != 0 {
+		t.Fatalf("released status = %v", released)
+	}
 	if call.Arguments["name"] != "缺指派人" || call.Arguments["assignee"] != "wynne" {
 		t.Fatalf("create args = %+v", call.Arguments)
 	}

@@ -159,8 +159,6 @@ function renderScheduleItems() {
 
 async function refreshSchedules(options = {}) {
   const notice = el('schedule-notice');
-  const nav = el('schedule-nav');
-  const detail = el('schedule-detail');
 
   let res;
   try {
@@ -179,12 +177,11 @@ async function refreshSchedules(options = {}) {
   }
 
   if (notice) notice.hidden = true;
-  if (nav) nav.hidden = false;
-  if (detail) detail.hidden = false;
 
   schedulesList = body.schedules || [];
   renderScheduleFilters();
   renderScheduleItems();
+  renderAutomationSummary();
 
   const filtered = getFilteredSchedules();
   // Check if current view section points to a schedule

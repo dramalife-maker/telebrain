@@ -58,7 +58,7 @@ onLiveEvent('memory', () => { refreshVisibleContext(); });
 onLiveEvent('projects', () => { refreshVisibleContext(); });
 onLiveEvent('sessions', () => { refreshVisibleContext(); });
 onLiveEvent('todo-sync', () => {
-  if (activeTool === 'settings' && settingsSection === 'todo-sync' && !todoSyncDrawerHasUnsaved()) {
+  if (activeTool === 'schedule' && !todoSyncDrawerHasUnsaved()) {
     if (typeof refreshTodoSync === 'function') refreshTodoSync();
   }
 });

@@ -195,7 +195,7 @@ func (console *Console) Register(app *fiber.App) {
 
 		followups := api.Group("/followups", middleware.RequireRunning(console.runtime, followupsUnavailableMessage))
 		{
-			followups.Get("", handler.ResponseHandler(console.extras.Followups.List))
+			followups.Get("", handler.QueryHandler(console.extras.Followups.List))
 		}
 
 		calendar := api.Group("/calendar", middleware.RequireRunning(console.runtime, todosUnavailableMessage))

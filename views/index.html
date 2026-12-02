@@ -16,7 +16,7 @@
     <button type="button" data-tool="overview">總覽</button>
     <button type="button" data-tool="calendar">行事曆</button>
     <button type="button" data-tool="inbox">收件匣<span id="inbox-badge" class="inbox-badge" hidden></span></button>
-    <button type="button" data-tool="schedule">排程</button>
+    <button type="button" data-tool="schedule">自動化</button>
     <button type="button" data-tool="data">情境</button>
     <button type="button" data-tool="settings">設定</button>
     </nav>
@@ -208,10 +208,17 @@
         </div>
         <div id="context-detail-content"></div>
       </div>
-    </section>    <section id="view-schedule" class="list-detail" data-tool-panel="schedule" hidden>
+    </section>    <section id="view-schedule" class="list-detail automation-view" data-tool-panel="schedule" hidden>
       <div id="tool-state-schedule" class="tool-state-container"></div>
       <p id="schedule-notice" class="settings-notice" hidden></p>
       <p class="visually-hidden">新增排程請在 Telegram 告訴大腦</p>
+      <nav id="automation-side" class="automation-side" aria-label="自動化">
+        <h2 class="automation-side-title">自動化</h2>
+        <button type="button" data-automation="schedule" class="active">排程<small id="automation-summary-schedule"></small></button>
+        <button type="button" data-automation="followups">追蹤事項<small id="automation-summary-followups"></small></button>
+        <button type="button" data-automation="sync">外部同步<small id="automation-summary-sync"></small></button>
+        <p class="automation-hint">排程：定時要大腦做事。<br>追蹤事項：交辦後晚點回來確認。<br>外部同步：把待辦推到其他工具。</p>
+      </nav>
       <nav id="schedule-nav" class="list-detail-list schedule-list-nav" aria-label="排程清單">
         <div class="schedule-list-head">
           <h1 class="schedule-list-title">排程<span id="schedule-total-count" class="schedule-total-count">0 個</span></h1>
@@ -225,6 +232,34 @@
         <button type="button" class="drill-back">← 排程</button>
         <div id="schedule-action-status" role="status" class="visually-hidden"></div>
         <div id="schedule-detail-inner"></div>
+      </div>
+      <div id="automation-followups" class="main-body list-detail-body automation-panel" hidden>
+        <button type="button" class="drill-back">← 自動化</button>
+        <h2>追蹤事項</h2>
+        <p class="automation-desc">大腦交辦給其他 agent 的工作，會定時回來確認進度，完成後通知你。</p>
+        <div id="followup-filters" role="tablist" aria-label="依狀態篩選" class="schedule-filters"></div>
+        <p id="followup-error" class="planning-error" role="alert" hidden></p>
+        <div id="followup-items" class="followup-items"></div>
+        <p class="automation-desc">追蹤事項由大腦建立，這裡只能查看。</p>
+      </div>
+      <div id="automation-sync" class="main-body list-detail-body automation-panel" hidden>
+        <button type="button" class="drill-back">← 自動化</button>
+        <h2>外部同步</h2>
+        <p class="automation-desc">把待辦推到 Notion、Todoist 等外部工具。變更立即生效，不需要儲存或套用。</p>
+        <div class="automation-bar">
+          <label for="todo-sync-interval">每</label>
+          <input id="todo-sync-interval" type="number" min="1" max="24" value="3">
+          <span>小時同步一次</span>
+          <label for="todo-sync-default" class="automation-bar-gap">預設連接器</label>
+          <select id="todo-sync-default"></select>
+          <span class="automation-bar-fill"></span>
+          <button type="button" id="todo-sync-run" class="secondary">立即同步</button>
+          <button type="button" id="todo-sync-add">＋ 新增外部同步</button>
+        </div>
+        <p id="todo-sync-settings-error" class="field-error" role="alert" hidden></p>
+        <p id="todo-sync-run-state" role="status"></p>
+        <p id="todo-sync-run-error" class="field-error" role="alert" hidden></p>
+        <div id="todo-sync-list" class="todo-sync-list"></div>
       </div>
     </section>
     <div id="view-settings" data-tool-panel="settings" hidden>
@@ -240,10 +275,9 @@
     <button type="button" data-section="brain">大腦</button>
     <button type="button" data-section="agents">Agent</button>
     <button type="button" data-section="models">AI Provider</button>
-    <div class="settings-group-heading" data-groups="system todo-types todo-sync logs">系統</div>
+    <div class="settings-group-heading" data-groups="system todo-types logs">系統</div>
     <button type="button" data-section="system">系統</button>
     <button type="button" data-section="todo-types" data-advanced>待辦類型</button>
-    <button type="button" data-section="todo-sync" data-advanced>外部同步</button>
     <button type="button" data-section="logs" data-advanced>日誌</button>
     <div id="settings-pending-notice" role="status" hidden><span id="settings-pending-text"></span><button id="apply" type="button">套用並重啟…</button></div>
   </nav>
@@ -592,24 +626,6 @@
           </div>
           <p id="todo-type-error" class="field-error todo-type-error" role="alert" hidden></p>
           <div id="todo-types-list" class="todo-type-list"></div>
-        </section>
-        <section data-section-panel="todo-sync" data-advanced hidden>
-          <p class="page-description">描述如何用外部 MCP 工具建立與更新待辦。變更立即生效，不需要儲存或套用。</p>
-          <div class="row">
-            <label for="todo-sync-interval">同步間隔（小時）</label>
-            <input id="todo-sync-interval" type="number" min="1" max="24" value="3">
-          </div>
-          <p id="todo-sync-settings-error" class="field-error" role="alert" hidden></p>
-          <div class="row">
-            <label for="todo-sync-default">預設連接器</label>
-            <select id="todo-sync-default"></select>
-          </div>
-          <div id="todo-sync-types" class="todo-sync-types"></div>
-          <div id="todo-sync-list" class="todo-sync-list"></div>
-          <button type="button" id="todo-sync-run" class="secondary">立即同步</button>
-          <p id="todo-sync-run-state" role="status"></p>
-          <p id="todo-sync-run-error" class="field-error" role="alert" hidden></p>
-          <button type="button" id="todo-sync-add" class="secondary">新增連接器</button>
         </section>
       </form>
       <div id="setup-footer" hidden>
@@ -991,6 +1007,7 @@
 <script src="/static/js/planning/calendar.js"></script>
 <script src="/static/js/schedule/rule.js"></script>
 <script src="/static/js/schedule/list.js"></script>
+<script src="/static/js/schedule/automation.js"></script>
 <script src="/static/js/schedule/rule-editor.js"></script>
 <script src="/static/js/schedule/detail.js"></script>
 <script src="/static/js/schedule/create.js"></script>

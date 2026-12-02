@@ -330,9 +330,14 @@ func (query *GetStatus) Handle(ctx context.Context) (dto.Status, error) {
 	if err != nil {
 		return dto.Status{}, fmt.Errorf("read the pending links: %w", err)
 	}
+	held, err := query.links.HeldMessages(ctx)
+	if err != nil {
+		return dto.Status{}, err
+	}
 	status := dto.Status{Running: query.state.IsRunning(), Connectors: make([]dto.ConnectorStatus, 0, len(connectors))}
 	for _, connector := range connectors {
 		entry := dto.ConnectorStatus{ID: connector.ID, Name: connector.Name, Pending: pending[connector.ID]}
+		entry.MissingTodos, entry.MissingParams = countMissing(held[connector.ID])
 		if run, found := runs[connector.ID]; found {
 			entry.StartedAt, entry.EndedAt = formatTime(run.StartedAt, location), formatTime(run.EndedAt, location)
 			entry.Successes, entry.Failures, entry.LastError = run.Successes, run.Failures, run.LastError
@@ -340,6 +345,30 @@ func (query *GetStatus) Handle(ctx context.Context) (dto.Status, error) {
 		status.Connectors = append(status.Connectors, entry)
 	}
 	return status, nil
+}
+
+// countMissing counts the hold messages, one per todo, and the todos per parameter label.
+func countMissing(messages []string) (int64, []dto.MissingParam) {
+	var total int64
+	var params []dto.MissingParam
+	index := map[string]int{}
+	for _, message := range messages {
+		labels := todosync.MissingParamLabels(message)
+		if len(labels) == 0 {
+			continue
+		}
+		total++
+		for _, label := range labels {
+			position, seen := index[label]
+			if !seen {
+				position = len(params)
+				index[label] = position
+				params = append(params, dto.MissingParam{Label: label})
+			}
+			params[position].Todos++
+		}
+	}
+	return total, params
 }
 
 func formatTime(moment time.Time, location *time.Location) *string {

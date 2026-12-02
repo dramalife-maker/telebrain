@@ -2395,7 +2395,7 @@ async function check(name, body) {
         }
       });
       assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['Telegram', '大腦與 Agent', '系統']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'todo-sync', 'logs']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']);
       assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
       assert.match(await page.locator('[data-section="whitelist"] .settings-summary').textContent(), /0 個私訊 · 0 個群組/);
       assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127\.0\.0\.1:8765.*台灣時間/);
@@ -2419,7 +2419,7 @@ async function check(name, body) {
       assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['agents']);
 
       await page.locator('#settings-search').fill('');
-      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 10);
+      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 9);
       await page.locator('[data-section="models"]').click();
       assert.equal(await page.locator('#settings-effect').textContent(), '● 模型勾選即時生效；啟動設定要儲存並重啟');
       assert.deepEqual(errors, []);
@@ -5206,7 +5206,7 @@ async function check(name, body) {
 
     await check('top navigation labels the data tool as context', async () => {
       const { context, page } = await fixture(browser);
-      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '排程', '情境', '設定']);
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '自動化', '情境', '設定']);
       await context.close();
     });
 
@@ -5884,8 +5884,8 @@ async function check(name, body) {
       }
       await page.setViewportSize({ width: 1280, height: 800 });
       assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']);
-      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'todo-sync', 'logs']);
-      for (const section of ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'todo-sync', 'logs']) {
+      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']);
+      for (const section of ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']) {
         await page.locator(`[data-section="${section}"]`).click();
         await page.waitForTimeout(100);
         const missing = await page.locator('input:visible,textarea:visible,select:visible').evaluateAll(nodes => nodes.filter(e => !e.labels?.length && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e => e.id));
@@ -9877,7 +9877,8 @@ async function check(name, body) {
     // spectra-scenario: settings-web-ui / Test push asks first
     // spectra-scenario: settings-web-ui / Pick a tool from the server
     // spectra-scenario: settings-web-ui / Template error stays editable
-    await check('external sync settings edit connectors without counting as unsaved settings', async () => {
+    // spectra-scenario: settings-web-ui / Interval is saved at once
+    await check('external sync in the automation tool edits connectors without counting as unsaved settings', async () => {
       const connectors = [];
       const types = [{ id: 1, name: '工作', sort_order: 0, todo_count: 0, connector_id: null }];
       const settings = { ok: true, interval_hours: 3, default_connector_id: null };
@@ -9960,9 +9961,8 @@ async function check(name, body) {
         }
         return route.fulfill({ json: { ok: true, types } });
       });
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
-      await page.waitForFunction(() => document.getElementById('settings-summary-todo-sync')?.textContent === '尚未設定連接器');
-      assert.equal(await page.locator('#settings-effect').textContent(), '● 變更立即生效，不用儲存');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
+      await page.waitForFunction(() => document.getElementById('automation-summary-sync')?.textContent === '未設定');
 
       await page.locator('#todo-sync-add').click();
       assert.equal(await page.locator('#todo-sync-preset').count(), 0);
@@ -9982,17 +9982,8 @@ async function check(name, body) {
       await page.locator('#todo-sync-create-args').fill('{"name":"{{title}}"}');
       await page.locator('#todo-sync-steps button', { hasText: '試推與儲存' }).click();
       await page.locator('#todo-sync-save').click();
-      await page.waitForFunction(() => document.getElementById('settings-summary-todo-sync')?.textContent === '1 個連接器');
-
-      await page.locator('#todo-sync-type-1').selectOption('1');
-      for (let i = 0; i < 20 && types[0].connector_id !== 1; i++) await page.waitForTimeout(25);
-      assert.equal(types[0].connector_id, 1);
-
-      await page.locator('#settings-search').fill('客戶同步');
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['todo-sync']);
-      await page.locator('#settings-search').fill('外部同步');
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['todo-sync']);
-      await page.locator('#settings-search').fill('');
+      await page.waitForFunction(() => document.getElementById('automation-summary-sync')?.textContent === '運作正常');
+      assert.match(await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).innerText(), /尚未套用到任何類型/);
 
       await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '編輯' }).click();
       await page.locator('#todo-sync-steps button', { hasText: '對應欄位' }).click();
@@ -10025,10 +10016,166 @@ async function check(name, body) {
       await page.locator('#settings-apply-overlay').waitFor({ state: 'visible' });
       assert.match(await page.locator('#settings-apply-description').textContent(), /客戶同步/);
       await page.locator('#confirm-settings-apply').click();
-      await page.waitForFunction(() => document.getElementById('settings-summary-todo-sync')?.textContent === '尚未設定連接器');
+      await page.waitForFunction(() => document.getElementById('automation-summary-sync')?.textContent === '未設定');
       await context.close();
     });
 
+    // spectra-scenario: control-console-shell / Old schedule link
+    // spectra-scenario: control-console-shell / Active tool is marked
+    await check('automation tool: the old schedule link opens the schedule section', async () => {
+      const { context, page } = await fixture(browser, { schedules: [schedule, { ...schedule, id: 2, title: '另一個', paused_at: '2026-11-01 08:00:00' }] });
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.locator('#schedule-list-items .schedule-item-btn').first().waitFor();
+      assert.deepEqual(await page.locator('nav.tools [data-tool]').allInnerTexts(), ['總覽', '行事曆', '收件匣', '自動化', '情境', '設定']);
+      assert.equal(await page.locator('nav.tools [data-tool="schedule"]').getAttribute('aria-current'), 'page');
+      assert.equal(await page.locator('#automation-side [data-automation="schedule"]').getAttribute('aria-current'), 'page');
+      assert.equal(await page.locator('#schedule-nav').isVisible(), true);
+      assert.equal(await page.locator('#automation-followups').isVisible(), false);
+      assert.equal(await page.locator('#automation-sync').isVisible(), false);
+      assert.equal(await page.locator('#automation-summary-schedule').textContent(), '2');
+      assert.deepEqual(await page.locator('#schedule-list-filters button').allInnerTexts(), ['全部 2', '啟用中 1', '已暫停 1', '上次失敗 0', '已結束 0']);
+      await context.close();
+    });
+
+    // spectra-scenario: control-console-shell / Followups by status
+    // spectra-scenario: schedule-console / Hidden on the other sections
+    await check('automation tool: followups list by status, read-only', async () => {
+      const rows = {
+        active: [{ id: 1, title: '整理 CHANGELOG', status: 'active', agent_type: 'codex', project: 'telebrain', next_run: '2026-12-02 14:40', attempt_count: 3, result_summary: null }],
+        done: [{ id: 2, title: '查報價單', status: 'done', agent_type: 'claude-code', project: null, next_run: '2026-12-01 09:00', attempt_count: 1, result_summary: '報價單已確認' }],
+        abandoned: [],
+      };
+      const asked = [];
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/followups**', route => {
+        const status = new URL(route.request().url()).searchParams.get('status') || 'active';
+        asked.push(status);
+        return route.fulfill({ json: { ok: true, followups: rows[status] || [] } });
+      });
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.waitForFunction(() => document.getElementById('automation-summary-followups')?.textContent === '1 進行中');
+      await page.locator('#automation-side [data-automation="followups"]').click();
+      await page.locator('.followup-item').waitFor();
+      assert.equal(await page.locator('#automation-followups').isVisible(), true);
+      assert.equal(await page.locator('#schedule-nav').isVisible(), false);
+      assert.match(page.url(), /view=schedule&section=followups/);
+      assert.equal(await page.locator('#schedule-create-container').isVisible(), false);
+      const active = await page.locator('.followup-item').innerText();
+      assert.match(active, /整理 CHANGELOG/);
+      assert.match(active, /codex · 專案 telebrain/);
+      assert.match(active, /下次確認：2026-12-02 14:40 · 已確認 3 次/);
+      assert.match(active, /進行中/);
+      assert.equal(await page.locator('.followup-item button, .followup-item a').count(), 0);
+      await page.locator('#followup-filters button', { hasText: '已完成' }).click();
+      await page.waitForFunction(() => document.querySelector('.followup-item')?.textContent.includes('查報價單'));
+      assert.equal(await page.locator('.followup-item').count(), 1);
+      const done = await page.locator('.followup-item').innerText();
+      assert.match(done, /報價單已確認/);
+      assert.doesNotMatch(done, /下次確認/);
+      assert.ok(!(await page.locator('#followup-items').innerText()).includes('整理 CHANGELOG'));
+      assert.equal(await page.locator('#automation-summary-followups').textContent(), '1 進行中');
+      await page.locator('#followup-filters button', { hasText: '已放棄' }).click();
+      await page.waitForFunction(() => document.querySelector('#followup-items .schedule-empty-msg')?.textContent.includes('已放棄'));
+      assert.deepEqual(asked.filter((status, index) => index === 0 || status !== asked[index - 1]).slice(-3), ['active', 'done', 'abandoned']);
+      await context.close();
+    });
+
+    // spectra-scenario: control-console-shell / Connector card shows a failure
+    await check('automation tool: connector card shows the failure and the todos missing a parameter', async () => {
+      const connectors = [
+        { id: 1, name: 'Todoist 個人', enabled: true, url: 'https://a.example/mcp', token_set: true, token_hint: 'abcd', create_tool: 'add', create_args: {}, id_path: 'id', status_map: {}, params: [] },
+        { id: 2, name: 'Notion 工作待辦', enabled: false, url: 'https://b.example/mcp', token_set: false, token_hint: '', create_tool: 'create', create_args: {}, id_path: 'id', status_map: {},
+          params: [{ name: 'project', label: '專案', description: '', required: false, default: null, options_source: { tool: 'list_projects', args: {}, list_path: 'p', value_path: 'id', label_path: 'name' }, options: [{ value: 'a', label: 'A' }, { value: 'b', label: 'B' }], options_fetched_at: '2026-12-02 14:00', options_error: null }] },
+      ];
+      const types = [{ id: 1, name: '個人', sort_order: 0, todo_count: 0, connector_id: 1 }, { id: 2, name: '工作', sort_order: 1, todo_count: 0, connector_id: 2 }];
+      const status = { ok: true, running: false, connectors: [
+        { id: 1, name: 'Todoist 個人', started_at: '2026-12-02 14:00', ended_at: '2026-12-02 14:00', successes: 0, failures: 1, last_error: '金鑰無效', pending: 2, missing_todos: 2, missing_params: [{ label: '專案', todos: 2 }] },
+        { id: 2, name: 'Notion 工作待辦', started_at: '2026-12-02 14:00', ended_at: '2026-12-02 14:00', successes: 12, failures: 0, last_error: null, pending: 0, missing_todos: 0, missing_params: [] },
+      ] };
+      const { context, page } = await fixture(browser);
+      await context.route('**/api/todo-connectors', route => route.fulfill({ json: { ok: true, connectors } }));
+      await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types } }));
+      await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: 1 } }));
+      await context.route('**/api/todo-sync/status', route => route.fulfill({ json: status }));
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.waitForFunction(() => document.getElementById('automation-summary-sync')?.textContent === '1 個錯誤');
+      assert.equal(await page.locator('#automation-summary-sync').evaluate(node => node.classList.contains('automation-summary-warn')), true);
+      await page.locator('#automation-side [data-automation="sync"]').click();
+      const failed = page.locator('.todo-sync-connector', { hasText: 'Todoist 個人' });
+      await failed.waitFor();
+      const failedText = await failed.innerText();
+      assert.match(failedText, /上次失敗/);
+      assert.match(failedText, /套用的類型\s*個人、（沒有類型的待辦）/);
+      assert.match(failedText, /2026-12-02 14:00・成功 0 筆・失敗 1 筆：金鑰無效/);
+      assert.match(failedText, /2 筆待辦缺少參數「專案」/);
+      const healthy = await page.locator('.todo-sync-connector', { hasText: 'Notion 工作待辦' }).innerText();
+      assert.match(healthy, /停用/);
+      assert.match(healthy, /套用的類型\s*工作/);
+      assert.match(healthy, /成功 12 筆/);
+      assert.match(healthy, /專案：2 個（2026-12-02 14:00 更新）/);
+      assert.doesNotMatch(healthy, /待處理/);
+      assert.equal(await page.locator('#todo-sync-interval').inputValue(), '3');
+      assert.equal(await page.locator('#todo-sync-default').inputValue(), '1');
+      await context.close();
+    });
+
+    // spectra-scenario: control-console-shell / Settings no longer holds external sync
+    await check('settings no longer holds external sync', async () => {
+      const { context, page } = await fixture(browser);
+      await page.goto('http://telebrain.test/?view=settings');
+      await page.waitForFunction(() => document.querySelector('#view-settings nav.side [data-section]'));
+      assert.equal(await page.locator('#view-settings [data-section="todo-sync"], #view-settings [data-section-panel="todo-sync"]').count(), 0);
+      assert.equal(await page.locator('#view-settings #todo-sync-run, #view-settings #todo-sync-add, #view-settings #todo-sync-interval').count(), 0);
+      assert.ok(!(await page.locator('#view-settings nav.side').innerText()).includes('外部同步'));
+      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      assert.equal(await page.evaluate(() => document.querySelector('#view-settings nav.side [data-section].active')?.dataset.section), 'chat');
+      await context.close();
+    });
+
+    // spectra-scenario: schedule-console / Reload keeps the section
+    await check('automation tool: live events update the menu summaries and the open section', async () => {
+      const state = {
+        schedules: [schedule],
+        connectors: [{ id: 1, name: '客戶同步', enabled: true, url: 'https://a.example/mcp', token_set: false, token_hint: '', create_tool: 'add', create_args: {}, id_path: 'id', status_map: {}, params: [] }],
+        status: { ok: true, running: false, connectors: [{ id: 1, name: '客戶同步', started_at: '2026-12-02 14:00', ended_at: '2026-12-02 14:00', successes: 3, failures: 0, last_error: null, pending: 0, missing_todos: 0, missing_params: [] }] },
+      };
+      const { context, page } = await fixture(browser, { schedules: [schedule] });
+      await context.route(url => url.pathname === '/api/schedules', route => route.fulfill({ json: { ok: true, schedules: state.schedules } }));
+      await context.route('**/api/todo-connectors', route => route.fulfill({ json: { ok: true, connectors: state.connectors } }));
+      await context.route('**/api/todo-sync/status', route => route.fulfill({ json: state.status }));
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
+      await page.waitForFunction(() => document.getElementById('automation-summary-sync')?.textContent === '運作正常');
+      assert.equal(await page.locator('#automation-summary-schedule').textContent(), '1');
+      state.status = { ...state.status, connectors: [{ ...state.status.connectors[0], successes: 0, failures: 2, last_error: '連線逾時' }] };
+      await page.evaluate(() => window.__emitLiveEvent('todo-sync'));
+      await page.waitForFunction(() => document.getElementById('automation-summary-sync')?.textContent === '1 個錯誤');
+      assert.match(await page.locator('.todo-sync-connector').innerText(), /連線逾時/);
+      state.schedules = [schedule, { ...schedule, id: 2, title: '新排程' }];
+      await page.evaluate(() => window.__emitLiveEvent('schedules'));
+      await page.waitForFunction(() => document.getElementById('automation-summary-schedule')?.textContent === '2');
+      assert.equal(await page.locator('#automation-sync').isVisible(), true);
+      await page.reload();
+      await page.locator('#automation-sync').waitFor({ state: 'visible' });
+      assert.match(page.url(), /view=schedule&section=sync/);
+      assert.equal(await page.locator('#schedule-nav').isVisible(), false);
+      await context.close();
+    });
+
+    // spectra-scenario: control-console-shell / Phone opens a section of the Automation tool
+    await check('automation tool: on a phone the side menu leads to the followups and back', async () => {
+      const { context, page } = await fixture(browser, { schedules: [schedule] });
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto('http://telebrain.test/?view=schedule');
+      await page.locator('#automation-side').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#automation-followups').isVisible(), false);
+      await page.locator('#automation-side [data-automation="followups"]').click();
+      await page.locator('#automation-followups').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#automation-side').isVisible(), false);
+      await page.locator('#automation-followups .drill-back').click();
+      await page.locator('#automation-side').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#automation-followups').isVisible(), false);
+      await context.close();
+    });
     await check('new connector reads tools from the form url before it is saved', async () => {
       const connectors = [];
       const calls = [];
@@ -10057,7 +10204,7 @@ async function check(name, body) {
       await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
       await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
       await context.route('**/api/todo-sync/status', route => route.fulfill({ json: { ok: true, running: false, connectors: [] } }));
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('客戶同步');
       await page.locator('#todo-sync-url').fill('https://example.test/mcp');
@@ -10074,7 +10221,7 @@ async function check(name, body) {
       assert.match(await page.locator('#todo-sync-create-args').inputValue(), /\{\{title\}\}/);
       await page.locator('#todo-sync-next').click();
       await page.locator('#todo-sync-save').click();
-      await page.waitForFunction(() => document.getElementById('settings-summary-todo-sync')?.textContent === '1 個連接器');
+      await page.waitForFunction(() => document.getElementById('automation-summary-sync')?.textContent === '運作正常');
       const saveCall = calls.find(call => call.path === '/api/todo-connectors' && call.method === 'POST');
       assert.ok(saveCall, 'connector was saved');
       assert.equal(saveCall.body.create_tool, 'create_task');
@@ -10098,7 +10245,7 @@ async function check(name, body) {
       await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
       await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
       await context.route('**/api/todo-sync/status', route => route.fulfill({ json: { ok: true, running: false, connectors: [] } }));
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('客戶同步');
       await page.locator('#todo-sync-next').click();
@@ -10180,7 +10327,7 @@ async function check(name, body) {
         await gate;
         return route.fulfill({ json: suggestionBody });
       });
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('客戶同步');
       await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
@@ -10223,7 +10370,7 @@ async function check(name, body) {
       const calls = [];
       const { context, page } = await fixture(browser);
       await routeTodoSyncSuggest(context, calls, route => route.fulfill({ json: suggestionBody }));
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('客戶同步');
       await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
@@ -10255,7 +10402,7 @@ async function check(name, body) {
         status: 502,
         json: { ok: false, error: '分析失敗' }
       }));
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('客戶同步');
       await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
@@ -10291,7 +10438,7 @@ async function check(name, body) {
       const calls = [];
       const { context, page } = await fixture(browser);
       await routeTodoSyncSuggest(context, calls, route => route.fulfill({ json: suggestionBody }));
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('客戶同步');
       await page.locator('#todo-sync-next').click();
@@ -10300,6 +10447,8 @@ async function check(name, body) {
       assert.equal(calls.filter(call => call.path !== '/api/todo-connectors').length, 0);
       await context.close();
     });
+    // spectra-scenario: settings-web-ui / Manual sync
+    // spectra-scenario: settings-web-ui / Failure is visible
     await check('external sync shows last run failure and immediate sync', async () => {
       const connectors = [{ id: 1, name: '客戶同步', enabled: true, url: 'https://example.test/mcp', token_set: false, token_hint: '' }];
       let running = false;
@@ -10338,14 +10487,14 @@ async function check(name, body) {
         running = true;
         return route.fulfill({ status: 202, json: { ok: true } });
       });
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).waitFor();
       const row = page.locator('.todo-sync-connector', { hasText: '客戶同步' });
       const rowText = await row.innerText();
       assert.match(rowText, /失敗 1/);
       assert.match(rowText, /project_id 無效/);
       assert.match(rowText, /2026-11-17 23:20/);
-      assert.match(rowText, /待重試 1/);
+      assert.match(rowText, /1 筆待重試/);
 
       await page.locator('#todo-sync-run').click();
       await page.locator('#todo-sync-run-error').waitFor({ state: 'visible' });
@@ -10445,7 +10594,7 @@ async function check(name, body) {
 
       const alert = page.locator('#view-schedule .tool-error-block[role="alert"]');
       await alert.waitFor();
-      assert.match(await alert.innerText(), /無法載入排程：/);
+      assert.match(await alert.innerText(), /無法載入自動化：/);
       const retryBtn = alert.locator('button', { hasText: '重試' });
       assert.equal(await retryBtn.count(), 1, 'retry button exists');
 
@@ -10802,7 +10951,7 @@ async function check(name, body) {
       await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
       await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
       await context.route('**/api/todo-sync/status', route => route.fulfill({ json: { ok: true, running: false, connectors: [] } }));
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('Notion 工作');
       await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
@@ -10920,7 +11069,7 @@ async function check(name, body) {
       await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
       await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
       await context.route('**/api/todo-sync/status', route => route.fulfill({ json: { ok: true, running: false, connectors: [] } }));
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('Notion');
       await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
@@ -10943,7 +11092,7 @@ async function check(name, body) {
     await check('add connector opens a dialog focused on the name and not inline on the page', async () => {
       const { context, page } = await fixture(browser);
       await routeConnectorDrawer(context, []);
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       const dialog = page.locator('#todo-sync-editor');
       await dialog.waitFor({ state: 'visible' });
@@ -10963,7 +11112,7 @@ async function check(name, body) {
       }];
       const { context, page } = await fixture(browser);
       await routeConnectorDrawer(context, connectors);
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).waitFor();
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-close').click();
@@ -10982,7 +11131,7 @@ async function check(name, body) {
     await check('connector wizard step 1 requires a name before continuing', async () => {
       const { context, page } = await fixture(browser);
       await routeConnectorDrawer(context, []);
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       assert.equal(await page.locator('#todo-sync-next').count(), 1);
       await page.locator('#todo-sync-next').click();
@@ -10994,7 +11143,7 @@ async function check(name, body) {
     await check('new connector wizard disables steps that have not been visited', async () => {
       const { context, page } = await fixture(browser);
       await routeConnectorDrawer(context, []);
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       const mapping = page.locator('#todo-sync-steps button', { hasText: '對應欄位' });
       const finish = page.locator('#todo-sync-steps button', { hasText: '試推與儲存' });
@@ -11013,7 +11162,7 @@ async function check(name, body) {
       }];
       const { context, page } = await fixture(browser);
       await routeConnectorDrawer(context, connectors);
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '編輯' }).click();
       const status = page.locator('#todo-sync-steps button', { hasText: '對應欄位' });
       assert.equal(await status.count(), 1);
@@ -11030,7 +11179,7 @@ async function check(name, body) {
     await check('connector wizard summary shows 不更新 and 不同步', async () => {
       const { context, page } = await fixture(browser);
       await routeConnectorDrawer(context, []);
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('客戶同步');
       await page.locator('#todo-sync-url').fill('https://example.test/mcp');
@@ -11063,7 +11212,7 @@ async function check(name, body) {
       await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
       await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
       await context.route('**/api/todo-sync/status', route => route.fulfill({ json: { ok: true, running: false, connectors: [] } }));
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('Notion');
       await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
@@ -11095,7 +11244,7 @@ async function check(name, body) {
       await context.route('**/api/todo-sync/settings', route => route.fulfill({ json: { ok: true, interval_hours: 3, default_connector_id: null } }));
       await context.route('**/api/todo-types**', route => route.fulfill({ json: { ok: true, types: [] } }));
       await context.route('**/api/todo-sync/status', route => route.fulfill({ json: { ok: true, running: false, connectors: [] } }));
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('客戶同步');
       await page.locator('#todo-sync-url').fill('https://example.test/mcp');
@@ -11115,7 +11264,7 @@ async function check(name, body) {
     await check('escape with unsaved connector changes asks before closing', async () => {
       const { context, page } = await fixture(browser);
       await routeConnectorDrawer(context, []);
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-url').fill('https://example.test/mcp');
       await page.keyboard.press('Escape');
@@ -11145,7 +11294,7 @@ async function check(name, body) {
         }
         return route.fulfill({ json: { ok: true, types } });
       });
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('Notion 工作');
       await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
@@ -11176,7 +11325,7 @@ async function check(name, body) {
       const calls = [];
       const { context, page } = await fixture(browser);
       await routeTodoSyncSuggest(context, calls, route => route.fulfill({ json: suggestionBody }));
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('Notion 工作');
       await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
@@ -11202,7 +11351,7 @@ async function check(name, body) {
       const calls = [];
       const { context, page } = await fixture(browser);
       await routeTodoSyncSuggest(context, calls, route => route.fulfill({ json: suggestionBody }));
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('#todo-sync-add').click();
       await page.locator('#todo-sync-name').fill('Notion 工作');
       await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
@@ -11277,7 +11426,7 @@ async function check(name, body) {
       const calls = [];
       const { context, page } = await fixture(browser);
       await routeEditableConnector(context, calls);
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '編輯' }).click();
       assert.equal(await page.locator('#todo-sync-name').inputValue(), '客戶同步');
       assert.equal(await page.locator('#todo-sync-url').inputValue(), 'https://example.test/mcp');
@@ -11323,7 +11472,7 @@ async function check(name, body) {
       const calls = [];
       const { context, page } = await fixture(browser);
       await routeEditableConnector(context, calls);
-      await page.goto('http://telebrain.test/?view=settings&section=todo-sync');
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
       await page.locator('.todo-sync-connector', { hasText: '客戶同步' }).locator('button', { hasText: '編輯' }).click();
       await page.locator('#todo-sync-steps button', { hasText: '對應欄位' }).click();
       await page.locator('.todo-sync-param-clear-source').click();

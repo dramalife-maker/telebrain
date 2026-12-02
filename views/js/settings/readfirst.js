@@ -1,4 +1,4 @@
-const settingsGroupNames = { chat: '聊天', inbox: '收件匣規則', whitelist: '收件匣白名單', brain: '大腦', agents: 'Agent', models: 'AI Provider', system: '系統', 'todo-types': '待辦類型', 'todo-sync': '外部同步', logs: '日誌' };
+const settingsGroupNames = { chat: '聊天', inbox: '收件匣規則', whitelist: '收件匣白名單', brain: '大腦', agents: 'Agent', models: 'AI Provider', system: '系統', 'todo-types': '待辦類型', logs: '日誌' };
 let settingsSecretHints = {};
 const settingsReadfirstRows = new Map();
 const settingsSecretPaths = { 'f-chat.token': 'chat.token', 'f-uc.api_hash': 'inbox.user_client_api_hash' };
@@ -191,12 +191,11 @@ function renderSettingsGroups() {
     models: '啟動設定、安裝登入與模型清單',
     system: `MCP ${config.mcp?.host}:${config.mcp?.port} · 台灣時間`,
     'todo-types': typeof todoTypeSummary === 'function' ? todoTypeSummary() : '',
-    'todo-sync': typeof todoSyncSummary === 'function' ? todoSyncSummary() : '',
     logs: '每 3 秒更新',
   } : {};
   for (const name of Object.keys(settingsGroupNames)) setText('settings-summary-' + name, summaries[name] || '');
   setText('settings-detail-title', settingsGroupNames[settingsSection]);
-  setText('settings-effect', settingsSection === 'models' ? '● 模型勾選即時生效；啟動設定要儲存並重啟' : (settingsSection === 'todo-types' || settingsSection === 'todo-sync') ? '● 變更立即生效，不用儲存' : settingsSection === 'agents' ? '◇ 儲存後，下次開啟工作階段生效' : settingsSection === 'logs' ? '每 3 秒更新' : '◇ 儲存並重啟後生效');
+  setText('settings-effect', settingsSection === 'models' ? '● 模型勾選即時生效；啟動設定要儲存並重啟' : settingsSection === 'todo-types' ? '● 變更立即生效，不用儲存' : settingsSection === 'agents' ? '◇ 儲存後，下次開啟工作階段生效' : settingsSection === 'logs' ? '每 3 秒更新' : '◇ 儲存並重啟後生效');
 }
 
 function filterSettingsGroups() {
@@ -243,18 +242,6 @@ function filterSettingsGroups() {
         const match = !!query && modelId.includes(query);
         row.classList.toggle('search-match', match);
         if (match) collectionMatch = true;
-      }
-    } else if (name === 'todo-sync') {
-      const names = typeof todoSyncConnectors !== 'undefined' ? todoSyncConnectors : [];
-      for (const connector of names) {
-        const match = !!query && String(connector.name || '').toLowerCase().includes(query);
-        collectionMatch = collectionMatch || match;
-      }
-      for (const row of panel.querySelectorAll('.todo-sync-connector')) {
-        const connectorName = (row.querySelector('.todo-sync-name')?.textContent || '').toLowerCase();
-        const match = !!query && connectorName.includes(query);
-        row.classList.toggle('search-match', match);
-        collectionMatch = collectionMatch || match;
       }
     } else if (name === 'todo-types') {
       for (const row of panel.querySelectorAll('.todo-type-row')) {

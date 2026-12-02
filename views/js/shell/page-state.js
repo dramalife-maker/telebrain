@@ -2,7 +2,7 @@ const TOOL_DISPLAY_NAMES = {
   overview: '總覽',
   calendar: '行事曆',
   inbox: '收件匣',
-  schedule: '排程',
+  schedule: '自動化',
   data: '情境',
   settings: '設定',
 };

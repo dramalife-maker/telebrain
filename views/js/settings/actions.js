@@ -51,7 +51,6 @@ async function load() {
     }
     renderPortConflict();
     if (typeof refreshTodoTypes === 'function') refreshTodoTypes().catch(() => {});
-    if (typeof refreshTodoSync === 'function') refreshTodoSync().catch(() => {});
   } finally {
     settingsBusy = '';
     form.inert = false;

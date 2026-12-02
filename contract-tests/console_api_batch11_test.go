@@ -93,6 +93,9 @@ func Test_Calendar_API_TodosSchedulesAndLimits(t *testing.T) {
 // Feature: daily-planning — Active agent work API
 func Test_Followups_API_OnlyActive(t *testing.T) {
 	verifies(t, "daily-planning", "Active agent work API")
+	// spectra-scenario: daily-planning / Only active followups
+	// spectra-scenario: daily-planning / Done followups
+	// spectra-scenario: daily-planning / Unknown status
 	ctx, inst := startInstance(t)
 	client := inst.NewMCPClient(ctx, t)
 
@@ -112,7 +115,19 @@ func Test_Followups_API_OnlyActive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	harness.ExecSQL(t, inst, fmt.Sprintf(`UPDATE followups SET status='done' WHERE id=%d;`, doneID))
+	harness.ExecSQL(t, inst, fmt.Sprintf(`UPDATE followups SET status='done', result_summary='部署完成' WHERE id=%d;`, doneID))
+
+	doneBody := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/followups?status=done", nil).DecodeObject(t)
+	doneList := readList(t, doneBody, "followups")
+	if len(doneList) != 1 {
+		t.Fatalf("done followups = %v", doneList)
+	}
+	doneRow := doneList[0].(map[string]any)
+	if int64(readNumber(t, doneRow, "id")) != doneID || doneRow["status"] != "done" || doneRow["agent_type"] != "fake" ||
+		doneRow["result_summary"] != "部署完成" || doneRow["project"] != nil {
+		t.Fatalf("done row = %v", doneRow)
+	}
+	inst.Console.Expect(ctx, t, http.StatusBadRequest, http.MethodGet, "/api/followups?status=bogus", nil)
 
 	body := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/followups", nil).DecodeObject(t)
 	if body["ok"] != true {
@@ -134,6 +149,9 @@ func Test_Followups_API_OnlyActive(t *testing.T) {
 	}
 	if _, ok := row["attempt_count"].(float64); !ok {
 		t.Fatalf("attempt_count missing: %v", row)
+	}
+	if row["status"] != "active" || row["agent_type"] != "fake" || row["result_summary"] != nil {
+		t.Fatalf("active row = %v", row)
 	}
 }
 

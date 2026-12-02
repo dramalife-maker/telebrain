@@ -32,9 +32,10 @@ views/
     │   ├── todos.js    # 待辦狀態、待辦列渲染、快速新增卡片、復原提示（Toast）、右鍵選單、編輯器（打開時一律先 GET /api/todos/{id}）
     │   ├── overview.js # 總覽週列、分欄待辦清單（逾期、選定日、未排日期）、頁內新增、進行中工作渲染
     │   └── calendar.js # 行事曆網格、狀態色條與圖例、日明細狀態循環、頁內新增、規劃資料載入
-    ├── schedule/       # 排程工具
+    ├── schedule/       # 自動化工具（URL `view=schedule`；內含排程、追蹤事項、外部同步三個區塊）
     │   ├── rule.js     # 排程規則白話化與時間格式化（scheduleRuleText, scheduleTimeText）
     │   ├── list.js     # 排程清單與狀態篩選標籤頁、狀態推導與選取連動（refreshSchedules）
+    │   ├── automation.js # 左側子選單（排程／追蹤事項／外部同步）與各項摘要、區塊切換（showAutomationSection）、唯讀的追蹤事項清單（GET /api/followups?status=）；外部同步區塊的內容由 settings/todo-sync.js 渲染
     │   ├── rule-editor.js # 共用規則編輯器（形狀解析、cron 組合、preview 呼叫）
     │   ├── detail.js   # 排程右欄詳情、先讀後改欄位、草稿與儲存列、暫停/恢復/刪除操作
     │   └── create.js   # 一句話草稿、排程規則編輯與確認建立
@@ -55,7 +56,7 @@ views/
     │   ├── inbox.js    # 收件匣規則、白名單獨立分組（私訊／群組分頁與最近對話挑選）、個人帳號先讀後改列與 user-client 登入表單
     │   ├── form.js     # 表單資料收集（collect）、填入（fillForm）、欄位驗證錯誤處理（showFieldErrors）
     │   ├── todo-types.js # 待辦類型分組：清單、新增、改名、上下移、刪除確認，立即呼叫 /api/todo-types
-    │   ├── todo-sync.js  # 外部同步分組：間隔、預設連接器、類型對應、連接器清單，以及置中對話框裡的三步連接器編輯器（連線、對應欄位、試推與儲存；原始範本文字框是欄位對照表的唯一資料來源）
+    │   ├── todo-sync.js  # 外部同步（顯示在自動化工具的「外部同步」區塊，不在設定頁）：間隔、預設連接器、連接器卡片（上次同步、套用的類型、參數選項、待重試與缺參數待辦），以及置中對話框裡的三步連接器編輯器（連線、對應欄位、試推與儲存；原始範本文字框是欄位對照表的唯一資料來源）
     │   ├── brain-guides.js # 各 AI Provider 的安裝與登入教學（install／login 步驟、可複製指令、官方連結）
     │   ├── brain-setup.js # 精靈的「選擇 AI Provider」步驟（startBrainSetup）與共用的教學節點（brainGuideNodes）、握手（handshakeResult）
     │   ├── providers.js # AI Provider 區所選分頁：安裝狀態、重新檢查、教學、限制、各 Provider 的指令／參數／環境變數編輯與建立 Agent（collectProviders, defaultProviderId, validateProviderInputs, markProvidersSaved）；agent 列的 Provider 選項由它提供
@@ -79,7 +80,7 @@ views/
 - **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。
   1. `js/core/` 必須最先載入：包含基礎工具（`el()`）、頂層狀態宣告與 `events.js`（`onLiveEvent`／`startLiveEvents`）。
-  2. 各功能工具腳本：頂層程式碼僅能存取 `core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中排程工具腳本依 `rule.js → list.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → detail.js → thread.js` 依序載入。
+  2. 各功能工具腳本：頂層程式碼僅能存取 `core/` 與所屬檔案內的識別字；跨工具呼叫必須延遲至函式或事件回呼中。其中自動化工具腳本依 `rule.js → list.js → automation.js → rule-editor.js → detail.js → create.js` 依序載入；收件匣工具依 `list.js → detail.js → thread.js` 依序載入。
   3. `js/app.js` 必須最後載入：註冊頁首／日誌等即時事件、呼叫 `startLiveEvents()`、初次 `refreshShell` 以及初始資料載入。
 - **無行內程式**：`index.html` 不得包含行內 `<style>` 或不含 `src` 的 `<script>` 區塊。
 

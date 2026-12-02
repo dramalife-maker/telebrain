@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>自動化分頁原型</title>
+<style>
+  :root{--bg:#F7F7F5;--surface:#fff;--nav:#EFEFEC;--text:#18181B;--muted:#3F3F46;--subtle:#52525B;--border:#E4E4E7;--divider:#F4F4F5;--input-border:#D4D4D8;--accent:#2449D8;--selected:#EEF2FF;--primary:#18181B;--success:#15803D;--success-bg:#DCFCE7;--success-text:#166534;--danger-bg:#FEF2F2;--danger-text:#991B1B;--pending-bg:#FEF3C7;--pending-text:#713F12}
+  body{margin:0;background:var(--bg);font-family:Inter,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--text);font-size:14px;padding:20px}
+  .cap{font-size:12px;color:var(--subtle);margin:18px 0 6px}
+  .app{width:1180px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface)}
+  .top{display:flex;gap:6px;align-items:center;background:var(--nav);padding:8px 12px;border-bottom:1px solid var(--border)}
+  .tab{padding:6px 12px;border-radius:6px}.tab.on{background:var(--surface);color:var(--accent);font-weight:600}
+  .wrap{display:grid;grid-template-columns:220px 1fr;min-height:480px}
+  .side{border-right:1px solid var(--border);padding:14px 10px;background:#FAFAF9}
+  .side h1{font-size:16px;margin:4px 8px 12px}
+  .nav a{display:flex;justify-content:space-between;padding:9px 10px;border-radius:8px;color:var(--text);text-decoration:none;margin-bottom:2px}
+  .nav a.on{background:var(--selected);color:var(--accent);font-weight:600}
+  .nav small{color:var(--subtle);font-weight:400}
+  .nav .warn{color:var(--danger-text)}
+  .hint{font-size:12px;color:var(--subtle);margin:16px 8px 0;line-height:1.6}
+  .main{padding:18px 22px}
+  .main h2{margin:0 0 4px;font-size:18px}
+  .desc{color:var(--subtle);font-size:13px;margin:0 0 14px}
+  .bar{display:flex;gap:8px;align-items:center;margin-bottom:12px}
+  .chip{border:1px solid var(--input-border);border-radius:999px;padding:4px 10px;font-size:12px;background:#fff}
+  .chip.on{background:var(--primary);color:#fff;border-color:var(--primary)}
+  .btn{border:1px solid var(--input-border);background:#fff;border-radius:6px;padding:7px 12px;font:inherit;font-size:13px}
+  .btn.p{background:var(--primary);color:#fff;border-color:var(--primary)}
+  .sp{flex:1}
+  .item{display:grid;grid-template-columns:1fr 160px 120px;gap:10px;align-items:center;padding:11px 12px;border:1px solid var(--border);border-radius:8px;margin-bottom:8px}
+  .item b{font-weight:600}.item small{color:var(--subtle)}
+  .badge{font-size:12px;border-radius:999px;padding:2px 8px;justify-self:start}
+  .ok{background:var(--success-bg);color:var(--success-text)}
+  .err{background:var(--danger-bg);color:var(--danger-text)}
+  .pend{background:var(--pending-bg);color:var(--pending-text)}
+  .grey{background:var(--divider);color:var(--subtle)}
+  .card{border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+  .card h3{margin:0 0 6px;font-size:14px}
+  .kv{display:grid;grid-template-columns:120px 1fr;gap:6px 10px;font-size:13px}
+  .kv span{color:var(--subtle)}
+  select,input{font:inherit;padding:6px 8px;border:1px solid var(--input-border);border-radius:6px}
+</style></head><body>
+
+<div class="cap">A　自動化 → 排程（沿用現有排程清單與詳細）</div>
+<div class="app">
+  <div class="top"><b style="margin-right:12px">telebrain</b><span class="tab">總覽</span><span class="tab">行事曆</span><span class="tab">收件匣</span><span class="tab on">自動化</span><span class="tab">情境</span><span class="tab">設定</span></div>
+  <div class="wrap">
+    <div class="side"><h1>自動化</h1>
+      <div class="nav">
+        <a class="on" href="#">排程 <small>6</small></a>
+        <a href="#">追蹤事項 <small>2 進行中</small></a>
+        <a href="#">外部同步 <small class="warn">1 個錯誤</small></a>
+      </div>
+      <p class="hint">排程：定時要大腦做事。<br>追蹤事項：交辦後晚點回來確認。<br>外部同步：把待辦推到其他工具。</p>
+    </div>
+    <div class="main">
+      <h2>排程</h2><p class="desc">定時讓大腦傳訊息或做事。</p>
+      <div class="bar"><span class="chip on">全部 6</span><span class="chip">啟用中 5</span><span class="chip">已暫停 1</span><span class="sp"></span><button class="btn p">＋ 新增排程</button></div>
+      <div class="item"><div><b>每日晨報</b><br><small>每天 08:30・傳到主場</small></div><small>下次：明天 08:30</small><span class="badge ok">上次成功</span></div>
+      <div class="item"><div><b>週五整理本週待辦</b><br><small>每週五 17:00・agent：claude-code</small></div><small>下次：12/5 17:00</small><span class="badge ok">上次成功</span></div>
+      <div class="item"><div><b>月底提醒繳卡費</b><br><small>每月 25 日 09:00</small></div><small>已暫停</small><span class="badge grey">暫停中</span></div>
+    </div>
+  </div>
+</div>
+
+<div class="cap">B　自動化 → 追蹤事項（目前只在總覽的「進行中工作」看得到）</div>
+<div class="app">
+  <div class="top"><b style="margin-right:12px">telebrain</b><span class="tab">總覽</span><span class="tab">行事曆</span><span class="tab">收件匣</span><span class="tab on">自動化</span><span class="tab">情境</span><span class="tab">設定</span></div>
+  <div class="wrap">
+    <div class="side"><h1>自動化</h1>
+      <div class="nav">
+        <a href="#">排程 <small>6</small></a>
+        <a class="on" href="#">追蹤事項 <small>2 進行中</small></a>
+        <a href="#">外部同步 <small class="warn">1 個錯誤</small></a>
+      </div>
+    </div>
+    <div class="main">
+      <h2>追蹤事項</h2><p class="desc">大腦交辦給其他 agent 的工作，會定時回來確認進度，完成後通知你。</p>
+      <div class="bar"><span class="chip on">進行中 2</span><span class="chip">已完成</span><span class="chip">已放棄</span></div>
+      <div class="item"><div><b>整理 telebrain 的 CHANGELOG</b><br><small>codex・專案 telebrain</small></div><small>下次確認：5 分鐘後・第 3 次</small><span class="badge pend">進行中</span></div>
+      <div class="item"><div><b>查詢報價單進度</b><br><small>claude-code</small></div><small>下次確認：14:40・第 1 次</small><span class="badge pend">進行中</span></div>
+      <p class="desc" style="margin-top:14px">追蹤事項由大腦建立；這裡可以查看、立即確認或放棄。</p>
+    </div>
+  </div>
+</div>
+
+<div class="cap">C　自動化 → 外部同步（從設定頁搬過來；新增／編輯沿用三步對話框）</div>
+<div class="app">
+  <div class="top"><b style="margin-right:12px">telebrain</b><span class="tab">總覽</span><span class="tab">行事曆</span><span class="tab">收件匣</span><span class="tab on">自動化</span><span class="tab">情境</span><span class="tab">設定</span></div>
+  <div class="wrap">
+    <div class="side"><h1>自動化</h1>
+      <div class="nav">
+        <a href="#">排程 <small>6</small></a>
+        <a href="#">追蹤事項 <small>2 進行中</small></a>
+        <a class="on" href="#">外部同步 <small class="warn">1 個錯誤</small></a>
+      </div>
+    </div>
+    <div class="main">
+      <h2>外部同步</h2><p class="desc">把待辦推到 Notion、Todoist 等外部工具。</p>
+      <div class="bar"><span>每</span><select><option>3</option></select><span>小時同步一次</span><span class="sp"></span><button class="btn">立即同步</button><button class="btn p">＋ 新增外部同步</button></div>
+      <div class="card"><h3>Notion 工作待辦 <span class="badge ok" style="margin-left:6px">啟用</span></h3>
+        <div class="kv"><span>套用的類型</span><div>工作</div><span>上次同步</span><div>14:00・成功 12 筆</div><span>選項</span><div>專案：8 個（14:00 更新）</div></div>
+        <div style="margin-top:8px"><button class="btn">編輯</button> <button class="btn">試推一筆</button></div></div>
+      <div class="card"><h3>Todoist 個人 <span class="badge err" style="margin-left:6px">上次失敗</span></h3>
+        <div class="kv"><span>套用的類型</span><div>個人、（沒有類型的待辦）</div><span>上次同步</span><div>14:00・失敗：金鑰無效</div><span>待處理</span><div>2 筆待辦缺少參數「專案」</div></div>
+        <div style="margin-top:8px"><button class="btn">編輯</button> <button class="btn">查看缺參數的待辦</button></div></div>
+    </div>
+  </div>
+</div>
+</body></html>

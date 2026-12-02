@@ -240,11 +240,12 @@ func (remote *Remote) Calls() []RemoteCall {
 	return append([]RemoteCall(nil), remote.calls...)
 }
 
-// Links is a todosync.LinkStore that only serves the status: the runs and the pending counts are fixed.
+// Links is a todosync.LinkStore that only serves the status: the runs, the pending counts and the hold messages are fixed.
 type Links struct {
 	todosync.LinkStore
 	RunRows      map[int64]todosync.Run
 	PendingCount map[int64]int64
+	Held         map[int64][]string
 }
 
 // Runs implements todosync.LinkStore.
@@ -253,6 +254,11 @@ func (links *Links) Runs(context.Context) (map[int64]todosync.Run, error) { retu
 // Pending implements todosync.LinkStore.
 func (links *Links) Pending(context.Context) (map[int64]int64, error) {
 	return links.PendingCount, nil
+}
+
+// HeldMessages implements todosync.LinkStore.
+func (links *Links) HeldMessages(context.Context) (map[int64][]string, error) {
+	return links.Held, nil
 }
 
 // At builds a time in the given offset in hours east of UTC.

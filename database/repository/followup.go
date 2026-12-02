@@ -34,6 +34,7 @@ type followupRow struct {
 	AgentType       string
 	AgentModel      *string
 	ProjectID       *int64
+	ProjectName     *string // only the ListByStatus query selects it
 	NextRun         models.Time
 	IntervalSeconds int64
 	AttemptCount    int64
@@ -45,7 +46,7 @@ type followupRow struct {
 func (row followupRow) toFollowup() followup.Followup {
 	return followup.Followup{
 		ID: row.ID, Title: row.Title, Prompt: row.Prompt, ChatID: row.ChatID, ThreadID: row.MessageThreadID, AgentType: row.AgentType,
-		AgentModel: row.AgentModel, ProjectID: row.ProjectID, NextRun: row.NextRun.Time, IntervalSeconds: row.IntervalSeconds,
+		AgentModel: row.AgentModel, ProjectID: row.ProjectID, ProjectName: row.ProjectName, NextRun: row.NextRun.Time, IntervalSeconds: row.IntervalSeconds,
 		AttemptCount: row.AttemptCount, Status: row.Status, ResultSummary: row.ResultSummary, BrainNotified: row.BrainNotified,
 	}
 }
@@ -87,6 +88,26 @@ func (repository *FollowupRepository) Get(ctx context.Context, id int64) (*follo
 // List implements followup.Repository.
 func (repository *FollowupRepository) List(ctx context.Context, limit int) ([]followup.Followup, error) {
 	return repository.query(ctx, "ORDER BY status = 'done', status = 'abandoned', next_run, id LIMIT ?", limit)
+}
+
+// ListByStatus implements followup.Repository.
+func (repository *FollowupRepository) ListByStatus(ctx context.Context, status string, limit int) ([]followup.Followup, error) {
+	order := "f.id DESC"
+	if status == followup.StatusActive {
+		order = "f.next_run, f.id"
+	}
+	var rows []followupRow
+	statement := "SELECT f.id, f.title, f.prompt, f.chat_id, f.message_thread_id, f.agent_type, f.agent_model, f.project_id, f.next_run, " +
+		"f.interval_seconds, f.attempt_count, f.status, f.result_summary, f.brain_notified, p.name AS project_name " +
+		"FROM followups f LEFT JOIN projects p ON p.id = f.project_id WHERE f.status = ? ORDER BY " + order + " LIMIT ?"
+	if err := repository.db.WithContext(ctx).Raw(statement, status, limit).Scan(&rows).Error; err != nil {
+		return nil, fmt.Errorf("read followups by status: %w", err)
+	}
+	followups := make([]followup.Followup, 0, len(rows))
+	for _, row := range rows {
+		followups = append(followups, row.toFollowup())
+	}
+	return followups, nil
 }
 
 // Due implements followup.Repository.

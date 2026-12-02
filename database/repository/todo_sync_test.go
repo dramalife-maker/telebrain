@@ -232,6 +232,31 @@ func Test_SyncRepository_HoldFailAndDeactivate(t *testing.T) {
 	}
 }
 
+// Feature: todo-sync-connectors（external sync card）
+//
+//	Scenario: 暫緩訊息只列仍是 open／doing 的待辦，依連接器分組
+//	  Given 連接器 A 有三筆連結：open 待辦暫緩「缺少參數：專案」、已完成待辦同樣暫緩、doing 待辦建立失敗「逾時」
+//	  When 讀暫緩訊息
+//	  Then 只有 open 那筆的訊息在 A 下
+func Test_SyncRepository_HeldMessages_OnlyOpenAndDoingTodosWithAHoldMessage(t *testing.T) {
+	ctx, repository, todos, _ := newSyncFixture(t)
+	connector, _ := repository.Add(ctx, sampleConnector("A"))
+	open, _ := todos.Create(ctx, todo.Draft{Title: "open", At: testNow})
+	finished, _ := todos.Create(ctx, todo.Draft{Title: "finished", At: testNow})
+	failing, _ := todos.Create(ctx, todo.Draft{Title: "failing", At: testNow})
+	done := todo.StatusDone
+	patchTodo(ctx, t, todos, finished, todo.Patch{Status: &done, Completed: todo.CompletedNow, At: testNow})
+	_ = repository.Hold(ctx, open, connector, "缺少參數：專案")
+	_ = repository.Hold(ctx, finished, connector, "缺少參數：專案")
+	_ = repository.FailCreate(ctx, failing, connector, "逾時")
+
+	held, err := repository.HeldMessages(ctx)
+
+	if err != nil || len(held) != 1 || len(held[connector]) != 1 || held[connector][0] != "缺少參數：專案" {
+		t.Fatalf("held %v, err %v", held, err)
+	}
+}
+
 // Feature: 同步執行紀錄
 //
 //	Scenario: 每個連接器保留最近一輪，覆寫時更新，連接器已刪回 ErrReferenceGone（go-todo-sync: Sync engine parity）

@@ -10,6 +10,12 @@
 - 連接器參數可設「選項來源」：指定連接器上的一個工具（例如 list_projects）與清單、值、顯示文字的路徑，telebrain 會在連接器存檔後、每個同步週期與手動刷新時抓取並快取選項（最多 200 筆；失敗或超過上限保留舊選項並顯示錯誤）。大腦的 mytodo_type_list 會帶每個參數的選項（value 與 label），只能填其中的 value；GET /api/todo-connectors 每個參數多了 options、options_fetched_at、options_error，新增 POST /api/todo-connectors/{id}/params/{name}/refresh-options。待辦已存的值即使不在選項裡，推送時仍照原值。
 - 設定頁「外部同步」新增／編輯連接器改成置中的三步對話框（連線 → 對應欄位 → 試推與儲存）：輸入名稱、網址與金鑰後按「連線並自動設定」，由 AI 選好工具、把欄位對應到待辦的標題／內文／期限等、建議額外參數與選項來源；工具、欄位與狀態值都用下拉選，更新工具與原始參數範本收在「進階」。最後一步可勾選要套用的待辦類型，並帶出 AI 擬好的「給大腦的說明」一併儲存；試推一筆在連接器還沒存時會先存成未啟用。建議失敗時對應欄位留空，仍可手動選。POST /api/todo-connectors/suggest 的回應多了 instruction（依建議參數擬的說明草稿），建議的選項來源工具必須在工具清單內、且不能是建立或更新工具。
 - 主控台待辦編輯視窗：參數有快取選項時改成下拉（顯示名稱、儲存值）；待辦已存的值不在選項裡時仍保留並顯示。
+- 主控台「排程」分頁改名「自動化」，左側子選單分排程、追蹤事項、外部同步三項，每項顯示一行摘要（排程數、進行中追蹤數、同步是否有錯誤）。追蹤事項可依進行中／已完成／已放棄查看（唯讀，顯示 agent、專案、下次確認時間與完成摘要）；外部同步從設定頁搬到這裡，連接器改成卡片，顯示上次同步結果、套用的待辦類型、參數選項狀態，以及因缺參數或等待重試而卡住的待辦數。網址 `?view=schedule&section=followups|sync` 可直接開啟；舊的 `?view=settings&section=todo-sync` 不再有效。
+- GET /api/followups 新增 `status` 查詢參數（active 預設、done、abandoned，其他值回 400），每筆多了 status、agent_type、project、result_summary；GET /api/todo-sync/status 每個連接器多了 `missing_todos` 與 `missing_params`（缺哪些參數、各幾筆待辦）。
+
+### Changed
+
+- 外部同步的「類型 → 連接器」下拉選單從主控台移除（類型與連接器的對應改在連接器編輯器勾選）。
 
 ### Fixed
 

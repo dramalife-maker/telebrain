@@ -26,6 +26,15 @@ func (query *ListFollowups) Handle(ctx context.Context, limit int) ([]followup.F
 	return rows, nil
 }
 
+// ByStatus returns at most limit followups of one status with their project names.
+func (query *ListFollowups) ByStatus(ctx context.Context, status string, limit int) ([]followup.Followup, error) {
+	rows, err := query.repository.ListByStatus(ctx, status, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list followups by status: %w", err)
+	}
+	return rows, nil
+}
+
 // GetFollowup reads one followup.
 type GetFollowup struct{ repository followup.Repository }
 

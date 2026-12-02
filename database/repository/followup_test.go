@@ -64,6 +64,54 @@ func Test_FollowupRepository_AddAndGet(t *testing.T) {
 	}
 }
 
+// Feature: daily-planning（Active agent work API）
+//
+//	Scenario: 依狀態列出，一次查詢帶出專案名稱；active 依 next_run、其餘由新到舊
+//	  Given 專案 alpha；兩筆 active（一筆有專案）、兩筆 done、一筆 abandoned
+//	  When 依 done、active、abandoned 列出
+//	  Then done 只含兩筆 done 且新的在前；active 只含 active 且 next_run 早的在前、有專案那筆帶 alpha、沒專案的 ProjectName 為 nil；abandoned 只含一筆；limit 生效
+func Test_FollowupRepository_ListByStatus(t *testing.T) {
+	ctx, repository := newFollowupFixture(t)
+	if err := repository.db.WithContext(ctx).Exec(`INSERT INTO projects (id, name, path) VALUES (1, 'alpha', '/a')`).Error; err != nil {
+		t.Fatal(err)
+	}
+	projectID := int64(1)
+	later := followupDraft("later", "2026-08-02 01:00")
+	later.ProjectID = &projectID
+	laterID, _ := repository.Add(ctx, later, at("2026-08-01 00:00"))
+	soonID, _ := repository.Add(ctx, followupDraft("soon", "2026-08-01 01:00"), at("2026-08-01 00:00"))
+	firstDone, _ := repository.Add(ctx, followupDraft("first-done", "2026-08-01 01:00"), at("2026-08-01 00:00"))
+	secondDone, _ := repository.Add(ctx, followupDraft("second-done", "2026-08-01 01:00"), at("2026-08-01 00:00"))
+	gone, _ := repository.Add(ctx, followupDraft("gone", "2026-08-01 01:00"), at("2026-08-01 00:00"))
+	if _, err := repository.Complete(ctx, firstDone, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := repository.Cancel(ctx, secondDone); err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.db.WithContext(ctx).Exec("UPDATE followups SET status = 'abandoned' WHERE id = ?", gone).Error; err != nil {
+		t.Fatal(err)
+	}
+
+	done, doneErr := repository.ListByStatus(ctx, followup.StatusDone, 10)
+	active, activeErr := repository.ListByStatus(ctx, followup.StatusActive, 10)
+	abandoned, abandonedErr := repository.ListByStatus(ctx, followup.StatusAbandoned, 10)
+	limited, limitedErr := repository.ListByStatus(ctx, followup.StatusDone, 1)
+
+	if doneErr != nil || activeErr != nil || abandonedErr != nil || limitedErr != nil {
+		t.Fatalf("errors %v %v %v %v", doneErr, activeErr, abandonedErr, limitedErr)
+	}
+	if len(done) != 2 || done[0].ID != secondDone || done[1].ID != firstDone || done[1].ResultSummary == nil || *done[1].ResultSummary != "ok" {
+		t.Fatalf("done %+v", done)
+	}
+	if len(active) != 2 || active[0].ID != soonID || active[0].ProjectName != nil || active[1].ID != laterID || active[1].ProjectName == nil || *active[1].ProjectName != "alpha" {
+		t.Fatalf("active %+v", active)
+	}
+	if len(abandoned) != 1 || abandoned[0].ID != gone || len(limited) != 1 || limited[0].ID != secondDone {
+		t.Fatalf("abandoned %+v, limited %+v", abandoned, limited)
+	}
+}
+
 // Feature: 交辦追蹤儲存
 //
 //	Scenario: 到期只含 active 且 next_run 不晚於現在的追蹤；被外部工具強制成 Unix epoch 的也讀得到（go-heartbeat-followups: Followup parity）

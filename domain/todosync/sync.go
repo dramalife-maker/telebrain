@@ -3,6 +3,7 @@ package todosync
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"telebrain/domain/todo"
@@ -10,6 +11,22 @@ import (
 
 // ErrReferenceGone is a write that failed because its todo or connector was deleted in the meantime.
 var ErrReferenceGone = errors.New("the todo or connector no longer exists")
+
+// MissingParamsPrefix starts the message of a link held for missing parameters; the labels of the parameters follow,
+// joined by MissingParamsSeparator.
+const (
+	MissingParamsPrefix    = "缺少參數："
+	MissingParamsSeparator = "、"
+)
+
+// MissingParamLabels returns the parameter labels a hold message names, or nil when the message is not a hold message.
+func MissingParamLabels(message string) []string {
+	labels, isHold := strings.CutPrefix(message, MissingParamsPrefix)
+	if !isHold || labels == "" {
+		return nil
+	}
+	return strings.Split(labels, MissingParamsSeparator)
+}
 
 // Errors of starting a sync run by hand.
 var (
@@ -79,4 +96,7 @@ type LinkStore interface {
 	Runs(ctx context.Context) (map[int64]Run, error)
 	// Pending counts, per connector, the links with an error that a later run will retry.
 	Pending(ctx context.Context) (map[int64]int64, error)
+	// HeldMessages returns, per connector, the hold message (MissingParamsPrefix…) of every link held for missing
+	// parameters whose todo is still open or doing; one message per todo.
+	HeldMessages(ctx context.Context) (map[int64][]string, error)
 }

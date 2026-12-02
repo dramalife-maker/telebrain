@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	todofake "telebrain/application/todo/unit_test/fake"
+	"telebrain/application/todosync/dto"
 	"telebrain/application/todosync/query"
 	"telebrain/application/todosync/unit_test/fake"
 	"telebrain/domain/todo"
@@ -206,5 +207,32 @@ func Test_GetStatus_FormatsTimesInTaiwanTime(t *testing.T) {
 	idle := taipei.Connectors[1]
 	if idle.ID != second || idle.StartedAt != nil || idle.EndedAt != nil || idle.Successes != 0 || idle.Pending != 0 || idleRun.Running {
 		t.Fatalf("idle %+v, not running %+v", idle, idleRun)
+	}
+}
+
+// Feature: todo-sync-connectors（external sync card）
+//
+//	Scenario: 狀態帶出每個連接器因缺參數而暫緩的待辦數，並依參數名稱分項
+//	  Given 第一個連接器有三則暫緩訊息：缺「專案」、缺「專案、指派人」、一則不是暫緩訊息；第二個連接器沒有
+//	  When 取狀態
+//	  Then 第一個 MissingTodos 為 2、專案 2 筆、指派人 1 筆（依首次出現的順序）；第二個為 0 且沒有分項
+func Test_GetStatus_CountsTodosHeldForMissingParameters(t *testing.T) {
+	store := fake.NewConnectors()
+	first := storedConnector(t, store, nil)
+	storedConnector(t, store, func(connector *todosync.Connector) { connector.Name = "Second" })
+	links := &fake.Links{Held: map[int64][]string{first: {"缺少參數：專案", "缺少參數：專案、指派人", "連線逾時"}}}
+
+	status, err := query.NewGetStatus(store, links, runState(false)).Handle(t.Context())
+
+	if err != nil || len(status.Connectors) != 2 {
+		t.Fatalf("status %+v, err %v", status, err)
+	}
+	held, none := status.Connectors[0], status.Connectors[1]
+	if held.MissingTodos != 2 || len(held.MissingParams) != 2 || held.MissingParams[0] != (dto.MissingParam{Label: "專案", Todos: 2}) ||
+		held.MissingParams[1] != (dto.MissingParam{Label: "指派人", Todos: 1}) {
+		t.Fatalf("held %+v", held)
+	}
+	if none.MissingTodos != 0 || len(none.MissingParams) != 0 {
+		t.Fatalf("none %+v", none)
 	}
 }

@@ -1,4 +1,4 @@
-// 設定 › 外部同步：間隔、預設連接器、類型對應與連接器編輯都直接呼叫 API，不經儲存列。
+// 自動化 › 外部同步：間隔、預設連接器、連接器卡片與連接器編輯對話框都直接呼叫 API，不經設定儲存列。
 
 let todoSyncConnectors = [];
 let todoSyncTypes = [];
@@ -17,11 +17,6 @@ let todoSyncToolsKey = '';
 let todoSyncSetupDone = false;
 let todoSyncSuggested = null;
 let todoSyncApplyState = new Map();
-
-function todoSyncSummary() {
-  const count = todoSyncConnectors.length;
-  return count ? count + ' 個連接器' : '尚未設定連接器';
-}
 
 async function todoSyncRead(url, options) {
   const res = await fetch(url, options);
@@ -69,13 +64,97 @@ function connectorSyncStatus(id) {
   return (todoSyncStatus.connectors || []).find(item => item.id === id) || null;
 }
 
-function todoSyncStatusText(connector) {
-  const stat = connectorSyncStatus(connector.id);
+function todoSyncLastRunText(stat) {
   if (!stat || !stat.ended_at) return '尚未同步';
-  const parts = ['上次同步 ' + stat.ended_at, '成功 ' + (stat.successes || 0), '失敗 ' + (stat.failures || 0)];
-  if (stat.last_error) parts.push(stat.last_error);
-  parts.push('待重試 ' + (stat.pending || 0));
-  return parts.join(' · ');
+  const parts = [stat.ended_at, '成功 ' + (stat.successes || 0) + ' 筆'];
+  if (stat.failures) parts.push('失敗 ' + stat.failures + ' 筆');
+  const text = parts.join('・');
+  return stat.last_error ? text + '：' + stat.last_error : text;
+}
+
+function todoSyncAppliedTypes(connector) {
+  const names = todoSyncTypes.filter(type => type.connector_id === connector.id).map(type => type.name);
+  if (todoSyncSettings.default_connector_id === connector.id) names.push('（沒有類型的待辦）');
+  return names.length ? names.join('、') : '尚未套用到任何類型';
+}
+
+function todoSyncOptionsText(connector) {
+  const lines = [];
+  for (const param of connector.params || []) {
+    if (!param.options_source) continue;
+    const label = param.label || param.name;
+    if (param.options_error) lines.push(label + '：抓取失敗（' + param.options_error + '）');
+    else if (!param.options_fetched_at) lines.push(label + '：尚未抓取');
+    else lines.push(label + '：' + (param.options || []).length + ' 個（' + param.options_fetched_at + ' 更新）');
+  }
+  return lines;
+}
+
+function todoSyncPendingLines(stat) {
+  if (!stat) return [];
+  const lines = (stat.missing_params || []).map(item => item.todos + ' 筆待辦缺少參數「' + item.label + '」');
+  const retries = (stat.pending || 0) - (stat.missing_todos || 0);
+  if (retries > 0) lines.push(retries + ' 筆待重試');
+  return lines;
+}
+
+function todoSyncCardRow(term, lines) {
+  const row = document.createElement('div');
+  row.className = 'todo-sync-card-row';
+  const label = document.createElement('dt');
+  label.textContent = term;
+  const value = document.createElement('dd');
+  for (const line of lines) {
+    const part = document.createElement('div');
+    part.textContent = line;
+    value.appendChild(part);
+  }
+  row.append(label, value);
+  return row;
+}
+
+function todoSyncBadge(text, kind) {
+  const badge = document.createElement('span');
+  badge.className = 'schedule-status-badge todo-sync-badge todo-sync-badge-' + kind;
+  badge.textContent = text;
+  return badge;
+}
+
+function renderTodoSyncCard(connector) {
+  const stat = connectorSyncStatus(connector.id);
+  const card = document.createElement('div');
+  card.className = 'todo-sync-connector';
+  card.dataset.id = String(connector.id);
+  const head = document.createElement('div');
+  head.className = 'todo-sync-card-head';
+  const name = document.createElement('h3');
+  name.className = 'todo-sync-name';
+  name.textContent = connector.name;
+  head.append(name, todoSyncBadge(connector.enabled ? '啟用' : '停用', connector.enabled ? 'on' : 'off'));
+  if (stat && (stat.last_error || stat.failures)) head.appendChild(todoSyncBadge('上次失敗', 'failed'));
+  const facts = document.createElement('dl');
+  facts.className = 'todo-sync-card-facts';
+  facts.appendChild(todoSyncCardRow('套用的類型', [todoSyncAppliedTypes(connector)]));
+  facts.appendChild(todoSyncCardRow('上次同步', [todoSyncLastRunText(stat)]));
+  const options = todoSyncOptionsText(connector);
+  if (options.length) facts.appendChild(todoSyncCardRow('選項', options));
+  const pending = todoSyncPendingLines(stat);
+  if (pending.length) facts.appendChild(todoSyncCardRow('待處理', pending));
+  const actions = document.createElement('div');
+  actions.className = 'todo-sync-card-actions';
+  const edit = document.createElement('button');
+  edit.type = 'button';
+  edit.className = 'secondary small';
+  edit.textContent = '編輯';
+  edit.addEventListener('click', () => openTodoSyncEditor(connector));
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'secondary small';
+  remove.textContent = '刪除';
+  remove.addEventListener('click', () => confirmDeleteConnector(connector));
+  actions.append(edit, remove);
+  card.append(head, facts, actions);
+  return card;
 }
 
 function connectorOptions(selected) {
@@ -107,53 +186,20 @@ function renderTodoSync() {
     fallback.replaceWith(select);
     select.addEventListener('change', () => saveTodoSyncDefault(select.value));
   }
-  const types = el('todo-sync-types');
-  if (types) {
-    types.replaceChildren();
-    for (const type of todoSyncTypes) {
-      const row = document.createElement('div');
-      row.className = 'row';
-      const label = document.createElement('label');
-      const select = connectorOptions(type.connector_id);
-      const selectId = 'todo-sync-type-' + type.id;
-      select.id = selectId;
-      label.htmlFor = selectId;
-      label.textContent = type.name;
-      select.setAttribute('aria-label', type.name + ' 的連接器');
-      select.addEventListener('change', () => saveTodoTypeConnector(type.id, select.value));
-      row.append(label, select);
-      types.appendChild(row);
-    }
-  }
   const list = el('todo-sync-list');
   if (list) {
     list.replaceChildren();
-    for (const connector of todoSyncConnectors) {
-      const row = document.createElement('div');
-      row.className = 'todo-sync-connector row';
-      const name = document.createElement('span');
-      name.className = 'todo-sync-name';
-      name.textContent = connector.name;
-      const edit = document.createElement('button');
-      edit.type = 'button';
-      edit.className = 'secondary small';
-      edit.textContent = '編輯';
-      edit.addEventListener('click', () => openTodoSyncEditor(connector));
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'secondary small';
-      remove.textContent = '刪除';
-      remove.addEventListener('click', () => confirmDeleteConnector(connector));
-      const status = document.createElement('p');
-      status.className = 'todo-sync-status';
-      status.textContent = todoSyncStatusText(connector);
-      row.append(name, edit, remove, status);
-      list.appendChild(row);
+    if (!todoSyncConnectors.length) {
+      const empty = document.createElement('p');
+      empty.className = 'schedule-empty-msg';
+      empty.textContent = '尚未設定外部同步。';
+      list.appendChild(empty);
     }
+    for (const connector of todoSyncConnectors) list.appendChild(renderTodoSyncCard(connector));
   }
   const state = el('todo-sync-run-state');
   if (state) state.textContent = todoSyncStatus.running ? '同步中…' : '';
-  if (typeof renderSettingsGroups === 'function') renderSettingsGroups();
+  if (typeof renderAutomationSummary === 'function') renderAutomationSummary();
 }
 
 async function runTodoSyncNow() {
@@ -190,15 +236,6 @@ async function saveTodoSyncSettings(patch) {
 
 function saveTodoSyncDefault(value) {
   saveTodoSyncSettings({ default_connector_id: value ? Number(value) : null });
-}
-
-async function saveTodoTypeConnector(id, value) {
-  await todoSyncRead('/api/todo-types/' + id, {
-    method: 'PATCH',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ connector_id: value ? Number(value) : null }),
-  });
-  await refreshTodoSync();
 }
 
 function setTodoSyncError(id, message) {

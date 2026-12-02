@@ -262,7 +262,7 @@ func missingRequired(connector todosync.Connector, fields todosync.Fields) strin
 	if len(labels) == 0 {
 		return ""
 	}
-	return "缺少參數：" + strings.Join(labels, "、")
+	return todosync.MissingParamsPrefix + strings.Join(labels, todosync.MissingParamsSeparator)
 }
 
 // scrubbed is the message stored for a failure: trimmed, without the token and at most 500 characters.

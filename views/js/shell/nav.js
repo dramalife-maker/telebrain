@@ -73,9 +73,11 @@ function showTool(name, section) {
     withToolLoading('calendar', () => refreshCalendarTool()).catch(err => toolLoadFailure('calendar', err));
   } else if (name === 'schedule') {
     activeScheduleFilter = '全部';
-    if (resolved.section) {
+    showAutomationSection(automationSectionOf(resolved.section));
+    if (resolved.section && automationSection === 'schedule') {
       selectedScheduleId = parseInt(resolved.section, 10);
     }
+    refreshAutomationSummary();
     withToolLoading('schedule', () => refreshSchedules()).catch(err => toolLoadFailure('schedule', err));
   } else if (name === 'inbox') {
     selectedInboxSection = resolved.section || null;

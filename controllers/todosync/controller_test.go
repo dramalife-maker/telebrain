@@ -363,7 +363,8 @@ func Test_Controller_StatusAndRun(t *testing.T) {
 
 	status := decodeObject(t, statusBody)
 	connector := status["connectors"].([]any)[0].(map[string]any)
-	if statusCode != http.StatusOK || status["running"] != true || connector["name"] != "Notion 工作" || connector["started_at"] != nil || connector["pending"] != float64(0) {
+	if statusCode != http.StatusOK || status["running"] != true || connector["name"] != "Notion 工作" || connector["started_at"] != nil || connector["pending"] != float64(0) ||
+		connector["missing_todos"] != float64(0) || len(connector["missing_params"].([]any)) != 0 {
 		t.Fatalf("status %d %s", statusCode, statusBody)
 	}
 	if accepted != http.StatusAccepted || acceptedBody != `{"ok":true}` || busy != http.StatusConflict || busyBody != `{"error":"正在同步","ok":false}` && busyBody != `{"ok":false,"error":"正在同步"}` || notReady != http.StatusServiceUnavailable {

@@ -15,6 +15,8 @@ type Followups struct {
 	mutex  sync.Mutex
 	rows   map[int64]followup.Followup
 	lastID int64
+	// ProjectNames names the projects ListByStatus fills in.
+	ProjectNames map[int64]string
 	// FailWith makes every call fail with this error when set.
 	FailWith error
 	// AfterDue runs, when set, after Due has read the rows and before it returns, so a test can hold two callers
@@ -25,7 +27,9 @@ type Followups struct {
 var _ followup.Repository = (*Followups)(nil)
 
 // NewFollowups creates an empty repository.
-func NewFollowups() *Followups { return &Followups{rows: map[int64]followup.Followup{}} }
+func NewFollowups() *Followups {
+	return &Followups{rows: map[int64]followup.Followup{}, ProjectNames: map[int64]string{}}
+}
 
 // Put stores a row as it is, giving it the next id when it has none.
 func (repository *Followups) Put(row followup.Followup) int64 {
@@ -105,6 +109,30 @@ func (repository *Followups) List(_ context.Context, limit int) ([]followup.Foll
 	})
 	if len(rows) > limit {
 		rows = rows[:limit]
+	}
+	return rows, nil
+}
+
+// ListByStatus implements followup.Repository.
+func (repository *Followups) ListByStatus(_ context.Context, status string, limit int) ([]followup.Followup, error) {
+	if repository.FailWith != nil {
+		return nil, repository.FailWith
+	}
+	rows := repository.sorted(func(row followup.Followup) bool { return row.Status == status })
+	if status == followup.StatusActive {
+		sort.SliceStable(rows, func(left, right int) bool { return rows[left].NextRun.Before(rows[right].NextRun) })
+	} else {
+		sort.SliceStable(rows, func(left, right int) bool { return rows[left].ID > rows[right].ID })
+	}
+	if len(rows) > limit {
+		rows = rows[:limit]
+	}
+	for index := range rows {
+		if rows[index].ProjectID != nil {
+			if name, isNamed := repository.ProjectNames[*rows[index].ProjectID]; isNamed {
+				rows[index].ProjectName = &name
+			}
+		}
 	}
 	return rows, nil
 }

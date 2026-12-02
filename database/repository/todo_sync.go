@@ -346,6 +346,26 @@ func (repository *SyncRepository) Runs(ctx context.Context) (map[int64]todosync.
 	return runs, nil
 }
 
+// HeldMessages implements todosync.LinkStore.
+func (repository *SyncRepository) HeldMessages(ctx context.Context) (map[int64][]string, error) {
+	var rows []struct {
+		ConnectorID int64
+		LastError   string
+	}
+	err := repository.db.WithContext(ctx).Raw(`SELECT l.connector_id, l.last_error FROM todo_sync_links l
+		JOIN todos t ON t.id = l.todo_id
+		WHERE l.last_error LIKE ? AND t.status IN (?, ?) ORDER BY l.connector_id, l.todo_id`,
+		todosync.MissingParamsPrefix+"%", todo.StatusOpen, todo.StatusDoing).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("read the links held for missing parameters: %w", err)
+	}
+	held := map[int64][]string{}
+	for _, row := range rows {
+		held[row.ConnectorID] = append(held[row.ConnectorID], row.LastError)
+	}
+	return held, nil
+}
+
 // Pending implements todosync.LinkStore.
 func (repository *SyncRepository) Pending(ctx context.Context) (map[int64]int64, error) {
 	var rows []struct {

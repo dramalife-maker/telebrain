@@ -22,10 +22,10 @@ function resolveView(name, section) {
   }
   if (name === 'data') return { tool: name, section: resolveDataSection(section) };
   if (name === 'schedule') {
-    const sec = (section && /^\d+$/.test(String(section))) ? String(section) : null;
+    const sec = (section && /^(\d+|followups|sync)$/.test(String(section))) ? String(section) : null;
     return { tool: name, section: sec };
   }
-  const sections = name === 'settings' ? ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'todo-sync', 'logs'] : [];
+  const sections = name === 'settings' ? ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs'] : [];
   if (!sections.includes(section)) section = sections[0] || null;
   return { tool: name, section };
 }
@@ -40,8 +40,9 @@ function writeView() {
   url.searchParams.set('view', activeTool);
   let section = activeTool === 'data' ? dataSection
     : activeTool === 'settings' ? settingsSection
+    : (activeTool === 'schedule' && automationSection !== 'schedule' ? automationSection
     : (activeTool === 'schedule' && selectedScheduleId != null ? String(selectedScheduleId)
-    : (activeTool === 'inbox' && selectedInboxSection ? selectedInboxSection : null));
+    : (activeTool === 'inbox' && selectedInboxSection ? selectedInboxSection : null)));
 
   if (typeof isDrilldownViewport === 'function' && isDrilldownViewport()) {
     const container = typeof getDrilldownContainer === 'function' ? getDrilldownContainer(activeTool) : null;

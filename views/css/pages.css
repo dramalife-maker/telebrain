@@ -2448,9 +2448,7 @@
   #todo-sync-editor .field-error { margin: 0 22px; }
   .todo-sync-field .field-error, .todo-sync-card .field-error { margin: 0; }
   @media (max-width: 480px) { .todo-sync-status-grid, .todo-sync-param-grid { grid-template-columns: 1fr; } }  .todo-sync-schema { margin: 8px 0 0; white-space: pre-wrap; font-size: var(--font-small); }
-  .todo-sync-connector, .todo-sync-tool { display: flex; gap: 8px; align-items: center; }
-  .todo-sync-connector { flex-wrap: wrap; }
-  .todo-sync-status { flex: 1 0 100%; margin: 0; color: var(--muted); font-size: var(--font-small); }
+  .todo-sync-tool { display: flex; gap: 8px; align-items: center; }
   #settings-apply-dialog { width: 100%; max-width: 460px; max-height: calc(100vh - 32px); overflow: auto; border-radius: var(--radius-dialog); padding: 22px 24px; display: flex; flex-direction: column; gap: 12px; background: var(--surface); }
   #settings-apply-dialog h2 { font-size: 17px; margin: 0; }
   #settings-apply-dialog p { margin: 0; line-height: 1.7; color: var(--muted); }
@@ -3386,3 +3384,50 @@
   #inbox-setup-save:disabled { background: var(--border); color: var(--subtle); cursor: not-allowed; }
   @media (max-width: 640px) { #inbox-setup .setup-actions button, #inbox-setup .setup-nav button, #inbox-setup-open { min-height: 44px; } }
   #view-settings.simple-setup .drill-back { display: none; }
+
+  /* 自動化工具：左側子選單與追蹤事項、外部同步區塊 */
+  #view-schedule > [hidden] { display: none; }
+  #view-schedule .automation-side { flex: 0 0 220px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 14px 10px; background: var(--bg); border-right: 1px solid var(--border); overflow: auto; }
+  .automation-side-title { margin: 4px 8px 12px; font-size: var(--font-column); }
+  #view-schedule .automation-side button { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; width: 100%; box-sizing: border-box; min-height: 40px; padding: 9px 10px; border: 0; border-radius: var(--radius-input); background: transparent; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+  #view-schedule .automation-side button:hover { background: var(--selected); color: var(--accent); }
+  #view-schedule .automation-side button.active { background: var(--selected); color: var(--accent); font-weight: 600; }
+  .automation-side small { font-size: var(--font-small); font-weight: 400; color: var(--subtle); white-space: nowrap; }
+  .automation-side small.automation-summary-warn { color: var(--danger-text); }
+  .automation-hint { margin: 16px 8px 0; font-size: var(--font-small); line-height: 1.6; color: var(--subtle); }
+  #view-schedule .automation-panel { flex: 999 1 560px; box-sizing: border-box; min-width: 0; overflow-y: auto; padding: 24px 32px 72px; }
+  .automation-panel h2 { margin: 0 0 4px; font-size: var(--font-column); }
+  .automation-desc { margin: 0 0 14px; font-size: var(--font-secondary); color: var(--subtle); }
+  .automation-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; }
+  .automation-bar input[type="number"] { width: 4.5em; }
+  .automation-bar-gap { margin-left: 12px; }
+  .automation-bar-fill { flex: 1 1 0; }
+  #followup-filters { margin: 0 0 12px; }
+  .followup-items { display: flex; flex-direction: column; gap: 8px; margin: 0 0 14px; }
+  .followup-item { display: flex; flex-direction: column; gap: 4px; padding: 11px 12px; border: 1px solid var(--border); border-radius: var(--radius-input); background: var(--surface); }
+  .followup-item-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+  .followup-item-title { font-weight: 600; overflow-wrap: anywhere; }
+  .followup-item-meta, .followup-item-progress { font-size: var(--font-small); color: var(--subtle); }
+  .followup-item-result { margin: 4px 0 0; font-size: var(--font-secondary); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+  .followup-status-active { background: var(--pending-bg); color: var(--pending-text); }
+  .followup-status-done { background: var(--success-bg); color: var(--success-text); }
+  .followup-status-abandoned { background: var(--divider); color: var(--subtle); }
+  .todo-sync-list { display: flex; flex-direction: column; gap: 12px; }
+  .todo-sync-connector { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface); }
+  .todo-sync-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  .todo-sync-card-head h3 { margin: 0; font-size: var(--font-body); overflow-wrap: anywhere; }
+  .todo-sync-badge-on { background: var(--success-bg); color: var(--success-text); }
+  .todo-sync-badge-off { background: var(--divider); color: var(--subtle); }
+  .todo-sync-badge-failed { background: var(--danger-bg); color: var(--danger-text); }
+  .todo-sync-card-facts { display: flex; flex-direction: column; gap: 6px; margin: 0; font-size: var(--font-secondary); }
+  .todo-sync-card-row { display: grid; grid-template-columns: 7em minmax(0, 1fr); gap: 8px; }
+  .todo-sync-card-row dt { color: var(--subtle); }
+  .todo-sync-card-row dd { margin: 0; overflow-wrap: anywhere; }
+  .todo-sync-card-actions { display: flex; gap: 8px; }
+  @media (max-width: 799px) {
+    #view-schedule .automation-side { flex: 0 0 auto; border-right: 0; border-bottom: 1px solid var(--border); }
+    #view-schedule .automation-panel { flex: 0 0 auto; overflow: visible; padding: 20px 20px 56px; }
+  }
+  @media (max-width: 640px) {
+    .list-detail[data-drill="detail"] > .automation-side { display: none !important; }
+  }

@@ -220,6 +220,8 @@ func (store *memoryStore) Runs(context.Context) (map[int64]todosync.Run, error) 
 
 func (store *memoryStore) Pending(context.Context) (map[int64]int64, error) { return nil, nil }
 
+func (store *memoryStore) HeldMessages(context.Context) (map[int64][]string, error) { return nil, nil }
+
 func (store *memoryStore) link(todoID, connectorID int64) todosync.Link {
 	store.mutex.Lock()
 	defer store.mutex.Unlock()

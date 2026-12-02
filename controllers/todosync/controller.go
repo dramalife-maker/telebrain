@@ -552,6 +552,14 @@ type connectorStatusJSON struct {
 	Failures  int64   `json:"failures"`
 	LastError *string `json:"last_error"`
 	Pending   int64   `json:"pending"`
+	// MissingTodos counts the todos held for missing parameters; MissingParams counts them per parameter label.
+	MissingTodos  int64              `json:"missing_todos"`
+	MissingParams []missingParamJSON `json:"missing_params"`
+}
+
+type missingParamJSON struct {
+	Label string `json:"label"`
+	Todos int64  `json:"todos"`
 }
 
 // Status returns whether a run is in progress and the last run of every connector.
@@ -562,9 +570,14 @@ func (controller *Controller) Status(req *handler.EmptyRequest) error {
 	}
 	connectors := make([]connectorStatusJSON, 0, len(status.Connectors))
 	for _, connector := range status.Connectors {
+		missing := make([]missingParamJSON, 0, len(connector.MissingParams))
+		for _, param := range connector.MissingParams {
+			missing = append(missing, missingParamJSON{Label: param.Label, Todos: param.Todos})
+		}
 		connectors = append(connectors, connectorStatusJSON{
 			ID: connector.ID, Name: connector.Name, StartedAt: connector.StartedAt, EndedAt: connector.EndedAt, Successes: connector.Successes,
 			Failures: connector.Failures, LastError: connector.LastError, Pending: connector.Pending,
+			MissingTodos: connector.MissingTodos, MissingParams: missing,
 		})
 	}
 	return req.Ctx.JSON(fiber.Map{"ok": true, "running": status.Running, "connectors": connectors})
