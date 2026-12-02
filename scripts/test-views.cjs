@@ -3581,7 +3581,7 @@ async function check(name, body) {
             items: [
               { kind: 'todo', id: 11, title: '未開始任務', content: '未開始任務', status: 'open', date: '2026-11-06' },
               { kind: 'todo', id: 12, title: '進行中任務', content: '進行中任務', status: 'doing', date: '2026-11-06' },
-              { kind: 'todo', id: 13, title: '已完成任務', content: '已完成任務', status: 'done', date: '2026-11-06' },
+              { kind: 'todo', id: 13, title: '已完成任務', content: '已完成任務', status: 'done', date: '2026-11-07' },
               { kind: 'todo', id: 14, title: '第四項待辦', content: '第四項待辦', status: 'open', date: '2026-11-06' },
               { kind: 'todo', id: 15, title: '逾期待辦', content: '逾期待辦', status: 'open', date: '2026-11-05' },
               { kind: 'schedule', id: 1, title: '每日提醒', time: '09:00', date: '2026-11-06' }
@@ -3589,6 +3589,9 @@ async function check(name, body) {
           })
         });
       });
+      await context.route('**/api/todos/completed**', route => route.fulfill({
+        json: { ok: true, todos: [{ id: 13, title: '已完成任務', content: '已完成任務', status: 'done', completed_at: '2026-11-06 09:00:00+08:00', completed_date: '2026-11-06', completed_time: '09:00' }] },
+      }));
 
       await page.goto('http://telebrain.test/?view=calendar');
 
@@ -3618,12 +3621,81 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: daily-planning / Finished early
+    // spectra-scenario: daily-planning / Done without a due date
+    // spectra-scenario: daily-planning / Same as the Overview
+    await check('calendar places done todos on their completion date, lists the same ones as the overview, and moves a todo when it is completed', async () => {
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      const done = (id, title, due) => ({
+        id, title, status: 'done', completed_at: '2026-11-06 10:00:00+08:00',
+        due_at: due, due_date: due,
+      });
+      await serveTodos(context, [
+        done(601, '提早完成', '2026-11-07'),
+        done(602, '沒有期限就完成', null),
+        done(603, '逾期後完成', '2026-11-02'),
+        { id: 606, title: '明天到期', due_at: '2026-11-07', due_date: '2026-11-07' },
+        { id: 607, title: '還沒排日期' },
+      ]);
+      const dayIds = async () => (await page.locator('#calendar-day-detail .todo-row[data-id]').evaluateAll(rows => rows.map(row => Number(row.dataset.id)))).sort();
+      const cell = date => page.locator(`#calendar-grid button[aria-label="${date}"]`);
+      const barIds = async date => cell(date).locator('.cal-bar[data-kind="todo"]').evaluateAll(bars => bars.map(bar => Number(bar.dataset.id)).sort());
+
+      await page.goto('http://telebrain.test/?view=calendar');
+      await cell('2026-11-06').waitFor();
+      await page.locator('#calendar-day-detail .todo-row[data-id="601"]').waitFor();
+
+      // 完成日當天：提早完成、沒有期限的都在；未完成與已完成各自的位置
+      assert.deepEqual(await dayIds(), [601, 602, 603]);
+      assert.deepEqual(await barIds('2026-11-06'), [601, 602, 603]);
+      assert.equal(await page.locator('#calendar-day-detail .todo-row[data-id="601"] .status-cycle-btn').textContent(), '✓ 已完成');
+      assert.deepEqual(await barIds('2026-11-07'), [606], 'done todos are not on their due date, open ones are');
+      assert.deepEqual(await barIds('2026-11-02'), [], 'a todo completed after its due date is not on the due date');
+      await cell('2026-11-07').click();
+      assert.deepEqual(await dayIds(), [606]);
+      await cell('2026-11-02').click();
+      assert.deepEqual(await dayIds(), []);
+
+      // 未排日期清單不含已完成
+      assert.deepEqual(await page.locator('#calendar-undated .todo-row[data-id]').evaluateAll(rows => rows.map(row => Number(row.dataset.id))), [607]);
+      assert.equal(await page.locator('#calendar-undated-count').textContent(), '1');
+
+      // 與總覽同一天列出同樣的已完成待辦
+      await cell('2026-11-06').click();
+      const calendarDone = await dayIds();
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-completed-toggle').click();
+      await page.locator('#overview-completed-list .todo-row[data-id="601"]').waitFor();
+      const overviewDone = (await page.locator('#overview-completed-list .todo-row[data-id]').evaluateAll(rows => rows.map(row => Number(row.dataset.id)))).sort();
+      assert.deepEqual(overviewDone, calendarDone);
+
+      // 從行事曆把明天到期的待辦完成：移到完成當天，月格與側欄數量一致
+      await page.goto('http://telebrain.test/?view=calendar');
+      await cell('2026-11-07').click();
+      const status = page.locator('#calendar-day-detail .todo-row[data-id="606"] .status-cycle-btn');
+      await status.click();
+      await page.waitForFunction(() => document.querySelector('#calendar-day-detail .todo-row[data-id="606"] .status-cycle-btn').textContent.includes('◐'));
+      await status.click();
+      await page.locator('#calendar-day-detail .todo-row[data-id="606"]').waitFor({ state: 'detached' });
+      assert.deepEqual(await barIds('2026-11-07'), []);
+      await cell('2026-11-06').click();
+      assert.deepEqual(await dayIds(), [601, 602, 603, 606]);
+      const shownBars = await cell('2026-11-06').locator('.cal-bar:not([hidden])').count();
+      const more = cell('2026-11-06').locator('.cal-more');
+      const hiddenCount = await more.isVisible() ? Number((await more.textContent()).match(/\d+/)[0]) : 0;
+      assert.equal(shownBars + hiddenCount, 4, 'month cell and side column list the same number of todos');
+
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
     await check('calendar status control cycles open doing done open, inline add posts, and schedule opens drawer', async () => {
       const { context, page, calls, errors } = await fixture(browser, { planning: true, schedules: true });
       await serveTodos(context, [
         { id: 501, title: '', content: '可切換狀態待辦', due_at: '2026-11-06', due_date: '2026-11-06' },
         { id: 502, title: '', content: '未排日期項目' },
       ], { lists: false, startAt: null, calls });
+      await context.route('**/api/todos/completed**', route => route.fulfill({ json: { ok: true, todos: [] } }));
       await context.route('**/api/calendar**', async route => {
         return route.fulfill({
           contentType: 'application/json',
@@ -3877,6 +3949,7 @@ async function check(name, body) {
         return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
       });
       await context.route('**/api/todo-types', route => route.fulfill({ json: { ok: true, types } }));
+      await context.route('**/api/todos/completed**', route => route.fulfill({ json: { ok: true, todos: [] } }));
 
       await page.goto('http://telebrain.test/?view=overview');
       const legacy = page.locator('#overview-day-list .todo-row[data-id="8"] .todo-content');

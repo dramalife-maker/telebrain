@@ -25,15 +25,21 @@ function isTypeHidden(typeId) {
 }
 
 function checkHasUntypedTodos() {
+  const untyped = todo => !!todo && todo.status !== 'cancelled' && !(todo.type && todo.type.id);
   for (const item of planningCalendarItems) {
     if (item.kind !== 'todo') continue;
     const todo = todoRecord(item.id);
-    if (todo && todo.status !== 'cancelled' && !(todo.type && todo.type.id)) return true;
+    if (todo && todo.status !== 'done' && untyped(todo)) return true;
   }
   for (const todo of todoStoreListed()) {
-    if (todo.status !== 'cancelled' && !todo.due_date && !(todo.type && todo.type.id)) return true;
+    if (todo.status !== 'done' && !todo.due_date && untyped(todo)) return true;
   }
-  return false;
+  return calendarDoneTodos().some(untyped);
+}
+
+// 已完成的待辦：依完成日放在月格與側欄，資料來自 GET /api/todos/completed 取回的格子範圍。
+function calendarDoneTodos() {
+  return todoStoreRecords(todoStore.completedIds).filter(todo => todo.status === 'done' && todo.completed_date);
 }
 
 function getCalendarFilterList() {
@@ -106,25 +112,31 @@ function renderCalendarTypeFilters() {
 
 function itemsForDate(dateText) {
   const items = [];
+  const addTodo = (todo, time) => {
+    const typeId = (todo.type && todo.type.id) ? String(todo.type.id) : 'none';
+    if (isTypeHidden(typeId)) return;
+    items.push({
+      kind: 'todo',
+      id: todo.id,
+      title: todoDisplayTitle(todo),
+      date: dateText,
+      time,
+      status: todo.status,
+      type: todo.type
+    });
+  };
   for (const item of planningCalendarItems) {
     if (item.date !== dateText) continue;
     if (item.kind === 'todo') {
       const todo = todoRecord(item.id);
-      if (!todo || todo.status === 'cancelled') continue;
-      const typeId = (todo.type && todo.type.id) ? String(todo.type.id) : 'none';
-      if (isTypeHidden(typeId)) continue;
-      items.push({
-        kind: 'todo',
-        id: todo.id,
-        title: todoDisplayTitle(todo),
-        date: item.date,
-        time: item.time,
-        status: todo.status,
-        type: todo.type
-      });
+      if (!todo || todo.status === 'cancelled' || todo.status === 'done') continue;
+      addTodo(todo, item.time);
     } else if (item.kind === 'schedule') {
       items.push(item);
     }
+  }
+  for (const todo of calendarDoneTodos()) {
+    if (todo.completed_date === dateText) addTodo(todo, todo.completed_time || null);
   }
   return items;
 }
@@ -333,10 +345,15 @@ function getDayTodos(day) {
     result.push(todo);
   };
   for (const todo of todoStoreListed()) {
-    if (todo.due_date === day) shown(todo);
+    if (todo.due_date === day && todo.status !== 'done') shown(todo);
   }
   for (const item of planningCalendarItems) {
-    if (item.kind === 'todo' && item.date === day) shown(todoRecord(item.id));
+    if (item.kind !== 'todo' || item.date !== day) continue;
+    const todo = todoRecord(item.id);
+    if (todo && todo.status !== 'done') shown(todo);
+  }
+  for (const todo of calendarDoneTodos()) {
+    if (todo.completed_date === day) shown(todo);
   }
   return result;
 }
@@ -386,7 +403,7 @@ function renderCalendarDetails() {
     row.addEventListener('click', () => openScheduleDetail(item.id));
     detail.appendChild(row);
   }
-  const undated = todoStoreListed().filter(t => !t.due_date && t.status !== 'cancelled');
+  const undated = todoStoreListed().filter(t => !t.due_date && t.status !== 'cancelled' && t.status !== 'done');
   const visibleUndated = undated.filter(t => {
     const typeId = (t.type && t.type.id) ? String(t.type.id) : 'none';
     return !isTypeHidden(typeId);
@@ -444,6 +461,7 @@ async function loadPlanningData(monthDate, scope = 'calendar') {
   } else {
     planningCalendarItems = todoStoreFillCalendar(calBody.items || []);
     planningSkipped = Number(calBody.skipped_schedules || 0);
+    await loadCompletedRange(range.from, range.to);
   }
   if (scope === 'calendar') {
     try {
@@ -468,17 +486,20 @@ function selectOverviewDate(dateText) {
   renderOverviewTodos();
 }
 
-async function loadOverviewCompleted() {
-  const monday = weekMonday(parseYmd(planningToday) || new Date());
-  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
-  const from = ymd(monday);
-  const to = ymd(sunday);
+// GET /api/todos/completed 取 [from, to] 完成的待辦，取代資料層的已完成清單。
+async function loadCompletedRange(from, to) {
   const completedRes = await fetch('/api/todos/completed?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
   let completedBody = {};
   try { completedBody = await completedRes.json(); } catch (_) {}
   if (completedRes.status === 503) throw new Error(completedBody.error || '服務未就緒，無法管理待辦');
   if (!completedRes.ok || !completedBody.ok) throw new Error(completedBody.error || '無法載入已完成待辦');
   todoStoreReplaceCompleted((completedBody.todos || []).filter(todo => todo && todo.status === 'done' && todo.completed_date));
+}
+
+async function loadOverviewCompleted() {
+  const monday = weekMonday(parseYmd(planningToday) || new Date());
+  const sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+  await loadCompletedRange(ymd(monday), ymd(sunday));
 }
 
 async function refreshOverviewPlanning() {
