@@ -50,7 +50,7 @@ func chatJSONLCount(t *testing.T, inst *harness.Instance, chatID int64) int {
 	return len(inst.ReadChatJSONL(t, chatID))
 }
 
-// ensureInboxConfigured restores user_client_configured after a feed exhaustion disable.
+// ensureInboxConfigured restores the user client state flag after a feed exhaustion disable.
 func ensureInboxConfigured(ctx context.Context, t *testing.T, inst *harness.Instance) {
 	t.Helper()
 	cfg := loadConfigObject(ctx, t, inst)
@@ -61,7 +61,8 @@ func ensureInboxConfigured(ctx context.Context, t *testing.T, inst *harness.Inst
 	if inbox["user_client_configured"] == true {
 		return
 	}
-	inbox["user_client_configured"] = true
+	// the settings API ignores the flag; the login of the account writes it
+	inst.SetUserClientConfigured(t, true)
 	putInboxConfig(ctx, t, inst, cfg, http.StatusOK)
 	applied := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/settings/api/apply", nil).DecodeObject(t)
 	if applied["ok"] != true {

@@ -42,7 +42,7 @@ func listColumns(ctx context.Context, t *testing.T, db *gorm.DB, table string) m
 //	Scenario: 空檔建立與 Rust 版相同的資料表（go-runtime-skeleton: Command line and database compatibility）
 //	  Given 空的資料庫檔
 //	  When 呼叫 Migrate
-//	  Then 每個 Rust schema 的資料表都存在，且 app_settings 含所有設定欄位
+//	  Then 每個 Rust schema 的資料表都存在，且 app_settings 是 key-value 表
 func Test_Migrate_CreatesRustTables_EmptyDatabase(t *testing.T) {
 	ctx, db := openTemporaryDatabase(t)
 
@@ -61,7 +61,7 @@ func Test_Migrate_CreatesRustTables_EmptyDatabase(t *testing.T) {
 			t.Errorf("table %s was not created", table)
 		}
 	}
-	for _, column := range []string{"chat_token", "mcp_port", "brain_briefing", "heartbeat_active_hours", "inbox_advice_enabled"} {
+	for _, column := range []string{"key", "value", "updated_at"} {
 		if !listColumns(ctx, t, db, "app_settings")[column] {
 			t.Errorf("app_settings lacks column %s", column)
 		}
@@ -79,7 +79,7 @@ func Test_Migrate_IsIdempotent_KeepsData(t *testing.T) {
 	if err := Run(ctx, db, io.Discard); err != nil {
 		t.Fatalf("first Migrate: %v", err)
 	}
-	if err := db.WithContext(ctx).Exec("INSERT INTO app_settings (id, chat_token) VALUES (1, 'kept')").Error; err != nil {
+	if err := db.WithContext(ctx).Exec(`INSERT INTO app_settings (key, value, updated_at) VALUES ('chat.token', '"kept"', '2026-12-02 09:00:00+08:00')`).Error; err != nil {
 		t.Fatal(err)
 	}
 
@@ -88,11 +88,11 @@ func Test_Migrate_IsIdempotent_KeepsData(t *testing.T) {
 	}
 
 	var token string
-	if err := db.WithContext(ctx).Raw("SELECT chat_token FROM app_settings WHERE id = 1").Scan(&token).Error; err != nil {
+	if err := db.WithContext(ctx).Raw("SELECT value FROM app_settings WHERE key = 'chat.token'").Scan(&token).Error; err != nil {
 		t.Fatal(err)
 	}
-	if token != "kept" {
-		t.Fatalf("chat_token = %q, want kept", token)
+	if token != `"kept"` {
+		t.Fatalf("chat.token = %q, want kept", token)
 	}
 }
 
@@ -101,7 +101,7 @@ func Test_Migrate_IsIdempotent_KeepsData(t *testing.T) {
 //	Scenario: 舊資料庫補上欄位並移除過時欄位
 //	  Given 缺少 brain_briefing、含 permissions_bypass_default 的 app_settings 與缺少 title 的 todos
 //	  When 呼叫 Migrate
-//	  Then 缺的欄位被補上，過時欄位被移除，既有資料保留
+//	  Then 缺的欄位被補上，過時欄位被移除，既有資料保留；app_settings 最後是 key-value，舊的 token 在 chat.token
 func Test_Migrate_UpgradesLegacyTables_AddsAndDropsColumns(t *testing.T) {
 	ctx, db := openTemporaryDatabase(t)
 	legacy := []string{
@@ -121,11 +121,8 @@ func Test_Migrate_UpgradesLegacyTables_AddsAndDropsColumns(t *testing.T) {
 	}
 
 	settingsColumns := listColumns(ctx, t, db, "app_settings")
-	if !settingsColumns["brain_briefing"] || !settingsColumns["inbox_advice_enabled"] {
-		t.Errorf("app_settings was not upgraded: %v", settingsColumns)
-	}
-	if settingsColumns["permissions_bypass_default"] {
-		t.Error("obsolete column permissions_bypass_default was kept")
+	if len(settingsColumns) != 3 || !settingsColumns["key"] || settingsColumns["permissions_bypass_default"] {
+		t.Errorf("app_settings was not converted: %v", settingsColumns)
 	}
 	if !listColumns(ctx, t, db, "todos")["title"] {
 		t.Error("todos.title was not added")
@@ -134,10 +131,10 @@ func Test_Migrate_UpgradesLegacyTables_AddsAndDropsColumns(t *testing.T) {
 		ChatToken   string
 		CompletedAt *string
 	}
-	if err := db.WithContext(ctx).Raw("SELECT (SELECT chat_token FROM app_settings WHERE id = 1) AS chat_token, (SELECT completed_at FROM todos WHERE id = 7) AS completed_at").Scan(&row).Error; err != nil {
+	if err := db.WithContext(ctx).Raw("SELECT (SELECT value FROM app_settings WHERE key = 'chat.token') AS chat_token, (SELECT completed_at FROM todos WHERE id = 7) AS completed_at").Scan(&row).Error; err != nil {
 		t.Fatal(err)
 	}
-	if row.ChatToken != "old-token" || row.CompletedAt == nil {
+	if row.ChatToken != `"old-token"` || row.CompletedAt == nil {
 		t.Fatalf("legacy data not preserved or backfilled: %+v", row)
 	}
 }

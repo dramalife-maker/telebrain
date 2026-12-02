@@ -32,6 +32,15 @@ type Repository interface {
 	Save(ctx context.Context, config Config) error
 }
 
+// UserClientStore writes what the login of the Telegram user account changes, apart from the settings page: a settings
+// save never writes the configured flag.
+type UserClientStore interface {
+	// SaveUserClientLogin stores the credentials of an authorized login and sets the configured flag.
+	SaveUserClientLogin(ctx context.Context, apiID int32, apiHash string) error
+	// DisableUserClient clears the configured flag and keeps the credentials.
+	DisableUserClient(ctx context.Context) error
+}
+
 // ProviderSource reads the stored AI Providers, also while no complete settings are stored.
 type ProviderSource interface {
 	Providers(ctx context.Context) ([]ProviderConfig, error)

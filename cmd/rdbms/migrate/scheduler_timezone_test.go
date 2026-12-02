@@ -29,6 +29,7 @@ func settingsSnapshot(ctx context.Context, t *testing.T, db *gorm.DB) []string {
 //	  Then 欄位消失；port、輪詢間隔、延遲上限、心跳間隔、大腦 agent 都與之前相同；foreign_key_check 無輸出；第二次執行沒有錯誤且結果相同
 func Test_Migrate_SchedulerTimezone_DropsOnlyTheColumn(t *testing.T) {
 	ctx, db := migratedBefore(t, schedulerTimezoneVersion)
+	useLegacyAppSettings(ctx, t, db)
 	execAll(ctx, t, db,
 		`ALTER TABLE app_settings ADD COLUMN scheduler_timezone TEXT NOT NULL DEFAULT 'Asia/Taipei'`,
 		`INSERT INTO app_settings (id, mcp_port, scheduler_poll_interval_seconds, scheduler_max_lateness_minutes, heartbeat_interval_minutes, brain_agent, scheduler_timezone) VALUES (1, 9100, 77, 12, 5, 'cursor', 'UTC')`)
@@ -67,10 +68,10 @@ func Test_Migrate_SchedulerTimezone_NewDatabaseHasNoColumn(t *testing.T) {
 	secondErr := Run(ctx, db, io.Discard)
 
 	columns := listColumns(ctx, t, db, "app_settings")
-	if initialColumns["scheduler_timezone"] || !initialColumns["scheduler_poll_interval_seconds"] {
-		t.Fatalf("the initial schema has scheduler_timezone=%v", initialColumns["scheduler_timezone"])
+	if initialColumns["scheduler_timezone"] || !initialColumns["key"] {
+		t.Fatalf("the initial schema has scheduler_timezone=%v, key=%v", initialColumns["scheduler_timezone"], initialColumns["key"])
 	}
-	if firstErr != nil || secondErr != nil || columns["scheduler_timezone"] || !columns["scheduler_poll_interval_seconds"] {
-		t.Fatalf("runs %v %v, columns timezone=%v poll=%v", firstErr, secondErr, columns["scheduler_timezone"], columns["scheduler_poll_interval_seconds"])
+	if firstErr != nil || secondErr != nil || columns["scheduler_timezone"] || !columns["key"] {
+		t.Fatalf("runs %v %v, columns timezone=%v key=%v", firstErr, secondErr, columns["scheduler_timezone"], columns["key"])
 	}
 }

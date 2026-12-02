@@ -168,8 +168,8 @@ func Test_DisableUserClient(t *testing.T) {
 	f.settings.Result = settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}
 	empty := &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}}
 
-	err := command.NewDisableUserClient(f.settings).Handle(t.Context())
-	emptyErr := command.NewDisableUserClient(empty).Handle(t.Context())
+	err := command.NewDisableUserClient(f.settings, f.settings).Handle(t.Context())
+	emptyErr := command.NewDisableUserClient(empty, empty).Handle(t.Context())
 
 	if err != nil || f.saved().UserClientConfigured || f.saved().UserClientAPIHash != "keep" || *f.saved().UserClientAPIID != 9 || emptyErr == nil || len(empty.Saved) != 0 {
 		t.Fatalf("err %v, inbox %+v, empty %v", err, f.saved(), emptyErr)

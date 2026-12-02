@@ -26,7 +26,9 @@ type Session struct {
 	// Path is the session file under the data directory.
 	Path     string
 	Settings settingsdomain.Repository
-	Pending  *userclient.Pending
+	// UserClient stores the credentials and the configured flag of a completed login.
+	UserClient settingsdomain.UserClientStore
+	Pending    *userclient.Pending
 	// Authorized, when set, runs after the session and the credentials of a completed login are saved.
 	Authorized func()
 }
@@ -144,16 +146,10 @@ func finish(ctx context.Context, session Session) error {
 	if err != nil {
 		return restore(err.Error())
 	}
-	config := result.Config
-	switch result.State {
-	case settingsdomain.LoadStateEmpty:
-		config = settingsdomain.NewFirstRunConfig()
-	case settingsdomain.LoadStateInvalid:
+	if result.State == settingsdomain.LoadStateInvalid {
 		return restore(result.Reason)
 	}
-	apiID := attempt.APIID
-	config.Inbox.UserClientConfigured, config.Inbox.UserClientAPIID, config.Inbox.UserClientAPIHash = true, &apiID, attempt.APIHash
-	if err := session.Settings.Save(ctx, config); err != nil {
+	if err := session.UserClient.SaveUserClientLogin(ctx, attempt.APIID, attempt.APIHash); err != nil {
 		return restore(err.Error())
 	}
 	attempt.Login.Close()
@@ -165,12 +161,13 @@ func finish(ctx context.Context, session Session) error {
 
 // DisableUserClient turns the user client off in the stored settings, so the settings page asks for a new login.
 type DisableUserClient struct {
-	settings settingsdomain.Repository
+	settings   settingsdomain.Repository
+	userClient settingsdomain.UserClientStore
 }
 
 // NewDisableUserClient creates the command.
-func NewDisableUserClient(settings settingsdomain.Repository) *DisableUserClient {
-	return &DisableUserClient{settings: settings}
+func NewDisableUserClient(settings settingsdomain.Repository, userClient settingsdomain.UserClientStore) *DisableUserClient {
+	return &DisableUserClient{settings: settings, userClient: userClient}
 }
 
 // Handle clears the configured flag; settings that are missing or invalid are left alone.
@@ -182,9 +179,7 @@ func (command *DisableUserClient) Handle(ctx context.Context) error {
 	if result.State != settingsdomain.LoadStateLoaded {
 		return errors.New("settings are not loaded")
 	}
-	config := result.Config
-	config.Inbox.UserClientConfigured = false
-	if err := command.settings.Save(ctx, config); err != nil {
+	if err := command.userClient.DisableUserClient(ctx); err != nil {
 		return fmt.Errorf("save settings: %w", err)
 	}
 	return nil

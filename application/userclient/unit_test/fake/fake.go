@@ -105,6 +105,37 @@ func (settings *Settings) Save(_ context.Context, config settingsdomain.Config) 
 	return nil
 }
 
+var _ settingsdomain.UserClientStore = (*Settings)(nil)
+
+// SaveUserClientLogin implements settingsdomain.UserClientStore: the credentials and the flag go into the loaded
+// configuration, which is the first-run template when nothing was saved.
+func (settings *Settings) SaveUserClientLogin(_ context.Context, apiID int32, apiHash string) error {
+	return settings.change(func(config *settingsdomain.Config) {
+		config.Inbox.UserClientConfigured, config.Inbox.UserClientAPIID, config.Inbox.UserClientAPIHash = true, &apiID, apiHash
+	})
+}
+
+// DisableUserClient implements settingsdomain.UserClientStore.
+func (settings *Settings) DisableUserClient(context.Context) error {
+	return settings.change(func(config *settingsdomain.Config) { config.Inbox.UserClientConfigured = false })
+}
+
+func (settings *Settings) change(apply func(*settingsdomain.Config)) error {
+	settings.mutex.Lock()
+	defer settings.mutex.Unlock()
+	if settings.SaveError != nil {
+		return settings.SaveError
+	}
+	config := settings.Result.Config
+	if settings.Result.State == settingsdomain.LoadStateEmpty {
+		config = settingsdomain.NewFirstRunConfig()
+	}
+	apply(&config)
+	settings.Saved = append(settings.Saved, config)
+	settings.Result = settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}
+	return nil
+}
+
 // Sessions is a query.SessionChecker whose answer is fixed.
 type Sessions struct{ IsValid bool }
 

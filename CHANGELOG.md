@@ -13,6 +13,7 @@
 
 ### Changed
 
+- **資料庫結構**：`app_settings` 由一列的寬表改成 key-value（一個設定一列，key 沿用設定 API 的路徑名，例如 `chat.token`；「已設定使用者帳號」與「下一步清單已收起」這類狀態旗標用 `state.` 開頭的 key）。升級時自動遷移（遷移前照舊備份資料庫），每個值原樣搬到自己的 key，沒有的值讀成預設。設定頁存檔現在只寫有變的設定，不會寫狀態旗標：`PUT /settings/api/config` 帶 `inbox.user_client_configured` 會被忽略（欄位保留，值由帳號登入與停用寫入）。降版時舊版讀不到新結構，請改用遷移前的備份。
 - 應用程式圖示換成「泡泡寶寶」（淺藍對話泡泡角色，只用控制台既有的藍色）：系統匣、`telebrain.exe`／`telebrain-desktop.exe`、視窗標題列與工作列都是新圖示。原稿是 `assets/icon.svg` 與 `assets/icon-small.svg`，`make icon` 重新產生含 9 個尺寸的 `assets/icon.ico`。
 
 ### Added

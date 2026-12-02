@@ -26,6 +26,18 @@ func ExecSQL(t testing.TB, instance *Instance, sql string) string {
 	return lastNonEmptyLine(string(out))
 }
 
+// SetUserClientConfigured sets the state flag the login of the user account writes: the settings API ignores
+// inbox.user_client_configured, so an instance that needs the inbox gets the flag from the database.
+func (instance *Instance) SetUserClientConfigured(t testing.TB, isConfigured bool) {
+	t.Helper()
+	if !isConfigured {
+		ExecSQL(t, instance, `DELETE FROM app_settings WHERE key = 'state.inbox_user_client_configured';`)
+		return
+	}
+	ExecSQL(t, instance, `INSERT INTO app_settings (key, value, updated_at) VALUES ('state.inbox_user_client_configured', 'true', '2026-12-02 09:00:00+08:00')
+		ON CONFLICT(key) DO UPDATE SET value = 'true';`)
+}
+
 // SeedCLIModels upserts source=cli rows for profile without invoking any CLI.
 func (instance *Instance) SeedCLIModels(t testing.TB, profile string, models []ModelSeed) {
 	t.Helper()

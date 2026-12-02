@@ -57,7 +57,7 @@ func (*Migrate1795181509) GetDescription() string {
 
 // Up of Migration
 func (*Migrate1795181509) Up(db *gorm.DB) error {
-	if err := ensureColumns(db, addedColumns); err != nil {
+	if err := ensureColumnsUnlessKeyValue(db, addedColumns); err != nil {
 		return err
 	}
 	return dropColumnIfExists(db, "app_settings", "permissions_bypass_default")

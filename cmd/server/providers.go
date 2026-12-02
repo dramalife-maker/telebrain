@@ -113,8 +113,8 @@ func provideSupervisorDependencies(
 func provideLoginFactory() userclientdomain.LoginFactory { return userclientservice.NewLogin }
 
 // provideUserClientSession is where a login saves the account session, beside the database.
-func provideUserClientSession(options environment.Options, settings settingsdomain.Repository, pending *userclientdomain.Pending, hub *userclientdomain.Hub) userclientcommand.Session {
-	return userclientcommand.Session{Path: userclientservice.SessionPath(options.DBPath), Settings: settings, Pending: pending, Authorized: hub.NoteLogin}
+func provideUserClientSession(options environment.Options, settings settingsdomain.Repository, userClient settingsdomain.UserClientStore, pending *userclientdomain.Pending, hub *userclientdomain.Hub) userclientcommand.Session {
+	return userclientcommand.Session{Path: userclientservice.SessionPath(options.DBPath), Settings: settings, UserClient: userClient, Pending: pending, Authorized: hub.NoteLogin}
 }
 
 // provideUserClientSource is what the user-client status and the recent dialogs are read from.

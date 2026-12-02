@@ -9,7 +9,7 @@ main.go                 cobra root：註冊子命令與 --tray、--console 旗�
 cmd/
   server/               主程式入口：cmd.go（子命令）、app.go（啟動與收工）、init.go、wire.go → wire_gen.go
   rdbms/                SQLite schema 建立與欄位遷移子命令
-environment/            執行設定載入（啟動旗標、SQLite app_settings → Config struct）
+environment/            執行設定載入（啟動旗標、SQLite app_settings 的 key-value 列 → Config struct，key 的型別與預設在 domain/settings/registry.go）
 routers/                路由定義：console.go（控制台與 /api/*）、mcp.go（MCP 端點）
 controllers/<feature>/  HTTP handler（＋ dto/），只做解析、驗證、呼叫 application、回應
 application/<feature>/  CQRS：command/、query/、dto/、mapper/、unit_test/{command,query}/

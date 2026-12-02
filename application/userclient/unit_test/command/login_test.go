@@ -24,7 +24,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Helper()
 	settings := &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: settingsdomain.NewFirstRunConfig()}}
 	pending := userclient.NewPending()
-	return &fixture{settings: settings, pending: pending, session: command.Session{Path: sessionPath, Settings: settings, Pending: pending}}
+	return &fixture{settings: settings, pending: pending, session: command.Session{Path: sessionPath, Settings: settings, UserClient: settings, Pending: pending}}
 }
 
 // script is the next login the factory hands out.

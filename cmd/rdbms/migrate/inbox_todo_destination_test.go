@@ -26,6 +26,7 @@ func upInboxTodoDestination(ctx context.Context, db *gorm.DB) error {
 //	  Then 五個欄位消失；port、輪詢間隔、延遲上限、心跳間隔、大腦 agent、白名單相關設定都與之前相同；schema 裡除了 app_settings 的資料表定義之外沒有物件提到這些欄位；foreign_key_check 無輸出；第二次執行沒有錯誤且結果相同
 func Test_Migrate_InboxTodoDestination_DropsOnlyTheFiveColumns(t *testing.T) {
 	ctx, db := migratedBefore(t, inboxTodoDestinationVersion)
+	useLegacyAppSettings(ctx, t, db)
 	for _, column := range destinationColumns {
 		execAll(ctx, t, db, `ALTER TABLE app_settings ADD COLUMN `+column+` TEXT NOT NULL DEFAULT ''`)
 	}
@@ -82,7 +83,7 @@ func Test_Migrate_InboxTodoDestination_NewDatabaseHasNoColumns(t *testing.T) {
 			t.Fatalf("%s: initial schema %v, after all migrations %v", column, initialColumns[column], columns[column])
 		}
 	}
-	if !columns["inbox_advice_enabled"] {
-		t.Fatalf("the other inbox settings are gone: %v", columns)
+	if !columns["key"] || len(columns) != 3 {
+		t.Fatalf("app_settings is not the key-value table: %v", columns)
 	}
 }

@@ -16,7 +16,7 @@ import (
 //	  Then 收訊任務等的下一次登入 channel 關閉
 func Test_ProvideUserClientSession_TellsTheHubAboutALogin(t *testing.T) {
 	hub := userclientdomain.NewHub()
-	session := provideUserClientSession(environment.Options{DBPath: filepath.Join(t.TempDir(), "test.db")}, nil, userclientdomain.NewPending(), hub)
+	session := provideUserClientSession(environment.Options{DBPath: filepath.Join(t.TempDir(), "test.db")}, nil, nil, userclientdomain.NewPending(), hub)
 	next := hub.NextLogin()
 
 	if session.Authorized == nil {

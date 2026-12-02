@@ -3,6 +3,7 @@ package files
 
 import (
 	"fmt"
+	"slices"
 
 	"gorm.io/gorm"
 )
@@ -38,6 +39,19 @@ func ensureColumns(db *gorm.DB, definitions []columnDefinition) error {
 		}
 	}
 	return nil
+}
+
+// ensureColumnsUnlessKeyValue is ensureColumns that leaves out the app_settings columns when that table is already the
+// key-value table, which has no such columns.
+func ensureColumnsUnlessKeyValue(db *gorm.DB, definitions []columnDefinition) error {
+	isKeyValue, err := hasColumn(db, "app_settings", "key")
+	if err != nil {
+		return err
+	}
+	if isKeyValue {
+		definitions = slices.DeleteFunc(slices.Clone(definitions), func(definition columnDefinition) bool { return definition.table == "app_settings" })
+	}
+	return ensureColumns(db, definitions)
 }
 
 func dropColumnIfExists(db *gorm.DB, table, column string) error {

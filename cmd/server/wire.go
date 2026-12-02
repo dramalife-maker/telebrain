@@ -105,6 +105,7 @@ var (
 		provideDatabase,
 		repository.NewSettingsRepository,
 		wire.Bind(new(settingsdomain.Repository), new(*repository.SettingsRepository)),
+		wire.Bind(new(settingsdomain.UserClientStore), new(*repository.SettingsRepository)),
 		repository.NewTodoRepository,
 		wire.Bind(new(tododomain.Repository), new(*repository.TodoRepository)),
 		wire.Bind(new(inboxdomain.TodoFinder), new(*repository.TodoRepository)),

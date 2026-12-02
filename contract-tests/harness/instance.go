@@ -306,6 +306,11 @@ func (instance *Instance) configure(ctx context.Context, t *testing.T, opts Opti
 		t.Fatalf("PUT /settings/api/config: HTTP %d: %s", saved.Status, saved.Body)
 	}
 
+	// 設定 API 不寫 user_client_configured（狀態旗標，由登入寫入）：要求它的測試實例直接寫資料庫
+	if inbox, _ := config["inbox"].(map[string]any); inbox != nil && inbox["user_client_configured"] == true {
+		instance.SetUserClientConfigured(t, true)
+	}
+
 	// 3. 套用設定
 	applied := setupConsole.Expect(ctx, t, http.StatusOK, http.MethodPost, "/settings/api/apply", nil).DecodeObject(t)
 	if applied["ok"] != true {

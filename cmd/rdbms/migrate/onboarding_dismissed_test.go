@@ -1,77 +1,68 @@
 package migrate
 
 import (
+	"context"
 	"io"
 	"slices"
 	"testing"
 
 	"telebrain/cmd/rdbms/migrate/files"
+
+	"gorm.io/gorm"
 )
 
-// onboardingDismissedVersion is the migration that adds the dismissal of the next-steps checklist.
+// onboardingDismissedVersion is the migration that added the dismissal of the next-steps checklist to the wide table.
 const onboardingDismissedVersion = 1796132200
 
 const (
 	dismissedColumn = "onboarding_checklist_dismissed"
 	dismissedRow    = `SELECT mcp_port || '|' || onboarding_checklist_dismissed FROM app_settings`
 	dismiss         = `UPDATE app_settings SET onboarding_checklist_dismissed = 1`
-	insertSettings  = `INSERT INTO app_settings (id, mcp_port) VALUES (1, 9100)`
 )
+
+func upOnboardingDismissed(ctx context.Context, db *gorm.DB) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error { return (&files.Migrate1796132200{}).Up(tx) })
+}
 
 // Feature: 下一步清單的收起狀態欄位
 //
-//	Scenario: 新庫有欄位、預設 0，只接受 0 或 1，遷移重跑沒有錯誤（setup-wizard: Completion view and next steps checklist）
-//	  Given 空的資料庫跑完所有遷移兩次
-//	  When 新增設定列，再分別寫入 2 與 1
-//	  Then 新列為 0；寫 2 被拒；寫 1 成功
-func Test_Migrate_OnboardingDismissed_NewDatabaseDefaultsToZero(t *testing.T) {
-	ctx, db := openTemporaryDatabase(t)
-	firstErr := Run(ctx, db, io.Discard)
-	secondErr := Run(ctx, db, io.Discard)
-	if firstErr != nil || secondErr != nil {
-		t.Fatalf("runs %v %v", firstErr, secondErr)
-	}
-	if !listColumns(ctx, t, db, "app_settings")[dismissedColumn] {
-		t.Fatalf("app_settings has no %s", dismissedColumn)
-	}
-	execAll(ctx, t, db, insertSettings)
-	fresh := readText(ctx, t, db, dismissedRow)
+//	Scenario: 舊的寬表補上欄位、既有列為 0、只接受 0 或 1，重跑不改已寫入的值（settings-sqlite-store: Migration converts the wide app_settings row to key-value rows）
+//	  Given 沒有這個欄位、有一列設定的寬表
+//	  When 執行這個遷移；寫入 2 與 1；再執行一次
+//	  Then 補上後該列為 0；寫 2 被拒；寫 1 成功；第二次沒有錯誤且仍為 1
+func Test_Migrate_OnboardingDismissed_AddsTheColumnToTheWideTable(t *testing.T) {
+	ctx, db := migratedBefore(t, onboardingDismissedVersion)
+	useLegacyAppSettings(ctx, t, db, dismissedColumn)
+	legacyRow(ctx, t, db, `mcp_port`, `9100`)
 
+	err := upOnboardingDismissed(ctx, db)
+
+	upgraded := readText(ctx, t, db, dismissedRow)
 	invalidErr := db.WithContext(ctx).Exec(`UPDATE app_settings SET onboarding_checklist_dismissed = 2`).Error
 	execAll(ctx, t, db, dismiss)
+	againErr := upOnboardingDismissed(ctx, db)
 
-	dismissed := readText(ctx, t, db, dismissedRow)
-	if !slices.Equal(fresh, []string{"9100|0"}) || invalidErr == nil || !slices.Equal(dismissed, []string{"9100|1"}) {
-		t.Fatalf("fresh %v, writing 2: %v, dismissed %v", fresh, invalidErr, dismissed)
+	again := readText(ctx, t, db, dismissedRow)
+	if err != nil || againErr != nil || invalidErr == nil || !slices.Equal(upgraded, []string{"9100|0"}) || !slices.Equal(again, []string{"9100|1"}) {
+		t.Fatalf("up %v, upgraded %v, writing 2: %v, second up %v, after it %v", err, upgraded, invalidErr, againErr, again)
 	}
 }
 
 // Feature: 下一步清單的收起狀態欄位
 //
-//	Scenario: 舊庫補上欄位、既有列為 0 且其他值不變；重跑不改已寫入的值（setup-wizard: Completion view and next steps checklist）
-//	  Given 升到本遷移之前、app_settings 沒有這個欄位且有一列設定的資料庫
-//	  When 執行遷移；把值設為 1 後再執行一次
-//	  Then 第一次後該列為 0；第二次沒有錯誤且仍為 1
-func Test_Migrate_OnboardingDismissed_AddsTheColumnToAnOlderDatabase(t *testing.T) {
-	ctx, db := migratedBefore(t, onboardingDismissedVersion)
-	// the initial schema of this version creates the column; the former one did not
-	if listColumns(ctx, t, db, "app_settings")[dismissedColumn] {
-		execAll(ctx, t, db, `ALTER TABLE app_settings DROP COLUMN `+dismissedColumn)
-	}
-	execAll(ctx, t, db, insertSettings)
-
+//	Scenario: app_settings 已經是 key-value 時，這個遷移不加欄位
+//	  Given 執行過所有遷移的新庫
+//	  When 再執行這個遷移
+//	  Then 沒有錯誤，app_settings 仍只有 key、value、updated_at
+func Test_Migrate_OnboardingDismissed_LeavesTheKeyValueTableAlone(t *testing.T) {
+	ctx, db := openTemporaryDatabase(t)
 	if err := Run(ctx, db, io.Discard); err != nil {
-		t.Fatalf("migrate: %v", err)
+		t.Fatal(err)
 	}
-	if !listColumns(ctx, t, db, "app_settings")[dismissedColumn] {
-		t.Fatalf("app_settings has no %s", dismissedColumn)
-	}
-	upgraded := readText(ctx, t, db, dismissedRow)
-	execAll(ctx, t, db, dismiss)
-	againErr := (&files.Migrate1796132200{}).Up(db.WithContext(ctx))
 
-	again := readText(ctx, t, db, dismissedRow)
-	if !slices.Equal(upgraded, []string{"9100|0"}) || againErr != nil || !slices.Equal(again, []string{"9100|1"}) {
-		t.Fatalf("upgraded %v, second up %v, after it %v", upgraded, againErr, again)
+	err := upOnboardingDismissed(ctx, db)
+
+	if columns := listColumns(ctx, t, db, "app_settings"); err != nil || len(columns) != 3 || columns[dismissedColumn] {
+		t.Fatalf("err %v, columns %v", err, columns)
 	}
 }

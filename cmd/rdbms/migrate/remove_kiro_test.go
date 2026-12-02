@@ -24,6 +24,7 @@ func openBeforeKiroRemoval(t *testing.T) (context.Context, *gorm.DB) {
 	if err := runVersions(ctx, db, io.Discard, earlier); err != nil {
 		t.Fatalf("migrate to the former version: %v", err)
 	}
+	useLegacyAppSettings(ctx, t, db)
 	execAll(ctx, t, db, `INSERT INTO app_settings (id, chat_token, chat_group_id, chat_admin_id, mcp_token, brain_agent) VALUES (1, 'secret-chat-token', 1, 1, 'secret-mcp-token', 'claude-code')`)
 	return ctx, db
 }
@@ -38,14 +39,15 @@ func followupOf(id, agent, status string) string {
 		VALUES (` + id + `, 't', 'p', 1, '` + agent + `', 'old-model', '2026-11-05 10:00:00+08:00', '` + status + `')`
 }
 
-// migrateAndReadLog applies the pending versions and returns what was logged meanwhile.
+// migrateAndReadLog applies the pending versions up to the removal of Kiro and returns what was logged meanwhile; later
+// versions are left out because they turn app_settings into key-value rows.
 func migrateAndReadLog(ctx context.Context, t *testing.T, db *gorm.DB) string {
 	t.Helper()
 	logged := &bytes.Buffer{}
 	previous := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logged, nil)))
 	defer slog.SetDefault(previous)
-	if err := Run(ctx, db, io.Discard); err != nil {
+	if err := runVersions(ctx, db, io.Discard, versionsThrough(removeKiroVersion)); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
 	return logged.String()

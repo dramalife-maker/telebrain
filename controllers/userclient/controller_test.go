@@ -41,7 +41,7 @@ func newFixture(t *testing.T) *fixture {
 		sessions: &fake.Sessions{},
 		login:    &fake.Login{},
 	}
-	session := command.Session{Path: sessionPath, Settings: f.settings, Pending: f.pending}
+	session := command.Session{Path: sessionPath, Settings: f.settings, UserClient: f.settings, Pending: f.pending}
 	source := query.Source{SessionPath: sessionPath, Settings: f.settings, Sessions: f.sessions, Pending: f.pending, Hub: f.hub}
 	ctrl := controller.NewController(
 		query.NewGetStatus(source), query.NewListDialogs(source),

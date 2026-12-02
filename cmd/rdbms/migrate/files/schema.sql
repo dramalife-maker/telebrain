@@ -225,45 +225,12 @@ CREATE TABLE IF NOT EXISTS audit_log (
     created_at TEXT    NOT NULL DEFAULT (datetime('now'))
 );
 
--- 執行期設定（原 config.yaml）純量欄位；固定單列 id=1。不存資料庫檔案
--- 自身的路徑——那由啟動參數決定，不是「設定」的一部分。
+-- 設定、機密與狀態旗標：一個 key 一列。key 是設定 API 的路徑名（小寫，例如 chat.token），狀態旗標以 state. 開頭；
+-- value 是 JSON；沒有列的 key 讀成預設值。
 CREATE TABLE IF NOT EXISTS app_settings (
-    id                               INTEGER PRIMARY KEY CHECK (id = 1),
-    chat_token                       TEXT    NOT NULL DEFAULT '',
-    chat_group_id                    INTEGER NOT NULL DEFAULT 0,
-    chat_admin_id                    INTEGER NOT NULL DEFAULT 0,
-    chat_home_thread_id              INTEGER,
-    mcp_host                         TEXT    NOT NULL DEFAULT '127.0.0.1',
-    mcp_port                         INTEGER NOT NULL DEFAULT 8765,
-    mcp_token                        TEXT    NOT NULL DEFAULT '',
-    brain_agent                      TEXT    NOT NULL DEFAULT 'claude-code',
-    brain_model                      TEXT,
-    brain_effort                     TEXT,
-    brain_briefing                   TEXT,
-    -- 對運營者的稱呼；NULL／空白＝未設定。
-    operator_salutation              TEXT,
-    brain_session_reset_after_hours  INTEGER NOT NULL DEFAULT 6,
-    brain_doc_download_retention_hours INTEGER NOT NULL DEFAULT 168,
-    scheduler_poll_interval_seconds  INTEGER NOT NULL DEFAULT 30,
-    scheduler_max_lateness_minutes   INTEGER NOT NULL DEFAULT 30,
-    -- inbox 秘書：digest 時刻 JSON 陣列（如 ["12:30","20:00"]）；空／缺欄由應用層套預設。
-    inbox_digest_times_json          TEXT    NOT NULL DEFAULT '["12:30","20:00"]',
-    inbox_raw_retention_days         INTEGER NOT NULL DEFAULT 30,
-    inbox_summary_retention_days     INTEGER NOT NULL DEFAULT 60,
-    inbox_processed_retention_days   INTEGER NOT NULL DEFAULT 7,
-    -- 心跳：開關、間隔（分鐘）、時段 HH:MM-HH:MM（NULL＝全天）。
-    heartbeat_enabled                INTEGER NOT NULL DEFAULT 0,
-    heartbeat_interval_minutes       INTEGER NOT NULL DEFAULT 30,
-    heartbeat_active_hours           TEXT,
-    -- 是否已落地 user-client session（路徑／旗標）；不含 session secret 本體。
-    inbox_user_client_configured     INTEGER NOT NULL DEFAULT 0,
-    -- Telegram user-client application 憑證（授權成功後寫入；api_hash 為設定密文欄）。
-    inbox_user_client_api_id         INTEGER,
-    inbox_user_client_api_hash       TEXT    NOT NULL DEFAULT '',
-    -- 確認加入待辦的目的地：mytodo｜mcp_agent；mcp_* 僅 mcp_agent 使用。
-    inbox_advice_enabled             INTEGER NOT NULL DEFAULT 0,
-    -- 操作者是否已收起總覽的下一步清單；不屬於設定存檔的內容。
-    onboarding_checklist_dismissed   INTEGER NOT NULL DEFAULT 0 CHECK (onboarding_checklist_dismissed IN (0, 1))
+    key        TEXT PRIMARY KEY CHECK (key = lower(key) AND length(key) > 0),
+    value      TEXT NOT NULL CHECK (json_valid(value)),
+    updated_at TEXT NOT NULL
 );
 
 -- Inbox 白名單；kind 為 dm／group。空＝該 kind 不監聽。

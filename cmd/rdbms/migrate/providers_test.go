@@ -203,6 +203,8 @@ func Test_Migrate_GroupsAgentsIntoProviders_KeepsEveryCommandLine(t *testing.T) 
 		`INSERT INTO sessions (chat_id, thread_id, agent_session_id, agent, project_id, system_prompt, summary, updated_at)
 			VALUES (99, 7, 'topic', 'shared-first', 3, 'topic prompt', 'topic summary', '2026-11-05 10:00:00+08:00')`,
 		`INSERT INTO sessions (chat_id, agent_session_id, agent) VALUES (100, 'id', NULL)`,
+		`DROP TABLE app_settings`,
+		`CREATE TABLE app_settings (id INTEGER PRIMARY KEY CHECK (id = 1), chat_token TEXT NOT NULL DEFAULT '', chat_group_id INTEGER NOT NULL DEFAULT 0, chat_admin_id INTEGER NOT NULL DEFAULT 0, mcp_token TEXT NOT NULL DEFAULT '', brain_agent TEXT NOT NULL DEFAULT 'claude-code')`,
 		`INSERT INTO app_settings (id, chat_token, chat_group_id, chat_admin_id, mcp_token, brain_agent) VALUES (1, 'token', 1, 1, 'mcp', 'expanded')`,
 		`INSERT INTO chat_allowed (chat_id, user_ids_json) VALUES (1, '[1]')`)
 	wantSessions = append(wantSessions, "shared-first", "-")

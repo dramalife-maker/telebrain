@@ -3,9 +3,10 @@ package repository
 
 import (
 	"context"
-	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
+	"sync"
 
 	"telebrain/database/models"
 	settingsdomain "telebrain/domain/settings"
@@ -19,9 +20,12 @@ const (
 	inboxKindGroup = "group"
 )
 
-// SettingsRepository stores the settings in app_settings, chat_allowed, inbox_whitelist, providers and agents.
+// SettingsRepository stores the settings in app_settings (one row per key), chat_allowed, inbox_whitelist, providers and
+// agents.
 type SettingsRepository struct {
 	db *gorm.DB
+	// warned holds the keys of unknown rows that were logged, so a row nobody declares is logged once.
+	warned sync.Map
 }
 
 var (
@@ -52,7 +56,7 @@ func (repository *SettingsRepository) Providers(ctx context.Context) ([]settings
 func (repository *SettingsRepository) Load(ctx context.Context) (settingsdomain.LoadResult, error) {
 	var result settingsdomain.LoadResult
 	err := repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		loaded, err := loadSettings(tx)
+		loaded, err := repository.loadSettings(tx)
 		result = loaded
 		return err
 	})
@@ -62,14 +66,14 @@ func (repository *SettingsRepository) Load(ctx context.Context) (settingsdomain.
 	return result, nil
 }
 
-func loadSettings(session *gorm.DB) (settingsdomain.LoadResult, error) {
-	// 1. 讀 app_settings；沒有資料列代表尚未設定
-	var row models.AppSetting
-	if err := session.Where("id = ?", 1).Take(&row).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}, nil
-		}
-		return settingsdomain.LoadResult{}, fmt.Errorf("load app_settings: %w", err)
+func (repository *SettingsRepository) loadSettings(session *gorm.DB) (settingsdomain.LoadResult, error) {
+	// 1. 讀 app_settings 的列；沒有任何非狀態旗標的列代表尚未設定
+	rows, err := readSettingRows(session)
+	if err != nil {
+		return settingsdomain.LoadResult{}, err
+	}
+	if !hasSavedSettings(rows) {
+		return settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}, nil
 	}
 
 	// 2. 讀其餘四張表
@@ -90,21 +94,58 @@ func loadSettings(session *gorm.DB) (settingsdomain.LoadResult, error) {
 		return settingsdomain.LoadResult{}, fmt.Errorf("load inbox_whitelist: %w", err)
 	}
 
-	// 3. 組成 Config 並檢查結構
-	config := assembleConfig(row, chats, providers, agents, whitelist)
+	// 3. 組成 Config：列的值依註冊表讀入；讀不了的值回 Invalid，原因只有 key 名
+	config := assembleConfig(chats, providers, agents, whitelist)
+	unknown, err := config.ApplyRows(rows)
+	if err != nil {
+		return settingsdomain.LoadResult{State: settingsdomain.LoadStateInvalid, Reason: err.Error()}, nil
+	}
+	for _, key := range unknown {
+		if _, isLogged := repository.warned.LoadOrStore(key, true); !isLogged {
+			slog.Warn("ignoring an app_settings row that no setting declares", "key", key)
+		}
+	}
 	if err := config.IsComplete(); err != nil {
 		return settingsdomain.LoadResult{State: settingsdomain.LoadStateInvalid, Reason: err.Error()}, nil
 	}
 	return settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}, nil
 }
 
-// Save overwrites the five settings tables in one transaction.
+// readSettingRows is the key → JSON text of every row of app_settings.
+func readSettingRows(session *gorm.DB) (map[string]string, error) {
+	var stored []models.Setting
+	if err := session.Select("key", "value").Find(&stored).Error; err != nil {
+		return nil, fmt.Errorf("load app_settings: %w", err)
+	}
+	rows := make(map[string]string, len(stored))
+	for _, row := range stored {
+		rows[row.Key] = row.Value
+	}
+	return rows, nil
+}
+
+// hasSavedSettings reports whether a row other than a state flag exists: the state flags alone do not make settings.
+func hasSavedSettings(rows map[string]string) bool {
+	for key := range rows {
+		if !strings.HasPrefix(key, settingsdomain.StatePrefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// Save overwrites the five settings tables in one transaction: app_settings gets only the keys whose value changed,
+// never a state flag.
 func (repository *SettingsRepository) Save(ctx context.Context, config settingsdomain.Config) error {
-	row, chats, providers, agents := buildAppSetting(config), buildChatAllowed(config), buildProviders(config), buildAgents(config)
+	settingRows, err := config.SettingRows()
+	if err != nil {
+		return fmt.Errorf("encode the settings: %w", err)
+	}
+	chats, providers, agents := buildChatAllowed(config), buildProviders(config), buildAgents(config)
 
 	return repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Clauses(clause.OnConflict{UpdateAll: true}).Create(&row).Error; err != nil {
-			return fmt.Errorf("write app_settings: %w", err)
+		if err := writeSettingRows(tx, settingRows); err != nil {
+			return err
 		}
 		if err := tx.Where("1 = 1").Delete(&models.ChatAllowed{}).Error; err != nil {
 			return fmt.Errorf("clear chat_allowed: %w", err)
@@ -127,47 +168,11 @@ func (repository *SettingsRepository) Save(ctx context.Context, config settingsd
 	})
 }
 
-func assembleConfig(row models.AppSetting, chats []models.ChatAllowed, providers []models.Provider, agents []models.Agent, whitelist []models.InboxWhitelist) settingsdomain.Config {
+// assembleConfig is the part of the settings that is no key of app_settings; ApplyRows fills in the rest.
+func assembleConfig(chats []models.ChatAllowed, providers []models.Provider, agents []models.Agent, whitelist []models.InboxWhitelist) settingsdomain.Config {
 	config := settingsdomain.Config{
-		Chat: settingsdomain.ChatConfig{
-			Platform:     "telegram",
-			Token:        row.Chat.Token,
-			Allowed:      map[int64]settingsdomain.ChatAccess{},
-			GroupID:      row.Chat.GroupID,
-			AdminID:      row.Chat.AdminID,
-			HomeThreadID: row.Chat.HomeThreadID,
-		},
-		MCP: settingsdomain.MCPConfig{Host: row.MCP.Host, Port: uint16(row.MCP.Port), Token: row.MCP.Token},
-		Brain: settingsdomain.BrainConfig{
-			Agent:                     row.Brain.Agent,
-			Model:                     row.Brain.Model,
-			Effort:                    row.Brain.Effort,
-			Briefing:                  keepNonBlank(row.Brain.Briefing),
-			OperatorSalutation:        trimToNil(row.OperatorSalutation),
-			SessionResetAfterHours:    uint64(row.Brain.SessionResetAfterHours),
-			DocDownloadRetentionHours: uint64(row.Brain.DocDownloadRetentionHours),
-		},
-		Scheduler: settingsdomain.SchedulerConfig{
-			PollIntervalSeconds: uint64(row.Scheduler.PollIntervalSeconds),
-			MaxLatenessMinutes:  uint64(row.Scheduler.MaxLatenessMinutes),
-		},
-		Inbox: settingsdomain.InboxConfig{
-			DigestTimes:            settingsdomain.NormalizeDigestTimes(row.Inbox.DigestTimes.Data),
-			RawRetentionDays:       nonNegative(row.Inbox.RawRetentionDays),
-			SummaryRetentionDays:   nonNegative(row.Inbox.SummaryRetentionDays),
-			ProcessedRetentionDays: nonNegative(row.Inbox.ProcessedRetentionDays),
-			DMWhitelist:            []settingsdomain.InboxWhitelistEntry{},
-			GroupWhitelist:         []settingsdomain.InboxWhitelistEntry{},
-			UserClientConfigured:   row.Inbox.UserClientConfigured,
-			UserClientAPIID:        positiveInt32(row.Inbox.UserClientAPIID),
-			UserClientAPIHash:      row.Inbox.UserClientAPIHash,
-			AdviceEnabled:          row.Inbox.AdviceEnabled,
-		},
-		Heartbeat: settingsdomain.HeartbeatConfig{
-			Enabled:         row.Heartbeat.Enabled,
-			IntervalMinutes: uint64(nonNegative(row.Heartbeat.IntervalMinutes)),
-			ActiveHours:     trimToNil(row.Heartbeat.ActiveHours),
-		},
+		Chat:      settingsdomain.ChatConfig{Platform: "telegram", Allowed: map[int64]settingsdomain.ChatAccess{}},
+		Inbox:     settingsdomain.InboxConfig{DMWhitelist: []settingsdomain.InboxWhitelistEntry{}, GroupWhitelist: []settingsdomain.InboxWhitelistEntry{}},
 		Providers: make([]settingsdomain.ProviderConfig, 0, len(providers)),
 		Agents:    map[string]settingsdomain.AgentConfig{},
 	}
@@ -228,47 +233,6 @@ func assembleAgent(agent models.Agent) settingsdomain.AgentConfig {
 		Enabled:    agent.Enabled,
 	}
 }
-func buildAppSetting(config settingsdomain.Config) models.AppSetting {
-	var apiID *int64
-	if config.Inbox.UserClientAPIID != nil {
-		value := int64(*config.Inbox.UserClientAPIID)
-		apiID = &value
-	}
-	return models.AppSetting{
-		ID: 1,
-		Chat: models.ChatSetting{
-			Token: config.Chat.Token, GroupID: config.Chat.GroupID, AdminID: config.Chat.AdminID, HomeThreadID: config.Chat.HomeThreadID,
-		},
-		MCP: models.MCPSetting{Host: config.MCP.Host, Port: int64(config.MCP.Port), Token: config.MCP.Token},
-		Brain: models.BrainSetting{
-			Agent: config.Brain.Agent, Model: config.Brain.Model, Effort: config.Brain.Effort,
-			Briefing:                  trimToNil(config.Brain.Briefing),
-			SessionResetAfterHours:    int64(config.Brain.SessionResetAfterHours),
-			DocDownloadRetentionHours: int64(config.Brain.DocDownloadRetentionHours),
-		},
-		OperatorSalutation: trimToNil(config.Brain.OperatorSalutation),
-		Scheduler: models.SchedulerSetting{
-			PollIntervalSeconds: int64(config.Scheduler.PollIntervalSeconds),
-			MaxLatenessMinutes:  int64(config.Scheduler.MaxLatenessMinutes),
-		},
-		Inbox: models.InboxSetting{
-			DigestTimes:            models.JSON[[]string]{Data: settingsdomain.NormalizeDigestTimes(config.Inbox.DigestTimes)},
-			RawRetentionDays:       int64(config.Inbox.RawRetentionDays),
-			SummaryRetentionDays:   int64(config.Inbox.SummaryRetentionDays),
-			ProcessedRetentionDays: int64(config.Inbox.ProcessedRetentionDays),
-			UserClientConfigured:   config.Inbox.UserClientConfigured,
-			UserClientAPIID:        apiID,
-			UserClientAPIHash:      config.Inbox.UserClientAPIHash,
-			AdviceEnabled:          config.Inbox.AdviceEnabled,
-		},
-		Heartbeat: models.HeartbeatSetting{
-			Enabled:         config.Heartbeat.Enabled,
-			IntervalMinutes: int64(config.Heartbeat.IntervalMinutes),
-			ActiveHours:     trimToNil(config.Heartbeat.ActiveHours),
-		},
-	}
-}
-
 func buildChatAllowed(config settingsdomain.Config) []models.ChatAllowed {
 	chats := make([]models.ChatAllowed, 0, len(config.Chat.Allowed))
 	for chatID, access := range config.Chat.Allowed {
@@ -331,20 +295,6 @@ func buildAgents(config settingsdomain.Config) []models.Agent {
 	}
 	return agents
 }
-func nonNegative(value int64) uint32 {
-	if value < 0 {
-		return 0
-	}
-	return uint32(value)
-}
-
-func positiveInt32(value *int64) *int32 {
-	if value == nil || *value <= 0 || *value > int64(^uint32(0)>>1) {
-		return nil
-	}
-	converted := int32(*value)
-	return &converted
-}
 
 // trimToNil trims the value and maps a blank value to nil.
 func trimToNil(value *string) *string {
@@ -356,14 +306,6 @@ func trimToNil(value *string) *string {
 		return nil
 	}
 	return &trimmed
-}
-
-// keepNonBlank keeps the value as stored unless it is blank.
-func keepNonBlank(value *string) *string {
-	if value == nil || strings.TrimSpace(*value) == "" {
-		return nil
-	}
-	return value
 }
 
 // saveProvidersAndAgents upserts the providers by id and the agents by name and deletes the stored rows that are not

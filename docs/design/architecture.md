@@ -76,7 +76,7 @@
 
 | 領域 | 資料表 |
 |---|---|
-| 設定 | `app_settings`、`chat_allowed`、`providers`、`agents`、`agent_models`、`inbox_whitelist` |
+| 設定 | `app_settings`（key-value：一個設定 key 一列，狀態旗標以 `state.` 開頭）、`chat_allowed`、`providers`、`agents`、`agent_models`、`inbox_whitelist` |
 | 對話 | `sessions`、`audit_log`、`doc_downloads` |
 | 待辦 | `todos`、`todo_types` |
 | 外部同步 | `todo_connectors`、`todo_sync_settings`、`todo_sync_links`、`todo_sync_runs` |
