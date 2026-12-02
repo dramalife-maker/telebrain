@@ -34,6 +34,8 @@ type Suggestion struct {
 	StatusMap  StatusMap
 	Params     []Param
 	Notes      string
+	// Instruction is the drafted instruction for the brain, built from Params; empty without parameters.
+	Instruction string
 }
 
 // BuildSuggestPrompt asks for the settings of a connector for the tools. The tool list is untrusted data of an external
@@ -68,6 +70,7 @@ func BuildSuggestPrompt(tools []RemoteTool) string {
 		"Return ONLY a JSON object with keys create_tool, create_args, update_tool, update_args, id_path, status_map, params, notes.\n" +
 		"status_map has exactly the keys open, doing, done and cancelled; each value is a string or null.\n" +
 		"params is an array of objects with name, label, description, required and default null. Reference those names in templates as {{param.<name>}}. notes is at most 500 characters.\n" +
+		"A param whose value is one of a list another tool returns (for example a project) may also carry options_source: an object with tool (a name from the tool list that only lists choices, never the create or update tool), args (an object with fixed arguments, no {{…}}), list_path (where the list is in the tool result), value_path and label_path (where each item keeps its value and its display text). A path is object keys and array indexes joined by dots, for example projects or 0.items. Leave options_source out when no tool lists the choices.\n" +
 		"create_tool and a non-null update_tool must be names from the tool list. update_tool and update_args are null together or both set.\n" +
 		"\n<" + suggestListTag + ">\n" + listed.String() + "\n</" + suggestListTag + ">"
 }
@@ -134,6 +137,9 @@ func ParseSuggestion(text string, toolNames []string) (Suggestion, error) {
 		defined = append(defined, params[index].Name)
 	}
 	suggestion.Params = params
+	if err := checkOptionsSources(params, suggestion.CreateTool, object["update_tool"], toolNames); err != nil {
+		return Suggestion{}, err
+	}
 	if err := ValidateTemplate(suggestion.CreateArgs, Create, defined); err != nil {
 		return Suggestion{}, err
 	}
@@ -146,7 +152,55 @@ func ParseSuggestion(text string, toolNames []string) (Suggestion, error) {
 	if utf8.RuneCountInString(suggestion.Notes) > SuggestNotesLimit {
 		return Suggestion{}, fmt.Errorf("備註超過 %d 字", SuggestNotesLimit)
 	}
+	suggestion.Instruction = DraftInstruction(suggestion.Params)
 	return suggestion, nil
+}
+
+// checkOptionsSources requires the tool of every options source to be in the tool list and not to be the create or the
+// update tool, so a suggestion never has a tool that writes call itself on every fetch.
+func checkOptionsSources(params []Param, createTool string, updateTool any, toolNames []string) error {
+	update, _ := updateTool.(string)
+	for _, param := range params {
+		if param.OptionsSource == nil {
+			continue
+		}
+		tool := param.OptionsSource.Tool
+		switch {
+		case !slices.Contains(toolNames, tool):
+			return fmt.Errorf("建議的選項來源工具不在清單內：%s", tool)
+		case tool == createTool || tool == update:
+			return fmt.Errorf("選項來源不能使用建立或更新工具：%s", tool)
+		}
+	}
+	return nil
+}
+
+// InstructionMaxChars is the limit of the instruction of a todo type.
+const InstructionMaxChars = 1000
+
+// DraftInstruction drafts the instruction for the brain from the parameters of a connector: for a parameter with an
+// options source it says the value must be one of the options mytodo_type_list returns for the type, that the options
+// are not looked up with other tools or MCP servers and that the option value is filled, not its label. It is empty
+// without parameters and is cut to InstructionMaxChars.
+func DraftInstruction(params []Param) string {
+	if len(params) == 0 {
+		return ""
+	}
+	var draft strings.Builder
+	draft.WriteString("建立待辦時，請依下列規則填 params：\n")
+	for _, param := range params {
+		name := "「" + param.Label + "」（" + param.Name + "）"
+		switch {
+		case param.OptionsSource != nil:
+			fmt.Fprintf(&draft, "%s只能從 mytodo_type_list 回傳的這個類型的 %s 選項中挑一個，填選項的 value（不是 label）；不要用其他工具或 MCP 伺服器自己查詢選項。\n", name, param.Name)
+		case param.Required:
+			fmt.Fprintf(&draft, "%s必填。\n", name)
+		default:
+			fmt.Fprintf(&draft, "%s可以省略。\n", name)
+		}
+	}
+	draft.WriteString("使用者沒提到、也判斷不出來時，先問使用者並列出幾個選項；仍沒有答案才用預設值。")
+	return TruncateChars(draft.String(), InstructionMaxChars)
 }
 
 // readUpdate reads the update tool and template: both or neither.

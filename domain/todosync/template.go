@@ -465,31 +465,13 @@ func ExtractExternalID(structured any, text, path string) (string, error) {
 	return "", fail
 }
 
-func idAt(value any, path string) (string, bool) {
-	if path == "" {
+func idAt(value any, path string) (string, bool) { return scalarAt(value, path) }
+
+// scalarAt is the text of the non-empty string or the number at path.
+func scalarAt(value any, path string) (string, bool) {
+	current, found := valueAt(value, path)
+	if !found {
 		return "", false
-	}
-	current := value
-	for _, part := range strings.Split(path, ".") {
-		if part == "" {
-			return "", false
-		}
-		switch typed := current.(type) {
-		case map[string]any:
-			next, found := typed[part]
-			if !found {
-				return "", false
-			}
-			current = next
-		case []any:
-			index, err := strconv.Atoi(part)
-			if err != nil || index < 0 || index >= len(typed) {
-				return "", false
-			}
-			current = typed[index]
-		default:
-			return "", false
-		}
 	}
 	switch typed := current.(type) {
 	case string:
@@ -504,6 +486,36 @@ func idAt(value any, path string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// valueAt is the value at path: dot separated object keys and array indexes, no empty segment.
+func valueAt(value any, path string) (any, bool) {
+	if path == "" {
+		return nil, false
+	}
+	current := value
+	for _, part := range strings.Split(path, ".") {
+		if part == "" {
+			return nil, false
+		}
+		switch typed := current.(type) {
+		case map[string]any:
+			next, found := typed[part]
+			if !found {
+				return nil, false
+			}
+			current = next
+		case []any:
+			index, err := strconv.Atoi(part)
+			if err != nil || index < 0 || index >= len(typed) {
+				return nil, false
+			}
+			current = typed[index]
+		default:
+			return nil, false
+		}
+	}
+	return current, true
 }
 
 // SplitWhen splits YYYY-MM-DD or YYYY-MM-DD HH:MM into the date and the time; the time is empty without one.

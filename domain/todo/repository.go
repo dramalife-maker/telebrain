@@ -160,13 +160,22 @@ type TypeRepository interface {
 	Delete(ctx context.Context, id int64, at time.Time) (int64, error)
 }
 
-// ConnectorParam is a parameter an external connector asks of its todos.
+// ConnectorOption is one choice of a connector parameter: the value to store and the text that names it.
+type ConnectorOption struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+}
+
+// ConnectorParam is a parameter an external connector asks of its todos. Options are the cached choices of a parameter
+// that has an options source, empty for a parameter that has none or whose choices were never fetched; a parameter with
+// options takes one of their values.
 type ConnectorParam struct {
-	Name        string  `json:"name"`
-	Label       string  `json:"label"`
-	Description string  `json:"description"`
-	Required    bool    `json:"required"`
-	Default     *string `json:"default"`
+	Name        string            `json:"name"`
+	Label       string            `json:"label"`
+	Description string            `json:"description"`
+	Required    bool              `json:"required"`
+	Default     *string           `json:"default"`
+	Options     []ConnectorOption `json:"options,omitempty"`
 }
 
 // Connector is the part of an external todo connector the todo tools show.

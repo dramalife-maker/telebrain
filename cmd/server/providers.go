@@ -395,6 +395,11 @@ func provideFollowupSetup(pending *followupquery.ListPendingNotices, marker *fol
 // provideRemote creates the client of the external MCP servers.
 func provideRemote() *todosyncservice.Remote { return todosyncservice.NewRemote(0) }
 
+// provideOptionsFetcher creates the fetcher of the parameter options of connectors.
+func provideOptionsFetcher(connectors todosyncdomain.ConnectorStore, options todosyncdomain.OptionStore, remote *todosyncservice.Remote) *todosyncservice.OptionsFetcher {
+	return todosyncservice.NewOptionsFetcher(connectors, options, remote, nil)
+}
+
 // provideTodoSyncDependencies gathers the ports the todo sync engine runs on.
 func provideTodoSyncDependencies(
 	connectors todosyncdomain.ConnectorStore,
@@ -403,8 +408,9 @@ func provideTodoSyncDependencies(
 	links todosyncdomain.LinkStore,
 	remote *todosyncservice.Remote,
 	publisher event.Publisher,
+	options *todosyncservice.OptionsFetcher,
 ) todosyncservice.Dependencies {
-	return todosyncservice.Dependencies{Connectors: connectors, Settings: settings, Types: types, Links: links, Remote: remote, Publisher: publisher}
+	return todosyncservice.Dependencies{Connectors: connectors, Settings: settings, Types: types, Links: links, Remote: remote, Publisher: publisher, Options: options}
 }
 
 // provideDownloads gathers what the conversation needs to keep and clean the documents users upload.

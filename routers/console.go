@@ -166,6 +166,7 @@ func (console *Console) Register(app *fiber.App) {
 			connectors.Post("/:id/tools", handler.EmptyHandler(console.todoSync.Tools))
 			connectors.Post("/:id/preview", handler.EmptyHandler(console.todoSync.Preview))
 			connectors.Post("/:id/test-push", handler.EmptyHandler(console.todoSync.TestPush))
+			connectors.Post("/:id/params/:name/refresh-options", handler.EmptyHandler(console.todoSync.RefreshOptions))
 		}
 
 		todoSync := api.Group("/todo-sync", middleware.RequireRunning(console.runtime, syncUnavailableMessage))

@@ -51,17 +51,20 @@ type harness struct {
 	publisher *todofake.Publisher
 	trigger   *stubTrigger
 	suggester *scriptedSuggester
+	options   *fake.Options
+	refresher *fake.Refresher
 }
 
 func newHarness(t *testing.T) *harness {
 	t.Helper()
 	store, remote, todos, publisher, trigger, suggester := fake.NewConnectors(), &fake.Remote{}, todofake.NewTodos(), &todofake.Publisher{}, &stubTrigger{}, &scriptedSuggester{}
-	links := &fake.Links{}
+	links, options, refresher := &fake.Links{}, &fake.Options{}, &fake.Refresher{}
 	controller := todosyncctrl.NewController(
-		query.NewListConnectors(store), command.NewCreateConnector(store, publisher), command.NewUpdateConnector(store, publisher), command.NewDeleteConnector(store, publisher),
+		query.NewListConnectors(store, options), command.NewCreateConnector(store, publisher, refresher), command.NewUpdateConnector(store, publisher, refresher), command.NewDeleteConnector(store, publisher),
 		query.NewProbeTools(store, remote), query.NewListConnectorTools(store, remote), query.NewPreviewConnector(store, todos), query.NewTestPush(store, remote),
 		query.NewGetSettings(store), command.NewSaveSettings(store, publisher), query.NewGetStatus(store, links, trigger), trigger,
 		query.NewSuggestConnector(query.NewProbeTools(store, remote), suggester),
+		command.NewRefreshParamOptions(store, refresher, options, publisher),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/todo-connectors", handler.EmptyHandler(controller.List))
@@ -73,11 +76,12 @@ func newHarness(t *testing.T) *harness {
 	app.Post("/api/todo-connectors/:id/tools", handler.EmptyHandler(controller.Tools))
 	app.Post("/api/todo-connectors/:id/preview", handler.EmptyHandler(controller.Preview))
 	app.Post("/api/todo-connectors/:id/test-push", handler.EmptyHandler(controller.TestPush))
+	app.Post("/api/todo-connectors/:id/params/:name/refresh-options", handler.EmptyHandler(controller.RefreshOptions))
 	app.Get("/api/todo-sync/settings", handler.EmptyHandler(controller.GetSettings))
 	app.Patch("/api/todo-sync/settings", handler.BodyHandler(controller.PatchSettings, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Get("/api/todo-sync/status", handler.EmptyHandler(controller.Status))
 	app.Post("/api/todo-sync/run", handler.EmptyHandler(controller.Run))
-	return &harness{app: app, store: store, remote: remote, todos: todos, publisher: publisher, trigger: trigger, suggester: suggester}
+	return &harness{app: app, store: store, remote: remote, todos: todos, publisher: publisher, trigger: trigger, suggester: suggester, options: options, refresher: refresher}
 }
 
 func (h *harness) send(t *testing.T, method, path, body string) (int, string) {
@@ -421,7 +425,7 @@ func Test_Controller_Suggest_TimesOut(t *testing.T) {
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	slow := &slowSuggester{}
 	controller := todosyncctrl.NewController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
-		query.NewSuggestConnector(query.NewProbeTools(h.store, h.remote), slow).WithTimeout(20*time.Millisecond))
+		query.NewSuggestConnector(query.NewProbeTools(h.store, h.remote), slow).WithTimeout(20*time.Millisecond), nil)
 	app.Post("/api/todo-connectors/suggest", handler.BodyHandler(controller.Suggest, handler.WithUnmarshalMessage("請求無法解析")))
 	request := httptest.NewRequest(http.MethodPost, "/api/todo-connectors/suggest", strings.NewReader(`{"url":"http://z.example/mcp"}`))
 	request.Header.Set("Content-Type", "application/json")
@@ -444,4 +448,156 @@ type slowSuggester struct{}
 func (slowSuggester) Suggest(ctx context.Context, _ string) (string, error) {
 	<-ctx.Done()
 	return "", ctx.Err()
+}
+
+const sourcedBody = `{"name":"Notion 工作","enabled":true,"url":"http://a.example/mcp","token":"secret-abcd","create_tool":"create_task",
+	"create_args":{"name":"{{title}}","project":"{{param.project}}"},"id_path":"id",
+	"status_map":{"open":"未開始","doing":"進行中","done":"已完成","cancelled":null},
+	"params":[{"name":"project","label":"專案","description":"","required":false,"default":null,
+		"options_source":{"tool":"list_projects","args":{"archived":false},"list_path":"projects","value_path":"id","label_path":"name"}},
+		{"name":"note","label":"備註","description":"","required":false,"default":null}]}`
+
+func (h *harness) createSourced(t *testing.T) {
+	t.Helper()
+	if status, body := h.send(t, http.MethodPost, "/api/todo-connectors", sourcedBody); status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, body)
+	}
+}
+
+func listedParams(t *testing.T, h *harness) []any {
+	t.Helper()
+	status, body := h.send(t, http.MethodGet, "/api/todo-connectors", "")
+	if status != http.StatusOK {
+		t.Fatalf("list: %d %s", status, body)
+	}
+	return decodeObject(t, body)["connectors"].([]any)[0].(map[string]any)["params"].([]any)
+}
+
+// Feature: 連接器 API 的參數選項
+//
+//	Scenario: 列表帶每個參數的 options、options_fetched_at、options_error 與 options_source；沒有來源的參數是空選項與 null；存檔後排了背景抓取
+func Test_Controller_List_ShowsTheCachedOptionsOfEachParameter(t *testing.T) {
+	h := newHarness(t)
+	h.createSourced(t)
+	fetchedAt := time.Date(2026, 12, 2, 2, 30, 0, 0, time.UTC)
+	failure := "外部 MCP 逾時"
+	h.options.Set(1, "project", todosync.ParamOptions{Options: []todosync.Option{{Value: "p-1", Label: "Alpha"}, {Value: "p-2", Label: "Beta"}}, FetchedAt: &fetchedAt, Error: &failure})
+
+	params := listedParams(t, h)
+
+	project, note := params[0].(map[string]any), params[1].(map[string]any)
+	options := project["options"].([]any)
+	source := project["options_source"].(map[string]any)
+	if len(options) != 2 || options[0].(map[string]any)["value"] != "p-1" || options[0].(map[string]any)["label"] != "Alpha" || project["options_fetched_at"] != "2026-12-02 10:30" ||
+		project["options_error"] != failure || source["tool"] != "list_projects" || source["list_path"] != "projects" || source["args"].(map[string]any)["archived"] != false {
+		t.Fatalf("project %+v", project)
+	}
+	if opts, isList := note["options"].([]any); !isList || len(opts) != 0 || note["options_fetched_at"] != nil || note["options_error"] != nil || note["options_source"] != nil {
+		t.Fatalf("note %+v", note)
+	}
+	if len(h.refresher.Async) != 1 || h.refresher.Async[0] != 1 {
+		t.Fatalf("background fetches %v", h.refresher.Async)
+	}
+}
+
+// Feature: 連接器 API 的參數選項
+//
+//	Scenario: 列表只用一個查詢取回所有連接器的選項，沒有選項來源的連接器不在查詢裡
+func Test_Controller_List_ReadsTheOptionsOfAllConnectorsInOneQuery(t *testing.T) {
+	h := newHarness(t)
+	h.createSourced(t)
+	plain := strings.Replace(connectorBody, `"name":"Notion 工作"`, `"name":"第二個"`, 1)
+	if status, body := h.send(t, http.MethodPost, "/api/todo-connectors", plain); status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, body)
+	}
+	third := strings.Replace(sourcedBody, `"name":"Notion 工作"`, `"name":"第三個"`, 1)
+	if status, body := h.send(t, http.MethodPost, "/api/todo-connectors", third); status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, body)
+	}
+
+	if status, body := h.send(t, http.MethodGet, "/api/todo-connectors", ""); status != http.StatusOK {
+		t.Fatalf("list: %d %s", status, body)
+	}
+
+	if len(h.options.Queries) != 1 || len(h.options.Queries[0]) != 2 || h.options.Queries[0][0] != 1 || h.options.Queries[0][1] != 3 {
+		t.Fatalf("queries %v", h.options.Queries)
+	}
+}
+
+// Feature: 連接器 API 的參數選項
+//
+//	Scenario: 建立與更新時不合格的 options_source 回 400，已存的連接器不變
+func Test_Controller_OptionsSource_Rejections(t *testing.T) {
+	h := newHarness(t)
+	h.createSourced(t)
+	broken := strings.Replace(sourcedBody, `"args":{"archived":false}`, `"args":{"q":"{{title}}"}`, 1)
+
+	createStatus, createBody := h.send(t, http.MethodPost, "/api/todo-connectors", strings.Replace(broken, `"name":"Notion 工作"`, `"name":"另一個"`, 1))
+	patch := `{"params":` + broken[strings.Index(broken, `"params":`)+len(`"params":`):len(broken)-1] + `}`
+	updateStatus, updateBody := h.send(t, http.MethodPatch, "/api/todo-connectors/1", patch)
+
+	params := listedParams(t, h)
+	if createStatus != http.StatusBadRequest || !strings.Contains(createBody, "選項來源") || updateStatus != http.StatusBadRequest || !strings.Contains(updateBody, "選項來源") ||
+		params[0].(map[string]any)["options_source"].(map[string]any)["args"].(map[string]any)["archived"] != false {
+		t.Fatalf("create %d %s, update %d %s", createStatus, createBody, updateStatus, updateBody)
+	}
+}
+
+// Feature: 連接器 API 的參數選項
+//
+//	Scenario: 只改名稱的 PATCH 不會丟掉參數的 options_source，並排一次背景抓取
+func Test_Controller_Patch_KeepsTheOptionsSource(t *testing.T) {
+	h := newHarness(t)
+	h.createSourced(t)
+
+	status, body := h.send(t, http.MethodPatch, "/api/todo-connectors/1", `{"name":"改名"}`)
+
+	source := listedParams(t, h)[0].(map[string]any)["options_source"]
+	if status != http.StatusOK || source == nil || len(h.refresher.Async) != 2 {
+		t.Fatalf("patch %d %s, source %v, fetches %v", status, body, source, h.refresher.Async)
+	}
+}
+
+// Feature: 連接器 API 的參數選項
+//
+//	Scenario: 刷新端點回該參數的選項、抓取時間與錯誤；連接器或參數不存在回 404；沒有選項來源回 400
+func Test_Controller_RefreshOptions(t *testing.T) {
+	h := newHarness(t)
+	h.createSourced(t)
+	fetchedAt := time.Date(2026, 12, 2, 2, 30, 0, 0, time.UTC)
+	h.options.Set(1, "project", todosync.ParamOptions{Options: []todosync.Option{{Value: "p-1", Label: "Alpha"}}, FetchedAt: &fetchedAt})
+
+	okStatus, okBody := h.send(t, http.MethodPost, "/api/todo-connectors/1/params/project/refresh-options", "")
+	noConnector, _ := h.send(t, http.MethodPost, "/api/todo-connectors/9/params/project/refresh-options", "")
+	noParam, noParamBody := h.send(t, http.MethodPost, "/api/todo-connectors/1/params/owner/refresh-options", "")
+	noSource, noSourceBody := h.send(t, http.MethodPost, "/api/todo-connectors/1/params/note/refresh-options", "")
+	badID, _ := h.send(t, http.MethodPost, "/api/todo-connectors/x/params/project/refresh-options", "")
+
+	decoded := decodeObject(t, okBody)
+	options := decoded["options"].([]any)
+	if okStatus != http.StatusOK || decoded["ok"] != true || len(options) != 1 || decoded["options_fetched_at"] != "2026-12-02 10:30" || decoded["options_error"] != nil ||
+		len(h.refresher.Sync) != 1 || h.refresher.Sync[0] != 1 {
+		t.Fatalf("refresh %d %s, refreshes %v", okStatus, okBody, h.refresher.Sync)
+	}
+	if noConnector != http.StatusNotFound || noParam != http.StatusNotFound || !strings.Contains(noParamBody, "找不到該參數") || noSource != http.StatusBadRequest || !strings.Contains(noSourceBody, "沒有選項來源") || badID != http.StatusBadRequest {
+		t.Fatalf("refusals: %d %d %s %d %s %d", noConnector, noParam, noParamBody, noSource, noSourceBody, badID)
+	}
+}
+
+// Feature: 連接器 API 的參數選項
+//
+//	Scenario: 刷新時抓取失敗不是錯誤回應：200 帶舊選項與 options_error
+func Test_Controller_RefreshOptions_AFailedFetchIsShownAsTheStateNotAsAnError(t *testing.T) {
+	h := newHarness(t)
+	h.createSourced(t)
+	fetchedAt := time.Date(2026, 12, 2, 2, 30, 0, 0, time.UTC)
+	failure := "外部工具回傳錯誤：down"
+	h.options.Set(1, "project", todosync.ParamOptions{Options: []todosync.Option{{Value: "p-1", Label: "Alpha"}}, FetchedAt: &fetchedAt, Error: &failure})
+
+	status, body := h.send(t, http.MethodPost, "/api/todo-connectors/1/params/project/refresh-options", "")
+
+	decoded := decodeObject(t, body)
+	if status != http.StatusOK || decoded["options_error"] != failure || len(decoded["options"].([]any)) != 1 {
+		t.Fatalf("%d %s", status, body)
+	}
 }

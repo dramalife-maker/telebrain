@@ -110,7 +110,7 @@ func NewService(deps Dependencies, runner *Runner) *Service {
 }
 
 // Start runs the loop in the background: the first run after Initial, then a run every interval_hours counted from the
-// end of the previous run, the interval read again at each wait. The returned function stops it and waits for the run
+// end of the previous run, the interval read again at each wait. Each round fetches the parameter options first. The returned function stops it and waits for the run
 // in progress; the loop also stops with parent.
 func (service *Service) Start(parent context.Context, options Options) (stop func()) {
 	if options.Initial <= 0 {
@@ -139,6 +139,9 @@ func (service *Service) loop(ctx context.Context, engine *Engine, options Option
 		return
 	}
 	for {
+		if service.deps.Options != nil {
+			service.deps.Options.RefreshAll(ctx)
+		}
 		if service.runner.begin() {
 			if err := engine.RunOnce(ctx); err != nil {
 				slog.ErrorContext(ctx, "todo sync run did not finish", "error", err)

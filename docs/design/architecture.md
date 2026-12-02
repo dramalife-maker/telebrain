@@ -79,7 +79,7 @@
 | 設定 | `app_settings`（key-value：一個設定 key 一列，狀態旗標以 `state.` 開頭）、`chat_allowed`、`providers`、`agents`、`agent_models`、`inbox_whitelist` |
 | 對話 | `sessions`、`audit_log`、`doc_downloads` |
 | 待辦 | `todos`、`todo_types` |
-| 外部同步 | `todo_connectors`、`todo_sync_settings`、`todo_sync_links`、`todo_sync_runs` |
+| 外部同步 | `todo_connectors`、`todo_sync_settings`、`todo_sync_links`、`todo_sync_runs`、`todo_connector_param_option_fetches`、`todo_connector_param_options` |
 | 排程 | `schedules`、`followups` |
 | 記憶與專案 | `memories`、`projects`、`project_proposals` |
 | 收件匣 | `inbox_candidates`、`inbox_advice_batches`、`inbox_advice_inputs`、`inbox_advice_messages` |

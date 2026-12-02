@@ -1,7 +1,7 @@
 updateSettingsState();
 
 function todoSyncDrawerHasUnsaved() {
-  const drawer = el('todo-sync-drawer');
+  const drawer = el('todo-sync-overlay');
   return !!(drawer && !drawer.hidden && typeof todoSyncDirty !== 'undefined' && todoSyncDirty);
 }
 

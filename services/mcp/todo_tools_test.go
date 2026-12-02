@@ -12,6 +12,7 @@ import (
 	"telebrain/application/todo/unit_test/fake"
 	typequery "telebrain/application/todotype/query"
 	"telebrain/domain/event"
+	"telebrain/domain/relay"
 	"telebrain/domain/todo"
 )
 
@@ -326,5 +327,71 @@ func Test_FlexibleID_Unmarshal_Table(t *testing.T) {
 	var arguments AddArguments
 	if err := json.Unmarshal([]byte(`{"chat_id":{}}`), &arguments); err == nil {
 		t.Fatal("an object must not decode as an identifier")
+	}
+}
+
+// Feature: MCP 待辦類型工具
+//
+//	Scenario: 有選項的參數在類型清單裡帶 options（value 與 label）；沒有選項的參數沒有 options 欄位
+//
+// spectra-scenario: todo-connector-params / Projects become choices for the brain
+func Test_TodoTools_TypeList_IncludesTheCachedOptionsOfParameters(t *testing.T) {
+	connectorID := int64(5)
+	fixture := newToolsFixture(t, todo.ConnectorCatalog{
+		Connectors: []todo.Connector{{ID: 5, Name: "Notion", Params: []todo.ConnectorParam{
+			{Name: "project", Label: "專案", Options: []todo.ConnectorOption{{Value: "p-1", Label: "Alpha"}, {Value: "p-2", Label: "Beta"}, {Value: "p-3", Label: "Gamma"}}},
+			{Name: "note", Label: "備註"},
+		}}},
+		DefaultConnectorID: &connectorID,
+	})
+
+	answer := fixture.tools.TypeList(context.Background())
+
+	var decoded struct {
+		Types []struct {
+			Params []map[string]any `json:"params"`
+		} `json:"types"`
+	}
+	if err := json.Unmarshal([]byte(answer), &decoded); err != nil || len(decoded.Types) == 0 {
+		t.Fatalf("answer %q: %v", answer, err)
+	}
+	params := decoded.Types[len(decoded.Types)-1].Params
+	options, _ := params[0]["options"].([]any)
+	if len(params) != 2 || len(options) != 3 || options[0].(map[string]any)["value"] != "p-1" || options[2].(map[string]any)["label"] != "Gamma" {
+		t.Fatalf("params %+v", params)
+	}
+	if _, hasOptions := params[1]["options"]; hasOptions {
+		t.Fatalf("a parameter without options has an options field: %+v", params[1])
+	}
+}
+
+// Feature: MCP 待辦類型工具
+//
+//	Scenario: 工具說明告訴大腦有 options 的參數只能填其中的 value，不要用其他工具查詢選項
+func Test_TypeListToolDescription_TellsTheBrainToUseTheOptions(t *testing.T) {
+	handler := NewHandler(newToolsFixture(t, todo.ConnectorCatalog{}).tools, NewMessageTools(relay.New()), newMemoryToolsOnly(), newScheduleFixture(nil).tools, nil, nil, nil, nil)
+	body := post(t, handler, `{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)
+	var decoded struct {
+		Result struct {
+			Tools []struct {
+				Name        string `json:"name"`
+				Description string `json:"description"`
+			} `json:"tools"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal([]byte(body), &decoded); err != nil {
+		t.Fatalf("body %s: %v", body, err)
+	}
+	var found string
+	for _, tool := range decoded.Result.Tools {
+		if tool.Name == "mytodo_type_list" {
+			found = tool.Description
+		}
+	}
+
+	for _, phrase := range []string{"options", "只能填其中的 value", "不要用其他工具或 MCP 查詢選項"} {
+		if !strings.Contains(found, phrase) {
+			t.Fatalf("description %q lacks %q", found, phrase)
+		}
 	}
 }

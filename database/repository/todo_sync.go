@@ -167,14 +167,16 @@ func (repository *SyncRepository) Replace(ctx context.Context, id int64, connect
 	if err != nil {
 		return fmt.Errorf("encode connector: %w", err)
 	}
-	result := repository.db.WithContext(ctx).Model(&models.TodoConnectorRecord{}).Where("id = ?", id).Select("*").Omit("id").Updates(&record)
-	if result.Error != nil {
-		return fmt.Errorf("update connector %d: %w", id, translateConnectorWrite(result.Error))
-	}
-	if result.RowsAffected == 0 {
-		return todosync.ErrNotFound
-	}
-	return nil
+	return repository.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&models.TodoConnectorRecord{}).Where("id = ?", id).Select("*").Omit("id").Updates(&record)
+		if result.Error != nil {
+			return fmt.Errorf("update connector %d: %w", id, translateConnectorWrite(result.Error))
+		}
+		if result.RowsAffected == 0 {
+			return todosync.ErrNotFound
+		}
+		return pruneOptionFetches(tx, id, record.Params)
+	})
 }
 
 // Delete implements todosync.ConnectorStore; the foreign keys clear the types and the default connector and delete the

@@ -21,12 +21,14 @@ const (
 var ErrNotFound = errors.New("找不到該連接器")
 
 // Param is an extra argument a connector's tool needs; {{param.<name>}} in a template stands for its value.
+// OptionsSource, when set, says where the choices of the value come from.
 type Param struct {
-	Name        string  `json:"name"`
-	Label       string  `json:"label"`
-	Description string  `json:"description"`
-	Required    bool    `json:"required"`
-	Default     *string `json:"default"`
+	Name          string         `json:"name"`
+	Label         string         `json:"label"`
+	Description   string         `json:"description"`
+	Required      bool           `json:"required"`
+	Default       *string        `json:"default"`
+	OptionsSource *OptionsSource `json:"options_source,omitempty"`
 }
 
 // Connector says how todos are pushed to an external MCP server.
@@ -121,7 +123,8 @@ func Normalize(input Input) (Connector, error) {
 }
 
 // NormalizeParams checks the parameter definitions: at most 10, unique legal names, a label of 1 to 40 characters, a
-// description of at most 200, a boolean required and a default of at most 500 characters (blank is none).
+// description of at most 200, a boolean required, a default of at most 500 characters (blank is none) and an optional
+// options source.
 func NormalizeParams(value any) ([]Param, error) {
 	items, isArray := value.([]any)
 	if !isArray {
@@ -171,7 +174,11 @@ func NormalizeParams(value any) ([]Param, error) {
 		if err != nil {
 			return nil, err
 		}
-		params = append(params, Param{Name: name, Label: label, Description: description, Required: required, Default: defaultValue})
+		source, err := normalizeOptionsSource(object["options_source"])
+		if err != nil {
+			return nil, err
+		}
+		params = append(params, Param{Name: name, Label: label, Description: description, Required: required, Default: defaultValue, OptionsSource: source})
 	}
 	return params, nil
 }
@@ -245,7 +252,9 @@ type RemoteTool struct {
 // ToolResult is what a tool call returned.
 type ToolResult struct {
 	// Text is the text content, at most ResultTextLimit characters.
-	Text       string
+	Text string
+	// Content is the same text content, at most ResultContentLimit characters.
+	Content    string
 	Structured any
 	IsError    bool
 }

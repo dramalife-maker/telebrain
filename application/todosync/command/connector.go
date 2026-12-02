@@ -15,14 +15,16 @@ import (
 type CreateConnector struct {
 	store     todosync.ConnectorStore
 	publisher event.Publisher
+	options   todosync.OptionsRefresher
 }
 
-// NewCreateConnector creates the command.
-func NewCreateConnector(store todosync.ConnectorStore, publisher event.Publisher) *CreateConnector {
-	return &CreateConnector{store: store, publisher: publisher}
+// NewCreateConnector creates the command; options fetches the parameter options after a save and may be nil.
+func NewCreateConnector(store todosync.ConnectorStore, publisher event.Publisher, options todosync.OptionsRefresher) *CreateConnector {
+	return &CreateConnector{store: store, publisher: publisher, options: options}
 }
 
-// Handle checks the input, stores the connector and returns its id. A refused input is a *todosync.InvalidError.
+// Handle checks the input, stores the connector and returns its id; the parameter options are fetched in the background
+// and a failed fetch does not fail the call. A refused input is a *todosync.InvalidError.
 func (command *CreateConnector) Handle(ctx context.Context, input todosync.Input) (int64, error) {
 	connector, err := todosync.Normalize(input)
 	if err != nil {
@@ -33,7 +35,15 @@ func (command *CreateConnector) Handle(ctx context.Context, input todosync.Input
 		return 0, err
 	}
 	command.publisher.Publish(event.TopicTodoSync)
+	refreshOptions(command.options, id, connector.Params)
 	return id, nil
+}
+
+// refreshOptions starts the background fetch of the parameter options when any parameter has an options source.
+func refreshOptions(refresher todosync.OptionsRefresher, id int64, params []todosync.Param) {
+	if refresher != nil && todosync.HasOptionsSource(params) {
+		refresher.RefreshAsync(id)
+	}
 }
 
 // OptionalString distinguishes an omitted field (Set false) from null (Set true, nil Value) and a text.
@@ -62,17 +72,18 @@ type ConnectorPatch struct {
 type UpdateConnector struct {
 	store     todosync.ConnectorStore
 	publisher event.Publisher
+	options   todosync.OptionsRefresher
 }
 
-// NewUpdateConnector creates the command.
-func NewUpdateConnector(store todosync.ConnectorStore, publisher event.Publisher) *UpdateConnector {
-	return &UpdateConnector{store: store, publisher: publisher}
+// NewUpdateConnector creates the command; options fetches the parameter options after a save and may be nil.
+func NewUpdateConnector(store todosync.ConnectorStore, publisher event.Publisher, options todosync.OptionsRefresher) *UpdateConnector {
+	return &UpdateConnector{store: store, publisher: publisher, options: options}
 }
 
 // Handle applies the patch to the stored connector and checks the result as a new connector. The stored token is kept
 // unless the patch carries one; a patch that changes the URL without a token clears it, so a token is never sent to a
 // server it was not given for. A blank update tool clears the update tool and its template. Failures are
-// todosync.ErrNotFound and *todosync.InvalidError.
+// todosync.ErrNotFound and *todosync.InvalidError. The parameter options are fetched in the background after the save.
 func (command *UpdateConnector) Handle(ctx context.Context, id int64, patch ConnectorPatch) error {
 	current, err := command.store.Get(ctx, id)
 	if err != nil {
@@ -122,6 +133,7 @@ func (command *UpdateConnector) Handle(ctx context.Context, id int64, patch Conn
 		return err
 	}
 	command.publisher.Publish(event.TopicTodoSync)
+	refreshOptions(command.options, id, connector.Params)
 	return nil
 }
 
@@ -131,6 +143,9 @@ func paramsValue(params []todosync.Param) any {
 		object := map[string]any{"name": param.Name, "label": param.Label, "description": param.Description, "required": param.Required, "default": nil}
 		if param.Default != nil {
 			object["default"] = *param.Default
+		}
+		if source := param.OptionsSource; source != nil {
+			object["options_source"] = map[string]any{"tool": source.Tool, "args": source.Args, "list_path": source.ListPath, "value_path": source.ValuePath, "label_path": source.LabelPath}
 		}
 		values = append(values, object)
 	}

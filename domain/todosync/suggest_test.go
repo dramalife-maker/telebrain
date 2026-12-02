@@ -105,3 +105,103 @@ func Test_ParseSuggestion_RejectsAnInvalidSuggestion(t *testing.T) {
 		t.Fatalf("undefined placeholder: %v", undefined)
 	}
 }
+
+var sourcedTools = []string{"create_task", "update_task", "list_projects"}
+
+const projectSuggestion = `{"create_tool":"create_task","create_args":{"name":"{{title}}","project":"{{param.project}}"},"update_tool":null,"update_args":null,"id_path":"id","status_map":{"open":"未開始","doing":"進行中","done":"已完成","cancelled":null},"params":[{"name":"project","label":"專案","description":"","required":true,"default":null,"options_source":{"tool":"list_projects","args":{},"list_path":"projects","value_path":"id","label_path":"name"}}],"notes":""}`
+
+// Feature: 連接器建議
+//
+//	Scenario: 清單裡有列出選項的工具時，建議的參數帶 options_source 指向它
+//
+// spectra-scenario: todo-connector-params / Listing tool becomes an options source
+func Test_ParseSuggestion_KeepsAnOptionsSourceNamingAListedTool(t *testing.T) {
+	suggestion, err := todosync.ParseSuggestion(projectSuggestion, sourcedTools)
+
+	if err != nil || len(suggestion.Params) != 1 || suggestion.Params[0].OptionsSource == nil || suggestion.Params[0].OptionsSource.Tool != "list_projects" ||
+		suggestion.Params[0].OptionsSource.ListPath != "projects" || suggestion.Params[0].Default != nil {
+		t.Fatalf("suggestion %+v, err %v", suggestion.Params, err)
+	}
+}
+
+// Feature: 連接器建議
+//
+//	Scenario: 選項來源的工具不在清單內、或就是建立／更新工具、或格式不對時，建議被拒並帶原因
+func Test_ParseSuggestion_RejectsUnsafeOrBrokenOptionsSources(t *testing.T) {
+	replace := func(old, new string) string { return strings.Replace(projectSuggestion, old, new, 1) }
+	tests := []struct {
+		name, answer, reason string
+	}{
+		{"unlisted tool", replace(`"tool":"list_projects"`, `"tool":"ghost"`), "建議的選項來源工具不在清單內：ghost"},
+		{"the create tool", replace(`"tool":"list_projects"`, `"tool":"create_task"`), "選項來源不能使用建立或更新工具：create_task"},
+		{"the update tool", replace(`"update_tool":null,"update_args":null`, `"update_tool":"update_task","update_args":{"task_id":"{{external_id}}"}`), ""},
+		{"placeholder in args", replace(`"args":{}`, `"args":{"q":"{{title}}"}`), "選項來源"},
+		{"bad path", replace(`"list_path":"projects"`, `"list_path":"a..b"`), "選項來源"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			answer := test.answer
+			if test.name == "the update tool" {
+				answer = strings.Replace(answer, `"tool":"list_projects"`, `"tool":"update_task"`, 1)
+				test.reason = "選項來源不能使用建立或更新工具：update_task"
+			}
+			_, err := todosync.ParseSuggestion(answer, sourcedTools)
+			if err == nil || !strings.Contains(err.Error(), test.reason) {
+				t.Fatalf("err %v, want %q", err, test.reason)
+			}
+		})
+	}
+}
+
+// Feature: 連接器建議
+//
+//	Scenario: 提示說明 options_source 的格式與限制
+func Test_BuildSuggestPrompt_ExplainsOptionsSource(t *testing.T) {
+	prompt := todosync.BuildSuggestPrompt([]todosync.RemoteTool{{Name: "create_task"}})
+
+	for _, phrase := range []string{"options_source", "list_path", "value_path", "label_path", "never the create or update tool"} {
+		if !strings.Contains(prompt, phrase) {
+			t.Fatalf("prompt lacks %q", phrase)
+		}
+	}
+}
+
+// Feature: 連接器建議
+//
+//	Scenario: 說明草稿對有選項來源的參數寫明只能從 mytodo_type_list 的選項挑、不用其他工具查、填 value
+//
+// spectra-scenario: todo-connector-params / Draft names the only source of choices
+func Test_DraftInstruction_NamesTheOnlySourceOfChoices(t *testing.T) {
+	suggestion, err := todosync.ParseSuggestion(projectSuggestion, sourcedTools)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	draft := suggestion.Instruction
+
+	for _, phrase := range []string{"「專案」（project）", "mytodo_type_list", "選項中挑一個", "填選項的 value（不是 label）", "不要用其他工具或 MCP 伺服器自己查詢選項", "先問使用者"} {
+		if !strings.Contains(draft, phrase) {
+			t.Fatalf("draft lacks %q:\n%s", phrase, draft)
+		}
+	}
+}
+
+// Feature: 連接器建議
+//
+//	Scenario: 草稿依參數種類分句；沒有參數時為空；超過 1000 字被截斷
+func Test_DraftInstruction_ByParameterKind(t *testing.T) {
+	if draft := todosync.DraftInstruction(nil); draft != "" {
+		t.Fatalf("draft without parameters %q", draft)
+	}
+	draft := todosync.DraftInstruction([]todosync.Param{{Name: "assignee", Label: "指派人", Required: true}, {Name: "note", Label: "備註"}})
+	if !strings.Contains(draft, "「指派人」（assignee）必填。") || !strings.Contains(draft, "「備註」（note）可以省略。") || strings.Contains(draft, "mytodo_type_list") {
+		t.Fatalf("draft %q", draft)
+	}
+	many := make([]todosync.Param, 0, 10)
+	for range 10 {
+		many = append(many, todosync.Param{Name: "p", Label: strings.Repeat("字", 40), OptionsSource: &todosync.OptionsSource{Tool: "t"}})
+	}
+	if length := utf8.RuneCountInString(todosync.DraftInstruction(many)); length != todosync.InstructionMaxChars {
+		t.Fatalf("length %d", length)
+	}
+}

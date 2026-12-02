@@ -5,6 +5,10 @@
 
 ## [Unreleased]
 
+### Added
+
+- 連接器參數可設「選項來源」：指定連接器上的一個工具（例如 list_projects）與清單、值、顯示文字的路徑，telebrain 會在連接器存檔後、每個同步週期與手動刷新時抓取並快取選項（最多 200 筆；失敗或超過上限保留舊選項並顯示錯誤）。大腦的 mytodo_type_list 會帶每個參數的選項（value 與 label），只能填其中的 value；GET /api/todo-connectors 每個參數多了 options、options_fetched_at、options_error，新增 POST /api/todo-connectors/{id}/params/{name}/refresh-options。待辦已存的值即使不在選項裡，推送時仍照原值。
+
 ### Fixed
 
 - 行事曆看不到今天完成的待辦（總覽看得到）：已完成的待辦現在放在完成當天，沒有期限的也會出現，提早完成的不再留在期限那天；未完成的照舊放在期限日期。月格與側欄與總覽列出同樣的已完成待辦。

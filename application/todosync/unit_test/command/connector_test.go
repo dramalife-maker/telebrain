@@ -53,7 +53,7 @@ func (f *fixture) create(t *testing.T, mutate func(*todosync.Input)) int64 {
 	if mutate != nil {
 		mutate(&input)
 	}
-	id, err := command.NewCreateConnector(f.store, f.publisher).Handle(t.Context(), input)
+	id, err := command.NewCreateConnector(f.store, f.publisher, nil).Handle(t.Context(), input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func (f *fixture) create(t *testing.T, mutate func(*todosync.Input)) int64 {
 //	  Then 合法的得到 id 並發布一次；未知佔位符回點名 titel 的 *InvalidError；同名回「已有同名的連接器」；後兩者沒有發布
 func Test_CreateConnector_Handle(t *testing.T) {
 	f := newFixture()
-	create := command.NewCreateConnector(f.store, f.publisher)
+	create := command.NewCreateConnector(f.store, f.publisher, nil)
 	unknown := validInput(t)
 	unknown.Name, unknown.CreateArgs = "other", decode(t, `{"name":"{{titel}}"}`)
 	duplicate := validInput(t)
@@ -96,7 +96,7 @@ func Test_CreateConnector_Handle(t *testing.T) {
 func Test_UpdateConnector_TokenFollowsTheURL(t *testing.T) {
 	f := newFixture()
 	id := f.create(t, nil)
-	update := command.NewUpdateConnector(f.store, f.publisher)
+	update := command.NewUpdateConnector(f.store, f.publisher, nil)
 	token := func() string { connector, _ := f.store.Get(t.Context(), id); return connector.Token }
 
 	renameErr := update.Handle(t.Context(), id, command.ConnectorPatch{Name: text("改名")})
@@ -122,7 +122,7 @@ func Test_UpdateConnector_TokenFollowsTheURL(t *testing.T) {
 func Test_UpdateConnector_KeepsOmittedFields_AndPairsTheUpdateTool(t *testing.T) {
 	f := newFixture()
 	id := f.create(t, nil)
-	update := command.NewUpdateConnector(f.store, f.publisher)
+	update := command.NewUpdateConnector(f.store, f.publisher, nil)
 	get := func() todosync.Connector { connector, _ := f.store.Get(t.Context(), id); return connector }
 
 	idErr := update.Handle(t.Context(), id, command.ConnectorPatch{IDPath: text("data.id")})

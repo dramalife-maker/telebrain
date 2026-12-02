@@ -307,7 +307,7 @@ func registerTodoTools(server *toolServer, tools *TodoTools) {
 	const whenFormat = "格式 'YYYY-MM-DD' 或 'YYYY-MM-DD HH:MM'。"
 
 	register(server, "mytodo_type_list",
-		"列出待辦類型。每種類型含給大腦的說明、連接器名稱與參數定義；name 為 null 的那筆是沒有類型的待辦，描述預設連接器。",
+		"列出待辦類型。每種類型含給大腦的說明、連接器名稱與參數定義；name 為 null 的那筆是沒有類型的待辦，描述預設連接器。參數若有 options（value 與 label 的清單），params 只能填其中的 value，不要用其他工具或 MCP 查詢選項；沒有 options 的參數照說明填或詢問使用者。",
 		objectSchema(nil),
 		func(ctx context.Context, _ struct{}) string { return tools.TypeList(ctx) })
 	register(server, "mytodo_add",

@@ -120,6 +120,8 @@ func (remote *Remote) CallTool(ctx context.Context, url, token, name string, arg
 		}
 	}
 	return todosync.ToolResult{
-		Text: todosync.TruncateChars(text.String(), todosync.ResultTextLimit), Structured: result.StructuredContent, IsError: result.IsError,
+		Text:       todosync.TruncateChars(text.String(), todosync.ResultTextLimit),
+		Content:    todosync.TruncateChars(text.String(), todosync.ResultContentLimit),
+		Structured: result.StructuredContent, IsError: result.IsError,
 	}, nil
 }

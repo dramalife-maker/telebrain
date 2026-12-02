@@ -117,6 +117,86 @@ func (store *Connectors) SaveSettings(_ context.Context, settings todosync.Setti
 	return nil
 }
 
+// Options is an in-memory todosync.OptionStore with fixed contents.
+type Options struct {
+	mutex sync.Mutex
+	// Rows are the cached options by connector id and parameter name.
+	Rows map[int64]map[string]todosync.ParamOptions
+	// Queries are the connector ids of each OptionsByConnectors call.
+	Queries [][]int64
+}
+
+var _ todosync.OptionStore = (*Options)(nil)
+
+// Set stores the state of a parameter.
+func (store *Options) Set(connectorID int64, param string, state todosync.ParamOptions) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	if store.Rows == nil {
+		store.Rows = map[int64]map[string]todosync.ParamOptions{}
+	}
+	if store.Rows[connectorID] == nil {
+		store.Rows[connectorID] = map[string]todosync.ParamOptions{}
+	}
+	store.Rows[connectorID][param] = state
+}
+
+// ReplaceOptions implements todosync.OptionStore.
+func (store *Options) ReplaceOptions(_ context.Context, connectorID int64, param, _ string, options []todosync.Option, at time.Time) error {
+	store.Set(connectorID, param, todosync.ParamOptions{Options: options, FetchedAt: &at})
+	return nil
+}
+
+// RecordFetchError implements todosync.OptionStore.
+func (store *Options) RecordFetchError(_ context.Context, connectorID int64, param, _, message string, _ time.Time) error {
+	store.mutex.Lock()
+	state := store.Rows[connectorID][param]
+	store.mutex.Unlock()
+	state.Error = &message
+	store.Set(connectorID, param, state)
+	return nil
+}
+
+// OptionsByConnectors implements todosync.OptionStore.
+func (store *Options) OptionsByConnectors(_ context.Context, connectorIDs []int64) (map[int64]map[string]todosync.ParamOptions, error) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	store.Queries = append(store.Queries, append([]int64(nil), connectorIDs...))
+	found := map[int64]map[string]todosync.ParamOptions{}
+	for _, id := range connectorIDs {
+		if row, has := store.Rows[id]; has {
+			found[id] = row
+		}
+	}
+	return found, nil
+}
+
+// Refresher is a todosync.OptionsRefresher that records the connectors it was asked to refresh.
+type Refresher struct {
+	mutex sync.Mutex
+	// Async and Sync are the connector ids of RefreshAsync and Refresh calls.
+	Async, Sync []int64
+	// Error is what Refresh returns.
+	Error error
+}
+
+var _ todosync.OptionsRefresher = (*Refresher)(nil)
+
+// RefreshAsync implements todosync.OptionsRefresher.
+func (refresher *Refresher) RefreshAsync(connectorID int64) {
+	refresher.mutex.Lock()
+	defer refresher.mutex.Unlock()
+	refresher.Async = append(refresher.Async, connectorID)
+}
+
+// Refresh implements todosync.OptionsRefresher.
+func (refresher *Refresher) Refresh(_ context.Context, connectorID int64) error {
+	refresher.mutex.Lock()
+	defer refresher.mutex.Unlock()
+	refresher.Sync = append(refresher.Sync, connectorID)
+	return refresher.Error
+}
+
 // RemoteCall is one call a Remote received.
 type RemoteCall struct {
 	Method, URL, Token, Tool string

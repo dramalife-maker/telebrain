@@ -26,17 +26,45 @@ func upstream(err error, token string) error {
 	return &UpstreamError{Message: todosync.ScrubSecret(err.Error(), token)}
 }
 
-// ListConnectors lists the connectors.
-type ListConnectors struct{ store todosync.ConnectorStore }
-
-// NewListConnectors creates the query.
-func NewListConnectors(store todosync.ConnectorStore) *ListConnectors {
-	return &ListConnectors{store: store}
+// ConnectorView is a stored connector with the cached options of its parameters by parameter name; a parameter that was
+// never fetched has no entry.
+type ConnectorView struct {
+	todosync.Connector
+	Options map[string]todosync.ParamOptions
 }
 
-// Handle returns the connectors in id order.
-func (query *ListConnectors) Handle(ctx context.Context) ([]todosync.Connector, error) {
-	return query.store.List(ctx)
+// ListConnectors lists the connectors with the cached options of their parameters.
+type ListConnectors struct {
+	store   todosync.ConnectorStore
+	options todosync.OptionStore
+}
+
+// NewListConnectors creates the query.
+func NewListConnectors(store todosync.ConnectorStore, options todosync.OptionStore) *ListConnectors {
+	return &ListConnectors{store: store, options: options}
+}
+
+// Handle returns the connectors in id order; the options of all of them are read in one query.
+func (query *ListConnectors) Handle(ctx context.Context) ([]ConnectorView, error) {
+	connectors, err := query.store.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]int64, 0, len(connectors))
+	for _, connector := range connectors {
+		if todosync.HasOptionsSource(connector.Params) {
+			ids = append(ids, connector.ID)
+		}
+	}
+	cached, err := query.options.OptionsByConnectors(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("read the cached options: %w", err)
+	}
+	views := make([]ConnectorView, 0, len(connectors))
+	for _, connector := range connectors {
+		views = append(views, ConnectorView{Connector: connector, Options: cached[connector.ID]})
+	}
+	return views, nil
 }
 
 // ListConnectorTools lists the tools of the server of a stored connector.

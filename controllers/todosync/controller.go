@@ -15,6 +15,7 @@ import (
 	"telebrain/domain/todosync"
 
 	errorpkg "pkg/error"
+	"pkg/taipei"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -40,6 +41,7 @@ type Controller struct {
 	status     *query.GetStatus
 	trigger    todosync.Trigger
 	suggest    *query.SuggestConnector
+	refresh    *command.RefreshParamOptions
 }
 
 // NewController creates the controller.
@@ -57,10 +59,11 @@ func NewController(
 	status *query.GetStatus,
 	trigger todosync.Trigger,
 	suggest *query.SuggestConnector,
+	refresh *command.RefreshParamOptions,
 ) *Controller {
 	return &Controller{
 		list: list, create: create, update: update, remove: remove, probe: probe, tools: tools, preview: preview, testPush: testPush,
-		settings: settings, saveConfig: saveConfig, status: status, trigger: trigger, suggest: suggest,
+		settings: settings, saveConfig: saveConfig, status: status, trigger: trigger, suggest: suggest, refresh: refresh,
 	}
 }
 
@@ -165,6 +168,8 @@ func describe(err error) error {
 		return errorpkg.ErrInvalidParameter.Err().WithMessage("%s", invalid.Message)
 	case errors.Is(err, todosync.ErrNotFound):
 		return errorpkg.ErrNotFound.Err().WithMessage("%s", todosync.ErrNotFound.Error())
+	case errors.Is(err, todosync.ErrParamNotFound):
+		return errorpkg.ErrNotFound.Err().WithMessage("%s", todosync.ErrParamNotFound.Error())
 	case errors.Is(err, todo.ErrNotFound):
 		return errorpkg.ErrNotFound.Err().WithMessage(missingTodo)
 	case errors.As(err, &analysis) && analysis.TimedOut:
@@ -184,28 +189,53 @@ func describe(err error) error {
 	}
 }
 
+// ParamJSON is a parameter definition with the cached choices of its options source: the choices in fetch order, the time
+// of the last successful fetch (YYYY-MM-DD HH:MM, Taiwan time) and the failure of the last attempt. A parameter without
+// an options source has no choices, no time and no failure.
+type ParamJSON struct {
+	todosync.Param
+	Options          []todosync.Option `json:"options"`
+	OptionsFetchedAt *string           `json:"options_fetched_at"`
+	OptionsError     *string           `json:"options_error"`
+}
+
+const optionsTimeLayout = "2006-01-02 15:04"
+
+func paramJSON(param todosync.Param, state todosync.ParamOptions) ParamJSON {
+	shown := ParamJSON{Param: param, Options: state.Options, OptionsError: state.Error}
+	if shown.Options == nil {
+		shown.Options = []todosync.Option{}
+	}
+	if state.FetchedAt != nil {
+		text := state.FetchedAt.In(taipei.Location).Format(optionsTimeLayout)
+		shown.OptionsFetchedAt = &text
+	}
+	return shown
+}
+
 // ConnectorJSON is a connector as the console sees it: the token is never part of it, only whether one is set and its
 // last four characters.
 type ConnectorJSON struct {
-	ID         int64            `json:"id"`
-	Name       string           `json:"name"`
-	Enabled    bool             `json:"enabled"`
-	URL        string           `json:"url"`
-	TokenSet   bool             `json:"token_set"`
-	TokenHint  string           `json:"token_hint"`
-	CreateTool string           `json:"create_tool"`
-	CreateArgs map[string]any   `json:"create_args"`
-	IDPath     string           `json:"id_path"`
-	UpdateTool *string          `json:"update_tool"`
-	UpdateArgs map[string]any   `json:"update_args"`
-	StatusMap  map[string]any   `json:"status_map"`
-	Params     []todosync.Param `json:"params"`
+	ID         int64          `json:"id"`
+	Name       string         `json:"name"`
+	Enabled    bool           `json:"enabled"`
+	URL        string         `json:"url"`
+	TokenSet   bool           `json:"token_set"`
+	TokenHint  string         `json:"token_hint"`
+	CreateTool string         `json:"create_tool"`
+	CreateArgs map[string]any `json:"create_args"`
+	IDPath     string         `json:"id_path"`
+	UpdateTool *string        `json:"update_tool"`
+	UpdateArgs map[string]any `json:"update_args"`
+	StatusMap  map[string]any `json:"status_map"`
+	Params     []ParamJSON    `json:"params"`
 }
 
-func publicConnector(connector todosync.Connector) ConnectorJSON {
-	params := connector.Params
-	if params == nil {
-		params = []todosync.Param{}
+func publicConnector(view query.ConnectorView) ConnectorJSON {
+	connector := view.Connector
+	params := make([]ParamJSON, 0, len(connector.Params))
+	for _, param := range connector.Params {
+		params = append(params, paramJSON(param, view.Options[param.Name]))
 	}
 	return ConnectorJSON{
 		ID: connector.ID, Name: connector.Name, Enabled: connector.Enabled, URL: connector.URL, TokenSet: connector.Token != "",
@@ -216,13 +246,13 @@ func publicConnector(connector todosync.Connector) ConnectorJSON {
 
 // List returns the connectors.
 func (controller *Controller) List(req *handler.EmptyRequest) error {
-	connectors, err := controller.list.Handle(req.Ctx.Context())
+	views, err := controller.list.Handle(req.Ctx.Context())
 	if err != nil {
 		return describe(err)
 	}
-	listed := make([]ConnectorJSON, 0, len(connectors))
-	for _, connector := range connectors {
-		listed = append(listed, publicConnector(connector))
+	listed := make([]ConnectorJSON, 0, len(views))
+	for _, view := range views {
+		listed = append(listed, publicConnector(view))
 	}
 	return req.Ctx.JSON(fiber.Map{"ok": true, "connectors": listed})
 }
@@ -395,6 +425,21 @@ func (controller *Controller) Suggest(req *handler.BodyRequest[Object]) error {
 		"update_tool": suggestion.UpdateTool, "update_args": suggestion.UpdateArgs, "id_path": suggestion.IDPath,
 		"status_map": suggestion.StatusMap.JSON(), "params": suggestion.Params, "notes": suggestion.Notes,
 	})
+}
+
+// RefreshOptions fetches the options of the parameter named by the name path parameter now and returns what is cached
+// afterwards; a failed fetch is shown as options_error with the previous options.
+func (controller *Controller) RefreshOptions(req *handler.EmptyRequest) error {
+	id, err := idParameter(req.Ctx)
+	if err != nil {
+		return err
+	}
+	state, err := controller.refresh.Handle(req.Ctx.Context(), id, req.Ctx.Params("name"))
+	if err != nil {
+		return describe(err)
+	}
+	shown := paramJSON(todosync.Param{}, state)
+	return req.Ctx.JSON(fiber.Map{"ok": true, "options": shown.Options, "options_fetched_at": shown.OptionsFetchedAt, "options_error": shown.OptionsError})
 }
 
 // Tools lists the tools of the server of the connector of the id path parameter.

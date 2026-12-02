@@ -9,6 +9,7 @@ import (
 
 	"telebrain/database/models"
 	"telebrain/domain/todo"
+	"telebrain/domain/todosync"
 
 	"gorm.io/gorm"
 )
@@ -171,12 +172,31 @@ func (repository *ConnectorRepository) Catalog(ctx context.Context) (todo.Connec
 		return todo.ConnectorCatalog{}, fmt.Errorf("list connectors: %w", err)
 	}
 	catalog := todo.ConnectorCatalog{Connectors: make([]todo.Connector, 0, len(rows))}
+	sourced := make([]int64, 0, len(rows))
 	for _, row := range rows {
 		var params []todo.ConnectorParam
 		if err := json.Unmarshal([]byte(row.Params), &params); err != nil {
 			return todo.ConnectorCatalog{}, fmt.Errorf("參數定義無法解析：%w", err)
 		}
+		var definitions []todosync.Param
+		if err := json.Unmarshal([]byte(row.Params), &definitions); err != nil {
+			return todo.ConnectorCatalog{}, fmt.Errorf("參數定義無法解析：%w", err)
+		}
+		if todosync.HasOptionsSource(definitions) {
+			sourced = append(sourced, row.ID)
+		}
 		catalog.Connectors = append(catalog.Connectors, todo.Connector{ID: row.ID, Name: row.Name, Params: params})
+	}
+	cached, err := loadOptions(ctx, repository.db, sourced)
+	if err != nil {
+		return todo.ConnectorCatalog{}, err
+	}
+	for index, connector := range catalog.Connectors {
+		for position, param := range connector.Params {
+			for _, option := range cached[connector.ID][param.Name].Options {
+				catalog.Connectors[index].Params[position].Options = append(catalog.Connectors[index].Params[position].Options, todo.ConnectorOption{Value: option.Value, Label: option.Label})
+			}
+		}
 	}
 	var settings []models.TodoSyncSetting
 	if err := session.Where("id = ?", 1).Find(&settings).Error; err != nil {

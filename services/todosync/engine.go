@@ -21,7 +21,13 @@ type TypeLister interface {
 	List(ctx context.Context) ([]todo.Type, error)
 }
 
-// Dependencies are the ports a sync run reads and writes through.
+// OptionsRefresher fetches the parameter options of every connector.
+type OptionsRefresher interface {
+	RefreshAll(ctx context.Context)
+}
+
+// Dependencies are the ports a sync run reads and writes through. Options is optional: when set, the sync loop fetches
+// the parameter options of every connector before each sync run.
 type Dependencies struct {
 	Connectors todosync.ConnectorStore
 	Settings   todosync.SettingsStore
@@ -29,6 +35,7 @@ type Dependencies struct {
 	Links      todosync.LinkStore
 	Remote     todosync.Remote
 	Publisher  event.Publisher
+	Options    OptionsRefresher
 }
 
 // Engine pushes local todos to the connectors they route to. A failed call is recorded on the link and does not

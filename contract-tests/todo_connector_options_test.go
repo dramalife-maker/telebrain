@@ -1,0 +1,164 @@
+package contracttests
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+
+	"telebrain/contract-tests/harness"
+)
+
+func projectList(count int) map[string]any {
+	items := make([]any, count)
+	for index := range items {
+		items[index] = map[string]any{"id": fmt.Sprintf("p-%d", index+1), "name": fmt.Sprintf("專案 %d", index+1)}
+	}
+	return map[string]any{"projects": items}
+}
+
+func projectParam(tool string) map[string]any {
+	return map[string]any{
+		"name": "project", "label": "專案", "description": "", "required": false, "default": nil,
+		"options_source": map[string]any{
+			"tool": tool, "args": map[string]any{"archived": false},
+			"list_path": "projects", "value_path": "id", "label_path": "name",
+		},
+	}
+}
+
+// projectState is the project parameter of the connector as GET /api/todo-connectors shows it.
+func projectState(ctx context.Context, t *testing.T, inst *harness.Instance, id int64) map[string]any {
+	t.Helper()
+	params, _ := findConnector(ctx, t, inst, id)["params"].([]any)
+	if len(params) != 1 {
+		t.Fatalf("params = %v", params)
+	}
+	param, _ := params[0].(map[string]any)
+	return param
+}
+
+func optionValues(t *testing.T, param map[string]any) []string {
+	t.Helper()
+	options, isList := param["options"].([]any)
+	if !isList {
+		t.Fatalf("options = %v", param["options"])
+	}
+	values := make([]string, 0, len(options))
+	for _, element := range options {
+		option, _ := element.(map[string]any)
+		value, _ := option["value"].(string)
+		values = append(values, value)
+	}
+	return values
+}
+
+// Feature: 連接器參數選項
+//
+//	Scenario: 存檔後抓到外部專案清單並快取；mytodo_type_list 帶選項；刷新失敗或超過 200 筆保留舊選項；
+//	          來源改變後舊選項先消失；待辦已存的值不在選項裡時仍照原值推送
+//
+//	對應 todo-connector-params Parameter options are fetched from the connector and cached 五個情境
+//
+// spectra-scenario: todo-connector-params / Projects become choices for the brain
+// spectra-scenario: todo-connector-params / Failed refresh keeps old choices
+// spectra-scenario: todo-connector-params / Too many items
+// spectra-scenario: todo-connector-params / Source changed
+// spectra-scenario: todo-connector-params / Value no longer offered
+func Test_TodoConnectorParams_OptionsAreFetchedAndCached(t *testing.T) {
+	verifies(t, "todo-connector-params", "Parameter options are fetched from the connector and cached")
+
+	mcp := harness.NewFakeMCP(t)
+	create := harness.DefaultCreateScript()
+	mcp.SetScripts([]harness.MCPToolScript{{Match: "list_projects", ResultJSON: projectList(3)}, create})
+	ctx, inst := startInstance(t)
+
+	body := connectorPayload("Notion", mcp.URL(), extMCPToken, "create_task")
+	body["create_args"] = map[string]any{"name": "{{title}}", "project": "{{param.project}}", "status": "{{status}}"}
+	body["params"] = []any{projectParam("list_projects")}
+	id := createConnector(ctx, t, inst, body)
+	patchSyncSettings(ctx, t, inst, http.StatusOK, map[string]any{"default_connector_id": id, "interval_hours": 3})
+
+	// Projects become choices for the brain
+	harness.Eventually(t, eventTimeout, "the options after the save", func() bool {
+		return len(optionValues(t, projectState(ctx, t, inst, id))) == 3
+	})
+	saved := projectState(ctx, t, inst, id)
+	if saved["options_fetched_at"] == nil || saved["options_error"] != nil {
+		t.Fatalf("after the first fetch = %v", saved)
+	}
+	call := mcp.WaitCall(t, "list_projects", eventTimeout)
+	if call.Arguments["archived"] != false || !strings.Contains(call.Auth, extMCPToken) {
+		t.Fatalf("list_projects call = %+v", call)
+	}
+	client := inst.NewMCPClient(ctx, t)
+	var catalog struct {
+		Types []struct {
+			Name   *string `json:"name"`
+			Params []struct {
+				Name    string `json:"name"`
+				Options []struct {
+					Value string `json:"value"`
+					Label string `json:"label"`
+				} `json:"options"`
+			} `json:"params"`
+		} `json:"types"`
+	}
+	listedTypes := inst.CallTool(ctx, t, client, "mytodo_type_list", map[string]any{})
+	if err := json.Unmarshal([]byte(listedTypes), &catalog); err != nil || len(catalog.Types) == 0 {
+		t.Fatalf("mytodo_type_list = %q: %v", listedTypes, err)
+	}
+	fallback := catalog.Types[len(catalog.Types)-1]
+	if fallback.Name != nil || len(fallback.Params) != 1 || len(fallback.Params[0].Options) != 3 ||
+		fallback.Params[0].Options[0].Value != "p-1" || fallback.Params[0].Options[2].Label != "專案 3" {
+		t.Fatalf("mytodo_type_list = %q", listedTypes)
+	}
+
+	// Failed refresh keeps old choices
+	mcp.SetScripts([]harness.MCPToolScript{{Match: "list_projects", IsError: true, Text: "project service down"}, create})
+	failed := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/todo-connectors/"+itoa(id)+"/params/project/refresh-options", nil).DecodeObject(t)
+	if message, _ := failed["options_error"].(string); !strings.Contains(message, "project service down") || len(optionValues(t, failed)) != 3 {
+		t.Fatalf("failed refresh = %v", failed)
+	}
+	if shown := projectState(ctx, t, inst, id); len(optionValues(t, shown)) != 3 || shown["options_error"] == nil || shown["options_fetched_at"] == nil {
+		t.Fatalf("after the failed refresh = %v", shown)
+	}
+
+	// Too many items
+	mcp.SetScripts([]harness.MCPToolScript{{Match: "list_projects", ResultJSON: projectList(201)}, create})
+	tooMany := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/todo-connectors/"+itoa(id)+"/params/project/refresh-options", nil).DecodeObject(t)
+	if message, _ := tooMany["options_error"].(string); !strings.Contains(message, "200") || len(optionValues(t, tooMany)) != 3 {
+		t.Fatalf("201 items = %v", tooMany)
+	}
+
+	// Value no longer offered
+	mcp.SetScripts([]harness.MCPToolScript{{Match: "list_projects", ResultJSON: projectList(2)}, create})
+	refreshed := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/todo-connectors/"+itoa(id)+"/params/project/refresh-options", nil).DecodeObject(t)
+	if refreshed["options_error"] != nil || len(optionValues(t, refreshed)) != 2 {
+		t.Fatalf("recovered refresh = %v", refreshed)
+	}
+	createTodo(ctx, t, inst, map[string]any{"title": "報價", "params": map[string]any{"project": "p-9"}})
+	runTodoSync(ctx, t, inst)
+	if pushed := mcp.WaitCall(t, "create_task", eventTimeout); pushed.Arguments["project"] != "p-9" {
+		t.Fatalf("create args = %+v", pushed.Arguments)
+	}
+
+	// Source changed
+	mcp.SetScripts([]harness.MCPToolScript{{Match: "list_workspaces", IsError: true, Text: "workspace service down"}, create})
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPatch, "/api/todo-connectors/"+itoa(id), map[string]any{
+		"params": []any{projectParam("list_workspaces")},
+	})
+	harness.Eventually(t, eventTimeout, "the new source to be tried", func() bool {
+		shown := projectState(ctx, t, inst, id)
+		message, _ := shown["options_error"].(string)
+		return strings.Contains(message, "workspace service down")
+	})
+	if shown := projectState(ctx, t, inst, id); len(optionValues(t, shown)) != 0 || shown["options_fetched_at"] != nil {
+		t.Fatalf("after the source changed = %v", shown)
+	}
+
+	inst.Console.Expect(ctx, t, http.StatusNotFound, http.MethodPost, "/api/todo-connectors/"+itoa(id)+"/params/owner/refresh-options", nil)
+	inst.Console.Expect(ctx, t, http.StatusNotFound, http.MethodPost, "/api/todo-connectors/999/params/project/refresh-options", nil)
+}
