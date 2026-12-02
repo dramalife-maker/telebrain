@@ -250,7 +250,6 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Post("/user-client/code", handler.BodyHandler(console.userClient.Code, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Post("/user-client/password", handler.BodyHandler(console.userClient.Password, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Get("/inbox/recent-dialogs", handler.ResponseHandler(console.userClient.RecentDialogs))
-		settings.Get("/inbox/search-dialogs", handler.EmptyHandler(console.userClient.SearchDialogs))
 	}
 
 	app.All("/mcp", console.mcp.Serve)
