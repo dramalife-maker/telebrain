@@ -679,7 +679,7 @@ tests:
 ---
 ### Requirement: Model catalog view in Models section
 
-The Models section SHALL show one tab per known profile (`claude-code`, `cursor`, `codex`, `agy`), each labelled with its enabled count once loaded. The `claude-code` tab SHALL load its cached list automatically (`GET /api/models?profile=claude-code`, no `refresh`) whenever the Models section becomes active. Every other profile SHALL load its cached list automatically (`GET /api/models?profile=<name>`, no `refresh`) the first time its tab is shown, and SHALL request `refresh=1` only when the operator activates its refresh control. While a refresh request is in flight, the refresh control SHALL be disabled and SHALL show a loading state. Each tab SHALL offer a search field, a show-all toggle and a summary of enabled and total models. By default the list SHALL show enabled models only; with show-all on or a non-empty search it SHALL show every matching model, marking disabled ones as disabled. Toggling a model's checkbox SHALL call `PUT /api/models/toggle` for that `(profile, model_id)`; on success the row SHALL briefly show `已生效`, and on failure the checkbox SHALL revert to its prior state and an error SHALL be shown. When a refresh request fails, the tab SHALL keep showing its previous list and SHALL display the error text.
+The Models section SHALL show one tab per known profile (`claude-code`, `cursor`, `codex`, `agy`); tab labels SHALL show the profile name only, without a model count. The `claude-code` tab SHALL load its cached list automatically (`GET /api/models?profile=claude-code`, no `refresh`) whenever the Models section becomes active. Every other profile SHALL load its cached list automatically (`GET /api/models?profile=<name>`, no `refresh`) the first time its tab is shown, and SHALL request `refresh=1` only when the operator activates its refresh control. While a refresh request is in flight, the refresh control SHALL be disabled and SHALL show a loading state. Each tab SHALL offer a search field, a show-all toggle and a summary of enabled and total models. By default the list SHALL show enabled models only; with show-all on or a non-empty search it SHALL show every matching model, marking disabled ones as disabled. Toggling a model's checkbox SHALL call `PUT /api/models/toggle` for that `(profile, model_id)`; on success the row SHALL briefly show `已生效`, and on failure the checkbox SHALL revert to its prior state and an error SHALL be shown. When a refresh request fails, the tab SHALL keep showing its previous list and SHALL display the error text.
 
 #### Scenario: Opening Models section loads Claude Code list automatically
 
@@ -703,64 +703,22 @@ The Models section SHALL show one tab per known profile (`claude-code`, `cursor`
 - **WHEN** the operator activates the `cursor` refresh control
 - **THEN** that control is disabled and shows a loading indication until the request completes
 
+#### Scenario: Tab labels carry no count
+
+- **GIVEN** the `claude-code` list has loaded with 13 enabled models
+- **WHEN** the operator looks at the Models section tabs
+- **THEN** the `claude-code` tab label shows only the profile name, and the enabled and total counts appear only in the tab's summary
+
 
 <!-- @trace
-source: remove-kiro
-updated: 2026-12-01
+source: models-tab-no-count
+updated: 2026-12-02
 code:
-  - AGENTS.md
   - CHANGELOG.md
-  - README.md
-  - cmd/rdbms/migrate/files/1795850875_create_providers_table.go
-  - cmd/rdbms/migrate/files/1796129152_remove_kiro.go
-  - cmd/rdbms/migrate/files/schema.sql
-  - cmd/rdbms/migrate/version.go
-  - contract-tests/README.md
-  - contract-tests/harness/batch11.go
-  - database/models/settings.go
-  - docs/design/architecture.md
-  - domain/modelcatalog/modelcatalog.go
-  - domain/settings/brain_probe.go
-  - domain/settings/config.go
-  - domain/settings/providers.go
-  - domain/settings/repository.go
-  - domain/settings/testdata/first_run_config.json
   - scripts/test-views.cjs
-  - services/agent/acp/backend.go
-  - services/agent/acp/kiro.go
-  - services/agent/acp/profile.go
-  - services/agent/registry.go
-  - services/mcp/server.go
+  - views/css/pages.css
   - views/index.html
-  - views/js/settings/brain-guides.js
-  - views/js/settings/readfirst.js
-tests:
-  - application/modelcatalog/modelcatalog_test.go
-  - cmd/rdbms/migrate/providers_test.go
-  - cmd/rdbms/migrate/remove_kiro_test.go
-  - cmd/rdbms/migrate/session_schema_test.go
-  - contract-tests/console_api_batch11_test.go
-  - contract-tests/harness/harness_test.go
-  - contract-tests/kiro_brain_test.go
-  - contract-tests/mytodo_prefix_test.go
-  - contract-tests/remove_kiro_upgrade_test.go
-  - contract-tests/setup_brain_test.go
-  - controllers/settings/provider_save_test.go
-  - controllers/setup/controller_test.go
-  - database/repository/model_catalog_test.go
-  - database/repository/settings_providers_test.go
-  - domain/settings/config_test.go
-  - domain/settings/providers_test.go
-  - services/agent/acp/ask_every_tool_test.go
-  - services/agent/acp/backend_test.go
-  - services/agent/acp/batch_windows_test.go
-  - services/agent/acp/kiro_test.go
-  - services/agent/environment_test.go
-  - services/agent/prober_test.go
-  - services/agent/resolver_test.go
-  - services/brain/advice_test.go
-  - services/events/publish_test.go
-  - services/mcp/permission_titles_test.go
+  - views/js/settings/models.js
 -->
 
 ---
