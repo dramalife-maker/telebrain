@@ -2515,6 +2515,19 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('logs section has no second title under the section heading and keeps its notice and text', async () => {
+      const { context, page } = await fixture(browser);
+      await page.goto('http://telebrain.test/?view=settings&section=logs');
+      await page.locator('#view-logs').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('#settings-detail-title').textContent(), '日誌');
+      assert.equal(await page.locator('#settings-effect').textContent(), '立即生效');
+      assert.equal(await page.locator('#view-logs > h1').count(), 0);
+      assert.equal(await page.locator('#view-logs h1, #view-logs h2').count(), 0);
+      assert.equal(await page.locator('#log-notice').count(), 1);
+      assert.equal(await page.locator('#log-text').isVisible(), true);
+      await context.close();
+    });
+
     // spectra-scenario: settings-web-ui / Search a field
     await check('readfirst groups have summaries, ordered headings, search, and effects', async () => {
       const { context, page, errors } = await fixture(browser, {
