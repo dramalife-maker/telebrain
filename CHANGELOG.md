@@ -7,7 +7,11 @@
 
 ### Fixed
 
-- 設定頁 AI Provider 的模型清單按「刷新目錄」（或 Codex、Cursor、Antigravity 的清單是空的）不再顯示「尚未支援從 CLI 取得模型清單」：現在會執行該 Provider 的指令列出模型（Codex codex debug models，不含 Codex 自己隱藏的模型；Cursor gent --list-models；Antigravity gy models），用該 Provider 的指令與環境變數，30 秒逾時；成功就更新清單（已有模型保留啟用狀態、新模型預設啟用、消失的刪除），失敗或 CLI 沒列出任何模型時保留原清單並說明原因。同一個 Provider 同時刷新只會執行一次。
+- 設定頁 AI Provider 的模型清單按「刷新目錄」（或 Codex、Cursor、Antigravity 的清單是空的）不再顯示「尚未支援從 CLI 取得模型清單」：現在會執行該 Provider 的指令列出模型（Codex `codex debug models`，不含 Codex 自己隱藏的模型；Cursor `agent --list-models`；Antigravity `agy models`），用該 Provider 的指令與環境變數，30 秒逾時；成功就更新清單（已有模型保留啟用狀態、新模型預設啟用、消失的刪除），失敗或 CLI 沒列出任何模型時保留原清單並說明原因。同一個 Provider 同時刷新只會執行一次。
+
+### Changed
+
+- 設定頁 AI Provider 模型清單的分頁（Claude Code、Cursor、Antigravity、Codex）不再顯示已啟用的模型數；數量只看清單下方的「已啟用 N / M」。
 
 ## [0.11.0] - 2026-12-02
 

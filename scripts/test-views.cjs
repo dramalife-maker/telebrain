@@ -2219,7 +2219,7 @@ async function check(name, body) {
       await agyCard.locator('.model-item-row').filter({ hasText: 'agy-enabled' }).waitFor();
       assert(await agyCard.locator('.model-item-row').filter({ hasText: 'agy-enabled' }).isVisible());
       assert(!await agyCard.locator('.model-item-row').filter({ hasText: 'agy-disabled' }).isVisible());
-      assert.equal(await agyTab.locator('.models-tab-count').textContent(), '1');
+      assert.equal((await agyTab.textContent()).trim(), 'Antigravity', 'the tab shows no model count');
       assert.match(await agyCard.locator('.model-summary').textContent(), /1 \/ 2/);
 
       // 5. Show all toggle
@@ -2247,7 +2247,8 @@ async function check(name, body) {
       assert.deepEqual(togglePayload, { profile: 'agy', model_id: 'agy-disabled', enabled: true });
       assert(await disabledRow.locator('.model-flash').isVisible());
       assert.equal(await disabledRow.locator('.model-flash').textContent(), '已生效');
-      assert.equal(await agyTab.locator('.models-tab-count').textContent(), '2');
+      assert.equal((await agyTab.textContent()).trim(), 'Antigravity', 'the tab shows no model count');
+      assert.match(await agyCard.locator('.model-summary').textContent(), /2 \/ 2/);
 
       // 8. Failed refresh keeps previous list and displays error
       agyShouldFail = true;

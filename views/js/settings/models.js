@@ -22,11 +22,6 @@ function updateModelCatalogCounts(profile) {
   const models = modelCache[profile] || [];
   const total = models.length;
   const enabledCount = models.filter(m => m.enabled).length;
-  const tabBtn = document.querySelector(`[data-model-profile-tab="${profile}"]`);
-  if (tabBtn) {
-    const countEl = tabBtn.querySelector('.models-tab-count');
-    if (countEl) countEl.textContent = card.dataset.loaded === '1' ? String(enabledCount) : '';
-  }
   const summaryEl = card.querySelector('.model-summary');
   if (summaryEl) {
     if (card.dataset.loaded === '1') {
