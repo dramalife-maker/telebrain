@@ -432,6 +432,8 @@ var (
 		calendarquery.NewGetCalendar,
 		calendarctrl.NewController,
 		provideChangelogController,
+		provideModelLister,
+		wire.Bind(new(modelcatalogdomain.CLIReader), new(*agent.ModelLister)),
 		modelcatalogapp.NewListModels,
 		modelcatalogapp.NewToggleModel,
 		modelsctrl.NewController,

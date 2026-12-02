@@ -190,6 +190,11 @@ func provideBrainProber(settings *repository.SettingsRepository) *agentservice.P
 	return agentservice.NewProber(agentservice.ProberOptions{Providers: settings})
 }
 
+// provideModelLister reads the model lists of the CLIs of the agent profiles.
+func provideModelLister(settings *repository.SettingsRepository) *agentservice.ModelLister {
+	return agentservice.NewModelLister(agentservice.ModelListerOptions{Providers: settings})
+}
+
 // provideScheduleDrafter asks the agent of the brain for a schedule draft.
 func provideScheduleDrafter(resolver domainagent.Resolver) appscheduledraft.Drafter {
 	return scheduledraftservice.AgentDrafter{Resolver: resolver}

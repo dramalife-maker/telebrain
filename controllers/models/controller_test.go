@@ -35,10 +35,21 @@ func (store *catalog) SetEnabled(_ context.Context, profile, modelID string, ena
 	return false, nil
 }
 
+func (store *catalog) ReplaceCLIModels(_ context.Context, _ string, _ []domain.CLIModel) error {
+	return nil
+}
+
+// noCLI is a reader of a CLI that cannot run.
+type noCLI struct{}
+
+func (noCLI) ReadModels(context.Context, string) ([]domain.CLIModel, error) {
+	return nil, &domain.RefreshFailure{Reason: "找不到指令"}
+}
+
 func call(t *testing.T, method, path, body string) (int, map[string]any) {
 	t.Helper()
 	store := &catalog{models: map[string][]domain.Model{"claude-code": {{ID: "haiku", Label: "Haiku", Source: "seed", Enabled: true}}}}
-	controller := models.NewController(modelcatalog.NewListModels(store), modelcatalog.NewToggleModel(store))
+	controller := models.NewController(modelcatalog.NewListModels(store, noCLI{}), modelcatalog.NewToggleModel(store))
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/models", handler.QueryHandler(controller.List))
 	app.Put("/api/models/toggle", handler.BodyHandler(controller.Toggle, handler.WithUnmarshalMessage("請求無法解析")))

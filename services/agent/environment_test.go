@@ -27,6 +27,9 @@ type startReport struct {
 }
 
 func TestMain(m *testing.M) {
+	if mode := os.Getenv(modelCLIEnv); mode != "" {
+		runModelCLI(mode)
+	}
 	if path := os.Getenv(reportFileEnv); path != "" {
 		encoded, _ := json.Marshal(startReport{
 			Args: os.Args[1:], ConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"),
