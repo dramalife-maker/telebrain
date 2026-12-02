@@ -133,7 +133,7 @@ code:
 ---
 ### Requirement: Config read and write with validation
 
-The settings API SHALL return a renderable configuration on every successful `GET /settings/api/config`: persisted settings from SQLite with secret fields (Telegram bot token, MCP token) masked when settings rows can be loaded, or a first-run template when settings are missing or unreadable. The MCP token SHALL be masked with the same placeholder in every response — `store`, `template`, and the invalid-store fallback — regardless of whether an underlying value exists. The JSON SHALL include `ok` true, `source` (`store` or `template`), `notice` (null when `source` is `store`), and `config`. The `config` object SHALL NOT include a `database` field. Saving SHALL validate required fields, value ranges, and port availability, and SHALL write settings to SQLite only when validation passes. Writes SHALL replace `app_settings`, `chat_allowed`, and `agents` in one transaction. The system SHALL NOT create a `config.yaml.bak` file. A secret field received with the mask placeholder SHALL retain its existing value when the original store value can be read. When no original store value can be read and the MCP token field still holds the mask placeholder, the system SHALL generate a new MCP token before validating and writing, so saving never fails for a missing MCP token.
+The settings API SHALL return a renderable configuration on every successful `GET /settings/api/config`: persisted settings from SQLite with secret fields (Telegram bot token, MCP token) masked when settings rows can be loaded, or a first-run template when settings are missing or unreadable. The MCP token SHALL be masked with the same placeholder in every response — `store`, `template`, and the invalid-store fallback — regardless of whether an underlying value exists. The JSON SHALL include `ok` true, `source` (`store` or `template`), `notice` (null when `source` is `store`), and `config`. The `config` object SHALL NOT include a `database` field. Saving SHALL validate required fields, value ranges, and port availability, and SHALL write settings to SQLite only when validation passes. Writes SHALL update the changed keys of `app_settings` (never a state flag) and replace `chat_allowed` and `agents` in one transaction; `inbox.user_client_configured` in a request SHALL be ignored, because that flag is written by the login of the user account. The system SHALL NOT create a `config.yaml.bak` file. A secret field received with the mask placeholder SHALL retain its existing value when the original store value can be read. When no original store value can be read and the MCP token field still holds the mask placeholder, the system SHALL generate a new MCP token before validating and writing, so saving never fails for a missing MCP token.
 
 #### Scenario: Secrets masked on read
 
@@ -203,13 +203,51 @@ The settings API SHALL return a renderable configuration on every successful `GE
 
 
 <!-- @trace
-source: remove-mcp-token-settings-ui
-updated: 2026-08-27
+source: app-settings-kv
+updated: 2026-12-02
 code:
-  - src/settings/handlers.rs
-  - src/settings/tests.rs
-  - src/config.rs
-  - src/settings/page.html
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
+  - database/repository/onboarding.go
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
+tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
 -->
 
 ---

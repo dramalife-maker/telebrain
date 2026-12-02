@@ -12,7 +12,7 @@
 
 ### Requirement: Runtime settings live in SQLite tables
 
-The system SHALL persist runtime configuration in the application SQLite database using tables `app_settings` (exactly one row with `id = 1`), `chat_allowed` (one row per allowed chat id), and `agents` (one row per agent name). The database file path itself SHALL NOT be stored in these tables. Opening the store SHALL apply schema for these tables.
+The system SHALL persist runtime configuration in the application SQLite database using tables `app_settings` (one row per setting key, as described by the requirement on key-value rows), `chat_allowed` (one row per allowed chat id), and `agents` (one row per agent name). The database file path itself SHALL NOT be stored in these tables. Opening the store SHALL apply schema for these tables.
 
 #### Scenario: Schema present after connect
 
@@ -21,41 +21,68 @@ The system SHALL persist runtime configuration in the application SQLite databas
 
 #### Scenario: Database path is not a settings column
 
-- **WHEN** an operator inspects `app_settings` columns
-- **THEN** there is no column that stores the SQLite file path
+- **WHEN** an operator inspects the keys of `app_settings`
+- **THEN** there is no key that stores the SQLite file path
 
-##### Example: app_settings singleton
+##### Example: app_settings key rows
 
-- **GIVEN** a freshly migrated database with imported settings
-- **WHEN** `SELECT COUNT(*) FROM app_settings` runs
-- **THEN** the count is `1` and the row has `id = 1`
+- **GIVEN** a freshly migrated database with saved settings
+- **WHEN** `SELECT key FROM app_settings ORDER BY key` runs
+- **THEN** every key is a lower-case path name of the settings API and the table has no `id` column
 
 
 <!-- @trace
-source: config-to-sqlite
-updated: 2026-08-26
+source: app-settings-kv
+updated: 2026-12-02
 code:
-  - src/settings/handlers.rs
-  - src/db/settings.rs
-  - src/db/schema.sql
-  - src/tray/mod.rs
+  - AGENTS.md
   - CHANGELOG.md
-  - src/db/mod.rs
-  - src/db/store.rs
-  - src/main.rs
-  - src/cli.rs
-  - src/settings/tests.rs
-  - src/settings/page.html
-  - src/settings/state.rs
-  - src/config.rs
-  - config.example.yaml
-  - README.md
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
+  - database/repository/onboarding.go
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
+tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
 -->
 
 ---
 ### Requirement: Store assembles and validates an in-memory Config
 
-Loading settings SHALL read `app_settings`, all `chat_allowed` rows, and all `agents` rows, assemble an in-memory `Config`, and run the same validation rules previously applied to YAML-backed configuration (non-empty allowlist, `group_id` in allowlist, `admin_id` in some `user_ids`, `home_thread_id` not literal `1`, `thread_ids` encoding rules, brain agent present and enabled). A successful load SHALL return that `Config`. A validation failure SHALL fail the load with a validation error and SHALL NOT start the full runtime as healthy. `Config` SHALL NOT have a `permissions` field, and `app_settings` SHALL NOT have a `permissions_bypass_default` column.
+Loading settings SHALL read the rows of `app_settings`, all `chat_allowed` rows, and all `agents` rows, assemble an in-memory `Config`, and run the same validation rules previously applied to YAML-backed configuration (non-empty allowlist, `group_id` in allowlist, `admin_id` in some `user_ids`, `home_thread_id` not literal `1`, `thread_ids` encoding rules, brain agent present and enabled). A successful load SHALL return that `Config`. A validation failure SHALL fail the load with a validation error and SHALL NOT start the full runtime as healthy. `Config` SHALL NOT have a `permissions` field, and `app_settings` SHALL NOT have a `permissions_bypass_default` column.
 
 #### Scenario: Valid rows load successfully
 
@@ -65,7 +92,7 @@ Loading settings SHALL read `app_settings`, all `chat_allowed` rows, and all `ag
 
 #### Scenario: admin_id missing from allowlist users fails load
 
-- **GIVEN** `app_settings.chat_admin_id` is `99` and no `chat_allowed.user_ids_json` contains `99`
+- **GIVEN** the `app_settings` row `chat.admin_id` is `99` and no `chat_allowed.user_ids_json` contains `99`
 - **WHEN** settings are loaded from the store
 - **THEN** loading fails with a validation error
 
@@ -83,31 +110,51 @@ Loading settings SHALL read `app_settings`, all `chat_allowed` rows, and all `ag
 
 
 <!-- @trace
-source: remove-permission-bypass-toggle
-updated: 2026-08-27
+source: app-settings-kv
+updated: 2026-12-02
 code:
-  - src/brain.rs
-  - src/agents/profiles/claude_code.rs
-  - src/agents/profile.rs
-  - src/settings/page.html
-  - src/db/settings.rs
-  - README.md
-  - src/agents/profiles/cursor.rs
-  - src/placeholder_status.rs
-  - src/agents/acp.rs
-  - src/scheduler.rs
-  - src/settings/tests.rs
-  - src/config.rs
-  - src/commands.rs
-  - examples/acp_smoke.rs
-  - config.example.yaml
-  - src/agents/base.rs
-  - src/agents/profiles/kiro.rs
-  - src/agents/profiles/codex.rs
-  - src/db/store.rs
-  - src/permissions.rs
-  - src/main.rs
-  - src/db/schema.sql
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
+  - database/repository/onboarding.go
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
+tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
 -->
 
 ---
@@ -337,29 +384,65 @@ code:
 ---
 ### Requirement: app_settings stores optional brain briefing template
 
-The `app_settings` table SHALL include a nullable `brain_briefing` TEXT column. Opening or migrating a store SHALL ensure that column exists. Load and save of runtime settings SHALL round-trip `brain.briefing` in the in-memory config: a missing or empty string on save SHALL persist NULL; a NULL in the database SHALL surface as an absent or empty briefing value to callers.
+The settings registry SHALL include the nullable key `brain.briefing` of `app_settings`, and a key without a row SHALL read as NULL. Load and save of runtime settings SHALL round-trip `brain.briefing` in the in-memory config: a missing or empty string on save SHALL leave the key without a row; a key without a row SHALL surface as an absent or empty briefing value to callers.
 
-#### Scenario: Column present after connect
+#### Scenario: Key is declared
 
 - **WHEN** the application opens a database
-- **THEN** `app_settings` has a `brain_briefing` column
+- **THEN** `brain.briefing` is a key of the settings registry and has no row until a briefing is saved
 
-#### Scenario: Empty string saves as NULL
+#### Scenario: Empty string saves as no row
 
 - **WHEN** settings are saved with `brain.briefing` set to an empty string
-- **THEN** `app_settings.brain_briefing` for id=1 is NULL
+- **THEN** `app_settings` has no row for `brain.briefing`
+
 
 <!-- @trace
-source: sqlite-brain-briefing
-updated: 2026-09-04
+source: app-settings-kv
+updated: 2026-12-02
 code:
-  - src/db/store.rs
-  - src/settings/tests.rs
-  - src/brain.rs
-  - src/db/settings.rs
-  - src/config.rs
-  - src/db/schema.sql
-  - src/settings/page.html
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
+  - database/repository/onboarding.go
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
+tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
 -->
 
 ---
@@ -459,35 +542,70 @@ code:
 ---
 ### Requirement: app_settings stores operator_salutation
 
-The settings SQLite schema SHALL include `app_settings.operator_salutation` as a nullable TEXT column. Loading settings into memory Config SHALL map a non-blank value to `brain.operator_salutation` and map null or blank-after-trim to `None`. Persisting Config SHALL write null when the option is absent or blank after trim. Existing databases without the column SHALL receive it via schema ensure on open.
+The settings registry SHALL include the nullable key `brain.operator_salutation` of `app_settings`. Loading settings into memory Config SHALL map a non-blank value to `brain.operator_salutation` and map a key without a row or a blank-after-trim value to `None`. Persisting Config SHALL leave the key without a row when the option is absent or blank after trim. A wide `app_settings` table of an older database SHALL carry its salutation over to this key when it is migrated.
 
-#### Scenario: New database has operator_salutation column
+#### Scenario: New database has no salutation row
 
 - **WHEN** a new settings database is created
-- **THEN** `app_settings` has a nullable `operator_salutation` column
+- **THEN** `app_settings` has no row for `brain.operator_salutation` and the salutation reads as absent
 
-#### Scenario: Legacy database gains the column
+#### Scenario: Legacy database keeps its salutation
 
-- **WHEN** an older database lacking `operator_salutation` is opened
-- **THEN** schema ensure adds the nullable column without wiping other settings
+- **WHEN** an older database whose wide `app_settings` row holds a salutation is migrated
+- **THEN** the value is stored under `brain.operator_salutation` and other settings are unchanged
 
-#### Scenario: Blank salutation stored as null
+#### Scenario: Blank salutation has no row
 
 - **WHEN** Config is saved with `brain.operator_salutation` as whitespace-only
-- **THEN** the row stores `operator_salutation` as NULL
+- **THEN** `app_settings` has no row for `brain.operator_salutation`
+
 
 <!-- @trace
-source: operator-salutation
-updated: 2026-09-05
+source: app-settings-kv
+updated: 2026-12-02
 code:
-  - src/db/settings.rs
-  - src/config.rs
-  - src/db/schema.sql
-  - src/brain.rs
-  - src/settings/page.html
-  - src/settings/tests.rs
-  - src/main.rs
-  - src/db/store.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
+  - database/repository/onboarding.go
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
+tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
 -->
 
 ---
@@ -519,23 +637,23 @@ code:
 ---
 ### Requirement: app_settings stores heartbeat settings
 
-The `app_settings` table SHALL include `heartbeat_enabled` (integer, default 0), `heartbeat_interval_minutes` (integer, default 30), and `heartbeat_active_hours` (nullable TEXT in `HH:MM-HH:MM` form). Opening or migrating a store SHALL ensure these columns exist without altering other settings. Load and save SHALL round-trip them through the in-memory `Config.heartbeat`. A blank or missing `active_hours` SHALL be persisted as NULL and loaded as absent. Loading SHALL fail validation when `interval_minutes` is less than 1 or `active_hours` is malformed or has equal start and end.
+The settings registry SHALL include the keys `heartbeat.enabled` (boolean, default false), `heartbeat.interval_minutes` (integer, default 30), and `heartbeat.active_hours` (nullable text in `HH:MM-HH:MM` form) of `app_settings`. A key without a row SHALL read as its default. Load and save SHALL round-trip them through the in-memory `Config.heartbeat`. A blank or missing `active_hours` SHALL leave its key without a row and be loaded as absent. Loading SHALL fail validation when `interval_minutes` is less than 1 or `active_hours` is malformed or has equal start and end.
 
-#### Scenario: Legacy database gains the heartbeat columns
+#### Scenario: Database without heartbeat rows reads the defaults
 
-- **GIVEN** a database whose `app_settings` has no heartbeat columns
-- **WHEN** the store opens
-- **THEN** the three heartbeat columns exist, `enabled` is false, and interval is 30, with all other settings unchanged
+- **GIVEN** a database whose `app_settings` has no heartbeat rows
+- **WHEN** the settings are loaded
+- **THEN** `enabled` is false and interval is 30, with all other settings unchanged
 
 #### Scenario: Heartbeat settings round-trip
 
 - **WHEN** settings are saved with heartbeat enabled, interval 15, and active hours `08:00-23:00`, then loaded
 - **THEN** the loaded `Config.heartbeat` has those same values
 
-#### Scenario: Blank active hours stored as NULL
+#### Scenario: Blank active hours have no row
 
 - **WHEN** settings are saved with `active_hours` as an empty string
-- **THEN** `heartbeat_active_hours` for id=1 is NULL and load returns no active-hours restriction
+- **THEN** `app_settings` has no row for `heartbeat.active_hours` and load returns no active-hours restriction
 
 #### Scenario: Invalid interval is rejected
 
@@ -544,24 +662,51 @@ The `app_settings` table SHALL include `heartbeat_enabled` (integer, default 0),
 
 
 <!-- @trace
-source: add-heartbeat
-updated: 2026-10-22
+source: app-settings-kv
+updated: 2026-12-02
 code:
-  - src/db/settings.rs
-  - src/db/store.rs
-  - src/lib.rs
-  - README.md
-  - src/db/schema.sql
-  - src/heartbeat.rs
-  - src/main.rs
-  - src/config.rs
-  - src/mcp/tools.rs
-  - src/settings/handlers.rs
-  - src/settings/page.html
-  - src/agents/profiles/claude_code.rs
-  - src/settings/tests.rs
-  - src/brain.rs
+  - AGENTS.md
   - CHANGELOG.md
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
+  - database/repository/onboarding.go
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
+tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
 -->
 
 ---
@@ -1223,4 +1368,212 @@ tests:
   - services/brain/advice_test.go
   - services/events/publish_test.go
   - services/mcp/permission_titles_test.go
+-->
+
+---
+### Requirement: Application settings are stored as key-value rows
+
+The system SHALL store application settings, secrets and state flags in table `app_settings(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL)`, where `key` is lower-case and non-empty and `value` is valid JSON. Keys SHALL use the settings API path names (for example `chat.token`, `brain.agent`, `inbox.raw_retention_days`), and state flags SHALL use the prefix `state.`. A registry in the settings domain SHALL define every key's type, default, validation, and whether it is a secret or a state flag. Writing an unknown key SHALL be rejected; reading an unknown key SHALL be ignored with a warning; a missing row SHALL read as the key's default. Values SHALL reach SQL only as bound parameters.
+
+#### Scenario: Missing key reads its default
+
+- **GIVEN** settings are saved and the row `scheduler.poll_interval_seconds` is absent
+- **WHEN** the settings are loaded
+- **THEN** the poll interval is 30
+
+#### Scenario: Corrupt stored value
+
+- **GIVEN** the row `mcp.port` holds the JSON string `"abc"`
+- **WHEN** the settings are loaded
+- **THEN** the load state is Invalid and the reason names `mcp.port` without its value
+
+#### Scenario: Unknown stored key
+
+- **GIVEN** a row `future.option` exists
+- **WHEN** the settings are loaded
+- **THEN** it is ignored, a warning is logged, and the settings load normally
+
+
+<!-- @trace
+source: app-settings-kv
+updated: 2026-12-02
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
+  - database/repository/onboarding.go
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
+tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
+-->
+
+---
+### Requirement: Settings saves write only changed keys and never state flags
+
+Saving settings from the settings API SHALL, in one transaction, write only keys whose value changed, delete the rows of keys set to empty, and update `updated_at` only for changed rows; the first save on empty settings SHALL write every non-state key. A settings save SHALL NOT write any `state.*` key; a request that carries `inbox.user_client_configured` SHALL leave `state.inbox_user_client_configured` unchanged. User-client login and disable SHALL set that state flag through a dedicated write. Settings SHALL be Empty exactly when no non-state row exists.
+
+#### Scenario: Saving one changed value
+
+- **GIVEN** saved settings
+- **WHEN** the operator changes only the heartbeat interval and saves
+- **THEN** only the row `heartbeat.interval_minutes` is written
+
+#### Scenario: Settings save keeps state flags
+
+- **GIVEN** `state.onboarding_checklist_dismissed` and `state.inbox_user_client_configured` are true
+- **WHEN** the settings page saves with `inbox.user_client_configured` false
+- **THEN** both state flags are still true
+
+#### Scenario: State rows alone do not count as saved settings
+
+- **GIVEN** a database whose only row is `state.inbox_user_client_configured`
+- **WHEN** the settings are loaded
+- **THEN** the load state is Empty
+
+
+<!-- @trace
+source: app-settings-kv
+updated: 2026-12-02
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
+  - database/repository/onboarding.go
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
+tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
+-->
+
+---
+### Requirement: Migration converts the wide app_settings row to key-value rows
+
+A migration SHALL convert an existing wide `app_settings` table into key-value rows in one transaction: rename the old table, create the key-value table, copy each column to its key, verify the copied row count, and drop the old table. NULL values, blank strings and empty secrets SHALL NOT produce rows; other values SHALL be copied even when they equal the default; state flags SHALL produce a `true` row only when set. The migration SHALL do nothing when `app_settings` is already key-value, and earlier migrations that add `app_settings` columns SHALL skip a key-value table.
+
+#### Scenario: Upgrade keeps every value
+
+- **GIVEN** a temporary database with a wide `app_settings` row including a bot token, a custom MCP port, digest times and `onboarding_checklist_dismissed = 1`
+- **WHEN** the migration runs
+- **THEN** each value is readable under its key, the token is still masked by the settings API, and `state.onboarding_checklist_dismissed` is true
+
+#### Scenario: Fresh database
+
+- **WHEN** a new database is created and every migration runs
+- **THEN** `app_settings` has exactly the columns `key`, `value` and `updated_at`
+
+<!-- @trace
+source: app-settings-kv
+updated: 2026-12-02
+code:
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
+  - database/repository/onboarding.go
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
+tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
 -->

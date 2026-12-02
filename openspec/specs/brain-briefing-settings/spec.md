@@ -8,17 +8,17 @@ TBD - created by archiving change 'sqlite-brain-briefing'. Update Purpose after 
 
 ### Requirement: Brain briefing template is stored and assembled from settings
 
-The system SHALL load the main-chat brain briefing body from `app_settings.brain_briefing` when that value is non-null and not blank after trimming. When the stored value is null or blank, the system SHALL use a built-in default template that includes the product-required briefing points (including FYR reference semantics, durable memory tool names, richMessage format guidance, the distinction between `schedule_add` for user-facing timed reminders and `followup_add` for post-handoff non-blocking MCP progress tracking, guidance to end the turn after creating a followup rather than looping status polls in the same turn, and the `{{operator}}` placeholder in operator-address guidance). The system SHALL inject placeholders as follows: every literal `{{operator}}` SHALL be replaced by the trimmed `operator_salutation` or by an empty string when that value is null or blank; when the template contains the literal placeholder `{{agents}}`, that placeholder SHALL be replaced by the agent list lines; when `{{agents}}` is absent, the system SHALL append the agent list after the template. Absence of `{{operator}}` SHALL NOT cause the system to append a salutation sentence. Saving a new template SHALL NOT resend briefing into an already-open ACP session; only subsequently created or rebuilt sessions SHALL receive the updated briefing.
+The system SHALL load the main-chat brain briefing body from the setting `brain.briefing` of `app_settings` when that value has a row and is not blank after trimming. When the key has no row or the stored value is blank, the system SHALL use a built-in default template that includes the product-required briefing points (including FYR reference semantics, durable memory tool names, richMessage format guidance, the distinction between `schedule_add` for user-facing timed reminders and `followup_add` for post-handoff non-blocking MCP progress tracking, guidance to end the turn after creating a followup rather than looping status polls in the same turn, and the `{{operator}}` placeholder in operator-address guidance). The system SHALL inject placeholders as follows: every literal `{{operator}}` SHALL be replaced by the trimmed `operator_salutation` or by an empty string when that value is null or blank; when the template contains the literal placeholder `{{agents}}`, that placeholder SHALL be replaced by the agent list lines; when `{{agents}}` is absent, the system SHALL append the agent list after the template. Absence of `{{operator}}` SHALL NOT cause the system to append a salutation sentence. Saving a new template SHALL NOT resend briefing into an already-open ACP session; only subsequently created or rebuilt sessions SHALL receive the updated briefing.
 
 #### Scenario: Null briefing uses built-in default
 
-- **WHEN** `app_settings.brain_briefing` is NULL
+- **WHEN** `app_settings` has no row for `brain.briefing`
 - **AND** a new main-chat brain session is opened
 - **THEN** the session receives a briefing derived from the built-in default template with the current enabled agents injected and `{{operator}}` substituted per salutation rules
 
 #### Scenario: Built-in default distinguishes schedule and followup
 
-- **WHEN** `app_settings.brain_briefing` is NULL
+- **WHEN** `app_settings` has no row for `brain.briefing`
 - **AND** a new main-chat brain session is opened
 - **THEN** the briefing text names `schedule_add` as the timed-reminder path
 - **AND** the briefing text names `followup_add` as the post-handoff progress-tracking path
@@ -48,60 +48,51 @@ The system SHALL load the main-chat brain briefing body from `app_settings.brain
 
 
 <!-- @trace
-source: async-mcp-followup
-updated: 2026-09-08
+source: app-settings-kv
+updated: 2026-12-02
 code:
-  - src/chat/rich_message.rs
-  - src/followup.rs
-  - src/placeholder_status.rs
-  - src/inbox/runtime.rs
-  - src/agents/acp.rs
-  - src/bin/acp_shim.rs
-  - src/inbox/record.rs
-  - src/logging.rs
-  - src/inbox/confirm.rs
-  - src/permissions.rs
-  - src/telegram_user/session_store.rs
-  - src/mcp/tools.rs
-  - tauri.conf.json
-  - src/projects.rs
-  - Cargo.toml
-  - src/mcp/relay.rs
-  - src/inbox/digest.rs
-  - src/telegram_user/receive.rs
-  - src/inbox/candidates.rs
-  - src/inbox/mention.rs
-  - src/inbox/summary.rs
-  - src/settings/handlers.rs
-  - src/telegram_user/grammers_login.rs
-  - src/db/schema.sql
-  - src/brain.rs
-  - src/lib.rs
-  - src/inbox/names.rs
-  - src/settings/state.rs
-  - src/inbox/schedule.rs
-  - src/inbox/mod.rs
-  - examples/mcp_smoke.rs
-  - src/inbox/store.rs
-  - src/inbox/gate.rs
-  - src/db/userdata.rs
-  - src/settings/tests.rs
-  - src/agents/profiles/kiro.rs
-  - src/inbox/capture.rs
-  - src/db/settings.rs
-  - src/telegram_user/auth.rs
-  - src/telegram_user/mod.rs
-  - src/agents/profiles/claude_code.rs
-  - src/inbox/classifier.rs
-  - src/agents/profiles/cursor.rs
-  - src/agents/profiles/codex.rs
-  - src/main.rs
-  - src/chat/telegram.rs
-  - src/inbox/pipeline.rs
-  - src/db/store.rs
+  - AGENTS.md
   - CHANGELOG.md
-  - src/scheduler.rs
-  - src/mcp/server.rs
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
+  - database/repository/onboarding.go
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
+tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
 -->
 
 ---

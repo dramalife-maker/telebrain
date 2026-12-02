@@ -673,7 +673,7 @@ tests:
 ---
 ### Requirement: Completion view and next steps checklist
 
-After save and start (and the inbox step when it is shown), the wizard SHALL show a completion view with a next-steps checklist. The required item SHALL ask the operator to send a message to the bot in Telegram and SHALL be checked once the brain has delivered at least one reply; when the most recent brain turn failed, the item SHALL show the failure reason and the login instructions of the selected AI Provider. The optional items SHALL be connecting the inbox, registering a project and enabling auto-start on login. Connecting the inbox and registering a project SHALL each offer a control that opens the matching settings; enabling auto-start SHALL show instructions to tick the login auto-start item in the tray icon's menu. Each optional item SHALL be checked from the server state (user client connected with at least one whitelisted chat, at least one registered project, the auto-start value present). The same checklist SHALL appear on the Overview until every item is checked or the operator dismisses it. The dismissal SHALL be stored on the server in `app_settings.onboarding_checklist_dismissed`, reported as `dismissed` by `GET /api/onboarding` and set by `POST /api/onboarding/dismiss`; saving, importing or applying settings SHALL NOT change it.
+After save and start (and the inbox step when it is shown), the wizard SHALL show a completion view with a next-steps checklist. The required item SHALL ask the operator to send a message to the bot in Telegram and SHALL be checked once the brain has delivered at least one reply; when the most recent brain turn failed, the item SHALL show the failure reason and the login instructions of the selected AI Provider. The optional items SHALL be connecting the inbox, registering a project and enabling auto-start on login. Connecting the inbox and registering a project SHALL each offer a control that opens the matching settings; enabling auto-start SHALL show instructions to tick the login auto-start item in the tray icon's menu. Each optional item SHALL be checked from the server state (user client connected with at least one whitelisted chat, at least one registered project, the auto-start value present). The same checklist SHALL appear on the Overview until every item is checked or the operator dismisses it. The dismissal SHALL be stored on the server as the state row `state.onboarding_checklist_dismissed` of `app_settings`, reported as `dismissed` by `GET /api/onboarding` and set by `POST /api/onboarding/dismiss`; saving, importing or applying settings SHALL NOT change it.
 
 #### Scenario: First reply checks the item
 
@@ -711,33 +711,51 @@ After save and start (and the inbox step when it is shown), the wizard SHALL sho
 
 
 <!-- @trace
-source: onboarding-dismiss-server
-updated: 2026-12-01
+source: app-settings-kv
+updated: 2026-12-02
 code:
   - AGENTS.md
   - CHANGELOG.md
-  - application/onboarding/command/dismiss_checklist.go
-  - application/onboarding/query/get_dismissal.go
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
   - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
   - cmd/rdbms/migrate/files/schema.sql
   - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
   - cmd/server/wire.go
   - cmd/server/wire_gen.go
-  - controllers/onboarding/controller.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
   - database/repository/onboarding.go
-  - docs/design/frontend.md
-  - domain/onboarding/dismissal.go
-  - routers/console.go
-  - scripts/test-views.cjs
-  - views/index.html
-  - views/js/settings/setup.js
-  - views/js/shell/checklist.js
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
 tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
   - cmd/rdbms/migrate/onboarding_dismissed_test.go
-  - contract-tests/setup_wizard_test.go
-  - controllers/onboarding/controller_test.go
-  - database/repository/onboarding_test.go
-  - routers/onboarding_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
 -->
 
 ---

@@ -8,7 +8,7 @@ Turn captured personal Telegram Inbox messages into concrete discussion suggesti
 
 ### Requirement: Explicit opt-in with compatible settings persistence
 
-The system SHALL expose inbox.advice_enabled as a boolean defaulting to false, store it in SQLite app_settings.inbox_advice_enabled defaulting to 0, and provide one Inbox settings toggle. Database initialization SHALL add the column and Advice tables idempotently. A settings save that omits advice_enabled SHALL preserve the stored value. Disabled Advice or an inactive user-client session SHALL prevent both analysis and unsolicited delivery without deleting saved suggestions. Disabling SHALL NOT prevent replies to previously delivered suggestions from resolving their context.
+The system SHALL expose inbox.advice_enabled as a boolean defaulting to false, store it as the key `inbox.advice_enabled` of the SQLite table app_settings defaulting to false (a key without a row reads as false), and provide one Inbox settings toggle. Database initialization SHALL create the Advice tables idempotently. A settings save that omits advice_enabled SHALL preserve the stored value. Disabled Advice or an inactive user-client session SHALL prevent both analysis and unsolicited delivery without deleting saved suggestions. Disabling SHALL NOT prevent replies to previously delivered suggestions from resolving their context.
 
 #### Scenario: Existing database remains quiet
 
@@ -29,25 +29,51 @@ The system SHALL expose inbox.advice_enabled as a boolean defaulting to false, s
 
 
 <!-- @trace
-source: inbox-proactive-advice
-updated: 2026-11-06
+source: app-settings-kv
+updated: 2026-12-02
 code:
-  - README.md
-  - src/db/schema.sql
-  - src/brain.rs
-  - src/db/settings.rs
-  - src/settings/handlers.rs
-  - src/config.rs
-  - src/inbox/advice.rs
-  - src/settings/tests.rs
-  - backups/telebrain-before-schedule-repair-20261103-210141.sqlite3
-  - src/db/store.rs
-  - src/inbox/advice_agent.rs
-  - src/inbox/mod.rs
-  - src/main.rs
-  - src/settings/page.html
-  - src/inbox/runtime.rs
-  - src/inbox/advice_store.rs
+  - AGENTS.md
+  - CHANGELOG.md
+  - application/userclient/command/login.go
+  - application/userclient/unit_test/fake/fake.go
+  - cmd/rdbms/migrate/files/1795181509_update_added_columns.go
+  - cmd/rdbms/migrate/files/1796132200_update_onboarding_dismissed.go
+  - cmd/rdbms/migrate/files/1796173624_update_app_settings_key_value.go
+  - cmd/rdbms/migrate/files/helper.go
+  - cmd/rdbms/migrate/files/schema.sql
+  - cmd/rdbms/migrate/version.go
+  - cmd/server/providers.go
+  - cmd/server/wire.go
+  - cmd/server/wire_gen.go
+  - contract-tests/README.md
+  - contract-tests/harness/batch11.go
+  - contract-tests/harness/instance.go
+  - database/models/settings.go
+  - database/repository/onboarding.go
+  - database/repository/settings.go
+  - database/repository/settings_rows.go
+  - docs/design/architecture.md
+  - docs/design/go-structure.md
+  - domain/settings/registry.go
+  - domain/settings/repository.go
+tests:
+  - application/userclient/unit_test/command/login_errors_test.go
+  - application/userclient/unit_test/command/login_test.go
+  - cmd/rdbms/migrate/app_settings_kv_test.go
+  - cmd/rdbms/migrate/inbox_todo_destination_test.go
+  - cmd/rdbms/migrate/migrate_test.go
+  - cmd/rdbms/migrate/onboarding_dismissed_test.go
+  - cmd/rdbms/migrate/providers_test.go
+  - cmd/rdbms/migrate/remove_kiro_test.go
+  - cmd/rdbms/migrate/scheduler_timezone_test.go
+  - cmd/server/user_client_wiring_test.go
+  - contract-tests/app_settings_kv_test.go
+  - contract-tests/batch9_helpers_test.go
+  - contract-tests/remove_kiro_upgrade_test.go
+  - controllers/userclient/controller_test.go
+  - database/repository/settings_keyvalue_test.go
+  - database/repository/settings_test.go
+  - domain/settings/registry_test.go
 -->
 
 ---
