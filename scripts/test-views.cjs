@@ -10074,6 +10074,27 @@ async function check(name, body) {
       await context.close();
     });
 
+    await check('automation tool: followups, sync and heartbeat hide the schedule list and sit next to the side menu', async () => {
+      const { context, page, errors } = await fixture(browser);
+      for (const [width, height] of [[1440, 900], [1024, 768], [390, 844]]) {
+        await page.setViewportSize({ width, height });
+        for (const section of ['followups', 'sync', 'heartbeat']) {
+          await page.goto(`http://telebrain.test/?view=schedule&section=${section}`);
+          await page.locator(`#automation-side [data-automation="${section}"][aria-current="page"]`).waitFor({ state: 'attached' });
+          const panel = page.locator(`#automation-${section}`);
+          await panel.waitFor();
+          assert.equal(await page.locator('#schedule-nav').isVisible(), false, `${section} at ${width}px hides the schedule list`);
+          assert.equal(await page.locator('#schedule-detail').isVisible(), false, `${section} at ${width}px hides the schedule detail`);
+          assert.equal(await panel.isVisible(), true, `${section} at ${width}px shows its content`);
+          if (width >= 800) {
+            const side = await page.locator('#automation-side').boundingBox();
+            const body = await panel.boundingBox();
+            assert(body.x >= side.x + side.width - 1 && body.x - (side.x + side.width) < 40, `${section} at ${width}px starts right after the side menu (gap ${body.x - side.x - side.width})`);
+          }
+        }
+      }      assert.deepEqual(errors, []);
+      await context.close();
+    });
     // spectra-scenario: control-console-shell / Followups by status
     // spectra-scenario: schedule-console / Hidden on the other sections
     await check('automation tool: followups list by status, read-only', async () => {
