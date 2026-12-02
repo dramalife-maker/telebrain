@@ -4204,6 +4204,7 @@ async function check(name, body) {
     // spectra-scenario: daily-planning / Done todo shows when it was completed
     // spectra-scenario: daily-planning / Change status in the editor
     // spectra-scenario: daily-planning / Unchanged due date keeps its time
+    // spectra-scenario: daily-planning / Status line hides while another status is selected
     await check('todo editor status control and status line follow the stored status, and save sends only what changed', async () => {
       const todos = [
         {
