@@ -47,7 +47,7 @@ const namedAgents = (...names) => Object.fromEntries(names.map(name => [name, { 
 
 // inboxServer 模擬使用者帳號登入與最近對話；全部是假資料，不連任何帳號。
 // dialogsAfter：登入後要讀幾次才拿得到清單；refuse：各登入步驟的拒絕訊息；stored：已存的收件匣設定。
-function inboxServer({ connected = false, configured = false, needPassword = false, brain = 'claude-code', dialogsAfter = 0, refuse = {}, stored = {} }) {
+function inboxServer({ connected = false, configured = false, credentials = false, needPassword = false, brain = 'claude-code', dialogsAfter = 0, refuse = {}, stored = {} }) {
   const state = { connected, needPassword, dialogsAfter, refuse: { ...refuse }, dialogReads: 0, readsSinceLogin: 0 };
   state.config = {
     ...config,
@@ -70,7 +70,7 @@ function inboxServer({ connected = false, configured = false, needPassword = fal
     return answer({ ok: true });
   };
   state.routes = async context => {
-    await context.route('http://telebrain.test/settings/api/user-client/status', route => route.fulfill({ json: { ok: true, connected: state.connected, user_client_configured: state.connected } }));
+    await context.route('http://telebrain.test/settings/api/user-client/status', route => route.fulfill({ json: { ok: true, connected: state.connected, user_client_configured: state.connected, credentials_stored: state.connected || configured || credentials } }));
     await context.route('http://telebrain.test/settings/api/inbox/recent-dialogs', route => {
       state.dialogReads++;
       const ready = state.connected && state.readsSinceLogin++ >= state.dialogsAfter;
@@ -86,7 +86,7 @@ async function openInboxStep(browser, inbox, url = 'http://telebrain.test/?view=
   await inbox.routes(fx.context);
   await fx.page.goto(url);
   if (url.includes('setup=inbox')) await fx.page.locator('#inbox-setup').waitFor();
-  else await fx.page.locator('#inbox-setup-open').waitFor();
+  else await fx.page.locator('#tab-inbox-account').waitFor();
   return fx;
 }
 
@@ -386,7 +386,7 @@ async function fixture(browser, options = {}) {
       };
     }
     if (url.pathname === '/api/models') body.models = options.models ? [{ id: 'fixture-model', label: '測試模型', source: 'fixture', enabled: true }] : [];
-    if (url.pathname === '/settings/api/user-client/status') body = { ok: true, connected: !!options.userClientConnected, user_client_configured: !!options.userClientConfigured || !!options.userClientConnected, receive_active: !!options.userClientConnected };
+    if (url.pathname === '/settings/api/user-client/status') body = { ok: true, connected: !!options.userClientConnected, user_client_configured: !!options.userClientConfigured || !!options.userClientConnected, credentials_stored: !!options.userClientCredentials || !!options.userClientConfigured || !!options.userClientConnected, receive_active: !!options.userClientConnected };
     if (url.pathname === '/settings/api/inbox/recent-dialogs') body = { ok: true, connected: !!options.userClientConnected, dialogs: options.recentDialogs || [] };
     await route.fulfill({ contentType: 'application/json', body: JSON.stringify(body) });
   };
@@ -700,6 +700,16 @@ async function scanHoverContrast(page, where, failures, minRatio = 4.5) {
   }
 }
 
+// 「儲存並套用」：按下後在確認視窗按「套用並重啟」；config 只在確認後才送出。
+async function confirmSaveAndApply(page) {
+  await page.locator('#save').click();
+  await page.locator('#confirm-settings-apply').click();
+}
+async function saveAndApply(page) {
+  await confirmSaveAndApply(page);
+  await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
+}
+const lastConfigCall = calls => calls.filter(c => c.path === '/settings/api/config').at(-1);
 async function check(name, body) {
   if (process.env.UI_TEST_FILTER && !name.includes(process.env.UI_TEST_FILTER)) return;
   await body();
@@ -871,6 +881,9 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: settings-web-ui / Edit and cancel
+    // spectra-scenario: settings-web-ui / Replace the bot token
+    // spectra-scenario: settings-web-ui / Keep the bot token
     await check('readfirst chat rows confirm cancel replace and open validation errors', async () => {
       const { context, page, calls } = await fixture(browser);
       const admin = page.locator('[id="f-chat.admin_id"]');
@@ -889,38 +902,41 @@ async function check(name, body) {
       assert.match(await adminRow.locator('.readfirst-value').textContent(), /456/);
       const tokenRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-chat.token"]') });
       assert.match(await tokenRow.locator('.readfirst-value').textContent(), /••••a1B2 · 已鎖定/);
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
-      assert.equal(calls.at(-1).body.chat.token, 'fixture-token', 'unchanged secret keeps its received placeholder');
+      await saveAndApply(page);
+      assert.equal(lastConfigCall(calls).body.chat.token, 'fixture-token', 'unchanged secret keeps its received placeholder');
       await tokenRow.locator('.readfirst-edit').click();
       assert.equal(await page.locator('[id="f-chat.token"]').getAttribute('type'), 'password');
       await page.locator('[id="f-chat.token"]').fill('new-token-1234');
       await tokenRow.locator('.readfirst-confirm').click();
       assert.match(await tokenRow.locator('.readfirst-value').textContent(), /新值（待儲存）/);
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
-      assert.equal(calls.at(-1).body.chat.token, 'new-token-1234');
+      await saveAndApply(page);
+      assert.equal(lastConfigCall(calls).body.chat.token, 'new-token-1234');
       assert.match(await tokenRow.locator('.readfirst-value').textContent(), /••••1234 · 已鎖定/);
       assert.notEqual(await page.evaluate(() => document.activeElement?.tagName.toLowerCase()), 'body', 'focus not on body after save');
       await adminRow.locator('.readfirst-edit').click();
       await admin.fill('789');
       await adminRow.locator('.readfirst-confirm').click();
       await context.route('**/settings/api/config', route => route.fulfill({ status: 400, json: { ok: false, errors: [{ field: 'chat.admin_id', message: '管理員錯誤' }] } }));
-      await page.locator('#save').click();
+      await confirmSaveAndApply(page);
       await page.locator('.validation-error').waitFor();
       assert(await admin.isVisible(), 'validation reopens field');
       assert.equal(await admin.inputValue(), '789');
       await context.close();
     });
 
-    await check('readfirst pending notice tracks this tab and apply dialog guards requests and focus', async () => {
+    // spectra-scenario: settings-web-ui / Unapplied brain change
+    // spectra-scenario: settings-web-ui / Save bar follows unapplied changes
+    // spectra-scenario: settings-web-ui / Cancel apply
+    await check('readfirst unapplied bar tracks this tab and apply dialog guards requests and focus', async () => {
       const { context, page, calls } = await fixture(browser);
-      assert.equal(await page.locator('#settings-pending-notice').count(), 1, 'sidebar contains pending notice');
+      assert.equal(await page.locator('#settings-pending-notice').count(), 0, 'sidebar no longer holds the apply notice');
+      assert.equal(await page.locator('#apply').count(), 0);
       await modifyField(page, '[id="f-chat.admin_id"]', '456');
+      await page.locator('#settings-save-bar').waitFor();
+      assert.match(await page.locator('#settings-change-count').textContent(), /有 1 項變更尚未套用/);
+      assert.equal((await page.locator('#settings-save-bar button').allTextContents()).join('|'), '放棄|儲存並套用');
+      assert.equal(await page.locator('#settings-badge-chat').getAttribute('hidden'), null, 'menu marks the section');
       await page.locator('#save').click();
-      await page.locator('#settings-pending-notice').waitFor();
-      assert.match(await page.locator('#settings-pending-text').textContent(), /聊天/);
-      await page.locator('#apply').click();
       const dialog = page.locator('#settings-apply-dialog');
       assert(await dialog.isVisible());
       assert.equal(await dialog.getAttribute('role'), 'alertdialog');
@@ -930,20 +946,24 @@ async function check(name, body) {
       assert(await dialog.evaluate(e => e.contains(document.activeElement)));
       await page.keyboard.press('Escape');
       assert(!await dialog.isVisible());
-      assert(await page.locator('#apply').evaluate(e => e === document.activeElement));
-      assert(!calls.some(c => c.path === '/settings/api/apply'));
-      await page.reload();
-      await page.locator('#settings-pending-notice').waitFor();
-      assert.equal(await page.locator('#settings-pending-text').textContent(), '已儲存的變更要重啟才會生效');
-      await modifyField(page, '[id="f-chat.admin_id"]', '789');
-      await page.locator('#apply').click();
+      assert(await page.locator('#save').evaluate(e => e === document.activeElement));
+      assert.deepEqual(calls.filter(c => c.path === '/settings/api/config' || c.path === '/settings/api/apply'), [], 'nothing is sent before the confirmation');
+      await page.locator('#save').click();
       await page.locator('#confirm-settings-apply').click();
       await page.waitForFunction(() => !document.getElementById('reconnect-notice').hidden);
       assert.deepEqual(calls.slice(-2).map(c => c.path), ['/settings/api/config', '/settings/api/apply']);
-      assert.equal(calls.at(-2).body.chat.admin_id, 789);
+      assert.equal(calls.at(-2).body.chat.admin_id, 456);
+      assert(await page.locator('#settings-save-bar').isHidden(), 'the bar goes away once applied');
       await context.close();
     });
 
+    // spectra-scenario: settings-web-ui / Pending bar after reload
+    await check('readfirst unapplied bar shows for changes saved but not applied', async () => {
+      const { context, page } = await fixture(browser, { pendingApply: true });
+      await page.locator('#settings-save-bar').waitFor();
+      assert.match(await page.locator('#settings-change-count').textContent(), /已儲存的變更尚未套用/);
+      await context.close();
+    });
     await check('shared confirmation dialog supports custom title, escape restores focus, and alternative callback', async () => {
       const { context, page } = await fixture(browser);
       const btn = page.locator('#settings-search');
@@ -1032,14 +1052,15 @@ async function check(name, body) {
       await row.locator('.remove-row').first().click();
       await page.locator('#confirm-settings-apply').click();
       assert.equal(await page.evaluate(() => settingsDirty()), true, 'dirty after confirm delete');
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
+      await saveAndApply(page);
       const lastSave = calls.find(c => c.path === '/settings/api/config');
       assert.deepEqual(lastSave?.body?.chat?.allowed, {}, 'payload does not contain deleted chat');
       await context.close();
     });
 
-    await check('inbox whitelist section supports tabs with counts, add from recent marks new and saves, shows hint when disconnected', async () => {
+    // spectra-scenario: settings-web-ui / Add a watched group without a wizard
+    // spectra-scenario: settings-web-ui / Ticked chat keeps its title as label
+    await check('inbox watched chats are ticked in place, saved at once, and failures restore the ticks', async () => {
       const whitelistConfig = {
         ...config,
         inbox: {
@@ -1051,191 +1072,128 @@ async function check(name, body) {
       const recentDialogs = [
         { chat_id: 333, title: '讀書會', is_group: true },
         { chat_id: 444, title: '阿明', is_group: false },
+        { chat_id: 111, title: '小美', is_group: false },
       ];
-      const { context, page, calls } = await fixture(browser, {
-        config: whitelistConfig,
-        userClientConnected: true,
-        recentDialogs,
-      });
-
-      // 1. Go to whitelist via section=whitelist
+      const { context, page, calls } = await fixture(browser, { config: whitelistConfig, userClientConnected: true, recentDialogs });
       await page.locator('[data-tool="settings"]').click();
-      await page.locator('[data-section="whitelist"]').click();
-      assert(await page.locator('[data-section-panel="whitelist"]').isVisible(), 'whitelist section is visible');
-
-      // 2. Tabs and counts
-      const dmTab = page.locator('#tab-wl-dm');
-      const grpTab = page.locator('#tab-wl-grp');
-      assert.match(await dmTab.textContent(), /私訊.*1/);
-      assert.match(await grpTab.textContent(), /群組.*1/);
-
-      // Edit existing whitelist item label
-      const xiaomeiRow = page.locator('#dm-whitelist-rows .item-row', { hasText: '小美' });
-      await xiaomeiRow.locator('.edit-row').click();
-      const labelInput = xiaomeiRow.locator('[data-f="label"]');
-      assert(await labelInput.isVisible(), 'label input visible in editor');
-      await labelInput.fill('小美（同事）');
-      await xiaomeiRow.locator('.edit-done').click();
-      assert.equal(await xiaomeiRow.locator('.whitelist-name').textContent(), '小美（同事）');
-
-      await page.locator('#add-dm-whitelist').click();
-      const dmRows = page.locator('#dm-whitelist-rows .item-row');
-      assert.equal(await dmRows.count(), 2);
-      assert.equal(await dmRows.first().locator('[data-f="chat-id"]').inputValue(), '', 'new DM row is first');
-      assert.equal(await dmRows.nth(1).locator('.whitelist-name').textContent(), '小美（同事）');
-
-      // 3. Switch to group tab
-      await grpTab.click();
-      assert.equal(await grpTab.getAttribute('aria-selected'), 'true');
-      assert(await page.locator('#group-whitelist-panel').isVisible());
-      assert(!await page.locator('#dm-whitelist-panel').isVisible());
-
-      // 4. Recent dialogs shows only groups not yet whitelisted (讀書會)
-      const recentBox = page.locator('#inbox-recent-dialogs');
-      await recentBox.locator('button', { hasText: '讀書會' }).waitFor();
-      assert.match(await recentBox.textContent(), /讀書會/);
-      assert(!await recentBox.locator('button', { hasText: '阿明' }).isVisible(), 'DM is not listed in group tab recent');
-
-      // 5. Add 讀書會 from recent
-      await recentBox.locator('button', { hasText: '讀書會' }).click();
-      const newEntry = page.locator('#group-whitelist-rows .item-row', { hasText: '讀書會' });
-      assert(await newEntry.isVisible(), '讀書會 added to group whitelist');
-      assert(await newEntry.locator('.badge-new').isVisible(), 'marked as newly added');
-      assert.match(await grpTab.textContent(), /群組.*2/, 'count incremented');
-      assert(!await recentBox.locator('button', { hasText: '讀書會' }).isVisible(), 'removed from recent list');
-
-      // 6. Save payload contains the new entry
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
-      const lastSave = calls.find(c => c.path === '/settings/api/config');
-      assert.deepEqual(
-        lastSave?.body?.inbox?.group_whitelist,
-        [{ chat_id: 222, label: '工作組' }, { chat_id: 333, label: '讀書會' }],
-        'saved payload contains new group whitelist entry'
-      );
-      assert.deepEqual(
-        lastSave?.body?.inbox?.dm_whitelist,
-        [{ chat_id: 111, label: '小美（同事）' }],
-        'saved payload contains updated whitelist item label'
-      );
-
-      // 7. Check disconnected hint
-      await context.route('**/settings/api/user-client/status', route => route.fulfill({
-        contentType: 'application/json',
-        body: JSON.stringify({ ok: true, connected: false, user_client_configured: false })
-      }));
-      await context.route('**/settings/api/inbox/recent-dialogs', route => route.fulfill({
-        contentType: 'application/json',
-        body: JSON.stringify({ ok: true, connected: false, dialogs: [] })
-      }));
-      await page.locator('#inbox-refresh-dialogs').click();
-      await page.waitForTimeout(100);
-      assert.match(await page.locator('#inbox-dialogs-hint').textContent(), /需先連線.*個人帳號/);
-
-      // 8. Test Inbox Rules links to whitelist
       await page.locator('[data-section="inbox"]').click();
-      await page.locator('#go-whitelist').click();
-      assert(await page.locator('[data-section-panel="whitelist"]').isVisible(), 'go-whitelist navigated to whitelist section');
+      assert.equal(await page.locator('#tab-inbox-watch').getAttribute('aria-selected'), 'true');
+      assert.equal(await page.locator('#settings-effect').textContent(), '立即生效');
+      await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="333"]').waitFor();
+      const rows = async slot => page.locator(slot + ' .inbox-watch-row').evaluateAll(nodes => nodes.map(n => [n.dataset.chatId, n.querySelector('.inbox-watch-name').textContent, n.querySelector('input').checked]));
+      assert.deepEqual(await rows('#inbox-watch-dms'), [['444', '阿明', false], ['111', '小美', true]]);
+      assert.deepEqual(await rows('#inbox-watch-groups'), [['333', '讀書會', false], ['222', '工作組', true]]);
+      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 2 個');
 
+      // other fields that are still unsaved stay unsaved
+      await page.evaluate(() => { setVal('f-inbox.raw_retention_days', 99); updateSettingsState(); });
+      assert.equal(await page.evaluate(() => settingsChanges().join(',')), 'inbox.raw_retention_days');
+
+      await page.locator('#inbox-watch-search').fill('讀書');
+      assert.deepEqual(await page.locator('#inbox-watch-groups .inbox-watch-row').evaluateAll(nodes => nodes.map(n => n.dataset.chatId)), ['333']);
+      await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="333"] input').check();
+      await page.waitForFunction(() => document.getElementById('inbox-watch-count').textContent === '已勾選 3 個');
+      await page.waitForFunction(() => settingsChanges().length === 1);
+      const saves = () => calls.filter(c => c.path === '/settings/api/setup/inbox');
+      assert.deepEqual(saves().at(-1).body, { dm_whitelist: [{ chat_id: 111, label: '小美' }], group_whitelist: [{ chat_id: 222, label: '工作組' }, { chat_id: 333, label: '讀書會' }], advice_enabled: false });
+      assert.equal(await page.evaluate(() => settingsChanges().join(',')), 'inbox.raw_retention_days', 'saving chats leaves the other unsaved edit alone');
+      assert.equal(calls.filter(c => c.path === '/settings/api/config').length, 0, 'ticking does not go through the settings save');
+      assert.equal(await page.locator('#tab-inbox-watch').getAttribute('aria-selected'), 'true', 'the page stays on the watched chats');
+
+      // the advice switch saves at once too
+      await page.locator('#inbox-watch-search').fill('');
+      await page.locator('[id="f-inbox.advice_enabled"]').check();
+      await page.waitForFunction(() => document.querySelector('[id="f-inbox.advice_enabled"]').checked);
+      await page.waitForFunction(count => count === 2, saves().length);
+      assert.equal(saves().at(-1).body.advice_enabled, true);
+
+      // quick ticks end in one consistent state
+      await context.route('**/settings/api/setup/inbox', async route => {
+        calls.push({ path: '/settings/api/setup/inbox', method: 'PUT', body: route.request().postDataJSON() });
+        await new Promise(resolve => setTimeout(resolve, 150));
+        return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+      });
+      const before = saves().length;
+      await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="444"] input').check();
+      await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="111"] input').uncheck();
+      await page.waitForFunction(count => count >= 2, saves().length - before).catch(() => {});
+      await page.waitForTimeout(500);
+      assert.deepEqual(saves().at(-1).body.dm_whitelist, [{ chat_id: 444, label: '阿明' }], 'the last request carries both ticks');
+      assert(saves().length - before <= 2, 'quick ticks are queued, not sent one request each at the same time');
+
+      // a refused save puts the ticks back
+      await context.route('**/settings/api/setup/inbox', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"資料庫忙碌"}' }));
+      await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="111"] input').check();
+      await page.locator('#inbox-watch-error').waitFor();
+      assert.match(await page.locator('#inbox-watch-error').textContent(), /沒有儲存：資料庫忙碌/);
+      assert.equal(await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="111"] input').isChecked(), false, 'the refused tick is undone');
+      assert.equal(await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="444"] input').isChecked(), true);
       await context.close();
     });
 
-    await check('recent dialogs drops stale concurrent responses and avoids duplicates on tab switch, not fetched when in inbox section', async () => {
+    await check('inbox dialogs are not fetched outside the inbox section and quick refreshes show no duplicates', async () => {
       let recentCallCount = 0;
-      const recentDialogs = [
-        { chat_id: 501, title: '對話一', is_group: false },
-        { chat_id: 502, title: '對話二', is_group: false },
-      ];
-      const { context, page } = await fixture(browser, {
-        userClientConnected: true,
-        recentDialogs,
-      });
-
+      const { context, page } = await fixture(browser, { userClientConnected: true });
       await context.route('**/settings/api/inbox/recent-dialogs', async route => {
         recentCallCount++;
         await new Promise(r => setTimeout(r, 120));
         return route.fulfill({
           contentType: 'application/json',
-          body: JSON.stringify({
-            ok: true,
-            connected: true,
-            dialogs: [
-              { chat_id: 501, title: '對話一', is_group: false },
-              { chat_id: 502, title: '對話二', is_group: false },
-            ]
-          })
+          body: JSON.stringify({ ok: true, connected: true, dialogs: [{ chat_id: 501, title: '對話一', is_group: false }, { chat_id: 502, title: '對話二', is_group: false }] }),
         });
       });
-
       await page.locator('[data-tool="settings"]').click();
-      await page.locator('[data-section="whitelist"]').click();
-
-      const dmTab = page.locator('#tab-wl-dm');
-      const grpTab = page.locator('#tab-wl-grp');
-      await grpTab.click();
-      await dmTab.click();
-
-      await page.waitForTimeout(350);
-      const rows = page.locator('#inbox-recent-dialogs .recent-dialog-row');
-      const chatIds = await rows.locator('button').evaluateAll(btns => btns.map(b => b.dataset.chatId));
-      assert(chatIds.length > 0, 'dialogs displayed');
-      assert.equal(new Set(chatIds).size, chatIds.length, `no duplicate chat_ids, found: ${JSON.stringify(chatIds)}`);
-
-      const countBeforeInbox = recentCallCount;
       await page.locator('[data-section="inbox"]').click();
-      await page.waitForTimeout(100);
-      assert.equal(recentCallCount, countBeforeInbox, 'recent-dialogs not called when navigating to inbox section');
-
+      await page.locator('#inbox-watch-refresh').click();
+      await page.locator('#inbox-watch-refresh').click();
+      await page.waitForTimeout(450);
+      const ids = await page.locator('#inbox-watch-dms .inbox-watch-row').evaluateAll(nodes => nodes.map(n => n.dataset.chatId));
+      assert.deepEqual(ids, ['501', '502']);
+      const countBefore = recentCallCount;
+      await page.locator('[data-section="brain"]').click();
+      await page.waitForTimeout(150);
+      assert.equal(recentCallCount, countBefore, 'recent dialogs are not fetched while another section is open');
       await context.close();
     });
 
-    await check('personal account row displays connected, needs re-login, or not configured, expands and collapses login steps', async () => {
-      // 1. Not configured
-      const { context, page } = await fixture(browser, {
-        userClientConnected: false,
-        userClientConfigured: false,
-      });
+    // spectra-scenario: settings-web-ui / Re-login after the session expired
+    // spectra-scenario: settings-web-ui / Chat picker requires a connected account
+    await check('inbox account tab shows connected, disconnected with stored credentials, or not connected', async () => {
+      const { context, page } = await fixture(browser, { userClientConnected: false, userClientConfigured: false });
       await page.locator('[data-tool="settings"]').click();
       await page.locator('[data-section="inbox"]').click();
+      await page.locator('#tab-inbox-watch').waitFor();
+      assert.equal(await page.locator('#inbox-watch-offline').isVisible(), true, 'watched chats ask for a connection first');
+      await page.locator('#inbox-watch-to-account').click();
+      assert.equal(await page.locator('#user-client-account-value').textContent(), '尚未連接個人帳號');
+      assert.equal(await page.locator('#user-client-account-btn').textContent(), '連接帳號');
+      assert.equal(await page.locator('#inbox-change-key').isHidden(), true);
+      assert.equal(await page.locator('#inbox-disconnected-note').isHidden(), true);
+      assert.equal(await page.locator('#inbox-connect-overlay').isHidden(), true);
 
-      const accountRow = page.locator('#user-client-account-row');
-      assert(await accountRow.isVisible(), 'account row is visible');
-      assert.equal(await accountRow.locator('#user-client-account-value').textContent(), '未設定');
-      const loginBtn = accountRow.locator('#user-client-account-btn');
-      assert.equal(await loginBtn.textContent(), '登入');
-      const steps = page.locator('#user-client-steps');
-      assert(!await steps.isVisible(), 'steps hidden initially');
-
-      // Click 登入 to reveal steps
-      await loginBtn.click();
-      assert(await steps.isVisible(), 'steps revealed after clicking login');
-
-      // Click cancel to collapse
-      await page.locator('#uc-cancel').click();
-      assert(!await steps.isVisible(), 'steps collapsed after clicking cancel');
-
-      // 2. Needs re-login
       await context.route('**/settings/api/user-client/status', route => route.fulfill({
         contentType: 'application/json',
-        body: JSON.stringify({ ok: true, connected: false, user_client_configured: true })
+        body: JSON.stringify({ ok: true, connected: false, user_client_configured: false, credentials_stored: true }),
       }));
       await page.evaluate(() => refreshUserClientStatus());
-      assert.equal(await accountRow.locator('#user-client-account-value').textContent(), '需要重新登入');
-      assert.equal(await loginBtn.textContent(), '重新登入');
+      assert.equal(await page.locator('#user-client-account-value').textContent(), '個人帳號已斷線，收件匣暫停收訊');
+      assert.equal(await page.locator('#user-client-account-btn').textContent(), '重新登入');
+      assert.equal(await page.locator('#inbox-disconnected-note').isVisible(), true, 'the section says the account is disconnected');
+      assert.equal(await page.locator('#inbox-disconnected-relogin').isVisible(), true);
+      assert.equal(await page.locator('#inbox-change-key').isVisible(), true);
 
-      // 3. Connected
       await context.route('**/settings/api/user-client/status', route => route.fulfill({
         contentType: 'application/json',
-        body: JSON.stringify({ ok: true, connected: true, user_client_configured: true, receive_active: true })
+        body: JSON.stringify({ ok: true, connected: true, user_client_configured: true, credentials_stored: true, receive_active: true }),
       }));
       await page.evaluate(() => refreshUserClientStatus());
-      assert.equal(await accountRow.locator('#user-client-account-value').textContent(), '已連線');
-      assert.equal(await loginBtn.textContent(), '重新登入');
-      assert(!await steps.isVisible(), 'steps remain hidden when connected');
-
+      assert.equal(await page.locator('#user-client-account-value').textContent(), '已連線');
+      assert.equal(await page.locator('#user-client-account-btn').textContent(), '重新登入');
+      assert.equal(await page.locator('#inbox-disconnected-note').isHidden(), true);
       await context.close();
     });
-
+    // spectra-scenario: settings-web-ui / Search by skill
+    // spectra-scenario: settings-web-ui / Disable instead of delete
     await check('agent list supports search, expand, disable, delete alternative, add, and session effect', async () => {
       const { context, page, calls } = await fixture(browser, {
         config: {
@@ -1250,7 +1208,8 @@ async function check(name, body) {
       await page.locator('[data-section="agents"]').click();
 
       // 1. Effect notice
-      assert.equal(await page.locator('#settings-effect').textContent(), '◇ 儲存後，下次開啟工作階段生效');
+      assert.equal(await page.locator('#settings-effect').textContent(), '重啟後生效');
+      assert.equal(await page.locator('#settings-effect-note').textContent(), '套用後，下次開啟工作階段才用新設定');
 
       // 2. Search by skill
       const search = page.locator('#agent-search');
@@ -1277,7 +1236,7 @@ async function check(name, body) {
       await toggleBtn.click();
       assert.equal(await toggleBtn.textContent(), '啟用');
       assert.equal(await reviewRow.locator('.agent-status').textContent(), '停用');
-      assert.match(await page.locator('#settings-change-count').textContent(), /^1 項未儲存/);
+      assert.match(await page.locator('#settings-change-count').textContent(), /^有 1 項變更尚未套用/);
 
       // Re-enable
       await toggleBtn.click();
@@ -1308,7 +1267,7 @@ async function check(name, body) {
       assert(!await overlay.isVisible());
       assert(await translateRow.isVisible());
       assert.equal(await translateRow.locator('.agent-status').textContent(), '停用');
-      assert.match(await page.locator('#settings-change-count').textContent(), /^1 項未儲存/);
+      assert.match(await page.locator('#settings-change-count').textContent(), /^有 1 項變更尚未套用/);
 
       // 6. Add new agent
       await page.locator('#add-agent').click();
@@ -1317,9 +1276,8 @@ async function check(name, body) {
       await firstRow.locator('[data-f="good_at"]').fill('整理筆記');
 
       // Save
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
-      const lastCall = calls.at(-1).body;
+      await saveAndApply(page);
+      const lastCall = lastConfigCall(calls).body;
       assert.equal(lastCall.agents['助手'].good_at, '整理筆記');
       assert.equal(lastCall.agents['助手'].enabled, true);
       assert.equal(lastCall.agents['翻譯'].enabled, false);
@@ -1808,59 +1766,105 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('inbox settings reopen the step at chat picking with the current whitelist checked', async () => {
-      const inbox = inboxServer({ connected: true, configured: true, stored: { advice_enabled: false, dm_whitelist: [{ chat_id: 5, label: '我取的名字' }, { chat_id: 77, label: '舊朋友' }], group_whitelist: [] } });
+    // spectra-scenario: settings-web-ui / Re-login after the session expired
+    // spectra-scenario: settings-web-ui / Re-login skips stored credentials
+    // spectra-scenario: settings-web-ui / Masked api_hash keeps prior value on login start
+    await check('inbox reconnect dialog skips the API key, closes after login and keeps the watched chats', async () => {
+      const inbox = inboxServer({
+        credentials: true,
+        stored: { dm_whitelist: [{ chat_id: 5, label: '小美' }, { chat_id: 77, label: '舊朋友' }], group_whitelist: [{ chat_id: -100, label: '家' }], user_client_api_id: 12345, user_client_api_hash: '__MASK__' },
+      });
       const { context, page, calls, errors } = await openInboxStep(browser, inbox, 'http://telebrain.test/?view=settings&section=inbox');
-      assert.equal(await page.locator('#inbox-setup').isVisible(), false);
-      await page.locator('#inbox-setup-open').click();
-      await page.locator('#inbox-setup-dms input[value="6"]').waitFor();
-      assert.equal(await page.locator('#inbox-setup-phone').isVisible(), false);
-      assert.equal(await page.locator('#inbox-setup-steps').isVisible(), false);
-      assert.equal(await page.locator('#inbox-setup-skip').innerText(), '返回設定');
-      assert.deepEqual(await inboxChoices(page), { dms: [['5', '我取的名字', true], ['77', '舊朋友', true], ['6', '6', false]], groups: [['-100', '家', false]] });
-      assert.equal(await page.locator('#inbox-setup-advice').isChecked(), false, 'a configured inbox keeps its switch');
-      await page.locator('#inbox-setup-dms input[value="77"]').uncheck();
-      await page.locator('#inbox-setup-save').click();
-      await page.locator('#banner.info').filter({ hasText: '立即生效' }).waitFor();
-      assert.deepEqual(calls.at(-1).body, { dm_whitelist: [{ chat_id: 5, label: '我取的名字' }], group_whitelist: [], advice_enabled: false });
-      assert.equal(await page.locator('[data-section-panel="inbox"]').isVisible(), true);
-      assert.equal(await page.locator('#view-settings nav.side').isVisible(), true);
+      await page.locator('#inbox-disconnected-note').waitFor();
+      assert.match(await page.locator('#inbox-disconnected-note').textContent(), /個人帳號已斷線，收件匣暫停收訊/);
+      await page.locator('#inbox-disconnected-relogin').click();
+      assert.equal(await page.locator('#inbox-connect-overlay').isVisible(), true);
+      assert.equal(await page.locator('#inbox-connect-title').textContent(), '重新登入 Telegram');
+      await page.locator('#inbox-setup-phone').waitFor();
+      assert.equal(await page.locator('#inbox-setup-credentials').isVisible(), false, 'no credential fields are asked');
+      assert.equal(await page.locator('#inbox-setup-guide').isVisible(), false);
+      assert.deepEqual(await page.locator('#inbox-connect-steps li:visible').allTextContents(), ['手機號碼', '驗證碼']);
+      assert.equal(await page.locator('#inbox-setup-skip').innerText(), '取消');
+      await page.locator('#inbox-setup-phone').fill('+886900000000');
+      await page.locator('#inbox-setup-send').click();
+      await page.locator('#inbox-setup-code').fill('12345');
+      await page.locator('#inbox-setup-sign-in').click();
+      await page.locator('#inbox-connect-overlay').waitFor({ state: 'hidden' });
+      assert.deepEqual(calls.map(c => `${c.method} ${c.path}`), ['POST /settings/api/user-client/start', 'POST /settings/api/user-client/code'], 'the whitelist is not written again');
+      assert.deepEqual(calls[0].body, { api_id: 12345, api_hash: '__MASK__', phone: '+886900000000' });
+      await page.locator('#banner.info').filter({ hasText: '已重新登入' }).waitFor();
+      assert.equal(await page.locator('#inbox-disconnected-note').isHidden(), true);
+      assert.equal(await page.locator('#user-client-account-value').textContent(), '已連線');
+      await page.locator('#tab-inbox-watch').click();
+      await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="77"]').waitFor();
+      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 3 個');
+
+      // 更換 API 金鑰 reveals the credential fields and starts them empty
+      await page.locator('#tab-inbox-account').click();
+      await page.locator('#inbox-change-key').click();
+      await page.locator('#inbox-setup-api-id').waitFor();
+      assert.equal(await page.locator('#inbox-setup-credentials').isVisible(), true);
+      assert.equal(await page.locator('#inbox-setup-api-hash').inputValue(), '');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#inbox-connect-overlay').isHidden(), true, 'Escape cancels the dialog');
       assert.deepEqual(errors, []);
       await context.close();
     });
 
-    await check('inbox settings reopen a skipped step at the instructions and refuse unsaved changes', async () => {
+    // spectra-scenario: setup-wizard / Reopen after skipping
+    await check('inbox connect dialog logs in, picks chats, saves them and closes', async () => {
       const inbox = inboxServer({});
       const { context, page, calls, errors } = await openInboxStep(browser, inbox, 'http://telebrain.test/?view=settings&section=inbox');
-      await page.evaluate(() => { setVal('f-inbox.raw_retention_days', 99); updateSettingsState(); });
-      await page.locator('#inbox-setup-open').click();
-      await page.locator('#banner.error').filter({ hasText: '先儲存或捨棄' }).waitFor();
-      assert.equal(await page.locator('#inbox-setup').isVisible(), false);
-      await page.locator('#discard-settings').click();
-      await page.locator('#inbox-setup-open').click();
-      await page.locator('#inbox-setup-guide').waitFor();
-      assert.equal(await page.locator('#inbox-setup-advice').isChecked(), true, 'the switch starts on for a new inbox');
-      await page.evaluate(() => window.__emitLiveEvent('settings'));
-      await page.waitForTimeout(150);
-      assert.equal(await page.locator('#inbox-setup-guide').isVisible(), true, 'a settings event keeps the step open');
+      await page.locator('#tab-inbox-account').click();
+      assert.equal(await page.locator('#user-client-account-btn').textContent(), '連接帳號');
+      await page.locator('#user-client-account-btn').click();
+      assert.equal(await page.locator('#inbox-connect-title').textContent(), '連接 Telegram 個人帳號');
+      await page.locator('#inbox-setup-api-id').waitFor();
+      assert.deepEqual(await page.locator('#inbox-connect-steps li:visible').allTextContents(), ['取得 API 金鑰', '驗證碼', '選對話']);
+      assert.equal(await page.locator('#inbox-connect-steps li[aria-current="step"]').textContent(), '取得 API 金鑰');
+      assert.equal(await page.locator('#inbox-setup-credentials').isVisible(), true);
+      assert.equal(await page.locator('#inbox-setup').isVisible(), false, 'the page-wide step is not used');
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('#inbox-connect-overlay').isHidden(), true);
+      assert.equal(calls.length, 0, 'cancelling writes nothing');
+
+      await page.locator('#user-client-account-btn').click();
       await fillInboxAccount(page);
       await page.locator('#inbox-setup-send').click();
+      await page.locator('#inbox-connect-steps li[aria-current="step"]').filter({ hasText: '驗證碼' }).waitFor();
       await page.locator('#inbox-setup-code').fill('12345');
       await page.locator('#inbox-setup-sign-in').click();
+      await page.locator('#inbox-setup-dms input[value="5"]').waitFor();
+      assert.equal(await page.locator('#inbox-connect-steps li[aria-current="step"]').textContent(), '選對話');
       await page.locator('#inbox-setup-dms input[value="5"]').check();
       await page.locator('#inbox-setup-groups input[value="-100"]').check();
       await page.locator('#inbox-setup-save').click();
+      await page.locator('#inbox-connect-overlay').waitFor({ state: 'hidden' });
       await page.locator('#banner.info').filter({ hasText: '立即生效' }).waitFor();
       assert.deepEqual(calls.at(-1).body, { dm_whitelist: [{ chat_id: 5, label: '小美' }], group_whitelist: [{ chat_id: -100, label: '家' }], advice_enabled: true });
-      await page.locator('#inbox-setup-open').click();
-      await page.locator('#inbox-setup').waitFor();
-      await page.locator('[data-tool="overview"]').click();
-      await page.locator('[data-tool="settings"]').click();
-      assert.equal(await page.locator('#inbox-setup').isVisible(), false, 'leaving the page closes the step');
-      assert.equal(await page.locator('#view-settings nav.side').isVisible(), true);
+      assert.equal(await page.evaluate(() => settingsDirty()), false, 'the saved chats are the new baseline');
+      await page.locator('#tab-inbox-watch').click();
+      await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="-100"]').waitFor();
+      assert.equal(await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="-100"] input').isChecked(), true);
+      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 2 個');
       assert.deepEqual(errors, []);
       await context.close();
     });
+
+    // spectra-scenario: settings-web-ui / Wizard inbox step
+    await check('wizard inbox step embeds the connection in its card without a dialog', async () => {
+      const inbox = inboxServer({});
+      const { context, page, errors } = await openInboxStep(browser, inbox);
+      assert.equal(await page.locator('#inbox-connect-overlay').isHidden(), true, 'no dialog is opened');
+      assert.equal(await page.locator('#inbox-setup #inbox-connect').count(), 1, 'the connection sits inside the step');
+      assert.deepEqual(await page.locator('#inbox-connect-steps li').allTextContents(), ['取得 API 金鑰', '驗證碼', '選對話']);
+      assert.equal(await page.locator('#inbox-connect-steps li[aria-current="step"]').textContent(), '取得 API 金鑰');
+      assert.equal(await page.locator('#inbox-setup-credentials').isVisible(), true, 'the credential fields are in the card');
+      assert.equal(await page.locator('#inbox-setup-skip').innerText(), '跳過');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+    // spectra-scenario: settings-web-ui / AI Provider section is distinct from Agent
     await check('AI Provider tabs show install state, instructions, limits and run the handshake', async () => {
       let installed = ['claude-code'];
       const brains = route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, agents: brainList(installed) }) });
@@ -1998,14 +2002,13 @@ async function check(name, body) {
       }
       await page.setViewportSize({ width: 1280, height: 800 });
 
-      await page.locator('#save').click();
-      await page.locator('#banner').filter({ hasText: '已儲存' }).waitFor();
+      await saveAndApply(page);
       const saved = calls.filter(c => c.path === '/settings/api/config').at(-1).body;
       assert.deepEqual(saved.providers[0], { id: 1, kind: 'claude-code', name: 'Claude Code', command: '', args: null, env: { ANTHROPIC_API_KEY: '__KEEP__', CLAUDE_CONFIG_DIR: 'D:\\claude-work' } });
       assert.deepEqual(saved.providers.slice(1), providers.slice(1));
       assert.deepEqual(await rows(), [['ANTHROPIC_API_KEY', '__KEEP__', 'password'], ['CLAUDE_CONFIG_DIR', '__KEEP__', 'password']], 'a saved value is shown masked');
       assert.equal(await page.locator('#settings-save-bar').isVisible(), false);
-      assert.match(await page.locator('#settings-pending-text').textContent(), /AI Provider/, 'the change takes effect after an apply');
+      assert.equal(await page.locator('#settings-badge-models').isHidden(), true, 'the saved change is applied');
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -2077,8 +2080,7 @@ async function check(name, body) {
         [['1', 'Claude Code'], ['2', 'Cursor'], ['3', 'Antigravity'], ['5', 'Codex'], ['6', 'Claude Code (2)']]);
       await select.selectOption('6');
       assert.match(await row.locator('.agent-profile-model').innerText(), /^Claude Code \(2\) · /);
-      await page.locator('#save').click();
-      await page.locator('#banner').filter({ hasText: '已儲存' }).waitFor();
+      await saveAndApply(page);
       assert.equal(calls.filter(c => c.path === '/settings/api/config').at(-1).body.agents['claude-code'].provider_id, 6);
 
       await page.locator('#view-settings [data-section="models"]').click();
@@ -2364,6 +2366,7 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: settings-web-ui / Count changes across groups
     await check('readfirst save bar counts fields across groups and discards or saves all', async () => {
       const { context, page, calls } = await fixture(browser);
       assert.equal(await page.locator('#settings-save-bar').count(), 1, 'detail column includes a conditional save bar');
@@ -2371,21 +2374,21 @@ async function check(name, body) {
       await modifyField(page, '[id="f-chat.admin_id"]', '456');
       await page.locator('[data-section="system"]').click();
       await modifyField(page, '[id="f-mcp.port"]', '9876');
-      assert.match(await page.locator('#settings-change-count').textContent(), /^2 項未儲存/);
-      assert.equal(await page.locator('[data-section="chat"] .settings-badge').textContent(), '未儲存');
-      assert.equal(await page.locator('[data-section="system"] .settings-badge').textContent(), '未儲存');
+      assert.match(await page.locator('#settings-change-count').textContent(), /^有 2 項變更尚未套用/);
+      assert.equal(await page.locator('[data-section="chat"] .settings-badge').textContent(), '未套用');
+      assert.equal(await page.locator('[data-section="system"] .settings-badge').textContent(), '未套用');
       await page.locator('#discard-settings').click();
       assert.equal(await page.locator('[id="f-chat.admin_id"]').inputValue(), '123');
       assert.equal(await page.locator('[id="f-mcp.port"]').inputValue(), '8765');
       assert(!await page.locator('#settings-save-bar').isVisible());
       await modifyField(page, '[id="f-mcp.port"]', '9876');
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
-      assert.equal(calls.at(-1).body.mcp.port, 9876);
-      assert.equal(calls.at(-1).body.chat.admin_id, 123);
+      await saveAndApply(page);
+      assert.equal(lastConfigCall(calls).body.mcp.port, 9876);
+      assert.equal(lastConfigCall(calls).body.chat.admin_id, 123);
       await context.close();
     });
 
+    // spectra-scenario: settings-web-ui / Search a field
     await check('readfirst groups have summaries, ordered headings, search, and effects', async () => {
       const { context, page, errors } = await fixture(browser, {
         config: {
@@ -2394,11 +2397,12 @@ async function check(name, body) {
           agents: { '審查員': { provider_id: 1, model: null, effort: null, enabled: true, good_at: 'code review' } },
         }
       });
-      assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['Telegram', '大腦與 Agent', '系統']);
-      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']);
+      assert.deepEqual(await page.locator('.settings-group-heading').allTextContents(), ['AI', 'Telegram', '待辦', '系統']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs']);
+      assert.deepEqual(await page.locator('#view-settings nav.side [data-section]').allInnerTexts().then(texts => texts.map(text => text.split('\n')[0].replace(/\s*未套用\s*$/, ''))), ['AI 總覽', 'AI Provider', 'Agent', '大腦', '聊天', '收件匣', '待辦類型', '連線與連接埠', '排程器', '日誌']);
       assert.match(await page.locator('[data-section="chat"] .settings-summary').textContent(), /主場 -456/);
-      assert.match(await page.locator('[data-section="whitelist"] .settings-summary').textContent(), /0 個私訊 · 0 個群組/);
-      assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127\.0\.0\.1:8765.*台灣時間/);
+      assert.match(await page.locator('[data-section="system"] .settings-summary').textContent(), /127\.0\.0\.1:8765/);
+      assert.match(await page.locator('[data-section="scheduler"] .settings-summary').textContent(), /秒輪詢 · 台灣時間/);
 
       // Search field name
       await page.locator('#settings-search').fill('摘要時間');
@@ -2419,69 +2423,110 @@ async function check(name, body) {
       assert.deepEqual(await page.locator('#view-settings nav.side [data-section]:visible').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['agents']);
 
       await page.locator('#settings-search').fill('');
-      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 9);
+      assert.equal(await page.locator('#view-settings nav.side [data-section]:visible').count(), 10);
       await page.locator('[data-section="models"]').click();
-      assert.equal(await page.locator('#settings-effect').textContent(), '● 模型勾選即時生效；啟動設定要儲存並重啟');
+      assert.equal(await page.locator('#settings-effect').textContent(), '重啟後生效');
+      assert.equal(await page.locator('#settings-effect-note').textContent(), '模型勾選即時生效；啟動設定要儲存並套用');
       assert.deepEqual(errors, []);
       await context.close();
     });
 
-    await check('readfirst inbox rules rows cover select, checkbox, secret hints and edits', async () => {
+    // spectra-scenario: settings-web-ui / Digest times editable in UI
+    await check('readfirst inbox digest rows cover text edits and the account tab has no credential rows', async () => {
       const { context, page, calls } = await fixture(browser);
       await page.locator('[data-section="inbox"]').click();
-      await page.locator('#user-client-account-btn').click();
+      await page.locator('#tab-inbox-digest').click();
 
-      // 1. Secret field: api_hash shows hint and replacement
-      const hashRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-uc.api_hash"]') });
-      assert.match(await hashRow.locator('.readfirst-value').textContent(), /••••h1H2 · 已鎖定/);
-      await hashRow.locator('.readfirst-edit').click();
-      await page.locator('[id="f-uc.api_hash"]').fill('new-api-hash');
-      await hashRow.locator('.readfirst-confirm').click();
-      assert.match(await hashRow.locator('.readfirst-value').textContent(), /新值（待儲存）/);
-
-      // 2. Single text field: digest_times
       const digestRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-inbox.digest_times"]') });
       await digestRow.locator('.readfirst-edit').click();
       await page.locator('[id="f-inbox.digest_times"]').fill('09:00, 18:00');
       await digestRow.locator('.readfirst-confirm').click();
       assert.equal(await digestRow.locator('.readfirst-value').textContent(), '09:00, 18:00');
 
-      // 3. The todo destination is gone: no field, no section, nothing in the saved settings
       assert.equal(await page.locator('[id^="f-inbox.todo_"]').count(), 0, 'no todo destination field');
       assert.equal(await page.locator('#todo-mcp-fields').count(), 0, 'no todo destination fields box');
       assert.equal(await page.getByText('待辦目的地').count(), 0, 'no todo destination heading');
 
-      // 4. Checkbox field: advice_enabled
-      const adviceRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-inbox.advice_enabled"]') });
-      assert.equal(await adviceRow.locator('.readfirst-value').textContent(), '關閉');
-      await adviceRow.locator('.readfirst-edit').click();
-      await page.locator('[id="f-inbox.advice_enabled"]').check();
-      await adviceRow.locator('.readfirst-confirm').click();
-      assert.equal(await adviceRow.locator('.readfirst-value').textContent(), '開啟');
-
-      // Cancel check: edit advice_enabled, uncheck and cancel
-      await adviceRow.locator('.readfirst-edit').click();
-      await page.locator('[id="f-inbox.advice_enabled"]').uncheck();
-      await adviceRow.locator('.readfirst-cancel').click();
-      assert.equal(await adviceRow.locator('.readfirst-value').textContent(), '開啟');
-
-      // Verify user-client login and whitelist are not readfirst rows
+      // credentials and the watched chats are not rows of the settings form
       assert.equal(await page.locator('.readfirst-row').filter({ has: page.locator('[id="f-uc.api_id"]') }).count(), 0);
+      assert.equal(await page.locator('.readfirst-row').filter({ has: page.locator('[id="f-uc.api_hash"]') }).count(), 0);
       assert.equal(await page.locator('.readfirst-row').filter({ has: page.locator('#dm-whitelist-rows') }).count(), 0);
 
-      // Save and verify calls
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
-      const lastCall = calls.at(-1).body;
-      assert.equal(lastCall.inbox.user_client_api_hash, 'new-api-hash');
+      await saveAndApply(page);
+      const lastCall = lastConfigCall(calls).body;
       assert.deepEqual(lastCall.inbox.digest_times, ['09:00', '18:00']);
       assert.deepEqual(Object.keys(lastCall.inbox).filter(key => key.startsWith('todo_')), [], 'the saved settings carry no todo destination key');
-      assert.equal(lastCall.inbox.advice_enabled, true);
 
       await context.close();
     });
+    // spectra-scenario: settings-web-ui / Overview reflects install state
+    await check('AI overview shows install state of each provider and links to its section', async () => {
+      const brains = route => route.fulfill({ contentType: 'application/json', body: JSON.stringify({ ok: true, agents: brainList(['claude-code']) }) });
+      const { context, page, errors } = await fixture(browser, { models: true, brains });
+      await page.locator('[data-tool="settings"]').click();
+      await page.locator('[data-section="ai-overview"]').click();
+      await page.waitForFunction(() => document.querySelector('#ai-providers-list [data-provider-id="1"] .ai-install-badge')?.dataset.installed === 'true');
+      const rows = await page.locator('#ai-providers-list li').evaluateAll(nodes => nodes.map(n => [n.querySelector('.ai-provider-name').textContent, n.querySelector('.ai-install-badge').textContent]));
+      assert.deepEqual(rows.slice(0, 2), [['Claude Code', '已安裝'], ['Cursor', '未安裝']]);
+      assert.equal(await page.locator('#settings-effect').textContent(), '立即生效');
+      assert.match(await page.locator('#ai-brain-agent').textContent(), /cursor|claude-code/);
+      await page.locator('[data-goto-section="models"]').first().click();
+      assert.equal(await page.locator('[data-section-panel="models"]').isVisible(), true);
+      assert.equal(new URL(page.url()).searchParams.get('section'), 'models');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
 
-    await check('readfirst brain and system rows cover briefing expand, load defaults, heartbeat and system fields', async () => {
+    // spectra-scenario: settings-web-ui / Unapplied brain change
+    await check('changing the salutation marks the brain menu item and shows the bar', async () => {
+      const { context, page } = await fixture(browser);
+      await page.locator('[data-section="brain"]').click();
+      assert.equal(await page.locator('#settings-save-bar').isHidden(), true);
+      assert.equal(await page.locator('#settings-badge-brain').isHidden(), true);
+      await modifyField(page, '[id="f-brain.operator_salutation"]', '老闆');
+      assert.equal(await page.locator('#settings-badge-brain').isHidden(), false);
+      assert.equal((await page.locator('#settings-save-bar button').allTextContents()).join('|'), '放棄|儲存並套用');
+      assert.equal(await page.locator('#settings-effect').textContent(), '重啟後生效');
+      await page.locator('#discard-settings').click();
+      assert.equal(await page.locator('#settings-badge-brain').isHidden(), true);
+      await context.close();
+    });
+
+    await check('each settings section states when its changes take effect', async () => {
+      const { context, page } = await fixture(browser);
+      const expected = { 'ai-overview': '立即生效', models: '重啟後生效', agents: '重啟後生效', brain: '重啟後生效', chat: '重啟後生效', 'todo-types': '立即生效', system: '重啟後生效', scheduler: '重啟後生效', logs: '立即生效' };
+      for (const [section, label] of Object.entries(expected)) {
+        await page.locator(`[data-section="${section}"]`).click();
+        assert.equal(await page.locator('#settings-effect').textContent(), label, section);
+      }
+      await page.locator('[data-section="inbox"]').click();
+      assert.equal(await page.locator('#settings-effect').textContent(), '立即生效');
+      await page.locator('#tab-inbox-digest').click();
+      assert.equal(await page.locator('#settings-effect').textContent(), '重啟後生效');
+      await context.close();
+    });
+
+    await check('settings checkboxes sit at the right of their row', async () => {
+      const { context, page } = await fixture(browser, { userClientConnected: true, recentDialogs: [] });
+      let seen = 0;
+      const misplaced = [];
+      for (const section of ['chat', 'inbox', 'brain', 'system', 'scheduler']) {
+        await page.locator(`[data-section="${section}"]`).click();
+        const result = await page.evaluate(() => {
+          const inputs = [...document.querySelectorAll('#view-settings .row input[type="checkbox"]')].filter(input => input.offsetParent !== null);
+          return { seen: inputs.length, left: inputs.filter(input => input.getBoundingClientRect().right < input.closest('.row').getBoundingClientRect().left + input.closest('.row').getBoundingClientRect().width / 2).map(input => input.id) };
+        });
+        seen += result.seen;
+        misplaced.push(...result.left);
+      }
+      assert(seen > 0, 'at least one checkbox row is checked');
+      assert.deepEqual(misplaced, []);
+      await context.close();
+    });
+    // spectra-scenario: settings-web-ui / Heartbeat moved
+    // spectra-scenario: settings-web-ui / Stored values are shown
+    // spectra-scenario: settings-web-ui / Brain section opens the briefing editor
+    await check('brain briefing dialog, system rows and the heartbeat in the automation tool save together', async () => {
       const { context, page, calls } = await fixture(browser, {
         config: {
           ...config,
@@ -2490,40 +2535,20 @@ async function check(name, body) {
         }
       });
 
-      // 1. Brain section
+      // 1. Brain section: the briefing opens in its own editor
       await page.locator('[data-section="brain"]').click();
-      const briefingRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-brain.briefing"]') });
-
-      // Briefing shows first 3 lines when collapsed
-      const expandBtn = briefingRow.locator('.readfirst-expand');
-      assert(await expandBtn.isVisible(), 'expand button visible for >3 lines');
-      assert.equal(await expandBtn.textContent(), '展開');
-      assert.equal(await briefingRow.locator('.readfirst-value').textContent(), '第一行\n第二行\n第三行');
-
-      // Click 展開 -> shows full briefing, button becomes 收起
-      await expandBtn.click();
-      assert.equal(await expandBtn.textContent(), '收起');
-      assert.equal(await briefingRow.locator('.readfirst-value').textContent(), '第一行\n第二行\n第三行\n第四行\n第五行');
-
-      // Click 收起 -> collapses back
-      await expandBtn.click();
-      assert.equal(await expandBtn.textContent(), '展開');
-      assert.equal(await briefingRow.locator('.readfirst-value').textContent(), '第一行\n第二行\n第三行');
-
-      // Click 修改 -> 載入預設
-      await briefingRow.locator('.readfirst-edit').click();
+      assert.equal(await page.locator('[id="f-brain.briefing"]').isVisible(), false, 'briefing text stays closed until asked for');
+      await page.locator('#brain-briefing-open').click();
+      assert.equal(await page.locator('[id="f-brain.briefing"]').inputValue(), '第一行\n第二行\n第三行\n第四行\n第五行');
       await page.locator('#load-brain-briefing-default').click();
       assert.equal(await page.locator('[id="f-brain.briefing"]').inputValue(), '預設工作指示');
-      // Confirm briefing edit -> marked as unsaved
-      await briefingRow.locator('.readfirst-confirm').click();
-      assert.equal(await briefingRow.locator('.readfirst-value').textContent(), '預設工作指示');
-      assert(!await briefingRow.locator('.settings-badge').isHidden(), 'marked as unsaved after loading defaults');
+      await page.locator('#brain-briefing-close').click();
+      assert.equal(await page.locator('#brain-briefing-overlay').isVisible(), false);
+      assert.equal(await page.locator('#settings-badge-brain').isHidden(), false, 'marked as unapplied after loading defaults');
+      assert.match(await page.locator('#settings-change-count').textContent(), /有 1 項變更尚未套用/);
 
-      // Heartbeat settings
-      const heartbeatRow = page.locator('.readfirst-row').filter({ has: page.locator('[id="f-heartbeat.enabled"]') });
-      assert.equal(await heartbeatRow.locator('.readfirst-value').textContent(), '開啟');
-
-      // Verify brain current is distinct and dl is intact
+      // The brain section holds no heartbeat field
+      assert.equal(await page.locator('[data-section-panel="brain"] [id^="f-heartbeat"]').count(), 0);
       assert.equal(await page.locator('#brain-current').innerText(), 'cursor / cursor-model');
 
       // 2. System section
@@ -2535,17 +2560,73 @@ async function check(name, body) {
       await portRow.locator('.readfirst-confirm').click();
       assert.equal(await portRow.locator('.readfirst-value').textContent(), '9999');
 
+      // 3. The heartbeat is a section of the automation tool
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+      await page.locator('#automation-side [data-automation="heartbeat"]').click();
+      assert.equal(await page.locator('#automation-summary-heartbeat').textContent(), '每 15 分鐘');
+      assert.equal(await page.locator('[id="f-heartbeat.enabled"]').isChecked(), true);
+      assert.equal(await page.locator('[id="f-heartbeat.interval_minutes"]').inputValue(), '15');
+      assert.equal(await page.locator('[id="f-heartbeat.active_hours"]').inputValue(), '09:00-22:00');
+      assert.equal(await page.locator('#automation-heartbeat .settings-effect').textContent(), '重啟後生效');
+      assert.equal(await page.locator('#heartbeat-save-bar').isVisible(), true, 'the unapplied changes show here too');
+      await page.locator('[id="f-heartbeat.interval_minutes"]').fill('20');
+      assert.equal(await page.locator('#automation-summary-heartbeat').textContent(), '每 20 分鐘');
+      assert.equal(await page.locator('#automation-badge-heartbeat').isHidden(), false);
+
       // Save all and check payload
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
-      const lastCall = calls.at(-1).body;
+      await page.locator('#heartbeat-save').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('heartbeat-save-bar').hidden);
+      const lastCall = lastConfigCall(calls).body;
       assert.equal(lastCall.brain.briefing, '預設工作指示');
       assert.equal(lastCall.mcp.port, 9999);
+      assert.equal(lastCall.heartbeat.interval_minutes, 20);
 
       await context.close();
     });
 
+    // spectra-scenario: settings-web-ui / Enabling the heartbeat persists
+    // spectra-scenario: settings-web-ui / Malformed active hours are reported
+    await check('heartbeat section saves the toggle and reports malformed active hours without applying', async () => {
+      let refuse = true;
+      const { context, page, calls, errors } = await fixture(browser, {
+        config: { ...config, heartbeat: { enabled: false, interval_minutes: 30, active_hours: '' } },
+        write: route => {
+          if (refuse && route.request().url().endsWith('/config')) return route.fulfill({ status: 422, contentType: 'application/json', body: '{"ok":false,"errors":[{"field":"heartbeat.active_hours","message":"活躍時段格式不正確"}]}' });
+          return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
+        },
+      });
+      await page.locator('nav.tools [data-tool="schedule"]').click();
+      await page.locator('#automation-side [data-automation="heartbeat"]').click();
+      assert.equal(await page.locator('[id="f-heartbeat.enabled"]').isChecked(), false);
+      await page.locator('[id="f-heartbeat.enabled"]').check();
+      await page.locator('[id="f-heartbeat.active_hours"]').fill('25:00-26:00');
+      await page.locator('#heartbeat-save').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => !document.getElementById('heartbeat-save').disabled);
+      assert.equal(await page.locator('[id="f-heartbeat.active_hours"]').getAttribute('aria-invalid'), 'true');
+      assert.equal(calls.filter(c => c.path === '/settings/api/apply').length, 0, 'nothing is applied after a field error');
+      refuse = false;
+      await page.locator('[id="f-heartbeat.active_hours"]').fill('08:00-23:00');
+      await page.locator('#heartbeat-save').click();
+      await page.locator('#confirm-settings-apply').click();
+      await page.waitForFunction(() => document.getElementById('heartbeat-save-bar').hidden);
+      assert.deepEqual([lastConfigCall(calls).body.heartbeat.enabled, lastConfigCall(calls).body.heartbeat.active_hours], [true, '08:00-23:00']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
 
+    // spectra-scenario: settings-web-ui / Empty briefing save clears stored template
+    await check('an emptied briefing is saved as null', async () => {
+      const { context, page, calls } = await fixture(browser, { config: { ...config, brain: { ...config.brain, briefing: '舊的工作指示' } } });
+      await page.locator('[data-section="brain"]').click();
+      await page.locator('#brain-briefing-open').click();
+      await page.locator('[id="f-brain.briefing"]').fill('');
+      await page.locator('#brain-briefing-close').click();
+      await saveAndApply(page);
+      assert.equal(lastConfigCall(calls).body.brain.briefing, null);
+      await context.close();
+    });
     await check('review snapshots preserve overview and calendar layout', async () => {
       const { context, page } = await fixture(browser, { planning: true, reducedMotion: 'reduce' });
       await context.route('**/api/status', route => route.fulfill({ json: { ok: true, mode: 'setup', reason: '設定尚未完成', version: 'fixture', uptime_seconds: 3600 } }));
@@ -2810,14 +2891,10 @@ async function check(name, body) {
       assert(await page.locator('.shell > .top-bar > nav.tools').count(), 'navigation belongs to top bar');
       assert.equal(await page.locator('#brain-indicator').innerText(), '大腦 cursor · cursor-model');
 
-      // Clean state: #save and #apply are hidden
+      // Clean state: the save bar is hidden
       assert.equal(await page.locator('#save').isVisible(), false);
-      assert.equal(await page.locator('#apply').isVisible(), false);
 
-      // Trigger unsaved edits and pending apply so both controls appear
-      await modifyField(page, '[id="f-chat.admin_id"]', '456');
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('settings-save-bar').hidden);
+      // An unapplied edit shows the bar
       await modifyField(page, '[id="f-chat.admin_id"]', '789');
 
       for (const width of [1440, 1024, 700]) {
@@ -2850,45 +2927,12 @@ async function check(name, body) {
         assert.equal((await page.locator('.top-bar').boundingBox()).y, header.y);
         if (width >= 800) assert.equal((await page.locator('#view-settings nav.side').boundingBox()).y, left.y);
 
-        // Condition 1: Accessibility for #save and #apply in 1440/1024/700: in viewport, not clipped, width >= 44
-        if (width >= 800) {
-          for (const id of ['save', 'apply']) {
-            const btn = page.locator('#' + id);
-            const box = await btn.boundingBox();
-            assert(box, `${id} is visible`);
-            assert(box.x >= 0 && box.x + box.width <= width + 1, `${id} clipped horizontally at ${width}px: x=${box.x}, w=${box.width}`);
-            assert(box.y >= 0 && box.y + box.height <= 901, `${id} clipped vertically at ${width}px: y=${box.y}, h=${box.height}`);
-            assert(box.width >= 44, `${id} width ${box.width}px < 44px at ${width}px`);
-          }
-        } else {
-          // At 700, check #save when scrolled to bottom, and #apply when scrolled to top
-          const saveBox = await page.locator('#save').boundingBox();
-          assert(saveBox, 'save button is visible at 700px scrolled to bottom');
-          assert(saveBox.x >= 0 && saveBox.x + saveBox.width <= width + 1, `save clipped at 700px`);
-          assert(saveBox.width >= 44, `save width ${saveBox.width}px < 44px at 700px`);
-
-          await page.locator('#settings-pending-notice').scrollIntoViewIfNeeded();
-          const applyBox = await page.locator('#apply').boundingBox();
-          assert(applyBox, 'apply button is visible at 700px');
-          assert(applyBox.x >= 0 && applyBox.x + applyBox.width <= width + 1, `apply clipped at 700px`);
-          assert(applyBox.y >= 0 && applyBox.y + applyBox.height <= 901, `apply clipped vertically at 700px: y=${applyBox.y}, h=${applyBox.height}`);
-          assert(applyBox.width >= 44, `apply width ${applyBox.width}px < 44px at 700px`);
-        }
-
-        // Condition 3: Pending notice at 700 width must not be occluded by bottom-right floating element (#runtime-info)
-        if (width === 700) {
-          await page.locator('#settings-pending-notice').scrollIntoViewIfNeeded();
-          const noticeBox = await page.locator('#settings-pending-notice').boundingBox();
-          const runtimeBox = await page.locator('#runtime-info').boundingBox();
-          if (noticeBox && runtimeBox) {
-            const overlap = !(noticeBox.x + noticeBox.width <= runtimeBox.x ||
-                              runtimeBox.x + runtimeBox.width <= noticeBox.x ||
-                              noticeBox.y + noticeBox.height <= runtimeBox.y ||
-                              runtimeBox.y + runtimeBox.height <= noticeBox.y);
-            assert(!overlap, 'pending notice occluded by #runtime-info at 700px');
-          }
-        }
-
+        // The save button stays inside the viewport and is at least 44px wide
+        const saveBox = await page.locator('#save').boundingBox();
+        assert(saveBox, `save is visible at ${width}px`);
+        assert(saveBox.x >= 0 && saveBox.x + saveBox.width <= width + 1, `save clipped horizontally at ${width}px: x=${saveBox.x}, w=${saveBox.width}`);
+        assert(saveBox.y >= 0 && saveBox.y + saveBox.height <= 901, `save clipped vertically at ${width}px: y=${saveBox.y}, h=${saveBox.height}`);
+        assert(saveBox.width >= 44, `save width ${saveBox.width}px < 44px at ${width}px`);
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       }
       await page.setViewportSize({ width: 700, height: 900 });
@@ -3049,7 +3093,7 @@ async function check(name, body) {
     });
 
     await check('console initial failure, brain examples and cross-tab pending state', async () => {
-      const { context, page, externalRequests } = await fixture(browser);
+      const { context, page, externalRequests } = await fixture(browser, { write: route => route.fulfill(route.request().url().endsWith('/apply') ? { status: 500, contentType: 'application/json', body: '{"ok":false,"error":"套用失敗"}' } : { contentType: 'application/json', body: '{"ok":true}' }) });
       await context.route('**/api/status', route => route.abort());
       await page.reload();
       await page.evaluate(() => window.__emitLiveEvent('status'));
@@ -3067,7 +3111,8 @@ async function check(name, body) {
       await other.goto('http://telebrain.test/?view=schedule');
       await other.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
       await modifyField(page, '[id="f-chat.admin_id"]', '456');
-      await page.locator('#save').click();
+      await confirmSaveAndApply(page);
+      await page.waitForFunction(() => !document.getElementById('save').disabled);
       await other.evaluate(() => window.__emitLiveEvent('status'));
       await other.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用', { timeout: 6000 });
       assert.deepEqual(externalRequests, [], 'requests must stay on the panel origin');
@@ -5146,6 +5191,8 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: settings-web-ui / First load shows Chat section
+    // spectra-scenario: settings-web-ui / Old whitelist link opens the inbox
     await check('shell restores URL sections, legacy views and first-run routing', async () => {
       const { context, page, errors } = await fixture(browser, contextServer().options);
       const rows = [
@@ -5159,7 +5206,7 @@ async function check(name, body) {
         ['/?view=data&section=project-2', 'data', 'project-2'], ['/?view=data&section=global', 'data', 'global'],
         ['/?view=data&section=chat--456', 'data', 'chat--456'], ['/?view=data&section=chat-999', 'data', 'memories'],
         ['/?view=nope', 'overview', null],
-        ['/settings?section=whitelist', 'settings', 'whitelist'],
+        ['/settings?section=whitelist', 'settings', 'inbox'], ['/settings?section=heartbeat', 'settings', 'chat'],
         ['/settings?view=nope', 'settings', 'chat'],
       ];
       for (const [url, tool, section] of rows) {
@@ -5712,10 +5759,9 @@ async function check(name, body) {
       snapshot = { ok: true, agent: 'agy', model: 'claude-haiku-5.5', source: 'session' };
       await page.evaluate(() => refreshBrain());
       assert.equal(await page.locator('#brain-current').innerText(), 'agy / claude-haiku-5.5');
-      await page.locator('#save').click();
-      await page.waitForFunction(() => !document.getElementById('save').disabled);
-      assert.equal(calls[0].body.brain.agent, 'local-choice');
-      assert.equal(Object.hasOwn(calls[0].body.brain, 'current'), false);
+      await saveAndApply(page);
+      assert.equal(lastConfigCall(calls).body.brain.agent, 'local-choice');
+      assert.equal(Object.hasOwn(lastConfigCall(calls).body.brain, 'current'), false);
       await page.setViewportSize({ width: 390, height: 844 });
       assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
       await page.screenshot({ path: path.join(output, 'brain-current-390.png'), fullPage: true });
@@ -5825,6 +5871,7 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: settings-web-ui / Logs polling follows the section
     await check('shell polling recovers and logs stop on leaving their section', async () => {
       const { context, page, reads } = await fixture(browser);
       await page.locator('[data-tool="schedule"]').click();
@@ -5871,7 +5918,6 @@ async function check(name, body) {
       const { context, page, errors } = await fixture(browser);
       assert.equal(await page.locator('nav.tools [data-tool]').count(), 6);
       assert.equal(await page.locator('#save').isVisible(), false);
-      assert.equal(await page.locator('#apply').isVisible(), false);
       for (const width of [1440, 1024, 390]) {
         await page.setViewportSize({ width, height: 800 });
         for (const selector of ['#brain-indicator', '#shell-status']) {
@@ -5884,8 +5930,8 @@ async function check(name, body) {
       }
       await page.setViewportSize({ width: 1280, height: 800 });
       assert.deepEqual(await page.locator('nav.tools [data-tool]').evaluateAll(nodes => nodes.map(e => e.dataset.tool)), ['overview', 'calendar', 'inbox', 'schedule', 'data', 'settings']);
-      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']);
-      for (const section of ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs']) {
+      assert.deepEqual(await page.locator('#view-settings [data-section]').evaluateAll(nodes => nodes.map(e => e.dataset.section)), ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs']);
+      for (const section of ['ai-overview', 'models', 'agents', 'brain', 'chat', 'inbox', 'todo-types', 'system', 'scheduler', 'logs']) {
         await page.locator(`[data-section="${section}"]`).click();
         await page.waitForTimeout(100);
         const missing = await page.locator('input:visible,textarea:visible,select:visible').evaluateAll(nodes => nodes.filter(e => !e.labels?.length && !e.getAttribute('aria-label') && !e.getAttribute('aria-labelledby')).map(e => e.id));
@@ -6653,18 +6699,17 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('brain indicator opens the brain section and a saved change waits for a restart', async () => {
-      const { context, page } = await fixture(browser, { config: { ...config, agents: namedAgents('claude-code', 'custom-agent') } });
+    await check('brain indicator opens the brain section and a changed brain is marked unapplied until 儲存並套用', async () => {
+      const { context, page, calls } = await fixture(browser, { config: { ...config, agents: namedAgents('claude-code', 'custom-agent') } });
       await page.locator('#brain-indicator').click();
       assert(await page.locator('[data-section-panel="brain"]').isVisible());
       await modifyField(page, '[id="f-brain.agent"]', 'custom-agent');
-      await page.locator('#save').click();
-      await page.waitForFunction(() => !document.getElementById('save').disabled);
-      assert.equal(await page.locator('[data-section="brain"] .settings-badge').innerText(), '待套用');
-      assert.match(await page.locator('#settings-pending-text').innerText(), /重啟才會生效/);
+      assert.equal(await page.locator('[data-section="brain"] .settings-badge').innerText(), '未套用');
+      await saveAndApply(page);
+      assert.deepEqual(calls.map(c => c.path), ['/settings/api/config', '/settings/api/apply']);
+      assert.equal(await page.locator('[data-section="brain"] .settings-badge').isHidden(), true);
       await context.close();
-    });
-    await check('populated model catalog has accessible toggles', async () => {
+    });    await check('populated model catalog has accessible toggles', async () => {
       const { context, page } = await fixture(browser, { models: true });
       await page.locator('[data-section="models"]').click();
       await page.waitForSelector('[data-toggle-model]');
@@ -6673,13 +6718,15 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: settings-web-ui / Switching sections does not save
     await check('programmatic defaults mark settings dirty and navigation preserves edits', async () => {
       const { context, page } = await fixture(browser);
       await page.locator('[data-section="brain"]').click();
-      await page.locator('.readfirst-row').filter({ has: page.locator('[id="f-brain.briefing"]') }).locator('.readfirst-edit').click();
+      await page.locator('#brain-briefing-open').click();
       await page.locator('#load-brain-briefing-default').click();
-      assert.match(await page.locator('#settings-change-count').innerText(), /未儲存/);
-      assert.equal(await page.locator('[data-section="brain"] .settings-badge').innerText(), '未儲存');
+      await page.locator('#brain-briefing-close').click();
+      assert.match(await page.locator('#settings-change-count').innerText(), /尚未套用/);
+      assert.equal(await page.locator('[data-section="brain"] .settings-badge').innerText(), '未套用');
       await page.locator('[data-tool="overview"]').click();
       await page.locator('[data-tool="settings"]').click();
       assert(await page.locator('[data-section-panel="chat"]').isVisible());
@@ -6696,7 +6743,7 @@ async function check(name, body) {
       await second.waitForFunction(() => document.getElementById('f-chat.token').value === 'fixture-token');
       await modifyField(second, '[id="f-chat.admin_id"]', '999');
       await modifyField(page, '[id="f-chat.admin_id"]', '124');
-      await page.locator('#save').click();
+      await confirmSaveAndApply(page);
       await second.waitForFunction(() => !document.getElementById('settings-conflict').hidden);
       assert.equal(await second.locator('[id="f-chat.admin_id"]').inputValue(), '999');
       await context.close();
@@ -6720,7 +6767,8 @@ async function check(name, body) {
       await context.close();
     });
 
-    await check('save, pending application, apply order and concurrent request guard', async () => {
+    // spectra-scenario: settings-web-ui / Unapplied marker
+    await check('save and apply run in order and edits made while saving stay unapplied', async () => {
       let release;
       const gate = new Promise(resolve => { release = resolve; });
       const { context, page, calls, errors } = await fixture(browser, { write: async (route, requests) => {
@@ -6728,26 +6776,20 @@ async function check(name, body) {
         return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
       } });
       await modifyField(page, '[id="f-chat.admin_id"]', '124');
-      assert.match(await page.locator('#settings-change-count').innerText(), /未儲存/);
-      assert.equal(await page.locator('[data-section="chat"] .settings-badge').innerText(), '未儲存');
+      assert.match(await page.locator('#settings-change-count').innerText(), /尚未套用/);
+      assert.equal(await page.locator('[data-section="chat"] .settings-badge').innerText(), '未套用');
       assert(await page.evaluate(() => { const e = new Event('beforeunload', { cancelable: true }); dispatchEvent(e); return e.defaultPrevented; }));
-      await page.locator('#save').click();
+      await confirmSaveAndApply(page);
       await page.waitForFunction(() => document.getElementById('save').disabled);
-      assert(await page.locator('#apply').isDisabled());
       await modifyField(page, '[id="f-chat.admin_id"]', '125');
       release();
       await page.waitForFunction(() => !document.getElementById('save').disabled);
-      assert.match(await page.locator('#settings-change-count').innerText(), /未儲存/);
-      assert.equal(await page.locator('[data-section="chat"] .settings-badge').innerText(), '未儲存');
-      assert.equal(calls.length, 1);
+      assert.deepEqual(calls.map(c => c.method), ['PUT', 'POST']);
       assert.equal(calls[0].body.chat.admin_id, 124);
-      await page.locator('#apply').click();
-      await page.locator('#confirm-settings-apply').click();
-      await page.waitForFunction(() => !document.getElementById('apply').disabled);
-      assert.deepEqual(calls.map(c => c.method), ['PUT', 'PUT', 'POST']);
-      assert.equal(calls[1].body.chat.admin_id, 125);
-      assert.equal(calls[2].path, '/settings/api/apply');
+      assert.equal(calls[1].path, '/settings/api/apply');
       assert(await page.locator('#reconnect-link').isVisible());
+      assert.match(await page.locator('#settings-change-count').innerText(), /尚未套用/, 'the edit made during the save is still unapplied');
+      assert.equal(await page.locator('[data-section="chat"] .settings-badge').innerText(), '未套用');
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -6761,23 +6803,21 @@ async function check(name, body) {
         return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
       } });
       await modifyField(page, '[id="f-chat.admin_id"]', '124');
-      await page.locator('#apply').click();
-      await page.locator('#confirm-settings-apply').click();
-      await page.waitForFunction(() => !document.getElementById('apply').disabled);
+      await confirmSaveAndApply(page);
+      await page.waitForFunction(() => !document.getElementById('save').disabled);
       assert.equal(calls.length, 1);
       assert.equal(await page.locator('[id="f-chat.admin_id"]').getAttribute('aria-invalid'), 'true');
       failure = 'network';
-      await page.locator('#save').click();
+      await confirmSaveAndApply(page);
       await page.waitForFunction(() => !document.getElementById('save').disabled);
       assert.match(await page.locator('#banner').innerText(), /連線|網路|失敗/);
       assert.equal(await page.locator('[id="f-chat.admin_id"]').inputValue(), '124');
       failure = 'apply';
-      await page.locator('#apply').click();
-      await page.locator('#confirm-settings-apply').click();
-      await page.waitForFunction(() => !document.getElementById('apply').disabled);
+      await confirmSaveAndApply(page);
+      await page.waitForFunction(() => !document.getElementById('save').disabled);
       assert.match(await page.locator('#banner').innerText(), /套用測試失敗/);
-      assert.equal(await page.locator('[data-section="brain"] .settings-badge').innerText(), '待套用');
-      assert.match(await page.locator('#settings-pending-text').innerText(), /重啟才會生效/);
+      assert.equal(await page.locator('[data-section="chat"] .settings-badge').innerText(), '未套用');
+      assert.equal(await page.locator('#settings-save-bar').isVisible(), true, 'the saved change is still unapplied');
       await page.locator('[data-tool="overview"]').click();
       assert.match(await page.locator('#shell-settings').innerText(), /待套用/);
       await page.locator('[data-tool="settings"]').click();
@@ -6787,7 +6827,6 @@ async function check(name, body) {
       assert.deepEqual(errors, []);
       await context.close();
     });
-
     await check('schedule detail is accessible and keeps shell interactive', async () => {
       const { context, page } = await fixture(browser, { schedules: true });
       await page.locator('[data-tool="schedule"]').click();
@@ -6826,7 +6865,7 @@ async function check(name, body) {
       await modifyField(page, '[id="f-chat.admin_id"]', '9999');
       const [request] = await Promise.all([
         page.waitForRequest(candidate => candidate.method() === 'PUT' && candidate.url().includes('/settings/api/config')),
-        page.locator('#save').click(),
+        confirmSaveAndApply(page),
       ]);
       const sent = request.postDataJSON();
       assert.deepEqual(Object.keys(sent.scheduler).sort(), ['max_lateness_minutes', 'poll_interval_seconds'], 'the saved scheduler settings carry no timezone');
@@ -6836,18 +6875,18 @@ async function check(name, body) {
       const { context, page } = await fixture(browser);
       await page.locator('[data-tool="settings"]').click();
       await modifyField(page, '[id="f-chat.admin_id"]', '9999');
-      const badgeColor = await page.locator('[data-section="chat"] .settings-badge').evaluate(e => getComputedStyle(e).color);
-      assert.equal(badgeColor, 'rgb(124, 45, 18)', 'unsaved badge text resolves to rgb(124, 45, 18)');
+      const dot = await page.locator('[data-section="chat"] .settings-badge').evaluate(e => { const s = getComputedStyle(e); return { width: s.width, height: s.height, background: s.backgroundColor }; });
+      assert.deepEqual([dot.width, dot.height], ['8px', '8px'], 'the unapplied marker in the menu is a dot');
+      assert.notEqual(dot.background, 'rgba(0, 0, 0, 0)');
 
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
-      await page.waitForTimeout(150);
       await page.evaluate(() => {
+        document.documentElement.style.setProperty('--dirty-bg', 'rgb(230, 230, 230)');
         document.documentElement.style.setProperty('--pending-bg', 'rgb(240, 240, 240)');
       });
-      await page.waitForTimeout(150);
-      const pillBg = await page.locator('#shell-settings').evaluate(e => getComputedStyle(e).backgroundColor);
-      assert.equal(pillBg, 'rgb(240, 240, 240)', 'status pill background follows --pending-bg override');
+      const pill = async () => { await page.waitForTimeout(250); return page.locator('#shell-settings').evaluate(e => getComputedStyle(e).backgroundColor); };
+      assert.equal(await pill(), 'rgb(230, 230, 230)', 'the unsaved pill follows --dirty-bg');
+      await page.evaluate(() => { document.getElementById('shell-settings').dataset.state = 'pending'; });
+      assert.equal(await pill(), 'rgb(240, 240, 240)', 'the saved-but-unapplied pill follows --pending-bg');
       await context.close();
     });
 
@@ -6940,8 +6979,7 @@ async function check(name, body) {
 
       const labelInput = page.locator('#allowed-rows [data-f="label"]').first();
       await labelInput.fill('工作群-編輯');
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
+      await saveAndApply(page);
       const lastSave = calls.find(c => c.path === '/settings/api/config');
       assert.deepEqual(lastSave?.body?.chat?.allowed?.['-456']?.thread_ids, [null], 'thread_ids [null] preserved on save');
       await context.close();
@@ -6966,8 +7004,8 @@ async function check(name, body) {
       await page.locator('#allowed-rows .remove-row').first().click();
       await page.locator('#confirm-settings-apply').click();
       await page.waitForTimeout(100);
-      assert.match(await page.locator('#settings-change-count').innerText(), /未儲存/);
-      assert.equal(await page.locator('[data-section="chat"] .settings-badge').innerText(), '未儲存');
+      assert.match(await page.locator('#settings-change-count').innerText(), /尚未套用/);
+      assert.equal(await page.locator('[data-section="chat"] .settings-badge').innerText(), '未套用');
       assert.equal(await page.locator('#shell-settings').innerText(), '有未儲存變更');
       assert(await page.locator('#shell-settings').isVisible());
       await context.close();
@@ -7057,7 +7095,7 @@ async function check(name, body) {
       await page.locator('[data-section="brain"]').click();
       assert(await page.locator('[data-section-panel="brain"]').isVisible());
 
-      await page.locator('#apply').click();
+      await page.locator('#save').click();
       await page.waitForTimeout(100);
 
       // Verify chat section is shown and no apply request sent
@@ -7069,8 +7107,7 @@ async function check(name, body) {
 
       // Correct the input to '34,'
       await threadsInput.fill('34,');
-      await page.locator('#save').click();
-      await page.waitForFunction(() => document.getElementById('shell-settings').textContent === '已儲存待套用');
+      await saveAndApply(page);
 
       const afterCorrectSave = calls.find(c => c.path === '/settings/api/config');
       assert.deepEqual(afterCorrectSave?.body?.chat?.allowed?.['-456']?.thread_ids, [34], 'Corrected 34, saves as [34]');

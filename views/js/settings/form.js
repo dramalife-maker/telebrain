@@ -109,6 +109,7 @@ function fillForm(config) {
   el('f-heartbeat.enabled').checked = !!heartbeat.enabled;
   setVal('f-heartbeat.interval_minutes', heartbeat.interval_minutes);
   setVal('f-heartbeat.active_hours', heartbeat.active_hours || '');
+  if (typeof renderHeartbeatSummary === 'function') renderHeartbeatSummary();
   setVal('f-scheduler.poll_interval_seconds', config.scheduler && config.scheduler.poll_interval_seconds);
   setVal('f-scheduler.max_lateness_minutes', config.scheduler && config.scheduler.max_lateness_minutes);
 
@@ -124,17 +125,17 @@ function fillForm(config) {
   setVal('f-uc.api_id', inbox.user_client_api_id);
   setVal('f-uc.api_hash', inbox.user_client_api_hash || '');
   refreshUserClientStatus();
-  refreshInboxDialogs();
+  refreshInboxWatch();
 }
 
 function sectionFor(field) {
   if (!field || field === 'general') return null;
-  if (field.startsWith('mcp.') || field.startsWith('scheduler.')) {
-    return 'system';
-  }
+  if (field.startsWith('mcp.')) return 'system';
+  if (field.startsWith('scheduler.')) return 'scheduler';
   if (field.startsWith('chat.')) return 'chat';
   if (field.startsWith('inbox.') || field.startsWith('user-client')) return 'inbox';
-  if (field.startsWith('brain.') || field.startsWith('heartbeat.')) return 'brain';
+  if (field.startsWith('brain.')) return 'brain';
+  if (field.startsWith('heartbeat.')) return 'heartbeat';
   if (field.startsWith('agents')) return 'agents';
   if (field.startsWith('providers')) return 'models';
   return null;
@@ -167,7 +168,10 @@ function showFieldErrors(errors) {
       general.push(err.field === 'general' ? err.message : err.field + '：' + err.message);
     }
   }
-  if (firstSection) {
+  if (firstSection === 'heartbeat') {
+    showTool('schedule', 'heartbeat');
+    el('automation-heartbeat').querySelector('.invalid')?.focus();
+  } else if (firstSection) {
     showSection(firstSection);
     form.querySelector('.invalid')?.focus();
   }
@@ -175,8 +179,9 @@ function showFieldErrors(errors) {
 }
 
 function clearFieldErrors() {
-  for (const node of form.querySelectorAll('.validation-error')) node.remove();
-  for (const input of form.querySelectorAll('.invalid')) {
+  const scopes = [form, el('automation-heartbeat')];
+  for (const node of scopes.flatMap(scope => [...scope.querySelectorAll('.validation-error')])) node.remove();
+  for (const input of scopes.flatMap(scope => [...scope.querySelectorAll('.invalid')])) {
     input.classList.remove('invalid');
     input.removeAttribute('aria-invalid');
     input.removeAttribute('aria-describedby');

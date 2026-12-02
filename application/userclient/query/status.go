@@ -26,11 +26,19 @@ type Source struct {
 // connection reports whether the user client is configured and has a session; settings that are missing, invalid or
 // unreadable count as not configured.
 func (source Source) connection(ctx context.Context) (configured, connected bool) {
-	result, err := source.Settings.Load(ctx)
-	if err == nil && result.State == settingsdomain.LoadStateLoaded {
-		configured = result.Config.Inbox.UserClientConfigured
-	}
+	configured, _ = source.account(ctx)
 	return configured, configured && source.Sessions.Valid(source.SessionPath)
+}
+
+// account reads the user account flags of the stored settings: configured is the login flag, credentialsStored tells
+// whether an api_id and api_hash are kept (they stay when the flag is cleared after the session was lost).
+func (source Source) account(ctx context.Context) (configured, credentialsStored bool) {
+	result, err := source.Settings.Load(ctx)
+	if err != nil || result.State != settingsdomain.LoadStateLoaded {
+		return false, false
+	}
+	inbox := result.Config.Inbox
+	return inbox.UserClientConfigured, inbox.UserClientAPIID != nil && inbox.UserClientAPIHash != ""
 }
 
 // Status is the state of the user client as the settings page shows it. It carries neither the session nor the
@@ -38,6 +46,8 @@ func (source Source) connection(ctx context.Context) (configured, connected bool
 type Status struct {
 	Connected  bool
 	Configured bool
+	// CredentialsStored is true when an api_id and api_hash are saved, whether or not the account is configured.
+	CredentialsStored bool
 	// InProgress is true while a login is waiting for the next step.
 	InProgress          bool
 	ReceiveActive       bool
@@ -53,10 +63,11 @@ func NewGetStatus(source Source) *GetStatus { return &GetStatus{source: source} 
 
 // Handle returns the status.
 func (query *GetStatus) Handle(ctx context.Context) Status {
-	configured, connected := query.source.connection(ctx)
+	configured, credentialsStored := query.source.account(ctx)
+	connected := configured && query.source.Sessions.Valid(query.source.SessionPath)
 	health := query.source.Hub.Health()
 	return Status{
-		Connected: connected, Configured: configured, InProgress: query.source.Pending.Active(), ReceiveActive: health.ReceiveActive,
+		Connected: connected, Configured: configured, CredentialsStored: credentialsStored, InProgress: query.source.Pending.Active(), ReceiveActive: health.ReceiveActive,
 		LastUpdateAt: health.LastUpdateAt, StallReconnectCount: health.StallReconnectCount,
 	}
 }

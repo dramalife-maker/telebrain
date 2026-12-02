@@ -1,16 +1,17 @@
-const settingsGroupNames = { chat: '聊天', inbox: '收件匣規則', whitelist: '收件匣白名單', brain: '大腦', agents: 'Agent', models: 'AI Provider', system: '系統', 'todo-types': '待辦類型', logs: '日誌' };
+const settingsGroupNames = { 'ai-overview': 'AI 總覽', models: 'AI Provider', agents: 'Agent', brain: '大腦', chat: '聊天', inbox: '收件匣', whitelist: '收件匣白名單', 'todo-types': '待辦類型', system: '連線與連接埠', scheduler: '排程器', logs: '日誌', heartbeat: '心跳' };
+// 各區變更的生效時機：now 為立即生效，restart 為套用（重啟）後生效。
+const settingsEffects = { 'ai-overview': 'now', models: 'restart', agents: 'restart', brain: 'restart', chat: 'restart', inbox: 'restart', whitelist: 'restart', 'todo-types': 'now', system: 'restart', scheduler: 'restart', logs: 'now' };
+const settingsEffectNotes = { models: '模型勾選即時生效；啟動設定要儲存並套用', agents: '套用後，下次開啟工作階段才用新設定' };
+const SETTINGS_EFFECT_TEXT = { now: '立即生效', restart: '重啟後生效' };
 let settingsSecretHints = {};
 const settingsReadfirstRows = new Map();
 const settingsSecretPaths = { 'f-chat.token': 'chat.token', 'f-uc.api_hash': 'inbox.user_client_api_hash' };
 
 const settingsReadfirstInputIds = [
   'f-chat.token', 'f-chat.admin_id', 'f-chat.group_id', 'f-chat.home_thread_id',
-  'f-uc.api_hash',
   'f-inbox.digest_times', 'f-inbox.raw_retention_days', 'f-inbox.summary_retention_days', 'f-inbox.processed_retention_days',
-  'f-inbox.advice_enabled',
   'f-brain.agent', 'f-brain.model', 'f-brain.effort', 'f-brain.session_reset_after_hours',
-  'f-brain.operator_salutation', 'f-brain.briefing',
-  'f-heartbeat.enabled', 'f-heartbeat.interval_minutes', 'f-heartbeat.active_hours',
+  'f-brain.operator_salutation',
   'f-mcp.host', 'f-mcp.port',
   'f-scheduler.poll_interval_seconds', 'f-scheduler.max_lateness_minutes',
 ];
@@ -169,9 +170,10 @@ function refreshReadfirstRows(changes = settingsChanges()) {
 }
 
 function settingsGroupForPath(path) {
-  if (path.startsWith('heartbeat.') || path.startsWith('brain.')) return 'brain';
-  if (path.startsWith('mcp.') || path.startsWith('scheduler.')) return 'system';
-  if (path.startsWith('inbox.dm_whitelist') || path.startsWith('inbox.group_whitelist')) return 'whitelist';
+  if (path.startsWith('heartbeat.')) return 'heartbeat';
+  if (path.startsWith('brain.')) return 'brain';
+  if (path.startsWith('mcp.')) return 'system';
+  if (path.startsWith('scheduler.')) return 'scheduler';
   if (path.startsWith('inbox.')) return 'inbox';
   if (path.startsWith('chat.')) return 'chat';
   if (path.startsWith('agents')) return 'agents';
@@ -189,13 +191,25 @@ function renderSettingsGroups() {
     brain: `${config.brain?.agent || '未設定'} · ${config.brain?.model || '預設模型'}`,
     agents: `${Object.keys(config.agents || {}).length} 個 Agent`,
     models: '啟動設定、安裝登入與模型清單',
-    system: `MCP ${config.mcp?.host}:${config.mcp?.port} · 台灣時間`,
+    system: `MCP ${config.mcp?.host}:${config.mcp?.port}`,
+    scheduler: `每 ${config.scheduler?.poll_interval_seconds ?? ''} 秒輪詢 · 台灣時間`,
+    'ai-overview': '',
     'todo-types': typeof todoTypeSummary === 'function' ? todoTypeSummary() : '',
     logs: '每 3 秒更新',
   } : {};
-  for (const name of Object.keys(settingsGroupNames)) setText('settings-summary-' + name, summaries[name] || '');
+  for (const name of Object.keys(settingsGroupNames)) {
+    if (document.getElementById('settings-summary-' + name)) setText('settings-summary-' + name, summaries[name] || '');
+  }
   setText('settings-detail-title', settingsGroupNames[settingsSection]);
-  setText('settings-effect', settingsSection === 'models' ? '● 模型勾選即時生效；啟動設定要儲存並重啟' : settingsSection === 'todo-types' ? '● 變更立即生效，不用儲存' : settingsSection === 'agents' ? '◇ 儲存後，下次開啟工作階段生效' : settingsSection === 'logs' ? '每 3 秒更新' : '◇ 儲存並重啟後生效');
+  let effect = settingsEffects[settingsSection] || 'restart';
+  // 收件匣：監聽的對話與帳號連線立即生效，摘要與保留要套用後生效
+  if (settingsSection === 'inbox') effect = typeof currentInboxTab !== 'undefined' && currentInboxTab === 'digest' ? 'restart' : 'now';
+  setText('settings-effect', SETTINGS_EFFECT_TEXT[effect]);
+  el('settings-effect').dataset.effect = effect;
+  if (settingsSection === 'ai-overview' && typeof renderAiOverview === 'function') renderAiOverview();
+  const note = settingsEffectNotes[settingsSection] || '';
+  setText('settings-effect-note', note);
+  el('settings-effect-note').hidden = !note;
 }
 
 function filterSettingsGroups() {

@@ -81,7 +81,7 @@ async function persistSettings() {
   pendingApply = true;
   changedGroups.forEach(name => settingsPendingGroups.add(name));
   settingsChannel?.postMessage('saved');
-  showBanner('info', '已儲存，尚未生效。按「套用並重啟」使用新設定。');
+  showBanner('info', '已儲存，尚未生效。按「儲存並套用」使用新設定。');
   return true;
 }
 
@@ -143,12 +143,14 @@ async function runSettingsAction(apply) {
     else if (actionSuccess && typeof focusSettingsAfterAction === 'function') focusSettingsAfterAction();
   }
 }
-document.getElementById('save').onclick = () => runSettingsAction(false);
-document.getElementById('apply').onclick = () => {
-  if (settingsBusy || savedBaseline === null) return;
-  if (!validateThreadInputs() || !validateProviderInputs()) return;
-  openSettingsApplyDialog();
-};
+// 「儲存並套用」：先確認，確定後儲存（有變更時）再套用並重啟。
+for (const id of ['save', 'heartbeat-save']) {
+  document.getElementById(id).onclick = () => {
+    if (settingsBusy || savedBaseline === null) return;
+    if (!validateThreadInputs() || !validateProviderInputs()) return;
+    openSettingsApplyDialog();
+  };
+}
 
 function showLoadFailure(err) {
   activeTool = 'settings';

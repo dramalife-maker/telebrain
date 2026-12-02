@@ -53,7 +53,7 @@ views/
     │   ├── chat.js     # 設定側欄分類切換（showSection）、聊天分類、允許名單收合列與摘要
     │   ├── agents.js   # Agent 搜尋、可收合清單渲染、啟用切換、刪除確認框與「改為停用」、模型選擇連動
     │   ├── models.js   # AI Provider 區的分頁與各 profile 模型型錄：搜尋與顯示全部過濾、模型啟用即時勾選與反饋
-    │   ├── inbox.js    # 收件匣規則、白名單獨立分組（私訊／群組分頁與最近對話挑選）、個人帳號先讀後改列與 user-client 登入表單
+    │   ├── inbox.js    # 收件匣區的三個分頁（監聽的對話／摘要與保留／帳號連線）：監聽的對話就地勾選並立即存（PUT /settings/api/setup/inbox，連續勾選排隊、失敗還原）、帳號狀態與斷線提示（inboxAccount, refreshUserClientStatus）
     │   ├── form.js     # 表單資料收集（collect）、填入（fillForm）、欄位驗證錯誤處理（showFieldErrors）
     │   ├── todo-types.js # 待辦類型分組：清單、新增、改名、上下移、刪除確認，立即呼叫 /api/todo-types
     │   ├── todo-sync.js  # 外部同步（顯示在自動化工具的「外部同步」區塊，不在設定頁）：間隔、預設連接器、連接器卡片（上次同步、套用的類型、參數選項、待重試與缺參數待辦），以及置中對話框裡的三步連接器編輯器（連線、對應欄位、試推與儲存；原始範本文字框是欄位對照表的唯一資料來源）
@@ -62,9 +62,10 @@ views/
     │   ├── providers.js # AI Provider 區所選分頁：安裝狀態、重新檢查、教學、限制、各 Provider 的指令／參數／環境變數編輯與建立 Agent（collectProviders, defaultProviderId, validateProviderInputs, markProvidersSaved）；agent 列的 Provider 選項由它提供
     │   ├── setup.js    # 首次設定精靈：步驟列與一次一步、token 格式檢查、對話偵測（POST /settings/api/setup/detect）、續填 cookie、啟動前摘要、儲存並啟動（submitFirstStart，POST /settings/api/setup/start）、啟動步驟（轉到執行中控制台並等啟動完成）與完成畫面（refreshSetupSteps, enterSetupMode, showSetupStarting, awaitStartup, showCompletionView）
     │   ├── port-conflict.js # 設定模式因 port 被占用時的頁面與「改用空的 port」（POST /settings/api/setup/use-free-port）
-    │   ├── inbox-setup.js # 收件匣步驟：申請教學、登入使用者帳號、勾選監聽聊天、主動建議（PUT /settings/api/setup/inbox）；精靈與設定共用（openInboxSetup, leaveInboxSetup）
+    │   ├── inbox-setup.js # 收件匣連接元件（#inbox-connect）：申請教學、登入使用者帳號、勾選監聽聊天、主動建議；兩種外殼——精靈第 5 步內嵌（openInboxSetup, leaveInboxSetup）與設定頁置中對話框（openInboxConnect 的 connect／relogin 模式，已存 API 金鑰時跳過金鑰步驟）
+    │   ├── ai-overview.js # AI 總覽（三張卡與安裝狀態，資料取自表單與 providers.js）與大腦頁的工作指示對話框
     │   ├── readfirst.js # 先讀後改列初始化與狀態刷新（initializeReadfirstRows, refreshReadfirstRows）、分組清單摘要與搜尋過濾、共用確認框（openConfirmDialog）
-    │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、套用重啟（runSettingsAction）
+    │   └── actions.js  # 設定載入（load）、儲存（persistSettings）、儲存並套用（runSettingsAction；底部提示條的「儲存並套用」先開確認視窗，沒有只儲存的入口）
     └── app.js          # 入口腳本，最後載入；啟動即時事件、初次 refreshShell 與頁面載入（load）
 ```
 

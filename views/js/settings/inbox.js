@@ -1,193 +1,34 @@
-function showUserClientLoginBanner(res) {
-  if (res.step === 'need_code') { el('uc-code-step').hidden = false; el('uc-password-step').hidden = true; el('f-uc.code').focus(); }
-  if (res.step === 'need_password') { el('uc-code-step').hidden = true; el('uc-password-step').hidden = false; el('f-uc.password').focus(); }
-  if (res.step === 'authorized') {
-    el('uc-code-step').hidden = true;
-    el('uc-password-step').hidden = true;
-    if (el('user-client-steps')) el('user-client-steps').hidden = true;
-    refreshUserClientStatus();
+// 設定的「收件匣」：三個分頁（監聽的對話、摘要與保留、帳號連線）。
+// 監聽的對話與主動建議是就地勾選、立即儲存（PUT /settings/api/setup/inbox）；畫面上的勾選狀態在 inboxWatch.checked，
+// 表單裡的 #dm-whitelist-rows、#group-whitelist-rows 與 f-inbox.advice_enabled 是已儲存值的鏡像，collect 由此組回設定。
+// 連接與重新登入的對話框在 inbox-setup.js。
+
+let currentInboxTab = 'watch';
+
+// accountKnown 為假表示還沒讀到狀態。
+const inboxAccount = { known: false, connected: false, configured: false, credentialsStored: false };
+// checked：畫面上勾選的對話（chat id → { kind, label }）；savedChecked、savedAdvice 是最後一次存成功的值；
+// dialogs：最近對話；again 表示儲存進行中又有新的勾選。
+const inboxWatch = { dialogs: [], checked: new Map(), savedChecked: new Map(), savedAdvice: false, search: '', request: 0, saving: false, again: false };
+
+function showInboxTab(name) {
+  currentInboxTab = ['watch', 'digest', 'account'].includes(name) ? name : 'watch';
+  for (const tab of document.querySelectorAll('[data-inbox-tab]')) {
+    const selected = tab.dataset.inboxTab === currentInboxTab;
+    tab.classList.toggle('active', selected);
+    tab.setAttribute('aria-selected', selected ? 'true' : 'false');
   }
-  if (res.ok === false || res.step === 'error') {
-    showBanner('error', res.error || res.message || res.step || JSON.stringify(res));
-    return;
-  }
-  if (res.step === 'authorized') {
-    showBanner('info', '已登入，開始收訊。');
-    return;
-  }
-  showBanner('info', res.error || res.message || res.step || JSON.stringify(res));
+  for (const panel of document.querySelectorAll('[data-inbox-tab-panel]')) panel.hidden = panel.dataset.inboxTabPanel !== currentInboxTab;
+  if (typeof renderSettingsGroups === 'function') renderSettingsGroups();
+  if (currentInboxTab === 'watch') refreshInboxWatch();
+  if (currentInboxTab === 'account') refreshUserClientStatus();
 }
 
-async function refreshUserClientStatus() {
-  const elStatus = el('user-client-status');
-  if (!elStatus) return;
-  try {
-    const res = await fetch('/settings/api/user-client/status').then(r => r.json());
-    window.__inboxUserClientConfigured = !!res.user_client_configured;
-    const connected = !!res.connected;
-    const valEl = el('user-client-account-value');
-    const btnEl = el('user-client-account-btn');
-    if (!connected) {
-      const needsRelogin = !!res.user_client_configured;
-      elStatus.textContent = needsRelogin ? '狀態：需重新登入' : '狀態：尚未連線';
-      if (valEl) valEl.textContent = needsRelogin ? '需要重新登入' : '未設定';
-      if (btnEl) btnEl.textContent = needsRelogin ? '重新登入' : '登入';
-    } else {
-      const active = !!res.receive_active;
-      const last = res.last_update_at ? String(res.last_update_at) : '尚無';
-      const stalls = Number(res.stall_reconnect_count) || 0;
-      elStatus.textContent = active
-        ? `狀態：已連線 · 收訊中 · 最近 update ${last} · stall 重連 ${stalls}`
-        : `狀態：已連線 · 收訊未啟動 · stall 重連 ${stalls}`;
-      if (valEl) valEl.textContent = '已連線';
-      if (btnEl) btnEl.textContent = '重新登入';
-    }
-    const btn = el('inbox-refresh-dialogs');
-    if (btn) btn.disabled = !connected;
-    const hint = el('inbox-dialogs-hint');
-    if (hint) {
-      hint.textContent = connected
-        ? '顯示最近 10 筆、略過已在白名單者；加入後寫入對應白名單欄位。'
-        : '需先連線 Telegram 個人帳號。已連線時顯示最近 10 筆，並略過已在白名單者。';
-    }
-  } catch (e) {
-    elStatus.textContent = '狀態：無法讀取';
-  }
-}
-
-let currentWhitelistTab = 'dm';
-
-function updateWhitelistCounts() {
-  const dmCount = el('dm-whitelist-rows') ? el('dm-whitelist-rows').querySelectorAll('.item-row').length : 0;
-  const grpCount = el('group-whitelist-rows') ? el('group-whitelist-rows').querySelectorAll('.item-row').length : 0;
-  if (el('wl-dm-count')) el('wl-dm-count').textContent = dmCount;
-  if (el('wl-grp-count')) el('wl-grp-count').textContent = grpCount;
-  if (el('dm-whitelist-empty')) el('dm-whitelist-empty').style.display = dmCount === 0 ? 'block' : 'none';
-  if (el('group-whitelist-empty')) el('group-whitelist-empty').style.display = grpCount === 0 ? 'block' : 'none';
-}
-
-function initWhitelistTabs() {
-  const tabDm = el('tab-wl-dm');
-  const tabGrp = el('tab-wl-grp');
-  if (!tabDm || !tabGrp) return;
-  tabDm.onclick = () => {
-    currentWhitelistTab = 'dm';
-    tabDm.setAttribute('aria-selected', 'true');
-    tabDm.classList.add('active');
-    tabGrp.setAttribute('aria-selected', 'false');
-    tabGrp.classList.remove('active');
-    if (el('dm-whitelist-panel')) el('dm-whitelist-panel').hidden = false;
-    if (el('group-whitelist-panel')) el('group-whitelist-panel').hidden = true;
-    refreshInboxDialogs();
-  };
-  tabGrp.onclick = () => {
-    currentWhitelistTab = 'group';
-    tabGrp.setAttribute('aria-selected', 'true');
-    tabGrp.classList.add('active');
-    tabDm.setAttribute('aria-selected', 'false');
-    tabDm.classList.remove('active');
-    if (el('dm-whitelist-panel')) el('dm-whitelist-panel').hidden = true;
-    if (el('group-whitelist-panel')) el('group-whitelist-panel').hidden = false;
-    refreshInboxDialogs();
-  };
-}
+for (const tab of document.querySelectorAll('[data-inbox-tab]')) tab.addEventListener('click', () => showInboxTab(tab.dataset.inboxTab));
+el('inbox-watch-to-account').addEventListener('click', () => showInboxTab('account'));
 
 function whitelistRowsEl(kind) {
   return el(kind === 'group' ? 'group-whitelist-rows' : 'dm-whitelist-rows');
-}
-
-function addWhitelistRow(kind, chatId, label, isNew, expanded, atStart) {
-  const row = document.createElement('div');
-  row.className = 'item-row whitelist-item';
-  const hasId = chatId != null && chatId !== '';
-  if (expanded === undefined) expanded = !hasId;
-
-  row.innerHTML =
-    '<div class="whitelist-summary"' + (expanded ? ' hidden' : '') + '>' +
-      '<div class="whitelist-info">' +
-        '<span class="whitelist-name">' + escapeHtml(label || chatId || '未命名') + '</span>' +
-        '<span class="whitelist-id">' + escapeHtml(hasId ? String(chatId) : '') + '</span>' +
-      '</div>' +
-      (isNew ? '<span class="badge-new">新加入</span>' : '') +
-      '<div class="whitelist-actions">' +
-        '<button type="button" class="secondary small edit-row" aria-label="編輯 ' + escapeHtml(label || chatId || '') + '">編輯</button>' +
-        '<button type="button" class="secondary small remove-row" aria-label="從白名單移除 ' + escapeHtml(label || chatId || '') + '">移除</button>' +
-      '</div>' +
-    '</div>' +
-    '<div class="whitelist-editor"' + (expanded ? '' : ' hidden') + '>' +
-      '<div class="item-head">' +
-        '<button type="button" class="secondary small edit-done">收合</button>' +
-        '<button type="button" class="secondary small danger remove-row" aria-label="從白名單移除 ' + escapeHtml(label || chatId || '') + '">移除</button>' +
-      '</div>' +
-      '<div class="row"><label>Chat ID</label><input data-f="chat-id" type="text" placeholder="Chat ID" ' + (hasId ? 'readonly' : '') + ' aria-label="Chat ID"></div>' +
-      '<div class="row"><label>名稱</label><input data-f="label" type="text" placeholder="名稱" aria-label="名稱"></div>' +
-    '</div>';
-
-  const chatInput = row.querySelector('[data-f=chat-id]');
-  const labelInput = row.querySelector('[data-f=label]');
-  chatInput.value = hasId ? String(chatId) : '';
-  labelInput.value = label || '';
-
-  const summary = row.querySelector('.whitelist-summary');
-  const editor = row.querySelector('.whitelist-editor');
-  const editBtn = row.querySelector('.edit-row');
-  const doneBtn = row.querySelector('.edit-done');
-
-  editBtn.onclick = () => {
-    summary.hidden = true;
-    editor.hidden = false;
-    labelInput.focus();
-  };
-  doneBtn.onclick = () => {
-    editor.hidden = true;
-    summary.hidden = false;
-    editBtn.focus();
-  };
-
-  const updateInline = () => {
-    const c = chatInput.value.trim();
-    const l = labelInput.value.trim();
-    row.querySelector('.whitelist-name').textContent = l || c || '未命名';
-    row.querySelector('.whitelist-id').textContent = c;
-    if (typeof updateSettingsState === 'function') updateSettingsState();
-  };
-  chatInput.addEventListener('input', updateInline);
-  labelInput.addEventListener('input', updateInline);
-
-  const handleRemove = () => {
-    const idVal = chatInput.value.trim();
-    const labelVal = labelInput.value.trim();
-    const displayName = labelVal || idVal || '此對話';
-    if (typeof openConfirmDialog === 'function') {
-      openConfirmDialog({
-        title: `從白名單移除『${displayName}』？`,
-        body: '儲存後才會真正移除。移除後，該對話已存的訊息會在保留天數到期後刪除。',
-        confirmLabel: '移除',
-        danger: true,
-        onConfirm: () => {
-          row.remove();
-          updateWhitelistCounts();
-          refreshInboxDialogs();
-          if (typeof updateSettingsState === 'function') updateSettingsState();
-        },
-      });
-    } else {
-      row.remove();
-      updateWhitelistCounts();
-      refreshInboxDialogs();
-      if (typeof updateSettingsState === 'function') updateSettingsState();
-    }
-  };
-
-  for (const btn of row.querySelectorAll('.remove-row')) {
-    btn.onclick = handleRemove;
-  }
-
-  const box = whitelistRowsEl(kind);
-  if (atStart) box.prepend(row);
-  else box.appendChild(row);
-  updateWhitelistCounts();
-  if (atStart && expanded) chatInput.focus();
 }
 
 function collectWhitelist(kind) {
@@ -207,152 +48,241 @@ function collectWhitelist(kind) {
 
 function fillWhitelist(kind, entries) {
   const box = whitelistRowsEl(kind);
-  box.innerHTML = '';
-  if (!entries || !entries.length) {
-    updateWhitelistCounts();
-    return;
-  }
-  for (const entry of entries) {
+  box.replaceChildren();
+  for (const entry of entries || []) {
     const chatId = entry && entry.chat_id != null ? entry.chat_id : entry;
     const label = entry && typeof entry === 'object' ? (entry.label || '') : '';
-    addWhitelistRow(kind, chatId, label);
-  }
-  updateWhitelistCounts();
-}
-
-function whitelistIdSet(kind) {
-  return new Set(
-    collectWhitelist(kind).map(e => String(e.chat_id))
-  );
-}
-
-async function refreshInboxDialogs() {
-  const box = el('inbox-recent-dialogs');
-  if (!box) return;
-  if (typeof settingsSection !== 'undefined' && settingsSection !== 'whitelist') return;
-  const request = String((Number(box.dataset.request) || 0) + 1);
-  box.dataset.request = request;
-  box.innerHTML = '';
-  const res = await fetch('/settings/api/inbox/recent-dialogs').then(r => r.json()).catch(() => null);
-  if (box.dataset.request !== request) return;
-  if (!res || !res.ok) {
-    box.innerHTML = '<p class="hint" style="margin: 16px;">無法載入最近對話。</p>';
-    return;
-  }
-  if (!res.connected) {
-    const hint = el('inbox-dialogs-hint');
-    if (hint) hint.textContent = '需先連線 Telegram 個人帳號。已連線時顯示最近 10 筆，並略過已在白名單者。';
-    const btn = el('inbox-refresh-dialogs');
-    if (btn) btn.disabled = !res.connected;
-    box.innerHTML = '<p class="hint" style="margin: 16px;">未連線，無法挑選。</p>';
-    return;
-  }
-  const dm = whitelistIdSet('dm');
-  const group = whitelistIdSet('group');
-  const dialogs = (res.dialogs || []).filter(d => {
-    if (currentWhitelistTab === 'group') {
-      if (!d.is_group) return false;
-    } else {
-      if (d.is_group) return false;
-    }
-    const id = String(d.chat_id);
-    return d.is_group ? !group.has(id) : !dm.has(id);
-  }).slice(0, 10);
-  box.innerHTML = '';
-  if (!dialogs.length) {
-    box.innerHTML = '<p class="hint" style="margin: 16px;">（最近的對話都已在白名單裡）</p>';
-    return;
-  }
-  for (const d of dialogs) {
     const row = document.createElement('div');
-    row.className = 'recent-dialog-row';
-    const kind = d.is_group ? 'group' : 'dm';
-    row.innerHTML =
-      '<span class="recent-dialog-info">' +
-        '<span class="recent-dialog-title">' + escapeHtml(d.title || d.chat_id) + '</span>' +
-        '<span class="recent-dialog-kind">' + (d.is_group ? '群組' : '私訊') + ' · ' + escapeHtml(d.chat_id) + '</span>' +
-      '</span>' +
-      '<button type="button" class="secondary small" aria-label="加入白名單 ' + escapeHtml(d.title || d.chat_id) + '">加入 ' + escapeHtml(d.title || d.chat_id) + '</button>';
-    const addBtn = row.querySelector('button');
-    addBtn.dataset.chatId = d.chat_id;
-    addBtn.dataset.kind = kind;
-    addBtn.onclick = () => addWhitelistId(kind, d.chat_id, d.title);
+    row.className = 'item-row';
+    const idInput = document.createElement('input');
+    idInput.dataset.f = 'chat-id';
+    idInput.value = String(chatId);
+    const labelInput = document.createElement('input');
+    labelInput.dataset.f = 'label';
+    labelInput.value = label;
+    row.append(idInput, labelInput);
     box.appendChild(row);
   }
 }
 
-function addWhitelistId(kind, chatId, title) {
-  const id = String(chatId);
-  if (whitelistIdSet(kind).has(id)) {
-    refreshInboxDialogs();
+// 把表單鏡像的已存白名單讀進畫面勾選狀態。
+function syncInboxCheckedFromForm() {
+  const checked = new Map();
+  for (const kind of ['dm', 'group']) {
+    for (const entry of collectWhitelist(kind)) checked.set(String(entry.chat_id), { kind, label: entry.label || '' });
+  }
+  inboxWatch.checked = checked;
+  inboxWatch.savedChecked = new Map([...checked].map(([id, entry]) => [id, { ...entry }]));
+  inboxWatch.savedAdvice = el('f-inbox.advice_enabled').checked;
+}
+
+function renderInboxAccount(status) {
+  const { connected, credentialsStored } = inboxAccount;
+  const lost = !connected && credentialsStored;
+  let state;
+  let detail;
+  let button;
+  if (connected) {
+    const active = !!status.receive_active;
+    const last = status.last_update_at ? String(status.last_update_at) : '尚無';
+    const stalls = Number(status.stall_reconnect_count) || 0;
+    state = '已連線';
+    detail = active
+      ? `狀態：已連線 · 收訊中 · 最近 update ${last} · stall 重連 ${stalls}`
+      : `狀態：已連線 · 收訊未啟動 · stall 重連 ${stalls}`;
+    button = '重新登入';
+  } else if (lost) {
+    state = '個人帳號已斷線，收件匣暫停收訊';
+    detail = '狀態：需重新登入';
+    button = '重新登入';
+  } else {
+    state = '尚未連接個人帳號';
+    detail = '狀態：尚未連線';
+    button = '連接帳號';
+  }
+  setText('user-client-account-value', state);
+  setText('user-client-status', detail);
+  setText('user-client-account-btn', button);
+  el('inbox-change-key').hidden = !credentialsStored;
+  el('inbox-disconnected-note').hidden = !lost;
+  el('inbox-watch-offline').hidden = connected;
+  el('inbox-watch-online').hidden = !connected;
+}
+
+async function refreshUserClientStatus() {
+  let status = null;
+  try {
+    status = await fetch('/settings/api/user-client/status').then(r => r.json());
+  } catch (_) {}
+  if (!status) {
+    setText('user-client-status', '狀態：無法讀取');
     return;
   }
-  const box = whitelistRowsEl(kind);
-  const emptyRows = [...box.querySelectorAll('.item-row')].filter(r => !r.querySelector('[data-f=chat-id]').value.trim());
-  if (emptyRows.length) {
-    const row = emptyRows[0];
-    row.querySelector('[data-f=chat-id]').value = id;
-    row.querySelector('[data-f=label]').value = title || '';
-    row.querySelector('.whitelist-name').textContent = title || id;
-    row.querySelector('.whitelist-id').textContent = id;
-    const summary = row.querySelector('.whitelist-summary');
-    const editor = row.querySelector('.whitelist-editor');
-    if (summary) summary.hidden = false;
-    if (editor) editor.hidden = true;
-    if (!row.querySelector('.badge-new')) {
-      const badge = document.createElement('span');
-      badge.className = 'badge-new';
-      badge.textContent = '新加入';
-      const actions = row.querySelector('.whitelist-actions');
-      if (actions && summary) summary.insertBefore(badge, actions);
-      else (summary || row).appendChild(badge);
-    }
-  } else {
-    addWhitelistRow(kind, chatId, title || '', true);
+  window.__inboxUserClientConfigured = !!status.user_client_configured;
+  inboxAccount.known = true;
+  inboxAccount.connected = !!status.connected;
+  inboxAccount.configured = !!status.user_client_configured;
+  inboxAccount.credentialsStored = status.credentials_stored != null ? !!status.credentials_stored : !!status.user_client_configured;
+  renderInboxAccount(status);
+  if (inboxAccount.connected && typeof settingsSection !== 'undefined' && settingsSection === 'inbox' && currentInboxTab === 'watch') refreshInboxWatch();
+}
+
+function inboxWatchCount() {
+  return inboxWatch.checked.size;
+}
+
+function renderInboxWatch() {
+  const query = inboxWatch.search.trim().toLowerCase();
+  const items = new Map();
+  for (const dialog of inboxWatch.dialogs) {
+    const id = String(dialog.chat_id);
+    items.set(id, { id, kind: dialog.is_group ? 'group' : 'dm', name: dialog.title || inboxWatch.checked.get(id)?.label || id });
   }
-  updateWhitelistCounts();
-  refreshInboxDialogs();
+  for (const [id, entry] of inboxWatch.checked) {
+    if (!items.has(id)) items.set(id, { id, kind: entry.kind, name: entry.label || id });
+  }
+  setText('inbox-watch-count', '已勾選 ' + inboxWatchCount() + ' 個');
+  for (const [kind, slot] of [['dm', 'inbox-watch-dms'], ['group', 'inbox-watch-groups']]) {
+    const rows = [...items.values()].filter(item => item.kind === kind && (!query || item.name.toLowerCase().includes(query) || item.id.includes(query)));
+    const nodes = rows.map(item => {
+      const row = document.createElement('label');
+      row.className = 'inbox-watch-row';
+      row.dataset.chatId = item.id;
+      const name = document.createElement('span');
+      name.className = 'inbox-watch-name';
+      name.textContent = item.name;
+      const id = document.createElement('small');
+      id.className = 'inbox-watch-id';
+      id.textContent = 'ID ' + item.id;
+      const text = document.createElement('span');
+      text.className = 'inbox-watch-text';
+      text.append(name, id);
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.checked = inboxWatch.checked.has(item.id);
+      box.addEventListener('change', () => {
+        if (box.checked) inboxWatch.checked.set(item.id, { kind: item.kind, label: item.name === item.id ? '' : item.name });
+        else inboxWatch.checked.delete(item.id);
+        setText('inbox-watch-count', '已勾選 ' + inboxWatchCount() + ' 個');
+        saveInboxWatch();
+      });
+      row.append(text, box);
+      return row;
+    });
+    if (!nodes.length) {
+      const empty = document.createElement('p');
+      empty.className = 'hint';
+      empty.style.margin = '0';
+      empty.textContent = query ? '沒有符合的對話。' : '沒有可選的對話。';
+      nodes.push(empty);
+    }
+    el(slot).replaceChildren(...nodes);
+  }
+}
+
+function showInboxWatchError(text) {
+  el('inbox-watch-error').hidden = !text;
+  setText('inbox-watch-error', text || '');
+}
+
+async function refreshInboxWatch() {
+  if (typeof settingsSection !== 'undefined' && settingsSection !== 'inbox') return;
+  if (!inboxWatch.saving) syncInboxCheckedFromForm();
+  renderInboxWatch();
+  if (!inboxAccount.connected) return;
+  const request = ++inboxWatch.request;
+  const status = el('inbox-watch-status');
+  status.hidden = false;
+  status.textContent = '正在取得最近對話…';
+  const res = await fetch('/settings/api/inbox/recent-dialogs').then(r => r.json()).catch(() => null);
+  if (request !== inboxWatch.request) return;
+  status.hidden = true;
+  if (!res || !res.ok) {
+    showInboxWatchError('無法載入最近對話。');
+    return;
+  }
+  showInboxWatchError('');
+  if (!res.connected) {
+    inboxAccount.connected = false;
+    renderInboxAccount({});
+    return;
+  }
+  inboxWatch.dialogs = res.dialogs || [];
+  renderInboxWatch();
+}
+
+function inboxWatchBody() {
+  const list = kind => [...inboxWatch.checked]
+    .filter(([, entry]) => entry.kind === kind)
+    .map(([id, entry]) => entry.label ? { chat_id: Number(id), label: entry.label } : { chat_id: Number(id) });
+  return { dm_whitelist: list('dm'), group_whitelist: list('group'), advice_enabled: el('f-inbox.advice_enabled').checked };
+}
+
+// 存成功後，表單的鏡像、已存設定與基準都改成新值，其他欄位未儲存的修改不受影響。
+function adoptSavedInbox(body) {
+  fillWhitelist('dm', body.dm_whitelist);
+  fillWhitelist('group', body.group_whitelist);
+  el('f-inbox.advice_enabled').checked = body.advice_enabled;
+  if (savedConfig && savedConfig.inbox) {
+    savedConfig.inbox.dm_whitelist = body.dm_whitelist;
+    savedConfig.inbox.group_whitelist = body.group_whitelist;
+    savedConfig.inbox.advice_enabled = body.advice_enabled;
+  }
+  if (savedBaseline !== null) {
+    const baseline = JSON.parse(savedBaseline);
+    baseline.inbox = { ...baseline.inbox, dm_whitelist: body.dm_whitelist, group_whitelist: body.group_whitelist, advice_enabled: body.advice_enabled };
+    savedBaseline = JSON.stringify(baseline);
+  }
+  inboxWatch.savedChecked = new Map([...inboxWatch.checked].map(([id, entry]) => [id, { ...entry }]));
+  inboxWatch.savedAdvice = body.advice_enabled;
+  settingsChannel?.postMessage('saved');
   if (typeof updateSettingsState === 'function') updateSettingsState();
 }
 
-el('add-dm-whitelist') && (el('add-dm-whitelist').onclick = () => addWhitelistRow('dm', '', '', false, true, true));
-el('add-group-whitelist') && (el('add-group-whitelist').onclick = () => addWhitelistRow('group', '', '', false, true, true));
-el('go-whitelist') && (el('go-whitelist').onclick = () => showSection('whitelist'));
-initWhitelistTabs();
+// 連續的勾選合併成接著的下一次儲存；失敗時還原到最後一次存成功的值。
+async function saveInboxWatch() {
+  if (inboxWatch.saving) {
+    inboxWatch.again = true;
+    return;
+  }
+  inboxWatch.saving = true;
+  showInboxWatchError('');
+  do {
+    inboxWatch.again = false;
+    const body = inboxWatchBody();
+    let failure = '';
+    try {
+      const res = await fetch('/settings/api/setup/inbox', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok || !json.ok) failure = json.error || '儲存失敗，請稍後再試';
+    } catch (_) {
+      failure = '連不上 telebrain，請確認它還在執行。';
+    }
+    if (failure) {
+      inboxWatch.checked = new Map([...inboxWatch.savedChecked].map(([id, entry]) => [id, { ...entry }]));
+      el('f-inbox.advice_enabled').checked = inboxWatch.savedAdvice;
+      inboxWatch.again = false;
+      renderInboxWatch();
+      showInboxWatchError('沒有儲存：' + failure + ' 已還原成原本的勾選。');
+      break;
+    }
+    adoptSavedInbox(body);
+  } while (inboxWatch.again);
+  inboxWatch.saving = false;
+}
 
-el('uc-start') && (el('uc-start').onclick = async () => {
-  const body = {
-    api_id: num('f-uc.api_id'),
-    api_hash: val('f-uc.api_hash').trim(),
-    phone: val('f-uc.phone').trim(),
-  };
-  const res = await fetch('/settings/api/user-client/start', {
-    method: 'POST', headers: {'content-type': 'application/json'}, body: JSON.stringify(body),
-  }).then(r => r.json());
-  showUserClientLoginBanner(res);
-  refreshUserClientStatus();
+// 主動建議的開關和勾選一樣立即儲存，不經過設定表單的「儲存並套用」。
+for (const type of ['input', 'change']) {
+  el('f-inbox.advice_enabled').addEventListener(type, event => {
+    event.stopPropagation();
+    if (type === 'change') saveInboxWatch();
+  });
+}
+el('inbox-watch-search').addEventListener('input', event => {
+  inboxWatch.search = event.target.value;
+  renderInboxWatch();
 });
-el('uc-code') && (el('uc-code').onclick = async () => {
-  const res = await fetch('/settings/api/user-client/code', {
-    method: 'POST', headers: {'content-type': 'application/json'},
-    body: JSON.stringify({ code: val('f-uc.code').trim() }),
-  }).then(r => r.json());
-  showUserClientLoginBanner(res);
-  refreshUserClientStatus();
-});
-el('uc-password') && (el('uc-password').onclick = async () => {
-  const res = await fetch('/settings/api/user-client/password', {
-    method: 'POST', headers: {'content-type': 'application/json'},
-    body: JSON.stringify({ password: val('f-uc.password') }),
-  }).then(r => r.json());
-  showUserClientLoginBanner(res);
-  refreshUserClientStatus();
-});
-el('inbox-refresh-dialogs') && (el('inbox-refresh-dialogs').onclick = () => refreshInboxDialogs());
-el('user-client-account-btn') && (el('user-client-account-btn').onclick = () => {
-  if (el('user-client-steps')) el('user-client-steps').hidden = false;
-});
-el('uc-cancel') && (el('uc-cancel').onclick = () => {
-  if (el('user-client-steps')) el('user-client-steps').hidden = true;
-});
-
+el('inbox-watch-refresh').addEventListener('click', () => refreshInboxWatch());
+el('user-client-account-btn').addEventListener('click', () => openInboxConnect(inboxAccount.credentialsStored ? 'relogin' : 'connect'));
+el('inbox-change-key').addEventListener('click', () => openInboxConnect('relogin', { showKey: true }));
+el('inbox-disconnected-relogin').addEventListener('click', () => openInboxConnect('relogin'));

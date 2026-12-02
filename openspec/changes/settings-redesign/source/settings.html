@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>設定頁原型</title>
+<style>
+  :root{--bg:#F7F7F5;--surface:#fff;--nav:#EFEFEC;--text:#18181B;--muted:#3F3F46;--subtle:#52525B;--border:#E4E4E7;--divider:#F4F4F5;--input-border:#D4D4D8;--accent:#2449D8;--selected:#EEF2FF;--primary:#18181B;--success-bg:#DCFCE7;--success-text:#166534;--danger-bg:#FEF2F2;--danger-text:#991B1B;--pending-bg:#FEF3C7;--pending-text:#713F12}
+  body{margin:0;background:var(--bg);font-family:Inter,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--text);font-size:14px;padding:20px}
+  .cap{font-size:12px;color:var(--subtle);margin:18px 0 6px}
+  .app{width:1180px;border:1px solid var(--border);border-radius:10px;overflow:hidden;background:var(--surface)}
+  .top{display:flex;gap:6px;align-items:center;background:var(--nav);padding:8px 12px;border-bottom:1px solid var(--border)}
+  .tab{padding:6px 12px;border-radius:6px}.tab.on{background:var(--surface);color:var(--accent);font-weight:600}
+  .wrap{display:grid;grid-template-columns:230px 1fr;min-height:560px}
+  .side{border-right:1px solid var(--border);padding:14px 10px;background:#FAFAF9}
+  .side h1{font-size:16px;margin:4px 8px 10px}
+  .search{width:100%;box-sizing:border-box;font:inherit;font-size:13px;padding:6px 8px;border:1px solid var(--input-border);border-radius:6px;margin-bottom:10px}
+  .grp{font-size:11px;color:var(--subtle);letter-spacing:.06em;margin:12px 8px 4px}
+  .nav a{display:flex;justify-content:space-between;align-items:center;padding:8px 10px;border-radius:8px;color:var(--text);text-decoration:none}
+  .nav a.on{background:var(--selected);color:var(--accent);font-weight:600}
+  .dot{width:8px;height:8px;border-radius:50%;background:#CA8A04}
+  .main{padding:18px 24px}
+  .main h2{margin:0;font-size:18px;display:flex;gap:10px;align-items:center}
+  .eff{font-size:12px;font-weight:400;border-radius:999px;padding:2px 8px}
+  .now{background:var(--success-bg);color:var(--success-text)} .rst{background:var(--pending-bg);color:var(--pending-text)}
+  .desc{color:var(--subtle);font-size:13px;margin:6px 0 16px}
+  .flow{display:grid;grid-template-columns:1fr 36px 1fr 36px 1fr;align-items:stretch;gap:0;margin-bottom:16px}
+  .node{border:1px solid var(--border);border-radius:10px;padding:12px 14px}
+  .node h3{margin:0 0 2px;font-size:12px;color:var(--subtle);font-weight:500}
+  .node b{display:block;font-size:15px;margin-bottom:6px}
+  .node p{margin:0;font-size:12px;color:var(--subtle);line-height:1.5}
+  .node a{font-size:12px;color:var(--accent)}
+  .arrow{display:flex;align-items:center;justify-content:center;color:var(--subtle);font-size:18px}
+  .badge{font-size:11px;border-radius:999px;padding:1px 7px}
+  .ok{background:var(--success-bg);color:var(--success-text)} .err{background:var(--danger-bg);color:var(--danger-text)}
+  .card{border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+  .card h3{margin:0 0 8px;font-size:14px}
+  .row{display:grid;grid-template-columns:170px 1fr;gap:8px;align-items:center;margin-bottom:10px}
+  .row label{color:var(--muted);font-size:13px}
+  input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--input-border);border-radius:8px;box-sizing:border-box;width:100%}
+  .hint{font-size:12px;color:var(--subtle);margin:-4px 0 10px 178px}
+  .savebar{display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding:10px 14px;border:1px solid #FDE68A;background:var(--pending-bg);color:var(--pending-text);border-radius:8px;font-size:13px}
+  .btn{border:1px solid var(--input-border);background:#fff;border-radius:6px;padding:7px 12px;font:inherit;font-size:13px}
+  .btn.p{background:var(--primary);color:#fff;border-color:var(--primary)}
+  .tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:14px}
+  .tabs span{padding:7px 12px;font-size:13px;border-bottom:2px solid transparent}
+  .tabs .on{border-color:var(--accent);color:var(--accent);font-weight:600}
+</style></head><body>
+
+<div class="cap">A　AI 總覽（新）：用一張流程圖說明 Provider → Agent → 大腦，點各格前往設定</div>
+<div class="app">
+  <div class="top"><b style="margin-right:12px">telebrain</b><span class="tab">總覽</span><span class="tab">行事曆</span><span class="tab">收件匣</span><span class="tab">自動化</span><span class="tab">情境</span><span class="tab on">設定</span></div>
+  <div class="wrap">
+    <div class="side"><h1>設定</h1><input class="search" placeholder="搜尋設定，例如「摘要時間」">
+      <div class="nav">
+        <div class="grp">AI</div>
+        <a class="on" href="#">AI 總覽</a>
+        <a href="#">AI Provider</a>
+        <a href="#">Agent</a>
+        <a href="#">大腦</a>
+        <div class="grp">TELEGRAM</div>
+        <a href="#">聊天</a>
+        <a href="#">收件匣 <span class="dot" title="有未套用的變更"></span></a>
+        <div class="grp">待辦</div>
+        <a href="#">待辦類型</a>
+        <div class="grp">系統</div>
+        <a href="#">連線與連接埠</a>
+        <a href="#">排程器</a>
+        <a href="#">日誌</a>
+      </div>
+    </div>
+    <div class="main">
+      <h2>AI 總覽</h2>
+      <p class="desc">telebrain 透過三層設定決定「誰」來回你的訊息。由左到右：裝在電腦上的 AI 工具 → 用它建立的 Agent → 擔任大腦的 Agent。</p>
+      <div class="flow">
+        <div class="node"><h3>① AI Provider</h3><b>4 個</b><p>Claude Code <span class="badge ok">已安裝</span><br>Codex <span class="badge ok">已安裝</span><br>Cursor <span class="badge err">未安裝</span></p><a href="#">管理 AI Provider →</a></div>
+        <div class="arrow">→</div>
+        <div class="node"><h3>② Agent</h3><b>5 個</b><p>每個 Agent 用一個 Provider，可設模型與擅長的事，大腦可以把工作派給它。</p><a href="#">管理 Agent →</a></div>
+        <div class="arrow">→</div>
+        <div class="node"><h3>③ 大腦</h3><b>claude-code</b><p>回你 Telegram 訊息的 Agent。<br>模型：預設・稱呼：老闆</p><a href="#">設定大腦 →</a></div>
+      </div>
+      <div class="card"><h3>常見問題</h3><p class="desc" style="margin:0">想換大腦？到「大腦」選另一個 Agent。<br>想用新的 AI 工具？先到「AI Provider」確認已安裝，再按「用這個 Provider 建立 Agent」。</p></div>
+    </div>
+  </div>
+</div>
+
+<div class="cap">B　大腦：拆成清楚的卡片，標明「立即生效」或「重啟後生效」；心跳移到自動化（之後）</div>
+<div class="app">
+  <div class="top"><b style="margin-right:12px">telebrain</b><span class="tab">總覽</span><span class="tab">行事曆</span><span class="tab">收件匣</span><span class="tab">自動化</span><span class="tab">情境</span><span class="tab on">設定</span></div>
+  <div class="wrap">
+    <div class="side"><h1>設定</h1><input class="search" placeholder="搜尋設定">
+      <div class="nav"><div class="grp">AI</div><a href="#">AI 總覽</a><a href="#">AI Provider</a><a href="#">Agent</a><a class="on" href="#">大腦</a>
+        <div class="grp">TELEGRAM</div><a href="#">聊天</a><a href="#">收件匣</a><div class="grp">待辦</div><a href="#">待辦類型</a><div class="grp">系統</div><a href="#">連線與連接埠</a><a href="#">排程器</a><a href="#">日誌</a></div>
+    </div>
+    <div class="main">
+      <h2>大腦 <span class="eff rst">重啟後生效</span></h2>
+      <p class="desc">目前使用：claude-code（就緒）。在 Telegram 用 /agent 切換的會暫時覆蓋這裡的預設。</p>
+      <div class="card"><h3>誰當大腦</h3>
+        <div class="row"><label>預設 Agent</label><select><option>claude-code</option></select></div>
+        <div class="row"><label>模型</label><select><option>（預設）</option></select></div>
+        <div class="row"><label>思考強度</label><select><option>（預設）</option></select></div>
+      </div>
+      <div class="card"><h3>對話方式</h3>
+        <div class="row"><label>對你的稱呼</label><input value="老闆"></div>
+        <div class="row"><label>多久沒聊就重開對話</label><input value="6 小時"></div>
+        <div class="row"><label>開場說明（進階）</label><button class="btn" style="width:auto">編輯開場說明…</button></div>
+      </div>
+      <div class="savebar"><span>有 1 項變更尚未套用，套用時會重啟大腦。</span><span><button class="btn">放棄</button> <button class="btn p">儲存並套用</button></span></div>
+    </div>
+  </div>
+</div>
+
+<div class="cap">C　收件匣：規則與白名單合成同一頁、用分頁切換</div>
+<div class="app">
+  <div class="top"><b style="margin-right:12px">telebrain</b><span class="tab">總覽</span><span class="tab">行事曆</span><span class="tab">收件匣</span><span class="tab">自動化</span><span class="tab">情境</span><span class="tab on">設定</span></div>
+  <div class="wrap">
+    <div class="side"><h1>設定</h1><input class="search" placeholder="搜尋設定">
+      <div class="nav"><div class="grp">AI</div><a href="#">AI 總覽</a><a href="#">AI Provider</a><a href="#">Agent</a><a href="#">大腦</a>
+        <div class="grp">TELEGRAM</div><a href="#">聊天</a><a class="on" href="#">收件匣</a><div class="grp">待辦</div><a href="#">待辦類型</a><div class="grp">系統</div><a href="#">連線與連接埠</a><a href="#">排程器</a><a href="#">日誌</a></div>
+    </div>
+    <div class="main">
+      <h2>收件匣 <span class="eff now">立即生效</span></h2>
+      <p class="desc">讓 telebrain 看你挑選的對話，整理摘要與主動建議。</p>
+      <div class="tabs"><span class="on">監聽的對話</span><span>摘要與保留</span><span>帳號連線</span></div>
+      <div class="card"><h3>監聽的對話（12）</h3><p class="desc" style="margin:0">勾選要讓 telebrain 看的私聊與群組。<button class="btn" style="margin-left:8px">用精靈設定</button></p></div>
+      <div class="card"><h3>主動建議</h3><div class="row"><label>啟用主動建議</label><input type="checkbox" checked style="width:auto;justify-self:end"></div></div>
+    </div>
+  </div>
+</div>
+<div class="cap">D　收件匣 → 監聽的對話（已登入）：不再跳轉到精靈，直接在這頁勾選</div>
+<div class="app">
+  <div class="top"><b style="margin-right:12px">telebrain</b><span class="tab">總覽</span><span class="tab">行事曆</span><span class="tab">收件匣</span><span class="tab">自動化</span><span class="tab">情境</span><span class="tab on">設定</span></div>
+  <div class="wrap">
+    <div class="side"><h1>設定</h1><input class="search" placeholder="搜尋設定">
+      <div class="nav"><div class="grp">AI</div><a href="#">AI 總覽</a><a href="#">AI Provider</a><a href="#">Agent</a><a href="#">大腦</a>
+        <div class="grp">TELEGRAM</div><a href="#">聊天</a><a class="on" href="#">收件匣</a><div class="grp">待辦</div><a href="#">待辦類型</a><div class="grp">系統</div><a href="#">連線與連接埠</a><a href="#">排程器</a><a href="#">日誌</a></div>
+    </div>
+    <div class="main">
+      <h2>收件匣 <span class="eff now">立即生效</span></h2>
+      <p class="desc">讓 telebrain 看你挑選的對話，整理摘要與主動建議。</p>
+      <div class="tabs"><span class="on">監聽的對話</span><span>摘要與保留</span><span>帳號連線</span></div>
+      <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><input placeholder="搜尋對話名稱" style="max-width:280px"><span style="flex:1"></span><span class="desc" style="margin:0">已勾選 3 個</span><button class="btn">重新取得清單</button></div>
+      <div class="card"><h3>私訊</h3>
+        <div class="row"><label>王小明</label><input type="checkbox" checked style="width:auto;justify-self:end"></div>
+        <div class="row"><label>陳經理（公司）</label><input type="checkbox" checked style="width:auto;justify-self:end"></div>
+        <div class="row"><label>媽媽</label><input type="checkbox" style="width:auto;justify-self:end"></div>
+      </div>
+      <div class="card"><h3>群組</h3>
+        <div class="row"><label>產品開發群</label><input type="checkbox" checked style="width:auto;justify-self:end"></div>
+        <div class="row"><label>週末登山社</label><input type="checkbox" style="width:auto;justify-self:end"></div>
+      </div>
+      <div class="card"><h3>主動建議</h3><div class="row"><label>啟用主動建議</label><input type="checkbox" checked style="width:auto;justify-self:end"></div>
+        <p class="desc" style="margin:0">收到值得處理的訊息時，大腦會在主場提出建議和回覆草稿，不會代你回覆。</p></div>
+      <p class="desc">勾選後立即生效，不用按儲存。</p>
+    </div>
+  </div>
+</div>
+
+<div class="cap">E　收件匣 → 帳號連線（尚未登入）：「連接帳號」打開置中對話框，三步登入</div>
+<div class="app" style="position:relative">
+  <div class="top"><b style="margin-right:12px">telebrain</b><span class="tab">總覽</span><span class="tab">行事曆</span><span class="tab">收件匣</span><span class="tab">自動化</span><span class="tab">情境</span><span class="tab on">設定</span></div>
+  <div class="wrap" style="filter:blur(1px);opacity:.45">
+    <div class="side"><h1>設定</h1></div>
+    <div class="main"><h2>收件匣</h2><div class="tabs"><span>監聽的對話</span><span>摘要與保留</span><span class="on">帳號連線</span></div>
+      <div class="card"><h3>尚未連接個人帳號</h3><p class="desc" style="margin:0">連接後才能挑選要監聽的對話。<button class="btn p" style="margin-left:8px">連接帳號</button></p></div></div>
+  </div>
+  <div style="position:absolute;left:50%;top:70px;transform:translateX(-50%);width:520px;background:#fff;border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.12)">
+    <div style="padding:18px 22px 0"><h2 style="margin:0;font-size:18px">連接 Telegram 個人帳號</h2>
+      <div style="display:flex;gap:6px;margin-top:12px"><div style="flex:1;font-size:12px;border-top:3px solid var(--accent);color:var(--accent);padding-top:6px;font-weight:600">1 取得 API 金鑰</div><div style="flex:1;font-size:12px;border-top:3px solid var(--border);color:var(--subtle);padding-top:6px">2 驗證碼</div><div style="flex:1;font-size:12px;border-top:3px solid var(--border);color:var(--subtle);padding-top:6px">3 選對話</div></div></div>
+    <div style="padding:16px 22px">
+      <p class="desc" style="margin:0 0 10px">到 my.telegram.org 的「API development tools」建立應用程式，把 api_id 與 api_hash 貼到下面。<a style="color:var(--accent)">看圖文教學</a></p>
+      <div class="row" style="grid-template-columns:110px 1fr"><label>api_id</label><input></div>
+      <div class="row" style="grid-template-columns:110px 1fr"><label>api_hash</label><input type="password"></div>
+      <div class="row" style="grid-template-columns:110px 1fr"><label>手機號碼</label><input placeholder="+886912345678"></div>
+      <p class="desc" style="margin:0">只讀取你勾選的對話，不會代你發言；登入資料只存在這台電腦。</p>
+    </div>
+    <div style="display:flex;justify-content:space-between;padding:12px 22px;border-top:1px solid var(--divider);background:#FAFAF9"><button class="btn">取消</button><button class="btn p">傳送驗證碼 →</button></div>
+  </div>
+</div>
+</body></html>

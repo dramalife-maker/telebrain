@@ -1,5 +1,5 @@
-// 自動化工具：左側子選單（排程／追蹤事項／外部同步）、各項狀態摘要與唯讀的追蹤事項清單。
-// 排程清單與詳情在 list.js／detail.js，外部同步在 settings/todo-sync.js。
+// 自動化工具：左側子選單（排程／追蹤事項／外部同步／心跳）、各項狀態摘要與唯讀的追蹤事項清單。
+// 排程清單與詳情在 list.js／detail.js，外部同步在 settings/todo-sync.js；心跳欄位（f-heartbeat.*）屬於設定表單，儲存與套用在 settings/actions.js。
 
 let automationSection = 'schedule';
 let followupFilter = 'active';
@@ -7,13 +7,13 @@ let followupRows = [];
 let followupActiveCount = null;
 let followupRequest = 0;
 
-const AUTOMATION_SECTIONS = ['schedule', 'followups', 'sync'];
+const AUTOMATION_SECTIONS = ['schedule', 'followups', 'sync', 'heartbeat'];
 const FOLLOWUP_FILTERS = [['active', '進行中'], ['done', '已完成'], ['abandoned', '已放棄']];
 const FOLLOWUP_STATUS_TEXT = { active: '進行中', done: '已完成', abandoned: '已放棄' };
 
 // URL 的 section：followups | sync | 排程編號；其餘都是排程。
 function automationSectionOf(section) {
-  return section === 'followups' || section === 'sync' ? section : 'schedule';
+  return section === 'followups' || section === 'sync' || section === 'heartbeat' ? section : 'schedule';
 }
 
 function showAutomationSection(name) {
@@ -28,6 +28,7 @@ function showAutomationSection(name) {
   el('schedule-detail').hidden = automationSection !== 'schedule';
   el('automation-followups').hidden = automationSection !== 'followups';
   el('automation-sync').hidden = automationSection !== 'sync';
+  el('automation-heartbeat').hidden = automationSection !== 'heartbeat';
   const create = el('schedule-create-container');
   if (create) create.hidden = activeTool !== 'schedule' || automationSection !== 'schedule';
 }
@@ -73,6 +74,19 @@ function renderAutomationSummary() {
   if (!todoSyncConnectors.length) setAutomationSummary('sync', '未設定');
   else if (errors) setAutomationSummary('sync', errors + ' 個錯誤', true);
   else setAutomationSummary('sync', '運作正常');
+  renderHeartbeatSummary();
+}
+
+// 心跳摘要讀表單目前的值（含尚未套用的修改）。
+function renderHeartbeatSummary() {
+  const enabled = el('f-heartbeat.enabled').checked;
+  const minutes = val('f-heartbeat.interval_minutes');
+  setAutomationSummary('heartbeat', enabled ? '每 ' + (minutes || '?') + ' 分鐘' : '已關閉');
+}
+
+for (const id of ['f-heartbeat.enabled', 'f-heartbeat.interval_minutes']) {
+  el(id).addEventListener('input', renderHeartbeatSummary);
+  el(id).addEventListener('change', renderHeartbeatSummary);
 }
 
 function followupFilterTabs() {

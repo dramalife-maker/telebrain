@@ -41,30 +41,35 @@ function updateSettingsState() {
   statusAction.hidden = !dirty && !pendingApply;
   setText('shell-settings', dirty ? '有未儲存變更' : pendingApply ? '已儲存待套用' : '');
   statusAction.dataset.state = state.dataset.state;
-  el('save').disabled = !!settingsBusy || savedBaseline === null;
-  el('apply').disabled = !!settingsBusy || savedBaseline === null;
-  el('save').textContent = settingsBusy === '儲存中…' ? '儲存中…' : '儲存';
-  el('apply').textContent = settingsBusy === '套用中…' ? '套用中…' : '套用並重啟…';
+  const applyLabel = settingsBusy === '套用中…' ? '套用中…' : '儲存並套用';
+  for (const id of ['save', 'heartbeat-save']) {
+    el(id).disabled = !!settingsBusy || savedBaseline === null;
+    el(id).textContent = applyLabel;
+  }
   if (typeof renderSettingsGroups === 'function') renderSettingsGroups();
-  el('settings-save-bar').hidden = simpleMode || changes.length === 0;
-  setText('settings-change-count', `${changes.length} 項未儲存。儲存後還要「套用並重啟」才生效。`);
+  const unapplied = !simpleMode && (changes.length > 0 || pendingApply);
+  const pendingNames = [...settingsPendingGroups].map(name => settingsGroupNames[name]).join('、');
+  const countText = changes.length > 0
+    ? `有 ${changes.length} 項變更尚未套用，套用時會重啟 telebrain。`
+    : '已儲存的變更尚未套用' + (pendingNames ? '：' + pendingNames : '') + '，套用時會重啟 telebrain。';
+  for (const bar of ['settings-save-bar', 'heartbeat-save-bar']) el(bar).hidden = !unapplied;
+  for (const id of ['settings-change-count', 'heartbeat-change-count']) setText(id, countText);
   for (const name of Object.keys(settingsGroupNames)) {
-    const badge = el('settings-badge-' + name);
+    const badge = document.getElementById(name === 'heartbeat' ? 'automation-badge-heartbeat' : 'settings-badge-' + name);
+    if (!badge) continue;
     const changed = changes.some(path => settingsGroupForPath(path) === name);
     const pending = pendingApply && settingsPendingGroups.has(name);
-    badge.hidden = !changed && !pending;
+    badge.hidden = simpleMode || (!changed && !pending);
     badge.classList.toggle('pending', !changed && pending);
-    const text = changed ? '未儲存' : '待套用';
-    if (badge.textContent !== text) badge.textContent = text;
+    if (badge.textContent !== '未套用') badge.textContent = '未套用';
   }
-  el('settings-pending-notice').hidden = simpleMode || !pendingApply;
-  const groups = [...settingsPendingGroups].map(name => settingsGroupNames[name]).join('、');
-  setText('settings-pending-text', '已儲存的變更要重啟才會生效' + (groups ? '：' + groups : ''));
   if (typeof refreshReadfirstRows === 'function') refreshReadfirstRows(changes);
   if (typeof refreshSetupSteps === 'function') refreshSetupSteps();
 }
 form.addEventListener('input', updateSettingsState);
 form.addEventListener('change', updateSettingsState);
+el('automation-heartbeat').addEventListener('input', updateSettingsState);
+el('automation-heartbeat').addEventListener('change', updateSettingsState);
 new MutationObserver(() => { if (savedBaseline !== null) updateSettingsState(); }).observe(form, { childList: true, subtree: true });
 window.addEventListener('beforeunload', event => {
   if (settingsDirty()) { event.preventDefault(); event.returnValue = ''; }
@@ -74,7 +79,7 @@ el('reload-settings').onclick = () => {
   if (settingsBusy || (settingsDirty() && !confirm('有未儲存的變更，確定重新載入？'))) return;
   load().catch(showLoadFailure);
 };
-el('discard-settings').onclick = () => {
+for (const id of ['discard-settings', 'heartbeat-discard']) el(id).onclick = () => {
   if (settingsBusy || !savedConfig) return;
   fillForm(savedConfig);
   if (typeof closeSettingsEdits === 'function') closeSettingsEdits();

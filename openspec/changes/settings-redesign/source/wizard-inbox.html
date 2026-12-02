@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>精靈收件匣步驟比較</title>
+<style>
+  :root{--bg:#F7F7F5;--surface:#fff;--text:#18181B;--subtle:#52525B;--border:#E4E4E7;--divider:#F4F4F5;--input-border:#D4D4D8;--accent:#2449D8;--primary:#18181B}
+  body{margin:0;background:#EAEAE6;font-family:Inter,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--text);font-size:14px;padding:18px;display:flex;gap:18px;align-items:flex-start}
+  .cap{font-size:13px;color:var(--subtle);margin:0 0 6px;font-weight:600}
+  .page{width:560px;height:760px;background:var(--bg);border:1px solid var(--border);border-radius:10px;position:relative;overflow:hidden}
+  .top{display:flex;gap:16px;padding:12px 18px;background:#fff;border-bottom:1px solid var(--border);font-size:13px;color:#A1A1AA}.top b{color:var(--text)}
+  .inner{padding:22px 34px}
+  h1{font-size:21px;margin:0 0 6px}
+  .lead{color:var(--subtle);font-size:13px;margin:0 0 14px}
+  .bar{display:flex;gap:6px;margin-bottom:14px}
+  .bar div{flex:1;font-size:11px;color:var(--subtle);border-top:3px solid var(--border);padding-top:5px}
+  .bar .done{border-color:#71717A}
+  .bar .on{border-color:var(--primary);color:var(--text);font-weight:600}
+  .card{background:#fff;border:1px solid var(--border);border-radius:12px;padding:18px 20px}
+  .card h2{margin:0 0 6px;font-size:16px}
+  .sub{display:flex;gap:6px;margin:10px 0 14px}
+  .sub div{flex:1;font-size:11px;color:var(--subtle);border-top:2px solid var(--border);padding-top:4px}
+  .sub .on{border-color:var(--accent);color:var(--accent);font-weight:600}
+  .row{display:grid;grid-template-columns:90px 1fr;gap:8px;align-items:center;margin-bottom:9px}
+  .row label{font-size:13px;color:#3F3F46}
+  input{font:inherit;padding:7px 9px;border:1px solid var(--input-border);border-radius:8px}
+  .desc{font-size:12px;color:var(--subtle);margin:0 0 10px;line-height:1.6}
+  .nav{display:flex;justify-content:space-between;margin-top:14px}
+  .btn{border:1px solid var(--input-border);background:#fff;border-radius:8px;padding:9px 16px;font:inherit}
+  .btn.p{background:var(--primary);color:#fff;border-color:var(--primary)}
+  .shade{position:absolute;inset:44px 0 0 0;background:rgba(24,24,27,.35)}
+  .modal{position:absolute;left:50%;top:150px;transform:translateX(-50%);width:440px;background:#fff;border-radius:12px;box-shadow:0 14px 36px rgba(0,0,0,.2)}
+  .verdict{width:300px;font-size:13px;line-height:1.7;background:#fff;border:1px solid var(--border);border-radius:10px;padding:14px 16px}
+</style></head><body>
+
+<div><p class="cap">方案 A：精靈第 5 步跳出同一個對話框（疊在精靈上）</p>
+<div class="page">
+  <div class="top"><b>telebrain</b><span>總覽</span><span>行事曆</span><span>收件匣</span><span>排程</span><span>設定</span></div>
+  <div class="inner">
+    <h1>把 telebrain 接上你的 Telegram</h1><p class="lead">照步驟做，幾分鐘就能完成。</p>
+    <div class="bar"><div class="done">1. AI Provider</div><div class="done">2. Bot token</div><div class="done">3. 找聊天</div><div class="done">4. 啟動</div><div class="on">5. 收件匣</div></div>
+    <div class="card"><h2>連接收件匣（可跳過）</h2><p class="desc">讓 telebrain 看你挑選的對話，主動整理待辦。</p><button class="btn p">連接帳號</button> <button class="btn">跳過</button></div>
+  </div>
+  <div class="shade"></div>
+  <div class="modal">
+    <div style="padding:16px 20px 0"><h2 style="margin:0;font-size:16px">連接 Telegram 個人帳號</h2>
+      <div class="sub"><div class="on">1 取得 API 金鑰</div><div>2 驗證碼</div><div>3 選對話</div></div></div>
+    <div style="padding:0 20px 10px"><p class="desc">到 my.telegram.org 建立應用程式，貼上 api_id 與 api_hash。<a style="color:var(--accent)">看圖文教學</a></p>
+      <div class="row"><label>api_id</label><input></div><div class="row"><label>api_hash</label><input></div><div class="row"><label>手機號碼</label><input placeholder="+886912345678"></div></div>
+    <div style="display:flex;justify-content:space-between;padding:10px 20px;border-top:1px solid var(--divider);background:#FAFAF9"><button class="btn">取消</button><button class="btn p">傳送驗證碼 →</button></div>
+  </div>
+</div></div>
+
+<div><p class="cap">方案 B：精靈第 5 步直接把同一套內容放在卡片裡（小步驟列）</p>
+<div class="page">
+  <div class="top"><b>telebrain</b><span>總覽</span><span>行事曆</span><span>收件匣</span><span>排程</span><span>設定</span></div>
+  <div class="inner">
+    <h1>把 telebrain 接上你的 Telegram</h1><p class="lead">照步驟做，幾分鐘就能完成。</p>
+    <div class="bar"><div class="done">1. AI Provider</div><div class="done">2. Bot token</div><div class="done">3. 找聊天</div><div class="done">4. 啟動</div><div class="on">5. 收件匣</div></div>
+    <div class="card"><h2>連接收件匣（可跳過）</h2>
+      <div class="sub"><div class="on">1 取得 API 金鑰</div><div>2 驗證碼</div><div>3 選對話</div></div>
+      <p class="desc">到 my.telegram.org 建立應用程式，貼上 api_id 與 api_hash。<a style="color:var(--accent)">看圖文教學</a></p>
+      <div class="row"><label>api_id</label><input></div><div class="row"><label>api_hash</label><input></div><div class="row"><label>手機號碼</label><input placeholder="+886912345678"></div>
+      <p class="desc" style="margin:4px 0 0">只讀取你勾選的對話，不會代你發言。</p>
+    </div>
+    <div class="nav"><button class="btn">跳過</button><button class="btn p">傳送驗證碼</button></div>
+  </div>
+</div></div>
+
+<div class="verdict"><b>比較</b><br>
+A 疊一層對話框在精靈上：精靈本身已經是「一步一步」的頁面，再跳出一個也有步驟列的對話框，等於兩層步驟，還多一次「按連接帳號」的動作，確實突兀。<br><br>
+B 內容、欄位、小步驟列都和設定頁的對話框共用同一個元件，只是「放在精靈卡片裡」而不是「放在對話框裡」；外觀延續前四步，按鈕位置也一樣（左跳過、右主要動作）。<br><br>
+<b>建議 B</b>：同一個收件匣連接元件，精靈裡內嵌顯示、設定頁裡用對話框顯示。維護只有一份，兩邊各自看起來自然。</div>
+</body></html>

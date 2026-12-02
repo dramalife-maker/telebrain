@@ -148,7 +148,7 @@ func Test_Routes_ErrorCodes(t *testing.T) {
 //	Scenario: 狀態只含連線與健康欄位，不含 session 內容、路徑或 api_hash（go-user-client: User-client login API parity）
 //	  Given 已設定並有有效 session、api_hash 為機密字串、收訊中有進度
 //	  When GET status
-//	  Then 欄位恰為 ok／connected／user_client_configured／pending／receive_active／last_update_at／stall_reconnect_count；回應文字不含 api_hash 與 session 路徑
+//	  Then 欄位恰為 ok／connected／user_client_configured／credentials_stored／pending／receive_active／last_update_at／stall_reconnect_count；回應文字不含 api_hash 與 session 路徑
 func Test_Status_FieldsAndNoSecrets(t *testing.T) {
 	f := newFixture(t)
 	config := settingsdomain.NewFirstRunConfig()
@@ -172,7 +172,7 @@ func Test_Status_FieldsAndNoSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(decoded) != 7 || decoded["ok"] != true || decoded["connected"] != true || decoded["user_client_configured"] != true || decoded["pending"] != nil ||
+	if len(decoded) != 8 || decoded["ok"] != true || decoded["connected"] != true || decoded["user_client_configured"] != true || decoded["credentials_stored"] != false || decoded["pending"] != nil ||
 		decoded["receive_active"] != true || decoded["last_update_at"] != "2026-08-01T01:00:00+00:00" || decoded["stall_reconnect_count"] != float64(1) {
 		t.Fatalf("status %s", raw)
 	}
@@ -203,6 +203,28 @@ func Test_Status_InFeedMode(t *testing.T) {
 	if status["connected"] != false || status["user_client_configured"] != true || status["receive_active"] != true || status["last_update_at"] != "2026-11-22T08:00:00+00:00" ||
 		dialogs["connected"] != false || len(list) != 0 {
 		t.Fatalf("status %v, dialogs %v", status, dialogs)
+	}
+}
+
+// Feature: 使用者帳號狀態（session 失效）
+//
+//	Scenario: 登入旗標已被關掉但 api_id 與 api_hash 仍保存時，狀態回 credentials_stored 為真、connected 與 user_client_configured 為假，且不含 api_hash
+//	  Given configured 為假、api_id 與 api_hash 已保存、沒有有效 session
+//	  When GET status
+//	  Then credentials_stored 為真、connected 為假、user_client_configured 為假；回應文字不含 api_hash
+func Test_Status_CredentialsKeptAfterSessionLost(t *testing.T) {
+	f := newFixture(t)
+	config := settingsdomain.NewFirstRunConfig()
+	apiID := int32(12345)
+	config.Inbox.UserClientAPIID, config.Inbox.UserClientAPIHash = &apiID, "super-secret-hash"
+	f.settings.Result = settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}
+	f.sessions.IsValid = false
+
+	_, status := f.call(t, http.MethodGet, "/settings/api/user-client/status", "")
+
+	raw, _ := json.Marshal(status)
+	if status["credentials_stored"] != true || status["connected"] != false || status["user_client_configured"] != false || strings.Contains(string(raw), "super-secret-hash") {
+		t.Fatalf("status %s", raw)
 	}
 }
 

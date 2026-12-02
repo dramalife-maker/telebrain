@@ -22,10 +22,11 @@ function resolveView(name, section) {
   }
   if (name === 'data') return { tool: name, section: resolveDataSection(section) };
   if (name === 'schedule') {
-    const sec = (section && /^(\d+|followups|sync)$/.test(String(section))) ? String(section) : null;
+    const sec = (section && /^(\d+|followups|sync|heartbeat)$/.test(String(section))) ? String(section) : null;
     return { tool: name, section: sec };
   }
-  const sections = name === 'settings' ? ['chat', 'inbox', 'whitelist', 'brain', 'agents', 'models', 'system', 'todo-types', 'logs'] : [];
+  if (name === 'settings' && section === 'whitelist') section = 'inbox';
+  const sections = name === 'settings' ? ['chat', 'inbox', 'brain', 'agents', 'models', 'ai-overview', 'system', 'scheduler', 'todo-types', 'logs'] : [];
   if (!sections.includes(section)) section = sections[0] || null;
   return { tool: name, section };
 }

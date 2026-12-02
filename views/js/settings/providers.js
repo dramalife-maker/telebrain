@@ -293,7 +293,7 @@ function createAgentFromProvider(providerId) {
   filterAgentRows();
   updateSettingsState();
   showSection('agents');
-  showAgentCreatedNote('已新增使用 ' + provider.name + ' 的 Agent「' + name + '」，還沒儲存。可以改名稱或選模型，再按「儲存」。大腦沒有變。');
+  showAgentCreatedNote('已新增使用 ' + provider.name + ' 的 Agent「' + name + '」，還沒儲存。可以改名稱或選模型，再按「儲存並套用」。大腦沒有變。');
   const input = [...el('agent-rows').querySelectorAll('[data-f=name]')].find(item => item.value === name);
   input.focus();
   input.select();

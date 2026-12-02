@@ -38,6 +38,7 @@ type StatusResponse struct {
 	OK                   bool    `json:"ok"`
 	Connected            bool    `json:"connected"`
 	UserClientConfigured bool    `json:"user_client_configured"`
+	CredentialsStored    bool    `json:"credentials_stored"`
 	Pending              *string `json:"pending"`
 	ReceiveActive        bool    `json:"receive_active"`
 	LastUpdateAt         *string `json:"last_update_at"`
@@ -79,7 +80,7 @@ type DialogsResponse struct {
 func (controller *Controller) Status(req *handler.EmptyRequest) (StatusResponse, error) {
 	status := controller.status.Handle(req.Ctx.Context())
 	response := StatusResponse{
-		OK: true, Connected: status.Connected, UserClientConfigured: status.Configured, ReceiveActive: status.ReceiveActive,
+		OK: true, Connected: status.Connected, UserClientConfigured: status.Configured, CredentialsStored: status.CredentialsStored, ReceiveActive: status.ReceiveActive,
 		StallReconnectCount: status.StallReconnectCount,
 	}
 	if status.InProgress {

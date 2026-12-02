@@ -30,14 +30,12 @@ function showSection(name) {
     openProviderSection();
     loadModelCatalogCard(providerState.selected);
   }
-  if (name === 'whitelist') {
-    if (typeof refreshInboxDialogs === 'function') refreshInboxDialogs();
-  }
+  if (name === 'ai-overview') openAiOverview();
   if (name === 'todo-types') {
     if (typeof refreshTodoTypes === 'function') refreshTodoTypes().catch(() => {});
   }
-  if (name === 'inbox' || name === 'whitelist') {
-    if (typeof refreshUserClientStatus === 'function') refreshUserClientStatus();
+  if (name === 'inbox') {
+    if (typeof showInboxTab === 'function') showInboxTab(currentInboxTab);
   }
   if (typeof renderSettingsGroups === 'function') renderSettingsGroups();
   if (typeof filterSettingsGroups === 'function') filterSettingsGroups();

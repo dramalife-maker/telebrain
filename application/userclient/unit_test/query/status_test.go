@@ -60,6 +60,35 @@ func Test_GetStatus(t *testing.T) {
 	}
 }
 
+// Feature: 使用者帳號狀態（憑證）
+//
+//	Scenario: credentials_stored 只看 api_id 與 api_hash 是否已保存，與登入旗標和 session 無關
+//	  Given 旗標關掉但 api_id、api_hash 都在；api_hash 為空；api_id 缺；設定未載入
+//	  When 取狀態
+//	  Then 只有第一種為 true，其餘為 false
+func Test_GetStatus_CredentialsStored(t *testing.T) {
+	kept, _, _ := source(false, false)
+	noHash, _, _ := source(false, false)
+	noID, _, _ := source(false, false)
+	unloaded, _, _ := source(false, false)
+	noHashConfig, noIDConfig := settingsdomain.NewFirstRunConfig(), settingsdomain.NewFirstRunConfig()
+	id := int32(12345)
+	noHashConfig.Inbox.UserClientAPIID = &id
+	noHash.Settings = &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: noHashConfig}}
+	noIDConfig.Inbox.UserClientAPIHash = "hash"
+	noID.Settings = &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: noIDConfig}}
+	unloaded.Settings = &fake.Settings{Result: settingsdomain.LoadResult{State: settingsdomain.LoadStateEmpty}}
+
+	got := []query.Status{
+		query.NewGetStatus(kept).Handle(t.Context()), query.NewGetStatus(noHash).Handle(t.Context()),
+		query.NewGetStatus(noID).Handle(t.Context()), query.NewGetStatus(unloaded).Handle(t.Context()),
+	}
+
+	if !got[0].CredentialsStored || got[0].Configured || got[0].Connected || got[1].CredentialsStored || got[2].CredentialsStored || got[3].CredentialsStored {
+		t.Fatalf("statuses %+v", got)
+	}
+}
+
 // Feature: 最近對話
 //
 //	Scenario: 連線時回收訊任務列出的對話，未連線回 connected=false 與空清單（go-user-client: Recent dialogs are listed）
