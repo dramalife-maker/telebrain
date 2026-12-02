@@ -130,6 +130,31 @@ func Test_UpdateTodo_Handle_ManagesStartAndCompletion(t *testing.T) {
 
 // Feature: 更新待辦
 //
+//	Scenario: done 改回 doing 保留開始時間（daily-planning: Todo status controls）
+//	  Given done 的待辦，有開始時間與完成時間
+//	  When 改成 doing
+//	  Then 開始時間不變，完成時間清除
+func Test_UpdateTodo_Handle_DoneToDoingKeepsTheStart(t *testing.T) {
+	for _, start := range []string{"2026-11-01 08:00", "2026-11-01"} {
+		t.Run(start, func(t *testing.T) {
+			handler, repository, _ := newUpdate()
+			completed := fixedNow.Add(-time.Hour)
+			id := repository.Seed(todo.Todo{Title: "t", Status: todo.StatusDone, StartAt: mustWhen(start), CompletedAt: &completed})
+
+			if err := handler.Handle(context.Background(), dto.UpdateTodoInput{ID: id, Status: pointerTo(todo.StatusDoing)}); err != nil {
+				t.Fatal(err)
+			}
+
+			got, _ := repository.Get(context.Background(), id)
+			if got.Status != todo.StatusDoing || got.StartAt == nil || got.StartAt.String() != start || got.CompletedAt != nil {
+				t.Fatalf("got %+v", got)
+			}
+		})
+	}
+}
+
+// Feature: 更新待辦
+//
 //	Scenario: 不合法的更新被拒絕，不寫入也不發布（go-todos-mcp-events: Todo and todo type API parity）
 //	  Given 一筆待辦與不合法的 patch
 //	  When 呼叫 UpdateTodo

@@ -100,6 +100,15 @@ async function changeTodoStatus(id, status) {
   return todo;
 }
 
+// 取消打勾後的狀態：開始時間（本機時間；只有日期時為當天 00:00）不晚於現在是 'doing'，其他是 'open'。
+function todoReopenStatus(todo, now = new Date()) {
+  const parts = String((todo && todo.start_date) || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some(part => !Number.isInteger(part))) return 'open';
+  const [hour, minute] = String((todo && todo.start_time) || '00:00').split(':').map(Number);
+  const start = new Date(parts[0], parts[1] - 1, parts[2], hour || 0, minute || 0);
+  return start <= now ? 'doing' : 'open';
+}
+
 // 新增成功後讀回那一筆；讀不到時由接著的整頁重讀補上。
 async function reloadCreatedTodo(id) {
   if (id == null) return;

@@ -107,7 +107,7 @@ function renderOverviewTodoRow(todo, opts = {}) {
   checkbox.checked = (curStatus === 'done');
   checkbox.addEventListener('change', async () => {
     const prevStatus = todoRecord(todoId).status || 'open';
-    const nextStatus = checkbox.checked ? 'done' : 'open';
+    const nextStatus = checkbox.checked ? 'done' : todoReopenStatus(todoRecord(todoId) || todo);
     try {
       const changed = await changeTodoStatus(todoId, nextStatus);
       clearPlanningError(el('overview-todos-error'));
@@ -188,7 +188,7 @@ function renderOverviewCompletedRow(todo) {
   checkbox.addEventListener('change', async () => {
     if (checkbox.checked) return;
     try {
-      await changeTodoStatus(todoId, 'open');
+      await changeTodoStatus(todoId, todoReopenStatus(todoRecord(todoId) || todo));
       clearPlanningError(el('overview-todos-error'));
       renderOverviewViews();
     } catch (err) {

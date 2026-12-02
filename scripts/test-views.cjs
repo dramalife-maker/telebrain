@@ -152,6 +152,14 @@ function fullTodo(id, fields = {}) {
   };
 }
 
+// 以本機時間表示的開始欄位；withTime 為 false 時只有日期。
+function localStartFields(date, withTime = true) {
+  const pad = number => String(number).padStart(2, '0');
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const time = `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+  return { start_at: withTime ? day + ' ' + time : day, start_date: day, start_time: withTime ? time : null };
+}
+
 // 有狀態的假後端：清單、已完成清單、月曆與單筆查詢都從同一份資料回答，PATCH 會改資料。
 // 轉成進行中而沒有開始時，像真的後端一樣補上 startAt（null 為不補）；轉成已完成時補 completed_at。
 // lists 為 false 時只回答單筆查詢與 PATCH，清單與月曆由測試自己提供；calls 收 PATCH 的 { path, method, body }。
@@ -2787,6 +2795,7 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: daily-planning / Overdue doing todo
     await check('review 1: selected past day retains open and doing overdue todos', async () => {
       const { context, page } = await fixture(browser);
       await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-06', todos: [
@@ -3341,6 +3350,9 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: daily-planning / See what was finished
+    // spectra-scenario: daily-planning / Completing moves the todo into the group
+    // spectra-scenario: daily-planning / Reopen from the group
     await check('overview shows the selected day completed group, moves a checked todo into it, and reopens from the group', async () => {
       const openTodo = { id: 7, title: '買牛奶', content: '', status: 'open', due_at: '2026-11-06', due_date: '2026-11-06' };
       const completed = [
@@ -3397,6 +3409,75 @@ async function check(name, body) {
       assert.deepEqual(reopened.log.filter(entry => entry.startsWith('PATCH')), ['PATCH 7 {"status":"open"}']);
       assert.equal(await again.page.locator('#overview-completed').isHidden(), true);
       await again.context.close();
+    });
+
+    // spectra-scenario: daily-planning / Failed status change
+    await check('overview keeps the previous status and shows the error when a status change fails', async () => {
+      const { context, page } = await fixture(browser);
+      await serveTodos(context, [{ id: 7, title: '買牛奶', status: 'open', due_at: '2026-11-06', due_date: '2026-11-06' }]);
+      await context.route('**/api/todos/7', route => (route.request().method() === 'PATCH' ? route.fulfill({ status: 500, json: { ok: false, error: '資料庫忙碌' } }) : route.fallback()));
+      await page.goto('http://telebrain.test/?view=overview');
+      const checkbox = page.locator('#overview-day-list .todo-row[data-id="7"] .todo-checkbox');
+      await checkbox.check({ force: true, noWaitAfter: true }).catch(() => {});
+      await page.locator('#overview-todos-error').waitFor();
+      assert.equal(await page.locator('#overview-todos-error').textContent(), '資料庫忙碌');
+      assert.equal(await checkbox.isChecked(), false);
+      assert.equal(await page.locator('#overview-day-list .todo-row[data-id="7"]').count(), 1);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Unchecking a started todo resumes it
+    await check('overview unchecking a todo that started an hour ago sends doing, shows ◐ and keeps the start', async () => {
+      const started = localStartFields(new Date(Date.now() - 3600 * 1000));
+      const { context, page, errors } = await fixture(browser);
+      const server = await serveTodos(context, [{ id: 7, title: '買牛奶', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 09:00:00+08:00', ...started }]);
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-completed-toggle').click();
+      await page.locator('#overview-completed-list .todo-row[data-id="7"] .todo-checkbox').uncheck();
+      const row = page.locator('#overview-day-list .todo-row[data-id="7"]');
+      await row.waitFor();
+      assert.deepEqual(server.log.filter(entry => entry.startsWith('PATCH')), ['PATCH 7 {"status":"doing"}']);
+      assert.equal(await row.locator('.todo-status-symbol').textContent(), '◐');
+      const [, month, day] = started.start_date.split('-').map(Number);
+      assert.equal(await row.locator('.todo-start-label').textContent(), `${month}/${day} ${started.start_time} 開始`);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Unchecking a todo without a past start reopens it
+    await check('overview unchecking a todo without a start or with a start tomorrow sends open', async () => {
+      const tomorrow = localStartFields(new Date(Date.now() + 24 * 3600 * 1000));
+      const tomorrowDate = localStartFields(new Date(Date.now() + 24 * 3600 * 1000), false);
+      const { context, page, errors } = await fixture(browser);
+      const done = { status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 09:00:00+08:00' };
+      const server = await serveTodos(context, [
+        { id: 8, title: '沒有開始', ...done },
+        { id: 9, title: '明天開始', ...done, ...tomorrow },
+        { id: 10, title: '明天開始只有日期', ...done, ...tomorrowDate },
+      ]);
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-completed-toggle').click();
+      for (const id of [8, 9, 10]) {
+        await page.locator(`#overview-completed-list .todo-row[data-id="${id}"] .todo-checkbox`).uncheck();
+        await page.locator(`#overview-day-list .todo-row[data-id="${id}"]`).waitFor();
+        assert.equal(await page.locator(`#overview-day-list .todo-row[data-id="${id}"] .todo-status-symbol`).count(), 0);
+      }
+      assert.deepEqual(server.log.filter(entry => entry.startsWith('PATCH')), ['PATCH 8 {"status":"open"}', 'PATCH 9 {"status":"open"}', 'PATCH 10 {"status":"open"}']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Unchecking a started todo resumes it
+    await check('overview unchecking a todo whose start is today without a time sends doing', async () => {
+      const { context, page, errors } = await fixture(browser);
+      const server = await serveTodos(context, [{ id: 11, title: '今天開始只有日期', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 09:00:00+08:00', ...localStartFields(new Date(), false) }]);
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-completed-toggle').click();
+      await page.locator('#overview-completed-list .todo-row[data-id="11"] .todo-checkbox').uncheck();
+      await page.locator('#overview-day-list .todo-row[data-id="11"] .todo-status-symbol').waitFor();
+      assert.deepEqual(server.log.filter(entry => entry.startsWith('PATCH')), ['PATCH 11 {"status":"doing"}']);
+      assert.deepEqual(errors, []);
+      await context.close();
     });
 
     await check('overview completed row aligns checkbox with title and completed time within 2px', async () => {
@@ -3912,6 +3993,7 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: daily-planning / Cycle status
     await check('calendar status control cycles open doing done open, inline add posts, and schedule opens drawer', async () => {
       const { context, page, calls, errors } = await fixture(browser, { planning: true, schedules: true });
       await serveTodos(context, [
