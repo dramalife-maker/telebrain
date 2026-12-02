@@ -451,21 +451,98 @@ let todoEditorDefaultConnector = null;
 let todoEditorReturn = null;
 let todoEditorSeq = 0;
 
-function todoEditorWhen(date, time) {
-  const day = String(date || '').trim();
-  const clock = String(time || '').trim();
-  if (!day && clock) return { error: true, value: null };
-  if (!day) return { error: false, value: null };
-  return { error: false, value: clock ? day + ' ' + clock : day };
-}
+// 編輯器載入時開始欄位（YYYY-MM-DDTHH:MM）與期限欄位（YYYY-MM-DD）的顯示值，儲存時以此判斷哪些欄位被改過。
+let todoEditorInitial = { start: '', due: '' };
+// 狀態分段按鈕目前選的狀態。
+let todoEditorStatus = 'open';
+let todoEditorTimer = null;
 
-function storedTodoWhen(todo, kind) {
-  const at = todo && todo[kind + '_at'];
-  if (at) return String(at);
+// 待辦的開始或期限，格式 YYYY-MM-DD 或 YYYY-MM-DD HH:MM；只有日期時時間為 null。
+function storedTodoWhenParts(todo, kind) {
+  const text = String((todo && todo[kind + '_at']) || '');
+  const match = text.match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/);
+  if (match) return { date: match[1], time: match[2] || null };
   const date = todo && todo[kind + '_date'];
   if (!date) return null;
-  const time = todo[kind + '_time'];
-  return time ? date + ' ' + time : String(date);
+  return { date: String(date), time: (todo[kind + '_time'] || '').slice(0, 5) || null };
+}
+
+// 開始只有日期時以該日 00:00 顯示。
+function todoEditorStartValue(todo) {
+  const parts = storedTodoWhenParts(todo, 'start');
+  return parts ? parts.date + 'T' + (parts.time || '00:00') : '';
+}
+
+function todoEditorDueValue(todo) {
+  const parts = storedTodoWhenParts(todo, 'due');
+  return parts ? parts.date : '';
+}
+
+// 台灣時間（UTC+8、無日光節約）的 YYYY-MM-DD[ T]HH:MM 轉成毫秒；日期之外沒有時間時為 00:00。
+function todoWhenMillis(text) {
+  const match = String(text || '').match(/^(\d{4}-\d{2}-\d{2})(?:[ T](\d{2}:\d{2}))?/);
+  if (!match) return null;
+  const millis = Date.parse(match[1] + 'T' + (match[2] || '00:00') + ':00+08:00');
+  return Number.isNaN(millis) ? null : millis;
+}
+
+// YYYY-MM-DD HH:MM → M/D HH:MM
+function todoWhenLabel(text) {
+  const match = String(text || '').match(/^\d{4}-(\d{2})-(\d{2})[ T](\d{2}:\d{2})/);
+  if (!match) return '';
+  return Number(match[1]) + '/' + Number(match[2]) + ' ' + match[3];
+}
+
+// 「N 天 N 小時 N 分」，值為 0 的單位省略，不足 1 分為「0 分」。
+function todoDurationText(millis) {
+  const minutes = Math.max(0, Math.floor(millis / 60000));
+  const parts = [];
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const rest = minutes % 60;
+  if (days) parts.push(days + ' 天');
+  if (hours) parts.push(hours + ' 小時');
+  if (rest || parts.length === 0) parts.push(rest + ' 分');
+  return parts.join(' ');
+}
+
+// 狀態行：進行中「◐ 開始・已進行」、完成「✓ 完成・從開始到完成」；缺少需要的時間時不顯示。
+function todoStatusLine(todo, nowMillis) {
+  const startParts = storedTodoWhenParts(todo, 'start');
+  const startText = startParts ? startParts.date + ' ' + (startParts.time || '00:00') : '';
+  const startMillis = todoWhenMillis(startText);
+  if (todo.status === 'doing') {
+    if (startMillis == null) return null;
+    return { kind: 'doing', text: '◐ ' + todoWhenLabel(startText) + ' 開始・已進行 ' + todoDurationText(nowMillis - startMillis) };
+  }
+  if (todo.status === 'done') {
+    const completedText = typeof scheduleTimeText === 'function' ? scheduleTimeText(todo.completed_at, planningTimezone) : '';
+    const completedMillis = todoWhenMillis(completedText);
+    if (completedMillis == null) return null;
+    let text = '✓ ' + todoWhenLabel(completedText) + ' 完成';
+    if (startMillis != null) text += '・從開始到完成 ' + todoDurationText(completedMillis - startMillis);
+    return { kind: 'done', text };
+  }
+  return null;
+}
+
+function renderTodoEditorStatusLine() {
+  const node = el('todo-editor-status-line');
+  if (!node) return;
+  const line = todoEditorTodo && todoEditorStatus === todoEditorTodo.status
+    ? todoStatusLine(todoEditorTodo, Date.now())
+    : null;
+  node.hidden = !line;
+  node.className = 'todo-editor-status-line' + (line ? ' ' + line.kind : '');
+  node.textContent = line ? line.text : '';
+}
+
+function selectTodoEditorStatus(status) {
+  todoEditorStatus = status;
+  for (const button of document.querySelectorAll('#todo-editor-status button[data-status]')) {
+    button.setAttribute('aria-pressed', button.dataset.status === status ? 'true' : 'false');
+  }
+  renderTodoEditorStatusLine();
 }
 
 function todoSourceLabel(todo) {
@@ -485,19 +562,20 @@ function editorDirtyPatch(todo) {
   const title = el('todo-editor-title-input').value.trim();
   const content = el('todo-editor-content').value.trim();
   const typeId = el('todo-editor-type').value;
-  const start = todoEditorWhen(el('todo-editor-start-date').value, el('todo-editor-start-time').value);
-  const due = todoEditorWhen(el('todo-editor-due-date').value, el('todo-editor-due-time').value);
+  const start = el('todo-editor-start').value;
+  const due = el('todo-editor-due-date').value;
   const patch = {};
+  if (todoEditorStatus !== todo.status) patch.status = todoEditorStatus;
   if (title !== String((todo && todo.title) || '').trim()) patch.title = title;
   const origContent = String((todo && todo.content) || '').trim();
   if (content !== origContent) patch.content = content === '' ? null : content;
   const origType = todo && todo.type && todo.type.id != null ? String(todo.type.id) : '';
   if (typeId !== origType) patch.type_id = typeId === '' ? null : Number(typeId);
-  if (!start.error && start.value !== storedTodoWhen(todo, 'start')) patch.start_at = start.value;
-  if (!due.error && due.value !== storedTodoWhen(todo, 'due')) patch.due_at = due.value;
+  if (start !== todoEditorInitial.start) patch.start_at = start === '' ? null : start.replace('T', ' ');
+  if (due !== todoEditorInitial.due) patch.due_at = due === '' ? null : due;
   const params = readTodoEditorParams();
   if (params && todoEditorParamsChanged(todo, params)) patch.params = params;
-  return { title, start, due, patch };
+  return { title, patch };
 }
 
 function readTodoEditorParams() {
@@ -520,7 +598,7 @@ function todoEditorParamsChanged(todo, params) {
 }
 
 function hideTodoEditorErrors() {
-  for (const id of ['todo-editor-title-error', 'todo-editor-start-error', 'todo-editor-due-error', 'todo-editor-error']) {
+  for (const id of ['todo-editor-title-error', 'todo-editor-error']) {
     const node = el(id);
     if (!node) continue;
     node.hidden = true;
@@ -539,6 +617,8 @@ function hideTodoEditor() {
   const overlay = el('todo-editor-overlay');
   if (overlay) overlay.hidden = true;
   todoEditorSeq += 1;
+  clearInterval(todoEditorTimer);
+  todoEditorTimer = null;
 }
 
 function closeTodoEditor() {
@@ -553,8 +633,7 @@ function closeTodoEditor() {
 function requestCloseTodoEditor() {
   if (!todoEditorTodo) return;
   const draft = editorDirtyPatch(todoEditorTodo);
-  const dirty = draft.start.error || draft.due.error || Object.keys(draft.patch).length > 0;
-  if (!dirty) {
+  if (Object.keys(draft.patch).length === 0) {
     closeTodoEditor();
     return;
   }
@@ -711,25 +790,16 @@ function showTodoEditor(todo, titleButton) {
   hideTodoEditorErrors();
   el('todo-editor-title-input').value = String(todo.title || '');
   el('todo-editor-content').value = String(todo.content || '');
-  el('todo-editor-start-date').value = todo.start_date || '';
-  el('todo-editor-start-time').value = todo.start_time || '';
-  el('todo-editor-due-date').value = todo.due_date || '';
-  el('todo-editor-due-time').value = todo.due_time || '';
+  todoEditorInitial = { start: todoEditorStartValue(todo), due: todoEditorDueValue(todo) };
+  el('todo-editor-start').value = todoEditorInitial.start;
+  el('todo-editor-due-date').value = todoEditorInitial.due;
+  selectTodoEditorStatus(todo.status);
+  clearInterval(todoEditorTimer);
+  todoEditorTimer = setInterval(renderTodoEditorStatusLine, 60000);
   const source = todoSourceLabel(todo);
   const sourceEl = el('todo-editor-source');
   sourceEl.hidden = !source;
   sourceEl.textContent = source;
-  const doneEl = el('todo-editor-completed');
-  if (todo.completed_at) {
-    const time = typeof scheduleTimeText === 'function'
-      ? scheduleTimeText(todo.completed_at, planningTimezone)
-      : String(todo.completed_at);
-    doneEl.hidden = !time;
-    doneEl.textContent = time ? '完成於 ' + time : '';
-  } else {
-    doneEl.hidden = true;
-    doneEl.textContent = '';
-  }
   const selected = todo.type && todo.type.id != null ? String(todo.type.id) : '';
   const select = el('todo-editor-type');
   select.replaceChildren();
@@ -756,18 +826,6 @@ async function saveTodoEditor() {
   if (!todo) return;
   hideTodoEditorErrors();
   const draft = editorDirtyPatch(todo);
-  if (draft.start.error) {
-    const node = el('todo-editor-start-error');
-    node.hidden = false;
-    node.textContent = '有開始時間時要填開始日期';
-    return;
-  }
-  if (draft.due.error) {
-    const node = el('todo-editor-due-error');
-    node.hidden = false;
-    node.textContent = '有期限時間時要填期限日期';
-    return;
-  }
   if (Object.keys(draft.patch).length === 0) {
     closeTodoEditor();
     return;
@@ -812,6 +870,9 @@ async function saveTodoEditor() {
   }
 }
 
+for (const button of document.querySelectorAll('#todo-editor-status button[data-status]')) {
+  button.addEventListener('click', () => selectTodoEditorStatus(button.dataset.status));
+}
 if (el('todo-editor-cancel')) el('todo-editor-cancel').addEventListener('click', requestCloseTodoEditor);
 if (el('todo-editor-save')) el('todo-editor-save').addEventListener('click', saveTodoEditor);
 if (el('todo-editor-overlay')) {

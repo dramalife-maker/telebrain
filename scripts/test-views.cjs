@@ -2323,7 +2323,7 @@ async function check(name, body) {
 
       // 待辦編輯器的期限日期：空白顯示「年/月/日」
       assert.equal(await shown('#todo-editor-due-date', '::before'), '"年/月/日"');
-      assert.equal(await shown('#todo-editor-due-time', '::before'), '"--:--"');
+      assert.equal(await shown('#todo-editor-start', '::before'), '"年/月/日 --:--"');
 
       // 有值：提示隱藏、瀏覽器格式顯示；清空後提示回來（程式寫入 value 也要同步）
       await page.locator('#todo-editor-due-date').evaluate(node => { node.value = '2026-12-05'; });
@@ -3834,6 +3834,12 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: daily-planning / Edit title and type
+    // spectra-scenario: daily-planning / Clear the due date
+    // spectra-scenario: daily-planning / Server rejects start after due
+    // spectra-scenario: daily-planning / Discard confirmation
+    // spectra-scenario: daily-planning / Status control does not open the editor
+    // spectra-scenario: daily-planning / Source line
     await check('todo editor sends only changed fields and keeps status controls separate', async () => {
       const { context, page, errors } = await fixture(browser, { planning: true });
       const patches = [];
@@ -3899,7 +3905,8 @@ async function check(name, body) {
       await titleBtn.click();
       await dialog.waitFor({ state: 'visible' });
       assert.equal(await page.locator('#todo-editor-source').textContent(), '收件匣建議 #56');
-      assert.equal(await page.locator('#todo-editor-completed').textContent(), '完成於 2026-11-06 09:00');
+      assert.equal(await page.locator('#todo-editor-status-line').isHidden(), true, 'an open todo has no status line');
+      assert.equal(await page.locator('#todo-editor-status [data-status="open"]').getAttribute('aria-pressed'), 'true');
       await page.waitForFunction(() => [...document.querySelectorAll('#todo-editor-type option')].some(option => option.textContent === '工作'));
       const optionText = await page.locator('#todo-editor-type option').allTextContents();
       assert.deepEqual(optionText, ['無類型', '工作', '生活']);
@@ -3957,13 +3964,9 @@ async function check(name, body) {
 
       await titleBtn.click();
       await dialog.waitFor({ state: 'visible' });
-      await page.locator('#todo-editor-start-time').fill('09:00');
-      const beforeTime = patches.length;
-      await page.locator('#todo-editor-save').click();
-      assert.equal(await dialog.isVisible(), true);
-      assert.equal(await page.locator('#todo-editor-start-error').isVisible(), true);
-      assert.equal(patches.length, beforeTime);
-      await page.locator('#todo-editor-start-time').fill('');
+      assert.equal(await page.locator('#todo-editor-start').inputValue(), '', 'a todo without a start shows an empty start field');
+      await page.locator('#todo-editor-start').fill('2026-11-18T09:00');
+      await page.locator('#todo-editor-start').fill('');
       const beforeClean = patches.length;
       await page.locator('#todo-editor-save').click();
       await dialog.waitFor({ state: 'hidden' });
@@ -4163,10 +4166,10 @@ async function check(name, body) {
         await page.locator('#todo-editor-dialog').waitFor({ state: 'visible' });
 
         const shown = {};
-        for (const field of ['title-input', 'content', 'start-date', 'start-time', 'due-date', 'due-time']) shown[field] = await page.locator('#todo-editor-' + field).inputValue();
-        assert.deepEqual(shown, { 'title-input': '寫報告', content: '內文', 'start-date': '2026-11-05', 'start-time': '09:30', 'due-date': '2026-11-06', 'due-time': '' }, `${view} ${entry}`);
+        for (const field of ['title-input', 'content', 'start', 'due-date']) shown[field] = await page.locator('#todo-editor-' + field).inputValue();
+        assert.deepEqual(shown, { 'title-input': '寫報告', content: '內文', start: '2026-11-05T09:30', 'due-date': '2026-11-06' }, `${view} ${entry}`);
         assert.equal(await page.locator('#todo-editor-source').textContent(), '控制台', `${view} ${entry}`);
-        assert.equal(await page.locator('#todo-editor-completed').textContent(), '完成於 2026-11-06 09:00', `${view} ${entry}`);
+        assert.equal(await page.locator('#todo-editor-status-line').textContent(), '✓ 11/6 09:00 完成・從開始到完成 23 小時 30 分', `${view} ${entry}`);
         assert.deepEqual(loads, ['GET'], `${view} ${entry}`);
         assert.deepEqual(errors, []);
         await context.close();
@@ -4193,6 +4196,110 @@ async function check(name, body) {
       await page.locator('#todo-editor-dialog').waitFor({ state: 'hidden' });
 
       assert.deepEqual(patches, [{ title: '報價單（新版）' }]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Doing todo shows when it started
+    // spectra-scenario: daily-planning / Done todo shows when it was completed
+    // spectra-scenario: daily-planning / Change status in the editor
+    // spectra-scenario: daily-planning / Unchanged due date keeps its time
+    await check('todo editor status control and status line follow the stored status, and save sends only what changed', async () => {
+      const todos = [
+        {
+          id: 20, title: '整理月報', content: '', status: 'doing', type: null, params: null,
+          start_at: '2026-12-02 09:30', start_date: '2026-12-02', start_time: '09:30',
+          due_at: '2026-12-05 18:00', due_date: '2026-12-05', due_time: '18:00', source_type: 'manual', source: null, completed_at: null,
+        },
+        {
+          id: 21, title: '還投影機', content: '', status: 'open', type: null, params: null,
+          start_at: null, start_date: null, start_time: null,
+          due_at: '2026-12-05', due_date: '2026-12-05', due_time: null, source_type: 'manual', source: null, completed_at: null,
+        },
+      ];
+      const patches = [];
+      const { context, page, errors } = await fixture(browser, { planning: true });
+      await page.clock.install({ time: new Date('2026-12-02T11:40:00+08:00') });
+      await context.route('**/api/todos', route => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        return route.fulfill({ json: { ok: true, today: '2026-12-05', timezone: 'Asia/Taipei', todos } });
+      });
+      await context.route('**/api/todos/*', route => {
+        if (route.request().method() === 'GET') return fulfillTodoDetail(route, todos);
+        const body = route.request().postDataJSON();
+        patches.push(body);
+        const stored = todos.find(item => item.id === Number(new URL(route.request().url()).pathname.split('/').pop()));
+        if (body.status === 'doing' && !stored.start_at) {
+          Object.assign(stored, { status: 'doing', start_at: '2026-12-02 11:41', start_date: '2026-12-02', start_time: '11:41' });
+        }
+        return route.fulfill({ json: { ok: true } });
+      });
+      await context.route('**/api/todo-types', route => route.fulfill({ json: { ok: true, types: [] } }));
+      await page.goto('http://telebrain.test/?view=overview');
+      const dialog = page.locator('#todo-editor-dialog');
+      const statusLine = page.locator('#todo-editor-status-line');
+      const pressed = status => page.locator(`#todo-editor-status [data-status="${status}"]`).getAttribute('aria-pressed');
+
+      // 進行中：選中「進行中」，狀態行顯示開始時間與已進行時長，每分鐘更新
+      await page.locator('#overview-day-list .todo-row[data-id="20"] .todo-content').click();
+      await dialog.waitFor({ state: 'visible' });
+      assert.deepEqual(await page.locator('#todo-editor-status button').allTextContents(), ['未開始', '進行中', '完成', '取消']);
+      assert.equal(await pressed('doing'), 'true');
+      assert.equal(await statusLine.textContent(), '◐ 12/2 09:30 開始・已進行 2 小時 10 分');
+      assert.equal(await page.locator('#todo-editor-start').inputValue(), '2026-12-02T09:30');
+      assert.equal(await page.locator('#todo-editor-due-date').inputValue(), '2026-12-05');
+      assert.equal(await page.locator('.todo-editor-hint').textContent(), '改成「進行中」時，若沒填開始，會自動填入當下時間。');
+      await page.clock.runFor(60000);
+      assert.equal(await statusLine.textContent(), '◐ 12/2 09:30 開始・已進行 2 小時 11 分');
+
+      // 選了和已存狀態不同的狀態時，狀態行隱藏
+      await page.locator('#todo-editor-status [data-status="done"]').click();
+      assert.equal(await pressed('done'), 'true');
+      assert.equal(await statusLine.isHidden(), true);
+      await page.locator('#todo-editor-status [data-status="doing"]').click();
+      assert.equal(await statusLine.isVisible(), true);
+
+      // 只改標題：不送狀態、開始、期限（期限保留 18:00）
+      await page.locator('#todo-editor-title-input').fill('整理月報（新版）');
+      await page.locator('#todo-editor-save').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.deepEqual(patches, [{ title: '整理月報（新版）' }]);
+
+      // 改狀態：只送 status；重開後顯示後端補上的開始
+      await page.locator('#overview-day-list .todo-row[data-id="21"] .todo-content').click();
+      await dialog.waitFor({ state: 'visible' });
+      assert.equal(await pressed('open'), 'true');
+      assert.equal(await statusLine.isHidden(), true);
+      assert.equal(await page.locator('#todo-editor-start').inputValue(), '');
+      await page.locator('#todo-editor-status [data-status="doing"]').click();
+      await page.locator('#todo-editor-save').click();
+      await dialog.waitFor({ state: 'hidden' });
+      assert.deepEqual(patches.at(-1), { status: 'doing' });
+      await page.locator('#overview-day-list .todo-row[data-id="21"] .todo-content').click();
+      await dialog.waitFor({ state: 'visible' });
+      assert.equal(await pressed('doing'), 'true');
+      assert.equal(await page.locator('#todo-editor-start').inputValue(), '2026-12-02T11:41');
+      assert.match(await statusLine.textContent(), /^◐ 12\/2 11:41 開始・已進行 /);
+      await page.locator('#todo-editor-cancel').click();
+      await dialog.waitFor({ state: 'hidden' });
+
+      // 完成：狀態行顯示完成時間與開始到完成的時長；缺時間時省略時長或整行
+      const lines = await page.evaluate(() => [
+        todoStatusLine({ status: 'done', start_at: '2026-12-02 12:45', completed_at: '2026-12-02 14:05:00+08:00' }, 0),
+        todoStatusLine({ status: 'done', start_at: null, completed_at: '2026-12-02 14:05:00+08:00' }, 0),
+        todoStatusLine({ status: 'done', start_at: '2026-12-02 12:45', completed_at: null }, 0),
+        todoStatusLine({ status: 'doing', start_at: null }, 0),
+        todoStatusLine({ status: 'open', start_at: '2026-12-02 12:45' }, 0),
+        todoStatusLine({ status: 'doing', start_at: '2026-12-02' }, Date.parse('2026-12-03T09:00:00+08:00')),
+      ]);
+      assert.deepEqual(lines, [
+        { kind: 'done', text: '✓ 12/2 14:05 完成・從開始到完成 1 小時 20 分' },
+        { kind: 'done', text: '✓ 12/2 14:05 完成' },
+        null,
+        null,
+        null,
+        { kind: 'doing', text: '◐ 12/2 00:00 開始・已進行 1 天 9 小時' },
+      ]);
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -4317,15 +4424,10 @@ async function check(name, body) {
       assert.equal(styleComparison.actualBg, styleComparison.expectedBg, 'background matches settings row input');
       assert.equal(styleComparison.actualRadius, styleComparison.expectedRadius, 'border-radius matches settings row input');
 
-      const startDateBox = await page.locator('#todo-editor-start-date').boundingBox();
-      const startTimeBox = await page.locator('#todo-editor-start-time').boundingBox();
-      assert.ok(startDateBox && startTimeBox, 'start date and time exist');
-      assert.equal(Math.round(startDateBox.y), Math.round(startTimeBox.y), 'start date and time are on the same row at 1440px');
-
+      const startBox = await page.locator('#todo-editor-start').boundingBox();
       const dueDateBox = await page.locator('#todo-editor-due-date').boundingBox();
-      const dueTimeBox = await page.locator('#todo-editor-due-time').boundingBox();
-      assert.ok(dueDateBox && dueTimeBox, 'due date and time exist');
-      assert.equal(Math.round(dueDateBox.y), Math.round(dueTimeBox.y), 'due date and time are on the same row at 1440px');
+      assert.ok(startBox && dueDateBox, 'start and due date exist');
+      assert.equal(Math.round(startBox.y), Math.round(dueDateBox.y), 'start and due date are on the same row at 1440px');
 
       const screenshot1440 = path.join(output, 'todo-editor-1440.png');
       await page.screenshot({ path: screenshot1440 });
@@ -4334,9 +4436,9 @@ async function check(name, body) {
       await page.setViewportSize({ width: 390, height: 844 });
       await page.waitForTimeout(100);
 
-      const startDateBoxMobile = await page.locator('#todo-editor-start-date').boundingBox();
-      const startTimeBoxMobile = await page.locator('#todo-editor-start-time').boundingBox();
-      assert.ok(startTimeBoxMobile.y > startDateBoxMobile.y, 'start date and time stack vertically at 390px');
+      const startBoxMobile = await page.locator('#todo-editor-start').boundingBox();
+      const dueDateBoxMobile = await page.locator('#todo-editor-due-date').boundingBox();
+      assert.ok(dueDateBoxMobile.y > startBoxMobile.y, 'start and due date stack vertically at 390px');
 
       const dialogBoxMobile = await dialog.boundingBox();
       assert.ok(dialogBoxMobile.width <= 390, 'dialog does not exceed viewport width at 390px');

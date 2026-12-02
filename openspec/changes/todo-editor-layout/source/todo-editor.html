@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>待辦編輯彈窗原型</title>
+<link rel="stylesheet" href="file:///E:/workspace/github/telebrain/views/css/tokens.css">
+<style>
+  body{background:var(--bg);padding:24px;display:flex;gap:28px;align-items:flex-start;flex-wrap:wrap}
+  .dlg{width:460px;background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-dialog);padding:20px 22px;box-shadow:0 10px 30px rgba(0,0,0,.08)}
+  .cap{font-size:12px;color:var(--subtle);margin:0 0 8px}
+  h2{font-size:18px;margin:0 0 14px}
+  label{display:block;font-size:13px;color:var(--muted);margin-bottom:4px}
+  input,textarea,select{width:100%;font:inherit;padding:7px 9px;border:1px solid var(--input-border);border-radius:var(--radius-input);background:var(--input)}
+  .f{margin-bottom:12px}
+  .seg{display:flex;border:1px solid var(--input-border);border-radius:var(--radius-input);overflow:hidden}
+  .seg button{flex:1;border:0;background:var(--surface);padding:7px 0;font:inherit;font-size:13px;cursor:pointer;border-right:1px solid var(--input-border)}
+  .seg button:last-child{border-right:0}
+  .seg .on.open{background:var(--todo-open-bg);font-weight:600}
+  .seg .on.doing{background:var(--todo-doing-bg);color:var(--todo-doing-fg);font-weight:600}
+  .seg .on.done{background:var(--todo-done-bg);color:var(--todo-done-fg);font-weight:600}
+  .hint{font-size:12px;color:var(--subtle);margin:6px 0 0}
+  .status-line{font-size:13px;margin:6px 0 0;padding:6px 9px;border-radius:6px}
+  .status-line.doing{background:var(--todo-doing-bg);color:var(--todo-doing-fg)}
+  .status-line.done{background:var(--todo-done-bg);color:var(--todo-done-fg)}
+  .sec{font-size:12px;color:var(--subtle);border-top:1px solid var(--divider);padding-top:10px;margin:14px 0 10px;letter-spacing:.05em}
+  .row{display:grid;grid-template-columns:2fr 1fr;gap:8px}
+  .meta{font-size:12px;color:var(--subtle);margin-top:4px}
+  .actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
+  .btn{border:1px solid var(--input-border);background:var(--surface);border-radius:var(--radius-button);padding:7px 14px;font:inherit}
+  .btn.p{background:var(--primary);color:#fff;border-color:var(--primary)}
+</style></head><body>
+
+<div>
+<p class="cap">A　進行中的待辦</p>
+<div class="dlg">
+  <h2>編輯待辦</h2>
+  <div class="f"><label>標題</label><input value="整理月報"></div>
+  <div class="f"><label>狀態</label>
+    <div class="seg"><button class="open">未開始</button><button class="on doing">進行中</button><button class="done">完成</button><button>取消</button></div>
+    <p class="status-line doing">◐ 12/2 09:30 開始・已進行 2 小時 10 分</p>
+  </div>
+  <div class="sec">時間</div>
+  <div class="row">
+    <div><label>開始</label><input type="datetime-local" value="2026-12-02T09:30"></div>
+    <div><label>期限</label><input type="date" value="2026-12-05"></div>
+  </div>
+  <p class="hint">改成「進行中」時，若沒填開始，會自動填入當下時間。</p>
+  <div class="sec">內容</div>
+  <div class="f"><label>內文</label><textarea rows="3">整理 11 月的支出與待追蹤項目</textarea></div>
+  <div class="f"><label>類型</label><select><option>工作</option></select></div>
+  <p class="meta">來源：Telegram 聊天</p>
+  <div class="actions"><button class="btn">取消</button><button class="btn p">儲存</button></div>
+</div>
+</div>
+
+<div>
+<p class="cap">B　已完成的待辦</p>
+<div class="dlg">
+  <h2>編輯待辦</h2>
+  <div class="f"><label>標題</label><input value="訂會議室"></div>
+  <div class="f"><label>狀態</label>
+    <div class="seg"><button class="open">未開始</button><button class="doing">進行中</button><button class="on done">完成</button><button>取消</button></div>
+    <p class="status-line done">✓ 12/2 14:05 完成・從開始到完成 1 小時 20 分</p>
+  </div>
+  <div class="sec">時間</div>
+  <div class="row">
+    <div><label>開始</label><input type="datetime-local" value="2026-12-02T12:45"></div>
+    <div><label>期限</label><input type="date" value="2026-12-02"></div>
+  </div>
+  <div class="sec">內容</div>
+  <div class="f"><label>內文</label><textarea rows="3"></textarea></div>
+  <div class="f"><label>類型</label><select><option>（無）</option></select></div>
+  <p class="meta">來源：控制台</p>
+  <div class="actions"><button class="btn">取消</button><button class="btn p">儲存</button></div>
+</div>
+</div>
+
+<div>
+<p class="cap">C　未開始、沒有任何時間</p>
+<div class="dlg">
+  <h2>編輯待辦</h2>
+  <div class="f"><label>標題</label><input value="還投影機"></div>
+  <div class="f"><label>狀態</label>
+    <div class="seg"><button class="on open">未開始</button><button class="doing">進行中</button><button class="done">完成</button><button>取消</button></div>
+  </div>
+  <div class="sec">時間</div>
+  <div class="row">
+    <div><label>開始</label><input type="datetime-local"></div>
+    <div><label>期限</label><input type="date"></div>
+  </div>
+  <p class="hint">改成「進行中」時，若沒填開始，會自動填入當下時間。</p>
+  <div class="sec">內容</div>
+  <div class="f"><label>內文</label><textarea rows="3"></textarea></div>
+  <div class="f"><label>類型</label><select><option>（無）</option></select></div>
+  <div class="actions"><button class="btn">取消</button><button class="btn p">儲存</button></div>
+</div>
+</div>
+</body></html>
