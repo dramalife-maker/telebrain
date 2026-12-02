@@ -164,7 +164,7 @@ func Test_TestPush_Outcomes(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			result, err := query.NewTestPush(store, testCase.remote).Handle(t.Context(), id)
+			result, err := query.NewTestPush(store, testCase.remote).Handle(t.Context(), id, nil)
 
 			calls := testCase.remote.Calls()
 			if err != nil || result.Outcome != testCase.want || !testCase.check(result) || len(calls) != 1 || calls[0].Tool != "create_task" || calls[0].Token != "secret-abcd" {
@@ -172,8 +172,67 @@ func Test_TestPush_Outcomes(t *testing.T) {
 			}
 		})
 	}
-	if _, err := query.NewTestPush(store, &fake.Remote{}).Handle(t.Context(), 99); !errors.Is(err, todosync.ErrNotFound) {
+	if _, err := query.NewTestPush(store, &fake.Remote{}).Handle(t.Context(), 99, nil); !errors.Is(err, todosync.ErrNotFound) {
 		t.Fatalf("missing connector: %v", err)
+	}
+}
+
+// Feature: 連線測試推送
+//
+//	Scenario: 範例待辦的參數值依序取 params 的非空值、連接器預設值、空白；沒定義的名稱忽略（todo-connector-params: Test push uses the default / Value chosen in the confirmation）
+//	  Given 專案參數預設 MIR、備註參數沒有預設、create_args 帶 {{param.project}}
+//	  When 測試推送帶 nil、{} 、project=TOP、project 空白、多帶沒定義的 other=x
+//	  Then 呼叫 create 工具的 project 依序是 MIR、MIR、TOP、MIR、MIR；沒定義的名稱不出現在引數
+func Test_TestPush_ParameterValues(t *testing.T) {
+	store := fake.NewConnectors()
+	id := storedConnector(t, store, func(connector *todosync.Connector) {
+		connector.CreateArgs = map[string]any{"name": "{{title}}", "project": "{{param.project}}", "note": "{{param.note}}"}
+		connector.Params = []todosync.Param{{Name: "project", Label: "專案", Default: text("MIR")}, {Name: "note", Label: "備註"}}
+	})
+	cases := []struct {
+		params  map[string]string
+		project string
+	}{
+		{nil, "MIR"}, {map[string]string{}, "MIR"}, {map[string]string{"project": "TOP"}, "TOP"},
+		{map[string]string{"project": "  "}, "MIR"}, {map[string]string{"other": "x"}, "MIR"},
+	}
+
+	for _, input := range cases {
+		remote := &fake.Remote{Result: todosync.ToolResult{Text: `{"id":"EXT-1"}`}}
+		result, err := query.NewTestPush(store, remote).Handle(t.Context(), id, input.params)
+
+		calls := remote.Calls()
+		if err != nil || result.Outcome != query.PushRead || len(calls) != 1 || calls[0].Arguments["project"] != input.project {
+			t.Fatalf("params %v: result %+v (%v), calls %+v", input.params, result, err, calls)
+		}
+		if _, leaked := calls[0].Arguments["other"]; leaked || calls[0].Arguments["note"] != nil {
+			t.Fatalf("params %v: arguments %+v", input.params, calls[0].Arguments)
+		}
+	}
+}
+
+// Feature: 連線測試推送
+//
+//	Scenario: 必填參數仍是空白時回 InvalidError 列出顯示名稱，不呼叫外部服務（todo-connector-params: Missing required parameter）
+//	  Given 必填的專案參數（顯示名稱「專案」）沒有預設值，另一個必填的備註已有預設
+//	  When 測試推送帶 nil 與帶專案空白；再帶專案 TOP
+//	  Then 前兩次是 *InvalidError 且訊息含「專案」不含「備註」、沒有外部呼叫；第三次成功呼叫一次
+func Test_TestPush_RequiredParameterMissing(t *testing.T) {
+	store, remote := fake.NewConnectors(), &fake.Remote{Result: todosync.ToolResult{Text: `{"id":"EXT-1"}`}}
+	id := storedConnector(t, store, func(connector *todosync.Connector) {
+		connector.Params = []todosync.Param{{Name: "project", Label: "專案", Required: true}, {Name: "note", Label: "備註", Required: true, Default: text("無")}}
+	})
+	push := query.NewTestPush(store, remote)
+
+	for _, params := range []map[string]string{nil, {"project": " "}} {
+		var invalid *todosync.InvalidError
+		_, err := push.Handle(t.Context(), id, params)
+		if !errors.As(err, &invalid) || !strings.Contains(invalid.Message, "專案") || strings.Contains(invalid.Message, "備註") || len(remote.Calls()) != 0 {
+			t.Fatalf("params %v: %v, calls %+v", params, err, remote.Calls())
+		}
+	}
+	if _, err := push.Handle(t.Context(), id, map[string]string{"project": "TOP"}); err != nil || len(remote.Calls()) != 1 {
+		t.Fatalf("with a value: %v, calls %+v", err, remote.Calls())
 	}
 }
 

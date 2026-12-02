@@ -160,7 +160,8 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	suggester := provideConnectorSuggester(resolver, settingsRepository)
 	suggestConnector := query4.NewSuggestConnector(probeTools, suggester)
 	refreshParamOptions := command4.NewRefreshParamOptions(syncRepository, optionsFetcher, syncRepository, hub)
-	todosyncController := todosync2.NewController(listConnectors, createConnector, updateConnector, deleteConnector, probeTools, listConnectorTools, previewConnector, testPush, getSettings, saveSettings, getStatus, runner, suggestConnector, refreshParamOptions)
+	previewOptions := query4.NewPreviewOptions(syncRepository, remote)
+	todosyncController := todosync2.NewController(listConnectors, createConnector, updateConnector, deleteConnector, probeTools, listConnectorTools, previewConnector, testPush, getSettings, saveSettings, getStatus, runner, suggestConnector, refreshParamOptions, previewOptions)
 	memoryRepository := repository.NewMemoryRepository(db)
 	listAllMemories := query5.NewListAllMemories(memoryRepository)
 	getChatLabels := query6.NewGetChatLabels(settingsRepository)
@@ -249,12 +250,13 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	source := provideUserClientSource(options, settingsRepository, pending, userclientHub)
 	queryGetStatus := query11.NewGetStatus(source)
 	listDialogs := query11.NewListDialogs(source)
+	searchDialogs := query11.NewSearchDialogs(source)
 	commandSession := provideUserClientSession(options, settingsRepository, settingsRepository, pending, userclientHub)
 	loginFactory := provideLoginFactory()
 	startLogin := command10.NewStartLogin(commandSession, loginFactory)
 	submitCode := command10.NewSubmitCode(commandSession)
 	submitPassword := command10.NewSubmitPassword(commandSession)
-	userclientController := userclient2.NewController(queryGetStatus, listDialogs, startLogin, submitCode, submitPassword)
+	userclientController := userclient2.NewController(queryGetStatus, listDialogs, searchDialogs, startLogin, submitCode, submitPassword)
 	listInbox := query12.NewListInbox(settingsRepository, inboxCandidateRepository, inboxCandidateRepository, awaitingAdvice, v)
 	mytodoSink := inbox.NewMytodoSink(createTodo, todoRepository)
 	addCandidate := command8.NewAddCandidate(inboxCandidateRepository, store, mytodoSink, v)
@@ -373,7 +375,7 @@ var (
 	ScheduleSet = wire.NewSet(scheduling.NewSettingsReader, wire.Bind(new(scheduling.SettingsSource), new(*scheduling.SettingsReader)), scheduling.NewProjectLookup, wire.Bind(new(schedule2.ProjectLookup), new(*scheduling.ProjectLookup)), command7.NewCreateSchedule, command7.NewEditSchedule, command7.NewReplaceSchedule, command7.NewCancelSchedule, command7.NewDeleteSchedule, command7.NewPauseSchedule, command7.NewResumeSchedule, command7.NewClaimSchedule, command7.NewRecordScheduleRun, query8.NewListSchedules, query8.NewListForTool, query8.NewGetSchedule, query8.NewPreviewRule, query8.NewListDue, schedule.NewController, mcp.NewSessionThreads, wire.Bind(new(mcp.ThreadResolver), new(*mcp.SessionThreads)), scheduler.NewExecutor, wire.Bind(new(mcp.ScheduleExecutor), new(*scheduler.Executor)), provideSchedulerDependencies, scheduler.NewService, wire.Bind(new(conversation.SchedulerStarter), new(*scheduler.Service)))
 
 	// TodoSyncSet provides the todo connectors, the sync settings and status, and the sync service.
-	TodoSyncSet = wire.NewSet(command4.NewCreateConnector, command4.NewUpdateConnector, command4.NewDeleteConnector, command4.NewSaveSettings, command4.NewRefreshParamOptions, query4.NewListConnectors, query4.NewProbeTools, wire.Bind(new(query4.ToolLister), new(*query4.ProbeTools)), provideConnectorSuggester, query4.NewSuggestConnector, query4.NewListConnectorTools, query4.NewPreviewConnector, query4.NewTestPush, query4.NewGetSettings, query4.NewGetStatus, todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query4.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideOptionsFetcher, wire.Bind(new(todosync3.OptionsRefresher), new(*todosync.OptionsFetcher)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
+	TodoSyncSet = wire.NewSet(command4.NewCreateConnector, command4.NewUpdateConnector, command4.NewDeleteConnector, command4.NewSaveSettings, command4.NewRefreshParamOptions, query4.NewListConnectors, query4.NewProbeTools, query4.NewPreviewOptions, wire.Bind(new(query4.ToolLister), new(*query4.ProbeTools)), provideConnectorSuggester, query4.NewSuggestConnector, query4.NewListConnectorTools, query4.NewPreviewConnector, query4.NewTestPush, query4.NewGetSettings, query4.NewGetStatus, todosync.NewRunner, wire.Bind(new(todosync3.Trigger), new(*todosync.Runner)), wire.Bind(new(query4.RunState), new(*todosync.Runner)), provideRemote, wire.Bind(new(todosync3.Remote), new(*todosync.Remote)), provideOptionsFetcher, wire.Bind(new(todosync3.OptionsRefresher), new(*todosync.OptionsFetcher)), provideTodoSyncDependencies, todosync.NewService, wire.Bind(new(supervisor.SyncStarter), new(*todosync.Service)), todosync2.NewController)
 
 	// AttachmentSet provides the cleanup of the documents users uploaded and the records the conversation keeps of them.
 	AttachmentSet = wire.NewSet(query16.NewGetRetention, wire.Bind(new(downloads.RetentionSource), new(*query16.GetRetention)), command14.NewCleanupDownloads, wire.Bind(new(downloads.Cleaner), new(*command14.CleanupDownloads)), downloads.NewService, wire.Bind(new(conversation.SweepStarter), new(*downloads.Service)), provideDownloads)
@@ -404,7 +406,7 @@ var (
 	// UserClientSet provides the Telegram user account: the login, the status, the dialogs and the receive task.
 	UserClientSet = wire.NewSet(userclient.NewPending, userclient.NewHub, provideLoginFactory,
 		provideUserClientSession,
-		provideUserClientSource, command10.NewStartLogin, command10.NewSubmitCode, command10.NewSubmitPassword, command10.NewDisableUserClient, query11.NewGetStatus, wire.Bind(new(query15.UserClientStatus), new(*query11.GetStatus)), query11.NewListDialogs, provideUserClientService, wire.Bind(new(supervisor.UserClientStarter), new(*userclient3.Service)), userclient2.NewController,
+		provideUserClientSource, command10.NewStartLogin, command10.NewSubmitCode, command10.NewSubmitPassword, command10.NewDisableUserClient, query11.NewGetStatus, wire.Bind(new(query15.UserClientStatus), new(*query11.GetStatus)), query11.NewListDialogs, query11.NewSearchDialogs, provideUserClientService, wire.Bind(new(supervisor.UserClientStarter), new(*userclient3.Service)), userclient2.NewController,
 	)
 
 	// InboxSet provides the inbox: the candidates, the digest and its background task, the todo destination, the console

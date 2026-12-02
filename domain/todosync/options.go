@@ -103,9 +103,9 @@ func SourceHash(source OptionsSource) string {
 	})
 }
 
-// normalizeOptionsSource reads the options_source of a parameter definition: nil for none, else a tool, an args object
+// NormalizeOptionsSource reads the options_source of a parameter definition: nil for none, else a tool, an args object
 // without placeholders and three valid paths.
-func normalizeOptionsSource(value any) (*OptionsSource, error) {
+func NormalizeOptionsSource(value any) (*OptionsSource, error) {
 	if value == nil {
 		return nil, nil
 	}
@@ -168,6 +168,28 @@ func containsPlaceholder(value any) bool {
 		}
 	}
 	return false
+}
+
+// OptionsErrorTextMaxChars is how many characters of a failed options fetch are kept.
+const OptionsErrorTextMaxChars = 500
+
+// FetchOptions calls the tool of source on the server and reads its result by ParseOptions. A tool that reports an
+// error is an error of the fetch.
+func FetchOptions(ctx context.Context, remote Remote, url, token string, source OptionsSource) ([]Option, error) {
+	result, err := remote.CallTool(ctx, url, token, source.Tool, source.Args)
+	if err != nil {
+		return nil, err
+	}
+	if result.IsError {
+		return nil, fmt.Errorf("外部工具回傳錯誤：%s", result.Text)
+	}
+	return ParseOptions(source, result)
+}
+
+// OptionsErrorText is the text kept for a failed options fetch: without the token and at most OptionsErrorTextMaxChars
+// characters.
+func OptionsErrorText(err error, token string) string {
+	return TruncateChars(ScrubSecret(err.Error(), token), OptionsErrorTextMaxChars)
 }
 
 // ParseOptions reads the choices of a tool result: the list at source.ListPath of the structured content, or else of

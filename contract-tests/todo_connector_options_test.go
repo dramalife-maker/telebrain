@@ -224,3 +224,79 @@ func Test_TodoConnectorParams_SuggestProposesOptionsSourceAndInstruction(t *test
 		t.Fatalf("options source with an unknown tool = %v", refused)
 	}
 }
+
+// Feature: 連接器參數選項
+//
+//	Scenario: 存檔前用對話框的網址與選項來源抓選項：回整理後的選項、外部失敗是 200 加 options_error、不建立連接器
+//
+//	對應 todo-connector-params Parameter options can be fetched before saving 的兩個情境
+//
+// spectra-scenario: todo-connector-params / Options appear before the first save
+// spectra-scenario: todo-connector-params / Failed preview fetch
+func Test_TodoConnectorParams_OptionsCanBeFetchedBeforeSaving(t *testing.T) {
+	verifies(t, "todo-connector-params", "Parameter options can be fetched before saving")
+
+	mcp := harness.NewFakeMCP(t)
+	mcp.SetScripts([]harness.MCPToolScript{{Match: "list_projects", ResultJSON: projectList(3)}, harness.DefaultCreateScript()})
+	ctx, inst := startInstance(t)
+	request := map[string]any{"url": mcp.URL(), "token": extMCPToken, "options_source": projectParam("list_projects")["options_source"]}
+
+	preview := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/todo-connectors/options-preview", request).DecodeObject(t)
+	if len(optionValues(t, preview)) != 3 || preview["options_error"] != nil {
+		t.Fatalf("preview = %v", preview)
+	}
+	if call := mcp.WaitCall(t, "list_projects", eventTimeout); call.Arguments["archived"] != false || !strings.Contains(call.Auth, extMCPToken) {
+		t.Fatalf("list_projects call = %+v", call)
+	}
+
+	mcp.SetScripts([]harness.MCPToolScript{{Match: "list_projects", IsError: true, Text: "project service down"}, harness.DefaultCreateScript()})
+	failed := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, "/api/todo-connectors/options-preview", request).DecodeObject(t)
+	if message, _ := failed["options_error"].(string); !strings.Contains(message, "project service down") || strings.Contains(message, extMCPToken) || len(optionValues(t, failed)) != 0 {
+		t.Fatalf("failed preview = %v", failed)
+	}
+
+	inst.Console.Expect(ctx, t, http.StatusBadRequest, http.MethodPost, "/api/todo-connectors/options-preview", map[string]any{"url": "ftp://x", "options_source": request["options_source"]})
+	listed := inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/todo-connectors", nil).DecodeObject(t)
+	if connectors, _ := listed["connectors"].([]any); len(connectors) != 0 {
+		t.Fatalf("connectors after the previews = %v", connectors)
+	}
+}
+
+// Feature: 試推一筆
+//
+//	Scenario: 範例待辦的參數值依序取 params、預設值、空白；必填仍空白回 400 列出顯示名稱且不呼叫外部服務
+//
+//	對應 todo-connector-params Test push saves the dialog and uses parameter values 的三個情境
+//
+// spectra-scenario: todo-connector-params / Test push uses the default
+// spectra-scenario: todo-connector-params / Value chosen in the confirmation
+// spectra-scenario: todo-connector-params / Missing required parameter
+func Test_TodoConnectorParams_TestPushUsesParameterValues(t *testing.T) {
+	verifies(t, "todo-connector-params", "Test push saves the dialog and uses parameter values")
+
+	mcp := harness.NewFakeMCP(t)
+	mcp.SetScripts([]harness.MCPToolScript{harness.DefaultCreateScript()})
+	ctx, inst := startInstance(t)
+
+	body := connectorPayload("Notion", mcp.URL(), extMCPToken, "create_task")
+	body["create_args"] = map[string]any{"name": "{{title}}", "project": "{{param.project}}", "status": "{{status}}"}
+	body["params"] = []any{map[string]any{"name": "project", "label": "專案", "description": "", "required": true, "default": "MIR"}}
+	id := createConnector(ctx, t, inst, body)
+	path := "/api/todo-connectors/" + itoa(id) + "/test-push"
+
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, path, map[string]any{})
+	inst.Console.Expect(ctx, t, http.StatusOK, http.MethodPost, path, map[string]any{"params": map[string]any{"project": "TOP"}})
+	calls := mcp.ListCallsNamed("create_task")
+	if len(calls) != 2 || calls[0].Arguments["project"] != "MIR" || calls[1].Arguments["project"] != "TOP" {
+		t.Fatalf("create_task calls = %+v", calls)
+	}
+
+	required := connectorPayload("Notion 必填", mcp.URL(), extMCPToken, "create_task")
+	required["create_args"] = body["create_args"]
+	required["params"] = []any{map[string]any{"name": "project", "label": "專案", "description": "", "required": true, "default": nil}}
+	requiredID := createConnector(ctx, t, inst, required)
+	refused := inst.Console.Expect(ctx, t, http.StatusBadRequest, http.MethodPost, "/api/todo-connectors/"+itoa(requiredID)+"/test-push", map[string]any{}).DecodeObject(t)
+	if message, _ := refused["error"].(string); !strings.Contains(message, "專案") || len(mcp.ListCallsNamed("create_task")) != 2 {
+		t.Fatalf("refused = %v, create_task calls = %d", refused, len(mcp.ListCallsNamed("create_task")))
+	}
+}

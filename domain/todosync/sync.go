@@ -19,6 +19,17 @@ const (
 	MissingParamsSeparator = "、"
 )
 
+// MissingRequiredLabels returns the labels of the required parameters whose value in values is blank, in definition order.
+func MissingRequiredLabels(params []Param, values map[string]string) []string {
+	var labels []string
+	for _, param := range params {
+		if param.Required && values[param.Name] == "" {
+			labels = append(labels, param.Label)
+		}
+	}
+	return labels
+}
+
 // MissingParamLabels returns the parameter labels a hold message names, or nil when the message is not a hold message.
 func MissingParamLabels(message string) []string {
 	labels, isHold := strings.CutPrefix(message, MissingParamsPrefix)

@@ -160,6 +160,7 @@ func (console *Console) Register(app *fiber.App) {
 			connectors.Get("", handler.EmptyHandler(console.todoSync.List))
 			connectors.Post("", handler.BodyHandler(console.todoSync.Create, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			connectors.Post("/tools", handler.BodyHandler(console.todoSync.ProbeTools, handler.WithUnmarshalMessage(requestUnparsableMessage)))
+			connectors.Post("/options-preview", handler.BodyHandler(console.todoSync.OptionsPreview, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			connectors.Post("/suggest", handler.BodyHandler(console.todoSync.Suggest, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			connectors.Patch("/:id", handler.BodyHandler(console.todoSync.Update, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 			connectors.Delete("/:id", handler.EmptyHandler(console.todoSync.Delete))
@@ -249,6 +250,7 @@ func (console *Console) Register(app *fiber.App) {
 		settings.Post("/user-client/code", handler.BodyHandler(console.userClient.Code, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Post("/user-client/password", handler.BodyHandler(console.userClient.Password, handler.WithUnmarshalMessage(requestUnparsableMessage)))
 		settings.Get("/inbox/recent-dialogs", handler.ResponseHandler(console.userClient.RecentDialogs))
+		settings.Get("/inbox/search-dialogs", handler.EmptyHandler(console.userClient.SearchDialogs))
 	}
 
 	app.All("/mcp", console.mcp.Serve)

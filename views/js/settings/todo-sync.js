@@ -978,7 +978,10 @@ async function saveTodoSyncConnector(overrides) {
   if (creating) todoSyncEditingId = body.id;
   todoSyncReplaceToken = false;
   for (const row of el('todo-sync-param-rows').querySelectorAll('.todo-sync-param-row')) {
-    row.todoSyncParam.savedName = row.querySelector('.todo-sync-param-name').value.trim();
+    const state = row.todoSyncParam;
+    state.savedName = row.querySelector('.todo-sync-param-name').value.trim();
+    state.savedSource = state.source ? JSON.stringify(state.source) : null;
+    renderTodoSyncParamOptions(row);
   }
   return true;
 }
@@ -1051,6 +1054,9 @@ function applyTodoSyncSuggestion(body) {
   for (const slot of TODO_SYNC_STATUS_SLOTS) el('todo-sync-status-' + slot).value = todoSyncStatusValue(status[slot]);
   const params = Array.isArray(body.params) ? body.params : [];
   renderTodoSyncParamRows(params, false);
+  for (const row of el('todo-sync-param-rows').querySelectorAll('.todo-sync-param-row')) {
+    if (row.todoSyncParam.source) fetchTodoSyncPreviewOptions(row);
+  }
   todoSyncSuggested = { instruction: typeof body.instruction === 'string' ? body.instruction : '', signature: todoSyncParamSignature(readTodoSyncParams()) };
   showTodoSyncNeeds('todo-sync-create-needs', []);
   showTodoSyncNeeds('todo-sync-update-needs', []);
@@ -1109,10 +1115,9 @@ async function connectAndSuggestTodoSync(button) {
   }
 }
 
-// 試推與預覽要有已存的連接器；新連接器先以「未啟用」存起來。
+// 試推與預覽前一律先存目前內容；新連接器以「未啟用」建立，既有連接器不送 enabled（維持原本的啟用狀態）。
 async function ensureTodoSyncSaved() {
-  if (todoSyncEditingId != null) return true;
-  return saveTodoSyncConnector({ enabled: false });
+  return saveTodoSyncConnector(todoSyncEditingId == null ? { enabled: false } : { enabled: undefined });
 }
 
 async function previewTodoSync() {
@@ -1132,23 +1137,73 @@ async function previewTodoSync() {
   out.textContent = JSON.stringify({ create_args: body.create_args, update_args: body.update_args }, null, 2);
 }
 
+// 試推確認框裡每個參數一欄：預填目前的預設值，已知選項時用下拉。
+function buildTodoSyncPushParams() {
+  const form = document.createElement('div');
+  form.className = 'todo-sync-push-params';
+  for (const row of el('todo-sync-param-rows').querySelectorAll('.todo-sync-param-row')) {
+    const name = row.querySelector('.todo-sync-param-name').value.trim();
+    if (!name) continue;
+    const label = row.querySelector('.todo-sync-param-label').value.trim() || name;
+    const current = row.querySelector('.todo-sync-param-default').value.trim();
+    const options = row.todoSyncParam.options;
+    const field = document.createElement('label');
+    field.className = 'todo-sync-push-param';
+    field.append(label + (row.querySelector('.todo-sync-param-required').checked ? '（必填）' : ''));
+    let control;
+    if (options.length) {
+      control = document.createElement('select');
+      const list = [['', '不指定'], ...options.map(option => [option.value, option.label])];
+      if (current && !options.some(option => option.value === current)) list.push([current, current]);
+      for (const [value, text] of list) {
+        const option = document.createElement('option');
+        option.value = value;
+        option.textContent = text;
+        control.appendChild(option);
+      }
+    } else {
+      control = document.createElement('input');
+      control.type = 'text';
+      control.autocomplete = 'off';
+    }
+    control.className = 'todo-sync-push-param-value';
+    control.dataset.param = name;
+    control.value = current;
+    field.appendChild(control);
+    form.appendChild(field);
+  }
+  return form.children.length ? form : null;
+}
+
+function readTodoSyncPushParams(form) {
+  const params = {};
+  if (!form) return params;
+  for (const control of form.querySelectorAll('.todo-sync-push-param-value')) {
+    const value = control.value.trim();
+    if (value) params[control.dataset.param] = value;
+  }
+  return params;
+}
+
 function confirmTodoSyncPush() {
   if (typeof openConfirmDialog !== 'function') return;
+  const content = buildTodoSyncPushParams();
   openConfirmDialog({
     title: '試推一筆',
-    body: todoSyncEditingId == null ? '這會先儲存這個連接器（先不啟用），再在外部服務真的建立一筆待辦。' : '這會在外部服務真的建立一筆待辦。',
+    body: todoSyncEditingId == null ? '這會先儲存這個連接器（先不啟用），再在外部服務真的建立一筆待辦。' : '這會先儲存目前的設定，再在外部服務真的建立一筆待辦。',
+    content,
     confirmLabel: '建立',
-    onConfirm: () => { runTodoSyncPush(); },
+    onConfirm: () => { runTodoSyncPush(readTodoSyncPushParams(content)); },
   });
 }
 
-async function runTodoSyncPush() {
+async function runTodoSyncPush(params) {
   if (!await ensureTodoSyncSaved()) return;
   const result = el('todo-sync-push-result');
   const { res, body } = await todoSyncRead('/api/todo-connectors/' + todoSyncEditingId + '/test-push', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: '{}',
+    body: JSON.stringify({ params: params || {} }),
   });
   result.hidden = false;
   if (body.external_id) result.textContent = '已建立，外部編號 ' + body.external_id;
@@ -1223,6 +1278,8 @@ function addTodoSyncParamRow(param) {
     options: Array.isArray(param.options) ? param.options : [],
     error: param.options_error || null,
     savedName: param.saved ? param.name || '' : '',
+    savedSource: param.saved && param.options_source && typeof param.options_source === 'object' ? JSON.stringify(param.options_source) : null,
+    fetching: false,
   };
   const grid = document.createElement('div');
   grid.className = 'todo-sync-param-grid';
@@ -1299,20 +1356,26 @@ function renderTodoSyncParamOptions(row) {
   };
   const args = state.source.args && Object.keys(state.source.args).length ? ' ' + JSON.stringify(state.source.args) : '';
   add('選項來源：' + state.source.tool + args);
-  const saved = state.savedName !== '' && todoSyncEditingId != null;
-  if (state.options.length) {
+  const saved = todoSyncParamSaved(row);
+  if (state.fetching) add('抓取中…');
+  else if (state.options.length) {
     const labels = state.options.slice(0, 3).map(option => option.label).join('、');
     add('已抓到 ' + state.options.length + ' 個（' + labels + (state.options.length > 3 ? '…' : '') + '）');
-  } else if (!state.error) add(saved ? '尚未抓到選項' : '儲存後會抓取選項');
-  if (state.error) add('抓取失敗：' + state.error);
+  } else if (!state.error) add('尚未抓到選項');
+  if (state.error && !state.fetching) add('抓取失敗：' + state.error);
+  const load = document.createElement('button');
+  load.type = 'button';
+  load.disabled = state.fetching;
   if (saved) {
-    const refresh = document.createElement('button');
-    refresh.type = 'button';
-    refresh.className = 'secondary small todo-sync-param-refresh';
-    refresh.textContent = '重新抓取';
-    refresh.addEventListener('click', () => { refreshTodoSyncParamOptions(row); });
-    box.appendChild(refresh);
+    load.className = 'secondary small todo-sync-param-refresh';
+    load.textContent = '重新抓取';
+    load.addEventListener('click', () => { refreshTodoSyncParamOptions(row); });
+  } else {
+    load.className = 'secondary small todo-sync-param-fetch';
+    load.textContent = '抓取選項';
+    load.addEventListener('click', () => { fetchTodoSyncPreviewOptions(row); });
   }
+  box.appendChild(load);
   const clear = document.createElement('button');
   clear.type = 'button';
   clear.className = 'secondary small todo-sync-param-clear-source';
@@ -1326,6 +1389,47 @@ function renderTodoSyncParamOptions(row) {
     todoSyncDirty = true;
   });
   box.appendChild(clear);
+}
+
+// 參數的選項來源尚未存檔，或與已存的不同：用對話框目前的網址與憑證抓，不存任何東西。
+function todoSyncParamSaved(row) {
+  const state = row.todoSyncParam;
+  return todoSyncEditingId != null && state.savedName !== '' && !!state.source && state.savedSource === JSON.stringify(state.source);
+}
+
+async function fetchTodoSyncPreviewOptions(row) {
+  const state = row.todoSyncParam;
+  const source = state.source;
+  if (!source || state.fetching) return;
+  const current = row.querySelector('.todo-sync-param-default').value;
+  const payload = { url: el('todo-sync-url').value.trim(), options_source: source };
+  if (todoSyncReplaceToken) {
+    const token = el('todo-sync-token').value;
+    if (token) payload.token = token;
+  }
+  if (todoSyncEditingId != null) payload.id = todoSyncEditingId;
+  state.fetching = true;
+  renderTodoSyncParamOptions(row);
+  let result;
+  try {
+    result = await todoSyncRead('/api/todo-connectors/options-preview', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  } finally {
+    state.fetching = false;
+  }
+  if (state.source !== source || !row.isConnected) return;
+  const { res, body } = result;
+  if (!res.ok || body.ok === false) {
+    state.error = body.error || '無法抓取選項';
+  } else {
+    state.options = Array.isArray(body.options) ? body.options : [];
+    state.error = body.options_error || null;
+  }
+  renderTodoSyncParamDefault(row, current);
+  renderTodoSyncParamOptions(row);
 }
 
 async function refreshTodoSyncParamOptions(row) {

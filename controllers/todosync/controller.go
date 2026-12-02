@@ -42,6 +42,7 @@ type Controller struct {
 	trigger    todosync.Trigger
 	suggest    *query.SuggestConnector
 	refresh    *command.RefreshParamOptions
+	options    *query.PreviewOptions
 }
 
 // NewController creates the controller.
@@ -60,10 +61,11 @@ func NewController(
 	trigger todosync.Trigger,
 	suggest *query.SuggestConnector,
 	refresh *command.RefreshParamOptions,
+	options *query.PreviewOptions,
 ) *Controller {
 	return &Controller{
 		list: list, create: create, update: update, remove: remove, probe: probe, tools: tools, preview: preview, testPush: testPush,
-		settings: settings, saveConfig: saveConfig, status: status, trigger: trigger, suggest: suggest, refresh: refresh,
+		settings: settings, saveConfig: saveConfig, status: status, trigger: trigger, suggest: suggest, refresh: refresh, options: options,
 	}
 }
 
@@ -428,6 +430,28 @@ func (controller *Controller) Suggest(req *handler.BodyRequest[Object]) error {
 	})
 }
 
+// OptionsPreview fetches the choices of an options source from the server of a connector that is not saved yet, or whose
+// dialog has unsaved changes; it saves nothing. A failing server is a 200 with options_error.
+func (controller *Controller) OptionsPreview(req *handler.BodyRequest[Object]) error {
+	probe, err := probeOf(req.Body)
+	if err != nil {
+		return err
+	}
+	source, found := req.Body.any("options_source")
+	if !found {
+		return badBody()
+	}
+	preview, err := controller.options.Handle(req.Ctx.Context(), probe, source)
+	if err != nil {
+		return describe(err)
+	}
+	var failure *string
+	if preview.Error != "" {
+		failure = &preview.Error
+	}
+	return req.Ctx.JSON(fiber.Map{"ok": true, "options": preview.Options, "options_error": failure})
+}
+
 // RefreshOptions fetches the options of the parameter named by the name path parameter now and returns what is cached
 // afterwards; a failed fetch is shown as options_error with the previous options.
 func (controller *Controller) RefreshOptions(req *handler.EmptyRequest) error {
@@ -486,13 +510,39 @@ func (controller *Controller) Preview(req *handler.EmptyRequest) error {
 	return req.Ctx.JSON(fiber.Map{"ok": true, "create_args": preview.CreateArgs, "update_args": updateArgs})
 }
 
-// TestPush calls the create tool of the connector of the id path parameter once with a sample todo.
+// testPushParams reads the optional body of a test push: an object whose optional params is an object of string values.
+func testPushParams(raw []byte) (map[string]string, error) {
+	body := strings.TrimSpace(string(raw))
+	if body == "" || body == "null" {
+		return nil, nil
+	}
+	var object Object
+	if json.Unmarshal([]byte(body), &object) != nil || object.fields == nil {
+		return nil, badBody()
+	}
+	field, found := object.fields["params"]
+	if !found || isNull(field) {
+		return nil, nil
+	}
+	var params map[string]string
+	if json.Unmarshal(field, &params) != nil {
+		return nil, badBody()
+	}
+	return params, nil
+}
+
+// TestPush calls the create tool of the connector of the id path parameter once with a sample todo; the optional body
+// carries the values of its parameters.
 func (controller *Controller) TestPush(req *handler.EmptyRequest) error {
 	id, err := idParameter(req.Ctx)
 	if err != nil {
 		return err
 	}
-	result, err := controller.testPush.Handle(req.Ctx.Context(), id)
+	params, err := testPushParams(req.Ctx.Body())
+	if err != nil {
+		return err
+	}
+	result, err := controller.testPush.Handle(req.Ctx.Context(), id, params)
 	if err != nil {
 		return describe(err)
 	}

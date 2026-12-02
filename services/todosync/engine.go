@@ -253,12 +253,7 @@ func applyParams(fields *todosync.Fields, connector todosync.Connector, row todo
 
 // missingRequired is the hold message naming the labels of the required parameters that resolve to blank.
 func missingRequired(connector todosync.Connector, fields todosync.Fields) string {
-	var labels []string
-	for _, param := range connector.Params {
-		if param.Required && fields.Params[param.Name] == "" {
-			labels = append(labels, param.Label)
-		}
-	}
+	labels := todosync.MissingRequiredLabels(connector.Params, fields.Params)
 	if len(labels) == 0 {
 		return ""
 	}

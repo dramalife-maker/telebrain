@@ -3,7 +3,6 @@ package todosync
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log/slog"
 	"sync"
 	"time"
@@ -143,22 +142,10 @@ func (fetcher *OptionsFetcher) fetchConnector(ctx context.Context, connectorID i
 func (fetcher *OptionsFetcher) fetchParam(ctx context.Context, connector todosync.Connector, param todosync.Param) error {
 	source := *param.OptionsSource
 	hash := todosync.SourceHash(source)
-	options, fetchErr := fetcher.fetch(ctx, connector, source)
+	options, fetchErr := todosync.FetchOptions(ctx, fetcher.remote, connector.URL, connector.Token, source)
 	at := fetcher.now()
 	if fetchErr != nil {
-		message := todosync.TruncateChars(todosync.ScrubSecret(fetchErr.Error(), connector.Token), errorTextLimit)
-		return fetcher.store.RecordFetchError(ctx, connector.ID, param.Name, hash, message, at)
+		return fetcher.store.RecordFetchError(ctx, connector.ID, param.Name, hash, todosync.OptionsErrorText(fetchErr, connector.Token), at)
 	}
 	return fetcher.store.ReplaceOptions(ctx, connector.ID, param.Name, hash, options, at)
-}
-
-func (fetcher *OptionsFetcher) fetch(ctx context.Context, connector todosync.Connector, source todosync.OptionsSource) ([]todosync.Option, error) {
-	result, err := fetcher.remote.CallTool(ctx, connector.URL, connector.Token, source.Tool, source.Args)
-	if err != nil {
-		return nil, err
-	}
-	if result.IsError {
-		return nil, fmt.Errorf("外部工具回傳錯誤：%s", result.Text)
-	}
-	return todosync.ParseOptions(source, result)
 }

@@ -790,7 +790,7 @@
     <div id="todo-sync-editor" role="dialog" aria-modal="true" aria-labelledby="todo-sync-drawer-title">
       <div class="todo-sync-head">
         <h2 id="todo-sync-drawer-title">新增外部同步</h2>
-        <button type="button" id="todo-sync-close" class="secondary small" aria-label="關閉">關閉</button>
+        <button type="button" id="todo-sync-close" class="dialog-close-icon" aria-label="關閉"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
       </div>
       <nav id="todo-sync-steps" aria-label="步驟">
         <button type="button" data-step="1">1 連線</button>
@@ -918,6 +918,7 @@
       <h2 id="settings-apply-title">套用並重啟 bot？</h2>
       <p id="settings-apply-description">套用後 bot 會重新啟動，約需數秒；期間 Telegram 的新訊息會在啟動後處理，進行中的工作最多等待 60 秒後中斷。</p>
       <p id="settings-apply-groups" hidden></p>
+      <div id="settings-apply-content" hidden></div>
       <div class="actions"><button id="cancel-settings-apply" type="button" class="secondary">先不要</button><button id="alternative-settings-apply" type="button" class="secondary" hidden></button><button id="confirm-settings-apply" type="button">套用並重啟</button></div>
     </div>
   </div>
@@ -1021,7 +1022,7 @@
   <div id="changelog-dialog" role="dialog" aria-modal="true" aria-labelledby="changelog-title" tabindex="-1">
     <div class="changelog-header">
       <h2 id="changelog-title">更新紀錄</h2>
-      <button type="button" id="changelog-close" class="secondary small" aria-label="關閉">關閉</button>
+      <button type="button" id="changelog-close" class="dialog-close-icon" aria-label="關閉"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button>
     </div>
     <div id="changelog-body"></div>
   </div>

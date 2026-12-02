@@ -174,7 +174,7 @@ func NormalizeParams(value any) ([]Param, error) {
 		if err != nil {
 			return nil, err
 		}
-		source, err := normalizeOptionsSource(object["options_source"])
+		source, err := NormalizeOptionsSource(object["options_source"])
 		if err != nil {
 			return nil, err
 		}

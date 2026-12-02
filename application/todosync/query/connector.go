@@ -114,15 +114,27 @@ type Probe struct {
 // that connector has the same URL, and otherwise sends no token. A URL that is not http or https is a
 // *todosync.InvalidError, an ID that names no connector todosync.ErrNotFound, a failing server an *UpstreamError.
 func (query *ProbeTools) Handle(ctx context.Context, probe Probe) ([]todosync.RemoteTool, error) {
-	url := strings.TrimSpace(probe.URL)
-	if !todosync.ValidMCPURL(url) {
-		return nil, &todosync.InvalidError{Message: "MCP 網址必須是 http 或 https"}
+	url, token, err := probe.credentials(ctx, query.store)
+	if err != nil {
+		return nil, err
 	}
-	token := ""
+	tools, err := query.remote.ListTools(ctx, url, token)
+	if err != nil {
+		return nil, upstream(err, token)
+	}
+	return tools, nil
+}
+
+// credentials checks the URL and chooses the token by the rule of Handle of ProbeTools.
+func (probe Probe) credentials(ctx context.Context, store todosync.ConnectorStore) (url, token string, err error) {
+	url = strings.TrimSpace(probe.URL)
+	if !todosync.ValidMCPURL(url) {
+		return "", "", &todosync.InvalidError{Message: "MCP 網址必須是 http 或 https"}
+	}
 	if probe.ID != nil {
-		stored, err := query.store.Get(ctx, *probe.ID)
+		stored, err := store.Get(ctx, *probe.ID)
 		if err != nil {
-			return nil, err
+			return "", "", err
 		}
 		if stored.URL == url {
 			token = stored.Token
@@ -131,11 +143,47 @@ func (query *ProbeTools) Handle(ctx context.Context, probe Probe) ([]todosync.Re
 	if probe.Token != nil && *probe.Token != "" {
 		token = *probe.Token
 	}
-	tools, err := query.remote.ListTools(ctx, url, token)
+	return url, token, nil
+}
+
+// OptionsPreview is the choices an options source gives: Options is empty and Error is set, without the token, when the
+// fetch failed.
+type OptionsPreview struct {
+	Options []todosync.Option
+	Error   string
+}
+
+// PreviewOptions fetches the choices of an options source that is not saved yet; it never writes.
+type PreviewOptions struct {
+	store  todosync.ConnectorStore
+	remote todosync.Remote
+}
+
+// NewPreviewOptions creates the query.
+func NewPreviewOptions(store todosync.ConnectorStore, remote todosync.Remote) *PreviewOptions {
+	return &PreviewOptions{store: store, remote: remote}
+}
+
+// Handle reads the options of source, a parameter's options_source as decoded from JSON, from the server of probe with
+// the token chosen as ProbeTools does. A URL or source that is not valid is a *todosync.InvalidError, an ID that names
+// no connector todosync.ErrNotFound; a failing server is not an error but OptionsPreview.Error.
+func (query *PreviewOptions) Handle(ctx context.Context, probe Probe, source any) (OptionsPreview, error) {
+	url, token, err := probe.credentials(ctx, query.store)
 	if err != nil {
-		return nil, upstream(err, token)
+		return OptionsPreview{}, err
 	}
-	return tools, nil
+	normalized, err := todosync.NormalizeOptionsSource(source)
+	if err != nil {
+		return OptionsPreview{}, asInvalid(err)
+	}
+	if normalized == nil {
+		return OptionsPreview{}, &todosync.InvalidError{Message: "缺少選項來源"}
+	}
+	options, err := todosync.FetchOptions(ctx, query.remote, url, token, *normalized)
+	if err != nil {
+		return OptionsPreview{Options: []todosync.Option{}, Error: todosync.OptionsErrorText(err, token)}, nil
+	}
+	return OptionsPreview{Options: options}, nil
 }
 
 // Preview is the arguments a connector would send.
@@ -252,14 +300,28 @@ func NewTestPush(store todosync.ConnectorStore, remote todosync.Remote) *TestPus
 }
 
 // Handle renders the create arguments for the sample todo titled "telebrain 連線測試", calls the create tool and
-// reads the external id. A missing connector is todosync.ErrNotFound and a template that cannot be rendered a
-// *todosync.InvalidError.
-func (query *TestPush) Handle(ctx context.Context, id int64) (PushResult, error) {
+// reads the external id. The sample's value of each parameter is the non-blank value in params, else the connector's
+// default, else blank; names in params that the connector does not define are ignored. A missing connector is
+// todosync.ErrNotFound; a template that cannot be rendered, or a required parameter that is still blank (named by its
+// label, before any call), is a *todosync.InvalidError.
+func (query *TestPush) Handle(ctx context.Context, id int64, params map[string]string) (PushResult, error) {
 	connector, err := query.store.Get(ctx, id)
 	if err != nil {
 		return PushResult{}, err
 	}
-	arguments, err := todosync.Render(connector.CreateArgs, todosync.ConnectionTestFields(), connector.Statuses, todosync.Create)
+	fields := todosync.ConnectionTestFields()
+	fields.Params = make(map[string]string, len(connector.Params))
+	for _, param := range connector.Params {
+		var own *string
+		if value, found := params[param.Name]; found {
+			own = &value
+		}
+		fields.Params[param.Name] = todosync.ResolveParam(own, param.Default)
+	}
+	if labels := todosync.MissingRequiredLabels(connector.Params, fields.Params); len(labels) > 0 {
+		return PushResult{}, &todosync.InvalidError{Message: "缺少必填參數：" + strings.Join(labels, todosync.MissingParamsSeparator)}
+	}
+	arguments, err := todosync.Render(connector.CreateArgs, fields, connector.Statuses, todosync.Create)
 	if err != nil {
 		return PushResult{}, asInvalid(err)
 	}

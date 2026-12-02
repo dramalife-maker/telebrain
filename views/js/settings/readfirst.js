@@ -309,6 +309,7 @@ function openConfirmDialog({
   cancelLabel = '先不要',
   danger = false,
   alternative = null,
+  content = null,
   onConfirm,
   onAlternative,
   onCancel,
@@ -323,6 +324,9 @@ function openConfirmDialog({
   setText('settings-apply-title', title);
   setText('settings-apply-description', body);
   el('settings-apply-groups').hidden = true;
+  const contentBox = el('settings-apply-content');
+  contentBox.replaceChildren(...(content ? [content] : []));
+  contentBox.hidden = !content;
 
   const confirmBtn = el('confirm-settings-apply');
   confirmBtn.textContent = confirmLabel;
@@ -354,6 +358,8 @@ function openConfirmDialog({
 
 function closeConfirmDialog() {
   el('settings-apply-overlay').hidden = true;
+  el('settings-apply-content').replaceChildren();
+  el('settings-apply-content').hidden = true;
   const shell = document.querySelector('.shell');
   if (shell) shell.inert = false;
   if (confirmDialogTrigger && confirmDialogTrigger.isConnected && !confirmDialogTrigger.hidden && confirmDialogTrigger.offsetParent !== null) {
@@ -417,6 +423,7 @@ el('settings-apply-overlay').addEventListener('keydown', event => {
   }
   if (event.key === 'Tab') {
     const focusable = [
+      ...el('settings-apply-content').querySelectorAll('input, select'),
       el('cancel-settings-apply'),
       el('alternative-settings-apply'),
       el('confirm-settings-apply'),

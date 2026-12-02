@@ -64,12 +64,13 @@ func newHarness(t *testing.T) *harness {
 		query.NewProbeTools(store, remote), query.NewListConnectorTools(store, remote), query.NewPreviewConnector(store, todos), query.NewTestPush(store, remote),
 		query.NewGetSettings(store), command.NewSaveSettings(store, publisher), query.NewGetStatus(store, links, trigger), trigger,
 		query.NewSuggestConnector(query.NewProbeTools(store, remote), suggester),
-		command.NewRefreshParamOptions(store, refresher, options, publisher),
+		command.NewRefreshParamOptions(store, refresher, options, publisher), query.NewPreviewOptions(store, remote),
 	)
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	app.Get("/api/todo-connectors", handler.EmptyHandler(controller.List))
 	app.Post("/api/todo-connectors", handler.BodyHandler(controller.Create, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Post("/api/todo-connectors/tools", handler.BodyHandler(controller.ProbeTools, handler.WithUnmarshalMessage("請求無法解析")))
+	app.Post("/api/todo-connectors/options-preview", handler.BodyHandler(controller.OptionsPreview, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Post("/api/todo-connectors/suggest", handler.BodyHandler(controller.Suggest, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Patch("/api/todo-connectors/:id", handler.BodyHandler(controller.Update, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Delete("/api/todo-connectors/:id", handler.EmptyHandler(controller.Delete))
@@ -312,6 +313,85 @@ func Test_Controller_TestPush(t *testing.T) {
 	}
 }
 
+// Feature: 連線測試推送的參數
+//
+//	Scenario: 試推送的 body 帶 params：沒帶或空物件用預設值、帶值就用該值、必填空白回 400 列出顯示名稱且不呼叫外部、型別不對回 400（todo-connector-params: Test push uses the default / Value chosen in the confirmation / Missing required parameter）
+//	  Given 專案參數預設 MIR 的連接器；另一個必填專案參數沒有預設的連接器
+//	  When 試推送帶空 body、{}、{"params":{"project":"TOP"}}、{"params":{"project":1}}、不是物件的 body；必填的連接器帶 {}
+//	  Then 呼叫的 project 依序是 MIR、MIR、TOP；型別不對與不是物件回 400 且沒有呼叫；必填的回 400，error 含「專案」，沒有呼叫外部
+func Test_Controller_TestPush_Params(t *testing.T) {
+	h := newHarness(t)
+	h.create(t)
+	h.remote.Result = todosync.ToolResult{Text: `{"id":"EXT-9"}`}
+	projects := []string{}
+	for _, body := range []string{"", `{}`, `{"params":{"project":"TOP"}}`} {
+		status, response := h.send(t, http.MethodPost, "/api/todo-connectors/1/test-push", body)
+		if status != http.StatusOK {
+			t.Fatalf("body %q: %d %s", body, status, response)
+		}
+		projects = append(projects, decodeObject(t, response)["arguments"].(map[string]any)["project"].(string))
+	}
+	wrongType, _ := h.send(t, http.MethodPost, "/api/todo-connectors/1/test-push", `{"params":{"project":1}}`)
+	notObject, _ := h.send(t, http.MethodPost, "/api/todo-connectors/1/test-push", `[1]`)
+	if strings.Join(projects, ",") != "MIR,MIR,TOP" || wrongType != http.StatusBadRequest || notObject != http.StatusBadRequest || len(h.remote.Calls()) != 3 {
+		t.Fatalf("projects %v, wrong type %d, not an object %d, calls %d", projects, wrongType, notObject, len(h.remote.Calls()))
+	}
+
+	required := strings.Replace(strings.Replace(connectorBody, `,"default":"MIR"`, ``, 1), `Notion 工作`, `Notion 必填`, 1)
+	if status, body := h.send(t, http.MethodPost, "/api/todo-connectors", required); status != http.StatusCreated {
+		t.Fatalf("create: %d %s", status, body)
+	}
+	status, body := h.send(t, http.MethodPost, "/api/todo-connectors/2/test-push", `{}`)
+	if status != http.StatusBadRequest || !strings.Contains(decodeObject(t, body)["error"].(string), "專案") || len(h.remote.Calls()) != 3 {
+		t.Fatalf("required: %d %s, calls %d", status, body, len(h.remote.Calls()))
+	}
+}
+
+const previewSource = `{"tool":"list_projects","args":{"archived":false},"list_path":"projects","value_path":"id","label_path":"name"}`
+
+// Feature: 存檔前抓選項
+//
+//	Scenario: 用網址與選項來源抓選項；失敗是 200 加 options_error 且不含 token；不合法回 400、不存在的 id 回 404；不建立連接器（todo-connector-params: Parameter options can be fetched before saving / Failed preview fetch）
+//	  Given 沒有已存連接器與回兩個專案的伺服器
+//	  When 預覽成功、伺服器失敗（錯誤帶 token）、ftp 網址、缺選項來源、缺網址、不存在的 id
+//	  Then 200 帶兩個 value／label 選項與 options_error null；200 帶空選項與不含 token 的 options_error；其餘 400 或 404 的 error；連接器列表仍是空的
+func Test_Controller_OptionsPreview(t *testing.T) {
+	h := newHarness(t)
+	h.remote.Result = todosync.ToolResult{Structured: map[string]any{"projects": []any{map[string]any{"id": "p-1", "name": "Alpha"}, map[string]any{"id": "p-2", "name": "Beta"}}}}
+	preview := func(body string) (int, map[string]any) {
+		status, response := h.send(t, http.MethodPost, "/api/todo-connectors/options-preview", body)
+		return status, decodeObject(t, response)
+	}
+	request := func(rest string) string {
+		return `{"url":"http://a.example/mcp","token":"typed-secret","options_source":` + previewSource + rest + `}`
+	}
+
+	okStatus, ok := preview(request(""))
+	options := ok["options"].([]any)
+	if okStatus != http.StatusOK || ok["ok"] != true || len(options) != 2 || options[0].(map[string]any)["value"] != "p-1" || options[1].(map[string]any)["label"] != "Beta" || ok["options_error"] != nil {
+		t.Fatalf("ok %d %+v", okStatus, ok)
+	}
+	h.remote.CallError = errors.New("refused typed-secret")
+	failedStatus, failed := preview(request(""))
+	failedText, _ := json.Marshal(failed)
+	if failedStatus != http.StatusOK || len(failed["options"].([]any)) != 0 || failed["options_error"] == nil || strings.Contains(string(failedText), "typed-secret") {
+		t.Fatalf("failed %d %s", failedStatus, failedText)
+	}
+	h.remote.CallError = nil
+	calls := len(h.remote.Calls())
+	ftp, _ := preview(`{"url":"ftp://x","options_source":` + previewSource + `}`)
+	noSource, _ := preview(`{"url":"http://a.example/mcp"}`)
+	noURL, _ := preview(`{"options_source":` + previewSource + `}`)
+	noConnector, _ := preview(request(`,"id":99`))
+	listed, listBody := h.send(t, http.MethodGet, "/api/todo-connectors", "")
+	if ftp != http.StatusBadRequest || noSource != http.StatusBadRequest || noURL != http.StatusBadRequest || noConnector != http.StatusNotFound || len(h.remote.Calls()) != calls {
+		t.Fatalf("ftp %d, no source %d, no url %d, no connector %d, calls %d→%d", ftp, noSource, noURL, noConnector, calls, len(h.remote.Calls()))
+	}
+	if listed != http.StatusOK || len(decodeObject(t, listBody)["connectors"].([]any)) != 0 {
+		t.Fatalf("connectors %d %s", listed, listBody)
+	}
+}
+
 // Feature: 同步設定 API
 //
 //	Scenario: 讀取預設值、PATCH 只改帶的欄位，間隔超出 1–24 或預設連接器不存在回 400 且不變，型別錯回 400（go-todo-sync: Connector and parameter parity）
@@ -456,7 +536,8 @@ func Test_Controller_Suggest_TimesOut(t *testing.T) {
 	app := fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
 	slow := &slowSuggester{}
 	controller := todosyncctrl.NewController(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil,
-		query.NewSuggestConnector(query.NewProbeTools(h.store, h.remote), slow).WithTimeout(20*time.Millisecond), nil)
+		query.NewSuggestConnector(query.NewProbeTools(h.store, h.remote), slow).WithTimeout(20*time.Millisecond), nil, nil)
+	app.Post("/api/todo-connectors/options-preview", handler.BodyHandler(controller.OptionsPreview, handler.WithUnmarshalMessage("請求無法解析")))
 	app.Post("/api/todo-connectors/suggest", handler.BodyHandler(controller.Suggest, handler.WithUnmarshalMessage("請求無法解析")))
 	request := httptest.NewRequest(http.MethodPost, "/api/todo-connectors/suggest", strings.NewReader(`{"url":"http://z.example/mcp"}`))
 	request.Header.Set("Content-Type", "application/json")
