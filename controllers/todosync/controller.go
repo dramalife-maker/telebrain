@@ -424,6 +424,7 @@ func (controller *Controller) Suggest(req *handler.BodyRequest[Object]) error {
 		"ok": true, "create_tool": suggestion.CreateTool, "create_args": suggestion.CreateArgs,
 		"update_tool": suggestion.UpdateTool, "update_args": suggestion.UpdateArgs, "id_path": suggestion.IDPath,
 		"status_map": suggestion.StatusMap.JSON(), "params": suggestion.Params, "notes": suggestion.Notes,
+		"instruction": suggestion.Instruction,
 	})
 }
 

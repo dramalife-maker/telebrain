@@ -582,7 +582,7 @@ function readTodoEditorParams() {
   const box = el('todo-editor-params');
   if (!box || box.hidden) return null;
   const params = {};
-  for (const input of box.querySelectorAll('input[data-param]')) {
+  for (const input of box.querySelectorAll('input[data-param], select[data-param]')) {
     params[input.dataset.param] = input.value;
   }
   return params;
@@ -738,12 +738,36 @@ function renderTodoEditorParams(typeId, values) {
     field.className = 'todo-editor-field todo-editor-param';
     const label = document.createElement('label');
     label.textContent = String(param.label || param.name || '') + (param.required ? ' *' : '');
-    const input = document.createElement('input');
-    input.type = 'text';
+    const current = stored[param.name] == null ? '' : String(stored[param.name]);
+    const choices = Array.isArray(param.options) ? param.options : [];
+    let input;
+    if (choices.length) {
+      input = document.createElement('select');
+      const blank = document.createElement('option');
+      blank.value = '';
+      blank.textContent = param.default == null ? '不指定' : '預設：' + String(param.default);
+      input.appendChild(blank);
+      for (const choice of choices) {
+        const option = document.createElement('option');
+        option.value = String(choice.value);
+        option.textContent = String(choice.label);
+        input.appendChild(option);
+      }
+      if (current !== '' && !choices.some(choice => String(choice.value) === current)) {
+        const option = document.createElement('option');
+        option.value = current;
+        option.textContent = current;
+        input.appendChild(option);
+      }
+      input.value = current;
+    } else {
+      input = document.createElement('input');
+      input.type = 'text';
+      input.value = current;
+      input.placeholder = param.default == null ? '' : String(param.default);
+      input.autocomplete = 'off';
+    }
     input.dataset.param = param.name;
-    input.value = stored[param.name] == null ? '' : String(stored[param.name]);
-    input.placeholder = param.default == null ? '' : String(param.default);
-    input.autocomplete = 'off';
     field.append(label, input);
     if (param.description) {
       const help = document.createElement('p');

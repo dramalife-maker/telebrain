@@ -14,6 +14,12 @@ import (
 //	Scenario: 儲存／API／參數／路由／token 清除與預覽；brain MCP 參數工具
 //
 //	對應 todo-sync-connectors 六條、todo-connector-params（定義／placeholder／instruction／brain tools）
+//
+// spectra-scenario: todo-sync-connectors / Token is never returned
+// spectra-scenario: todo-sync-connectors / Preview does not contact the server
+// spectra-scenario: todo-sync-connectors / Unreachable server
+// spectra-scenario: todo-sync-connectors / Unchanged URL reuses the stored token
+// spectra-scenario: todo-sync-connectors / Changed URL does not carry the stored token
 func Test_TodoConnectors_APIAndParams(t *testing.T) {
 	verifies(t, "todo-sync-connectors", "Todo connector storage")
 	verifies(t, "todo-sync-connectors", "Argument templates")

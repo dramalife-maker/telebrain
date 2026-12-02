@@ -162,3 +162,65 @@ func Test_TodoConnectorParams_OptionsAreFetchedAndCached(t *testing.T) {
 	inst.Console.Expect(ctx, t, http.StatusNotFound, http.MethodPost, "/api/todo-connectors/"+itoa(id)+"/params/owner/refresh-options", nil)
 	inst.Console.Expect(ctx, t, http.StatusNotFound, http.MethodPost, "/api/todo-connectors/999/params/project/refresh-options", nil)
 }
+
+const suggestionWithOptionsSource = `{"create_tool":"create_task","create_args":{"title":"{{title}}","due":"{{due_date}}","notes":"{{content}}","project":"{{param.project}}"},"update_tool":null,"update_args":null,"id_path":"id","status_map":{"open":null,"doing":null,"done":null,"cancelled":null},"params":[{"name":"project","label":"專案","description":"","required":true,"default":null,"options_source":{"tool":"list_projects","args":{},"list_path":"projects","value_path":"id","label_path":"name"}}],"notes":""}`
+
+// Feature: 連接器 AI 建議含選項來源與給大腦的說明草稿
+//
+//	Scenario: 工具清單有 create_task(title, due, notes, project) 與 list_projects，建議回 project 參數與它的選項來源，
+//	          並附只能從 mytodo_type_list 選項挑值的說明草稿；選項來源用建立工具、或工具不在清單內時回 502；建議不存連接器、不呼叫任何工具
+//
+// spectra-scenario: todo-connector-params / Listing tool becomes an options source
+// spectra-scenario: todo-connector-params / Draft names the only source of choices
+// spectra-scenario: todo-sync-connectors / Options source tool is not offered
+// spectra-scenario: todo-sync-connectors / Options source cannot be a write tool
+func Test_TodoConnectorParams_SuggestProposesOptionsSourceAndInstruction(t *testing.T) {
+	verifies(t, "todo-sync-connectors", "AI-suggested connector settings")
+
+	mcp := harness.NewFakeMCP(t)
+	object := func(properties map[string]any) map[string]any {
+		return map[string]any{"type": "object", "properties": properties}
+	}
+	mcp.SetTools([]map[string]any{
+		{"name": "create_task", "description": "建立工作", "inputSchema": object(map[string]any{"title": map[string]any{"type": "string"}, "due": map[string]any{"type": "string"}, "notes": map[string]any{"type": "string"}, "project": map[string]any{"type": "string"}})},
+		{"name": "list_projects", "description": "列出專案", "inputSchema": object(map[string]any{})},
+	})
+	ctx, inst := startInstance(t)
+	suggest := func(reply string, status int) map[string]any {
+		t.Helper()
+		inst.Agent.SetScript(t, harness.Script{Rules: []harness.Rule{harness.ConnectorSuggestReplyRule(reply), pingRule()}})
+		return inst.Console.Expect(ctx, t, status, http.MethodPost, "/api/todo-connectors/suggest", map[string]any{"url": mcp.URL(), "token": "secret-abcd"}).DecodeObject(t)
+	}
+
+	body := suggest(suggestionWithOptionsSource, http.StatusOK)
+	params, _ := body["params"].([]any)
+	if len(params) != 1 {
+		t.Fatalf("params = %v", body["params"])
+	}
+	project, _ := params[0].(map[string]any)
+	source, _ := project["options_source"].(map[string]any)
+	if project["name"] != "project" || project["required"] != true || source["tool"] != "list_projects" || source["value_path"] != "id" {
+		t.Fatalf("project param = %v", project)
+	}
+	instruction, _ := body["instruction"].(string)
+	for _, want := range []string{"project", "mytodo_type_list", "value（不是 label）", "不要用其他工具", "先問使用者"} {
+		if !strings.Contains(instruction, want) {
+			t.Fatalf("instruction lacks %q: %s", want, instruction)
+		}
+	}
+	if connectors := readList(t, inst.Console.Expect(ctx, t, http.StatusOK, http.MethodGet, "/api/todo-connectors", nil).DecodeObject(t), "connectors"); len(connectors) != 0 {
+		t.Fatalf("suggest must not create connectors: %v", connectors)
+	}
+	if calls := mcp.ListCalls(); len(calls) != 0 {
+		t.Fatalf("suggest must not call tools: %v", calls)
+	}
+
+	byCreateTool := strings.Replace(suggestionWithOptionsSource, `"tool":"list_projects"`, `"tool":"create_task"`, 1)
+	if refused := suggest(byCreateTool, http.StatusBadGateway); refused["error"] == nil {
+		t.Fatalf("options source with the create tool = %v", refused)
+	}
+	unknownTool := strings.Replace(suggestionWithOptionsSource, `"tool":"list_projects"`, `"tool":"list_everything"`, 1)
+	if refused := suggest(unknownTool, http.StatusBadGateway); refused["error"] == nil {
+		t.Fatalf("options source with an unknown tool = %v", refused)
+	}
+}

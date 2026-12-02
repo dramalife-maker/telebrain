@@ -111,6 +111,10 @@ func Test_ScheduleDraft_ConflictWhileRunning(t *testing.T) {
 }
 
 // Feature: todo-sync-connectors — AI-suggested connector settings
+// spectra-scenario: todo-sync-connectors / Suggest from the tool list
+// spectra-scenario: todo-sync-connectors / Unknown tool is rejected
+// spectra-scenario: todo-sync-connectors / Invalid template is rejected
+// spectra-scenario: todo-sync-connectors / No tool is called
 func Test_TodoConnector_Suggest(t *testing.T) {
 	verifies(t, "todo-sync-connectors", "AI-suggested connector settings")
 	mcp := harness.NewFakeMCP(t)

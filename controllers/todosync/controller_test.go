@@ -415,6 +415,36 @@ func Test_Controller_Suggest(t *testing.T) {
 
 // Feature: 連接器 API
 //
+//	Scenario: POST /api/todo-connectors/suggest 回應帶建議參數的 options_source 與 instruction；沒有參數時 instruction 為空字串
+//	  Given 伺服器列出 create_task 與 list_projects；agent 建議 project 參數，選項來源為 list_projects
+//	  When 建議；agent 改回沒有參數的建議
+//	  Then 第一次 params[0].options_source.tool 為 list_projects、instruction 提到 mytodo_type_list；第二次 instruction 為空字串
+func Test_Controller_Suggest_ReturnsTheInstructionDraft(t *testing.T) {
+	h := newHarness(t)
+	h.remote.Tools = []todosync.RemoteTool{{Name: "create_task", InputSchema: map[string]any{}}, {Name: "list_projects", InputSchema: map[string]any{}}}
+	body := `{"url":"http://z.example/mcp"}`
+	h.suggester.answer = `{"create_tool":"create_task","create_args":{"name":"{{title}}","project":"{{param.project}}"},"update_tool":null,"update_args":null,"id_path":"id","status_map":{"open":null,"doing":null,"done":null,"cancelled":null},"params":[{"name":"project","label":"專案","description":"","required":true,"default":null,"options_source":{"tool":"list_projects","args":{},"list_path":"projects","value_path":"id","label_path":"name"}}],"notes":""}`
+
+	status, withSource := h.send(t, http.MethodPost, "/api/todo-connectors/suggest", body)
+	h.suggester.answer = suggestionAnswer
+	_, withoutParams := h.send(t, http.MethodPost, "/api/todo-connectors/suggest", body)
+
+	suggestion := decodeObject(t, withSource)
+	params, _ := suggestion["params"].([]any)
+	first, _ := params[0].(map[string]any)
+	source, _ := first["options_source"].(map[string]any)
+	instruction, _ := suggestion["instruction"].(string)
+	if status != http.StatusOK || source["tool"] != "list_projects" || !strings.Contains(instruction, "mytodo_type_list") {
+		t.Fatalf("suggest with a source: %d %s", status, withSource)
+	}
+	empty, present := decodeObject(t, withoutParams)["instruction"]
+	if !present || empty != "" {
+		t.Fatalf("suggest without params = %s", withoutParams)
+	}
+}
+
+// Feature: 連接器 API
+//
 //	Scenario: 分析逾時回 504 與「分析逾時」（go-draft-suggest-kiro: Schedule draft and connector suggestion parity）
 //	  Given 伺服器讀得到；agent 在逾時前沒回答
 //	  When 建議

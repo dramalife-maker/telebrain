@@ -55,7 +55,7 @@ views/
     │   ├── inbox.js    # 收件匣規則、白名單獨立分組（私訊／群組分頁與最近對話挑選）、個人帳號先讀後改列與 user-client 登入表單
     │   ├── form.js     # 表單資料收集（collect）、填入（fillForm）、欄位驗證錯誤處理（showFieldErrors）
     │   ├── todo-types.js # 待辦類型分組：清單、新增、改名、上下移、刪除確認，立即呼叫 /api/todo-types
-    │   ├── todo-sync.js  # 外部同步分組：間隔、預設連接器、類型對應、連接器清單，以及右側抽屜裡的五步連接器編輯器
+    │   ├── todo-sync.js  # 外部同步分組：間隔、預設連接器、類型對應、連接器清單，以及置中對話框裡的三步連接器編輯器（連線、對應欄位、試推與儲存；原始範本文字框是欄位對照表的唯一資料來源）
     │   ├── brain-guides.js # 各 AI Provider 的安裝與登入教學（install／login 步驟、可複製指令、官方連結）
     │   ├── brain-setup.js # 精靈的「選擇 AI Provider」步驟（startBrainSetup）與共用的教學節點（brainGuideNodes）、握手（handshakeResult）
     │   ├── providers.js # AI Provider 區所選分頁：安裝狀態、重新檢查、教學、限制、各 Provider 的指令／參數／環境變數編輯與建立 Agent（collectProviders, defaultProviderId, validateProviderInputs, markProvidersSaved）；agent 列的 Provider 選項由它提供

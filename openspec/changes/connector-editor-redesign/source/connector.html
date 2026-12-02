@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><title>新增連接器原型</title>
+<style>
+  :root{--bg:#F7F7F5;--surface:#fff;--text:#18181B;--muted:#3F3F46;--subtle:#52525B;--border:#E4E4E7;--divider:#F4F4F5;--input-border:#D4D4D8;--accent:#2449D8;--selected:#EEF2FF;--primary:#18181B;--success:#15803D;--success-bg:#DCFCE7;--success-text:#166534;--pending-bg:#FEF3C7;--pending-text:#713F12}
+  body{margin:0;background:var(--bg);font-family:Inter,"Noto Sans TC","Microsoft JhengHei",sans-serif;color:var(--text);padding:24px;display:flex;gap:24px;align-items:flex-start;flex-wrap:wrap;font-size:14px}
+  .cap{font-size:12px;color:var(--subtle);margin:0 0 8px}
+  .dlg{width:520px;background:var(--surface);border:1px solid var(--border);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.08);overflow:hidden}
+  .head{padding:18px 22px 0}
+  .head h2{margin:0;font-size:18px}
+  .steps{display:flex;gap:6px;margin:14px 0 0;padding:0 22px}
+  .st{flex:1;font-size:12px;color:var(--subtle);border-top:3px solid var(--border);padding-top:6px}
+  .st.on{color:var(--accent);border-color:var(--accent);font-weight:600}
+  .st.done{color:var(--success);border-color:var(--success)}
+  .body{padding:18px 22px}
+  .f{margin-bottom:14px}
+  label{display:block;font-size:13px;color:var(--muted);margin-bottom:5px;font-weight:500}
+  input,select{width:100%;box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid var(--input-border);border-radius:8px;background:#fff}
+  .help{font-size:12px;color:var(--subtle);margin:5px 0 0}
+  .card{border:1px solid var(--border);border-radius:10px;padding:12px 14px;margin-bottom:12px}
+  .card h3{margin:0 0 4px;font-size:14px}
+  .ok{display:flex;gap:8px;align-items:center;background:var(--success-bg);color:var(--success-text);border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:14px}
+  .map{display:grid;grid-template-columns:1fr 24px 1fr;gap:8px;align-items:center;font-size:13px}
+  .map .k{background:var(--divider);border-radius:6px;padding:7px 9px}
+  .map .k small{color:var(--subtle)}
+  .arrow{text-align:center;color:var(--subtle)}
+  .need{background:var(--pending-bg);color:var(--pending-text);border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:12px}
+  .adv{font-size:13px;color:var(--accent);margin-top:6px}
+  .sum dt{font-size:12px;color:var(--subtle)} .sum dd{margin:2px 0 10px}
+  .foot{display:flex;justify-content:space-between;align-items:center;padding:14px 22px;border-top:1px solid var(--divider);background:#FAFAF9}
+  .btn{border:1px solid var(--input-border);background:#fff;border-radius:6px;padding:8px 14px;font:inherit}
+  .btn.p{background:var(--primary);color:#fff;border-color:var(--primary)}
+  .btn.a{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .spin{display:inline-block;width:12px;height:12px;border:2px solid #BFDBFE;border-top-color:var(--accent);border-radius:50%}
+</style></head><body>
+
+<div><p class="cap">① 連線</p>
+<div class="dlg">
+  <div class="head"><h2>新增外部同步</h2></div>
+  <div class="steps"><div class="st on">1 連線</div><div class="st">2 對應欄位</div><div class="st">3 試推與儲存</div></div>
+  <div class="body">
+    <div class="f"><label>名稱</label><input placeholder="例如：Notion 工作待辦"></div>
+    <div class="f"><label>服務的 MCP 網址</label><input placeholder="https://…/mcp">
+      <p class="help">在外部服務的「MCP 連線」或「整合」頁面可以找到。</p></div>
+    <div class="f"><label>存取金鑰（Token）</label><input type="password" placeholder="貼上服務給你的金鑰">
+      <p class="help">金鑰只存在這台電腦，畫面上只會顯示遮罩。</p></div>
+  </div>
+  <div class="foot"><button class="btn">取消</button><button class="btn p">連線並自動設定 →</button></div>
+</div></div>
+
+<div><p class="cap">② 對應欄位（AI 已自動填好，可調整）</p>
+<div class="dlg">
+  <div class="head"><h2>新增外部同步</h2></div>
+  <div class="steps"><div class="st done">✓ 連線</div><div class="st on">2 對應欄位</div><div class="st">3 試推與儲存</div></div>
+  <div class="body">
+    <div class="ok">✓ 已連上，找到 12 個工具。AI 已選好建立與更新用的工具。</div>
+    <div class="card"><h3>建立待辦時</h3>
+      <div class="f" style="margin:8px 0 10px"><label>使用的工具</label><select><option>create_task（建立工作）</option></select></div>
+      <div class="map">
+        <div class="k">任務名稱 <small>title・必填</small></div><div class="arrow">←</div><select><option>待辦標題</option></select>
+        <div class="k">截止日 <small>due</small></div><div class="arrow">←</div><select><option>待辦期限</option></select>
+        <div class="k">說明 <small>notes</small></div><div class="arrow">←</div><select><option>待辦內文</option></select>
+        <div class="k">專案 <small>project</small></div><div class="arrow">←</div><select><option>每筆待辦自行填寫</option></select>
+      </div>
+      <div class="card" style="margin:10px 0 0;background:#FAFAF9">
+        <h3 style="font-size:13px">額外參數：專案 <span style="font-weight:400;color:var(--subtle)">（AI 推薦）</span></h3>
+        <div class="row2" style="margin-top:8px">
+          <div><label>顯示名稱</label><input value="專案"></div>
+          <div><label>預設值</label><select><option>收件匣</option></select></div>
+        </div>
+        <label style="display:flex;gap:6px;align-items:center;font-weight:400;margin-top:8px"><input type="checkbox" checked style="width:auto"> 必填</label>
+        <p class="help">選項來源：<b>list_projects</b>・已抓到 8 個專案（工作、個人、收件匣…） <a style="color:var(--accent)">重新抓取</a></p>
+      </div>
+    </div>
+    <div class="card"><h3>狀態對應</h3>
+      <div class="row2">
+        <div><label>未開始</label><select><option>Not started</option></select></div>
+        <div><label>進行中</label><select><option>In progress</option></select></div>
+        <div><label>已完成</label><select><option>Done</option></select></div>
+        <div><label>已取消</label><select><option>不同步</option></select></div>
+      </div>
+    </div>
+    <div class="adv">▸ 進階：更新工具、外部編號位置、原始參數範本</div>
+  </div>
+  <div class="foot"><button class="btn">← 上一步</button><button class="btn p">下一步 →</button></div>
+</div></div>
+
+<div><p class="cap">③ 試推與儲存</p>
+<div class="dlg">
+  <div class="head"><h2>新增外部同步</h2></div>
+  <div class="steps"><div class="st done">✓ 連線</div><div class="st done">✓ 對應欄位</div><div class="st on">3 試推與儲存</div></div>
+  <div class="body">
+    <dl class="sum">
+      <dt>名稱</dt><dd>Notion 工作待辦</dd>
+      <dt>建立待辦時</dt><dd>create_task：標題 → 任務名稱、期限 → 截止日、內文 → 說明</dd>
+      <dt>狀態</dt><dd>未開始 → Not started・進行中 → In progress・已完成 → Done</dd>
+    </dl>
+    <div class="need">「專案」設為每筆待辦自行填寫，試推時會用預設值「收件匣」。</div>
+    <div class="card"><h3>先試推一筆確認</h3>
+      <p class="help" style="margin:0 0 10px">會在外部服務建立一筆「telebrain 測試待辦」，你可以到那邊看是否正確，之後再刪掉。</p>
+      <button class="btn a">試推一筆</button>
+      <div class="ok" style="margin:10px 0 0">✓ 已建立，外部編號 abc123。</div>
+    </div>
+    <div class="card"><h3>套用到哪些待辦類型</h3>
+      <label style="display:flex;gap:6px;align-items:center;font-weight:400;margin:8px 0"><input type="checkbox" checked style="width:auto"> 工作</label>
+      <label style="font-weight:400">給大腦的說明（AI 擬稿，可修改）</label>
+      <textarea rows="4" style="width:100%;box-sizing:border-box;font:inherit;padding:8px 10px;border:1px solid var(--input-border);border-radius:8px">建立「工作」待辦時，請從專案清單挑一個填入「專案」。使用者沒提到、也判斷不出來時，先問「要放在哪個專案？」並列出幾個選項；仍沒有答案就用預設「收件匣」。</textarea>
+      <label style="display:flex;gap:6px;align-items:center;font-weight:400;margin-top:8px"><input type="checkbox" style="width:auto"> 個人</label>
+    </div>
+    <label style="display:flex;gap:8px;align-items:center;font-weight:400"><input type="checkbox" checked style="width:auto"> 儲存後立即啟用</label>
+  </div>
+  <div class="foot"><button class="btn">← 上一步</button><button class="btn p">儲存</button></div>
+</div></div>
+</body></html>
