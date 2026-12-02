@@ -19,18 +19,20 @@ const timeLayout = "2006-01-02T15:04:05.999999999-07:00"
 // pendingInProgress is the status value while a login waits for its next step.
 const pendingInProgress = "in_progress"
 
-// Controller handles /settings/api/user-client/* and GET /settings/api/inbox/recent-dialogs.
+// Controller handles /settings/api/user-client/*, GET /settings/api/inbox/recent-dialogs and
+// GET /settings/api/inbox/search-dialogs.
 type Controller struct {
 	status   *query.GetStatus
 	dialogs  *query.ListDialogs
+	search   *query.SearchDialogs
 	start    *command.StartLogin
 	code     *command.SubmitCode
 	password *command.SubmitPassword
 }
 
 // NewController creates the controller.
-func NewController(status *query.GetStatus, dialogs *query.ListDialogs, start *command.StartLogin, code *command.SubmitCode, password *command.SubmitPassword) *Controller {
-	return &Controller{status: status, dialogs: dialogs, start: start, code: code, password: password}
+func NewController(status *query.GetStatus, dialogs *query.ListDialogs, search *query.SearchDialogs, start *command.StartLogin, code *command.SubmitCode, password *command.SubmitPassword) *Controller {
+	return &Controller{status: status, dialogs: dialogs, search: search, start: start, code: code, password: password}
 }
 
 // StatusResponse is the body of GET /settings/api/user-client/status; it carries neither the session nor the api_hash.
@@ -94,6 +96,20 @@ func (controller *Controller) Status(req *handler.EmptyRequest) (StatusResponse,
 	return response, nil
 }
 
+// SearchDialogs searches all the dialogs of the user account for the text of query q: HTTP 400 for an unusable text and
+// 502 for a Telegram failure, both as {"ok": false, "error": ...}; not connected is an empty list.
+func (controller *Controller) SearchDialogs(req *handler.EmptyRequest) error {
+	result, err := controller.search.Handle(req.Ctx.Context(), req.Ctx.Query("q"))
+	if err != nil {
+		status := fiber.StatusBadGateway
+		if _, invalid := errors.AsType[*query.InvalidSearchError](err); invalid {
+			status = fiber.StatusBadRequest
+		}
+		return req.Ctx.Status(status).JSON(fiber.Map{"ok": false, "error": err.Error()})
+	}
+	return req.Ctx.JSON(dialogsResponse(result))
+}
+
 // Start asks Telegram for a login code.
 func (controller *Controller) Start(req *handler.BodyRequest[StartRequest]) error {
 	err := controller.start.Handle(req.Ctx.Context(), req.Body.APIID, req.Body.APIHash, req.Body.Phone)
@@ -122,12 +138,15 @@ func (controller *Controller) Password(req *handler.BodyRequest[PasswordRequest]
 
 // RecentDialogs lists the recent dialogs of the user account; not connected is an empty list.
 func (controller *Controller) RecentDialogs(req *handler.EmptyRequest) (DialogsResponse, error) {
-	result := controller.dialogs.Handle(req.Ctx.Context())
+	return dialogsResponse(controller.dialogs.Handle(req.Ctx.Context())), nil
+}
+
+func dialogsResponse(result query.Dialogs) DialogsResponse {
 	response := DialogsResponse{OK: true, Connected: result.Connected, Dialogs: make([]DialogResponse, 0, len(result.Dialogs))}
 	for _, dialog := range result.Dialogs {
 		response.Dialogs = append(response.Dialogs, DialogResponse{ChatID: dialog.ChatID, Title: dialog.Title, IsGroup: dialog.IsGroup})
 	}
-	return response, nil
+	return response
 }
 
 func answer(ctx fiber.Ctx, step command.Step) error {

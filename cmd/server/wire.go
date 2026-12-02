@@ -358,6 +358,7 @@ var (
 		userclientquery.NewGetStatus,
 		wire.Bind(new(onboardingquery.UserClientStatus), new(*userclientquery.GetStatus)),
 		userclientquery.NewListDialogs,
+		userclientquery.NewSearchDialogs,
 		provideUserClientService,
 		wire.Bind(new(supervisor.UserClientStarter), new(*userclientservice.Service)),
 		userclientctrl.NewController,

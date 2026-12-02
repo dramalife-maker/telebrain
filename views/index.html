@@ -399,6 +399,21 @@
               </div>
               <p id="inbox-watch-error" class="field-error" role="alert" hidden></p>
               <p id="inbox-watch-status" class="setup-hint" role="status" hidden></p>
+              <p id="inbox-watch-search-status" class="setup-hint" role="status" hidden></p>
+              <div id="inbox-watch-manual" class="settings-card" hidden>
+                <p id="inbox-watch-manual-hint" class="hint">帳號的對話裡找不到符合的項目；知道 Chat ID 的話可以直接加入。</p>
+                <div><button type="button" id="inbox-manual-open" class="secondary">用 Chat ID 加入</button></div>
+                <div id="inbox-manual-form" class="inbox-manual-form" hidden>
+                  <label>Chat ID<input id="inbox-manual-id" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+                  <fieldset class="inbox-manual-kind"><legend>類型</legend>
+                    <label><input type="radio" name="inbox-manual-kind" value="dm" checked> 私訊</label>
+                    <label><input type="radio" name="inbox-manual-kind" value="group"> 群組</label>
+                  </fieldset>
+                  <label>顯示名稱（選填）<input id="inbox-manual-label" autocomplete="off"></label>
+                  <p id="inbox-manual-error" class="field-error" role="alert" hidden></p>
+                  <div class="actions"><button type="button" id="inbox-manual-add">加入並儲存</button><button type="button" id="inbox-manual-cancel" class="secondary">取消</button></div>
+                </div>
+              </div>
               <div class="settings-card"><h3>私訊</h3><div id="inbox-watch-dms" class="inbox-watch-list"></div></div>
               <div class="settings-card"><h3>群組</h3><div id="inbox-watch-groups" class="inbox-watch-list"></div></div>
               <div class="settings-card">

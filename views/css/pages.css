@@ -3487,6 +3487,13 @@
   .inbox-watch-text { display: flex; flex-direction: column; min-width: 0; }
   .inbox-watch-name { overflow-wrap: anywhere; }
   .inbox-watch-id { color: var(--subtle); font-size: var(--font-small); }
+  #inbox-watch-manual[hidden], #inbox-manual-form[hidden] { display: none; }
+  .inbox-manual-form { display: flex; flex-direction: column; gap: 10px; max-width: 420px; margin-top: 10px; }
+  .inbox-manual-form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--font-secondary); color: var(--muted); }
+  .inbox-manual-form input:not([type="radio"]) { padding: 8px 10px; border: 1px solid var(--input-border); border-radius: var(--radius-button); font: inherit; }
+  .inbox-manual-kind { display: flex; gap: 16px; border: 0; margin: 0; padding: 0; }
+  .inbox-manual-kind legend { padding: 0; margin-bottom: 4px; font-size: var(--font-secondary); color: var(--muted); }
+  .inbox-manual-kind label { flex-direction: row; align-items: center; gap: 6px; color: var(--primary); }
   .inbox-watch-row input[type="checkbox"] { flex: 0 0 auto; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
   .inbox-account-state { margin: 0 0 6px; font-weight: 600; }
   .inbox-account-actions { display: flex; align-items: center; gap: 12px; margin-top: 10px; }

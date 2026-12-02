@@ -33,6 +33,31 @@ func Test_DialogList(t *testing.T) {
 	}
 }
 
+// Feature: 搜尋整個帳號的對話
+//
+//	Scenario: 下一頁從最後一個對話的置頂訊息位置開始；找不到那則訊息就不再往下讀（inbox-capture: Dialog search over the whole account）
+//	  Given 一頁對話：私訊 777（置頂訊息 5）、頻道 777（置頂訊息 9，日期 1700），與一份含或不含訊息 9 的 messages
+//	  When 算下一頁的游標
+//	  Then 含訊息 9 時得到日期 1700、訊息 9、Bot API 頻道 id；不含時為 nil；訊息 id 相同但 peer 不同的不算
+func Test_NextDialogCursor(t *testing.T) {
+	dialogs := []tg.DialogClass{
+		&tg.Dialog{Peer: &tg.PeerUser{UserID: 777}, TopMessage: 5},
+		&tg.Dialog{Peer: &tg.PeerChannel{ChannelID: 777}, TopMessage: 9},
+	}
+	wanted := &tg.Message{ID: 9, Date: 1700, PeerID: &tg.PeerChannel{ChannelID: 777}}
+	otherPeer := &tg.Message{ID: 9, Date: 1800, PeerID: &tg.PeerUser{UserID: 777}}
+
+	found := nextDialogCursor(dialogs, []tg.MessageClass{&tg.Message{ID: 5, Date: 1600, PeerID: &tg.PeerUser{UserID: 777}}, otherPeer, wanted}, entities)
+	missing := nextDialogCursor(dialogs, []tg.MessageClass{otherPeer}, entities)
+
+	if found == nil || found.OffsetDate != 1700 || found.OffsetID != 9 || found.OffsetPeerID != -1000000000777 {
+		t.Fatalf("found %+v", found)
+	}
+	if missing != nil {
+		t.Fatalf("missing %+v", missing)
+	}
+}
+
 // Feature: 最近對話清單
 //
 //	Scenario: 回應的 users 與 chats 依 id 建索引（go-user-client: Recent dialogs are listed）

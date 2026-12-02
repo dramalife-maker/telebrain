@@ -2,6 +2,7 @@ package userclient
 
 import (
 	"context"
+	"math"
 	"sync/atomic"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/gotd/td/telegram"
 	"github.com/gotd/td/telegram/updates"
 	"github.com/gotd/td/tg"
+	"github.com/gotd/td/tgerr"
 )
 
 // dialogLimit is how many recent dialogs the dialog list holds.
@@ -147,6 +149,86 @@ func (opened *source) Dialogs(ctx context.Context) ([]userclient.Dialog, error) 
 	opened.peers.remember(entities)
 	opened.users.rememberEntities(entities)
 	return dialogList(dialogs, entities), nil
+}
+
+var _ userclient.DialogPager = (*source)(nil)
+
+// DialogPage implements userclient.DialogPager.
+func (opened *source) DialogPage(ctx context.Context, cursor *userclient.DialogCursor, limit int) (userclient.DialogPage, error) {
+	request := &tg.MessagesGetDialogsRequest{OffsetPeer: &tg.InputPeerEmpty{}, Limit: limit}
+	if cursor != nil {
+		request.OffsetDate, request.OffsetID, request.OffsetPeer = cursor.OffsetDate, cursor.OffsetID, opened.peers.peer(cursor.OffsetPeerID)
+	}
+	response, err := opened.client.API().MessagesGetDialogs(ctx, request)
+	if err != nil {
+		if wait, isWait := tgerr.AsFloodWait(err); isWait {
+			return userclient.DialogPage{}, &userclient.FloodWaitError{Seconds: int(math.Ceil(wait.Seconds()))}
+		}
+		return userclient.DialogPage{}, err
+	}
+	var (
+		dialogs  []tg.DialogClass
+		messages []tg.MessageClass
+		users    []tg.UserClass
+		chats    []tg.ChatClass
+		more     bool
+	)
+	switch typed := response.(type) {
+	case *tg.MessagesDialogs:
+		dialogs, messages, users, chats = typed.Dialogs, typed.Messages, typed.Users, typed.Chats
+	case *tg.MessagesDialogsSlice:
+		dialogs, messages, users, chats, more = typed.Dialogs, typed.Messages, typed.Users, typed.Chats, true
+	default:
+		return userclient.DialogPage{}, nil
+	}
+	entities := namesOf(users, chats)
+	opened.peers.remember(entities)
+	opened.users.rememberEntities(entities)
+	page := userclient.DialogPage{Dialogs: dialogList(dialogs, entities)}
+	if more {
+		page.Next = nextDialogCursor(dialogs, messages, entities)
+	}
+	return page, nil
+}
+
+// nextDialogCursor is the position after the last dialog of a page, or nil when that dialog's top message is not in the
+// response.
+func nextDialogCursor(dialogs []tg.DialogClass, messages []tg.MessageClass, entities tg.Entities) *userclient.DialogCursor {
+	names := entityNames(entities)
+	for index := len(dialogs) - 1; index >= 0; index-- {
+		dialog, isDialog := dialogs[index].(*tg.Dialog)
+		if !isDialog {
+			continue
+		}
+		where, found := names.peerOf(dialog.Peer)
+		if !found {
+			return nil
+		}
+		for _, class := range messages {
+			message, notEmpty := class.AsNotEmpty()
+			if !notEmpty || message.GetID() != dialog.TopMessage || !samePeer(message.GetPeerID(), dialog.Peer) {
+				continue
+			}
+			return &userclient.DialogCursor{OffsetDate: message.GetDate(), OffsetID: message.GetID(), OffsetPeerID: where.id}
+		}
+		return nil
+	}
+	return nil
+}
+
+func samePeer(left, right tg.PeerClass) bool {
+	switch typed := left.(type) {
+	case *tg.PeerUser:
+		other, ok := right.(*tg.PeerUser)
+		return ok && other.UserID == typed.UserID
+	case *tg.PeerChat:
+		other, ok := right.(*tg.PeerChat)
+		return ok && other.ChatID == typed.ChatID
+	case *tg.PeerChannel:
+		other, ok := right.(*tg.PeerChannel)
+		return ok && other.ChannelID == typed.ChannelID
+	}
+	return false
 }
 
 func (opened *source) Next(ctx context.Context, idleLimit time.Duration) (userclient.Item, error) {

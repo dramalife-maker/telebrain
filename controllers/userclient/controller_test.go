@@ -1,6 +1,7 @@
 package userclient_test
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -44,7 +45,7 @@ func newFixture(t *testing.T) *fixture {
 	session := command.Session{Path: sessionPath, Settings: f.settings, UserClient: f.settings, Pending: f.pending}
 	source := query.Source{SessionPath: sessionPath, Settings: f.settings, Sessions: f.sessions, Pending: f.pending, Hub: f.hub}
 	ctrl := controller.NewController(
-		query.NewGetStatus(source), query.NewListDialogs(source),
+		query.NewGetStatus(source), query.NewListDialogs(source), query.NewSearchDialogs(source),
 		command.NewStartLogin(session, func() userclient.Login { return f.login }), command.NewSubmitCode(session), command.NewSubmitPassword(session),
 	)
 	f.app = fiber.New(fiber.Config{ErrorHandler: middleware.ErrorHandler})
@@ -53,6 +54,7 @@ func newFixture(t *testing.T) *fixture {
 	f.app.Post("/settings/api/user-client/code", handler.BodyHandler(ctrl.Code))
 	f.app.Post("/settings/api/user-client/password", handler.BodyHandler(ctrl.Password))
 	f.app.Get("/settings/api/inbox/recent-dialogs", handler.ResponseHandler(ctrl.RecentDialogs))
+	f.app.Get("/settings/api/inbox/search-dialogs", handler.EmptyHandler(ctrl.SearchDialogs))
 	return f
 }
 
@@ -225,6 +227,64 @@ func Test_Status_CredentialsKeptAfterSessionLost(t *testing.T) {
 	raw, _ := json.Marshal(status)
 	if status["credentials_stored"] != true || status["connected"] != false || status["user_client_configured"] != false || strings.Contains(string(raw), "super-secret-hash") {
 		t.Fatalf("status %s", raw)
+	}
+}
+
+// accountPager is the live connection of an account that has the given dialogs on one page, or fails with err.
+type accountPager struct {
+	userclient.Live
+	dialogs []userclient.Dialog
+	err     error
+}
+
+func (account *accountPager) DialogPage(context.Context, *userclient.DialogCursor, int) (userclient.DialogPage, error) {
+	return userclient.DialogPage{Dialogs: account.dialogs}, account.err
+}
+
+// Feature: 搜尋對話 API
+//
+//	Scenario: 未連線回 connected=false 與空陣列；已連線回符合的對話；不合法的 q 回 400；flood wait 回 502 並寫出秒數（inbox-capture: Dialog search over the whole account）
+//	  Given 有效或無效的 session、帳號有「舊同事群」「小美」，與一個會 flood wait 的帳號
+//	  When GET search-dialogs?q=舊同事（未連線與已連線）、q 空白、q 過長、flood wait 時
+//	  Then 未連線：200 connected=false 且 dialogs 為空陣列；已連線：只有「舊同事群」帶 chat_id、title、is_group；空白與過長：400 且 ok=false 有 error；flood wait：502 且 error 含 45 秒
+func Test_SearchDialogs_Routes(t *testing.T) {
+	f := newFixture(t)
+	config := settingsdomain.NewFirstRunConfig()
+	config.Inbox.UserClientConfigured = true
+	f.settings.Result = settingsdomain.LoadResult{State: settingsdomain.LoadStateLoaded, Config: config}
+	title, other := "舊同事群", "小美"
+	account := &accountPager{dialogs: []userclient.Dialog{{ChatID: -1000000000777, Title: &title, IsGroup: true}, {ChatID: 42, Title: &other}}}
+	f.hub.SetLive(account)
+
+	f.sessions.IsValid = false
+	offlineStatus, offline := f.call(t, http.MethodGet, "/settings/api/inbox/search-dialogs?q=%E8%88%8A%E5%90%8C%E4%BA%8B", "")
+	f.sessions.IsValid = true
+	onlineStatus, online := f.call(t, http.MethodGet, "/settings/api/inbox/search-dialogs?q=%E8%88%8A%E5%90%8C%E4%BA%8B", "")
+	blankStatus, blank := f.call(t, http.MethodGet, "/settings/api/inbox/search-dialogs?q=%20", "")
+	longStatus, tooLong := f.call(t, http.MethodGet, "/settings/api/inbox/search-dialogs?q="+strings.Repeat("a", 101), "")
+	f.hub.ClearDialogs()
+	account.err = &userclient.FloodWaitError{Seconds: 45}
+	floodStatus, flood := f.call(t, http.MethodGet, "/settings/api/inbox/search-dialogs?q=x", "")
+
+	empty, isList := offline["dialogs"].([]any)
+	if offlineStatus != 200 || offline["ok"] != true || offline["connected"] != false || !isList || len(empty) != 0 {
+		t.Fatalf("not connected: %d %v", offlineStatus, offline)
+	}
+	found, _ := online["dialogs"].([]any)
+	first, _ := found[0].(map[string]any)
+	if onlineStatus != 200 || online["connected"] != true || len(found) != 1 || first["chat_id"] != float64(-1000000000777) || first["title"] != "舊同事群" || first["is_group"] != true {
+		t.Fatalf("connected: %d %v", onlineStatus, online)
+	}
+	for name, got := range map[string]struct {
+		status int
+		body   map[string]any
+	}{"blank": {blankStatus, blank}, "too long": {longStatus, tooLong}} {
+		if got.status != 400 || got.body["ok"] != false || got.body["error"] == "" || got.body["error"] == nil {
+			t.Fatalf("%s: %d %v", name, got.status, got.body)
+		}
+	}
+	if message, _ := flood["error"].(string); floodStatus != 502 || flood["ok"] != false || !strings.Contains(message, "45 秒") {
+		t.Fatalf("flood wait: %d %v", floodStatus, flood)
 	}
 }
 

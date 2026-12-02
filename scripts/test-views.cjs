@@ -1060,6 +1060,7 @@ async function check(name, body) {
 
     // spectra-scenario: settings-web-ui / Add a watched group without a wizard
     // spectra-scenario: settings-web-ui / Ticked chat keeps its title as label
+    // spectra-scenario: inbox-capture / Pick from recent dialogs
     await check('inbox watched chats are ticked in place, saved at once, and failures restore the ticks', async () => {
       const whitelistConfig = {
         ...config,
@@ -1081,8 +1082,8 @@ async function check(name, body) {
       assert.equal(await page.locator('#settings-effect').textContent(), '立即生效');
       await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="333"]').waitFor();
       const rows = async slot => page.locator(slot + ' .inbox-watch-row').evaluateAll(nodes => nodes.map(n => [n.dataset.chatId, n.querySelector('.inbox-watch-name').textContent, n.querySelector('input').checked]));
-      assert.deepEqual(await rows('#inbox-watch-dms'), [['444', '阿明', false], ['111', '小美', true]]);
-      assert.deepEqual(await rows('#inbox-watch-groups'), [['333', '讀書會', false], ['222', '工作組', true]]);
+      assert.deepEqual(await rows('#inbox-watch-dms'), [['111', '小美', true], ['444', '阿明', false]]);
+      assert.deepEqual(await rows('#inbox-watch-groups'), [['222', '工作組', true], ['333', '讀書會', false]]);
       assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 2 個');
 
       // other fields that are still unsaved stay unsaved
@@ -1129,6 +1130,132 @@ async function check(name, body) {
       assert.equal(await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="111"] input').isChecked(), false, 'the refused tick is undone');
       assert.equal(await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="444"] input').isChecked(), true);
       await context.close();
+    });
+
+    const searchWatchConfig = {
+      ...config,
+      inbox: { ...config.inbox, dm_whitelist: [{ chat_id: 111, label: '小美' }], group_whitelist: [{ chat_id: -100123, label: '客戶群' }] },
+    };
+    const searchRecentDialogs = [
+      { chat_id: 333, title: '讀書會', is_group: true },
+      { chat_id: 444, title: '阿明', is_group: false },
+      { chat_id: 111, title: '小美', is_group: false },
+    ];
+
+    // 開啟「監聽的對話」；search 決定 search-dialogs 的回應，searches 記下送出的搜尋文字。
+    async function openInboxWatchSearch(search) {
+      const fx = await fixture(browser, { config: searchWatchConfig, userClientConnected: true, recentDialogs: searchRecentDialogs });
+      fx.searches = [];
+      await fx.context.route('**/settings/api/inbox/search-dialogs**', route => {
+        const q = new URL(route.request().url()).searchParams.get('q');
+        fx.searches.push(q);
+        return search(route, q);
+      });
+      await fx.page.locator('[data-tool="settings"]').click();
+      await fx.page.locator('[data-section="inbox"]').click();
+      await fx.page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="333"]').waitFor();
+      fx.saves = () => fx.calls.filter(call => call.path === '/settings/api/setup/inbox');
+      return fx;
+    }
+    const foundOldGroup = (route, q) => route.fulfill({ json: { ok: true, connected: true, dialogs: q === '舊同事' ? [{ chat_id: -100555, title: '舊同事群', is_group: true }] : [] } });
+    const foundNothing = route => route.fulfill({ json: { ok: true, connected: true, dialogs: [] } });
+    const watchRows = (page, slot) => page.locator(slot + ' .inbox-watch-row').evaluateAll(nodes => nodes.map(n => [n.dataset.chatId, n.querySelector('.inbox-watch-name').textContent, n.querySelector('input').checked]));
+
+    // spectra-scenario: inbox-capture / Watched chat outside the recent dialogs stays listed first
+    await check('inbox watched chats come first, even when they are not among the recent dialogs', async () => {
+      const { context, page } = await openInboxWatchSearch(foundNothing);
+      assert.deepEqual(await watchRows(page, '#inbox-watch-groups'), [['-100123', '客戶群', true], ['333', '讀書會', false]]);
+      assert.deepEqual(await watchRows(page, '#inbox-watch-dms'), [['111', '小美', true], ['444', '阿明', false]]);
+      await context.close();
+    });
+
+    // spectra-scenario: inbox-capture / Search reaches beyond the recent dialogs
+    await check('inbox search asks the account only when nothing listed matches, and a found group can be ticked', async () => {
+      const fx = await openInboxWatchSearch(foundOldGroup);
+      const { page } = fx;
+      await page.locator('#inbox-watch-search').fill('讀書');
+      await page.waitForTimeout(700);
+      assert.deepEqual(fx.searches, [], 'a listed match needs no account search');
+
+      await page.locator('#inbox-watch-search').fill('舊同事');
+      await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="-100555"]').waitFor();
+      assert.deepEqual(fx.searches, ['舊同事']);
+      assert.equal(await page.locator('#inbox-watch-manual').isHidden(), true);
+      await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="-100555"] input').check();
+      await page.waitForFunction(() => document.getElementById('inbox-watch-count').textContent === '已勾選 3 個');
+      await page.waitForFunction(count => count >= 1, fx.saves().length);
+      assert.deepEqual(fx.saves().at(-1).body.group_whitelist, [{ chat_id: -100123, label: '客戶群' }, { chat_id: -100555, label: '舊同事群' }]);
+      await fx.context.close();
+    });
+
+    await check('inbox search shows a searching hint, sends only the last of quick keystrokes and reports a failed search', async () => {
+      let release;
+      const gate = new Promise(resolve => { release = resolve; });
+      const fx = await openInboxWatchSearch(async route => {
+        await gate;
+        return route.fulfill({ status: 502, json: { ok: false, error: 'Telegram 要求等待 30 秒後再試' } });
+      });
+      const { page } = fx;
+      await page.locator('#inbox-watch-search').pressSequentially('zzq', { delay: 30 });
+      await page.waitForFunction(() => document.getElementById('inbox-watch-search-status').textContent.includes('正在搜尋'));
+      release();
+      await page.waitForFunction(() => document.getElementById('inbox-watch-search-status').textContent.includes('搜尋帳號的對話失敗'));
+      assert.deepEqual(fx.searches, ['zzq'], 'quick keystrokes send one request');
+      assert.match(await page.locator('#inbox-watch-search-status').textContent(), /30 秒/);
+      assert.equal(await page.locator('#inbox-manual-open').isVisible(), true, 'a failed search still lets the operator add by chat id');
+      await fx.context.close();
+    });
+
+    // spectra-scenario: inbox-capture / Manual chat id when search finds nothing
+    await check('inbox adds a chat by id when the search finds nothing, saved at once and restored when the save fails', async () => {
+      const fx = await openInboxWatchSearch(foundNothing);
+      const { page } = fx;
+      await page.locator('#inbox-watch-search').fill('-100999');
+      await page.locator('#inbox-manual-open').waitFor({ state: 'visible' });
+      assert.deepEqual(fx.searches, ['-100999']);
+      await page.locator('#inbox-manual-open').click();
+      assert.equal(await page.locator('#inbox-manual-id').inputValue(), '-100999');
+      await page.locator('input[name="inbox-manual-kind"][value="group"]').check();
+      await page.locator('#inbox-manual-label').fill('新客戶群');
+      await page.locator('#inbox-manual-add').click();
+      await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="-100999"]').waitFor();
+      await page.waitForFunction(count => count >= 1, fx.saves().length);
+      assert.deepEqual(fx.saves().at(-1).body.group_whitelist, [{ chat_id: -100123, label: '客戶群' }, { chat_id: -100999, label: '新客戶群' }]);
+      assert.deepEqual(await watchRows(page, '#inbox-watch-groups'), [['-100123', '客戶群', true], ['-100999', '新客戶群', true], ['333', '讀書會', false]]);
+      assert.equal(await page.locator('#inbox-watch-search').inputValue(), '');
+      assert.equal(await page.locator('#inbox-watch-manual').isHidden(), true);
+
+      await fx.context.route('**/settings/api/setup/inbox', route => route.fulfill({ status: 500, contentType: 'application/json', body: '{"ok":false,"error":"資料庫忙碌"}' }));
+      await page.locator('#inbox-watch-search').fill('555');
+      await page.locator('#inbox-manual-open').waitFor({ state: 'visible' });
+      await page.locator('#inbox-manual-open').click();
+      await page.locator('#inbox-manual-add').click();
+      await page.locator('#inbox-watch-error').waitFor();
+      assert.match(await page.locator('#inbox-watch-error').textContent(), /沒有儲存：資料庫忙碌/);
+      assert.equal(await page.locator('#inbox-watch-groups .inbox-watch-row[data-chat-id="555"]').count() + await page.locator('#inbox-watch-dms .inbox-watch-row[data-chat-id="555"]').count(), 0, 'the refused chat is taken back');
+      await fx.context.close();
+    });
+
+    // spectra-scenario: inbox-capture / Invalid chat id
+    await check('inbox chat id form refuses what is not an integer, zero and a chat that is already watched', async () => {
+      const fx = await openInboxWatchSearch(foundNothing);
+      const { page } = fx;
+      await page.locator('#inbox-watch-search').fill('沒有這個');
+      await page.locator('#inbox-manual-open').waitFor({ state: 'visible' });
+      await page.locator('#inbox-manual-open').click();
+      const before = fx.saves().length;
+      for (const [value, pattern] of [['abc', /整數/], ['12.5', /整數/], ['0', /整數/], ['111', /已經在監聽清單/]]) {
+        await page.locator('#inbox-manual-id').fill(value);
+        await page.locator('#inbox-manual-add').click();
+        await page.locator('#inbox-manual-error').waitFor({ state: 'visible' });
+        assert.match(await page.locator('#inbox-manual-error').textContent(), pattern, value);
+      }
+      await page.waitForTimeout(200);
+      assert.equal(fx.saves().length, before, 'nothing is saved');
+      assert.equal(await page.locator('#inbox-watch-count').textContent(), '已勾選 2 個');
+      await page.locator('#inbox-manual-cancel').click();
+      assert.equal(await page.locator('#inbox-manual-form').isHidden(), true);
+      await fx.context.close();
     });
 
     await check('inbox dialogs are not fetched outside the inbox section and quick refreshes show no duplicates', async () => {

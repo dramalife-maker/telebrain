@@ -76,6 +76,7 @@ type topicRef struct {
 type Hub struct {
 	mutex   sync.Mutex
 	dialogs []Dialog
+	account *AccountDialogs
 	health  Health
 	live    Live
 	topics  map[topicRef]string
@@ -114,11 +115,39 @@ func (hub *Hub) SetDialogs(dialogs []Dialog) {
 	hub.dialogs = append([]Dialog(nil), dialogs...)
 }
 
-// ClearDialogs forgets the recent dialogs, the topic titles and the chat titles.
+// AccountDialogs is the account's whole dialog list as it was read through one connection.
+type AccountDialogs struct {
+	Dialogs []Dialog
+	ReadAt  time.Time
+}
+
+// StoreAccountDialogs keeps the account's dialog list read through live; it is dropped when the connection is, and
+// ignored when live is no longer the published connection.
+func (hub *Hub) StoreAccountDialogs(live Live, dialogs []Dialog, readAt time.Time) {
+	hub.mutex.Lock()
+	defer hub.mutex.Unlock()
+	if hub.live == nil || hub.live != live {
+		return
+	}
+	hub.account = &AccountDialogs{Dialogs: append([]Dialog(nil), dialogs...), ReadAt: readAt}
+}
+
+// AccountDialogs returns the kept dialog list when it was read at or after notBefore.
+func (hub *Hub) AccountDialogs(notBefore time.Time) ([]Dialog, bool) {
+	hub.mutex.Lock()
+	defer hub.mutex.Unlock()
+	if hub.account == nil || hub.account.ReadAt.Before(notBefore) {
+		return nil, false
+	}
+	return hub.account.Dialogs, true
+}
+
+// ClearDialogs forgets the recent dialogs, the account's dialog list, the topic titles and the chat titles.
 func (hub *Hub) ClearDialogs() {
 	hub.mutex.Lock()
 	defer hub.mutex.Unlock()
 	hub.dialogs = nil
+	hub.account = nil
 	hub.topics = nil
 	hub.chats = nil
 }

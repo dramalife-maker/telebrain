@@ -5,6 +5,7 @@ package userclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 )
 
@@ -159,6 +160,35 @@ type Live interface {
 	// TopicTitle returns the title of forum topic topicID in dialog dialogID; found is false when the dialog has no
 	// usable title for that topic.
 	TopicTitle(ctx context.Context, dialogID int64, topicID int) (title string, found bool, err error)
+}
+
+// DialogCursor is where the next page of the account's dialogs starts: the position of the last dialog read. OffsetPeerID
+// is a Bot API dialog id.
+type DialogCursor struct {
+	OffsetDate   int
+	OffsetID     int
+	OffsetPeerID int64
+}
+
+// DialogPage is one page of the account's dialogs, newest first. Next is nil on the last page.
+type DialogPage struct {
+	Dialogs []Dialog
+	Next    *DialogCursor
+}
+
+// FloodWaitError is a Telegram request refused until Seconds have passed.
+type FloodWaitError struct{ Seconds int }
+
+// Error implements error.
+func (err *FloodWaitError) Error() string {
+	return fmt.Sprintf("Telegram 要求等待 %d 秒後再試", err.Seconds)
+}
+
+// DialogPager reads all the dialogs of the account, a page at a time; a Live connection may implement it.
+type DialogPager interface {
+	// DialogPage reads at most limit dialogs after cursor, or from the newest when cursor is nil. A flood wait is a
+	// *FloodWaitError.
+	DialogPage(ctx context.Context, cursor *DialogCursor, limit int) (DialogPage, error)
 }
 
 // Connect opens a Source on the saved session.

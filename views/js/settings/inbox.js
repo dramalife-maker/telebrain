@@ -9,7 +9,11 @@ let currentInboxTab = 'watch';
 const inboxAccount = { known: false, connected: false, configured: false, credentialsStored: false };
 // checked：畫面上勾選的對話（chat id → { kind, label }）；savedChecked、savedAdvice 是最後一次存成功的值；
 // dialogs：最近對話；again 表示儲存進行中又有新的勾選。
-const inboxWatch = { dialogs: [], checked: new Map(), savedChecked: new Map(), savedAdvice: false, search: '', request: 0, saving: false, again: false };
+// remote：帳號完整對話的搜尋結果（status 為 idle、loading、done、error，query 是搜過的文字）；manualOpen 是「用 Chat ID 加入」表單是否展開。
+const inboxWatch = {
+  dialogs: [], checked: new Map(), savedChecked: new Map(), savedAdvice: false, search: '', request: 0, saving: false, again: false,
+  remote: { query: '', status: 'idle', dialogs: [], error: '' }, remoteSeq: 0, remoteTimer: null, manualOpen: false,
+};
 
 function showInboxTab(name) {
   currentInboxTab = ['watch', 'digest', 'account'].includes(name) ? name : 'watch';
@@ -131,19 +135,33 @@ function inboxWatchCount() {
   return inboxWatch.checked.size;
 }
 
+const INBOX_SEARCH_DEBOUNCE_MS = 350;
+
+// 已監聽的對話排最前面，其次是最近對話，最後是帳號搜尋找到的（只在目前的搜尋文字有結果時）。
+function inboxWatchItems(query) {
+  const known = new Map();
+  const remote = inboxWatch.remote.status === 'done' && inboxWatch.remote.query === query ? inboxWatch.remote.dialogs : [];
+  for (const dialog of [...remote, ...inboxWatch.dialogs]) known.set(String(dialog.chat_id), dialog);
+  const items = new Map();
+  for (const [id, entry] of inboxWatch.checked) items.set(id, { id, kind: entry.kind, name: known.get(id)?.title || entry.label || id });
+  for (const dialog of [...inboxWatch.dialogs, ...remote]) {
+    const id = String(dialog.chat_id);
+    if (!items.has(id)) items.set(id, { id, kind: dialog.is_group ? 'group' : 'dm', name: dialog.title || id });
+  }
+  return [...items.values()];
+}
+
+function inboxWatchMatches(item, query) {
+  return !query || item.name.toLowerCase().includes(query) || item.id.includes(query);
+}
+
 function renderInboxWatch() {
   const query = inboxWatch.search.trim().toLowerCase();
-  const items = new Map();
-  for (const dialog of inboxWatch.dialogs) {
-    const id = String(dialog.chat_id);
-    items.set(id, { id, kind: dialog.is_group ? 'group' : 'dm', name: dialog.title || inboxWatch.checked.get(id)?.label || id });
-  }
-  for (const [id, entry] of inboxWatch.checked) {
-    if (!items.has(id)) items.set(id, { id, kind: entry.kind, name: entry.label || id });
-  }
+  const items = inboxWatchItems(query);
   setText('inbox-watch-count', '已勾選 ' + inboxWatchCount() + ' 個');
+  renderInboxSearchState(query, items.some(item => inboxWatchMatches(item, query)));
   for (const [kind, slot] of [['dm', 'inbox-watch-dms'], ['group', 'inbox-watch-groups']]) {
-    const rows = [...items.values()].filter(item => item.kind === kind && (!query || item.name.toLowerCase().includes(query) || item.id.includes(query)));
+    const rows = items.filter(item => item.kind === kind && inboxWatchMatches(item, query));
     const nodes = rows.map(item => {
       const row = document.createElement('label');
       row.className = 'inbox-watch-row';
@@ -178,6 +196,110 @@ function renderInboxWatch() {
     }
     el(slot).replaceChildren(...nodes);
   }
+}
+
+// 搜尋狀態列與「用 Chat ID 加入」：hasMatch 為假且帳號搜尋已結束（沒結果或失敗）時提供手動加入。
+function renderInboxSearchState(query, hasMatch) {
+  const remote = inboxWatch.remote;
+  const current = remote.query === query;
+  const searching = !!query && !hasMatch && (inboxWatch.remoteTimer != null || (current && remote.status === 'loading'));
+  let text = '';
+  if (searching) text = '正在搜尋帳號的所有對話…';
+  else if (query && !hasMatch && current && remote.status === 'error') text = '搜尋帳號的對話失敗：' + remote.error;
+  const status = el('inbox-watch-search-status');
+  status.textContent = text;
+  status.hidden = !text;
+  const exhausted = !!query && !hasMatch && current && (remote.status === 'done' || remote.status === 'error');
+  el('inbox-watch-manual').hidden = !(exhausted || inboxWatch.manualOpen);
+  el('inbox-manual-form').hidden = !inboxWatch.manualOpen;
+  el('inbox-manual-open').hidden = inboxWatch.manualOpen;
+}
+
+function inboxSearchQuery() {
+  return inboxWatch.search.trim().toLowerCase();
+}
+
+// 本地清單沒有符合時，停止輸入一會兒後才向帳號的完整對話搜尋；連續輸入只送最後一次。
+function scheduleInboxRemoteSearch() {
+  clearTimeout(inboxWatch.remoteTimer);
+  inboxWatch.remoteTimer = null;
+  const query = inboxSearchQuery();
+  if (!query || !inboxAccount.connected) return;
+  if (inboxWatchItems(query).some(item => inboxWatchMatches(item, query))) return;
+  const remote = inboxWatch.remote;
+  if (remote.query === query && (remote.status === 'loading' || remote.status === 'done')) return;
+  inboxWatch.remoteTimer = setTimeout(() => {
+    inboxWatch.remoteTimer = null;
+    if (inboxSearchQuery() === query && !inboxWatchItems(query).some(item => inboxWatchMatches(item, query))) runInboxRemoteSearch(query);
+    else renderInboxWatch();
+  }, INBOX_SEARCH_DEBOUNCE_MS);
+}
+
+async function runInboxRemoteSearch(query) {
+  const seq = ++inboxWatch.remoteSeq;
+  inboxWatch.remote = { query, status: 'loading', dialogs: [], error: '' };
+  renderInboxWatch();
+  let result;
+  try {
+    const res = await fetch('/settings/api/inbox/search-dialogs?q=' + encodeURIComponent(query));
+    const json = await res.json().catch(() => ({}));
+    result = res.ok && json.ok ? { status: 'done', json } : { status: 'error', error: json.error || '請稍後再試' };
+  } catch (_) {
+    result = { status: 'error', error: '連不上 telebrain，請確認它還在執行。' };
+  }
+  if (seq !== inboxWatch.remoteSeq) return;
+  if (result.status === 'done' && !result.json.connected) {
+    inboxAccount.connected = false;
+    renderInboxAccount({});
+    return;
+  }
+  inboxWatch.remote = result.status === 'done'
+    ? { query, status: 'done', dialogs: result.json.dialogs || [], error: '' }
+    : { query, status: 'error', dialogs: [], error: result.error };
+  renderInboxWatch();
+}
+
+function showInboxManualError(text) {
+  el('inbox-manual-error').hidden = !text;
+  setText('inbox-manual-error', text || '');
+}
+
+function openInboxManual() {
+  inboxWatch.manualOpen = true;
+  const query = inboxWatch.search.trim();
+  el('inbox-manual-id').value = /^-?\d+$/.test(query) ? query : '';
+  showInboxManualError('');
+  renderInboxWatch();
+  el('inbox-manual-id').focus();
+}
+
+function closeInboxManual() {
+  inboxWatch.manualOpen = false;
+  el('inbox-manual-id').value = '';
+  el('inbox-manual-label').value = '';
+  showInboxManualError('');
+  renderInboxWatch();
+}
+
+// 沿用即時儲存佇列：加入後立刻儲存，失敗由 saveInboxWatch 還原。
+function addInboxManual() {
+  const raw = el('inbox-manual-id').value.trim();
+  const number = Number(raw);
+  if (!/^-?\d+$/.test(raw) || !Number.isSafeInteger(number) || number === 0) {
+    showInboxManualError('Chat ID 必須是整數，例如 -100123456789。');
+    return;
+  }
+  const id = String(number);
+  if (inboxWatch.checked.has(id)) {
+    showInboxManualError('這個 Chat ID 已經在監聽清單裡。');
+    return;
+  }
+  const kind = document.querySelector('input[name="inbox-manual-kind"]:checked').value;
+  inboxWatch.checked.set(id, { kind, label: el('inbox-manual-label').value.trim() });
+  inboxWatch.search = '';
+  el('inbox-watch-search').value = '';
+  closeInboxManual();
+  saveInboxWatch();
 }
 
 function showInboxWatchError(text) {
@@ -280,8 +402,19 @@ for (const type of ['input', 'change']) {
 }
 el('inbox-watch-search').addEventListener('input', event => {
   inboxWatch.search = event.target.value;
+  scheduleInboxRemoteSearch();
   renderInboxWatch();
 });
+el('inbox-manual-open').addEventListener('click', openInboxManual);
+el('inbox-manual-cancel').addEventListener('click', closeInboxManual);
+el('inbox-manual-add').addEventListener('click', addInboxManual);
+for (const id of ['inbox-manual-id', 'inbox-manual-label']) {
+  el(id).addEventListener('keydown', event => {
+    if (event.key !== 'Enter') return;
+    event.preventDefault();
+    addInboxManual();
+  });
+}
 el('inbox-watch-refresh').addEventListener('click', () => refreshInboxWatch());
 el('user-client-account-btn').addEventListener('click', () => openInboxConnect(inboxAccount.credentialsStored ? 'relogin' : 'connect'));
 el('inbox-change-key').addEventListener('click', () => openInboxConnect('relogin', { showKey: true }));

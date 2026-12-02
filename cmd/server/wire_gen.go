@@ -250,12 +250,13 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	source := provideUserClientSource(options, settingsRepository, pending, userclientHub)
 	queryGetStatus := query11.NewGetStatus(source)
 	listDialogs := query11.NewListDialogs(source)
+	searchDialogs := query11.NewSearchDialogs(source)
 	commandSession := provideUserClientSession(options, settingsRepository, settingsRepository, pending, userclientHub)
 	loginFactory := provideLoginFactory()
 	startLogin := command10.NewStartLogin(commandSession, loginFactory)
 	submitCode := command10.NewSubmitCode(commandSession)
 	submitPassword := command10.NewSubmitPassword(commandSession)
-	userclientController := userclient2.NewController(queryGetStatus, listDialogs, startLogin, submitCode, submitPassword)
+	userclientController := userclient2.NewController(queryGetStatus, listDialogs, searchDialogs, startLogin, submitCode, submitPassword)
 	listInbox := query12.NewListInbox(settingsRepository, inboxCandidateRepository, inboxCandidateRepository, awaitingAdvice, v)
 	mytodoSink := inbox.NewMytodoSink(createTodo, todoRepository)
 	addCandidate := command8.NewAddCandidate(inboxCandidateRepository, store, mytodoSink, v)
@@ -405,7 +406,7 @@ var (
 	// UserClientSet provides the Telegram user account: the login, the status, the dialogs and the receive task.
 	UserClientSet = wire.NewSet(userclient.NewPending, userclient.NewHub, provideLoginFactory,
 		provideUserClientSession,
-		provideUserClientSource, command10.NewStartLogin, command10.NewSubmitCode, command10.NewSubmitPassword, command10.NewDisableUserClient, query11.NewGetStatus, wire.Bind(new(query15.UserClientStatus), new(*query11.GetStatus)), query11.NewListDialogs, provideUserClientService, wire.Bind(new(supervisor.UserClientStarter), new(*userclient3.Service)), userclient2.NewController,
+		provideUserClientSource, command10.NewStartLogin, command10.NewSubmitCode, command10.NewSubmitPassword, command10.NewDisableUserClient, query11.NewGetStatus, wire.Bind(new(query15.UserClientStatus), new(*query11.GetStatus)), query11.NewListDialogs, query11.NewSearchDialogs, provideUserClientService, wire.Bind(new(supervisor.UserClientStarter), new(*userclient3.Service)), userclient2.NewController,
 	)
 
 	// InboxSet provides the inbox: the candidates, the digest and its background task, the todo destination, the console

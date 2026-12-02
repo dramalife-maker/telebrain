@@ -12,6 +12,7 @@
 - 主控台待辦編輯視窗：參數有快取選項時改成下拉（顯示名稱、儲存值）；待辦已存的值不在選項裡時仍保留並顯示。
 - 主控台「排程」分頁改名「自動化」，左側子選單分排程、追蹤事項、外部同步三項，每項顯示一行摘要（排程數、進行中追蹤數、同步是否有錯誤）。追蹤事項可依進行中／已完成／已放棄查看（唯讀，顯示 agent、專案、下次確認時間與完成摘要）；外部同步從設定頁搬到這裡，連接器改成卡片，顯示上次同步結果、套用的待辦類型、參數選項狀態，以及因缺參數或等待重試而卡住的待辦數。網址 `?view=schedule&section=followups|sync` 可直接開啟；舊的 `?view=settings&section=todo-sync` 不再有效。
 - 連接器對話框不用先存檔就能試推：AI 建議套用後會自動抓有選項來源的參數的選項（參數預設值變下拉），尚未存檔的來源可按「抓取選項」；新增 POST /api/todo-connectors/options-preview（帶網址、可選的 token 與 id、options_source，回 options 與 options_error，不建立或修改連接器、不寫快取）。「試推一筆」「預覽參數」前會先存目前的內容（新連接器以未啟用建立、既有連接器不改啟用狀態）並重畫參數列；試推確認框列出每個參數（預填預設值、有選項時用下拉）並送出 `params`。POST /api/todo-connectors/{id}/test-push 接受選填的 `params`（非空白值優先，其次連接器預設值）；必填參數仍空白時回 400 並列出缺的顯示名稱，不呼叫外部服務。
+- 設定「收件匣 → 監聽的對話」：已監聽的對話排在最上面；搜尋框在畫面上沒有符合時，停止輸入後自動向帳號的完整對話搜尋（新增 GET /settings/api/inbox/search-dialogs?q=，分頁讀最多 1000 個對話，連線內快取 5 分鐘，最多回 50 筆；Telegram 要求等待時會寫出秒數）。仍找不到時可用「用 Chat ID 加入」，輸入 Chat ID、選私訊或群組、可填顯示名稱，加入後立即儲存，失敗會還原。
 - GET /api/followups 新增 `status` 查詢參數（active 預設、done、abandoned，其他值回 400），每筆多了 status、agent_type、project、result_summary；GET /api/todo-sync/status 每個連接器多了 `missing_todos` 與 `missing_params`（缺哪些參數、各幾筆待辦）。
 
 ### Changed
