@@ -15,7 +15,7 @@ WINRES_OUT ?= rsrc
 # 沒有 .git 又沒帶 VERSION 時的版號。
 WINRES_VERSION = $(or $(VERSION),0.0.0)
 
-.PHONY: init linter winres build build-desktop wire test contract-test
+.PHONY: init linter icon winres build build-desktop wire test contract-test
 
 init: ## Init project
 	@echo "init project..."
@@ -25,6 +25,11 @@ linter: ## Linter
 	@echo "linter..."
 	"$(GOLANGCI_LINT)" run --timeout 5m ./...
 	cd pkg && "$(GOLANGCI_LINT)" run --timeout 5m ./...
+
+# 由 assets/icon.svg 與 assets/icon-small.svg 重新產生 assets/icon.ico 與 assets/icon-build.json；
+# 需要 Playwright 與 Chromium（同 scripts/test-views.cjs，PLAYWRIGHT_MODULE 可指定套件路徑）。
+icon: ## Regenerate assets/icon.ico from the SVG sources
+	node scripts/make-icon.cjs
 
 # 產生器在本機執行，不受交叉編譯的 GOOS／GOARCH 影響。
 winres: export GOOS :=

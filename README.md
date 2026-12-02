@@ -71,6 +71,11 @@ Windows 執行檔的圖示（`assets/icon.ico`）與版本資訊（產品名稱 
 設定在 `winres/winres.json`。沒有 `.git` 的原始碼副本照樣帶圖示，版號用 `make build-desktop VERSION=<版號> GIT_COMMIT=<commit>`
 帶入，沒帶時檔案版本是 0.0.0。直接 `go build` 不會產生資源，只會連進先前留下的 `.syso`。
 
+圖示的原稿是 `assets/icon.svg`（大圖）與 `assets/icon-small.svg`（24 px 以下用的簡化版）。改了原稿之後執行 `make icon`
+重新產生 `assets/icon.ico`（16、20、24、32、40、48、64、128、256 px）與紀錄檔 `assets/icon-build.json`，兩個檔案都要提交；
+產生步驟用 Playwright 的 Chromium 把 SVG 畫成 PNG（需求同下方的 `test-views`，`PLAYWRIGHT_MODULE` 可指定套件路徑）。
+`go test ./assets` 會在 SVG 與 `icon.ico` 不一致時失敗。
+
 依賴以 Go workspace 管理（`go.work` 內含根模組與 `pkg/`），一般的 `go build`、`go test` 直接可用。
 
 ### 開發期間快速啟動

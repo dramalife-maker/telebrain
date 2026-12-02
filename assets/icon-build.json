@@ -1,0 +1,53 @@
+{
+  "sources": {
+    "icon.svg": "f495c658f33d5f9a0590e7e1431f8a1b531c5cbfaafc55213531e1bcb1b9a71c",
+    "icon-small.svg": "fdcea4947beac9d64f513d915b2aaa8f636b659a693d77b601f1ddf3342ccdb5"
+  },
+  "images": [
+    {
+      "size": 16,
+      "source": "icon-small.svg",
+      "sha256": "81324f3ee958d6a6ab0613207a0dcb83c773768393a214f23fab097d617f01b9"
+    },
+    {
+      "size": 20,
+      "source": "icon-small.svg",
+      "sha256": "07708947759018eb84cc2c2075dd7c8937c7d8e63c98f708821efa306a14ae0c"
+    },
+    {
+      "size": 24,
+      "source": "icon-small.svg",
+      "sha256": "1157ca557cc513af9110b87dd0ed6851620a1b388cc8ae36e96882aea21dc3f8"
+    },
+    {
+      "size": 32,
+      "source": "icon.svg",
+      "sha256": "c2b3a5382f33b2b79a7796e1a59c6e851e7e714a3e43f4cfe98a8dfcffe6ddd5"
+    },
+    {
+      "size": 40,
+      "source": "icon.svg",
+      "sha256": "7026aa8cb02b6fbd1785f1217cc4e912cc5798ed888212ffdee7286b3cfb7148"
+    },
+    {
+      "size": 48,
+      "source": "icon.svg",
+      "sha256": "17757d3fccbb8f6b3da9f97f0ffdc525446759e0f5ab10214a1f46477bd6e9bf"
+    },
+    {
+      "size": 64,
+      "source": "icon.svg",
+      "sha256": "74819c93739d8414f31e5a3e00678effb95dd7f616db08da595ec5b425e21886"
+    },
+    {
+      "size": 128,
+      "source": "icon.svg",
+      "sha256": "ac30d7258cb8d365bad79f1594fb6f8daef78ba750633f67fb7e90cd10bc0db7"
+    },
+    {
+      "size": 256,
+      "source": "icon.svg",
+      "sha256": "979580914404c45721eb2d83825a3db9a2a55c1e006ef7b8e28231c5266ecec2"
+    }
+  ]
+}
