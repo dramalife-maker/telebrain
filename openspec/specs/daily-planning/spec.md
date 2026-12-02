@@ -204,7 +204,7 @@ The system SHALL expose `GET /api/calendar` with inclusive `from` and `to` dates
 ---
 ### Requirement: Active agent work API
 
-The system SHALL expose `GET /api/followups` under the same same-origin check, returning only `active` followups with `id`, `title`, `attempt_count`, and `next_run` converted to `scheduler.timezone` in `YYYY-MM-DD HH:MM`. When the store is unavailable the response SHALL be HTTP 503.
+The system SHALL expose `GET /api/followups` under the same same-origin check with an optional `status` of `active` (the default), `done` or `abandoned`, returning followups of that status with `id`, `title`, `status`, `agent_type`, `project` (the project name or null), `attempt_count`, `next_run` converted to `scheduler.timezone` in `YYYY-MM-DD HH:MM`, and `result_summary` (null when absent). An unknown `status` SHALL return HTTP 400. When the store is unavailable the response SHALL be HTTP 503.
 
 #### Scenario: Only active followups
 
@@ -212,16 +212,59 @@ The system SHALL expose `GET /api/followups` under the same same-origin check, r
 - **WHEN** the panel requests `GET /api/followups`
 - **THEN** only the active followup is returned
 
+#### Scenario: Done followups
+
+- **GIVEN** one `active` and one `done` followup with a result summary
+- **WHEN** the panel requests `GET /api/followups?status=done`
+- **THEN** only the done followup is returned with its `result_summary`
+
+#### Scenario: Unknown status
+
+- **WHEN** the panel requests `GET /api/followups?status=bogus`
+- **THEN** the response is HTTP 400
+
 
 <!-- @trace
-source: daily-planning
-updated: 2026-11-06
+source: automation-tab
+updated: 2026-12-02
 code:
-  - src/settings/page.html
-  - src/settings/handlers.rs
-  - src/settings/tests.rs
-  - scripts/test-control-panel.cjs
-  - src/schedules.rs
+  - CHANGELOG.md
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/todosync/dto/status.go
+  - application/todosync/query/connector.go
+  - application/todosync/unit_test/fake/fake.go
+  - controllers/followup/controller.go
+  - controllers/todosync/controller.go
+  - database/repository/followup.go
+  - database/repository/todo_sync.go
+  - docs/design/frontend.md
+  - domain/followup/followup.go
+  - domain/todosync/sync.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/todosync/engine.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/schedule/automation.js
+  - views/js/schedule/list.js
+  - views/js/settings/actions.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/todo-sync.js
+  - views/js/shell/nav.js
+  - views/js/shell/page-state.js
+  - views/js/shell/url.js
+tests:
+  - application/todosync/unit_test/query/connector_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/todo_sync_test.go
+  - controllers/followup/controller_test.go
+  - controllers/todosync/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/todo_sync_test.go
+  - services/todosync/engine_test.go
 -->
 
 ---

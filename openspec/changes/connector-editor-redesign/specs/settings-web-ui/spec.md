@@ -40,33 +40,6 @@ The connector dialog SHALL be an element with `role="dialog"` and `aria-modal="t
 
 ## MODIFIED Requirements
 
-### Requirement: External sync group in settings
-
-The Settings tool SHALL list an `外部同步` group under the System heading after `待辦類型`. Its summary SHALL read `<n> 個連接器` or `尚未設定連接器`. Its detail SHALL show the sync interval in hours, the default connector select (`不同步` or a connector), the todo types each with a connector select (`不同步` or a connector), and the connector list with add, edit and delete. Changes SHALL call the APIs immediately, SHALL NOT count as unsaved edits, and SHALL NOT mark settings pending application. Adding or editing a connector SHALL open the three-step connector dialog defined by the todo-connector-params capability. `預覽參數` on its last step SHALL show the rendered templates. `試推一筆` SHALL first confirm in the shared dialog that a real item will be created on the external service, naming that a connector not saved yet is saved first without being enabled, then show the result and the external id or the error. Deleting a connector SHALL require confirmation naming it. The group SHALL be included in the settings search by its name and connector names.
-
-#### Scenario: Test push asks first
-
-- **WHEN** the operator selects `試推一筆`
-- **THEN** a confirmation dialog states that a real item will be created
-- **AND** no test-push request is sent until the operator confirms
-
-#### Scenario: Pick a tool from the server
-
-- **GIVEN** the server lists `create_task` with the input fields `name` and `project_id`
-- **WHEN** the operator connects in the dialog and picks `create_task` as the create tool
-- **THEN** the mapping step lists `name` and `project_id` as the tool's fields
-
-#### Scenario: Test push saves a new connector first
-
-- **GIVEN** a connector that is not saved yet
-- **WHEN** the operator confirms `試推一筆`
-- **THEN** the connector is created with `enabled` false and then the test push request is sent for it
-
-#### Scenario: Template error stays editable
-
-- **WHEN** saving returns HTTP 400 naming an unknown placeholder
-- **THEN** the error is shown next to the template and the typed template is kept
-
 ### Requirement: AI fill in the connector editor
 
 The connector dialog SHALL offer the AI suggestion on its connection step as `連線並自動設定`, and as `讓 AI 重新設定` on that step once the connector is connected or saved. It SHALL require the name and the MCP URL, showing `必填` next to an empty field without sending a request. When any of the create tool, create template, update tool, update template, id path, status or parameter fields already has a value, it SHALL first ask in the shared confirmation dialog whether to overwrite them. It SHALL read the tool list with `POST /api/todo-connectors/tools` and then send `POST /api/todo-connectors/suggest` with the form's URL, the token field when it is being entered, and the id of the connector being edited, disable the button and show `AI 分析中…` while waiting, then fill those fields and the `額外參數` cards from the response without saving, move to the mapping step, show `有 <n> 個必填參數沒有預設值，請填預設值或在類型說明中告訴大腦怎麼處理` when `n` required suggested parameters have no default, show `notes` as text, and show `儲存前請先用「試推一筆」確認外部編號路徑`. When reading the tool list fails the dialog SHALL stay on the connection step and show the error. When the suggestion fails the dialog SHALL move to the mapping step, show the error and leave every field unchanged (empty for a new connector) with the fetched tools still selectable. Filled values SHALL count as unsaved edits of the dialog only.

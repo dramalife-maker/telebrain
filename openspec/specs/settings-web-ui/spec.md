@@ -1493,57 +1493,6 @@ code:
 -->
 
 ---
-### Requirement: External sync group in settings
-
-The Settings tool SHALL list an `外部同步` group under the System heading after `待辦類型`. Its summary SHALL read `<n> 個連接器` or `尚未設定連接器`. Its detail SHALL show the sync interval in hours, the default connector select (`不同步` or a connector), the todo types each with a connector select (`不同步` or a connector), and the connector list with add, edit and delete. Changes SHALL call the APIs immediately, SHALL NOT count as unsaved edits, and SHALL NOT mark settings pending application. The connector editor SHALL contain name, enabled, URL, a token shown as `••••` with its hint and a replace control, create tool, create argument template, external id path, update tool, update argument template, and a status value for each of `未開始`, `進行中`, `已完成` and `已取消` where an empty value means `不同步`. `讀取工具清單` SHALL list the server's tools so that selecting one fills the tool name and shows its input schema. `預覽參數` SHALL show the rendered templates. `試推一筆` SHALL first confirm in the shared dialog that a real item will be created on the external service, then show the result and the external id or the error. Deleting a connector SHALL require confirmation naming it. The group SHALL be included in the settings search by its name and connector names.
-
-#### Scenario: Test push asks first
-
-- **WHEN** the operator selects `試推一筆`
-- **THEN** a confirmation dialog states that a real item will be created
-- **AND** no test-push request is sent until the operator confirms
-
-#### Scenario: Pick a tool from the server
-
-- **GIVEN** the server lists `create_task`
-- **WHEN** the operator selects `讀取工具清單` and picks `create_task` for create
-- **THEN** the create tool field contains `create_task` and its input schema is shown
-
-#### Scenario: Template error stays editable
-
-- **WHEN** saving returns HTTP 400 naming an unknown placeholder
-- **THEN** the error is shown next to the template and the typed template is kept
-
-<!-- @trace
-source: todo-sync-connectors
-updated: 2026-11-17
-code:
-  - src/todo_sync/mod.rs
-  - docs/design/frontend.md
-  - src/db/todo_sync.rs
-  - Cargo.toml
-  - src/db/userdata.rs
-  - src/static/index.html
-  - src/todo_sync/fake.rs
-  - src/db/schema.sql
-  - src/static/js/settings/readfirst.js
-  - src/static/js/settings/todo-sync.js
-  - src/static/js/shell/url.js
-  - src/db/mod.rs
-  - src/settings/tests.rs
-  - src/static/js/settings/chat.js
-  - src/lib.rs
-  - src/settings/handlers.rs
-  - src/todo_sync/http.rs
-  - src/static/css/pages.css
-  - src/todo_sync/template.rs
-  - src/static/js/settings/actions.js
-  - src/todo_sync/client.rs
-  - src/db/store.rs
-  - scripts/test-control-panel.cjs
--->
-
----
 ### Requirement: Loopback host check for settings APIs
 
 Every request handled by the settings router, including the console APIs under `/api/` and `/settings/api/`, SHALL be rejected with HTTP 403 unless its `Host` header names `127.0.0.1`, `localhost` or `[::1]`, with or without a port, compared case-insensitively. A request without a `Host` header SHALL be rejected. This check SHALL apply in addition to the existing same-origin check and in both setup mode and normal mode.
@@ -1571,42 +1520,6 @@ code:
   - src/settings/handlers.rs
   - src/todo_sync/http.rs
   - src/static/css/pages.css
--->
-
----
-### Requirement: Sync status in the external sync group
-
-The `外部同步` group SHALL show, per connector, the last sync time in `scheduler.timezone`, the success and failure counts of the last run, the last error when present, and the number of todos waiting to retry. It SHALL show `立即同步`, which SHALL send `POST /api/todo-sync/run`, show `同步中…` while the status reports a run in progress, and refresh the status when the run ends. HTTP 409 SHALL show `正在同步，請稍候`.
-
-#### Scenario: Manual sync
-
-- **WHEN** the operator selects `立即同步`
-- **THEN** the panel posts `/api/todo-sync/run` and shows `同步中…` until the status reports no run in progress
-
-#### Scenario: Failure is visible
-
-- **GIVEN** the last run of a connector failed 1 item with error `project_id 無效`
-- **WHEN** the operator opens the group
-- **THEN** the connector shows 1 failure and `project_id 無效`
-
-<!-- @trace
-source: todo-sync-engine
-updated: 2026-11-18
-code:
-  - src/todo_sync/engine.rs
-  - scripts/test-control-panel.cjs
-  - src/todo_sync/fake.rs
-  - src/static/css/pages.css
-  - src/todo_sync/mod.rs
-  - src/main.rs
-  - src/db/store.rs
-  - src/todo_sync/http.rs
-  - src/settings/tests.rs
-  - src/static/js/settings/todo-sync.js
-  - src/settings/handlers.rs
-  - src/static/index.html
-  - src/db/schema.sql
-  - src/db/todo_sync.rs
 -->
 
 ---
@@ -1718,4 +1631,141 @@ code:
   - src/static/index.html
   - src/mcp/tools.rs
   - src/static/js/schedule/detail.js
+-->
+
+---
+### Requirement: External sync section in the Automation tool
+
+The external sync section of the Automation tool (defined by the control-console-shell capability) SHALL show the sync interval in hours, the default connector select (`不同步` or a connector), `立即同步`, `＋ 新增外部同步` and one card per connector with edit and delete controls. The Settings tool SHALL NOT list an external sync group, and the todo types SHALL NOT be given a connector there: the types a connector applies to are chosen on the last step of the connector dialog and shown on its card. Changes SHALL call the APIs immediately, SHALL NOT count as unsaved edits, and SHALL NOT mark settings pending application. Adding or editing a connector SHALL open the three-step connector dialog defined by the todo-connector-params capability. `預覽參數` on its last step SHALL show the rendered templates. `試推一筆` SHALL first confirm in the shared dialog that a real item will be created on the external service, naming that a connector not saved yet is saved first without being enabled, then show the result and the external id or the error. Deleting a connector SHALL require confirmation naming it.
+
+#### Scenario: Test push asks first
+
+- **WHEN** the operator selects `試推一筆`
+- **THEN** a confirmation dialog states that a real item will be created
+- **AND** no test-push request is sent until the operator confirms
+
+#### Scenario: Pick a tool from the server
+
+- **GIVEN** the server lists `create_task` with the input fields `name` and `project_id`
+- **WHEN** the operator connects in the dialog and picks `create_task` as the create tool
+- **THEN** the mapping step lists `name` and `project_id` as the tool's fields
+
+#### Scenario: Test push saves a new connector first
+
+- **GIVEN** a connector that is not saved yet
+- **WHEN** the operator confirms `試推一筆`
+- **THEN** the connector is created with `enabled` false and then the test push request is sent for it
+
+#### Scenario: Template error stays editable
+
+- **WHEN** saving returns HTTP 400 naming an unknown placeholder
+- **THEN** the error is shown next to the template and the typed template is kept
+
+#### Scenario: Interval is saved at once
+
+- **WHEN** the operator changes the sync interval to 5 and leaves the field
+- **THEN** the panel patches `/api/todo-sync/settings` with `interval_hours` 5
+- **AND** the Settings save bar stays hidden
+
+
+<!-- @trace
+source: automation-tab
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/todosync/dto/status.go
+  - application/todosync/query/connector.go
+  - application/todosync/unit_test/fake/fake.go
+  - controllers/followup/controller.go
+  - controllers/todosync/controller.go
+  - database/repository/followup.go
+  - database/repository/todo_sync.go
+  - docs/design/frontend.md
+  - domain/followup/followup.go
+  - domain/todosync/sync.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/todosync/engine.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/schedule/automation.js
+  - views/js/schedule/list.js
+  - views/js/settings/actions.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/todo-sync.js
+  - views/js/shell/nav.js
+  - views/js/shell/page-state.js
+  - views/js/shell/url.js
+tests:
+  - application/todosync/unit_test/query/connector_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/todo_sync_test.go
+  - controllers/followup/controller_test.go
+  - controllers/todosync/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/todo_sync_test.go
+  - services/todosync/engine_test.go
+-->
+
+---
+### Requirement: Sync status in the external sync section
+
+Each connector card of the external sync section SHALL show the last sync time in `scheduler.timezone`, the success and failure counts of the last run, the last error when present, the number of todos waiting to retry, and the todos held for missing parameters. The section SHALL show `立即同步`, which SHALL send `POST /api/todo-sync/run`, show `同步中…` while the status reports a run in progress, and refresh the status when the run ends. HTTP 409 SHALL show `正在同步，請稍候`.
+
+#### Scenario: Manual sync
+
+- **WHEN** the operator selects `立即同步`
+- **THEN** the panel posts `/api/todo-sync/run` and shows `同步中…` until the status reports no run in progress
+
+#### Scenario: Failure is visible
+
+- **GIVEN** the last run of a connector failed 1 item with error `project_id 無效`
+- **WHEN** the operator opens the external sync section
+- **THEN** the connector's card shows 1 failure and `project_id 無效`
+
+<!-- @trace
+source: automation-tab
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/todosync/dto/status.go
+  - application/todosync/query/connector.go
+  - application/todosync/unit_test/fake/fake.go
+  - controllers/followup/controller.go
+  - controllers/todosync/controller.go
+  - database/repository/followup.go
+  - database/repository/todo_sync.go
+  - docs/design/frontend.md
+  - domain/followup/followup.go
+  - domain/todosync/sync.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/todosync/engine.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/schedule/automation.js
+  - views/js/schedule/list.js
+  - views/js/settings/actions.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/todo-sync.js
+  - views/js/shell/nav.js
+  - views/js/shell/page-state.js
+  - views/js/shell/url.js
+tests:
+  - application/todosync/unit_test/query/connector_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/todo_sync_test.go
+  - controllers/followup/controller_test.go
+  - controllers/todosync/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/todo_sync_test.go
+  - services/todosync/engine_test.go
 -->

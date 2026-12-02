@@ -172,7 +172,7 @@ The detail SHALL show `暫停` for a schedule that is not paused and `恢復` fo
 ---
 ### Requirement: Selected schedule in the URL
 
-The panel SHALL record the selected schedule as `section=<id>` with `view=schedule`. Opening `/?view=schedule&section=<id>` SHALL select that schedule with the `全部` filter. A missing or unknown id SHALL select the first listed schedule, or show an empty detail when there is none. Selecting a schedule in the Overview or Calendar tool SHALL switch to the Schedule tool with that schedule selected and the `全部` filter.
+The panel SHALL record the selected schedule as `section=<id>` with `view=schedule`, and the followup and external sync sections of the Automation tool as `section=followups` and `section=sync`. Opening `/?view=schedule` without a section SHALL show the schedule section. Opening `/?view=schedule&section=<id>` SHALL select that schedule with the `全部` filter. A missing or unknown id SHALL select the first listed schedule, or show an empty detail when there is none. Selecting a schedule in the Overview or Calendar tool SHALL switch to the Automation tool's schedule section with that schedule selected and the `全部` filter.
 
 #### Scenario: Reload keeps the selection
 
@@ -183,17 +183,72 @@ The panel SHALL record the selected schedule as `section=<id>` with `view=schedu
 #### Scenario: Open from the overview
 
 - **WHEN** the operator selects schedule 3 in the Overview tool
-- **THEN** the Schedule tool is active with schedule 3 selected
+- **THEN** the Automation tool is active with schedule 3 selected
 - **AND** the URL contains `view=schedule&section=3`
+
+#### Scenario: Reload keeps the section
+
+- **GIVEN** the operator opened the external sync section
+- **WHEN** the operator reloads the page
+- **THEN** the URL contains `view=schedule&section=sync` and the external sync section is shown
+
+
+<!-- @trace
+source: automation-tab
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/todosync/dto/status.go
+  - application/todosync/query/connector.go
+  - application/todosync/unit_test/fake/fake.go
+  - controllers/followup/controller.go
+  - controllers/todosync/controller.go
+  - database/repository/followup.go
+  - database/repository/todo_sync.go
+  - docs/design/frontend.md
+  - domain/followup/followup.go
+  - domain/todosync/sync.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/todosync/engine.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/schedule/automation.js
+  - views/js/schedule/list.js
+  - views/js/settings/actions.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/todo-sync.js
+  - views/js/shell/nav.js
+  - views/js/shell/page-state.js
+  - views/js/shell/url.js
+tests:
+  - application/todosync/unit_test/query/connector_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/todo_sync_test.go
+  - controllers/followup/controller_test.go
+  - controllers/todosync/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/todo_sync_test.go
+  - services/todosync/engine_test.go
+-->
 
 ---
 ### Requirement: New schedule card
 
-While the Schedule tool is active the panel SHALL show a `＋ 新增排程` control at the bottom-right above the runtime label, and SHALL NOT show it on other tools. Selecting it SHALL open a `role="dialog"` card titled `新增排程` with a sentence input that receives focus. Escape or `取消` SHALL close the card, and Ctrl+Enter SHALL act as `交給大腦整理`, which SHALL be disabled while the input is blank. Submitting SHALL send `POST /api/schedules/draft` and show `大腦正在整理「<sentence>」… 可以先去處理其他項目。` with only `取消`; switching tools SHALL NOT abort the request; `取消` SHALL abort it and close the card. A failed draft SHALL show the error in a red block and keep the sentence.
+While the schedule section of the Automation tool is shown the panel SHALL show a `＋ 新增排程` control at the bottom-right above the runtime label, and SHALL NOT show it on other tools or on the followup and external sync sections. Selecting it SHALL open a `role="dialog"` card titled `新增排程` with a sentence input that receives focus. Escape or `取消` SHALL close the card, and Ctrl+Enter SHALL act as `交給大腦整理`, which SHALL be disabled while the input is blank. Submitting SHALL send `POST /api/schedules/draft` and show `大腦正在整理「<sentence>」… 可以先去處理其他項目。` with only `取消`; switching tools SHALL NOT abort the request; `取消` SHALL abort it and close the card. A failed draft SHALL show the error in a red block and keep the sentence.
 
-#### Scenario: Only on the Schedule tool
+#### Scenario: Only on the schedule section
 
 - **WHEN** the Overview tool is active
+- **THEN** `＋ 新增排程` is not visible
+
+#### Scenario: Hidden on the other sections
+
+- **WHEN** the operator opens the followup section of the Automation tool
 - **THEN** `＋ 新增排程` is not visible
 
 #### Scenario: Cancel while waiting
@@ -206,6 +261,50 @@ While the Schedule tool is active the panel SHALL show a `＋ 新增排程` cont
 
 - **WHEN** the draft request returns HTTP 422 with `error` `看不出時間`
 - **THEN** the card shows `看不出時間` in a red block and the sentence is kept
+
+
+<!-- @trace
+source: automation-tab
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/todosync/dto/status.go
+  - application/todosync/query/connector.go
+  - application/todosync/unit_test/fake/fake.go
+  - controllers/followup/controller.go
+  - controllers/todosync/controller.go
+  - database/repository/followup.go
+  - database/repository/todo_sync.go
+  - docs/design/frontend.md
+  - domain/followup/followup.go
+  - domain/todosync/sync.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/todosync/engine.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/schedule/automation.js
+  - views/js/schedule/list.js
+  - views/js/settings/actions.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/todo-sync.js
+  - views/js/shell/nav.js
+  - views/js/shell/page-state.js
+  - views/js/shell/url.js
+tests:
+  - application/todosync/unit_test/query/connector_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/todo_sync_test.go
+  - controllers/followup/controller_test.go
+  - controllers/todosync/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/todo_sync_test.go
+  - services/todosync/engine_test.go
+-->
 
 ---
 ### Requirement: Editable schedule confirmation

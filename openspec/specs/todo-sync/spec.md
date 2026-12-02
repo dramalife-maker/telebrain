@@ -134,7 +134,7 @@ code:
 ---
 ### Requirement: Sync status
 
-`GET /api/todo-sync/status` SHALL return whether a run is in progress and, per connector, the last run start and end times, the number of successful creates and updates, the number of failures in the last run, the last error, and the number of todos with a pending failure.
+`GET /api/todo-sync/status` SHALL return whether a run is in progress and, per connector, the last run start and end times, the number of successful creates and updates, the number of failures in the last run, the last error, the number of todos with a pending failure, `missing_todos` and `missing_params`. `missing_todos` SHALL be the number of todos that are open or doing and whose push to that connector is held because a required parameter is blank; `missing_params` SHALL list, per parameter label, how many of those todos lack it as `{ "label": <label>, "todos": <count> }`, and a todo that lacks two parameters SHALL be counted under both. Both SHALL be read from the links held by the last runs, so a todo whose parameter was filled stays counted until the next run pushes it.
 
 #### Scenario: Status after a partial failure
 
@@ -142,22 +142,57 @@ code:
 - **WHEN** the panel requests `GET /api/todo-sync/status`
 - **THEN** that connector shows 2 successes, 1 failure and the last error
 
+#### Scenario: Status counts todos held for a missing parameter
+
+- **GIVEN** a connector with the required parameter `專案` and two open todos with that parameter blank, held by the last run
+- **WHEN** the panel requests `GET /api/todo-sync/status`
+- **THEN** that connector shows `missing_todos` 2 and `missing_params` `[{ "label": "專案", "todos": 2 }]`
+
+#### Scenario: Finished todos are not counted
+
+- **GIVEN** a todo held for a missing parameter that has since been completed
+- **WHEN** the panel requests `GET /api/todo-sync/status`
+- **THEN** that connector's `missing_todos` does not count it
+
 <!-- @trace
-source: todo-sync-engine
-updated: 2026-11-18
+source: automation-tab
+updated: 2026-12-02
 code:
-  - src/todo_sync/engine.rs
-  - scripts/test-control-panel.cjs
-  - src/todo_sync/fake.rs
-  - src/static/css/pages.css
-  - src/todo_sync/mod.rs
-  - src/main.rs
-  - src/db/store.rs
-  - src/todo_sync/http.rs
-  - src/settings/tests.rs
-  - src/static/js/settings/todo-sync.js
-  - src/settings/handlers.rs
-  - src/static/index.html
-  - src/db/schema.sql
-  - src/db/todo_sync.rs
+  - CHANGELOG.md
+  - application/followup/query/followup.go
+  - application/followup/unit_test/fake/fake.go
+  - application/todosync/dto/status.go
+  - application/todosync/query/connector.go
+  - application/todosync/unit_test/fake/fake.go
+  - controllers/followup/controller.go
+  - controllers/todosync/controller.go
+  - database/repository/followup.go
+  - database/repository/todo_sync.go
+  - docs/design/frontend.md
+  - domain/followup/followup.go
+  - domain/todosync/sync.go
+  - routers/console.go
+  - scripts/test-views.cjs
+  - services/todosync/engine.go
+  - views/css/pages.css
+  - views/index.html
+  - views/js/app.js
+  - views/js/schedule/automation.js
+  - views/js/schedule/list.js
+  - views/js/settings/actions.js
+  - views/js/settings/chat.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/todo-sync.js
+  - views/js/shell/nav.js
+  - views/js/shell/page-state.js
+  - views/js/shell/url.js
+tests:
+  - application/todosync/unit_test/query/connector_test.go
+  - contract-tests/console_api_batch11_test.go
+  - contract-tests/todo_sync_test.go
+  - controllers/followup/controller_test.go
+  - controllers/todosync/controller_test.go
+  - database/repository/followup_test.go
+  - database/repository/todo_sync_test.go
+  - services/todosync/engine_test.go
 -->
