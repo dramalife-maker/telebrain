@@ -26,19 +26,12 @@ function isTypeHidden(typeId) {
 
 function checkHasUntypedTodos() {
   for (const item of planningCalendarItems) {
-    if (item.kind === 'todo' && item.status !== 'cancelled') {
-      const local = planningTodos.find(t => t.id === item.id);
-      const type = (local && local.type !== undefined) ? local.type : item.type;
-      if (!type || !type.id) return true;
-    }
+    if (item.kind !== 'todo') continue;
+    const todo = todoRecord(item.id);
+    if (todo && todo.status !== 'cancelled' && !(todo.type && todo.type.id)) return true;
   }
-  for (const t of planningTodos) {
-    const status = t._localStatus || t.status;
-    if (status !== 'cancelled') {
-      if (!t.due_date) {
-        if (!t.type || !t.type.id) return true;
-      }
-    }
+  for (const todo of todoStoreListed()) {
+    if (todo.status !== 'cancelled' && !todo.due_date && !(todo.type && todo.type.id)) return true;
   }
   return false;
 }
@@ -116,22 +109,19 @@ function itemsForDate(dateText) {
   for (const item of planningCalendarItems) {
     if (item.date !== dateText) continue;
     if (item.kind === 'todo') {
-      const local = planningTodos.find(t => t.id === item.id);
-      const status = local ? (local._localStatus || local.status) : item.status;
-      if (status !== 'cancelled') {
-        const type = (local && local.type !== undefined) ? local.type : item.type;
-        const typeId = (type && type.id) ? String(type.id) : 'none';
-        if (isTypeHidden(typeId)) continue;
-        items.push({
-          kind: 'todo',
-          id: item.id,
-          title: todoDisplayTitle(item),
-          date: item.date,
-          time: item.time,
-          status: status,
-          type: type
-        });
-      }
+      const todo = todoRecord(item.id);
+      if (!todo || todo.status === 'cancelled') continue;
+      const typeId = (todo.type && todo.type.id) ? String(todo.type.id) : 'none';
+      if (isTypeHidden(typeId)) continue;
+      items.push({
+        kind: 'todo',
+        id: todo.id,
+        title: todoDisplayTitle(todo),
+        date: item.date,
+        time: item.time,
+        status: todo.status,
+        type: todo.type
+      });
     } else if (item.kind === 'schedule') {
       items.push(item);
     }
@@ -239,10 +229,11 @@ function syncAddTodoDefaults() {
 }
 
 function renderCalendarTodoRow(todo) {
+  const todoId = todo.id;
   const row = document.createElement('div');
   row.className = 'todo-row';
-  row.dataset.id = String(todo.id);
-  const curStatus = todo._localStatus || todo.status || 'open';
+  row.dataset.id = String(todoId);
+  const curStatus = todo.status || 'open';
   if (curStatus === 'done') row.classList.add('is-done');
   if (curStatus === 'cancelled') row.classList.add('is-cancelled');
   const isOverdue = curStatus !== 'done' && todo.due_date && todo.due_date < planningToday;
@@ -262,27 +253,20 @@ function renderCalendarTodoRow(todo) {
   cycleBtn.textContent = mark + ' ' + statusLabel;
 
   cycleBtn.addEventListener('click', async () => {
-    const prevStatus = todo._localStatus || todo.status || 'open';
+    const prevStatus = todoRecord(todoId).status || 'open';
     let nextStatus = 'doing';
     if (prevStatus === 'open') nextStatus = 'doing';
     else if (prevStatus === 'doing') nextStatus = 'done';
     else if (prevStatus === 'done') nextStatus = 'open';
 
     try {
-      await patchTodoStatus(todo.id, nextStatus);
-      todo._localStatus = nextStatus;
-      const calItem = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
-      if (calItem) calItem.status = nextStatus;
+      const changed = await changeTodoStatus(todoId, nextStatus);
       clearPlanningError(el('calendar-error'));
-      renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
-      renderCalendarDetails();
+      renderCalendarViews();
       if (nextStatus === 'done') {
-        showTodoToast(`已完成「${todoDisplayTitle(todo)}」`, async () => {
-          await patchTodoStatus(todo.id, prevStatus);
-          todo._localStatus = prevStatus;
-          if (calItem) calItem.status = prevStatus;
-          renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
-          renderCalendarDetails();
+        showTodoToast(`已完成「${todoDisplayTitle(changed)}」`, async () => {
+          await changeTodoStatus(todoId, prevStatus);
+          renderCalendarViews();
         });
       }
     } catch (err) {
@@ -313,21 +297,14 @@ function renderCalendarTodoRow(todo) {
   cancelBtn.className = 'secondary small todo-cancel-btn';
   cancelBtn.textContent = '取消';
   cancelBtn.addEventListener('click', async () => {
-    const prevStatus = todo._localStatus || todo.status || 'open';
+    const prevStatus = todoRecord(todoId).status || 'open';
     try {
-      await patchTodoStatus(todo.id, 'cancelled');
-      todo._localStatus = 'cancelled';
-      const calItem = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
-      if (calItem) calItem.status = 'cancelled';
+      const changed = await changeTodoStatus(todoId, 'cancelled');
       clearPlanningError(el('calendar-error'));
-      renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
-      renderCalendarDetails();
-      showTodoToast(`已取消「${todoDisplayTitle(todo)}」`, async () => {
-        await patchTodoStatus(todo.id, prevStatus);
-        todo._localStatus = prevStatus;
-        if (calItem) calItem.status = prevStatus;
-        renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
-        renderCalendarDetails();
+      renderCalendarViews();
+      showTodoToast(`已取消「${todoDisplayTitle(changed)}」`, async () => {
+        await changeTodoStatus(todoId, prevStatus);
+        renderCalendarViews();
       });
     } catch (err) {
       showPlanningError(el('calendar-error'), err.message || '取消待辦失敗');
@@ -339,40 +316,27 @@ function renderCalendarTodoRow(todo) {
   return row;
 }
 
+// 月曆與選定日明細一起重畫。
+function renderCalendarViews() {
+  renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
+  renderCalendarDetails();
+}
+
 function getDayTodos(day) {
   const seenIds = new Set();
   const result = [];
-  for (const t of planningTodos) {
-    if (t.due_date === day) {
-      const status = t._localStatus || t.status;
-      if (status !== 'cancelled') {
-        const typeId = (t.type && t.type.id) ? String(t.type.id) : 'none';
-        if (isTypeHidden(typeId)) continue;
-        seenIds.add(t.id);
-        result.push(t);
-      }
-    }
+  const shown = (todo) => {
+    if (!todo || seenIds.has(todo.id) || todo.status === 'cancelled') return;
+    const typeId = (todo.type && todo.type.id) ? String(todo.type.id) : 'none';
+    if (isTypeHidden(typeId)) return;
+    seenIds.add(todo.id);
+    result.push(todo);
+  };
+  for (const todo of todoStoreListed()) {
+    if (todo.due_date === day) shown(todo);
   }
   for (const item of planningCalendarItems) {
-    if (item.kind === 'todo' && item.date === day && !seenIds.has(item.id)) {
-      if (item.status !== 'cancelled') {
-        const typeId = (item.type && item.type.id) ? String(item.type.id) : 'none';
-        if (isTypeHidden(typeId)) continue;
-        seenIds.add(item.id);
-        result.push({
-          id: item.id,
-          title: item.title || '',
-          content: item.content || '',
-          type: item.type || null,
-          start_date: item.start_date || '',
-          start_time: item.start_time || '',
-          due_date: item.date,
-          due_time: item.time,
-          status: item.status,
-          _localStatus: item.status
-        });
-      }
-    }
+    if (item.kind === 'todo' && item.date === day) shown(todoRecord(item.id));
   }
   return result;
 }
@@ -422,7 +386,7 @@ function renderCalendarDetails() {
     row.addEventListener('click', () => openScheduleDetail(item.id));
     detail.appendChild(row);
   }
-  const undated = planningTodos.filter(t => !t.due_date && (!t._localStatus || t._localStatus !== 'cancelled'));
+  const undated = todoStoreListed().filter(t => !t.due_date && t.status !== 'cancelled');
   const visibleUndated = undated.filter(t => {
     const typeId = (t.type && t.type.id) ? String(t.type.id) : 'none';
     return !isTypeHidden(typeId);
@@ -455,7 +419,7 @@ async function loadPlanningData(monthDate, scope = 'calendar') {
   if (!todosRes.ok || !todosBody.ok) throw new Error(todosBody.error || '無法載入待辦');
   planningToday = todosBody.today;
   planningTimezone = todosBody.timezone || TAIWAN_TIMEZONE;
-  planningTodos = (todosBody.todos || []).map(t => Object.assign({}, t, { _localStatus: t.status || 'open' }));
+  todoStoreReplaceListed(todosBody.todos || []);
   if (!planningSelectedDate) planningSelectedDate = planningToday;
   if (scope === 'calendar' && !planningMonth) {
     const base = parseYmd(planningSelectedDate || planningToday) || new Date();
@@ -476,9 +440,9 @@ async function loadPlanningData(monthDate, scope = 'calendar') {
   try { calBody = await calRes.json(); } catch (_) {}
   if (!calRes.ok || !calBody.ok) throw new Error(calBody.error || '無法載入月曆');
   if (scope === 'overview') {
-    overviewCalendarItems = calBody.items || [];
+    overviewCalendarItems = todoStoreFillCalendar(calBody.items || []);
   } else {
-    planningCalendarItems = calBody.items || [];
+    planningCalendarItems = todoStoreFillCalendar(calBody.items || []);
     planningSkipped = Number(calBody.skipped_schedules || 0);
   }
   if (scope === 'calendar') {
@@ -514,7 +478,7 @@ async function loadOverviewCompleted() {
   try { completedBody = await completedRes.json(); } catch (_) {}
   if (completedRes.status === 503) throw new Error(completedBody.error || '服務未就緒，無法管理待辦');
   if (!completedRes.ok || !completedBody.ok) throw new Error(completedBody.error || '無法載入已完成待辦');
-  overviewCompletedTodos = (completedBody.todos || []).filter(todo => todo && todo.status === 'done' && todo.completed_date).map(todo => Object.assign({}, todo, { _localStatus: todo.status }));
+  todoStoreReplaceCompleted((completedBody.todos || []).filter(todo => todo && todo.status === 'done' && todo.completed_date));
 }
 
 async function refreshOverviewPlanning() {
@@ -584,11 +548,12 @@ if (el('calendar-inline-add')) {
         if (!res.ok || !body.ok) throw new Error(body.error || '新增失敗');
         input.value = '';
         clearPlanningError(el('calendar-error'));
-        await refreshCalendarTool();
         const newId = body.id;
+        await reloadCreatedTodo(newId);
+        await refreshCalendarTool();
         showTodoToast(`已新增「${title}」`, async () => {
           if (newId) {
-            await patchTodoStatus(newId, 'cancelled');
+            await changeTodoStatus(newId, 'cancelled');
             await refreshCalendarTool();
           }
         });
@@ -605,8 +570,7 @@ if (el('calendar-show-all-types')) {
   el('calendar-show-all-types').addEventListener('click', () => {
     setHiddenTypeIds(new Set());
     renderCalendarTypeFilters();
-    renderMonthCal(el('calendar-grid'), planningMonth, planningSelectedDate, selectCalendarDate);
-    renderCalendarDetails();
+    renderCalendarViews();
   });
 }
 

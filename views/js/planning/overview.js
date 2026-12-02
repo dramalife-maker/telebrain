@@ -36,13 +36,10 @@ function renderOverviewWeekStrip() {
     const isThisToday = (dateStr === planningToday);
     const isSelected = (dateStr === selectedYmd);
 
-    const dayTodos = planningTodos.filter(t => {
-      const active = !t._localStatus ? (t.status === 'open' || t.status === 'doing') : (t._localStatus === 'open' || t._localStatus === 'doing');
-      return active && t.due_date === dateStr;
-    });
+    const dayTodos = todoStoreDueOn(dateStr);
     const daySchedules = overviewCalendarItems.filter(i => i.kind === 'schedule' && i.date === dateStr);
     const count = dayTodos.length + daySchedules.length;
-    const doneCount = overviewCompletedFor(dateStr).length;
+    const doneCount = todoStoreCompletedOn(dateStr).length;
     const preview = dayTodos[0] ? todoDisplayTitle(dayTodos[0]) : (daySchedules[0] ? daySchedules[0].title : '');
 
     const btn = document.createElement('button');
@@ -92,52 +89,13 @@ let overviewUndatedExpanded = false;
 let overviewCompletedExpanded = false;
 let overviewCompletedExpandedDate = null;
 
-function overviewCompletedFor(dateStr) {
-  return (typeof overviewCompletedTodos !== 'undefined' ? overviewCompletedTodos : []).filter(todo => {
-    const status = todo._localStatus || todo.status;
-    return status === 'done' && todo.completed_date === dateStr;
-  });
-}
-
-function overviewClockTime() {
-  const zone = (typeof planningTimezone === 'string' && planningTimezone) || TAIWAN_TIMEZONE;
-  try {
-    const parts = new Intl.DateTimeFormat('en-GB', {
-      timeZone: zone,
-      hour: '2-digit',
-      minute: '2-digit',
-      hourCycle: 'h23',
-    }).formatToParts(new Date());
-    const hour = parts.find(part => part.type === 'hour');
-    const minute = parts.find(part => part.type === 'minute');
-    if (!hour || !minute) return '';
-    return hour.value + ':' + minute.value;
-  } catch (_) {
-    return '';
-  }
-}
-
-function rememberOverviewCompleted(todo) {
-  const stamped = Object.assign({}, todo, {
-    status: 'done',
-    _localStatus: 'done',
-    completed_date: planningToday,
-    completed_time: todo.completed_time || overviewClockTime(),
-  });
-  overviewCompletedTodos = [stamped].concat(
-    (overviewCompletedTodos || []).filter(item => item.id !== todo.id)
-  );
-}
-
-function forgetOverviewCompleted(id) {
-  overviewCompletedTodos = (overviewCompletedTodos || []).filter(item => item.id !== id);
-}
 
 function renderOverviewTodoRow(todo, opts = {}) {
+  const todoId = todo.id;
   const row = document.createElement('div');
   row.className = 'todo-row';
-  row.dataset.id = String(todo.id);
-  const curStatus = todo._localStatus || todo.status || 'open';
+  row.dataset.id = String(todoId);
+  const curStatus = todo.status || 'open';
   if (curStatus === 'done') row.classList.add('is-done');
   if (curStatus === 'cancelled') row.classList.add('is-cancelled');
   if (opts.isOverdue) row.classList.add('is-overdue');
@@ -145,28 +103,19 @@ function renderOverviewTodoRow(todo, opts = {}) {
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
   checkbox.className = 'todo-checkbox';
-  checkbox.id = 'overview-todo-' + todo.id;
+  checkbox.id = 'overview-todo-' + todoId;
   checkbox.checked = (curStatus === 'done');
   checkbox.addEventListener('change', async () => {
-    const prevStatus = todo._localStatus || todo.status || 'open';
+    const prevStatus = todoRecord(todoId).status || 'open';
     const nextStatus = checkbox.checked ? 'done' : 'open';
     try {
-      await patchTodoStatus(todo.id, nextStatus);
-      todo._localStatus = nextStatus;
-      todo.status = nextStatus;
-      if (nextStatus === 'done') rememberOverviewCompleted(todo);
-      else forgetOverviewCompleted(todo.id);
+      const changed = await changeTodoStatus(todoId, nextStatus);
       clearPlanningError(el('overview-todos-error'));
-      renderOverviewTodos();
-      renderOverviewWeekStrip();
+      renderOverviewViews();
       if (nextStatus === 'done') {
-        showTodoToast(`已完成「${todoDisplayTitle(todo)}」`, async () => {
-          await patchTodoStatus(todo.id, prevStatus);
-          todo._localStatus = prevStatus;
-          todo.status = prevStatus;
-          forgetOverviewCompleted(todo.id);
-          renderOverviewTodos();
-          renderOverviewWeekStrip();
+        showTodoToast(`已完成「${todoDisplayTitle(changed)}」`, async () => {
+          await changeTodoStatus(todoId, prevStatus);
+          renderOverviewViews();
         });
       }
     } catch (err) {
@@ -207,18 +156,14 @@ function renderOverviewTodoRow(todo, opts = {}) {
   cancelBtn.className = 'secondary small danger todo-cancel-btn';
   cancelBtn.textContent = '取消';
   cancelBtn.addEventListener('click', async () => {
-    const prevStatus = todo._localStatus || todo.status || 'open';
+    const prevStatus = todoRecord(todoId).status || 'open';
     try {
-      await patchTodoStatus(todo.id, 'cancelled');
-      todo._localStatus = 'cancelled';
+      const changed = await changeTodoStatus(todoId, 'cancelled');
       clearPlanningError(el('overview-todos-error'));
-      renderOverviewTodos();
-      renderOverviewWeekStrip();
-      showTodoToast(`已取消「${todoDisplayTitle(todo)}」`, async () => {
-        await patchTodoStatus(todo.id, prevStatus);
-        todo._localStatus = prevStatus;
-        renderOverviewTodos();
-        renderOverviewWeekStrip();
+      renderOverviewViews();
+      showTodoToast(`已取消「${todoDisplayTitle(changed)}」`, async () => {
+        await changeTodoStatus(todoId, prevStatus);
+        renderOverviewViews();
       });
     } catch (err) {
       showPlanningError(el('overview-todos-error'), err.message || '取消失敗');
@@ -230,32 +175,22 @@ function renderOverviewTodoRow(todo, opts = {}) {
 }
 
 function renderOverviewCompletedRow(todo) {
+  const todoId = todo.id;
   const row = document.createElement('div');
   row.className = 'todo-row is-done overview-completed-row';
-  row.dataset.id = String(todo.id);
+  row.dataset.id = String(todoId);
 
   const checkbox = document.createElement('input');
   checkbox.type = 'checkbox';
   checkbox.className = 'todo-checkbox';
-  checkbox.id = 'overview-completed-todo-' + todo.id;
+  checkbox.id = 'overview-completed-todo-' + todoId;
   checkbox.checked = true;
   checkbox.addEventListener('change', async () => {
     if (checkbox.checked) return;
     try {
-      await patchTodoStatus(todo.id, 'open');
-      todo._localStatus = 'open';
-      todo.status = 'open';
-      forgetOverviewCompleted(todo.id);
-      const existing = planningTodos.find(item => item.id === todo.id);
-      if (existing) {
-        existing._localStatus = 'open';
-        existing.status = 'open';
-      } else {
-        planningTodos.push(todo);
-      }
+      await changeTodoStatus(todoId, 'open');
       clearPlanningError(el('overview-todos-error'));
-      renderOverviewTodos();
-      renderOverviewWeekStrip();
+      renderOverviewViews();
     } catch (err) {
       checkbox.checked = true;
       showPlanningError(el('overview-todos-error'), err.message || '更新失敗');
@@ -274,6 +209,12 @@ function renderOverviewCompletedRow(todo) {
   }
   row.appendChild(main);
   return row;
+}
+
+// 週列與選定日的清單一起重畫。
+function renderOverviewViews() {
+  renderOverviewTodos();
+  renderOverviewWeekStrip();
 }
 
 function renderOverviewTodos() {
@@ -318,10 +259,11 @@ function renderOverviewTodos() {
             if (!res.ok || !body.ok) throw new Error(body.error || '新增失敗');
             inlineInput.value = '';
             clearPlanningError(el('overview-todos-error'));
+            await reloadCreatedTodo(body.id);
             await refreshOverviewPlanning();
             showTodoToast(`已新增「${title}」`, async () => {
               if (body.id) {
-                await patchTodoStatus(body.id, 'cancelled');
+                await changeTodoStatus(body.id, 'cancelled');
                 await refreshOverviewPlanning();
               }
             });
@@ -335,17 +277,11 @@ function renderOverviewTodos() {
     }
   }
 
-  const isActive = (t) => {
-    const s = t._localStatus || t.status || 'open';
-    return s === 'open' || s === 'doing';
-  };
-
   const overdue = [];
   const dayTodos = [];
   const undated = [];
 
-  for (const todo of planningTodos) {
-    if (!isActive(todo)) continue;
+  for (const todo of todoStoreActive()) {
     if (viewingToday && todo.due_date && planningToday && todo.due_date < planningToday) {
       overdue.push(todo);
     } else if (todo.due_date === selDate) {
@@ -412,7 +348,7 @@ function renderOverviewTodos() {
       dayList.appendChild(renderOverviewTodoRow(todo, { isOverdue: !!todo.due_date && todo.due_date < planningToday }));
     }
   }
-  const completedForDay = overviewCompletedFor(selDate);
+  const completedForDay = todoStoreCompletedOn(selDate);
   if (overviewCompletedExpandedDate !== selDate) {
     overviewCompletedExpandedDate = selDate;
     overviewCompletedExpanded = false;

@@ -134,8 +134,73 @@ async function rerender(page, target, trigger) {
 }
 const pendingChecklist = { ok: true, running: true, brain_replied: false, brain_failure: null, brain_profile: 'claude-code', inbox_connected: false, project_count: 0, auto_start: false, dismissed: false };
 
-function planningTodoRows() {
-  return Array.from({ length: 24 }, (_, i) => ({ id: i + 1, title: '', content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', status: 'open', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' }));
+// planning 假資料的 24 筆待辦，欄位齊全；patches 是 PATCH 改過的欄位（id → 欄位）。
+function planningTodoRows(patches = new Map()) {
+  return Array.from({ length: 24 }, (_, i) => {
+    const row = fullTodo(i + 1, { title: '', content: '待辦 ' + (i + 1) + '：整理今日工作與確認後續安排', due_at: i === 23 ? null : '2026-11-06', due_date: i === 23 ? null : '2026-11-06' });
+    const patch = patches.get(i + 1) || {};
+    const done = patch.status === 'done';
+    return { ...row, ...patch, completed_at: done ? '2026-11-06 12:00:00+08:00' : null };
+  });
+}
+
+// 欄位齊全的待辦，樣子同 GET /api/todos/{id}。
+function fullTodo(id, fields = {}) {
+  return {
+    id, title: '待辦 ' + id, content: '', status: 'open', due_at: null, due_date: null, due_time: null,
+    start_at: null, start_date: null, start_time: null, type: null, completed_at: null, source_type: 'manual', source: null, params: null, ...fields,
+  };
+}
+
+// 有狀態的假後端：清單、已完成清單、月曆與單筆查詢都從同一份資料回答，PATCH 會改資料。
+// 轉成進行中而沒有開始時，像真的後端一樣補上 startAt（null 為不補）；轉成已完成時補 completed_at。
+// lists 為 false 時只回答單筆查詢與 PATCH，清單與月曆由測試自己提供；calls 收 PATCH 的 { path, method, body }。
+async function serveTodos(context, initial, { startAt = '2026-11-06 14:05', completedAt = '2026-11-06 14:10:00+08:00', lists = true, calls = null } = {}) {
+  const rows = new Map(initial.map(row => [row.id, fullTodo(row.id, row)]));
+  const log = [];
+  const dateOf = text => (text ? String(text).slice(0, 10) : null);
+  const timeOf = text => (text && String(text).length > 10 ? String(text).slice(11, 16) : null);
+  if (lists) {
+    await context.route('**/api/todos', route => {
+      if (route.request().method() !== 'GET') return route.fallback();
+      log.push('GET list');
+      return route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: [...rows.values()].filter(row => row.status === 'open' || row.status === 'doing') } });
+    });
+  }
+  await context.route('**/api/todos/*', route => {
+    const id = Number(new URL(route.request().url()).pathname.split('/').pop());
+    const row = rows.get(id);
+    if (!row) return route.fulfill({ status: 404, json: { ok: false, error: '找不到待辦' } });
+    if (route.request().method() === 'PATCH') {
+      const body = route.request().postDataJSON();
+      log.push('PATCH ' + id + ' ' + JSON.stringify(body));
+      if (calls) calls.push({ path: new URL(route.request().url()).pathname, method: 'PATCH', body });
+      const next = { ...row };
+      if (body.status) {
+        next.status = body.status;
+        if (body.status === 'doing' && !next.start_at && startAt) Object.assign(next, { start_at: startAt, start_date: dateOf(startAt), start_time: timeOf(startAt) });
+        next.completed_at = body.status === 'done' ? completedAt : null;
+      }
+      if ('title' in body) next.title = body.title;
+      rows.set(id, next);
+      return route.fulfill({ json: { ok: true } });
+    }
+    log.push('GET ' + id);
+    return route.fulfill({ json: { ok: true, todo: row } });
+  });
+  if (lists) {
+    await context.route('**/api/todos/completed**', route => {
+      log.push('GET completed');
+      const done = [...rows.values()].filter(row => row.status === 'done').map(row => ({ ...row, completed_date: dateOf(row.completed_at), completed_time: timeOf(row.completed_at) }));
+      return route.fulfill({ json: { ok: true, todos: done } });
+    });
+    await context.route('**/api/calendar**', route => {
+      log.push('GET calendar');
+      const items = [...rows.values()].filter(row => row.due_date && row.status !== 'cancelled').map(row => ({ ...row, kind: 'todo', date: row.due_date, time: row.due_time }));
+      return route.fulfill({ json: { ok: true, today: '2026-11-06', skipped_schedules: 0, items } });
+    });
+  }
+  return { rows, log };
 }
 
 // 回答 GET /api/todos/{id}：todos 裡的那一筆，沒有時 404。
@@ -158,6 +223,7 @@ async function fixture(browser, options = {}) {
     if (!['http://telebrain.test', options.runningOrigin, options.secondOrigin].includes(origin)) externalRequests.push(request.url());
   });
   let serverPending = !!options.pendingApply;
+  const todoPatches = new Map();
   page.on('pageerror', e => { console.error('PAGE ERROR:', e); errors.push(e.message); });
   if (process.env.DEBUG_PAGE_CONSOLE) page.on('console', m => console.log('PAGE CONSOLE:', m.type(), m.text()));
   page.on('dialog', dialog => { dialogs.push(dialog.message()); dialog.accept(); });
@@ -230,6 +296,8 @@ async function fixture(browser, options = {}) {
       }
       if (url.pathname === '/settings/api/config') serverPending = true;
       if (url.pathname === '/settings/api/apply') serverPending = false;
+      const todoPatch = options.planning && request.method() === 'PATCH' && url.pathname.match(/^\/api\/todos\/(\d+)$/);
+      if (todoPatch) todoPatches.set(Number(todoPatch[1]), { ...todoPatches.get(Number(todoPatch[1])), ...request.postDataJSON() });
       if (url.pathname.startsWith('/api/inbox/advice/') && url.pathname.endsWith('/messages')) {
         return route.fulfill({ status: 202, contentType: 'application/json', body: '{"ok":true,"message_id":888}' });
       }
@@ -285,9 +353,9 @@ async function fixture(browser, options = {}) {
       };
     }
     if (url.pathname === '/api/brain') body = { ok: true, agent: 'cursor', model: 'cursor-model', source: 'session' };
-    if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? planningTodoRows() : [] };
+    if (url.pathname === '/api/todos') body = { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: options.planning ? planningTodoRows(todoPatches).filter(row => row.status === 'open' || row.status === 'doing') : [] };
     const todoDetail = options.planning && url.pathname.match(/^\/api\/todos\/(\d+)$/);
-    if (todoDetail) body = { ok: true, todo: planningTodoRows().find(row => row.id === Number(todoDetail[1])) };
+    if (todoDetail) body = { ok: true, todo: planningTodoRows(todoPatches).find(row => row.id === Number(todoDetail[1])) };
     if (url.pathname === '/api/calendar') body = { ok: true, items: [], skipped_schedules: 0 };
     if (url.pathname === '/api/followups') body = { ok: true, followups: [] };
     if (url.pathname === '/api/projects') body.projects = options.projects || [];
@@ -2489,11 +2557,11 @@ async function check(name, body) {
       let failUndo;
       const gate = new Promise(resolve => { failUndo = resolve; });
       await context.route('**/api/todos/1', async route => {
-        if (route.request().postDataJSON().status === 'open') {
+        if (route.request().method() === 'PATCH' && route.request().postDataJSON().status === 'open') {
           await gate;
           return route.fulfill({ status: 500, json: { ok: false, error: '復原伺服器錯誤' } });
         }
-        return route.fulfill({ json: { ok: true } });
+        return route.fallback();
       });
       await page.locator('#overview-day-list [data-id="1"] .todo-checkbox').check();
       await page.locator('#todo-toast').waitFor();
@@ -2520,8 +2588,11 @@ async function check(name, body) {
         let release;
         const gate = new Promise(resolve => { release = resolve; });
         await context.route('**/api/todos/1', async route => {
-          if (route.request().postDataJSON().status === 'open') await gate;
-          return route.fulfill({ status: fails && route.request().postDataJSON().status === 'open' ? 500 : 200, json: { ok: !fails || route.request().postDataJSON().status !== 'open', error: 'A 復原失敗' } });
+          if (route.request().method() !== 'PATCH') return route.fallback();
+          if (route.request().postDataJSON().status !== 'open') return route.fallback();
+          await gate;
+          if (fails) return route.fulfill({ status: 500, json: { ok: false, error: 'A 復原失敗' } });
+          return route.fallback();
         });
         await page.locator('#overview-day-list [data-id="1"] .todo-checkbox').check();
         await page.locator('#todo-toast').waitFor();
@@ -3009,21 +3080,8 @@ async function check(name, body) {
       assert.equal(await report.locator('.todo-content').evaluate(el => getComputedStyle(el).textDecorationLine), 'line-through');
       await context.close();
 
-      const patches = [];
       const fresh = await fixture(browser, { planning: true });
-      await fresh.context.route('**/api/todos/completed**', route => {
-        if (route.request().method() !== 'GET') return route.fallback();
-        return route.fulfill({ json: { ok: true, todos: [] } });
-      });
-      await fresh.context.route('**/api/todos', route => {
-        if (route.request().method() !== 'GET') return route.fallback();
-        return route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: [openTodo] } });
-      });
-      await fresh.context.route('**/api/todos/*', async route => {
-        if (route.request().method() !== 'PATCH') return route.fallback();
-        patches.push(route.request().postDataJSON());
-        return route.fulfill({ json: { ok: true } });
-      });
+      await serveTodos(fresh.context, [openTodo]);
       await fresh.page.goto('http://telebrain.test/?view=overview');
       await fresh.page.locator('#overview-day-list .todo-row[data-id="7"]').waitFor();
       assert.equal(await fresh.page.locator('#overview-completed').isHidden(), true);
@@ -3034,27 +3092,14 @@ async function check(name, body) {
       assert.match(await fresh.page.locator('#todo-toast-text').textContent(), /已完成/);
       await fresh.context.close();
 
-      const reopenPatches = [];
       const again = await fixture(browser, { planning: true });
-      await again.context.route('**/api/todos/completed**', route => {
-        if (route.request().method() !== 'GET') return route.fallback();
-        return route.fulfill({ json: { ok: true, todos: [{ id: 7, title: '買牛奶', content: '', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_date: '2026-11-06', completed_time: '09:00' }] } });
-      });
-      await again.context.route('**/api/todos', route => {
-        if (route.request().method() !== 'GET') return route.fallback();
-        return route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos: [] } });
-      });
-      await again.context.route('**/api/todos/*', async route => {
-        if (route.request().method() !== 'PATCH') return route.fallback();
-        reopenPatches.push({ path: new URL(route.request().url()).pathname, body: route.request().postDataJSON() });
-        return route.fulfill({ json: { ok: true } });
-      });
+      const reopened = await serveTodos(again.context, [{ id: 7, title: '買牛奶', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 09:00:00+08:00' }]);
       await again.page.goto('http://telebrain.test/?view=overview');
       await again.page.locator('#overview-completed-toggle').waitFor();
       await again.page.locator('#overview-completed-toggle').click();
       await again.page.locator('#overview-completed-list .todo-row[data-id="7"] .todo-checkbox').uncheck();
       await again.page.locator('#overview-day-list .todo-row[data-id="7"]').waitFor();
-      assert.deepEqual(reopenPatches, [{ path: '/api/todos/7', body: { status: 'open' } }]);
+      assert.deepEqual(reopened.log.filter(entry => entry.startsWith('PATCH')), ['PATCH 7 {"status":"open"}']);
       assert.equal(await again.page.locator('#overview-completed').isHidden(), true);
       await again.context.close();
     });
@@ -3503,6 +3548,10 @@ async function check(name, body) {
 
     await check('calendar status control cycles open doing done open, inline add posts, and schedule opens drawer', async () => {
       const { context, page, calls, errors } = await fixture(browser, { planning: true, schedules: true });
+      await serveTodos(context, [
+        { id: 501, title: '', content: '可切換狀態待辦', due_at: '2026-11-06', due_date: '2026-11-06' },
+        { id: 502, title: '', content: '未排日期項目' },
+      ], { lists: false, startAt: null, calls });
       await context.route('**/api/calendar**', async route => {
         return route.fulfill({
           contentType: 'application/json',
@@ -3741,6 +3790,12 @@ async function check(name, body) {
         if (body && body.title === '會被拒絕') {
           return route.fulfill({ status: 400, contentType: 'application/json', body: JSON.stringify({ ok: false, error: '開始不可晚於期限' }) });
         }
+        // 後端記住狀態，單筆查詢讀回來的就是改過的
+        const stored = todos.find(item => item.id === Number(new URL(route.request().url()).pathname.split('/').pop()));
+        if (stored && body.status) {
+          stored.status = body.status;
+          if (body.status === 'done') stored.completed_at = '2026-11-06 14:10:00+08:00';
+        }
         return route.fulfill({ contentType: 'application/json', body: '{"ok":true}' });
       });
       await context.route('**/api/todo-types', route => route.fulfill({ json: { ok: true, types } }));
@@ -3859,6 +3914,144 @@ async function check(name, body) {
       assert.match(await typeLink.getAttribute('href'), /view=settings/);
       assert.match(await typeLink.getAttribute('href'), /section=todo-types/);
 
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    await check('todo store keeps one complete record per id, lists by condition and reloads from the server', async () => {
+      const full = (id, fields) => ({
+        id, title: '標題 ' + id, content: '', status: 'open', due_at: null, due_date: null, due_time: null,
+        start_at: null, start_date: null, start_time: null, type: null, completed_at: null, source_type: 'manual', source: null, params: null, ...fields,
+      });
+      const server = {
+        1: full(1, { status: 'doing', due_at: '2026-11-06 10:00', due_date: '2026-11-06', due_time: '10:00', start_at: '2026-11-06 09:00', start_date: '2026-11-06', start_time: '09:00' }),
+        2: full(2, { status: 'done', completed_at: '2026-11-06 09:30:00+08:00' }),
+        3: full(3, { status: 'open', due_at: '2026-11-07', due_date: '2026-11-07' }),
+      };
+      const failing = new Set();
+      const { context, page, errors } = await fixture(browser);
+      await context.route(/\/api\/todos\/\d+$/, route => {
+        const id = Number(new URL(route.request().url()).pathname.split('/').pop());
+        if (failing.has(id)) return route.fulfill({ status: 500, json: { ok: false, error: '壞掉了' } });
+        return server[id] ? route.fulfill({ json: { ok: true, todo: server[id] } }) : route.fulfill({ status: 404, json: { ok: false, error: '找不到待辦' } });
+      });
+      await page.evaluate(() => { planningToday = '2026-11-06'; });
+      const read = fn => page.evaluate(fn);
+
+      // 寫入後取得的欄位完整；日曆來的資料只覆蓋它有的欄位
+      await page.evaluate(rows => {
+        todoStoreReplaceListed([rows[1], rows[3]]);
+        todoStoreFill({ id: 1, title: '月曆標題', due_time: '11:00' });
+      }, [null, server[1], null, server[3]]);
+      assert.deepEqual(await read(() => todoRecord(1)), { ...server[1], title: '月曆標題', due_time: '11:00' });
+      assert.deepEqual(await read(() => todoStoreListed().map(todo => todo.id)), [1, 3]);
+      assert.deepEqual(await read(() => todoStoreDueOn('2026-11-06').map(todo => todo.id)), [1]);
+      assert.deepEqual(await read(() => todoStoreActive().map(todo => todo.id)), [1, 3]);
+
+      // reload 更新欄位，回傳新記錄；先前拿到的記錄不變
+      const before = await page.evaluate(() => { window.snapshot = todoRecord(1); return window.snapshot; });
+      server[1] = { ...server[1], title: '伺服器標題', start_at: null, start_date: null, start_time: null };
+      const reloaded = await page.evaluate(() => todoStoreReload(1));
+      assert.deepEqual(reloaded, server[1]);
+      assert.deepEqual(await read(() => todoRecord(1)), server[1]);
+      assert.equal(await read(() => window.snapshot === todoRecord(1)), false);
+      assert.deepEqual(await read(() => window.snapshot), before);
+
+      // 讀到已完成的進已完成清單，完成日期與時間由 completed_at 換算；改回未完成就回到未完成清單
+      await page.evaluate(() => { todoStoreReplaceCompleted([]); });
+      await page.evaluate(() => todoStoreReload(2));
+      assert.deepEqual(await read(() => todoStoreCompletedOn('2026-11-06').map(todo => [todo.id, todo.completed_time])), [[2, '09:30']]);
+      assert.deepEqual(await read(() => todoStoreListed().map(todo => todo.id)), [1, 3]);
+      server[2] = { ...server[2], status: 'open', completed_at: null };
+      await page.evaluate(() => todoStoreReload(2));
+      assert.deepEqual(await read(() => todoStoreCompletedOn('2026-11-06').map(todo => todo.id)), []);
+      assert.deepEqual(await read(() => todoStoreActive().map(todo => todo.id)), [1, 3, 2]);
+      assert.equal(await read(() => todoRecord(2).completed_date), undefined);
+
+      // 讀取失敗丟出錯誤、記錄不變；404 移除這筆
+      failing.add(3);
+      const failure = await page.evaluate(() => todoStoreReload(3).then(() => '', error => error.message));
+      assert.equal(failure, '壞掉了');
+      assert.deepEqual(await read(() => todoRecord(3)), server[3]);
+      delete server[3];
+      failing.delete(3);
+      assert.equal(await page.evaluate(() => todoStoreReload(3)), null);
+      assert.equal(await read(() => todoRecord(3)), null);
+      assert.deepEqual(await read(() => todoStoreListed().map(todo => todo.id)), [1, 2]);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Start appears when a todo becomes doing
+    await check('overview shows the start the server filled in when a todo becomes doing', async () => {
+      const { context, page, errors } = await fixture(browser);
+      const server = await serveTodos(context, [{ id: 1, title: '寫報告', due_at: '2026-11-06', due_date: '2026-11-06' }]);
+      await page.goto('http://telebrain.test/?view=overview');
+      const row = page.locator('#overview-day-list .todo-row[data-id="1"]');
+      await row.waitFor();
+      assert.equal(await row.locator('.todo-start-label').count(), 0);
+      const navigations = await page.evaluate(() => performance.getEntriesByType('navigation').length);
+
+      await row.click({ button: 'right' });
+      await page.locator('#todo-context-menu [data-status="doing"]').click();
+      await row.locator('.todo-start-label').waitFor();
+
+      assert.equal(await row.locator('.todo-start-label').textContent(), '11/6 14:05 開始');
+      assert.equal(await page.evaluate(() => performance.getEntriesByType('navigation').length), navigations, 'the page was not reloaded');
+      assert.deepEqual(server.log.slice(-2), ['PATCH 1 {"status":"doing"}', 'GET 1']);
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Reopened todo moves to the active list at once
+    await check('overview moves a reopened todo from the completed area to the active list in one render', async () => {
+      const { context, page, errors } = await fixture(browser);
+      const server = await serveTodos(context, [{ id: 2, title: '已做完', status: 'done', due_at: '2026-11-06', due_date: '2026-11-06', completed_at: '2026-11-06 09:00:00+08:00' }]);
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-completed-toggle').click();
+      const completedRow = page.locator('#overview-completed-list .todo-row[data-id="2"]');
+      await completedRow.waitFor();
+      const listReads = server.log.filter(entry => entry === 'GET list').length;
+      await page.evaluate(() => {
+        window.__seen = [];
+        const watch = () => window.__seen.push([
+          !!document.querySelector('#overview-day-list .todo-row[data-id="2"]'),
+          !!document.querySelector('#overview-completed-list .todo-row[data-id="2"]'),
+        ]);
+        new MutationObserver(watch).observe(document.getElementById('view-overview'), { childList: true, subtree: true });
+      });
+
+      await completedRow.click({ button: 'right' });
+      await page.locator('#todo-context-menu [data-status="open"]').click();
+      await page.locator('#overview-day-list .todo-row[data-id="2"]').waitFor();
+
+      const seen = await page.evaluate(() => window.__seen);
+      assert.equal(seen.length > 0, true);
+      assert.equal(seen.some(([active, completed]) => !active && !completed), false, 'the todo was never missing from both lists: ' + JSON.stringify(seen));
+      assert.deepEqual(seen.at(-1), [true, false]);
+      assert.equal(server.log.filter(entry => entry === 'GET list').length, listReads, 'no list was read again');
+      assert.deepEqual(errors, []);
+      await context.close();
+    });
+
+    // spectra-scenario: daily-planning / Same todo matches across views
+    await check('a todo renamed in the editor shows the new title in the overview and the calendar', async () => {
+      const { context, page, errors } = await fixture(browser);
+      const server = await serveTodos(context, [{ id: 3, title: '舊標題', due_at: '2026-11-06', due_date: '2026-11-06' }]);
+      await page.goto('http://telebrain.test/?view=overview');
+      await page.locator('#overview-day-list .todo-row[data-id="3"] .todo-content').click();
+      await page.locator('#todo-editor-dialog').waitFor({ state: 'visible' });
+      await page.locator('#todo-editor-title-input').fill('新標題');
+      await page.locator('#todo-editor-save').click();
+      await page.locator('#todo-editor-dialog').waitFor({ state: 'hidden' });
+      await page.waitForFunction(() => document.querySelector('#overview-day-list .todo-row[data-id="3"] .todo-content').textContent === '新標題');
+
+      await page.locator('[data-tool="calendar"]').click();
+      await page.locator('#calendar-grid button[aria-label="2026-11-06"]').click();
+      await page.waitForFunction(() => document.querySelector('#calendar-day-detail .todo-row[data-id="3"] .todo-content')?.textContent === '新標題');
+      assert.equal(await page.locator('#calendar-grid .cal-bar[data-id="3"]').textContent(), '○ 新標題');
+      assert.equal(await page.evaluate(() => todoRecord(3).title), '新標題');
+      assert.equal(server.log.filter(entry => entry.startsWith('PATCH')).length, 1);
       assert.deepEqual(errors, []);
       await context.close();
     });
@@ -4274,9 +4467,9 @@ async function check(name, body) {
         ['overview-day-list', '203', true, ['overview-completed-list', '203', 'todo-checkbox']],
       ]) {
         const { context, page, errors } = await fixture(browser, { planning: true });
+        await serveTodos(context, todos.map(todo => ({ ...todo, title: '', due_at: todo.due_date })), { lists: false });
         await context.route('**/api/todos', route => route.fulfill({ json: { ok: true, today: '2026-11-06', timezone: 'Asia/Taipei', todos } }));
         await context.route('**/api/todos/completed**', route => route.fulfill({ json: { ok: true, todos: expanded ? [{ id: 900, content: '做完的', status: 'done', completed_date: '2026-11-06' }] : [] } }));
-        await context.route('**/api/todos/*', route => route.request().method() === 'PATCH' ? route.fulfill({ json: { ok: true } }) : route.fallback());
         await page.goto('http://telebrain.test/?view=overview');
         if (expanded) await page.locator('#overview-completed-toggle').click();
         await rerender(page, page.locator(`#${list} .todo-row[data-id="${id}"] .todo-checkbox`), () => page.keyboard.press('Space'));
@@ -4436,6 +4629,10 @@ async function check(name, body) {
 
     await check('undoable todo actions show toast for 6 seconds, restore doing on undo, and report failure', async () => {
       const { context, page, calls, errors } = await fixture(browser, { planning: true });
+      await serveTodos(context, [
+        { id: 101, title: '', content: '進行中任務', status: 'doing', due_at: '2026-11-06', due_date: '2026-11-06' },
+        { id: 102, title: '', content: '第二筆待辦', due_at: '2026-11-06', due_date: '2026-11-06' },
+      ], { lists: false, startAt: null, calls });
       await context.route('**/api/todos', async route => {
         if (route.request().method() === 'GET') {
           return route.fulfill({

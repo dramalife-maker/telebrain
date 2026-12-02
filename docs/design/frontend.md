@@ -27,6 +27,7 @@ views/
     │   └── drilldown.js # 640px 以下清單／詳情單欄點進去與返回控制（drilldownOpen, drilldownBack, isDrilldownViewport）
     ├── planning/       # 規劃工具
     │   ├── date.js     # 日期計算、月份範圍、本地日期與週起始計算（週一至週日）
+    │   ├── todo-store.js # 待辦資料層：每個待辦 id 只有一份完整記錄（todoRecord）、清單與月曆只留 id、寫入後 todoStoreReload 讀回
     │   ├── todos.js    # 待辦狀態、待辦列渲染、快速新增卡片、復原提示（Toast）、右鍵選單、編輯器（打開時一律先 GET /api/todos/{id}）
     │   ├── overview.js # 總覽週列、分欄待辦清單（逾期、選定日、未排日期）、頁內新增、進行中工作渲染
     │   └── calendar.js # 行事曆網格、狀態色條與圖例、日明細狀態循環、頁內新增、規劃資料載入
@@ -71,6 +72,7 @@ views/
 
 - **CSS 載入與覆寫順序**：
   CSS 依 `tokens.css`、`shell.css`、`pages.css` 順序載入。當選擇器具有相同特異度（specificity）時，後者覆蓋前者。
+- **待辦欄位一律從資料層取**：`planning/todo-store.js` 必須在 `todos.js`、`overview.js`、`calendar.js` 之前載入。待辦只在資料層存一份（依 id，欄位照 API）；`planningCalendarItems`、`overviewCalendarItems` 與各清單只留 id（月曆另留日期與時間）；畫面渲染與事件處理一律用 `todoRecord(id)` 取欄位，不自己拼欄位、不存本地狀態（沒有 `_localStatus`）。PATCH、POST 成功後呼叫 `todoStoreReload(id)`（`GET /api/todos/{id}`）再重畫；`todos` 即時事件的整頁重讀（`GET /api/todos`、`/api/todos/completed`、`/api/calendar`）也寫進資料層。記錄每次寫入換成新物件，編輯器等需要比對的地方拿到的是快照。
 - **不使用模組語法**：所有腳本不得使用 `import`、`export` 陳述式。
 - **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。

@@ -1,10 +1,9 @@
 let planningToday = null;
 let planningSelectedDate = null;
 let planningMonth = null;
-let planningTodos = [];
+// 月曆項目的位置：待辦是 { kind, id, date, time }，欄位在 todo-store.js；排程項目照 API。
 let planningCalendarItems = [];
 let overviewCalendarItems = [];
-let overviewCompletedTodos = [];
 let planningTimezone = TAIWAN_TIMEZONE;
 let planningSkipped = 0;
 
@@ -91,6 +90,22 @@ async function patchTodoStatus(id, status) {
   let body = {};
   try { body = await res.json(); } catch (_) {}
   if (!res.ok || !body.ok) throw new Error(body.error || '更新失敗');
+}
+
+// 改狀態並讀回最新資料（伺服器可能補開始時間等欄位）；回傳讀回的待辦，已不存在時丟出錯誤。
+async function changeTodoStatus(id, status) {
+  await patchTodoStatus(id, status);
+  const todo = await todoStoreReload(id);
+  if (!todo) throw new Error('找不到待辦');
+  return todo;
+}
+
+// 新增成功後讀回那一筆；讀不到時由接著的整頁重讀補上。
+async function reloadCreatedTodo(id) {
+  if (id == null) return;
+  try {
+    await todoStoreReload(id);
+  } catch (_) {}
 }
 
 // 待辦列裡可取得焦點的控制項，重繪前後以 class 對應。
@@ -281,16 +296,17 @@ async function submitQuickAdd() {
     if (errEl) errEl.hidden = true;
     closeQuickAdd();
 
+    const newId = body.id;
+    await reloadCreatedTodo(newId);
     if (activeTool === 'overview') {
       await refreshOverviewPlanning();
     } else if (activeTool === 'calendar') {
       await refreshCalendarTool();
     }
 
-    const newId = body.id;
     showTodoToast(`已新增「${draft.title}」`, async () => {
       if (newId) {
-        await patchTodoStatus(newId, 'cancelled');
+        await changeTodoStatus(newId, 'cancelled');
         if (activeTool === 'overview') await refreshOverviewPlanning();
         else if (activeTool === 'calendar') await refreshCalendarTool();
       }
@@ -660,13 +676,6 @@ function renderTodoEditorParams(typeId, values) {
   }
 }
 
-async function loadTodo(id) {
-  const res = await fetch('/api/todos/' + encodeURIComponent(id));
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok || !body.ok || !body.todo) throw new Error(body.error || '讀取待辦失敗');
-  return body.todo;
-}
-
 // 讀到待辦才打開編輯器；讀取失敗時在目前頁面顯示原因。讀取期間換了頁面或改開別筆，這次作廢。
 async function openTodoEditor(id, titleButton) {
   if (!el('todo-editor-overlay') || id == null) return;
@@ -676,7 +685,8 @@ async function openTodoEditor(id, titleButton) {
   let todo = null;
   let failure = '';
   try {
-    todo = await loadTodo(loading.id);
+    todo = await todoStoreReload(loading.id);
+    if (!todo) failure = '找不到待辦';
   } catch (err) {
     failure = err.message;
   }
@@ -789,6 +799,7 @@ async function saveTodoEditor() {
     todoEditorTodo = null;
     todoEditorReturn = null;
     focusTodoTitle(id, btn);
+    await reloadCreatedTodo(id);
     if (activeTool === 'overview') await refreshOverviewPlanning();
     else if (activeTool === 'calendar') await refreshCalendarTool();
     focusTodoTitle(id, null);
@@ -816,31 +827,6 @@ if (el('todo-editor-overlay')) {
 // --- Todo Context Menu ---
 let currentContextTodo = null;
 let currentContextTrigger = null;
-
-// 右鍵選單用的那一筆（狀態、類型）。只在月曆上的待辦以月曆資料湊成，欄位不完整，不可拿來填編輯器。
-function findPlanningTodo(id) {
-  const numId = Number(id);
-  let found = (typeof planningTodos !== 'undefined' && Array.isArray(planningTodos))
-    ? planningTodos.find(t => t.id === numId)
-    : null;
-  if (!found) found = overviewCompletedTodos.find(t => t.id === numId);
-  if (!found && typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
-    const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === numId);
-    if (cal) {
-      found = {
-        id: cal.id,
-        title: cal.title || '',
-        content: cal.content || '',
-        type: cal.type || null,
-        status: cal.status || 'open',
-        _localStatus: cal.status || 'open',
-        due_date: cal.date,
-        due_time: cal.time,
-      };
-    }
-  }
-  return found;
-}
 
 function getActivePlanningErrorNode() {
   if (el('view-calendar') && !el('view-calendar').hidden) {
@@ -994,26 +980,15 @@ async function populateTodoTypeSubmenu(todo) {
 
 async function applyTodoStatus(todo, nextStatus) {
   closeTodoContextMenu();
-  const prevStatus = todo._localStatus || todo.status || 'open';
+  const todoId = todo.id;
+  const prevStatus = (todoRecord(todoId) || todo).status || 'open';
   if (nextStatus === prevStatus) return;
   try {
-    await patchTodoStatus(todo.id, nextStatus);
-    todo._localStatus = nextStatus;
-    todo.status = nextStatus;
-    if (typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
-      const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
-      if (cal) cal.status = nextStatus;
-    }
+    const changed = await changeTodoStatus(todoId, nextStatus);
     refreshActivePlanningView();
     if (nextStatus === 'done') {
-      showTodoToast(`已完成「${todoDisplayTitle(todo)}」`, async () => {
-        await patchTodoStatus(todo.id, prevStatus);
-        todo._localStatus = prevStatus;
-        todo.status = prevStatus;
-        if (typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
-          const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
-          if (cal) cal.status = prevStatus;
-        }
+      showTodoToast(`已完成「${todoDisplayTitle(changed)}」`, async () => {
+        await changeTodoStatus(todoId, prevStatus);
         refreshActivePlanningView();
       });
     }
@@ -1033,14 +1008,7 @@ async function applyTodoType(todo, typeId) {
     let body = {};
     try { body = await res.json(); } catch (_) {}
     if (!res.ok || !body.ok) throw new Error(body.error || '更新類型失敗');
-
-    const typeObj = typeId ? { id: typeId } : null;
-    todo.type = typeObj;
-    todo.type_id = typeId;
-    if (typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
-      const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
-      if (cal) cal.type = typeObj;
-    }
+    await todoStoreReload(todo.id);
     refreshActivePlanningView();
   } catch (err) {
     showPlanningError(getActivePlanningErrorNode(), err.message || '更新類型失敗');
@@ -1049,24 +1017,13 @@ async function applyTodoType(todo, typeId) {
 
 async function applyTodoCancel(todo) {
   closeTodoContextMenu();
-  const prevStatus = todo._localStatus || todo.status || 'open';
+  const todoId = todo.id;
+  const prevStatus = (todoRecord(todoId) || todo).status || 'open';
   try {
-    await patchTodoStatus(todo.id, 'cancelled');
-    todo._localStatus = 'cancelled';
-    todo.status = 'cancelled';
-    if (typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
-      const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
-      if (cal) cal.status = 'cancelled';
-    }
+    const changed = await changeTodoStatus(todoId, 'cancelled');
     refreshActivePlanningView();
-    showTodoToast(`已取消「${todoDisplayTitle(todo)}」`, async () => {
-      await patchTodoStatus(todo.id, prevStatus);
-      todo._localStatus = prevStatus;
-      todo.status = prevStatus;
-      if (typeof planningCalendarItems !== 'undefined' && Array.isArray(planningCalendarItems)) {
-        const cal = planningCalendarItems.find(i => i.kind === 'todo' && i.id === todo.id);
-        if (cal) cal.status = prevStatus;
-      }
+    showTodoToast(`已取消「${todoDisplayTitle(changed)}」`, async () => {
+      await changeTodoStatus(todoId, prevStatus);
       refreshActivePlanningView();
     });
   } catch (err) {
@@ -1077,7 +1034,7 @@ async function applyTodoCancel(todo) {
 async function openTodoContextMenu(row, clientX, clientY) {
   const todoId = row.dataset.id;
   if (!todoId) return;
-  const todo = findPlanningTodo(todoId);
+  const todo = todoRecord(todoId);
   if (!todo) return;
 
   currentContextTodo = todo;
@@ -1086,7 +1043,7 @@ async function openTodoContextMenu(row, clientX, clientY) {
   const menu = el('todo-context-menu');
   if (!menu) return;
 
-  const curStatus = todo._localStatus || todo.status || 'open';
+  const curStatus = todo.status || 'open';
   for (const item of menu.querySelectorAll('[data-action="status"]')) {
     item.setAttribute('aria-checked', item.dataset.status === curStatus ? 'true' : 'false');
   }
