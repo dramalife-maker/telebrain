@@ -9,12 +9,13 @@ views/
 ├── index.html          # 控制台單頁應用 HTML 結構與 script/style 載入表
 ├── css/
 │   ├── tokens.css      # 色彩、狀態色票、圓角、字級、等寬字型等 CSS 自訂屬性與全域 body 基礎設定
-│   ├── shell.css       # 外層 shell 版面、頂部導覽列、頁面操作標題列、狀態膠囊、焦點樣式、按鈕動態偏好過渡
+│   ├── shell.css       # 外層 shell 版面、頂部導覽列、頁面操作標題列、狀態膠囊、焦點樣式、日期／時間欄位空白提示、按鈕動態偏好過渡
 │   └── pages.css       # 各工具面板專屬樣式（overview, calendar, schedule, data, settings）、工具側欄導覽（nav.side）
 └── js/
     ├── core/           # 基礎 DOM 工具、跨檔全域狀態、全域 banner、即時事件
     │   ├── dom.js      # el, setText, val, setVal, num, optStr, optNum, parseIdList, parseThreadList, formatThreadList, escapeHtml
     │   ├── state.js    # 頂層跨工具全域狀態（form, banner, simpleMode, activeTool, settingsDefaults 等）
+    │   ├── date-placeholder.js # 日期／時間欄位（date、time、datetime-local）空白時設 data-empty，shell.css 據此顯示中文提示（年/月/日、年/月/日 --:--、--:--）；含程式寫入 value 與動態加入的欄位
     │   ├── banner.js   # showBanner, clearBanner 全域橫幅通知控制
     │   └── events.js   # onLiveEvent、EventSource('/api/events')、resync／重連全量重抓、斷線 30 秒保底輪詢
     ├── shell/          # 控制台外層控制、導覽與狀態
@@ -73,6 +74,7 @@ views/
 - **CSS 載入與覆寫順序**：
   CSS 依 `tokens.css`、`shell.css`、`pages.css` 順序載入。當選擇器具有相同特異度（specificity）時，後者覆蓋前者。
 - **待辦欄位一律從資料層取**：`planning/todo-store.js` 必須在 `todos.js`、`overview.js`、`calendar.js` 之前載入。待辦只在資料層存一份（依 id，欄位照 API）；`planningCalendarItems`、`overviewCalendarItems` 與各清單只留 id（月曆另留日期與時間）；畫面渲染與事件處理一律用 `todoRecord(id)` 取欄位，不自己拼欄位、不存本地狀態（沒有 `_localStatus`）。PATCH、POST 成功後呼叫 `todoStoreReload(id)`（`GET /api/todos/{id}`）再重畫；`todos` 即時事件的整頁重讀（`GET /api/todos`、`/api/todos/completed`、`/api/calendar`）也寫進資料層。記錄每次寫入換成新物件，編輯器等需要比對的地方拿到的是快照。
+- **日期／時間欄位的空白提示**：`<input type="date|time|datetime-local">` 空白且未聚焦時，瀏覽器內建提示（依 WebView2 語系）以 `opacity: 0` 隱藏，改由 `shell.css` 的 `::before` 顯示固定中文提示；`core/date-placeholder.js` 負責維護 `data-empty`（`input`／`change` 事件、`HTMLInputElement.prototype.value` 寫入、`MutationObserver` 監看動態加入的欄位）。新增日期欄位只需使用這三種 `type`，不必另外標記；`value` 與送出資料不受影響。
 - **不使用模組語法**：所有腳本不得使用 `import`、`export` 陳述式。
 - **不使用非同步屬性**：所有 `<script>` 標籤一律置於 `</body>` 之前，不得加上 `async`、`defer` 或 `type="module"` 屬性。
 - **依賴順序載入**：瀏覽器依 HTML 標籤順序同步解析並執行。

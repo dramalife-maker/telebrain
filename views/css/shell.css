@@ -77,6 +77,22 @@
     padding: 0 4px; border-radius: 4px; background: var(--selected);
   }
   :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* 日期／時間欄位空白且未聚焦：data-empty 由 js/core/date-placeholder.js 維護 */
+  input[type="date"][data-empty]:not(:focus),
+  input[type="time"][data-empty]:not(:focus),
+  input[type="datetime-local"][data-empty]:not(:focus) { position: relative; }
+  input[type="date"][data-empty]:not(:focus)::-webkit-datetime-edit,
+  input[type="time"][data-empty]:not(:focus)::-webkit-datetime-edit,
+  input[type="datetime-local"][data-empty]:not(:focus)::-webkit-datetime-edit { opacity: 0; }
+  input[type="date"][data-empty]:not(:focus)::before,
+  input[type="time"][data-empty]:not(:focus)::before,
+  input[type="datetime-local"][data-empty]:not(:focus)::before {
+    position: absolute; inset: 0; box-sizing: border-box; padding: inherit;
+    display: flex; align-items: center; color: var(--muted); pointer-events: none;
+  }
+  input[type="date"][data-empty]:not(:focus)::before { content: "年/月/日"; }
+  input[type="time"][data-empty]:not(:focus)::before { content: "--:--"; }
+  input[type="datetime-local"][data-empty]:not(:focus)::before { content: "年/月/日 --:--"; }
   @media (max-width: 640px) {
     .shell { display: flex; flex-direction: column; height: 100dvh; min-height: 0; }
     .page-actions { gap: 8px; width: 100%; }

@@ -2314,6 +2314,56 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: control-console-shell / Empty due date
+    // spectra-scenario: control-console-shell / Filled field keeps the browser format
+    // spectra-scenario: control-console-shell / Script-created field
+    await check('empty date and time fields show Chinese placeholders and keep the browser format when filled', async () => {
+      const { context, page } = await fixture(browser);
+      const shown = (selector, pseudo) => page.locator(selector).evaluate((node, name) => getComputedStyle(node, name).content, pseudo);
+
+      // 待辦編輯器的期限日期：空白顯示「年/月/日」
+      assert.equal(await shown('#todo-editor-due-date', '::before'), '"年/月/日"');
+      assert.equal(await shown('#todo-editor-due-time', '::before'), '"--:--"');
+
+      // 有值：提示隱藏、瀏覽器格式顯示；清空後提示回來（程式寫入 value 也要同步）
+      await page.locator('#todo-editor-due-date').evaluate(node => { node.value = '2026-12-05'; });
+      assert.notEqual(await shown('#todo-editor-due-date', '::before'), '"年/月/日"');
+      await page.locator('#todo-editor-due-date').evaluate(node => { node.value = ''; });
+      assert.equal(await shown('#todo-editor-due-date', '::before'), '"年/月/日"');
+
+      // 腳本建立的欄位：排程規則編輯器（日期空白、時間 09:00）與動態加入的 datetime-local
+      await page.evaluate(() => {
+        const host = document.createElement('div');
+        host.id = 'placeholder-probe';
+        document.body.append(host);
+        renderScheduleRuleEditor(host, { prefix: 'probe', cron: '0 9 * * *', is_recurring: true });
+        const dateTime = document.createElement('input');
+        dateTime.type = 'datetime-local';
+        dateTime.id = 'probe-datetime';
+        host.append(dateTime);
+      });
+      assert.equal(await shown('#probe-date', '::before'), '"年/月/日"');
+      assert.equal(await shown('#probe-datetime', '::before'), '"年/月/日 --:--"');
+      assert.notEqual(await shown('#probe-once-time', '::before'), '"--:--"', 'rule time field keeps its value');
+      await page.locator('#probe-once-time').evaluate(node => { node.value = ''; });
+      assert.equal(await shown('#probe-once-time', '::before'), '"--:--"');
+      assert.equal(await page.locator('#probe-once-time').evaluate(node => node.value), '', 'value unchanged');
+
+      await page.locator('#placeholder-probe').screenshot({ path: path.join(output, 'date-placeholder.png') });
+
+      // 使用者輸入與聚焦
+      await page.locator('#probe-repeat').selectOption('once');
+      await page.locator('#probe-date').fill('2026-12-05');
+      assert.notEqual(await shown('#probe-date', '::before'), '"年/月/日"');
+      assert.equal(await page.locator('#probe-date').evaluate(node => node.value), '2026-12-05');
+      await page.locator('#probe-datetime').focus();
+      assert.notEqual(await shown('#probe-datetime', '::before'), '"年/月/日 --:--"', 'focused field shows the browser format');
+      await page.locator('#probe-datetime').evaluate(node => node.blur());
+      assert.equal(await shown('#probe-datetime', '::before'), '"年/月/日 --:--"');
+
+      await context.close();
+    });
+
     await check('readfirst save bar counts fields across groups and discards or saves all', async () => {
       const { context, page, calls } = await fixture(browser);
       assert.equal(await page.locator('#settings-save-bar').count(), 1, 'detail column includes a conditional save bar');
