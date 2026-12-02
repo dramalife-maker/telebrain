@@ -371,24 +371,24 @@ code:
 ---
 ### Requirement: Settings page left navigation
 
-When the Settings tool is active, the UI SHALL present exactly eight inner navigation sections in the list column of the list-detail layout in this order: Chat, Inbox Rules, Inbox Whitelist, Brain, Agent, Models, System, and Logs. The Chat section SHALL contain Telegram bot token, admin id, home group id, optional home thread id, and the allowlist editor. The Inbox Rules section SHALL contain the existing inbox settings except the whitelist, which SHALL be in the Inbox Whitelist section. The Brain section SHALL contain brain agent, model, effort, and session reset hours. The Agent section SHALL contain the agent catalog editor and SHALL NOT contain the model catalog. The Models section SHALL contain the model catalog. The System section SHALL contain MCP host, MCP port, MCP token, database path, scheduler fields, and permissions. The Logs section SHALL show the daily log tail, refreshed every 3000 milliseconds only while that section is visible. Opening the Settings tool without a section SHALL show the Chat section. Save SHALL remain global to the configuration and SHALL appear in the save bar of the detail column while there are unsaved edits. Apply SHALL appear in the pending notice of the list column while saved changes are pending application. The Settings tool SHALL NOT show the page action row.
+When the Settings tool is active, the UI SHALL present the inner navigation sections in the list column of the list-detail layout, grouped under `AI`, `Telegram`, `待辦` and `系統`, in this order: `AI 總覽`, `AI Provider`, `Agent`, `大腦`, `聊天`, `收件匣`, `待辦類型`, `連線與連接埠`, `排程器`, `日誌`. The Chat section SHALL contain Telegram bot token, admin id, home group id, optional home thread id, and the allowlist editor. The Inbox section SHALL contain the tabs defined by the inbox requirement. The Brain section SHALL contain the cards defined by the brain requirement. The Agent section SHALL contain the agent catalog editor and SHALL NOT contain the model catalog. The AI Provider section SHALL contain the model catalog. The `連線與連接埠` section SHALL contain MCP host, MCP port, MCP token, database path and permissions. The `排程器` section SHALL contain the scheduler fields. The `日誌` section SHALL show the daily log tail, refreshed every 3000 milliseconds only while that section is visible. Opening the Settings tool without a section SHALL show the Chat section, and `section=whitelist` SHALL open the Inbox section. Save SHALL remain global to the configuration and SHALL appear in the bottom bar defined by the save bar requirement while there are unapplied changes. The Settings tool SHALL NOT show the page action row.
 
 #### Scenario: First load shows Chat section
 
 - **WHEN** the Settings tool becomes active without a section
-- **THEN** the Chat section is visible and the other seven sections are not the active view
+- **THEN** the Chat section is visible and the other sections are not the active view
 
 #### Scenario: Switching sections does not save
 
 - **GIVEN** the operator has edited a field in Chat without saving
 - **WHEN** the operator selects the Brain section
-- **THEN** the Brain section becomes visible and the unsaved Chat edit remains in the page until Save or a full reload
+- **THEN** the Brain section becomes visible and the unsaved Chat edit remains in the page until it is saved and applied, discarded, or the page is reloaded
 
-#### Scenario: Models section is a distinct inner nav item
+#### Scenario: AI Provider section is distinct from Agent
 
 - **WHEN** the Settings tool is active
-- **THEN** the inner navigation includes a Models item distinct from Agent
-- **AND** selecting Models shows the model catalog
+- **THEN** the inner navigation includes an AI Provider item distinct from Agent
+- **AND** selecting AI Provider shows the model catalog
 - **AND** selecting Agent does not show the model catalog
 
 #### Scenario: Logs polling follows the section
@@ -397,11 +397,44 @@ When the Settings tool is active, the UI SHALL present exactly eight inner navig
 - **WHEN** the operator selects the Chat section
 - **THEN** the page stops requesting `GET /api/logs`
 
-#### Scenario: Save bar follows unsaved edits
+#### Scenario: Old whitelist link opens the inbox
 
-- **GIVEN** there are no unsaved edits
+- **WHEN** the operator opens `/settings?section=whitelist`
+- **THEN** the Inbox section is visible
+
+#### Scenario: Save bar follows unapplied changes
+
+- **GIVEN** there are no unapplied changes
 - **WHEN** the operator changes a field
-- **THEN** the save bar appears in the detail column with Save
+- **THEN** the bottom bar appears with `放棄` and `儲存並套用`
+
+
+<!-- @trace
+source: settings-redesign
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
+-->
 
 ---
 ### Requirement: Operator-facing copy never mentions YAML
@@ -833,12 +866,12 @@ code:
 ---
 ### Requirement: Settings UI can edit the brain briefing template
 
-The Settings page Brain section SHALL include a multi-line control for the brain briefing template. The control SHALL load the current stored value (empty when the database value is NULL). Saving an empty value SHALL clear the stored template (persist NULL). The control's help text SHALL state that an empty value uses the built-in default and that `{{agents}}` is the agent-list placeholder and `{{operator}}` is the operator-salutation placeholder. The page SHALL NOT claim that saving immediately rebriefs an already-open session.
+The Settings page Brain section SHALL include a control that opens a dialog with a multi-line editor for the brain briefing template. The editor SHALL load the current stored value (empty when the database value is NULL). Saving an empty value SHALL clear the stored template (persist NULL). The editor's help text SHALL state that an empty value uses the built-in default and that `{{agents}}` is the agent-list placeholder and `{{operator}}` is the operator-salutation placeholder. The page SHALL NOT claim that saving immediately rebriefs an already-open session.
 
-#### Scenario: Brain section shows briefing editor
+#### Scenario: Brain section opens the briefing editor
 
-- **WHEN** the operator opens the Brain section
-- **THEN** the Brain section contains a multi-line field for the briefing template
+- **WHEN** the operator opens the Brain section and chooses the briefing control
+- **THEN** a dialog shows a multi-line field for the briefing template
 
 #### Scenario: Empty briefing save clears stored template
 
@@ -847,17 +880,30 @@ The Settings page Brain section SHALL include a multi-line control for the brain
 
 
 <!-- @trace
-source: operator-salutation
-updated: 2026-09-05
+source: settings-redesign
+updated: 2026-12-02
 code:
-  - src/db/settings.rs
-  - src/config.rs
-  - src/db/schema.sql
-  - src/brain.rs
-  - src/settings/page.html
-  - src/settings/tests.rs
-  - src/main.rs
-  - src/db/store.rs
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
 -->
 
 ---
@@ -943,56 +989,64 @@ code:
 ---
 ### Requirement: Settings page manages inbox whitelist, digest times, and retention
 
-The settings page SHALL let the operator view and edit DM and group inbox whitelist entries (chat id and optional display label), digest clock times, and retention day settings. When the user client is connected, the page SHALL allow adding whitelist entries by picking from recent dialogs, prefilling the display label from the dialog title when available. Saving SHALL persist through the settings API into SQLite-backed storage.
+The settings page SHALL let the operator view and edit the watched direct chats and groups through the inbox requirement, the digest clock times, and the retention day settings. The digest times and retention days SHALL be edited in the tab `摘要與保留` and saved with `儲存並套用`. The watched chats SHALL be picked from the chats of the connected account and saved immediately through the inbox save API into SQLite-backed storage, prefilling the display label from the dialog title when available.
 
 #### Scenario: Digest times editable in UI
 
-- **WHEN** the operator changes digest times on the settings page and saves
+- **WHEN** the operator changes digest times on the settings page and saves and applies
 - **THEN** a subsequent settings load shows the new times
 
-#### Scenario: Recent-dialog picker requires connected client
+#### Scenario: Chat picker requires a connected account
 
 - **WHEN** the user client is not connected
-- **THEN** the recent-dialog picker is unavailable or disabled
+- **THEN** `監聽的對話` offers `前往帳號連線` instead of the chat list
 - **WHEN** the user client is connected
-- **THEN** the operator can add a whitelist entry from the recent-dialog list
+- **THEN** the operator can tick chats in the list
 
-#### Scenario: Whitelist editor shows id and label
-
-- **WHEN** the operator opens the inbox settings section
-- **THEN** DM and group whitelist editors expose chat id and display label fields per entry
-
-#### Scenario: Pick prefills label from dialog title
+#### Scenario: Ticked chat keeps its title as label
 
 - **WHEN** the user client is connected
-- **AND** the operator picks a recent dialog that includes a title
-- **THEN** the new whitelist row includes that title as the display label
+- **AND** the operator ticks a chat that has a title
+- **THEN** the saved whitelist entry includes that title as the display label
 
 
 <!-- @trace
-source: inbox-whitelist-labels
-updated: 2026-09-05
+source: settings-redesign
+updated: 2026-12-02
 code:
-  - src/db/schema.sql
-  - src/inbox/whitelist.rs
-  - src/db/store.rs
-  - src/settings/page.html
-  - src/config.rs
-  - src/telegram_user/receive.rs
-  - src/settings/tests.rs
-  - src/db/settings.rs
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
 -->
 
 ---
 ### Requirement: Settings page prefills stored user-client API credentials
 
-When SQLite-backed settings already contain user-client `api_id` and `api_hash`, the settings page login section SHALL prefill `api_id` on load and SHALL present `api_hash` in a masked or already-set form so a save or re-login can keep the stored hash without requiring the operator to retype it. The page SHALL NOT display the raw session secret.
+When SQLite-backed settings already contain user-client `api_id` and `api_hash`, a re-login SHALL use them without asking the operator to retype them and SHALL NOT display the hash; the `api_hash` SHALL stay masked or already-set when the credential fields are shown by `更換 API 金鑰`, which starts the fields empty. The page SHALL NOT display the raw session secret.
 
-#### Scenario: Prefill api_id after prior login
+#### Scenario: Re-login skips stored credentials
 
-- **WHEN** settings contain a stored user-client api_id
-- **AND** the operator opens the settings inbox/user-client section
-- **THEN** the api_id field is populated from settings
+- **WHEN** settings contain a stored user-client api_id and api_hash
+- **AND** the operator chooses `重新登入`
+- **THEN** the dialog asks only for the phone number and code
 
 #### Scenario: Masked api_hash keeps prior value on login start
 
@@ -1000,21 +1054,32 @@ When SQLite-backed settings already contain user-client `api_id` and `api_hash`,
 - **AND** the operator starts login without typing a new hash
 - **THEN** the login flow uses the previously stored api_hash
 
+
 <!-- @trace
-source: persist-user-client-api-creds
-updated: 2026-09-05
+source: settings-redesign
+updated: 2026-12-02
 code:
-  - src/main.rs
-  - src/settings/tests.rs
-  - src/settings/page.html
-  - src/db/settings.rs
-  - AGENTS.md
-  - inbox/last_digest_end.utc
-  - src/config.rs
-  - src/settings/handlers.rs
-  - src/settings/state.rs
-  - src/db/schema.sql
-  - src/db/store.rs
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
 -->
 
 ---
@@ -1049,43 +1114,50 @@ code:
 ---
 ### Requirement: Settings page edits heartbeat settings
 
-The settings page SHALL provide a heartbeat section with an enable toggle, an interval in minutes, and an optional active-hours field in `HH:MM-HH:MM` form. The section SHALL show the currently stored values on load and submit them with the rest of the settings on save. Invalid values SHALL be reported using the page's existing field-error display and SHALL NOT be saved.
+The Automation tool SHALL provide a `心跳` section with an enable toggle, an interval in minutes, and an optional active-hours field in `HH:MM-HH:MM` form. The section SHALL show the currently stored values on load and SHALL carry its own bar with `放棄` and `儲存並套用` that saves all settings. Invalid values SHALL be reported using the page's existing field-error display and SHALL NOT be saved.
 
 #### Scenario: Stored values are shown
 
 - **GIVEN** stored heartbeat settings are enabled, interval 15, active hours `08:00-23:00`
-- **WHEN** the settings page loads
-- **THEN** the heartbeat section shows enabled, 15, and `08:00-23:00`
+- **WHEN** the operator opens `心跳` in the Automation tool
+- **THEN** the section shows enabled, 15, and `08:00-23:00`
 
 #### Scenario: Enabling the heartbeat persists
 
-- **WHEN** the user turns on the toggle and saves
+- **WHEN** the user turns on the toggle and chooses `儲存並套用`
 - **THEN** the stored `heartbeat_enabled` becomes true
 
 #### Scenario: Malformed active hours are reported
 
-- **WHEN** the user enters `25:00-26:00` as active hours and saves
+- **WHEN** the user enters `25:00-26:00` as active hours and chooses `儲存並套用`
 - **THEN** the page reports a field error and nothing is saved
 
+
 <!-- @trace
-source: add-heartbeat
-updated: 2026-10-22
+source: settings-redesign
+updated: 2026-12-02
 code:
-  - src/db/settings.rs
-  - src/db/store.rs
-  - src/lib.rs
-  - README.md
-  - src/db/schema.sql
-  - src/heartbeat.rs
-  - src/main.rs
-  - src/config.rs
-  - src/mcp/tools.rs
-  - src/settings/handlers.rs
-  - src/settings/page.html
-  - src/agents/profiles/claude_code.rs
-  - src/settings/tests.rs
-  - src/brain.rs
   - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
 -->
 
 ---
@@ -1293,29 +1365,57 @@ code:
 ---
 ### Requirement: Settings group list
 
-The Settings tool SHALL list its groups under the headings Telegram (Chat, Inbox Rules, Inbox Whitelist), Brain and Agent (Brain, Agent, Models) and System (System, Logs). Each group SHALL show a one-line summary of its current values, `未儲存` when it has unsaved edits, and otherwise `待套用` when its saved changes are pending application in this tab. A search field SHALL filter the groups by group name, field name and collection item name (allowed chat label, agent name, model id), case-insensitively, and SHALL highlight the matching fields of the selected group. The detail column SHALL state how its changes take effect.
+The Settings tool SHALL show a one-line summary of the current values for each group that has one, and SHALL mark a group with `未套用` when it has unsaved edits or when its saved changes are pending application in this tab. A search field SHALL filter the groups by group name, field name and collection item name (allowed chat label, agent name, model id), case-insensitively, and SHALL highlight the matching fields of the selected group. The detail column SHALL state how its changes take effect.
 
 #### Scenario: Search a field
 
 - **WHEN** the operator searches `摘要時間`
-- **THEN** only the Inbox Rules group is listed
+- **THEN** only the Inbox group is listed
 - **AND** selecting it highlights the digest time field
 
-#### Scenario: Unsaved badge
+#### Scenario: Unapplied marker
 
 - **WHEN** the operator changes the admin id
-- **THEN** the Chat group shows `未儲存`
+- **THEN** the Chat group is marked `未套用`
+
+
+<!-- @trace
+source: settings-redesign
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
+-->
 
 ---
 ### Requirement: Read-first settings rows
 
-In the Chat, Inbox Rules, Brain and System groups, each single-value field SHALL first show its name and current value with an edit control, and SHALL show its input only after the operator selects edit. Confirming SHALL keep the new value as an unsaved edit; cancelling SHALL restore the value held before editing. A field that fails validation SHALL open in edit mode with its error. The bot token, the user-client API hash and the todo destination token SHALL show `••••` followed by their hint and `已鎖定`, or `未設定` without a hint, and SHALL accept a new value only through a replace control that opens a password input. A secret that was not replaced SHALL be submitted as the mask placeholder.
+In the Chat, Inbox digest and retention, Brain and System groups, each single-value field SHALL first show its name and current value with an edit control, and SHALL show its input only after the operator selects edit. Confirming SHALL keep the new value as an unapplied edit; cancelling SHALL restore the value held before editing. A field that fails validation SHALL open in edit mode with its error. The bot token SHALL show `••••` followed by its hint and `已鎖定`, or `未設定` without a hint, and SHALL accept a new value only through a replace control that opens a password input. A secret that was not replaced SHALL be submitted as the mask placeholder. The user-client API hash SHALL NOT be a row; it is entered only in the inbox connection dialog.
 
 #### Scenario: Edit and cancel
 
 - **GIVEN** the admin id is `123`
 - **WHEN** the operator edits it to `456` and cancels
-- **THEN** the field shows `123` and there are no unsaved edits
+- **THEN** the field shows `123` and there are no unapplied edits
 
 #### Scenario: Replace the bot token
 
@@ -1327,26 +1427,82 @@ In the Chat, Inbox Rules, Brain and System groups, each single-value field SHALL
 - **WHEN** the operator saves without replacing the bot token
 - **THEN** the submitted `chat.token` is the mask placeholder
 
+
+<!-- @trace
+source: settings-redesign
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
+-->
+
 ---
 ### Requirement: Settings save bar and pending notice
 
-While there are unsaved edits, the detail column SHALL show the number of changed fields with Discard and Save. Save SHALL save every group. Discard SHALL restore every field to the saved value and close open edits. While `settings_pending_apply` is true, the list column SHALL show that saved changes take effect after a restart, naming the saved groups when this tab recorded them, with an Apply control. Apply SHALL open a confirmation dialog that states the restart, the handling of new Telegram messages and the 60-second wait for running work, and SHALL send the apply request only after confirmation.
+While there are unsaved edits or saved changes that are not applied, the page SHALL show a bottom bar with the number of changed fields, `放棄` and `儲存並套用`. `儲存並套用` SHALL open a confirmation dialog that states the restart, the handling of new Telegram messages and the 60-second wait for running work, and SHALL save every group and then send the apply request only after confirmation. `放棄` SHALL restore every field to the saved value and close open edits. While `settings_pending_apply` is true, the bar SHALL say that saved changes take effect after a restart, naming the saved groups when this tab recorded them.
 
 #### Scenario: Count changes across groups
 
 - **WHEN** the operator changes one field in Chat and one in System
-- **THEN** the save bar shows 2 unsaved changes
+- **THEN** the bar shows 2 changes that are not applied
 
-#### Scenario: Pending notice after reload
+#### Scenario: Pending bar after reload
 
 - **GIVEN** settings were saved and not applied
 - **WHEN** the operator reloads the page
-- **THEN** the pending notice is shown without group names
+- **THEN** the bar is shown without group names
 
 #### Scenario: Cancel apply
 
-- **WHEN** the operator opens Apply and cancels the dialog
-- **THEN** no apply request is sent
+- **WHEN** the operator opens `儲存並套用` and cancels the dialog
+- **THEN** neither a save nor an apply request is sent
+
+
+<!-- @trace
+source: settings-redesign
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
+-->
 
 ---
 ### Requirement: Allowed chat list
@@ -1365,21 +1521,9 @@ The Chat section SHALL list allowed chats below its single-value fields. Each co
 - **THEN** the chat remains and there are no unsaved edits
 
 ---
-### Requirement: Inbox whitelist group
-
-The Inbox Whitelist section SHALL show direct-message and group tabs with their entry counts, the entries of the selected tab, and recent dialogs of the same kind that are not yet whitelisted. Adding a recent dialog SHALL add it to the selected tab, mark it as newly added and remove it from the recent list. `＋ 新增私訊` and `＋ 新增群組` SHALL insert the new blank entry at the top of that tab's list. Removing an entry SHALL mark the whitelist as unsaved. When the user client is not connected, the recent list SHALL show the existing hint. The Inbox Rules section SHALL link to the Inbox Whitelist section. Opening `section=whitelist` SHALL show the Inbox Whitelist section.
-
-#### Scenario: Add from recent dialogs
-
-- **GIVEN** a recent group dialog `讀書會` that is not whitelisted
-- **WHEN** the operator selects the group tab and adds `讀書會`
-- **THEN** `讀書會` appears in the group list marked as newly added
-- **AND** it no longer appears in the recent list
-
----
 ### Requirement: Agent list
 
-The Agent section SHALL show a searchable list in a fixed-height scrolling frame. Each agent SHALL show its name, profile and model, `good_at` text and enabled state, and SHALL expand to offer edit, enable or disable, and delete. Search SHALL match name and `good_at` text case-insensitively. Adding an agent SHALL open an empty editor at the top of the list. Deleting SHALL require confirmation in a dialog that names the agent and offers disabling instead. The section SHALL state that changes take effect on the next session after saving.
+The Agent section SHALL show a searchable list in a fixed-height scrolling frame. Each agent SHALL show its name, profile and model, `good_at` text and enabled state, and SHALL expand to offer edit, enable or disable, and delete. Search SHALL match name and `good_at` text case-insensitively. Adding an agent SHALL open an empty editor at the top of the list. Deleting SHALL require confirmation in a dialog that names the agent and offers disabling instead. The section SHALL state that changes take effect on the next session after they are applied.
 
 #### Scenario: Search by skill
 
@@ -1390,18 +1534,35 @@ The Agent section SHALL show a searchable list in a fixed-height scrolling frame
 #### Scenario: Disable instead of delete
 
 - **WHEN** the operator deletes `審查` and chooses to disable instead
-- **THEN** `審查` remains and is disabled as an unsaved edit
+- **THEN** `審查` remains and is disabled as an unapplied edit
 
----
-### Requirement: Personal account row
 
-The Inbox Rules section SHALL show the user-client connection state as a read-first row with the values connected, needs re-login, or not configured. Selecting login or re-login SHALL reveal the existing login steps, and completing or cancelling login SHALL collapse them.
-
-#### Scenario: Connected account
-
-- **GIVEN** the user client is connected
-- **WHEN** the Inbox Rules section renders
-- **THEN** the personal account row shows that it is connected and the login steps are hidden
+<!-- @trace
+source: settings-redesign
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
+-->
 
 ---
 ### Requirement: Shared confirmation dialog
@@ -1768,4 +1929,201 @@ tests:
   - database/repository/followup_test.go
   - database/repository/todo_sync_test.go
   - services/todosync/engine_test.go
+-->
+
+---
+### Requirement: Settings navigation groups and effect labels
+
+The settings side menu SHALL group sections as AI (`AI 總覽`, `AI Provider`, `Agent`, `大腦`), Telegram (`聊天`, `收件匣`), 待辦 (`待辦類型`) and 系統 (`連線與連接埠`, `排程器`, `日誌`), and SHALL mark a section that has unapplied changes. Each section heading SHALL state `立即生效` or `重啟後生效`. While changes that need a restart are unapplied, the page SHALL show a bar with `放棄` and `儲存並套用`. Every checkbox in settings SHALL be aligned to the right of its row.
+
+#### Scenario: Unapplied brain change
+
+- **WHEN** the operator changes the salutation in `大腦`
+- **THEN** `大腦` in the menu shows a marker and the page shows the bar with `放棄` and `儲存並套用`
+
+
+<!-- @trace
+source: settings-redesign
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
+-->
+
+---
+### Requirement: AI overview explains providers, agents and the brain
+
+The settings SHALL offer `AI 總覽` showing three connected cards — AI Provider (count and install state of each), Agent (count) and 大腦 (current agent, model and salutation) — each linking to its section, followed by short answers to how to change the brain and how to use a new AI tool.
+
+#### Scenario: Overview reflects install state
+
+- **GIVEN** Claude Code is installed and Cursor is not
+- **WHEN** the operator opens `AI 總覽`
+- **THEN** the provider card shows Claude Code as installed and Cursor as not installed, and selecting `管理 AI Provider` opens that section
+
+
+<!-- @trace
+source: settings-redesign
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
+-->
+
+---
+### Requirement: Brain section shows who answers and how
+
+The brain section SHALL contain a card `誰當大腦` with default agent, model and effort, and a card `對話方式` with the salutation, the session reset after inactivity in plain words, and a control that opens the briefing editor. It SHALL NOT contain heartbeat settings, which belong to the Automation tool.
+
+#### Scenario: Heartbeat moved
+
+- **WHEN** the operator opens the brain section
+- **THEN** no heartbeat field is shown, and the Automation tool's `心跳` section holds the heartbeat on/off, interval and active hours
+
+
+<!-- @trace
+source: settings-redesign
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
+-->
+
+---
+### Requirement: Inbox settings edit watched chats in place
+
+The inbox section SHALL have tabs `監聽的對話`, `摘要與保留` and `帳號連線`. When the user account is connected, `監聽的對話` SHALL list direct chats and groups with a search field, the number selected, a refresh control and the proactive advice switch, and each change SHALL save immediately through the inbox save API. When it is not connected, `帳號連線` SHALL offer `連接帳號`, opening a centered dialog with the steps `取得 API 金鑰`, `驗證碼`, `選對話`. When API credentials are already stored but the session is no longer valid, the section SHALL state that the account is disconnected and inbox collection is paused and SHALL offer `重新登入`, whose dialog skips the credential step, asks for the phone number, code and two-step password as needed, closes on success, and keeps the watched chats and advice setting; a `更換 API 金鑰` control SHALL reveal the credential fields.
+
+#### Scenario: Add a watched group without a wizard
+
+- **GIVEN** the account is connected
+- **WHEN** the operator ticks the group `週末登山社`
+- **THEN** it is saved immediately and the page stays on `監聽的對話`
+
+#### Scenario: Re-login after the session expired
+
+- **GIVEN** stored API credentials, three watched chats and an expired session
+- **WHEN** the operator chooses `重新登入`, enters the phone number and code
+- **THEN** no credential fields are asked, the dialog closes after login, and the three watched chats are unchanged
+
+
+<!-- @trace
+source: settings-redesign
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
+-->
+
+---
+### Requirement: Setup wizard embeds the shared inbox connection
+
+The first-run wizard's inbox step SHALL embed the same inbox connection component used by the settings dialog inside its step card, with the sub-steps `取得 API 金鑰`, `驗證碼`, `選對話`, `跳過` on the left and the primary action on the right, without opening a dialog.
+
+#### Scenario: Wizard inbox step
+
+- **WHEN** the wizard reaches the inbox step
+- **THEN** the credential fields appear inside the step card under the sub-step bar and no dialog is opened
+
+<!-- @trace
+source: settings-redesign
+updated: 2026-12-02
+code:
+  - CHANGELOG.md
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
+  - docs/design/frontend.md
+  - scripts/test-views.cjs
+  - views/css/pages.css
+  - views/index.html
+  - views/js/schedule/automation.js
+  - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
+  - views/js/settings/inbox-setup.js
+  - views/js/settings/inbox.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
+tests:
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
 -->

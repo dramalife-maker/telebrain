@@ -372,52 +372,40 @@ tests:
 ---
 ### Requirement: Inbox step reachable from settings
 
-The settings page's inbox section SHALL offer a control that opens the inbox wizard step. When the user account is already logged in, the step SHALL start at the chat picking screen with the current whitelists checked.
+The settings page's inbox section SHALL offer `連接帳號` or `重新登入` that opens the shared inbox connection in a dialog instead of the wizard page. When the user account is not connected and no API credentials are stored, the dialog SHALL start at the API key instructions. When API credentials are stored, the dialog SHALL skip the credential step and ask for the phone number and code.
 
 #### Scenario: Reopen after skipping
 
 - **GIVEN** the operator skipped the inbox step during setup
-- **WHEN** the operator opens it from the settings page
-- **THEN** it starts at the API ID instructions and completing it saves the whitelists
+- **WHEN** the operator chooses `連接帳號` from the settings page
+- **THEN** a dialog opens at the API key instructions and completing it saves the watched chats
+
 
 <!-- @trace
-source: setup-wizard-inbox-step
-updated: 2026-12-01
+source: settings-redesign
+updated: 2026-12-02
 code:
-  - AGENTS.md
   - CHANGELOG.md
-  - README.md
-  - application/settings/command/save_inbox_watch.go
-  - application/userclient/command/login.go
-  - cmd/server/providers.go
-  - cmd/server/wire.go
-  - cmd/server/wire_gen.go
-  - controllers/setup/controller.go
-  - controllers/setup/save_inbox.go
+  - application/userclient/query/status.go
+  - controllers/userclient/controller.go
   - docs/design/frontend.md
-  - domain/userclient/state.go
-  - routers/console.go
   - scripts/test-views.cjs
-  - services/userclient/service.go
   - views/css/pages.css
   - views/index.html
-  - views/js/app.js
+  - views/js/schedule/automation.js
   - views/js/settings/actions.js
+  - views/js/settings/ai-overview.js
+  - views/js/settings/chat.js
+  - views/js/settings/form.js
   - views/js/settings/inbox-setup.js
   - views/js/settings/inbox.js
-  - views/js/settings/setup.js
-  - views/js/shell/nav.js
+  - views/js/settings/providers.js
+  - views/js/settings/readfirst.js
+  - views/js/settings/state.js
+  - views/js/shell/url.js
 tests:
-  - application/settings/unit_test/command/save_inbox_watch_test.go
-  - application/userclient/unit_test/command/login_test.go
-  - cmd/server/user_client_wiring_test.go
-  - contract-tests/setup_inbox_test.go
-  - controllers/setup/controller_test.go
-  - controllers/setup/detect_test.go
-  - controllers/setup/save_inbox_test.go
-  - controllers/setup/use_free_port_test.go
-  - services/supervisor/supervisor_test.go
-  - services/userclient/service_test.go
+  - application/userclient/unit_test/query/status_test.go
+  - controllers/userclient/controller_test.go
 -->
 
 ---

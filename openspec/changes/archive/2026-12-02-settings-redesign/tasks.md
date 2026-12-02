@@ -15,4 +15,4 @@
 
 ## 4. 整體驗證
 
-- [ ] 4.1 [after: 2.2, 3.1] `make build`、`make test`、`make linter` 通過；`scripts/test-views.cjs` 通過；有改後端時 `make contract-test` 全綠；系統匣視窗實際看一次設定頁與精靈第 5 步。
+- [x] 4.1 [after: 2.2, 3.1] `make build`、`make test`、`make linter` 通過；`scripts/test-views.cjs` 通過；有改後端時 `make contract-test` 全綠；系統匣視窗實際看一次設定頁與精靈第 5 步。
