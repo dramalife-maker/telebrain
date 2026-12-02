@@ -15,7 +15,7 @@ WINRES_OUT ?= rsrc
 # 沒有 .git 又沒帶 VERSION 時的版號。
 WINRES_VERSION = $(or $(VERSION),0.0.0)
 
-.PHONY: init linter icon winres build build-desktop wire test contract-test
+.PHONY: init linter icon winres build build-desktop wire test contract-test contract-run
 
 init: ## Init project
 	@echo "init project..."
@@ -50,7 +50,11 @@ test: ## Run unit tests of the root and pkg modules
 	go test ./...
 	cd pkg && go test ./...
 
-contract-test: export GOWORK := off
-contract-test: export TELEBRAIN_BIN := $(CURDIR)/telebrain$(shell go env GOEXE)
-contract-test: build ## Run contract tests against the built executable
+# 契約測試是獨立 module（不在 go.work 內），GOWORK=off 只能套在 contract-run；build 要用 go.work。
+contract-test: build ## Build the executable, then run the contract tests against it
+	$(MAKE) contract-run
+
+contract-run: export GOWORK := off
+contract-run: export TELEBRAIN_BIN := $(CURDIR)/telebrain$(shell go env GOEXE)
+contract-run: ## Run the contract tests against the already built telebrain executable
 	cd contract-tests && go test -count=1 ./...
