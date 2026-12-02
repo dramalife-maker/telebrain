@@ -19,4 +19,4 @@
 ## Impact
 
 - 影響規格：`todo-connector-params`。
-- 影響程式：`domain/todosync`、`cmd/rdbms/migrate`（新 migration、`schema.sql`）、`database/repository`（todo sync）、`services/todosync`（抓取器、觸發點）、`controllers/todosync`、`services/mcp`（`mytodo_type_list`）、測試與契約測試。
+- 影響程式：`domain/todosync`、`cmd/rdbms/migrate`（新 migration）、`database/repository`（todo sync）、`services/todosync`（抓取器、觸發點）、`controllers/todosync`、`services/mcp`（`mytodo_type_list`）、測試與契約測試。

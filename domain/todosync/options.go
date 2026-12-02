@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -170,8 +171,10 @@ func containsPlaceholder(value any) bool {
 }
 
 // ParseOptions reads the choices of a tool result: the list at source.ListPath of the structured content, or else of
-// the content text parsed as JSON. Each item gives its value at ValuePath (trimmed, 1 to 500 characters) and its label
-// at LabelPath (the value when blank, cut to 100 characters); a repeated value keeps the first item. More than 200 items
+// the content text parsed as JSON. The options are text of an external service: every control character and line
+// separator of a value or label becomes a space and runs of whitespace collapse to one space. Each item gives its value at
+// ValuePath (1 to 500 characters after that cleaning) and its label at LabelPath (the value when blank, cut to 100
+// characters); a repeated value keeps the first item. More than 200 items
 // or an item without a usable value is an error and yields no options.
 func ParseOptions(source OptionsSource, result ToolResult) ([]Option, error) {
 	root := result.Structured
@@ -197,7 +200,7 @@ func ParseOptions(source OptionsSource, result ToolResult) ([]Option, error) {
 	seen := make(map[string]bool, len(items))
 	for index, item := range items {
 		raw, _ := scalarAt(item, source.ValuePath)
-		value := strings.TrimSpace(raw)
+		value := cleanOptionText(raw)
 		if value == "" {
 			return nil, fmt.Errorf("第 %d 筆選項的值是空的或找不到", index+1)
 		}
@@ -209,10 +212,22 @@ func ParseOptions(source OptionsSource, result ToolResult) ([]Option, error) {
 		}
 		seen[value] = true
 		label, _ := scalarAt(item, source.LabelPath)
-		if label = strings.TrimSpace(label); label == "" {
+		if label = cleanOptionText(label); label == "" {
 			label = value
 		}
 		options = append(options, Option{Value: value, Label: TruncateChars(label, OptionLabelMaxChars)})
 	}
 	return options, nil
+}
+
+// cleanOptionText turns every control character and line separator of text into a space and collapses runs of
+// whitespace, so an option cannot carry a line of its own into a prompt or a console.
+func cleanOptionText(text string) string {
+	spaced := strings.Map(func(char rune) rune {
+		if unicode.IsControl(char) {
+			return ' '
+		}
+		return char
+	}, text)
+	return strings.Join(strings.Fields(spaced), " ")
 }

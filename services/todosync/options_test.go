@@ -239,6 +239,22 @@ func Test_OptionsFetcher_FailureMessage_HidesTheTokenAndIsCut(t *testing.T) {
 
 // Feature: 參數選項抓取
 //
+//	Scenario: token 剛好跨在截斷點時，錯誤訊息不留 token 的任何片段
+func Test_OptionsFetcher_FailureMessage_HidesATokenThatCrossesTheCut(t *testing.T) {
+	f := newOptionsFixture(t, source("list_projects"))
+	message := strings.Repeat("x", errorTextLimit-5) + connectorToken + strings.Repeat("y", 50)
+	f.remote.script("list_projects", todosync.ToolResult{}, errors.New(message))
+
+	_ = f.fetcher.Refresh(f.ctx, f.id)
+
+	shown := f.cached(t, "param1").Error
+	if shown == nil || strings.Contains(*shown, "secret") || len([]rune(*shown)) != errorTextLimit || !strings.Contains(*shown, "••••") {
+		t.Fatalf("message %v", shown)
+	}
+}
+
+// Feature: 參數選項抓取
+//
 //	Scenario: 外部回傳 201 筆時保留舊選項並說明上限；200 筆可以
 //
 // spectra-scenario: todo-connector-params / Too many items

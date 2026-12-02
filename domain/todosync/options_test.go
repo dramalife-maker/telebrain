@@ -171,6 +171,10 @@ func Test_ParseOptions_Rules(t *testing.T) {
 		{name: "blank label uses the value", body: `{"projects":[{"id":"a","name":" "},{"id":"b"}]}`, want: []todosync.Option{{Value: "a", Label: "a"}, {Value: "b", Label: "b"}}},
 		{name: "duplicate keeps the first", body: `{"projects":[{"id":"a","name":"first"},{"id":"b","name":"B"},{"id":"a","name":"second"}]}`, want: []todosync.Option{{Value: "a", Label: "first"}, {Value: "b", Label: "B"}}},
 		{name: "value is trimmed", body: `{"projects":[{"id":" a ","name":"A"}]}`, want: []todosync.Option{{Value: "a", Label: "A"}}},
+		{name: "control characters and line separators become single spaces", body: `{"projects":[{"id":"a\nb\u0000c","name":"A\r\n\tB  C   D"}]}`, want: []todosync.Option{{Value: "a b c", Label: "A B C D"}}},
+		{name: "value of control characters only", body: `{"projects":[{"id":"\n\t\u0000","name":"A"}]}`, wantErr: "第 1 筆"},
+		{name: "label of control characters only uses the value", body: `{"projects":[{"id":"a","name":"\n "}]}`, want: []todosync.Option{{Value: "a", Label: "a"}}},
+		{name: "duplicate after cleaning keeps the first", body: `{"projects":[{"id":"a b","name":"first"},{"id":"a\nb","name":"second"}]}`, want: []todosync.Option{{Value: "a b", Label: "first"}}},
 		{name: "no list", body: `{"other":[]}`, wantErr: "找不到清單"},
 		{name: "list is an object", body: `{"projects":{}}`, wantErr: "找不到清單"},
 		{name: "not json", body: `not json`, wantErr: "不是 JSON"},

@@ -146,7 +146,7 @@ func (fetcher *OptionsFetcher) fetchParam(ctx context.Context, connector todosyn
 	options, fetchErr := fetcher.fetch(ctx, connector, source)
 	at := fetcher.now()
 	if fetchErr != nil {
-		message := todosync.ScrubSecret(todosync.TruncateChars(fetchErr.Error(), errorTextLimit), connector.Token)
+		message := todosync.TruncateChars(todosync.ScrubSecret(fetchErr.Error(), connector.Token), errorTextLimit)
 		return fetcher.store.RecordFetchError(ctx, connector.ID, param.Name, hash, message, at)
 	}
 	return fetcher.store.ReplaceOptions(ctx, connector.ID, param.Name, hash, options, at)
