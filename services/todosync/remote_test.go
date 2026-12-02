@@ -116,6 +116,36 @@ func (mcp *externalMCP) serve(writer http.ResponseWriter, request *http.Request)
 
 // Feature: 外部 MCP 用戶端
 //
+//	Scenario: 列出工具時帶出 annotations 的 readOnlyHint 與 destructiveHint
+//	  Given 三個工具：readOnlyHint 為真、destructiveHint 為假、沒有 annotations
+//	  When 列出工具
+//	  Then 前兩者帶出對應的提示，第三個是 false 與 nil
+func Test_Remote_ListTools_ReadsTheAnnotations(t *testing.T) {
+	mcp := newExternalMCP(t)
+	mcp.toolPages = [][]map[string]any{{
+		{"name": "reader", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"readOnlyHint": true}},
+		{"name": "gentle", "inputSchema": map[string]any{"type": "object"}, "annotations": map[string]any{"destructiveHint": false}},
+		{"name": "plain", "inputSchema": map[string]any{"type": "object"}},
+	}}
+
+	tools, err := todosync.NewRemote(0).ListTools(t.Context(), mcp.url(), "")
+
+	if err != nil || len(tools) != 3 {
+		t.Fatalf("tools %+v, err %v", tools, err)
+	}
+	if !tools[0].ReadOnlyHint || tools[0].DestructiveHint != nil {
+		t.Errorf("reader %+v", tools[0])
+	}
+	if tools[1].ReadOnlyHint || tools[1].DestructiveHint == nil || *tools[1].DestructiveHint {
+		t.Errorf("gentle %+v", tools[1])
+	}
+	if tools[2].ReadOnlyHint || tools[2].DestructiveHint != nil {
+		t.Errorf("plain %+v", tools[2])
+	}
+}
+
+// Feature: 外部 MCP 用戶端
+//
 //	Scenario: 列出工具（含分頁）並以 Bearer token 驗證；沒有 token 時不帶 Authorization（go-todo-sync: Connector and parameter parity）
 //	  Given 兩頁工具的外部 MCP 伺服器
 //	  When 帶 token 與不帶 token 各列一次

@@ -247,6 +247,9 @@ type RemoteTool struct {
 	Name        string
 	Description *string
 	InputSchema any
+	// ReadOnlyHint and DestructiveHint are the MCP annotations of the tool; DestructiveHint is nil when unset.
+	ReadOnlyHint    bool
+	DestructiveHint *bool
 }
 
 // ToolResult is what a tool call returned.

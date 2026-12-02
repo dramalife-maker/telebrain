@@ -2,7 +2,6 @@ package todosync
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -173,15 +172,21 @@ func containsPlaceholder(value any) bool {
 // OptionsErrorTextMaxChars is how many characters of a failed options fetch are kept.
 const OptionsErrorTextMaxChars = 500
 
+// ToolError is a tool call that the external service answered with an error result.
+type ToolError struct{ Text string }
+
+// Error implements error.
+func (err *ToolError) Error() string { return "外部工具回傳錯誤：" + err.Text }
+
 // FetchOptions calls the tool of source on the server and reads its result by ParseOptions. A tool that reports an
-// error is an error of the fetch.
+// error is a *ToolError.
 func FetchOptions(ctx context.Context, remote Remote, url, token string, source OptionsSource) ([]Option, error) {
 	result, err := remote.CallTool(ctx, url, token, source.Tool, source.Args)
 	if err != nil {
 		return nil, err
 	}
 	if result.IsError {
-		return nil, fmt.Errorf("外部工具回傳錯誤：%s", result.Text)
+		return nil, &ToolError{Text: result.Text}
 	}
 	return ParseOptions(source, result)
 }
@@ -192,29 +197,96 @@ func OptionsErrorText(err error, token string) string {
 	return TruncateChars(ScrubSecret(err.Error(), token), OptionsErrorTextMaxChars)
 }
 
+// OptionsLogText is OptionsErrorText without the text the external service returned in an error result.
+func OptionsLogText(err error, token string) string {
+	if _, reported := errors.AsType[*ToolError](err); reported {
+		return "外部工具回傳錯誤"
+	}
+	return OptionsErrorText(err, token)
+}
+
+// Limits of the list paths an options error names.
+const (
+	optionsListPathLimit = 5
+	optionsListPathDepth = 3
+)
+
 // ParseOptions reads the choices of a tool result: the list at source.ListPath of the structured content, or else of
 // the content text parsed as JSON. The options are text of an external service: every control character and line
 // separator of a value or label becomes a space and runs of whitespace collapse to one space. Each item gives its value at
 // ValuePath (1 to 500 characters after that cleaning) and its label at LabelPath (the value when blank, cut to 100
 // characters); a repeated value keeps the first item. More than 200 items
-// or an item without a usable value is an error and yields no options.
+// or an item without a usable value is an error and yields no options. A result without the list names the paths where
+// it holds lists.
 func ParseOptions(source OptionsSource, result ToolResult) ([]Option, error) {
-	root := result.Structured
-	switch root.(type) {
-	case map[string]any, []any:
-	default:
-		decoder := json.NewDecoder(strings.NewReader(result.Content))
-		decoder.UseNumber()
-		root = nil
-		if err := decoder.Decode(&root); err != nil {
-			return nil, errors.New("選項來源的回傳不是 JSON")
+	roots := resultRoots(result)
+	if len(roots) == 0 {
+		return nil, errors.New("選項來源的回傳不是 JSON")
+	}
+	for _, root := range roots {
+		if found, isFound := valueAt(root, source.ListPath); isFound {
+			if items, isList := found.([]any); isList {
+				return optionsOfItems(source, items)
+			}
 		}
 	}
-	found, isFound := valueAt(root, source.ListPath)
-	items, isList := found.([]any)
-	if !isFound || !isList {
-		return nil, fmt.Errorf("選項來源的回傳在 %s 找不到清單", source.ListPath)
+	var paths []string
+	for _, root := range roots {
+		if paths = listPaths(root); len(paths) > 0 {
+			break
+		}
 	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("選項來源的回傳在 %s 找不到清單；回傳裡沒有清單", source.ListPath)
+	}
+	return nil, fmt.Errorf("選項來源的回傳在 %s 找不到清單；回傳裡的清單在：%s", source.ListPath, strings.Join(paths, "、"))
+}
+
+// listPaths names up to optionsListPathLimit lists inside objects at most optionsListPathDepth levels deep, shallowest
+// first and by key within a level; only paths, never values.
+func listPaths(root any) []string {
+	type node struct {
+		path   string
+		object map[string]any
+		depth  int
+	}
+	top, isObject := root.(map[string]any)
+	if !isObject {
+		return nil
+	}
+	var found []string
+	queue := []node{{object: top}}
+	for len(queue) > 0 && len(found) < optionsListPathLimit {
+		current := queue[0]
+		queue = queue[1:]
+		keys := make([]string, 0, len(current.object))
+		for key := range current.object {
+			if key != "" && !strings.Contains(key, ".") {
+				keys = append(keys, key)
+			}
+		}
+		slices.Sort(keys)
+		for _, key := range keys {
+			path := key
+			if current.path != "" {
+				path = current.path + "." + key
+			}
+			switch child := current.object[key].(type) {
+			case []any:
+				if len(found) < optionsListPathLimit {
+					found = append(found, path)
+				}
+			case map[string]any:
+				if current.depth+1 < optionsListPathDepth {
+					queue = append(queue, node{path: path, object: child, depth: current.depth + 1})
+				}
+			}
+		}
+	}
+	return found
+}
+
+func optionsOfItems(source OptionsSource, items []any) ([]Option, error) {
 	if len(items) > MaxOptions {
 		return nil, fmt.Errorf("選項超過 %d 筆上限", MaxOptions)
 	}

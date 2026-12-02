@@ -145,6 +145,8 @@ func (fetcher *OptionsFetcher) fetchParam(ctx context.Context, connector todosyn
 	options, fetchErr := todosync.FetchOptions(ctx, fetcher.remote, connector.URL, connector.Token, source)
 	at := fetcher.now()
 	if fetchErr != nil {
+		slog.WarnContext(ctx, "fetching the options of a connector parameter failed",
+			"connector_id", connector.ID, "param", param.Name, "tool", source.Tool, "error", todosync.OptionsLogText(fetchErr, connector.Token))
 		return fetcher.store.RecordFetchError(ctx, connector.ID, param.Name, hash, todosync.OptionsErrorText(fetchErr, connector.Token), at)
 	}
 	return fetcher.store.ReplaceOptions(ctx, connector.ID, param.Name, hash, options, at)

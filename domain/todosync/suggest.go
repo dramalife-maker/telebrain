@@ -36,7 +36,20 @@ type Suggestion struct {
 	Notes      string
 	// Instruction is the drafted instruction for the brain, built from Params; empty without parameters.
 	Instruction string
+	// Sampled is the outcome of calling the options source of a parameter, by parameter name; only parameters with an
+	// options source that was looked at have an entry.
+	Sampled map[string]SampledOptions
 }
+
+// SampledOptions is what calling the options source of a suggested parameter gave: Options when the paths were found in
+// the real result, else Options is nil and Note says why the first paths were kept.
+type SampledOptions struct {
+	Options []Option
+	Note    string
+}
+
+// NotReadOnlyNote is the note of an options source whose tool was not called.
+const NotReadOnlyNote = "工具未標示唯讀，未試抓"
 
 // BuildSuggestPrompt asks for the settings of a connector for the tools. The tool list is untrusted data of an external
 // server: every field is sanitized, a description and a schema are cut to SuggestFieldLimit and the list to

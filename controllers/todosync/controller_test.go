@@ -33,13 +33,18 @@ func (trigger *stubTrigger) IsRunning() bool { return trigger.running }
 
 // scriptedSuggester answers every analysis with the same text, or fails; it remembers how often it was asked.
 type scriptedSuggester struct {
-	answer  string
+	answer string
+	// later, when set, answers every analysis after the first.
+	later   string
 	failure error
 	asked   int
 }
 
 func (fake *scriptedSuggester) Suggest(context.Context, string) (string, error) {
 	fake.asked++
+	if fake.asked > 1 && fake.later != "" {
+		return fake.later, fake.failure
+	}
 	return fake.answer, fake.failure
 }
 
@@ -521,6 +526,51 @@ func Test_Controller_Suggest_ReturnsTheInstructionDraft(t *testing.T) {
 	empty, present := decodeObject(t, withoutParams)["instruction"]
 	if !present || empty != "" {
 		t.Fatalf("suggest without params = %s", withoutParams)
+	}
+}
+
+// Feature: 連接器 API
+//
+//	Scenario: POST /api/todo-connectors/suggest 對唯讀選項來源實際試抓，回應的參數帶 options，或帶 options_note
+//	  Given 伺服器的 list_projects 回傳 result.items；agent 先猜 projects，再挑 result.items、key、title
+//	  When 建議；再讓 agent 挑出不存在的路徑；再把選項來源工具改名 sync_projects（沒有標註）
+//	  Then 第一次 params[0] 的 list_path 為 result.items 且 options 為 MIR／MIR 專案、沒有 options_note；第二次沒有 options、有 options_note；第三次 options_note 為「工具未標示唯讀，未試抓」
+func Test_Controller_Suggest_SamplesTheOptionsSource(t *testing.T) {
+	h := newHarness(t)
+	h.remote.Tools = []todosync.RemoteTool{{Name: "create_task", InputSchema: map[string]any{}}, {Name: "list_projects", InputSchema: map[string]any{}}}
+	h.remote.Result = todosync.ToolResult{Structured: map[string]any{"result": map[string]any{"items": []any{map[string]any{"key": "MIR", "title": "MIR 專案"}}}}}
+	body := `{"url":"http://z.example/mcp"}`
+	h.suggester.answer = `{"create_tool":"create_task","create_args":{"name":"{{title}}","project":"{{param.project}}"},"update_tool":null,"update_args":null,"id_path":"id","status_map":{"open":null,"doing":null,"done":null,"cancelled":null},"params":[{"name":"project","label":"專案","description":"","required":true,"default":null,"options_source":{"tool":"list_projects","args":{},"list_path":"projects","value_path":"id","label_path":"name"}}],"notes":""}`
+	h.suggester.later = `{"list_path":"result.items","value_path":"key","label_path":"title"}`
+
+	_, adopted := h.send(t, http.MethodPost, "/api/todo-connectors/suggest", body)
+	h.suggester.asked = 0
+	h.suggester.later = `{"list_path":"result.items","value_path":"nope","label_path":"title"}`
+	_, rejected := h.send(t, http.MethodPost, "/api/todo-connectors/suggest", body)
+	h.suggester.asked = 0
+	h.remote.Tools[1].Name = "sync_projects"
+	h.suggester.answer = strings.Replace(h.suggester.answer, "list_projects", "sync_projects", 1)
+	_, unmarked := h.send(t, http.MethodPost, "/api/todo-connectors/suggest", body)
+
+	first := func(raw string) map[string]any {
+		params, _ := decodeObject(t, raw)["params"].([]any)
+		param, _ := params[0].(map[string]any)
+		return param
+	}
+	source, _ := first(adopted)["options_source"].(map[string]any)
+	options, _ := first(adopted)["options"].([]any)
+	if source["list_path"] != "result.items" || len(options) != 1 || first(adopted)["options_note"] != nil {
+		t.Fatalf("adopted: %s", adopted)
+	}
+	if option, _ := options[0].(map[string]any); option["value"] != "MIR" || option["label"] != "MIR 專案" {
+		t.Fatalf("option: %s", adopted)
+	}
+	rejectedSource, _ := first(rejected)["options_source"].(map[string]any)
+	if note, _ := first(rejected)["options_note"].(string); first(rejected)["options"] != nil || note == "" || rejectedSource["list_path"] != "projects" {
+		t.Fatalf("rejected: %s", rejected)
+	}
+	if first(unmarked)["options"] != nil || first(unmarked)["options_note"] != "工具未標示唯讀，未試抓" {
+		t.Fatalf("unmarked: %s", unmarked)
 	}
 }
 

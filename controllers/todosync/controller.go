@@ -425,9 +425,25 @@ func (controller *Controller) Suggest(req *handler.BodyRequest[Object]) error {
 	return req.Ctx.JSON(fiber.Map{
 		"ok": true, "create_tool": suggestion.CreateTool, "create_args": suggestion.CreateArgs,
 		"update_tool": suggestion.UpdateTool, "update_args": suggestion.UpdateArgs, "id_path": suggestion.IDPath,
-		"status_map": suggestion.StatusMap.JSON(), "params": suggestion.Params, "notes": suggestion.Notes,
+		"status_map": suggestion.StatusMap.JSON(), "params": suggestedParams(suggestion), "notes": suggestion.Notes,
 		"instruction": suggestion.Instruction,
 	})
+}
+
+// suggestedParamJSON is a suggested parameter with what sampling its options source gave: options, or options_note.
+type suggestedParamJSON struct {
+	todosync.Param
+	Options     []todosync.Option `json:"options,omitempty"`
+	OptionsNote string            `json:"options_note,omitempty"`
+}
+
+func suggestedParams(suggestion todosync.Suggestion) []suggestedParamJSON {
+	listed := make([]suggestedParamJSON, 0, len(suggestion.Params))
+	for _, param := range suggestion.Params {
+		sampled := suggestion.Sampled[param.Name]
+		listed = append(listed, suggestedParamJSON{Param: param, Options: sampled.Options, OptionsNote: sampled.Note})
+	}
+	return listed
 }
 
 // OptionsPreview fetches the choices of an options source from the server of a connector that is not saved yet, or whose

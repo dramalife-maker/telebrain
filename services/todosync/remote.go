@@ -86,6 +86,10 @@ func (remote *Remote) ListTools(ctx context.Context, url, token string) ([]todos
 		}
 		for _, tool := range page.Tools {
 			listed := todosync.RemoteTool{Name: tool.Name, InputSchema: tool.InputSchema}
+			if tool.Annotations != nil {
+				listed.ReadOnlyHint = tool.Annotations.ReadOnlyHint
+				listed.DestructiveHint = tool.Annotations.DestructiveHint
+			}
 			if tool.Description != "" {
 				description := tool.Description
 				listed.Description = &description

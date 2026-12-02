@@ -2,6 +2,7 @@ package todosync_test
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -207,5 +208,95 @@ func Test_ParseOptions_Rules(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Feature: 抓選項錯誤指出清單在哪裡
+//
+//	Scenario: 清單路徑錯時，錯誤列出回傳裡實際有清單的路徑，不含任何值（todo-connector-params: Error names the real list）
+//	  Given list_path 為 projects，但工具回 {"data":{"items":[{"id":"1"}]}}
+//	  When 解析選項
+//	  Then 錯誤是「選項來源的回傳在 projects 找不到清單；回傳裡的清單在：data.items」，不含「1」之外的任何值
+//
+// spectra-scenario: todo-connector-params / Error names the real list
+func Test_ParseOptions_ErrorNamesTheRealList(t *testing.T) {
+	_, err := todosync.ParseOptions(projectSource, todosync.ToolResult{Structured: decode(t, `{"data":{"items":[{"id":"secret-value-1"}]}}`)})
+
+	want := "選項來源的回傳在 projects 找不到清單；回傳裡的清單在：data.items"
+	if err == nil || err.Error() != want || strings.Contains(err.Error(), "secret-value-1") {
+		t.Fatalf("err %v", err)
+	}
+}
+
+// Feature: 抓選項錯誤指出清單在哪裡
+//
+//	Scenario: 結構化內容裡沒有清單時改讀文字 JSON（todo-connector-params: Text JSON is read when structured content lacks the list）
+//	  Given 結構化內容是 {"ok":true}，文字是 {"projects":[{"id":"1","name":"A"}]}
+//	  When 以 list_path projects 解析
+//	  Then 得到一個選項 1 顯示 A；結構化內容有清單時以結構化為準
+//
+// spectra-scenario: todo-connector-params / Text JSON is read when structured content lacks the list
+func Test_ParseOptions_ReadsTheTextWhenStructuredContentLacksTheList(t *testing.T) {
+	structuredOnly := todosync.ToolResult{Structured: decode(t, `{"ok":true}`), Content: `{"projects":[{"id":"1","name":"A"}]}`}
+	both := todosync.ToolResult{Structured: decode(t, `{"projects":[{"id":"s","name":"S"}]}`), Content: `{"projects":[{"id":"t","name":"T"}]}`}
+
+	fromText, textErr := todosync.ParseOptions(projectSource, structuredOnly)
+	fromStructured, structuredErr := todosync.ParseOptions(projectSource, both)
+
+	if textErr != nil || len(fromText) != 1 || fromText[0] != (todosync.Option{Value: "1", Label: "A"}) {
+		t.Fatalf("text %+v (%v)", fromText, textErr)
+	}
+	if structuredErr != nil || len(fromStructured) != 1 || fromStructured[0].Value != "s" {
+		t.Fatalf("structured %+v (%v)", fromStructured, structuredErr)
+	}
+}
+
+// Feature: 抓選項錯誤指出清單在哪裡
+//
+//	Scenario: 沒有清單就說沒有；最多列 5 個、最深 3 層、淺的先列；陣列根與含點的鍵不列（todo-connector-params: Options fetch errors show where lists are）
+//	  Given 回傳 {"a":1}、七個頂層清單、清單在四層深的位置、陣列根
+//	  When 解析選項
+//	  Then 依序得到「回傳裡沒有清單」、前五個依鍵排序的路徑、不列四層深的路徑、陣列根與含點的鍵都沒有清單
+func Test_ParseOptions_ListPathsInTheError(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"no list", `{"a":1}`, "；回傳裡沒有清單"},
+		{"at most five, by key", `{"g":[],"f":[],"e":[],"d":[],"c":[],"b":[],"a":[]}`, "；回傳裡的清單在：a、b、c、d、e"},
+		{"shallow first", `{"x":{"deep":[]},"z":[]}`, "；回傳裡的清單在：z、x.deep"},
+		{"three levels", `{"a":{"b":{"c":[]}}}`, "；回傳裡的清單在：a.b.c"},
+		{"four levels are not listed", `{"a":{"b":{"c":{"d":[]}}}}`, "；回傳裡沒有清單"},
+		{"array root", `[{"items":[]}]`, "；回傳裡沒有清單"},
+		{"key with a dot", `{"a.b":[]}`, "；回傳裡沒有清單"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, err := todosync.ParseOptions(projectSource, todosync.ToolResult{Content: test.body})
+
+			want := "選項來源的回傳在 projects 找不到清單" + test.want
+			if err == nil || err.Error() != want {
+				t.Fatalf("err %v, want %s", err, want)
+			}
+		})
+	}
+}
+
+// Feature: 抓選項失敗的日誌
+//
+//	Scenario: 工具回報錯誤與一般錯誤的日誌文字：前者不帶外部回的文字，後者遮蔽 token（todo-connector-params: Options fetch errors show where lists are）
+//	  Given 一個 ToolError（文字含 token 與內容）與一個含 token 的一般錯誤
+//	  When 取日誌文字
+//	  Then 前者只有「外部工具回傳錯誤」；後者不含 token
+func Test_OptionsLogText(t *testing.T) {
+	reported := &todosync.ToolError{Text: "denied secret-abcd, rows: 張三"}
+	plain := errors.New("401 for secret-abcd")
+
+	if got := todosync.OptionsLogText(reported, "secret-abcd"); got != "外部工具回傳錯誤" {
+		t.Fatalf("reported %q", got)
+	}
+	if got := todosync.OptionsLogText(plain, "secret-abcd"); strings.Contains(got, "secret-abcd") || !strings.Contains(got, "401") {
+		t.Fatalf("plain %q", got)
 	}
 }

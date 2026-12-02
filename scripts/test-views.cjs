@@ -11618,6 +11618,80 @@ async function check(name, body) {
       await context.close();
     });
 
+    // spectra-scenario: todo-connector-params / Paths come from the real result
+    await check('suggestion that carries sampled options fills the dropdown without a preview call', async () => {
+      const calls = [];
+      const sampled = Object.assign({}, suggestionBody.params[0], {
+        options_source: { tool: 'list_projects', args: {}, list_path: 'result.items', value_path: 'key', label_path: 'title' },
+        options: [{ value: 'MIR', label: 'MIR 專案' }],
+      });
+      const { context, page } = await fixture(browser);
+      await routeTodoSyncSuggest(context, calls, route => route.fulfill({ json: Object.assign({}, suggestionBody, { params: [sampled] }) }));
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
+      await page.locator('#todo-sync-add').click();
+      await page.locator('#todo-sync-name').fill('Notion 工作');
+      await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
+      await page.locator('#todo-sync-next').click();
+      await page.waitForFunction(() => document.querySelector('.todo-sync-param-default')?.tagName === 'SELECT');
+      assert.deepEqual(await page.locator('.todo-sync-param-default option').evaluateAll(nodes => nodes.map(node => node.value)), ['', 'MIR']);
+      assert.match(await page.locator('.todo-sync-param-options').textContent(), /已抓到 1 個（MIR 專案）/);
+      assert.equal(calls.filter(call => call.path === '/api/todo-connectors/options-preview').length, 0);
+      await context.close();
+    });
+
+    // spectra-scenario: todo-connector-params / Tool that may write is not called
+    await check('suggestion options_note is shown and the options source is not fetched', async () => {
+      const calls = [];
+      const unsampled = Object.assign({}, suggestionBody.params[0], { options_note: '工具未標示唯讀，未試抓' });
+      const { context, page } = await fixture(browser);
+      await routeTodoSyncSuggest(context, calls, route => route.fulfill({ json: Object.assign({}, suggestionBody, { params: [unsampled] }) }));
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
+      await page.locator('#todo-sync-add').click();
+      await page.locator('#todo-sync-name').fill('Notion 工作');
+      await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
+      await page.locator('#todo-sync-next').click();
+      await page.locator('.todo-sync-param-options').waitFor({ state: 'visible' });
+      const text = await page.locator('.todo-sync-param-options').textContent();
+      assert.match(text, /AI 沒有試抓選項：工具未標示唯讀，未試抓/);
+      assert.doesNotMatch(text, /尚未抓到選項/);
+      assert.equal(await page.locator('.todo-sync-param-default').evaluate(node => node.tagName), 'INPUT');
+      assert.equal(calls.filter(call => call.path === '/api/todo-connectors/options-preview').length, 0);
+      assert.equal(await page.locator('.todo-sync-param-fetch').textContent(), '抓取選項');
+      await context.close();
+    });
+
+    // spectra-scenario: todo-connector-params / Error names the real list
+    await check('list paths in a fetch error are buttons that set list_path and fetch again', async () => {
+      const calls = [];
+      const previews = [];
+      const { context, page } = await fixture(browser);
+      await routeTodoSyncSuggest(context, calls, route => route.fulfill({ json: suggestionBody }));
+      await context.route('**/api/todo-connectors/options-preview', route => {
+        const body = route.request().postDataJSON();
+        previews.push(body);
+        if (body.options_source.list_path === 'projects') {
+          return route.fulfill({ json: { ok: true, options: [], options_error: '選項來源的回傳在 projects 找不到清單；回傳裡的清單在：data.items、data.archived' } });
+        }
+        return route.fulfill({ json: { ok: true, options: previewProjects, options_error: null } });
+      });
+      await page.goto('http://telebrain.test/?view=schedule&section=sync');
+      await page.locator('#todo-sync-add').click();
+      await page.locator('#todo-sync-name').fill('Notion 工作');
+      await page.locator('#todo-sync-url').fill('https://mcp.example/notion');
+      await page.locator('#todo-sync-next').click();
+      await page.locator('.todo-sync-param-list-path').first().waitFor({ state: 'visible' });
+      assert.deepEqual(await page.locator('.todo-sync-param-list-path').allTextContents(), ['data.items', 'data.archived']);
+      assert.match(await page.locator('.todo-sync-param-options').textContent(), /抓取失敗：選項來源的回傳在 projects 找不到清單/);
+      await page.locator('.todo-sync-param-list-path').first().click();
+      await page.waitForFunction(() => document.querySelector('.todo-sync-param-default')?.tagName === 'SELECT');
+      assert.equal(previews.length, 2);
+      assert.equal(previews[1].options_source.list_path, 'data.items');
+      assert.equal(previews[1].options_source.value_path, 'id');
+      assert.equal(await page.locator('.todo-sync-param-list-path').count(), 0);
+      assert.doesNotMatch(await page.locator('.todo-sync-param-options').textContent(), /抓取失敗/);
+      assert.deepEqual(await page.locator('.todo-sync-param-default option').evaluateAll(nodes => nodes.map(node => node.value)), ['', 'p-1', 'p-2', 'p-3']);
+      await context.close();
+    });
     // spectra-scenario: todo-connector-params / Value chosen in the confirmation
     // spectra-scenario: todo-connector-params / Test push saves the dialog and uses parameter values
     await check('test push confirmation lists the parameters, sends the chosen value and shows the saved refresh button', async () => {

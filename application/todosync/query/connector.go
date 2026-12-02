@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
@@ -125,6 +126,20 @@ func (query *ProbeTools) Handle(ctx context.Context, probe Probe) ([]todosync.Re
 	return tools, nil
 }
 
+// Call calls tool with args on the server of probe, with the credentials Handle uses. A failing server is an
+// *UpstreamError; a tool that answers with an error result is not an error of the call.
+func (query *ProbeTools) Call(ctx context.Context, probe Probe, tool string, args map[string]any) (todosync.ToolResult, error) {
+	url, token, err := probe.credentials(ctx, query.store)
+	if err != nil {
+		return todosync.ToolResult{}, err
+	}
+	result, err := query.remote.CallTool(ctx, url, token, tool, args)
+	if err != nil {
+		return todosync.ToolResult{}, upstream(err, token)
+	}
+	return result, nil
+}
+
 // credentials checks the URL and chooses the token by the rule of Handle of ProbeTools.
 func (probe Probe) credentials(ctx context.Context, store todosync.ConnectorStore) (url, token string, err error) {
 	url = strings.TrimSpace(probe.URL)
@@ -181,6 +196,11 @@ func (query *PreviewOptions) Handle(ctx context.Context, probe Probe, source any
 	}
 	options, err := todosync.FetchOptions(ctx, query.remote, url, token, *normalized)
 	if err != nil {
+		attrs := []any{"tool", normalized.Tool, "error", todosync.OptionsLogText(err, token)}
+		if probe.ID != nil {
+			attrs = append(attrs, "connector_id", *probe.ID)
+		}
+		slog.WarnContext(ctx, "previewing the options of a connector parameter failed", attrs...)
 		return OptionsPreview{Options: []todosync.Option{}, Error: todosync.OptionsErrorText(err, token)}, nil
 	}
 	return OptionsPreview{Options: options}, nil

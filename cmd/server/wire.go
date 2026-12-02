@@ -211,7 +211,7 @@ var (
 		todosyncquery.NewListConnectors,
 		todosyncquery.NewProbeTools,
 		todosyncquery.NewPreviewOptions,
-		wire.Bind(new(todosyncquery.ToolLister), new(*todosyncquery.ProbeTools)),
+		wire.Bind(new(todosyncquery.ToolServer), new(*todosyncquery.ProbeTools)),
 		provideConnectorSuggester,
 		todosyncquery.NewSuggestConnector,
 		todosyncquery.NewListConnectorTools,

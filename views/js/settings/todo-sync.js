@@ -1055,7 +1055,8 @@ function applyTodoSyncSuggestion(body) {
   const params = Array.isArray(body.params) ? body.params : [];
   renderTodoSyncParamRows(params, false);
   for (const row of el('todo-sync-param-rows').querySelectorAll('.todo-sync-param-row')) {
-    if (row.todoSyncParam.source) fetchTodoSyncPreviewOptions(row);
+    const state = row.todoSyncParam;
+    if (state.source && !state.options.length && !state.note) fetchTodoSyncPreviewOptions(row);
   }
   todoSyncSuggested = { instruction: typeof body.instruction === 'string' ? body.instruction : '', signature: todoSyncParamSignature(readTodoSyncParams()) };
   showTodoSyncNeeds('todo-sync-create-needs', []);
@@ -1277,6 +1278,7 @@ function addTodoSyncParamRow(param) {
     source: param.options_source && typeof param.options_source === 'object' ? param.options_source : null,
     options: Array.isArray(param.options) ? param.options : [],
     error: param.options_error || null,
+    note: param.options_note || null,
     savedName: param.saved ? param.name || '' : '',
     savedSource: param.saved && param.options_source && typeof param.options_source === 'object' ? JSON.stringify(param.options_source) : null,
     fetching: false,
@@ -1361,8 +1363,12 @@ function renderTodoSyncParamOptions(row) {
   else if (state.options.length) {
     const labels = state.options.slice(0, 3).map(option => option.label).join('、');
     add('已抓到 ' + state.options.length + ' 個（' + labels + (state.options.length > 3 ? '…' : '') + '）');
-  } else if (!state.error) add('尚未抓到選項');
-  if (state.error && !state.fetching) add('抓取失敗：' + state.error);
+  } else if (!state.error && !state.note) add('尚未抓到選項');
+  if (state.note && !state.fetching && !state.options.length) add('AI 沒有試抓選項：' + state.note);
+  if (state.error && !state.fetching) {
+    add('抓取失敗：' + state.error);
+    appendTodoSyncListPaths(row, box);
+  }
   const load = document.createElement('button');
   load.type = 'button';
   load.disabled = state.fetching;
@@ -1384,11 +1390,37 @@ function renderTodoSyncParamOptions(row) {
     state.source = null;
     state.options = [];
     state.error = null;
+    state.note = null;
     renderTodoSyncParamDefault(row, row.querySelector('.todo-sync-param-default').value);
     renderTodoSyncParamOptions(row);
     todoSyncDirty = true;
   });
   box.appendChild(clear);
+}
+
+// 抓取失敗的訊息列出回傳裡實際有清單的路徑時，每個路徑做成按鈕：點下就把清單路徑改成它並重新抓取。
+function appendTodoSyncListPaths(row, box) {
+  const state = row.todoSyncParam;
+  const found = /回傳裡的清單在：(.+)$/.exec(state.error || '');
+  if (!found || !state.source) return;
+  const label = document.createElement('span');
+  label.textContent = '改用清單路徑：';
+  box.appendChild(label);
+  for (const path of found[1].split('、')) {
+    const choose = document.createElement('button');
+    choose.type = 'button';
+    choose.className = 'secondary small todo-sync-param-list-path';
+    choose.textContent = path;
+    choose.disabled = state.fetching;
+    choose.addEventListener('click', () => {
+      state.source = Object.assign({}, state.source, { list_path: path });
+      state.error = null;
+      state.note = null;
+      todoSyncDirty = true;
+      fetchTodoSyncPreviewOptions(row);
+    });
+    box.appendChild(choose);
+  }
 }
 
 // 參數的選項來源尚未存檔，或與已存的不同：用對話框目前的網址與憑證抓，不存任何東西。
@@ -1409,6 +1441,7 @@ async function fetchTodoSyncPreviewOptions(row) {
   }
   if (todoSyncEditingId != null) payload.id = todoSyncEditingId;
   state.fetching = true;
+  state.note = null;
   renderTodoSyncParamOptions(row);
   let result;
   try {

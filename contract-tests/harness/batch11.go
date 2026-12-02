@@ -97,6 +97,14 @@ func ConnectorSuggestReplyRule(suggestionJSON string) Rule {
 	}
 }
 
+// ConnectorOptionsPathsPromptMarker matches the prompt that asks the agent to choose the paths of an options source.
+const ConnectorOptionsPathsPromptMarker = "UNTRUSTED_RESULT_SHAPE"
+
+// ConnectorOptionsPathsReplyRule replies to that prompt with raw JSON text.
+func ConnectorOptionsPathsReplyRule(pathsJSON string) Rule {
+	return Rule{Match: ConnectorOptionsPathsPromptMarker, Actions: []Action{{Reply: pathsJSON}}}
+}
+
 // DefaultConnectorSuggestion builds a valid suggest response using create_task / update_task.
 func DefaultConnectorSuggestion() string {
 	payload, _ := json.Marshal(map[string]any{

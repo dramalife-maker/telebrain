@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -480,5 +481,44 @@ func (refresher countingRefresher) RefreshAll(ctx context.Context) {
 	select {
 	case refresher.rounds <- struct{}{}:
 	default:
+	}
+}
+
+// Feature: 抓選項失敗的日誌
+//
+//	Scenario: 每次失敗寫一筆 WARN：連接器、參數、工具與錯誤；不含金鑰，也不含外部回傳的內容（todo-connector-params: Options fetch errors show where lists are）
+//	  Given 連線失敗（錯誤帶 token）、工具回報錯誤（文字帶 token 與資料）、回傳找不到清單
+//	  When 各抓一次選項
+//	  Then 日誌各有一筆 WARN，帶 connector_id、param、tool；不含 token 與資料文字；找不到清單的那筆含路徑說明
+//
+// spectra-scenario: todo-connector-params / Error names the real list
+func Test_OptionsFetcher_FailureIsLoggedWithoutTheTokenOrTheResult(t *testing.T) {
+	f := newOptionsFixture(t, source("list_projects"))
+	var logged strings.Builder
+	previous := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	t.Cleanup(func() { slog.SetDefault(previous) })
+
+	f.remote.script("list_projects", todosync.ToolResult{}, errors.New("401 for "+connectorToken))
+	_ = f.fetcher.Refresh(f.ctx, f.id)
+	f.remote.script("list_projects", todosync.ToolResult{IsError: true, Text: "denied " + connectorToken + " rows: 張三"}, nil)
+	_ = f.fetcher.Refresh(f.ctx, f.id)
+	f.remote.script("list_projects", todosync.ToolResult{Structured: map[string]any{"data": map[string]any{"items": []any{map[string]any{"name": "機密專案"}}}}}, nil)
+	_ = f.fetcher.Refresh(f.ctx, f.id)
+
+	text := logged.String()
+	lines := strings.Split(strings.TrimSpace(text), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("log lines %d:\n%s", len(lines), text)
+	}
+	for _, line := range lines {
+		for _, want := range []string{"level=WARN", fmt.Sprintf("connector_id=%d", f.id), "param=param1", "tool=list_projects"} {
+			if !strings.Contains(line, want) {
+				t.Fatalf("%q lacks %q", line, want)
+			}
+		}
+	}
+	if strings.Contains(text, connectorToken) || strings.Contains(text, "張三") || strings.Contains(text, "機密專案") || !strings.Contains(lines[2], "data.items") {
+		t.Fatalf("log:\n%s", text)
 	}
 }
