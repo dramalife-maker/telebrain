@@ -218,6 +218,12 @@ func startSupervisorConversation(t *testing.T, telegramURL string, prepare func(
 // startSupervisorStored is startSupervisorConversation on a database that already holds stored; nil leaves it empty.
 func startSupervisorStored(t *testing.T, telegramURL string, stored *settingsdomain.Config, prepare func(*supervisor.State), sync supervisor.SyncStarter, userClient supervisor.UserClientStarter, conversationStarter supervisor.Conversation, inbox ...supervisor.InboxStarter) *harness {
 	t.Helper()
+	return startSupervisorBuilt(t, telegramURL, stored, prepare, sync, userClient, conversationStarter, inbox, nil)
+}
+
+// startSupervisorBuilt is startSupervisorStored with customize, which may change the dependencies before the supervisor is created.
+func startSupervisorBuilt(t *testing.T, telegramURL string, stored *settingsdomain.Config, prepare func(*supervisor.State), sync supervisor.SyncStarter, userClient supervisor.UserClientStarter, conversationStarter supervisor.Conversation, inbox []supervisor.InboxStarter, customize func(*supervisor.Dependencies)) *harness {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*waitTimeout)
 	t.Cleanup(cancel)
 	db, err := rdbms.Open(ctx, filepath.Join(t.TempDir(), "supervisor.db"))
@@ -249,7 +255,7 @@ func startSupervisorStored(t *testing.T, telegramURL string, stored *settingsdom
 	if conversationStarter == nil {
 		conversationStarter = conversation.NewService(nil, nil, nil, relay.New(), nil, nil, conversation.MemoryCommands{}, conversation.ProjectCommands{}, nil, nil, nil, conversation.Downloads{}, conversation.NewMemoryNotifier(), conversation.Workdir(t.TempDir()), nil, nil, conversation.HeartbeatSetup{}, conversation.FollowupSetup{})
 	}
-	instance := supervisor.New(supervisor.Dependencies{
+	dependencies := supervisor.Dependencies{
 		Repository:      settingsRepository,
 		State:           state,
 		Gate:            gate,
@@ -261,7 +267,11 @@ func startSupervisorStored(t *testing.T, telegramURL string, stored *settingsdom
 		TelegramBaseURL: telegramURL,
 		Output:          output,
 		VerifyTimeout:   testVerifyTimeout,
-	})
+	}
+	if customize != nil {
+		customize(&dependencies)
+	}
+	instance := supervisor.New(dependencies)
 	runResult := make(chan error, 1)
 	go func() { runResult <- instance.Run(ctx) }()
 	return &harness{output: output, state: state, cancel: cancel, runResult: runResult, httpClient: &http.Client{Timeout: 10 * time.Second}}

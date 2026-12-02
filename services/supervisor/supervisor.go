@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"time"
 
+	brainquery "telebrain/application/brain/query"
 	"telebrain/application/settings/dto"
 	"telebrain/controllers/middleware"
 	settingsdomain "telebrain/domain/settings"
@@ -71,12 +72,19 @@ type Dependencies struct {
 	UserClient UserClientStarter
 	// Inbox, when set, runs the inbox digest and sends its confirmation lists to the home chat.
 	Inbox InboxStarter
+	// BrainInfo, when set, tells which agent the home conversation runs with for the greeting.
+	BrainInfo BrainInfo
 	// TelegramBaseURL is the Bot API base URL without a trailing slash.
 	TelegramBaseURL string
 	// Output receives the setup-mode URL line.
 	Output io.Writer
 	// VerifyTimeout bounds the Telegram check of an apply in setup mode; zero is the default.
 	VerifyTimeout time.Duration
+}
+
+// BrainInfo reads the agent and model the brain of the home conversation runs with.
+type BrainInfo interface {
+	Handle(ctx context.Context) (brainquery.Info, error)
 }
 
 // setupCause is why setup mode takes over; the zero value is no reason to.
@@ -299,10 +307,22 @@ func (supervisor *Supervisor) verifySettings(ctx context.Context, config setting
 	return nil
 }
 
+// helloText is the startup greeting: it names the brain the home conversation runs with, by the rule of GET /api/brain.
+// The agent and model of the settings stand in when BrainInfo is unset or cannot read the conversation.
+func (supervisor *Supervisor) helloText(ctx context.Context, config settingsdomain.Config) string {
+	if supervisor.BrainInfo != nil {
+		info, err := supervisor.BrainInfo.Handle(ctx)
+		if err == nil {
+			return brainquery.HelloText(config, info)
+		}
+		slog.WarnContext(ctx, "could not read the brain of the home conversation for the greeting", "error", err)
+	}
+	return brainquery.HelloText(config, brainquery.ConfigInfo(config))
+}
+
 // greet sends the startup greeting to the home chat.
 func (supervisor *Supervisor) greet(ctx context.Context, client *telegram.Client, config settingsdomain.Config) error {
-	greeting := fmt.Sprintf("👋 Hi, I'm back。我目前使用：%s", config.Brain.Agent)
-	if err := client.SendMessage(ctx, config.Chat.GroupID, config.Chat.HomeThreadID, greeting); err != nil {
+	if err := client.SendMessage(ctx, config.Chat.GroupID, config.Chat.HomeThreadID, supervisor.helloText(ctx, config)); err != nil {
 		return fmt.Errorf("telegram hello: %w", err)
 	}
 	return nil

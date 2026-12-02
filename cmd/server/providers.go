@@ -9,6 +9,7 @@ import (
 	"time"
 
 	auditcommand "telebrain/application/audit/command"
+	brainquery "telebrain/application/brain/query"
 	followupcommand "telebrain/application/followup/command"
 	followupquery "telebrain/application/followup/query"
 	inboxcommand "telebrain/application/inbox/command"
@@ -92,6 +93,7 @@ func provideSupervisorDependencies(
 	sync supervisor.SyncStarter,
 	userClient supervisor.UserClientStarter,
 	inbox supervisor.InboxStarter,
+	brainInfo *brainquery.GetBrainInfo,
 	telegramBaseURL TelegramBaseURL,
 	output io.Writer,
 ) supervisor.Dependencies {
@@ -104,6 +106,7 @@ func provideSupervisorDependencies(
 		Sync:            sync,
 		UserClient:      userClient,
 		Inbox:           inbox,
+		BrainInfo:       brainInfo,
 		TelegramBaseURL: string(telegramBaseURL),
 		Output:          output,
 	}

@@ -74,10 +74,23 @@ func (query *GetBrainInfo) Handle(ctx context.Context) (Info, error) {
 			info.Agent = *record.Agent
 		}
 	}
-	if agent, isConfigured := config.Agents[info.Agent]; isConfigured && agent.Enabled {
-		info.Model = agent.Model
-	} else if info.Agent == config.Brain.Agent {
-		info.Model = config.Brain.Model
-	}
+	info.Model = modelOf(config, info.Agent)
 	return info, nil
+}
+
+// ConfigInfo is the agent of the settings and its model, for when the session record cannot be read.
+func ConfigInfo(config settingsdomain.Config) Info {
+	return Info{Agent: config.Brain.Agent, Model: modelOf(config, config.Brain.Agent), Source: SourceConfig}
+}
+
+// modelOf is the model of agent while it is an enabled agent of the settings; when it is not, the model of the settings
+// only if the agent is the configured one.
+func modelOf(config settingsdomain.Config, agent string) *string {
+	if configured, isConfigured := config.Agents[agent]; isConfigured && configured.Enabled {
+		return configured.Model
+	}
+	if agent == config.Brain.Agent {
+		return config.Brain.Model
+	}
+	return nil
 }

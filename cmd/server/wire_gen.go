@@ -347,7 +347,7 @@ func InitializeApp(ctx context.Context, options environment.Options, telegramBas
 	userclientService := provideUserClientService(options, settingsRepository, userclientHub, disableUserClient, capture, inboxFeed)
 	inboxService := provideInboxService(digest, root, inboxCandidateRepository, adviceRunner)
 	writer := provideOutput()
-	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, supervisorConversation, todosyncService, userclientService, inboxService, telegramBaseURL, writer)
+	supervisorDependencies := provideSupervisorDependencies(settingsRepository, state, applyGate, console, supervisorConversation, todosyncService, userclientService, inboxService, getBrainInfo, telegramBaseURL, writer)
 	supervisorSupervisor := provideSupervisor(supervisorDependencies)
 	watcher := provideEventWatcher(hub, state, brainController, onboardingController, options)
 	app := NewApp(supervisorSupervisor, state, watcher)
