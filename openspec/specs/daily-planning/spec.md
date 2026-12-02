@@ -466,7 +466,7 @@ code:
 ---
 ### Requirement: Todo status controls
 
-A `doing` todo SHALL count as not finished everywhere an `open` todo does. On the Calendar tool the status control of a todo SHALL cycle through `open`, `doing` and `done` in that order, then back to `open`. On the Overview tool a checkbox SHALL set `done` when checked and `open` when unchecked, and a `doing` todo SHALL show `◐` before its title. A failed status change SHALL keep the previous status and show an error. A todo that is not done and whose date is before today SHALL use the overdue style and keep its status symbol.
+A `doing` todo SHALL count as not finished everywhere an `open` todo does. On the Calendar tool the status control of a todo SHALL cycle through `open`, `doing` and `done` in that order, then back to `open`. On the Overview tool a checkbox SHALL set `done` when checked; when unchecked it SHALL set `doing` if the todo has a start that is not later than now (a start without a time counts as 00:00 of its date) and `open` otherwise, and a `doing` todo SHALL show `◐` before its title. Reopening a todo as `doing` SHALL keep its start. A failed status change SHALL keep the previous status and show an error. A todo that is not done and whose date is before today SHALL use the overdue style and keep its status symbol.
 
 #### Scenario: Cycle status
 
@@ -485,29 +485,27 @@ A `doing` todo SHALL count as not finished everywhere an `open` todo does. On th
 - **WHEN** the operator changes a status and the request fails
 - **THEN** the previous status remains and an error is visible
 
+#### Scenario: Unchecking a started todo resumes it
+
+- **GIVEN** a `done` todo whose start is one hour ago
+- **WHEN** the operator unchecks it on Overview
+- **THEN** the panel sends status `doing`, the todo shows `◐` and its start is unchanged
+
+#### Scenario: Unchecking a todo without a past start reopens it
+
+- **GIVEN** a `done` todo without a start and another `done` todo whose start is tomorrow
+- **WHEN** the operator unchecks each on Overview
+- **THEN** both become `open`
+
 
 <!-- @trace
-source: console-overview-calendar
-updated: 2026-11-07
+source: todo-reopen-keeps-doing
+updated: 2026-12-02
 code:
-  - src/db/schema.sql
-  - src/db/userdata.rs
-  - src/static/index.html
-  - src/static/js/shell/status.js
-  - src/static/js/planning/overview.js
-  - src/db/store.rs
-  - src/static/css/pages.css
-  - src/static/js/shell/nav.js
-  - src/mcp/tools.rs
-  - src/settings/handlers.rs
-  - src/static/css/tokens.css
-  - src/settings/tests.rs
-  - docs/design/implementation-gap.md
-  - scripts/test-control-panel.cjs
-  - src/static/js/planning/calendar.js
-  - src/static/js/planning/date.js
-  - docs/design/frontend.md
-  - src/static/js/planning/todos.js
+  - CHANGELOG.md
+  - scripts/test-views.cjs
+  - views/js/planning/overview.js
+  - views/js/planning/todos.js
 -->
 
 ---
@@ -866,7 +864,7 @@ code:
 ---
 ### Requirement: Completed todos on Overview
 
-Below the selected day's todos, the Overview tool SHALL show a `已完成 <n>` group, collapsed by default, listing the todos completed on that day from `GET /api/todos/completed`, each with its display title struck through and its `completed_time`. The group SHALL be omitted when the count is zero. Unchecking a completed todo SHALL set it to `open` and move it to the open lists. Checking a todo on Overview SHALL move it into the group of the day it was completed and keep the existing undo notice. Each day in the week strip SHALL show `✓ <n>` when it has completed todos. Titles SHALL be inserted as text.
+Below the selected day's todos, the Overview tool SHALL show a `已完成 <n>` group, collapsed by default, listing the todos completed on that day from `GET /api/todos/completed`, each with its display title struck through and its `completed_time`. The group SHALL be omitted when the count is zero. Unchecking a completed todo SHALL set it to `doing` or `open` by the rule of the Overview checkbox and move it to the open lists. Checking a todo on Overview SHALL move it into the group of the day it was completed and keep the existing undo notice. Each day in the week strip SHALL show `✓ <n>` when it has completed todos. Titles SHALL be inserted as text.
 
 #### Scenario: See what was finished
 
@@ -883,26 +881,19 @@ Below the selected day's todos, the Overview tool SHALL show a `已完成 <n>` g
 
 #### Scenario: Reopen from the group
 
-- **WHEN** the operator unchecks a todo in the `已完成` group
+- **GIVEN** a todo in the `已完成` group without a start
+- **WHEN** the operator unchecks it
 - **THEN** the panel sends `PATCH /api/todos/{id}` with status `open` and the todo returns to the open list
 
+
 <!-- @trace
-source: overview-completed-todos
-updated: 2026-11-18
+source: todo-reopen-keeps-doing
+updated: 2026-12-02
 code:
-  - src/inbox/advice_store.rs
-  - src/inbox/advice_agent.rs
-  - src/settings/handlers.rs
-  - src/static/index.html
-  - src/static/js/planning/calendar.js
-  - src/db/userdata.rs
-  - src/brain.rs
-  - src/static/css/pages.css
-  - scripts/test-control-panel.cjs
-  - src/static/js/planning/overview.js
-  - src/inbox/advice.rs
-  - src/settings/tests.rs
-  - src/static/js/planning/todos.js
+  - CHANGELOG.md
+  - scripts/test-views.cjs
+  - views/js/planning/overview.js
+  - views/js/planning/todos.js
 -->
 
 ---
